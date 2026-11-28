@@ -266,18 +266,43 @@ export function DiaryAffairsView({
   ]
   return (
     <div className="diary-affairs" aria-label="事务">
-      <header className="diary-ledger-head">
-        <h2>事务</h2>
-        <span className="muted">日记里「项目进度与计划」的每一行</span>
-        <span className="gap" />
-        {latest && (
-          <button
-            type="button"
-            className="diary-link"
-            onClick={() => openFile({ path: latest.path, name: fileName(latest.path) })}
-          >
-            打开 {fileName(latest.path)} ›
-          </button>
+      <header className="diary-affairs-head">
+        <h2 title="日记里「项目进度与计划」的每一行">事务</h2>
+        {summary && latest ? (
+          <>
+            <div className="diary-affairs-filters" role="group" aria-label="筛选">
+              {filters.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={filter === id}
+                  className={counts[id] ? undefined : 'empty'}
+                  onClick={() => setFilter(id)}
+                >
+                  {label} <span className="n">{counts[id]}</span>
+                </button>
+              ))}
+            </div>
+            <p
+              className="diary-affairs-source"
+              title={`读了最近 ${recent.length} 篇日记，其中 ${summary.diariesWithSection} 篇有「项目进度与计划」`}
+            >
+              <button
+                type="button"
+                className="diary-link"
+                title="打开这篇日记"
+                onClick={() => openFile({ path: latest.path, name: fileName(latest.path) })}
+              >
+                {fileName(latest.path)} ›
+              </button>
+              <span>
+                {summary.diariesWithSection}/{recent.length} 篇日记有此节 · {summary.groups.length}{' '}
+                组
+              </span>
+            </p>
+          </>
+        ) : (
+          <span className="muted">日记里「项目进度与计划」的每一行</span>
         )}
       </header>
       {error && <p role="alert">{error}</p>}
@@ -299,28 +324,11 @@ export function DiaryAffairsView({
       )}
       {summary && latest && (
         <>
-          <p className="diary-affairs-source">
-            来源 <b>{fileName(latest.path)} › 项目进度与计划</b>　·　读了最近 {recent.length}{' '}
-            篇日记，其中 {summary.diariesWithSection} 篇有这一节　·
-            {summary.groups.length} 组 {counts.all} 项
-            {latest.date !== today && (
-              <span className="warn">
-                　·　今天的日记还没有这一节，显示的是 {short(latest.date)} 的
-              </span>
-            )}
-          </p>
-          <div className="diary-affairs-filters" role="group" aria-label="筛选">
-            {filters.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-              >
-                {label} {counts[id]}
-              </button>
-            ))}
-          </div>
+          {latest.date !== today && (
+            <p className="warn diary-affairs-note" role="status">
+              今天的日记还没有「项目进度与计划」，显示的是 {short(latest.date)} 的
+            </p>
+          )}
           {summary.groups.map((group) => {
             const items = shown.filter((item) => item.group === group)
             if (!items.length) return null

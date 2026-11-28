@@ -153,7 +153,7 @@ try {
   // Overview: today's table, grouped as in the diary, with when each row last changed.
   await bar.getByRole('button', { name: '事务', exact: true }).click()
   const view = page.locator('.diary-affairs')
-  await view.getByText('读了最近 4 篇日记，其中 4 篇有这一节').waitFor()
+  await view.getByText('4/4 篇日记有此节', { exact: false }).waitFor()
   const speaker = view.getByRole('button', { name: /硬件—喇叭/ })
   await speaker.waitFor()
   assert.match(await speaker.innerText(), /1 天前/)

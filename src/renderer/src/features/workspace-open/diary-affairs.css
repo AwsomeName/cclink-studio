@@ -49,37 +49,63 @@
 .diary-affairs del {
   color: var(--affair-del);
 }
-.diary-affairs-source {
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  color: var(--text-secondary);
-  font-size: 12.5px;
+/* One toolbar row: title, filters, source; the source wraps to the right when narrow. */
+.diary-affairs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
 }
-.diary-affairs-source b {
-  color: var(--text-primary);
-  font-weight: 500;
+.diary-affairs .diary-affairs-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+.diary-affairs-source {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.diary-affairs-note {
+  margin: -4px 0 0;
+  font-size: 12px;
 }
 .diary-affairs-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px;
 }
 .diary-affairs .diary-affairs-filters button {
   border: 1px solid var(--border-color);
-  border-radius: 14px;
-  padding: 3px 11px;
+  border-radius: 12px;
+  padding: 1px 9px;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 20px;
   cursor: pointer;
+}
+.diary-affairs .diary-affairs-filters button .n {
+  margin-left: 2px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.diary-affairs .diary-affairs-filters button.empty {
+  opacity: 0.5;
 }
 .diary-affairs .diary-affairs-filters button[aria-pressed='true'] {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+  opacity: 1;
+}
+.diary-affairs .diary-affairs-filters button[aria-pressed='true'] .n {
+  color: inherit;
 }
 .diary-affairs-group h3 {
   display: flex;
