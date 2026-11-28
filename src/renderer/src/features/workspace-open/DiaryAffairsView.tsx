@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { editorSessionState } from '../editor-save-target'
 import { useEditorStore } from '../../stores/editor-store'
 import { useDiaryCalendar } from './diary-calendar-store'
@@ -12,6 +12,7 @@ import {
   findMentions,
   groupTodos,
   isStale,
+  latestAddition,
   parseAffairsSection,
   plainText,
   summarizeAffairs,
@@ -28,6 +29,8 @@ import './diary-affairs.css'
 const AFFAIRS_DIARY_LIMIT = 120
 /** Timeline nodes shown before 「展开更早的」. */
 const TIMELINE_STEP = 12
+/** The group tab last looked at; a UI preference only, the diary stays the source of truth. */
+const GROUP_KEY = 'cclink.diaryAffairs.group'
 const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
 const short = (date: string): string => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
@@ -35,8 +38,9 @@ const dayLabel = (date: string): string =>
   `${short(date)} ${weekdays[new Date(date + 'T00:00:00Z').getUTCDay()]}`
 const diaryTag = (date: string): string => `日记 ${date.slice(5).replace('-', '')}`
 const fileName = (path: string): string => path.split('/').pop() ?? path
+const groupLabel = (group: string): string => group || '未分组'
 
-type Filter = 'all' | 'week' | 'stale' | 'idle' | 'removed'
+type Filter = 'active' | 'week' | 'stale'
 
 function Diff({ parts, added }: { parts: DiffPart[]; added?: boolean }): React.ReactElement {
   return (
@@ -56,30 +60,17 @@ function Diff({ parts, added }: { parts: DiffPart[]; added?: boolean }): React.R
   )
 }
 
-/** The newest 进展, with what its last change added highlighted. */
-function LatestProgress({ affair }: { affair: DiaryAffair }): React.ReactElement {
-  const { latest } = affair
-  const change = affair.versions.filter((version) => version.progressChanged).at(-1)
-  if (!change?.previous || affair.status === 'removed')
-    return <>{plainText(latest.progress) || '—'}</>
-  return <Diff parts={diffText(change.previous.progress, latest.progress)} added />
-}
-
-function ageLabel(
-  affair: DiaryAffair,
-  today: string,
-): { text: string; detail: string; stale: boolean } {
+function ageLabel(affair: DiaryAffair, today: string): { text: string; stale: boolean } {
   if (affair.status === 'removed')
-    return { text: '已移出', detail: `最后在 ${short(affair.latest.date)}`, stale: false }
-  if (affair.status === 'idle') return { text: '未开始', detail: '', stale: false }
+    return { text: `${short(affair.latest.date)} 移出`, stale: false }
+  if (affair.status === 'idle') return { text: '未开始', stale: false }
   const days = daysBetween(affair.lastChange, today)
   const stale = isStale(affair, today)
-  return {
-    text: days <= 0 ? '今天' : stale ? `${days} 天没动` : `${days} 天前`,
-    detail: `${short(affair.lastChange)} 改`,
-    stale,
-  }
+  return { text: days <= 0 ? '今天' : stale ? `${days} 天没动` : `${days} 天前`, stale }
 }
+
+const changedThisWeek = (affair: DiaryAffair, today: string): boolean =>
+  affair.status === 'active' && daysBetween(affair.lastChange, today) < 7
 
 interface TimelineNode {
   date: string
@@ -133,10 +124,6 @@ function timeline(affair: DiaryAffair, diaries: AffairDiaryInput[]): TimelineNod
   return nodes.reverse()
 }
 
-/**
- * 事务 (mockup v2): the 「项目进度与计划」 section of My Space's diaries, read live. Nothing is
- * stored by this page; 更新今天的进展 changes only that row's cells in today's diary.
- */
 /** The 01:00 drafts Studio kept for these diaries; none when the space or ledger is unavailable. */
 async function readDrafts(
   workspacePath: string | undefined,
@@ -159,7 +146,29 @@ async function readDrafts(
 const SOURCE_LABEL = { draft: '起草更新', you: '你改的', both: '起草后你又改了' } as const
 /** A first appearance is an addition, not an edit. */
 const ADDED_LABEL = { draft: '起草加的', you: '你加的', both: '起草加的，你又改了' } as const
+const SOURCE_TITLE = {
+  draft: '01:00 起草时改的，之后没人动过',
+  you: '起草之后，这一行是你改的',
+  both: '起草改了这一行，你之后又改了',
+} as const
 
+function SourceChip({ version }: { version: AffairVersion }): React.ReactElement | null {
+  if (!version.source) return null
+  return (
+    <span
+      className={`diary-affairs-chip source ${version.source}`}
+      title={SOURCE_TITLE[version.source]}
+    >
+      {(version.appeared ? ADDED_LABEL : SOURCE_LABEL)[version.source]}
+    </span>
+  )
+}
+
+/**
+ * 事务 (docs/design/my-space-affairs-2026-11-27/mockup-v3.html): the 「项目进度与计划」 section
+ * of My Space's diaries, read live, one `###` group at a time. Nothing is stored by this page;
+ * editing changes only that row's cells in today's diary.
+ */
 export function DiaryAffairsView({
   workspacePath,
   diaries,
@@ -181,8 +190,10 @@ export function DiaryAffairsView({
   const [inputs, setInputs] = useState<AffairDiaryInput[] | null>(null)
   const [error, setError] = useState('')
   const [ownRevision, setOwnRevision] = useState(0)
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>('active')
+  const [group, setGroup] = useState<string | null>(() => window.localStorage.getItem(GROUP_KEY))
   const [selected, setSelected] = useState<string | null>(null)
+  const [folded, setFolded] = useState<'idle' | 'removed' | null>(null)
   const recent = diaries.slice(0, AFFAIRS_DIARY_LIMIT)
   const key = recent.map((file) => file.path).join('\n')
   useEffect(() => {
@@ -224,82 +235,69 @@ export function DiaryAffairsView({
     useDiaryCalendar.getState().select(date)
     useDiaryNavigation.getState().setPage('日记')
   }
-  const affair = summary?.affairs.find((item) => item.key === selected) ?? null
-  if (affair && inputs)
-    return (
-      <AffairDetail
-        affair={affair}
-        diaries={inputs}
-        today={today}
-        todayPath={todayPath}
-        back={() => setSelected(null)}
-        openDay={openDay}
-        written={() => setOwnRevision((value) => value + 1)}
-      />
-    )
   const affairs = summary?.affairs ?? []
-  const counts: Record<Filter, number> = {
-    all: affairs.filter((item) => item.status !== 'removed').length,
-    week: affairs.filter(
-      (item) => item.status === 'active' && daysBetween(item.lastChange, today) < 7,
-    ).length,
-    stale: affairs.filter((item) => isStale(item, today)).length,
-    idle: affairs.filter((item) => item.status === 'idle').length,
-    removed: affairs.filter((item) => item.status === 'removed').length,
-  }
-  const shown = affairs.filter((item) =>
-    filter === 'all'
-      ? item.status !== 'removed'
-      : filter === 'week'
-        ? item.status === 'active' && daysBetween(item.lastChange, today) < 7
-        : filter === 'stale'
-          ? isStale(item, today)
-          : item.status === filter,
-  )
   const latest = summary?.latest ?? null
+  const groups = summary?.groups ?? []
+  const current = group !== null && groups.includes(group) ? group : (groups[0] ?? '')
+  const inGroup = affairs.filter((item) => item.group === current)
+  const active = inGroup
+    .filter((item) => item.status === 'active')
+    // Most recently changed first; stalled items end up last.
+    .sort((a, b) => b.lastChange.localeCompare(a.lastChange))
+  const counts: Record<Filter, number> = {
+    active: active.length,
+    week: active.filter((item) => changedThisWeek(item, today)).length,
+    stale: active.filter((item) => isStale(item, today)).length,
+  }
+  const shown =
+    filter === 'week'
+      ? active.filter((item) => changedThisWeek(item, today))
+      : filter === 'stale'
+        ? active.filter((item) => isStale(item, today))
+        : active
+  const idle = inGroup.filter((item) => item.status === 'idle')
+  const removed = inGroup.filter((item) => item.status === 'removed')
+  const listed = [...shown, ...(folded === 'idle' ? idle : folded === 'removed' ? removed : [])]
+  const affair =
+    inGroup.find((item) => item.key === selected) ??
+    listed[0] ??
+    inGroup.find((item) => item.status !== 'removed') ??
+    null
+  const todos = latest ? groupTodos(latest.content, current) : { done: 0, total: 0 }
+  const pickGroup = (next: string): void => {
+    setGroup(next)
+    setSelected(null)
+    setFolded(null)
+    window.localStorage.setItem(GROUP_KEY, next)
+  }
   const filters: Array<[Filter, string]> = [
-    ['all', '全部'],
+    ['active', '进行中'],
     ['week', '本周有进展'],
     ['stale', `超过 ${AFFAIR_STALE_DAYS} 天没动`],
-    ['idle', '未开始'],
-    ...(counts.removed ? ([['removed', '已移出']] as Array<[Filter, string]>) : []),
   ]
+  const live = affairs.filter((item) => item.status !== 'removed')
   return (
     <div className="diary-affairs" aria-label="事务">
       <header className="diary-affairs-head">
         <h2 title="日记里「项目进度与计划」的每一行">事务</h2>
         {summary && latest ? (
           <>
-            <div className="diary-affairs-filters" role="group" aria-label="筛选">
-              {filters.map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={filter === id}
-                  className={counts[id] ? undefined : 'empty'}
-                  onClick={() => setFilter(id)}
-                >
-                  {label} <span className="n">{counts[id]}</span>
-                </button>
-              ))}
-            </div>
-            <p
-              className="diary-affairs-source"
+            <span
+              className="muted diary-affairs-counts"
               title={`读了最近 ${recent.length} 篇日记，其中 ${summary.diariesWithSection} 篇有「项目进度与计划」`}
             >
-              <button
-                type="button"
-                className="diary-link"
-                title="打开这篇日记"
-                onClick={() => openFile({ path: latest.path, name: fileName(latest.path) })}
-              >
-                {fileName(latest.path)} ›
-              </button>
-              <span>
-                {summary.diariesWithSection}/{recent.length} 篇日记有此节 · {summary.groups.length}{' '}
-                组
-              </span>
-            </p>
+              {short(latest.date)} 的表格 · {live.length} 项 · 本周有进展{' '}
+              {live.filter((item) => changedThisWeek(item, today)).length} · 超过{' '}
+              {AFFAIR_STALE_DAYS} 天没动 {live.filter((item) => isStale(item, today)).length}
+            </span>
+            <button
+              type="button"
+              className="diary-link diary-affairs-open"
+              title="打开这篇日记"
+              onClick={() => openFile({ path: latest.path, name: fileName(latest.path) })}
+            >
+              打开 {fileName(latest.path)} ›
+            </button>
           </>
         ) : (
           <span className="muted">日记里「项目进度与计划」的每一行</span>
@@ -329,55 +327,115 @@ export function DiaryAffairsView({
               今天的日记还没有「项目进度与计划」，显示的是 {short(latest.date)} 的
             </p>
           )}
-          {summary.groups.map((group) => {
-            const items = shown.filter((item) => item.group === group)
-            if (!items.length) return null
-            const todos = groupTodos(latest.content, group)
-            return (
-              <section
-                key={group || '-'}
-                className="diary-affairs-group"
-                aria-label={group || '未分组'}
+          <div className="diary-affairs-tabs" role="tablist" aria-label="分组">
+            {groups.map((name) => (
+              <button
+                key={name || '-'}
+                type="button"
+                role="tab"
+                aria-selected={name === current}
+                onClick={() => pickGroup(name)}
               >
-                <h3>
-                  {group || '未分组'}
-                  <span className="muted">
-                    {items.length} 项
-                    {todos.total > 0 && ` · 今日待做 ${todos.total} 条，已勾 ${todos.done}`}
-                  </span>
-                </h3>
-                {items.map((item) => {
-                  const age = ageLabel(item, today)
-                  return (
+                {groupLabel(name)}
+                <span className="n">
+                  {
+                    affairs.filter((item) => item.group === name && item.status !== 'removed')
+                      .length
+                  }
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="diary-affairs-body">
+            <section className="diary-affairs-list" aria-label={`${groupLabel(current)}的事项`}>
+              <div className="diary-affairs-filters" role="group" aria-label="筛选">
+                {filters.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={filter === id}
+                    className={counts[id] ? undefined : 'empty'}
+                    onClick={() => setFilter(id)}
+                  >
+                    {label} <span className="n">{counts[id]}</span>
+                  </button>
+                ))}
+              </div>
+              {todos.total > 0 && (
+                <p className="muted diary-affairs-todos">
+                  今日待做 {todos.total} 条，已勾 {todos.done}
+                </p>
+              )}
+              {listed.map((item) => {
+                const age = ageLabel(item, today)
+                const addition = latestAddition(item)
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-current={item.key === affair?.key ? 'true' : undefined}
+                    className={`diary-affairs-row ${item.status}`}
+                    onClick={() => setSelected(item.key)}
+                  >
+                    <span className={`dot ${item.status}`} />
+                    <span className="name">{plainText(item.name)}</span>
+                    <span className={`age${age.stale ? ' stale' : ''}`}>{age.text}</span>
+                    <span className={`line${addition ? ' added' : ''}`}>
+                      {addition ? `+ ${addition}` : plainText(item.latest.progress) || '—'}
+                    </span>
+                  </button>
+                )
+              })}
+              {!shown.length && (
+                <p className="muted diary-affairs-none">
+                  {filter === 'active' ? '这一组没有进行中的事项。' : '没有符合这个筛选的事项。'}
+                </p>
+              )}
+              {(idle.length > 0 || removed.length > 0) && (
+                <div className="diary-affairs-fold">
+                  {idle.length > 0 && (
                     <button
-                      key={item.key}
                       type="button"
-                      className={`diary-affairs-row ${item.status}`}
-                      onClick={() => setSelected(item.key)}
+                      aria-expanded={folded === 'idle'}
+                      onClick={() => setFolded(folded === 'idle' ? null : 'idle')}
                     >
-                      <span className={`dot ${item.status}`} />
-                      <span className="name">
-                        {plainText(item.name)}
-                        <small>首次出现 {short(item.firstSeen)}</small>
-                      </span>
-                      <span className="progress">
-                        <LatestProgress affair={item} />
-                      </span>
-                      <span className="plan">
-                        <i>计划</i>
-                        {plainText(item.latest.plan) || '—'}
-                      </span>
-                      <span className={`age${age.stale ? ' stale' : ''}`}>
-                        {age.text}
-                        {age.detail && <small>{age.detail}</small>}
-                      </span>
+                      {folded === 'idle' ? '▾' : '▸'} 未开始 {idle.length}
+                      {folded !== 'idle' && (
+                        <span className="muted">
+                          {idle.map((item) => plainText(item.name)).join('、')}
+                        </span>
+                      )}
                     </button>
-                  )
-                })}
-              </section>
-            )
-          })}
-          {!shown.length && <p className="muted">没有符合这个筛选的事项。</p>}
+                  )}
+                  {removed.length > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={folded === 'removed'}
+                      onClick={() => setFolded(folded === 'removed' ? null : 'removed')}
+                    >
+                      {folded === 'removed' ? '▾' : '▸'} 已移出 {removed.length}
+                      {folded !== 'removed' && (
+                        <span className="muted">
+                          {removed.map((item) => plainText(item.name)).join('、')}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+            {affair && inputs && (
+              <AffairDetail
+                key={affair.key}
+                affair={affair}
+                diaries={inputs}
+                today={today}
+                todayPath={todayPath}
+                openDay={openDay}
+                written={() => setOwnRevision((value) => value + 1)}
+              />
+            )}
+          </div>
         </>
       )}
     </div>
@@ -389,7 +447,6 @@ function AffairDetail({
   diaries,
   today,
   todayPath,
-  back,
   openDay,
   written,
 }: {
@@ -397,49 +454,37 @@ function AffairDetail({
   diaries: AffairDiaryInput[]
   today: string
   todayPath?: string
-  back: () => void
   openDay: (date: string) => void
   written: () => void
 }): React.ReactElement {
   const nodes = useMemo(() => timeline(affair, diaries), [affair, diaries])
   const [limit, setLimit] = useState(TIMELINE_STEP)
-  const [editing, setEditing] = useState(false)
   const changes = affair.versions.filter((version) => version.progressChanged).length
   const status =
     affair.status === 'removed' ? '已移出' : affair.status === 'idle' ? '未开始' : '进行中'
   return (
-    <div className="diary-affairs" aria-label={`事务：${affair.name}`}>
-      <nav className="diary-affairs-crumb" aria-label="位置">
-        <button type="button" className="diary-link" onClick={back}>
-          事务
-        </button>
-        　›　{affair.group || '未分组'}　›　{plainText(affair.name)}
-      </nav>
-      <header className="diary-ledger-head">
-        <h2>{plainText(affair.name)}</h2>
+    <section className="diary-affairs-detail" aria-label={`事务：${plainText(affair.name)}`}>
+      <header className="diary-affairs-detail-head">
+        <h3>{plainText(affair.name)}</h3>
         <span className={`diary-affairs-chip ${affair.status}`}>{status}</span>
-        <span className="gap" />
-        {!editing && (
-          <button type="button" className="primary" onClick={() => setEditing(true)}>
-            更新今天的进展
-          </button>
-        )}
       </header>
       <p className="muted diary-affairs-meta">
-        {short(affair.firstSeen)} 首次出现在日记表格里 · 进展变过 {changes} 次 · 最近{' '}
-        {short(affair.lastChange)}
+        {groupLabel(affair.group)} · {short(affair.firstSeen)} 首次出现 · 进展变过 {changes} 次 ·
+        最近 {short(affair.lastChange)}
         {isStale(affair, today) && (
           <span className="warn"> · {daysBetween(affair.lastChange, today)} 天没动</span>
         )}
       </p>
-      {editing && (
-        <AffairEditor
-          affair={affair}
-          todayPath={todayPath}
-          close={() => setEditing(false)}
-          written={written}
-        />
-      )}
+      <TodayRow
+        affair={affair}
+        today={today}
+        todayDiary={diaries.find((diary) => diary.path === todayPath)}
+        todayPath={todayPath}
+        written={written}
+      />
+      <h4 className="diary-affairs-sub">
+        经过<span className="muted">这一行变过的日子，和当天提到它的打卡、待做、总结</span>
+      </h4>
       <ol className="diary-affairs-timeline" aria-label="进展记录">
         {nodes.slice(0, limit).map((node) => (
           <li key={node.path + node.kind} className={node.kind}>
@@ -466,41 +511,36 @@ function AffairDetail({
                   {node.version?.previous ? '重新出现' : '首次出现'}
                 </span>
               )}
-              {node.version?.source && (node.kind === 'appeared' || node.kind === 'changed') && (
-                <span
-                  className={`diary-affairs-chip source ${node.version.source}`}
-                  title={
-                    node.version.source === 'draft'
-                      ? '01:00 起草时改的，之后没人动过'
-                      : node.version.source === 'you'
-                        ? '起草之后，这一行是你改的'
-                        : '起草改了这一行，你之后又改了'
-                  }
-                >
-                  {(node.kind === 'appeared' ? ADDED_LABEL : SOURCE_LABEL)[node.version.source]}
-                </span>
+              {node.version && (node.kind === 'appeared' || node.kind === 'changed') && (
+                <SourceChip version={node.version} />
               )}
               {node.kind === 'same' && <span className="muted">表格这一行和前一篇一样</span>}
               {node.kind === 'missing' && <span className="muted">这一天的表格里没有这一行</span>}
             </div>
             {node.version && (node.kind === 'appeared' || node.kind === 'changed') && (
               <div className="txt">
-                <div>
-                  <i>进展</i>
-                  {node.version.previous && node.version.progressChanged ? (
-                    <Diff parts={diffText(node.version.previous.progress, node.version.progress)} />
-                  ) : (
-                    plainText(node.version.progress) || '—'
-                  )}
-                </div>
-                <div className="plan">
-                  <i>计划</i>
-                  {node.version.previous && node.version.planChanged ? (
-                    <Diff parts={diffText(node.version.previous.plan, node.version.plan)} />
-                  ) : (
-                    plainText(node.version.plan) || '—'
-                  )}
-                </div>
+                {(node.kind === 'appeared' || node.version.progressChanged) && (
+                  <div>
+                    <i>进展</i>
+                    {node.version.previous && node.version.progressChanged ? (
+                      <Diff
+                        parts={diffText(node.version.previous.progress, node.version.progress)}
+                      />
+                    ) : (
+                      plainText(node.version.progress) || '—'
+                    )}
+                  </div>
+                )}
+                {(node.kind === 'appeared' || node.version.planChanged) && (
+                  <div className="plan">
+                    <i>计划</i>
+                    {node.version.previous && node.version.planChanged ? (
+                      <Diff parts={diffText(node.version.previous.plan, node.version.plan)} />
+                    ) : (
+                      plainText(node.version.plan) || '—'
+                    )}
+                  </div>
+                )}
                 {node.version.drafted && (
                   <p className="drafted">
                     <span className="k">起草时写的</span>
@@ -528,7 +568,7 @@ function AffairDetail({
           </button>
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -539,92 +579,85 @@ interface Written {
   line: number
 }
 
-function AffairEditor({
+type Field = 'progress' | 'plan'
+
+/**
+ * Today's row, edited where it is shown: clicking a cell turns it into a text box; ⌘↩ writes
+ * only that row of today's diary after showing it before and after, Esc gives up.
+ */
+function TodayRow({
   affair,
+  today,
+  todayDiary,
   todayPath,
-  close,
   written,
 }: {
   affair: DiaryAffair
+  today: string
+  todayDiary?: AffairDiaryInput
   todayPath?: string
-  close: () => void
   written: () => void
 }): React.ReactElement {
-  const [content, setContent] = useState<string | null>(null)
-  const [progress, setProgress] = useState('')
-  const [plan, setPlan] = useState('')
+  const row = todayDiary
+    ? parseAffairsSection(todayDiary.content)?.rows.find(
+        (item) => affairKey(item.group, item.name) === affair.key,
+      )
+    : undefined
+  const base = {
+    progress: row?.progress ?? affair.latest.progress,
+    plan: row?.plan ?? affair.latest.plan,
+  }
+  const [editing, setEditing] = useState<Field[]>([])
+  const [values, setValues] = useState(base)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<Written | null>(null)
-  useEffect(() => {
-    if (!todayPath) return
-    let alive = true
-    void window.cclinkStudio.fs
-      .readFile(todayPath)
-      .then((result) => {
-        if (!alive) return
-        const text = result.encoding === 'utf-8' ? result.content : ''
-        const row = parseAffairsSection(text)?.rows.find(
-          (item) => affairKey(item.group, item.name) === affair.key,
-        )
-        setContent(text)
-        setProgress(row?.progress ?? affair.latest.progress)
-        setPlan(row?.plan ?? affair.latest.plan)
-      })
-      .catch((e) => alive && setError(String(e)))
-    return () => {
-      alive = false
-    }
-  }, [todayPath, affair.key, affair.latest])
-  if (!todayPath)
-    return (
-      <div className="diary-affairs-edit" role="group" aria-label="更新今天的进展">
-        <p>今天的日记还没生成。先生成今天的日记，再把进展写进去。</p>
-        <div className="bar">
-          <span className="gap" />
-          <button type="button" onClick={close}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => useDiaryNavigation.getState().setPage('今天')}
-          >
-            先生成今天的日记
-          </button>
-        </div>
-      </div>
-    )
-  const name = fileName(todayPath)
+  const boxes = useRef<Partial<Record<Field, HTMLTextAreaElement | null>>>({})
+  const name = todayPath ? fileName(todayPath) : ''
+  const todayVersion = affair.versions.find((version) => version.date === today)
   const preview =
-    content === null
-      ? null
-      : writeAffair(content, { group: affair.group, name: affair.name, progress, plan })
-  const unchanged = preview !== null && preview.content === content
-  const blocked = (): string => {
-    const session = editorSessionState(useEditorStore.getState().files, todayPath)
+    todayDiary && editing.length
+      ? writeAffair(todayDiary.content, { group: affair.group, name: affair.name, ...values })
+      : null
+  const changed = preview !== null && preview.content !== todayDiary?.content
+  const start = (field: Field): void => {
+    if (!todayPath || saving) return
+    if (!editing.length) setValues(base)
+    if (!editing.includes(field)) setEditing([...editing, field])
+    setDone(null)
+    setError('')
+    requestAnimationFrame(() => boxes.current[field]?.focus())
+  }
+  const cancel = (): void => {
+    setEditing([])
+    setValues(base)
+    setError('')
+  }
+  const blocked = (path: string): string => {
+    const session = editorSessionState(useEditorStore.getState().files, path)
     return session.dirty || session.conflict
-      ? `${name} 在编辑器里有未保存的修改，先保存再写入，避免覆盖你正在写的内容。`
+      ? `${fileName(path)} 在编辑器里有未保存的修改，先保存再写入，避免覆盖你正在写的内容。`
       : ''
   }
-  const reloadEditor = async (): Promise<void> => {
-    if (useEditorStore.getState().files[todayPath])
-      await useEditorStore.getState().checkExternalChange(todayPath)
+  const reloadEditor = async (path: string): Promise<void> => {
+    if (useEditorStore.getState().files[path])
+      await useEditorStore.getState().checkExternalChange(path)
   }
   const save = async (): Promise<void> => {
+    if (!todayPath || !changed || saving) return
     setError('')
-    const problem = blocked()
+    const problem = blocked(todayPath)
     if (problem) return setError(problem)
     setSaving(true)
     try {
-      // Read again right before writing: the diary may have changed since the form opened.
+      // Read again right before writing: the diary may have changed since it was shown.
       const result = await window.cclinkStudio.fs.readFile(todayPath)
       const current = result.encoding === 'utf-8' ? result.content : ''
-      const next = writeAffair(current, { group: affair.group, name: affair.name, progress, plan })
+      const next = writeAffair(current, { group: affair.group, name: affair.name, ...values })
       await window.cclinkStudio.fs.writeFile(todayPath, next.content)
-      await reloadEditor()
+      await reloadEditor(todayPath)
       setDone({ path: todayPath, before: current, after: next.content, line: next.line })
-      setContent(next.content)
+      setEditing([])
       written()
     } catch (e) {
       setError(`没写进去：${String(e)}`)
@@ -633,99 +666,150 @@ function AffairEditor({
     }
   }
   const undo = async (): Promise<void> => {
-    if (!done) return
+    if (!done || saving) return
     setError('')
-    const problem = blocked()
+    const problem = blocked(done.path)
     if (problem) return setError(problem)
     setSaving(true)
     try {
       const result = await window.cclinkStudio.fs.readFile(done.path)
       if ((result.encoding === 'utf-8' ? result.content : '') !== done.after)
-        throw new Error(`${name} 在写入后又改过，没有撤销；请在编辑器里手动改回`)
+        throw new Error(`${fileName(done.path)} 在写入后又改过，没有撤销；请在编辑器里手动改回`)
       await window.cclinkStudio.fs.writeFile(done.path, done.before)
-      await reloadEditor()
+      await reloadEditor(done.path)
       setDone(null)
-      setContent(done.before)
       written()
-      close()
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e))
     } finally {
       setSaving(false)
     }
   }
-  if (done)
+  const cell = (field: Field, label: string): React.ReactElement => {
+    const text = plainText(base[field])
+    if (editing.includes(field))
+      return (
+        <label className={`field ${field} editing`}>
+          <i>{label}</i>
+          <textarea
+            ref={(element) => {
+              boxes.current[field] = element
+            }}
+            aria-label={label}
+            rows={field === 'progress' ? 3 : 2}
+            value={values[field]}
+            onChange={(event) => setValues({ ...values, [field]: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                cancel()
+              } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault()
+                void save()
+              }
+            }}
+          />
+        </label>
+      )
+    const last = affair.versions.filter((version) => version.progressChanged).at(-1)
     return (
-      <div className="diary-affairs-edit done" role="status" aria-label="已写入今天的日记">
-        <p>
-          已写入 {name} 第 {done.line} 行。明天起草日记时会带上这一行。
+      <button
+        type="button"
+        className={`field ${field}`}
+        disabled={!todayPath}
+        title={todayPath ? `点击编辑${label}` : undefined}
+        aria-label={`${label}：${text || '—'}`}
+        onClick={() => start(field)}
+      >
+        <i>{label}</i>
+        <span className="v">
+          {/* Highlight what the last change added, while the row still reads as it did then. */}
+          {field === 'progress' &&
+          last?.previous &&
+          affair.status !== 'removed' &&
+          plainText(base.progress) === plainText(affair.latest.progress) ? (
+            <Diff parts={diffText(last.previous.progress, base.progress)} added />
+          ) : (
+            text || '—'
+          )}
+        </span>
+        {todayPath && <span className="pen">✎ 点击编辑</span>}
+      </button>
+    )
+  }
+  return (
+    <div className="diary-affairs-today">
+      <div className="diary-affairs-today-head">
+        <span>
+          今天的进展
+          {todayVersion && (todayVersion.progressChanged || todayVersion.planChanged) && (
+            <SourceChip version={todayVersion} />
+          )}
+        </span>
+        <span className="muted">
+          {editing.length
+            ? '⌘↩ 写入　Esc 放弃'
+            : todayPath
+              ? row
+                ? '点文字直接改，改的是今天日记里这一行'
+                : '今天的表格里还没有这一行，写入时会补上'
+              : ''}
+        </span>
+      </div>
+      <div className="diary-affairs-card" role="group" aria-label="今天这一行">
+        {cell('progress', '进展')}
+        {cell('plan', '计划')}
+        {editing.length > 0 && (
+          <div className="foot">
+            {changed && preview && (
+              <div className="diary-affairs-diff" aria-label="将改动">
+                <div className="h">
+                  {preview.before
+                    ? `将改动 ${name} 第 ${preview.line} 行（只改这一行的进展和计划）`
+                    : `今天的日记里还没有这一行，将加在第 ${preview.line} 行`}
+                </div>
+                {preview.before && <div className="l m">- {preview.before}</div>}
+                <div className="l p">+ {preview.after}</div>
+              </div>
+            )}
+            <div className="bar">
+              {changed && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={saving}
+                  onClick={() => void save()}
+                >
+                  {saving ? '正在写入…' : '写入今天日记'}
+                </button>
+              )}
+              <button type="button" onClick={cancel}>
+                放弃
+              </button>
+              <span className="muted">
+                {changed ? '写入后可撤销' : '和今天日记里的一样，没有要写的'}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+      {!todayPath && (
+        <p className="diary-affairs-today-missing">
+          <span className="muted">今天的日记还没生成，生成后才能在这里改。</span>
+          <button type="button" onClick={() => useDiaryNavigation.getState().setPage('今天')}>
+            先生成今天的日记
+          </button>
         </p>
-        <div className="bar">
-          <span className="gap" />
+      )}
+      {done && (
+        <p className="diary-affairs-written" role="status">
+          ✓ 已写入 {fileName(done.path)} 第 {done.line} 行
           <button type="button" disabled={saving} onClick={() => void undo()}>
             撤销这次写入
           </button>
-          <button type="button" className="primary" onClick={close}>
-            完成
-          </button>
-        </div>
-        {error && <p role="alert">{error}</p>}
-      </div>
-    )
-  return (
-    <form
-      className="diary-affairs-edit"
-      aria-label="更新今天的进展"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (!saving && preview && !unchanged) void save()
-      }}
-    >
-      <p className="muted">
-        写入 {name} › 项目进度与计划 › {affair.group || '未分组'}
-      </p>
-      <label>
-        <span>进展记录</span>
-        <textarea
-          rows={3}
-          value={progress}
-          disabled={content === null}
-          onChange={(event) => setProgress(event.target.value)}
-        />
-      </label>
-      <label>
-        <span>计划</span>
-        <textarea
-          rows={2}
-          value={plan}
-          disabled={content === null}
-          onChange={(event) => setPlan(event.target.value)}
-        />
-      </label>
-      {preview && !unchanged && (
-        <div className="diary-affairs-diff" aria-label="将改动">
-          <div className="h">
-            {preview.before
-              ? `将改动 ${name} 第 ${preview.line} 行（只改这一行的进展和计划）`
-              : `今天的日记里还没有这一行，将加在第 ${preview.line} 行`}
-          </div>
-          {preview.before && <div className="l m">- {preview.before}</div>}
-          <div className="l p">+ {preview.after}</div>
-        </div>
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
-      <div className="bar">
-        <span className="muted">
-          {unchanged ? '和今天日记里的一样，没有要写的' : '写入后可撤销'}
-        </span>
-        <span className="gap" />
-        <button type="button" onClick={close}>
-          取消
-        </button>
-        <button type="submit" className="primary" disabled={saving || !preview || unchanged}>
-          {saving ? '正在写入…' : '写入日记'}
-        </button>
-      </div>
-    </form>
+    </div>
   )
 }

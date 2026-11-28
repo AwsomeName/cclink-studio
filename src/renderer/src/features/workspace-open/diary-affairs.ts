@@ -551,3 +551,19 @@ export function writeAffair(content: string, edit: AffairEdit): AffairWrite {
     line: prefix + block.length,
   }
 }
+
+/**
+ * What the last 进展 change added, for the list's second line; null when it only removed words,
+ * the item has no earlier version to compare with, or it is no longer in the table.
+ */
+export function latestAddition(affair: DiaryAffair): string | null {
+  if (affair.status === 'removed') return null
+  const change = affair.versions.filter((version) => version.progressChanged).at(-1)
+  if (!change?.previous) return null
+  const added = diffText(change.previous.progress, affair.latest.progress)
+    .filter((part) => part.kind === 'add')
+    .map((part) => plainText(part.text))
+    .join(' ')
+    .trim()
+  return added || null
+}

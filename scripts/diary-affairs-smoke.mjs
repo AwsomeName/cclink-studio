@@ -1,4 +1,4 @@
-// Real Electron: My Space 事务 page (docs/design/my-space-affairs-2026-11-27/mockup-v2.html).
+// Real Electron: My Space 事务 page (docs/design/my-space-affairs-2026-11-27/mockup-v3.html).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-affairs-smoke.mjs
 import assert from 'node:assert/strict'
@@ -150,25 +150,36 @@ try {
   const original = await readFile(todayFile, 'utf8')
   const bar = page.getByRole('group', { name: '项目功能' })
 
-  // Overview: today's table, grouped as in the diary, with when each row last changed.
+  // One group at a time; each item takes two lines: name + age, then what last changed.
   await bar.getByRole('button', { name: '事务', exact: true }).click()
   const view = page.locator('.diary-affairs')
-  await view.getByText('4/4 篇日记有此节', { exact: false }).waitFor()
-  const speaker = view.getByRole('button', { name: /硬件—喇叭/ })
+  const tabs = view.getByRole('tablist', { name: '分组' })
+  await tabs.getByRole('tab', { name: /眼镜项目/ }).waitFor()
+  await tabs.getByRole('tab', { name: /其他项目/ }).waitFor()
+  const glasses = view.getByRole('region', { name: '眼镜项目的事项' })
+  const speaker = glasses.getByRole('button', { name: /硬件—喇叭/ })
   await speaker.waitFor()
   assert.match(await speaker.innerText(), /1 天前/)
-  assert.equal(await speaker.locator('ins').innerText(), '已采购，一批已到。')
-  assert.match(await view.getByRole('button', { name: /硬件-PCB/ }).innerText(), /9 天没动/)
-  assert.match(await view.getByRole('button', { name: /硬件—戒指/ }).innerText(), /未开始/)
-  await view.getByText('今日待做 2 条，已勾 1').waitFor()
+  assert.equal(await speaker.locator('.line').innerText(), '+ 已采购，一批已到。')
+  assert.match(await glasses.getByRole('button', { name: /硬件-PCB/ }).innerText(), /9 天没动/)
+  // Stalled items come last; not-started ones are folded at the bottom.
+  assert.match(await glasses.locator('.diary-affairs-row').last().innerText(), /硬件-PCB/)
+  assert.equal(await glasses.locator('.diary-affairs-row', { hasText: '硬件—戒指' }).count(), 0)
+  await glasses.getByRole('button', { name: /未开始 1/ }).waitFor()
+  await glasses.getByText('今日待做 2 条，已勾 1').waitFor()
+  // The first item is open on the right without a click.
+  const detail = view.locator('.diary-affairs-detail')
+  await detail.getByRole('heading', { name: '硬件—喇叭' }).waitFor()
   await page.screenshot({ path: join(shots, 'overview.png') })
-  await view.getByRole('button', { name: /超过 7 天没动 1/ }).click()
-  assert.equal(await view.locator('.diary-affairs-row').count(), 1)
-  await view.getByRole('button', { name: /全部/ }).click()
+  await glasses.getByRole('button', { name: /超过 7 天没动 1/ }).click()
+  assert.equal(await glasses.locator('.diary-affairs-row').count(), 1)
+  await glasses.getByRole('button', { name: /进行中 3/ }).click()
+  await glasses.getByRole('button', { name: /未开始 1/ }).click()
+  await glasses.locator('.diary-affairs-row', { hasText: '硬件—戒指' }).waitFor()
 
   // Detail: how the row changed day by day, plus today's 打卡 that mentions it.
   await speaker.click()
-  const list = view.getByRole('list', { name: '进展记录' })
+  const list = detail.getByRole('list', { name: '进展记录' })
   await list.getByText('首次出现').waitFor()
   await list.getByText('表格这一行和前一篇一样').waitFor()
   await list.getByText('【12:11】喇叭到了，16 点之后测试。').waitFor()
@@ -183,30 +194,35 @@ try {
   await page.screenshot({ path: join(shots, 'detail.png') })
 
   // Rows the draft changed alone, and rows you added, are told apart too.
-  await view.getByRole('navigation', { name: '位置' }).getByRole('button', { name: '事务' }).click()
-  await view.getByRole('button', { name: /机器人/ }).click()
+  await tabs.getByRole('tab', { name: /其他项目/ }).click()
+  await view
+    .getByRole('region', { name: '其他项目的事项' })
+    .getByRole('button', { name: /机器人/ })
+    .click()
   await list
     .locator('li', { hasText: `日记 ${d1.md}` })
     .getByText('起草更新')
     .waitFor()
-  await view.getByRole('navigation', { name: '位置' }).getByRole('button', { name: '事务' }).click()
-  await view.getByRole('button', { name: /硬件—镜腿/ }).click()
+  await tabs.getByRole('tab', { name: /眼镜项目/ }).click()
+  await glasses.getByRole('button', { name: /硬件—镜腿/ }).click()
   await list
     .locator('li', { hasText: `日记 ${d1.md}` })
     .getByText('你加的')
     .waitFor()
   await page.screenshot({ path: join(shots, 'source-you.png') })
-  await view.getByRole('navigation', { name: '位置' }).getByRole('button', { name: '事务' }).click()
   await speaker.click()
+  await detail.getByRole('heading', { name: '硬件—喇叭' }).waitFor()
 
-  // Write back: only that row of today's diary changes; undo restores the file.
-  await view.getByRole('button', { name: '更新今天的进展' }).click()
-  const form = view.getByRole('form', { name: '更新今天的进展' })
-  await form.getByRole('textbox').first().fill('现有两种喇叭。已采购，两批都已到货，晚上逐板试听。')
-  await form.getByText(`将改动 ${d0.md}_${d0.wd}.md 第`).waitFor()
+  // Click the cell to edit it in place: only that row of today's diary changes; undo restores it.
+  const card = detail.getByRole('group', { name: '今天这一行' })
+  await card.getByRole('button', { name: /^进展：/ }).click()
+  await card
+    .getByRole('textbox', { name: '进展' })
+    .fill('现有两种喇叭。已采购，两批都已到货，晚上逐板试听。')
+  await card.getByText(`将改动 ${d0.md}_${d0.wd}.md 第`).waitFor()
   await page.screenshot({ path: join(shots, 'write.png') })
-  await form.getByRole('button', { name: '写入日记' }).click()
-  await view.getByText(`已写入 ${d0.md}_${d0.wd}.md 第`).waitFor()
+  await card.getByRole('button', { name: '写入今天日记' }).click()
+  await detail.getByText(`已写入 ${d0.md}_${d0.wd}.md 第`).waitFor()
   const written = await readFile(todayFile, 'utf8')
   const row = '| 硬件—喇叭 | 现有两种喇叭。已采购，两批都已到货，晚上逐板试听。 | 到货后统一对比 |'
   assert(written.includes(row), written)
@@ -214,17 +230,23 @@ try {
     written.replace(row, '| 硬件—喇叭 | 现有两种喇叭。已采购，一批已到。 | 到货后统一对比 |'),
     original,
   )
-  // The timeline now shows today's change.
+  // The list and the timeline now show today's change.
   await list.locator('ins', { hasText: '两批都已到货，晚上逐板试听。' }).waitFor()
-  await view.getByRole('button', { name: '撤销这次写入' }).click()
+  await glasses.getByText('+ 两批都已到货，晚上逐板试听。').waitFor()
+  await detail.getByRole('button', { name: '撤销这次写入' }).click()
   await list.getByText('表格这一行和前一篇一样').waitFor()
   assert.equal(await readFile(todayFile, 'utf8'), original)
 
-  // Write again and see it in today's diary in the editor.
-  await view.getByRole('button', { name: '更新今天的进展' }).click()
-  await form.getByRole('textbox').nth(1).fill('逐板试听，再换型号复核。')
-  await form.getByRole('button', { name: '写入日记' }).click()
-  await view.getByRole('button', { name: '完成' }).click()
+  // Esc gives up without writing; ⌘↩ writes.
+  await card.getByRole('button', { name: /^计划：/ }).click()
+  await card.getByRole('textbox', { name: '计划' }).fill('不该写进去')
+  await card.getByRole('textbox', { name: '计划' }).press('Escape')
+  assert.equal(await card.getByRole('textbox').count(), 0)
+  assert.equal(await readFile(todayFile, 'utf8'), original)
+  await card.getByRole('button', { name: /^计划：/ }).click()
+  await card.getByRole('textbox', { name: '计划' }).fill('逐板试听，再换型号复核。')
+  await card.getByRole('textbox', { name: '计划' }).press('Meta+Enter')
+  await detail.getByText(`已写入 ${d0.md}_${d0.wd}.md 第`).waitFor()
   assert((await readFile(todayFile, 'utf8')).includes('| 逐板试听，再换型号复核。 |'))
   await bar.getByRole('button', { name: '今天', exact: true }).click()
   await page.getByText('逐板试听，再换型号复核。').first().waitFor()

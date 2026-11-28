@@ -7,6 +7,7 @@ import {
   findMentions,
   groupTodos,
   isStale,
+  latestAddition,
   notStarted,
   parseAffairsSection,
   summarizeAffairs,
@@ -147,6 +148,12 @@ describe('summarizeAffairs', () => {
     expect(account.missingDates).toEqual(['2026-11-26'])
     // Removed items come after the newest diary's rows.
     expect(summary.affairs.at(-1)?.name).toBe('统一账号')
+  })
+
+  it('gives what the last progress change added', () => {
+    expect(latestAddition(byName('喇叭'))).toBe('已采购。')
+    expect(latestAddition(byName('戒指'))).toBeNull()
+    expect(latestAddition(byName('统一账号'))).toBeNull()
   })
 
   it('stalls only items in progress', () => {
