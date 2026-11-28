@@ -1,4 +1,4 @@
-// Real Electron: My Space 文件 opens below the navigation, positions on today's diary, offers
+// Real Electron: My Space 文件 folds the navigation away and takes the whole column, positions on today's diary, offers
 // quick entries, marks uncommitted files and asks before a rename that unrecognizes a diary.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -58,14 +58,22 @@ try {
     .getByRole('button', { name: '文件' })
     .first()
     .click()
-  // Navigation stays; the tree opens below it.
+  // The project strip names 我的空间, so the navigation has no second 我的空间 heading.
+  // Opening 文件 folds the navigation away; 收起文件 brings it back (file-view.md).
   await page.locator('.diary-inline-files').waitFor()
-  await page
-    .locator('.diary-inline-files')
-    .getByRole('button', { name: '今天', exact: true })
-    .first()
-    .waitFor()
+  const inline = page.locator('.diary-inline-files')
+  assert.equal(await inline.getByRole('button', { name: '今天', exact: true }).count(), 0)
   assert.equal(await page.getByText('项目导航').count(), 0)
+  await inline.getByRole('button', { name: '收起文件' }).click()
+  const nav = page.locator('.workspace-sidebar-shell .activity-bar')
+  await nav.getByRole('button', { name: '今天', exact: true }).waitFor()
+  assert.equal(await page.locator('.diary-inline-files').count(), 0)
+  assert(
+    !(await nav.locator('.activity-bar-group-label').allTextContents()).includes('我的空间'),
+    'duplicate 我的空间 heading',
+  )
+  await nav.getByRole('button', { name: '文件' }).first().click()
+  await page.locator('.diary-inline-files').waitFor()
   await page.locator('.file-tree-item.selected').filter({ hasText: todayName }).waitFor()
   await page
     .locator('.file-tree-item')
