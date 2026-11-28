@@ -117,6 +117,7 @@ export interface CCLinkStudioAPI {
       revision: number,
     ) => Promise<import('../shared/owner/affair').Affair>
     confirm: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    amend: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     upgrade: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     retry: (id: string) => Promise<import('../shared/owner/affair').Affair>
     reveal: (id: string) => Promise<void>

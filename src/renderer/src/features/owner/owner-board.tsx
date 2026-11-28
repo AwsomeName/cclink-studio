@@ -1,7 +1,9 @@
 import type { Affair } from './affair'
 import { authorization, STATE_LABEL, TIER_HINT, TIER_LABEL, type AffairStep } from './affair-plan'
 import { sessionStatus, statusChips } from './owner-status'
+import { addedSources } from '@shared/owner/amendment'
 import {
+  sourceLabel,
   citationCounts,
   decisionWorker,
   pendingSkips,
@@ -455,7 +457,7 @@ export function SkippedCard({
   const r = a.research!
   const skips = r.skips ?? []
   const open = skips.filter((k) => k.status !== 'read' && k.status !== 'declined')
-  if (!open.length && r.phase !== 'decide') return null
+  if (!open.length && (r.phase !== 'decide' || r.block || r.proposal)) return null
   const held = pendingSkips(r).filter((k) => k.required)
   const why = (k: (typeof skips)[number]) =>
     (k.why === 'timeout' ? '60 秒无回应，已跳过' : '你拒绝了，已跳过') +
@@ -515,6 +517,111 @@ export function SkippedCard({
           草稿已核对 {r.draft.items.length} 条引文，不是交付物；必需步骤补查完成后才交付。
         </small>
       )}
+    </div>
+  )
+}
+
+const STATE_TEXT = {
+  ok: ['done', '已有证据'],
+  part: ['wait', '部分'],
+  miss: ['skip', '缺证据'],
+} as const
+/**
+ * Why Owner stopped short of delivery: each agreed outcome with its evidence state, then what is
+ * missing and why the agreed sources cannot reach it. The choice itself is in the officer panel.
+ */
+export function BlockCard({ a }: { a: Affair }) {
+  const r = a.research!
+  const b = r.block
+  if (!b || r.phase !== 'decide') return null
+  const outcomes = r.plan?.outcomes ?? []
+  return (
+    <div className="own-card amber" data-owner-block={b.kind}>
+      <h3>
+        {b.kind === 'rounds' ? '派工轮次已用完 · 未交付' : '约定的来源不够 · 未交付'}
+        <small>已核实的 {r.docs.length} 份原文保持有效，无论怎么选都不重做</small>
+      </h3>
+      <p>{b.reason}</p>
+      {b.outcomes.length > 0 && (
+        <table className="own-sess" data-owner-block-outcomes>
+          <tbody>
+            {b.outcomes.map((o) => {
+              const [tone, label] = STATE_TEXT[o.state]
+              const agreed = outcomes[o.index - 1]
+              return (
+                <tr key={o.index}>
+                  <td>
+                    <span className={'own-st ' + tone}>{label}</span>
+                  </td>
+                  <td>
+                    {agreed?.text ?? '第 ' + o.index + ' 项结果'}
+                    {agreed && (
+                      <span className={'own-tool' + (agreed.required ? ' required' : '')}>
+                        {agreed.required ? '必需' : '可选'}
+                      </span>
+                    )}
+                    <small>{o.why}</small>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      )}
+      <h4>还缺什么</h4>
+      <table className="own-sess" data-owner-block-gaps>
+        <tbody>
+          {b.gaps.map((g, i) => (
+            <tr key={i}>
+              <td>
+                <span className={'own-tool' + (g.required ? ' required' : '')}>
+                  {g.required ? '必需' : '可选'}
+                </span>
+              </td>
+              <td>
+                {g.text}
+                <small>{g.why}</small>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** The pending revision, shown as a difference from the agreement in force. */
+export function ProposalDiff({ a }: { a: Affair }) {
+  const r = a.research!
+  const p = r.proposal
+  if (!p || !r.plan) return null
+  const added = addedSources(r.plan, p.plan).map((k) =>
+    k === 'web' ? '公开网页 · 最多 ' + p.plan.web!.limit + ' 次' : sourceLabel(p.plan, k),
+  )
+  const kept = planSources(r.plan).map((k) => sourceLabel(r.plan, k))
+  const rows: [string, string, string][] = []
+  if (p.plan.scope !== r.plan.scope) rows.push(['范围', r.plan.scope, p.plan.scope])
+  if (p.plan.output !== r.plan.output) rows.push(['交付与验收', r.plan.output, p.plan.output])
+  const outcomes = (o?: { text: string; required: boolean }[]) =>
+    (o ?? []).map((x) => (x.required ? '必需 · ' : '可选 · ') + x.text).join('\n')
+  if (outcomes(p.plan.outcomes) !== outcomes(r.plan.outcomes))
+    rows.push(['交付结果', outcomes(r.plan.outcomes), outcomes(p.plan.outcomes)])
+  return (
+    <div className="own-diff" data-owner-proposal={p.kind}>
+      <div className="keep">来源（保留）：{kept.join('、')}</div>
+      {added.map((x) => (
+        <div key={x} className="add">
+          + 来源：{x}
+        </div>
+      ))}
+      {rows.map(([k, from, to]) => (
+        <div key={k} className="change">
+          <b>{k}</b>
+          <s>{from}</s>
+          <span>{to}</span>
+        </div>
+      ))}
+      {!rows.length && <div className="keep">范围与交付结果：不变</div>}
     </div>
   )
 }

@@ -16,7 +16,7 @@ export function configurationDocument(a: AffairRecord, path: string, revision: n
   return (
     [
       documentHeader('owner-configuration', a.id, revision, '事务配置'),
-      '## ' + (a.confirmed ? '已确认的约定 · v1' : '待确认草案'),
+      '## ' + (a.confirmed ? '已确认的约定 · v' + (1 + (r.amendments?.length ?? 0)) : '待确认草案'),
       a.goal,
       '## 范围',
       r.plan?.scope ?? '等待 Owner 提出范围。',
@@ -35,6 +35,23 @@ export function configurationDocument(a: AffairRecord, path: string, revision: n
           : '不联网。'),
       '## 时间安排',
       r.plan?.timing ?? '未单独约定截止时间或投入上限。',
+      ...(r.amendments?.length
+        ? [
+            '## 约定修订',
+            r.amendments
+              .map(
+                (m, i) =>
+                  '- v' + (i + 2) + ' · ' + new Date(m.at).toISOString() + ' · 你确认 · ' + m.text,
+              )
+              .join('\n'),
+          ]
+        : []),
+      ...(r.proposal
+        ? [
+            '## 待确认的修订',
+            (r.proposal.kind === 'goal' ? '调整目标：' : '扩大来源：') + r.proposal.why,
+          ]
+        : []),
       '## 实际保存位置',
       path,
     ].join('\n\n') + '\n'
@@ -65,6 +82,14 @@ export function documentHeader(kind: string, id: string, revision: number, title
 function dispatchState(r: Research, confirmed: boolean, issue: string) {
   if (r.phase === 'error')
     return ['需要处理', issue || '上一步未完成。', '处理原因后，从本事务恢复。']
+  if (r.phase === 'decide' && r.block)
+    return [
+      'Owner · 已停下，等你决定',
+      r.block.reason,
+      r.proposal
+        ? '你确认修订后的约定后，Owner 只补缺口；已核实的原文和核对结论不重做。'
+        : '你可以扩大来源、先交付已核实部分，或改目标；照原来源重跑不会得到新证据。',
+    ]
   if (!confirmed)
     return [
       '尚未派工',

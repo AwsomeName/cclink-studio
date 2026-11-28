@@ -19,7 +19,7 @@ export const GROUPS = [
     waits: false,
     states: ['进行中', '待交办', '核对执行状态', '待整理'],
   },
-  { key: 'done', label: '已交付', waits: false, states: ['已交付'] },
+  { key: 'done', label: '已交付', waits: false, states: ['已交付', '已交付 · 有缺口'] },
 ] as const
 export type GroupKey = (typeof GROUPS)[number]['key']
 export const groupOf = (a: Affair, active: boolean): GroupKey => {
@@ -122,8 +122,12 @@ export function statusChips(a: Affair, active: boolean, workerLoading: boolean) 
                 : '派工',
             checking: last ? '核对证据' : '准备派工',
             writing: '写入交付物',
-            decide: '等你决定跳过的步骤',
-            done: '无后续派工',
+            decide: r.proposal
+              ? '等你确认约定修订'
+              : r.block
+                ? '来源不够，等你决定'
+                : '等你决定跳过的步骤',
+            done: r.proposal ? '等你确认约定修订' : '无后续派工',
             error: '已停下',
           } as const
         )[r.phase]

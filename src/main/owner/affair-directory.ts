@@ -16,6 +16,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
 import { affair, type Affair, type AffairRecord } from '../../shared/owner/affair'
 import { evidenceSources } from '../../shared/owner/research'
+import { applyAmendment, proposalProblem } from '../../shared/owner/amendment'
 import { additions, directoryFiles, shortName } from './directory-files'
 
 import { configurationFile, scheduleFile } from './affair-documents'
@@ -33,7 +34,7 @@ const intentSchema = z.object({
   revision: z.number().int().positive(),
   record: affair,
   error: z.string().optional(),
-  action: z.enum(['update', 'confirm']).optional(),
+  action: z.enum(['update', 'confirm', 'amend']).optional(),
 })
 type Intent = z.infer<typeof intentSchema>
 const pendingError = (e: unknown) => '文件待保存：' + (e instanceof Error ? e.message : String(e))
@@ -49,17 +50,29 @@ async function regular(path: string) {
     await handle.close()
   }
 }
-function validateUpdate(a: AffairRecord, before?: AffairRecord, confirm = false) {
+type Mode = 'update' | 'confirm' | 'amend'
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+function validateUpdate(a: AffairRecord, before?: AffairRecord, mode: Mode = 'update') {
   const r = a.research!
-  if (a.confirmed !== (before?.confirmed || confirm || false))
+  const prev = before?.research
+  if (a.confirmed !== (before?.confirmed || mode === 'confirm' || false))
     throw Error('需先确认当前版本的范围和交付物')
-  if (
-    a.confirmed &&
-    (!r.plan ||
-      JSON.stringify(r.plan) !== JSON.stringify(before?.research?.plan) ||
-      a.goal !== before?.goal)
-  )
-    throw Error('已确认的调研约定不能由普通更新改写')
+  if (mode === 'amend') {
+    // Only the revision the user confirmed may replace the plan, and it is recorded once.
+    if (!before?.confirmed || !prev || proposalProblem(prev) || a.goal !== before.goal)
+      throw Error('没有可确认的约定修订')
+    if (
+      r.proposal ||
+      !same(r.plan, prev.proposal!.plan) ||
+      (r.amendments?.length ?? 0) !== Math.min(20, (prev.amendments?.length ?? 0) + 1)
+    )
+      throw Error('约定修订与待确认的内容不一致')
+  } else {
+    if (a.confirmed && (!r.plan || !same(r.plan, prev?.plan) || a.goal !== before?.goal))
+      throw Error('已确认的调研约定不能由普通更新改写')
+    if (!same(r.amendments, prev?.amendments) || !same(r.superseded, prev?.superseded))
+      throw Error('约定修订记录只能由确认修订写入')
+  }
   if (
     !a.confirmed &&
     (r.docs.length ||
@@ -260,7 +273,13 @@ export class AffairDirectoryService {
           record.research?.phase === 'checking' &&
           record.research.chat.at(-1)?.who === '你' &&
           record.research.chat.at(-1)?.text === '确认目标和交付物，开始调研。'
-        validateUpdate(record, j.record, intent.action === 'confirm' || legacyConfirmation)
+        validateUpdate(
+          record,
+          j.record,
+          intent.action === 'confirm' || legacyConfirmation
+            ? 'confirm'
+            : (intent.action ?? 'update'),
+        )
         j = this.journal(record, j)
         const body = JSON.stringify(j)
         if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
@@ -346,6 +365,21 @@ export class AffairDirectoryService {
       r.phase = 'checking'
       r.chat = [...r.chat, { who: '你' as const, text: '确认目标和交付物，开始调研。' }].slice(-100)
       return this.stage(path, { revision, record, action: 'confirm' })
+    })
+  }
+  /** The user confirms the revised agreement waiting on the record; evidence already read stays. */
+  amend(id: string, revision: number) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (j.revision !== revision || j.pending || (await this.intent(id)))
+        throw Error('约定版本已变化，请重新查看并确认')
+      const record = structuredClone(j.record)
+      if (!record.confirmed || !record.research) throw Error('没有可确认的约定修订')
+      record.updated = Date.now()
+      applyAmendment(record.research, record.updated)
+      record.issue = ''
+      return this.stage(path, { revision, record, action: 'amend' })
     })
   }
   retry(id: string) {

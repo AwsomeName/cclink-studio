@@ -23,9 +23,13 @@ import {
   pendingSkips,
   planSources,
   sourceLabel,
+  blockSchema,
+  gapSchema,
+  type Block,
   type Plan,
   type Research,
 } from './research-model'
+import { applyAmendment, proposalProblem, revisable } from '@shared/owner/amendment'
 import type { Affair } from './affair'
 import { OWNER_WEB_EXTRA, type OwnerWebHit } from '@shared/ipc/owner-web'
 import { DEFAULT_WEB_LIMIT } from '@shared/ipc/owner-preferences'
@@ -275,7 +279,10 @@ export async function askOwner(id: string, text: string, retryId?: string) {
 }
 export async function discuss(id: string, text: string) {
   if (!text.trim()) return
-  if (current(id)?.confirmed) return askOwner(id, text)
+  const known = current(id)
+  if (known?.confirmed && known.research && revisable(known.research))
+    return reviseAgreement(id, text)
+  if (known?.confirmed) return askOwner(id, text)
   await work(id, async () => {
     const a = await change(id, (r, a) => {
       a.issue = ''
@@ -719,6 +726,62 @@ async function collect(a: Affair, order: Instruction, prior?: Decision) {
     })
   }
 }
+const blockFormat =
+  ' 约定的来源确实查不到必需结果的证据、照原来源再查也不会有新证据时，返回 {action:"blocked",reason:"两三句话：已核实了什么、还缺什么、为什么现有来源补不上",outcomes:[{index:"约定 outcomes 的序号，从 1 开始",state:"ok|part|miss",why:"依据或缺什么，一句话"}],gaps:[{text:"缺口，一句话",why:"为什么现有来源补不上",required:"是否必需结果，布尔值"}],proposal:{repos:["建议增加的 GitHub 仓库，可空"],folders:["建议增加的已授权本地目录 key（见 localFolders），可空"],web:"是否建议增加公开网页，布尔值",why:"为什么这些来源能补上缺口"}}。outcomes 对约定的每一项结果各给一条；gaps 至少有一项必需结果，没有必需缺口就应交付。没有合适的来源可建议时省略 proposal。Studio 会把这些交给用户决定：扩大来源、先交付已核实部分或改目标；不要自行降级必需结果。'
+const partialFormat =
+  ' 用户已选择先交付已核实部分：这一轮必须返回 deliver，items 只用已核实的证据；另附 gaps:[{text:"未完成的约定结果",why:"为什么没完成",required:"是否必需结果，布尔值"}]，conclusion 开头先写明这些未完成项，不能把它们写成已完成。'
+const blockReply = blockSchema.omit({ at: true, kind: true })
+/** Owner's stop must say, per agreed outcome, what is settled and what the sources cannot reach. */
+function parseBlock(
+  state: Research,
+  out: Record<string, unknown>,
+  kind: Block['kind'],
+  grants: FolderGrant[],
+): Block | string {
+  const raw = out.proposal as Record<string, unknown> | undefined
+  const got = blockReply.safeParse({
+    reason: out.reason,
+    outcomes: out.outcomes ?? [],
+    gaps: out.gaps,
+    proposal:
+      raw && typeof raw === 'object'
+        ? {
+            repos: raw.repos ?? [],
+            folders: Array.isArray(raw.folders)
+              ? raw.folders.map((f) => String(f).toLowerCase())
+              : [],
+            web: raw.web === true || raw.web === 'true',
+            why: raw.why,
+          }
+        : undefined,
+  })
+  if (!got.success) return '停下时必须给出结构化判断：' + blockFormat
+  const count = state.plan?.outcomes?.length ?? 0
+  const indexes = got.data.outcomes.map((o) => o.index)
+  if (
+    count &&
+    (indexes.length !== count || new Set(indexes).size !== count || indexes.some((i) => i > count))
+  )
+    return 'outcomes 必须对约定的每一项结果各给一条判断，index 从 1 到 ' + count
+  if (!got.data.gaps.some((g) => g.required)) return '缺口里没有必需结果时应当交付，而不是停下'
+  const known = planSources(state.plan).map((k) => k.toLowerCase())
+  const p = got.data.proposal
+  const proposal = p && {
+    ...p,
+    repos: p.repos.filter((x) => !known.includes(x.toLowerCase())),
+    folders: p.folders.filter((x) => !known.includes(x) && grants.some((g) => g.key === x)),
+    web: p.web && !state.plan?.web,
+  }
+  return {
+    ...got.data,
+    kind,
+    proposal:
+      proposal && (proposal.repos.length || proposal.folders.length || proposal.web)
+        ? proposal
+        : undefined,
+    at: Date.now(),
+  }
+}
 const lookupFormat =
   '取证返回 {action:"read",reason:"用中文说明已有证据、还差哪项证据、为什么查它",requests:[{repo:"计划中的原样仓库名或本地目录 key",terms:["用于匹配文件路径的关键词"]}],worker:{use:"已有执行会话的字母"} 或 {new:"新会话负责什么，一句话"},workerReason:"为什么续用或新开",ask:"本步问题",deliverable:"要交回什么",doneWhen:"怎样算完成，可逐项核对"}。terms 为空数组表示读项目根 README；对本地目录表示列出全部文件。多个 terms 按命中数量排序，使用具体的文件或模块名；本地文件名可用中文。' +
   '分配执行会话：本步依赖某个会话已读到的内容或结论（例如沿它读过的文档继续追源码）时续用该会话；本步与已有会话的工作互不依赖（例如另一个项目、另一类问题）时新开会话，不把无关上下文堆进同一个会话。workers 列出已有会话及各自负责什么。' +
@@ -782,7 +845,7 @@ async function finishCollection(id: string) {
   })
 }
 
-export async function research(id: string, reassign = false) {
+export async function research(id: string, reassign = false, partial = false) {
   const initial = current(id)
   if (!initial?.confirmed || !initial.research || initial.directory?.error) return
   await work(id, async () => {
@@ -836,9 +899,11 @@ export async function research(id: string, reassign = false) {
       )
     })
     await restoreSourceLines(a)
+    const grants = await grantedFolders(id)
     let correction = ''
     let rounds = 0
     let invalid = 0
+    let exhausted = false
     for (;;) {
       const state = current(id)!.research!
       const out = await run(
@@ -847,7 +912,9 @@ export async function research(id: string, reassign = false) {
         '你是本事务 Owner。依据目标和约定的交付物，自行判断下一步，逐项核对原始资料，只把给定文本当证据。按信息依赖分批：若后续要查哪个细节取决于对现有材料的判断，先查清前一个问题，看过证据再派下一项委托。可以一次并查独立的问题。概览或目录不能证明具体实现、实跑结果或输出等；需要时派执行会话定向查官方仓库的文档、示例或源码。不要因只是重述同一证据而反复检索。' +
           sourcesPrompt(state.plan!) +
           lookupFormat +
-          ' 若本次目标已充分得到支持，返回 {action:"deliver",reason:"逐项解释哪些出处解决了什么问题，注明判断边界",conclusion:"按约定样式写成可直接阅读的中文 Markdown 成品",items:[{repo:"原样仓库名或本地目录 key",url:"实际证据的完整原样URL，行号由系统按引文定位",finding:"该来源支持的具体结论",quote:"该来源逐字原文的连续短句，6至160字符，无省略号"}]}。用 1 至 16 条证据覆盖关键结论。每份原文提供 startLine 时即为该片段首行在源文件的真实行号，交付时由 Studio 将逐字引文自动定位到具体源文件行，不要为了数行再次取证。所有必须项均有直接证据才交付，不得降级必交项。不要把代码标识符的字面出现当作行为证明。确实没有途径继续时返回 {action:"blocked",reason:"尚缺什么及原因"}。' +
+          ' 若本次目标已充分得到支持，返回 {action:"deliver",reason:"逐项解释哪些出处解决了什么问题，注明判断边界",conclusion:"按约定样式写成可直接阅读的中文 Markdown 成品",items:[{repo:"原样仓库名或本地目录 key",url:"实际证据的完整原样URL，行号由系统按引文定位",finding:"该来源支持的具体结论",quote:"该来源逐字原文的连续短句，6至160字符，无省略号"}]}。用 1 至 16 条证据覆盖关键结论。每份原文提供 startLine 时即为该片段首行在源文件的真实行号，交付时由 Studio 将逐字引文自动定位到具体源文件行，不要为了数行再次取证。所有必须项均有直接证据才交付，不得降级必交项。不要把代码标识符的字面出现当作行为证明。' +
+          blockFormat +
+          (partial ? partialFormat : '') +
           '若 skipped 非空且你要交付，必须附 skips:[{id:"原样 id",required:"约定中 required=true 的结果是否依赖它，布尔值",affects:"影响哪项结果，一句话"}]；Studio 只在没有必需步骤被跳过时才算交付，否则保留为草稿等用户允许。' +
           (draftHint(state) ?? '') +
           '\n' +
@@ -868,6 +935,8 @@ export async function research(id: string, reassign = false) {
             prior: state.decisions,
             workers: workersOf(state).map(({ key, purpose }) => ({ key, purpose })),
             lastDispatch: lastDispatch(state),
+            amendments: state.amendments,
+            localFolders: grants,
             activity: state.log.slice(-20),
             evidence: state.docs.map(({ repo, path, url, text, startLine }) => ({
               repo,
@@ -894,8 +963,19 @@ export async function research(id: string, reassign = false) {
               (verdict.data.met ? '满足完成标准' : '未满足 · ' + verdict.data.note),
           )
         })
+      if (partial && out.action !== 'deliver') {
+        correction = '用户已选择先交付已核实部分，这一轮只能返回 deliver 并附 gaps。'
+        await remember(id, '部分交付未通过校验：' + correction)
+        if (++invalid >= 3) throw Error(correction)
+        continue
+      }
       if (out.action === 'deliver') {
         try {
+          if (partial) {
+            const gaps = z.array(gapSchema).min(1).max(8).safeParse(out.gaps)
+            if (!gaps.success) throw Error('部分交付必须用 gaps 逐项列出未完成的约定结果')
+            out.gaps = gaps.data
+          } else delete out.gaps
           if (
             !state.docs.length ||
             !Array.isArray(out.items) ||
@@ -906,7 +986,8 @@ export async function research(id: string, reassign = false) {
           const report = checkReport(state, out)
           const judged = judgeSkips(state, out.skips)
           const held = judged.filter((k) => k.required)
-          if (held.length) {
+          // A partial delivery already lists what is unfinished; held steps go in the same list.
+          if (held.length && !partial) {
             await change(id, (r) => {
               applySkipJudgement(r, judged)
               r.draft = report
@@ -934,8 +1015,18 @@ export async function research(id: string, reassign = false) {
             r.report = report
             r.draft = null
             r.phase = 'done'
+            // A partial delivery keeps Owner's stop so the user can still widen the sources.
+            if (!partial) delete r.block
             decision(r, 'deliver', reason)
-            event(r, '核对通过 · ' + report.items.length + ' 条引文已与各自来源逐项匹配')
+            event(
+              r,
+              '核对通过 · ' +
+                report.items.length +
+                ' 条引文已与各自来源逐项匹配' +
+                (report.gaps
+                  ? '；' + report.gaps.length + ' 项约定结果未完成，已在简报中注明'
+                  : ''),
+            )
             say(r, 'Owner', report.conclusion)
           })
           return
@@ -947,7 +1038,30 @@ export async function research(id: string, reassign = false) {
           continue
         }
       }
-      if (out.action === 'blocked') throw Error(reason)
+      if (out.action === 'blocked') {
+        const block = parseBlock(state, out, exhausted ? 'rounds' : 'sources', grants)
+        if (typeof block === 'string') {
+          correction = block
+          await remember(id, '停下判断未通过校验：' + correction)
+          if (++invalid >= 3) throw Error(reason)
+          continue
+        }
+        await change(id, (r) => {
+          r.block = block
+          delete r.proposal
+          r.phase = 'decide'
+          event(
+            r,
+            'Owner 停下等你决定：' +
+              block.gaps
+                .filter((g) => g.required)
+                .map((g) => g.text)
+                .join('、'),
+          )
+          say(r, 'Owner', reason)
+        })
+        return
+      }
       if (out.action !== 'read') throw Error('未收到可执行的取证或交付决定')
       // A malformed dispatch goes back to Owner as a correction instead of failing the affair.
       const parsedOrder = instruction.safeParse(out)
@@ -964,7 +1078,14 @@ export async function research(id: string, reassign = false) {
       }
       // Each execution session gets its own budget of five rounds, capped at fifteen per run.
       const budget = Math.min(15, 5 * Math.max(1, workersOf(current(id)!.research!).length))
-      if (rounds++ >= budget) throw Error('本轮核对仍缺证据：' + reason)
+      if (rounds++ >= budget) {
+        // Out of rounds: Owner states what is still missing so the user can decide, once.
+        if (exhausted) throw Error('本轮核对仍缺证据：' + reason)
+        exhausted = true
+        correction =
+          '本次运行的派工轮次已用完，不能再派工。证据已足够就返回 deliver，否则返回 blocked 并给出结构化判断。'
+        continue
+      }
       const order = parsedOrder.data
       const skippedPaths = new Set((current(id)!.research!.skips ?? []).map((k) => k.path))
       const files = order.files.filter((f) => !skippedPaths.has(f))
@@ -1175,4 +1296,159 @@ export async function declineSkip(id: string, skipId: string) {
     k.status = 'declined'
     event(r, '你决定不需要：' + k.path)
   })
+}
+
+/** Turns Owner's suggestion into a revised agreement for the user to confirm; nothing runs yet. */
+export async function proposeSources(id: string) {
+  const a = current(id)
+  const r = a?.research
+  const suggest = r?.block?.proposal
+  if (!a || !r?.plan || !suggest || !revisable(r)) return
+  const grants = await grantedFolders(id)
+  const web = suggest.web ? await webAccess(r.plan) : null
+  if (web && !web.ready) throw Error('本机还不能联网：' + (web.reason ?? '联网搜索未启用'))
+  const plan = planSchema.parse({
+    ...r.plan,
+    repos: [...r.plan.repos, ...suggest.repos].slice(0, 4),
+    folders: [
+      ...(r.plan.folders ?? []),
+      ...suggest.folders.flatMap((key) => grants.filter((g) => g.key === key)),
+    ],
+    ...(web ? { web: { limit: web.limit } } : {}),
+  })
+  await change(id, (r) => {
+    r.proposal = { kind: 'sources', plan, why: suggest.why, at: Date.now() }
+    const problem = proposalProblem(r)
+    if (problem) throw Error(problem)
+    event(r, 'Owner 按建议拟好约定修订，等你确认')
+  })
+}
+/** The user steps back from a revision; the confirmed agreement stays as it was. */
+export async function withdrawProposal(id: string) {
+  await change(id, (r) => {
+    if (!r.proposal) return
+    delete r.proposal
+    event(r, '你暂不修订约定')
+  })
+}
+/** The user confirms the revision; Owner then only fills the gaps, keeping what is verified. */
+export async function confirmAmendment(id: string) {
+  const a = current(id)
+  if (!a?.research?.proposal) return
+  if (a.directory) {
+    let saved: Affair
+    try {
+      saved = await window.cclinkStudio.ownerDirectories.amend(id, a.directory.revision)
+    } catch (e) {
+      await loadDirectories()
+      throw e
+    }
+    acceptDirectory(saved)
+    if (saved.directory?.error) return
+  } else
+    await change(id, (r, draft) => {
+      applyAmendment(r, Date.now())
+      draft.issue = ''
+    })
+  await research(id)
+}
+/** Deliver what is verified now, listing the unfinished outcomes; the stop stays on record. */
+export async function deliverPartial(id: string) {
+  const a = current(id)
+  if (!a?.research?.block || a.research.phase !== 'decide' || a.research.proposal) return
+  await change(id, (r) => event(r, '你选择先交付已核实部分'))
+  await research(id, false, true)
+}
+/** After the run used up its rounds, the user lets Owner keep reading the same sources. */
+export async function continueSameSources(id: string) {
+  const a = current(id)
+  if (a?.research?.block?.kind !== 'rounds' || a.research.phase !== 'decide') return
+  await change(id, (r) => {
+    delete r.block
+    delete r.proposal
+    r.phase = 'checking'
+    event(r, '你让 Owner 按原来源再查一轮')
+  })
+  await research(id)
+}
+/**
+ * The user tells Owner how to change the goal after it stopped. Owner proposes a revised
+ * agreement that keeps every agreed source; it waits for the user's confirmation.
+ */
+export async function reviseAgreement(id: string, text: string) {
+  if (!text.trim() || answering.has(id)) return
+  // Shares the chat's busy marker; a failure is said in the chat and leaves the stop as it was.
+  answering.set(id, crypto.randomUUID())
+  notify()
+  try {
+    const a = await change(id, (r) => say(r, '你', text))
+    const r = a.research!
+    const grants = await grantedFolders(id)
+    const web = await webAccess(r.plan)
+    const out = await run(
+      a,
+      'main',
+      '你是这件事务的 Owner。约定已确认、已取得部分证据，你停下后用户提出了修改意见。根据用户原话修订约定，不开始调研。现有全部来源（repos、folders、web）都会保留，可以增加；可以调整 scope、output 和 outcomes，哪些结果改成可选由用户原话决定，不得擅自降级。' +
+        localPlanning(grants) +
+        webPlanning(web) +
+        sourceFit +
+        '若意见不清楚，先提问并令 plan=null。返回 {reply:"简短说明改了什么、要用户确认什么",why:"一句话概括这次修订",plan:与原约定同结构的完整约定}。\n' +
+        JSON.stringify({
+          goal: a.goal,
+          plan: r.plan,
+          block: r.block,
+          report: r.report && { gaps: r.report.gaps },
+          request: text,
+          dialog: r.chat.slice(-10),
+          localFolders: grants,
+        }),
+    )
+    const reply = z.string().min(1).max(3200).parse(out.reply)
+    const old = r.plan!
+    const drafted = out.plan
+      ? (withWeb(withFolderLabels(out.plan, grants), web) as Partial<Plan>)
+      : null
+    // Every agreed source stays; evidence already read depends on them.
+    const plan = drafted
+      ? planSchema.parse({
+          ...drafted,
+          repos: [
+            ...old.repos,
+            ...(drafted.repos ?? []).filter(
+              (x) => !old.repos.some((o) => o.toLowerCase() === x.toLowerCase()),
+            ),
+          ].slice(0, 4),
+          folders: [
+            ...(old.folders ?? []),
+            ...(drafted.folders ?? []).filter((f) => !old.folders?.some((o) => o.key === f.key)),
+          ],
+          web: old.web ?? drafted.web,
+        })
+      : null
+    await change(id, (r) => {
+      say(r, 'Owner', reply)
+      if (!plan) return
+      r.proposal = {
+        kind: 'goal',
+        plan,
+        why: z.string().trim().min(1).max(600).safeParse(out.why).data ?? text.slice(0, 600),
+        at: Date.now(),
+      }
+      const problem = proposalProblem(r)
+      if (problem) {
+        delete r.proposal
+        say(r, 'Owner', '这次修订没有生效：' + problem)
+        return
+      }
+      event(r, 'Owner 提出修订后的约定，等你确认')
+    })
+  } catch (e) {
+    if (!current(id)?.directory?.error)
+      await change(id, (r) =>
+        say(r, 'Owner', '没能拟好修订：' + (e instanceof Error ? e.message : String(e))),
+      ).catch(() => {})
+  } finally {
+    answering.delete(id)
+    notify()
+  }
 }

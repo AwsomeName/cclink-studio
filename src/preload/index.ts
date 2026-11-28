@@ -462,6 +462,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerDirectoryIpc.save, a, revision),
     confirm: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.confirm, id, revision),
+    amend: (id: string, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.amend, id, revision),
     upgrade: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.upgrade, id, revision),
     retry: (id: string) => invokeIpcContract(ownerDirectoryIpc.retry, id),

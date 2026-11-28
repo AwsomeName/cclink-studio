@@ -291,3 +291,62 @@ it('writes local evidence with its hash and cites the local file line, not an ab
   expect(report).toContain('本地 chip-notes/笔记.md 第 5 行')
   expect(report).not.toContain('cclink-owner-source://')
 })
+
+it('replaces a confirmed plan only through a confirmed revision and keeps the partial delivery', async () => {
+  const { service, affair } = await setup(),
+    store = service()
+  await store.save(affair, 0)
+  const repo = 'a/b',
+    url = 'https://github.com/a/b/blob/' + '1'.repeat(40) + '/rtl.sv'
+  let revision = await confirmPlan(store, affair, repo)
+  const r = affair.research!
+  r.docs = [
+    { repo, path: 'rtl.sv', sha: 'a'.repeat(40), url, at: 1, text: 'q <= d;', startLine: 80 },
+  ]
+  r.phase = 'done'
+  r.report = {
+    conclusion: '# 入门卡',
+    items: [{ repo, url, finding: '采样', quote: 'q <= d;' }],
+    gaps: [{ text: '社区评价', why: '仓库里没有', required: true }],
+  }
+  r.block = {
+    kind: 'sources',
+    reason: '仓库查不到社区评价',
+    outcomes: [],
+    gaps: [{ text: '社区评价', why: '仓库里没有', required: true }],
+    proposal: { repos: [], folders: [], web: true, why: '论坛和博客' },
+    at: 2,
+  }
+  revision = (await store.save(affair, revision)).directory!.revision
+  // An ordinary update can neither rewrite the plan nor forge the revision history.
+  const forged = structuredClone(affair)
+  forged.research!.plan = { ...r.plan!, web: { limit: 20 } }
+  await expect(store.save(forged, revision)).rejects.toThrow('普通更新')
+  forged.research!.plan = r.plan
+  forged.research!.amendments = [{ at: 3, kind: 'sources', text: '伪造' }]
+  await expect(store.save(forged, revision)).rejects.toThrow('修订记录')
+  await expect(store.amend(affair.id, revision)).rejects.toThrow('没有等待确认')
+
+  r.proposal = { kind: 'sources', plan: { ...r.plan!, web: { limit: 20 } }, why: '查论坛', at: 3 }
+  revision = (await store.save(affair, revision)).directory!.revision
+  expect(await store.preview(affair.id, '事务配置.md')).toContain('待确认的修订')
+  const amended = await store.amend(affair.id, revision)
+  const after = amended.research!
+  expect(after.plan?.web).toEqual({ limit: 20 })
+  expect(after.phase).toBe('checking')
+  expect(after.report).toBeNull()
+  expect(after.block).toBeUndefined()
+  expect(after.proposal).toBeUndefined()
+  expect(after.superseded?.gaps).toHaveLength(1)
+  expect(after.amendments).toMatchObject([
+    { kind: 'sources', text: '增加来源：公开网页 · 最多 20 次；只补：社区评价' },
+  ])
+  const config = await store.preview(affair.id, '事务配置.md')
+  expect(config).toContain('已确认的约定 · v2')
+  expect(config).toContain('- v2 · ')
+  expect(await store.preview(affair.id, '交付物/入门卡（有缺口版）.md')).toContain(
+    '## 未完成的约定结果\n\n- 社区评价（必需）：仓库里没有',
+  )
+  expect(await store.preview(affair.id, '工作记录.md')).toContain('你确认约定修订 v2')
+  await expect(store.amend(affair.id, amended.directory!.revision)).rejects.toThrow()
+})

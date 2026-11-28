@@ -25,6 +25,9 @@ export function registerOwnerDirectories(
   registerTrustedIpcContract(ownerDirectoryIpc.confirm, guard, (_e, id, revision) =>
     service.confirm(id, revision),
   )
+  registerTrustedIpcContract(ownerDirectoryIpc.amend, guard, (_e, id, revision) =>
+    service.amend(id, revision),
+  )
   registerTrustedIpcContract(ownerDirectoryIpc.upgrade, guard, (_e, id, revision) =>
     service.upgrade(id, revision),
   )

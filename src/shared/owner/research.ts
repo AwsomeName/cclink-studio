@@ -140,6 +140,51 @@ export const sourceSchema = z.object({
   sha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i),
   at: z.number(),
 })
+/** A required or optional outcome the delivery could not reach, and why. */
+export const gapSchema = z.object({
+  text: z.string().trim().min(1).max(300),
+  why: z.string().trim().min(1).max(300),
+  required: z.boolean(),
+})
+export type Gap = z.infer<typeof gapSchema>
+/**
+ * Owner stopped because the agreed sources cannot settle a required outcome ('sources'), or
+ * because this run used up its dispatch rounds while it still wanted to read ('rounds').
+ */
+export const blockSchema = z.object({
+  kind: z.enum(['sources', 'rounds']),
+  reason: phrase,
+  /** One entry per agreed outcome, by its 1-based position in plan.outcomes. */
+  outcomes: z
+    .array(
+      z.object({
+        index: z.number().int().min(1).max(8),
+        state: z.enum(['ok', 'part', 'miss']),
+        why: z.string().trim().min(1).max(300),
+      }),
+    )
+    .max(8),
+  gaps: z.array(gapSchema).min(1).max(6),
+  /** Sources Owner suggests adding; only a suggestion until the user confirms a revision. */
+  proposal: z
+    .object({
+      repos: z.array(z.string().regex(publicRepoPattern)).max(4),
+      folders: z.array(z.string().regex(folderKeyPattern)).max(8),
+      web: z.boolean(),
+      why: z.string().trim().min(1).max(600),
+    })
+    .optional(),
+  at: z.number(),
+})
+export type Block = z.infer<typeof blockSchema>
+/** A revised agreement waiting for the user; the confirmed plan stays in force until then. */
+export const proposalSchema = z.object({
+  kind: z.enum(['sources', 'goal']),
+  plan: planSchema,
+  why: z.string().trim().min(1).max(600),
+  at: z.number(),
+})
+export type Proposal = z.infer<typeof proposalSchema>
 export const reportSchema = z.object({
   conclusion: z.string().trim().min(1).max(6000),
   items: z
@@ -154,6 +199,8 @@ export const reportSchema = z.object({
     )
     .min(1)
     .max(16),
+  /** Agreed outcomes this delivery leaves unfinished; only when the user accepted a partial delivery. */
+  gaps: z.array(gapSchema).min(1).max(8).optional(),
 })
 export const researchRequest = z.object({
   repo: sourceKey,
@@ -280,6 +327,22 @@ export const researchSchema = z.object({
   skips: z.array(skipSchema).max(20).optional(),
   /** A checked report held back because a required step was skipped; never a deliverable. */
   draft: reportSchema.nullable().optional(),
+  /** Why Owner stopped short of delivery and what it suggests; cleared by a confirmed revision. */
+  block: blockSchema.optional(),
+  proposal: proposalSchema.optional(),
+  /** Revisions the user confirmed after the first agreement, oldest first. Main process only. */
+  amendments: z
+    .array(
+      z.object({
+        at: z.number(),
+        kind: z.enum(['sources', 'goal']),
+        text: z.string().max(900),
+      }),
+    )
+    .max(20)
+    .optional(),
+  /** The partial delivery a revision replaced; kept as its own file. */
+  superseded: reportSchema.nullable().optional(),
 })
 export type Research = z.infer<typeof researchSchema>
 export function checkReport(r: Research, raw: unknown) {
@@ -339,11 +402,22 @@ export function researchStatus(r: Research, active: boolean): [string, string] {
     case 'checking':
       return ['进行中', 'Owner 正在逐项判断证据是否足以交付']
     case 'decide':
+      if (r.proposal) return ['等我确认', '修订后的约定等你确认，确认前不派工']
+      if (r.block)
+        return [
+          '待你决定',
+          r.block.kind === 'rounds'
+            ? '本次运行的派工轮次已用完，尚未交付'
+            : '约定的来源不够完成 ' + r.block.gaps.filter((g) => g.required).length + ' 项必需结果',
+        ]
       return [
         '待你决定',
         pendingSkips(r).filter((s) => s.required).length + ' 项必需步骤被跳过，尚未交付',
       ]
     case 'done':
+      if (r.proposal) return ['等我确认', '补齐缺口的约定修订等你确认']
+      if (r.report?.gaps?.length)
+        return ['已交付 · 有缺口', r.report.gaps.length + ' 项约定结果未完成，已在简报中注明']
       return ['已交付', '调研简报和逐项出处已就绪']
     case 'error':
       return ['需要处理', '上一步没有完成，已保留现有资料']

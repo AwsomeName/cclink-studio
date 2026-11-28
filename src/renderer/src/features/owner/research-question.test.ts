@@ -65,7 +65,14 @@ function setup() {
     },
   })
 }
-function respond(task: string, data: Record<string, string>) {
+// A stop with its structured judgment; Studio hands it to the user instead of failing the affair.
+const stop = (reason: string) => ({
+  action: 'blocked',
+  reason,
+  outcomes: [],
+  gaps: [{ text: reason, why: '仓库资料不含这项', required: true }],
+})
+function respond(task: string, data: Record<string, unknown>) {
   const ticket = /ticket="([^"]+)"/.exec(task)?.[1]
   messages.push({
     role: 'assistant',
@@ -105,9 +112,7 @@ it('keeps a failed question on its message and retries without changing the affa
 
 it('serializes a question with an in-flight Owner decision and keeps both receipts', async () => {
   setup()
-  send.mockImplementationOnce((task) =>
-    respond(task, { action: 'blocked', reason: '官方资料缺少时序定义' }),
-  )
+  send.mockImplementationOnce((task) => respond(task, stop('官方资料缺少时序定义')))
   send.mockImplementationOnce((task) => respond(task, { reply: '还需要时序依据。' }))
   const job = research('affair')
   await vi.advanceTimersByTimeAsync(1)
@@ -117,10 +122,11 @@ it('serializes a question with an in-flight Owner decision and keeps both receip
   await Promise.all([job, question])
   expect(send).toHaveBeenCalledTimes(2)
   expect(items[0]).toMatchObject({
-    issue: '官方资料缺少时序定义',
+    issue: '',
     research: {
-      phase: 'error',
-      chat: [{ answer: '还需要时序依据。' }],
+      phase: 'decide',
+      block: { reason: '官方资料缺少时序定义' },
+      chat: [{ answer: '还需要时序依据。' }, { who: 'Owner', text: '官方资料缺少时序定义' }],
     },
   })
 })
@@ -167,9 +173,7 @@ it.each(['matching receipt', 'saved file selection'] as const)(
       startLine: 1,
       text: 'Ibex CPU',
     })
-    send.mockImplementationOnce((task) =>
-      respond(task, { action: 'blocked', reason: '还缺判断依据' }),
-    )
+    send.mockImplementationOnce((task) => respond(task, stop('还缺判断依据')))
     const job = research('affair')
     await vi.advanceTimersByTimeAsync(2500)
     await job

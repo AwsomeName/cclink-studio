@@ -18,8 +18,21 @@ import {
   activeQuestion,
   grantSkip,
   declineSkip,
+  proposeSources,
+  withdrawProposal,
+  confirmAmendment,
+  deliverPartial,
+  continueSameSources,
 } from './research-work'
-import { citationPlace, freshResearch, isLocalKey, sourceLabel, webLimit } from './research-model'
+import { addedSources } from '@shared/owner/amendment'
+import {
+  citationPlace,
+  decisionTitle,
+  freshResearch,
+  isLocalKey,
+  sourceLabel,
+  webLimit,
+} from './research-model'
 import { OWNER_WEB_EXTRA } from '@shared/ipc/owner-web'
 import { OwnerSidebar } from './owner-sidebar'
 import { OwnerDocument } from './owner-document'
@@ -27,6 +40,8 @@ import { CopyOwnerDiagnostics } from './owner-diagnostics-button'
 import {
   AgreementCard,
   AuthorizationCard,
+  BlockCard,
+  ProposalDiff,
   DeliveryCard,
   RosterCard,
   SessionsCard,
@@ -103,6 +118,25 @@ export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
     </aside>
   )
 }
+/** Whether this machine can search the public web now; rechecked on demand. */
+function useWebReady(enabled: boolean) {
+  const [state, setState] = useState<{ ready: boolean; reason?: string } | null>(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    void window.cclinkStudio.ownerWeb
+      .status()
+      .then((s) => live && setState(s))
+      .catch(() => live && setState({ ready: false, reason: '联网搜索服务未就绪' }))
+    return () => {
+      live = false
+    }
+  }, [enabled, tick])
+  return [state, () => setTick((t) => t + 1)] as const
+}
+/** Owner's short reasons may lack an ending; the next sentence must not run into them. */
+const sentence = (s: string) => (/[。！？.!?]$/.test(s.trim()) ? s.trim() : s.trim() + '。')
 function useSourceGrantCount(id: string, enabled: boolean) {
   const [count, setCount] = useState(0)
   useEffect(() => {
@@ -153,11 +187,21 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
   const canConfirm = ready && !a.directory?.error
   const resumable = (r.phase === 'error' || waitingForReentry) && !a.directory?.error && !active
   const needsRecovery = !!a.directory?.error || resumable
+  const deciding =
+    !a.directory?.error && !active && r.phase === 'decide' && !!r.block && !r.proposal
+  const confirmingRevision = !a.directory?.error && !active && !!r.proposal
+  const [webState, recheckWeb] = useWebReady(deciding && !!r.block?.proposal?.web)
+  const act = (fn: () => Promise<unknown>) => void fn().catch((e) => setNotice(String(e)))
   const needsUpgrade =
     !!a.directory &&
     !a.directory.error &&
     (!a.directory.files.includes('调度.md') || !a.directory.files.includes('事务配置.md'))
-  const waiting = pendingCount(a, canConfirm, mine.length, needsRecovery ? 1 : 0)
+  const waiting = pendingCount(
+    a,
+    canConfirm,
+    mine.length,
+    needsRecovery || deciding || confirmingRevision ? 1 : 0,
+  )
   const steps = affairSteps(a, {
     ownerRuntime: runtimeName(ownerRuntime),
     active,
@@ -268,6 +312,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
               <RosterCard steps={steps} />
             </>
           )}
+          <BlockCard a={a} />
           <StepsCard steps={steps} />
           <WebEvidenceCard a={a} />
           <SessionsCard a={a} running={workerLoading ? workerKey : undefined} />
@@ -280,6 +325,38 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                 .catch((e) => setNotice(String(e)))
             }
           />
+          {r.report?.gaps && !a.directory?.error && (
+            <div className="own-card amber" data-owner-gaps>
+              <h3>
+                已交付 · 有缺口
+                <small>简报开头写明了这些未完成项，不当作已完成交付</small>
+              </h3>
+              <ul>
+                {r.report.gaps.map((g, i) => (
+                  <li key={i}>
+                    <span className={'own-tool' + (g.required ? ' required' : '')}>
+                      {g.required ? '必需' : '可选'}
+                    </span>
+                    {g.text}
+                    <small>{g.why}</small>
+                  </li>
+                ))}
+              </ul>
+              {r.block?.proposal && !r.proposal && (
+                <div className="own-card-actions">
+                  <button
+                    className="own-primary"
+                    disabled={active}
+                    onClick={() => act(() => proposeSources(a.id))}
+                  >
+                    扩大来源，补齐这 {r.report.gaps.length} 项
+                  </button>
+                  <small>补齐后简报出新版本，这一版另存为“有缺口版”</small>
+                </div>
+              )}
+              {!r.block?.proposal && <small>要补齐，在右侧告诉 Owner 怎么改约定。</small>}
+            </div>
+          )}
           {r.report && !a.directory?.error && (
             <section>
               <h3>调研简报</h3>
@@ -342,13 +419,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
               <summary>Owner 的全部判断 · {r.decisions.length}</summary>
               {r.decisions.map((d, i) => (
                 <div key={i} className={'own-decision ' + d.kind}>
-                  <b>
-                    {d.kind === 'read'
-                      ? '首次委派'
-                      : d.kind === 'more'
-                        ? '续用 A 补查'
-                        : '可以交付'}
-                  </b>
+                  <b>{decisionTitle(d)}</b>
                   <p>{d.reason}</p>
                 </div>
               ))}
@@ -480,6 +551,100 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
             ))}
           </div>
         ))}
+        {confirmingRevision && (
+          <div className="own-perm own-act" data-owner-confirm-revision>
+            <b>{r.proposal!.kind === 'goal' ? '确认修订后的约定' : '确认约定修订'}</b>
+            <ProposalDiff a={a} />
+            <small>
+              {sentence(r.proposal!.why)}
+              {r.plan && addedSources(r.plan, r.proposal!.plan).includes('web')
+                ? ' 搜索和读取各算 1 次；搜索词和网址会发给 DeepSeek，由它读取网页；事务目标原文和本地资料不会随搜索发出。'
+                : ''}{' '}
+              确认即授权；已核实的原文和核对结论不重做。
+            </small>
+            <div className="own-card-actions">
+              <button className="own-primary" onClick={() => act(() => confirmAmendment(a.id))}>
+                确认修订并继续
+              </button>
+              <button onClick={() => act(() => withdrawProposal(a.id))}>返回</button>
+            </div>
+          </div>
+        )}
+        {deciding && r.block && (
+          <div className="own-perm own-act" data-owner-decide={r.block.kind}>
+            <b>
+              {r.block.kind === 'rounds'
+                ? '本次派工轮次已用完，等你决定'
+                : '约定的来源不够完成 ' +
+                  r.block.gaps.filter((g) => g.required).length +
+                  ' 项必需结果'}
+            </b>
+            <small>
+              {r.block.kind === 'rounds'
+                ? 'Owner 还想继续查。可以按原来源再查一轮，或从下面选一条路。'
+                : '照原来源再跑一遍，结论不会变。从下面选一条路。'}
+            </small>
+            {r.block.kind === 'rounds' && (
+              <div className="own-option rec">
+                <b>按原来源再查一轮</b>
+                <small>再派一轮执行会话，可能取得新证据。</small>
+                <button
+                  className="own-primary"
+                  onClick={() => act(() => continueSameSources(a.id))}
+                >
+                  再查一轮
+                </button>
+              </div>
+            )}
+            {r.block.proposal && (
+              <div className={'own-option' + (r.block.kind === 'sources' ? ' rec' : '')}>
+                <b>扩大来源</b>
+                {r.block.kind === 'sources' && <span className="own-tool">Owner 建议</span>}
+                <small>
+                  {[
+                    ...r.block.proposal.repos,
+                    ...(r.block.proposal.folders.length
+                      ? [r.block.proposal.folders.length + ' 个本地目录']
+                      : []),
+                    ...(r.block.proposal.web ? ['公开网页'] : []),
+                  ].join('、')}
+                  ：{sentence(r.block.proposal.why)}只补缺口，已核实的不重做。
+                </small>
+                {r.block.proposal.web && webState && !webState.ready ? (
+                  <>
+                    <small role="status">
+                      本机还不能联网：{webState.reason ?? '联网搜索未启用'}。在 Studio
+                      设置里启用后回到这里。
+                    </small>
+                    <button onClick={recheckWeb}>重新检查</button>
+                  </>
+                ) : (
+                  <button
+                    className={r.block.kind === 'sources' ? 'own-primary' : ''}
+                    disabled={!!r.block.proposal.web && !webState}
+                    onClick={() => act(() => proposeSources(a.id))}
+                  >
+                    查看约定修订
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="own-option">
+              <b>先交付已核实部分</b>
+              <small>
+                简报写明哪些结果没完成；事务记为“已交付 · 有缺口”，之后仍可扩大来源补齐。
+              </small>
+              <button onClick={() => act(() => deliverPartial(a.id))}>按现有证据交付</button>
+            </div>
+            <div className="own-option">
+              <b>改目标</b>
+              <small>
+                在下面告诉 Owner 怎么改，例如“SII 部分先只写成假设”。Owner
+                会提出修订后的约定，你确认后才继续。
+              </small>
+            </div>
+          </div>
+        )}
         {(needsRecovery || needsUpgrade) && (
           <div className="own-perm own-act" data-owner-recover>
             <b>
@@ -578,7 +743,11 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
             set(e.target.value)
           }}
           placeholder={
-            a.confirmed ? '问 Owner 当前进展或补查原因…' : '调整对象、比较维度或交付形式…'
+            deciding || (r.report?.gaps && !r.proposal)
+              ? '告诉 Owner 怎么改目标或约定…'
+              : a.confirmed
+                ? '问 Owner 当前进展或补查原因…'
+                : '调整对象、比较维度或交付形式…'
           }
         />
         <button disabled={chatBusy || !!a.directory?.error || !text.trim()} onClick={send}>

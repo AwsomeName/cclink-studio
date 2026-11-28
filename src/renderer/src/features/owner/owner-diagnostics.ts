@@ -81,6 +81,32 @@ export function formatOwnerDiagnostics(input: OwnerDiagnosticInput): string {
         '- 来源：' + planSources(r.plan).join('、'),
       )
     } else out.push('- 尚未形成约定')
+    for (const [i, m] of (r.amendments ?? []).entries())
+      out.push('- 修订 v' + (i + 2) + '：' + when(m.at) + ' · ' + clip(m.text, 600))
+    if (r.proposal)
+      out.push(
+        '- 待确认修订（' + r.proposal.kind + '）：' + clip(r.proposal.why, 600),
+        '- 修订后来源：' + planSources(r.proposal.plan).join('、'),
+      )
+    if (r.block) {
+      out.push('', '## 停下判断', '- 类型：' + r.block.kind + ' · ' + when(r.block.at))
+      out.push('- 原因：' + clip(r.block.reason, 1200))
+      for (const o of r.block.outcomes)
+        out.push('- 结果 ' + o.index + '：' + o.state + ' · ' + clip(o.why, 300))
+      for (const g of r.block.gaps)
+        out.push('- 缺口（' + (g.required ? '必需' : '可选') + '）：' + g.text + ' · ' + g.why)
+      if (r.block.proposal)
+        out.push(
+          '- 建议增加来源：' +
+            [
+              ...r.block.proposal.repos,
+              ...r.block.proposal.folders,
+              ...(r.block.proposal.web ? ['web'] : []),
+            ].join('、') +
+            ' · ' +
+            clip(r.block.proposal.why, 600),
+        )
+    }
 
     out.push('', '## 判断与派工')
     const decisions = r.decisions ?? []

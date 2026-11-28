@@ -112,14 +112,15 @@ export function directoryFiles(
     return name
   })
   let reportFile: string | undefined
-  if (r.report) {
-    const report = checkReport(r, r.report)
+  // A superseded report was checked when delivered; a later revision may add sources it never cited.
+  const render = (raw: NonNullable<typeof r.report>, check = true) => {
+    const report = check ? checkReport(r, raw) : raw
     const title =
       report.conclusion.match(/^#\s+(.+)$/m)?.[1] ||
       (r.plan?.repos.length === 1 && !r.plan.folders?.length
         ? r.plan.repos[0].split('/')[1] + ' 调研报告'
         : '调研报告')
-    reportFile = '交付物/' + shortName(title) + '.md'
+    const file = '交付物/' + shortName(title) + '.md'
     const citations = report.items.map((item, i) => {
       const hit = r.docs.findIndex(
         (d) =>
@@ -157,8 +158,15 @@ export function directoryFiles(
     const webStopped = r.web?.stopped
       ? '\n\n## 联网\n\n联网次数已用完（' + r.web.used + ' 次），没有追加；部分问题只基于已有资料。'
       : ''
-    files[reportFile] =
+    const gaps = report.gaps?.length
+      ? '\n\n## 未完成的约定结果\n\n' +
+        report.gaps
+          .map((g) => '- ' + g.text + (g.required ? '（必需）' : '（可选）') + '：' + g.why)
+          .join('\n')
+      : ''
+    const body =
       report.conclusion +
+      gaps +
       '\n\n## 核对过的出处\n\n' +
       citations.join('\n\n') +
       (unfinished.length
@@ -176,6 +184,17 @@ export function directoryFiles(
         : '') +
       webStopped +
       '\n'
+    return { file, body }
+  }
+  if (r.report) {
+    const { file, body } = render(r.report)
+    reportFile = file
+    files[file] = body
+  }
+  // A partial delivery replaced by a revision stays readable next to the new one.
+  if (r.superseded) {
+    const { file, body } = render(r.superseded, false)
+    files[file.replace(/\.md$/, '（有缺口版）.md')] = body
   }
   const [status, detail] = researchStatus(r, true)
   files['工作记录.md'] =

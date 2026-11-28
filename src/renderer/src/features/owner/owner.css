@@ -1178,3 +1178,56 @@
   display: block;
   color: var(--text-secondary, #9aa3ad);
 }
+[data-owner-block] h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+[data-owner-block] small,
+[data-owner-gaps] small {
+  display: block;
+  color: var(--text-secondary, #9aa3ad);
+}
+.own-diff {
+  font-size: 12.5px;
+  line-height: 1.7;
+  border: 1px solid #3a3e45;
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 8px 0;
+  background: #1e2024;
+}
+.own-diff .keep {
+  color: var(--text-secondary, #9aa3ad);
+}
+.own-diff .add {
+  color: #7cc8a0;
+}
+.own-diff .change {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 0 8px;
+  padding: 4px 0;
+  border-top: 1px solid #33363b;
+}
+.own-diff .change s,
+.own-diff .change span {
+  grid-column: 2;
+  white-space: pre-wrap;
+}
+.own-diff .change s {
+  opacity: 0.55;
+}
+.own-option {
+  border: 1px solid #3a3e45;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 8px 0 0;
+}
+.own-option.rec {
+  border-color: #43627f;
+}
+.own-option small {
+  display: block;
+  color: var(--text-secondary, #9aa3ad);
+  margin: 2px 0 6px;
+}
