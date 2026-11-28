@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendConfig } from '../agent-core/backends/types'
 import { probeCodexRuntime } from './codex-runtime-diagnostics'
-import { selectAutomaticTaskAgent } from './automatic-agent-selection'
+import { CODEX_PROBE_TIMEOUT_MS, selectAutomaticTaskAgent } from './automatic-agent-selection'
 
 vi.mock('./codex-runtime-diagnostics', () => ({ probeCodexRuntime: vi.fn() }))
 const probe = vi.mocked(probeCodexRuntime)
@@ -80,6 +80,32 @@ describe('automatic task Agent selection', () => {
       expect((error as Error).message).not.toMatch(/private-/)
     },
   )
+  it('names a probe budget timeout instead of the generic Codex failure', async () => {
+    const budget = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(budget.signal)
+    try {
+      // The budget expiring closes the probe, which reports only a generic failure.
+      probe.mockImplementationOnce(async () => {
+        budget.abort()
+        return {
+          state: 'start-failed',
+          code: 'CODEX_OPERATION_FAILED',
+          message: 'Codex 操作失败',
+        } as never
+      })
+      const noKey = { ...claudeConfig, claudeCode: { ...claudeConfig.claudeCode, apiKey: '' } }
+      const error = (await selectAutomaticTaskAgent({
+        claudeConfig: noKey as BackendConfig,
+        signal: new AbortController().signal,
+      }).catch((error: Error) => error)) as Error
+      expect(timeout).toHaveBeenCalledWith(CODEX_PROBE_TIMEOUT_MS)
+      expect(CODEX_PROBE_TIMEOUT_MS).toBeGreaterThanOrEqual(10_000)
+      expect(error.message).toContain('启动检测超时')
+      expect(error.message).not.toContain('Codex 操作失败')
+    } finally {
+      timeout.mockRestore()
+    }
+  })
   it('does not choose a fallback after cancellation', async () => {
     const controller = new AbortController()
     probe.mockImplementationOnce(async () => {

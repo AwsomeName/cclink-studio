@@ -7,6 +7,12 @@ import { probeCodexRuntime } from './codex-runtime-diagnostics'
 export type LocalTaskRuntime = 'codex' | 'claude-code'
 
 /**
+ * Codex readiness probe budget. An idle probe takes ~1.5 s; 4 s timed out under load
+ * (e.g. right after a previous Codex run) and reported Codex as unavailable.
+ */
+export const CODEX_PROBE_TIMEOUT_MS = 15_000
+
+/**
  * Startup readiness only: never sends task content or retries a model/tool operation.
  * Runtimes are tried in `order` (Codex first by default, ADR 0023); the first ready one wins.
  */
@@ -23,8 +29,9 @@ export async function selectAutomaticTaskAgent(input: {
   for (const kind of order) {
     input.signal.throwIfAborted()
     if (kind === 'codex') {
+      const budget = AbortSignal.timeout(CODEX_PROBE_TIMEOUT_MS)
       const diagnostic = await probeCodexRuntime(
-        AbortSignal.any([input.signal, AbortSignal.timeout(4_000)]),
+        AbortSignal.any([input.signal, budget]),
         input.workspacePath,
       )
       input.signal.throwIfAborted()
@@ -33,8 +40,12 @@ export async function selectAutomaticTaskAgent(input: {
           binding: { kind: 'codex' },
           reason: misses.length ? misses.join(',') : 'CODEX_READY',
         }
-      codexMessage = diagnostic.message
-      misses.push('CODEX_UNAVAILABLE:' + diagnostic.code)
+      // A budget abort closes the probe and surfaces as a generic failure; name it instead.
+      const timedOut = budget.aborted
+      codexMessage = timedOut
+        ? `启动检测超时（${CODEX_PROBE_TIMEOUT_MS / 1000} 秒内未完成握手），本机可能较忙，请稍后重试`
+        : diagnostic.message
+      misses.push('CODEX_UNAVAILABLE:' + (timedOut ? 'CODEX_PROBE_TIMEOUT' : diagnostic.code))
     } else {
       claudeReason = await claudeReadiness(input.claudeConfig)
       input.signal.throwIfAborted()
