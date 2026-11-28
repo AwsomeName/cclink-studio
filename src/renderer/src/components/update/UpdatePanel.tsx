@@ -19,8 +19,7 @@ export function UpdatePanel(): React.ReactElement | null {
   const manualInstallerError = useUpdateStore((state) => state.manualInstallerError)
   const preparation = useUpdateStore((state) => state.installPreparation)
   const installBusy = useUpdateStore((state) => state.installBusy)
-  const prepareInstall = useUpdateStore((state) => state.prepareInstall)
-  const confirmInstall = useUpdateStore((state) => state.confirmInstall)
+  const installAndRestart = useUpdateStore((state) => state.installAndRestart)
   const installing = snapshot.phase === 'installing'
 
   useEffect(() => {
@@ -160,7 +159,7 @@ export function UpdatePanel(): React.ReactElement | null {
               title="更新已下载并通过校验"
               detail={
                 snapshot.canInstallAutomatically
-                  ? '安装前会再次检查 Apple 公证、发布者、版本与架构，并检查工作现场。确认后 Studio 自动退出、替换并重新打开。'
+                  ? '点击“安装并重启”后，Studio 会检查并保存工作现场，复验安装包，再自动重新打开。'
                   : '打开前会再次核对完整性、Apple 公证、发布者、版本和 arm64 架构。macOS 打开后，将 CCLink Studio 开源版拖入“应用程序”完成替换。'
               }
             />
@@ -169,7 +168,7 @@ export function UpdatePanel(): React.ReactElement | null {
           {preparation && snapshot.phase === 'readyToInstall' && (
             <div role="status">
               <strong>
-                {preparation.ok ? '准备就绪，是否安装并重启？' : '请先处理以下事项，再重试安装'}
+                {preparation.ok ? '请确认以下安装影响' : '请先处理以下事项，再重试安装'}
               </strong>
               <p>
                 {preparation.ok
@@ -277,7 +276,7 @@ export function UpdatePanel(): React.ReactElement | null {
                   type="button"
                   className="primary"
                   disabled={manualInstallerBusy || installBusy}
-                  onClick={() => void (preparation?.ok ? confirmInstall() : prepareInstall())}
+                  onClick={() => void installAndRestart()}
                 >
                   {installBusy ? '正在检查…' : preparation?.ok ? '确认安装并重启' : '安装并重启'}
                 </button>

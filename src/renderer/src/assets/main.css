@@ -11192,7 +11192,8 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 /* 更新提示徽章（可点击按钮，重置默认 button 样式） */
-.status-bar-item.update-badge {
+.status-bar-item.update-badge,
+.status-bar-item.update-details {
   font: inherit;
   color: #fff;
   border: none;
@@ -11202,7 +11203,8 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   border-radius: 3px;
 }
 
-.status-bar-item.update-badge:hover {
+.status-bar-item.update-badge:hover,
+.status-bar-item.update-details:hover {
   background: rgba(59, 130, 246, 0.45);
 }
 

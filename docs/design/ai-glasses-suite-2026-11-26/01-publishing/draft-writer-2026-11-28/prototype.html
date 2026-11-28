@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>稿件生成 · 可点击原型</title>
+<title>稿件生成 · 内容批次 · 可点击原型</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{
@@ -270,6 +270,130 @@ figcaption .cl{font-size:12.5px}
 .nx.cur i{border-color:var(--accent);color:var(--accent);font-weight:700}
 .banner{display:flex;align-items:center;gap:10px;background:var(--warn-weak);color:#6d4709;border-radius:8px;padding:9px 14px;font-size:12.5px;margin-top:14px}
 .dsg{position:fixed;right:10px;top:42px;z-index:60;font-size:11px;color:var(--muted);background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+
+/* ---- v2：内容批次 ---- */
+.cl.auto{text-decoration-style:solid;text-decoration-color:#b9dcc8}
+.cl.look{text-decoration-style:dashed;text-decoration-color:#d39a2c}
+.cl.look sup{color:var(--warn)}
+.cl.auto sup{color:#6aa585}
+.dot.auto{background:#eef6f1;color:#6aa585}
+.dot.look{background:var(--warn-weak);color:var(--warn)}
+.chip.k-实测{background:var(--accent-weak);color:var(--accent)}
+.chip.k-观察{background:#edf0f2;color:#4d5b66}
+.chip.k-设计{background:#efeaf7;color:#5b3f8a}
+.chip.k-计划{background:var(--warn-weak);color:var(--warn)}
+.tgts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tg{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:start;border:1px solid var(--line);border-radius:7px;padding:7px 9px;cursor:pointer;font-size:12.5px;background:#fff}
+.tg.on{border-color:var(--accent);background:#f5fafc}
+.tg .box{width:15px;height:15px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.tg.on .box{background:var(--accent);border-color:var(--accent)}
+.tg b{display:block;font-size:12.5px}
+.tg small{display:block;color:var(--faint);font-size:11px;line-height:1.4}
+.tg.dis{cursor:not-allowed;background:#f6f7f8;color:var(--faint)}
+.tg.dis b{color:var(--faint)}
+.tg .pr{font-size:10px;font-weight:700;border-radius:4px;padding:0 4px;margin-left:4px}
+.pr.p0{background:#1f6feb;color:#fff}.pr.p1{background:#e6f6ef;color:#0f8a5f}
+/* facts */
+.fx{display:grid;grid-template-columns:1fr 420px;gap:18px;align-items:start}
+.flist{display:flex;flex-direction:column}
+.fsec{font-size:12px;font-weight:650;color:var(--muted);margin:14px 0 6px}
+.fsec:first-child{margin-top:0}
+.fi{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:6px;cursor:pointer;align-items:start}
+.fi:hover{border-color:#b9c8d2}
+.fi.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak)}
+.fi.off{opacity:.55}
+.fi .t{font-size:13.5px;line-height:1.6}
+.fi .m{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;align-items:center;font-size:11.5px;color:var(--faint)}
+.fi .rule{margin-top:6px;font-size:12px;color:#6d4709;background:var(--warn-weak);border-radius:5px;padding:4px 8px}
+.fi .have{margin-top:6px;font-size:12px;color:#1f5c3d;background:var(--ok-weak);border-radius:5px;padding:4px 8px}
+.fid{font:600 11px ui-monospace,Menlo,monospace;color:var(--accent);margin-top:3px}
+.fbtns{display:flex;gap:6px;align-items:center}
+.fside{position:sticky;top:0}
+.fside .bd{padding:14px 16px;max-height:calc(100vh - 250px);overflow:auto}
+.fside .ft{border-top:1px solid var(--line);padding:12px 16px;background:#f8fafb;border-radius:0 0 10px 10px}
+.fprog{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:12.5px}
+/* piece tabs */
+.ptabs{display:flex;gap:2px;padding:0 22px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.ptab{border:0;background:none;padding:10px 14px 9px;border-bottom:2px solid transparent;display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:600}
+.ptab.on{color:var(--ink);border-bottom-color:var(--accent)}
+.ptab .pl{font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff}
+.pl.zh{background:#1772f6}.pl.xhs{background:#ff2442}.pl.dy{background:#161823}
+.ptab .st{font-weight:500;font-size:11.5px}
+.ptab .st.bad{color:var(--bad)}.ptab .st.look{color:var(--warn)}.ptab .st.ok{color:var(--ok)}
+.ptab .v{font-weight:500;font-size:11px;color:var(--faint)}
+.ptabs .sp{flex:1}
+.ptabs .add{align-self:center}
+/* xhs */
+.xwrap{display:flex;gap:26px;justify-content:center;align-items:flex-start;padding:0 20px}
+.phone{width:330px;background:#fff;border:1px solid #d5dce1;border-radius:26px;padding:10px 0 16px;box-shadow:0 6px 22px rgba(0,0,0,.08);flex:none}
+.ph-top{display:flex;align-items:center;gap:8px;padding:2px 14px 8px;font-size:12px}
+.ph-top .av{width:24px;height:24px;border-radius:50%;background:#dfece6;display:grid;place-items:center;font-size:11px;font-weight:700;color:#1c3b2e}
+.ph-top .fo{margin-left:auto;border:1px solid #ff2442;color:#ff2442;border-radius:12px;padding:0 10px;font-size:11px}
+.ph-img{position:relative;aspect-ratio:3/4;background:#111;overflow:hidden;cursor:pointer}
+.ph-img svg{position:absolute;inset:0;width:100%;height:100%}
+.ph-img .ov{position:absolute;left:14px;right:14px;top:18px;color:#fff;font-weight:800;font-size:26px;line-height:1.25;text-shadow:0 2px 8px rgba(0,0,0,.55);white-space:pre-line}
+.ph-img .ov.act{outline:2px dashed #fff3c4;outline-offset:4px}
+.ph-img .cnt{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.45);color:#fff;font-size:11px;border-radius:10px;padding:0 8px}
+.ph-dots{display:flex;gap:5px;justify-content:center;padding:8px 0 2px}
+.ph-dots i{width:6px;height:6px;border-radius:50%;background:#d3d8dc;cursor:pointer}
+.ph-dots i.on{background:#ff2442}
+.ph-body{padding:6px 16px 0}
+.ph-title{font-weight:700;font-size:15px;margin:4px 0 6px;line-height:1.45}
+.ph-body p{font-size:13.5px;line-height:1.75;margin:0 0 6px;color:#222}
+.ph-tags{color:#13386c;font-size:13px;margin-top:6px;line-height:1.7}
+.xf{width:330px;display:flex;flex-direction:column;gap:14px}
+.xf .card{padding:14px 16px}
+.xf label{display:flex;font-weight:600;font-size:12.5px;margin-bottom:6px;align-items:center}
+.xf label .n{margin-left:auto;font-weight:500;color:var(--faint);font-size:11.5px}
+.xf label .n.over{color:var(--bad);font-weight:700}
+.xf input.in{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:13.5px}
+.lim{font-size:11.5px;color:var(--faint);line-height:1.6}
+/* script */
+.script{width:760px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.script .sh{padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.script .sh h2{margin:6px 0 4px;font-size:17px}
+.script input.title{width:100%;border:0;font-size:17px;font-weight:700;padding:2px 0;border-bottom:1px dashed transparent;background:transparent}
+.script input.title:hover{border-bottom-color:var(--line)}.script input.title:focus{outline:0;border-bottom-color:var(--accent)}
+.sline{display:grid;grid-template-columns:62px 1fr 214px;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line-2);align-items:start}
+.sline:last-child{border-bottom:0}
+.sline.act{background:#fbfdfe;box-shadow:inset 3px 0 0 var(--accent)}
+.sline .tm{font:12px ui-monospace,Menlo,monospace;color:var(--muted);padding-top:2px}
+.sline .vo{font-size:14.5px;line-height:1.75}
+.sline .vis{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+.shot{border-radius:6px;overflow:hidden;border:1px solid var(--line);cursor:pointer}
+.shot .t{aspect-ratio:16/9;position:relative}
+.shot .t svg{display:block;width:100%;height:100%}
+.shot .b{padding:4px 7px;font-size:11px;display:flex;gap:6px;align-items:center}
+.src{font-size:10.5px;font-weight:700;border-radius:4px;padding:0 5px}
+.src.have{background:var(--ok-weak);color:var(--ok)}
+.src.shoot{background:var(--bad-weak);color:var(--bad)}
+.src.step{background:#efeaf7;color:#5b3f8a}
+.need{margin-top:6px;font-size:11.5px;color:#7d2723;background:#fdf1f0;border-radius:5px;padding:4px 7px;line-height:1.45}
+.sumrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+/* fact card in inspector */
+.fcard{border:1px solid var(--line);border-radius:7px;padding:8px 11px;background:#fafbfc;margin-bottom:6px;font-size:12.5px;line-height:1.6}
+.fcard .h{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.fcard .rule{color:#6d4709;font-size:12px;margin-top:3px}
+.autolist summary{cursor:pointer;color:var(--muted);font-size:12px;margin:14px 0 6px}
+.verdict.look{background:var(--warn-weak);color:#6d4709}
+.verdict.auto{background:#eef6f1;color:#1f5c3d}
+/* handoff */
+.hrow{display:grid;grid-template-columns:20px 1fr;gap:10px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.hrow.on{border-color:var(--accent);background:#f7fbfd}
+.hrow.dis{cursor:not-allowed;background:#f7f8f9}
+.hrow .box{width:16px;height:16px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.hrow.on .box{background:var(--accent);border-color:var(--accent)}
+.hrow.dis .box{background:#eef1f3}
+.hrow .nm{display:flex;align-items:center;gap:8px;font-weight:650}
+.hrow .ds{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.55}
+/* received */
+.rcv2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;align-items:start}
+.rcv2 .card{padding:16px 18px}
+.task{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-top:10px}
+.task h4{margin:0 0 4px;font-size:14px;display:flex;align-items:center;gap:8px}
+.task .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.task .mini .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260;border:1px solid var(--line)}
+.task .mini svg{display:block;width:100%;height:100%}
 </style>
 </head>
 <body>
@@ -379,416 +503,612 @@ const REC = {
 const QSEC = {q0:'s1',q1:'s2',q2:'s2',q3:'s2',qp:'s2',q4:'s3',q5:'s3',q6:'s3',q7:'s4',q8:'s5'};
 function quoteText(q){ const s=REC.secs.find(x=>x.id===QSEC[q]); const m=s.html.match(new RegExp('data-q="'+q+'">([^<]*)<')); return m?m[1]:''; }
 
-/* ---------- 稿件：事实句 ---------- */
-const CLAIMS0 = {
-  c0:{text:'11 月 18 日到 20 日，我们请 6 位同事试戴了第 3 批 P2 样机，每人连续戴 2 小时左右，场景是办公、通勤和食堂午饭。',q:'q0'},
-  c1:{text:'P2 整机 41.5 克，比上一版 P1 的 46 克轻了 4.5 克。',q:'q1',derived:{'4.5':'46.0 − 41.5'}},
-  c2:{text:'6 位试戴者里，有 5 位戴满 2 小时后鼻梁没有明显压痕。',q:'q2'},
-  c3:{text:'另一位鼻梁较低的同事戴了约 1 小时后觉得镜架往下滑，换成中号鼻托后没再出现。',q:'q3',note:'记录里写了这位同事的姓名，稿中写成“一位鼻梁较低的同事”。“约 1 小时”对应记录的“约 60 分钟”，“中号”对应“M 号”。',alias:{'1':'60'}},
-  c4:{text:'连续录像 20 分钟后，右镜腿铰链附近的外壳表面到了 41.2 °C（室温 24 °C）。',q:'q4'},
-  c5:{text:'6 个人里有 2 个说耳朵前面“有点热”。',q:'q5'},
-  c6:{text:'这个问题已经在下一版解决。',q:'q6',fix:'研发计划在下一版的铰链里加一片铝导热片，目前还没有打样验证。'},
-  c7:{text:'在安静的办公室里，20 次唤醒全部有响应；换到午饭时的食堂，20 次里有 14 次响应。',q:'q7'},
-  c8:{text:'这次只记录到连续录像 20 分钟耗电 29%，没有做完整的续航测试，所以这篇不写续航时间。',q:'q8',derived:{'29':'100 − 71'}},
+function svgStep(label){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#eef1f5"/>
+  <g stroke="#c9d1da" stroke-width="1">${Array.from({length:12},(_,i)=>`<line x1="${i*36}" y1="0" x2="${i*36}" y2="260"/>`).join('')}${Array.from({length:8},(_,i)=>`<line x1="0" y1="${i*36}" x2="400" y2="${i*36}"/>`).join('')}</g>
+  <g transform="rotate(-10 200 130)" fill="#dfe4ea" stroke="#4a5a6b" stroke-width="2"><rect x="-10" y="110" width="270" height="40" rx="20"/><rect x="236" y="98" width="74" height="64" rx="12"/><rect x="304" y="106" width="110" height="48" rx="9"/>
+  <circle cx="273" cy="130" r="10" fill="#fff"/><rect x="250" y="104" width="46" height="9" fill="#f3a54a" stroke="#c0701c"/></g>
+  <text x="300" y="72" font-size="12" fill="#c0701c" font-weight="700">导热片（计划中）</text><line x1="296" y1="76" x2="276" y2="96" stroke="#c0701c" stroke-width="1.5"/>
+  <rect x="10" y="10" width="${label?150:108}" height="20" rx="4" fill="#5b3f8a"/><text x="18" y="24" font-size="11.5" fill="#fff">${label||'设计模型渲染'}</text></svg>`;
+}
+function svgShoot(t){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#fbf4f3"/><rect x="14" y="14" width="372" height="232" rx="12" fill="none" stroke="#e3a7a2" stroke-width="3" stroke-dasharray="10 8"/>
+  <g transform="translate(200 110)" fill="none" stroke="#c0605a" stroke-width="5"><rect x="-38" y="-22" width="76" height="52" rx="8"/><circle r="15" cy="4"/><path d="M-16 -22 L-10 -34 L10 -34 L16 -22"/></g>
+  <text x="200" y="190" text-anchor="middle" font-size="22" fill="#b03a35" font-weight="700">待补拍</text>${t?`<text x="200" y="218" text-anchor="middle" font-size="15" fill="#9a4f4a">${t}</text>`:''}</svg>`;
+}
+
+/* ---------- 事实表（本批 AI 整理，人认定一次） ---------- */
+const FACTS=[
+ {id:'F1',q:'q0',kind:'观察',text:'第 3 批样机 11 月 18–20 日试戴：6 位同事，每人连续戴约 2 小时，场景为办公、通勤、食堂午饭。'},
+ {id:'F2',q:'q1',kind:'实测',text:'P2 整机 41.5 g；上一版 P1 为 46.0 g（同一台电子秤）。',derived:{'4.5':'46.0 − 41.5'},have:'“P1 整机 46.0 g”已在事实表（11-14 随 P1 拆解稿认定），与这份记录一致。'},
+ {id:'F3',q:'q2',kind:'观察',text:'戴满 2 小时，6 人中 5 人鼻梁无明显压痕。'},
+ {id:'F4',q:'q3',kind:'观察',text:'1 位鼻梁较低的试戴者约 60 分钟后镜架下滑，换 M 号鼻托后未再下滑。',rule:'只有 1 例，不能写成“鼻梁低的人都不滑”。不写试戴者姓名。'},
+ {id:'F5',q:'qp',kind:'设计',text:'鼻托改为可替换，有 S / M / L 3 种尺寸。'},
+ {id:'F6',q:'q4',kind:'实测',text:'连续录像 20 分钟后，右镜腿铰链附近外壳表面 41.2 °C（FLIR C5 热像仪，室温 24 °C）。'},
+ {id:'F7',q:'q5',kind:'观察',text:'6 人中 2 人反馈耳前“有点热”。'},
+ {id:'F8',q:'q6',kind:'计划',text:'下一版计划在铰链内加铝导热片，尚未打样验证。',rule:'这是计划：只能写成“打算 / 计划”，不能写成已经解决。'},
+ {id:'F9',q:'q7',kind:'实测',text:'语音唤醒：安静办公室 20 次响应 20 次；食堂午饭时段 20 次响应 14 次。'},
+ {id:'F10',q:'q8',kind:'实测',text:'连续录像 20 分钟，电量 100% → 71%；未做完整续航测试。',derived:{'29':'100 − 71'},rule:'不能据此推算续航时长。'},
+];
+const FX=Object.fromEntries(FACTS.map(f=>[f.id,f]));
+const SECNAME={s1:'§1 试戴安排',s2:'§2 重量与佩戴',s3:'§3 发热',s4:'§4 语音唤醒',s5:'§5 电量'};
+const fnum=id=>id.slice(1);
+
+/* ---------- 三份稿件 ---------- */
+const PIECES={
+ zh:{name:'知乎 · 长文',short:'知乎长文',tag:'知乎',dest:'文章发布',file:'知乎长文.md'},
+ xhs:{name:'小红书 · 图文笔记',short:'小红书笔记',tag:'小红书',dest:'文章发布',file:'小红书笔记.md'},
+ dy:{name:'抖音 · 竖屏短视频脚本',short:'抖音脚本',tag:'抖音',dest:'视频制作',file:'抖音脚本.md'},
 };
-const ORDER = ['c0','c1','c2','c3','c4','c5','c6','c7','c8'];
-const CAP_SRC = {pads:'qp',thermal:'q4'};
-const SLOT_POS = ['开头导语之后','第一节「轻了 4.5 克」之后','第二节「右镜腿会热」之后'];
+const PORDER=['zh','xhs','dy'];
+const CL0={
+ c0:{p:'zh',f:['F1'],text:'11 月 18 日到 20 日，我们请 6 位同事试戴了第 3 批 P2 样机，每人连续戴 2 小时左右，场景是办公、通勤和食堂午饭。'},
+ c1:{p:'zh',f:['F2'],text:'P2 整机 41.5 克，比上一版 P1 的 46 克轻了 4.5 克。'},
+ c2:{p:'zh',f:['F3'],text:'6 位试戴者里，有 5 位戴满 2 小时后鼻梁没有明显压痕。'},
+ c3:{p:'zh',f:['F4','F5'],text:'另一位鼻梁较低的同事戴了约 1 小时后觉得镜架往下滑，换成中号鼻托后没再出现。',alias:{'1':'60'}},
+ c4:{p:'zh',f:['F6'],text:'连续录像 20 分钟后，右镜腿铰链附近的外壳表面到了 41.2 °C（室温 24 °C）。'},
+ c5:{p:'zh',f:['F7'],text:'6 个人里有 2 个说耳朵前面“有点热”。'},
+ c6:{p:'zh',f:['F8'],text:'这个问题已经在下一版解决。',fix:'研发计划在下一版的铰链里加一片铝导热片，目前还没有打样验证。'},
+ c7:{p:'zh',f:['F9'],text:'在安静的办公室里，20 次唤醒全部有响应；换到午饭时的食堂，20 次里有 14 次响应。'},
+ c8:{p:'zh',f:['F10'],text:'这次只记录到连续录像 20 分钟耗电 29%，没有做完整的续航测试，所以这篇不写续航时间。'},
+ xc:{p:'xhs',f:['F6'],text:'录像 20 分钟\n镜腿 41.2 °C',cover:true},
+ x0:{p:'xhs',f:['F1'],text:'我们在做一副 AI 眼镜，这周请 6 个同事试戴了第 3 批样机，每人戴 2 小时左右。'},
+ x1:{p:'xhs',f:['F2'],text:'先说好的：比上一版轻了 4.5 克，现在 41.5 克。'},
+ x2:{p:'xhs',f:['F5','F4'],text:'鼻托改成 S / M / L 三个尺寸能换，鼻梁低的同事换了中号就不往下滑了。'},
+ x3:{p:'xhs',f:[],text:'戴一整天都不累。',fix:'戴满 2 小时，6 个人里 5 个鼻梁没有压痕。',fixF:['F3']},
+ x4:{p:'xhs',f:['F6','F7'],text:'不太好的：连续录像 20 分钟，右边镜腿铰链附近到了 41.2 °C，有 2 个同事说耳朵前面有点热。'},
+ x5:{p:'xhs',f:['F8'],text:'下一版打算在铰链里加导热片，还没打样，做出来再来汇报。'},
+ x6:{p:'xhs',f:['F9'],text:'在食堂叫它，20 次只应了 14 次，吵的地方还得改。'},
+ v1:{p:'dy',f:['F6'],text:'录像 20 分钟，这副眼镜的镜腿有多热？'},
+ v2:{p:'dy',f:['F6','F1'],text:'41.2 度。这是我们第 3 批样机，6 个同事各戴了 2 小时。'},
+ v3:{p:'dy',f:['F2'],text:'先说好的：比上一版轻了 4.5 克。'},
+ v4:{p:'dy',f:['F5','F4'],text:'鼻托三个尺寸能换，鼻梁低也不会滑。',fix:'鼻托三个尺寸能换，鼻梁低的同事换了中号就不滑了。',general:true},
+ v5:{p:'dy',f:['F8'],text:'发热的问题，下一版打算在铰链里加导热片，还没打样。'},
+ v6:{p:'dy',f:['F9'],text:'还有，在食堂叫它，20 次只应了 14 次。'},
+ v7:{p:'dy',f:[],text:'每一批试戴结果，我们都会发出来。',plain:true},
+};
+const CORDER={zh:['c0','c1','c2','c3','c4','c5','c6','c7','c8'],xhs:['xc','x0','x1','x2','x3','x4','x5','x6'],dy:['v1','v2','v3','v4','v5','v6','v7']};
+const SHOTS={
+ v1:{t:'0–3 秒',vis:'热像画面从整副眼镜推近到铰链，停在 41.2 °C 读数',src:{k:'have',mat:'thermal'}},
+ v2:{t:'3–8 秒',vis:'同事戴着样机办公的侧面（面部打码）',src:{k:'have',mat:'side'}},
+ v3:{t:'8–13 秒',vis:'P1、P2 先后放上同一台电子秤，读数特写',src:{k:'shoot',need:'俯拍电子秤读数，P1、P2 各 2 秒，读数要看得清'}},
+ v4:{t:'13–19 秒',vis:'三种鼻托并排，再把 M 号换上',src:{k:'have',mat:'pads',need:'另补 3 秒换鼻托的手部动作'}},
+ v5:{t:'19–26 秒',vis:'铰链剖面，标出导热片打算放的位置',src:{k:'step',note:'从外壳 STEP 渲染，画面角标“设计模型渲染 · 计划中”'}},
+ v6:{t:'26–32 秒',vis:'食堂里对眼镜说两次唤醒词，一次没反应、一次有反应',src:{k:'shoot',need:'食堂实拍两次唤醒（含一次未响应），不拍路人正脸'}},
+ v7:{t:'32–36 秒',vis:'P2 样机转台，结尾字幕',src:{k:'step',note:'STEP 转台渲染，角标“设计模型渲染”'}},
+};
+const CAP_F={pads:['F5'],thermal:['F6'],side:[],hinge:[]};
+const SLOT_POS=['开头导语之后','第一节「轻了 4.5 克」之后','第二节「右镜腿会热」之后'];
+const TOPICS=['#AI眼镜','#智能眼镜','#硬件创业','#产品试戴'];
 
 /* ---------- 状态 ---------- */
-const TIMES=['14:20','14:32','14:41','14:47','14:55','15:02'];
+const TIMES=['14:20','14:31','14:38','14:44','14:50','14:56','15:02'];
 let S;
 function fresh(){
   return {
     screen:'entry',
-    sel:{rec:true,side:false,hinge:true,pads:true,thermal:true,debug:false},
-    sideMasked:false, debugMasked:false,
-    aud:'普通读者', brief:'这次试戴发现了什么：哪些地方变好了，哪些问题还在；没测的要写明没测。',
-    pts:{wt:true,heat:true,wake:true,batt:true},
+    sel:{rec:true,side:false,hinge:true,pads:true,thermal:true,debug:false}, sideMasked:false, debugMasked:false,
+    purpose:'研发进展', brief:'这次试戴发现了什么：哪些地方变好了，哪些问题还在；没测的要写明没测。',
+    tg:{zh:true,xhs:true,dy:true,wb:false,tt:false,bl:false},
     no:['续航时长','上市时间','价格','和竞品比较'],
-    generated:false, generating:false,
-    title:'6 个人戴了两小时 P2 样机：轻了，右镜腿会热',
-    claims:JSON.parse(JSON.stringify(CLAIMS0)),
-    st:{c0:'pending',c1:'pending',c2:'pending',c3:'pending',c4:'pending',c5:'pending',c6:'bad',c7:'pending',c8:'pending'},
-    when:{},
-    images:[{mat:'side',cap:'试戴中的 P2 样机（面部已打码）',capSt:'na'},{mat:'pads',cap:'P1（左）与 P2（右）的鼻托，P2 改成了可替换的 3 种尺寸',capSt:'pending'},{mat:'hinge',cap:'右镜腿铰链',capSt:'na'}],
-    tab:'check', act:null, editing:null,
-    dirty:true, version:0, saved:null, clock:0,
-    handed:null, drawer:false, bodyOpen:false
+    fst:Object.fromEntries(FACTS.map(f=>[f.id,'pending'])), fact:'F1', fwhen:{},
+    generating:false,
+    title:{zh:'6 个人戴了两小时 P2 样机：轻了，右镜腿会热',xhs:'戴了2小时AI眼镜样机，右耳前面有点热',dy:'录像 20 分钟，镜腿有多热？'},
+    cl:JSON.parse(JSON.stringify(CL0)), manual:{}, mwhen:{},
+    images:[{mat:'side',cap:'试戴中的 P2 样机（面部已打码）'},{mat:'pads',cap:'P1（左）与 P2（右）的鼻托，P2 改成了可替换的 3 种尺寸'},{mat:'hinge',cap:'右镜腿铰链'}],
+    xi:['thermal','pads','side'], xIdx:0,
+    piece:'zh', tab:'check', act:null, editing:null,
+    pv:{zh:{ver:0,dirty:true},xhs:{ver:0,dirty:true},dy:{ver:0,dirty:true}},
+    clock:0, drawer:false, hsel:{}, handed:{}, handedAt:{}
   };
 }
-S = fresh();
+S=fresh();
 
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function nums(t){ return (String(t).match(/(?<![A-Za-z\d.])\d+(?:\.\d+)?/g)||[]).map(n=>n.replace(/\.0$/,'')); }
 function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
-function touch(){ S.dirty=true; }
 function nowT(){ return TIMES[Math.min(S.clock,TIMES.length-1)]; }
+function touch(p){ S.pv[p||S.piece].dirty=true; }
+function quoteOf(fid){ return quoteText(FX[fid].q); }
 
-/* 原型里的“比对”：数字逐个对照出处；c6 用固定规则模拟语义比对 */
-function verdictFor(id){
-  const c=S.claims[id], q=quoteText(c.q), qn=nums(q);
-  if(id==='c6' && /已经|解决/.test(c.text)) return {k:'bad',msg:'记录写的是“计划……尚未打样验证”，稿中写成“已经解决”。这是把计划写成了结果。'};
-  const miss=[]; const der=[];
-  nums(c.text).forEach(n=>{
-    if(qn.includes(n)) return;
-    if(c.derived&&c.derived[n]){der.push(`${n} = ${c.derived[n]}`);return;}
-    if(c.alias&&c.alias[n]&&qn.includes(c.alias[n])) return;
-    miss.push(n);
-  });
-  if(miss.length) return {k:'bad',msg:`稿中的 ${miss.join('、')} 在这段记录里找不到。`};
-  let msg='数字和说法与这段记录一致。';
-  if(der.length) msg+=` 其中 ${der.join('；')}，由记录里的数相减得出，记录没有直接写。`;
-  return {k:'ok',msg,note:c.note};
+/* ---------- 对照事实表 ----------
+   程序比对：引用了哪条事实、数字是否都在事实里、计划类事实有没有被写成结果。
+   AI 语义比对（原型里用固定规则模拟）：以偏概全、新说法。
+   被引用的事实带“使用限制”时，一律请人看一眼。 */
+function chkText(id,text,f,o){
+  o=o||{};
+  if(o.plain||!text) return {k:'na'};
+  if(o.general&&text===CL0[id].text) return {k:'bad',type:'以偏概全',msg:'事实 4 只有 1 位试戴者换中号后不再下滑。“鼻梁低也不会滑”把 1 例写成了所有人的结论。'};
+  if(!f.length) return {k:'bad',type:'新说法',msg:'事实表里没有能支撑这句的条目。记录只覆盖每人约 2 小时，没有全天佩戴的数据。'};
+  const fs=f.map(x=>FX[x]);
+  if(fs.some(x=>x.kind==='计划')&&/已经|解决|搞定|彻底/.test(text)) return {k:'bad',type:'与事实冲突',msg:'事实 8 是计划、尚未打样验证；这句写成了已经解决。'};
+  const pool=new Set(); fs.forEach(x=>{nums(x.text).forEach(n=>pool.add(n)); if(x.derived) Object.keys(x.derived).forEach(n=>pool.add(n));});
+  const tn=nums(text);
+  const miss=tn.filter(n=>!pool.has(n)&&!(o.alias&&o.alias[n]&&pool.has(o.alias[n])));
+  if(miss.length) return {k:'bad',type:'数字对不上',msg:`稿中的 ${miss.join('、')} 在引用的事实里找不到。`};
+  const der=[]; fs.forEach(x=>x.derived&&Object.entries(x.derived).forEach(([n,e])=>{ if(tn.includes(n)) der.push(`${n} = ${e}（推算）`)}));
+  const rules=fs.filter(x=>x.rule);
+  if(rules.length) return {k:'look',msg:`引用的事实 ${rules.map(x=>fnum(x.id)).join('、')} 带使用限制，请看一眼这句有没有越界。`,der};
+  return {k:'auto',msg:'程序比对：数字都在引用的事实里。AI 比对：没有超出事实的结论。',der};
 }
-function capVerdict(img){
-  const n=nums(img.cap); const src=CAP_SRC[img.mat];
-  if(!n.length && img.mat!=='pads') return {need:false};
-  if(!src) return {need:true,k:'bad',msg:`图注里有数字 ${n.join('、')}，但这张图没有对应的记录段落。`};
-  const qn=nums(quoteText(src)); const miss=n.filter(x=>!qn.includes(x));
-  if(miss.length) return {need:true,k:'bad',src,msg:`图注里的 ${miss.join('、')} 在记录里找不到。`};
-  return {need:true,k:'ok',src,msg:'图注里的数字与记录一致。'};
+function chk(id){
+  const c=S.cl[id]; const r=chkText(id,c.text,c.f,CL0[id]);
+  if(S.manual[id]&&(r.k==='look')) return {...r,k:'ok'};
+  return r;
 }
-function capStatus(img){ const v=capVerdict(img); if(!v.need) return 'na'; if(img.capSt==='ok') return 'ok'; return v.k==='bad'?'bad':'pending'; }
-function checks(){
-  const list=ORDER.filter(id=>S.claims[id].text).map(id=>({type:'claim',id,st:S.st[id],text:S.claims[id].text}));
-  S.images.forEach((im,i)=>{ const st=capStatus(im); if(st!=='na') list.push({type:'cap',id:im.mat,slot:i,st,text:'图 '+(i+1)+' 图注：'+im.cap}); });
-  return list;
+function capChk(im){
+  const f=CAP_F[im.mat]||[]; const n=nums(im.cap);
+  if(!n.length) return {k:'na'};
+  if(!f.length) return {k:'bad',type:'新说法',msg:`图注里有数字 ${n.join('、')}，但这张图没有对应的事实。`};
+  return chkText('cap',im.cap,f,{});
 }
-function counts(){ const l=checks(); return {all:l.length,ok:l.filter(x=>x.st==='ok').length,pending:l.filter(x=>x.st==='pending').length,bad:l.filter(x=>x.st==='bad').length,list:l}; }
-function snapshot(){ return {title:S.title,claims:JSON.parse(JSON.stringify(S.claims)),images:JSON.parse(JSON.stringify(S.images)),version:S.version,at:S.saved,sideMasked:S.sideMasked}; }
+function items(p){
+  const l=CORDER[p].filter(id=>S.cl[id].text).map(id=>({type:'claim',id,r:chk(id),text:S.cl[id].text.replace('\n',' ')}));
+  if(p==='zh') S.images.forEach((im,i)=>{ const r=capChk(im); if(r.k!=='na') l.push({type:'cap',id:'cap'+i,slot:i,r,text:'图 '+(i+1)+' 图注：'+im.cap}); });
+  return l.filter(x=>x.r.k!=='na');
+}
+function tally(p){ const l=items(p); const n=k=>l.filter(x=>x.r.k===k).length; return {all:l.length,auto:n('auto'),ok:n('ok'),look:n('look'),bad:n('bad'),list:l}; }
+function ready(p){ const t=tally(p); return t.look+t.bad===0; }
+function factsDone(){ return FACTS.every(f=>S.fst[f.id]!=='pending'); }
+
+/* ---------- 保存（逐份版本） ---------- */
+function snap(p){ return {title:S.title[p],cl:Object.fromEntries(CORDER[p].map(id=>[id,{...S.cl[id]}])),images:JSON.parse(JSON.stringify(S.images)),xi:[...S.xi],ver:S.pv[p].ver,at:S.pv[p].saved}; }
 function save(silent){
-  S.version++; S.saved=nowT(); S.clock++; S.dirty=false; S.savedSnap=snapshot();
-  if(!silent) toast(`已保存 v${S.version} · 运营/原稿/2026-11-28 P2 试戴发现/文章.md`);
+  const done=[];
+  PORDER.forEach(p=>{ if(!S.tg[p]) return; const v=S.pv[p]; if(v.dirty){ v.ver++; v.saved=nowT(); v.dirty=false; v.snap=snap(p); done.push(`${PIECES[p].short} v${v.ver}`);} });
+  if(done.length) S.clock++;
+  if(!silent) toast(done.length?`已保存：${done.join('、')} · 运营/内容批次/2026-11-28 P2 试戴发现/`:'没有新的改动');
 }
 
-/* ---------- 渲染：导航 ---------- */
+/* ---------- 导航 ---------- */
 function renderNav(){
-  const pub = S.screen==='received';
-  const w = ['select','review'].includes(S.screen)||S.screen==='entry';
-  $('#nav').innerHTML = `
+  const pub=S.screen==='received';
+  $('#nav').innerHTML=`
     <a><span class="ic">⌂</span>项目首页</a><a><span class="ic">▦</span>业务项目</a>
-    <a class="${!w&&!pub?'on':''}"><span class="ic">↗</span>推广</a>
-    <div class="sub nav"><a class="${w?'on':''}" onclick="go('entry')">稿件生成</a><a class="${pub?'on':''}" onclick="S.handed&&go('received')">文章发布</a><a>账号管理</a></div>
-    <a><span class="ic">◇</span>客户与售后</a><a><span class="ic">¥</span>公司账目</a>`;
+    <a><span class="ic">↗</span>推广</a>
+    <div class="sub nav"><a class="${!pub?'on':''}" onclick="go('entry')">稿件生成</a><a>视频制作</a><a class="${pub?'on':''}" onclick="Object.keys(S.handed).length&&go('received')">文章发布</a><a>账号管理</a></div>
+    <a><span class="ic">≡</span>事实表</a><a><span class="ic">◇</span>客户与售后</a><a><span class="ic">¥</span>公司账目</a>`;
 }
 function steps(cur){
-  const names=['选材料','写稿与核对','交稿'];
+  const names=['选材料与目标','认定事实','写稿与核对','交稿'];
   return '<div class="steps">'+names.map((n,i)=>`${i?'<span class="step-sep"></span>':''}<span class="step ${i<cur?'done':i===cur?'on':''}"><i>${i<cur?'✓':i+1}</i>${n}</span>`).join('')+'</div>';
 }
 function go(s){ S.screen=s; S.drawer=false; render(); }
 
 /* ---------- 入口 ---------- */
+function batchRow(){
+  const any=PORDER.some(p=>S.pv[p].ver);
+  if(!any) return '';
+  const chips=PORDER.filter(p=>S.tg[p]).map(p=>{ const h=S.handed[p]; const v=S.pv[p]; return `<span class="chip ${h?'info':'mute'}">${PIECES[p].short} · ${h?`已交 v${h.ver}`:v.ver?`v${v.ver}`:'未保存'}</span>`; }).join(' ');
+  return `<tr class="click" onclick="go('review')"><td><b>P2 试戴发现</b><div class="faint small">研发进展 · 来自 P2 第 3 批试戴</div></td><td>${chips}</td><td class="muted">今天 ${PORDER.map(p=>S.pv[p].saved).filter(Boolean).pop()||''}</td></tr>`;
+}
 function renderEntry(){
-  const mine = S.handed ? `<tr class="click" onclick="go('review')"><td><b>${esc(S.handed.title)}</b></td><td><span class="chip info">已交给文章发布 · v${S.handed.version}</span></td><td class="muted">今天 ${S.saved}</td></tr>`
-    : S.version ? `<tr class="click" onclick="go('review')"><td><b>${esc(S.title)}</b></td><td><span class="chip mute">草稿 · v${S.version}</span></td><td class="muted">今天 ${S.saved}</td></tr>` : '';
   return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / <b>稿件生成</b></div>
   <div class="page">
     <h1>稿件生成</h1>
-    <p class="sub-t">把研发交来的材料写成一篇可以公开的稿子。写稿和保存都不需要平台账号；要发出去时，再交给文章发布。</p>
+    <p class="sub-t">一批材料写成多个平台的稿件：先认定事实，再一次写出长文、图文笔记和视频脚本。写稿和保存都不需要平台账号。</p>
     <div class="card entry-new">
       <div class="l">
         <div class="row"><span class="chip warn">新交来 · 还没写过稿</span><span class="faint small">来自「AI 眼镜」业务关联的 研发交付/ 文件夹</span></div>
         <div class="folder">P2 第 3 批试戴</div>
         <div class="muted small">研发交付/P2-第3批试戴/ · 林舟 11-21 17:40 放入</div>
-        <div class="filechips"><span class="chip mute">试戴记录 1 份</span><span class="chip mute">实拍照片 4 张</span><span class="chip mute">内部截图 1 张</span></div>
-        <div class="row"><button class="btn pri" id="go-select" onclick="go('select')">用这批材料写稿 →</button><button class="btn">选其他文件…</button></div>
+        <div class="filechips"><span class="chip mute">试戴记录 1 份</span><span class="chip mute">实拍照片 4 张</span><span class="chip mute">内部截图 1 张</span><span class="chip info">建议目的：研发进展</span></div>
+        <div class="row"><button class="btn pri" id="go-select" onclick="go('select')">用这批材料新建内容批次 →</button><button class="btn">选其他文件…</button></div>
       </div>
       <div class="r">${['side','hinge','pads','thermal','debug'].map(id=>`<div class="th">${pic(id)}</div>`).join('')}<div class="th" style="display:grid;place-items:center;background:#fbfcfd"><div class="doc" style="transform:scale(.8)"><i></i><i></i><i></i><i style="width:70%"></i><b>MD</b></div></div></div>
     </div>
-    <h3 style="margin:26px 0 10px;font-size:14px">我的稿件</h3>
-    <div class="card"><table class="table"><thead><tr><th>稿件</th><th style="width:220px">状态</th><th style="width:140px">最近保存</th></tr></thead><tbody>
-      ${mine}
-      <tr><td><b>P1 样机拆解：镜腿为什么换了铰链</b></td><td><span class="chip info">已交给文章发布 · v3</span></td><td class="muted">11-14 16:05</td></tr>
-      <tr><td><b>展会上被问得最多的 5 个问题</b></td><td><span class="chip mute">草稿 · v2</span></td><td class="muted">11-10 11:42</td></tr>
+    <h3 style="margin:26px 0 10px;font-size:14px">内容批次</h3>
+    <div class="card"><table class="table"><thead><tr><th>批次</th><th>稿件</th><th style="width:120px">最近保存</th></tr></thead><tbody>
+      ${batchRow()}
+      <tr><td><b>P1 样机拆解：镜腿为什么换了铰链</b><div class="faint small">研发进展</div></td><td><span class="chip info">知乎长文 · 已交 v3</span> <span class="chip info">头条长文 · 已交 v1</span></td><td class="muted">11-14 16:05</td></tr>
+      <tr><td><b>展会上被问得最多的 5 个问题</b><div class="faint small">售后与常见问题</div></td><td><span class="chip mute">知乎回答 · v2</span></td><td class="muted">11-10 11:42</td></tr>
     </tbody></table></div>
-    <p class="faint small" style="margin-top:10px">稿件存在工作空间的 运营/原稿/ 下，每篇一个文件夹：文章.md、公开配图、核对记录。关掉 Studio 再打开，从这里继续。</p>
+    <p class="faint small" style="margin-top:10px">每个批次一个文件夹：运营/内容批次/日期 主题/，每份稿件一个文件，另存公开配图和核对记录。认定过的事实进入公司事实表，下个批次可以直接引用。</p>
   </div>`;
 }
 
-/* ---------- 选材料 ---------- */
+/* ---------- 选材料与目标 ---------- */
 function matCard(id){
-  const on=S.sel[id];
-  let chip,why,acts='',lock=false;
+  const on=S.sel[id]; let chip,why,acts='',lock=false;
   if(id==='side'){
-    if(S.sideMasked){chip='<span class="chip ok">可公开 · 打码副本</span>';why='原图未改动，另存了一份面部打码的副本，稿子里用副本。';acts='<button class="btn sm ghost" onclick="S.sideMasked=false;S.sel.side=false;render()">撤销打码副本</button>';}
+    if(S.sideMasked){chip='<span class="chip ok">可公开 · 打码副本</span>';why='原图未改动，另存了一份面部打码的副本，稿件和视频都用副本。';acts='<button class="btn sm ghost" onclick="S.sideMasked=false;S.sel.side=false;render()">撤销打码副本</button>';}
     else{chip='<span class="chip warn">需处理 · 有可识别的人脸</span>';why='本机识别到 1 张人脸（可能漏报，请看一眼）。记录里没写本人同意对外使用。';acts='<button class="btn sm" id="mask-side" onclick="S.sideMasked=true;S.sel.side=true;render()">用打码副本</button><button class="btn sm ghost">已获本人同意…</button>';lock=true;}
   }else if(id==='debug'){
     if(S.debugMasked){chip='<span class="chip ok">可公开 · 遮盖副本</span>';why='设备编号与 MAC 已遮盖。这张图对读者价值不大，默认不选。';}
     else{chip='<span class="chip bad">仅内部 · 含设备编号</span>';why='画面里有 SN P2-0317 和 MAC 地址，研发标为“内部”。不会发给 AI，也不会进稿。';acts='<button class="btn sm ghost" onclick="S.debugMasked=true;render()">仍要用：生成遮盖副本</button>';lock=true;}
-  }else{
-    chip='<span class="chip ok">可公开</span>'; why=id==='thermal'?'研发标注可对外。热像仪原图，带温标。':'研发标注可对外。没有识别到人脸或编号。';
-  }
+  }else{ chip='<span class="chip ok">可公开</span>'; why=id==='thermal'?'研发标注可对外。热像仪原图，带温标。':'研发标注可对外。没有识别到人脸或编号。'; }
   return `<div class="card mat ${on?'on':''} ${lock?'lock':''}" data-mat="${id}">
     <div class="pic" onclick="${lock?`toast('先处理这张图，才能选它')`:`S.sel.${id}=!S.sel.${id};render()`}">${pic(id)}<span class="cbx">${on?'✓':lock?'–':''}</span></div>
     <div class="body"><div class="name">${esc(picName(id))}</div><div class="muted small" style="margin-top:-4px">${IMG[id].desc}</div>${chip?`<div>${chip}</div>`:''}<div class="why">${why}</div><div class="acts">${acts}</div></div></div>`;
 }
+const TG=[
+ ['zh','知乎 · 长文','约 800 字，3 张图以内','p0'],
+ ['xhs','小红书 · 图文笔记','封面字 + 3–6 张图 + 短正文 + 话题','p0'],
+ ['dy','抖音 · 竖屏短视频','30–40 秒脚本，交给视频制作出片','p0'],
+ ['wb','微博 · 短动态','几句话 + 一组图；发布侧未闭环','p1'],
+ ['tt','头条 · 长文','可与知乎长文同稿改语气','p1'],
+ ['bl','B站 · 动态','短图文','p1'],
+];
 function renderSelect(){
   const photos=['side','hinge','pads','thermal'].filter(k=>S.sel[k]).length;
-  const PTS=[['wt','重量与鼻托','§2'],['heat','右镜腿发热','§3'],['wake','吵闹环境里的语音唤醒','§4'],['batt','录像耗电（只写测到的）','§5']];
-  const AUD=['普通读者','行业同行','已预约的用户'];
-  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>新稿</b>${steps(0)}</div>
+  const n=PORDER.filter(p=>S.tg[p]).length+['wb','tt','bl'].filter(p=>S.tg[p]).length;
+  const PUR=[['研发进展','试戴记录 · “计划/未验证”照原样写',1],['新品发布与评测','需要规格书',0],['售卖转化','需要量产规格；本批是样机数据',0],['售后与常见问题','需要售后口径',0]];
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>新内容批次</b>${steps(0)}</div>
   <div class="page"><div class="sel"><div>
     <h1>选材料</h1>
-    <p class="sub-t">研发交付/P2-第3批试戴 里有 6 个文件。勾选的才会交给 AI 写稿；原件不会被改动。</p>
-    <div class="grp-h"><h3>事实依据</h3><span class="faint small">稿中每句结论都要能对回这份记录</span></div>
+    <p class="sub-t">研发交付/P2-第3批试戴 里有 6 个文件。勾选的才会交给 AI；原件不会被改动。</p>
+    <div class="grp-h"><h3>事实依据</h3><span class="faint small">下一步从这份记录里整理事实，你认定一次，所有稿件共用</span></div>
     <div class="card rec"><div class="doc"><i></i><i></i><i></i><i style="width:60%"></i><i></i><b>MD</b></div>
       <div><h4>P2 试戴记录 2026-11-20.md</h4><div class="muted small">林舟（研发）· 6 节 · 2,140 字 · 对外范围：§1–§5 可引用，§6 仅内部</div>
       <ul><li>交给 AI 的是<b>去敏副本</b>：6 位试戴者姓名换成“试戴者 A–F”</li><li>3 个设备编号（P2-0317 等）不出现在副本里</li><li>§6 内部备注（一次蓝牙断连）不交给 AI</li></ul></div>
       <div style="text-align:right"><span class="chip info">作为依据</span><br><button class="btn sm ghost" style="margin-top:8px">看去敏副本</button></div></div>
-    <div class="grp-h"><h3>照片与截图</h3><span class="faint small">已选 ${photos} 张可公开图片</span></div>
+    <div class="grp-h"><h3>照片与截图</h3><span class="faint small">已选 ${photos} 张可公开图片 · 稿件配图和视频画面都只从这里取</span></div>
     <div class="grid">${['side','hinge','pads','thermal','debug'].map(matCard).join('')}</div>
     <p class="faint small" style="margin-top:12px">“可公开 / 需处理 / 仅内部”先看研发在文件夹里的标注，再加本机识别（人脸、编号、MAC 等文字）提示。识别可能漏报，以你看过为准。</p>
   </div>
   <div class="card brief"><div class="bd">
-    <h3>这篇想写什么</h3><p class="muted small" style="margin:0">用你自己的话说就行，AI 按这里写，不会超出选中的材料。</p>
-    <div class="fld"><label>一句话说清这篇</label><textarea class="ta" rows="3" oninput="S.brief=this.value">${esc(S.brief)}</textarea></div>
-    <div class="fld"><label>写给谁</label><div class="pills">${AUD.map(a=>`<button class="pill ${S.aud===a?'on':''}" onclick="S.aud='${a}';render()">${a}</button>`).join('')}</div></div>
-    <div class="fld"><label>要讲的发现 <span>从记录里找到的，可增减</span></label><div class="pts">
-      ${PTS.map(([k,n,s])=>`<div class="pt ${S.pts[k]?'on':''}" onclick="S.pts.${k}=!S.pts.${k};render()"><span class="box">${S.pts[k]?'✓':''}</span>${n}<span class="src">记录 ${s}</span></div>`).join('')}
-      <div class="pt dis"><span class="box" style="background:#eef1f3"></span>一次蓝牙断连<span class="src">§6 仅内部，不可选</span></div></div></div>
-    <div class="fld"><label>不要写 <span>AI 遇到会跳过，稿中出现会标红</span></label><div class="pills">${S.no.map(n=>`<span class="pill no">✕ ${n}</span>`).join('')}<button class="pill">＋ 添加</button></div></div>
-    <div class="fld"><label>篇幅</label><div class="pills"><button class="pill on">500 字左右</button><button class="pill">1000 字</button><button class="pill">2000 字</button><span class="faint small" style="align-self:center">配图 3 张以内</span></div></div>
+    <h3>这批内容要做什么</h3><p class="muted small" style="margin:0">一批材料可以出好几份稿件，每份按平台的写法来。</p>
+    <div class="fld"><label>内容目的 <span>决定能讲哪些事实</span></label><div class="pills">${PUR.map(([k,d,ok])=>`<button class="pill ${S.purpose===k?'on':''}" ${ok?'':'disabled style="opacity:.5;cursor:not-allowed"'} title="${d}">${k}</button>`).join('')}</div>
+      <div class="faint small" style="margin-top:5px">研发进展：允许写“计划”“还没验证”，但要照原样写。售卖转化需要量产规格，这批材料里没有。</div></div>
+    <div class="fld"><label>一句话说清这批</label><textarea class="ta" rows="2" oninput="S.brief=this.value">${esc(S.brief)}</textarea></div>
+    <div class="fld"><label>要出的稿件 <span>来自推广矩阵 · 本目的可用的格子</span></label><div class="tgts">
+      ${TG.map(([k,nm,d,pr])=>`<div class="tg ${S.tg[k]?'on':''}" data-tg="${k}" onclick="S.tg.${k}=!S.tg.${k};render()"><span class="box">${S.tg[k]?'✓':''}</span><div><b>${nm}<span class="pr ${pr}">${pr.toUpperCase()}</span></b><small>${d}</small></div></div>`).join('')}
+      <div class="tg dis" style="grid-column:span 2"><span class="box" style="background:#eef1f3"></span><div><b>淘宝 · 商品图 / 主图视频</b><small>目的“研发进展”不能用于商品页；等有量产规格后，在“售卖转化”里出</small></div></div>
+    </div></div>
+    <div class="fld"><label>不要写 <span>所有稿件都遵守</span></label><div class="pills">${S.no.map(x=>`<span class="pill no">✕ ${x}</span>`).join('')}<button class="pill">＋ 添加</button></div></div>
   </div>
-  <div class="ft"><div class="send">将发给本机 Agent（Claude Code）：<b>去敏记录 1 份、图片 ${photos} 张</b>和上面的要求。未勾选和“仅内部”的文件不会发送。</div>
-  <button class="btn pri" id="gen" style="width:100%;justify-content:center" onclick="generate()">生成初稿</button></div></div>
+  <div class="ft"><div class="send">下一步：本机 Agent（Claude Code）读<b>去敏记录 1 份</b>，整理成事实条目给你认定；写稿时再读 <b>${photos} 张图</b>。未勾选和“仅内部”的文件不会发送。</div>
+  <button class="btn pri" id="to-facts" style="width:100%;justify-content:center" ${n?'':'disabled'} onclick="go('facts')">整理事实 · 之后写 ${n} 份稿件 →</button></div></div>
   </div></div>`;
 }
+
+/* ---------- 认定事实 ---------- */
+function factRow(f){
+  const st=S.fst[f.id]; const a=S.fact===f.id;
+  const btns = st==='pending' ? `<button class="btn sm pri" onclick="event.stopPropagation();okFact('${f.id}')">认定 ${a?'<kbd>⏎</kbd>':''}</button><button class="btn sm" onclick="event.stopPropagation()">改写</button><button class="btn sm ghost" onclick="event.stopPropagation();S.fst['${f.id}']='off';nextFact()">不公开</button>`
+    : st==='ok' ? `<span class="chip ok">✓ 已认定 ${S.fwhen[f.id]||''}</span><button class="btn sm ghost" onclick="event.stopPropagation();S.fst['${f.id}']='pending';render()">撤销</button>`
+    : `<span class="chip mute">不公开</span><button class="btn sm ghost" onclick="event.stopPropagation();S.fst['${f.id}']='pending';render()">撤销</button>`;
+  return `<div class="fi ${a?'act':''} ${st==='off'?'off':''}" data-f="${f.id}" onclick="S.fact='${f.id}';render()">
+    <div class="fid">${fnum(f.id)}</div>
+    <div><div class="t">${esc(f.text)}</div>
+      <div class="m"><span class="chip k-${f.kind}">${f.kind}</span><span>记录 ${SECNAME[QSEC[f.q]].split(' ')[0]}</span>${f.derived?`<span>· 可推算：${Object.entries(f.derived).map(([n,e])=>`${n} = ${e}`).join('；')}</span>`:''}<span>· 商品页不可用（样机数据）</span></div>
+      ${f.rule?`<div class="rule">使用限制：${esc(f.rule)}</div>`:''}${f.have?`<div class="have">${esc(f.have)}</div>`:''}</div>
+    <div class="fbtns">${btns}</div></div>`;
+}
+function renderFacts(){
+  const ok=FACTS.filter(f=>S.fst[f.id]==='ok').length, off=FACTS.filter(f=>S.fst[f.id]==='off').length;
+  const secs=[...new Set(FACTS.map(f=>QSEC[f.q]))];
+  const f=FX[S.fact]; const n=PORDER.filter(p=>S.tg[p]).length;
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>P2 试戴发现</b>${steps(1)}</div>
+  <div class="page"><div class="fx"><div>
+    <h1>认定事实</h1>
+    <p class="sub-t">AI 从去敏记录里整理出 ${FACTS.length} 条事实。逐条对照右侧原文认定；认定后进入公司事实表，这批的 ${n} 份稿件只能引用它们。</p>
+    <div class="fprog"><div class="meter"><i style="width:${(ok+off)/FACTS.length*100}%;background:var(--ok)"></i></div><span>已处理 <b>${ok+off}/${FACTS.length}</b>${off?` · ${off} 条不公开`:''}</span><span class="sp"></span><span class="faint small">事实表 · AI 眼镜：已有 12 条，本批新增 ${FACTS.length} 条</span></div>
+    <div class="flist">${secs.map(s=>`<div class="fsec">${SECNAME[s]}</div>${FACTS.filter(x=>QSEC[x.q]===s).map(factRow).join('')}`).join('')}</div>
+  </div>
+  <div class="card fside"><div class="bd">
+    <div class="ihead" style="margin-bottom:6px">事实 ${fnum(f.id)} 的原文</div>${excerpt(f.q)}
+    <div class="notbox" style="margin-top:12px">这一步是你在这批内容上花时间最多的地方：<b>每条事实只认一次</b>。之后 3 份稿件里引用它的句子，由程序和 AI 自动比对；只有冲突、新说法和带使用限制的句子需要你再看。</div>
+    <div class="ih">这份记录没有整理成事实的</div>
+    <div class="small muted" style="line-height:1.7">§6 内部备注：仅内部，不进事实表。<br>试戴者姓名、设备编号：已在去敏副本里去掉。</div>
+  </div>
+  <div class="ft"><button class="btn pri" id="to-write" style="width:100%;justify-content:center" ${factsDone()?'':'disabled'} onclick="generate()">${factsDone()?`写 ${n} 份稿件 →`:`还有 ${FACTS.length-ok-off} 条没处理`}</button></div></div>
+  </div></div>`;
+}
+function okFact(id){ S.fst[id]='ok'; S.fwhen[id]=nowT(); nextFact(); }
+function nextFact(){ const nx=FACTS.find(f=>S.fst[f.id]==='pending'); if(nx) S.fact=nx.id; render(); const el=document.querySelector('.fi.act'); if(el) el.scrollIntoView({block:'nearest'}); if(!nx) toast('事实都处理完了，可以写稿'); }
 function generate(){
-  S.screen='review'; S.generating=true; render();
-  setTimeout(()=>{ S.generating=false; S.generated=true;
-    const pics=['side','pads','hinge','thermal'].filter(k=>S.sel[k]&&(k!=='side'||S.sideMasked));
-    if(!pics.includes('side')){ S.images=S.images.filter(i=>i.mat!=='side'); }
-    render(); }, 1300);
+  S.screen='review'; S.generating=true; S.piece='zh'; render();
+  setTimeout(()=>{ S.generating=false; if(!S.sideMasked){ S.images=S.images.filter(i=>i.mat!=='side'); S.xi=S.xi.filter(x=>x!=='side'); } render(); },1300);
 }
 
-/* ---------- 审稿 ---------- */
+/* ---------- 写稿与核对：通用 ---------- */
+function stCls(r){ return r.k; }
+function supTxt(r,f){ return (r.k==='bad'?'!':r.k==='look'?'?':r.k==='ok'?'✓':'')+(f&&f.length?f.map(fnum).join('·'):''); }
 function claimSpan(id){
-  const st=S.st[id]; const c=S.claims[id]; if(!c.text) return ''; const sec=QSEC[c.q].replace('s','§');
-  return `<span class="cl ${st} ${S.act&&S.act.type==='claim'&&S.act.id===id?'act':''}" data-c="${id}" onclick="pickClaim('${id}')">${esc(c.text)}<sup>${st==='ok'?'✓':st==='bad'?'!':''}${sec}</sup></span>`;
+  const c=S.cl[id]; if(!c.text) return ''; const r=chk(id);
+  if(r.k==='na') return esc(c.text);
+  const a=S.act&&S.act.type==='claim'&&S.act.id===id;
+  return `<span class="cl ${stCls(r)} ${a?'act':''}" data-c="${id}" onclick="event.stopPropagation();pickClaim('${id}')">${esc(c.text)}<sup>${supTxt(r,c.f)}</sup></span>`;
 }
-function fig(i){
-  const im=S.images[i]; if(!im) return '';
-  const st=capStatus(im); const a=S.act&&S.act.type==='image'&&S.act.slot===i;
-  const capHtml = st==='na' ? esc(im.cap) : `<span class="cl ${st}" onclick="event.stopPropagation();pickImage(${i})">${esc(im.cap)}<sup>${st==='ok'?'✓':st==='bad'?'!':''}${(CAP_SRC[im.mat]?QSEC[CAP_SRC[im.mat]].replace('s','§'):'?')}</sup></span>`;
-  return `<figure class="${a?'act':''}" data-slot="${i}" onclick="pickImage(${i})"><div class="im">${pic(im.mat)}</div><figcaption>图 ${i+1}　${capHtml}</figcaption></figure>`;
+function pieceStat(p){
+  const t=tally(p);
+  if(t.bad||t.look) return `<span class="st ${t.bad?'bad':'look'}">${t.bad+t.look} 处待处理</span>`;
+  return `<span class="st ok">✓ 可交稿</span>`;
 }
-function articleHtml(){
-  return `<p>${claimSpan('c0')}这篇只写这三天看到的；没测的，文末写明。</p>${fig(0)}
-  <h2>一、轻了 4.5 克，鼻托成了关键</h2><p>${claimSpan('c1')}${claimSpan('c2')}${claimSpan('c3')}</p>${fig(1)}
-  <h2>二、连续录像 20 分钟，右镜腿会热</h2><p>${claimSpan('c4')}${claimSpan('c5')}我们没把它当小问题。${claimSpan('c6')}</p>${fig(2)}
-  <h2>三、食堂里叫它，20 次应了 14 次</h2><p>${claimSpan('c7')}安静的地方基本没问题，吵的地方还要改。</p>
-  <h2>还没测的</h2><p>${claimSpan('c8')}户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。</p>`;
+function saveLine(){
+  const p=S.piece, v=S.pv[p];
+  return v.dirty ? `<span class="save-st dirty"><i></i>${PIECES[p].short}有未保存的改动${v.ver?` · 上次 v${v.ver} ${v.saved}`:' · 还没保存过'}</span>` : `<span class="save-st"><i></i>${PIECES[p].short} 已保存 v${v.ver} · ${v.saved}</span>`;
 }
 function renderReview(){
-  const c=counts();
-  const saveSt = S.dirty ? `<span class="save-st dirty"><i></i>有未保存的改动${S.version?` · 上次保存 v${S.version} ${S.saved}`:' · 还没保存过'}</span>` : `<span class="save-st"><i></i>已保存 v${S.version} · ${S.saved}</span>`;
-  const head = `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>P2 试戴发现</b>${steps(1)}</div>
-  <div class="rv-head"><button class="btn sm ghost" onclick="go('select')">‹ 材料</button><span class="doc-t">P2 试戴发现</span>${saveSt}<span class="sp"></span>
-    <span class="faint small">运营/原稿/2026-11-28 P2 试戴发现/</span>
+  const ps=PORDER.filter(p=>S.tg[p]);
+  const head=`<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>P2 试戴发现</b>${steps(2)}</div>
+  <div class="rv-head"><button class="btn sm ghost" onclick="go('facts')">‹ 事实</button><span class="doc-t">P2 试戴发现</span><span class="chip info">研发进展</span>${S.generating?'':saveLine()}<span class="sp"></span>
+    <span class="faint small">运营/内容批次/2026-11-28 P2 试戴发现/</span>
     <button class="btn" id="save" onclick="save();render()">保存 <kbd>⌘S</kbd></button>
-    <button class="btn pri" id="handoff" onclick="openHandoff()">交给文章发布 →</button></div>`;
-  if(S.generating) return head+`<div class="rv"><div class="editor"><div class="paper"><div class="tag">正在用 1 份去敏记录、${S.images.length} 张图写初稿…</div><div class="gen"><div class="sk" style="height:22px;width:80%"></div><div class="sk"></div><div class="sk"></div><div class="sk" style="width:60%"></div><div class="sk" style="height:160px;margin-top:10px"></div><div class="sk"></div><div class="sk" style="width:70%"></div></div></div></div><div class="insp"></div></div>`;
-  const pct=x=>c.all?(x/c.all*100)+'%':'0';
-  const bar = `<div class="checkbar"><b>事实核对</b><div class="meter"><i style="width:${pct(c.ok)};background:var(--ok)"></i><i style="width:${pct(c.bad)};background:var(--bad)"></i></div>
-    <span class="cnt">共 ${c.all} 处 · <b style="color:var(--ok)">${c.ok} 已核对</b> · <b>${c.pending} 待核对</b> · <b style="color:var(--bad)">${c.bad} 与记录不符</b></span>
-    <span class="sp"></span><span class="faint small">带下划线的是需要核对的事实句；点句子或图注，在右侧对照原记录</span>
-    ${c.pending+c.bad?`<button class="btn sm" id="next" onclick="nextCheck()">下一处 <kbd>⏎</kbd></button>`:`<span class="chip ok">全部核对完</span>`}</div>`;
-  return head+bar+`<div class="rv"><div class="editor" id="editor"><div class="paper">
-    <div class="tag"><span class="chip info">AI 初稿</span><span>按你的要求写了 3 个发现 + 没测的部分 · 约 ${wordCount(snapshot())} 字 · 正文可直接修改</span></div>
-    <input class="title" value="${esc(S.title)}" oninput="S.title=this.value;touch();updHead()">
-    ${articleHtml()}</div></div>
+    <button class="btn pri" id="handoff" onclick="openHandoff()">交稿 →</button></div>
+  <div class="ptabs">${ps.map(p=>`<button class="ptab ${S.piece===p?'on':''}" data-p="${p}" onclick="pickPiece('${p}')"><span class="pl ${p}">${PIECES[p].tag}</span>${PIECES[p].name.split(' · ')[1]}${S.generating?'':pieceStat(p)}<span class="v">${S.pv[p].ver?'v'+S.pv[p].ver:''}${S.pv[p].dirty&&S.pv[p].ver?'*':''}</span></button>`).join('')}<span class="sp"></span><button class="btn sm ghost add">＋ 加一份稿件</button></div>`;
+  if(S.generating) return head+`<div class="rv"><div class="editor"><div class="paper"><div class="tag">正在按 10 条已认定的事实写 ${ps.length} 份稿件…</div><div class="gen"><div class="sk" style="height:22px;width:80%"></div><div class="sk"></div><div class="sk"></div><div class="sk" style="width:60%"></div><div class="sk" style="height:160px;margin-top:10px"></div><div class="sk"></div><div class="sk" style="width:70%"></div></div></div></div><div class="insp"></div></div>`;
+  const t=tally(S.piece); const all=PORDER.filter(p=>S.tg[p]).map(tally);
+  const sum=k=>all.reduce((a,x)=>a+x[k],0);
+  const pct=x=>t.all?(x/t.all*100)+'%':'0';
+  const bar=`<div class="checkbar"><b>对照事实表</b><div class="meter"><i style="width:${pct(t.auto+t.ok)};background:var(--ok)"></i><i style="width:${pct(t.look)};background:#d39a2c"></i><i style="width:${pct(t.bad)};background:var(--bad)"></i></div>
+    <span class="cnt">这份引用事实 ${t.all} 处 · <b style="color:var(--ok)">${t.auto+t.ok} 通过</b> · <b style="color:var(--warn)">${t.look} 看一眼</b> · <b style="color:var(--bad)">${t.bad} 要改</b></span>
+    <span class="sp"></span><span class="faint small">3 份共 ${sum('all')} 处，需要你处理 ${sum('look')+sum('bad')} 处</span>
+    ${t.look+t.bad?`<button class="btn sm" id="next" onclick="nextItem()">下一处 <kbd>⏎</kbd></button>`:`<span class="chip ok">这份处理完了</span>`}</div>`;
+  const ed={zh:zhEditor,xhs:xhsEditor,dy:dyEditor}[S.piece]();
+  const tab2={zh:'配图',xhs:'图序',dy:'镜头'}[S.piece];
+  return head+bar+`<div class="rv"><div class="editor" id="editor">${ed}</div>
     <div class="insp"><div class="tabs">
-      <button class="${S.tab==='check'?'on':''}" onclick="S.tab='check';S.act=null;S.editing=null;render()">核对<span class="n">${c.ok}/${c.all}</span></button>
-      <button class="${S.tab==='img'?'on':''}" id="tab-img" onclick="S.tab='img';S.act=null;render()">配图<span class="n">${S.images.length}</span></button>
-      <button class="${S.tab==='rec'?'on':''}" onclick="S.tab='rec';S.act=null;render()">原记录</button></div>
+      <button class="${S.tab==='check'?'on':''}" onclick="S.tab='check';S.act=null;S.editing=null;render()">核对<span class="n">${t.look+t.bad?t.look+t.bad+' 处':'✓'}</span></button>
+      <button class="${S.tab==='media'?'on':''}" id="tab-media" onclick="S.tab='media';S.act=null;render()">${tab2}</button>
+      <button class="${S.tab==='facts'?'on':''}" onclick="S.tab='facts';S.act=null;render()">事实表</button></div>
       <div class="ib" id="ib">${inspector()}</div></div></div>`;
 }
-function updHead(){ const el=document.querySelector('.save-st'); if(el){el.className='save-st dirty';el.innerHTML=`<i></i>有未保存的改动${S.version?` · 上次保存 v${S.version} ${S.saved}`:' · 还没保存过'}`;} }
+
+/* ---------- 知乎长文 ---------- */
+function fig(i){
+  const im=S.images[i]; if(!im) return ''; const r=capChk(im); const a=S.act&&S.act.type==='image'&&S.act.slot===i;
+  const capHtml=r.k==='na'?esc(im.cap):`<span class="cl ${r.k}" onclick="event.stopPropagation();pickImage(${i})">${esc(im.cap)}<sup>${supTxt(r,CAP_F[im.mat])}</sup></span>`;
+  return `<figure class="${a?'act':''}" data-slot="${i}" onclick="pickImage(${i})"><div class="im">${pic(im.mat)}</div><figcaption>图 ${i+1}　${capHtml}</figcaption></figure>`;
+}
+function zhBody(sn){ const g=id=>sn?sn.cl[id].text:S.cl[id].text; return ['c0','c1','c2','c3','c4','c5','c6','c7','c8'].map(g).join('')+'这篇只写这三天看到的；没测的，文末写明。我们没把它当小问题。安静的地方基本没问题，吵的地方还要改。户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。'; }
+function zhCount(sn){ return Math.round((zhBody(sn).replace(/\s/g,'').length+52)/10)*10; }
+function zhEditor(){
+  return `<div class="paper"><div class="tag"><span class="chip info">AI 初稿</span><span>知乎语气：讲经过、讲数据、写明没测的 · 约 ${zhCount()} 字 · 正文可直接修改</span></div>
+    <input class="title" value="${esc(S.title.zh)}" oninput="S.title.zh=this.value;touch('zh');updHead()">
+    <p>${claimSpan('c0')}这篇只写这三天看到的；没测的，文末写明。</p>${fig(0)}
+    <h2>一、轻了 4.5 克，鼻托成了关键</h2><p>${claimSpan('c1')}${claimSpan('c2')}${claimSpan('c3')}</p>${fig(1)}
+    <h2>二、连续录像 20 分钟，右镜腿会热</h2><p>${claimSpan('c4')}${claimSpan('c5')}我们没把它当小问题。${claimSpan('c6')}</p>${fig(2)}
+    <h2>三、食堂里叫它，20 次应了 14 次</h2><p>${claimSpan('c7')}安静的地方基本没问题，吵的地方还要改。</p>
+    <h2>还没测的</h2><p>${claimSpan('c8')}户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。</p></div>`;
+}
+
+/* ---------- 小红书笔记 ---------- */
+const clen=s=>[...String(s)].length;
+function xhsText(){ return CORDER.xhs.filter(id=>id!=='xc').map(id=>S.cl[id].text).filter(Boolean).join('\n'); }
+function xhsEditor(){
+  const i=Math.min(S.xIdx,S.xi.length-1); const mat=S.xi[i]; const tl=clen(S.title.xhs); const bl=clen(xhsText());
+  const r=chk('xc'); const ca=S.act&&S.act.id==='xc';
+  return `<div class="xwrap" style="padding-top:4px">
+   <div class="phone"><div class="ph-top"><span class="av">研</span><b>眼镜研发手记</b><span class="fo">关注</span></div>
+    <div class="ph-img" onclick="S.xIdx=(S.xIdx+1)%S.xi.length;render()">${pic(mat)}${i===0?`<div class="ov ${ca?'act':''}" onclick="event.stopPropagation();pickClaim('xc')">${esc(S.cl.xc.text)}</div>`:''}<span class="cnt">${i+1}/${S.xi.length}</span></div>
+    <div class="ph-dots">${S.xi.map((_,k)=>`<i class="${k===i?'on':''}" onclick="S.xIdx=${k};render()"></i>`).join('')}</div>
+    <div class="ph-body"><div class="ph-title">${esc(S.title.xhs)}</div>
+     ${CORDER.xhs.filter(id=>id!=='xc').map(id=>S.cl[id].text?`<p>${claimSpan(id)}</p>`:'').join('')}
+     <div class="ph-tags">${TOPICS.join(' ')}</div></div></div>
+   <div class="xf">
+    <div class="card"><label>标题<span class="n ${tl>20?'over':''}">${tl}/20</span></label><input class="in" value="${esc(S.title.xhs)}" oninput="S.title.xhs=this.value;touch('xhs');this.parentNode.querySelector('.n').textContent=[...this.value].length+'/20'"></div>
+    <div class="card"><label>封面字<span class="n">${r.k==='auto'||r.k==='ok'?'✓ 与事实 6 一致':''}</span></label><textarea class="ta" rows="2" oninput="S.cl.xc.text=this.value;touch('xhs')">${esc(S.cl.xc.text)}</textarea><div class="lim" style="margin-top:6px">封面上的数字也算事实，一样对照事实表。</div></div>
+    <div class="card"><label>正文<span class="n">${bl} 字</span></label><div class="lim">点手机预览里的句子修改。小红书语气：口语、先说结论、好坏都说。</div>
+      <label style="margin-top:12px">话题</label><div class="pills">${TOPICS.map(x=>`<span class="pill on">${x}</span>`).join('')}<button class="pill">＋</button></div></div>
+    <div class="lim">字数、图片数量上限以文章发布实测的平台字段为准；原型里标题按 20 字提示。</div>
+   </div></div>`;
+}
+
+/* ---------- 抖音脚本 ---------- */
+function shotThumb(id){ const s=SHOTS[id].src; return s.k==='have'?pic(s.mat):s.k==='step'?svgStep(id==='v5'?'设计模型渲染 · 计划中':''):svgShoot(); }
+const SRC_T={have:'已有素材',shoot:'需补拍',step:'STEP 渲染'};
+function dyCounts(){ const l=Object.values(SHOTS); return {have:l.filter(s=>s.src.k==='have').length,shoot:l.filter(s=>s.src.k==='shoot').length+l.filter(s=>s.src.k==='have'&&s.src.need).length,step:l.filter(s=>s.src.k==='step').length}; }
+function dyEditor(){
+  const c=dyCounts();
+  return `<div class="script"><div class="sh"><div class="tag" style="display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--muted)"><span class="chip info">AI 脚本</span><span>竖屏 1080×1920 · 约 36 秒 · 7 个镜头 · 配音默认本地中文女声，可换真人录音</span></div>
+    <h2><input class="title" style="font-size:17px" value="${esc(S.title.dy)}" oninput="S.title.dy=this.value;touch('dy')"></h2>
+    <div class="sumrow"><span class="chip ok">已有素材 ${c.have} 镜</span><span class="chip bad">需补拍 ${c.shoot} 段</span><span class="chip k-设计">STEP 渲染 ${c.step} 镜</span><span class="faint small" style="align-self:center">前 3 秒先给画面和问题；口播即字幕</span></div></div>
+    ${CORDER.dy.map(id=>{ const s=SHOTS[id]; const a=S.act&&S.act.type==='shot'&&S.act.id===id||S.act&&S.act.type==='claim'&&S.act.id===id;
+      return `<div class="sline ${a?'act':''}" data-shot="${id}"><div class="tm">${s.t}</div>
+      <div><div class="vo">${claimSpan(id)}</div><div class="vis">画面：${esc(s.vis)}</div></div>
+      <div class="shot" onclick="pickShot('${id}')"><div class="t">${shotThumb(id)}</div><div class="b"><span class="src ${s.src.k}">${SRC_T[s.src.k]}</span>${s.src.k==='have'?esc(picName(s.src.mat)):s.src.k==='step'?'外壳 STEP':'见补拍清单'}</div></div></div>`; }).join('')}
+  </div>`;
+}
+
+/* ---------- 右栏 ---------- */
 function excerpt(q){
   const sid=QSEC[q]; const s=REC.secs.find(x=>x.id===sid);
   const html=s.html.replace(/<span data-q="([^"]+)">([^<]*)<\/span>/g,(m,k,t)=>k===q?`<mark>${t}</mark>`:t);
   return `<div class="excerpt"><div class="eh"><span>P2 试戴记录 2026-11-20.md</span><span>·</span><b>${s.t}</b></div><div class="ebody">${html}</div></div>`;
 }
+function factCard(fid){ const f=FX[fid]; return `<div class="fcard"><div class="h"><b style="color:var(--accent)">事实 ${fnum(fid)}</b><span class="chip k-${f.kind}">${f.kind}</span><span>记录 ${SECNAME[QSEC[f.q]].split(' ')[0]}</span><span class="sp"></span><span class="chip ok">已认定 ${S.fwhen[fid]||''}</span></div>${esc(f.text)}${f.rule?`<div class="rule">使用限制：${esc(f.rule)}</div>`:''}</div>`; }
 function inspector(){
-  if(S.tab==='rec') return recFull();
-  if(S.tab==='img') return S.act&&S.act.type==='image' ? imageDetail(S.act.slot) : imageList();
+  if(S.tab==='facts') return factsTab();
+  if(S.tab==='media') return S.piece==='zh'?(S.act&&S.act.type==='image'?imageDetail(S.act.slot):imageList()):S.piece==='xhs'?xhsMedia():(S.act&&S.act.type==='shot'?shotDetail(S.act.id):shotList());
   if(S.act&&S.act.type==='claim') return claimDetail(S.act.id);
-  if(S.act&&S.act.type==='cap') return imageDetail(S.act.slot);
-  const c=counts();
-  return `<div class="ihead">逐句对照研发的原始记录。只有你点了“确认一致”才算核对过；AI 的比对只是提示。</div>
-  <div class="clist">${c.list.map(x=>`<div class="ci" onclick="${x.type==='claim'?`pickClaim('${x.id}')`:`pickImage(${x.slot})`}"><span class="dot ${x.st}">${x.st==='ok'?'✓':x.st==='bad'?'!':''}</span><div>${esc(x.text)}<div class="meta">${x.type==='claim'?'记录 '+QSEC[S.claims[x.id].q].replace('s','§'):'图注'} · ${x.st==='ok'?'已核对':x.st==='bad'?'与记录不符':'待核对'}</div></div></div>`).join('')}</div>
-  <div class="notbox">保存不受核对进度限制，随时可存。<b>交给文章发布前</b>，每一处都要“已核对”，或者把那句删掉。</div>`;
+  if(S.act&&S.act.type==='image') return imageDetail(S.act.slot);
+  const t=tally(S.piece); const need=t.list.filter(x=>x.r.k==='bad'||x.r.k==='look'); const auto=t.list.filter(x=>x.r.k==='auto'||x.r.k==='ok');
+  const row=x=>`<div class="ci" onclick="${x.type==='claim'?`pickClaim('${x.id}')`:`pickImage(${x.slot})`}"><span class="dot ${x.r.k}">${x.r.k==='ok'||x.r.k==='auto'?'✓':x.r.k==='bad'?'!':'?'}</span><div>${esc(x.text)}<div class="meta">${x.r.k==='bad'?x.r.type:x.r.k==='look'?'带使用限制，看一眼':x.r.k==='ok'?'你看过了':'自动通过'}</div></div></div>`;
+  return `<div class="ihead">只列需要你处理的句子。其余句子的数字和说法都能在已认定的事实里找到，自动通过。</div>
+  ${need.length?`<div class="clist">${need.map(row).join('')}</div>`:`<div class="verdict ok"><span class="vi">✓</span><div>这份没有要处理的了。${S.pv[S.piece].dirty?'保存后就能交稿。':''}</div></div>`}
+  <details class="autolist"><summary>自动通过 ${auto.length} 处（展开抽查）</summary><div class="clist">${auto.map(row).join('')}</div></details>
+  <div class="notbox">保存随时可以。<b>交稿前</b>，这份不能再有“要改”和“看一眼”。三份稿件各自交，不用等其他份。</div>`;
 }
 function claimDetail(id){
-  const c=S.claims[id], st=S.st[id], v=verdictFor(id); const idx=ORDER.indexOf(id)+1;
-  const total=counts().all;
-  let body;
-  if(S.editing===id){
-    body=`<div class="ih">改写这句</div><textarea class="edit-ta" id="edit-ta">${esc(c.text)}</textarea>
-    <div class="acts"><button class="btn pri sm" onclick="applyEdit('${id}')">用这句</button><button class="btn sm" onclick="S.editing=null;render()">取消</button></div>`;
-  }else{
-    body=`<div class="ih">稿中这句</div><div class="q">${esc(c.text)}</div>`;
-  }
-  const vbox = `<div class="verdict ${v.k==='bad'?'bad':'info'}"><span class="vi">${v.k==='bad'?'不符':'比对'}</span><div>${esc(v.msg)}${v.note?`<small>${esc(v.note)}</small>`:''}<small>AI 比对，仅供参考 · 是否一致由你决定</small></div></div>`;
+  const c=S.cl[id], r=chk(id); const o=CL0[id];
+  const body=S.editing===id?`<div class="ih">改写这句</div><textarea class="edit-ta" id="edit-ta">${esc(c.text)}</textarea><div class="acts"><button class="btn pri sm" onclick="applyEdit('${id}')">用这句</button><button class="btn sm" onclick="S.editing=null;render()">取消</button></div>`
+    :`<div class="ih">${PIECES[o.p].short}里这句</div><div class="q" style="white-space:pre-line">${esc(c.text)}</div>`;
+  const facts=c.f.length?`<div class="ih">引用的事实<a onclick="S.tab='facts';render()">打开事实表</a></div>${c.f.map(factCard).join('')}`:`<div class="ih">引用的事实</div><div class="fcard" style="color:var(--bad)">没有。事实表里找不到能支撑这句的条目。</div>`;
+  const src=c.f.length?`<div class="ih">原始记录</div>${excerpt(FX[c.f[0]].q)}`:'';
+  const vk=r.k==='bad'?'bad':r.k==='look'?'look':r.k==='ok'?'ok':'auto';
+  const vbox=`<div class="verdict ${vk}"><span class="vi">${r.k==='bad'?r.type:r.k==='look'?'看一眼':r.k==='ok'?'已看过':'自动通过'}</span><div>${esc(r.k==='ok'?`你在 ${S.mwhen[id]||''} 看过这句，没有越界。`:r.msg)}${r.der&&r.der.length?`<small>${esc(r.der.join('；'))}</small>`:''}<small>${r.k==='auto'?'程序比对数字 + AI 比对说法；觉得不对可以改':'程序比对数字 + AI 比对说法，仅供参考'}</small></div></div>`;
   let acts='';
   if(S.editing!==id){
-    if(st==='ok') acts=`<div class="done-note">✓ 你在 ${S.when[id]||'—'} 确认了这句与记录一致 <button class="btn sm ghost" onclick="S.st['${id}']='pending';touch();render()">撤销</button></div><div class="acts"><button class="btn sm" onclick="nextCheck()">下一处 <kbd>⏎</kbd></button></div>`;
-    else if(v.k==='bad') acts=`<div class="acts">${c.fix?`<button class="btn pri sm" id="fix" onclick="applyFix('${id}')">改成记录里的说法</button>`:''}<button class="btn sm" onclick="S.editing='${id}';render()">我来改</button><button class="btn sm danger" onclick="delClaim('${id}')">删掉这句</button></div>
-      ${c.fix?`<div class="ih">改后会是</div><div class="q" style="background:#f3faf6;border-color:#8cc3a5">${esc(c.fix)}</div>`:''}`;
-    else acts=`<div class="acts"><button class="btn pri sm" id="confirm" onclick="confirmClaim('${id}')">确认一致 <kbd>⏎</kbd></button><button class="btn sm" onclick="S.editing='${id}';render()">改写</button><button class="btn sm">换一处出处</button><button class="btn sm danger" onclick="delClaim('${id}')">删掉这句</button></div>`;
+    if(r.k==='bad') acts=`<div class="acts">${o.fix?`<button class="btn pri sm" id="fix" onclick="applyFix('${id}')">${r.type==='新说法'?'改成事实表里有的说法':'改成事实的说法'}</button>`:''}<button class="btn sm" onclick="S.editing='${id}';render()">我来改</button><button class="btn sm danger" onclick="delClaim('${id}')">删掉这句</button>${r.type==='新说法'?`<button class="btn sm ghost" onclick="toast('要加新事实，需要一份来源文件，例如全天佩戴的测试记录。这批材料里没有。')">加为新事实…</button>`:''}</div>${o.fix?`<div class="ih">改后会是</div><div class="q" style="background:#f3faf6;border-color:#8cc3a5">${esc(o.fix)}</div>`:''}`;
+    else if(r.k==='look') acts=`<div class="acts"><button class="btn pri sm" id="look-ok" onclick="lookOk('${id}')">看过了，没越界 <kbd>⏎</kbd></button><button class="btn sm" onclick="S.editing='${id}';render()">改写</button></div>`;
+    else if(r.k==='ok') acts=`<div class="acts"><button class="btn sm ghost" onclick="delete S.manual['${id}'];touch('${o.p}');render()">撤销</button><button class="btn sm" onclick="nextItem()">下一处 <kbd>⏎</kbd></button></div>`;
+    else acts=`<div class="acts"><button class="btn sm" onclick="S.editing='${id}';render()">这句不对，我来改</button><button class="btn sm" onclick="nextItem()">下一处 <kbd>⏎</kbd></button></div>`;
   }
-  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;S.editing=null;render()">‹ 核对清单</button><span class="sp"></span>第 ${idx} 处 / 共 ${total} 处</div>
-  ${body}<div class="ih">原始记录<a onclick="S.tab='rec';render()">打开整份记录</a></div>${excerpt(c.q)}${vbox}${acts}`;
+  const t=tally(o.p); const need=t.list.filter(x=>x.r.k==='bad'||x.r.k==='look');
+  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;S.editing=null;render()">‹ 要处理的句子</button><span class="sp"></span>${need.length?`这份还有 ${need.length} 处`:'这份已处理完'}</div>${body}${vbox}${acts}${facts}${src}`;
 }
-function recFull(){
-  const hot=S.act&&S.act.type==='claim'?S.claims[S.act.id].q:null;
-  return `<div class="ihead">${REC.file}</div><div class="faint small">${REC.head}</div><div class="rec-full">${REC.secs.map(s=>`<h5 class="${s.internal?'internal':''}">${s.t}</h5><div class="${s.internal?'internal':''}">${s.html.replace(/<span data-q="([^"]+)">([^<]*)<\/span>/g,(m,k,t)=>`<mark class="${k===hot?'hot':''}">${t}</mark>`)}</div>`).join('')}</div>
-  <div class="notbox">黄色底的是稿中引用到的段落。原记录只在本机查看，不随稿交出。</div>`;
+function factsTab(){
+  const used=new Set(CORDER[S.piece].flatMap(id=>S.cl[id].text?S.cl[id].f:[]));
+  return `<div class="ihead">本批认定的 ${FACTS.length} 条事实。这份稿件引用了 ${used.size} 条，浅色的是没用到的。</div>${FACTS.map(f=>`<div style="opacity:${used.has(f.id)?1:.5}">${factCard(f.id)}</div>`).join('')}
+  <div class="notbox">事实在“认定事实”一步修改。改了事实，引用它的句子会重新比对，已交出的稿件不会被自动改。</div>`;
 }
 function imageList(){
   return `<div class="ihead">配图按文中位置自动编号。上下移动会连同图注一起换位置。</div><div class="ilist">${S.images.map((im,i)=>`<div class="ii" onclick="pickImage(${i})"><div class="t">${pic(im.mat)}</div><div class="c"><b>图 ${i+1} · ${SLOT_POS[i]}</b>${esc(im.cap)}<div class="faint" style="font-size:11px">${esc(picName(im.mat))}</div></div><div class="ord"><button ${i===0?'disabled':''} onclick="event.stopPropagation();moveImg(${i},-1)">▲</button><button ${i===S.images.length-1?'disabled':''} onclick="event.stopPropagation();moveImg(${i},1)">▼</button></div></div>`).join('')}</div>
-  <div class="notbox">只能从“选材料”里已选、可公开的图片中挑。要用别的图，回到 <a style="color:var(--accent);cursor:pointer" onclick="go('select')">选材料</a>。</div>`;
+  <div class="notbox">只能从“选材料”里已选、可公开的图片中挑。</div>`;
 }
+function pool(){ return ['side','hinge','pads','thermal'].filter(k=>S.sel[k]&&(k!=='side'||S.sideMasked)); }
 function imageDetail(i){
-  const im=S.images[i]; const v=capVerdict(im); const st=capStatus(im);
-  const pool=['side','hinge','pads','thermal'].filter(k=>S.sel[k]&&(k!=='side'||S.sideMasked));
-  const capBox = !v.need ? `<div class="verdict info"><span class="vi">核对</span><div>图注只描述画面，没有数字或结论，不需要核对。</div></div>`
-    : `<div class="ih">图注对应的原始记录</div>${v.src?excerpt(v.src):''}<div class="verdict ${v.k==='bad'?'bad':st==='ok'?'ok':'info'}"><span class="vi">${st==='ok'?'✓':v.k==='bad'?'不符':'比对'}</span><div>${st==='ok'?`你在 ${S.when['cap-'+im.mat]||nowT()} 确认了图注与记录一致。`:esc(v.msg)}<small>图注里的数字和结论，和正文一样要核对</small></div></div>
-      ${st==='ok'?'':v.k==='bad'?'':`<div class="acts"><button class="btn pri sm" id="cap-confirm" onclick="confirmCap(${i})">确认一致 <kbd>⏎</kbd></button></div>`}`;
-  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;S.tab='img';render()">‹ 配图清单</button><span class="sp"></span>图 ${i+1} · ${SLOT_POS[i]}</div>
+  const im=S.images[i]; const r=capChk(im);
+  const capBox=r.k==='na'?`<div class="verdict info"><span class="vi">核对</span><div>图注只描述画面，没有数字或结论，不需要核对。</div></div>`
+    :`<div class="verdict ${r.k==='bad'?'bad':r.k==='look'?'look':'auto'}"><span class="vi">${r.k==='bad'?r.type:r.k==='look'?'看一眼':'自动通过'}</span><div>${esc(r.msg)}<small>图注里的数字也对照事实表 · 引用事实 ${(CAP_F[im.mat]||[]).map(fnum).join('、')||'无'}</small></div></div>`;
+  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;S.tab='media';render()">‹ 配图清单</button><span class="sp"></span>图 ${i+1} · ${SLOT_POS[i]}</div>
   <div class="bigimg" style="aspect-ratio:400/140">${pic(im.mat)}</div><div class="faint small" style="margin-top:6px">${esc(picName(im.mat))} · ${IMG[im.mat].desc}</div>
-  <div class="ih">换一张</div><div class="cands">${pool.map(k=>`<button class="cand ${k===im.mat?'cur':''}" data-cand="${k}" onclick="replaceImg(${i},'${k}')"><div class="t">${pic(k)}</div><span>${k===im.mat?'当前 · ':''}${IMG[k].desc}</span></button>`).join('')}</div>
+  <div class="ih">换一张</div><div class="cands">${pool().map(k=>`<button class="cand ${k===im.mat?'cur':''}" data-cand="${k}" onclick="replaceImg(${i},'${k}')"><div class="t">${pic(k)}</div><span>${k===im.mat?'当前 · ':''}${IMG[k].desc}</span></button>`).join('')}</div>
   <div class="ih">图注</div><div class="row" style="align-items:flex-start"><span style="padding-top:8px;color:var(--muted);white-space:nowrap">图 ${i+1}</span><textarea class="ta" id="cap-ta" rows="2" oninput="editCap(${i},this.value)">${esc(im.cap)}</textarea></div>
-  <div id="capbox">${capBox}</div>
-  <div class="faint small" style="margin-top:10px">换图不删原图，图注保留，请看一眼是否还对得上新图。调试页截图标为仅内部，不在这里出现。</div>`;
+  <div id="capbox">${capBox}</div>`;
+}
+function xhsMedia(){
+  return `<div class="ihead">第 1 张是封面。点手机预览翻页；这里调整顺序或换图。</div><div class="ilist">${S.xi.map((m,i)=>`<div class="ii" onclick="S.xIdx=${i};render()"><div class="t">${pic(m)}</div><div class="c"><b>${i===0?'封面':'第 '+(i+1)+' 张'}</b>${IMG[m].desc}<div class="faint" style="font-size:11px">${esc(picName(m))}</div></div><div class="ord"><button ${i===0?'disabled':''} onclick="event.stopPropagation();moveX(${i},-1)">▲</button><button ${i===S.xi.length-1?'disabled':''} onclick="event.stopPropagation();moveX(${i},1)">▼</button></div></div>`).join('')}</div>
+  <div class="ih">还可以加</div><div class="cands">${pool().filter(k=>!S.xi.includes(k)).map(k=>`<button class="cand" onclick="S.xi.push('${k}');touch('xhs');render()"><div class="t">${pic(k)}</div><span>＋ ${IMG[k].desc}</span></button>`).join('')||'<span class="faint small">可公开的图都用上了</span>'}</div>
+  <div class="notbox">封面字用模板叠在图上渲染成图片，不重画产品。交稿时会导出带字的封面图和原图各一份。</div>`;
+}
+function shotList(){
+  const sh=Object.entries(SHOTS).filter(([,s])=>s.src.k==='shoot'||s.src.need);
+  return `<div class="ihead">每个镜头的画面从哪来。产品本体只用实拍或 STEP 渲染，不用生成画面。</div>
+  <div class="ih">补拍清单 · ${sh.length} 段</div>${sh.map(([id,s])=>`<div class="fcard" style="cursor:pointer" onclick="pickShot('${id}')"><div class="h"><b>${s.t}</b><span class="src shoot">需补拍</span></div>${esc(s.src.need)}</div>`).join('')}
+  <div class="ih">STEP 渲染 · 2 镜</div>${Object.entries(SHOTS).filter(([,s])=>s.src.k==='step').map(([id,s])=>`<div class="fcard" style="cursor:pointer" onclick="pickShot('${id}')"><div class="h"><b>${s.t}</b><span class="src step">STEP 渲染</span></div>${esc(s.src.note)}</div>`).join('')}
+  <div class="notbox">交稿后，视频制作按这份脚本出片：已有素材和 STEP 渲染先自动剪进去，补拍的段落先占位，补拍导入后再替换。</div>`;
+}
+function shotDetail(id){
+  const s=SHOTS[id];
+  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;render()">‹ 镜头来源</button><span class="sp"></span>${s.t}</div>
+  <div class="bigimg" style="aspect-ratio:16/9">${shotThumb(id)}</div>
+  <div class="ih">口播（也是字幕）</div><div class="q">${esc(S.cl[id].text)}</div>
+  <div class="ih">画面</div><div class="small">${esc(s.vis)}</div>
+  <div class="ih">来源</div><div class="pills">${['have','shoot','step'].map(k=>`<span class="pill ${s.src.k===k?'on':''}">${SRC_T[k]}</span>`).join('')}<span class="pill" style="opacity:.5" title="产品本体不用生成画面">生成画面</span></div>
+  ${s.src.need?`<div class="need">${esc(s.src.need)}</div>`:''}${s.src.note?`<div class="fcard" style="margin-top:8px">${esc(s.src.note)}</div>`:''}`;
 }
 
-/* ---------- 审稿操作 ---------- */
-function pickClaim(id){ S.resetIb=true; S.tab='check'; S.act={type:'claim',id}; S.editing=null; render(); scrollAct(); }
-function pickImage(i){ S.resetIb=true; S.tab='img'; S.act={type:'image',slot:i}; S.editing=null; render(); scrollAct(); }
-function scrollAct(){ const el=document.querySelector('.cl.act, figure.act'); if(el) el.scrollIntoView({block:'center'}); }
-function confirmClaim(id){ S.st[id]='ok'; S.when[id]=nowT(); touch(); nextCheck(true); }
-function applyFix(id){ S.claims[id].text=S.claims[id].fix; S.st[id]='pending'; touch(); render(); toast('已改成记录里的说法，请确认'); }
-function applyEdit(id){ const t=$('#edit-ta').value.trim(); if(!t) return; S.claims[id].text=t; S.editing=null; const v=verdictFor(id); S.st[id]=v.k==='bad'?'bad':'pending'; touch(); render(); }
-function delClaim(id){ S.claims[id].text=''; S.st[id]='ok'; S.when[id]=nowT(); touch(); toast('已删掉这句'); nextCheck(true); }
-function confirmCap(i){ const im=S.images[i]; im.capSt='ok'; S.when['cap-'+im.mat]=nowT(); touch(); nextCheck(true); }
-function editCap(i,val){ const im=S.images[i]; im.cap=val; im.capSt='pending'; touch(); updHead();
+/* ---------- 操作 ---------- */
+function pickPiece(p){ S.piece=p; S.act=null; S.editing=null; S.tab='check'; S.resetIb=true; render(); }
+function pickClaim(id){ const p=CL0[id].p; S.piece=p; S.resetIb=true; S.tab='check'; S.act={type:'claim',id}; S.editing=null; render(); scrollAct(); }
+function pickImage(i){ S.resetIb=true; S.tab='media'; S.act={type:'image',slot:i}; S.editing=null; render(); scrollAct(); }
+function pickShot(id){ S.resetIb=true; S.tab='media'; S.act={type:'shot',id}; render(); }
+function scrollAct(){ const el=document.querySelector('.cl.act, figure.act, .sline.act'); if(el) el.scrollIntoView({block:'center'}); }
+function lookOk(id){ S.manual[id]=true; S.mwhen[id]=nowT(); touch(CL0[id].p); nextItem(true); }
+function applyFix(id){ const o=CL0[id]; S.cl[id].text=o.fix; if(o.fixF) S.cl[id].f=[...o.fixF]; S.manual[id]=true; S.mwhen[id]=nowT(); touch(o.p); toast('已改成事实的说法'); nextItem(true); }
+function applyEdit(id){ const t=$('#edit-ta').value.trim(); if(!t) return; S.cl[id].text=t; delete S.manual[id]; S.editing=null; touch(CL0[id].p); render(); }
+function delClaim(id){ S.cl[id].text=''; touch(CL0[id].p); toast('已删掉这句'); nextItem(true); }
+function editCap(i,val){ S.images[i].cap=val; touch('zh'); updHead();
   const f=document.querySelector(`figure[data-slot="${i}"] figcaption`); if(f){ f.outerHTML=new DOMParser().parseFromString(`<div>${fig(i)}</div>`,'text/html').querySelector('figcaption').outerHTML; }
-  const box=$('#capbox'); if(box){ const tmp=document.createElement('div'); tmp.innerHTML=imageDetail(i); box.innerHTML=tmp.querySelector('#capbox').innerHTML; }
-  refreshBar(); }
-function refreshBar(){ const c=counts(); const tn=document.querySelector('.tabs button .n'); if(tn) tn.textContent=c.ok+'/'+c.all; const el=document.querySelector('.checkbar .cnt'); if(el) el.innerHTML=`共 ${c.all} 处 · <b style="color:var(--ok)">${c.ok} 已核对</b> · <b>${c.pending} 待核对</b> · <b style="color:var(--bad)">${c.bad} 与记录不符</b>`; }
-function replaceImg(i,k){ if(S.images[i].mat===k) return; const j=S.images.findIndex(x=>x.mat===k);
-  if(j>=0){ const t=S.images[j].mat; S.images[j].mat=S.images[i].mat; S.images[i].mat=t; } else S.images[i].mat=k;
-  S.images[i].capSt='pending'; touch(); render(); toast(`图 ${i+1} 已换成 ${IMG[k].desc}，原图未删除`); }
-function moveImg(i,d){ const j=i+d; const a=S.images; [a[i],a[j]]=[a[j],a[i]]; touch(); render(); }
-function nextCheck(fromConfirm){
-  const l=counts().list.filter(x=>x.st!=='ok');
-  if(!l.length){ S.act=null; render(); if(fromConfirm) toast('全部核对完。保存后就可以交给文章发布'); return; }
-  const cur=S.act&&S.act.type==='claim'?ORDER.indexOf(S.act.id):-1;
-  const nxt=l.find(x=>x.type==='claim'&&ORDER.indexOf(x.id)>cur)||l[0];
-  if(nxt.type==='claim') pickClaim(nxt.id); else pickImage(nxt.slot);
+  const box=$('#capbox'); if(box){ const tmp=document.createElement('div'); tmp.innerHTML=imageDetail(i); box.innerHTML=tmp.querySelector('#capbox').innerHTML; } }
+function updHead(){ const el=document.querySelector('.save-st'); if(el){ el.outerHTML=saveLine(); } }
+function replaceImg(i,k){ if(S.images[i].mat===k) return; const j=S.images.findIndex(x=>x.mat===k); if(j>=0){ const t=S.images[j].mat; S.images[j].mat=S.images[i].mat; S.images[i].mat=t; } else S.images[i].mat=k; touch('zh'); render(); toast(`图 ${i+1} 已换成${IMG[k].desc}，原图未删除；看一眼图注还对不对`); }
+function moveImg(i,d){ const a=S.images; [a[i],a[i+d]]=[a[i+d],a[i]]; touch('zh'); render(); }
+function moveX(i,d){ const a=S.xi; [a[i],a[i+d]]=[a[i+d],a[i]]; touch('xhs'); render(); }
+function nextItem(fromAct){
+  const ps=PORDER.filter(p=>S.tg[p]); const start=ps.indexOf(S.piece);
+  for(let k=0;k<ps.length;k++){ const p=ps[(start+k)%ps.length]; const l=tally(p).list.filter(x=>x.r.k==='bad'||x.r.k==='look'); if(l.length){
+      if(p!==S.piece&&fromAct) toast(`${PIECES[S.piece].short}处理完了，接着看${PIECES[p].short}`);
+      const x=l[0]; if(x.type==='claim') pickClaim(x.id); else { S.piece=p; pickImage(x.slot); } return; } }
+  S.act=null; render(); if(fromAct) toast('3 份都处理完了。保存后就可以交稿');
 }
 
 /* ---------- 交稿 ---------- */
-function openHandoff(){ S.drawer=true; renderDrawer(); }
-function bodyText(snap){ return ORDER.map(id=>snap.claims[id].text).join('')+'这篇只写这三天看到的；没测的，文末写明。我们没把它当小问题。安静的地方基本没问题，吵的地方还要改。户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。'; }
-function wordCount(snap){ return Math.round((bodyText(snap).replace(/\s/g,'').length + 52)/10)*10; }
+function openHandoff(){ S.drawer=true; S.hsel={}; PORDER.forEach(p=>{ if(S.tg[p]&&ready(p)&&!(S.handed[p]&&S.handed[p].ver===S.pv[p].ver&&!S.pv[p].dirty)) S.hsel[p]=true; }); renderDrawer(); }
 function renderDrawer(){
   const sc=$('#scrim'); if(!S.drawer){ sc.classList.remove('show'); sc.innerHTML=''; return; }
-  const c=counts(); let body, foot;
-  if(c.pending+c.bad){
-    body=`<div class="badbox"><b>还有 ${c.pending+c.bad} 处没核对完，暂时不能交稿。</b>交出去的稿子会被拿去公开，每句结论都要你对过原记录。<ul>${c.list.filter(x=>x.st!=='ok').slice(0,6).map(x=>`<li>${x.st==='bad'?'<b>与记录不符：</b>':''}${esc(x.text.slice(0,34))}${x.text.length>34?'…':''}</li>`).join('')}</ul></div>
-      <div class="notbox">保存不受影响：现在点“保存”仍会存下 v${S.version+1}，可以稍后再来核对。</div>`;
-    foot=`<button class="btn" onclick="S.drawer=false;renderDrawer()">关闭</button><button class="btn pri" onclick="S.drawer=false;renderDrawer();nextCheck()">去核对下一处</button>`;
-  } else {
-    const willSave=S.dirty; const v=willSave?S.version+1:S.version; const snap=willSave?snapshot():S.savedSnap; const at=willSave?nowT():S.saved;
-    body=`${willSave?`<div class="warnbox">编辑器里有未保存的改动。交过去的只能是保存过的版本，所以会<b>先保存为 v${v}</b>，再把 v${v} 交出去。</div>`:''}
-      <p class="muted small" style="margin:${willSave?'12px':'0'} 0 0">交给文章发布的是 <b style="color:var(--ink)">v${v}（${at} 保存）</b>，之后你在这里继续改稿，不会影响已交出的版本。</p>
-      <div class="secth">标题</div><div style="font-weight:650;font-size:14.5px">${esc(snap.title)}</div>
-      <div class="secth">正文</div><div class="small">约 ${wordCount(snap)} 字 · 导语 + 4 节 · Markdown</div>
-      <div class="secth">配图（按文中顺序）与图注</div>
-      <div class="figs">${snap.images.map((im,i)=>`<div class="fg"><span class="n">${i+1}</span><div class="t">${pic(im.mat)}</div><div>${esc(im.cap)}<div class="faint" style="font-size:11px">${esc(picName(im.mat))} 的公开副本</div></div></div>`).join('')}</div>
-      <div class="notbox"><b>不随稿交出：</b>核对记录与出处、原始试戴记录、未选的材料、截图原件、试戴者名单。<br><b>交稿不会</b>登录任何平台，也不会发布。平台、账号和公开授权在文章发布里另选。</div>`;
-    foot=`<button class="btn" onclick="S.drawer=false;renderDrawer()">再改改</button><button class="btn pri" id="do-handoff" onclick="doHandoff()">${willSave?`保存为 v${v} 并交稿`:`交给文章发布`}</button>`;
-  }
-  sc.innerHTML=`<div class="drawer" onclick="event.stopPropagation()"><div class="dh"><h3>交给文章发布</h3><div class="muted small">P2 试戴发现 · 运营/原稿/2026-11-28 P2 试戴发现/文章.md</div></div><div class="db">${body}</div><div class="df">${foot}</div></div>`;
+  const rows=PORDER.filter(p=>S.tg[p]).map(p=>{
+    const t=tally(p), v=S.pv[p], h=S.handed[p]; const ok=ready(p); const same=h&&h.ver===v.ver&&!v.dirty;
+    const nv=v.dirty?v.ver+1:v.ver;
+    let ds;
+    if(!ok) ds=`<span style="color:var(--bad)">还有 ${t.bad?t.bad+' 处要改':''}${t.bad&&t.look?'、':''}${t.look?t.look+' 处看一眼':''}，暂时不能交。</span>其他份可以先交。`;
+    else if(same) ds=`v${v.ver} 已经交过（${S.handedAt[p]}）。没有新改动。`;
+    else ds=`${v.dirty?`有未保存的改动，会先<b>保存为 v${nv}</b>再交出。`:`交出 v${nv}（${v.saved} 保存）。`}<br>交出：${p==='zh'?`标题、正文约 ${zhCount()} 字、${S.images.length} 张配图的顺序和图注`:p==='xhs'?`标题、带字封面、${S.xi.length} 张图的顺序、正文、${TOPICS.length} 个话题`:'标题、7 个镜头的口播与画面说明、镜头来源、补拍清单'}`;
+    const dis=!ok||same;
+    return `<div class="hrow ${S.hsel[p]?'on':''} ${dis?'dis':''}" data-h="${p}" onclick="${dis?'':`S.hsel.${p}=!S.hsel.${p};renderDrawer()`}"><span class="box">${S.hsel[p]?'✓':''}</span><div><div class="nm"><span class="pl ${p}" style="font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff">${PIECES[p].tag}</span>${PIECES[p].name.split(' · ')[1]}<span class="sp"></span><span class="faint small" style="font-weight:500">→ ${PIECES[p].dest}</span></div><div class="ds">${ds}</div></div></div>`;
+  }).join('');
+  const n=Object.values(S.hsel).filter(Boolean).length;
+  sc.innerHTML=`<div class="drawer" onclick="event.stopPropagation()"><div class="dh"><h3>交稿</h3><div class="muted small">P2 试戴发现 · 每份稿件单独交，交出的是某一个保存过的版本</div></div>
+   <div class="db">${rows}
+   <div class="notbox"><b>去哪里：</b>长文和图文笔记交给文章发布，在那里选账号、授权、提交并核验公开结果。视频脚本交给视频制作，由 AI 出片，你审片后再交给发布。<br><b>不随稿交出：</b>原始记录、事实表与核对记录、未选的材料、截图原件、试戴者名单。<br><b>交稿不会</b>登录任何平台，也不会发布。</div></div>
+   <div class="df"><button class="btn" onclick="S.drawer=false;renderDrawer()">再改改</button><button class="btn pri" id="do-handoff" ${n?'':'disabled'} onclick="doHandoff()">交出 ${n} 份</button></div></div>`;
   sc.classList.add('show'); sc.onclick=()=>{S.drawer=false;renderDrawer();};
 }
-function doHandoff(){ if(S.dirty) save(true); S.handed=JSON.parse(JSON.stringify(S.savedSnap)); S.handedAt=S.saved; S.drawer=false; renderDrawer(); S.screen='received'; render(); toast(`已把 v${S.handed.version} 交给文章发布`); }
+function doHandoff(){
+  const ps=PORDER.filter(p=>S.hsel[p]); if(!ps.length) return;
+  if(ps.some(p=>S.pv[p].dirty)) save(true);
+  S.handedAt=S.handedAt||{}; ps.forEach(p=>{ S.handed[p]=JSON.parse(JSON.stringify(S.pv[p].snap)); S.handedAt[p]=nowT(); });
+  S.drawer=false; renderDrawer(); S.screen='received'; render(); toast(`已交出：${ps.map(p=>PIECES[p].short+' v'+S.handed[p].ver).join('、')}`);
+}
 
-/* ---------- 文章发布收稿 ---------- */
+/* ---------- 交稿之后 ---------- */
 function renderReceived(){
-  const h=S.handed; const newer=S.version>h.version;
-  const body=`<h4>（导语）</h4>${esc(h.claims.c0.text)}这篇只写这三天看到的；没测的，文末写明。<h4>一、轻了 4.5 克，鼻托成了关键</h4>${esc(h.claims.c1.text+h.claims.c2.text+h.claims.c3.text)}<h4>二、连续录像 20 分钟，右镜腿会热</h4>${esc(h.claims.c4.text+h.claims.c5.text)}我们没把它当小问题。${esc(h.claims.c6.text)}<h4>三、食堂里叫它，20 次应了 14 次</h4>${esc(h.claims.c7.text)}安静的地方基本没问题，吵的地方还要改。<h4>还没测的</h4>${esc(h.claims.c8.text)}户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。`;
-  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 文章发布 / <b>新发布任务</b></div>
-  <div class="page"><h1>新发布任务</h1><p class="sub-t">稿件来自稿件生成。平台、账号和公开授权都在这里选；稿件生成不会登录任何平台。</p>
-  ${newer?`<div class="banner">稿件生成里有更新的 v${S.version}（${S.saved} 保存）。这个任务仍使用 v${h.version}。<span class="sp"></span><button class="btn sm" onclick="S.handed=JSON.parse(JSON.stringify(S.savedSnap));render();toast('已换成 v'+S.version)">换成 v${S.version}</button><button class="btn sm ghost">保持 v${h.version}</button></div>`:''}
-  <div class="recv"><div class="card">
-    <div class="from"><span class="chip info">收到的稿件 · v${h.version}</span><span>运营/原稿/2026-11-28 P2 试戴发现/文章.md</span><span>· ${h.at} 保存 · ${S.handedAt} 交稿</span></div>
-    <h2>${esc(h.title)}</h2>
-    <div class="secth" style="margin-top:6px">正文 · 约 ${wordCount(h)} 字</div>
-    <div class="bodyprev ${S.bodyOpen?'open':''}">${body}</div><button class="btn sm ghost" onclick="S.bodyOpen=!S.bodyOpen;render()">${S.bodyOpen?'收起正文':'展开全文'}</button>
-    <div class="secth">配图（按文中顺序）与图注</div>
-    <div class="recfigs">${h.images.map((im,i)=>`<div><div class="t">${pic(im.mat)}</div><p><b>图 ${i+1}</b>　${esc(im.cap)}</p></div>`).join('')}</div>
-    <div class="notbox">要改稿，回到稿件生成改完保存，再在这里换成新版本。发布任务不会直接修改原稿。 <a style="color:var(--accent);cursor:pointer" onclick="go('review')">回到稿件生成</a></div>
-  </div>
-  <div class="card"><b>接下来在文章发布里做</b>
-    <div class="nextlist"><div class="nx cur"><i>1</i><div><b>选平台和账号</b><div class="muted small">例如知乎专栏 · 样机实验室。没有可用账号时可以先停在这里。</div></div></div>
-    <div class="nx"><i>2</i><div><b>预览平台版本</b><div class="muted small">按平台字数和图片规则，看删节、图序是否要调整。</div></div></div>
-    <div class="nx"><i>3</i><div><b>只存平台草稿，或授权后提交一次</b><div class="muted small">公开提交前单独确认账号与这一篇。</div></div></div></div>
-    <div class="kv"><dt>目标账号</dt><dd>未选择</dd><dt>公开提交</dt><dd>0 次</dd></div>
-    <button class="btn pri" style="width:100%;justify-content:center">选择平台和账号</button>
-    <p class="faint small" style="margin:8px 0 0">此步骤以后的界面属于文章发布设计，本原型不展开。</p></div></div></div>`;
+  const art=['zh','xhs'].filter(p=>S.handed[p]); const vid=S.handed.dy;
+  const task=p=>{ const h=S.handed[p]; const newer=S.pv[p].ver>h.ver;
+    const imgs=p==='zh'?h.images.map(im=>im.mat):h.xi;
+    return `<div class="task"><h4><span class="pl ${p}" style="font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff">${PIECES[p].tag}</span>${esc(h.title)}</h4>
+      <div class="from"><span class="chip info">${PIECES[p].short} v${h.ver}</span><span>${h.at} 保存 · ${S.handedAt[p]} 交稿</span></div>
+      <div class="mini">${imgs.slice(0,3).map(m=>`<div class="t">${pic(m)}</div>`).join('')}</div>
+      ${newer?`<div class="banner">稿件生成里有更新的 v${S.pv[p].ver}。这个任务仍用 v${h.ver}。<span class="sp"></span><button class="btn sm">换成 v${S.pv[p].ver}</button></div>`:''}
+      <div class="kv"><dt>平台</dt><dd>${PIECES[p].tag}（按这个平台写的稿）</dd><dt>账号</dt><dd>未选择</dd><dt>公开提交</dt><dd>0 次</dd></div>
+      <button class="btn pri sm">选择账号</button></div>`; };
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / <b>交稿结果</b></div>
+  <div class="page"><h1>已交出 ${Object.keys(S.handed).length} 份</h1><p class="sub-t">稿件生成到这里结束。之后的账号、授权、出片和发布，分别在文章发布和视频制作里做。</p>
+  <div class="rcv2"><div class="card"><b>文章发布 · 新任务 ${art.length} 个</b><div class="muted small">每个任务对应一份稿件的一个版本。发布任务不改原稿，要改回稿件生成。</div>${art.map(task).join('')||'<div class="faint small" style="margin-top:10px">没有交给文章发布的稿件</div>'}</div>
+  <div class="card"><b>视频制作 · 新作品 ${vid?1:0} 个</b><div class="muted small">按脚本出片。已有素材和 STEP 渲染先剪进去，补拍段落先占位。</div>
+   ${vid?`<div class="task"><h4><span class="pl dy" style="font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff">抖音</span>${esc(vid.title)}</h4><div class="from"><span class="chip info">抖音脚本 v${vid.ver}</span><span>${vid.at} 保存 · ${S.handedAt.dy} 交稿</span></div>
+     <div class="mini">${['v1','v3','v5'].map(id=>`<div class="t">${shotThumb(id)}</div>`).join('')}</div>
+     <div class="kv"><dt>镜头</dt><dd>7 个：已有 3 · STEP 渲染 2 · 待补拍 2（另有 1 段补动作）</dd><dt>下一步</dt><dd>按补拍清单拍 3 段，导入后 AI 出完整粗剪</dd></div>
+     <a class="btn pri sm" style="text-decoration:none" href="../../02-video/ai-cut-2026-11-29/prototype.html#shoot">打开视频制作 →</a></div>`:'<div class="faint small" style="margin-top:10px">还没交</div>'}
+   </div></div></div>`;
 }
 
 /* ---------- 总渲染 ---------- */
 function render(){
   renderNav();
-  const m={entry:renderEntry,select:renderSelect,review:renderReview,received:renderReceived}[S.screen];
+  const m={entry:renderEntry,select:renderSelect,facts:renderFacts,review:renderReview,received:renderReceived}[S.screen];
   const ed=document.getElementById('editor'); const top=ed?ed.scrollTop:0; const ib=document.getElementById('ib'); const itop=ib?ib.scrollTop:0;
+  const pg=document.querySelector('.page'); const ptop=pg?pg.scrollTop:0;
   $('#content').innerHTML=m();
   const ed2=document.getElementById('editor'); if(ed2) ed2.scrollTop=top; const ib2=document.getElementById('ib'); if(ib2) ib2.scrollTop=S.resetIb?0:itop; S.resetIb=false;
-  $('#sb-file').textContent = S.screen==='review'&&!S.generating ? `文章.md · ${S.dirty?'未保存':'v'+S.version}` : '';
+  const pg2=document.querySelector('.page'); if(pg2&&S.screen==='facts') pg2.scrollTop=ptop;
+  $('#sb-file').textContent=S.screen==='review'&&!S.generating?`${PIECES[S.piece].file} · ${S.pv[S.piece].dirty?'未保存':'v'+S.pv[S.piece].ver}`:'';
   renderDrawer();
 }
 document.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&e.key==='s'&&S.screen==='review'){ e.preventDefault(); save(); render(); return; }
-  if(e.key==='Enter'&&S.screen==='review'&&!S.drawer&&!/TEXTAREA|INPUT/.test(document.activeElement.tagName)){
-    e.preventDefault(); if(S.act&&S.act.type==='image'&&capStatus(S.images[S.act.slot])==='pending'&&capVerdict(S.images[S.act.slot]).k==='ok') confirmCap(S.act.slot); else if(S.act&&S.act.type==='claim'&&S.st[S.act.id]==='pending'&&verdictFor(S.act.id).k!=='bad') confirmClaim(S.act.id); else nextCheck();
-  }
-  if(e.key==='Escape'&&S.drawer){ S.drawer=false; renderDrawer(); }
+  if(e.key!=='Enter'||S.drawer||/TEXTAREA|INPUT/.test(document.activeElement.tagName)) { if(e.key==='Escape'&&S.drawer){S.drawer=false;renderDrawer();} return; }
+  if(S.screen==='facts'){ e.preventDefault(); if(S.fst[S.fact]==='pending') okFact(S.fact); return; }
+  if(S.screen==='review'){ e.preventDefault(); if(S.act&&S.act.type==='claim'&&chk(S.act.id).k==='look') lookOk(S.act.id); else nextItem(); }
 });
 
-/* ---------- 直达某个画面（用于设计图截取） ---------- */
+/* ---------- 直达画面 ---------- */
 function preset(name){
   S=fresh();
-  if(name==='entry'){ S.screen='entry'; }
-  if(name==='select'){ S.screen='select'; }
-  if(['verify','image','handoff','received','newer'].includes(name)){
-    S.screen='review'; S.generated=true; S.sideMasked=true; S.sel.side=true;
-    save(true); /* v1 14:20 */
-    ['c0','c1','c2','c3','c4','c5'].forEach((id,i)=>{S.st[id]='ok';S.when[id]='14:2'+(2+Math.floor(i/2))}); S.dirty=true;
-    S.act={type:'claim',id:'c6'}; S.tab='check';
+  if(name==='select') S.screen='select';
+  if(name==='facts'){ S.screen='facts'; S.sideMasked=true; S.sel.side=true; ['F1','F2','F3'].forEach((id,i)=>{S.fst[id]='ok';S.fwhen[id]='14:1'+(4+i)}); S.fact='F4'; }
+  const R=['zhihu','xhs','douyin','handoff','received'];
+  if(R.includes(name)){
+    S.screen='review'; S.sideMasked=true; S.sel.side=true; FACTS.forEach((f,i)=>{S.fst[f.id]='ok';S.fwhen[f.id]='14:1'+Math.min(9,4+Math.floor(i/2))});
+    save(true); /* 三份 v1 */
+    S.piece='zh'; S.act={type:'claim',id:'c6'};
   }
-  if(['image','handoff','received','newer'].includes(name)){
-    S.claims.c6.text=S.claims.c6.fix; S.st.c6='ok'; S.when.c6='14:26';
-    S.images[2].mat='thermal'; S.images[2].cap='连续录像 20 分钟后，右镜腿铰链附近表面 41.2 °C（室温 24 °C）'; S.images[2].capSt='pending';
-    S.act={type:'image',slot:2}; S.tab='img';
+  if(['xhs','douyin','handoff','received'].includes(name)){
+    S.cl.c6.text=CL0.c6.fix; ['c6','c3','c8'].forEach(id=>{S.manual[id]=true;S.mwhen[id]='14:33'}); S.pv.zh.dirty=true;
+    S.images[2].mat='thermal'; S.images[2].cap='连续录像 20 分钟后，右镜腿铰链附近表面 41.2 °C（室温 24 °C）';
+    S.piece='xhs'; S.act={type:'claim',id:'x3'};
   }
-  if(['handoff','received','newer'].includes(name)){
-    ['c7','c8'].forEach(id=>{S.st[id]='ok';S.when[id]='14:29'}); S.images[1].capSt='ok'; S.images[2].capSt='ok'; S.when['cap-pads']='14:30'; S.when['cap-thermal']='14:31';
-    save(true); /* v2 14:32 */ S.act=null; S.tab='check'; S.drawer=true;
+  if(['douyin','handoff','received'].includes(name)){
+    S.cl.x3.text=CL0.x3.fix; S.cl.x3.f=['F3']; ['x2','x5'].forEach(id=>{S.manual[id]=true;S.mwhen[id]='14:36'}); S.pv.xhs.dirty=true;
+    save(true); /* 知乎 v2、小红书 v2 */
+    S.piece='dy'; S.act={type:'claim',id:'v4'};
   }
-  if(['received','newer'].includes(name)){ S.handed=JSON.parse(JSON.stringify(S.savedSnap)); S.handedAt='14:33'; S.drawer=false; S.screen='received'; }
-  if(name==='newer'){ S.title='6 个人戴了两小时 P2 样机：轻了 4.5 克，右镜腿会热'; save(true); }
-  render(); setTimeout(scrollAct,0);
+  if(['handoff','received'].includes(name)){
+    S.cl.v4.text=CL0.v4.fix; S.manual.v4=true; S.mwhen.v4='14:39'; S.pv.dy.dirty=true; S.act=null; S.tab='check';
+    if(name==='handoff'){ S.piece='dy'; openHandoff(); }
+  }
+  if(name==='received'){ S.manual.v5=true; S.mwhen.v5='14:41'; S.hsel={zh:true,xhs:true,dy:true}; doHandoff(); return; }
+  render(); if(name!=='xhs') setTimeout(scrollAct,0);
 }
 const h=location.hash.replace('#','');
-preset(['entry','select','verify','image','handoff','received','newer'].includes(h)?h:'entry');
-window.addEventListener('hashchange',()=>{const n=location.hash.replace('#','');if(n)preset(n);});
+const PRE=['entry','select','facts','zhihu','xhs','douyin','handoff','received'];
+preset(PRE.includes(h)?h:'entry');
+window.addEventListener('hashchange',()=>{const n=location.hash.replace('#','');if(PRE.includes(n))preset(n);});
 </script>
 </body>
 </html>

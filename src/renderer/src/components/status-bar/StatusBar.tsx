@@ -22,7 +22,13 @@ import {
   useWorkspaceStore,
   useGitBackupStore,
 } from '../../stores'
-import { IconClipboard, IconLink, IconProjects } from '../common/Icons'
+import {
+  IconChevronDown,
+  IconClipboard,
+  IconLink,
+  IconProjects,
+  IconRefresh,
+} from '../common/Icons'
 import { Toast, useToastStore } from '../common/Toast'
 import {
   workspaceRefKey,
@@ -32,7 +38,6 @@ import {
 import { APP_EDITION_LABEL } from '../../app-metadata'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { UpdatePanel } from '../update/UpdatePanel'
-import { IconRefresh } from '../common/Icons'
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
@@ -57,6 +62,9 @@ export function StatusBar(): React.ReactElement {
   const switchingPath = useFsStore((s) => s.switchingPath)
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)
+  const installAndRestart = useUpdateStore((state) => state.installAndRestart)
+  const canInstall =
+    updateSnapshot.phase === 'readyToInstall' && updateSnapshot.canInstallAutomatically
   const showToast = useToastStore((s) => s.show)
   const gitBusy = useGitBackupStore((s) => s.busy)
   const gitError = useGitBackupStore((s) => s.error)
@@ -216,14 +224,26 @@ export function StatusBar(): React.ReactElement {
           <button
             type="button"
             className={`status-bar-item update-badge phase-${updateSnapshot.phase}`}
-            onClick={openUpdatePanel}
+            onClick={canInstall ? () => void installAndRestart() : openUpdatePanel}
             {...statusContextProps('update')}
-            title="检查和下载 CCLink Studio 更新"
+            title={canInstall ? '安装已下载的更新并重启 Studio' : '检查和下载 CCLink Studio 更新'}
             aria-label={getUpdateStatusLabel(updateSnapshot)}
           >
             <IconRefresh size={12} />
             <span className="status-bar-text">{getUpdateStatusLabel(updateSnapshot)}</span>
           </button>
+
+          {canInstall && (
+            <button
+              type="button"
+              className="status-bar-item update-details"
+              title="查看更新详情"
+              aria-label="查看更新详情"
+              onClick={openUpdatePanel}
+            >
+              <IconChevronDown size={12} />
+            </button>
+          )}
 
           {/* 右侧：版本 */}
           <span
@@ -290,7 +310,9 @@ function getUpdateStatusLabel(
     case 'verifying':
       return '校验更新中…'
     case 'readyToInstall':
-      return '更新已下载'
+      return snapshot.canInstallAutomatically ? '安装并重启' : '更新已下载'
+    case 'installing':
+      return '正在安装更新…'
     case 'failed':
       return '更新失败'
     default:
