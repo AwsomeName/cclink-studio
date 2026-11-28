@@ -152,7 +152,7 @@ export type BackendConfig =
       }
     }
   | {
-      /** Fixed, text-only ACP runtime profile (ADR 0029). */
+      /** Fixed, text-only ACP runtime profile (ADR 0030). */
       type: 'local-acp'
       acp: {
         implementationId: import('./local-acp-backend.js').AcpImplementationId

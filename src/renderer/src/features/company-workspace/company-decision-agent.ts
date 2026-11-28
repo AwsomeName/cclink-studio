@@ -1,3 +1,4 @@
+import { ownerChoiceBinding } from '@shared/ipc/owner-research'
 import {
   COMPANY_DECISION_MAX_ROUNDS,
   companyDecisionReplyProblem,
@@ -133,7 +134,7 @@ async function prepareConversation(decision: CompanyDecision): Promise<void> {
     id,
     activate: false,
     runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
-    runtimeBinding: { kind: choice.kind },
+    runtimeBinding: ownerChoiceBinding(choice.kind),
   })
   store.renameConversation(id, 'Owner · 经营决策 · ' + decision.question.slice(0, 40))
 }

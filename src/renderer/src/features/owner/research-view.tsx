@@ -181,7 +181,9 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
   // A conversation without an explicit binding runs on Studio's default runtime.
   const ownerRuntime = useAgentStore((s) => {
     const c = s.conversations[session(a, 'main')]
-    return c ? (c.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind : undefined
+    if (!c) return undefined
+    const binding = c.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+    return binding.kind === 'acp' ? binding.implementationId : binding.kind
   })
   const mine = perms.filter((p) => !!p.conversationId?.startsWith('owner-' + a.id + '-'))
   const canConfirm = ready && !a.directory?.error

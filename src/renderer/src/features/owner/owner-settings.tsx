@@ -10,7 +10,11 @@ import {
 } from '@shared/ipc/owner-preferences'
 import { useOwnerPrefs } from './owner-status'
 
-const RUNTIME: Record<OwnerRuntimeKind, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
+const RUNTIME: Record<OwnerRuntimeKind, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  agy: 'Antigravity（agy）',
+}
 const WORK: [OwnerWorkType, string, string][] = [
   ['coordinate', '统筹', 'Owner 自己：维护事务文件、拆解、判断'],
   ['research', '检索取证', '执行会话 A、B…：读资料、查源码、记出处'],

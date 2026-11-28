@@ -24,7 +24,7 @@ import type {
 const execFileAsync = promisify(execFile)
 
 /**
- * Fixed ACP runtime profiles (ADR 0029). Each one was verified on a real machine; nothing
+ * Fixed ACP runtime profiles (ADR 0030). Each one was verified on a real machine; nothing
  * here accepts an arbitrary command.
  */
 export type AcpImplementationId = 'agy'
@@ -157,7 +157,7 @@ export interface LocalAcpBackendOptions {
 }
 
 /**
- * Text-only ACP backend (ADR 0029). Every turn must carry no tools: all permission requests are
+ * Text-only ACP backend (ADR 0030). Every turn must carry no tools: all permission requests are
  * rejected, and any tool call — including reads and web searches that never ask — cancels the
  * turn. The session runs in an empty Studio-owned folder, never a user workspace.
  */
@@ -317,7 +317,9 @@ export class LocalAcpBackend implements IAgentBackend {
 
   private async startProcess(): Promise<void> {
     const profile = this.options.profile
-    const executable = await (this.options.resolveExecutable ?? (() => resolveAcpExecutable(profile)))()
+    const executable = await (
+      this.options.resolveExecutable ?? (() => resolveAcpExecutable(profile))
+    )()
     if (!executable) throw new Error(`未找到 ${profile.executableName}；${profile.loginHint}`)
     const cwd = await this.workspaceDir()
     const child = spawn(executable, profile.args, {

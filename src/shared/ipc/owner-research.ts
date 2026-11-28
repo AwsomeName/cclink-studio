@@ -24,6 +24,11 @@ export type ReadmeResult =
 export type OwnerAgentChoice =
   | { ok: true; kind: 'codex' | 'claude-code' | 'agy'; reason: string }
   | { ok: false; error: string }
+/** The conversation binding for a chosen runtime; agy runs over ACP (ADR 0030). */
+export const ownerChoiceBinding = (
+  kind: 'codex' | 'claude-code' | 'agy',
+): import('../agent-runtime').AgentRuntimeBinding =>
+  kind === 'agy' ? { kind: 'acp', implementationId: 'agy' } : { kind }
 export const ownerResearchIpc = {
   /**
    * Startup readiness probe for a new Owner session (ADR 0023, ordered by the work type's

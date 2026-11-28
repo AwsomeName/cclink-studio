@@ -16,7 +16,7 @@ export type OwnerRoot = {
 }
 export type OwnerSourcePreferences = { github: boolean; docs: boolean; thirdParty: boolean }
 export type OwnerReminders = { topbarCount: boolean }
-/** Local runtimes Owner can route steps to; agy runs text-only over ACP (ADR 0029). */
+/** Local runtimes Owner can route steps to; agy runs text-only over ACP (ADR 0030). */
 export const ownerRuntimeKinds = ['claude-code', 'codex', 'agy'] as const
 export type OwnerRuntimeKind = (typeof ownerRuntimeKinds)[number]
 /** Work types that pick a runtime today: coordinate = Owner itself, research = execution sessions. */

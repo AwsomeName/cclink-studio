@@ -49,7 +49,7 @@ export async function selectAutomaticTaskAgent(input: {
         : diagnostic.message
       misses.push('CODEX_UNAVAILABLE:' + (timedOut ? 'CODEX_PROBE_TIMEOUT' : diagnostic.code))
     } else if (kind === 'agy') {
-      // Text-only Owner steps only (ADR 0029); lists models without a model turn.
+      // Text-only Owner steps only (ADR 0030); lists models without a model turn.
       const agy = await probeAcpRuntime(
         AGY_PROFILE,
         AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]),

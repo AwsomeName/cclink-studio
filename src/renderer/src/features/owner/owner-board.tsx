@@ -1,5 +1,12 @@
 import type { Affair } from './affair'
-import { authorization, STATE_LABEL, TIER_HINT, TIER_LABEL, type AffairStep } from './affair-plan'
+import {
+  authorization,
+  runtimeName,
+  STATE_LABEL,
+  TIER_HINT,
+  TIER_LABEL,
+  type AffairStep,
+} from './affair-plan'
 import { sessionStatus, statusChips } from './owner-status'
 import { addedSources } from '@shared/owner/amendment'
 import {
@@ -285,9 +292,7 @@ export function SessionsCard({ a, running }: { a: Affair; running?: string }) {
                 <td>
                   <span className={'own-st ' + state.tone}>{state.text}</span>
                 </td>
-                <td>
-                  {w.agent === 'codex' ? 'Codex' : w.agent === 'claude-code' ? 'Claude Code' : '—'}
-                </td>
+                <td>{runtimeName(w.agent) ?? '—'}</td>
               </tr>
             )
           })}

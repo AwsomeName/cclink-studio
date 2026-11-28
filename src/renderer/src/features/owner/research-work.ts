@@ -1,3 +1,4 @@
+import { runtimeName } from './affair-plan'
 import { z } from 'zod'
 import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
@@ -110,10 +111,7 @@ async function sendRun(a: Affair, mode: string, task: string, question: boolean)
   if (created && mode === 'main')
     await change(a.id, (r) => {
       r.owner = { agent: created, why: why ?? '启动前检查可用' }
-      event(
-        r,
-        'Owner 使用 ' + (created === 'codex' ? 'Codex' : 'Claude Code') + '（' + r.owner.why + '）',
-      )
+      event(r, 'Owner 使用 ' + runtimeName(created) + '（' + r.owner.why + '）')
     })
   if (created && mode !== 'main')
     await change(a.id, (r) => {
@@ -127,7 +125,7 @@ async function sendRun(a: Affair, mode: string, task: string, question: boolean)
         '执行会话 ' +
           workerLabel(mode) +
           ' 使用 ' +
-          (created === 'codex' ? 'Codex' : 'Claude Code') +
+          runtimeName(created) +
           '（' +
           (why ?? '启动前检查可用') +
           '）',

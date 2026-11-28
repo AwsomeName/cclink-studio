@@ -92,7 +92,7 @@ export interface AgentBridgeOptions {
   sessionCompatibilityFingerprint?: string
   /** 已解析运行时的安全诊断投影，不包含绝对路径。 */
   runtimeProvenance?: ClaudeRuntimeProvenance
-  /** Parent folder for text-only ACP runtimes' own empty workspaces (ADR 0029). */
+  /** Parent folder for text-only ACP runtimes' own empty workspaces (ADR 0030). */
   acpWorkspaceRoot?: string
   /** API 格式（当前本地 Agent 路径使用 Anthropic-compatible 配置） */
   apiFormat?: 'anthropic' | 'openai'
@@ -1819,9 +1819,7 @@ export class AgentBridge {
     if (binding.kind === 'claude-code') return this.sessionCompatibilityFingerprint
     if (binding.kind === 'codex')
       return createHash('sha256').update('codex-app-server|studio-v1').digest('hex')
-    return createHash('sha256')
-      .update(`local-acp|${binding.implementationId}|v1`)
-      .digest('hex')
+    return createHash('sha256').update(`local-acp|${binding.implementationId}|v1`).digest('hex')
   }
 
   private bindConversationConfiguration(

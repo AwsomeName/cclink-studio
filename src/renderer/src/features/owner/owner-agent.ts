@@ -1,3 +1,4 @@
+import { ownerChoiceBinding } from '@shared/ipc/owner-research'
 import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -17,7 +18,7 @@ const label = (mode: OwnerSessionMode) => (mode === 'main' ? 'Owner' : '执行 '
 export async function prepareSession(
   a: Affair,
   mode: OwnerSessionMode,
-): Promise<{ id: string; created?: 'codex' | 'claude-code'; why?: string }> {
+): Promise<{ id: string; created?: 'codex' | 'claude-code' | 'agy'; why?: string }> {
   const store = useAgentStore.getState(),
     id = session(a, mode),
     c = store.conversations[id]
@@ -32,7 +33,7 @@ export async function prepareSession(
     id,
     activate: false,
     runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
-    runtimeBinding: { kind: choice.kind },
+    runtimeBinding: ownerChoiceBinding(choice.kind),
   })
   store.renameConversation(id, label(mode) + ' · ' + a.title)
   return { id, created: choice.kind, why: choice.reason }

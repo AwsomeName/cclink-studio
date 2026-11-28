@@ -7,7 +7,7 @@ export type AgentRuntimeBinding =
 export const RETIRED_ACP_MESSAGE =
   'Codex ACP 已停用。请在运行时菜单切换到 Codex 或 Claude Code 后继续，历史消息会保留。'
 
-/** Only the Codex ACP binding is retired; agy is a live text-only ACP runtime (ADR 0029). */
+/** Only the Codex ACP binding is retired; agy is a live text-only ACP runtime (ADR 0030). */
 export const isRetiredRuntimeBinding = (binding?: AgentRuntimeBinding | null) =>
   binding?.kind === 'acp' && binding.implementationId === 'codex-acp'
 

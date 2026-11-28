@@ -1,4 +1,4 @@
-# ADR 0029：固定 ACP 运行时清单，首个接入 Antigravity CLI（agy）
+# ADR 0030：固定 ACP 运行时清单，首个接入 Antigravity CLI（agy）
 
 - 状态：accepted（2026-11-29 用户确认"接入 agy"）
 - 补充 ADR 0028（停用 Codex ACP，保留 ACP 协议客户端）与 ADR 0027（Owner 按工作类型选运行时）；对 ADR 0006"不做通用 Agent 平台"只做命名、固定实现的最小例外。
