@@ -117,6 +117,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         {
           ...backendOptions,
           claudeConfigDir: join(app.getPath('userData'), 'agent-runtime', 'claude-api'),
+          acpWorkspaceRoot: join(app.getPath('userData'), 'acp-workspaces'),
           apiFormat: settings.apiFormat,
           apiBaseUrl: settings.apiBaseUrl,
           apiKey: settings.apiKey,

@@ -106,6 +106,8 @@ import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
 import { defaultDiaryTimezone } from '../../shared/personal-diary-source'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
 
+const TECHDAILY_FLOW_ID = 'techdaily'
+
 export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
   runtime.agentRuntimeStateStore ??= new AgentRuntimeStateStore(
     join(app.getPath('userData'), 'agent-runtime', 'state.json'),
@@ -401,6 +403,23 @@ export async function bootstrapMainProcessServices(
       timezone: async (root) =>
         (await readWorkspaceSettings(root, 'diary')).settings.diary?.timezone ??
         defaultDiaryTimezone,
+      onScheduleChanged: () => runtime.scheduledTaskService?.refreshBuiltInFlows(),
+      nextAuto: () => {
+        const plan = runtime.scheduledTaskService?.getBuiltInFlowPlan(TECHDAILY_FLOW_ID)
+        return plan ? { at: plan.dueAt, trigger: plan.trigger } : null
+      },
+    })
+    const techDaily = runtime.techDailyService
+    // ADR 0029: the scheduled task service decides when; TechDailyService decides whether.
+    runtime.scheduledTaskService?.registerBuiltInFlow({
+      id: TECHDAILY_FLOW_ID,
+      readSchedule: () => techDaily.readAutoSchedule(),
+      trigger: async (trigger) => {
+        const skipped = await techDaily.autoGenerate(trigger)
+        console.log(
+          `[CCLink Studio] 科技日报自动生成（${trigger}）：${skipped ? `跳过，${skipped}` : '已开始'}`,
+        )
+      },
     })
     registerTechDailyIpc(() => runtime.techDailyService, runtime.trustedRendererGuard)
     console.log('[CCLink Studio] 科技日报 IPC 已注册')
@@ -423,9 +442,14 @@ export async function bootstrapMainProcessServices(
       try {
         const order = type ? await ownerPreferences.runtimeOrder(type) : undefined
         const selected = await bridge.selectAgentForNewSession(order)
-        const kind = selected.binding.kind
-        if (kind !== 'codex' && kind !== 'claude-code')
-          return { ok: false, error: '不支持的 Agent：' + kind }
+        const binding = selected.binding
+        const kind =
+          binding.kind === 'acp'
+            ? binding.implementationId === 'agy'
+              ? ('agy' as const)
+              : null
+            : binding.kind
+        if (!kind) return { ok: false, error: '不支持的 Agent：' + binding.kind }
         console.info('[Owner] 新会话选用 Agent', { type, order, kind, reason: selected.reason })
         return {
           ok: true,

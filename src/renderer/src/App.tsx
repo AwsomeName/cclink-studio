@@ -445,10 +445,19 @@ function MainLayout(): React.ReactElement {
             {showNavigation ? (
               <ActivityBar />
             ) : inlineDiaryFiles ? (
-              // My Space: navigation stays; the file tree opens below it (file-view.md).
+              // My Space: while 文件 is open the navigation folds away so the tree gets the
+              // whole column; 收起文件 brings the navigation back (file-view.md).
               <div className="diary-inline-files">
-                <ActivityBar />
-                <div className="diary-inline-files-body">
+                <button
+                  type="button"
+                  className="sidebar-back"
+                  aria-expanded="true"
+                  aria-controls="diary-inline-files-body"
+                  onClick={() => useUIStore.getState().showPanel('workspace-home')}
+                >
+                  ‹　收起文件
+                </button>
+                <div id="diary-inline-files-body" className="diary-inline-files-body">
                   <Sidebar />
                 </div>
               </div>

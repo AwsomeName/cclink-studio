@@ -31,13 +31,6 @@
   min-width: 0;
   min-height: 0;
 }
-.diary-inline-files > .activity-bar {
-  flex: none;
-  height: auto;
-  max-height: 55%;
-  overflow: auto;
-  border-bottom: 1px solid var(--border-color);
-}
 .diary-inline-files > .diary-inline-files-body {
   flex: 1;
   min-height: 0;
@@ -59,18 +52,6 @@
 .diary-file-badge.ai {
   background: rgba(157, 180, 255, 0.18);
   color: #9db4ff;
-}
-/* Nested in the inline column, the navigation keeps the shell's full-width look. */
-.diary-inline-files > .activity-bar {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  background: var(--bg-sidebar);
-  padding: 10px 6px;
-}
-/* File mode gives the space to the tree; the calendar returns with the other pages. */
-.diary-inline-files .diary-calendar {
-  display: none;
 }
 .diary-inline-files-body > .sidebar {
   width: 100%;

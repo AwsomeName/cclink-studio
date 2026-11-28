@@ -305,12 +305,16 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (
       payload.toolAccess === 'none' &&
       (!payload.runtimeBinding ||
-        payload.runtimeBinding.kind === 'acp' ||
+        (payload.runtimeBinding.kind === 'acp' &&
+          payload.runtimeBinding.implementationId !== 'agy') ||
         payload.resources?.length ||
         payload.images?.length ||
         payload.skills?.length)
     ) {
-      return { success: false, error: '纯文本回合需要 Claude Code 或 Codex，并且只能携带文本。' }
+      return {
+        success: false,
+        error: '纯文本回合需要 Claude Code、Codex 或 Antigravity（agy），并且只能携带文本。',
+      }
     }
     const resolvedConversationId =
       typeof conversationId === 'string' ? conversationId : 'agent-default'

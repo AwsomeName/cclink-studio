@@ -22,7 +22,7 @@ export type ReadmeResult =
     }
   | { ok: false; error: string }
 export type OwnerAgentChoice =
-  | { ok: true; kind: 'codex' | 'claude-code'; reason: string }
+  | { ok: true; kind: 'codex' | 'claude-code' | 'agy'; reason: string }
   | { ok: false; error: string }
 export const ownerResearchIpc = {
   /**

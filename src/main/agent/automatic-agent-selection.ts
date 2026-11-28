@@ -3,8 +3,9 @@ import { constants } from 'node:fs'
 import type { BackendConfig } from '../agent-core/backends/types'
 import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 import { probeCodexRuntime } from './codex-runtime-diagnostics'
+import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
 
-export type LocalTaskRuntime = 'codex' | 'claude-code'
+export type LocalTaskRuntime = 'codex' | 'claude-code' | 'agy'
 
 /**
  * Codex readiness probe budget. An idle probe takes ~1.5 s; 4 s timed out under load
@@ -26,6 +27,7 @@ export async function selectAutomaticTaskAgent(input: {
   const misses: string[] = []
   let codexMessage = '未检查'
   let claudeReason = '未检查'
+  let agyReason = ''
   for (const kind of order) {
     input.signal.throwIfAborted()
     if (kind === 'codex') {
@@ -46,6 +48,20 @@ export async function selectAutomaticTaskAgent(input: {
         ? `启动检测超时（${CODEX_PROBE_TIMEOUT_MS / 1000} 秒内未完成握手），本机可能较忙，请稍后重试`
         : diagnostic.message
       misses.push('CODEX_UNAVAILABLE:' + (timedOut ? 'CODEX_PROBE_TIMEOUT' : diagnostic.code))
+    } else if (kind === 'agy') {
+      // Text-only Owner steps only (ADR 0029); lists models without a model turn.
+      const agy = await probeAcpRuntime(
+        AGY_PROFILE,
+        AbortSignal.any([input.signal, AbortSignal.timeout(15_000)]),
+      )
+      input.signal.throwIfAborted()
+      if (agy.state === 'ready')
+        return {
+          binding: { kind: 'acp', implementationId: 'agy' },
+          reason: misses.length ? misses.join(',') : 'AGY_READY',
+        }
+      agyReason = agy.message
+      misses.push('AGY_UNAVAILABLE:' + agy.state)
     } else {
       claudeReason = await claudeReadiness(input.claudeConfig)
       input.signal.throwIfAborted()
@@ -57,7 +73,10 @@ export async function selectAutomaticTaskAgent(input: {
       misses.push('CLAUDE_UNAVAILABLE')
     }
   }
-  throw new Error(`没有可用的本地 Agent。Codex：${codexMessage}；Claude Code：${claudeReason}`)
+  throw new Error(
+    `没有可用的本地 Agent。Codex：${codexMessage}；Claude Code：${claudeReason}` +
+      (agyReason ? `；Antigravity：${agyReason}` : ''),
+  )
 }
 
 /** Empty string when Studio's Claude runtime can start; otherwise a credential-free reason. */

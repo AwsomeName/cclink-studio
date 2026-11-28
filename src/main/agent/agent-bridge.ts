@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 /**
  * AgentBridge — AI 后端协调层
  *
@@ -41,6 +43,7 @@ import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   RETIRED_ACP_MESSAGE,
+  isRetiredRuntimeBinding,
   agentRuntimeBindingsEqual,
   normalizeAgentRuntimeBinding,
   type AgentRuntimeBinding,
@@ -89,6 +92,8 @@ export interface AgentBridgeOptions {
   sessionCompatibilityFingerprint?: string
   /** 已解析运行时的安全诊断投影，不包含绝对路径。 */
   runtimeProvenance?: ClaudeRuntimeProvenance
+  /** Parent folder for text-only ACP runtimes' own empty workspaces (ADR 0029). */
+  acpWorkspaceRoot?: string
   /** API 格式（当前本地 Agent 路径使用 Anthropic-compatible 配置） */
   apiFormat?: 'anthropic' | 'openai'
   /** API 基础地址（Anthropic 格式时注入为 ANTHROPIC_BASE_URL） */
@@ -166,6 +171,7 @@ export class AgentBridge {
   }
   private readonly getWorkspacePath?: () => string
   private readonly claudeConfigDir: string
+  private readonly acpWorkspaceRoot: string
   private configurationChangePending = false
   private sessionCompatibilityFingerprint: string | null
   private runtimeProvenance: ClaudeRuntimeProvenance | null
@@ -206,6 +212,7 @@ export class AgentBridge {
     }
     this.getWorkspacePath = options?.getWorkspacePath
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
+    this.acpWorkspaceRoot = options?.acpWorkspaceRoot ?? join(tmpdir(), 'cclink-acp-workspaces')
     this.sessionCompatibilityFingerprint = options?.sessionCompatibilityFingerprint ?? null
     this.runtimeProvenance = options?.runtimeProvenance ?? null
     this.defaultAgentConfig = this.buildBackendConfig(options)
@@ -302,12 +309,15 @@ export class AgentBridge {
     const requestedRuntime = context?.automaticRuntime
       ? this.automaticTaskBinding(conversationId)
       : context?.runtimeBinding
-    if (
-      normalizeAgentRuntimeBinding(
-        requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
-      ).kind === 'acp'
+    const effectiveRuntime = normalizeAgentRuntimeBinding(
+      requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
     )
-      throw new Error(RETIRED_ACP_MESSAGE)
+    if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
+    if (
+      effectiveRuntime.kind === 'acp' &&
+      !(context?.disableBuiltinTools && context.allowedTools?.length === 0)
+    )
+      throw new Error('Antigravity（agy）目前只用于 Owner 的纯文本步骤')
     this.bindConversationRuntime(conversationId, requestedRuntime)
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
@@ -919,7 +929,7 @@ export class AgentBridge {
     const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
     this.bindConversationConfiguration(conversationId, configuration)
     this.bindConversationSkills(conversationId, skills)
-    // A retired ACP session id must never be handed to another backend.
+    // ACP session ids are never restored across Studio restarts (no trusted record).
     if (sessionId === null || bound.kind === 'acp') {
       this.runtime.restoreConversation(conversationId, null)
       return
@@ -1651,14 +1661,14 @@ export class AgentBridge {
       requestedBinding ?? this.conversationRuntimeBindings.get(conversationId),
     )
     const current = this.conversationRuntimeBindings.get(conversationId)
-    if (binding.kind === 'acp') {
+    if (isRetiredRuntimeBinding(binding)) {
       // Retired (ADR 0028): keep the label for history, never start codex-acp.
       if (current && !agentRuntimeBindingsEqual(current, binding))
         throw new Error('已有原生 Session 或运行中的会话不能切换 Agent，请新建会话')
       this.conversationRuntimeBindings.set(conversationId, binding)
       return binding
     }
-    if (current?.kind === 'acp' && !this.runtimeStateStore.hasActiveRuns(conversationId)) {
+    if (isRetiredRuntimeBinding(current) && !this.runtimeStateStore.hasActiveRuns(conversationId)) {
       // Leaving a retired ACP conversation starts a fresh native session; nothing migrates.
       this.trustedClaudeSessions.delete(conversationId)
       void this.runtimeStateStore.clearSession(conversationId)
@@ -1694,7 +1704,12 @@ export class AgentBridge {
               codexHome: codexHomeDirectory(),
             },
           }
-        : this.buildBackendConfigFromCurrentAgent(),
+        : binding.kind === 'acp' && binding.implementationId === 'agy'
+          ? {
+              type: 'local-acp',
+              acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
+            }
+          : this.buildBackendConfigFromCurrentAgent(),
     )
     this.conversationRuntimeBindings.set(conversationId, binding)
     return binding
@@ -1805,7 +1820,7 @@ export class AgentBridge {
     if (binding.kind === 'codex')
       return createHash('sha256').update('codex-app-server|studio-v1').digest('hex')
     return createHash('sha256')
-      .update(`local-acp|${binding.implementationId}|retired`)
+      .update(`local-acp|${binding.implementationId}|v1`)
       .digest('hex')
   }
 

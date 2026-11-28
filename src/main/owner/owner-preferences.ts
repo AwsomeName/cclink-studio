@@ -240,7 +240,11 @@ export class OwnerPreferences {
   }
 }
 
-const runtimeTitle = { 'claude-code': 'Claude Code', codex: 'Codex' } as const
+const runtimeTitle = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  agy: 'Antigravity（agy）',
+} as const
 const workTitle: Record<OwnerWorkType, string> = { coordinate: '统筹', research: '检索取证' }
 /** Why a new session got this runtime, in the words shown on the roster. */
 export function ownerRuntimeReason(

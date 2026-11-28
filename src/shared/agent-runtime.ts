@@ -1,11 +1,15 @@
 export type AgentRuntimeBinding =
   | { kind: 'codex' }
   | { kind: 'claude-code' }
-  | { kind: 'acp'; implementationId: 'codex-acp' }
+  | { kind: 'acp'; implementationId: 'codex-acp' | 'agy' }
 
 /** ADR 0028: conversations bound to the retired Codex ACP runtime keep history but cannot run. */
 export const RETIRED_ACP_MESSAGE =
   'Codex ACP 已停用。请在运行时菜单切换到 Codex 或 Claude Code 后继续，历史消息会保留。'
+
+/** Only the Codex ACP binding is retired; agy is a live text-only ACP runtime (ADR 0029). */
+export const isRetiredRuntimeBinding = (binding?: AgentRuntimeBinding | null) =>
+  binding?.kind === 'acp' && binding.implementationId === 'codex-acp'
 
 export const DEFAULT_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'claude-code' }
 /** Default for new local chats and the preferred engine of automatic tasks. Legacy data remains Claude. */
@@ -17,6 +21,9 @@ export function normalizeAgentRuntimeBinding(value: unknown): AgentRuntimeBindin
   if (candidate.kind === 'codex') return { kind: 'codex' }
   if (candidate.kind === 'acp' && candidate.implementationId === 'codex-acp') {
     return { kind: 'acp', implementationId: 'codex-acp' }
+  }
+  if (candidate.kind === 'acp' && candidate.implementationId === 'agy') {
+    return { kind: 'acp', implementationId: 'agy' }
   }
   return DEFAULT_AGENT_RUNTIME_BINDING
 }

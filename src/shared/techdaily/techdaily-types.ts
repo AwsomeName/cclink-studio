@@ -23,6 +23,10 @@ const shortText = (max: number) =>
     .max(max)
     .refine((s) => !/[\u0000-\u001f]/.test(s), '不能包含控制字符')
 const queryList = z.array(shortText(128)).max(16).default([])
+export const TECHDAILY_DEFAULT_GENERATE_AT = '06:10'
+const generateAtSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '生成时间须为 HH:MM（24 小时制）')
 
 export const techDailyDomainSchema = z
   .object({
@@ -48,6 +52,10 @@ export const techDailySettingsSchema = z
     results_per_query: z.number().int().min(5).max(20).default(15),
     /** Search calls one tech daily run may make; 0 = no own cap (monthly cap still applies). */
     daily_call_limit: z.number().int().min(0).max(500).default(80),
+    /** Daily generation time (HH:MM, workspace time zone); runs while `enabled`. */
+    generate_at: generateAtSchema.default(TECHDAILY_DEFAULT_GENERATE_AT),
+    /** Studio was not running at `generate_at`: generate today's after it opens. */
+    catch_up: z.boolean().default(true),
     domains: z
       .array(techDailyDomainSchema)
       .min(1)
@@ -87,6 +95,8 @@ export const techDailyOptionsSchema = z
     keep_undated: z.boolean(),
     results_per_query: z.number().int().min(5).max(20),
     daily_call_limit: z.number().int().min(0).max(500),
+    generate_at: generateAtSchema,
+    catch_up: z.boolean(),
   })
   .strict()
 export type TechDailyOptions = z.infer<typeof techDailyOptionsSchema>
@@ -225,6 +235,8 @@ export interface TechDailyStatus {
   dailyCallLimit: number
   collecting: boolean
   lastCollect?: TechDailyCollectResult
+  /** Next automatic generation planned by the scheduler; absent when off or not ready. */
+  nextAuto?: { at: string; trigger: TechDailyRunTrigger }
 }
 
 export const techDailyWorkspaceInputSchema = z
@@ -266,9 +278,13 @@ export interface TechDailyStep {
   endedAt?: string
 }
 
+export type TechDailyRunTrigger = 'manual' | 'scheduled' | 'catch-up'
+
 export interface TechDailyRun {
   day: string
   runId: string
+  /** Absent on runs recorded before automatic generation existed (all manual). */
+  trigger?: TechDailyRunTrigger
   /** empty = saved a "候选不足" short report; interrupted = Studio quit mid-run. */
   status: 'running' | 'completed' | 'empty' | 'failed' | 'interrupted' | 'stopped'
   startedAt: string

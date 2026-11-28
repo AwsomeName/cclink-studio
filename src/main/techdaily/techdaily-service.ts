@@ -15,6 +15,7 @@ import {
   type TechDailyStatus,
   type TechDailySettings,
   type TechDailyRun,
+  type TechDailyRunTrigger,
   type TechDailyStep,
   type TechDailyStepId,
   type TechDailyMonth,
@@ -45,6 +46,7 @@ import {
 } from './search-providers'
 import { countQueries, readTechDailySettings, writeTechDailyOptions } from './settings-file'
 import { TechDailyStore } from './techdaily-store'
+import type { BuiltInDailySchedule } from '../scheduled-task/built-in-daily-flow'
 import { addDays, articleKey, extractPublishedDate, extractUrlDate } from './url-rules'
 
 const searxngFileSchema = z
@@ -84,7 +86,19 @@ export interface TechDailyServiceDependencies {
   ai?: AiText
   /** DeepSeek page reading for originals; optional. */
   fetchPage?: (url: string) => Promise<string>
+  /** Settings were saved: the scheduler re-reads the generation time (ADR 0029). */
+  onScheduleChanged?: () => Promise<void> | void
+  /** The scheduler's next planned automatic run, for status display. */
+  nextAuto?: () => { at: number; trigger: 'scheduled' | 'catch-up' } | null
 }
+
+/** Today's run in one of these states means no automatic run today. */
+const AUTO_SKIP_STATUSES: ReadonlySet<TechDailyRun['status']> = new Set([
+  'running',
+  'completed',
+  'empty',
+  'stopped',
+])
 
 const TEST_QUERY = 'AI chip'
 const ARTICLE_KEEP_DAYS = 14
@@ -103,6 +117,12 @@ const STEP_LABELS: Record<TechDailyStepId, [string, TechDailyStep['actor']]> = {
   render: ['读取原文并成稿', 'AI'],
   leaderboard: ['更新模型能力榜', 'Studio'],
   save: ['保存并核对', 'Studio'],
+}
+
+function nextAutoOf(
+  plan: { at: number; trigger: 'scheduled' | 'catch-up' } | null,
+): Pick<TechDailyStatus, 'nextAuto'> {
+  return plan ? { nextAuto: { at: new Date(plan.at).toISOString(), trigger: plan.trigger } } : {}
 }
 
 /** Calendar day in a time zone, YYYY-MM-DD. */
@@ -157,7 +177,55 @@ export class TechDailyService {
   }
 
   async saveSettings(input: SaveTechDailySettings): Promise<TechDailySettingsSnapshot> {
-    return writeTechDailyOptions(this.root(input.workspacePath), input.options, input.revision)
+    const saved = await writeTechDailyOptions(
+      this.root(input.workspacePath),
+      input.options,
+      input.revision,
+    )
+    // A failed re-plan must not fail the save; the next startup plans afresh.
+    await Promise.resolve(this.deps.onScheduleChanged?.()).catch(() => undefined)
+    return saved
+  }
+
+  // ── automatic generation (scheduled by ScheduledTaskService, ADR 0029) ──
+
+  /** Generation time while tech daily is on and its settings file is valid; null = off. */
+  async readAutoSchedule(): Promise<BuiltInDailySchedule | null> {
+    const root = this.deps.personalRoot()
+    if (!root) return null
+    const snapshot = await readTechDailySettings(root)
+    if (snapshot.status !== 'saved' || !snapshot.settings.enabled) return null
+    return {
+      time: snapshot.settings.generate_at,
+      timezone: await this.deps.timezone(root),
+      catchUp: snapshot.settings.catch_up,
+    }
+  }
+
+  /**
+   * Starts today's report unless today already has one (file, or a run that finished, is
+   * running or was stopped by the user). Returns why it did not start, or null when started.
+   */
+  async autoGenerate(trigger: 'scheduled' | 'catch-up'): Promise<string | null> {
+    const root = this.deps.personalRoot()
+    if (!root) return '没有我的空间'
+    const snapshot = await readTechDailySettings(root)
+    if (snapshot.status !== 'saved' || !snapshot.settings.enabled) return '科技日报未开启'
+    if (this.collecting) return '已有一轮采集或生成正在进行'
+    const day = dayIn(await this.deps.timezone(root), this.now())
+    if (await this.reportExists(root, day)) return '今天已有科技日报'
+    const previous = await this.getRun({ workspacePath: root, day })
+    if (previous && AUTO_SKIP_STATUSES.has(previous.status))
+      return `今天的运行记录为 ${previous.status}`
+    await this.start(root, false, trigger)
+    return null
+  }
+
+  private async reportExists(root: string, day: string): Promise<boolean> {
+    return stat(join(root, techDailyReportPath(day))).then(
+      () => true,
+      () => false,
+    )
   }
 
   async getStatus(input: { workspacePath: string }): Promise<TechDailyStatus> {
@@ -179,6 +247,7 @@ export class TechDailyService {
       dailyCallLimit: settings.daily_call_limit,
       collecting: this.collecting,
       ...(this.lastCollect ? { lastCollect: this.lastCollect } : {}),
+      ...nextAutoOf(this.deps.nextAuto?.() ?? null),
     }
   }
 
@@ -553,22 +622,26 @@ export class TechDailyService {
 
   /** Starts today's report in the background; the page follows it with getRun. */
   async generate(input: { workspacePath: string; overwrite: boolean }): Promise<TechDailyRun> {
-    const root = this.root(input.workspacePath)
+    return this.start(this.root(input.workspacePath), input.overwrite, 'manual')
+  }
+
+  private async start(
+    root: string,
+    overwrite: boolean,
+    trigger: TechDailyRunTrigger,
+  ): Promise<TechDailyRun> {
     if (this.collecting) throw new Error('已有一轮采集或生成正在进行')
     const snapshot = await readTechDailySettings(root)
     if (snapshot.status === 'invalid') throw new Error(snapshot.error ?? '设置.yaml 无效')
     // The day is fixed when the run starts; crossing midnight still counts as this day.
     const day = dayIn(await this.deps.timezone(root), this.now())
-    const target = join(root, techDailyReportPath(day))
-    const exists = await stat(target).then(
-      () => true,
-      () => false,
-    )
-    if (exists && !input.overwrite) throw new Error('今天已有科技日报；重新生成会覆盖当天文件')
+    if ((await this.reportExists(root, day)) && !overwrite)
+      throw new Error('今天已有科技日报；重新生成会覆盖当天文件')
     this.collecting = true
     const run: TechDailyRun = {
       day,
       runId: `${day.replaceAll('-', '')}-${this.now().toISOString().slice(11, 19).replaceAll(':', '')}`,
+      trigger,
       status: 'running',
       startedAt: this.now().toISOString(),
       steps: techDailyStepIds.map((id) => ({

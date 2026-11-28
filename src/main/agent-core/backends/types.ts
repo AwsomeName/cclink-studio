@@ -152,6 +152,15 @@ export type BackendConfig =
       }
     }
   | {
+      /** Fixed, text-only ACP runtime profile (ADR 0029). */
+      type: 'local-acp'
+      acp: {
+        implementationId: import('./local-acp-backend.js').AcpImplementationId
+        /** Parent of the backend's own empty workspace; never a user folder. */
+        workspaceRoot: string
+      }
+    }
+  | {
       type: 'cclink-agent'
       cclinkAgent: {
         baseUrl: string

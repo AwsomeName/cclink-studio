@@ -55,6 +55,13 @@ import {
   type ScheduledTaskRunExecutor,
 } from './scheduled-task-agent-runner'
 import { ScheduledTaskRunStore } from './scheduled-task-run-store'
+import {
+  BUILT_IN_MAX_TIMER_MS,
+  planBuiltInDailyFlow,
+  resolveDueBuiltInFlow,
+  type BuiltInDailyFlow,
+  type BuiltInDailyPlan,
+} from './built-in-daily-flow'
 import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
 import {
   containsObviousSecretText,
@@ -139,6 +146,11 @@ export class ScheduledTaskService {
   private lastRuntimeErrorWorkspacePath: string | null = null
 
   private readonly getLocalOwnerKey?: () => Promise<string | null>
+  /** ADR 0029: code-registered daily flows sharing this service's single timer. */
+  private readonly builtInFlows = new Map<
+    string,
+    { flow: BuiltInDailyFlow; plan: BuiltInDailyPlan | null }
+  >()
 
   constructor(
     private readonly workspaceStateService: WorkspaceStateService,
@@ -264,6 +276,7 @@ export class ScheduledTaskService {
     this.lastRuntimeErrorWorkspacePath = null
     try {
       await this.reconcileMissedOccurrences()
+      await this.planBuiltInFlows(true)
       this.armScheduler()
     } catch (error) {
       this.runtimeState = 'degraded'
@@ -321,6 +334,70 @@ export class ScheduledTaskService {
     this.runtimeState = 'stopped'
     this.runtimeStartedAt = null
     await this.flush()
+  }
+
+  /** Registers a built-in daily flow (ADR 0029); planned with startup catch-up once ready. */
+  registerBuiltInFlow(flow: BuiltInDailyFlow): void {
+    this.builtInFlows.set(flow.id, { flow, plan: null })
+    if (this.runtimeState !== 'ready') return
+    void this.enqueue(async () => {
+      await this.planBuiltInFlows(true, flow.id)
+      this.armScheduler()
+    })
+  }
+
+  /** Re-reads built-in schedules after their settings changed; never starts a catch-up. */
+  async refreshBuiltInFlows(): Promise<void> {
+    if (this.runtimeState !== 'ready') return
+    await this.enqueue(async () => {
+      await this.planBuiltInFlows(false)
+      this.armScheduler()
+    })
+  }
+
+  /** Next planned firing of a built-in flow, for status display. */
+  getBuiltInFlowPlan(id: string): BuiltInDailyPlan | null {
+    const plan = this.builtInFlows.get(id)?.plan
+    return plan ? { ...plan } : null
+  }
+
+  private async planBuiltInFlows(atStartup: boolean, onlyId?: string): Promise<void> {
+    const timestamp = this.now()
+    for (const [id, entry] of this.builtInFlows) {
+      if (onlyId && id !== onlyId) continue
+      const schedule = await entry.flow.readSchedule().catch((error) => {
+        console.warn(`[ScheduledTaskService] 内置流程 ${id} 读取时间表失败:`, error)
+        return null
+      })
+      entry.plan = schedule ? planBuiltInDailyFlow(schedule, timestamp, atStartup) : null
+      console.log(
+        `[ScheduledTaskService] 内置流程 ${id} 排期:`,
+        entry.plan
+          ? `${entry.plan.trigger} @ ${new Date(entry.plan.dueAt).toISOString()}`
+          : '未开启',
+      )
+    }
+  }
+
+  private async runDueBuiltInFlows(): Promise<void> {
+    const timestamp = this.now()
+    for (const [id, entry] of this.builtInFlows) {
+      const plan = entry.plan
+      if (!plan || plan.dueAt > timestamp) continue
+      entry.plan = null
+      const schedule = await entry.flow.readSchedule().catch(() => null)
+      if (!schedule) continue
+      const firing = resolveDueBuiltInFlow(plan, schedule, timestamp)
+      if (firing) {
+        console.log(
+          `[ScheduledTaskService] 内置流程 ${id} 触发: ${firing.trigger}（计划 ${new Date(firing.scheduledFor).toISOString()}）`,
+        )
+        await entry.flow.trigger(firing.trigger, firing.scheduledFor).catch((error) => {
+          console.warn(`[ScheduledTaskService] 内置流程 ${id} 触发失败:`, error)
+        })
+      }
+      entry.plan = planBuiltInDailyFlow(schedule, this.now(), false)
+    }
   }
 
   onChanged(listener: (workspacePath: string) => void): () => void {
@@ -888,9 +965,16 @@ export class ScheduledTaskService {
           earliest === null || activation.nextRunAt < earliest ? activation.nextRunAt : earliest,
         null,
       )
-    if (nextRunAt === null) return
-    this.timerDueAt = nextRunAt
-    const delay = Math.max(0, Math.min(nextRunAt - this.now(), 2_147_000_000))
+    const builtInDue = [...this.builtInFlows.values()]
+      .map((entry) => entry.plan?.dueAt ?? null)
+      .filter((dueAt): dueAt is number => dueAt !== null)
+    const earliest = [nextRunAt, ...builtInDue].filter((dueAt): dueAt is number => dueAt !== null)
+    if (earliest.length === 0) return
+    const dueAt = Math.min(...earliest)
+    this.timerDueAt = dueAt
+    // Built-in flows re-check the wall clock at least every 5 minutes (sleep stalls timers).
+    const cap = builtInDue.length > 0 ? BUILT_IN_MAX_TIMER_MS : 2_147_000_000
+    const delay = Math.max(0, Math.min(dueAt - this.now(), cap))
     this.schedulerTimer = setTimeout(() => {
       this.schedulerTimer = null
       this.timerDueAt = null
@@ -962,7 +1046,8 @@ export class ScheduledTaskService {
           this.lastRuntimeErrorWorkspacePath = activation.workspaceRef.path
         }
       }
-      await this.writeActivationFile()
+      if (due.length > 0) await this.writeActivationFile()
+      await this.runDueBuiltInFlows()
       this.armScheduler()
     })
   }

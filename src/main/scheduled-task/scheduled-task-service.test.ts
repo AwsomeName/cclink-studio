@@ -1019,6 +1019,81 @@ describe('ScheduledTaskService', () => {
   })
 })
 
+describe('ScheduledTaskService built-in daily flows (ADR 0029)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('catches up today 30 s after startup, then fires daily on the shared timer', async () => {
+    vi.useFakeTimers()
+    // 2026-11-28 23:22 in Shanghai; today's 06:10 has passed.
+    let now = Date.parse('2026-11-28T15:22:00.000Z')
+    vi.setSystemTime(now)
+    const trigger = vi.fn(async () => {})
+    const service = createService(undefined, () => now)
+    await service.load()
+    service.registerBuiltInFlow({
+      id: 'techdaily',
+      readSchedule: async () => ({ time: '06:10', timezone: 'Asia/Shanghai', catchUp: true }),
+      trigger,
+    })
+    await service.startRuntime({} as never)
+    try {
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({ trigger: 'catch-up' })
+      now += 29_000
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(trigger).not.toHaveBeenCalled()
+      now += 1_000
+      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.waitFor(() =>
+        expect(trigger).toHaveBeenCalledWith('catch-up', Date.parse('2026-11-27T22:10:00.000Z')),
+      )
+      // Next: tomorrow 06:10 Shanghai, reached through 5-minute wall-clock checks.
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
+        trigger: 'scheduled',
+        dueAt: Date.parse('2026-11-28T22:10:00.000Z'),
+      })
+      const target = Date.parse('2026-11-28T22:10:00.000Z')
+      while (now < target) {
+        const step = Math.min(5 * 60_000, target - now)
+        now += step
+        await vi.advanceTimersByTimeAsync(step)
+      }
+      await vi.waitFor(() => expect(trigger).toHaveBeenCalledTimes(2))
+      expect(trigger).toHaveBeenLastCalledWith('scheduled', target)
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+
+  it('does not catch up when the flow is off, and re-plans after a settings change', async () => {
+    vi.useFakeTimers()
+    let now = Date.parse('2026-11-28T15:22:00.000Z')
+    vi.setSystemTime(now)
+    let schedule: { time: string; timezone: string; catchUp: boolean } | null = null
+    const trigger = vi.fn(async () => {})
+    const service = createService(undefined, () => now)
+    await service.load()
+    service.registerBuiltInFlow({ id: 'techdaily', readSchedule: async () => schedule, trigger })
+    await service.startRuntime({} as never)
+    try {
+      expect(service.getBuiltInFlowPlan('techdaily')).toBeNull()
+      schedule = { time: '23:30', timezone: 'Asia/Shanghai', catchUp: true }
+      await service.refreshBuiltInFlows()
+      // A settings change never starts a catch-up; it plans today's 23:30.
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
+        trigger: 'scheduled',
+        dueAt: Date.parse('2026-11-28T15:30:00.000Z'),
+      })
+      now += 8 * 60_000
+      await vi.advanceTimersByTimeAsync(8 * 60_000)
+      await vi.waitFor(() => expect(trigger).toHaveBeenCalledWith('scheduled', now))
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+})
+
 function createService(
   runExecutor?: ScheduledTaskRunExecutor,
   now: () => number = () => Date.parse('2026-07-29T00:00:00.000Z'),

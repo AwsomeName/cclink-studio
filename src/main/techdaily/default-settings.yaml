@@ -8,6 +8,8 @@
 # - keep_undated：网址和搜索结果都没有日期时是否保留（Argus 默认保留）
 # - results_per_query：每个搜索词取前几条
 # - daily_call_limit：一次生成最多调用几次搜索；0 表示只受联网搜索每月上限约束
+# - generate_at：开启后每天几点自动生成（24 小时制，按项目时区）
+# - catch_up：那时 Studio 没开，打开后补生成当天的（只补当天，不补历史）
 #
 # 约定（Argus）：
 # - queries.zh 用中文搜索，queries.en 用英文搜索
@@ -22,6 +24,8 @@ freshness_days: 3
 keep_undated: true
 results_per_query: 15
 daily_call_limit: 80
+generate_at: '06:10'
+catch_up: true
 
 domains:
   - id: model_cap

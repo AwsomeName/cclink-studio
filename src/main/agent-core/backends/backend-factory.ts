@@ -12,6 +12,7 @@ import {
 } from './local-claude-code-backend.js'
 import { LocalCodexBackend } from './local-codex-backend.js'
 import { CclinkAgentBackend } from './cclink-agent-backend.js'
+import { ACP_PROFILES, LocalAcpBackend } from './local-acp-backend.js'
 
 export interface BackendFactoryDeps {
   playwrightBridge: BrowserAutomationHost
@@ -53,6 +54,12 @@ export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): 
           agentDeviceAvailable: deps.agentDeviceAvailable,
         },
       )
+
+    case 'local-acp':
+      return new LocalAcpBackend({
+        profile: ACP_PROFILES[config.acp.implementationId],
+        workspaceRoot: config.acp.workspaceRoot,
+      })
 
     case 'cclink-agent':
       return new CclinkAgentBackend(config.cclinkAgent)

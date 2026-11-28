@@ -259,9 +259,8 @@ export function ActivityBar(): React.ReactElement {
           {workspaceType === 'diary' ? (
             <>
               {/* Product logic §4 / mockup 19: 今天 is the diary home, then 日记、计划、事务、定时整理、财务、健康、同步. */}
-              <div className="activity-bar-group-label">
-                {isPersonal ? '我的空间' : '日记与计划'}
-              </div>
+              {/* The project strip already names 我的空间; only other diary projects keep a label. */}
+              {!isPersonal && <div className="activity-bar-group-label">日记与计划</div>}
               {(
                 [
                   ['今天', ActivityProjectsIcon],

@@ -25,7 +25,9 @@ export const nullableAgentSessionCompatibilityFingerprintSchema = z
 export const agentRuntimeBindingSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('codex') }).strict(),
   z.object({ kind: z.literal('claude-code') }).strict(),
-  z.object({ kind: z.literal('acp'), implementationId: z.literal('codex-acp') }).strict(),
+  z
+    .object({ kind: z.literal('acp'), implementationId: z.enum(['codex-acp', 'agy']) })
+    .strict(),
 ])
 
 export const agentProfileRefSchema = z

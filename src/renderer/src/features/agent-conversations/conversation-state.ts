@@ -1,3 +1,4 @@
+import { isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
@@ -151,7 +152,8 @@ export function canChangeConversationRuntime(
 ): boolean {
   // ADR 0028: a retired Codex ACP conversation may always move to a native runtime when idle.
   if (
-    conversation?.runtimeBinding?.kind === 'acp' &&
+    conversation &&
+    isRetiredRuntimeBinding(conversation.runtimeBinding) &&
     !conversation.loading &&
     !conversation.activeRunId &&
     !conversation.streamingMessageId &&

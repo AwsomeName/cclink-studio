@@ -94,6 +94,7 @@ export function TechDailyRunLine({
     <div className="techdaily-runline" role="group" aria-label="执行详情">
       {run && (
         <span className={`techdaily-run-status ${run.status}`} title={`run ${run.runId}`}>
+          {run.trigger === 'scheduled' ? '定时 · ' : run.trigger === 'catch-up' ? '补生成 · ' : ''}
           {RUN_STATUS[run.status]}
         </span>
       )}
@@ -133,6 +134,16 @@ export function TechDailyRunLine({
  * in the same editor as diaries (docs/design/techdaily-2026-11-25/v2, view B). The report is
  * the page; the run is one line at the bottom.
  */
+function describeAuto(next: NonNullable<TechDailyStatus['nextAuto']>): string {
+  const at = new Date(next.at)
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (next.trigger === 'catch-up') return `今天的生成时间已过，${time} 自动补生成。`
+  const sameDay = at.toDateString() === new Date().toDateString()
+  return sameDay
+    ? `今天 ${time} 自动生成。`
+    : `下一次自动生成：${at.getMonth() + 1}/${at.getDate()} ${time}。`
+}
+
 export function TechDailyDayView({
   workspaceRef,
 }: {
@@ -157,13 +168,16 @@ export function TechDailyDayView({
     return next
   }, [selected, workspacePath])
 
+  const readStatus = useCallback(async () => {
+    const r = await window.cclinkStudio.techDaily.getStatus({ workspacePath })
+    if (r.success) setStatus(r.data)
+  }, [workspacePath])
+
   useEffect(() => {
     setError('')
     void readRun()
-    void window.cclinkStudio.techDaily.getStatus({ workspacePath }).then((r) => {
-      if (r.success) setStatus(r.data)
-    })
-  }, [readRun, workspacePath])
+    void readStatus()
+  }, [readRun, readStatus])
 
   // Follow a running run; the page shows only what the service reports.
   const running = run?.status === 'running'
@@ -178,6 +192,16 @@ export function TechDailyDayView({
   }, [running, readRun, refresh])
 
   const report = days[selected]
+  // Today without a report: the scheduler may start one (ADR 0029); notice it within 10 s.
+  const waitingForToday = selected === today && !report && !running
+  useEffect(() => {
+    if (!waitingForToday) return
+    const timer = window.setInterval(() => {
+      void readRun()
+      void readStatus()
+    }, 10_000)
+    return () => window.clearInterval(timer)
+  }, [waitingForToday, readRun, readStatus])
   const dated = Object.keys(days).sort()
   const previous = [...dated].reverse().find((d) => d < selected)
   const next = dated.find((d) => d > selected)
@@ -295,6 +319,11 @@ export function TechDailyDayView({
                   </code>
                   。
                 </p>
+                {status?.nextAuto && (
+                  <p className="muted" role="status">
+                    {describeAuto(status.nextAuto)}
+                  </p>
+                )}
                 {providerHint}
                 <div className="workspace-form-actions">
                   <button

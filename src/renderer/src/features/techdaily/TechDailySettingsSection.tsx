@@ -34,7 +34,17 @@ function optionsOf(snapshot: TechDailySettingsSnapshot): TechDailyOptions {
     keep_undated: s.keep_undated,
     results_per_query: s.results_per_query,
     daily_call_limit: s.daily_call_limit,
+    generate_at: s.generate_at,
+    catch_up: s.catch_up,
   }
+}
+
+function describeNextAuto(next: NonNullable<TechDailyStatus['nextAuto']>): string {
+  const at = new Date(next.at)
+  const sameDay = at.toDateString() === new Date().toDateString()
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const when = sameDay ? `今天 ${time}` : `${at.getMonth() + 1}/${at.getDate()} ${time}`
+  return next.trigger === 'catch-up' ? `${when} 补生成今天的` : `下一次：${when}`
 }
 
 function Merged({ children }: { children: string }): React.ReactElement {
@@ -337,6 +347,40 @@ export function TechDailySettingsSection({
         />
         开启科技日报
       </label>
+
+      <fieldset>
+        <legend>什么时候生成</legend>
+        <div className="techdaily-row">
+          <label>
+            每天
+            <input
+              aria-label="每天生成时间"
+              type="time"
+              required
+              value={options.generate_at}
+              onChange={(e) => e.target.value && set('generate_at', e.target.value)}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              aria-label="那时 Studio 没开，打开时补生成当天的"
+              checked={options.catch_up}
+              onChange={(e) => set('catch_up', e.target.checked)}
+            />
+            那时 Studio 没开，打开时补生成当天的
+          </label>
+        </div>
+        <small>
+          开启科技日报后到点自动生成，当天已有日报就不再生成；补生成在打开 Studio 约 30
+          秒后开始，只补当天。计时由“定时整理”统一负责，执行详情在科技日报当天页面查看。
+          {snapshot.status === 'saved' && snapshot.settings.enabled
+            ? status?.nextAuto
+              ? ` ${describeNextAuto(status.nextAuto)}。`
+              : ' 自动生成尚未就绪（本机 Agent 启动后开始计时）。'
+            : ''}
+        </small>
+      </fieldset>
 
       <fieldset>
         <legend>搜索服务</legend>

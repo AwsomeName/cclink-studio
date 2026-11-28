@@ -203,3 +203,72 @@ describe('TechDailyService', () => {
     expect(credentials.has('extension:searxng:default')).toBe(false)
   })
 })
+
+describe('TechDailyService automatic generation (ADR 0029)', () => {
+  const runFile = (status: string) =>
+    JSON.stringify({ day: '2026-11-25', runId: 'x', status, startedAt: '', steps: [] })
+
+  it('is off until tech daily is enabled in a saved settings file', async () => {
+    const { service } = make(async () => [])
+    expect(await service.readAutoSchedule()).toBeNull()
+    expect(await service.autoGenerate('catch-up')).toBe('科技日报未开启')
+    await mkdir(join(root, '科技日报'))
+    await writeFile(join(root, '科技日报/设置.yaml'), WORDS)
+    expect(await service.readAutoSchedule()).toEqual({
+      time: '06:10',
+      timezone: 'Asia/Shanghai',
+      catchUp: true,
+    })
+    await writeFile(
+      join(root, '科技日报/设置.yaml'),
+      WORDS + "generate_at: '07:45'\ncatch_up: false\n",
+    )
+    expect(await service.readAutoSchedule()).toMatchObject({ time: '07:45', catchUp: false })
+  })
+
+  it('skips when today already has a report or a finished, running or stopped run', async () => {
+    const { service } = make(async () => [])
+    await mkdir(join(root, '科技日报/2026/11'), { recursive: true })
+    await writeFile(join(root, '科技日报/设置.yaml'), WORDS)
+    await writeFile(join(root, '科技日报/2026/11/1125.md'), '# 日报\n')
+    expect(await service.autoGenerate('scheduled')).toBe('今天已有科技日报')
+    await rm(join(root, '科技日报/2026/11/1125.md'))
+    await mkdir(join(data, 'runs/2026-11-25'), { recursive: true })
+    for (const status of ['completed', 'empty', 'stopped']) {
+      await writeFile(join(data, 'runs/2026-11-25/run.json'), runFile(status))
+      expect(await service.autoGenerate('catch-up')).toBe(`今天的运行记录为 ${status}`)
+    }
+  })
+
+  it('retries after a failed run and records the trigger on the new run', async () => {
+    const onScheduleChanged = vi.fn()
+    const { service } = make(async () => [], { onScheduleChanged })
+    await mkdir(join(data, 'runs/2026-11-25'), { recursive: true })
+    await mkdir(join(root, '科技日报'))
+    await writeFile(join(root, '科技日报/设置.yaml'), WORDS)
+    await writeFile(join(data, 'runs/2026-11-25/run.json'), runFile('failed'))
+    expect(await service.autoGenerate('catch-up')).toBeNull()
+    // No local AI in this test: the run ends at the check step, as a visible failure.
+    await vi.waitFor(async () => {
+      const run = await service.getRun({ workspacePath: root, day: '2026-11-25' })
+      expect(run).toMatchObject({ trigger: 'catch-up', status: 'failed' })
+    })
+    const snapshot = await service.getSettings({ workspacePath: root })
+    await service.saveSettings({
+      workspacePath: root,
+      revision: snapshot.revision,
+      options: {
+        enabled: true,
+        search_provider: 'deepseek',
+        freshness_days: 3,
+        keep_undated: true,
+        results_per_query: 15,
+        daily_call_limit: 80,
+        generate_at: '08:00',
+        catch_up: true,
+      },
+    })
+    expect(onScheduleChanged).toHaveBeenCalledTimes(1)
+    expect(await service.readAutoSchedule()).toMatchObject({ time: '08:00' })
+  })
+})

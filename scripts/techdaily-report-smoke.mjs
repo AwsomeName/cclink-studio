@@ -68,6 +68,9 @@ try {
           keep_undated: true,
           results_per_query: 15,
           daily_call_limit: 6,
+          // Keep the scheduler out of this manual-generation check.
+          generate_at: '23:59',
+          catch_up: false,
         },
       })
       if (!result.success) throw new Error(result.error)

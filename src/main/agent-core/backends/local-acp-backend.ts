@@ -8,7 +8,10 @@ import {
   type SessionUpdate,
 } from '@agentclientprotocol/sdk'
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import type {
@@ -20,94 +23,164 @@ import type {
 
 const execFileAsync = promisify(execFile)
 
-export const CODEX_ACP_IMPLEMENTATION_ID = 'codex-acp'
-export const CODEX_ACP_EXPECTED_VERSION = '1.3.0'
-
-const CODEX_ACP_KEY_REQUIRED =
-  '当前会话使用旧版 Codex ACP，尚未配置其独立的 OpenAI API Key。' +
-  '要使用本机 ChatGPT 登录，请在输入框右下角的运行环境中选择「Codex（默认）」后重新发送；' +
-  '已有模型会话时请新建会话。继续使用 ACP 则需到设置配置专用 API Key。'
-
-export interface AcpPermissionDecisionRequest {
-  conversationId?: string
-  runId?: string
-  toolName: string
-  params: Record<string, unknown>
-  riskLevel: 'read' | 'write' | 'destructive'
-  reason?: string
+/**
+ * Fixed ACP runtime profiles (ADR 0029). Each one was verified on a real machine; nothing
+ * here accepts an arbitrary command.
+ */
+export type AcpImplementationId = 'agy'
+export interface AcpRuntimeProfile {
+  id: AcpImplementationId
+  label: string
+  /** `agentInfo.name` the server must report during `initialize`. */
+  agentName: string
+  minVersion: string
+  args: string[]
+  /** Absolute locations tried before PATH. */
+  locations: () => string[]
+  executableName: string
+  loginHint: string
 }
 
-export interface LocalAcpBackendOptions {
-  executablePath?: string
-  apiKey?: string
-  codexHome: string
-  expectedVersion?: string
-  getWorkspacePath?: () => string
-  requestPermission: (request: AcpPermissionDecisionRequest) => Promise<boolean>
+export const AGY_PROFILE: AcpRuntimeProfile = {
+  id: 'agy',
+  label: 'Antigravity (agy)',
+  agentName: 'Antigravity ACP Server',
+  minVersion: '1.5.0',
+  args: ['acp', '--disable-telemetry'],
+  locations: () => [
+    join(homedir(), '.local', 'bin', 'agy'),
+    '/opt/homebrew/bin/agy',
+    '/usr/local/bin/agy',
+  ],
+  executableName: 'agy',
+  loginHint: '请在终端运行 agy，用 Google 账号登录后重试',
 }
 
-export interface CodexAcpProbeResult {
-  executable: string
-  version: string
+export const ACP_PROFILES: Record<AcpImplementationId, AcpRuntimeProfile> = { agy: AGY_PROFILE }
+
+export interface AcpReadiness {
+  state: 'ready' | 'missing' | 'not-logged-in' | 'incompatible' | 'failed'
+  message: string
+  executable?: string
+  version?: string
 }
 
-export function buildCodexAcpEnvironment(input: {
-  apiKey?: string
-  codexHome: string
-}): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    HOME: input.codexHome,
-    CODEX_HOME: input.codexHome,
-    NO_BROWSER: '1',
-    INITIAL_AGENT_MODE: 'agent',
-    DISABLE_UPDATES: '1',
-    LANG: process.env.LANG ?? 'en_US.UTF-8',
-    LC_ALL: process.env.LC_ALL ?? process.env.LANG ?? 'en_US.UTF-8',
-    TERM: process.env.TERM ?? 'xterm-256color',
-    TMPDIR: process.env.TMPDIR ?? '/tmp',
-  }
-  if (input.apiKey?.trim()) environment.CODEX_API_KEY = input.apiKey.trim()
+/** Only what the runtime needs to find its own login and binaries; no Studio secrets. */
+export function buildAcpEnvironment(): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'TERM']
+  const environment: NodeJS.ProcessEnv = {}
+  for (const key of keep) if (process.env[key]) environment[key] = process.env[key]
+  environment.PATH ??= '/usr/local/bin:/usr/bin:/bin'
+  environment.HOME ??= homedir()
   return environment
 }
 
-export async function probeCodexAcpExecutable(input: {
-  executablePath?: string
-  codexHome: string
-  expectedVersion?: string
-}): Promise<CodexAcpProbeResult> {
-  const executable = input.executablePath?.trim() || 'codex-acp'
-  await mkdir(input.codexHome, { recursive: true, mode: 0o700 })
-  const result = await execFileAsync(executable, ['--version'], {
-    env: buildCodexAcpEnvironment({ codexHome: input.codexHome }),
-    timeout: 10_000,
-    maxBuffer: 1024 * 1024,
-  })
-  const output = result.stdout.trim()
-  const match = output.match(/^@agentclientprotocol\/codex-acp\s+(\S+)$/)
-  if (!match) throw new Error(`无法识别 Codex ACP 版本：${output || '没有输出'}`)
-  const expectedVersion = input.expectedVersion ?? CODEX_ACP_EXPECTED_VERSION
-  if (match[1] !== expectedVersion) {
-    throw new Error(`Codex ACP 版本不兼容：需要 ${expectedVersion}，当前 ${match[1]}`)
+export async function resolveAcpExecutable(profile: AcpRuntimeProfile): Promise<string | null> {
+  const pathEntries = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
+  const candidates = [
+    ...profile.locations(),
+    ...pathEntries.map((entry) => join(entry, profile.executableName)),
+  ]
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // try the next location
+    }
   }
-  return { executable, version: match[1] }
+  return null
 }
 
+const versionAtLeast = (version: string, min: string) => {
+  const a = version.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  const b = min.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
+  }
+  return true
+}
+
+/** Startup readiness without a model turn: executable, version and login state. */
+export async function probeAcpRuntime(
+  profile: AcpRuntimeProfile,
+  signal?: AbortSignal,
+): Promise<AcpReadiness> {
+  const executable = await resolveAcpExecutable(profile)
+  if (!executable) return { state: 'missing', message: `未找到 ${profile.executableName}` }
+  const env = buildAcpEnvironment()
+  try {
+    const version = (
+      await execFileAsync(executable, ['--version'], { env, timeout: 5_000, signal })
+    ).stdout.trim()
+    if (!/^\d+\.\d+\.\d+/.test(version) || !versionAtLeast(version, profile.minVersion))
+      return {
+        state: 'incompatible',
+        executable,
+        version,
+        message: `${profile.label} 版本 ${version || '未知'} 低于 ${profile.minVersion}`,
+      }
+    const models = await execFileAsync(executable, ['models'], {
+      env,
+      timeout: 10_000,
+      signal,
+    }).then(
+      (r) => r.stdout + r.stderr,
+      (e: { stdout?: string; stderr?: string; message?: string }) =>
+        (e.stdout ?? '') + (e.stderr ?? '') + (e.message ?? ''),
+    )
+    if (/sign in/i.test(models))
+      return { state: 'not-logged-in', executable, version, message: profile.loginHint }
+    if (!/\S+\t\S/.test(models))
+      return {
+        state: 'failed',
+        executable,
+        version,
+        message: `${profile.label} 无法列出模型，请检查网络或登录状态`,
+      }
+    return { state: 'ready', executable, version, message: `${profile.label} ${version} 已就绪` }
+  } catch (error) {
+    return {
+      state: 'failed',
+      executable,
+      message: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+export interface LocalAcpBackendOptions {
+  profile: AcpRuntimeProfile
+  /** Parent folder for this backend's own empty workspace. */
+  workspaceRoot: string
+  /** Resolves the executable; tests inject a fake server. */
+  resolveExecutable?: () => Promise<string | null>
+}
+
+/**
+ * Text-only ACP backend (ADR 0029). Every turn must carry no tools: all permission requests are
+ * rejected, and any tool call — including reads and web searches that never ask — cancels the
+ * turn. The session runs in an empty Studio-owned folder, never a user workspace.
+ */
 export class LocalAcpBackend implements IAgentBackend {
   private eventHandler: AgentEventHandler | null = null
   private child: ChildProcessWithoutNullStreams | null = null
   private connection: ClientConnection | null = null
   private sessionId: string | null = null
   private sessionAttached = false
-  private currentOptions: AgentSendOptions | null = null
   private currentPrompt: Promise<unknown> | null = null
   private currentText = ''
+  private violation: string | null = null
   private turnRevision = 0
   private destroyed = false
   private stderr = ''
   private startPromise: Promise<void> | null = null
+  private workspace: string | null = null
 
   constructor(private readonly options: LocalAcpBackendOptions) {}
+
+  private get label() {
+    return this.options.profile.label
+  }
 
   onEvent(handler: AgentEventHandler): void {
     this.eventHandler = handler
@@ -123,19 +196,16 @@ export class LocalAcpBackend implements IAgentBackend {
   }
 
   async sendMessage(message: string, options?: AgentSendOptions): Promise<void> {
-    if (this.currentPrompt) throw new Error('Codex ACP 正在响应中')
-    if (options?.images?.length) {
-      throw new Error('Codex ACP 最小版本暂不支持图片附件，请改用文字或 Claude Code')
-    }
-    if (!this.options.apiKey?.trim()) {
-      throw new Error(CODEX_ACP_KEY_REQUIRED)
-    }
-    this.currentOptions = options ?? null
+    if (this.currentPrompt) throw new Error(`${this.label} 正在响应中`)
+    if (!(options?.disableBuiltinTools && options.allowedTools?.length === 0))
+      throw new Error(`${this.label} 目前只用于 Owner 的纯文本步骤，不能执行带工具的任务`)
+    if (options?.images?.length) throw new Error(`${this.label} 的纯文本步骤不接受图片`)
     const turnRevision = ++this.turnRevision
     this.currentText = ''
+    this.violation = null
     try {
       await this.start()
-      const sessionId = await this.ensureSession(options)
+      const sessionId = await this.ensureSession()
       const promptText = options?.agentProfile
         ? [
             'CCLink Studio 已为当前 Thread 绑定以下可信角色说明：',
@@ -152,6 +222,7 @@ export class LocalAcpBackend implements IAgentBackend {
       this.currentPrompt = prompt
       const result = await prompt
       if (turnRevision !== this.turnRevision) return
+      if (this.violation) throw new Error(this.violation)
       this.emit('complete', {
         protocol: 'studio-agent-event-v1',
         event: {
@@ -178,7 +249,6 @@ export class LocalAcpBackend implements IAgentBackend {
     } finally {
       if (turnRevision === this.turnRevision) {
         this.currentPrompt = null
-        this.currentOptions = null
         this.currentText = ''
       }
     }
@@ -192,7 +262,6 @@ export class LocalAcpBackend implements IAgentBackend {
         .catch(() => undefined)
     }
     this.currentPrompt = null
-    this.currentOptions = null
   }
 
   getStatus(): AgentBackendStatus {
@@ -235,18 +304,25 @@ export class LocalAcpBackend implements IAgentBackend {
     connection?.close()
     if (child && !child.killed) child.kill()
     this.eventHandler = null
+    if (this.workspace) await rm(this.workspace, { recursive: true, force: true }).catch(() => {})
+    this.workspace = null
+  }
+
+  private async workspaceDir(): Promise<string> {
+    if (this.workspace) return this.workspace
+    await mkdir(this.options.workspaceRoot, { recursive: true, mode: 0o700 })
+    this.workspace = await mkdtemp(join(this.options.workspaceRoot, this.options.profile.id + '-'))
+    return this.workspace
   }
 
   private async startProcess(): Promise<void> {
-    const apiKey = this.options.apiKey?.trim()
-    if (!apiKey) throw new Error(CODEX_ACP_KEY_REQUIRED)
-    const probe = await probeCodexAcpExecutable({
-      executablePath: this.options.executablePath,
-      codexHome: this.options.codexHome,
-      expectedVersion: this.options.expectedVersion,
-    })
-    const child = spawn(probe.executable, [], {
-      env: buildCodexAcpEnvironment({ apiKey, codexHome: this.options.codexHome }),
+    const profile = this.options.profile
+    const executable = await (this.options.resolveExecutable ?? (() => resolveAcpExecutable(profile)))()
+    if (!executable) throw new Error(`未找到 ${profile.executableName}；${profile.loginHint}`)
+    const cwd = await this.workspaceDir()
+    const child = spawn(executable, profile.args, {
+      cwd,
+      env: buildAcpEnvironment(),
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -259,8 +335,8 @@ export class LocalAcpBackend implements IAgentBackend {
     child.once('exit', (code, signal) => {
       this.handleProcessExit(
         new Error(
-          `Codex ACP 已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${
-            this.safeStderr() ? `: ${this.safeStderr()}` : ''
+          `${this.label} 已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${
+            this.stderr.trim() ? `: ${this.stderr.trim().slice(-400)}` : ''
           }`,
         ),
       )
@@ -290,13 +366,13 @@ export class LocalAcpBackend implements IAgentBackend {
           `ACP 协议不兼容：需要 ${PROTOCOL_VERSION}，当前 ${initialized.protocolVersion}`,
         )
       }
-      if (initialized.agentInfo?.name !== '@agentclientprotocol/codex-acp') {
+      if (initialized.agentInfo?.name !== profile.agentName) {
         throw new Error(`ACP 实现不匹配：${initialized.agentInfo?.name ?? '未知实现'}`)
       }
-      if (!initialized.authMethods?.some((method) => method.id === 'api-key')) {
-        throw new Error('Codex ACP 没有提供 API Key 认证')
+      const version = initialized.agentInfo?.version ?? ''
+      if (!versionAtLeast(version, profile.minVersion)) {
+        throw new Error(`${this.label} 版本 ${version || '未知'} 低于 ${profile.minVersion}`)
       }
-      await connection.agent.request('authenticate', { methodId: 'api-key' })
     } catch (error) {
       this.connection = null
       this.child = null
@@ -306,9 +382,9 @@ export class LocalAcpBackend implements IAgentBackend {
     }
   }
 
-  private async ensureSession(options?: AgentSendOptions): Promise<string> {
-    if (!this.connection) throw new Error('Codex ACP 连接未就绪')
-    const cwd = options?.workspacePath || this.options.getWorkspacePath?.() || process.cwd()
+  private async ensureSession(): Promise<string> {
+    if (!this.connection) throw new Error(`${this.label} 连接未就绪`)
+    const cwd = await this.workspaceDir()
     if (this.sessionId && !this.sessionAttached) {
       try {
         await this.connection.agent.request('session/resume', {
@@ -326,16 +402,22 @@ export class LocalAcpBackend implements IAgentBackend {
           protocol: 'studio-agent-event-v1',
           event: {
             type: 'notice',
-            text: '原 Codex ACP Session 无法恢复，已保留历史并建立新 Session。',
+            text: `原 ${this.label} 会话无法恢复，已保留历史并建立新会话。`,
           },
         })
       }
     }
     if (!this.sessionId) {
-      const session = await this.connection.agent.request('session/new', {
-        cwd,
-        mcpServers: [],
-      })
+      const session = await this.connection.agent
+        .request('session/new', { cwd, mcpServers: [] })
+        .catch((error: unknown) => {
+          const text = this.errorMessage(error)
+          throw new Error(
+            /sign in|auth|login|unauthenticated/i.test(text)
+              ? `${this.label} 未登录：${this.options.profile.loginHint}`
+              : text,
+          )
+        })
       this.sessionId = session.sessionId
       this.sessionAttached = true
       this.emitSession(session.sessionId, 'created')
@@ -343,28 +425,35 @@ export class LocalAcpBackend implements IAgentBackend {
     return this.sessionId
   }
 
+  /** Text-only turns never grant a tool; the attempt is recorded and the turn stopped. */
   private async handlePermission(params: RequestPermissionRequest) {
-    const allowOnce = params.options.find((option) => option.kind === 'allow_once')
+    this.stopForTool(params.toolCall.kind, params.toolCall.title)
     const rejectOnce = params.options.find((option) => option.kind === 'reject_once')
-    const approved = await this.options.requestPermission({
-      conversationId: this.currentOptions?.conversationId,
-      runId: this.currentOptions?.runId,
-      toolName:
-        params.toolCall.name || params.toolCall.title || params.toolCall.kind || 'Codex 工具',
-      params: this.toRecord(params.toolCall.rawInput),
-      riskLevel: this.riskLevel(params.toolCall.kind),
-      reason: params.toolCall.title ?? undefined,
-    })
-    const selected = approved ? allowOnce : rejectOnce
-    return selected
-      ? { outcome: { outcome: 'selected' as const, optionId: selected.optionId } }
+    return rejectOnce
+      ? { outcome: { outcome: 'selected' as const, optionId: rejectOnce.optionId } }
       : { outcome: { outcome: 'cancelled' as const } }
+  }
+
+  private stopForTool(kind?: string | null, title?: string | null) {
+    if (this.violation || !this.currentPrompt) return
+    this.violation = `${this.label} 在纯文本步骤里调用了工具（${kind ?? '未知'}${
+      title ? '：' + title : ''
+    }），Studio 已停止本轮`
+    this.emit('stream', {
+      protocol: 'studio-agent-event-v1',
+      event: { type: 'notice', text: this.violation },
+    })
+    if (this.connection && this.sessionId)
+      void this.connection.agent
+        .notify('session/cancel', { sessionId: this.sessionId })
+        .catch(() => undefined)
   }
 
   private handleSessionUpdate(notification: SessionNotification): void {
     if (notification.sessionId !== this.sessionId) return
     const update = notification.update
     if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+      if (this.violation) return
       this.currentText += update.content.text
       this.emit('stream', {
         protocol: 'studio-agent-event-v1',
@@ -389,6 +478,7 @@ export class LocalAcpBackend implements IAgentBackend {
     }
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       this.emitToolUpdate(update)
+      if (update.sessionUpdate === 'tool_call') this.stopForTool(update.kind, update.title)
     }
   }
 
@@ -401,7 +491,7 @@ export class LocalAcpBackend implements IAgentBackend {
         type: 'tool',
         action: update.sessionUpdate === 'tool_call' ? 'start' : 'update',
         toolCallId: update.toolCallId,
-        name: update.name ?? update.title ?? update.kind ?? 'Codex 工具',
+        name: update.name ?? update.title ?? update.kind ?? `${this.label} 工具`,
         title: update.title ?? null,
         kind: update.kind ?? null,
         status: update.status ?? null,
@@ -426,28 +516,8 @@ export class LocalAcpBackend implements IAgentBackend {
     this.sessionAttached = false
   }
 
-  private riskLevel(
-    kind: RequestPermissionRequest['toolCall']['kind'],
-  ): 'read' | 'write' | 'destructive' {
-    if (kind === 'read' || kind === 'search' || kind === 'think') return 'read'
-    if (kind === 'delete' || kind === 'move') return 'destructive'
-    return 'write'
-  }
-
-  private toRecord(value: unknown): Record<string, unknown> {
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : { value }
-  }
-
   private errorMessage(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error)
-    const secret = this.options.apiKey?.trim()
-    return secret ? message.replaceAll(secret, '[redacted]') : message
-  }
-
-  private safeStderr(): string {
-    return this.errorMessage(this.stderr.trim())
+    return error instanceof Error ? error.message : String(error)
   }
 
   private emit(type: 'stream' | 'complete' | 'error' | 'system', data: unknown): void {

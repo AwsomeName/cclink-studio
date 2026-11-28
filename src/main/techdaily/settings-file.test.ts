@@ -17,6 +17,8 @@ const options = {
   keep_undated: false,
   results_per_query: 10,
   daily_call_limit: 60,
+  generate_at: '07:30',
+  catch_up: false,
 }
 
 let root: string

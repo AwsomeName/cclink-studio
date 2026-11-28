@@ -1,163 +1,143 @@
 import { join } from 'node:path'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildCodexAcpEnvironment, LocalAcpBackend } from './local-acp-backend'
+import { AGY_PROFILE, buildAcpEnvironment, LocalAcpBackend } from './local-acp-backend'
 
 const temporaryDirectories: string[] = []
+const textOnly = { disableBuiltinTools: true, allowedTools: [] as string[] }
 
 afterEach(async () => {
   await Promise.all(
-    temporaryDirectories
-      .splice(0)
-      .map((directory) => rm(directory, { recursive: true, force: true })),
+    temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
   )
 })
 
-describe('Codex ACP runtime boundary', () => {
-  it('explains how to use native Codex when the separate ACP key is missing, without switching automatically', async () => {
+async function fakeBackend(agentName = AGY_PROFILE.agentName) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-acp-fake-')))
+  temporaryDirectories.push(root)
+  const executable = join(root, 'fake-agy.mjs')
+  await writeFile(executable, FAKE_AGY.replace('__NAME__', agentName), { mode: 0o700 })
+  const events: Array<{ type: string; data: unknown }> = []
+  const backend = new LocalAcpBackend({
+    profile: AGY_PROFILE,
+    workspaceRoot: join(root, 'workspaces'),
+    resolveExecutable: async () => executable,
+  })
+  backend.onEvent((type, data) => events.push({ type, data }))
+  return { backend, events, root }
+}
+
+describe('text-only ACP runtime (agy)', () => {
+  it('refuses turns that would carry tools', async () => {
     const backend = new LocalAcpBackend({
-      executablePath: '/must-not-start',
-      codexHome: '/must-not-create',
-      requestPermission: async () => false,
+      profile: AGY_PROFILE,
+      workspaceRoot: '/must-not-create',
+      resolveExecutable: async () => '/must-not-start',
     })
-    await expect(backend.sendMessage('hello')).rejects.toThrow('选择「Codex（默认）」后重新发送')
-    expect(backend.getSessionId()).toBeNull()
+    await expect(backend.sendMessage('hello')).rejects.toThrow('纯文本步骤')
     expect(backend.getStatus().connected).toBe(false)
     await backend.destroy()
   })
 
-  it('only injects the dedicated Codex key and isolated home', () => {
-    const environment = buildCodexAcpEnvironment({
-      apiKey: 'codex-only-secret',
-      codexHome: '/tmp/cclink-codex-home',
-    })
-
-    expect(environment).toMatchObject({
-      CODEX_API_KEY: 'codex-only-secret',
-      CODEX_HOME: '/tmp/cclink-codex-home',
-      HOME: '/tmp/cclink-codex-home',
-      NO_BROWSER: '1',
-      INITIAL_AGENT_MODE: 'agent',
-    })
-    expect(environment).not.toHaveProperty('OPENAI_API_KEY')
-    expect(environment).not.toHaveProperty('ANTHROPIC_API_KEY')
-    expect(environment).not.toHaveProperty('CODEX_PATH')
+  it('passes no Studio secrets to the runtime', () => {
+    const saved = process.env.ANTHROPIC_API_KEY
+    process.env.ANTHROPIC_API_KEY = 'must-not-leak'
+    try {
+      const environment = buildAcpEnvironment()
+      expect(environment).not.toHaveProperty('ANTHROPIC_API_KEY')
+      expect(environment.HOME).toBeTruthy()
+    } finally {
+      if (saved === undefined) delete process.env.ANTHROPIC_API_KEY
+      else process.env.ANTHROPIC_API_KEY = saved
+    }
   })
 
-  it('maps text, tool, permission, session and cancel over stdio', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'cclink-codex-acp-fake-'))
-    temporaryDirectories.push(root)
-    const executable = join(root, 'fake-codex-acp.mjs')
-    await writeFile(executable, FAKE_CODEX_ACP, { mode: 0o700 })
-    const decisions: string[] = []
-    const decisionRunIds: Array<string | undefined> = []
-    const events: Array<{ type: string; data: unknown }> = []
-    const backend = new LocalAcpBackend({
-      executablePath: executable,
-      apiKey: 'test-key',
-      codexHome: join(root, 'home'),
-      requestPermission: async (request) => {
-        decisions.push(request.toolName)
-        decisionRunIds.push(request.runId)
-        return true
-      },
-    })
-    backend.onEvent((type, data) => events.push({ type, data }))
-
-    await backend.sendMessage('hello', {
-      conversationId: 'codex-thread',
-      runId: 'codex-run',
-      workspacePath: root,
-    })
-
+  it('answers text in its own empty workspace and removes it afterwards', async () => {
+    const { backend, events, root } = await fakeBackend()
+    await backend.sendMessage('hello', { conversationId: 'owner-x-a', runId: 'r1', ...textOnly })
     expect(backend.getSessionId()).toBe('fake-session-1')
-    expect(decisions).toEqual(['write_file'])
-    expect(decisionRunIds).toEqual(['codex-run'])
-    expect(events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'stream',
-          data: expect.objectContaining({
-            protocol: 'studio-agent-event-v1',
-            event: expect.objectContaining({ type: 'text-delta', text: 'hello from fake ACP' }),
-          }),
-        }),
-        expect.objectContaining({
-          type: 'complete',
-          data: expect.objectContaining({ result: 'hello from fake ACP' }),
-        }),
-      ]),
-    )
+    const complete = events.find((e) => e.type === 'complete')?.data as { result: string }
+    expect(complete.result).toMatch(new RegExp('^cwd=' + join(root, 'workspaces', 'agy-')))
+    expect(await readdir(join(root, 'workspaces'))).toHaveLength(1)
+    await backend.destroy()
+    expect(await readdir(join(root, 'workspaces'))).toHaveLength(0)
+  })
 
-    const completedBeforeCancel = events.filter((event) => event.type === 'complete').length
-    const pending = backend.sendMessage('WAIT', {
-      conversationId: 'codex-thread',
-      workspacePath: root,
-    })
+  it('stops the turn when the runtime calls a tool that never asks permission', async () => {
+    const { backend, events } = await fakeBackend()
+    await expect(backend.sendMessage('READ', textOnly)).rejects.toThrow(/调用了工具（read/)
+    expect(events.some((e) => e.type === 'complete')).toBe(false)
+    await backend.destroy()
+  })
+
+  it('rejects permission requests and stops the turn', async () => {
+    const { backend } = await fakeBackend()
+    await expect(backend.sendMessage('WRITE', textOnly)).rejects.toThrow(/调用了工具（edit/)
+    await backend.destroy()
+  })
+
+  it('cancels a running turn without completing it', async () => {
+    const { backend, events } = await fakeBackend()
+    const pending = backend.sendMessage('WAIT', textOnly)
     await vi.waitFor(() => expect(backend.getStatus().connected).toBe(true))
     await backend.abort()
     await pending
-    expect(events.filter((event) => event.type === 'complete')).toHaveLength(completedBeforeCancel)
+    expect(events.some((e) => e.type === 'complete')).toBe(false)
+    await backend.destroy()
+  })
 
+  it('refuses a server that is not the expected implementation', async () => {
+    const { backend } = await fakeBackend('Some Other Agent')
+    await expect(backend.sendMessage('hello', textOnly)).rejects.toThrow('ACP 实现不匹配')
     await backend.destroy()
   })
 })
 
-const FAKE_CODEX_ACP = `#!/usr/bin/env node
+const FAKE_AGY = `#!/usr/bin/env node
 import readline from 'node:readline'
-
-if (process.argv.includes('--version')) {
-  process.stdout.write('@agentclientprotocol/codex-acp 1.3.0\\n')
-  process.exit(0)
-}
 
 const lines = readline.createInterface({ input: process.stdin })
 let pendingPromptId = null
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+const update = (sessionId, u) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } })
 
 lines.on('line', (line) => {
   const message = JSON.parse(line)
   if (message.method === 'initialize') {
     send({ jsonrpc: '2.0', id: message.id, result: {
       protocolVersion: 1,
-      agentInfo: { name: '@agentclientprotocol/codex-acp', version: '1.3.0' },
-      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true } },
-      authMethods: [{ id: 'api-key', name: 'API Key' }]
+      agentInfo: { name: '__NAME__', version: '1.5.18' },
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+      authMethods: [{ id: 'oauth-personal', name: 'Google' }]
     } })
-  } else if (message.method === 'authenticate') {
-    send({ jsonrpc: '2.0', id: message.id, result: {} })
   } else if (message.method === 'session/new') {
     send({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'fake-session-1' } })
-  } else if (message.method === 'session/resume') {
-    send({ jsonrpc: '2.0', id: message.id, result: {} })
   } else if (message.method === 'session/prompt') {
     pendingPromptId = message.id
+    const sid = message.params.sessionId
     const text = message.params.prompt[0]?.text ?? ''
     if (text.includes('WAIT')) return
-    send({ jsonrpc: '2.0', method: 'session/update', params: {
-      sessionId: message.params.sessionId,
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello from fake ACP' }, messageId: 'fake-message-1' }
-    } })
-    send({ jsonrpc: '2.0', id: 'permission-1', method: 'session/request_permission', params: {
-      sessionId: message.params.sessionId,
-      toolCall: { toolCallId: 'tool-1', kind: 'edit', title: 'Write file', name: 'write_file', rawInput: { path: 'demo.txt' } },
-      options: [
-        { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
-        { optionId: 'reject', name: 'Reject once', kind: 'reject_once' }
-      ]
-    } })
-  } else if (message.id === 'permission-1') {
-    send({ jsonrpc: '2.0', method: 'session/update', params: {
-      sessionId: 'fake-session-1',
-      update: { sessionUpdate: 'tool_call', toolCallId: 'tool-1', kind: 'edit', status: 'in_progress', title: 'Write file', name: 'write_file', rawInput: { path: 'demo.txt' } }
-    } })
-    send({ jsonrpc: '2.0', method: 'session/update', params: {
-      sessionId: 'fake-session-1',
-      update: { sessionUpdate: 'tool_call_update', toolCallId: 'tool-1', status: 'completed', rawOutput: 'ok' }
-    } })
+    if (text.includes('READ')) {
+      update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'read', title: 'File secret.txt', status: 'in_progress' })
+      return
+    }
+    if (text.includes('WRITE')) {
+      send({ jsonrpc: '2.0', id: 'permission-1', method: 'session/request_permission', params: {
+        sessionId: sid,
+        toolCall: { toolCallId: 't2', kind: 'edit', title: 'File probe.txt' },
+        options: [
+          { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'reject', name: 'Reject once', kind: 'reject_once' }
+        ]
+      } })
+      return
+    }
+    update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'cwd=' + process.cwd() } })
     send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'end_turn' } })
     pendingPromptId = null
+  } else if (message.id === 'permission-1') {
+    if (message.result?.outcome?.optionId === 'allow') process.exit(9)
   } else if (message.method === 'session/cancel' && pendingPromptId !== null) {
     send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'cancelled' } })
     pendingPromptId = null
