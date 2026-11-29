@@ -242,6 +242,10 @@
 .remote-tree-toolbar {
   padding: 4px 7px 8px;
   border-bottom: 1px solid var(--border-color);
+  position: sticky;
+  top: -4px;
+  z-index: 2;
+  background: var(--bg-sidebar);
 }
 .remote-tree-spacer {
   width: 12px;
@@ -11577,6 +11581,11 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   padding: 2px 8px 4px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+  /* 侧栏外层负责滚动：工具栏吸顶，向下浏览时刷新/新建按钮保持可见 */
+  position: sticky;
+  top: -4px;
+  z-index: 2;
+  background: var(--bg-sidebar);
 }
 
 .file-tree-toolbar-btn {
