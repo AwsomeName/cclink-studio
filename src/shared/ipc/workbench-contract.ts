@@ -158,8 +158,14 @@ const closedTabEntrySchema = z
     url: z.string().max(8_192).optional(),
     filePath: z.string().max(4_096).optional(),
     browserProfile: z.string().max(256).nullable().optional(),
-    webResourceRef: z.object({ accountId: z.string().min(1).max(256) }).strict().optional(),
-    webResourceDraftRef: z.object({ draftId: z.string().min(1).max(256) }).strict().optional(),
+    webResourceRef: z
+      .object({ accountId: z.string().min(1).max(256) })
+      .strict()
+      .optional(),
+    webResourceDraftRef: z
+      .object({ draftId: z.string().min(1).max(256) })
+      .strict()
+      .optional(),
     editorPresentation: z.enum(['markdown', 'source']).optional(),
     pinned: z.boolean().optional(),
     index: z.number().int().min(0).max(10_000),
