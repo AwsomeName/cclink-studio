@@ -28,11 +28,18 @@ export const partManifest = z.strictObject({
   name: partName,
   currentVersionId: versionId.nullable(),
   createdAt: z.string(),
-  /** Versions that still live in the old workspace-level folder, grouped by chain root. */
+  /**
+   * Versions that still live in the old workspace-level folder. Members are recorded when
+   * the chain is adopted, so deleting one version later does not drop its descendants or
+   * renumber them.
+   */
   legacy: z
     .strictObject({
       versionsDir: z.string().min(1),
       rootId: versionId,
+      members: z
+        .array(z.strictObject({ id: versionId, generation: z.number().int().min(1) }))
+        .max(5000),
     })
     .nullable(),
 })

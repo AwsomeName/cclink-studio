@@ -1,6 +1,6 @@
 # 零件设计 Tab
 
-> 状态：产品设计已确认（2026-11-30 讨论定稿），尚未实现。
+> 状态：产品设计已确认（2026-11-30 讨论定稿）。S1「认出版本」已实现，待真人验收；S2、S3 未实现。
 > 关联：[AI 自由建模](./ai-free-modeling.md)、[眼镜 STEP AI 简单修改](./eyewear-step-ai-editing.md)、[外壳设计工作台](../design/ai-glasses-suite-2026-11-26/03-enclosure/README.md)、[电路板设计](../design/ai-glasses-suite-2026-11-26/04-pcb/README.md)、[有类型的项目与工作版面](../design/workbench-modes-2026-11-18/product-design.md)、[统一上下文操作](./context-action-system.md)。
 
 ## 结论
