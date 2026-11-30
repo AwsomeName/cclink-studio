@@ -1,3 +1,4 @@
+import { networkProxyController } from '../network/network-proxy'
 import {
   BaseWindow,
   BrowserWindow,
@@ -312,6 +313,11 @@ function acceleratorKeyCode(code: string): string | null {
     Equal: '=',
   }
   return named[code] ?? null
+}
+
+/** Agent 选择普通浏览器时的附加过滤；草稿 Profile 由网站账号服务判定，不由 BrowserManager 持有。 */
+export interface BrowserAgentViewOptions {
+  isExcludedProfile?: (profileId: string | null) => boolean
 }
 
 /**
@@ -809,6 +815,12 @@ export class BrowserManager {
     },
   ): Promise<void> {
     const requestedProfileId = normalizeBrowserProfileId(opts?.profileId)
+    if (requestedProfileId) {
+      // 独立 Profile 的 Session 首次创建时，先等 Studio 网络代理设置落到该 Session。
+      await networkProxyController.whenSessionReady(
+        session.fromPartition(browserProfilePartition(requestedProfileId)),
+      )
+    }
     const safeInitialUrl = initialUrl
       ? sanitizeBrowserAuthMainUrl(requestedProfileId, initialUrl)
       : undefined
@@ -2378,12 +2390,17 @@ export class BrowserManager {
    * 返回项目内可供未指定网站账号的 Agent 使用的普通浏览器。
    * 普通可保存草稿可以被复用；已登记账号只能由显式账号调用链选择。
    */
-  getViewIdForWorkspace(workspaceKey: string | null): string | null {
+  getViewIdForWorkspace(
+    workspaceKey: string | null,
+    options: BrowserAgentViewOptions = {},
+  ): string | null {
+    const isUsable = (entry: { accountId: string | null; profileId: string | null } | undefined) =>
+      entry?.accountId === null && !options.isExcludedProfile?.(entry.profileId)
     const activeTabId = this.getActiveViewIdForWorkspace(workspaceKey)
-    if (activeTabId && this.views.get(activeTabId)?.accountId === null) return activeTabId
+    if (activeTabId && isUsable(this.views.get(activeTabId))) return activeTabId
     return (
       [...this.views].find(
-        ([, entry]) => entry.workspaceKey === workspaceKey && entry.accountId === null,
+        ([, entry]) => entry.workspaceKey === workspaceKey && isUsable(entry),
       )?.[0] ?? null
     )
   }
@@ -2587,10 +2604,11 @@ export class BrowserManager {
   async waitForActiveViewForWorkspace(
     workspaceKey: string | null,
     timeoutMs = 2500,
+    options: BrowserAgentViewOptions = {},
   ): Promise<string | null> {
     const deadline = Date.now() + timeoutMs
     let lastRequestAt = 0
-    let tabId = this.getViewIdForWorkspace(workspaceKey)
+    let tabId = this.getViewIdForWorkspace(workspaceKey, options)
     const mainHost = this.hosts.get(MAIN_BROWSER_HOST_ID)
     if (!tabId && mainHost?.workspaceKey !== workspaceKey) return null
     while (!tabId && Date.now() < deadline) {
@@ -2598,11 +2616,12 @@ export class BrowserManager {
         this.win()?.webContents.send(browserIpcEvents.requestOpenTab, {
           initialUrl: DEFAULT_URL,
           workspaceKey,
+          ...(options.isExcludedProfile ? { ordinaryOnly: true } : {}),
         })
         lastRequestAt = Date.now()
       }
       await new Promise((resolve) => setTimeout(resolve, 50))
-      tabId = this.getViewIdForWorkspace(workspaceKey)
+      tabId = this.getViewIdForWorkspace(workspaceKey, options)
     }
     return tabId
   }

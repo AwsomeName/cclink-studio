@@ -11,7 +11,7 @@ import {
 } from './company-home-model'
 import type { CompanyWebAccountRow } from './use-company-sources'
 import { CompanyDecisionCard } from './CompanyDecisionCard'
-import { ProjectSyncCard } from '../project-sync/ProjectSyncCard'
+import { ProjectSyncCard, ProjectSyncChoiceBanner } from '../project-sync/ProjectSyncCard'
 
 export interface CompanyHomeActions {
   openLedger(projectId?: string): void
@@ -117,6 +117,7 @@ export function CompanyHome({
   }
   return (
     <div className="company-home">
+      <ProjectSyncChoiceBanner />
       <CompanyDecisionCard snapshot={snapshot} month={month} />
       <section className="company-card company-today" aria-labelledby="company-today-title">
         <div className="company-section-heading">

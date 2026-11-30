@@ -55,6 +55,14 @@ export const cadApi: CadApiContract = {
   clearCache: () => invokeIpcContract(cadIpc.clearCache),
   convertModel: (request) => invokeIpcContract(cadIpc.convertModel, request),
   readPreview: (previewRef) => invokeIpcContract(cadIpc.readPreview, previewRef),
+  listParts: () => invokeIpcContract(cadIpc.listParts),
+  getPart: (partDir) => invokeIpcContract(cadIpc.getPart, partDir),
+  setPartCurrentVersion: (partDir, versionId) =>
+    invokeIpcContract(cadIpc.setPartCurrentVersion, partDir, versionId),
+  createPart: (name) => invokeIpcContract(cadIpc.createPart, name),
+  listLegacyPartGroups: () => invokeIpcContract(cadIpc.listLegacyPartGroups),
+  adoptLegacyPartGroup: (rootId, name) =>
+    invokeIpcContract(cadIpc.adoptLegacyPartGroup, rootId, name),
 }
 
 export const workspaceStateApi: WorkspaceStateApiContract = {

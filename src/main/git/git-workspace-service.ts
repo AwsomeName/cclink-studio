@@ -57,6 +57,8 @@ interface GitWorkspaceServiceOptions {
   resolveAuthentication?: (remoteUrl: string) => Promise<{ username: string; token: string } | null>
   /** Company projects: row counts shown in 第一次会上传什么. */
   companyPreview?: (root: string) => Promise<Array<{ label: string; count: number }> | undefined>
+  /** The GitHub HTTPS address Studio's manual Git backup is bound to for this project, if any. */
+  backupRemote?: (root: string) => Promise<string | null>
   /** ADR 0026: throws unless the saved GitHub account sees this repository as private. */
   assertPrivateRepository?: (remoteUrl: string) => Promise<{ fullName: string }>
   /** Company export/import around a project sync round; undefined for other projects. */
@@ -208,12 +210,21 @@ export class GitWorkspaceService {
       (await this.transferRunner.run(root, ['-c', 'core.quotepath=false', ...args])).stdout
     const preview = await previewProjectFiles(root, run, synced)
     const company = await this.options.companyPreview?.(root).catch(() => undefined)
+    const backupRemoteUrl =
+      hasRepository && !synced ? await this.adoptableBackupRemote(root) : undefined
     return {
       workspacePath: root,
       gitManaged: hasRepository && !synced,
+      ...(backupRemoteUrl ? { backupRemoteUrl } : {}),
       ...preview,
       ...(company ? { company } : {}),
     }
+  }
+
+  /** The manual backup's GitHub address when this repository may be taken over by project sync. */
+  private async adoptableBackupRemote(root: string): Promise<string | undefined> {
+    const remote = await this.options.backupRemote?.(root).catch(() => null)
+    return (remote && parseGitHubHttpsRepository(remote)?.url) || undefined
   }
 
   /** Project sync status as last recorded on this computer, or null when never set up. */
@@ -255,6 +266,7 @@ export class GitWorkspaceService {
           diverged: false,
         }
       }
+      let adopting = false
       const paused =
         saved?.conflict || saved?.conflictFiles?.length || saved?.pendingDeletions?.length
       if (!requestedUrl && paused && !input.feedback && !input.resolutions && !input.deletions)
@@ -262,8 +274,14 @@ export class GitWorkspaceService {
       if (!saved) {
         if (!requestedUrl) throw Error('这个项目还没有设置同步')
         const isRepository = await lstat(join(key, '.git')).catch(() => null)
-        if (isRepository && !(await isProjectSyncRepository(key)))
-          throw Error('这个文件夹本身是 Git 仓库，请用左下角 Git 提交和推送，不提供自动同步。')
+        if (isRepository && !(await isProjectSyncRepository(key))) {
+          // Only a repository Studio's manual backup created may be taken over, and only with
+          // that backup's own address; the user's own repositories keep the Git item.
+          const backup = input.adoptBackup ? await this.adoptableBackupRemote(key) : undefined
+          if (!backup || backup !== parseGitHubHttpsRepository(requestedUrl)?.url)
+            throw Error('这个文件夹本身是 Git 仓库，请用左下角 Git 提交和推送，不提供自动同步。')
+          adopting = true
+        }
       }
       const parsed = parseGitHubHttpsRepository(requestedUrl ?? saved!.remoteUrl)
       if (!parsed) throw Error('项目同步只支持 GitHub 私有仓库地址')
@@ -272,6 +290,7 @@ export class GitWorkspaceService {
       const { fullName } = await this.options.assertPrivateRepository(url)
       const authentication = await this.resolveAuthentication(url)
       if (!authentication) throw Error('请先在 设置 → API Key 与连接 → GitHub 中保存账号和 Token')
+      if (adopting) await markProjectSyncRepository(key)
       if (requestedUrl && requestedUrl !== saved?.remoteUrl)
         await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, {
           ...(saved ?? {}),

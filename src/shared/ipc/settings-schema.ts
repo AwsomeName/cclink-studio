@@ -60,6 +60,9 @@ const settingsUpdateSchema = z
     startupWorkspaceTarget: z.enum(['resume', 'default', 'unfiled']),
     gitBackupUsername: z.string().max(256),
     showHiddenFiles: z.boolean(),
+    networkProxyMode: z.enum(['system', 'manual', 'direct', 'core']),
+    networkProxyUrl: z.string().trim().max(512),
+    networkProxyBypass: z.string().max(4096),
     keybindingOverrides: z
       .array(
         z
@@ -159,4 +162,12 @@ export function parseSettingsKey(value: unknown): keyof AppSettings {
 
 export function parseClaudeRuntimeSelection(value: unknown) {
   return claudeRuntimeSelectionSchema.parse(value)
+}
+
+export function parseProxyCoreSubscriptionInput(value: unknown): string {
+  return z.string().trim().min(1).max(4096).parse(value)
+}
+
+export function parseProxyCoreNodeName(value: unknown): string {
+  return z.string().min(1).max(512).parse(value)
 }

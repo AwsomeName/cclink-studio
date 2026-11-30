@@ -1,3 +1,4 @@
+import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
@@ -64,6 +65,7 @@ type SettingsSectionId =
   | 'agent-capabilities'
   | 'model-usage'
   | 'browser'
+  | 'network'
   | 'editor'
   | 'git-backup'
   | 'cad'
@@ -89,6 +91,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'model-usage', label: '模型用量', group: 'AI 与服务', icon: IconDatabase },
   { id: 'components', label: '组件管理', group: 'AI 与服务', icon: IconTool },
   { id: 'browser', label: '浏览器', group: '工作台', icon: IconGlobe },
+  { id: 'network', label: '网络与代理', group: '工作台', icon: IconLink },
   { id: 'git-backup', label: 'Git 备份', group: '工作台', icon: IconLink },
   { id: 'cad', label: '硬件与 CAD', group: '工作台', icon: IconMonitor },
   { id: 'diagnostics', label: '运行状态与诊断', group: '应用', icon: IconTool },
@@ -103,6 +106,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
   keywords: string[]
   service?: ConnectionServiceId
 }> = [
+  {
+    sectionId: 'network',
+    label: '网络与代理',
+    description: '让内嵌浏览器、Agent、终端和 git 走指定代理或直连。',
+    keywords: ['proxy', 'clash', 'network', 'vpn', '代理', '网络', '翻墙', '直连'],
+  },
   {
     sectionId: 'model-usage',
     label: '模型用量',
@@ -1312,6 +1321,8 @@ export function SettingsPage({
             </div>
           </section>
         )}
+
+        {activeSection === 'network' && <NetworkProxySettings settings={settings} />}
 
         {activeSection === 'editor' && (
           <section className="settings-section">

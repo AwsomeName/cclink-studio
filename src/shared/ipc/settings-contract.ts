@@ -5,6 +5,8 @@ import {
   type SettingsSecretOperationResult,
   type ClaudeRuntimeProbeOperationResult,
   type ClaudeModelConnectionTestOperationResult,
+  type ProxyCoreNodesResult,
+  type ProxyCoreOperationResult,
 } from './settings'
 import {
   parseSettingsKey,
@@ -13,6 +15,8 @@ import {
   parseSettingsUpdate,
   parseClaudeRuntimeSelection,
   parseClaudeConnectionInput,
+  parseProxyCoreNodeName,
+  parseProxyCoreSubscriptionInput,
 } from './settings-schema'
 
 const invalidSettingsResult = async (): Promise<SettingsOperationResult> => ({
@@ -32,6 +36,29 @@ const invalidConnectionTestResult =
     success: false,
     error: 'Claude 模型连接测试参数无效',
   })
+
+const UNKNOWN_PROXY_CORE_STATUS = {
+  available: false,
+  installedVersion: null,
+  runningVersion: null,
+  phase: 'stopped' as const,
+  subscriptionHost: null,
+  mixedPort: null,
+  nodeCount: 0,
+  selected: null,
+  restarts: 0,
+}
+const invalidProxyCoreResult = async (): Promise<ProxyCoreOperationResult> => ({
+  success: false,
+  error: '订阅链接参数无效',
+  status: UNKNOWN_PROXY_CORE_STATUS,
+})
+const invalidProxyCoreNodesResult = async (): Promise<ProxyCoreNodesResult> => ({
+  success: false,
+  error: '节点参数无效',
+  selected: null,
+  nodes: [],
+})
 
 function requireArgs(args: unknown[], count: number, channel: string): void {
   if (args.length !== count) throw new Error(`IPC ${channel} 需要 ${count} 个参数`)
@@ -98,5 +125,28 @@ export const settingsIpcContracts = {
       return ipcArgs(parseClaudeRuntimeSelection(args[0]))
     },
     invalidConnectionTestResult,
+  ),
+  getNetworkProxyStatus: bindNoArgsIpc(settingsIpc.getNetworkProxyStatus),
+  detectLocalProxy: bindNoArgsIpc(settingsIpc.detectLocalProxy),
+  testNetworkProxy: bindNoArgsIpc(settingsIpc.testNetworkProxy),
+  getProxyCoreStatus: bindNoArgsIpc(settingsIpc.getProxyCoreStatus),
+  saveProxyCoreSubscription: bindIpcParser(
+    settingsIpc.saveProxyCoreSubscription,
+    (args) => {
+      requireArgs(args, 1, settingsIpc.saveProxyCoreSubscription.channel)
+      return ipcArgs(parseProxyCoreSubscriptionInput(args[0]))
+    },
+    invalidProxyCoreResult,
+  ),
+  clearProxyCoreSubscription: bindNoArgsIpc(settingsIpc.clearProxyCoreSubscription),
+  restartProxyCore: bindNoArgsIpc(settingsIpc.restartProxyCore),
+  listProxyCoreNodes: bindNoArgsIpc(settingsIpc.listProxyCoreNodes),
+  selectProxyCoreNode: bindIpcParser(
+    settingsIpc.selectProxyCoreNode,
+    (args) => {
+      requireArgs(args, 1, settingsIpc.selectProxyCoreNode.channel)
+      return ipcArgs(parseProxyCoreNodeName(args[0]))
+    },
+    invalidProxyCoreNodesResult,
   ),
 } as const

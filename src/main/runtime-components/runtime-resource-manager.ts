@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix, resolve } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -299,7 +299,11 @@ export class RuntimeResourceManager {
           const source = entry.source
           const target = join(
             stagingRoot,
-            source.archiveFormat ? 'model.tar.bz2' : entry.files[0].installedPath,
+            source.archiveFormat === 'tar.bz2'
+              ? 'model.tar.bz2'
+              : source.archiveFormat === 'gz'
+                ? 'download.gz'
+                : entry.files[0].installedPath,
           )
           await retryDownload(() =>
             this.downloadDirect(source.url, target, source.size, source.sha256, (progress) => {
@@ -307,10 +311,19 @@ export class RuntimeResourceManager {
             }),
           )
           state.phase = 'verifying'
-          if (source.archiveFormat) {
+          if (source.archiveFormat === 'tar.bz2') {
             await extractSelectedFiles(target, stagingRoot, entry)
             await rm(target, { force: true })
+          } else if (source.archiveFormat === 'gz') {
+            const file = entry.files[0]
+            const output = join(stagingRoot, file.installedPath)
+            await gunzipSingleFile(target, output, file.size)
+            await rm(target, { force: true })
+            await verifyFile(output, file)
           } else await verifyFile(target, entry.files[0])
+          for (const file of entry.files) {
+            if (file.executable) await chmod(join(stagingRoot, file.installedPath), 0o700)
+          }
         }
 
         state.phase = 'installing'
@@ -624,6 +637,41 @@ async function pathExists(path: string): Promise<boolean> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw error
+  }
+}
+
+/** 单文件 gzip 解压，超过目录声明的大小立即中止（防 zip bomb）。 */
+async function gunzipSingleFile(
+  source: string,
+  target: string,
+  expectedSize: number,
+): Promise<void> {
+  let written = 0
+  const limit = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      written += chunk.length
+      if (written > expectedSize) {
+        callback(
+          new RuntimeComponentInstallError(
+            'PACKAGE_CONTENT_INVALID',
+            'Runtime 资源解压后超过预期大小',
+          ),
+        )
+        return
+      }
+      callback(null, chunk)
+    },
+  })
+  try {
+    await pipeline(
+      createReadStream(source),
+      createGunzip(),
+      limit,
+      createWriteStream(target, { mode: 0o600 }),
+    )
+  } catch (error) {
+    if (error instanceof RuntimeComponentInstallError) throw error
+    throw new RuntimeComponentInstallError('PACKAGE_CONTENT_INVALID', 'Runtime 资源解压失败')
   }
 }
 

@@ -64,6 +64,7 @@ export default defineConfig({
           index: resolve(__dirname, 'src/main/index.ts'),
           'model-usage-worker': resolve(__dirname, 'src/main/usage/model-usage-worker.ts'),
           'altium-preview-worker': resolve(__dirname, 'src/main/altium/altium-preview-worker.ts'),
+          'cad-script-worker': resolve(__dirname, 'src/main/cad/cad-script/cad-script-worker.ts'),
         },
         external: [
           'playwright-core',

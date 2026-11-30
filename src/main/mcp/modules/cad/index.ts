@@ -16,6 +16,7 @@ import type {
 } from '../../types'
 
 import { shapeTools, type ShapeCommand } from '../../../cad/product-shape/service'
+import { CAD_RUN_SCRIPT_TOOL, cadScriptToolDefinition } from '../../../cad/cad-script/tool'
 
 const PLAN_PROPERTIES = {
   inputPath: { type: 'string', description: '当前工作空间内的 STEP/STP 源文件。' },
@@ -173,7 +174,7 @@ function requireLocalContext(context?: ToolExecutionContext): {
 
 export class CadToolModule implements ToolModule {
   readonly name = 'cad'
-  readonly tools = [...CAD_TOOL_DEFINITIONS, ...shapeTools]
+  readonly tools = [...CAD_TOOL_DEFINITIONS, ...shapeTools, cadScriptToolDefinition]
 
   constructor(
     private readonly cadConversionService: CadConversionService,
@@ -182,6 +183,14 @@ export class CadToolModule implements ToolModule {
   ) {}
 
   getExecutionPolicy(toolName: string): ToolExecutionPolicy | null {
+    if (toolName === CAD_RUN_SCRIPT_TOOL)
+      return {
+        requireConfirmation: true,
+        riskLevel: 'write',
+        allowAlways: true,
+        reason:
+          '将在隔离进程中运行 AI 写的建模脚本，并在「产品造型」下另存一个新版本；不会覆盖任何已有文件。',
+      }
     if (shapeTools.some((tool) => tool.name === toolName))
       return {
         requireConfirmation: true,
@@ -214,6 +223,14 @@ export class CadToolModule implements ToolModule {
 
     const trustedWorkspace = requireLocalContext(context)
     return this.fileService.withAccess({ trustedWorkspace }, async () => {
+      if (toolName === CAD_RUN_SCRIPT_TOOL) {
+        if (!context?.confirmationGranted) throw new Error('请先确认本次建模脚本')
+        return this.cadModificationService.cadScript.execute(
+          params,
+          trustedWorkspace.rootPath,
+          context.abortSignal,
+        )
+      }
       if (shapeTools.some((tool) => tool.name === toolName)) {
         if (!context?.confirmationGranted) throw new Error('请先确认本次造型操作')
         return this.cadModificationService.productShape.execute(

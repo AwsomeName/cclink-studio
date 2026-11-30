@@ -174,7 +174,7 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/ipc/settings.ts',
     definitionName: 'settingsIpc',
     definitions: settingsIpc,
-    handlerFiles: ['src/main/settings/settings-ipc.ts'],
+    handlerFiles: ['src/main/settings/settings-ipc.ts', 'src/main/network/network-proxy-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

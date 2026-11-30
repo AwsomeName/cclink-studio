@@ -15,7 +15,7 @@ import { useFixedSpacesStore } from './fixed-spaces-store'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import { openConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import './fixed-spaces.css'
-import { ProjectSyncCard } from '../project-sync/ProjectSyncCard'
+import { ProjectSyncCard, ProjectSyncChoiceBanner } from '../project-sync/ProjectSyncCard'
 
 export async function createPersonalNote(): Promise<void> {
   const { activeWorkspaceRef: ref, generation } = useWorkspaceStore.getState()
@@ -119,6 +119,7 @@ function HomeContent(): React.ReactElement {
   return (
     <div className="workspace-home">
       {settingsSnapshot?.error && <p role="alert">{settingsSnapshot.error}</p>}
+      {ref.kind === 'local' && <ProjectSyncChoiceBanner />}
       {personal ? (
         <PersonalDiaryHome />
       ) : (

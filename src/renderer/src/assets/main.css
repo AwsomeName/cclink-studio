@@ -9104,17 +9104,24 @@ body.is-resizing-panels .main-area > div {
 }
 
 .conversation-markdown table {
-  min-width: 420px;
+  width: 100%;
   border-collapse: collapse;
   font-size: 12px;
 }
 
 .conversation-markdown th,
 .conversation-markdown td {
+  min-width: 4.5em;
   padding: 7px 9px;
   border: 1px solid var(--border-color);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.conversation-markdown td code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .conversation-markdown th {

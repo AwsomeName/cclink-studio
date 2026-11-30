@@ -43,7 +43,47 @@ describe('handleCadModificationStreamEvent', () => {
     )
 
     expect(opened).toBe(true)
-    expect(runtime.openModel).toHaveBeenCalledWith(result.outputPath, runtime.workspaceRef)
+    expect(runtime.openModel).toHaveBeenCalledWith(
+      result.outputPath,
+      runtime.workspaceRef,
+      undefined,
+    )
+  })
+
+  it('opens the preview of a new cad_run_script version', () => {
+    const runtime = createRuntime({
+      findToolName: vi.fn(() => 'mcp__cclink_studio__cad_run_script'),
+    })
+    const outputPath = '/workspace/project/产品造型/0f6a2b9e-4c1d-4e7a-9a43-5b8f0d2c7e11/model.stl'
+    const opened = handleCadModificationStreamEvent(
+      {
+        type: 'user',
+        conversationId: 'conversation-1',
+        runId: 'run-1',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'tool-script',
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    kind: 'cad-script-result',
+                    success: true,
+                    outputPath,
+                    versionLabel: '底座·第2版',
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      },
+      runtime,
+    )
+    expect(opened).toBe(true)
+    expect(runtime.openModel).toHaveBeenCalledWith(outputPath, runtime.workspaceRef, '底座·第2版')
   })
 
   it('opens a completed Studio tool event and ignores a duplicate toolUseId', () => {

@@ -1,0 +1,200 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { copyFile, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { extname, join, relative } from 'node:path'
+import { Worker } from 'node:worker_threads'
+import {
+  CAD_SCRIPT_FOLDER,
+  CAD_SCRIPT_REVISION_KIND,
+  cadScriptRequest,
+  cadScriptRevision,
+  cadScriptVersionLabel,
+  type CadScriptRevision,
+  type CadScriptWorkerResult,
+} from '../../../shared/cad/cad-script'
+import type { AuthorizedFileSnapshot, FileService } from '../../fs/file-service'
+import type { CadScriptJob } from './runner'
+
+export const CAD_SCRIPT_TIMEOUT_MS = 90_000
+
+export type CadScriptExecutor = (
+  job: CadScriptJob,
+  signal: AbortSignal,
+) => Promise<CadScriptWorkerResult>
+
+/** Runs each script in a throwaway worker so a runaway or crashing script cannot hang Studio. */
+export function workerExecutor(workerPath: string): CadScriptExecutor {
+  return (job, signal) =>
+    new Promise((resolve, reject) => {
+      signal.throwIfAborted()
+      const worker = new Worker(workerPath, {
+        workerData: job,
+        resourceLimits: { maxOldGenerationSizeMb: 1024, stackSizeMb: 16 },
+        stdout: true,
+        stderr: true,
+      })
+      worker.unref()
+      let settled = false
+      const finish = (error: Error | null, result?: CadScriptWorkerResult) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+        void worker.terminate().finally(() => (error ? reject(error) : resolve(result!)))
+      }
+      const onAbort = () => finish(new Error('建模已取消'))
+      const timer = setTimeout(
+        () =>
+          finish(
+            new Error(
+              `建模脚本运行超过 ${CAD_SCRIPT_TIMEOUT_MS / 1000} 秒已停止。检查是否有死循环，或减少阵列数量和曲面细分。`,
+            ),
+          ),
+        CAD_SCRIPT_TIMEOUT_MS,
+      )
+      signal.addEventListener('abort', onAbort, { once: true })
+      worker.once('message', (result: CadScriptWorkerResult) => finish(null, result))
+      worker.once('error', (error) =>
+        finish(new Error(`建模进程失败或超出内存上限：${error.message}`)),
+      )
+      worker.once('exit', () => finish(new Error('建模进程意外退出（可能超出内存上限）')))
+    })
+}
+
+function sha256(data: string | Buffer): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+export class CadScriptService {
+  private readonly lifetime = new AbortController()
+
+  constructor(
+    private readonly files: FileService,
+    private readonly executor: CadScriptExecutor,
+  ) {}
+
+  destroy(): void {
+    this.lifetime.abort()
+  }
+
+  async execute(params: Record<string, unknown>, root: string, abort?: AbortSignal) {
+    const signal = abort ? AbortSignal.any([abort, this.lifetime.signal]) : this.lifetime.signal
+    const input = cadScriptRequest.parse(params)
+    const versionsRoot = join(root, CAD_SCRIPT_FOLDER)
+    const id = randomUUID()
+    const folder = join(versionsRoot, id)
+    const staging = join(versionsRoot, '.building-' + id)
+    const scratch = await mkdtemp(join(tmpdir(), 'cclink-cad-script-'))
+    const snapshots: AuthorizedFileSnapshot[] = []
+    const stagedFiles: string[] = []
+    let stagingStarted = false
+    try {
+      let parent: CadScriptRevision | null = null
+      if (input.sourceId) {
+        const manifest = await this.files.createAuthorizedFileSnapshot(
+          join(versionsRoot, input.sourceId, 'revision.json'),
+        )
+        snapshots.push(manifest)
+        const parsed = cadScriptRevision.safeParse(
+          JSON.parse(await readFile(manifest.snapshotPath, 'utf8')),
+        )
+        if (!parsed.success) throw new Error('sourceId 指向的不是 cad_run_script 生成的版本')
+        if (parsed.data.id !== input.sourceId) throw new Error('文件夹和版本 ID 不一致')
+        parent = parsed.data
+      }
+
+      let base: CadScriptRevision['base'] = null
+      const basePath = join(scratch, 'base.step')
+      if (input.baseStepPath) {
+        const source = await this.files.assertReadableFile(input.baseStepPath)
+        if (!['.step', '.stp'].includes(extname(source).toLowerCase()))
+          throw new Error('baseStepPath 必须是 .step 或 .stp 文件')
+        const snapshot = await this.files.createAuthorizedFileSnapshot(source)
+        snapshots.push(snapshot)
+        await copyFile(snapshot.snapshotPath, basePath)
+        base = { sourcePath: relative(root, source) || source, hash: snapshot.hash }
+      } else if (parent?.base) {
+        const snapshot = await this.files.createAuthorizedFileSnapshot(
+          join(versionsRoot, parent.id, 'base.step'),
+        )
+        snapshots.push(snapshot)
+        if (snapshot.hash !== parent.base.hash)
+          throw new Error('父版的基体 STEP 已在外部被改动；请重新指定 baseStepPath')
+        await copyFile(snapshot.snapshotPath, basePath)
+        base = parent.base
+      }
+
+      const partName = input.partName ?? parent?.partName
+      if (!partName) throw new Error('新零件需要提供 partName，例如「底座」')
+
+      const result = await this.executor(
+        {
+          code: input.code,
+          jobDir: scratch,
+          basePath: base ? basePath : undefined,
+          timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
+        },
+        signal,
+      )
+      if (!result.ok) {
+        const logs = result.logs.length ? `\n脚本输出：\n${result.logs.slice(-10).join('\n')}` : ''
+        throw new Error(`建模失败，未生成新版本：${result.message}${logs}`)
+      }
+
+      const revision = cadScriptRevision.parse({
+        kind: CAD_SCRIPT_REVISION_KIND,
+        id,
+        parentId: parent?.id ?? null,
+        partName,
+        generation: (parent?.generation ?? 0) + 1,
+        brief: input.brief,
+        codeHash: sha256(input.code),
+        base,
+        engine: result.engine,
+        createdAt: new Date().toISOString(),
+        measurements: result.measurements,
+      })
+      await writeFile(join(scratch, 'model.js'), input.code)
+      await writeFile(join(scratch, 'revision.json'), JSON.stringify(revision, null, 2))
+      const artifacts = ['model.step', 'model.stl', 'model.js', 'revision.json']
+      if (base) artifacts.push('base.step')
+
+      signal.throwIfAborted()
+      stagingStarted = true
+      for (const name of artifacts)
+        stagedFiles.push(
+          await this.files.publishAuthorizedFile(join(scratch, name), join(staging, name)),
+        )
+      for (const source of snapshots) await source.verifyUnchanged()
+      signal.throwIfAborted()
+      await this.files.rename(staging, folder)
+      stagingStarted = false
+
+      return {
+        kind: 'cad-script-result' as const,
+        success: true as const,
+        versionId: id,
+        versionLabel: cadScriptVersionLabel(revision),
+        parentId: revision.parentId,
+        outputPath: join(folder, 'model.stl'),
+        stepPath: join(folder, 'model.step'),
+        scriptPath: join(folder, 'model.js'),
+        files: artifacts.map((name) => join(folder, name)),
+        measurements: revision.measurements,
+        base: revision.base,
+        logs: result.logs,
+        note: '尺寸由 OpenCascade 从实体实测。请让用户看预览确认形状是否符合预期，再继续下一版。',
+      }
+    } finally {
+      if (stagingStarted) {
+        await Promise.allSettled(stagedFiles.map((file) => this.files.delete(file)))
+        await this.files
+          .assertWritableTarget(staging)
+          .then((path) => rmdir(path))
+          .catch(() => undefined)
+      }
+      await Promise.allSettled(snapshots.map((source) => source.cleanup()))
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+}

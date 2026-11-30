@@ -14,7 +14,10 @@ import { useUIStore } from '../stores/ui-store'
 import { useContextMenuStore } from '../features/context-actions/context-menu-store'
 import { focusAgentComposer } from '../features/markdown/markdown-navigation'
 import { useToastStore } from '../components/common/Toast'
-import { openDefaultBrowserTab } from '../features/web-resources/open-default-browser-tab'
+import {
+  openDefaultBrowserTab,
+  openOrdinaryBrowserTab,
+} from '../features/web-resources/open-default-browser-tab'
 import { openWorkspaceRef } from '../features/workspace-open/workspace-open-controller'
 import { getBrowserTabMode } from '../features/browser/browser-tab-mode'
 
@@ -79,7 +82,11 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       return false
     }
     const mode = getBrowserTabMode(tab)
-    if (!hasRequestedProfile) return mode === 'ordinary' || mode === 'account-draft'
+    if (!hasRequestedProfile) {
+      return request.ordinaryOnly
+        ? mode === 'ordinary'
+        : mode === 'ordinary' || mode === 'account-draft'
+    }
     if (
       tab.browserProfile !== request.profileId ||
       (mode !== 'account' && mode !== 'account-draft')
@@ -152,6 +159,12 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       workspaceRef: activeWorkspaceRef,
       forceNew: true,
     })
+    return
+  }
+
+  if (request.ordinaryOnly) {
+    // 登录草稿不能交给 Agent；这里只开默认环境 Tab，不预分配可保存 Profile。
+    openOrdinaryBrowserTab(activeWorkspaceRef, { initialUrl: request.initialUrl })
     return
   }
 
