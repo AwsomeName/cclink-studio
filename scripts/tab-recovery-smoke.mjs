@@ -245,6 +245,18 @@ async function webPageCookie(urlPart) {
   return target.evaluate(() => document.cookie)
 }
 
+/** 未激活的网页 Tab 不会加载，切过去再读 Cookie。 */
+async function memberCookieAfterActivate(page) {
+  await tabByTitle(page, 'Smoke Member').first().click()
+  const startedAt = Date.now()
+  let cookie = null
+  while (Date.now() - startedAt < 15_000 && !cookie?.includes('smoke_login=yes')) {
+    cookie = await webPageCookie('/member')
+    await sleep(500)
+  }
+  return cookie
+}
+
 async function main() {
   await mkdir(screenshotDir, { recursive: true })
   const port = await startPageServer()
@@ -302,19 +314,12 @@ async function main() {
   await check('点“撤销”按原顺序恢复，登录状态还在', async () => {
     await page.locator('.toast-action', { hasText: '撤销' }).click()
     await waitForTabs(page, allTabs)
-    // 未激活的网页 Tab 不会加载，切过去再读 Cookie。
-    await tabByTitle(page, 'Smoke Member').first().click()
-    const startedAt = Date.now()
-    let cookie = null
-    while (Date.now() - startedAt < 15_000 && !cookie?.includes('smoke_login=yes')) {
-      cookie = await webPageCookie('/member')
-      await sleep(500)
-    }
+    const cookie = await memberCookieAfterActivate(page)
     assert(cookie?.includes('smoke_login=yes'), `撤销后登录 Cookie 丢失：${cookie}`)
     return `cookie=${cookie}`
   })
 
-  await check('提示消失后从“最近关闭”整批恢复', async () => {
+  await check('提示消失后从“最近关闭”整批恢复，登录状态还在', async () => {
     await contextMenuClick(page, 'a.md', '关闭其他 Tab')
     await waitForTabs(page, ['a.md'])
     await sleep(12_500)
@@ -335,8 +340,9 @@ async function main() {
     await page.screenshot({ path: join(screenshotDir, '2-recently-closed-popover.png') })
     await popover.locator('.recently-closed-restore-all').first().click()
     await waitForTabs(page, allTabs)
-    const cookie = await webPageCookie('/member')
-    return `撤销窗口外恢复，cookie=${cookie || '(空，需重新登录)'}`
+    const cookie = await memberCookieAfterActivate(page)
+    assert(cookie?.includes('smoke_login=yes'), `撤销窗口外恢复后登录 Cookie 丢失：${cookie}`)
+    return `cookie=${cookie}`
   })
 
   await check('⌘W 关闭单个文件后 ⌘⇧T 恢复', async () => {
@@ -347,7 +353,7 @@ async function main() {
     await waitForTabs(page, allTabs)
   })
 
-  await check('重启后“最近关闭”仍保留本项目的记录', async () => {
+  await check('重启后“最近关闭”仍保留本项目的记录，恢复后登录状态还在', async () => {
     await contextMenuClick(page, 'Smoke Order', '关闭右侧 Tab')
     await waitForTabs(page, ['Smoke Order'])
     await sleep(1_500)
@@ -360,6 +366,9 @@ async function main() {
     assert(batchTitle.includes('关闭右侧 Tab'), `重启后批次不符：${batchTitle}`)
     await popover.locator('.recently-closed-restore-all').first().click()
     await waitForTabs(page, allTabs)
+    const cookie = await memberCookieAfterActivate(page)
+    assert(cookie?.includes('smoke_login=yes'), `重启后恢复的登录 Cookie 丢失：${cookie}`)
+    return `cookie=${cookie}`
   })
 
   await check('“查看全部历史”打开左侧浏览器面板的访问历史', async () => {

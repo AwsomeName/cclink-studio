@@ -1,70 +1,64 @@
-import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
+import type { ClosedTabBatch } from './recently-closed-model'
 
-/** 批量关闭后的撤销窗口；未保存登录环境在此期间保留，撤销时登录状态仍在。 */
-export const TAB_CLOSE_UNDO_WINDOW_MS = 10_000
-const CLEANUP_GRACE_MS = 1_000
+/**
+ * 未保存登录环境（网站账号草稿）的保留规则：
+ * 只要还有打开的 Tab 在用，或“最近关闭”里还有记录引用它，就不清理；
+ * 记录被恢复、清空或因超出上限被挤掉后，若已无人使用，再清理它的 Cookie。
+ */
 
-interface PendingCleanup {
-  timer: ReturnType<typeof setTimeout>
-  workspaceRef: WorkspaceRef
-  tabId: string
+/** 记录里引用到的登录环境：draftId → 引用它的原 Tab ID（清理接口需要一个 Tab ID）。 */
+export function referencedDrafts(batches: ClosedTabBatch[]): Map<string, string> {
+  const drafts = new Map<string, string>()
+  for (const batch of batches) {
+    for (const entry of batch.entries) {
+      const draftId = entry.webResourceDraftRef?.draftId
+      if (draftId && !drafts.has(draftId)) drafts.set(draftId, entry.id)
+    }
+  }
+  return drafts
 }
 
-const pending = new Map<string, PendingCleanup>()
-
-function draftHasOpenTab(draftId: string): boolean {
+export function draftHasOpenTab(draftId: string): boolean {
   return useTabStore
     .getState()
     .tabs.some((tab) => tab.type === 'browser' && tab.webResourceDraftRef?.draftId === draftId)
 }
 
-async function runCleanup(draftId: string): Promise<void> {
-  const entry = pending.get(draftId)
-  if (!entry) return
-  pending.delete(draftId)
-  // 撤销或重新打开已经让该登录环境重新被 Tab 使用时，不再清理。
-  if (draftHasOpenTab(draftId)) return
-  try {
-    const result = await window.cclinkStudio.webResources.cancelDraft({
-      workspaceRef: entry.workspaceRef,
-      draftId,
-      tabId: entry.tabId,
-    })
-    if (!result.success) throw new Error(result.error.message)
-  } catch (error) {
-    recordRendererDiagnosticLog('warn', [
-      '[TabClose] 延迟清理未保存登录环境失败',
-      { message: error instanceof Error ? error.message : String(error) },
-    ])
+/** 清理不再被任何 Tab 或记录使用的登录环境。 */
+export function releaseUnusedDrafts(
+  candidates: Map<string, string>,
+  stillReferenced: Map<string, string>,
+  workspaceKey: string | null,
+): void {
+  if (!workspaceKey) return
+  for (const [draftId, tabId] of candidates) {
+    if (stillReferenced.has(draftId) || draftHasOpenTab(draftId)) continue
+    void window.cclinkStudio.webResources
+      .cancelDraft({ workspaceRef: { kind: 'local', path: workspaceKey }, draftId, tabId })
+      .then((result) => {
+        // 草稿已被保存成账号或已清理时找不到记录，无需处理。
+        if (!result.success && result.error.code !== 'DRAFT_NOT_FOUND') {
+          throw new Error(result.error.message)
+        }
+      })
+      .catch((error: unknown) =>
+        recordRendererDiagnosticLog('warn', [
+          '[TabClose] 清理未保存登录环境失败',
+          { message: error instanceof Error ? error.message : String(error) },
+        ]),
+      )
   }
 }
 
-/** 最后一个使用该登录环境的 Tab 已关闭：撤销窗口结束后再清理。 */
-export function scheduleDraftCleanup(
-  draftId: string,
-  workspaceRef: WorkspaceRef,
-  tabId: string,
-): void {
-  const existing = pending.get(draftId)
-  if (existing) clearTimeout(existing.timer)
-  const timer = setTimeout(
-    () => void runCleanup(draftId),
-    TAB_CLOSE_UNDO_WINDOW_MS + CLEANUP_GRACE_MS,
-  )
-  pending.set(draftId, { timer, workspaceRef, tabId })
-}
-
-/** 登录环境仍可使用：有 Tab 正在用，或正处于撤销窗口内等待清理。 */
-export function isDraftAlive(draftId: string): boolean {
-  return pending.has(draftId) || draftHasOpenTab(draftId)
-}
-
-/** 恢复 Tab 前调用，取消该登录环境的延迟清理。 */
-export function keepDraftAlive(draftId: string): void {
-  const entry = pending.get(draftId)
-  if (!entry) return
-  clearTimeout(entry.timer)
-  pending.delete(draftId)
+/** 从前后两份记录算出被移出的登录环境。 */
+export function droppedDrafts(
+  before: ClosedTabBatch[],
+  after: ClosedTabBatch[],
+): { dropped: Map<string, string>; remaining: Map<string, string> } {
+  const previous = referencedDrafts(before)
+  const remaining = referencedDrafts(after)
+  const dropped = new Map([...previous].filter(([draftId]) => !remaining.has(draftId)))
+  return { dropped, remaining }
 }

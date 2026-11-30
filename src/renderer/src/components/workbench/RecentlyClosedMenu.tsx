@@ -209,6 +209,7 @@ export function RecentlyClosedMenu(): React.ReactElement {
             <button
               type="button"
               className="recently-closed-text-action"
+              title="清空记录，并清除这些网页未保存的登录状态（已保存的账号不受影响）"
               onClick={() => useRecentlyClosedStore.getState().clear()}
             >
               清空

@@ -7,9 +7,8 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import { closeTabWithDraftPolicy, closeTabsWithDraftPolicy } from '../../utils/close-tab'
 import { getRendererDiagnosticLogSnapshot } from '../diagnostics/renderer-diagnostic-log'
-import { isDraftAlive } from './deferred-draft-cleanup'
 import { useRecentlyClosedStore } from './recently-closed-store'
-import { reopenLastClosedTabs, restoreClosedBatch } from './tab-recovery'
+import { isDraftAlive, reopenLastClosedTabs, restoreClosedBatch } from './tab-recovery'
 
 const WORKSPACE = { kind: 'local' as const, path: '/ws' }
 
@@ -121,18 +120,46 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(cancelDraft).not.toHaveBeenCalled()
   })
 
-  it('clears an unsaved login environment only after the undo window, then restores into one new environment', async () => {
+  it('keeps the login environment after the undo window until the record is restored', async () => {
     await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'], 'close-right')
-    await vi.advanceTimersByTimeAsync(11_500)
-    expect(cancelDraft).toHaveBeenCalledTimes(1)
-    expect(isDraftAlive('draft-jlc')).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(cancelDraft).not.toHaveBeenCalled()
+    expect(isDraftAlive('draft-jlc')).toBe(true)
 
     const batchId = useRecentlyClosedStore.getState().batches[0].id
+    await restoreClosedBatch(batchId, ['jlc-2'])
+    expect(cancelDraft).not.toHaveBeenCalled()
     await restoreClosedBatch(batchId)
+    await vi.runAllTimersAsync()
 
     const restored = useTabStore.getState().tabs.filter((tab) => tab.title.startsWith('jlc'))
     expect(restored).toHaveLength(2)
-    expect(restored.every((tab) => tab.webResourceDraftRef?.draftId === 'draft-new')).toBe(true)
+    expect(restored.every((tab) => tab.webResourceDraftRef?.draftId === 'draft-jlc')).toBe(true)
+    expect(cancelDraft).not.toHaveBeenCalled()
+  })
+
+  it('clears the login environment when its record is cleared and no tab uses it', async () => {
+    await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'], 'close-right')
+    await closeTabWithDraftPolicy('doc')
+    expect(cancelDraft).not.toHaveBeenCalled()
+
+    useRecentlyClosedStore.getState().clear()
+    await vi.runAllTimersAsync()
+
+    expect(cancelDraft).toHaveBeenCalledTimes(1)
+    expect(cancelDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ draftId: 'draft-jlc', workspaceRef: WORKSPACE }),
+    )
+  })
+
+  it('still clears a blank page environment immediately because it is not recorded', async () => {
+    useTabStore.setState({
+      tabs: [home, browserTab('blank', 'about:blank', 'draft-blank')],
+      activeTabId: 'blank',
+    })
+    await closeTabWithDraftPolicy('blank')
+    expect(cancelDraft).toHaveBeenCalledWith(expect.objectContaining({ draftId: 'draft-blank' }))
+    expect(useRecentlyClosedStore.getState().batches).toEqual([])
   })
 
   it('reopens a single ⌘W close with the shortcut command path', async () => {

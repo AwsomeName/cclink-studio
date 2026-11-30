@@ -5,7 +5,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
 import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
-import { isDraftAlive, keepDraftAlive, TAB_CLOSE_UNDO_WINDOW_MS } from './deferred-draft-cleanup'
+import { draftHasOpenTab, referencedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   captureClosedTabEntry,
   describeClosedEntries,
@@ -14,6 +14,17 @@ import {
   type TabCloseReason,
 } from './recently-closed-model'
 import { useRecentlyClosedStore } from './recently-closed-store'
+
+/** 批量关闭后状态栏“撤销”提示的显示时长。 */
+export const TAB_CLOSE_UNDO_WINDOW_MS = 10_000
+
+/** 登录环境仍可用：有 Tab 在用，或“最近关闭”里仍有记录保留着它。 */
+export function isDraftAlive(draftId: string): boolean {
+  return (
+    draftHasOpenTab(draftId) ||
+    referencedDrafts(useRecentlyClosedStore.getState().batches).has(draftId)
+  )
+}
 
 export interface TabCloseCapture {
   reason: TabCloseReason
@@ -82,7 +93,8 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
       },
     ])
   }
-  if (closed.length === 0 || !capture.workspaceKey) return
+  if (!capture.workspaceKey) return
+  if (closed.length === 0) return
   const batch: ClosedTabBatch = {
     id: nextBatchId(),
     reason: capture.reason,
@@ -90,7 +102,11 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
     activeTabIdBefore: capture.activeTabIdBefore,
     entries: closed.sort((a, b) => a.index - b.index),
   }
-  useRecentlyClosedStore.getState().record(batch, capture.workspaceKey)
+  if (!useRecentlyClosedStore.getState().record(batch, capture.workspaceKey)) {
+    // 没能记下来就无从恢复，按原规则清理这些 Tab 留下的登录环境。
+    releaseUnusedDrafts(referencedDrafts([batch]), new Map(), capture.workspaceKey)
+    return
+  }
   if (closed.length >= 2) {
     useToastStore.getState().show(`已关闭 ${closed.length} 个 Tab`, 'info', {
       action: {
@@ -146,7 +162,6 @@ async function openBrowserEntry(
   const draftId = entry.webResourceDraftRef?.draftId
   if (draftId && entry.browserProfile) {
     if (isDraftAlive(draftId)) {
-      keepDraftAlive(draftId)
       tabStore.openTab({
         ...common,
         browserProfile: entry.browserProfile,
@@ -221,12 +236,30 @@ export async function restoreClosedBatch(
     return { restored: 0, missing: 0 }
   }
   const wanted = entryIds ? new Set(entryIds) : null
-  const entries = batch.entries.filter((entry) => !wanted || wanted.has(entry.id))
-  // 先从记录里移除，避免连点重复恢复。
-  store.remove(
-    batch.id,
-    entries.map((entry) => entry.id),
+  const entries = batch.entries.filter(
+    (entry) => (!wanted || wanted.has(entry.id)) && !restoring.has(`${batch.id}:${entry.id}`),
   )
+  if (entries.length === 0) return { restored: 0, missing: 0 }
+  // 连点时不重复恢复；记录在 Tab 打开后才移除，期间登录环境一直被记录保留着。
+  for (const entry of entries) restoring.add(`${batch.id}:${entry.id}`)
+  try {
+    return await restoreEntries(batch, entries, workspaceRef)
+  } finally {
+    useRecentlyClosedStore.getState().remove(
+      batch.id,
+      entries.map((entry) => entry.id),
+    )
+    for (const entry of entries) restoring.delete(`${batch.id}:${entry.id}`)
+  }
+}
+
+const restoring = new Set<string>()
+
+async function restoreEntries(
+  batch: ClosedTabBatch,
+  entries: ClosedTabEntry[],
+  workspaceRef: WorkspaceRef,
+): Promise<RestoreResult> {
   const context: RestoreContext = { workspaceRef, replacedDrafts: new Map() }
   const reopened = new Map<string, string>()
   let missing = 0

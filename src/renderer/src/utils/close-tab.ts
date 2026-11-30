@@ -8,13 +8,12 @@ import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-re
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
 import { getMediaProjectDraft } from '../features/media-production/media-project-draft-registry'
-import { scheduleDraftCleanup } from '../features/tab-recovery/deferred-draft-cleanup'
 import { captureTabsBeforeClose, recordClosedTabs } from '../features/tab-recovery/tab-recovery'
 import type { TabCloseReason } from '../features/tab-recovery/recently-closed-model'
 
 interface CloseOptions {
-  /** 批量关闭：未保存登录环境推迟到撤销窗口结束后再清理。 */
-  deferDraftCleanup?: boolean
+  /** 该 Tab 会记入“最近关闭”：保留未保存登录环境，直到记录被恢复或清空。 */
+  retainDraft?: boolean
 }
 
 function getEditorFileKey(tab: Tab): string {
@@ -294,9 +293,8 @@ async function closeWebResourceDraft(tab: Tab, options: CloseOptions): Promise<b
     useTabStore.getState().closeTab(tab.id)
     return true
   }
-  if (options.deferDraftCleanup) {
+  if (options.retainDraft) {
     useTabStore.getState().closeTab(tab.id)
-    scheduleDraftCleanup(draftId, tab.workspaceRef, tab.id)
     return true
   }
   try {
@@ -363,14 +361,14 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
 /** 关闭单个 Tab（⌘W、Tab 上的关闭按钮），可用 ⌘⇧T 或“最近关闭”找回。 */
 export async function closeTabWithDraftPolicy(tabId: string): Promise<boolean> {
   const capture = captureTabsBeforeClose([tabId], 'close')
-  const closed = await closeOneTab(tabId, {})
+  const closed = await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) })
   if (closed) recordClosedTabs(capture, 1)
   return closed
 }
 
 /**
  * 一次关闭多个 Tab（关闭其他 / 关闭右侧）。整批记入“最近关闭”，并在状态栏给出撤销；
- * 撤销窗口内未保存登录环境不清理，撤销后登录状态仍在。遇到用户取消即停止，已关闭的照常记录。
+ * 记录中的网页保留未保存登录环境，恢复后登录状态仍在。遇到用户取消即停止，已关闭的照常记录。
  */
 export async function closeTabsWithDraftPolicy(
   tabIds: string[],
@@ -380,7 +378,7 @@ export async function closeTabsWithDraftPolicy(
   let completed = true
   try {
     for (const tabId of tabIds) {
-      if (!(await closeOneTab(tabId, { deferDraftCleanup: true }))) {
+      if (!(await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) }))) {
         completed = false
         break
       }
