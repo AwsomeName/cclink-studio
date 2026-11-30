@@ -92,7 +92,8 @@ export function needsProjectSyncChoice(state: ProjectSyncState): boolean {
     !state.snapshot?.remoteUrl &&
     !state.deferred &&
     state.preview &&
-    !state.preview.gitManaged,
+    // A repository Studio's manual backup created is asked once about 改为自动同步.
+    (!state.preview.gitManaged || state.preview.backupRemoteUrl),
   )
 }
 
@@ -106,6 +107,18 @@ export async function deferProjectSync(path: string): Promise<void> {
   )
   if (!result.success) throw Error(result.error || '保存同步选择失败')
   patch(path, { deferred: true, error: undefined, errorCode: undefined })
+}
+
+/**
+ * 改为自动同步（沿用原仓库）: a project that used Studio's manual Git backup keeps that private
+ * repository and its history; from now on it syncs both ways like any other project.
+ */
+export async function adoptBackupSync(path: string): Promise<boolean> {
+  const url = useStore.getState()[path]?.preview?.backupRemoteUrl
+  if (!url) return false
+  const done = await runProjectSync(path, true, { url, adoptBackup: true })
+  await loadProjectSyncPreview(path).catch(() => {})
+  return done
 }
 
 /** A sync choice the user picked before the first round (new project form, home choice). */
@@ -162,7 +175,10 @@ export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncP
   return preview
 }
 
-type RoundOptions = Pick<GitTransferInput, 'url' | 'feedback' | 'resolutions' | 'deletions'>
+type RoundOptions = Pick<
+  GitTransferInput,
+  'url' | 'feedback' | 'resolutions' | 'deletions' | 'adoptBackup'
+>
 
 /** One round. Automatic rounds stay quiet while a decision is waiting for the user. */
 export async function runProjectSync(

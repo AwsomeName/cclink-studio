@@ -339,3 +339,13 @@
   grid-column: 1 / -1;
   margin: 0;
 }
+.project-sync-card footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.project-sync-card footer button.primary {
+  background: var(--accent-color, #2b74c4);
+  border-color: transparent;
+  color: #fff;
+}

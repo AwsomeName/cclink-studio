@@ -31,6 +31,11 @@ export const gitTransferInputSchema = z
       .optional(),
     /** Clone a project-sync repository with the saved GitHub account and keep syncing it. */
     projectSync: z.boolean().optional(),
+    /**
+     * Project sync: take over a folder that Studio's manual Git backup turned into a repository,
+     * keeping that backup's GitHub repository (ADR 0026「改为自动同步（沿用原仓库）」).
+     */
+    adoptBackup: z.boolean().optional(),
     /** Project sync: stop syncing this project on this computer (files and history stay). */
     stop: z.boolean().optional(),
     /** Project sync: the user's answer to a paused round of many incoming deletions. */

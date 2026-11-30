@@ -16,7 +16,7 @@ import {
   useProjectSync,
 } from './project-sync-view-state'
 import { DiarySyncChoice, diarySyncChoiceReady } from '../workspace-open/DiarySyncChoice'
-import { defaultRepositoryName } from './ProjectSyncPanel'
+import { AdoptBackupOffer, defaultRepositoryName } from './ProjectSyncPanel'
 import './project-sync.css'
 
 /** The local project that may use project sync: not My Space, not a diary, not remote. */
@@ -52,6 +52,7 @@ export function ProjectSyncCard({
   if (!path || !state.loaded) return null
   const snap = state.snapshot
   const gitManaged = !snap?.remoteUrl && state.preview?.gitManaged
+  const backup = Boolean(gitManaged && state.preview?.backupRemoteUrl)
   const heading = (
     <div className="project-sync-card-head">
       <h2>同步</h2>
@@ -60,15 +61,17 @@ export function ProjectSyncCard({
           'project-sync-tag ' + (!snap?.remoteUrl ? '' : isProjectSyncPaused(state) ? 'warn' : 'ok')
         }
       >
-        {gitManaged
-          ? '由 Git 管理'
-          : !snap?.remoteUrl
-            ? '未设置'
-            : isProjectSyncPaused(state)
-              ? '已暂停'
-              : state.busy
-                ? '同步中'
-                : '已同步'}
+        {backup
+          ? '手动备份'
+          : gitManaged
+            ? '由 Git 管理'
+            : !snap?.remoteUrl
+              ? '未设置'
+              : isProjectSyncPaused(state)
+                ? '已暂停'
+                : state.busy
+                  ? '同步中'
+                  : '已同步'}
       </span>
       {snap?.remoteUrl && (
         <button disabled={state.busy} onClick={() => void runProjectSync(path, true)}>
@@ -77,6 +80,13 @@ export function ProjectSyncCard({
       )}
     </div>
   )
+  if (backup)
+    return (
+      <section className={'project-sync-card ' + className} aria-label="同步">
+        {heading}
+        <AdoptBackupOffer path={path} />
+      </section>
+    )
   if (gitManaged)
     return (
       <section className={'project-sync-card ' + className} aria-label="同步">
@@ -203,7 +213,6 @@ export function ProjectSyncChoiceBanner(): React.ReactElement | null {
     setChoice((c) => ({ ...c, name: path ? defaultRepositoryName(path) : '' }))
   }, [path])
   if (!path || !needsProjectSyncChoice(state)) return null
-  const failed = Boolean(state.error)
   const defer = async (): Promise<void> => {
     setBusy(true)
     setError('')
@@ -215,6 +224,15 @@ export function ProjectSyncChoiceBanner(): React.ReactElement | null {
       setBusy(false)
     }
   }
+  if (state.preview?.gitManaged)
+    return (
+      <section className="project-sync-choice-banner" aria-label="这个项目要同步吗">
+        <h2>这个项目用过手动 Git 备份，要改为自动同步吗？</h2>
+        <AdoptBackupOffer path={path} onDecline={busy ? undefined : () => void defer()} />
+        {error && <p role="alert">{error}</p>}
+      </section>
+    )
+  const failed = Boolean(state.error)
   const next = (): void => {
     if (choice.mode === 'none') return void defer()
     if (failed) return void setupProjectSync(path, choice)

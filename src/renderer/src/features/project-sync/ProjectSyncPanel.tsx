@@ -12,6 +12,7 @@ import {
   type DiarySyncChoiceValue,
 } from '../workspace-open/DiarySyncChoice'
 import {
+  adoptBackupSync,
   loadProjectSyncPreview,
   projectSyncLabel,
   runProjectSync,
@@ -168,6 +169,48 @@ function usePreview(path: string): { preview?: ProjectSyncPreview; error: string
   return { preview: preview?.workspacePath === path ? preview : undefined, error }
 }
 
+/**
+ * 改为自动同步（沿用原仓库）, shown wherever a manual-backup project would otherwise read
+ * “由 Git 管理”: the home choice, the home card and 项目设置 › 同步.
+ */
+export function AdoptBackupOffer({
+  path,
+  onDecline,
+}: {
+  path: string
+  onDecline?: () => void
+}): React.ReactElement | null {
+  const state = useProjectSync(path)
+  const url = state.preview?.backupRemoteUrl
+  if (!url) return null
+  const parsed = parseGitHubHttpsRepository(url)
+  const repo = parsed ? `${parsed.owner}/${parsed.name}` : url
+  return (
+    <>
+      <p>
+        原来用“手动 Git 备份”上传到 github.com/{repo}
+        ，只上传、不接收。改为自动同步后沿用这个仓库和已有历史：进入项目时、留在前台每个整点自动收发，另一台电脑、手机和
+        iPad 都能打开。仓库必须是私有的。
+      </p>
+      {state.error && <p role="alert">{state.error}</p>}
+      <footer>
+        <button
+          className="primary"
+          disabled={state.busy}
+          onClick={() => void adoptBackupSync(path)}
+        >
+          {state.busy ? '正在同步…' : '改为自动同步（沿用原仓库）'}
+        </button>
+        {onDecline && (
+          <button disabled={state.busy} onClick={onDecline}>
+            暂不，继续手动备份
+          </button>
+        )}
+      </footer>
+    </>
+  )
+}
+
 function SetupView({ path }: { path: string }): React.ReactElement {
   const name = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name) ?? ''
   const { preview, error: previewError } = usePreview(path)
@@ -201,6 +244,13 @@ function SetupView({ path }: { path: string }): React.ReactElement {
       setBusy(false)
     }
   }
+  if (preview?.gitManaged && preview.backupRemoteUrl)
+    return (
+      <>
+        <h3>这个项目用过手动 Git 备份</h3>
+        <AdoptBackupOffer path={path} />
+      </>
+    )
   if (preview?.gitManaged)
     return (
       <>

@@ -17,6 +17,10 @@ const root = await makeRoot('.cclink-project-sync-choice-')
 const bare = join(root, 'design-notes.git')
 await exec('git', ['init', '--bare', '--initial-branch=main', bare])
 const REPO_URL = 'https://github.com/tester/design-notes.git'
+// The repository an older Studio's 手动 Git 备份 pushed to (⑥).
+const backupBare = join(root, 'library.git')
+await exec('git', ['init', '--bare', '--initial-branch=main', backupBare])
+const BACKUP_URL = 'https://github.com/tester/library.git'
 const git = async (args) =>
   (await exec('git', ['-c', 'core.quotepath=false', '--git-dir', bare, ...args])).stdout.trim()
 
@@ -42,7 +46,7 @@ async function openAt(session, path) {
 /** GitHub stub + Git redirect; `globalThis.__githubDown` makes repository creation fail. */
 async function connectGitHub(session) {
   await session.app.evaluate(
-    (_electron, { bare, url }) => {
+    (_electron, { bare, url, backupBare, backupUrl }) => {
       const json = (status, body) =>
         new Response(JSON.stringify(body), {
           status,
@@ -68,6 +72,14 @@ async function connectGitHub(session) {
           globalThis.__repoCreated = true
           return json(201, repo)
         }
+        if (path === '/repos/tester/library')
+          return json(200, {
+            name: 'library',
+            full_name: 'tester/library',
+            clone_url: backupUrl,
+            private: true,
+            permissions: { push: true },
+          })
         if (path === '/repos/tester/design-notes')
           return globalThis.__repoCreated ? json(200, repo) : json(404, { message: 'Not Found' })
         if (path.startsWith('/user/repos?'))
@@ -79,11 +91,13 @@ async function connectGitHub(session) {
       childProcess.execFile = (file, args, ...rest) =>
         realExecFile(
           file,
-          Array.isArray(args) ? args.map((a) => (a === url ? bare : a)) : args,
+          Array.isArray(args)
+            ? args.map((a) => (a === url ? bare : a === backupUrl ? backupBare : a))
+            : args,
           ...rest,
         )
     },
-    { bare, url: REPO_URL },
+    { bare, url: REPO_URL, backupBare, backupUrl: BACKUP_URL },
   )
   const saved = await session.page.evaluate(() =>
     window.cclinkStudio.gitBackup.saveAccount({ username: 'tester', token: 'test-token' }),
@@ -194,6 +208,51 @@ try {
   assert(uploaded.includes('.cclink-studio/workspace-settings.json'), uploaded.join('\n'))
   await page.screenshot({ path: join(shots, '1-new-project-synced.png') })
   console.log('PASS ① 重试 creates the private repository and completes the first round')
+
+  // ⑥ A project an older Studio backed up with 手动 Git 备份 is a Git repository, but one Studio
+  // made: the home offers 改为自动同步（沿用原仓库）, which keeps the repository and its history.
+  await S.close()
+  const old = await project(S.home, '旧备份资料')
+  await exec('git', ['init', '--initial-branch=main', old])
+  // The backup pushes by remote name; send that GitHub address to the local bare repository.
+  await exec('git', ['-C', old, 'config', `url.${backupBare}.insteadOf`, BACKUP_URL])
+  await openAt(S, old)
+  page = await S.launch()
+  await connectGitHub(S)
+  const backedUp = await page.evaluate((args) => window.cclinkStudio.gitBackup.backup(args), {
+    workspacePath: old,
+    repositoryInput: BACKUP_URL,
+  })
+  assert(backedUp.success, JSON.stringify(backedUp))
+  const before = await exec('git', ['--git-dir', backupBare, 'rev-list', '--count', 'main'])
+  await writeFile(join(old, '新资料.md'), '备份之后新加的\n')
+  await S.close()
+  page = await S.launch()
+  await connectGitHub(S)
+  const offer = page.getByRole('region', { name: '这个项目要同步吗' })
+  await offer.getByText('这个项目用过手动 Git 备份，要改为自动同步吗？').waitFor()
+  await offer.getByText('github.com/tester/library').waitFor()
+  await page.screenshot({ path: join(shots, '6-backup-offer.png') })
+  await offer.getByRole('button', { name: '改为自动同步（沿用原仓库）' }).click()
+  await syncStatus(page).filter({ hasText: '已同步' }).waitFor({ timeout: 60000 })
+  assert.equal(await page.getByRole('region', { name: '这个项目要同步吗' }).count(), 0)
+  const uploadedOld = (
+    await exec('git', [
+      '-c',
+      'core.quotepath=false',
+      '--git-dir',
+      backupBare,
+      'ls-tree',
+      '-r',
+      '--name-only',
+      'main',
+    ])
+  ).stdout
+  assert.match(uploadedOld, /新资料\.md/)
+  const after = await exec('git', ['--git-dir', backupBare, 'rev-list', '--count', 'main'])
+  assert(Number(after.stdout) > Number(before.stdout), 'history kept and extended, not replaced')
+  await page.screenshot({ path: join(shots, '6-backup-adopted.png') })
+  console.log('PASS ⑥ a manual-backup project switches to automatic sync, keeping its repository')
 
   await S.close()
   console.log('PASS project sync choice smoke')
