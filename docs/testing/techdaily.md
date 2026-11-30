@@ -127,3 +127,14 @@ DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-auto-smoke.mjs
 - 一次压测中补生成的本机 AI 成稿超时（“Agent 生成超时”），如实记为失败；下次重启或到点会重试。
 
 未验证：电脑睡眠跨过设定时间后唤醒的真实表现（单测覆盖）；多设备同时开启时的重复生成。
+
+## 2026-12-01 模型能力榜补上具身智能（真实 Electron + 真实榜单页）
+
+用户反馈“模型榜单缺少具身模型的能力”。`techdaily-report-smoke` 重跑，`RESULT PASS (report)`：第 9 步“7 个榜单今日更新”，
+`榜单.json` 依次为 代码、Agent、多模态、**具身智能**、图片生成、视频生成、ASR；日报正文“多模态”之后出现“具身智能”表
+（ERQA，llm-stats.com，当日前 5：Qwen3.8 Max 77.8%、Qwen3.8 Flash、Seed 2.1 Pro、Seed 2.1 Turbo、Qwen3.7-Plus），
+口径注明“非实机策略榜”。截图：[R6 具身智能榜](../design/techdaily-2026-11-25/acceptance/R6-leaderboard-embodied.png)。
+
+顺带修了验收脚本：月初 1–2 号“过去某天”被算成两天后的日期，日历不计入，导致假失败；现改为总取两天前（必要时翻到上个月）。
+
+未覆盖：机器人策略（VLA）实机榜——RoboArena 没有可直接读取的页面，暂不接入。

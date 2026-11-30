@@ -32,7 +32,10 @@ interface TaskSource {
   unit: Unit
 }
 
-/** Order = order in the report. 具身智能 has no readable public leaderboard (Argus 2026-09-28). */
+/**
+ * Order = order in the report. 具身智能 uses ERQA (embodied reasoning QA for foundation models,
+ * 2026-11-30 user request): robot-policy arenas such as RoboArena have no readable page.
+ */
 export const TASK_SOURCES: readonly TaskSource[] = [
   {
     task: '代码',
@@ -57,6 +60,15 @@ export const TASK_SOURCES: readonly TaskSource[] = [
     url: 'https://llm-stats.com/benchmarks/mmmu-pro',
     site: 'llm-stats.com',
     label: 'MMMU-Pro 得分',
+    parser: 'llmstats',
+    column: 'Score',
+    unit: 'pct',
+  },
+  {
+    task: '具身智能',
+    url: 'https://llm-stats.com/benchmarks/erqa',
+    site: 'llm-stats.com',
+    label: 'ERQA 具身推理得分（机器人场景的空间与任务推理问答，非实机策略榜）',
     parser: 'llmstats',
     column: 'Score',
     unit: 'pct',
@@ -373,6 +385,5 @@ export function renderLeaderboardMarkdown(sections: LeaderboardSection[]): strin
       '',
     )
   }
-  lines.push('*具身智能暂无可抓取的公开榜单，未列出。*', '')
   return lines
 }

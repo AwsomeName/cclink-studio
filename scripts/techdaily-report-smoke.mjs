@@ -18,7 +18,8 @@ const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).fo
 const [y, m, d] = today.split('-')
 const past = (() => {
   const t = new Date(today + 'T00:00:00Z')
-  t.setUTCDate(t.getUTCDate() - (Number(d) > 2 ? 2 : -2))
+  // Always a real past day; early in the month it is in the previous month (步骤里会翻到上个月).
+  t.setUTCDate(t.getUTCDate() - 2)
   return t.toISOString().slice(0, 10)
 })()
 
@@ -156,7 +157,16 @@ try {
       const board = JSON.parse(await readFile(join(space, '科技日报', '榜单.json'), 'utf8'))
       console.log('榜单.json tasks: ' + Object.keys(board.tasks).join(', '))
       await page.screenshot({ path: join(shots, 'R5-leaderboard.png') })
-      step('模型能力榜 tables from the public pages are in the report and 榜单.json')
+      // 具身智能 (ERQA) sits right after 多模态.
+      assert(board.tasks['具身智能']?.rows?.length >= 3, JSON.stringify(board.tasks['具身智能']))
+      await doc
+        .getByRole('heading', { name: '具身智能', exact: true })
+        .first()
+        .scrollIntoViewIfNeeded()
+      await page.screenshot({ path: join(shots, 'R6-leaderboard-embodied.png') })
+      step(
+        '模型能力榜 tables from the public pages are in the report and 榜单.json, 具身智能 included',
+      )
     }
   } else {
     const failed = await line.locator('.techdaily-chip.failed').first().getAttribute('title')

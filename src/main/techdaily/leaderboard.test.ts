@@ -54,6 +54,24 @@ describe('leaderboard parsing', () => {
     ])
   })
 
+  it('reads the 具身智能 board from the llm-stats ERQA page', () => {
+    const embodied = source('具身智能')
+    expect(embodied.url).toBe('https://llm-stats.com/benchmarks/erqa')
+    const rows = parseTask(
+      embodied,
+      llmStatsBench([
+        ['Seed 2.1 Pro', 'ByteDance', '0.720'],
+        ['Qwen3.8 Max', 'Alibaba Cloud / Qwen Team', '0.778'],
+        ['GPT-5', 'OpenAI', '0.657'],
+      ]),
+    )
+    expect(rows.map((r) => `${r.model}|${r.org}|${r.scoreText}`)).toEqual([
+      'Qwen3.8 Max|Alibaba Cloud / Qwen Team|77.8%',
+      'Seed 2.1 Pro|ByteDance|72.0%',
+      'GPT-5|OpenAI|65.7%',
+    ])
+  })
+
   it('ranks Elo descending and WER ascending, with the maker from the logo or Provider column', () => {
     const image = parseTask(
       source('图片生成'),
@@ -180,10 +198,10 @@ describe('updateLeaderboard', () => {
       fetchImpl,
       sleep: async (ms) => void slept.push(ms),
     })
-    expect(slept).toEqual([1200, 1200, 1200, 1200, 1200])
+    expect(slept).toEqual([1200, 1200, 1200, 1200, 1200, 1200])
     expect(result.fresh).toBe(1)
     expect(result.stale).toBe(1)
-    expect(result.failures).toHaveLength(5)
+    expect(result.failures).toHaveLength(6)
     const code = result.sections.find((s) => s.task === '代码')!
     expect(code.rows.map((r) => `${r.model}:${r.change}`)).toEqual([
       'Model B:↑1',
