@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { createConversationRunController } from './conversation-run-controller'
+import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { cancelImageImport, startImageImport } from './image-import-jobs'
 
 const SESSION_COMPATIBILITY_FINGERPRINT = 'a'.repeat(64)
@@ -63,6 +64,7 @@ function createHarness(conversation = createConversation()) {
     enqueueMessage: vi.fn(() => 'queued-1'),
     enqueueReplacement: vi.fn(() => 'replacement-1'),
     removeQueuedMessage: vi.fn(),
+    restoreQueuedMessage: vi.fn(),
     setMessageQueuePauseReason: vi.fn(),
     restoreFailedMessage: vi.fn(),
     setInput: vi.fn(),
@@ -327,6 +329,65 @@ describe('conversation-run-controller', () => {
     )
     expect(store.setInput).not.toHaveBeenCalled()
     expect(store.enqueueMessage).not.toHaveBeenCalled()
+  })
+
+  function queuedConversation(): {
+    conversation: AgentConversationState
+    item: QueuedAgentMessage
+  } {
+    const base = createConversation({ input: '' })
+    const item: QueuedAgentMessage = {
+      id: 'queued-1',
+      content: '对，就是这个',
+      createdAt: 1,
+      contextKey: conversationQueueContextKey(base),
+      mountedResources: [],
+      pendingImages: [],
+    }
+    return { conversation: { ...base, queuedMessages: [item] }, item }
+  }
+
+  it('队列消息写入对话后立即离开队列，不等待整轮 Runtime 结束', async () => {
+    const { conversation, item } = queuedConversation()
+    const { store, agentApi, controller } = createHarness(conversation)
+    let finishTurn!: (value: unknown) => void
+    agentApi.sendMessage.mockReturnValue(new Promise((resolve) => (finishTurn = resolve)))
+
+    const pending = controller.sendQueued(item)
+    await vi.waitFor(() => expect(agentApi.sendMessage).toHaveBeenCalled())
+    expect(store.addUserMessage).toHaveBeenCalledWith('对，就是这个', 'agent-1', [])
+    expect(store.removeQueuedMessage).toHaveBeenCalledWith('queued-1', 'agent-1')
+    expect(store.setQueuedMessageDispatchId).toHaveBeenLastCalledWith(null, 'agent-1')
+
+    finishTurn({
+      success: true,
+      configurationReceipt: {
+        conversationId: 'agent-1',
+        runId: 'run-1',
+        roleRef: conversation.configuration.roleRef,
+        configurationRevision: conversation.configuration.revision,
+        configurationFingerprint: SESSION_COMPATIBILITY_FINGERPRINT,
+        runtimeSessionMode: 'resumed',
+        skills: [],
+      },
+    })
+    await expect(pending).resolves.toMatchObject({ status: 'accepted' })
+    expect(store.restoreQueuedMessage).not.toHaveBeenCalled()
+  })
+
+  it('队列消息发送失败时放回队首并暂停队列', async () => {
+    const { conversation, item } = queuedConversation()
+    const { store, agentApi, controller } = createHarness(conversation)
+    agentApi.sendMessage.mockResolvedValue({ success: false, error: 'runtime unavailable' })
+
+    await expect(controller.sendQueued(item)).resolves.toMatchObject({ status: 'failed' })
+    expect(store.removeQueuedMessage).toHaveBeenCalledWith('queued-1', 'agent-1')
+    expect(store.restoreQueuedMessage).toHaveBeenCalledWith(item, 'agent-1')
+    expect(store.setMessageQueuePauseReason).toHaveBeenCalledWith(
+      '发送失败，请检查后继续队列',
+      'agent-1',
+    )
+    expect(store.restoreFailedMessage).not.toHaveBeenCalled()
   })
 
   it('后端拒绝发送命令时按 runId 收敛失败投影', async () => {

@@ -53,6 +53,7 @@ import {
   type AgentConversationState,
   type AgentRunStatus,
   type AgentRunTerminalReason,
+  type QueuedAgentMessage,
   conversationQueueContextKey,
 } from '../features/agent-conversations/conversation-state'
 import {
@@ -162,6 +163,7 @@ interface AgentState {
   enqueueMessage: (content: string, conversationId: string) => string | null
   enqueueReplacement: (content: string, conversationId: string) => string | null
   removeQueuedMessage: (id: string, conversationId: string) => void
+  restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   editQueuedMessage: (id: string, conversationId: string) => boolean
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: (
@@ -1163,6 +1165,20 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           : {
               ...conversation,
               queuedMessages: conversation.queuedMessages?.filter((item) => item.id !== id),
+              updatedAt: Date.now(),
+            },
+      ),
+    ),
+
+  restoreQueuedMessage: (item, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) =>
+        conversation.archivedAt ||
+        conversation.queuedMessages?.some((entry) => entry.id === item.id)
+          ? conversation
+          : {
+              ...conversation,
+              queuedMessages: [item, ...(conversation.queuedMessages ?? [])],
               updatedAt: Date.now(),
             },
       ),

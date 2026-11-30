@@ -58,6 +58,7 @@ interface ConversationRunStore {
   enqueueMessage: (content: string, conversationId: string) => string | null
   enqueueReplacement: (content: string, conversationId: string) => string | null
   removeQueuedMessage: (id: string, conversationId: string) => void
+  restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: (
     content: string,
@@ -223,10 +224,20 @@ export function createConversationRunController({
         .map((resource) => resource.id),
     ]
     if (!queued) store.clearTransientResources(conversationId, consumedIds)
+    // The message now lives in the transcript. Runtimes may hold sendMessage open for the
+    // whole turn, so leave the queue now instead of showing it as "sending" until the run ends.
+    if (queued) {
+      store.setQueuedMessageDispatchId(null, conversationId)
+      store.removeQueuedMessage(queued.id, conversationId)
+    }
+    const pauseQueue = (reason: string): void => {
+      store.setMessageQueuePauseReason(reason, conversationId)
+      if (queued) store.restoreQueuedMessage(queued, conversationId)
+    }
     const restoreFailed = (): void => {
       if (textOnly) return
       if (!queued) store.restoreFailedMessage(text, conversation, conversationId)
-      store.setMessageQueuePauseReason('发送失败，请检查后继续队列', conversationId)
+      pauseQueue('发送失败，请检查后继续队列')
     }
 
     try {
@@ -262,7 +273,7 @@ export function createConversationRunController({
         !store.setRunConfigurationReceipt(result.configurationReceipt)
       ) {
         const error = '本轮 Agent 实际角色配置与当前会话不一致，已请求停止运行'
-        store.setMessageQueuePauseReason(error, conversationId)
+        pauseQueue(error)
         const abortResult = await agentApi.abort(conversationId, runId).catch(() => null)
         if (abortResult?.run) store.applyRuntimeRunStatus(abortResult.run)
         if (abortResult?.accepted) {
@@ -274,12 +285,8 @@ export function createConversationRunController({
         return { status: 'failed', error, runId }
       }
       if (images.length && getStore().conversations[conversationId]?.runStatus === 'failed') {
-        store.setMessageQueuePauseReason('图片消息发送失败，请检查后重试', conversationId)
+        pauseQueue('图片消息发送失败，请检查后重试')
         return { status: 'failed', error: '图片消息发送失败，草稿已保留', runId }
-      }
-      if (queued) {
-        store.setQueuedMessageDispatchId(null, conversationId)
-        store.removeQueuedMessage(queued.id, conversationId)
       }
       return { status: 'accepted', runId }
     } catch (cause) {
