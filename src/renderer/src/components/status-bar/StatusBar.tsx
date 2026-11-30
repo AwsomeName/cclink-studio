@@ -1,3 +1,4 @@
+import { useGitStore } from '../../stores/git-store'
 import {
   DiarySyncStatus,
   useDiarySyncSchedule,
@@ -7,7 +8,6 @@ import { useDiaryNavigation } from '../../features/workspace-open/personal-diary
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { RunningWork } from './RunningWork'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
-import { ProjectSyncDialog } from '../../features/project-sync/ProjectSyncDialog'
 import {
   useProjectSync,
   useProjectSyncSchedule,
@@ -90,6 +90,11 @@ export function StatusBar(): React.ReactElement {
   const projectSyncPath = useProjectSyncPath()
   useProjectSyncSchedule(projectSyncPath)
   const projectSync = useProjectSync(projectSyncPath)
+  // Like My Space, a project that is not a Git repository always shows its sync state
+  // (“未设置同步” included); a folder that is already a Git repository keeps the Git item.
+  const gitAvailability = useGitStore((s) =>
+    s.snapshot && s.snapshot.workspacePath === workspacePath ? s.snapshot.availability : undefined,
+  )
   const workspaceKey = workspaceRefKey(activeWorkspaceRef)
 
   useFloatingSurfaceRegistration(showGitDialog)
@@ -133,7 +138,6 @@ export function StatusBar(): React.ReactElement {
 
   return (
     <>
-      <ProjectSyncDialog />
       <div className="status-bar">
         <div className="status-bar-left">
           <RunningWork />
@@ -176,7 +180,10 @@ export function StatusBar(): React.ReactElement {
                 showWorkspaceHome(activeWorkspaceRef)
               }}
             />
-          ) : projectSyncPath && (projectSync.snapshot?.remoteUrl || projectSync.busy) ? (
+          ) : projectSyncPath &&
+            (projectSync.snapshot?.remoteUrl ||
+              projectSync.busy ||
+              (projectSync.loaded && gitAvailability === 'not-repository')) ? (
             <ProjectSyncStatus path={projectSyncPath} />
           ) : (
             <GitStatusBarItem

@@ -1,4 +1,14 @@
 import { useUIStore } from '../../stores/ui-store'
+import { parseGitHubHttpsRepository } from '@shared/git'
+import { DiarySyncChoice, diarySyncChoiceReady } from './DiarySyncChoice'
+import { defaultRepositoryName } from '../project-sync/ProjectSyncPanel'
+import {
+  deferProjectSync,
+  setupProjectSync,
+  type ProjectSyncSetupChoice,
+} from '../project-sync/project-sync-view-state'
+import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
+import { ProjectSyncPanel } from '../project-sync/ProjectSyncPanel'
 import type { ActivityPanel } from '../../types'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
 import { useFixedSpacesStore } from './fixed-spaces-store'
@@ -141,6 +151,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
     }
   }, [ref, snapshot?.revision])
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
+  const syncPath = useProjectSyncPath()
   const [draft, setDraft] = useState<WorkspaceSettings | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -333,6 +344,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
           </button>
         </div>
       )}
+      {syncPath === ref.path && <ProjectSyncPanel path={ref.path} />}
       <div className="workspace-form-actions"></div>
       <p>配置位置：.cclink-studio/workspace-settings.json</p>
       <button
@@ -406,6 +418,16 @@ export function WorkspaceCreationForm({
   const [parent, setParent] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // 同步到哪里（效果稿 ①）：已保存 GitHub 账号时 DiarySyncChoice 默认选“新建私有仓库”。
+  const [sync, setSync] = useState<ProjectSyncSetupChoice>({ mode: 'none', name: '', url: '' })
+  const [repoTouched, setRepoTouched] = useState(false)
+  const [syncSettled, setSyncSettled] = useState(false)
+  const syncChoice = type === 'diary' ? { ...sync, mode: 'none' as const } : sync
+  const repoName = repoTouched ? sync.name : defaultRepositoryName(name.trim() || 'studio-project')
+  const syncReady =
+    syncChoice.mode === 'none' ||
+    (diarySyncChoiceReady({ ...syncChoice, name: repoName }) &&
+      (syncChoice.mode !== 'url' || Boolean(parseGitHubHttpsRepository(syncChoice.url))))
   const create = async (): Promise<void> => {
     setBusy(true)
     setError('')
@@ -418,6 +440,12 @@ export function WorkspaceCreationForm({
       await onCreated?.(result.workspacePath)
       const ref = await openWorkspaceRef({ kind: 'local', path: result.workspacePath })
       await useWorkspaceStore.getState().refreshSettings()
+      if (ref.kind === 'local' && type !== 'diary') {
+        // 暂不同步 is recorded before the home shows; a sync choice runs in the background and,
+        // if GitHub is unreachable, the home choice shows why with 重试 / 改为暂不同步 (效果稿 ⑤).
+        if (syncChoice.mode === 'none') await deferProjectSync(ref.path).catch(() => {})
+        else void setupProjectSync(ref.path, { ...syncChoice, name: repoName })
+      }
       useDiaryNavigation.getState().setPage('今天')
       showWorkspaceHome(ref)
       onOpened()
@@ -454,9 +482,43 @@ export function WorkspaceCreationForm({
       </button>
       <p>将创建：{parent && name ? `${parent}/${name}` : '请选择位置并填写名称'}</p>
       <p>只创建新目录和项目配置。资料、模板与任务在首页按需接回或创建。</p>
+      {type !== 'diary' && (
+        <section className="project-sync-create" aria-label="同步到哪里">
+          <h3>
+            同步到哪里 <span className="muted">（必选）</span>
+          </h3>
+          <DiarySyncChoice
+            value={{ ...sync, name: repoName }}
+            onChange={(value) => {
+              if (value.name !== repoName) setRepoTouched(true)
+              setSync(value)
+            }}
+            disabled={busy}
+            noneLabel="暂不同步"
+            noneHint="只在这台电脑；手机和 iPad 上看不到，之后可在项目设置里开启"
+            onDefaultSettled={() => setSyncSettled(true)}
+          />
+          {sync.mode === 'url' && sync.url.trim() && !parseGitHubHttpsRepository(sync.url) && (
+            <p role="alert">
+              只接受 GitHub 私有仓库地址，例如 https://github.com/你的账号/仓库.git
+            </p>
+          )}
+          {sync.mode !== 'none' && (
+            <span className="muted">
+              选了同步，手机和 iPad
+              也能打开这个项目。仓库只能是私有的；新项目几乎没有文件，创建后直接完成第一次同步。
+            </span>
+          )}
+        </section>
+      )}
       {error && <p role="alert">{error}</p>}
-      <button disabled={busy || !parent || !name.trim()} onClick={() => void create()}>
-        {busy ? '正在创建…' : '创建并打开'}
+      <button
+        disabled={
+          busy || !parent || !name.trim() || !syncReady || (type !== 'diary' && !syncSettled)
+        }
+        onClick={() => void create()}
+      >
+        {busy ? '正在创建…' : syncChoice.mode === 'none' ? '创建并打开' : '创建并同步'}
       </button>
     </section>
   )

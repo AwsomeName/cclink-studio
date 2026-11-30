@@ -8,6 +8,7 @@
  */
 
 import type { SettingsService } from './settings-service'
+import type { AppSettings } from './types'
 import type { AgentCredentialMutation } from '../credentials/credentials-ipc'
 import { app } from 'electron'
 import { join } from 'node:path'
@@ -26,6 +27,7 @@ import {
   type PermissionMode,
 } from './types'
 import { detectClaudeCode } from '../agent/claude-code-detector'
+import { NETWORK_PROXY_SETTING_KEYS } from '../network/network-proxy-keys'
 import type { McpToolHost } from '../mcp/tool-host'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
@@ -63,6 +65,7 @@ export function registerSettingsIpc(
     input: ClaudeModelConnectionTestInput,
   ) => ReturnType<typeof testClaudeModelConnection> = testClaudeModelConnection,
   applyUpdateTrack: (track: 'stable' | 'beta') => Promise<void> = async () => undefined,
+  applyNetworkProxy: (settings: AppSettings) => Promise<unknown> = async () => undefined,
 ): AgentCredentialMutation {
   let modelConnectionTestPending = false
 
@@ -229,6 +232,10 @@ export function registerSettingsIpc(
         applyAppZoomLevel(updated.appZoomLevel)
       }
 
+      if (NETWORK_PROXY_SETTING_KEYS.some((key) => key in normalizedPartial)) {
+        await applyNetworkProxy(updated)
+      }
+
       // 权限模式：校验后立即生效
       if (normalizedPartial.permissionMode) {
         const mode = normalizedPartial.permissionMode as string
@@ -278,6 +285,7 @@ export function registerSettingsIpc(
       const settings = await settingsService.reset()
       await applyUpdateTrack(settings.updateTrack)
       applyAppZoomLevel(settings.appZoomLevel)
+      await applyNetworkProxy(settings)
       // 重置权限模式为默认值
       permissionManager.setMode(settings.permissionMode)
       applyToolModuleSettings(getToolHost(), settings.disabledAgentToolModules)
@@ -329,6 +337,10 @@ export function registerSettingsIpc(
 
       if (key === 'appZoomLevel') {
         applyAppZoomLevel(updated.appZoomLevel)
+      }
+
+      if ((NETWORK_PROXY_SETTING_KEYS as readonly string[]).includes(key)) {
+        await applyNetworkProxy(updated)
       }
 
       // 权限模式重置 → 即时生效

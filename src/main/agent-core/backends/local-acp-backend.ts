@@ -67,7 +67,12 @@ export interface AcpReadiness {
 
 /** Only what the runtime needs to find its own login and binaries; no Studio secrets. */
 export function buildAcpEnvironment(): NodeJS.ProcessEnv {
-  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'TERM']
+  const keep = [
+    ...['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TMPDIR', 'TERM'],
+    // Studio 网络代理设置（见 main/network/network-proxy.ts）
+    ...['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'],
+    ...['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'],
+  ]
   const environment: NodeJS.ProcessEnv = {}
   for (const key of keep) if (process.env[key]) environment[key] = process.env[key]
   environment.PATH ??= '/usr/local/bin:/usr/bin:/bin'

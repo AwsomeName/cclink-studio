@@ -62,6 +62,7 @@ export type RuntimeResourceComponentId =
   | 'occt-runtime'
   | 'scrcpy-server'
   | 'agent-device-android-helpers'
+  | 'proxy-core-mihomo'
 
 export interface RuntimeResourceStatus {
   componentId: RuntimeResourceComponentId

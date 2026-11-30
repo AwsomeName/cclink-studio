@@ -1268,16 +1268,33 @@ export class BrowserToolModule implements ToolModule {
       return { tabId: task.tabId, workspaceKey, hasWorkspaceContext }
     }
 
+    // 每个普通 Browser Tab 默认都带可保存的登录草稿 Profile，而草稿不能交给 Agent。
+    // 只有草稿 Tab 时，navigate 另开一个默认环境 Tab，而不是复用草稿后失败。
+    const agentViewOptions = {
+      isExcludedProfile: (profileId: string | null) =>
+        this.webResourceService?.isDraftProfile(profileId) ?? false,
+    }
+    const usableTabId = hasWorkspaceContext
+      ? (this.browserManager?.getViewIdForWorkspace?.(workspaceKey, agentViewOptions) ?? null)
+      : null
     const existingTabId = hasWorkspaceContext
-      ? (this.browserManager?.getViewIdForWorkspace?.(workspaceKey) ?? null)
+      ? (usableTabId ??
+        (shouldCreateBrowserViewForAction(actionType)
+          ? null
+          : // 非导航动作仍落到草稿 Tab，由 ensureAgentBrowserTask 给出明确的拒绝原因。
+            (this.browserManager?.getViewIdForWorkspace?.(workspaceKey) ?? null)))
       : (this.browserManager?.getActiveViewId() ?? this.playwrightBridge.getActiveTabId())
     if (existingTabId || !shouldCreateBrowserViewForAction(actionType)) {
       return { tabId: existingTabId, workspaceKey, hasWorkspaceContext }
     }
 
     const tabId = hasWorkspaceContext
-      ? ((await this.browserManager?.waitForActiveViewForWorkspace?.(workspaceKey)) ??
-        this.browserManager?.getViewIdForWorkspace?.(workspaceKey) ??
+      ? ((await this.browserManager?.waitForActiveViewForWorkspace?.(
+          workspaceKey,
+          undefined,
+          agentViewOptions,
+        )) ??
+        this.browserManager?.getViewIdForWorkspace?.(workspaceKey, agentViewOptions) ??
         null)
       : ((await this.browserManager?.waitForActiveView?.()) ??
         this.browserManager?.getActiveViewId() ??

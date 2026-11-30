@@ -17,6 +17,7 @@ import {
   optionalOwnerKeySchema,
 } from './input-schema'
 import { cadIpc } from './cad'
+import { partName } from '../cad/part'
 import { editorIpc } from './editor'
 import { gitBackupIpc } from './git-backup'
 import { hardwareIpc } from './hardware'
@@ -96,6 +97,7 @@ export const cadConvertRequestSchema = z
   })
   .strict()
 export const cadPreviewRefSchema = boundedIdentifierSchema(128)
+const partVersionIdSchema = z.uuid()
 
 export const hardwareWorkspacePathSchema = absolutePathSchema
 export const hardwarePackagePathSchema = absolutePathSchema
@@ -131,6 +133,7 @@ export const workspaceStateSectionSchema = z.enum([
   'agentConversations',
   'projectStrip',
   'personalDiarySource',
+  'projectSyncChoice',
 ])
 export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024, '工作空间状态')
 export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
@@ -138,10 +141,17 @@ export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
   'Agent 会话状态',
 )
 
+/** The one-time 同步 choice of an ordinary project on this computer: only 暂不同步 is recorded. */
+const projectSyncChoiceValueSchema = z
+  .object({ choice: z.literal('none'), decidedAt: z.string().datetime() })
+  .strict()
+  .nullable()
+
 export function parseWorkspaceStateSectionValue(
   section: z.infer<typeof workspaceStateSectionSchema>,
   value: unknown,
 ): unknown {
+  if (section === 'projectSyncChoice') return projectSyncChoiceValueSchema.parse(value)
   return section === 'agentConversations'
     ? workspaceStateConversationValueSchema.parse(value)
     : workspaceStateValueSchema.parse(value)
@@ -397,6 +407,16 @@ export const cadIpcContracts = {
   ),
   readPreview: bindIpcParser(cadIpc.readPreview, (args) =>
     ipcArgs(cadPreviewRefSchema.parse(args[0])),
+  ),
+  listParts: bindLegacyNoArgs(cadIpc.listParts),
+  getPart: bindIpcParser(cadIpc.getPart, (args) => ipcArgs(cadPathSchema.parse(args[0]))),
+  setPartCurrentVersion: bindIpcParser(cadIpc.setPartCurrentVersion, (args) =>
+    ipcArgs(cadPathSchema.parse(args[0]), partVersionIdSchema.parse(args[1])),
+  ),
+  createPart: bindIpcParser(cadIpc.createPart, (args) => ipcArgs(partName.parse(args[0]))),
+  listLegacyPartGroups: bindLegacyNoArgs(cadIpc.listLegacyPartGroups),
+  adoptLegacyPartGroup: bindIpcParser(cadIpc.adoptLegacyPartGroup, (args) =>
+    ipcArgs(partVersionIdSchema.parse(args[0]), partName.parse(args[1])),
   ),
 } as const
 

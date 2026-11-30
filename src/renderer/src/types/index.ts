@@ -44,6 +44,7 @@ export type TabType =
   | 'android'
   | 'model'
   | 'product-shape'
+  | 'part'
   | 'conversation'
   | 'remote-conversation'
   | 'hardware-gerber'

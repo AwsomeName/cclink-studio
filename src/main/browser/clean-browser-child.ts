@@ -1,3 +1,4 @@
+import { applyInheritedNetworkProxyToChildApp } from '../network/network-proxy'
 import { BrowserWindow, type App, session } from 'electron'
 import { mkdirSync } from 'node:fs'
 import type {
@@ -11,6 +12,7 @@ let activeCleanBrowserWindow: BrowserWindow | null = null
 export function configureCleanBrowserChildApp(app: App, options: CleanBrowserChildOptions): void {
   mkdirSync(options.userDataPath, { recursive: true })
   app.setName('CCLink Login')
+  applyInheritedNetworkProxyToChildApp(app)
   app.setPath('userData', options.userDataPath)
 }
 

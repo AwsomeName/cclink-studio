@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
+import { FileTreeDisplayName } from '../../features/cad/CadScriptVersionName'
 import { useFsStore, useTabStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import type { ContextTarget } from '../../features/context-actions/context-target'
@@ -653,7 +654,7 @@ function FileTreeNodeView({
           />
         ) : (
           <>
-            <span className="file-tree-name">{node.name}</span>
+            <FileTreeDisplayName path={node.path} name={node.name} isDirectory={isDir} />
             {badge && (
               <span className={`diary-file-badge ${badge === 'AI 改' ? 'ai' : 'git'}`}>
                 {badge}

@@ -612,6 +612,20 @@ export function IconBookmark(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 图钉：固定显示 */
+export function IconPin(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M9.5 2.5l4 4-2 1-2.5 2.5-.5 3-6-6 3-.5L8 4l1.5-1.5zM5.5 10.5L2.5 13.5"
+      stroke="currentColor"
+      strokeWidth="1.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 历史/时钟 */
 export function IconHistory(p: IconProps = defaults): React.ReactElement {
   return I(

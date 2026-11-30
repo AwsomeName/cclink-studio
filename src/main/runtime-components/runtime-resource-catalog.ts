@@ -6,6 +6,8 @@ export interface RuntimeResourceFile {
   installedPath: string
   sha256: string
   size: number
+  /** 安装后需要可执行权限（只对固定哈希校验通过的文件生效）。 */
+  executable?: boolean
 }
 
 export interface RuntimeResourceCatalogEntry {
@@ -26,7 +28,8 @@ export interface RuntimeResourceCatalogEntry {
         url: string
         sha256: string
         size: number
-        archiveFormat?: 'tar.bz2'
+        /** tar.bz2：多文件归档；gz：单文件 gzip（解压后即 files[0]）。 */
+        archiveFormat?: 'tar.bz2' | 'gz'
       }
   files: RuntimeResourceFile[]
 }
@@ -152,7 +155,42 @@ const KOKORO_MODEL: RuntimeResourceCatalogEntry = {
   files: kokoroFiles,
 }
 
-const ENTRIES = [OCCT_RUNTIME, SCRCPY_SERVER, AGENT_DEVICE_HELPERS, KOKORO_MODEL] as const
+/**
+ * ADR 0031：mihomo 代理内核，只接受官方 Release 固定哈希资产。
+ * 目前只有 darwin-arm64 完成了下载复核；其他架构不提供该组件。
+ */
+const MIHOMO_PROXY_CORE: RuntimeResourceCatalogEntry | null =
+  process.platform === 'darwin' && process.arch === 'arm64'
+    ? {
+        componentId: 'proxy-core-mihomo',
+        displayName: 'mihomo 代理内核',
+        version: '1.19.34',
+        activation: 'domain-managed',
+        source: {
+          kind: 'direct',
+          url: 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-darwin-arm64-v1.19.34.gz',
+          sha256: '1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c',
+          size: 20_649_699,
+          archiveFormat: 'gz',
+        },
+        files: [
+          {
+            installedPath: 'mihomo',
+            sha256: 'a55a9073f9b7b1fa596a82c034d2dae3407ec34732102b6e42c5513ce3033f34',
+            size: 56_698_738,
+            executable: true,
+          },
+        ],
+      }
+    : null
+
+const ENTRIES: readonly RuntimeResourceCatalogEntry[] = [
+  OCCT_RUNTIME,
+  SCRCPY_SERVER,
+  AGENT_DEVICE_HELPERS,
+  KOKORO_MODEL,
+  ...(MIHOMO_PROXY_CORE ? [MIHOMO_PROXY_CORE] : []),
+]
 
 export function listRuntimeResourceCatalogEntries(): RuntimeResourceCatalogEntry[] {
   return [...ENTRIES]

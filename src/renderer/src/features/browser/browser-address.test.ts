@@ -44,4 +44,28 @@ describe('browser address input', () => {
     'preserves an explicit protocol or empty input: %s',
     (address) => expect(normalizeBrowserAddress(` ${address} `)).toBe(address),
   )
+
+  it.each([
+    ['github', 'github'],
+    ['如何学习 TypeScript', '如何学习 TypeScript'],
+    ['vue 3 composition api', 'vue 3 composition api'],
+    ['1.5', '1.5'],
+    ['天气', '天气'],
+  ])('searches non-address input: %s', (input, query) => {
+    expect(normalizeBrowserAddress(input)).toBe(
+      `https://www.bing.com/search?q=${encodeURIComponent(query)}`,
+    )
+  })
+
+  it('forces a search with a leading question mark', () => {
+    expect(normalizeBrowserAddress('? example.com')).toBe(
+      'https://www.bing.com/search?q=example.com',
+    )
+    expect(normalizeBrowserAddress('?')).toBe('')
+  })
+
+  it.each(['github.com', 'sub.example.co.uk/a?b=1', '中文.中国', 'example.xn--fiqs8s'])(
+    'opens domain-like input directly: %s',
+    (address) => expect(normalizeBrowserAddress(address)).toBe(`https://${address}`),
+  )
 })

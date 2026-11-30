@@ -201,6 +201,7 @@ function runtimeResourceRow(
     'occt-runtime': 'OCCT Runtime',
     'scrcpy-server': 'Android scrcpy server',
     'agent-device-android-helpers': 'agent-device Android Helper',
+    'proxy-core-mihomo': 'mihomo 代理内核',
   }
   return {
     id: componentId,
@@ -429,6 +430,17 @@ export function ComponentManagementSettings(): React.ReactElement {
         '中文与英文离线朗读 · 首次下载约 348 MiB',
         false,
       ),
+      ...(resourceStatus('proxy-core-mihomo')
+        ? [
+            runtimeResourceRow(
+              'proxy-core-mihomo',
+              resourceStatus('proxy-core-mihomo'),
+              '1.19.34',
+              '网络与代理“内置内核”模式 · 只代理 Studio 自己 · 约 20 MiB',
+              false,
+            ),
+          ]
+        : []),
       ...BUILTIN_ROWS,
     ],
     [cadStatus, claudeFailed, claudeStatus, managedClaudeStatus, resourceStatus],

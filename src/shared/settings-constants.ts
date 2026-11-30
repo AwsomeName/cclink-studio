@@ -1,3 +1,4 @@
+import type { NetworkProxyMode } from './network-proxy'
 import { DEFAULT_AGENT_ROLE_REF, type AgentRoleRef } from './agent-role'
 import type { UpdateTrack } from './update/update-track'
 import type { KeybindingOverride } from './keybindings'
@@ -199,6 +200,15 @@ export interface AppSettings {
   /** 文件树是否显示隐藏文件（. 开头） */
   showHiddenFiles: boolean
 
+  // ─── 网络与代理（只作用于 Studio 自己的流量） ───
+
+  /** system=跟随系统；manual=使用下方代理地址；direct=全部直连 */
+  networkProxyMode: NetworkProxyMode
+  /** 代理地址，例如 http://127.0.0.1:7890；只在 manual 模式生效 */
+  networkProxyUrl: string
+  /** 额外直连名单（逗号或换行分隔）；回环地址始终直连 */
+  networkProxyBypass: string
+
   /** 用户对命令默认快捷键的覆盖；空数组表示全部使用默认值。 */
   keybindingOverrides: KeybindingOverride[]
 }
@@ -313,6 +323,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   // 文件浏览
   showHiddenFiles: false,
+  networkProxyMode: 'system',
+  networkProxyUrl: '',
+  networkProxyBypass: '',
 
   // 快捷键
   keybindingOverrides: [],

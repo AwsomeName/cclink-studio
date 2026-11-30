@@ -113,6 +113,15 @@ const settingsApi: SettingsApiContract = {
   probeClaudeRuntime: (selection) => invokeIpcContract(settingsIpc.probeClaudeRuntime, selection),
   testClaudeModelConnection: (selection) =>
     invokeIpcContract(settingsIpc.testClaudeModelConnection, selection),
+  getNetworkProxyStatus: () => invokeIpcContract(settingsIpc.getNetworkProxyStatus),
+  detectLocalProxy: () => invokeIpcContract(settingsIpc.detectLocalProxy),
+  testNetworkProxy: () => invokeIpcContract(settingsIpc.testNetworkProxy),
+  getProxyCoreStatus: () => invokeIpcContract(settingsIpc.getProxyCoreStatus),
+  saveProxyCoreSubscription: (url) => invokeIpcContract(settingsIpc.saveProxyCoreSubscription, url),
+  clearProxyCoreSubscription: () => invokeIpcContract(settingsIpc.clearProxyCoreSubscription),
+  restartProxyCore: () => invokeIpcContract(settingsIpc.restartProxyCore),
+  listProxyCoreNodes: () => invokeIpcContract(settingsIpc.listProxyCoreNodes),
+  selectProxyCoreNode: (name) => invokeIpcContract(settingsIpc.selectProxyCoreNode, name),
 }
 
 const authApi: AuthApiContract = {

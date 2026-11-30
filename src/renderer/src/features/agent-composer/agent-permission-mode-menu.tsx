@@ -33,8 +33,11 @@ export function AgentPermissionModeMenu({
         disabled={disabled}
         title={`Studio 权限模式（本地与远程共用）: ${selected.label}`}
       >
-        {compact ? '权限：' : <IconCircle size={8} filled color={selected.color} />}
-        {selected.label}
+        {compact ? null : <IconCircle size={8} filled color={selected.color} />}
+        <span className="agent-mode-btn-label">
+          {compact ? '权限：' : null}
+          {selected.label}
+        </span>
         <IconChevronDown size={12} />
       </button>
       <FloatingSurface

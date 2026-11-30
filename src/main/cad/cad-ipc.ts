@@ -2,6 +2,7 @@ import { cadIpcContracts } from '../../shared/ipc/workbench-contract'
 import { realpath } from 'node:fs/promises'
 import type { CadConversionService } from './cad-conversion-service'
 import type { FileService } from '../fs/file-service'
+import { PartService } from './part/service'
 import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
@@ -115,5 +116,46 @@ export function registerCadIpc(
         })
       })
     },
+  )
+
+  const parts = new PartService(fileService)
+  const inWorkspace = <T>(
+    event: Electron.IpcMainInvokeEvent,
+    operation: (workspaceRoot: string) => Promise<T>,
+  ): Promise<T> =>
+    fileService.withAccess({ rendererId: event.sender.id }, async () => {
+      const workspaceRoot = fileService.getCurrentAccessRoot()
+      if (!workspaceRoot) throw new Error('OUTSIDE_WORKSPACE: 零件必须属于当前本地工作空间')
+      return operation(workspaceRoot)
+    })
+  registerTrustedIpcContract(cadIpcContracts.listParts, trustedRendererGuard, (event) =>
+    inWorkspace(event, async (root) =>
+      (await parts.listParts(root)).map(({ dir, manifest }) => ({
+        dir,
+        name: manifest.name,
+        currentVersionId: manifest.currentVersionId,
+      })),
+    ),
+  )
+  registerTrustedIpcContract(cadIpcContracts.getPart, trustedRendererGuard, (event, partDir) =>
+    inWorkspace(event, () => parts.getPart(partDir)),
+  )
+  registerTrustedIpcContract(
+    cadIpcContracts.setPartCurrentVersion,
+    trustedRendererGuard,
+    (event, partDir, versionId) =>
+      inWorkspace(event, () => parts.setCurrentVersion(partDir, versionId)),
+  )
+  registerTrustedIpcContract(cadIpcContracts.createPart, trustedRendererGuard, (event, name) =>
+    inWorkspace(event, (root) => parts.createPart({ workspaceRoot: root, name })),
+  )
+  registerTrustedIpcContract(cadIpcContracts.listLegacyPartGroups, trustedRendererGuard, (event) =>
+    inWorkspace(event, (root) => parts.listLegacyGroups(root)),
+  )
+  registerTrustedIpcContract(
+    cadIpcContracts.adoptLegacyPartGroup,
+    trustedRendererGuard,
+    (event, rootId, name) =>
+      inWorkspace(event, (root) => parts.adoptLegacyGroup({ workspaceRoot: root, rootId, name })),
   )
 }

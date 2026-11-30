@@ -26,9 +26,10 @@ export interface CadAutoOpenStreamEvent {
 }
 
 interface CadModificationResultEnvelope {
-  kind: 'cad-modification-result' | 'product-shape-result'
+  kind: 'cad-modification-result' | 'product-shape-result' | 'cad-script-result'
   success: true
   outputPath: string
+  versionLabel?: string
 }
 
 interface CadAutoOpenRuntime {
@@ -36,16 +37,20 @@ interface CadAutoOpenRuntime {
   activeRunId?: string | null
   workspaceRef: WorkspaceRef
   findToolName: (toolUseId: string) => string | undefined
-  openModel: (outputPath: string, workspaceRef: WorkspaceRef) => void
+  openModel: (outputPath: string, workspaceRef: WorkspaceRef, title?: string) => void
   consumedToolUseIds: Set<string>
 }
 
 const consumedToolUseIds = new Set<string>()
 
 function isCadModifyToolName(toolName: string | undefined): boolean {
-  return ['cad_modify_step', 'cad_create_shape', 'cad_revise_shape', 'cad_shell_shape'].includes(
-    toolName?.split('__').at(-1) ?? '',
-  )
+  return [
+    'cad_modify_step',
+    'cad_create_shape',
+    'cad_revise_shape',
+    'cad_shell_shape',
+    'cad_run_script',
+  ].includes(toolName?.split('__').at(-1) ?? '')
 }
 
 function parseJsonString(value: string): unknown {
@@ -69,7 +74,9 @@ function findCadResult(value: unknown, depth = 0): CadModificationResultEnvelope
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
   if (
-    (record.kind === 'cad-modification-result' || record.kind === 'product-shape-result') &&
+    (record.kind === 'cad-modification-result' ||
+      record.kind === 'product-shape-result' ||
+      record.kind === 'cad-script-result') &&
     record.success === true &&
     typeof record.outputPath === 'string'
   ) {
@@ -125,8 +132,8 @@ function defaultRuntime(): CadAutoOpenRuntime {
       }
       return undefined
     },
-    openModel: (outputPath, workspaceRef) => {
-      const title = outputPath.split('/').filter(Boolean).at(-1) ?? outputPath
+    openModel: (outputPath, workspaceRef, label) => {
+      const title = label || (outputPath.split('/').filter(Boolean).at(-1) ?? outputPath)
       useTabStore.getState().openTab({
         type: 'model',
         title,
@@ -185,7 +192,11 @@ export function handleCadModificationStreamEvent(
     }
     const result = findCadResult(candidate.output)
     if (!result || !isWithinWorkspace(runtime.workspaceRef.path, result.outputPath)) continue
-    runtime.openModel(result.outputPath, runtime.workspaceRef)
+    runtime.openModel(
+      result.outputPath,
+      runtime.workspaceRef,
+      typeof result.versionLabel === 'string' ? result.versionLabel.slice(0, 80) : undefined,
+    )
     runtime.consumedToolUseIds.add(candidate.toolUseId)
     return true
   }

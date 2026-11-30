@@ -72,25 +72,33 @@
   color: #fff;
 }
 
-.project-sync-dialog {
-  position: relative;
-  width: min(900px, 100%);
+.project-sync-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-margin-top: 16px;
 }
-.project-sync-dialog h3 {
-  margin: 18px 0 8px;
+.project-sync-panel h3 {
+  margin: 0;
+}
+.project-sync-panel h4 {
+  margin: 10px 0 0;
   font-size: 13px;
 }
-.project-sync-dialog footer {
+.project-sync-panel footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   justify-content: flex-start;
   margin-top: 16px;
   flex-wrap: wrap;
 }
-.project-sync-dialog button.primary {
+.project-sync-panel button.primary {
   background: var(--accent-color, #2b74c4);
   border-color: transparent;
   color: #fff;
 }
-.project-sync-dialog .muted,
+.project-sync-panel .muted,
 .project-sync-sub,
 .project-sync-hint {
   color: var(--text-secondary);
@@ -101,13 +109,7 @@
   border-radius: 7px;
   background: var(--bg-tertiary);
 }
-.project-sync-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  padding: 2px 8px !important;
-}
-.project-sync-dialog .diary-option {
+:is(.project-sync-panel, .project-sync-choice-banner, .project-sync-create) .diary-option {
   display: flex;
   gap: 10px;
   align-items: flex-start;
@@ -115,15 +117,18 @@
   border-radius: 8px;
   padding: 10px 12px;
 }
-.project-sync-dialog .diary-option.on {
+:is(.project-sync-panel, .project-sync-choice-banner, .project-sync-create) .diary-option.on {
   border-color: var(--accent-color, #2b74c4);
 }
-.project-sync-dialog .diary-option > span {
+:is(.project-sync-panel, .project-sync-choice-banner, .project-sync-create) .diary-option > span {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.project-sync-dialog .diary-option.off > span > b {
+:is(.project-sync-panel, .project-sync-choice-banner, .project-sync-create)
+  .diary-option.off
+  > span
+  > b {
   opacity: 0.55;
 }
 .project-sync-scope {
@@ -266,4 +271,81 @@
 }
 .project-sync-choice .project-sync-fields {
   flex: 1 1 100%;
+}
+/* 设置页表单把 label 竖排；同步选项保持“圆点 + 说明”横排。 */
+.workspace-settings-form
+  :is(.project-sync-panel, .project-sync-choice-banner, .project-sync-create)
+  label.diary-option {
+  flex-direction: row;
+}
+.workspace-settings-form
+  :is(.project-sync-panel, .project-sync-choice-banner, .project-sync-create)
+  input[type='radio'] {
+  width: auto;
+  flex: none;
+  margin-top: 3px;
+}
+
+/* 首次打开项目时首页顶部的同步选择（效果稿 ②⑤）。 */
+.project-sync-choice-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--accent-color, #2b74c4);
+  border-radius: 10px;
+}
+.project-sync-choice-banner h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.project-sync-choice-banner p {
+  margin: 0;
+}
+.project-sync-choice-banner footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.project-sync-choice-banner button {
+  padding: 6px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.project-sync-choice-banner button.primary {
+  background: var(--accent-color, #2b74c4);
+  border-color: transparent;
+  color: #fff;
+}
+.project-sync-choice-banner .muted,
+.project-sync-create .muted {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.project-sync-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.project-sync-create h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.company-home .project-sync-choice-banner {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.project-sync-card footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.project-sync-card footer button.primary {
+  background: var(--accent-color, #2b74c4);
+  border-color: transparent;
+  color: #fff;
 }

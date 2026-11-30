@@ -41,6 +41,11 @@ export interface ProjectSyncPreview {
   company?: Array<{ label: string; count: number }>
   /** The folder is itself a Git repository not set up by project sync. */
   gitManaged: boolean
+  /**
+   * Git-managed only because Studio's manual Git backup set it up: that backup's GitHub address,
+   * offered as 改为自动同步（沿用原仓库）. Absent for the user's own repositories.
+   */
+  backupRemoteUrl?: string
   /** Truncated after this many files; counts are a lower bound. */
   truncated: boolean
 }

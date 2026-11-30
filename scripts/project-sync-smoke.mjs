@@ -143,18 +143,18 @@ try {
   assert(created.success !== false, JSON.stringify(created).slice(0, 300))
   const card = page.locator('section[aria-label="同步"]').first()
   await card.getByRole('button', { name: '设置同步' }).click()
-  const dialog = page.getByRole('dialog', { name: '项目同步' })
-  await dialog.getByText('第一次会上传什么').waitFor()
-  await dialog.getByText('演示视频.mov').waitFor()
-  await dialog.getByText('.env').first().waitFor()
-  await dialog.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }).check()
+  const panel = page.getByRole('region', { name: '项目同步' })
+  await panel.getByText('第一次会上传什么').waitFor()
+  await panel.getByText('演示视频.mov').waitFor()
+  await panel.getByText('.env').first().waitFor()
+  await panel.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }).check()
   await page.waitForFunction(
     () => document.querySelector('input[aria-label="GitHub 仓库名"]')?.value,
   )
-  await dialog.getByLabel('GitHub 仓库名').fill('woniu-company')
+  await panel.getByLabel('GitHub 仓库名').fill('woniu-company')
   await page.screenshot({ path: join(shots, 'a-setup.png') })
-  await dialog.getByRole('button', { name: '保存并同步' }).click()
-  await dialog.getByText('同步位置').waitFor({ timeout: 60000 })
+  await panel.getByRole('button', { name: '保存并同步' }).click()
+  await panel.getByText('同步位置').waitFor({ timeout: 60000 })
   await page.waitForFunction(() =>
     document.querySelector('.project-sync-status')?.textContent?.includes('已同步'),
   )
@@ -169,8 +169,8 @@ try {
   const caseFiles = uploaded.filter((p) => p.includes('/records/company/customer_cases/'))
   assert.equal(caseFiles.length, 1, uploaded.join('\n'))
   assert(!uploaded.some((p) => p.endsWith('.sqlite')), 'no database file uploaded')
-  console.log('PASS Mac A: set up from the home card; uploaded 3 files + the customer case only')
-  await dialog.getByRole('button', { name: '关闭' }).click()
+  console.log('PASS Mac A: set up in 项目设置 › 同步 (from the home card); uploaded 3 files + the customer case only')
+  await page.getByRole('button', { name: '返回首页' }).click()
 
   // Mac B: download from 「从 GitHub 下载项目」 and open it.
   const pageB = await B.launch()
@@ -207,12 +207,12 @@ try {
   // B edits → A receives on 立即同步; A edits → B receives.
   await writeFile(join(projectB, '产品资料', '售后记录.md'), '张先生：镜腿松动，已寄配件。\n')
   await pageB.getByRole('button', { name: /同步：/ }).click()
-  const dialogB = pageB.getByRole('dialog', { name: '项目同步' })
-  await dialogB.getByRole('button', { name: '立即同步' }).click()
+  const panelB = pageB.getByRole('region', { name: '项目同步' })
+  await panelB.getByRole('button', { name: '立即同步' }).click()
   await pageB.waitForFunction(() =>
-    document.querySelector('.project-sync-dialog')?.textContent?.includes('上传 1 个'),
+    document.querySelector('.project-sync-panel')?.textContent?.includes('上传 1 个'),
   )
-  await dialogB.getByRole('button', { name: '关闭' }).click()
+  await pageB.getByRole('button', { name: '返回首页' }).click()
   await page.locator('section[aria-label="同步"]').getByRole('button', { name: '立即同步' }).click()
   await page.waitForFunction(() =>
     document.querySelector('section[aria-label="同步"]')?.textContent?.includes('收到 1 个文件'),
@@ -228,13 +228,13 @@ try {
   await page.locator('section[aria-label="同步"]').getByRole('button', { name: '立即同步' }).click()
   await page.getByRole('button', { name: /同步：同步暂停/ }).waitFor()
   await page.getByRole('button', { name: /同步：/ }).click()
-  await dialog.getByText('仓库不是私有的，同步已暂停').waitFor()
+  await panel.getByText('仓库不是私有的，同步已暂停').waitFor()
   await page.screenshot({ path: join(shots, 'a-public-paused.png') })
   assert.doesNotMatch(await git(['show', 'main:产品资料/保修政策.md']), /两年/)
   await A.app.evaluate(() => {
     globalThis.__repoPrivate = true
   })
-  await dialog.getByRole('button', { name: '已改回私有，重新检查' }).click()
+  await panel.getByRole('button', { name: '已改回私有，重新检查' }).click()
   await page.waitForFunction(
     () => document.querySelector('.project-sync-status')?.textContent?.includes('已同步'),
     undefined,
