@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   parseGitHubHttpsRepository,
   type ProjectSyncFileResolution,
   type ProjectSyncPreview,
 } from '@shared/git'
-import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
-import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
@@ -20,7 +17,7 @@ import {
   runProjectSync,
   stopProjectSync,
   useProjectSync,
-  useProjectSyncDialog,
+  useProjectSyncFocus,
 } from './project-sync-view-state'
 import '../workspace-open/fixed-spaces.css'
 import './project-sync.css'
@@ -169,7 +166,7 @@ function usePreview(path: string): { preview?: ProjectSyncPreview; error: string
   return { preview: preview?.workspacePath === path ? preview : undefined, error }
 }
 
-function SetupView({ path, onDone }: { path: string; onDone(): void }): React.ReactElement {
+function SetupView({ path }: { path: string }): React.ReactElement {
   const name = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name) ?? ''
   const { preview, error: previewError } = usePreview(path)
   const [choice, setChoice] = useState<DiarySyncChoiceValue>({
@@ -199,7 +196,7 @@ function SetupView({ path, onDone }: { path: string; onDone(): void }): React.Re
           )
         url = created.cloneUrl
       }
-      // The dialog turns into the live status once the address is recorded.
+      // The panel turns into the live status once the address is recorded.
       await runProjectSync(path, true, { url })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -210,7 +207,7 @@ function SetupView({ path, onDone }: { path: string; onDone(): void }): React.Re
   if (preview?.gitManaged)
     return (
       <>
-        <h2>这个项目由 Git 管理</h2>
+        <h3>这个项目由 Git 管理</h3>
         <p>
           这个文件夹本身是 Git 仓库。Studio 不会替你自动提交或推送，请用左下角 Git
           查看变更、提交并推送。
@@ -219,11 +216,11 @@ function SetupView({ path, onDone }: { path: string; onDone(): void }): React.Re
     )
   return (
     <>
-      <h2>设置同步</h2>
+      <h3>设置同步</h3>
       <p className="project-sync-sub">
         {name} · {path}
       </p>
-      <h3>同步到哪里</h3>
+      <h4>同步到哪里</h4>
       <DiarySyncChoice value={choice} onChange={setChoice} disabled={busy} />
       {urlInvalid && (
         <p role="alert">只接受 GitHub 私有仓库地址，例如 https://github.com/你的账号/仓库.git</p>
@@ -233,7 +230,7 @@ function SetupView({ path, onDone }: { path: string; onDone(): void }): React.Re
           保存时用已保存的 GitHub 账号检查：公开仓库、无权访问的仓库无法保存。仓库只用于这个项目。
         </p>
       )}
-      <h3>第一次会上传什么</h3>
+      <h4>第一次会上传什么</h4>
       {preview ? (
         <ScopePreview preview={preview} />
       ) : previewError ? (
@@ -243,7 +240,7 @@ function SetupView({ path, onDone }: { path: string; onDone(): void }): React.Re
       )}
       {choice.mode !== 'none' && (
         <>
-          <h3>谁能看到</h3>
+          <h4>谁能看到</h4>
           <p>
             项目文件（公司项目还包括客户和账目记录）会存在这个 GitHub
             私有仓库里，能打开仓库的人都能读到，不需要另设密码。不要把仓库设为公开或添加不需要的协作者；仓库变成公开时同步会自动暂停。
@@ -257,9 +254,6 @@ function SetupView({ path, onDone }: { path: string; onDone(): void }): React.Re
       <footer>
         <button className="primary" disabled={!ready || busy} onClick={() => void save()}>
           {busy ? '正在同步…' : '保存并同步'}
-        </button>
-        <button onClick={onDone} disabled={busy}>
-          取消
         </button>
       </footer>
     </>
@@ -278,11 +272,11 @@ function ConflictView({ path }: { path: string }): React.ReactElement {
     (!texts.length || feedback.trim()) && binaries.every((f) => choices[f.path]) && !state.busy
   return (
     <>
-      <h2>两份内容需要你决定</h2>
+      <h3>两份内容需要你决定</h3>
       <p>这台电脑和另一台电脑改了同一处。两份都已保留，你决定前不会覆盖任何一份。</p>
       {texts.length > 0 && (
         <>
-          <h3>文字：{texts.map((t) => t.path).join('、')}</h3>
+          <h4>文字：{texts.map((t) => t.path).join('、')}</h4>
           <pre className="project-sync-pre">{snap.conflict}</pre>
           <label className="project-sync-field">
             告诉 AI 怎么处理
@@ -363,7 +357,7 @@ function DeletionsView({ path }: { path: string }): React.ReactElement {
   const deleted = state.snapshot!.pendingDeletions!
   return (
     <>
-      <h2>另一台电脑删除了 {deleted.length} 个文件</h2>
+      <h3>另一台电脑删除了 {deleted.length} 个文件</h3>
       <p>一次删除很多文件时先停下来问你。这台电脑上的文件还在。</p>
       <ul className="project-sync-list">
         {deleted.slice(0, 12).map((p) => (
@@ -401,7 +395,7 @@ function openGitHubSettings(): void {
   })
 }
 
-function StatusView({ path, onClose }: { path: string; onClose(): void }): React.ReactElement {
+function StatusView({ path }: { path: string }): React.ReactElement {
   const state = useProjectSync(path)
   const snap = state.snapshot!
   const { preview } = usePreview(path)
@@ -414,7 +408,7 @@ function StatusView({ path, onClose }: { path: string; onClose(): void }): React
   const repo = snap.repository ?? parseGitHubHttpsRepository(snap.remoteUrl)?.name
   return (
     <>
-      <h2>{publicRepo ? '仓库不是私有的，同步已暂停' : state.error ? '同步暂停' : '同步位置'}</h2>
+      <h3>{publicRepo ? '仓库不是私有的，同步已暂停' : state.error ? '同步暂停' : '同步位置'}</h3>
       {publicRepo && (
         <>
           <p className="project-sync-warn">
@@ -453,7 +447,7 @@ function StatusView({ path, onClose }: { path: string; onClose(): void }): React
         <dt>账号</dt>
         <dd>设置中已保存的 GitHub 账号</dd>
       </dl>
-      <h3>同步范围</h3>
+      <h4>同步范围</h4>
       {preview ? <ScopePreview preview={preview} /> : <p>正在列出文件…</p>}
       {error && <p role="alert">{error}</p>}
       <footer>
@@ -472,7 +466,6 @@ function StatusView({ path, onClose }: { path: string; onClose(): void }): React
             setStopping(true)
             try {
               await stopProjectSync(path)
-              onClose()
             } catch (e) {
               setError(e instanceof Error ? e.message : String(e))
             } finally {
@@ -488,49 +481,45 @@ function StatusView({ path, onClose }: { path: string; onClose(): void }): React
   )
 }
 
-export function ProjectSyncDialog(): React.ReactElement | null {
-  const { path, setup } = useProjectSyncDialog()
+/**
+ * 项目设置页里的“同步”区，与我的空间的同步页同一形态：未设置时直接给出设置表单，
+ * 设置后显示同步位置、暂停原因或待你决定的内容。没有弹窗，状态栏和首页卡片都跳到这里。
+ */
+export function ProjectSyncPanel({ path }: { path: string }): React.ReactElement {
   const state = useProjectSync(path)
-  const close = () => useProjectSyncDialog.setState({ path: null, setup: false })
-  useFloatingSurfaceRegistration(Boolean(path))
-  useEscapeDismiss(Boolean(path), close)
   const view = useMemo(() => {
     const s = state.snapshot
-    if (!s?.remoteUrl || setup) return 'setup'
+    if (!s?.remoteUrl) return 'setup'
     if (s.pendingDeletions?.length) return 'deletions'
     if (s.conflict || s.conflictFiles?.length) return 'conflict'
     return 'status'
-  }, [state.snapshot, setup])
-  // Once the first round has started, the setup form gives way to the live status.
+  }, [state.snapshot])
+  const focus = useProjectSyncFocus((s) => s.request)
+  const ref = useRef<HTMLElement>(null)
   useEffect(() => {
-    if (setup && state.snapshot?.remoteUrl) useProjectSyncDialog.setState({ setup: false })
-  }, [setup, state.snapshot?.remoteUrl])
-  if (!path) return null
-  return createPortal(
-    <div
-      className="fixed-space-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && close()}
+    if (focus) ref.current?.scrollIntoView({ block: 'start' })
+  }, [focus])
+  return (
+    <section
+      ref={ref}
+      id="project-sync"
+      className="project-sync-panel"
+      aria-label="项目同步"
     >
-      <div
-        className="fixed-space-dialog project-sync-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="项目同步"
-      >
-        <button className="project-sync-close" aria-label="关闭" onClick={close}>
-          ✕
-        </button>
-        {view === 'setup' ? (
-          <SetupView path={path} onDone={close} />
-        ) : view === 'deletions' ? (
-          <DeletionsView path={path} />
-        ) : view === 'conflict' ? (
-          <ConflictView path={path} />
-        ) : (
-          <StatusView path={path} onClose={close} />
-        )}
-      </div>
-    </div>,
-    document.body,
+      {!state.loaded ? (
+        <>
+          <h3>同步</h3>
+          <p role="status">正在读取同步状态…</p>
+        </>
+      ) : view === 'setup' ? (
+        <SetupView path={path} />
+      ) : view === 'deletions' ? (
+        <DeletionsView path={path} />
+      ) : view === 'conflict' ? (
+        <ConflictView path={path} />
+      ) : (
+        <StatusView path={path} />
+      )}
+    </section>
   )
 }

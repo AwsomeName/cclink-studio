@@ -1,4 +1,6 @@
 import { useUIStore } from '../../stores/ui-store'
+import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
+import { ProjectSyncPanel } from '../project-sync/ProjectSyncPanel'
 import type { ActivityPanel } from '../../types'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
 import { useFixedSpacesStore } from './fixed-spaces-store'
@@ -141,6 +143,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
     }
   }, [ref, snapshot?.revision])
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
+  const syncPath = useProjectSyncPath()
   const [draft, setDraft] = useState<WorkspaceSettings | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -333,6 +336,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
           </button>
         </div>
       )}
+      {syncPath === ref.path && <ProjectSyncPanel path={ref.path} />}
       <div className="workspace-form-actions"></div>
       <p>配置位置：.cclink-studio/workspace-settings.json</p>
       <button

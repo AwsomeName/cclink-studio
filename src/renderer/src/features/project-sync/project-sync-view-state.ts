@@ -8,6 +8,8 @@ import {
 } from '@shared/git'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 
 /** Renderer view of project sync (ADR 0026). The main process owns the state; this mirrors it. */
 export interface ProjectSyncState {
@@ -207,11 +209,14 @@ export function useProjectSyncSchedule(path: string | null): void {
   }, [path])
 }
 
-/** The sync dialog: one per window, opened from the home card or the status bar. */
-export const useProjectSyncDialog = create<{ path: string | null; setup: boolean }>(() => ({
-  path: null,
-  setup: false,
-}))
-export function openProjectSyncDialog(path: string, setup = false): void {
-  useProjectSyncDialog.setState({ path, setup })
+/**
+ * 同步在项目设置页里（与我的空间一致）。首页卡片和状态栏打开设置页并滚动到“同步”区；
+ * request 每次递增，让已经打开的设置页也会滚动过去。
+ */
+export const useProjectSyncFocus = create<{ request: number }>(() => ({ request: 0 }))
+export function openProjectSyncSettings(path: string): void {
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  if (ref.kind !== 'local' || ref.path !== path) return
+  showWorkspaceHome(ref, 'user', 'workspace')
+  useProjectSyncFocus.setState((s) => ({ request: s.request + 1 }))
 }

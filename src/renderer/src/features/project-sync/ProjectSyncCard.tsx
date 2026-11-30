@@ -5,7 +5,7 @@ import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import {
   isProjectSyncPaused,
   loadProjectSyncPreview,
-  openProjectSyncDialog,
+  openProjectSyncSettings,
   projectSyncLabel,
   runProjectSync,
   useProjectSync,
@@ -96,7 +96,7 @@ export function ProjectSyncCard({
           <dt>只在本机</dt>
           <dd>Agent 会话、网站登录、Token、超过 50 MB 的文件</dd>
         </dl>
-        <button className="primary" onClick={() => openProjectSyncDialog(path, true)}>
+        <button className="primary" onClick={() => openProjectSyncSettings(path)}>
           设置同步
         </button>
       </section>
@@ -110,7 +110,7 @@ export function ProjectSyncCard({
       {isProjectSyncPaused(state) && (
         <p className="project-sync-warn">
           {projectSyncLabel(state)}{' '}
-          <button className="project-sync-link" onClick={() => openProjectSyncDialog(path)}>
+          <button className="project-sync-link" onClick={() => openProjectSyncSettings(path)}>
             查看
           </button>
         </p>
@@ -138,7 +138,7 @@ export function ProjectSyncCard({
             <dt>未同步</dt>
             <dd>
               {snap.skipped.length} 个文件 ·{' '}
-              <button className="project-sync-link" onClick={() => openProjectSyncDialog(path)}>
+              <button className="project-sync-link" onClick={() => openProjectSyncSettings(path)}>
                 查看
               </button>
             </dd>
@@ -147,7 +147,7 @@ export function ProjectSyncCard({
       </dl>
       <p className="project-sync-foot">
         只同步到私有仓库 · 会话与网站登录只在这台电脑 ·{' '}
-        <button className="project-sync-link" onClick={() => openProjectSyncDialog(path)}>
+        <button className="project-sync-link" onClick={() => openProjectSyncSettings(path)}>
           同步位置
         </button>
       </p>
@@ -163,7 +163,7 @@ export function ProjectSyncStatus({ path }: { path: string }): React.ReactElemen
       className={
         'status-bar-item project-sync-status' + (isProjectSyncPaused(state) ? ' alert' : '')
       }
-      onClick={() => openProjectSyncDialog(path)}
+      onClick={() => openProjectSyncSettings(path)}
       aria-label={'同步：' + projectSyncLabel(state)}
     >
       {isProjectSyncPaused(state) ? '⚠' : '↻'} {projectSyncLabel(state)}
