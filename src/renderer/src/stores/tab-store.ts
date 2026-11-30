@@ -486,6 +486,17 @@ export const useTabStore = create<TabState>((set, get) => ({
           )
           if (existing) return { activeTabId: existing.id }
         }
+        // 零件选择页（尚未指定零件目录）每个工作空间只保留一个。
+        if (type === 'part' && !filePath) {
+          const existing = state.tabs.find(
+            (tab) =>
+              tab.type === 'part' &&
+              !tab.filePath &&
+              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
+                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())),
+          )
+          if (existing) return { activeTabId: existing.id }
+        }
         // HTML 可同时保留浏览器预览和源码文本；其他文件仍按 filePath 去重。
         if (filePath) {
           const existing = state.tabs.find((tab) => {

@@ -218,6 +218,16 @@ describe('PartService', () => {
     await expect(
       access(() => parts.adoptLegacyGroup({ workspaceRoot: root, rootId: a1, name: '底座2' })),
     ).rejects.toThrow('找不到这组旧版本')
+
+    // Deleting a middle version keeps its descendant in the part with its old number.
+    await rm(join(legacy, a2), { recursive: true })
+    const afterDelete = await access(() => parts.getPart(adopted.dir))
+    expect(afterDelete.versions.map((v) => [v.id, v.label])).toEqual([
+      [a3, '底座·第3版'],
+      [a1, '底座·第1版'],
+    ])
+    expect(afterDelete.issues).toEqual([{ kind: 'missing', id: a2, referencedBy: 'child' }])
+    expect(await access(() => parts.listLegacyGroups(root))).toEqual([])
   })
 
   it('refuses unsafe names and existing folders', async () => {

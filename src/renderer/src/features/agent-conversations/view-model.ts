@@ -7,6 +7,7 @@ import {
 } from '../../../../shared/workspace-ref'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { conversationWorkspaceKey } from './conversation-workspace-state'
+import type { AgentCommandSummary } from '@shared/agent-command'
 import type { AgentSkillSummary } from '@shared/agent-skill'
 import type { AgentMountedResource, AgentMountedResourceKind, AgentScope, Tab } from '../../types'
 
@@ -103,6 +104,65 @@ export type AgentResourceCandidate = AgentMountedResource & {
 
 export type AgentSkillCandidate = AgentSkillSummary & {
   searchText: string
+}
+
+export type AgentSlashCandidate =
+  | { kind: 'command'; key: string; command: AgentCommandSummary }
+  | { kind: 'skill'; key: string; skill: AgentSkillCandidate }
+
+export const SLASH_CANDIDATE_GROUP_LABELS: Record<'studio' | 'claude-code' | 'skill', string> = {
+  studio: 'Studio 命令',
+  'claude-code': 'Claude Code 原生命令',
+  skill: 'Skill',
+}
+
+export function slashCandidateGroup(
+  candidate: AgentSlashCandidate,
+): 'studio' | 'claude-code' | 'skill' {
+  return candidate.kind === 'skill' ? 'skill' : candidate.command.source
+}
+
+/**
+ * “/” 菜单候选（ADR 0032）：Studio 命令、后端原生命令、Skill 三组。
+ * 命令只在输入框开头的 “/” 处出现；正文中间的 “/” 只列 Skill。
+ */
+export function buildSlashCandidates(input: {
+  studioCommands: readonly AgentCommandSummary[]
+  nativeCommands: readonly AgentCommandSummary[]
+  skills: AgentSkillSummary[]
+  query: string
+  includeCommands: boolean
+}): AgentSlashCandidate[] {
+  const q = input.query
+    .trim()
+    .toLowerCase()
+    .replace(/^claude:/, '')
+  const matches = (command: AgentCommandSummary): boolean =>
+    !q || `${command.name} ${command.description}`.toLowerCase().includes(q)
+  const studioNames = new Set(input.studioCommands.map((command) => command.name))
+  const commands: AgentSlashCandidate[] = input.includeCommands
+    ? [
+        ...input.studioCommands.filter(matches).map((command) => ({
+          kind: 'command' as const,
+          key: `studio:${command.name}`,
+          command,
+        })),
+        ...input.nativeCommands
+          .filter((command) => !studioNames.has(command.name) && matches(command))
+          .slice(0, 12)
+          .map((command) => ({
+            kind: 'command' as const,
+            key: `${command.source}:${command.name}`,
+            command,
+          })),
+      ]
+    : []
+  const skills: AgentSlashCandidate[] = buildSkillCandidates(input.skills, q).map((skill) => ({
+    kind: 'skill' as const,
+    key: `skill:${skill.skillId}@${skill.version}`,
+    skill,
+  }))
+  return [...commands, ...skills]
 }
 
 const GROUP_LABELS: Record<SessionGroupKey, string> = {

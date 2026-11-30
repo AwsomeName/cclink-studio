@@ -57,6 +57,8 @@ export interface AgentComposerToolbarProps {
   onOpenSkillMenu: () => void
   onAddImages: (files: File[]) => void
   onOpenSettings: () => void
+  /** “/” 命令请求打开工具栏菜单；nonce 变化即打开一次。 */
+  menuRequest?: { menu: 'runtime' | 'permission' | 'context'; nonce: number } | null
   sendButton: ReactNode
 }
 
@@ -82,6 +84,7 @@ export function AgentComposerToolbar({
   onOpenSkillMenu,
   onAddImages,
   onOpenSettings,
+  menuRequest,
   sendButton,
 }: AgentComposerToolbarProps): ReactElement {
   const [openMenu, setOpenMenu] = useState<ComposerMenuName | null>(null)
@@ -155,6 +158,10 @@ export function AgentComposerToolbar({
       return
     void detectClaudeCode()
   }, [runtimeOpen, runtimeBinding.kind, claudeStatus, detectingClaude])
+
+  useEffect(() => {
+    if (menuRequest) setOpenMenu(menuRequest.menu)
+  }, [menuRequest])
 
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))

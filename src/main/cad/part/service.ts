@@ -200,12 +200,14 @@ export class PartService {
     const withOutput = new Set([...own.withOutput, ...outputs.withOutput])
     const unreadable = [...own.unreadable]
 
+    const legacyGenerations = new Map(
+      (manifest.legacy?.members ?? []).map((member) => [member.id, member.generation]),
+    )
     if (manifest.legacy) {
       const legacy = await this.scan(manifest.legacy.versionsDir)
       for (const sourceId of legacy.withOutput) withOutput.add(sourceId)
       for (const [id, version] of legacy.versions) {
-        if (PartService.rootOf(id, legacy.versions) === manifest.legacy.rootId && !versions.has(id))
-          versions.set(id, version)
+        if (legacyGenerations.has(id) && !versions.has(id)) versions.set(id, version)
       }
     }
 
@@ -216,7 +218,8 @@ export class PartService {
     }
     // A legacy chain root's parent is outside the part by definition; only report gaps.
     for (const id of missingParents) {
-      if (manifest.legacy && versions.get(manifest.legacy.rootId)?.parentId === id) continue
+      const children = [...versions.values()].filter((v) => v.parentId === id)
+      if (manifest.legacy && children.every((v) => v.id === manifest.legacy!.rootId)) continue
       issues.push({ kind: 'missing', id, referencedBy: 'child' })
     }
     const currentVersionId =
@@ -228,7 +231,10 @@ export class PartService {
 
     const list: PartVersion[] = [...versions.values()]
       .map((raw) => {
-        const generation = raw.storedGeneration ?? PartService.depthOf(raw.id, versions)
+        const generation =
+          raw.storedGeneration ??
+          legacyGenerations.get(raw.id) ??
+          PartService.depthOf(raw.id, versions)
         return {
           id: raw.id,
           parentId: raw.parentId,
@@ -312,21 +318,27 @@ export class PartService {
     return parts
   }
 
-  /** Chains in `<workspace>/产品造型/` that no listed part has adopted yet. */
-  async listLegacyGroups(workspaceRoot: string): Promise<LegacyPartGroup[]> {
+  /** Unadopted chains in `<workspace>/产品造型/`, keyed by chain root. */
+  private async legacyChains(workspaceRoot: string) {
     const versionsDir = join(workspaceRoot, LEGACY_VERSIONS_DIR)
     const { versions } = await this.scan(versionsDir)
     const adopted = new Set(
-      (await this.listParts(workspaceRoot))
-        .map((part) => part.manifest.legacy?.rootId)
-        .filter((id): id is string => !!id),
+      (await this.listParts(workspaceRoot)).flatMap(
+        (part) => part.manifest.legacy?.members.map((member) => member.id) ?? [],
+      ),
     )
     const groups = new Map<string, RawVersion[]>()
     for (const id of versions.keys()) {
       const root = PartService.rootOf(id, versions)
-      if (adopted.has(root)) continue
+      if (adopted.has(id) || adopted.has(root)) continue
       groups.set(root, [...(groups.get(root) ?? []), versions.get(id)!])
     }
+    return { versionsDir, versions, groups }
+  }
+
+  /** Chains in `<workspace>/产品造型/` that no listed part has adopted yet. */
+  async listLegacyGroups(workspaceRoot: string): Promise<LegacyPartGroup[]> {
+    const { versionsDir, groups } = await this.legacyChains(workspaceRoot)
     return [...groups.entries()]
       .map(([rootId, members]) => {
         const named = [...members]
@@ -344,8 +356,8 @@ export class PartService {
   }
 
   /**
-   * Names an old chain as a part. Writes only the new part's manifest; the old version
-   * folders are read in place and never moved.
+   * Names an old chain as a part. Writes only the new part's manifest, which records the
+   * chain's members and their numbering; the old version folders are read in place.
    */
   async adoptLegacyGroup(input: {
     workspaceRoot: string
@@ -353,12 +365,19 @@ export class PartService {
     name: string
     dir?: string
   }): Promise<PartSnapshot> {
-    const groups = await this.listLegacyGroups(input.workspaceRoot)
-    const group = groups.find((g) => g.rootId === input.rootId)
-    if (!group) throw new Error('找不到这组旧版本，可能已被归入其他零件或已删除')
+    const { versionsDir, versions, groups } = await this.legacyChains(input.workspaceRoot)
+    const chain = groups.get(input.rootId)
+    if (!chain) throw new Error('找不到这组旧版本，可能已被归入其他零件或已删除')
     const name = partName.parse(input.name)
     const dir = input.dir ?? join(input.workspaceRoot, PART_DEFAULT_PARENT_DIR, name)
-    if (dirname(dir) === group.versionsDir) throw new Error('零件不能建在旧版本文件夹里')
-    return this.createManifest(dir, name, { versionsDir: group.versionsDir, rootId: group.rootId })
+    if (dirname(dir) === versionsDir) throw new Error('零件不能建在旧版本文件夹里')
+    return this.createManifest(dir, name, {
+      versionsDir,
+      rootId: input.rootId,
+      members: chain.map((version) => ({
+        id: version.id,
+        generation: version.storedGeneration ?? PartService.depthOf(version.id, versions),
+      })),
+    })
   }
 }

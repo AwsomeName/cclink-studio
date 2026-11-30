@@ -1,7 +1,7 @@
 {
   "name": "cclink-studio",
   "productName": "CCLink Studio 开源版",
-  "version": "0.2.43",
+  "version": "0.2.44",
   "packageManager": "pnpm@11.5.0",
   "description": "An open-source AI-powered desktop workspace — embedded browser, document editor, and AI agent, all in one.",
   "main": "./out/main/index.js",
@@ -61,6 +61,7 @@
     "smoke:local": "node scripts/local-smoke.mjs",
     "smoke:cad-real": "node scripts/cad-real-smoke.mjs",
     "smoke:cad-script-real": "node scripts/cad-script-real-smoke.mjs",
+    "smoke:part-tab-real": "node scripts/part-tab-real-smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:altium-preview": "node scripts/altium-preview-smoke.mjs",
     "smoke:pdf-preview": "node scripts/ui-smoke.mjs --pdf-only",

@@ -476,6 +476,13 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     return agentBridge?.listSkills() ?? listBuiltinAgentSkills()
   })
 
+  handle(agentIpc.listCommands, async (_event, ...args) => {
+    const [conversationId] = args
+    const agentBridge = requireAgentBridge()
+    if (!agentBridge) return []
+    return agentBridge.listCommands(conversationId)
+  })
+
   handle(agentIpc.getContextUsage, async (_event, ...args) => {
     const [conversationId] = args
     const agentBridge = requireAgentBridge()
