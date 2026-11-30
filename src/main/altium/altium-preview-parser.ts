@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   AltiumBinaryPcbDoc,
   AltiumPcbDoc,
@@ -17,6 +18,9 @@ import {
   type AltiumRenderOptions,
 } from '../../shared/altium-preview'
 import { preparePcbDimensionsForPreview } from './altium-preview-dimensions'
+
+// The lesson's pin groups and sheet coordinates were audited on these exact source bytes.
+const AUDIO_LESSON_SHA256 = 'e71428d95facf7eb41dae384337c79cf5d2e46dce6e3759126db5f23dc8bef77'
 
 export type ParsedAltiumPreview =
   | AltiumDrawingPreview
@@ -129,6 +133,9 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
     documentKind: schematic ? 'schematic' : 'pcb',
     fileName: job.fileName,
     path: job.path,
+    ...(schematic && createHash('sha256').update(job.bytes).digest('hex') === AUDIO_LESSON_SHA256
+      ? { guide: 'cs4344-audio-v1' as const }
+      : {}),
     content: Buffer.from(svg).toString('base64'),
     layers,
     selectedLayer: layer ?? null,

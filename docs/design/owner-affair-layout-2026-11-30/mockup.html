@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner 事务页重排</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#191b1e;--pane:#202226;--pane2:#26292e;--edge:#363a40;--ink:#eceef1;--muted:#a6aeb9;--dim:#7d8590;--blue:#79bfff;--bluebg:#1f3347;--amber:#f2c786;--amberbg:#3a3020;--green:#8ed4af;--greenbg:#1e3329;--red:#f29a9a;--redbg:#3d2224}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;background:var(--pane2);border:1px solid var(--edge);border-radius:5px;padding:4px 10px}
+button:hover{border-color:#5a6573}
+button.pri{background:#2b6cb0;border-color:#3b82c4;color:#fff}
+.top{height:44px;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--edge);background:var(--pane);font-size:13px;color:var(--muted)}
+.top b{color:var(--ink)}
+.head{padding:14px 24px 0;border-bottom:1px solid var(--edge);background:var(--bg)}
+.crumb{font-size:12px;color:var(--dim)}
+.h1{font-size:20px;font-weight:600;margin:2px 0 10px;line-height:1.4}
+.status{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:13px}
+.status.wait{background:var(--amberbg);border:1px solid #5e4c2c;color:var(--amber)}
+.status.run{background:var(--bluebg);border:1px solid #43627f;color:#cfe6ff}
+.status.ok{background:var(--greenbg);border:1px solid #2f5a45;color:var(--green)}
+.status small{color:var(--muted)}
+.status .go{margin-left:auto;font-size:12px;background:none;border-color:currentColor;color:inherit}
+.tabs{display:flex;gap:2px}
+.tabs button{border:0;border-radius:0;background:none;padding:6px 14px 9px;color:var(--muted);border-bottom:2px solid transparent}
+.tabs button.on{color:#d8ecff;border-bottom-color:#56aff8}
+.tabs .n{font-size:11px;color:var(--dim);margin-left:4px}
+.body{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:calc(100vh - 44px - var(--headh,150px))}
+.center{overflow:auto;padding:18px 24px 40px}
+.chat{border-left:1px solid var(--edge);background:var(--pane);display:flex;flex-direction:column;min-height:0}
+.chead{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--edge)}
+.chead b{font-size:15px}
+.msgs{flex:1;overflow:auto;padding:12px 14px}
+.m{margin:0 0 12px;font-size:13px}
+.m .who{font-size:11px;color:var(--dim)}
+.m .bd{background:var(--pane2);border-radius:6px;padding:7px 10px}
+.m.me .bd{background:var(--bluebg)}
+.ev{font-size:12px;color:var(--dim);margin:0 0 10px;display:flex;gap:6px;align-items:baseline;cursor:pointer}
+.ev:hover{color:var(--muted)}
+.ev .x{display:none;color:var(--muted)}
+.ev.open .x{display:block}
+.act{margin:0 14px 10px;border:1px solid #5e4c2c;background:#2a251c;border-radius:8px;padding:10px 12px;font-size:13px}
+.act b{display:block}
+.act small{color:var(--muted);display:block;margin:2px 0 8px}
+.inp{padding:10px 14px;border-top:1px solid var(--edge)}
+.inp textarea{width:100%;height:56px;background:var(--pane2);border:1px solid var(--edge);border-radius:6px;color:var(--ink);padding:7px 9px;font:inherit;font-size:13px;resize:none}
+.menu{position:relative;margin-left:auto}
+.menu .pop{display:none;position:absolute;right:0;top:30px;background:var(--pane2);border:1px solid var(--edge);border-radius:6px;padding:4px;z-index:5;width:170px}
+.menu.open .pop{display:block}
+.pop div{padding:6px 10px;border-radius:4px;font-size:13px}
+.pop div:hover{background:#30353c}
+.card{background:var(--pane);border:1px solid var(--edge);border-radius:8px;padding:14px 16px;margin:0 0 14px}
+.card h3{margin:0 0 8px;font-size:14px;display:flex;gap:8px;align-items:baseline}
+.card h3 small{font-weight:400;color:var(--dim);font-size:12px}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:6px 12px;font-size:13px}
+.kv .l{color:var(--dim)}
+.tag{display:inline-block;font-size:11px;padding:0 7px;border-radius:9px;border:1px solid var(--edge);color:var(--muted);white-space:nowrap}
+.t-g{background:var(--greenbg);border-color:#2f5a45;color:var(--green)}
+.t-a{background:var(--amberbg);border-color:#5e4c2c;color:var(--amber)}
+.t-r{background:var(--redbg);border-color:#5e3236;color:var(--red)}
+.t-b{background:var(--bluebg);border-color:#43627f;color:#a8d7ff}
+.tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tier{background:var(--pane2);border-radius:6px;padding:8px 10px;font-size:12px}
+.tier div{margin-top:5px}
+.flow{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.list .ph{font-size:11px;letter-spacing:.06em;color:var(--dim);margin:14px 0 6px}
+.list .ph:first-child{margin-top:0}
+.st{display:flex;gap:9px;align-items:flex-start;width:100%;text-align:left;border:1px solid transparent;background:none;border-radius:6px;padding:7px 8px;margin:0 0 2px}
+.st:hover{background:#24282d}
+.st.sel{background:#232c37;border-color:#3b5673}
+.st .ic{width:18px;height:18px;flex:none;border-radius:50%;font-size:10px;display:flex;align-items:center;justify-content:center;margin-top:2px;background:#30353c;color:var(--muted)}
+.st.done .ic{background:var(--greenbg);color:var(--green)}
+.st.fail .ic{background:var(--redbg);color:var(--red)}
+.st.run .ic{background:var(--bluebg);color:#a8d7ff}
+.st .tt{font-size:13px;line-height:1.45}
+.st .sub{font-size:11px;color:var(--dim)}
+.detail .hd{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.detail .hd h2{font-size:16px;margin:0;line-height:1.45;flex:1}
+.sec{margin:0 0 14px}
+.sec .k{font-size:11px;letter-spacing:.06em;color:var(--dim);margin-bottom:4px}
+.quote{background:var(--pane2);border-left:2px solid #4a6a8a;border-radius:0 6px 6px 0;padding:8px 12px;font-size:13px;white-space:pre-wrap}
+.doc{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--edge);border-radius:5px;margin:0 0 6px;font-size:12px;cursor:pointer;background:var(--pane2)}
+.doc:hover{border-color:#5a6573}
+.doc code{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#d9dde3}
+.doc span:last-child{margin-left:auto;color:var(--dim)}
+table.res{width:100%;border-collapse:collapse;font-size:13px}
+table.res th,table.res td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--edge);vertical-align:top}
+table.res th{color:var(--dim);font-weight:500;font-size:12px}
+table.res tr.sel td{background:#232c37}
+table.res tr{cursor:pointer}
+pre.snap{white-space:pre-wrap;background:var(--pane2);border-radius:6px;padding:10px 12px;font:12px/1.6 ui-monospace,Menlo,monospace;margin:0}
+.link{color:var(--blue);cursor:pointer}
+.note{font-size:12px;color:var(--dim)}
+.file{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--edge);font-size:13px}
+.file span:last-child{margin-left:auto;color:var(--dim);font-size:12px}
+</style>
+</head>
+<body>
+<div class="top"><b>◈ Owner</b><span>我的事务 › “基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”</span><span style="margin-left:auto"><button style="font-size:12px">返回工作台</button></span></div>
+<div class="head" id="head">
+  <div class="crumb">Owner 事务 · 约定 v2 · 统筹 Codex</div>
+  <div class="h1">基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达、临床意义及其与 SII 相关性研究</div>
+  <div class="status wait" id="status"></div>
+  <div class="tabs" id="tabs"></div>
+</div>
+<div class="body">
+  <main class="center" id="center"></main>
+  <aside class="chat">
+    <div class="chead"><b>事务官</b><span class="tag t-a" id="waitTag">等你 1</span>
+      <div class="menu" id="menu"><button style="font-size:12px" onclick="document.getElementById('menu').classList.toggle('open')">⋯</button>
+        <div class="pop"><div>复制 Owner 诊断</div><div>打开事务目录</div><div>打开 Owner 会话</div></div></div>
+    </div>
+    <div class="msgs" id="msgs"></div>
+    <div class="act" id="act"></div>
+    <div class="inp"><textarea placeholder="告诉 Owner 怎么改：目标、范围、交付形式…（会写进事务文件）"></textarea></div>
+  </aside>
+</div>
+<script>
+const steps=[
+ {ph:'约定',id:'s1',t:'写约定 v1',who:'Owner',rt:'Codex',st:'done',sub:'11/30 15:02 · 你已确认',
+  ask:'把你的题目整理成目标、范围、交付物和验收依据。',ret:'目标：讲清题目在问什么、需要哪些公开数据与方法；交付一份调研报告。来源：GitHub 官方仓库。',docs:[],verdict:'你确认了 v1',auth:['写事务目录'],out:'事务配置.md、调度.md',run:'Owner 会话 · 第 1 次运行 · 48 秒'},
+ {ph:'约定',id:'s2',t:'修订约定 v2：先科普，增加公开网页',who:'Owner',rt:'Codex',st:'done',sub:'11/30 15:20 · 你已确认',
+  ask:'你要求“先给我科普”，并增加来源：公开网页，最多 20 次。',ret:'交付顺序改为：先讲清题目在问什么 → 推荐论文和项目 → 选题可行性判断。增加公开网页（最多 20 次）。',docs:[],verdict:'你确认了 v2',auth:['写事务目录'],out:'事务配置.md（v2）',run:'Owner 会话 · 第 3 次运行 · 1 分 05 秒'},
+ {ph:'取证',id:'s3',t:'找一份官方的基因差异表达分析教程',who:'执行 A',rt:'Codex',st:'done',sub:'第 1 次运行 · 读了 3 份 · Owner 已核对',
+  ask:'找到一份实际展示基因差异表达分析的官方教程或示例。核对示例癌种、比较的两组样本、筛选候选基因的条件，以及原文是否展示筛选结果。',deliver:'三项事实各附原文行号；没有就写“原文未展示”。',done:'癌种、两组样本、筛选条件三项都有原文支撑。',
+  look:['bioconductor/DESeq2 · vignettes/DESeq2.Rmd · 检索 “pvalue padj”','bioconductor/limma · README'],
+  ret:'DESeq2 官方示例使用 pasilla 数据（果蝇，不是癌症），比较 treated 与 untreated；筛选条件为 padj < 0.1。原文展示了筛选结果表。limma README 未给出具体癌种示例。',
+  docs:['d1','d2','d3'],verdict:'满足：三项事实均有原文；指出示例并非肿瘤数据，后续需找 TCGA 示例。',auth:['查公开资料 · GitHub'],out:'资料/（3 份快照）',run:'会话 A · 第 1 次运行 · 2 分 14 秒'},
+ {ph:'取证',id:'s4',t:'把研究原文与甲状腺乳头状癌组织学诊断对应起来',who:'执行 B',rt:'Codex',st:'done',sub:'第 1 次运行 · 读了 2 份 · Owner 已核对',
+  ask:'仓库中哪些原文能把具体研究与甲状腺乳头状癌组织学诊断对应起来？优先核对研究说明和论文引用，再沿已确认的队列检查表达数据、患者与样本的对应。',deliver:'能对应上的研究名称、队列编号、原文行号。',done:'至少一个队列能从诊断追到表达数据。',
+  look:['cBioPortal/datahub · public/thca_tcga · meta_study.txt','cBioPortal/datahub · public/thca_tcga · data_clinical_patient.txt（前 40 行）'],
+  ret:'TCGA THCA 队列（thca_tcga）的研究说明写明为甲状腺癌；临床文件含 HISTOLOGICAL_DIAGNOSIS 字段，取值包括 Classical/usual 等乳头状癌亚型。',docs:['d4','d5'],verdict:'满足：找到可从组织学诊断追到样本的队列。',auth:['查公开资料 · GitHub'],out:'资料/（2 份快照）',run:'会话 B · 第 1 次运行 · 3 分 02 秒'},
+ {ph:'取证',id:'s5',t:'cBioPortal 如何描述分子数据和临床数据的用途',who:'执行 B',rt:'Codex',st:'done',sub:'第 2 次运行 · 读了 1 份 · Owner 已核对',
+  ask:'根据 README 说明 cBioPortal 对分子数据和临床数据的用途；它将研究数据、数据格式文档和项目论文分别指向哪里？',deliver:'三个去向的原文与行号。',done:'三项都有原文。',
+  look:['cBioPortal/cbioportal · README.md'],ret:'README 说明 cBioPortal 用于可视化、分析和下载大规模癌症基因组数据；数据集指向 datahub，格式说明指向 docs.cbioportal.org，论文引用指向 Cerami 2012 与 Gao 2013。',docs:['d6'],verdict:'满足。',auth:['查公开资料 · GitHub'],out:'资料/（1 份快照）',run:'会话 B · 第 2 次运行 · 1 分 37 秒'},
+ {ph:'取证',id:'s6',t:'在函数文档中定位 THCA、甲状腺或乳头状',who:'执行 A',rt:'Codex',st:'done',sub:'第 2 次运行 · 读了 2 份 · Owner 已核对',
+  ask:'请在命中的函数文档、源码或随包数据说明正文中定位 THCA、thyroid 或 papillary。核对有无明确的乳头状癌诊断。',deliver:'命中位置与原文。',done:'给出命中或明确“未命中”。',
+  look:['BioinformaticsFMRP/TCGAbiolinks · R/query.R · 检索 “THCA”','BioinformaticsFMRP/TCGAbiolinks · vignettes/query.Rmd'],ret:'TCGAbiolinks 的 GDCquery 示例以 project = "TCGA-THCA" 查询转录组数据；未在函数文档中看到乳头状癌亚型的说明。',docs:['d7','d8'],verdict:'满足：给出命中位置，并说明亚型信息需回到临床文件。',auth:['查公开资料 · GitHub'],out:'资料/（2 份快照）',run:'会话 A · 第 2 次运行 · 2 分 41 秒'},
+ {ph:'取证',id:'s7',t:'核实 SII 算法并推荐近期论文',who:'执行 A',rt:'Codex',st:'skip',sub:'未运行 · Studio 退回了 2 次网页请求',
+  ask:'用公开网页核实 SII（全身免疫炎症指数）的计算公式，并推荐 3 篇近期甲状腺癌相关论文。',deliver:'公式原文与出处；论文标题、期刊、年份、链接。',done:'公式有医学文献原文；论文可访问。',look:['网页搜索 “systemic immune-inflammation index formula”','网页搜索 “SII papillary thyroid carcinoma 2024”'],
+  ret:'',docs:[],verdict:'',err:'联网搜索尚未启用（Studio 设置里没有可用的搜索服务），网页请求在执行前被退回；20 次联网额度未使用。报告里这一项列为“未完成”。',auth:['查公开网页（约定 v2 已授权，但服务未就绪）'],out:'—',run:'未派出'},
+ {ph:'核对与交付',id:'s8',t:'Owner 核对证据并写报告草稿',who:'Owner',rt:'Codex',st:'done',sub:'引用 11 条 · 已核对',ask:'按约定 v2 的顺序写报告，每条结论必须引用已取得的资料。',ret:'报告草稿：先科普题目，再给数据与方法路线，最后给可行性判断；SII 算法与论文推荐因网页未取得列为未完成。',docs:[],verdict:'11 条引用都能在资料快照里找到原文。',auth:['写事务目录'],out:'交付物/调研报告.md（草稿）',run:'Owner 会话 · 第 6 次运行 · 2 分 20 秒'},
+ {ph:'核对与交付',id:'s9',t:'写入交付物',who:'Studio',rt:'—',st:'fail',sub:'保存失败 · 等你处理',ask:'把已核对的报告写入 交付物/调研报告.md。',ret:'',docs:[],verdict:'',err:'交付物/调研报告.md 在 Studio 上次写入后被修改过（可能是你或其他程序改的）。为避免覆盖你的修改，Studio 没有写入。可以先把那份文件移走或另存，再重试。',auth:['写事务目录'],out:'交付物/调研报告.md',run:'Studio 文件服务'}
+];
+const docs={
+ d1:{src:'bioconductor/DESeq2',file:'vignettes/DESeq2.Rmd',lines:'L120–148',step:'s3',cite:2,sha:'a91c3e0',text:'dds <- DESeqDataSetFromMatrix(countData = cts,\n  colData = coldata, design = ~ condition)\n...\nres <- results(dds, alpha=0.1)\nsummary(res)'},
+ d2:{src:'bioconductor/DESeq2',file:'vignettes/DESeq2.Rmd',lines:'L60–82',step:'s3',cite:1,sha:'a91c3e0',text:'The pasilla dataset ... treated vs untreated ...'},
+ d3:{src:'bioconductor/limma',file:'README',lines:'L1–30',step:'s3',cite:0,sha:'3f02b7d',text:'limma: Linear Models for Microarray and RNA-Seq Data ...'},
+ d4:{src:'cBioPortal/datahub',file:'public/thca_tcga/meta_study.txt',lines:'L1–12',step:'s4',cite:2,sha:'7be11d4',text:'type_of_cancer: thpa\nname: Papillary Thyroid Carcinoma (TCGA, Firehose Legacy)'},
+ d5:{src:'cBioPortal/datahub',file:'public/thca_tcga/data_clinical_patient.txt',lines:'L1–40',step:'s4',cite:3,sha:'c02e981',text:'#Patient Identifier\tHISTOLOGICAL_DIAGNOSIS\t...\nTCGA-BJ-A0YZ\tThyroid Papillary Carcinoma - Classical/usual'},
+ d6:{src:'cBioPortal/cbioportal',file:'README.md',lines:'L1–48',step:'s5',cite:2,sha:'e45aa10',text:'The cBioPortal for Cancer Genomics provides visualization, analysis and download of large-scale cancer genomics data sets.'},
+ d7:{src:'BioinformaticsFMRP/TCGAbiolinks',file:'R/query.R',lines:'L210–236',step:'s6',cite:1,sha:'9d4e2b1',text:'GDCquery(project = "TCGA-THCA", data.category = "Transcriptome Profiling", ...)'},
+ d8:{src:'BioinformaticsFMRP/TCGAbiolinks',file:'vignettes/query.Rmd',lines:'L88–104',step:'s6',cite:0,sha:'1aa07c3',text:'query <- GDCquery(project = "TCGA-THCA", ...)'}
+};
+let tab='flow',sel='s9',seldoc='d5';
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const SICON={done:'✓',fail:'!',skip:'–',run:'…'},STAG={done:'<span class="tag t-g">完成</span>',fail:'<span class="tag t-r">失败</span>',skip:'<span class="tag">未运行</span>',run:'<span class="tag t-b">进行中</span>'};
+function status(){ $('status').innerHTML='<b>现在：</b>报告已核对，写入交付物时发现文件被改过，没有覆盖。<small>其余 8 步已完成；SII 算法一项因联网未启用列为未完成。</small><button class="go" onclick="pick(\'s9\')">看这一步</button>' }
+function tabs(){const t=[['overview','概览'],['flow','流程',steps.length],['res','资料',Object.keys(docs).length],['out','交付物']];
+ $('tabs').innerHTML=t.map(([k,n,c])=>`<button class="${tab===k?'on':''}" onclick="go('${k}')">${n}${c?`<span class="n">${c}</span>`:''}</button>`).join('')}
+function go(k){tab=k;render()}
+function pick(id){tab='flow';sel=id;render()}
+function openDoc(id){tab='res';seldoc=id;render()}
+function overview(){return `
+ <div class="card"><h3>目标 <small>约定 v2 · 11/30 15:20 你已确认</small></h3><div style="font-size:13px">讲清这个题目在问什么，给出所需公开数据和分析路线，并判断选题可行性。</div></div>
+ <div class="card"><h3>交付结果</h3><div class="kv">
+  <span class="l"><span class="tag t-a">必需</span></span><span>用自己的话讲清题目在问什么 <span class="tag t-g">已完成</span></span>
+  <span class="l"><span class="tag t-a">必需</span></span><span>公开数据与分析路线（含出处） <span class="tag t-g">已完成</span></span>
+  <span class="l"><span class="tag">可选</span></span><span>SII 算法核实与近期论文推荐 <span class="tag">未完成 · 联网未启用</span></span>
+  <span class="l"><span class="tag t-a">必需</span></span><span>选题可行性判断 <span class="tag t-g">已完成</span></span></div></div>
+ <div class="card"><h3>授权 <small>确认约定即授权</small></h3><div class="tiers">
+  <div class="tier"><span class="tag t-g">直接做</span><div>查公开资料 · GitHub 官方仓库</div><div>查公开网页 · 最多 20 次</div><div>写事务目录</div></div>
+  <div class="tier"><span class="tag t-a">先问我</span><div>读约定外的本地文件</div></div>
+  <div class="tier"><span class="tag t-r">不做</span><div>对外发布或发送</div></div></div></div>
+ <div class="card"><h3>分工</h3><div class="kv"><span class="l">统筹</span><span>Codex <span class="note">— 统筹首选 Codex</span></span><span class="l">检索取证</span><span>Codex <span class="note">— 执行 A、B</span></span></div></div>
+ <div class="card"><h3>保存与参考目录</h3><div class="kv"><span class="l">事务目录</span><span class="note">/Users/lc/CCLink Studio/我的空间/Owner 事务/基于生物信息学…</span><span class="l">参考目录</span><span class="note">未授权本地目录</span></div></div>`}
+function flow(){const ph=[...new Set(steps.map(s=>s.ph))];
+ const list=ph.map(p=>`<div class="ph">${p}</div>`+steps.filter(s=>s.ph===p).map(s=>`<button class="st ${s.st} ${sel===s.id?'sel':''}" onclick="pick('${s.id}')"><span class="ic">${SICON[s.st]}</span><span><div class="tt">${esc(s.t)}</div><div class="sub">${esc(s.who)} · ${esc(s.sub)}</div></span></button>`).join('')).join('');
+ const s=steps.find(x=>x.id===sel);
+ const d=`<div class="detail"><div class="hd"><h2>${esc(s.t)}</h2>${STAG[s.st]}</div>
+  <div class="kv" style="margin-bottom:14px"><span class="l">谁做的</span><span>${esc(s.who)} · ${esc(s.rt)}</span><span class="l">运行</span><span>${esc(s.run)} ${s.who.startsWith('执行')?'<span class="link">打开会话完整对话 ↗</span>':''}</span><span class="l">用到的授权</span><span>${s.auth.map(esc).join('、')}</span><span class="l">写回</span><span>${esc(s.out)}</span></div>
+  ${s.err?`<div class="sec"><div class="k">为什么没完成</div><div class="quote" style="border-left-color:#a05a5a">${esc(s.err)}</div>${s.st==='fail'?'<div style="margin-top:8px"><span class="note">处理入口在右侧事务官对话。</span></div>':''}</div>`:''}
+  <div class="sec"><div class="k">委托（Owner 写的）</div><div class="quote">${esc(s.ask)}${s.deliver?'\n\n要交回：'+esc(s.deliver):''}${s.done?'\n完成标准：'+esc(s.done):''}</div></div>
+  ${s.look?`<div class="sec"><div class="k">本轮查找</div>${s.look.map(l=>`<div class="note">· ${esc(l)}</div>`).join('')}</div>`:''}
+  ${s.ret?`<div class="sec"><div class="k">交回内容</div><div class="quote">${esc(s.ret)}</div></div>`:''}
+  ${s.docs.length?`<div class="sec"><div class="k">取得的资料 · ${s.docs.length}</div>${s.docs.map(id=>{const x=docs[id];return `<div class="doc" onclick="openDoc('${id}')"><code>${esc(x.src)} · ${esc(x.file)}</code><span class="note">${x.lines}</span><span>报告引用 ${x.cite} 次 ›</span></div>`}).join('')}</div>`:''}
+  ${s.verdict?`<div class="sec"><div class="k">核对结论</div><div class="quote" style="border-left-color:#4f8a6c">${esc(s.verdict)}</div></div>`:''}
+ </div>`;
+ return `<div class="flow"><div class="list">${list}</div><div class="card" style="margin:0">${d}</div></div>`}
+function res(){const ids=Object.keys(docs);const x=docs[seldoc];const st=steps.find(s=>s.id===x.step);
+ return `<div class="card"><h3>资料快照 <small>每份记下读取时的版本，报告引用都指向这里</small></h3><table class="res"><tr><th>来源</th><th>文件与行号</th><th>哪一步读的</th><th>报告引用</th><th>快照</th></tr>
+ ${ids.map(id=>{const d=docs[id],s=steps.find(t=>t.id===d.step);return `<tr class="${id===seldoc?'sel':''}" onclick="openDoc('${id}')"><td>${esc(d.src)}</td><td>${esc(d.file)}<div class="note">${d.lines}</div></td><td>${esc(s.who)}<div class="note">${esc(s.t.slice(0,18))}…</div></td><td>${d.cite?d.cite+' 次':'<span class="note">未引用</span>'}</td><td class="note">${d.sha}</td></tr>`}).join('')}</table></div>
+ <div class="card"><h3>${esc(x.src)} · ${esc(x.file)} <small>${x.lines} · 快照 ${x.sha}</small></h3><pre class="snap">${esc(x.text)}</pre><div style="margin-top:8px" class="note">由 <span class="link" onclick="pick('${st.id}')">${esc(st.who)}：${esc(st.t)}</span> 读取 · 报告引用 ${x.cite} 次</div></div>`}
+function out(){return `
+ <div class="card"><h3>交付物/调研报告.md <span class="tag t-r">未写入</span></h3><div class="kv"><span class="l">引用核对</span><span>11 / 11 条与资料原文一致</span><span class="l">未完成项</span><span>SII 算法核实与论文推荐（可选，联网未启用）</span><span class="l">写入</span><span>文件在上次写入后被改过，没有覆盖；处理入口在右侧。</span></div></div>
+ <div class="card"><h3>报告预览 <small>已核对的草稿</small></h3><div style="font-size:13px"><b>一、这个题目在问什么</b><br>从许多基因中挑出一个（XXX），看它在甲状腺乳头状癌组织里是否更活跃，再看它的活跃程度是否与患者病情、以及血常规反映的炎症水平（SII）有关…<br><br><b>二、需要的公开数据与分析路线</b><br>TCGA 甲状腺癌队列（thca_tcga）提供表达数据和组织学诊断 <span class="link" onclick="openDoc('d5')">[资料 5]</span>；差异表达可参照 DESeq2 官方示例的流程 <span class="link" onclick="openDoc('d1')">[资料 1]</span>…</div></div>
+ <div class="card"><h3>事务文件</h3>${[['事务.md','从这里开始'],['事务配置.md','约定 v2 与授权'],['调度.md','每一步'],['工作记录.md','发生过什么'],['资料/','8 份快照']].map(([n,d])=>`<div class="file"><span class="link">${n}</span><span>${d}</span></div>`).join('')}</div>`}
+function chat(){const m=[['me','“基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”'],['o','这个题目想问的是：从许多基因中挑出一个，看它在甲状腺乳头状癌组织里是否更活跃，再看它是否与病情、炎症水平（SII）有关。我拟了约定 v1，请确认。'],['me','先给我科普，增加公开网页来源。'],['o','已改成约定 v2：先讲清题目，再推荐论文和项目，最后判断可行性；增加公开网页，最多 20 次。'],['me','确认约定 v2'],['ev','Studio 退回了 2 次网页请求','联网搜索未启用（设置里没有可用的搜索服务），20 次额度未使用。'],['o','两份开源项目的资料足以讲清筛选和配对的思路，但核实 SII 算法和推荐近期论文需要医学文献原文，这一项列为未完成。'],['ev','保存报告失败','交付物/调研报告.md 在上次写入后被修改过，没有覆盖。']];
+ $('msgs').innerHTML=m.map(([w,t,x])=>w==='ev'?`<div class="ev" onclick="this.classList.toggle('open')"><span>· ${esc(t)}</span><span class="x">${esc(x)}</span></div>`:`<div class="m ${w==='me'?'me':''}"><div class="who">${w==='me'?'你':'Owner'}</div><div class="bd">${esc(t)}</div></div>`).join('');
+ $('act').innerHTML='<b>报告已核对，但没写入</b><small>交付物/调研报告.md 被改过。先移走或另存那份文件，再重试；也可以让 Owner 另存为新文件名。</small><button class="pri">重试保存</button> <button>另存为新文件</button> <button onclick="pick(\'s9\')">看详情</button>'}
+function render(){status();tabs();const c=$('center');c.innerHTML=tab==='overview'?overview():tab==='flow'?flow():tab==='res'?res():out();c.scrollTop=0;
+ document.documentElement.style.setProperty('--headh',$('head').offsetHeight+'px')}
+chat();render();window.addEventListener('resize',render);
+</script>
+</body>
+</html>

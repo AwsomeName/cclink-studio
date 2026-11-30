@@ -38,6 +38,11 @@ await mkdir(runDir, { recursive: true })
 await mkdir(join(rootDir, '.cache'), { recursive: true })
 const corruptWorkspace = await mkdtemp(join(rootDir, '.cache', 'altium-smoke-'))
 await writeFile(join(corruptWorkspace, 'broken.SchDoc'), 'not an Altium document')
+// A same-named CFB copy with an unused trailing sector still renders, but has a new revision.
+await writeFile(
+  join(corruptWorkspace, names[0]),
+  Buffer.concat([await readFile(join(workspacePath, names[0])), Buffer.alloc(512)]),
+)
 let child, browser
 const results = []
 const errors = []
@@ -179,6 +184,9 @@ try {
     if (name === 'power_audio.SchDoc') {
       for (const label of ['CS4344', 'PAM8404', 'U9', 'U5'])
         assert(svg.includes(label), `power label ${label}`)
+      assert.equal(result.guide, 'cs4344-audio-v1')
+    } else {
+      assert.equal(result.guide, undefined)
     }
     if (name === 'LCD.PcbDoc') {
       assert(result.layers.includes('TOP') && result.layers.includes('BOTTOM'))
@@ -191,7 +199,34 @@ try {
     }
     await capture(page, name)
     if (name === 'power_audio.SchDoc') {
+      const panel = page.getByRole('region', { name: 'U9 原图导读' })
+      for (const [side, cap, net, input, pins] of [
+        ['左', 'C83', 'AUDIO_L_O', 'INL+（20 脚）', '3、4'],
+        ['右', 'C82', 'AUDIO_R_O', 'INR+（16 脚）', '1、2'],
+      ]) {
+        await page.getByRole('button', { name: '在原图选中 U9' }).click()
+        await panel
+          .getByLabel('问 U9')
+          .fill(side === '左' ? '声音接下来去了哪里？' : '右声道去了哪里？')
+        await panel.getByLabel('问 U9').press('Enter')
+        await panel.getByText(side + '声道先到电容 ' + cap).waitFor()
+        if (side === '左') await capture(page, 'U9-first-hop')
+        await panel.getByRole('button', { name: '越过电容，看下一段' }).click()
+        await page.getByRole('button', { name: '在原图跟随同名网络' }).click()
+        assert((await panel.innerText()).includes(input))
+        if (side === '左') await capture(page, 'U9-U5-input')
+        await panel.getByRole('button', { name: '上一步' }).click()
+        assert((await panel.locator('strong').innerText()).includes(net))
+        await panel.getByRole('button', { name: '跳到 U5 旁的同名标签' }).click()
+        await panel.getByRole('button', { name: '看 U5 的一对输出' }).click()
+        await panel.getByRole('button', { name: '跟到板上接口 J9' }).click()
+        await panel.getByText('到达 J9 的 ' + pins + ' 脚').waitFor()
+        await capture(page, 'U9-J9-' + (side === '左' ? 'left' : 'right'))
+        await panel.getByRole('button', { name: '结束导读' }).click()
+      }
+      await page.getByRole('button', { name: '定位 U9 · 带我读图' }).click()
       await page.getByLabel('显示隐藏文字', { exact: true }).check()
+      await panel.waitFor({ state: 'detached' })
       await waitFor(
         () => page.getByLabel('显示隐藏文字', { exact: true }).isEnabled(),
         'hidden text',
@@ -310,6 +345,9 @@ try {
   await page.getByText('无法预览文件', { exact: true }).waitFor()
   assert.equal(await page.locator('.altium-stage > img').count(), 0)
   await capture(page, 'corrupt-fallback')
+  await page.locator('.file-tree-item.file').filter({ hasText: names[0] }).click()
+  await waitDrawing(page, names[0])
+  assert.equal(await page.getByRole('button', { name: '在原图选中 U9' }).count(), 0)
   await openWorkspace(page, workspacePath)
   await page.locator('.file-tree-item.file').filter({ hasText: names[0] }).click()
   await waitDrawing(page, names[0])
@@ -324,6 +362,8 @@ try {
         results,
         checks: [
           'file-tree',
+          'u9-two-channel-walkthrough-to-j9',
+          'guide-revision-gate',
           'rendered-images',
           'layer-switch',
           'zoom-pan-fit',

@@ -10,6 +10,8 @@ export interface AltiumDrawingPreview {
   fileName: string
   path: string
   content: string
+  /** Audited local lesson for this exact rendered revision. Absent on other drawings. */
+  guide?: 'cs4344-audio-v1'
   layers: string[]
   selectedLayer: string | null
   showHidden: boolean

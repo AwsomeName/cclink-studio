@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   AltiumDrawingPreview,
   AltiumPreview as AltiumPreviewResult,
 } from '@shared/altium-preview'
 import { useTabStore } from '../../stores/tab-store'
+import { AudioGuidePanel, AudioOverlay } from './AltiumAudioGuide'
+import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import './altium-preview.css'
 
 interface Props {
@@ -71,6 +73,13 @@ function AltiumDrawing({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
+  const [guideIndex, setGuideIndex] = useState<number | null>(null)
+  const [channel, setChannel] = useState<AudioChannel>('left')
+  const beforeGuide = useRef(view)
+  const stops = audioLessons[channel]
+  const supported = drawing.guide === 'cs4344-audio-v1' && !loading && !error
+  const stop = supported && guideIndex !== null ? stops[guideIndex] : undefined
+  const transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
   const request = useRef(0)
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null)
@@ -81,7 +90,44 @@ function AltiumDrawing({
     [],
   )
 
+  // Fit the selected region in the same viewport as the original image. Resize
+  // only on layout changes; manual pan and wheel zoom stay available at every stop.
+  useLayoutEffect(() => {
+    const element = stage.current
+    if (!element || !stop) return
+    const [left, bottom, right, top] = stop.focus
+    const focus = (): void => {
+      const { width, height } = element.getBoundingClientRect()
+      if (!width || !height) return
+      const fitScale = Math.min(width / audioSheet.width, height / audioSheet.height)
+      const scale = Math.min(
+        16,
+        (0.92 * Math.min(width / (right - left), height / (top - bottom))) / fitScale,
+      )
+      setView({
+        scale,
+        x: (audioSheet.width / 2 - audioSheet.originX - (left + right) / 2) * fitScale * scale,
+        y: (audioSheet.height / 2 - audioSheet.originY + (top + bottom) / 2) * fitScale * scale,
+      })
+    }
+    focus()
+    const observer = new ResizeObserver(focus)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [stop])
+
+  const openGuide = (): void => {
+    if (guideIndex === null) beforeGuide.current = view
+    setGuideIndex(0)
+  }
+  const closeGuide = (): void => {
+    setGuideIndex(null)
+    setChannel('left')
+    setView(beforeGuide.current)
+  }
+
   const loadLayer = async (layer: string, hidden = showHidden): Promise<void> => {
+    if (guideIndex !== null) closeGuide()
     const generation = ++request.current
     setSelectedLayer(layer)
     setShowHidden(hidden)
@@ -189,6 +235,11 @@ function AltiumDrawing({
         <button type="button" onClick={fit}>
           适合窗口
         </button>
+        {supported && guideIndex === null && (
+          <button type="button" onClick={openGuide}>
+            定位 U9 · 带我读图
+          </button>
+        )}
         <span className="altium-counts">
           {drawing.counts
             .map((count) => `${count.label} ${count.value.toLocaleString()}`)
@@ -257,15 +308,41 @@ function AltiumDrawing({
             </button>
           </div>
         ) : (
-          <img
-            alt={`${initial.fileName} ${selectedLayer || '全部层'}只读图纸`}
-            draggable={false}
-            src={`data:image/svg+xml;base64,${drawing.content}`}
-            onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-          />
+          <>
+            <img
+              alt={`${initial.fileName} ${selectedLayer || '全部层'}只读图纸`}
+              draggable={false}
+              src={`data:image/svg+xml;base64,${drawing.content}`}
+              onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
+              style={{ transform }}
+            />
+            {supported && (
+              <AudioOverlay
+                stop={stop}
+                transform={transform}
+                onSelect={openGuide}
+                onJump={() =>
+                  setGuideIndex((index) =>
+                    index === null ? null : Math.min(index + 1, stops.length - 1),
+                  )
+                }
+              />
+            )}
+          </>
         )}
       </div>
+      {stop && guideIndex !== null && (
+        <AudioGuidePanel
+          stop={stop}
+          index={guideIndex}
+          count={stops.length}
+          channel={channel}
+          onChannel={setChannel}
+          onNext={() => setGuideIndex(Math.min(guideIndex + 1, stops.length - 1))}
+          onBack={() => setGuideIndex(Math.max(guideIndex - 1, 0))}
+          onClose={closeGuide}
+        />
+      )}
       {drawing.warnings.length > 0 && (
         <details className="altium-warnings">
           <summary>解析提示 {drawing.warnings.length} 项，显示可能不完整</summary>
