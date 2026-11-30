@@ -20,6 +20,30 @@ export function summarizeToolConfirmation(
   params: Record<string, unknown>,
   workspaceRoot?: string,
 ): ToolConfirmationSummaryRow[] {
+  if (toolName === 'cad_run_script') {
+    const rows: ToolConfirmationSummaryRow[] = []
+    if (typeof params.brief === 'string')
+      rows.push({ label: '本次要求', value: params.brief.slice(0, 380) })
+    if (typeof params.partName === 'string')
+      rows.push({ label: '零件', value: params.partName.slice(0, 60) })
+    rows.push({
+      label: '基于',
+      value:
+        typeof params.sourceId === 'string' ? `已有版本 ${params.sourceId.slice(0, 8)}` : '新零件',
+    })
+    if (typeof params.baseStepPath === 'string')
+      rows.push({
+        label: '基体 STEP',
+        value: summarizePath(params.baseStepPath, workspaceRoot),
+        monospace: true,
+      })
+    if (typeof params.code === 'string')
+      rows.push({
+        label: '建模脚本',
+        value: `${params.code.split('\n').length} 行 JavaScript，在隔离进程中运行`,
+      })
+    return rows
+  }
   if (['cad_create_shape', 'cad_revise_shape', 'cad_shell_shape'].includes(toolName)) {
     const rows: ToolConfirmationSummaryRow[] = []
     const add = (label: string, value: unknown) =>
