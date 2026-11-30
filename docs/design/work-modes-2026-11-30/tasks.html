@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>任务文件</title>
+<style>
+:root{--bg:#1e1f22;--bg2:#25262a;--bg3:#2b2d31;--line:#3a3c42;--tx:#e6e6e6;--tx2:#a3a6ad;--tx3:#787b82;--ac:#4c8dff;--ok:#3fb27f;--warn:#e0a526;--short:#6ea8ff;--long:#c792ea;--owner:#f0a35e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+.app{width:1440px;height:900px;display:grid;grid-template-rows:38px 1fr 26px;overflow:hidden}
+.top{display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.proj{padding:4px 12px;border-radius:6px;color:var(--tx2)}.proj.on{background:var(--bg3);color:var(--tx);border:1px solid var(--ac)}
+.sp{flex:1}.muted{color:var(--tx2)}.dim{color:var(--tx3)}
+.main{display:flex;min-height:0}
+.nav{width:52px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.ni{width:40px;padding:8px 0;text-align:center;border-radius:6px;color:var(--tx2)}.ni.on{background:var(--bg3);color:var(--tx)}.ni.s.on{box-shadow:inset 3px 0 0 var(--short)}.ni.l.on{box-shadow:inset 3px 0 0 var(--long)}
+.sepl{width:28px;height:1px;background:var(--line);margin:6px 0}
+.panel{width:300px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;position:relative}
+.ph{display:flex;align-items:center;gap:6px;padding:8px 10px 8px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:12px;letter-spacing:.5px}
+.ib{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;color:var(--tx2);font-weight:400;font-size:13px}.ib.hl{background:var(--bg3);color:var(--tx)}
+.filter{display:flex;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);font-size:12px}.filter span{padding:1px 8px;border-radius:10px;border:1px solid var(--line);color:var(--tx2)}.filter .on{border-color:var(--ac);color:var(--tx)}
+.tree{padding:4px 0}
+.r{display:flex;align-items:center;gap:6px;height:26px;padding-right:10px;color:var(--tx2);white-space:nowrap}
+.r.sel{background:rgba(76,141,255,.18);color:var(--tx)}.r.sell{background:rgba(199,146,234,.18);color:var(--tx)}
+.r .tw{width:12px;color:var(--tx3);font-size:10px;text-align:center}
+.r .fi{width:16px;text-align:center}
+.r .meta{margin-left:auto;font-size:11px;color:var(--tx3)}
+.r.child{color:var(--tx2);font-size:12px}
+.r.done{color:var(--tx3)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}.dot.run{background:var(--ac)}.dot.wait{background:var(--warn)}.dot.ok{background:var(--ok)}.dot.gray{background:var(--tx3)}.dot.draft{border:1px solid var(--tx3)}
+.ext{font-size:10px;color:var(--tx3);margin-left:2px}
+.center{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.tabs{display:flex;height:34px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:6px;padding:0 14px;border-right:1px solid var(--line);color:var(--tx2)}.tab.on{background:var(--bg);color:var(--tx);box-shadow:inset 0 2px 0 var(--ac)}
+.body{flex:1;position:relative;overflow:hidden}
+.agent{width:320px;flex-shrink:0;background:var(--bg2);border-left:1px solid var(--line);display:flex;flex-direction:column;position:relative}
+.agent-h{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
+.ctx{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-weight:400}.ctx span{padding:1px 8px;border:1px solid var(--line);border-radius:10px;font-size:11px;color:var(--tx2)}
+.msgs{flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.m{padding:8px 10px;border-radius:8px;background:var(--bg3)}.m.me{align-self:flex-end;background:rgba(76,141,255,.18)}
+.input{margin:10px 14px 12px;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--tx3);height:60px}
+.status{display:flex;align-items:center;gap:16px;padding:0 12px;background:#2f6fe4;color:#fff;font-size:12px}
+.btn{display:inline-block;padding:4px 11px;border:1px solid var(--line);border-radius:6px;color:var(--tx);font-size:12px}.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+.doc{max-width:780px;margin:18px auto;padding:0 8px}
+.props{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:12px 16px;display:grid;grid-template-columns:96px 1fr;row-gap:9px;column-gap:12px;align-items:center}
+.props .k{color:var(--tx3);font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--tx2);margin:0 6px 0 0}.chip.lock{border-color:rgba(224,165,38,.5);color:var(--warn)}.chip.sel{border-color:var(--ac);color:var(--tx)}
+.ro{font-size:11px;color:var(--tx3);margin-left:6px}
+h2{font-size:15px;margin:18px 0 6px}
+.log{font-size:12px;color:var(--tx2);line-height:1.9}
+.menu{position:absolute;background:#2e3035;border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:4;min-width:190px}.menu .mi{padding:5px 10px;border-radius:5px}.menu .mi.on{background:rgba(76,141,255,.25)}.menu .sep{height:1px;background:var(--line);margin:4px 0}
+.toggle{display:inline-block;width:30px;height:16px;border-radius:8px;background:var(--ok);position:relative;vertical-align:middle}.toggle::after{content:'';position:absolute;right:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#fff}
+.callout{position:absolute;background:#ffd84d;color:#1e1f22;font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.4);z-index:5;white-space:nowrap}
+.callout::before{content:attr(data-n);display:inline-flex;width:16px;height:16px;border-radius:50%;background:#1e1f22;color:#ffd84d;align-items:center;justify-content:center;margin-right:6px;font-size:11px}
+pre{margin:0;font:12px/1.7 ui-monospace,Menlo,monospace;color:var(--tx2)}
+.y{color:#9cdcfe}.v{color:#ce9178}.c{color:var(--tx3)}.h{color:#e6e6e6;font-weight:600}
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+<script>
+const s = new URLSearchParams(location.search).get('screen') || 'tree'
+const topBar = `<div class="top"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">眼镜研发</span><span class="proj">＋</span><span class="sp"></span><span class="proj" style="border:1px solid rgba(240,163,94,.6);color:var(--owner)">◆ Owner</span><span class="muted" style="margin-left:10px">设置</span></div>`
+const status = `<div class="status"><span>本地 · 眼镜研发</span><span>● 进行中 1 · 等你确认 1</span><span class="sp"></span><span>CCLink Studio</span></div>`
+const nav = (m) => `<div class="nav"><div class="ni">⌂</div><div class="ni">▣</div><div class="sepl"></div><div class="ni s ${m==='s'?'on':''}">◇</div><div class="ni l ${m==='l'?'on':''}">◎</div><div class="ni">◆</div><div class="sepl"></div><div class="ni">▤</div><div class="ni">◷</div><div class="sepl"></div><div class="ni">⌨</div><div class="ni">◐</div><span class="sp"></span><div class="ni">⚙</div></div>`
+const r = (lv, tw, fi, name, meta='', cls='') => `<div class="r ${cls}" style="padding-left:${10+lv*14}px"><span class="tw">${tw}</span><span class="fi">${fi}</span><span>${name}</span>${meta?`<span class="meta">${meta}</span>`:''}</div>`
+
+const shortTree = (sel) => `
+ <div class="ph" style="color:var(--short)">短工作<span class="sp"></span><span class="ib hl" title="新建短工作">＋</span><span class="ib" title="新建文件夹">⊞</span><span class="ib" title="刷新">↻</span><span class="ib" title="全部折叠">⊟</span></div>
+ <div class="filter"><span class="on">进行中 2</span><span>等你确认 1</span><span>全部 9</span></div>
+ <div class="tree">
+  ${r(0,'▾','▭','结构设计')}
+  ${r(1,'▾','<span class="dot run"></span>','底座右边加宽 5 mm<span class="ext">.wkmd</span>','生成中', sel?'sel':'')}
+  ${r(2,'','◇','资源：结构设计/底座/ · 可改','','child')}
+  ${r(2,'','▤','资源：尺寸图.pdf · 只读','','child')}
+  ${r(2,'','🔒','要求：底边不动 ≤ 0.001 mm','','child')}
+  ${r(2,'','☰','记录 3 条','','child')}
+  ${r(1,'▸','<span class="dot draft"></span>','右镜腿内腔加高 0.5 mm<span class="ext">.wkmd</span>','草稿')}
+  ${r(1,'▸','<span class="dot ok"></span>','直壁初版外形<span class="ext">.wkmd</span>','已完成','done')}
+  ${r(0,'▾','▭','电路')}
+  ${r(1,'▸','<span class="dot wait"></span>','检查主板生产资料<span class="ext">.wkmd</span>','等你确认')}
+  ${r(0,'▸','▭','样机评测','4')}
+ </div>`
+
+function tree(){
+  return `${topBar}<div class="main">${nav('s')}
+<div class="panel">${shortTree(true)}
+ <div class="menu" style="left:150px;top:300px">
+  <div class="mi">打开</div><div class="mi">以文本打开</div><div class="sep"></div>
+  <div class="mi on">复制为新短工作</div><div class="mi">标记完成</div><div class="mi">放弃</div><div class="sep"></div>
+  <div class="mi">重命名</div><div class="mi">移动到…</div><div class="mi">在文件树中显示</div><div class="mi">删除</div></div>
+</div>
+<div class="center"><div class="tabs"><div class="tab on">◇ 底座右边加宽 5 mm</div><div class="tab">底座 · 3D</div></div>
+<div class="body" style="padding:24px 28px;position:relative">
+ <div class="callout" data-n="1" style="left:8px;top:8px">← 面板顶部按钮和文件树一样：新建短工作、新建文件夹、刷新、全部折叠</div>
+ <div class="callout" data-n="2" style="left:8px;top:48px">← 筛选：进行中 / 等你确认 / 全部；已完成的默认不显示</div>
+ <div class="callout" data-n="3" style="left:8px;top:88px">← 树就是项目里 .wkmd 文件的目录结构，文件夹可以随意建和拖动</div>
+ <div class="callout" data-n="4" style="left:8px;top:128px">← 每个任务前是状态点；展开后是它的资源、要求和记录，点子项在中间打开</div>
+ <div class="callout" data-n="5" style="left:8px;top:168px">← 右键菜单和文件一样，另有「复制为新短工作」「标记完成」「放弃」</div>
+ <div class="callout" data-n="6" style="left:8px;top:208px">← 单击任务：进入这件短工作（左中右一起切换）</div>
+</div></div>
+<div class="agent"><div class="agent-h" style="color:var(--short)">◇ 这件短工作的 Agent<div class="ctx"><span>底座右边加宽 5 mm.wkmd</span><span>可改：结构设计/底座/</span></div></div><div class="msgs"><div class="m">生成中，完成后会量锁定的底边。</div></div><div class="input">接着说…</div></div>
+</div>${status}`
+}
+
+function wkdoc(){
+  return `${topBar}<div class="main">${nav('s')}
+<div class="panel">${shortTree(true)}</div>
+<div class="center"><div class="tabs"><div class="tab on">◇ 底座右边加宽 5 mm</div><div class="tab">底座 · 3D</div><div class="tab">尺寸图.pdf</div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);border-right:none">版面：文档 ▾</div></div>
+<div class="body" style="overflow:hidden"><div class="doc">
+ <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><span class="dot run"></span><div style="font-size:20px;font-weight:600">底座右边加宽 5 mm</div><span class="dim">结构设计/底座右边加宽 5 mm.wkmd</span></div>
+ <div class="props">
+  <div class="k">状态</div><div><span class="chip sel">进行中 ▾</span><span class="ro">由 Studio 按真实结果更新</span></div>
+  <div class="k">方式</div><div><span class="chip">◇ 零件修改 ▾</span></div>
+  <div class="k">处理什么</div><div><span class="chip">◇ 结构设计/底座/ · 可改 ▾</span><span class="chip">▤ 尺寸图.pdf · 只读 ▾</span><span class="chip">＋</span></div>
+  <div class="k">要求</div><div><span class="chip lock">🔒 底边不动 ≤ 0.001 mm</span><span class="chip">完成：右边宽 +5 mm</span><span class="chip">＋</span></div>
+  <div class="k">完成后</div><div><span class="chip">我确认后提交 ▾</span></div>
+ </div>
+ <h2>要做什么</h2><div class="muted">底座要能卡进现有外壳，右边留出走线空间，所以把右侧整体往外加宽 5 mm，底边和安装孔都不能动。</div>
+ <h2>记录 <span class="ro">只追加，由 Studio 写入</span></h2>
+ <div class="log">16:20　开始，Agent：结构设计（Claude Code）<br>16:24　生成完成，锁定面偏差 0.0003 mm ✓<br>16:25　等你确认</div>
+ <div style="margin-top:16px;display:flex;gap:10px"><span class="btn pri">确认并提交</span><span class="btn">再改改</span><span class="btn">放弃这次结果</span></div>
+</div>
+<div class="callout" data-n="1" style="right:16px;top:44px">中间第一个 Tab 是任务文件本身：一篇文档</div>
+<div class="callout" data-n="2" style="right:16px;top:150px">上面是结构化属性，用控件改，不用手写格式</div>
+<div class="callout" data-n="3" style="right:16px;top:330px">「要做什么」是自由正文，随便写</div>
+<div class="callout" data-n="4" style="right:16px;top:400px">「记录」只能追加，由 Studio 按真实结果写</div>
+<div class="callout" data-n="5" style="right:16px;top:8px">版面可换成「文本」，直接看 .wkmd 原文</div>
+</div></div>
+<div class="agent"><div class="agent-h" style="color:var(--short)">◇ 这件短工作的 Agent<div class="ctx"><span>底座右边加宽 5 mm.wkmd</span><span>可改：结构设计/底座/</span></div></div><div class="msgs"><div class="m">已生成，锁定的底边偏差 0.0003 mm，符合要求。请在 3D 里看一下，没问题就点「确认并提交」。</div></div><div class="input">接着说…</div></div>
+</div>${status}`
+}
+
+function ltdoc(){
+  return `${topBar}<div class="main">${nav('l')}
+<div class="panel">
+ <div class="ph" style="color:var(--long)">长期任务<span class="sp"></span><span class="ib hl">＋</span><span class="ib">⊞</span><span class="ib">↻</span><span class="ib">⊟</span></div>
+ <div class="filter"><span class="on">全部 3</span><span>已在本机启用 2</span><span>有问题 1</span></div>
+ <div class="tree">
+  ${r(0,'▾','▭','结构设计')}
+  ${r(1,'▾','<span class="dot wait"></span>','外壳与主板兼容性周检<span class="ext">.ltmd</span>','周一 09:00','sell')}
+  ${r(2,'','⏰','触发：每周一 09:00','','child')}
+  ${r(2,'','⚡','触发：电路/主板/ 有新提交','','child')}
+  ${r(2,'','▦','资源：电路/主板/ · 只读','','child')}
+  ${r(2,'','☰','运行记录 3 次','','child')}
+  ${r(0,'▾','▭','采购')}
+  ${r(1,'▸','<span class="dot ok"></span>','BOM 缺货监控<span class="ext">.ltmd</span>','每天 09:00')}
+  ${r(0,'▾','▭','运营')}
+  ${r(1,'▸','<span class="dot gray"></span>','样机评测稿每周整理<span class="ext">.ltmd</span>','未在本机启用')}
+ </div>
+</div>
+<div class="center"><div class="tabs"><div class="tab on">◎ 外壳与主板兼容性周检</div><div class="tab">本周报告.md</div></div>
+<div class="body" style="overflow:hidden"><div class="doc">
+ <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><div style="font-size:20px;font-weight:600">外壳与主板兼容性周检</div><span class="dim">结构设计/外壳与主板兼容性周检.ltmd</span><span class="sp"></span><span class="muted">在本机启用</span><span class="toggle"></span></div>
+ <div class="props">
+  <div class="k">职责</div><div class="muted">每周确认外壳仍兼容最新主板</div>
+  <div class="k">资源</div><div><span class="chip">▦ 电路/主板/ · 只读</span><span class="chip">◇ 结构设计/ · 只读</span><span class="chip">＋</span></div>
+  <div class="k">什么时候运行</div><div><span class="chip">⏰ 每周一 09:00</span><span class="chip">⚡ 主板有新提交</span><span class="chip">＋</span><span class="ro">下次：12月7日 09:00</span></div>
+  <div class="k">发现问题时</div><div><span class="chip">开一件短工作等我确认 ▾</span></div>
+  <div class="k">长期规则</div><div><span class="chip">间隙低于 0.2 mm 才提醒</span><span class="chip">只报告，不直接改</span><span class="chip">＋</span></div>
+ </div>
+ <h2>积累的经验 <span class="ro">Agent 每次运行后补充，你可以改</span></h2><div class="muted">J1 连接器离右镜腿盖内壁最近，优先检查。</div>
+ <h2>运行记录 <span class="ro">只追加；完整日志在本机</span></h2>
+ <div class="log">11月30日 · 主板新提交触发　间隙 0.1 mm，低于 0.2 → 已开短工作 <span style="color:var(--short)">◇ 右镜腿内腔加高 0.5 mm.wkmd</span><br>11月23日 · 每周一定时　兼容，未发现问题<br>11月16日 · 每周一定时　兼容，未发现问题</div>
+ <div style="margin-top:16px;display:flex;gap:10px"><span class="btn">立即运行一次</span><span class="btn">暂停</span></div>
+</div>
+<div class="callout" data-n="1" style="right:16px;top:64px">↑「在本机启用」只存本机，不写进文件</div>
+<div class="callout" data-n="2" style="right:16px;top:150px">触发由定时任务负责，这里只写规则</div>
+<div class="callout" data-n="3" style="right:16px;top:420px">运行结果能直接开出一个 .wkmd 短工作</div>
+</div></div>
+<div class="agent"><div class="agent-h" style="color:var(--long)">◎ 长期任务的 Agent<div class="ctx"><span>外壳与主板兼容性周检.ltmd</span><span>只读</span></div></div><div class="msgs"><div class="m">这次是主板新提交触发的。间隙 0.1 mm，按规则开了一件短工作等你确认。</div></div><div class="input">调整规则，或问问结果…</div></div>
+</div>${status}`
+}
+
+function raw(){
+  return `${topBar}<div class="main">${nav('s')}
+<div class="panel">${shortTree(true)}</div>
+<div class="center"><div class="tabs"><div class="tab on">◇ 底座右边加宽 5 mm.wkmd</div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);border-right:none">版面：文本 ▾</div></div>
+<div class="body" style="padding:18px 24px;overflow:hidden;position:relative"><pre>
+<span class="c">---</span>
+<span class="y">cclink</span>: <span class="v">work/1</span>                <span class="c"># 格式和版本</span>
+<span class="y">id</span>: <span class="v">2c1e7f4a-…</span>              <span class="c"># 固定编号，改名移动不丢</span>
+<span class="y">title</span>: <span class="v">底座右边加宽 5 mm</span>
+<span class="y">status</span>: <span class="v">waiting</span>               <span class="c"># draft / running / waiting / done / dropped</span>
+<span class="y">mode</span>: <span class="v">part-edit</span>               <span class="c"># 零件修改</span>
+<span class="y">resources</span>:
+  - <span class="y">path</span>: <span class="v">结构设计/底座/</span>
+    <span class="y">access</span>: <span class="v">write</span>
+  - <span class="y">path</span>: <span class="v">参考/尺寸图.pdf</span>
+    <span class="y">access</span>: <span class="v">read</span>
+<span class="y">requirements</span>:
+  - <span class="y">lock</span>: <span class="v">底边不动</span>
+    <span class="y">tolerance_mm</span>: <span class="v">0.001</span>
+  - <span class="y">done_when</span>: <span class="v">右边宽度增加 5 mm</span>
+<span class="y">on_finish</span>: <span class="v">confirm-then-commit</span>
+<span class="y">created</span>: <span class="v">2026-11-30T16:20:00+08:00</span>
+<span class="c">---</span>
+
+<span class="h">## 要做什么</span>
+底座要能卡进现有外壳，右边留出走线空间，所以把右侧整体往外加宽 5 mm，
+底边和安装孔都不能动。
+
+<span class="h">## 记录</span>
+<span class="c">&lt;!-- 以下由 Studio 追加，请勿手改 --&gt;</span>
+- 2026-11-30 16:20 开始 · Agent：结构设计（Claude Code）
+- 2026-11-30 16:24 生成完成 · 锁定面偏差 0.0003 mm ✓
+- 2026-11-30 16:25 等你确认
+</pre>
+<div class="callout" data-n="1" style="left:24px;top:690px">↑ 开头 --- 之间是结构化属性（YAML），Studio 读写并校验</div>
+<div class="callout" data-n="2" style="left:24px;top:730px">↑ 后面是普通 Markdown：正文自由写，「记录」由 Studio 追加</div>
+<div class="callout" data-n="3" style="left:24px;top:770px">它就是项目里的一个文本文件：能复制、能进 Git、别的编辑器也能打开</div>
+</div></div>
+<div class="agent"><div class="agent-h" style="color:var(--short)">◇ 这件短工作的 Agent</div><div class="msgs"><div class="m">文本版面下也能直接改正文；属性写错时，Studio 会提示哪里不对，不会覆盖你的文件。</div></div><div class="input">接着说…</div></div>
+</div>${status}`
+}
+const map={tree,wkdoc,ltdoc,raw}
+document.getElementById('app').innerHTML=(map[s]||tree)()
+</script>
+</body>
+</html>

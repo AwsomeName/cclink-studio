@@ -80,3 +80,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0031-built-in-proxy-core-mihomo.md`：accepted；设置“网络与代理”新增内置 mihomo 内核模式：内核按固定哈希从官方 Release 按需安装，只监听回环、只代理 Studio 自己；订阅存本地凭证文件；内核故障时 Studio 走代理的请求明确失败，不静默直连；只支持用户自带订阅，不提供节点。
 - `0032-agent-slash-commands-native-passthrough.md`：accepted；Agent 输入框 “/” 分 Studio 命令、后端原生命令、Skill 三组：Claude Code 用 SDK 命令目录原样透传，Codex 只开放本机实测过的方法映射；会改会话、模型、权限、账号的原生命令一律不透传；项目来源命令首次执行需确认。
 - `0033-agent-current-page-target.md`：proposed；每个 Agent 对话只有一个用户可见的“关联页面”，上下文、读取、写入与导航共用主进程单一解析，取消任意同项目 Tab 回退；用户登录环境（草稿或已登记账号）可直接读取，写入需本轮、本站、本 Tab 的页面授权，敏感动作仍转人工；补充 ADR 0016 对“用户指定页面”与“猜测账号”的区分。
+- `0034-work-tab-binds-agent.md`：proposed；Tab 分普通 Tab 与工作 Tab：工作 Tab = 工作件 + 专用界面 + 绑定的 Agent，激活时接管侧栏、中间和右侧 Agent；工作件历史交给 Git；工作模式由主进程固定登记表定义，每种模式一个管家拥有进度，目录型工作件统一用 `工作.json`，会话按工作编号存本机，Agent 写入只限本工作件，跨模式只读；修订 11-18 定稿“会话不归模式独占”，原“工作模式／工作版面”改称“版面”。
