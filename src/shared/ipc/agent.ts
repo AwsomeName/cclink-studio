@@ -40,6 +40,7 @@ import type {
   AgentSkillRef,
 } from '../agent-role'
 import type { AgentSkillSummary } from '../agent-skill'
+import type { AgentCommandSummary } from '../agent-command'
 import type { AgentProfileRef } from '../agent-profile'
 import type { AgentRuntimeBinding } from '../agent-runtime'
 
@@ -245,6 +246,9 @@ export const agentIpc = {
     AgentRoleMutationResult
   >('agent:commitImportRole'),
   listSkills: defineIpcCall<[], AgentSkillSummary[]>('agent:listSkills'),
+  listCommands: defineIpcCall<[conversationId?: string], AgentCommandSummary[]>(
+    'agent:listCommands',
+  ),
   closeConversation: defineIpcCall<[conversationId: string], void>('agent:closeConversation'),
   getCapabilities: defineIpcCall<[], AgentCapabilityStatus[]>('agent:getCapabilities'),
   probeRuntime: defineIpcCall<[], { ok: boolean; error?: string; elapsedMs: number }>(

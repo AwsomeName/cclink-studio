@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import { Fragment, type RefObject } from 'react'
 import type { AgentMountedResourceKind } from '../../types'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
@@ -11,7 +11,13 @@ import {
   IconSparkle,
   IconTerminal,
 } from '../../components/common/Icons'
-import type { AgentResourceCandidate, AgentSkillCandidate } from './view-model'
+import {
+  SLASH_CANDIDATE_GROUP_LABELS,
+  slashCandidateGroup,
+  type AgentResourceCandidate,
+  type AgentSkillCandidate,
+  type AgentSlashCandidate,
+} from './view-model'
 
 export function ResourceCandidateMenu({
   candidates,
@@ -69,7 +75,7 @@ export function ResourceCandidateMenu({
   )
 }
 
-export function SkillCandidateMenu({
+export function SlashCandidateMenu({
   candidates,
   selectedIndex = 0,
   onActiveIndexChange,
@@ -77,10 +83,10 @@ export function SkillCandidateMenu({
   anchorRef,
   onRequestClose,
 }: {
-  candidates: AgentSkillCandidate[]
+  candidates: AgentSlashCandidate[]
   selectedIndex?: number
   onActiveIndexChange?: (index: number) => void
-  onPick: (candidate: AgentSkillCandidate) => void
+  onPick: (candidate: AgentSlashCandidate) => void
   anchorRef: RefObject<HTMLElement | null>
   onRequestClose: () => void
 }): React.ReactElement {
@@ -91,37 +97,89 @@ export function SkillCandidateMenu({
       placement="top-start"
       gap={6}
       matchAnchorWidth
-      className="agent-resource-menu agent-skill-menu"
+      className="agent-resource-menu agent-skill-menu agent-slash-menu"
       role="listbox"
-      style={{ maxHeight: 'min(188px, calc(100vh - 16px))' }}
+      aria-label="命令与 Skill"
+      style={{ maxHeight: 'min(280px, calc(100vh - 16px))' }}
       onRequestClose={onRequestClose}
     >
       {candidates.length === 0 ? (
         <div className="agent-resource-menu-empty">
           <IconSearch size={13} />
-          没有匹配 Skill
+          没有匹配的命令或 Skill
         </div>
       ) : (
-        candidates.map((candidate, index) => (
-          <button
-            key={`${candidate.skillId}@${candidate.version}`}
-            className={`agent-resource-menu-row${index === selectedIndex ? ' selected' : ''}`}
-            role="option"
-            aria-selected={index === selectedIndex}
-            onMouseEnter={() => onActiveIndexChange?.(index)}
-            onMouseDown={(event) => {
-              event.preventDefault()
-              onPick(candidate)
-            }}
-            title={candidate.description}
-          >
-            <IconSparkle size={13} />
-            <span>/{candidate.label}</span>
-            <em>{skillSourceLabel(candidate)}</em>
-          </button>
-        ))
+        candidates.map((candidate, index) => {
+          const group = slashCandidateGroup(candidate)
+          const showHeading = index === 0 || slashCandidateGroup(candidates[index - 1]) !== group
+          const label = candidate.kind === 'skill' ? candidate.skill.label : candidate.command.name
+          const hint = candidate.kind === 'command' ? candidate.command.argumentHint : ''
+          const description =
+            candidate.kind === 'skill' ? candidate.skill.description : candidate.command.description
+          return (
+            <Fragment key={candidate.key}>
+              {showHeading ? (
+                <div className="agent-slash-menu-heading" role="presentation">
+                  {SLASH_CANDIDATE_GROUP_LABELS[group]}
+                </div>
+              ) : null}
+              <button
+                className={`agent-resource-menu-row${index === selectedIndex ? ' selected' : ''}`}
+                role="option"
+                aria-selected={index === selectedIndex}
+                onMouseEnter={() => onActiveIndexChange?.(index)}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  onPick(candidate)
+                }}
+                title={description}
+              >
+                {candidate.kind === 'skill' ? (
+                  <IconSparkle size={13} />
+                ) : (
+                  <IconTerminal size={13} />
+                )}
+                <span>
+                  /{label}
+                  {hint ? <small>{hint}</small> : null}
+                </span>
+                <em>
+                  {candidate.kind === 'skill' ? skillSourceLabel(candidate.skill) : description}
+                </em>
+              </button>
+            </Fragment>
+          )
+        })
       )}
     </FloatingSurface>
+  )
+}
+
+/** 只列 Skill 的旧入口（Workbench 对话视图仍在使用）。 */
+export function SkillCandidateMenu({
+  candidates,
+  onPick,
+  ...rest
+}: {
+  candidates: AgentSkillCandidate[]
+  selectedIndex?: number
+  onActiveIndexChange?: (index: number) => void
+  onPick: (candidate: AgentSkillCandidate) => void
+  anchorRef: RefObject<HTMLElement | null>
+  onRequestClose: () => void
+}): React.ReactElement {
+  return (
+    <SlashCandidateMenu
+      {...rest}
+      candidates={candidates.map((skill) => ({
+        kind: 'skill' as const,
+        key: `skill:${skill.skillId}@${skill.version}`,
+        skill,
+      }))}
+      onPick={(candidate) => {
+        if (candidate.kind === 'skill') onPick(candidate.skill)
+      }}
+    />
   )
 }
 

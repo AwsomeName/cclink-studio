@@ -23,7 +23,8 @@ import { createCompactionRecoveryConversation } from '../../features/agent-conve
 import { agentFailurePresentation } from '../../features/agent-conversations/agent-failure-presentation'
 import {
   buildResourceCandidates,
-  buildSkillCandidates,
+  buildSlashCandidates,
+  type AgentSlashCandidate,
   buildQuickThreadList,
   buildActiveContextChips,
   createConversationRuntimeForWorkspace,
@@ -56,6 +57,13 @@ import {
 } from '../../features/markdown/markdown-navigation'
 import { useAgentRoles } from '../../features/agent-profiles/use-agent-profiles'
 import { useAgentSkills } from '../../features/agent-skills/use-agent-skills'
+import { useAgentNativeCommands } from '../../features/agent-conversations/use-agent-commands'
+import {
+  STUDIO_AGENT_COMMANDS,
+  findStudioCommand,
+  parseLeadingSlashCommand,
+  type StudioAgentCommandId,
+} from '@shared/agent-command'
 import {
   applyAgentRoleToConversation,
   getApplyAgentRoleError,
@@ -154,6 +162,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const focusedTabConversationRef = useRef<string | null>(null)
   const [resourceQuery, setResourceQuery] = useState<string | null>(null)
   const [skillQuery, setSkillQuery] = useState<string | null>(null)
+  /** “/” 出现在输入框开头时才列命令；正文中间的 “/” 只列 Skill。 */
+  const [slashAtStart, setSlashAtStart] = useState(false)
+  const [toolbarMenuRequest, setToolbarMenuRequest] = useState<{
+    menu: 'runtime' | 'permission' | 'context'
+    nonce: number
+  } | null>(null)
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0)
   const [persistedPublishingBinding, setPersistedPublishingBinding] = useState<{
     tabId: string
@@ -384,6 +398,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
     setResourceQuery(match?.[1] === '@' ? match[2] : null)
     setSkillQuery(match?.[1] === '/' ? match[2] : null)
+    setSlashAtStart(match?.[1] === '/' && /^\s*\/[^\s@/]*$/.test(text))
     setMentionSelectedIndex(0)
   }, [])
 
@@ -882,10 +897,114 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       }),
     [activeWorkspaceRef, dataSources, editorFiles, resourceQuery, savedQueries, selectedPath, tabs],
   )
-  const skillCandidates = useMemo(
-    () => buildSkillCandidates(availableSkills, skillQuery ?? ''),
-    [availableSkills, skillQuery],
+  const activeRuntimeKind = (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING)
+    .kind
+  const nativeCommands = useAgentNativeCommands(
+    activeConversationId,
+    activeRuntimeKind,
+    skillQuery !== null && slashAtStart,
   )
+  const skillCandidates = useMemo(
+    () =>
+      buildSlashCandidates({
+        studioCommands: STUDIO_AGENT_COMMANDS,
+        nativeCommands,
+        skills: availableSkills,
+        query: skillQuery ?? '',
+        includeCommands: slashAtStart,
+      }),
+    [availableSkills, nativeCommands, skillQuery, slashAtStart],
+  )
+  const canCompactConversation =
+    activeConversation?.runtimeBinding?.kind === 'claude-code' && Boolean(sessionId) && !loading
+
+  const runStudioCommand = useCallback(
+    (id: StudioAgentCommandId, args: string): void => {
+      switch (id) {
+        case 'new': {
+          createConversation({
+            runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
+            ...(activeConversation?.runtimeBinding
+              ? { runtimeBinding: activeConversation.runtimeBinding }
+              : {}),
+          })
+          requestAnimationFrame(() => inputRef.current?.focus())
+          return
+        }
+        case 'compact':
+          if (!canCompactConversation) {
+            showToast(
+              activeConversation?.runtimeBinding?.kind !== 'claude-code'
+                ? '当前运行环境暂不支持压缩上下文'
+                : loading
+                  ? 'Agent 正在响应中，暂时不能压缩上下文'
+                  : '当前对话还没有可压缩的上下文',
+              'error',
+            )
+            return
+          }
+          void handleCompactContext(args)
+          return
+        case 'model':
+        case 'runtime':
+          setToolbarMenuRequest({ menu: 'runtime', nonce: Date.now() })
+          return
+        case 'permission':
+          setToolbarMenuRequest({ menu: 'permission', nonce: Date.now() })
+          return
+        case 'diagnostics':
+          void handleCopyDiagnostics()
+          return
+      }
+    },
+    [
+      activeConversation?.runtimeBinding,
+      activeWorkspaceRef,
+      canCompactConversation,
+      createConversation,
+      handleCompactContext,
+      handleCopyDiagnostics,
+      loading,
+      showToast,
+    ],
+  )
+
+  const handleSlashPick = useCallback(
+    (candidate: AgentSlashCandidate) => {
+      if (candidate.kind === 'skill') {
+        handleMountSkill(candidate.skill)
+        return
+      }
+      setResourceQuery(null)
+      setSkillQuery(null)
+      setMentionSelectedIndex(0)
+      const rest = stripTrailingMentionToken(input).trim()
+      const studio =
+        candidate.command.source === 'studio' ? findStudioCommand(candidate.command.name) : null
+      if (studio && !studio.argumentHint) {
+        setInput(rest, activeConversationId)
+        runStudioCommand(studio.id, '')
+        return
+      }
+      // 带参数的命令只补全命令名，由用户补参数后回车。
+      setInput(`/${candidate.command.name} ${rest}`.trimEnd() + ' ', activeConversationId)
+      requestAnimationFrame(() => inputRef.current?.focus())
+    },
+    [activeConversationId, handleMountSkill, input, runStudioCommand, setInput],
+  )
+
+  const handleSubmit = useCallback(async () => {
+    const parsed = parseLeadingSlashCommand(input)
+    const studio = parsed ? findStudioCommand(parsed.name) : null
+    if (parsed && studio) {
+      setResourceQuery(null)
+      setSkillQuery(null)
+      setInput('', activeConversationId)
+      runStudioCommand(studio.id, parsed.args)
+      return
+    }
+    await handleSend()
+  }, [activeConversationId, handleSend, input, runStudioCommand, setInput])
   const activeMentionKind =
     resourceQuery !== null ? 'resource' : skillQuery !== null ? 'skill' : null
   const activeMentionCount =
@@ -904,14 +1023,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     if (activeMentionKind === 'skill') {
       const candidate = skillCandidates[mentionSelectedIndex]
       if (!candidate) return false
-      handleMountSkill(candidate)
+      handleSlashPick(candidate)
       return true
     }
     return false
   }, [
     activeMentionKind,
     handleMountResource,
-    handleMountSkill,
+    handleSlashPick,
     mentionSelectedIndex,
     resourceCandidates,
     skillCandidates,
@@ -1216,7 +1335,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
           textareaRef: inputRef,
           value: input,
           onChange: handleInputChange,
-          onSubmit: handleSend,
+          onSubmit: handleSubmit,
           onStop: handleAbort,
           canSubmit,
           submitting: loading || contextCompacting,
@@ -1271,7 +1390,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               items: skillCandidates,
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
-              onPick: handleMountSkill,
+              onPick: handleSlashPick,
               onRequestClose: () => setSkillQuery(null),
             },
             mountedResources: {
@@ -1306,16 +1425,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               loading: loading || contextCompacting,
               contextUsage,
               contextCompaction,
-              canCompact:
-                activeConversation.runtimeBinding?.kind === 'claude-code' &&
-                Boolean(sessionId) &&
-                !loading,
+              canCompact: canCompactConversation,
               onCompactContext: handleCompactContext,
               onPermissionModeChange: handlePermissionModeChange,
               onOpenResourceMenu: () => setResourceQuery(''),
               onOpenSkillMenu: () => setSkillQuery(''),
               onAddImages: (files) => void handleAddImages(files),
               onOpenSettings: handleOpenAgentSettings,
+              menuRequest: toolbarMenuRequest,
             },
           },
         },

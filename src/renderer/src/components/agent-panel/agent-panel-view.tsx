@@ -18,7 +18,7 @@ import type { AgentMessage } from '../../types'
 import type { AgentContextChip } from '../../features/agent-conversations/view-model'
 import type {
   AgentResourceCandidate,
-  AgentSkillCandidate,
+  AgentSlashCandidate,
 } from '../../features/agent-conversations/view-model'
 import type { AgentMountedResource } from '../../types'
 import type { AgentSkillRef } from '@shared/agent-role'
@@ -41,7 +41,7 @@ import {
 import { AgentContextBar } from '../../features/agent-conversations/agent-context-bar'
 import {
   ResourceCandidateMenu,
-  SkillCandidateMenu,
+  SlashCandidateMenu,
 } from '../../features/agent-conversations/context-candidate-menu'
 import { MountedResourceBar } from '../../features/agent-conversations/mounted-resource-bar'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
@@ -180,10 +180,10 @@ export interface AgentPanelComposerEnhancements {
   }
   skillCandidates?: {
     open: boolean
-    items: AgentSkillCandidate[]
+    items: AgentSlashCandidate[]
     selectedIndex: number
     onActiveIndexChange(index: number): void
-    onPick(item: AgentSkillCandidate): void
+    onPick(item: AgentSlashCandidate): void
     onRequestClose(): void
   }
   mountedResources?: {
@@ -973,7 +973,7 @@ export function ComposerFrame({
           />
         ) : null}
         {enhancements?.skillCandidates?.open ? (
-          <SkillCandidateMenu
+          <SlashCandidateMenu
             candidates={enhancements.skillCandidates.items}
             selectedIndex={enhancements.skillCandidates.selectedIndex}
             onActiveIndexChange={enhancements.skillCandidates.onActiveIndexChange}

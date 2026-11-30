@@ -60,6 +60,9 @@ export interface IAgentBackend {
     import('../../../shared/agent-protocol').AgentContextUsageSnapshot | null
   >
 
+  /** 后端原生 “/” 命令目录（ADR 0032）；不支持的后端不实现。 */
+  listNativeCommands?(): Promise<import('../../../shared/agent-command').NativeCommandDescriptor[]>
+
   /** 中止当前响应 */
   abort(): Promise<void>
 

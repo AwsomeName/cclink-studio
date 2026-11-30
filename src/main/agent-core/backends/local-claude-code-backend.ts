@@ -1,4 +1,5 @@
 import { spawnClaudeProcess } from '../runtime/claude-process-launch'
+import type { NativeCommandDescriptor } from '../../../shared/agent-command'
 /**
  * LocalClaudeCodeBackend — 本机 Claude Agent SDK 后端
  *
@@ -63,6 +64,9 @@ const DISALLOWED_TOOL_NAMES = new Set(['browser_new_tab'])
 const INTERNAL_MCP_TOOL_TIMEOUT_MS = 300_000
 const ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS = 120_000
 type AgentQueryOperation = 'message' | 'compact'
+
+const NATIVE_COMMAND_PROBE_TIMEOUT_MS = 30_000
+const nativeCommandCache = new Map<string, Promise<NativeCommandDescriptor[]>>()
 
 export interface McpConfigComposer {
   composeMcpConfig(internalPort: number, sessionToken?: string): Record<string, unknown>
@@ -175,6 +179,69 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
 
   onEvent(handler: AgentEventHandler): void {
     this.eventHandler = handler
+  }
+
+  /**
+   * 原生 “/” 命令目录（ADR 0032）。启动参数与真实回合一致（settingSources 为空、无外部 MCP、
+   * loop Skill 关闭），只读取 SDK 初始化返回的命令表后立即中止，不发模型请求。
+   * 同一运行时配置在进程内只探测一次。
+   */
+  async listNativeCommands(): Promise<NativeCommandDescriptor[]> {
+    if (this.runtimeError) return []
+    const cacheKey = JSON.stringify([this.claudeCodePath ?? '', this.claudeConfigDir])
+    let pending = nativeCommandCache.get(cacheKey)
+    if (!pending) {
+      pending = this.probeNativeCommands().catch((error) => {
+        nativeCommandCache.delete(cacheKey)
+        throw error
+      })
+      nativeCommandCache.set(cacheKey, pending)
+    }
+    return pending
+  }
+
+  private async probeNativeCommands(): Promise<NativeCommandDescriptor[]> {
+    const abortController = new AbortController()
+    const idle = (async function* (): AsyncGenerator<never> {
+      await new Promise<void>((resolve) =>
+        abortController.signal.addEventListener('abort', () => resolve(), { once: true }),
+      )
+    })()
+    const probe = query({
+      prompt: idle,
+      options: {
+        abortController,
+        cwd: tmpdir(),
+        env: this.buildProcessEnv(),
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+        settings: { skillOverrides: { loop: 'off' } },
+        spawnClaudeCodeProcess: (options) =>
+          spawnClaudeProcess(options, (data) => this.rememberStderr(data)),
+        ...(this.claudeCodePath ? { pathToClaudeCodeExecutable: this.claudeCodePath } : {}),
+      },
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const commands = await Promise.race([
+        probe.supportedCommands(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('读取 Claude Code 命令目录超时')),
+            NATIVE_COMMAND_PROBE_TIMEOUT_MS,
+          )
+        }),
+      ])
+      return commands.map((command) => ({
+        name: command.name,
+        description: command.description ?? '',
+        argumentHint: command.argumentHint ?? '',
+      }))
+    } finally {
+      if (timer) clearTimeout(timer)
+      abortController.abort()
+    }
   }
 
   /** 设置操作作用域（下次 sendMessage 生效） */

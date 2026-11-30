@@ -391,6 +391,8 @@ export interface AgentApiContract {
   ): Promise<void>
   listRoles(): Promise<import('./agent-role').AgentRoleSummary[]>
   listSkills(): Promise<import('./agent-skill').AgentSkillSummary[]>
+  /** 当前会话可透传的后端原生 “/” 命令（ADR 0032）。 */
+  listCommands(conversationId?: string): Promise<import('./agent-command').AgentCommandSummary[]>
   closeConversation(conversationId: string): Promise<void>
   getContextUsage(conversationId?: string): Promise<AgentContextUsageSnapshot | null>
   compactConversation(
