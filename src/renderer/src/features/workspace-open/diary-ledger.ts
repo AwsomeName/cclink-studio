@@ -48,9 +48,17 @@ const fieldAliases: Record<string, string> = {
   排便情况: '大便',
 }
 
+/** 「今日体重（早）」→「体重」: 今日/昨日 and a bracketed note around the field name. */
+const headerLine =
+  /^\s*(?:[-*]\s+)?(今日|昨日)?\s*([^：:\s（(]+)\s*(?:[（(][^）)]*[）)])?\s*[：:]\s*(.*)$/
+/** A 体重 mention in running text, up to the end of its clause; 目标/理想体重 is not a weighing. */
+const bodyWeight = /(?<!目标|理想|标准)体重([^，。；;,\n]*)/g
+
 /**
  * Header-line values of one diary, one row per day they describe: 今日 lines describe the diary's
- * own day, 昨日 lines the day before. Only lines before the first `##` section count.
+ * own day, 昨日 lines the day before. Only lines before the first `##` section count, except 体重:
+ * a weight written anywhere else in the diary fills a day the header left without one. In the
+ * body, 昨日/昨天 on the line or a 昨日… section heading make it the day before.
  */
 export function parseDiaryRows(
   content: string,
@@ -58,18 +66,42 @@ export function parseDiaryRows(
   fields: string[],
 ): DiaryLedgerRow[] {
   const rows = new Map<string, DiaryLedgerRow>()
-  for (const line of content.split('\n')) {
-    if (/^##\s/.test(line)) break
-    const match = /^\s*(?:[-*]\s+)?(今日|昨日)?\s*([^：:\s]+)\s*[：:]\s*(.*)$/.exec(line)
-    if (!match) continue
-    const field = fieldAliases[match[2]] ?? match[2]
-    if (!fields.includes(field)) continue
-    const value = match[3].trim()
-    if (!value) continue
-    const date = match[1] === '昨日' ? shiftDate(diaryDate, -1) : diaryDate
+  const put = (date: string, field: string, value: string): void => {
     const row = rows.get(date) ?? { date, source: { kind: 'diary', diaryDate }, cells: {} }
     row.cells[field] = value
     rows.set(date, row)
+  }
+  const bodyWeights: { date: string; value: string }[] = []
+  const yesterday = shiftDate(diaryDate, -1)
+  let inHeader = true
+  let section = ''
+  for (const raw of content.split('\n')) {
+    const line = raw.replace(/\*\*/g, '')
+    if (/^##\s/.test(line)) inHeader = false
+    if (/^#{1,6}\s/.test(line)) section = line
+    const match = inHeader ? headerLine.exec(line) : null
+    const field = match ? (fieldAliases[match[2]] ?? match[2]) : ''
+    if (match && fields.includes(field)) {
+      const value = match[3].trim()
+      if (value) put(match[1] === '昨日' ? yesterday : diaryDate, field, value)
+      continue
+    }
+    if (!fields.includes('体重') || /^#{1,6}\s/.test(line)) continue
+    for (const found of line.matchAll(bodyWeight)) {
+      const value = `体重${found[1]}`.trim()
+      if (parseWeight(value) === null) continue
+      const before = line.slice(0, found.index)
+      const date =
+        /昨日|昨天/.test(before) || (!/今日|今天/.test(before) && /昨日|昨天/.test(section))
+          ? yesterday
+          : diaryDate
+      bodyWeights.push({ date, value })
+      break
+    }
+  }
+  for (const { date, value } of bodyWeights) {
+    const written = rows.get(date)?.cells['体重']
+    if (written === undefined || parseWeight(written) === null) put(date, '体重', value)
   }
   return [...rows.values()]
 }
@@ -192,10 +224,19 @@ export function mergeRows(
 
 /** Kilograms from a 体重 value: its first number, 斤 halved; implausible values are dropped. */
 export function parseWeight(value: string): number | null {
-  const match = /(\d+(?:\.\d+)?)\s*(斤|kg|公斤|千克)?/i.exec(value)
-  if (!match) return null
-  const kg = match[2] === '斤' ? Number(match[1]) / 2 : Number(match[1])
-  return kg >= 30 && kg <= 200 ? Math.round(kg * 10) / 10 : null
+  // Dates and clock times before the weight (12/1 早上 7:30 95.4) are not it.
+  const text = value
+    .replace(/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/g, ' ')
+    .replace(/\d{1,2}\s*[:：]\s*\d{2}/g, ' ')
+    .replace(/\d{1,2}\s*\/\s*\d{1,2}/g, ' ')
+  const pattern = /(\d+(?:\.\d+)?)\s*(斤|kg|公斤|千克|点|时|号|日|月|岁|次|天|分钟|小时|公里|%)?/gi
+  for (const match of text.matchAll(pattern)) {
+    const unit = match[2]?.toLowerCase()
+    if (unit && !['斤', 'kg', '公斤', '千克'].includes(unit)) continue
+    const kg = unit === '斤' ? Number(match[1]) / 2 : Number(match[1])
+    if (kg >= 30 && kg <= 200) return Math.round(kg * 10) / 10
+  }
+  return null
 }
 
 /**

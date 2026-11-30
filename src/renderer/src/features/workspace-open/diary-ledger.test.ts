@@ -56,6 +56,44 @@ describe('diary rows', () => {
     ])
   })
 
+  it('reads header lines with bold markers or a bracketed note', () => {
+    const written = `**今日体重**：95.5\n昨日体重（晚上）：96\n`
+    expect(
+      parseDiaryRows(written, '2026-12-01', healthLedger.fields).map((row) => row.cells),
+    ).toEqual([{ 体重: '95.5' }, { 体重: '96' }])
+  })
+
+  it('takes a weight from the body when the header has none for that day', () => {
+    const written = [
+      '# 2026-12-01 周一',
+      '',
+      '今日体重：',
+      '昨日睡眠：12点睡',
+      '',
+      '## 昨日总结',
+      '',
+      '晚上称了体重 191 斤，目标体重 90kg。',
+      '',
+      '## 今日打卡',
+      '',
+      '- 07:30 早上称体重：95.2kg，比昨天轻了 0.3',
+    ].join('\n')
+    const rows = parseDiaryRows(written, '2026-12-01', healthLedger.fields)
+    const weight = Object.fromEntries(
+      rows.filter((row) => row.cells['体重']).map((row) => [row.date, row.cells['体重']]),
+    )
+    expect(weight).toEqual({ '2026-11-30': '体重 191 斤', '2026-12-01': '体重：95.2kg' })
+    expect(parseWeight(weight['2026-11-30'])).toBe(95.5)
+    expect(parseWeight(weight['2026-12-01'])).toBe(95.2)
+    // A weight written in the header wins; body lines never fill other fields.
+    expect(
+      parseDiaryRows('今日体重：95\n\n## 今日打卡\n\n今日体重 97\n花销：30 元', '2026-12-01', [
+        ...healthLedger.fields,
+        ...financeLedger.fields,
+      ]).map((row) => row.cells),
+    ).toEqual([{ 体重: '95' }])
+  })
+
   it('reads 拉屎情况 / 排便 lines as 大便', () => {
     const written = `今日排便：早上一次\n昨日拉屎情况：两次，正常\n昨日大便：\n`
     expect(parseDiaryRows(written, '2026-11-27', healthLedger.fields)).toEqual([
@@ -137,6 +175,9 @@ describe('chart values', () => {
     expect(parseWeight('141 斤')).toBe(70.5)
     expect(parseWeight('没称')).toBeNull()
     expect(parseWeight('早上 7 点称')).toBeNull()
+    expect(parseWeight('早上7点 95.5kg')).toBe(95.5)
+    expect(parseWeight('12/1 早上 7:30 95.4')).toBe(95.4)
+    expect(parseWeight('减了 3 斤，现在 190 斤')).toBe(95)
   })
 
   it('sums money and ignores dates, times, percentages and other units', () => {
