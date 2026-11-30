@@ -515,7 +515,7 @@ async function main() {
       await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
       'project home missing',
     )
-    assert((await bar.locator('button').count()) === 12, 'navigation entries changed')
+    assert((await bar.locator('button').count()) === 13, 'navigation entries changed')
     assert(
       JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
         JSON.stringify(['工作', '全部工具']),
@@ -526,6 +526,7 @@ async function main() {
       '会话',
       '工具',
       '产品造型',
+      '零件',
       '浏览器',
       '终端',
       '文章发布',
@@ -2915,7 +2916,7 @@ async function main() {
     await page.getByRole('button', { name: '更多浏览器操作', exact: true }).click()
     const zoomInput = page.getByLabel('浏览器缩放百分比')
     await zoomInput.waitFor({ state: 'visible', timeout: 10_000 })
-    const zoomGroup = page.locator('.browser-zoom-group')
+    const zoomGroup = page.getByRole('group', { name: '网页缩放', exact: true })
     const fitZoomGroupBounds = await zoomGroup.boundingBox()
     assert(fitZoomGroupBounds, 'fit zoom controls have no visible bounds')
     const activeBrowserTabId = await page.evaluate(async () => {
@@ -3015,7 +3016,7 @@ async function main() {
         return (
           state?.zoomMode === 'fit' &&
           input?.value === String(Math.round(state.zoomFactor * 100)) &&
-          Boolean(document.querySelector('.browser-zoom-value .zoom-mode-label'))
+          Boolean(document.querySelector('.browser-zoom-summary .zoom-mode-label'))
         )
       },
       undefined,
@@ -3060,7 +3061,7 @@ async function main() {
       { timeout: 10_000 },
     )
     await page
-      .locator('.browser-zoom-value .zoom-mode-label', { hasText: '自动' })
+      .locator('.browser-zoom-summary .zoom-mode-label', { hasText: '自动' })
       .waitFor({ state: 'visible', timeout: 10_000 })
 
     const accountBeforeHistory = await page.evaluate(async (tabId) => {
@@ -3642,7 +3643,8 @@ async function main() {
     )
     assert(await page.locator('.markdown-editor-wrapper').count(), 'markdown editor did not open')
 
-    const recentUrl = `${webFixtureOrigin}/new-tab-recent`
+    // Use a distinct loopback hostname so only the seeded draft can supply this site's login.
+    const recentUrl = `${webFixtureOrigin.replace('127.0.0.1', 'localhost')}/new-tab-recent`
     const seededBrowserTabId = await page.evaluate(async (initialUrl) => {
       const [{ openDefaultBrowserTab }, { useWorkspaceStore }] = await Promise.all([
         import('/src/features/web-resources/open-default-browser-tab.ts'),
@@ -3689,13 +3691,13 @@ async function main() {
       { timeout: 10_000 },
     )
 
-    const activeBrowserTabId = await page.evaluate(async () => {
+    const blankBrowserTabId = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       const state = useTabStore.getState()
       const active = state.tabs.find((tab) => tab.id === state.activeTabId)
       return active?.type === 'browser' ? active.id : null
     })
-    assert(activeBrowserTabId, 'new browser tab did not become active')
+    assert(blankBrowserTabId, 'new browser tab did not become active')
     await waitForAsyncFunction(
       page,
       async () => (await window.cclinkStudio.browser.getActiveViewId()) === null,
@@ -3733,6 +3735,23 @@ async function main() {
     // A bare local address must reach the HTTP fixture through the real address bar.
     await page.locator('.url-input').fill(recentUrl.replace(/^http:\/\//, ''))
     await page.locator('.url-input').press('Enter')
+    const openedTab = await waitForAsyncFunction(
+      page,
+      async ({ blankId, seedId }) => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        const { tabs, activeTabId } = useTabStore.getState()
+        const active = tabs.find((tab) => tab.id === activeTabId)
+        const seed = tabs.find((tab) => tab.id === seedId)
+        if (tabs.some((tab) => tab.id === blankId) || activeTabId === seedId) return null
+        if (!seed?.webResourceDraftRef?.draftId || active?.type !== 'browser') return null
+        return active.webResourceDraftRef?.draftId === seed.webResourceDraftRef.draftId &&
+          active.browserProfile === seed.browserProfile ? activeTabId : null
+      },
+      { blankId: blankBrowserTabId, seedId: seededBrowserTabId },
+      { timeout: 10_000 },
+    )
+    const activeBrowserTabId = await openedTab.jsonValue()
+    await openedTab.dispose()
     await waitForAsyncFunction(
       page,
       async ({ tabId, url }) => {
