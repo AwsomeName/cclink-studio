@@ -335,9 +335,6 @@
       .agent .bubble { background: #2a2a28; border-radius: 8px; padding: 8px 11px; }
       .agent .bubble.me { background: #213448; }
       .notice { font-size: 12px; color: #d8c27a; background: rgba(216,194,122,0.1); border-radius: 6px; padding: 7px 10px; line-height: 1.6; }
-      .care { border: 1px solid #5a4a36; background: #24201b; border-radius: 10px; padding: 16px 18px; color: #e8dccb; line-height: 1.8; font-size: 13.5px; }
-      .care b { color: #fff; }
-      .care .tel { font-size: 15px; color: #fff; margin: 6px 0; }
       .decide { max-width: 1200px; border: 1px solid #4b6a8a; border-radius: 8px; padding: 10px 16px; background: #1b232c; line-height: 1.8; color: #c9d6e2; }
       .decide b { color: #fff; }
 
@@ -567,25 +564,6 @@
       <b>边界：</b>Agent 只提问、帮你对照你自己写的事实，不下结论、不给诊断名、不劝你“想开点”。进行中的会话和普通 Agent 会话一样留在会话列表，但标题不带记录内容。
     </p>
 
-    <h3>记一条或想法记录里出现伤害自己的字眼时</h3>
-    <div class="win" style="min-height: 0">
-      <div class="side"><div class="label">我的空间</div><div class="item"><span class="ico">▦</span>今天</div><div class="item"><span class="ico">✎</span>日记</div><div class="item"><span class="ico">☷</span>科技日报</div><div class="item"><span class="ico">▤</span>计划</div><div class="item"><span class="ico">☰</span>事务</div><div class="item"><span class="ico">◷</span>定时整理</div><div class="item"><span class="ico">$</span>财务</div><div class="item"><span class="ico">♡</span>健康</div><div class="item on"><span class="ico">◐</span>心理</div><div class="item"><span class="ico">⤓</span>导入历史</div><div class="item"><span class="ico">⎇</span>Git</div></div>
-      <div class="main">
-        <div class="care">
-          你刚写下的话里有「<b>不想活了</b>」。<br />
-          如果你现在有伤害自己的念头，请先联系能马上接住你的人：
-          <div class="tel">全国心理援助热线 <b>12356</b>　·　希望 24 热线 <b>400-161-9995</b>　·　紧急情况 <b>120 / 110</b></div>
-          也可以现在就给一个信得过的人打电话。你写的这条已经存好了，不会因为这个提示丢失。
-          <div style="margin-top: 12px; display: flex; gap: 8px">
-            <button class="btn">复制热线号码</button><button class="btn ghost">我现在是安全的，继续</button>
-          </div>
-        </div>
-        <p class="muted" style="margin-top: 12px; line-height: 1.8">
-          在本机按固定词表匹配，不调用 AI、不联网、不上报。每次保存最多弹一次；关掉后这条记录照常显示，不加任何标记。
-        </p>
-      </div>
-    </div>
-
     <h3>产品逻辑</h3>
     <ul class="logic">
       <li><b>入口：</b>我的空间侧栏，「健康」下面加「心理」。页面结构、悬停、明细折叠都沿用健康页。</li>
@@ -602,7 +580,6 @@
       <li><b>常写的情绪词：</b>近 30 天，按原词计数，不合并近义词（「累」和「疲惫」分开算），不判断正面负面。点一个词，下面列出那些天的原文和来源，点来源打开日记或 心理.md。</li>
       <li><b>想法记录：</b>存在 心理.md 的「## 想法记录」一节，一条一个表格行，六格固定。新建时在页面里填，写回文件前和别的写入一样先比对编辑器里有没有未保存修改。</li>
       <li><b>陪我梳理：</b>只有点了按钮才发，而且只发这一条想法记录。用右侧现有的 Agent 面板，带一段固定的角色说明：只提问和对照事实，不诊断、不评价、不替你填「换个角度看」。</li>
-      <li><b>伤害自己的字眼：</b>记一条、想法记录保存时，在本机用固定词表匹配，命中就在页面里显示求助卡片。不拦截保存，不发给 AI，不记日志。</li>
       <li><b>隐私（默认值，待你确认）：</b>
         <ul>
           <li>心理.md 默认写进我的空间的 .gitignore，只在本机。日记开头的两行在日记文件里，会跟着日记进 Git，页面顶部写明这一点。</li>
