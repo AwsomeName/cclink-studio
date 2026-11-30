@@ -16,7 +16,9 @@ const short = (date: string): string => `${Number(date.slice(5, 7))}/${Number(da
 const monthDay = (date: string): string =>
   `${Number(date.slice(5, 7))} 月 ${Number(date.slice(8))} 日`
 const time = (iso?: string): string =>
-  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+  iso
+    ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    : ''
 const seconds = (from?: string, to?: string): string =>
   from && to ? `${Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000))} 秒` : ''
 
@@ -134,9 +136,15 @@ export function TechDailyRunLine({
  * in the same editor as diaries (docs/design/techdaily-2026-11-25/v2, view B). The report is
  * the page; the run is one line at the bottom.
  */
+const AUTO_OFF_TEXT: Record<NonNullable<TechDailyStatus['autoOff']>, string> = {
+  disabled: '每天自动生成已关闭：在 科技日报设置 里勾选“开启科技日报”后，到点自动生成。',
+  'invalid-settings': '科技日报/设置.yaml 有错误，自动生成暂停；打开 科技日报设置 查看。',
+  'not-ready': '自动生成还没开始计时（本机 AI 就绪后开始，约 30 秒内补上今天的）。',
+}
+
 function describeAuto(next: NonNullable<TechDailyStatus['nextAuto']>): string {
   const at = new Date(next.at)
-  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   if (next.trigger === 'catch-up') return `今天的生成时间已过，${time} 自动补生成。`
   const sameDay = at.toDateString() === new Date().toDateString()
   return sameDay
@@ -319,9 +327,11 @@ export function TechDailyDayView({
                   </code>
                   。
                 </p>
-                {status?.nextAuto && (
+                {status && (status.nextAuto || status.autoOff) && (
                   <p className="muted" role="status">
-                    {describeAuto(status.nextAuto)}
+                    {status.nextAuto
+                      ? describeAuto(status.nextAuto)
+                      : AUTO_OFF_TEXT[status.autoOff ?? 'not-ready']}
                   </p>
                 )}
                 {providerHint}

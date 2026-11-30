@@ -208,11 +208,23 @@ describe('TechDailyService automatic generation (ADR 0029)', () => {
   const runFile = (status: string) =>
     JSON.stringify({ day: '2026-11-25', runId: 'x', status, startedAt: '', steps: [] })
 
-  it('is off until tech daily is enabled in a saved settings file', async () => {
+  it('is on by default and off only when 设置.yaml says enabled: false', async () => {
     const { service } = make(async () => [])
+    // No 设置.yaml yet: the defaults generate daily at 06:10.
+    expect(await service.readAutoSchedule()).toEqual({
+      time: '06:10',
+      timezone: 'Asia/Shanghai',
+      catchUp: true,
+    })
+    expect(await service.getStatus({ workspacePath: root })).toMatchObject({ autoOff: 'not-ready' })
+    await mkdir(join(root, '科技日报'))
+    await writeFile(
+      join(root, '科技日报/设置.yaml'),
+      WORDS.replace('enabled: true', 'enabled: false'),
+    )
     expect(await service.readAutoSchedule()).toBeNull()
     expect(await service.autoGenerate('catch-up')).toBe('科技日报未开启')
-    await mkdir(join(root, '科技日报'))
+    expect(await service.getStatus({ workspacePath: root })).toMatchObject({ autoOff: 'disabled' })
     await writeFile(join(root, '科技日报/设置.yaml'), WORDS)
     expect(await service.readAutoSchedule()).toEqual({
       time: '06:10',

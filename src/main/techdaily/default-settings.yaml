@@ -3,7 +3,7 @@
 # 词表照搬 Argus techdaily 的 queries.yaml（2026-11-25 用户提供），键名保持一致，
 # 可以把 Argus 的 queries.yaml 整段粘进来。下面几项是 Studio 新增的开关，也可在
 # “项目设置 · 我的空间 · 科技日报”里改：
-# - enabled：是否开启科技日报
+# - enabled：是否每天自动生成（默认开；关掉后只能手动生成）
 # - search_provider：deepseek（沿用“联网搜索”的 Key）或 searxng（地址只存本机）
 # - keep_undated：网址和搜索结果都没有日期时是否保留（Argus 默认保留）
 # - results_per_query：每个搜索词取前几条
@@ -18,7 +18,7 @@
 # - 领域边界（跨领域重复按网址合并，归首个命中的领域）：
 #   ai_chip=算力芯片 vs chip=制造；embodied=具身浪潮 vs robot=传统机器人；corp=跨领域兜底
 
-enabled: false
+enabled: true
 search_provider: deepseek
 freshness_days: 3
 keep_undated: true

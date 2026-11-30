@@ -121,8 +121,11 @@ const STEP_LABELS: Record<TechDailyStepId, [string, TechDailyStep['actor']]> = {
 
 function nextAutoOf(
   plan: { at: number; trigger: 'scheduled' | 'catch-up' } | null,
-): Pick<TechDailyStatus, 'nextAuto'> {
-  return plan ? { nextAuto: { at: new Date(plan.at).toISOString(), trigger: plan.trigger } } : {}
+  snapshot: { status: string; settings: { enabled: boolean } },
+): Pick<TechDailyStatus, 'nextAuto' | 'autoOff'> {
+  if (plan) return { nextAuto: { at: new Date(plan.at).toISOString(), trigger: plan.trigger } }
+  if (snapshot.status === 'invalid') return { autoOff: 'invalid-settings' }
+  return { autoOff: snapshot.settings.enabled ? 'not-ready' : 'disabled' }
 }
 
 /** Calendar day in a time zone, YYYY-MM-DD. */
@@ -194,7 +197,8 @@ export class TechDailyService {
     const root = this.deps.personalRoot()
     if (!root) return null
     const snapshot = await readTechDailySettings(root)
-    if (snapshot.status !== 'saved' || !snapshot.settings.enabled) return null
+    // No 设置.yaml yet = defaults, which generate daily; an explicit `enabled: false` turns it off.
+    if (snapshot.status === 'invalid' || !snapshot.settings.enabled) return null
     return {
       time: snapshot.settings.generate_at,
       timezone: await this.deps.timezone(root),
@@ -210,7 +214,8 @@ export class TechDailyService {
     const root = this.deps.personalRoot()
     if (!root) return '没有我的空间'
     const snapshot = await readTechDailySettings(root)
-    if (snapshot.status !== 'saved' || !snapshot.settings.enabled) return '科技日报未开启'
+    if (snapshot.status === 'invalid') return '设置.yaml 无效'
+    if (!snapshot.settings.enabled) return '科技日报未开启'
     if (this.collecting) return '已有一轮采集或生成正在进行'
     const day = dayIn(await this.deps.timezone(root), this.now())
     if (await this.reportExists(root, day)) return '今天已有科技日报'
@@ -230,7 +235,8 @@ export class TechDailyService {
 
   async getStatus(input: { workspacePath: string }): Promise<TechDailyStatus> {
     const root = this.root(input.workspacePath)
-    const { settings } = await readTechDailySettings(root)
+    const snapshot = await readTechDailySettings(root)
+    const { settings } = snapshot
     const provider = settings.search_provider
     const readiness = async (id: TechDailyProvider) => {
       const why = await this.unavailableReason(id)
@@ -247,7 +253,7 @@ export class TechDailyService {
       dailyCallLimit: settings.daily_call_limit,
       collecting: this.collecting,
       ...(this.lastCollect ? { lastCollect: this.lastCollect } : {}),
-      ...nextAutoOf(this.deps.nextAuto?.() ?? null),
+      ...nextAutoOf(this.deps.nextAuto?.() ?? null, snapshot),
     }
   }
 

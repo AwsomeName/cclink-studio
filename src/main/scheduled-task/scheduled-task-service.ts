@@ -346,11 +346,14 @@ export class ScheduledTaskService {
     })
   }
 
-  /** Re-reads built-in schedules after their settings changed; never starts a catch-up. */
+  /**
+   * Re-reads built-in schedules after their settings changed. Changing the time never starts a
+   * catch-up; a flow that had no plan (off, or no My Space yet) catches up today when it turns on.
+   */
   async refreshBuiltInFlows(): Promise<void> {
     if (this.runtimeState !== 'ready') return
     await this.enqueue(async () => {
-      await this.planBuiltInFlows(false)
+      await this.planBuiltInFlows('if-unplanned')
       this.armScheduler()
     })
   }
@@ -361,15 +364,31 @@ export class ScheduledTaskService {
     return plan ? { ...plan } : null
   }
 
-  private async planBuiltInFlows(atStartup: boolean, onlyId?: string): Promise<void> {
+  /**
+   * `catchUp`: true at startup; 'if-unplanned' lets only flows without a plan catch up today
+   * (turned on, settings synced in, or My Space ready later than the scheduler).
+   */
+  private async planBuiltInFlows(
+    catchUp: boolean | 'if-unplanned',
+    onlyId?: string,
+    onlyUnplanned = false,
+  ): Promise<void> {
     const timestamp = this.now()
     for (const [id, entry] of this.builtInFlows) {
       if (onlyId && id !== onlyId) continue
+      if (onlyUnplanned && entry.plan) continue
       const schedule = await entry.flow.readSchedule().catch((error) => {
         console.warn(`[ScheduledTaskService] 内置流程 ${id} 读取时间表失败:`, error)
         return null
       })
-      entry.plan = schedule ? planBuiltInDailyFlow(schedule, timestamp, atStartup) : null
+      // A pending catch-up survives a refresh (e.g. saving settings within its 30 s delay).
+      const allowCatchUp =
+        catchUp === 'if-unplanned'
+          ? entry.plan === null || entry.plan.trigger === 'catch-up'
+          : catchUp
+      const previous = entry.plan
+      entry.plan = schedule ? planBuiltInDailyFlow(schedule, timestamp, allowCatchUp) : null
+      if (onlyUnplanned && previous === entry.plan) continue
       console.log(
         `[ScheduledTaskService] 内置流程 ${id} 排期:`,
         entry.plan
@@ -380,13 +399,15 @@ export class ScheduledTaskService {
   }
 
   private async runDueBuiltInFlows(): Promise<void> {
+    // Unplanned flows are re-read on every wake: settings may arrive by sync or be edited by hand.
+    await this.planBuiltInFlows('if-unplanned', undefined, true)
     const timestamp = this.now()
     for (const [id, entry] of this.builtInFlows) {
       const plan = entry.plan
       if (!plan || plan.dueAt > timestamp) continue
       entry.plan = null
       const schedule = await entry.flow.readSchedule().catch(() => null)
-      if (!schedule) continue
+      if (!schedule) continue // stays unplanned; the next wake re-reads it
       const firing = resolveDueBuiltInFlow(plan, schedule, timestamp)
       if (firing) {
         console.log(
@@ -969,11 +990,13 @@ export class ScheduledTaskService {
       .map((entry) => entry.plan?.dueAt ?? null)
       .filter((dueAt): dueAt is number => dueAt !== null)
     const earliest = [nextRunAt, ...builtInDue].filter((dueAt): dueAt is number => dueAt !== null)
-    if (earliest.length === 0) return
-    const dueAt = Math.min(...earliest)
+    // Registered built-in flows wake at least every 5 minutes: sleep stalls timers, and an
+    // unplanned flow re-reads its settings then.
+    const watching = this.builtInFlows.size > 0
+    if (earliest.length === 0 && !watching) return
+    const dueAt = earliest.length > 0 ? Math.min(...earliest) : this.now() + BUILT_IN_MAX_TIMER_MS
     this.timerDueAt = dueAt
-    // Built-in flows re-check the wall clock at least every 5 minutes (sleep stalls timers).
-    const cap = builtInDue.length > 0 ? BUILT_IN_MAX_TIMER_MS : 2_147_000_000
+    const cap = watching ? BUILT_IN_MAX_TIMER_MS : 2_147_000_000
     const delay = Math.max(0, Math.min(dueAt - this.now(), cap))
     this.schedulerTimer = setTimeout(() => {
       this.schedulerTimer = null

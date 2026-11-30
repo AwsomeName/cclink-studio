@@ -45,7 +45,8 @@ export type TechDailyDomain = z.infer<typeof techDailyDomainSchema>
  */
 export const techDailySettingsSchema = z
   .object({
-    enabled: z.boolean().default(false),
+    /** Daily automatic generation (manual generation ignores it). On by default. */
+    enabled: z.boolean().default(true),
     search_provider: z.enum(techDailyProviders).default('deepseek'),
     freshness_days: z.number().int().min(1).max(14).default(3),
     keep_undated: z.boolean().default(true),
@@ -237,6 +238,8 @@ export interface TechDailyStatus {
   lastCollect?: TechDailyCollectResult
   /** Next automatic generation planned by the scheduler; absent when off or not ready. */
   nextAuto?: { at: string; trigger: TechDailyRunTrigger }
+  /** Why nothing is planned, when `nextAuto` is absent. */
+  autoOff?: 'disabled' | 'invalid-settings' | 'not-ready'
 }
 
 export const techDailyWorkspaceInputSchema = z

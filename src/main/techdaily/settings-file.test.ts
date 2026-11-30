@@ -49,7 +49,7 @@ describe('default settings', () => {
     expect(settings.domains.find((d) => d.id === 'corp')!.match).toContain('英伟达')
     expect(settings.taste?.blacklist_brands).toEqual(['华为', '昇腾', '鸿蒙'])
     expect(settings).toMatchObject({
-      enabled: false,
+      enabled: true,
       search_provider: 'deepseek',
       keep_undated: true,
     })
@@ -69,7 +69,7 @@ taste:
   preferences: |
     - 只要产品
 `
-    expect(parseTechDailySettings(argus)).toMatchObject({ enabled: false, daily_call_limit: 80 })
+    expect(parseTechDailySettings(argus)).toMatchObject({ enabled: true, daily_call_limit: 80 })
   })
 
   it('reports the YAML line and schema path', () => {

@@ -488,6 +488,7 @@ export class WorkspaceStateService {
   private fixedSpaceQueue: Promise<unknown> = Promise.resolve()
   private readonly workspaceQueues = new Map<string, Promise<unknown>>()
   private readonly pendingOperations = new Set<Promise<unknown>>()
+  private readonly fixedSpacesListeners = new Set<() => void>()
 
   constructor() {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
@@ -680,6 +681,12 @@ export class WorkspaceStateService {
     )
   }
 
+  /** Called after My Space / My Company bindings were committed. */
+  onFixedSpacesChanged(listener: () => void): () => void {
+    this.fixedSpacesListeners.add(listener)
+    return () => this.fixedSpacesListeners.delete(listener)
+  }
+
   private fixedOperation<T>(task: () => Promise<T>): Promise<T> {
     const operation = this.fixedSpaceQueue.then(task)
     this.fixedSpaceQueue = operation.catch(() => {})
@@ -695,6 +702,13 @@ export class WorkspaceStateService {
         this.state.fixedSpaces = next
       })
     await this.saveQueue
+    for (const listener of this.fixedSpacesListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[WorkspaceState] 固定空间变更通知失败:', error)
+      }
+    }
     return this.getFixedSpaces()
   }
 

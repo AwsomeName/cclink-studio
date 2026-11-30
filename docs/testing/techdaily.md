@@ -90,4 +90,40 @@ GitHub 与 arXiv 为真实公开接口（各取到 3 条）。截图：
 
 “变化”列首次运行都是“—”或空：名次变化要第二天再生成才有对比。
 
-未验证：真实 SearXNG、榜单观察区（未实现）、热点补采、线索去重、跨天去重的实际效果、定时生成。
+未验证：真实 SearXNG、榜单观察区（未实现）、热点补采、线索去重、跨天去重的实际效果（定时生成见下节）。
+
+## 2026-11-30 默认每天自动生成与补生成（真实 Electron，ADR 0029）
+
+```bash
+pnpm exec electron-vite build --outDir .cache/techdaily-build
+DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-auto-smoke.mjs
+```
+
+隔离 profile、全新我的空间、SearXNG 用本机替身；结果 `RESULT PASS (report)`（18:04–18:10）。
+
+| 步骤         | 实际结果                                                                                                                                                                                |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 默认开启   | 不碰任何设置（没有 `设置.yaml`），绑定我的空间后当天页显示“今天的生成时间已过，HH:MM 自动补生成。”，约 30 秒后自动开始（`trigger: catch-up`）；没配搜索服务时如实失败为“联网搜索未启用” |
+| 1 设置       | 项目设置“什么时候生成”改为两分钟后并保存：`设置.yaml` 写入 `generate_at`、`catch_up: true`，页面显示“下一次：今天 HH:MM”                                                                |
+| 2 到点       | 不点任何按钮，到点当天页执行条显示“定时 · 正在生成”；用户点“停止” → `stopped`                                                                                                           |
+| 3 重启       | 当天已停止：重启后 45 秒内不再自动生成                                                                                                                                                  |
+| 4 补生成     | 删掉当天记录后重启：先显示“今天的生成时间已过，HH:MM 自动补生成。”，约 30 秒后“补生成 · 正在生成”，本机 Codex 真实成稿，日历当天出现日报                                                |
+| 5 已有日报   | 重启后不再生成                                                                                                                                                                          |
+| 6 关闭补生成 | `catch_up: false` 后重启：不生成，页面显示“下一次自动生成：M/D HH:MM。”                                                                                                                 |
+
+截图：[A0 默认开启](../design/techdaily-2026-11-25/acceptance/A0-auto-default-on.png)、
+[A1 设置](../design/techdaily-2026-11-25/acceptance/A1-auto-settings.png)、
+[A2 到点自动开始](../design/techdaily-2026-11-25/acceptance/A2-auto-scheduled.png)、
+[A3 待补生成](../design/techdaily-2026-11-25/acceptance/A3-auto-catch-up-pending.png)、
+[A4 补生成中](../design/techdaily-2026-11-25/acceptance/A4-auto-catch-up-running.png)、
+[A5 补生成结果](../design/techdaily-2026-11-25/acceptance/A5-auto-catch-up-outcome.png)、
+[A6 补生成关闭](../design/techdaily-2026-11-25/acceptance/A6-auto-catch-up-off.png)。
+
+验收中发现并修复：
+
+- 自动生成原先默认关闭，而手动生成不看开关——手动生成过的用户到点也从不自动生成（用户 11/28、11/30 两次撞上）。改为默认开启，只有 `enabled: false` 才关。
+- 启动时还没有我的空间（或设置随同步晚到）时排期为空且永不重读；改为绑定我的空间立即重排、每 5 分钟重读。
+- Electron 默认 en-US 区域，时间显示成“05:50 PM”；科技日报页面统一 24 小时制。
+- 一次压测中补生成的本机 AI 成稿超时（“Agent 生成超时”），如实记为失败；下次重启或到点会重试。
+
+未验证：电脑睡眠跨过设定时间后唤醒的真实表现（单测覆盖）；多设备同时开启时的重复生成。

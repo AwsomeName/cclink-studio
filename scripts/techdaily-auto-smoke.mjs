@@ -1,4 +1,5 @@
 // Real Electron, ADR 0029: tech daily starts by itself.
+// 0. Fresh My Space, nothing configured: on by default, today's catch-up starts ~30 s later.
 // 1. 项目设置 · 科技日报 · 什么时候生成 → saved into 设置.yaml; the page shows the next time.
 // 2. Studio open at that time → today's page shows “定时 · 正在生成” (then stopped by the user).
 // 3. Restart with today stopped → no automatic run.
@@ -71,6 +72,24 @@ const expectNoNewRun = async (previousRunId) => {
 try {
   let page = await s.launch()
   const space = await firstUse(s)
+
+  // 0. Default on: no 设置.yaml, no click; today's time (06:10) has passed → catch-up.
+  let view = await openToday(page)
+  await view.getByText(/今天的生成时间已过，.* 自动补生成。/).waitFor({ timeout: 20_000 })
+  await view
+    .getByLabel('执行详情')
+    .getByText('补生成 · ', { exact: false })
+    .waitFor({ timeout: 60_000 })
+  assert.equal((await readRunFile())?.trigger, 'catch-up')
+  await page.screenshot({ path: join(shots, 'A0-auto-default-on.png') })
+  for (let i = 0; i < 84 && (await readRunFile())?.status === 'running'; i++)
+    await new Promise((r) => setTimeout(r, 5_000))
+  const first = await readRunFile()
+  step(
+    `default on: fresh My Space caught up today by itself (${first.status} ${first.error ?? ''})`,
+  )
+  if (first.status === 'completed' || first.status === 'empty')
+    await rm(reportPath(space), { force: true })
   await page.evaluate(async (base) => {
     const saved = await window.cclinkStudio.techDaily.saveSearxng({
       baseUrl: base,
@@ -102,28 +121,35 @@ try {
   step(`settings: 每天 ${at} + 补生成 saved to 设置.yaml; page shows 下一次：今天 ${at}`)
 
   // 2. Studio stays open: the run starts at that time by itself.
-  let view = await openToday(page)
+  if (['completed', 'empty'].includes(first.status)) await rm(runPath())
+  view = await openToday(page)
   await view.getByText(`今天 ${at} 自动生成。`).waitFor()
   const line = view.getByLabel('执行详情')
   await line.getByText('定时 · 正在生成').waitFor({ timeout: 200_000 })
   assert.equal((await readRunFile())?.trigger, 'scheduled')
   await page.screenshot({ path: join(shots, 'A2-auto-scheduled.png') })
   step(`at ${at} today's page shows 定时 · 正在生成 without any click`)
-  await view.getByRole('button', { name: '停止' }).click()
-  await line.getByText(/已停止/).waitFor({ timeout: 60_000 })
+  // With a 3-search limit the run may finish (short report) before the click lands.
+  await view
+    .getByRole('button', { name: '停止' })
+    .click({ timeout: 5_000 })
+    .catch(() => undefined)
+  for (let i = 0; i < 60 && (await readRunFile())?.status === 'running'; i++)
+    await new Promise((r) => setTimeout(r, 1_000))
   const stopped = await readRunFile()
-  assert.equal(stopped.status, 'stopped')
-  step('user stops the scheduled run')
+  assert(['stopped', 'empty', 'completed'].includes(stopped.status), stopped.status)
+  step(`scheduled run ended: ${stopped.status}`)
 
-  // 3. Restart: stopped today → nothing starts.
+  // 3. Restart: today stopped or done → nothing starts.
   await s.close()
   page = await s.launch()
   await expectNoNewRun(stopped.runId)
-  step('restart after a stopped run: no automatic run')
+  step(`restart after a ${stopped.status} run: no automatic run`)
 
   // 4. Restart with nothing today and the time passed → catch-up.
   await s.close()
   await rm(runPath())
+  await rm(reportPath(space), { force: true })
   page = await s.launch()
   view = await openToday(page)
   await view.getByText(/今天的生成时间已过，.* 自动补生成。/).waitFor({ timeout: 20_000 })
@@ -151,7 +177,10 @@ try {
 
   // 5. Restart with today's report present → nothing starts.
   await s.close()
-  if (outcome === 'failed') await writeFile(reportPath(space), '# 科技日报（另一台电脑同步来的）\n')
+  if (outcome === 'failed') {
+    await mkdir(join(reportPath(space), '..'), { recursive: true })
+    await writeFile(reportPath(space), '# 科技日报（另一台电脑同步来的）\n')
+  }
   page = await s.launch()
   await expectNoNewRun(finished.runId)
   step('restart with today’s report present: no automatic run')

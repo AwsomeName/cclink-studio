@@ -421,6 +421,10 @@ export async function bootstrapMainProcessServices(
         )
       },
     })
+    // My Space bound after the scheduler started: plan (and catch up) without waiting 5 minutes.
+    runtime.workspaceStateService?.onFixedSpacesChanged(() => {
+      void runtime.scheduledTaskService?.refreshBuiltInFlows()
+    })
     registerTechDailyIpc(() => runtime.techDailyService, runtime.trustedRendererGuard)
     console.log('[CCLink Studio] 科技日报 IPC 已注册')
   } catch (error) {

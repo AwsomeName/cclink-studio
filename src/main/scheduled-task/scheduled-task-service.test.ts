@@ -1080,7 +1080,7 @@ describe('ScheduledTaskService built-in daily flows (ADR 0029)', () => {
       expect(service.getBuiltInFlowPlan('techdaily')).toBeNull()
       schedule = { time: '23:30', timezone: 'Asia/Shanghai', catchUp: true }
       await service.refreshBuiltInFlows()
-      // A settings change never starts a catch-up; it plans today's 23:30.
+      // Turned on before today's 23:30: plans it (nothing to catch up yet).
       expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
         trigger: 'scheduled',
         dueAt: Date.parse('2026-11-28T15:30:00.000Z'),
@@ -1088,6 +1088,40 @@ describe('ScheduledTaskService built-in daily flows (ADR 0029)', () => {
       now += 8 * 60_000
       await vi.advanceTimersByTimeAsync(8 * 60_000)
       await vi.waitFor(() => expect(trigger).toHaveBeenCalledWith('scheduled', now))
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+
+  it('picks up a flow that turns on later by itself and catches up today', async () => {
+    vi.useFakeTimers()
+    // 17:36 Shanghai: settings arrive by sync (or My Space appears) after the scheduler started.
+    let now = Date.parse('2026-11-30T09:36:00.000Z')
+    vi.setSystemTime(now)
+    let schedule: { time: string; timezone: string; catchUp: boolean } | null = null
+    const trigger = vi.fn(async () => {})
+    const service = createService(undefined, () => now)
+    await service.load()
+    service.registerBuiltInFlow({ id: 'techdaily', readSchedule: async () => schedule, trigger })
+    await service.startRuntime({} as never)
+    try {
+      expect(service.getBuiltInFlowPlan('techdaily')).toBeNull()
+      schedule = { time: '06:10', timezone: 'Asia/Shanghai', catchUp: true }
+      now += 5 * 60_000
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({ trigger: 'catch-up' })
+      now += 30_000
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(() =>
+        expect(trigger).toHaveBeenCalledWith('catch-up', Date.parse('2026-11-29T22:10:00.000Z')),
+      )
+      // Moving the time of a planned flow never starts another catch-up.
+      schedule = { time: '07:00', timezone: 'Asia/Shanghai', catchUp: true }
+      await service.refreshBuiltInFlows()
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
+        trigger: 'scheduled',
+        dueAt: Date.parse('2026-11-30T23:00:00.000Z'),
+      })
     } finally {
       await service.stopRuntime()
     }

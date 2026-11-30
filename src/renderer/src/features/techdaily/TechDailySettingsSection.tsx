@@ -42,7 +42,7 @@ function optionsOf(snapshot: TechDailySettingsSnapshot): TechDailyOptions {
 function describeNextAuto(next: NonNullable<TechDailyStatus['nextAuto']>): string {
   const at = new Date(next.at)
   const sameDay = at.toDateString() === new Date().toDateString()
-  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const when = sameDay ? `今天 ${time}` : `${at.getMonth() + 1}/${at.getDate()} ${time}`
   return next.trigger === 'catch-up' ? `${when} 补生成今天的` : `下一次：${when}`
 }
@@ -374,7 +374,7 @@ export function TechDailySettingsSection({
         <small>
           开启科技日报后到点自动生成，当天已有日报就不再生成；补生成在打开 Studio 约 30
           秒后开始，只补当天。计时由“定时整理”统一负责，执行详情在科技日报当天页面查看。
-          {snapshot.status === 'saved' && snapshot.settings.enabled
+          {snapshot.status !== 'invalid' && snapshot.settings.enabled
             ? status?.nextAuto
               ? ` ${describeNextAuto(status.nextAuto)}。`
               : ' 自动生成尚未就绪（本机 Agent 启动后开始计时）。'
