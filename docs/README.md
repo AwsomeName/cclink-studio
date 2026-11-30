@@ -36,6 +36,8 @@
   双版本更新/能力插件边界，以及当前启动降级、同 owner 重试与单向模块依赖。
 - `docs/features/npm-updatable-capability-inventory.md`：当前 npm 只用于固定 Runtime 下载的事实清单、暂停项与必须走完整 App 更新的边界。
 - `docs/features/eyewear-step-ai-editing.md`：眼镜 STEP 外壳 AI 加宽/加长的最小闭环；复用 Claude Code、现有查看器与 FreeCAD，只新增计划与修改两个工具、结果回显和基本核验。
+- `docs/features/work-modes.md`：三种工作模式（短工作、长任务、长期任务）与任务文件 `.wkmd` / `.ltmd` 的整体方案草案；任务树、文档视图、新建、文件格式、运行规则与状态边界，待确认、未实现。
+- `docs/features/work-tab.md`：工作 Tab 整体方案；工作件 + 专用界面 + 绑定的 Agent，模式登记表、管家与进度、`工作.json` 目录约束、会话绑定和统一入口；ADR 0034，尚未实现。
 - `docs/features/part-design-tab.md`：零件设计 Tab 产品定稿；一个目录即一件零件，Tab 负责显示文件、提供界面并连接 Agent，第一版只做零件的外形与结构阶段，尚未实现。
 - `docs/features/part-design-tab-development-plan.md`：零件设计 Tab 第一版开发计划；按认出版本、接着改、出结构和入口三个纵向切片推进，尚未开工。
 - `docs/features/eyewear-step-ai-editing-development-plan.md`：收缩后的眼镜 STEP AI 修改 P0、E0、M1 最小开发计划；其余能力全部后移且不排期。

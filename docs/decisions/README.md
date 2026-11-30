@@ -79,3 +79,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0030-curated-acp-runtimes-agy.md`：accepted；ACP 运行时只来自经本机验证的固定档案，首个为 Antigravity CLI（agy）：只用于 Owner 纯文本步骤，在 Studio 自建的空工作区运行，任何工具调用即停止本轮、权限请求一律拒绝；ADR 0028 的停用只针对 codex-acp。
 - `0031-built-in-proxy-core-mihomo.md`：accepted；设置“网络与代理”新增内置 mihomo 内核模式：内核按固定哈希从官方 Release 按需安装，只监听回环、只代理 Studio 自己；订阅存本地凭证文件；内核故障时 Studio 走代理的请求明确失败，不静默直连；只支持用户自带订阅，不提供节点。
 - `0032-agent-slash-commands-native-passthrough.md`：accepted；Agent 输入框 “/” 分 Studio 命令、后端原生命令、Skill 三组：Claude Code 用 SDK 命令目录原样透传，Codex 只开放本机实测过的方法映射；会改会话、模型、权限、账号的原生命令一律不透传；项目来源命令首次执行需确认。
+- `0034-work-tab-binds-agent.md`：proposed；Tab 分普通 Tab 与工作 Tab：工作 Tab = 工作件 + 专用界面 + 绑定的 Agent，激活时接管侧栏、中间和右侧 Agent；工作件历史交给 Git；工作模式由主进程固定登记表定义，每种模式一个管家拥有进度，目录型工作件统一用 `工作.json`，会话按工作编号存本机，Agent 写入只限本工作件，跨模式只读；修订 11-18 定稿“会话不归模式独占”，原“工作模式／工作版面”改称“版面”。
