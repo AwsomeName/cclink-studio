@@ -36,7 +36,7 @@ function harness() {
     compactConversation: vi.fn().mockResolvedValue({ success: true }),
   }
   const createController = (conversationId: string) =>
-    createConversationRunController({ conversationId, agentApi: api, getTabs: () => [] })
+    createConversationRunController({ conversationId, agentApi: api })
   dispose = installConversationMessageQueue(createController)
   return { api, controller: createController(id) }
 }

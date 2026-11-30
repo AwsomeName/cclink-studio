@@ -163,7 +163,6 @@ export async function dispatchDecision(
         throw Error('这条决策的 Owner 会话还在运行，请等它结束。')
       const result = await createConversationRunController({
         conversationId: decision.conversationId,
-        getTabs: () => [],
       }).send(buildDecisionPrompt(started.decision, ticket, materials))
       if (result.status !== 'accepted' || !result.runId)
         throw Error(

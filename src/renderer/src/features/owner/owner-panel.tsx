@@ -51,7 +51,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
     setSending(true)
     try {
       const id = ensureSession(a, 'main'),
-        r = await controller({ conversationId: id, getTabs: () => [] }).send(
+        r = await controller({ conversationId: id }).send(
           '你是这件事务的 Owner。回答用户的问题；不要声称已执行看板上未发生的动作。事务事实：' +
             JSON.stringify({
               title: a.title,

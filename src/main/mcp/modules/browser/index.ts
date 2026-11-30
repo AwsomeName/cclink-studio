@@ -57,6 +57,22 @@ export const BROWSER_REOBSERVATION_ACTIONS = new Set([
   'frameContent',
 ])
 
+/**
+ * 未保存登录草稿上允许 Agent 执行的观察类动作：只读取或滚动当前页面，不提交、不跳转、
+ * 不读写 Cookie/网络/控制台日志，也不会为草稿建立可放行后续写动作的 BrowserTask。
+ */
+export const DRAFT_PROFILE_OBSERVATION_ACTIONS = new Set([
+  'screenshot',
+  'extract',
+  'title',
+  'inputValue',
+  'waitForSelector',
+  'frameContent',
+  'listFrames',
+  'getTabInfo',
+  'scroll',
+])
+
 class BrowserAutomationUnavailableError extends Error {
   readonly code = 'browser_automation_unavailable'
 
@@ -762,7 +778,7 @@ export class BrowserToolModule implements ToolModule {
     }
     if (visibleTabId) {
       if (actionType !== 'listTabs') {
-        this.ensureAgentBrowserTask(visibleTabId, toolName, context)
+        this.ensureAgentBrowserTask(visibleTabId, toolName, actionType, context)
       }
       try {
         await this.playwrightBridge.ensureConnected?.('tool_preflight')
@@ -1288,6 +1304,7 @@ export class BrowserToolModule implements ToolModule {
   private ensureAgentBrowserTask(
     tabId: string,
     toolName: string,
+    actionType: string,
     context?: ToolExecutionContext,
   ): void {
     const conversationId = context?.conversationId
@@ -1299,7 +1316,13 @@ export class BrowserToolModule implements ToolModule {
       throw new Error('网站与账号服务不可用，无法验证当前隔离登录环境，已拒绝 Agent 操作')
     }
     if (this.webResourceService?.isDraftProfile(profileId)) {
-      throw new Error('当前 Tab 是尚未保存的登录草稿，不能交给 Agent 操作')
+      // 未命名登录环境不能被 Agent 改写；但读取用户正在看的页面不改变网站状态，允许且不建 Task，
+      // 这样后续写动作仍会回到本检查而不是被已有 Task 放行。
+      if (DRAFT_PROFILE_OBSERVATION_ACTIONS.has(actionType)) return
+      throw new Error(
+        '当前 Tab 是尚未保存的登录环境：Agent 可以截图、读取和滚动页面，但不能点击、输入或跳转。' +
+          '如需 Agent 操作，请让用户在浏览器顶部点击“保存账号”后重试；读取页面不需要保存。',
+      )
     }
     if (this.webResourceService?.resolveAccountIdByProfile(profileId)) {
       throw new Error(

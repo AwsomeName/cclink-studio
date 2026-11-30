@@ -1123,7 +1123,18 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     )
     await expect(
       draftModule.execute('browser_navigate', { url: 'https://example.com/' }, context),
-    ).rejects.toThrow('尚未保存的登录草稿')
+    ).rejects.toThrow('尚未保存的登录环境')
+    expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
+
+    // 读取用户正在看的草稿页面不改写网站状态：不被草稿边界拒绝，也不建立会放行写动作的 Task。
+    const observationError = await draftModule
+      .execute('browser_screenshot', {}, context)
+      .then(
+        () => null,
+        (error: unknown) => error,
+      )
+    expect(String((observationError as Error | null)?.message ?? '')).not.toContain('登录环境')
+    expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
 
     const unavailableModule = new BrowserToolModule(
       mockBridge,

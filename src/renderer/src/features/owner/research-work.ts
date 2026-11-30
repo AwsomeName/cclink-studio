@@ -138,7 +138,7 @@ async function sendRun(a: Affair, mode: string, task: string, question: boolean)
       if (!order || order.kind === 'deliver') throw Error('缺少待执行的委托')
       order.workerTicket = ticket
     })
-  const res = await controller({ conversationId: id, getTabs: () => [] }).send(
+  const res = await controller({ conversationId: id }).send(
     task +
       '\n只输出 JSON 对象，附上顶层字段 ticket="' +
       ticket +

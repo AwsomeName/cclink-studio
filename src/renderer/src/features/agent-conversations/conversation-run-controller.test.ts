@@ -113,7 +113,6 @@ function createHarness(conversation = createConversation()) {
   const controller = createConversationRunController({
     conversationId: 'agent-1',
     getStore: () => store,
-    getTabs: () => [],
     agentApi,
   })
   return { store, agentApi, controller }
@@ -146,8 +145,9 @@ describe('conversation-run-controller', () => {
       cancelImageImport('local:agent-1')
     }
   })
-  it('未保存的登录草稿被挂载时在启动 Agent 前给出明确保存指引', async () => {
+  it('挂载未保存登录环境的浏览器 Tab 时仍可启动 Agent，由工具层只放开读取', async () => {
     const conversation = createConversation({
+      scope: { kind: 'browser', instanceId: 'draft-tab' },
       mountedResources: [
         {
           id: 'browser:draft-tab',
@@ -157,58 +157,11 @@ describe('conversation-run-controller', () => {
         },
       ],
     })
-    const { store, agentApi } = createHarness(conversation)
-    const controller = createConversationRunController({
-      conversationId: 'agent-1',
-      getStore: () => store,
-      getTabs: () => [
-        {
-          id: 'draft-tab',
-          type: 'browser',
-          title: '百度登录',
-          icon: 'G',
-          webResourceDraftRef: { draftId: 'draft-baidu' },
-        },
-      ],
-      agentApi,
-    })
+    const { store, agentApi, controller } = createHarness(conversation)
 
-    await expect(controller.send('打开百度站长')).resolves.toMatchObject({
-      status: 'failed',
-      error: expect.stringContaining('保存账号'),
-    })
-    expect(store.addSystemMessage).toHaveBeenCalledWith(
-      expect.stringContaining('Agent 不能操作'),
-      'agent-1',
-    )
-    expect(store.setInput).not.toHaveBeenCalled()
-    expect(store.addUserMessage).not.toHaveBeenCalled()
-    expect(store.beginRun).not.toHaveBeenCalled()
-    expect(agentApi.sendMessage).not.toHaveBeenCalled()
-  })
-
-  it('浏览器 scope 指向未保存登录草稿时同样拒绝启动 Agent', async () => {
-    const conversation = createConversation({
-      scope: { kind: 'browser', instanceId: 'draft-tab' },
-    })
-    const { store, agentApi } = createHarness(conversation)
-    const controller = createConversationRunController({
-      conversationId: 'agent-1',
-      getStore: () => store,
-      getTabs: () => [
-        {
-          id: 'draft-tab',
-          type: 'browser',
-          title: '百度登录',
-          icon: 'G',
-          webResourceDraftRef: { draftId: 'draft-baidu' },
-        },
-      ],
-      agentApi,
-    })
-
-    await expect(controller.send('继续操作')).resolves.toMatchObject({ status: 'failed' })
-    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+    await expect(controller.send('看看当前页面')).resolves.toMatchObject({ status: 'accepted' })
+    expect(store.addSystemMessage).not.toHaveBeenCalled()
+    expect(agentApi.sendMessage).toHaveBeenCalled()
   })
 
   it('发送消息时原子写入投影、启动 run 并调用后端', async () => {

@@ -15,8 +15,6 @@ import {
   type AgentRunTerminalReason,
 } from '../../stores/agent-store'
 import { buildAgentSendPayload, transientMessageResources } from './payload'
-import { useTabStore } from '../../stores/tab-store'
-import type { Tab } from '../../types'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { followUpUnavailableReason } from './follow-up-actions'
 
@@ -102,7 +100,6 @@ interface ConversationRunStore {
 interface ConversationRunControllerOptions {
   conversationId: string
   getStore?: () => ConversationRunStore
-  getTabs?: () => Tab[]
   agentApi?: ConversationRunAgentApi
 }
 
@@ -132,7 +129,6 @@ export function isConversationSendPending(conversationId: string): boolean {
 export function createConversationRunController({
   conversationId,
   getStore = useAgentStore.getState,
-  getTabs = () => useTabStore.getState().tabs,
   agentApi = getDefaultAgentApi(),
 }: ConversationRunControllerOptions): ConversationRunController {
   const send = async (
@@ -201,15 +197,6 @@ export function createConversationRunController({
           ? '图片附件需重新添加，请移回输入框编辑后重新排队'
           : '角色、技能、操作目标或运行环境已变化，请移回输入框确认后重新排队',
       }
-    }
-
-    const draftTab = findMountedLoginDraft(conversation, getTabs())
-    if (draftTab) {
-      const error =
-        `“${draftTab.title || '当前浏览器'}”还是未保存的登录草稿，Agent 不能操作。` +
-        '请先在浏览器顶部点击“保存账号”，保存后再发送。'
-      store.addSystemMessage(error, conversationId)
-      return { status: 'failed', error }
     }
 
     if (!queued && !textOnly) store.setInput('', conversationId)
@@ -453,22 +440,4 @@ export function createConversationRunController({
       }
     },
   }
-}
-
-function findMountedLoginDraft(conversation: AgentConversationState, tabs: Tab[]): Tab | null {
-  const browserTabIds = new Set<string>()
-  if (conversation.scope.kind === 'browser') {
-    browserTabIds.add(conversation.scope.instanceId)
-  }
-  for (const resource of conversation.mountedResources) {
-    if ((resource.kind === 'browser' || resource.ref.type === 'browser') && resource.ref.tabId) {
-      browserTabIds.add(resource.ref.tabId)
-    }
-  }
-  return (
-    tabs.find(
-      (tab) =>
-        tab.type === 'browser' && Boolean(tab.webResourceDraftRef) && browserTabIds.has(tab.id),
-    ) ?? null
-  )
 }
