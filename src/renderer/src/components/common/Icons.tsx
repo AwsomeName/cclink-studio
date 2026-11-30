@@ -175,6 +175,17 @@ export function IconGlobe(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 加密连接（HTTPS） */
+export function IconLock(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.3" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" strokeWidth="1.2" />
+    </>,
+  )
+}
+
 /** 数据源 / 数据库 */
 export function IconDatabase(p: IconProps = defaults): React.ReactElement {
   return I(
@@ -580,6 +591,17 @@ export function IconHeart(p: IconProps = defaults): React.ReactElement {
       strokeWidth="1.2"
       strokeLinejoin="round"
     />,
+  )
+}
+
+/** 心理 page: a half-filled circle (◐). */
+export function IconMind(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor" />
+    </>,
   )
 }
 

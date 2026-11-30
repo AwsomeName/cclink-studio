@@ -1285,9 +1285,10 @@ export function SettingsPage({
                 onReset={resetOne}
               >
                 <div className="settings-label">
-                  <span>自动收起地址栏</span>
+                  <span>紧凑浏览器工具栏</span>
                   <span className="settings-description">
-                    默认收起，点击当前浏览器标签或按 ⌘L 显示；关闭后地址栏始终显示。
+                    后退、刷新和网站名并入标签行，点网站名或按 ⌘L
+                    编辑网址；关闭后恢复独立的完整地址栏。
                   </span>
                 </div>
                 <div className="settings-control">

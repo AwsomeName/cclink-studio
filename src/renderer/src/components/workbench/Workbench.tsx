@@ -37,11 +37,7 @@ import {
 import { isBrowserNewTabUrl } from '../../features/browser/browser-new-tab'
 import { normalizeBrowserAddress } from '../../features/browser/browser-address'
 import { ShortcutHelp, type ShortcutHelpContext } from '../../features/shortcuts/ShortcutHelp'
-import {
-  resolveBrowserAddressBarMode,
-  useBrowserAddressBarStore,
-} from '../../features/browser/browser-address-bar-store'
-import { useBrowserFindStore } from '../../features/browser/browser-find-store'
+import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
 import { useSettingsStore } from '../../stores/settings-store'
 
 export function Workbench({
@@ -86,38 +82,20 @@ export function Workbench({
     !activeBrowserState?.navigation &&
     isBrowserNewTabUrl(activeBrowserState?.url ?? activeTab?.initialUrl)
 
-  const addressBarAutoHide = useSettingsStore((s) => s.settings.browserAddressBarAutoHide)
-  const addressBarRevealedTabId = useBrowserAddressBarStore((s) => s.revealedTabId)
-  const addressBarPanelOpenTabId = useBrowserAddressBarStore((s) => s.panelOpenTabId)
-  const activePageSignals = useBrowserAddressBarStore((s) =>
-    activeTabId ? s.pages[activeTabId] : undefined,
-  )
-  const toggleAddressBar = useBrowserAddressBarStore((s) => s.toggle)
-  const collapseAddressBar = useBrowserAddressBarStore((s) => s.collapse)
-  const activeFindOpen = useBrowserFindStore((s) =>
-    activeTabId ? Boolean(s.sessions[activeTabId]?.open) : false,
-  )
-  const addressBarMode = resolveBrowserAddressBarMode({
-    autoHide: addressBarAutoHide,
-    revealed: addressBarRevealedTabId !== null && addressBarRevealedTabId === activeTabId,
-    newTabPage: showBrowserNewTab,
-    navigationFailed: activeBrowserState?.navigation?.status === 'failed',
-    findOpen: activeFindOpen,
-    panelOpen: addressBarPanelOpenTabId !== null && addressBarPanelOpenTabId === activeTabId,
-  })
-  const browserAddressBarIndicator =
-    isBrowserTab && activeTabId
-      ? {
-          tabId: activeTabId,
-          mode: addressBarMode,
-          plainHttp: /^http:/i.test(activeBrowserState?.url ?? ''),
-          loading: Boolean(activePageSignals?.loading),
-        }
-      : null
+  // 设置项沿用旧键名：开启 = 紧凑工具栏（导航与网站名并入标签行），关闭 = 独立完整地址栏。
+  const compactBrowserToolbar = useSettingsStore((s) => s.settings.browserAddressBarAutoHide)
+  const editingAddressTabId = useBrowserAddressBarStore((s) => s.editingTabId)
+  const stopEditingAddress = useBrowserAddressBarStore((s) => s.stopEditing)
+  const [browserControlsSlot, setBrowserControlsSlot] = useState<HTMLDivElement | null>(null)
+  const showBrowserControlsInStrip = Boolean(isBrowserTab && compactBrowserToolbar)
+  const editingAddressInStrip =
+    showBrowserControlsInStrip &&
+    editingAddressTabId !== null &&
+    editingAddressTabId === activeTabId
 
-  // 切换或切回浏览器标签时地址栏回到收起；展开只对当前这一次查看有效。
+  // 切换或切回浏览器标签时结束网址编辑；编辑只对当前这一次查看有效。
   useEffect(() => {
-    useBrowserAddressBarStore.getState().collapseAll()
+    useBrowserAddressBarStore.getState().stopAllEditing()
   }, [activeTabId])
 
   useWorkbenchBounds(contentRef, tabBarRef)
@@ -216,7 +194,7 @@ export function Workbench({
       if (!url) return
       if (switchBlankTabToSiteLogin(url)) return
       beginBrowserNavigation(activeTabId, url)
-      collapseAddressBar(activeTabId)
+      stopEditingAddress(activeTabId)
       void window.cclinkStudio.browser
         .navigate(activeTabId, url)
         .then(() => completeBrowserNavigation(activeTabId, url))
@@ -229,10 +207,10 @@ export function Workbench({
     [
       activeTabId,
       beginBrowserNavigation,
-      collapseAddressBar,
       completeBrowserNavigation,
       failBrowserNavigation,
       showToast,
+      stopEditingAddress,
       switchBlankTabToSiteLogin,
     ],
   )
@@ -415,8 +393,8 @@ export function Workbench({
         onShowMenu={(tabId, x, y, focusReturn) => void handleShowTabMenu(tabId, x, y, focusReturn)}
         conversationDropActive={conversationDropActive}
         folded={foldStrip}
-        browserAddressBar={browserAddressBarIndicator}
-        onToggleBrowserAddressBar={toggleAddressBar}
+        browserControlsSlotRef={showBrowserControlsInStrip ? setBrowserControlsSlot : undefined}
+        browserControlsEditing={editingAddressInStrip}
       />
 
       {/* Markdown editors and browser tabs carry their open-as switch in their own toolbar. */}
@@ -434,8 +412,12 @@ export function Workbench({
           onUrlInputChange={setBrowserUrlInput}
           onNavigate={handleNavigate}
           onOpenUrl={openBrowserUrl}
-          hidden={addressBarMode === 'hidden'}
-          onRequestCollapse={() => collapseAddressBar(activeTabId)}
+          stripSlot={showBrowserControlsInStrip ? browserControlsSlot : null}
+          editingAddress={editingAddressInStrip}
+          onStartEditingAddress={() =>
+            useBrowserAddressBarStore.getState().startEditing(activeTabId)
+          }
+          onStopEditingAddress={() => stopEditingAddress(activeTabId)}
         />
       )}
 

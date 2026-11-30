@@ -7,7 +7,11 @@ import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
-import { checkBrowserToolbar, showBrowserToolbar } from './browser-toolbar-check.mjs'
+import {
+  checkBrowserToolbar,
+  openBrowserAddressInput,
+  showBrowserToolbar,
+} from './browser-toolbar-check.mjs'
 
 const { rootDir, runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
 const workspaceFixtureRoot = join(
@@ -2251,7 +2255,10 @@ async function main() {
         undefined,
         { timeout: 10_000 },
       )
-      await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
+      await page
+        .locator('#studio-settings-page')
+        .getByRole('button', { name: '返回工作台' })
+        .click()
       await waitForAsyncFunction(
         page,
         async (tabId) => (await window.cclinkStudio.browser.getActiveViewId()) === tabId,
@@ -3745,7 +3752,9 @@ async function main() {
         if (tabs.some((tab) => tab.id === blankId) || activeTabId === seedId) return null
         if (!seed?.webResourceDraftRef?.draftId || active?.type !== 'browser') return null
         return active.webResourceDraftRef?.draftId === seed.webResourceDraftRef.draftId &&
-          active.browserProfile === seed.browserProfile ? activeTabId : null
+          active.browserProfile === seed.browserProfile
+          ? activeTabId
+          : null
       },
       { blankId: blankBrowserTabId, seedId: seededBrowserTabId },
       { timeout: 10_000 },
@@ -3784,8 +3793,8 @@ async function main() {
       { timeout: 10_000 },
     )
 
-    await page.getByRole('tab', { selected: true, expanded: false }).waitFor()
-    await showBrowserToolbar(page)
+    await page.getByRole('tab', { selected: true }).waitFor()
+    await openBrowserAddressInput(page)
     const navigationFailureUrl = 'http://[::1/navigation-failure'
     await page.locator('.url-input').fill(navigationFailureUrl)
     await page.locator('.url-input').press('Enter')

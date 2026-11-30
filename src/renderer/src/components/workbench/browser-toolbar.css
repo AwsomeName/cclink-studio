@@ -5,7 +5,8 @@
   border-bottom: 1px solid var(--border-color);
 }
 
-.browser-toolbar-shell[hidden] {
+/* 紧凑模式：导航在标签行里，这里只剩展开面板；没有面板时不占高度。 */
+.browser-toolbar-shell.compact:empty {
   display: none;
 }
 
@@ -18,7 +19,7 @@
   padding: 0 8px;
 }
 
-.browser-toolbar-shell button {
+:is(.browser-toolbar-shell, .browser-strip-controls) button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -34,23 +35,23 @@
   white-space: nowrap;
 }
 
-.browser-toolbar-shell button:hover {
+:is(.browser-toolbar-shell, .browser-strip-controls) button:hover {
   color: var(--text-active);
   background: var(--bg-hover);
 }
 
-.browser-toolbar-shell button:focus-visible {
+:is(.browser-toolbar-shell, .browser-strip-controls) button:focus-visible {
   outline: 1px solid var(--text-accent);
   outline-offset: -1px;
 }
 
-.browser-toolbar-shell button:disabled {
+:is(.browser-toolbar-shell, .browser-strip-controls) button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.browser-toolbar-shell button[aria-expanded='true'],
-.browser-toolbar-shell button.active {
+:is(.browser-toolbar-shell, .browser-strip-controls) button[aria-expanded='true'],
+:is(.browser-toolbar-shell, .browser-strip-controls) button.active {
   background: var(--bg-active);
   color: var(--text-active);
 }
@@ -108,11 +109,11 @@
   -webkit-user-select: text;
 }
 
-.browser-toolbar .browser-zoom-summary {
+:is(.browser-toolbar, .browser-strip-controls) .browser-zoom-summary {
   min-width: 96px;
   font-variant-numeric: tabular-nums;
 }
-.browser-toolbar .content-open-as {
+:is(.browser-toolbar, .browser-strip-controls) .content-open-as {
   flex: 0 0 auto;
   height: 28px;
   font-size: 12px;
@@ -121,7 +122,7 @@
   color: var(--text-accent);
   white-space: nowrap;
 }
-.browser-toolbar .browser-account-button {
+:is(.browser-toolbar, .browser-strip-controls) .browser-account-button {
   border-color: var(--border-color);
 }
 .browser-account-button span {
@@ -306,7 +307,7 @@
   text-overflow: ellipsis;
   color: var(--status-error);
 }
-.browser-toolbar-shell .browser-find-text-button {
+:is(.browser-toolbar-shell, .browser-strip-controls) .browser-find-text-button {
   width: 22px;
   min-width: 22px;
   padding: 0;
@@ -362,6 +363,125 @@
     display: none;
   }
   .browser-toolbar:has(.browser-find-bar) .browser-account-button {
+    display: none;
+  }
+}
+
+/* ---------- 紧凑工具栏：后退 / 刷新 / 网站名并入标签行 ---------- */
+.browser-strip-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 6px;
+}
+.browser-strip-controls button {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+}
+.browser-strip-controls .browser-account-button {
+  border-color: transparent;
+}
+.browser-strip-controls .browser-account-button span {
+  display: none;
+}
+.browser-strip-controls.zoom-default .browser-zoom-summary {
+  display: none;
+}
+.browser-strip-controls .browser-zoom-summary {
+  min-width: 0;
+}
+.browser-strip-controls .browser-zoom-summary svg {
+  display: none;
+}
+
+.browser-strip-controls .browser-site-chip {
+  position: relative;
+  flex: 0 1 auto;
+  gap: 5px;
+  min-width: 72px;
+  max-width: 240px;
+  margin: 0 2px;
+  padding: 0 10px 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 13px;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.browser-site-chip-host {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.browser-site-chip-host.placeholder {
+  color: var(--text-secondary);
+}
+.browser-site-chip-lock {
+  color: var(--text-secondary);
+}
+.browser-site-chip-warning,
+.browser-site-chip-note {
+  color: var(--status-warning, #cca35b);
+}
+.browser-site-chip-note {
+  flex: 0 0 auto;
+  font-size: 11px;
+}
+.browser-site-chip.loading::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  height: 2px;
+  background: var(--text-accent);
+  animation: browser-site-chip-loading 1s ease-in-out infinite;
+}
+@keyframes browser-site-chip-loading {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-site-chip.loading::after {
+    left: 0;
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* 编辑网址 / 网页内查找：挂载点加宽，标签区让出空间；网页高度不变。 */
+.browser-strip-address {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.browser-strip-controls .browser-address-field,
+.browser-strip-controls .browser-find-bar {
+  height: 26px;
+  margin: 0 2px;
+}
+.browser-strip-controls.editing,
+.browser-strip-controls.finding {
+  width: 100%;
+}
+
+@container workbench (max-width: 720px) {
+  .browser-strip-controls .browser-forward-button {
+    display: none;
+  }
+  .browser-strip-controls .browser-site-chip {
+    max-width: 160px;
+  }
+  .browser-site-chip-note {
     display: none;
   }
 }

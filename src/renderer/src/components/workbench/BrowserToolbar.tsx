@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { BrowserTabState } from '../../stores/browser-store'
 import type { Tab } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
@@ -8,7 +9,9 @@ import {
   IconArrowLeft,
   IconChevronDown,
   IconClose,
+  IconError,
   IconGlobe,
+  IconLock,
   IconUser,
   IconArrowRight,
   IconFitWidth,
@@ -30,7 +33,10 @@ import {
 } from '../../features/browser/browser-find-controller'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { getBrowserTabMode } from '../../features/browser/browser-tab-mode'
-import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
+import {
+  getBrowserSiteLabel,
+  useBrowserAddressBarStore,
+} from '../../features/browser/browser-address-bar-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import './browser-toolbar.css'
 
@@ -43,10 +49,17 @@ interface BrowserToolbarProps {
   onUrlInputChange: (tabId: string, value: string) => void
   onNavigate: (value: string) => void
   onOpenUrl: (url: string) => void
-  /** 自动收起时地址栏不可见；保持挂载以保留查找、缩放草稿等局部状态。 */
-  hidden?: boolean
-  /** 地址栏内按 Esc：收起临时展开的地址栏。 */
-  onRequestCollapse?: () => void
+  /**
+   * 紧凑模式：后退 / 前进 / 刷新、网站名和操作按钮渲染进标签行挂载点（stripSlot），
+   * 这里只保留展开面板。挂载点尚未就绪时不渲染导航，避免闪出独立一行。
+   */
+  compact?: boolean
+  stripSlot?: HTMLElement | null
+  /** 紧凑模式下网站名已原地变成网址输入框。 */
+  editingAddress?: boolean
+  onStartEditingAddress?: () => void
+  /** 回车、Esc、失焦后回到网站名。 */
+  onStopEditingAddress?: () => void
 }
 
 export function shouldNavigateBrowserAddress(input: {
@@ -115,8 +128,11 @@ export function BrowserToolbar({
   onUrlInputChange,
   onNavigate,
   onOpenUrl,
-  hidden = false,
-  onRequestCollapse,
+  compact = false,
+  stripSlot = null,
+  editingAddress = false,
+  onStartEditingAddress,
+  onStopEditingAddress,
 }: BrowserToolbarProps): React.ReactElement {
   const [expandedPanel, setExpandedPanel] = useState<'save' | 'options' | null>(null)
   const panelTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -140,9 +156,9 @@ export function BrowserToolbar({
   const cancelZoomCommitRef = useRef(false)
   const zoomEditedRef = useRef(false)
   const draftId = tab.webResourceDraftRef?.draftId
-  const addressBarAutoHide = useSettingsStore((state) => state.settings.browserAddressBarAutoHide)
+  const compactSetting = useSettingsStore((state) => state.settings.browserAddressBarAutoHide)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
-  const setAddressBarPanelOpen = useBrowserAddressBarStore((state) => state.setPanelOpen)
+  const pageLoading = useBrowserAddressBarStore((state) => Boolean(state.pages[tabId]?.loading))
   const environmentLabel = getBrowserEnvironmentLabel(tab, accountLabel)
 
   const closePanel = (): void => {
@@ -178,10 +194,27 @@ export function BrowserToolbar({
       ? 'HTTP'
       : null
 
+  const startEditingRef = useRef(onStartEditingAddress)
+  startEditingRef.current = onStartEditingAddress
+  const siteLabel =
+    getBrowserSiteLabel(browserState?.url) ??
+    getBrowserSiteLabel(browserState?.navigation?.targetUrl)
+
+  // 网站名展开成输入框时：从当前网址开始编辑（打开失败时保留刚输入的地址以便重试），并聚焦全选。
   useEffect(() => {
-    setAddressBarPanelOpen(tabId, expandedPanel !== null)
-  }, [expandedPanel, setAddressBarPanelOpen, tabId])
-  useEffect(() => () => setAddressBarPanelOpen(tabId, false), [setAddressBarPanelOpen, tabId])
+    if (!compact || !editingAddress) return
+    const state = browserState
+    if (state?.url && state.navigation?.status !== 'failed') {
+      const current = getBrowserSiteLabel(state.url) ? state.url : ''
+      if (current && current !== state.urlInput) onUrlInputChange(tabId, current)
+    }
+    const frame = requestAnimationFrame(() => {
+      urlInputRef.current?.focus()
+      urlInputRef.current?.select()
+    })
+    return () => cancelAnimationFrame(frame)
+    // 只在进入编辑的那一刻同步；编辑中不随网址变化覆盖用户输入。
+  }, [compact, editingAddress, tabId])
 
   useEffect(() => {
     setExpandedPanel(null)
@@ -238,6 +271,7 @@ export function BrowserToolbar({
       })
       .then(() => {
         if (cancelled) return
+        if (compact) startEditingRef.current?.()
         animationFrame = requestAnimationFrame(() => {
           if (cancelled) return
           urlInputRef.current?.focus()
@@ -250,7 +284,14 @@ export function BrowserToolbar({
       cancelled = true
       cancelAnimationFrame(animationFrame)
     }
-  }, [autoFocusAddress, browserState?.ready, findSession?.open, onAddressFocusHandled, tabId])
+  }, [
+    autoFocusAddress,
+    browserState?.ready,
+    compact,
+    findSession?.open,
+    onAddressFocusHandled,
+    tabId,
+  ])
 
   useEffect(() => {
     if (!editingZoom) setZoomDraft(String(zoomPercent))
@@ -371,241 +412,319 @@ export function BrowserToolbar({
     }
   }
 
+  const navButtons = (
+    <>
+      <button
+        type="button"
+        onClick={() => window.cclinkStudio.browser.goBack(tabId)}
+        title="后退"
+        aria-label="后退"
+      >
+        <IconArrowLeft size={16} />
+      </button>
+      <button
+        type="button"
+        className="browser-forward-button"
+        onClick={() => window.cclinkStudio.browser.goForward(tabId)}
+        title="前进"
+        aria-label="前进"
+      >
+        <IconArrowRight size={16} />
+      </button>
+      <button
+        type="button"
+        onClick={() => window.cclinkStudio.browser.reload(tabId)}
+        title="刷新"
+        aria-label="刷新"
+      >
+        <IconRefresh size={16} />
+      </button>
+    </>
+  )
+
+  const findBar = findSession?.open ? (
+    <div className="browser-find-bar" role="search">
+      <input
+        ref={findInputRef}
+        value={findSession.query}
+        onChange={(event) => updateFindQuery(event.target.value)}
+        onFocus={() => void window.cclinkStudio.window.focusRenderer()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            void runBrowserFind(
+              tabId,
+              {
+                forward: !event.shiftKey,
+                findNext: findSession.matches > 0,
+              },
+              event.currentTarget.value,
+            )
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            void closeBrowserFind(tabId)
+          }
+        }}
+        placeholder="在网页中查找"
+        aria-label="在网页中查找"
+      />
+      <span className={findSession.error ? 'browser-find-error' : 'browser-find-count'}>
+        {findSession.error
+          ? findSession.error
+          : findSession.query
+            ? `${findSession.activeMatchOrdinal}/${findSession.matches}`
+            : '0/0'}
+      </span>
+      <button
+        type="button"
+        className="browser-find-text-button"
+        title="上一个匹配项"
+        aria-label="上一个匹配项"
+        onClick={() => void runBrowserFind(tabId, { forward: false, findNext: true })}
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        className="browser-find-text-button"
+        title="下一个匹配项"
+        aria-label="下一个匹配项"
+        onClick={() => void runBrowserFind(tabId, { forward: true, findNext: true })}
+      >
+        ↓
+      </button>
+      <button
+        type="button"
+        className="browser-find-text-button"
+        title="关闭查找"
+        aria-label="关闭查找"
+        onClick={() => void closeBrowserFind(tabId)}
+      >
+        ×
+      </button>
+    </div>
+  ) : null
+
+  const addressField = (
+    <div className="browser-address-field">
+      <IconGlobe size={15} />
+      {addressProtocol && (
+        <span
+          className={`browser-address-protocol ${addressProtocol === 'HTTP' ? 'plain-http' : ''}`}
+          title={addressProtocol === 'HTTP' ? 'HTTP 连接（未加密）' : 'HTTPS 连接'}
+        >
+          {addressProtocol}
+        </span>
+      )}
+      <input
+        ref={urlInputRef}
+        className="url-input"
+        value={browserState?.urlInput ?? ''}
+        onChange={(event) => onUrlInputChange(tabId, event.target.value)}
+        onCompositionStart={() => {
+          urlCompositionActiveRef.current = true
+          navigateAfterCompositionRef.current = false
+        }}
+        onCompositionEnd={(event) => {
+          urlCompositionActiveRef.current = false
+          if (!navigateAfterCompositionRef.current) return
+          navigateAfterCompositionRef.current = false
+          onNavigate(event.currentTarget.value)
+        }}
+        onFocus={() => {
+          void window.cclinkStudio.window.focusRenderer()
+        }}
+        onBlur={(event) => {
+          // 紧凑模式：焦点离开输入框（点网页、点别处、切走应用）即回到网站名。
+          if (!compact) return
+          const next = event.relatedTarget
+          if (next instanceof Node && event.currentTarget.form?.contains(next)) return
+          onStopEditingAddress?.()
+        }}
+        onKeyDown={(event) => {
+          const primaryModifier = event.metaKey || event.ctrlKey
+          const key = event.key.toLowerCase()
+
+          if (
+            shouldQueueBrowserAddressNavigation({
+              key: event.key,
+              nativeIsComposing: event.nativeEvent.isComposing,
+              compositionActive: urlCompositionActiveRef.current,
+            })
+          ) {
+            navigateAfterCompositionRef.current = true
+            return
+          }
+
+          if (primaryModifier && !event.altKey && !event.shiftKey && key === 'a') {
+            event.preventDefault()
+            event.currentTarget.select()
+            return
+          }
+
+          if (primaryModifier && !event.altKey && !event.shiftKey && key === 'c') {
+            const input = event.currentTarget
+            const start = input.selectionStart ?? 0
+            const end = input.selectionEnd ?? start
+            if (end > start) {
+              event.preventDefault()
+              const selectedText = input.value.slice(start, end)
+              void copyTextToClipboard(selectedText).catch((error) => {
+                console.error('[BrowserToolbar] 地址复制失败:', error)
+              })
+            }
+            return
+          }
+
+          if (
+            shouldNavigateBrowserAddress({
+              key: event.key,
+              nativeIsComposing: event.nativeEvent.isComposing,
+              compositionActive: urlCompositionActiveRef.current,
+            })
+          ) {
+            event.preventDefault()
+            onNavigate(event.currentTarget.value)
+            return
+          }
+
+          if (
+            event.key === 'Escape' &&
+            !event.nativeEvent.defaultPrevented &&
+            !event.nativeEvent.isComposing &&
+            !urlCompositionActiveRef.current
+          ) {
+            event.preventDefault()
+            onUrlInputChange(tabId, browserState?.url ?? event.currentTarget.value)
+            event.currentTarget.blur()
+            onStopEditingAddress?.()
+          }
+        }}
+        placeholder="搜索或输入网址"
+        aria-label="浏览器地址"
+      />
+    </div>
+  )
+
+  const plainHttp = /^http:/i.test(browserState?.url ?? '')
+  const secure = /^https:/i.test(browserState?.url ?? '')
+  const siteChip = (
+    <button
+      type="button"
+      className={`browser-site-chip${plainHttp ? ' plain-http' : ''}${pageLoading ? ' loading' : ''}`}
+      title={`${browserState?.url || '搜索或输入网址'}\n点击编辑网址（⌘L）`}
+      aria-label={
+        siteLabel
+          ? `当前网站 ${siteLabel}${plainHttp ? '，HTTP 未加密' : ''}，点击编辑网址`
+          : '搜索或输入网址'
+      }
+      onClick={() => onStartEditingAddress?.()}
+    >
+      {secure ? (
+        <IconLock size={12} className="browser-site-chip-lock" />
+      ) : plainHttp ? (
+        <IconError size={12} className="browser-site-chip-warning" />
+      ) : (
+        <IconGlobe size={13} />
+      )}
+      <span className={`browser-site-chip-host${siteLabel ? '' : ' placeholder'}`}>
+        {siteLabel ?? '搜索或输入网址'}
+      </span>
+      {plainHttp && <span className="browser-site-chip-note">不安全</span>}
+    </button>
+  )
+
+  const trailingButtons = (
+    <>
+      <BrowserOpenAs tab={tab} />
+      <button
+        type="button"
+        className="browser-zoom-summary"
+        title="网页缩放与显示选项"
+        aria-label="网页缩放与显示选项"
+        aria-expanded={expandedPanel === 'options'}
+        aria-controls={`browser-options-${tabId}`}
+        onClick={(event) => toggleOptions(event.currentTarget, true)}
+      >
+        {browserState?.zoomMode === 'fit' && <span className="zoom-mode-label">自动</span>}
+        <span>{zoomPercent}%</span>
+        <IconChevronDown size={12} />
+      </button>
+      <button
+        type="button"
+        className="browser-account-button"
+        data-mode={getBrowserTabMode(tab)}
+        title={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
+        aria-label={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
+        aria-expanded={draftId ? expandedPanel === 'save' : expandedPanel === 'options'}
+        aria-controls={draftId ? `browser-save-${tabId}` : `browser-options-${tabId}`}
+        disabled={saving}
+        onClick={(event) => {
+          panelTriggerRef.current = event.currentTarget
+          if (draftId) {
+            if (expandedPanel === 'save') closePanel()
+            else prepareSave()
+          } else toggleOptions(event.currentTarget)
+        }}
+      >
+        <IconUser size={16} />
+        <span>
+          {draftId ? '保存账号' : tab.webResourceRef ? accountLabel || tab.title : '默认环境'}
+        </span>
+      </button>
+      <button
+        type="button"
+        ref={moreButtonRef}
+        className="browser-more-button"
+        title="更多浏览器操作"
+        aria-label="更多浏览器操作"
+        aria-expanded={expandedPanel === 'options'}
+        aria-controls={`browser-options-${tabId}`}
+        disabled={saving}
+        onClick={(event) => toggleOptions(event.currentTarget)}
+      >
+        <span aria-hidden="true">•••</span>
+      </button>
+    </>
+  )
+
+  const stripControls =
+    compact && stripSlot
+      ? createPortal(
+          <div
+            className={`browser-strip-controls${editingAddress ? ' editing' : ''}${findBar ? ' finding' : ''}${zoomPercent === 100 ? ' zoom-default' : ''}`}
+            role="toolbar"
+            aria-label="浏览器工具栏"
+          >
+            {navButtons}
+            {findBar ??
+              (editingAddress ? (
+                <form
+                  className="browser-strip-address"
+                  onSubmit={(event) => event.preventDefault()}
+                >
+                  {addressField}
+                </form>
+              ) : (
+                siteChip
+              ))}
+            {trailingButtons}
+          </div>,
+          stripSlot,
+        )
+      : null
+
   return (
-    <div className="browser-toolbar-shell" hidden={hidden}>
-      <div className="browser-toolbar" role="toolbar" aria-label="浏览器工具栏">
-        <button
-          type="button"
-          onClick={() => window.cclinkStudio.browser.goBack(tabId)}
-          title="后退"
-          aria-label="后退"
-        >
-          <IconArrowLeft size={16} />
-        </button>
-        <button
-          type="button"
-          className="browser-forward-button"
-          onClick={() => window.cclinkStudio.browser.goForward(tabId)}
-          title="前进"
-          aria-label="前进"
-        >
-          <IconArrowRight size={16} />
-        </button>
-        <button
-          type="button"
-          onClick={() => window.cclinkStudio.browser.reload(tabId)}
-          title="刷新"
-          aria-label="刷新"
-        >
-          <IconRefresh size={16} />
-        </button>
-        {findSession?.open ? (
-          <div className="browser-find-bar" role="search">
-            <input
-              ref={findInputRef}
-              value={findSession.query}
-              onChange={(event) => updateFindQuery(event.target.value)}
-              onFocus={() => void window.cclinkStudio.window.focusRenderer()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void runBrowserFind(
-                    tabId,
-                    {
-                      forward: !event.shiftKey,
-                      findNext: findSession.matches > 0,
-                    },
-                    event.currentTarget.value,
-                  )
-                }
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  void closeBrowserFind(tabId)
-                }
-              }}
-              placeholder="在网页中查找"
-              aria-label="在网页中查找"
-            />
-            <span className={findSession.error ? 'browser-find-error' : 'browser-find-count'}>
-              {findSession.error
-                ? findSession.error
-                : findSession.query
-                  ? `${findSession.activeMatchOrdinal}/${findSession.matches}`
-                  : '0/0'}
-            </span>
-            <button
-              type="button"
-              className="browser-find-text-button"
-              title="上一个匹配项"
-              aria-label="上一个匹配项"
-              onClick={() => void runBrowserFind(tabId, { forward: false, findNext: true })}
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              className="browser-find-text-button"
-              title="下一个匹配项"
-              aria-label="下一个匹配项"
-              onClick={() => void runBrowserFind(tabId, { forward: true, findNext: true })}
-            >
-              ↓
-            </button>
-            <button
-              type="button"
-              className="browser-find-text-button"
-              title="关闭查找"
-              aria-label="关闭查找"
-              onClick={() => void closeBrowserFind(tabId)}
-            >
-              ×
-            </button>
-          </div>
-        ) : (
-          <div className="browser-address-field">
-            <IconGlobe size={15} />
-            {addressProtocol && (
-              <span
-                className={`browser-address-protocol ${addressProtocol === 'HTTP' ? 'plain-http' : ''}`}
-                title={addressProtocol === 'HTTP' ? 'HTTP 连接（未加密）' : 'HTTPS 连接'}
-              >
-                {addressProtocol}
-              </span>
-            )}
-            <input
-              ref={urlInputRef}
-              className="url-input"
-              value={browserState?.urlInput ?? ''}
-              onChange={(event) => onUrlInputChange(tabId, event.target.value)}
-              onCompositionStart={() => {
-                urlCompositionActiveRef.current = true
-                navigateAfterCompositionRef.current = false
-              }}
-              onCompositionEnd={(event) => {
-                urlCompositionActiveRef.current = false
-                if (!navigateAfterCompositionRef.current) return
-                navigateAfterCompositionRef.current = false
-                onNavigate(event.currentTarget.value)
-              }}
-              onFocus={() => {
-                void window.cclinkStudio.window.focusRenderer()
-              }}
-              onKeyDown={(event) => {
-                const primaryModifier = event.metaKey || event.ctrlKey
-                const key = event.key.toLowerCase()
-
-                if (
-                  shouldQueueBrowserAddressNavigation({
-                    key: event.key,
-                    nativeIsComposing: event.nativeEvent.isComposing,
-                    compositionActive: urlCompositionActiveRef.current,
-                  })
-                ) {
-                  navigateAfterCompositionRef.current = true
-                  return
-                }
-
-                if (primaryModifier && !event.altKey && !event.shiftKey && key === 'a') {
-                  event.preventDefault()
-                  event.currentTarget.select()
-                  return
-                }
-
-                if (primaryModifier && !event.altKey && !event.shiftKey && key === 'c') {
-                  const input = event.currentTarget
-                  const start = input.selectionStart ?? 0
-                  const end = input.selectionEnd ?? start
-                  if (end > start) {
-                    event.preventDefault()
-                    const selectedText = input.value.slice(start, end)
-                    void copyTextToClipboard(selectedText).catch((error) => {
-                      console.error('[BrowserToolbar] 地址复制失败:', error)
-                    })
-                  }
-                  return
-                }
-
-                if (
-                  shouldNavigateBrowserAddress({
-                    key: event.key,
-                    nativeIsComposing: event.nativeEvent.isComposing,
-                    compositionActive: urlCompositionActiveRef.current,
-                  })
-                ) {
-                  event.preventDefault()
-                  onNavigate(event.currentTarget.value)
-                  return
-                }
-
-                if (
-                  event.key === 'Escape' &&
-                  !event.nativeEvent.defaultPrevented &&
-                  !event.nativeEvent.isComposing &&
-                  !urlCompositionActiveRef.current &&
-                  onRequestCollapse
-                ) {
-                  event.preventDefault()
-                  onUrlInputChange(tabId, browserState?.url ?? event.currentTarget.value)
-                  event.currentTarget.blur()
-                  onRequestCollapse()
-                }
-              }}
-              placeholder="搜索或输入网址"
-              aria-label="浏览器地址"
-            />
-          </div>
-        )}
-
-        <BrowserOpenAs tab={tab} />
-        <button
-          type="button"
-          className="browser-zoom-summary"
-          title="网页缩放与显示选项"
-          aria-label="网页缩放与显示选项"
-          aria-expanded={expandedPanel === 'options'}
-          aria-controls={`browser-options-${tabId}`}
-          onClick={(event) => toggleOptions(event.currentTarget, true)}
-        >
-          {browserState?.zoomMode === 'fit' && <span className="zoom-mode-label">自动</span>}
-          <span>{zoomPercent}%</span>
-          <IconChevronDown size={12} />
-        </button>
-        <button
-          type="button"
-          className="browser-account-button"
-          data-mode={getBrowserTabMode(tab)}
-          title={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
-          aria-label={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
-          aria-expanded={draftId ? expandedPanel === 'save' : expandedPanel === 'options'}
-          aria-controls={draftId ? `browser-save-${tabId}` : `browser-options-${tabId}`}
-          disabled={saving}
-          onClick={(event) => {
-            panelTriggerRef.current = event.currentTarget
-            if (draftId) {
-              if (expandedPanel === 'save') closePanel()
-              else prepareSave()
-            } else toggleOptions(event.currentTarget)
-          }}
-        >
-          <IconUser size={16} />
-          <span>
-            {draftId ? '保存账号' : tab.webResourceRef ? accountLabel || tab.title : '默认环境'}
-          </span>
-        </button>
-        <button
-          type="button"
-          ref={moreButtonRef}
-          className="browser-more-button"
-          title="更多浏览器操作"
-          aria-label="更多浏览器操作"
-          aria-expanded={expandedPanel === 'options'}
-          aria-controls={`browser-options-${tabId}`}
-          disabled={saving}
-          onClick={(event) => toggleOptions(event.currentTarget)}
-        >
-          <span aria-hidden="true">•••</span>
-        </button>
-      </div>
+    <div className={`browser-toolbar-shell${compact ? ' compact' : ''}`}>
+      {stripControls}
+      {!compact && (
+        <div className="browser-toolbar" role="toolbar" aria-label="浏览器工具栏">
+          {navButtons}
+          {findBar ?? addressField}
+          {trailingButtons}
+        </div>
+      )}
 
       {expandedPanel === 'save' && draftId && (
         <section
@@ -816,16 +935,18 @@ export function BrowserToolbar({
             <BrowserHistoryMenu onOpenUrl={onOpenUrl} showLabel />
             <button
               type="button"
-              className={addressBarAutoHide ? '' : 'active'}
-              aria-pressed={!addressBarAutoHide}
-              title="固定地址栏：开启后地址栏不再自动收起"
-              aria-label="固定地址栏"
-              onClick={() =>
-                void updateSettings({ browserAddressBarAutoHide: !addressBarAutoHide })
+              className={compactSetting ? '' : 'active'}
+              aria-pressed={!compactSetting}
+              title={
+                compactSetting
+                  ? '完整地址栏：网址和按钮恢复为标签下方独立一行'
+                  : '紧凑工具栏：后退、刷新和网站名并入标签行，网页多出一行高度'
               }
+              aria-label="完整地址栏"
+              onClick={() => void updateSettings({ browserAddressBarAutoHide: !compactSetting })}
             >
               <IconPin size={15} />
-              <span>固定地址栏</span>
+              <span>完整地址栏</span>
             </button>
             <button
               type="button"

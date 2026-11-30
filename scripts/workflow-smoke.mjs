@@ -572,7 +572,10 @@ async function main() {
         'new find binding was not persisted',
       )
 
-      await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
+      await page
+        .locator('#studio-settings-page')
+        .getByRole('button', { name: '返回工作台' })
+        .click()
       await page.getByRole('tab', { name: /notes\.md/ }).click()
       const editor = page.locator('.tiptap').first()
       await editor.click()
@@ -1350,7 +1353,7 @@ async function main() {
 
   await runCheck('browser tab is available from the workbench', async () => {
     await page.locator('.tab-new-browser-button').click()
-    await page.waitForSelector('.browser-toolbar .url-input', { timeout: 15_000 })
+    await page.waitForSelector('.url-input', { timeout: 15_000 })
     const url = await page.evaluate(() => window.cclinkStudio.browser.getCurrentURL('browser'))
     assert(typeof url === 'string', 'browser current URL should be readable')
     return url || 'blank'

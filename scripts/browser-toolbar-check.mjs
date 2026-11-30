@@ -5,13 +5,21 @@ const assert = (condition, message) => {
   if (!condition) throw new Error(message)
 }
 
-// Loaded pages collapse the address bar. Use the active tab just as a user would.
+// Compact mode keeps back / reload and the site name in the tab strip; nothing to reveal.
 export async function showBrowserToolbar(page) {
-  const toolbar = page.getByRole('toolbar', { name: '浏览器工具栏' })
-  const collapsedTab = page.getByRole('tab', { selected: true, expanded: false })
-  await toolbar.or(collapsedTab).first().waitFor({ state: 'visible', timeout: 10_000 })
-  if (!(await toolbar.isVisible())) await collapsedTab.click()
-  await toolbar.waitFor({ state: 'visible', timeout: 10_000 })
+  await page
+    .getByRole('toolbar', { name: '浏览器工具栏' })
+    .waitFor({ state: 'visible', timeout: 10_000 })
+}
+
+// The address input appears in place of the site name, as when the user clicks it.
+export async function openBrowserAddressInput(page) {
+  await showBrowserToolbar(page)
+  const input = page.locator('.url-input')
+  if (await input.isVisible()) return input
+  await page.locator('.browser-site-chip').click()
+  await input.waitFor({ state: 'visible', timeout: 10_000 })
+  return input
 }
 
 // Runs only against the smoke runtime's isolated profile and local HTTP fixture.
@@ -69,13 +77,17 @@ export async function checkBrowserToolbar({
     const handle = await waitForAsyncFunction(
       page,
       async (tabId) => {
-        const shell = document.querySelector('.browser-toolbar-shell').getBoundingClientRect()
+        // Compact: no row below the tabs unless a panel is open; the page starts under the chrome.
+        const chromeBottom = Math.max(
+          document.querySelector('.tab-bar').getBoundingClientRect().bottom,
+          document.querySelector('.browser-toolbar-shell').getBoundingClientRect().bottom,
+        )
         const runtime = await window.cclinkStudio.browser.getRuntimeDiagnostics(tabId)
         const layout = runtime.layout
         return (
           layout &&
           !layout.overlapsProtectedTop &&
-          layout.rendererBounds.y >= shell.bottom - 1 &&
+          layout.rendererBounds.y >= chromeBottom - 1 &&
           layout.nativeBounds.y >= layout.nativeProtectedTop &&
           (await window.cclinkStudio.browser.getActiveViewId()) === tabId &&
           layout
@@ -88,14 +100,14 @@ export async function checkBrowserToolbar({
     await handle.dispose()
     return layout
   }
-  await page.getByRole('tab', { selected: true, expanded: false }).waitFor()
+  await page.getByRole('tab', { selected: true }).waitFor()
   await showBrowserToolbar(page)
   // Merely inspecting the current percentage must not turn off automatic fit.
   await page.evaluate((id) => window.cclinkStudio.browser.fitWidth(id), browserTabId)
-  const summary = page.getByRole('button', { name: '网页缩放与显示选项', exact: true })
+  const more = page.getByRole('button', { name: '更多浏览器操作', exact: true })
   const zoomInput = page.getByLabel('浏览器缩放百分比')
-  await summary.click()
-  await page.waitForFunction(() => document.activeElement?.classList.contains('zoom-percent-input'))
+  await more.click()
+  await zoomInput.waitFor({ state: 'visible' })
   await page.getByRole('button', { name: '关闭浏览器选项', exact: true }).click()
   const unchangedZoomModes = []
   for (let sample = 0; sample < 5; sample++) {
@@ -108,10 +120,9 @@ export async function checkBrowserToolbar({
     )
     await page.waitForTimeout(50)
   }
-  await summary.click()
+  await more.click()
   await zoomInput.waitFor({ state: 'visible' })
   await page.setViewportSize({ width: 760, height: 920 })
-  await summary.waitFor({ state: 'hidden' })
   await page.keyboard.press('Escape')
   await page.locator('.browser-options-panel').waitFor({ state: 'hidden' })
   const restoredVisibleFocus = await page
@@ -138,23 +149,42 @@ export async function checkBrowserToolbar({
         width: workbench.clientWidth,
         actions: box('.tab-create-actions'),
         bar: box('.tab-bar'),
-        address: box('.url-input'),
-        toolbar: box('.browser-toolbar'),
+        site: box('.browser-site-chip'),
+        toolbar: box('.browser-strip-controls'),
         more: box('.browser-more-button'),
       }
     })
-    assert(geometry.address.width >= 90, `address field squeezed: ${JSON.stringify(geometry)}`)
+    assert(geometry.site.width >= 60, `site name squeezed: ${JSON.stringify(geometry)}`)
     assert(geometry.more.right <= geometry.toolbar.right + 1, 'toolbar controls overflow')
+    assert(geometry.toolbar.right <= geometry.actions.x + 1, 'toolbar overlaps new actions')
     assert(geometry.actions.right <= geometry.bar.right + 1, 'new actions overflow tab bar')
     for (const button of await actions.getByRole('button').all())
       assert(await button.isVisible(), 'creation entry hidden')
     const collapsedLayout = await checkBounds()
+    const barBottom = await page
+      .locator('.tab-bar')
+      .evaluate((bar) => bar.getBoundingClientRect().bottom)
+    assert(
+      collapsedLayout.rendererBounds.y - barBottom < 4,
+      `compact toolbar still reserves a row above the page: ${JSON.stringify({ barBottom, collapsedLayout })}`,
+    )
     await page
       .locator('.tab-bar')
       .screenshot({ path: join(evidenceDir, `tabs-${viewportWidth}.png`) })
+    // Clicking the site name edits the address in place without moving the page.
+    const address = await openBrowserAddressInput(page)
+    const addressWidth = await address.evaluate((el) => el.getBoundingClientRect().width)
+    assert(addressWidth >= 200, `address input squeezed while editing: ${addressWidth}`)
+    const editingLayout = await checkBounds()
+    assert(
+      Math.abs(editingLayout.nativeBounds.y - collapsedLayout.nativeBounds.y) < 1,
+      'editing the address moved the native page',
+    )
     await page
-      .locator('.browser-toolbar-shell')
-      .screenshot({ path: join(evidenceDir, `toolbar-${viewportWidth}.png`) })
+      .locator('.tab-bar')
+      .screenshot({ path: join(evidenceDir, `editing-${viewportWidth}.png`) })
+    await address.press('Escape')
+    await page.locator('.browser-site-chip').waitFor({ state: 'visible' })
     await page.getByRole('button', { name: '保存账号和登录状态', exact: true }).click()
     await page.getByLabel('账号手机号或平台用户名').waitFor({ state: 'visible' })
     const expandedLayout = await checkBounds()
