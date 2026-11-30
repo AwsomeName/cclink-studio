@@ -55,6 +55,23 @@ describe('diary rows', () => {
       },
     ])
   })
+
+  it('reads 拉屎情况 / 排便 lines as 大便', () => {
+    const written = `今日排便：早上一次\n昨日拉屎情况：两次，正常\n昨日大便：\n`
+    expect(parseDiaryRows(written, '2026-11-27', healthLedger.fields)).toEqual([
+      {
+        date: '2026-11-27',
+        source: { kind: 'diary', diaryDate: '2026-11-27' },
+        cells: { 大便: '早上一次' },
+      },
+      {
+        date: '2026-11-26',
+        source: { kind: 'diary', diaryDate: '2026-11-27' },
+        cells: { 大便: '两次，正常' },
+      },
+    ])
+    expect(parseDiaryRows(written, '2026-11-27', financeLedger.fields)).toEqual([])
+  })
 })
 
 describe('record file', () => {

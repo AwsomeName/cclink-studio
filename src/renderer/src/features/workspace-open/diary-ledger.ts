@@ -39,6 +39,15 @@ export function shiftDate(date: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
 }
 
+/** Other names a diary line may use for a field (昨日拉屎情况：… is a 大便 line). */
+const fieldAliases: Record<string, string> = {
+  大便情况: '大便',
+  拉屎: '大便',
+  拉屎情况: '大便',
+  排便: '大便',
+  排便情况: '大便',
+}
+
 /**
  * Header-line values of one diary, one row per day they describe: 今日 lines describe the diary's
  * own day, 昨日 lines the day before. Only lines before the first `##` section count.
@@ -52,12 +61,14 @@ export function parseDiaryRows(
   for (const line of content.split('\n')) {
     if (/^##\s/.test(line)) break
     const match = /^\s*(?:[-*]\s+)?(今日|昨日)?\s*([^：:\s]+)\s*[：:]\s*(.*)$/.exec(line)
-    if (!match || !fields.includes(match[2])) continue
+    if (!match) continue
+    const field = fieldAliases[match[2]] ?? match[2]
+    if (!fields.includes(field)) continue
     const value = match[3].trim()
     if (!value) continue
     const date = match[1] === '昨日' ? shiftDate(diaryDate, -1) : diaryDate
     const row = rows.get(date) ?? { date, source: { kind: 'diary', diaryDate }, cells: {} }
-    row.cells[match[2]] = value
+    row.cells[field] = value
     rows.set(date, row)
   }
   return [...rows.values()]
