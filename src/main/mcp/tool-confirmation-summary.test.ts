@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { summarizeToolConfirmation } from './tool-confirmation-summary'
 
@@ -68,5 +71,51 @@ describe('summarizeToolConfirmation', () => {
       monospace: true,
     })
     expect(rows.at(-1)?.value).toContain('不等于可制造')
+  })
+
+  it('names the parent cad_run_script version the way the user sees it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'studio-summary-'))
+    const id = '3f9a1c2e-0b4d-4c1a-9e2f-5a6b7c8d9e01'
+    try {
+      mkdirSync(join(root, '产品造型', id), { recursive: true })
+      const vector = { x: 0, y: 0, z: 0 }
+      writeFileSync(
+        join(root, '产品造型', id, 'revision.json'),
+        JSON.stringify({
+          kind: 'cad-script-revision',
+          id,
+          parentId: null,
+          partName: '底座',
+          generation: 1,
+          brief: '盒子',
+          codeHash: 'a'.repeat(64),
+          base: null,
+          engine: 'replicad',
+          createdAt: '2026-11-30T00:00:00.000Z',
+          measurements: {
+            bounds: { min: vector, max: vector, size: vector },
+            volumeMm3: 1,
+            surfaceAreaMm2: 1,
+            solidCount: 1,
+            faceCount: 6,
+            valid: true,
+          },
+        }),
+      )
+      const rows = summarizeToolConfirmation(
+        'cad_run_script',
+        { brief: '开口', code: 'return base', sourceId: id },
+        root,
+      )
+      expect(rows).toContainEqual({ label: '基于', value: '底座·第1版' })
+      const missing = summarizeToolConfirmation(
+        'cad_run_script',
+        { brief: '开口', code: 'x', sourceId: '../../etc' },
+        root,
+      )
+      expect(missing).toContainEqual({ label: '基于', value: '已有版本 ../../et' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

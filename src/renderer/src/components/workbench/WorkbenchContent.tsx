@@ -40,6 +40,8 @@ import { GerberLayerPreview } from './GerberLayerPreview'
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceTextEditor } from './SourceTextEditor'
 import { ModelViewer } from './ModelViewer'
+import { CadScriptVersionView } from '../../features/cad/CadScriptVersionView'
+import { parseCadScriptVersionPath } from '../../features/cad/cad-script-versions'
 import { WorkbenchAgentConversation } from './WorkbenchAgentConversation'
 import { WeChatPreview } from './wechat/WeChatPreview'
 import type { TerminalOutputLine } from '../../stores/terminal-store'
@@ -192,6 +194,14 @@ export function WorkbenchContent({
               activeTab.filePath &&
               (isProductShapeModel(activeTab.filePath) ? (
                 <ProductShapeView key={activeTab.filePath} filePath={activeTab.filePath} />
+              ) : parseCadScriptVersionPath(activeTab.filePath) ? (
+                <CadScriptVersionView
+                  key={activeTab.filePath}
+                  versionRef={parseCadScriptVersionPath(activeTab.filePath)!}
+                  filePath={activeTab.filePath}
+                  tabId={activeTab.id}
+                  workspaceRef={activeTab.workspaceRef ?? activeWorkspaceRef}
+                />
               ) : (
                 <ModelViewer key={activeTab.filePath} filePath={activeTab.filePath} />
               ))}

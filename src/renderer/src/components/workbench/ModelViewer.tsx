@@ -7,8 +7,32 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { useTabStore } from '../../stores/tab-store'
 
+type CameraListener = (position: THREE.Vector3, target: THREE.Vector3) => void
+
+/** Keeps several viewers on the same viewpoint, e.g. when comparing two versions. */
+export interface ModelCameraLink {
+  subscribe: (self: symbol, listener: CameraListener) => () => void
+  publish: (self: symbol, position: THREE.Vector3, target: THREE.Vector3) => void
+}
+
+export function createModelCameraLink(): ModelCameraLink {
+  const listeners = new Map<symbol, CameraListener>()
+  return {
+    subscribe: (self, listener) => {
+      listeners.set(self, listener)
+      return () => listeners.delete(self)
+    },
+    publish: (self, position, target) => {
+      for (const [id, listener] of listeners) if (id !== self) listener(position, target)
+    },
+  }
+}
+
 interface ModelViewerProps {
   filePath: string
+  cameraLink?: ModelCameraLink
+  /** Shown instead of the file name, e.g. 「底座·第2版」. */
+  title?: string
 }
 
 interface ModelInfo {
@@ -70,6 +94,8 @@ function createSTLModel(arrayBuffer: ArrayBuffer, fileName: string): THREE.Mesh 
 
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = fileName
+  // STL (and STEP converted to STL) is Z-up CAD data; three.js is Y-up.
+  mesh.rotation.x = -Math.PI / 2
   return mesh
 }
 
@@ -183,7 +209,7 @@ function normalizeModel(root: THREE.Object3D): void {
   }
 }
 
-export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement {
+export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   const containerRef = useRef<HTMLDivElement>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
@@ -192,6 +218,8 @@ export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement 
   const modelRef = useRef<THREE.Object3D | null>(null)
   const initialCameraRef = useRef<{ position: THREE.Vector3; target: THREE.Vector3 } | null>(null)
   const showGridRef = useRef(true)
+  const cameraLinkRef = useRef(cameraLink)
+  cameraLinkRef.current = cameraLink
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -240,6 +268,19 @@ export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement 
     controls.enableDamping = true
     controls.dampingFactor = 0.08
     controlsRef.current = controls
+    const viewerId = Symbol('model-viewer')
+    let applyingLinkedCamera = false
+    controls.addEventListener('change', () => {
+      if (!applyingLinkedCamera)
+        cameraLinkRef.current?.publish(viewerId, camera.position, controls.target)
+    })
+    const unlinkCamera = cameraLinkRef.current?.subscribe(viewerId, (position, target) => {
+      applyingLinkedCamera = true
+      camera.position.copy(position)
+      controls.target.copy(target)
+      controls.update()
+      applyingLinkedCamera = false
+    })
 
     const ambientLight = new THREE.AmbientLight(0xffffff, 1.8)
     const keyLight = new THREE.DirectionalLight(0xffffff, 2.2)
@@ -358,9 +399,17 @@ export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement 
         }
 
         const originalSize = computeModelBox(model).getSize(new THREE.Vector3())
+        // Report STL sizes in its own Z-up axes, not the rotated display frame.
+        if (extension === '.stl') originalSize.set(originalSize.x, originalSize.z, originalSize.y)
         // glTF geometry uses metres; the viewer reports dimensions in millimetres.
         if (extension === '.glb' || extension === '.gltf') originalSize.multiplyScalar(1000)
         normalizeModel(model)
+        // Parts stand on the grid instead of being sliced through by it.
+        let lift = 0
+        if (extension === '.stl') {
+          lift = -computeModelBox(model).min.y
+          model.position.y += lift
+        }
         modelRef.current = model
         scene.add(model)
         setModelWireframe(model, wireframe)
@@ -372,8 +421,8 @@ export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement 
 
         setModelInfo(calculateModelInfo(model, animations, originalSize))
         initialCameraRef.current = {
-          position: new THREE.Vector3(4, 3, 6),
-          target: new THREE.Vector3(0, 0, 0),
+          position: new THREE.Vector3(4, 3 + lift, 6),
+          target: new THREE.Vector3(0, lift, 0),
         }
         resetCamera()
       } catch (err) {
@@ -396,6 +445,7 @@ export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement 
     animate()
 
     return () => {
+      unlinkCamera?.()
       cancelAnimationFrame(animationId)
       observer.disconnect()
       controls.dispose()
@@ -436,7 +486,9 @@ export function ModelViewer({ filePath }: ModelViewerProps): React.ReactElement 
     <div className="model-viewer">
       <div className="model-viewer-toolbar">
         <div className="model-viewer-title">
-          <span className="model-viewer-file">{getFileName(filePath)}</span>
+          <span className="model-viewer-file" title={filePath}>
+            {title ?? getFileName(filePath)}
+          </span>
           {modelInfo && (
             <span className="model-viewer-meta">
               {modelInfo.objects} objects · {modelInfo.vertices.toLocaleString()} vertices ·{' '}

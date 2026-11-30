@@ -43,7 +43,11 @@ describe('handleCadModificationStreamEvent', () => {
     )
 
     expect(opened).toBe(true)
-    expect(runtime.openModel).toHaveBeenCalledWith(result.outputPath, runtime.workspaceRef)
+    expect(runtime.openModel).toHaveBeenCalledWith(
+      result.outputPath,
+      runtime.workspaceRef,
+      undefined,
+    )
   })
 
   it('opens the preview of a new cad_run_script version', () => {
@@ -64,7 +68,12 @@ describe('handleCadModificationStreamEvent', () => {
               content: [
                 {
                   type: 'text',
-                  text: JSON.stringify({ kind: 'cad-script-result', success: true, outputPath }),
+                  text: JSON.stringify({
+                    kind: 'cad-script-result',
+                    success: true,
+                    outputPath,
+                    versionLabel: '底座·第2版',
+                  }),
                 },
               ],
             },
@@ -74,7 +83,7 @@ describe('handleCadModificationStreamEvent', () => {
       runtime,
     )
     expect(opened).toBe(true)
-    expect(runtime.openModel).toHaveBeenCalledWith(outputPath, runtime.workspaceRef)
+    expect(runtime.openModel).toHaveBeenCalledWith(outputPath, runtime.workspaceRef, '底座·第2版')
   })
 
   it('opens a completed Studio tool event and ignores a duplicate toolUseId', () => {

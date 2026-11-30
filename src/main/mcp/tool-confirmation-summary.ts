@@ -1,4 +1,11 @@
-import { basename, isAbsolute, relative, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { z } from 'zod'
+import {
+  CAD_SCRIPT_FOLDER,
+  cadScriptRevision,
+  cadScriptVersionLabel,
+} from '../../shared/cad/cad-script'
 import type { ToolConfirmationSummaryRow } from '../../shared/agent-protocol'
 
 const PATH_KEYS = new Set([
@@ -29,7 +36,9 @@ export function summarizeToolConfirmation(
     rows.push({
       label: '基于',
       value:
-        typeof params.sourceId === 'string' ? `已有版本 ${params.sourceId.slice(0, 8)}` : '新零件',
+        typeof params.sourceId === 'string'
+          ? describeCadScriptSource(params.sourceId, workspaceRoot)
+          : '新零件',
     })
     if (typeof params.baseStepPath === 'string')
       rows.push({
@@ -197,4 +206,22 @@ function labelForKey(key: string): string {
     y: 'Y',
   }
   return labels[key] ?? key
+}
+
+/** Names the parent version the way the user sees it, e.g. 「底座·第1版」. */
+function describeCadScriptSource(sourceId: string, workspaceRoot?: string): string {
+  const fallback = `已有版本 ${sourceId.slice(0, 8)}`
+  if (!workspaceRoot || !z.uuid().safeParse(sourceId).success) return fallback
+  try {
+    const raw = readFileSync(
+      join(workspaceRoot, CAD_SCRIPT_FOLDER, sourceId, 'revision.json'),
+      'utf8',
+    )
+    const parsed = cadScriptRevision.safeParse(JSON.parse(raw))
+    return parsed.success && parsed.data.id === sourceId
+      ? cadScriptVersionLabel(parsed.data)
+      : fallback
+  } catch {
+    return fallback
+  }
 }
