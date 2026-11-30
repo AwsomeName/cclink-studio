@@ -16,6 +16,7 @@ import {
   IconClock,
   IconDollar,
   IconHeart,
+  IconMind,
   IconHistory,
   IconNewspaper,
   IconTool,
@@ -258,7 +259,7 @@ export function ActivityBar(): React.ReactElement {
         <div className="activity-bar-group" role="group" aria-label="项目功能">
           {workspaceType === 'diary' ? (
             <>
-              {/* Product logic §4 / mockup 19: 今天 is the diary home, then 日记、计划、事务、定时整理、财务、健康、同步. */}
+              {/* Product logic §4 / mockup 19: 今天 is the diary home, then 日记、计划、事务、定时整理、财务、健康、心理、同步. */}
               {/* The project strip already names 我的空间; only other diary projects keep a label. */}
               {!isPersonal && <div className="activity-bar-group-label">日记与计划</div>}
               {(
@@ -271,12 +272,13 @@ export function ActivityBar(): React.ReactElement {
                   // 事务 reads My Space's 「项目进度与计划」 diary section.
                   ...(isPersonal ? ([['事务', IconHistory]] as const) : []),
                   ['定时整理', IconClock],
-                  // 财务、健康 gather My Space's diary header lines; sync is its own Git address
+                  // 财务、健康、心理 gather My Space's diary header lines; sync is its own Git address
                   // (other diary projects use the Git panel).
                   ...(isPersonal
                     ? ([
                         ['财务', IconDollar],
                         ['健康', IconHeart],
+                        ['心理', IconMind],
                         ['Git', IconRefresh],
                       ] as const)
                     : []),

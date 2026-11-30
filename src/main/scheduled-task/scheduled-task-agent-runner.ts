@@ -1,4 +1,5 @@
 import type { EditorSessionState } from '../../shared/ipc/editor'
+import { blankSelfReportedLines } from '../../shared/personal-mind'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { createHash } from 'node:crypto'
 import {
@@ -197,7 +198,8 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
           const result = extractAgentResult(event)
           settle(() =>
             result
-              ? resolvePromise(normalizeMarkdown(result))
+              ? // 心情 / 精力 are only ever written by the user (心理 page).
+                resolvePromise(blankSelfReportedLines(normalizeMarkdown(result)))
               : rejectPromise(new Error('Agent 未返回可写入的 Markdown')),
           )
         } else if (event.type === 'error') {
@@ -405,6 +407,7 @@ function buildScheduledPrompt(
         ]
       : []),
     '只可使用 editor_read 和 editor_list 读取资料。',
+    '「心情」「精力」两行只由用户本人填写：不要生成或改写，保留为空。',
     '禁止使用 Terminal、Browser、Android、Git、数据源、网络、删除、追加或任何外部动作。',
     '不要调用写入工具。最终回答必须只包含完整 Markdown 正文，不要解释，不要使用代码围栏。',
   ].join('\n')

@@ -8,6 +8,7 @@ export const diaryPages = [
   '定时整理',
   '财务',
   '健康',
+  '心理',
   '导入历史',
   'Git',
 ] as const

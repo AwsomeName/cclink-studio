@@ -1,13 +1,15 @@
 /**
- * 财务 / 健康 pages (docs/design/my-space-finance-health-2026-11-25/mockup-v3.html): the diary's
+ * 财务 / 健康 / 心理 pages (docs/design/my-space-finance-health-2026-11-25/mockup-v3.html): the diary's
  * own header lines (今日体重：…, 昨日花销：…) read live, plus the page's own record file
  * (财务.md / 健康.md, a plain Markdown table). The diaries and that file are the only sources of
  * truth; nothing here is stored elsewhere.
  */
 export interface DiaryLedgerKind {
-  title: '财务' | '健康'
+  title: '财务' | '健康' | '心理'
   /** Record file in My Space's root. */
   file: string
+  /** A new record file's text; defaults to a title and the table header. */
+  template?: () => string
   /** Column labels; also the field names written after 今日/昨日 in the diary. */
   fields: string[]
 }
@@ -115,14 +117,20 @@ export function appendRecord(
   let header: string[] | null = null
   let headerRow = -1
   let lastRow = -1
+  // Only the header's own table grows; a later table in the file (心理's 想法记录) is not it.
+  let inTable = false
   for (let index = 0; index < lines.length; index++) {
-    if (!lines[index].trim().startsWith('|')) continue
+    if (!lines[index].trim().startsWith('|')) {
+      inTable = false
+      continue
+    }
     const cells = splitCells(lines[index])
     if (cells[0] === '日期' && cells.slice(1).every((name) => kind.fields.includes(name))) {
       header = cells
       headerRow = index
+      inTable = true
     }
-    if (header) lastRow = index
+    if (inTable) lastRow = index
   }
   const row = (columns: string[]): string =>
     `| ${[date, ...columns.slice(1).map((name) => cellText(values[name]?.trim() ?? ''))].join(' | ')} |`
@@ -154,6 +162,13 @@ export function appendRecord(
   ].join('\n')
   const head = content.trim() ? content.replace(/\s+$/, '') + '\n\n' : `# ${kind.title}\n\n`
   return head + table + '\n'
+}
+
+/** A new, empty record file for the page. */
+export function recordTemplate(kind: DiaryLedgerKind): string {
+  if (kind.template) return kind.template()
+  const columns = ['日期', ...kind.fields]
+  return `# ${kind.title}\n\n| ${columns.join(' | ')} |\n| ${columns.map(() => '---').join(' | ')} |\n`
 }
 
 /** Diary rows and record rows together, newest first; the same day keeps one row per source. */

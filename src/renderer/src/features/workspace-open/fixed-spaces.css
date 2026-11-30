@@ -1489,3 +1489,144 @@
   background: transparent;
   color: var(--text-secondary);
 }
+
+/* 心理 page (docs/design/my-space-mind-2026-11-30/mockup.html): energy in the second series
+   color, mood diverging from it (low) through neutral to the first series color (high). */
+.diary-mind-private {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--ledger-own);
+  background: var(--ledger-own-bg);
+}
+.diary-ledger-chart .series-mind.line {
+  stroke: var(--ledger-series-2);
+  pointer-events: none;
+}
+.diary-ledger-chart .series-mind.dot {
+  fill: var(--ledger-series-2);
+  pointer-events: none;
+}
+.diary-ledger-chart .key i.series-mind {
+  background: var(--ledger-series-2);
+}
+.diary-ledger i.heat.mood-0 {
+  background: var(--ledger-series-2);
+}
+.diary-ledger i.heat.mood-1 {
+  background: color-mix(in srgb, var(--ledger-series-2) 50%, var(--bg-primary, #1e1e1e));
+}
+.diary-ledger i.heat.mood-2 {
+  background: color-mix(in srgb, var(--text-secondary) 30%, var(--bg-primary, #1e1e1e));
+}
+.diary-ledger i.heat.mood-3 {
+  background: color-mix(in srgb, var(--ledger-series-1) 50%, var(--bg-primary, #1e1e1e));
+}
+.diary-ledger i.heat.mood-4 {
+  background: var(--ledger-series-1);
+}
+.diary-ledger i.heat.unscored {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-secondary);
+}
+.diary-ledger-heat-legend i.heat.unscored {
+  margin-left: 12px;
+}
+.diary-mind-row {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.diary-mind-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.diary-mind-chips button {
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.diary-mind-chips button b {
+  margin-left: 4px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.diary-mind-chips button.on {
+  border-color: var(--ledger-series-2);
+  background: color-mix(in srgb, var(--ledger-series-2) 14%, transparent);
+}
+.diary-mind-quotes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+}
+.diary-mind-quotes li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border-color);
+}
+.diary-mind-quotes .date {
+  flex: 0 0 78px;
+  color: var(--text-secondary);
+}
+.diary-mind-quotes .text {
+  flex: 1;
+  min-width: 0;
+}
+.diary-mind-thoughts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.diary-mind-thoughts header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.diary-mind-thoughts header h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.diary-mind-thoughts header .gap {
+  flex: 1;
+}
+.diary-mind-thought-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.diary-mind-thought-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.diary-mind-thought-form textarea {
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+}
+.diary-mind-thought-form .actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.diary-mind-thought-table td {
+  white-space: normal;
+}

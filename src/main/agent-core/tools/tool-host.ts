@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
+import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
 import {
   AgentToolAuthorizationBroker,
   type ToolPermissionController,
@@ -652,6 +653,13 @@ async function validateScheduledTaskToolCall(
     const allowed = await Promise.all(policy.readRoots.map((root) => realpath(root)))
     if (!allowed.some((root) => isPathWithin(root, canonical))) {
       return '定时任务只能读取声明的工作空间资源'
+    }
+    // The 心理 page's record file stays with the user; no scheduled task reads it.
+    if (
+      toolName === 'editor_read' &&
+      canonical === resolve(await realpath(policy.workspaceRoot), MIND_RECORD_FILE)
+    ) {
+      return `${MIND_RECORD_FILE} 只供本人查看，定时任务不读取`
     }
   } catch {
     return '定时任务声明的读取路径不可用'

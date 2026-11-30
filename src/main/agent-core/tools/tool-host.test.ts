@@ -633,6 +633,13 @@ describe('McpToolHost tool session context', () => {
       arguments: { filePath: join(workspace, 'README.md') },
     })
     expect(allowedRead.result.isError).toBeUndefined()
+    await writeFile(join(workspace, '心理.md'), '# 心理\n')
+    const mindRead = await callMcp(port, token, 'tools/call', {
+      name: 'editor_read',
+      arguments: { filePath: join(workspace, '心理.md') },
+    })
+    expect(mindRead.result.isError).toBe(true)
+    expect(mindRead.result.content[0].text).toContain('定时任务不读取')
     expect(terminalExecute).not.toHaveBeenCalled()
     expect(editorExecute).toHaveBeenCalledTimes(1)
     expect(requestConfirmation).not.toHaveBeenCalled()

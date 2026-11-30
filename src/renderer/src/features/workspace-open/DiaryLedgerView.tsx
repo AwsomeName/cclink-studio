@@ -1,9 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useDiaryCalendar } from './diary-calendar-store'
+import {
+  byDay,
+  CHART_HEIGHT,
+  ChartTip,
+  dateTicks,
+  dayLabel,
+  lastDays,
+  niceTicks,
+  PAD,
+  readRecordFile,
+  short,
+  sourceLabel,
+  useWidth,
+  type Tip,
+} from './diary-ledger-chart'
 import { useDiaryNavigation } from './personal-diary-navigation'
+import { MindSections } from './DiaryMindView'
+import { composeMood } from './diary-mind'
+import { editorSessionState } from '../editor-save-target'
+import { useEditorStore } from '../../stores/editor-store'
 import {
   appendRecord,
   mergeRows,
+  recordTemplate,
   parseAmount,
   parseBowel,
   parseDiaryRows,
@@ -24,82 +44,6 @@ const MONEY_DAYS = 30
 const CLOCK_DAYS = 30
 /** About the 120 diaries the page reads. */
 const BOWEL_WEEKS = 18
-const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
-const short = (date: string): string => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
-const dayLabel = (date: string): string =>
-  `${short(date)} ${weekdays[new Date(date + 'T00:00:00Z').getUTCDay()]}`
-const sourceLabel = (row: DiaryLedgerRow): string =>
-  row.source.kind === 'own' ? '手记' : `日记 ${row.source.diaryDate.slice(5).replace('-', '')}`
-
-/** The record file's text; a file that does not exist yet reads as empty. */
-async function readRecordFile(workspacePath: string, name: string): Promise<string> {
-  const entries = await window.cclinkStudio.fs.readDir(workspacePath)
-  const entry = entries.find((item) => item.name === name && item.type === 'file')
-  if (!entry) return ''
-  const result = await window.cclinkStudio.fs.readFile(entry.path)
-  return result.encoding === 'utf-8' ? result.content : ''
-}
-
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
-  useLayoutEffect(() => {
-    const node = ref.current
-    if (!node) return
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)))
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
-  return [ref, width]
-}
-
-const CHART_HEIGHT = 170
-const PAD = { left: 44, right: 12, top: 10, bottom: 26 }
-
-interface Tip {
-  x: number
-  y: number
-  title: string
-  detail: string
-}
-
-function ChartTip({ tip, width }: { tip: Tip | null; width: number }): React.ReactElement | null {
-  if (!tip) return null
-  const right = tip.x > width / 2
-  return (
-    <div
-      className="diary-ledger-tip"
-      role="status"
-      style={{
-        top: Math.max(0, tip.y - 44),
-        ...(right ? { right: width - tip.x + 12 } : { left: tip.x + 12 }),
-      }}
-    >
-      <b>{tip.title}</b>
-      <span>{tip.detail}</span>
-    </div>
-  )
-}
-
-/** Gridline values covering [lo, hi]: about four steps of 1, 2 or 5 × 10ⁿ. */
-function niceTicks(lo: number, hi: number): number[] {
-  const raw = (hi - lo) / 4 || 1
-  const power = 10 ** Math.floor(Math.log10(raw))
-  const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? raw
-  const ticks: number[] = []
-  for (let v = Math.floor(lo / step) * step; ; v += step) {
-    ticks.push(Math.round(v * 100) / 100)
-    if (v >= hi - 1e-9) break
-  }
-  return ticks
-}
-
-function dateTicks(days: number, every: number): number[] {
-  const ticks: number[] = []
-  for (let i = days - 1; i >= 0; i -= every) ticks.unshift(i)
-  return ticks.filter((i, index) => index === ticks.length - 1 || days - 1 - i >= every / 2)
-}
 
 function WeightChart({
   rows,
@@ -570,18 +514,6 @@ function ClockChart({
   )
 }
 
-const lastDays = (today: string, count: number): string[] =>
-  Array.from({ length: count }, (_, i) => shiftDate(today, i - count + 1))
-/** Rows by day; rows arrive newest source first, so the first one is the newest. */
-function byDay(rows: DiaryLedgerRow[], field: string): Map<string, DiaryLedgerRow[]> {
-  const days = new Map<string, DiaryLedgerRow[]>()
-  for (const row of rows) {
-    if (!row.cells[field]) continue
-    days.set(row.date, [...(days.get(row.date) ?? []), row])
-  }
-  return days
-}
-
 /** Noon-based hours, so a night reads 12 (noon) … 24 (midnight) … 36 (next noon) without a jump. */
 const fromNoon = (hours: number): number => ((hours - 12 + 24) % 24) + 12
 
@@ -846,7 +778,12 @@ export function DiaryLedgerView({
   openFile: (file: { path: string; name: string }) => void
 }): React.ReactElement {
   const [diaryRows, setDiaryRows] = useState<DiaryLedgerRow[] | null>(null)
-  const [own, setOwn] = useState<{ rows: DiaryLedgerRow[]; unreadable: number } | null>(null)
+  const [own, setOwn] = useState<{
+    rows: DiaryLedgerRow[]
+    unreadable: number
+    content: string
+  } | null>(null)
+  const mind = kind.title === '心理'
   const [error, setError] = useState('')
   const [ownRevision, setOwnRevision] = useState(0)
   const [date, setDate] = useState(today)
@@ -886,7 +823,7 @@ export function DiaryLedgerView({
     let alive = true
     void readRecordFile(workspacePath, kind.file)
       .then((content) => {
-        if (alive) setOwn(parseRecordFile(content, kind.fields))
+        if (alive) setOwn({ ...parseRecordFile(content, kind.fields), content })
       })
       .catch((e) => {
         if (alive) setError(String(e))
@@ -904,9 +841,24 @@ export function DiaryLedgerView({
     setSaving(true)
     setError('')
     try {
+      const session = editorSessionState(useEditorStore.getState().files, recordPath)
+      if (session.dirty || session.conflict)
+        throw Error(`${kind.file} 在编辑器里有未保存的修改，先保存再记`)
       // Read again right before writing: the file may have changed since the page loaded.
       const content = await readRecordFile(workspacePath, kind.file)
-      await window.cclinkStudio.fs.writeFile(recordPath, appendRecord(content, kind, date, draft))
+      // 心理's separate inputs (分 / 词 / 因为) are written back as one diary-style 心情 value.
+      const values = mind
+        ? {
+            心情: composeMood(draft['心情分'] ?? '', draft['情绪词'] ?? '', draft['因为'] ?? ''),
+            精力: draft['精力'] ?? '',
+          }
+        : draft
+      await window.cclinkStudio.fs.writeFile(
+        recordPath,
+        appendRecord(content.trim() ? content : recordTemplate(kind), kind, date, values),
+      )
+      if (useEditorStore.getState().files[recordPath])
+        await useEditorStore.getState().checkExternalChange(recordPath)
       setDraft({})
       setFresh(date)
       // Unfold far enough, in whole weeks back from today, to show the new row.
@@ -930,11 +882,7 @@ export function DiaryLedgerView({
       // Opening the record file before the first record creates it with an empty table.
       const entries = await window.cclinkStudio.fs.readDir(workspacePath)
       if (!entries.some((item) => item.name === kind.file && item.type === 'file')) {
-        const columns = ['日期', ...kind.fields]
-        await window.cclinkStudio.fs.writeFile(
-          recordPath,
-          `# ${kind.title}\n\n| ${columns.join(' | ')} |\n| ${columns.map(() => '---').join(' | ')} |\n`,
-        )
+        await window.cclinkStudio.fs.writeFile(recordPath, recordTemplate(kind))
         setOwnRevision((value) => value + 1)
       }
       openFile({ path: recordPath, name: kind.file })
@@ -953,13 +901,35 @@ export function DiaryLedgerView({
   }
   const shown = rows && shownFrom ? rows.filter((row) => row.date >= shownFrom) : []
   const more = Boolean(rows && shownFrom && rows.some((row) => row.date < shownFrom))
+  const inputs = mind
+    ? [
+        { key: '心情分', placeholder: '心情 0–10', className: 'narrow' },
+        { key: '情绪词', placeholder: '情绪词', className: 'narrow' },
+        { key: '精力', placeholder: '精力 1–5', className: 'narrow' },
+        { key: '因为', placeholder: '因为什么（可空）' },
+      ]
+    : kind.fields.map((field) => ({
+        key: field,
+        placeholder: field,
+        className: field === '体重' || field === '大便' ? 'narrow' : undefined,
+      }))
   const canAdd =
-    /^\d{4}-\d{2}-\d{2}$/.test(date) && kind.fields.some((field) => draft[field]?.trim())
+    /^\d{4}-\d{2}-\d{2}$/.test(date) && inputs.some((input) => draft[input.key]?.trim())
+  const openSource = (row: DiaryLedgerRow): void =>
+    row.source.kind === 'diary' ? openDay(row.source.diaryDate) : openRecords()
   return (
     <div className="diary-ledger" aria-label={kind.title}>
       <header className="diary-ledger-head">
         <h2>{kind.title}</h2>
         <span className="muted">日记开头的{kind.fields.join('、')} + 自己记的</span>
+        {mind && (
+          <span
+            className="diary-mind-private"
+            title="我的空间同步只上传日记和计划目录；定时任务读取它会被拒绝。日记开头的心情、精力两行随日记同步。"
+          >
+            {kind.file} 只在本机 · 不同步 · 定时任务不读
+          </span>
+        )}
         <span className="gap" />
         <button type="button" className="diary-link" onClick={openRecords}>
           打开记录文件 {kind.file} ›
@@ -980,14 +950,14 @@ export function DiaryLedgerView({
           max={today}
           onChange={(event) => setDate(event.target.value)}
         />
-        {kind.fields.map((field) => (
+        {inputs.map((input) => (
           <input
-            key={field}
-            aria-label={field}
-            placeholder={field}
-            className={field === '体重' || field === '大便' ? 'narrow' : undefined}
-            value={draft[field] ?? ''}
-            onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
+            key={input.key}
+            aria-label={input.placeholder}
+            placeholder={input.placeholder}
+            className={input.className}
+            value={draft[input.key] ?? ''}
+            onChange={(event) => setDraft({ ...draft, [input.key]: event.target.value })}
           />
         ))}
         <button type="submit" className="primary" disabled={!canAdd || saving}>
@@ -1009,7 +979,19 @@ export function DiaryLedgerView({
         </p>
       )}
       {rows &&
-        (kind.title === '健康' ? (
+        own &&
+        (mind ? (
+          <MindSections
+            rows={rows}
+            recordContent={own.content}
+            workspacePath={workspacePath}
+            diaries={recent}
+            today={today}
+            revision={revision}
+            onRecordChanged={() => setOwnRevision((value) => value + 1)}
+            openSource={openSource}
+          />
+        ) : kind.title === '健康' ? (
           <>
             <WeightChart rows={rows} today={today} />
             <SleepChart rows={rows} today={today} />
@@ -1061,9 +1043,7 @@ export function DiaryLedgerView({
                     type="button"
                     className={`diary-ledger-tag ${row.source.kind}`}
                     title={row.source.kind === 'own' ? `打开 ${kind.file}` : '打开这篇日记'}
-                    onClick={() =>
-                      row.source.kind === 'diary' ? openDay(row.source.diaryDate) : openRecords()
-                    }
+                    onClick={() => openSource(row)}
                   >
                     {sourceLabel(row)}
                   </button>
