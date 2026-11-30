@@ -8,7 +8,12 @@
 /** core = ADR 0031 内置 mihomo 内核 */
 export type NetworkProxyMode = 'system' | 'manual' | 'direct' | 'core'
 
-export const NETWORK_PROXY_MODES: readonly NetworkProxyMode[] = ['system', 'manual', 'direct', 'core']
+export const NETWORK_PROXY_MODES: readonly NetworkProxyMode[] = [
+  'system',
+  'manual',
+  'direct',
+  'core',
+]
 
 export type NetworkProxyScheme = 'http' | 'socks5'
 

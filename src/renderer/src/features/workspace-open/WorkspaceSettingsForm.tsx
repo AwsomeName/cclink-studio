@@ -1,14 +1,14 @@
 import { useUIStore } from '../../stores/ui-store'
 import { parseGitHubHttpsRepository } from '@shared/git'
 import { DiarySyncChoice, diarySyncChoiceReady } from './DiarySyncChoice'
-import { defaultRepositoryName } from '../project-sync/ProjectSyncPanel'
+import { defaultRepositoryName } from '../project-sync/ProjectSyncSettings'
 import {
   deferProjectSync,
   setupProjectSync,
   type ProjectSyncSetupChoice,
 } from '../project-sync/project-sync-view-state'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
-import { ProjectSyncPanel } from '../project-sync/ProjectSyncPanel'
+import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
 import type { ActivityPanel } from '../../types'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
 import { useFixedSpacesStore } from './fixed-spaces-store'
@@ -344,7 +344,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
           </button>
         </div>
       )}
-      {syncPath === ref.path && <ProjectSyncPanel path={ref.path} />}
+      {syncPath === ref.path && <ProjectSyncSettings path={ref.path} />}
       <div className="workspace-form-actions"></div>
       <p>配置位置：.cclink-studio/workspace-settings.json</p>
       <button

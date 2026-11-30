@@ -16,7 +16,7 @@ import {
   useProjectSync,
 } from './project-sync-view-state'
 import { DiarySyncChoice, diarySyncChoiceReady } from '../workspace-open/DiarySyncChoice'
-import { AdoptBackupOffer, defaultRepositoryName } from './ProjectSyncPanel'
+import { AdoptBackupOffer, defaultRepositoryName } from './ProjectSyncSettings'
 import './project-sync.css'
 
 /** The local project that may use project sync: not My Space, not a diary, not remote. */

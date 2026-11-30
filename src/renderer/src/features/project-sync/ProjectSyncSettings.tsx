@@ -548,7 +548,7 @@ function StatusView({ path }: { path: string }): React.ReactElement {
  * 项目设置页里的“同步”区，与我的空间的同步页同一形态：未设置时直接给出设置表单，
  * 设置后显示同步位置、暂停原因或待你决定的内容。没有弹窗，状态栏和首页卡片都跳到这里。
  */
-export function ProjectSyncPanel({ path }: { path: string }): React.ReactElement {
+export function ProjectSyncSettings({ path }: { path: string }): React.ReactElement {
   const state = useProjectSync(path)
   const view = useMemo(() => {
     const s = state.snapshot
