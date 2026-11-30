@@ -92,6 +92,8 @@ export const agentApi: AgentApiContract = {
   commitImportRole: (token, decision) =>
     invokeIpcContract(agentIpc.commitImportRole, token, decision),
   listSkills: () => invokeIpcContract(agentIpc.listSkills),
+  listCommands: (conversationId?: string) =>
+    invokeIpcContract(agentIpc.listCommands, conversationId),
   closeConversation: (conversationId) =>
     invokeIpcContract(agentIpc.closeConversation, conversationId),
   onStreamEvent: (callback) => {

@@ -61,6 +61,7 @@
     "smoke:local": "node scripts/local-smoke.mjs",
     "smoke:cad-real": "node scripts/cad-real-smoke.mjs",
     "smoke:cad-script-real": "node scripts/cad-script-real-smoke.mjs",
+    "smoke:part-tab-real": "node scripts/part-tab-real-smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:altium-preview": "node scripts/altium-preview-smoke.mjs",
     "smoke:pdf-preview": "node scripts/ui-smoke.mjs --pdf-only",

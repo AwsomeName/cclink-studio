@@ -1,4 +1,11 @@
 import { tmpdir } from 'node:os'
+import {
+  classifyClaudeNativeCommand,
+  normalizeCommandName,
+  parseLeadingSlashCommand,
+  toPassthroughClaudeCommands,
+  type AgentCommandSummary,
+} from '../../shared/agent-command'
 import { join } from 'node:path'
 /**
  * AgentBridge — AI 后端协调层
@@ -176,6 +183,8 @@ export class AgentBridge {
   private sessionCompatibilityFingerprint: string | null
   private runtimeProvenance: ClaudeRuntimeProvenance | null
   private defaultAgentConfig: BackendConfig
+  /** 最近一次读取的 Claude Code 命令目录；目录中未审阅的内置命令同样不透传。 */
+  private claudeNativeCommandNames: ReadonlySet<string> | undefined
   private readonly cclinkAgentService: CclinkAgentService | null
   private readonly runtimeListeners = new Set<(event: AgentRuntimeEvent) => void>()
   private readonly rendererSuppressedConversationIds = new Set<string>()
@@ -318,6 +327,7 @@ export class AgentBridge {
       !(context?.disableBuiltinTools && context.allowedTools?.length === 0)
     )
       throw new Error('Antigravity（agy）目前只用于 Owner 的纯文本步骤')
+    this.assertNativeCommandAllowed(message, effectiveRuntime)
     this.bindConversationRuntime(conversationId, requestedRuntime)
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
@@ -953,6 +963,37 @@ export class AgentBridge {
 
   listSkills(): AgentSkillSummary[] {
     return this.skillRegistry.list()
+  }
+
+  /**
+   * 当前会话可透传的后端原生 “/” 命令（ADR 0032）。目前只有 Claude Code 提供；
+   * Codex 映射需本机实测后逐项开放，在此之前返回空。目录读取失败时降级为空，不影响发送。
+   */
+  async listCommands(conversationId = DEFAULT_CONVERSATION_ID): Promise<AgentCommandSummary[]> {
+    if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') return []
+    if (this.runtime.getBackendType(conversationId) !== 'local-claude-code') return []
+    try {
+      const commands = await this.runtime.listNativeCommands(conversationId)
+      this.claudeNativeCommandNames = new Set(
+        commands.map((command) => normalizeCommandName(command.name)),
+      )
+      return toPassthroughClaudeCommands(commands)
+    } catch (error) {
+      console.warn('[AgentBridge] Claude Code 命令目录不可用:', this.extractErrorMessage(error))
+      return []
+    }
+  }
+
+  /** 发送前拦截：会改变后端会话、模型、权限或配置的原生命令不得透传。 */
+  private assertNativeCommandAllowed(message: string, runtime: AgentRuntimeBinding): void {
+    if (runtime.kind !== 'claude-code') return
+    const parsed = parseLeadingSlashCommand(message)
+    if (!parsed) return
+    const decision = classifyClaudeNativeCommand(parsed.name, this.claudeNativeCommandNames)
+    if (decision.kind === 'redirect') {
+      throw new Error(`请使用 Studio 的 /${decision.studioCommand}，不直接透传 /${parsed.name}`)
+    }
+    if (decision.kind === 'blocked') throw new Error(decision.reason)
   }
 
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */

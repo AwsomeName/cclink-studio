@@ -9623,6 +9623,28 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   white-space: nowrap;
 }
 
+.agent-slash-menu-heading {
+  padding: 6px 7px 3px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.agent-slash-menu-heading:not(:first-child) {
+  margin-top: 3px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 7px;
+}
+
+.agent-slash-menu .agent-resource-menu-row span small {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.agent-slash-menu .agent-resource-menu-row em {
+  max-width: 55%;
+}
+
 .agent-skill-strip {
   min-height: 30px;
   display: flex;

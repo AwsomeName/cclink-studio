@@ -192,6 +192,7 @@ export const agentIpcContracts = {
     )
   }),
   listSkills: bindNoArgsIpc(agentIpc.listSkills),
+  listCommands: bindOptionalConversation(agentIpc.listCommands),
   closeConversation: bindConversation(agentIpc.closeConversation),
   getCapabilities: bindNoArgsIpc(agentIpc.getCapabilities),
   probeRuntime: bindNoArgsIpc(agentIpc.probeRuntime),

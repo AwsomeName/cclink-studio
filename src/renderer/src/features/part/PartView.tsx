@@ -162,7 +162,11 @@ function VersionRow({
           {version.brief}
         </span>
         <span className="part-version-meta">
-          {parent ? `← ${parent.label.split('·').pop()}` : '初版'}
+          {parent
+            ? `← ${parent.label.split('·').pop()}`
+            : version.parentId
+              ? '← 上一版不见了'
+              : '初版'}
           {version.evidence ? ` · ${version.evidence}` : ''}
           {version.createdAt ? ` · ${formatTime(version.createdAt)}` : ''}
         </span>

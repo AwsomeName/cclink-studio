@@ -1,6 +1,6 @@
 # 零件设计 Tab 开发计划
 
-> 状态：计划，尚未开工。日期：2026-11-30。
+> 状态：S1 代码与隔离真实 Electron 验收已完成，待真人验收；S2、S3 未开工。日期：2026-11-30。
 > 产品事实源：[零件设计 Tab](./part-design-tab.md)。本计划只安排第一版：零件 Tab，覆盖外形、结构两个阶段。
 
 ## 怎样切分
@@ -24,6 +24,17 @@
    - 旧的 `产品造型/<编号>/` 版本按父子链归组：同一条链的版本归为一个零件。没有名字的零件先显示为「未命名零件」，由用户在 Tab 里命名。归组只是读取方式，不移动旧目录。
 
 ## S1 认出版本
+
+### 进度（2026-11-30）
+
+- 已实现：`src/shared/cad/part.ts`、`src/main/cad/part/service.ts`（`PartService`）、CAD IPC 下的 6 个零件方法、`part` Tab 与 `src/renderer/src/features/part/PartView.tsx`、活动栏「工具 → 零件」临时入口。
+- 与计划不同之处：
+  - 零件方法挂在现有 `cad` IPC 命名空间下，没有新开 preload 命名空间，以免改动 `preload/index.ts`。
+  - 归为零件时，`零件.json` 会记下当时链上的版本和编号（`legacy.members`）。之后删掉中间一版，后面的版本仍然留在零件里，编号也不会变。
+  - 版本条和两版对比还没接入零件 Tab。
+- 已验证：`src/main/cad/part/service.test.ts` 6 项单元测试；IPC 契约测试；`pnpm typecheck`；`pnpm smoke:part-tab-real`（隔离 Studio：归组旧版本 → 设第2版为当前 → 重启后仍是第2版 → 删除第2版后提示，第3版仍在）。
+- 未验证：真人验收。这台 Mac 没有安装 Blender 和 FreeCAD，验收用的是脚本建模版本；Blender 版本的显示只经过单元测试。
+- 已知限制：零件目录自己 `版本/` 里的 Blender 版本还没记录编号，中间一版被删后，后面版本的编号会重排。S2 给造型版本补上 `generation` 后解决。
 
 ### 做什么
 
