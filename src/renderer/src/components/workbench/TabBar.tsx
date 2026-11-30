@@ -203,10 +203,17 @@ export function TabBar({
     }
     revealActive()
     update()
+    const bar = strip.closest('.tab-bar')
+    let barWidth = bar?.clientWidth
     const observer = new ResizeObserver(() => {
-      revealActive()
+      // A zoom badge or tab title can resize the strip after the user scrolled away.
+      if (bar?.clientWidth !== barWidth) {
+        barWidth = bar?.clientWidth
+        revealActive()
+      }
       update()
     })
+    if (bar) observer.observe(bar)
     observer.observe(strip)
     for (const child of strip.children) observer.observe(child)
     strip.addEventListener('scroll', update, { passive: true })

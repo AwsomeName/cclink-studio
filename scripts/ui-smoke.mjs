@@ -3068,7 +3068,7 @@ async function main() {
       { timeout: 10_000 },
     )
     await page
-      .locator('.browser-zoom-summary .zoom-mode-label', { hasText: '自动' })
+      .getByRole('button', { name: '适应宽度', exact: true, pressed: true })
       .waitFor({ state: 'visible', timeout: 10_000 })
 
     const accountBeforeHistory = await page.evaluate(async (tabId) => {

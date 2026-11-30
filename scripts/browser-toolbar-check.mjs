@@ -69,7 +69,13 @@ export async function checkBrowserToolbar({
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
   assert(
     JSON.stringify(creationLabels) ===
-      JSON.stringify(['新建浏览器页', '新建 Markdown 草稿', '新建 Terminal', '新建远程桌面']),
+      JSON.stringify([
+        '新建浏览器页',
+        '新建 Markdown 草稿',
+        '新建 Terminal',
+        '新建远程桌面',
+        '最近关闭和浏览历史',
+      ]),
     `creation strip has unexpected actions: ${JSON.stringify(creationLabels)}`,
   )
 

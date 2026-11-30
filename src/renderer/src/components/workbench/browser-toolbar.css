@@ -485,3 +485,10 @@
     display: none;
   }
 }
+
+@container workbench (max-width: 540px) {
+  /* Give the address field the strip while typing. Escape restores navigation. */
+  .browser-strip-controls.editing > :not(.browser-strip-address) {
+    display: none;
+  }
+}

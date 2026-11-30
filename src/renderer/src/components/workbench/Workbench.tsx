@@ -412,6 +412,7 @@ export function Workbench({
           onUrlInputChange={setBrowserUrlInput}
           onNavigate={handleNavigate}
           onOpenUrl={openBrowserUrl}
+          compact={showBrowserControlsInStrip}
           stripSlot={showBrowserControlsInStrip ? browserControlsSlot : null}
           editingAddress={editingAddressInStrip}
           onStartEditingAddress={() =>
