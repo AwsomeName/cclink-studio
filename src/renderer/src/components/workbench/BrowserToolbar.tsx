@@ -14,6 +14,7 @@ import {
   IconFitWidth,
   IconMobile,
   IconMonitor,
+  IconPin,
   IconRefresh,
   IconZoomIn,
   IconZoomOut,
@@ -549,7 +550,7 @@ export function BrowserToolbar({
                   onRequestCollapse()
                 }
               }}
-              placeholder="输入网址"
+              placeholder="搜索或输入网址"
               aria-label="浏览器地址"
             />
           </div>
@@ -697,22 +698,15 @@ export function BrowserToolbar({
           id={`browser-options-${tabId}`}
           aria-label="浏览器显示与操作"
         >
-          <div className="browser-expansion-heading">
-            <strong>浏览器显示与操作</strong>
-            <button
-              type="button"
-              title="关闭浏览器选项"
-              aria-label="关闭浏览器选项"
-              onClick={closePanel}
-            >
-              <IconClose size={14} />
-            </button>
-          </div>
-          <div className="browser-options-controls">
-            <div className="browser-zoom-group" role="group" aria-label="网页缩放">
-              <span className="browser-control-label">缩放</span>
-              <button onClick={() => window.cclinkStudio.browser.zoomOut(tabId)} title="缩小">
-                <IconZoomOut size={16} />
+          <div className="browser-options-row">
+            <div className="browser-segmented" role="group" aria-label="网页缩放">
+              <button
+                type="button"
+                onClick={() => window.cclinkStudio.browser.zoomOut(tabId)}
+                title="缩小"
+                aria-label="缩小"
+              >
+                <IconZoomOut size={15} />
               </button>
               <span
                 className="browser-zoom-value"
@@ -722,9 +716,6 @@ export function BrowserToolbar({
                     : '输入 30–300 之间的百分比'
                 }
               >
-                {browserState?.zoomMode === 'fit' ? (
-                  <span className="zoom-mode-label">自动</span>
-                ) : null}
                 <input
                   ref={zoomInputRef}
                   className="zoom-percent-input"
@@ -757,73 +748,94 @@ export function BrowserToolbar({
                 />
                 <span className="zoom-percent-suffix">%</span>
               </span>
-              <button onClick={() => window.cclinkStudio.browser.zoomIn(tabId)} title="放大">
-                <IconZoomIn size={16} />
-              </button>
               <button
-                className={
-                  browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
-                    ? 'active'
-                    : ''
-                }
-                onClick={() => window.cclinkStudio.browser.fitWidth(tabId)}
-                title="适应宽度（自动缩放以显示整页）"
-                aria-label="适应宽度"
-                aria-pressed={
-                  browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
-                }
+                type="button"
+                onClick={() => window.cclinkStudio.browser.zoomIn(tabId)}
+                title="放大"
+                aria-label="放大"
               >
-                <IconFitWidth size={16} />
-                <span>适应宽度</span>
+                <IconZoomIn size={15} />
               </button>
             </div>
+            <button
+              type="button"
+              className={
+                browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
+                  ? 'active'
+                  : ''
+              }
+              onClick={() => window.cclinkStudio.browser.fitWidth(tabId)}
+              title="适应宽度（自动缩放以显示整页）"
+              aria-label="适应宽度"
+              aria-pressed={
+                browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
+              }
+            >
+              <IconFitWidth size={15} />
+              <span>适应宽度</span>
+            </button>
 
-            <div className="browser-device-group" role="group" aria-label="网页设备模式">
-              <span className="browser-control-label">设备</span>
+            <span className="browser-options-divider" aria-hidden="true" />
+
+            <div className="browser-segmented" role="group" aria-label="网页设备模式">
               <button
+                type="button"
                 className={browserState?.viewMode === 'desktop' ? 'active' : ''}
                 onClick={() => window.cclinkStudio.browser.setDeviceMode(tabId, 'desktop')}
                 title="桌面版"
+                aria-label="桌面版"
                 aria-pressed={browserState?.viewMode === 'desktop'}
               >
-                <IconMonitor size={16} />
+                <IconMonitor size={15} />
                 <span>桌面</span>
               </button>
               <button
+                type="button"
                 className={browserState?.viewMode === 'mobile' ? 'active' : ''}
                 onClick={() => window.cclinkStudio.browser.setDeviceMode(tabId, 'mobile')}
                 title="移动版"
+                aria-label="移动版"
                 aria-pressed={browserState?.viewMode === 'mobile'}
               >
-                <IconMobile size={16} />
+                <IconMobile size={15} />
                 <span>移动</span>
               </button>
             </div>
-          </div>
-          <div className="browser-options-actions">
+
+            <span className="browser-options-spacer" />
+
             <button
               type="button"
               className="browser-forward-compact"
+              aria-label="前进"
               onClick={() => window.cclinkStudio.browser.goForward(tabId)}
             >
               <IconArrowRight size={15} />
-              前进
+              <span>前进</span>
             </button>
             <BrowserHistoryMenu onOpenUrl={onOpenUrl} showLabel />
             <button
               type="button"
               className={addressBarAutoHide ? '' : 'active'}
               aria-pressed={!addressBarAutoHide}
-              title="关闭后地址栏不再自动收起"
+              title="固定地址栏：开启后地址栏不再自动收起"
+              aria-label="固定地址栏"
               onClick={() =>
                 void updateSettings({ browserAddressBarAutoHide: !addressBarAutoHide })
               }
             >
-              始终显示地址栏
+              <IconPin size={15} />
+              <span>固定地址栏</span>
             </button>
-            <span className="browser-environment-badge" title={`当前登录环境：${environmentLabel}`}>
-              {environmentLabel}
-            </span>
+            <button
+              type="button"
+              className="browser-options-close"
+              title="关闭浏览器选项"
+              aria-label="关闭浏览器选项"
+              onClick={closePanel}
+            >
+              <IconClose size={14} />
+            </button>
           </div>
         </section>
       )}

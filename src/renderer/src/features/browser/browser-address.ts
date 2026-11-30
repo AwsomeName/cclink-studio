@@ -1,18 +1,47 @@
-/** Address-bar convenience only; navigation authorization stays in the main process. */
+export const BROWSER_SEARCH_URL_PREFIX = 'https://www.bing.com/search?q='
+
+export function buildBrowserSearchUrl(query: string): string {
+  return `${BROWSER_SEARCH_URL_PREFIX}${encodeURIComponent(query)}`
+}
+
+/**
+ * Address-bar convenience only; navigation authorization stays in the main process.
+ * Input that looks like an address is opened directly; anything else becomes a web search.
+ * A leading `?` forces a search, like Chromium's omnibox.
+ */
 export function normalizeBrowserAddress(input: string): string {
   const value = input.trim()
-  if (!value || /^https?:\/\//i.test(value)) return value
-
-  try {
-    const parsed = new URL(`https://${value}`)
-    // Never infer plaintext transport for an address containing credentials.
-    if (!parsed.username && !parsed.password && isLocalHostname(parsed.hostname)) {
-      return `http://${value}`
-    }
-  } catch {
-    // Keep malformed input on the existing validation/failure path.
+  if (!value) return value
+  if (value.startsWith('?')) {
+    const query = value.slice(1).trim()
+    return query ? buildBrowserSearchUrl(query) : ''
   }
-  return `https://${value}`
+  if (/^https?:\/\//i.test(value)) return value
+  if (/\s/.test(value)) return buildBrowserSearchUrl(value)
+
+  let parsed: URL
+  try {
+    parsed = new URL(`https://${value}`)
+  } catch {
+    return buildBrowserSearchUrl(value)
+  }
+  // Never infer plaintext transport for an address containing credentials.
+  if (!parsed.username && !parsed.password && isLocalHostname(parsed.hostname)) {
+    return `http://${value}`
+  }
+  if (looksLikeHostname(parsed.hostname, Boolean(parsed.port), value)) return `https://${value}`
+  return buildBrowserSearchUrl(value)
+}
+
+function looksLikeHostname(hostname: string, hasPort: boolean, rawInput: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '')
+  if (host.startsWith('[')) return true
+  // WHATWG expands shorthand like `1.5` to `1.0.0.5`; only a literal dotted quad counts.
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return rawInput.toLowerCase().includes(host)
+  const labels = host.split('.')
+  if (labels.length < 2) return hasPort && labels[0] === 'localhost'
+  const tld = labels[labels.length - 1]
+  return /^[a-z]{2,63}$/.test(tld) || /^xn--[a-z0-9-]+$/.test(tld)
 }
 
 function isLocalHostname(hostname: string): boolean {

@@ -1,3 +1,4 @@
+import { applyInheritedNetworkProxyToChildApp } from '../network/network-proxy'
 import { BrowserWindow, ipcMain, session, type App, type IpcMainInvokeEvent } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,6 +18,7 @@ export function configureBrowserHttpAuthChildApp(
 ): void {
   mkdirSync(options.userDataPath, { recursive: true })
   app.setName('CCLink Login')
+  applyInheritedNetworkProxyToChildApp(app)
   app.setPath('userData', options.userDataPath)
 }
 

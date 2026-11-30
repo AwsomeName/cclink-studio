@@ -37,9 +37,9 @@ export function BrowserHistoryMenu({
 
   return (
     <div className="browser-history-menu" ref={wrapRef}>
-      <button onClick={toggle} title="浏览历史">
-        <IconHistory size={16} />
-        {showLabel && <span>浏览历史</span>}
+      <button onClick={toggle} title="浏览历史" aria-label="浏览历史">
+        <IconHistory size={showLabel ? 15 : 16} />
+        {showLabel && <span>历史</span>}
       </button>
       <FloatingSurface
         anchorRef={wrapRef}

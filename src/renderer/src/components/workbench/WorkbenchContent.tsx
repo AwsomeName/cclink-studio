@@ -59,6 +59,7 @@ import { ScheduledTaskTab } from '../../features/scheduled-tasks/ScheduledTaskTa
 import { AgentRoleDetailTab } from '../../features/agent-roles/AgentRoleDetailTab'
 import { RemoteFileViewer } from '../../features/cclink-remote/RemoteFileViewer'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
+import { PartView } from '../../features/part/PartView'
 import { ProductShapeView, isProductShapeModel } from '../../features/cad/ProductShapeView'
 import { MediaProductionTab } from '../../features/media-production/MediaProductionTab'
 import { CompanyAccountsWorkbench } from '../../features/company-accounts/CompanyAccountsWorkbench'
@@ -190,6 +191,14 @@ export function WorkbenchContent({
               />
             )}
             {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
+            {activeTab.type === 'part' && (
+              <PartView
+                key={activeTab.id}
+                partDir={activeTab.filePath}
+                tabId={activeTab.id}
+                workspaceRef={activeTab.workspaceRef ?? activeWorkspaceRef}
+              />
+            )}
             {activeTab.type === 'model' &&
               activeTab.filePath &&
               (isProductShapeModel(activeTab.filePath) ? (

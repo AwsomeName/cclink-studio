@@ -1,4 +1,5 @@
 import type { CadBackend } from '../settings-constants'
+import type { LegacyPartGroup, PartSnapshot } from '../cad/part'
 import { defineIpcCall } from './contract'
 
 export type CadPreviewFormat = 'stl' | 'obj' | 'glb'
@@ -136,6 +137,18 @@ export interface CadApiContract {
   clearCache(): Promise<CadCacheStatus>
   convertModel(request: CadConvertRequest): Promise<CadConvertResult>
   readPreview(previewRef: string): Promise<CadPreviewPayload>
+  listParts(): Promise<PartListItem[]>
+  getPart(partDir: string): Promise<PartSnapshot>
+  setPartCurrentVersion(partDir: string, versionId: string): Promise<PartSnapshot>
+  createPart(name: string): Promise<PartSnapshot>
+  listLegacyPartGroups(): Promise<LegacyPartGroup[]>
+  adoptLegacyPartGroup(rootId: string, name: string): Promise<PartSnapshot>
+}
+
+export interface PartListItem {
+  dir: string
+  name: string
+  currentVersionId: string | null
 }
 
 export const cadIpc = {
@@ -146,4 +159,14 @@ export const cadIpc = {
   clearCache: defineIpcCall<[], CadCacheStatus>('cad:clearCache'),
   convertModel: defineIpcCall<[request: CadConvertRequest], CadConvertResult>('cad:convertModel'),
   readPreview: defineIpcCall<[previewRef: string], CadPreviewPayload>('cad:readPreview'),
+  listParts: defineIpcCall<[], PartListItem[]>('cad:listParts'),
+  getPart: defineIpcCall<[partDir: string], PartSnapshot>('cad:getPart'),
+  setPartCurrentVersion: defineIpcCall<[partDir: string, versionId: string], PartSnapshot>(
+    'cad:setPartCurrentVersion',
+  ),
+  createPart: defineIpcCall<[name: string], PartSnapshot>('cad:createPart'),
+  listLegacyPartGroups: defineIpcCall<[], LegacyPartGroup[]>('cad:listLegacyPartGroups'),
+  adoptLegacyPartGroup: defineIpcCall<[rootId: string, name: string], PartSnapshot>(
+    'cad:adoptLegacyPartGroup',
+  ),
 } as const

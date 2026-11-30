@@ -48,6 +48,14 @@ function openBrowserTab(
   return { tabId: getOpenedTabId(), saveable: Boolean(binding) }
 }
 
+/** 打开不带登录草稿的默认环境 Tab；供 Agent 使用，草稿 Profile 不能交给 Agent。 */
+export function openOrdinaryBrowserTab(
+  workspaceRef: WorkspaceRef,
+  options: OpenDefaultBrowserTabOptions = {},
+): OpenBrowserTabResult {
+  return openBrowserTab(workspaceRef, options)
+}
+
 /**
  * 打开普通 Browser Tab。对本地工作空间，预先分配一个持久 Profile 草稿：用户可以先正常
  * 浏览和登录，再把当前 Tab 原地保存成账号；保存过程不会切换 Profile 或要求再次登录。

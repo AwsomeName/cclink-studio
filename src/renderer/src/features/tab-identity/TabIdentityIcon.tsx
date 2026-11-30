@@ -50,6 +50,7 @@ export function TabTypeIcon({ tab }: { tab: Tab }): React.ReactElement {
     case 'android':
       return <IconMobile size={16} />
     case 'model':
+    case 'part':
     case 'hardware-gerber':
       return <IconCube size={16} />
     case 'conversation':

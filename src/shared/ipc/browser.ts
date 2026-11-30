@@ -404,6 +404,8 @@ export interface BrowserOpenTabRequest {
   sourceTabId?: string
   /** 原生网页菜单显式要求新建 Tab 时不得复用当前页面。 */
   forceNew?: boolean
+  /** Agent 需要不带登录草稿/账号 Profile 的默认环境 Tab；未保存草稿不能交给 Agent。 */
+  ordinaryOnly?: boolean
 }
 
 export type BrowserPopupDisposition =
@@ -543,7 +545,8 @@ export function parseBrowserOpenTabRequest(value: unknown): BrowserOpenTabReques
     (payload['profileId'] === undefined || isNullableBrowserString(payload['profileId'], 128)) &&
     isOptionalBrowserString(payload['accountId'], 128) &&
     isOptionalBrowserString(payload['sourceTabId'], 512) &&
-    (payload['forceNew'] === undefined || typeof payload['forceNew'] === 'boolean')
+    (payload['forceNew'] === undefined || typeof payload['forceNew'] === 'boolean') &&
+    (payload['ordinaryOnly'] === undefined || typeof payload['ordinaryOnly'] === 'boolean')
     ? (value as BrowserOpenTabRequest)
     : null
 }

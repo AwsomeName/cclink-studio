@@ -17,6 +17,7 @@ import {
   optionalOwnerKeySchema,
 } from './input-schema'
 import { cadIpc } from './cad'
+import { partName } from '../cad/part'
 import { editorIpc } from './editor'
 import { gitBackupIpc } from './git-backup'
 import { hardwareIpc } from './hardware'
@@ -96,6 +97,7 @@ export const cadConvertRequestSchema = z
   })
   .strict()
 export const cadPreviewRefSchema = boundedIdentifierSchema(128)
+const partVersionIdSchema = z.uuid()
 
 export const hardwareWorkspacePathSchema = absolutePathSchema
 export const hardwarePackagePathSchema = absolutePathSchema
@@ -405,6 +407,16 @@ export const cadIpcContracts = {
   ),
   readPreview: bindIpcParser(cadIpc.readPreview, (args) =>
     ipcArgs(cadPreviewRefSchema.parse(args[0])),
+  ),
+  listParts: bindLegacyNoArgs(cadIpc.listParts),
+  getPart: bindIpcParser(cadIpc.getPart, (args) => ipcArgs(cadPathSchema.parse(args[0]))),
+  setPartCurrentVersion: bindIpcParser(cadIpc.setPartCurrentVersion, (args) =>
+    ipcArgs(cadPathSchema.parse(args[0]), partVersionIdSchema.parse(args[1])),
+  ),
+  createPart: bindIpcParser(cadIpc.createPart, (args) => ipcArgs(partName.parse(args[0]))),
+  listLegacyPartGroups: bindLegacyNoArgs(cadIpc.listLegacyPartGroups),
+  adoptLegacyPartGroup: bindIpcParser(cadIpc.adoptLegacyPartGroup, (args) =>
+    ipcArgs(partVersionIdSchema.parse(args[0]), partName.parse(args[1])),
   ),
 } as const
 

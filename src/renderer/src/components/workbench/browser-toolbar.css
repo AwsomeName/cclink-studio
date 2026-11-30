@@ -205,51 +205,56 @@
   font-size: 12px;
 }
 
-.browser-options-controls,
-.browser-options-actions {
+.browser-toolbar-expansion.browser-options-panel {
+  padding: 6px 8px;
+  gap: 0;
+}
+.browser-options-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 20px;
+  gap: 6px;
+  min-width: 0;
 }
-.browser-options-actions {
-  gap: 8px;
+.browser-options-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--border-subtle);
 }
-.browser-control-label {
-  color: var(--text-secondary);
-  font-size: 11px;
-  margin-right: 5px;
+.browser-options-spacer {
+  flex: 1 1 0;
 }
-.browser-zoom-group,
-.browser-device-group {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex-wrap: wrap;
-}
-
-.browser-zoom-value {
-  box-sizing: border-box;
-  width: 102px;
-  justify-content: flex-end;
+.browser-segmented {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
   height: 28px;
-  padding: 0 7px;
+  padding: 1px;
   border: 1px solid var(--border-color);
-  border-radius: 5px;
-  background: var(--bg-input);
+  border-radius: 6px;
+}
+.browser-toolbar-shell .browser-segmented button {
+  height: 24px;
+  border-radius: 4px;
+}
+.browser-zoom-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 4px;
   color: var(--text-primary);
   font-size: 12px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .browser-zoom-value:focus-within {
-  border-color: var(--text-accent);
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--text-accent);
 }
 .zoom-percent-input {
-  width: 32px;
+  width: 30px;
   border: 0;
   outline: none;
   padding: 0;
@@ -259,11 +264,6 @@
   text-align: right;
   user-select: text;
   -webkit-user-select: text;
-}
-.browser-environment-badge {
-  color: var(--text-secondary);
-  font-size: 11px;
-  overflow-wrap: anywhere;
 }
 .browser-toolbar-shell .browser-forward-compact {
   display: none;
@@ -340,6 +340,19 @@
   }
   .browser-toolbar-expansion {
     padding: 10px;
+  }
+  .browser-toolbar-expansion.browser-options-panel {
+    padding: 6px;
+  }
+  .browser-options-row {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .browser-options-row > button > span,
+  .browser-options-row .browser-segmented button > span,
+  .browser-options-row .browser-history-menu > button > span,
+  .browser-options-divider {
+    display: none;
   }
 }
 

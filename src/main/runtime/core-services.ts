@@ -1,3 +1,10 @@
+import {
+  applyNetworkRouting,
+  getProxyCoreService,
+  installProxyCoreService,
+} from '../network/network-routing'
+import { createProxyCoreService } from '../network/proxy-core-factory'
+import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
 import { app, dialog, shell, type Event } from 'electron'
 import { join, resolve } from 'node:path'
 import {
@@ -161,6 +168,13 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     console.error('[CCLink Studio] Runtime 组件管理器初始化失败，工作台将继续降级启动:', error)
   }
 
+  installProxyCoreService(
+    createProxyCoreService(runtime.runtimeComponentManager, runtime.credentialService),
+  )
+  // 必须早于浏览器、Agent、Terminal 启动，保证它们第一次联网就走所选路线。
+  // 内置内核在后台启动：内核失败只影响 Studio 走代理的请求，不阻塞工作台。
+  await applyNetworkRouting(runtime.settingsService.getAll(), { waitForCore: false })
+
   runtime.workspaceStateService = new WorkspaceStateService()
   await runtime.workspaceStateService.loadState()
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
@@ -232,6 +246,9 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
 export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
   runtime.mediaProjectIpcUnsubscribe?.()
   runtime.mediaProjectIpcUnsubscribe = null
+  await runShutdownStep('ProxyCoreService', async () => {
+    await getProxyCoreService()?.stop()
+  })
   await runShutdownStep('ScheduledTaskService', () => runtime.scheduledTaskService?.flush())
   await runShutdownStep('MediaProjectService', () => runtime.mediaProjectService?.flush())
   await runShutdownStep('MediaAssetService', () => runtime.mediaAssetService?.flush())
@@ -911,7 +928,9 @@ export async function bootstrapMainProcessServices(
     async (track) => {
       await runtime.updateService?.setTrack(track)
     },
+    (settings) => applyNetworkRouting(settings),
   )
+  registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')
   registerCredentialsIpc(
     runtime.credentialService,

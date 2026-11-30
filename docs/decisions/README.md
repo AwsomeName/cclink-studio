@@ -77,3 +77,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0028-retire-codex-acp-runtime.md`：accepted；停用 Codex ACP：移除设置、独立 API Key 保存、探测与后端装配；历史 ACP 会话可读不可发，可切换到 Codex 或 Claude Code 从新会话继续；保留 ACP 协议客户端作为之后固定运行时清单（首个候选 agy）的基础。
 - `0029-techdaily-built-in-daily-flow.md`：accepted；科技日报作为定时整理的内置每日流程：同一计时器到点或启动补生成（30 秒后、只补当天）触发，执行与运行记录仍归 TechDailyService；生成时间与补生成写在 `科技日报/设置.yaml`。
 - `0030-curated-acp-runtimes-agy.md`：accepted；ACP 运行时只来自经本机验证的固定档案，首个为 Antigravity CLI（agy）：只用于 Owner 纯文本步骤，在 Studio 自建的空工作区运行，任何工具调用即停止本轮、权限请求一律拒绝；ADR 0028 的停用只针对 codex-acp。
+- `0031-built-in-proxy-core-mihomo.md`：accepted；设置“网络与代理”新增内置 mihomo 内核模式：内核按固定哈希从官方 Release 按需安装，只监听回环、只代理 Studio 自己；订阅存本地凭证文件；内核故障时 Studio 走代理的请求明确失败，不静默直连；只支持用户自带订阅，不提供节点。

@@ -23,6 +23,7 @@ import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
 import { CredentialService } from '../credentials/credential-service'
 import type { AgentRoleRef } from '../../shared/agent-role'
 import { normalizeKeybindingOverrides } from '../../shared/keybindings'
+import { NETWORK_PROXY_MODES, parseNetworkProxyUrl } from '../../shared/network-proxy'
 
 /** AppSettings 的合法 key 集合，用于过滤 IPC 传入的未知字段 */
 const SETTINGS_KEYS = new Set<string>(Object.keys(DEFAULT_SETTINGS))
@@ -54,6 +55,7 @@ const VALID_VALUES: Record<string, Set<string>> = {
   ]),
   apiFormat: new Set<string>(['anthropic']),
   cadBackend: new Set<string>(['none', 'local-freecad', 'managed-freecad', 'occt-experimental']),
+  networkProxyMode: new Set<string>(NETWORK_PROXY_MODES),
 }
 
 export class SettingsService {
@@ -345,6 +347,7 @@ export class SettingsService {
     return this.enqueueMutation(async () => {
       const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
       const nextStore = { ...this.store, ...normalized }
+      assertValidNetworkProxy(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
       return this.getAll()
@@ -563,4 +566,11 @@ function normalizeModuleIds(value: unknown): string[] {
       value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0),
     ),
   )
+}
+
+/** 手动代理模式下必须有可用地址，避免保存后静默失效。 */
+function assertValidNetworkProxy(settings: AppSettings): void {
+  if (settings.networkProxyMode !== 'manual') return
+  const parsed = parseNetworkProxyUrl(settings.networkProxyUrl)
+  if (!parsed.ok) throw new Error(parsed.error)
 }
