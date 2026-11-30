@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>我的空间 · 心理 v1</title>
+        <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #141414;
+        color: #ccc;
+        font:
+          14px -apple-system,
+          'PingFang SC',
+          sans-serif;
+        padding: 28px;
+      }
+      h1 {
+        font-size: 20px;
+        color: #fff;
+        margin: 0 0 4px;
+      }
+      h3 {
+        color: #fff;
+        font-size: 15px;
+        margin: 30px 0 8px;
+      }
+      .note {
+        color: #999;
+        margin: 0 0 18px;
+        line-height: 1.7;
+        max-width: 1200px;
+      }
+      .cap {
+        color: #aaa;
+        font-size: 13px;
+        margin: 8px 0 26px;
+        line-height: 1.7;
+        max-width: 1200px;
+      }
+      .cap b {
+        color: #fff;
+      }
+      .win {
+        width: 1200px;
+        display: flex;
+        border: 1px solid #3a3a3a;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #1e1e1e;
+        min-height: 430px;
+      }
+      .side {
+        width: 200px;
+        flex-shrink: 0;
+        background: #252526;
+        border-right: 1px solid #333;
+        padding: 12px 8px;
+        font-size: 15px;
+      }
+      .side .label {
+        color: #999;
+        font-size: 13px;
+        padding: 0 10px 8px;
+      }
+      .side div.item {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 8px 10px;
+        border-radius: 6px;
+        color: #ddd;
+      }
+      .side div.item.on {
+        background: #2a3a4a;
+        box-shadow: inset 3px 0 0 #0e8ae0;
+      }
+      .side .ico {
+        width: 18px;
+        text-align: center;
+        color: #aaa;
+      }
+      .main {
+        flex: 1;
+        min-width: 0;
+        padding: 22px 30px;
+      }
+      .head {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+      }
+      .head h2 {
+        margin: 0;
+        color: #fff;
+        font-size: 20px;
+      }
+      .head .gap {
+        flex: 1;
+      }
+      .link {
+        color: #6a9fd4;
+        font-size: 12.5px;
+      }
+      .muted {
+        color: #888;
+        font-size: 12.5px;
+      }
+      .add {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin: 16px 0 14px;
+        padding: 10px 12px;
+        border: 1px solid #333;
+        border-radius: 8px;
+        background: #232323;
+        outline: 2px dashed #4b8;
+        outline-offset: 3px;
+      }
+      .add input {
+        background: #1a1a1a;
+        border: 1px solid #3c3c3c;
+        border-radius: 5px;
+        color: #eee;
+        padding: 5px 8px;
+        font: inherit;
+        font-size: 13px;
+        min-width: 0;
+      }
+      .add input::placeholder {
+        color: #666;
+      }
+      .add .date {
+        width: 110px;
+      }
+      .add .grow {
+        flex: 1;
+      }
+      .add button {
+        background: #0e639c;
+        color: #fff;
+        border: 0;
+        border-radius: 5px;
+        padding: 6px 14px;
+        font: inherit;
+        font-size: 13px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 7px 10px;
+        border-bottom: 1px solid #333;
+        vertical-align: top;
+      }
+      thead th {
+        color: #999;
+        font-weight: 500;
+      }
+      tbody th {
+        color: #999;
+        font-weight: 400;
+        width: 84px;
+        white-space: nowrap;
+      }
+      td {
+        color: #eee;
+      }
+      td.empty {
+        color: #555;
+      }
+      td.src {
+        width: 96px;
+        white-space: nowrap;
+      }
+      .tag {
+        font-size: 11.5px;
+        border-radius: 4px;
+        padding: 1px 7px;
+      }
+      .tag.diary {
+        color: #8fb8e0;
+        background: rgba(106, 159, 212, 0.16);
+      }
+      .tag.own {
+        color: #8fd19e;
+        background: rgba(120, 200, 140, 0.16);
+      }
+      tr.fresh td,
+      tr.fresh th {
+        background: rgba(120, 200, 140, 0.07);
+      }
+      .file {
+        width: 1200px;
+        border: 1px solid #3a3a3a;
+        border-radius: 10px;
+        background: #1e1e1e;
+        padding: 14px 20px;
+        font:
+          12.5px ui-monospace,
+          Menlo,
+          monospace;
+        color: #ccc;
+        line-height: 1.7;
+        white-space: pre;
+      }
+      .logic {
+        max-width: 1200px;
+        line-height: 1.8;
+        color: #bbb;
+      }
+      .logic li {
+        margin: 3px 0;
+      }
+      .logic b {
+        color: #fff;
+      }
+
+      .chart {
+        position: relative;
+        margin: 4px 0 18px;
+        padding: 12px 14px 6px;
+        border: 1px solid #333;
+        border-radius: 8px;
+        background: #1a1a19;
+        outline: 2px dashed #4b8;
+        outline-offset: 3px;
+      }
+      .chart-head {
+        display: flex;
+        gap: 14px;
+        align-items: baseline;
+        font-size: 12.5px;
+        color: #c3c2b7;
+        margin-bottom: 4px;
+      }
+      .chart-head b {
+        color: #f0efec;
+        font-weight: 500;
+      }
+      .chart-head .gap {
+        flex: 1;
+      }
+      .key {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #c3c2b7;
+      }
+      .key i {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        display: inline-block;
+      }
+      .tip {
+        position: absolute;
+        background: #2a2a28;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 12px;
+        color: #f0efec;
+        line-height: 1.6;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      .tip span {
+        color: #c3c2b7;
+      }
+
+      .hm-wrap { position: relative; display: flex; gap: 8px; padding: 4px 0 2px; }
+      .hm-days { display: grid; grid-template-rows: repeat(7, 14px); gap: 3px; margin-top: 20px; font-size: 10.5px; color: #898781; }
+      .hm-months { display: grid; grid-template-columns: repeat(18, 14px); gap: 3px; height: 17px; font-size: 11px; color: #898781; }
+      .hm-grid { display: grid; grid-template-columns: repeat(18, 14px); grid-template-rows: repeat(7, 14px); gap: 3px; }
+      i.hm { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; }
+      .hm.l0 { background: #2b2b29; }
+      .hm.l1 { background: #233650; }
+      .hm.l2 { background: #2b4d80; }
+      .hm.l3 { background: #3368b0; }
+      .hm.l4 { background: #3987e5; }
+      .hm.none { background: repeating-linear-gradient(135deg, transparent 0 2px, #3a3a38 2px 4px); }
+      .hm.hover { outline: 1.5px solid #f0efec; }
+      .hm-legend { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #c3c2b7; margin: 10px 0 4px; }
+      .fold { display: flex; gap: 10px; align-items: center; outline: 2px dashed #4b8; outline-offset: 3px; border-radius: 6px; }
+      .fold-btn { background: #252525; color: #ddd; border: 1px solid #3a3a3a; border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; }
+      .fold-btn.quiet { background: transparent; color: #aaa; }
+
+
+      .hm-wrap { position: relative; display: flex; gap: 8px; padding: 4px 0 2px; }
+      .hm-days { display: grid; grid-template-rows: repeat(7, 14px); gap: 3px; margin-top: 20px; font-size: 10.5px; color: #898781; }
+      .hm-months { display: grid; grid-template-columns: repeat(18, 14px); gap: 3px; height: 17px; font-size: 11px; color: #898781; }
+      .hm-grid { display: grid; grid-template-columns: repeat(18, 14px); grid-template-rows: repeat(7, 14px); gap: 3px; }
+      i.hm { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: middle; }
+      .hm.m0 { background: #c0612a; }
+      .hm.m1 { background: #7a4a2c; }
+      .hm.m2 { background: #3d3d3a; }
+      .hm.m3 { background: #2b4d80; }
+      .hm.m4 { background: #3987e5; }
+      .hm.nonum { background: transparent; box-shadow: inset 0 0 0 1.5px #6d6c66; }
+      .hm.none { background: repeating-linear-gradient(135deg, transparent 0 2px, #3a3a38 2px 4px); }
+      .hm.hover { outline: 1.5px solid #f0efec; }
+      .hm-legend { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #c3c2b7; margin: 10px 0 4px; }
+      .fold { display: flex; gap: 10px; align-items: center; border-radius: 6px; margin-top: 14px; }
+      .fold-btn { background: #252525; color: #ddd; border: 1px solid #3a3a3a; border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; }
+      .fold-btn.quiet { background: transparent; color: #aaa; }
+      .lock { font-size: 11.5px; color: #8fd19e; background: rgba(120,200,140,0.12); border-radius: 4px; padding: 2px 8px; }
+      .row2 { display: flex; gap: 16px; align-items: stretch; }
+      .row2 > .chart { flex: 1; min-width: 0; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+      .chip { font-size: 12.5px; color: #ddd; background: #262624; border: 1px solid #3a3a38; border-radius: 14px; padding: 3px 10px; }
+      .chip b { color: #999; font-weight: 400; margin-left: 4px; }
+      .chip.on { border-color: #d98a4a; background: rgba(217,138,74,0.14); color: #f0d2b8; }
+      .quotes { font-size: 12.5px; line-height: 1.75; color: #c3c2b7; }
+      .quotes div { display: flex; gap: 10px; border-top: 1px solid #2c2c2a; padding: 5px 0; }
+      .quotes .d { color: #898781; width: 78px; flex-shrink: 0; }
+      .quotes .src { margin-left: auto; flex-shrink: 0; }
+      .card { border: 1px solid #333; border-radius: 8px; background: #1a1a19; padding: 12px 14px; margin: 4px 0 6px; outline: 2px dashed #4b8; outline-offset: 3px; }
+      .card h4 { margin: 0; color: #f0efec; font-size: 13.5px; font-weight: 500; }
+      .btn { background: #0e639c; color: #fff; border: 0; border-radius: 5px; padding: 5px 12px; font: inherit; font-size: 12.5px; }
+      .btn.ghost { background: transparent; border: 1px solid #3c3c3c; color: #ccc; }
+      .tr { display: grid; grid-template-columns: 82px 1.1fr 1.3fr 0.8fr 1.3fr 1.3fr 110px; gap: 10px; font-size: 12.5px; padding: 7px 0; border-top: 1px solid #2c2c2a; color: #ddd; line-height: 1.6; }
+      .tr.h { color: #898781; border-top: 0; }
+      .tr .e { color: #555; }
+      .agent { width: 360px; flex-shrink: 0; background: #202020; border-left: 1px solid #333; padding: 14px 16px; font-size: 13px; line-height: 1.75; color: #ddd; }
+      .agent .who { color: #898781; font-size: 12px; margin: 10px 0 2px; }
+      .agent .bubble { background: #2a2a28; border-radius: 8px; padding: 8px 11px; }
+      .agent .bubble.me { background: #213448; }
+      .notice { font-size: 12px; color: #d8c27a; background: rgba(216,194,122,0.1); border-radius: 6px; padding: 7px 10px; line-height: 1.6; }
+      .care { border: 1px solid #5a4a36; background: #24201b; border-radius: 10px; padding: 16px 18px; color: #e8dccb; line-height: 1.8; font-size: 13.5px; }
+      .care b { color: #fff; }
+      .care .tel { font-size: 15px; color: #fff; margin: 6px 0; }
+      .decide { max-width: 1200px; border: 1px solid #4b6a8a; border-radius: 8px; padding: 10px 16px; background: #1b232c; line-height: 1.8; color: #c9d6e2; }
+      .decide b { color: #fff; }
+
+    </style>
+  </head>
+  <body>
+    <h1>效果图 v1 · 我的空间新增「心理」页：情绪、精力自己记，和睡眠放在一起看</h1>
+    <p class="note">
+      和「健康」页同一种做法：日记开头多两行（昨日心情、昨日精力），再加一个只在本机的记录文件 心理.md。页面只把你写的原文读出来、画成图，不替你判断情绪，也不打分。图上都是示例数据。
+      <br />虚线框是这一版新增、需要你看的地方。
+    </p>
+
+    <!-- 心理主页 -->
+    <div class="win">
+      <div class="side"><div class="label">我的空间</div><div class="item"><span class="ico">▦</span>今天</div><div class="item"><span class="ico">✎</span>日记</div><div class="item"><span class="ico">☷</span>科技日报</div><div class="item"><span class="ico">▤</span>计划</div><div class="item"><span class="ico">☰</span>事务</div><div class="item"><span class="ico">◷</span>定时整理</div><div class="item"><span class="ico">$</span>财务</div><div class="item"><span class="ico">♡</span>健康</div><div class="item on"><span class="ico">◐</span>心理</div><div class="item"><span class="ico">⤓</span>导入历史</div><div class="item"><span class="ico">⎇</span>Git</div></div>
+      <div class="main">
+        <div class="head">
+          <h2>心理</h2>
+          <span class="muted">日记开头的心情、精力 + 自己记的</span>
+          <span class="lock">只在本机 · 不进 Git · AI 起草不读</span>
+          <span class="gap"></span>
+          <span class="link">打开记录文件 心理.md ›</span>
+        </div>
+        <div class="add">
+          <input class="date" value="11/29 周日" />
+          <input placeholder="心情 0–10" style="width: 96px" value="7" />
+          <input placeholder="情绪词" style="width: 110px" value="踏实" />
+          <input placeholder="精力 1–5" style="width: 86px" value="4" />
+          <input class="grow" placeholder="因为什么（可空）" value="睡够了，上午把喇叭测完了" />
+          <button>记一条</button>
+        </div>
+
+        <div class="chart">
+          <div class="chart-head">
+            <b>精力 和 前一晚睡眠</b><span>近 30 天 · 同一列是同一天</span><span class="gap"></span
+            ><span class="key"><i style="background: #d98a4a"></i>精力（自己写的 1–5）</span
+            ><span class="key"><i style="background: #3987e5"></i>前一晚睡了几小时（健康页读出来的）</span
+            ><span>· = 没写</span>
+          </div>
+          <svg width="100%" viewBox="0 0 1060 250">
+<line x1="56" x2="1048" y1="92" y2="92" stroke="#2c2c2a" /><text x="48" y="96" fill="#898781" font-size="11" text-anchor="end">1</text>
+<line x1="56" x2="1048" y1="72" y2="72" stroke="#2c2c2a" /><text x="48" y="76" fill="#898781" font-size="11" text-anchor="end">2</text>
+<line x1="56" x2="1048" y1="52" y2="52" stroke="#2c2c2a" /><text x="48" y="56" fill="#898781" font-size="11" text-anchor="end">3</text>
+<line x1="56" x2="1048" y1="32" y2="32" stroke="#2c2c2a" /><text x="48" y="36" fill="#898781" font-size="11" text-anchor="end">4</text>
+<line x1="56" x2="1048" y1="12" y2="12" stroke="#2c2c2a" /><text x="48" y="16" fill="#898781" font-size="11" text-anchor="end">5</text>
+<text x="26" y="56" fill="#c3c2b7" font-size="11.5" text-anchor="middle" transform="rotate(-90 26 56)">精力</text>
+<polyline points="72.5,92.0 105.6,72.0 138.7,52.0 171.7,72.0" fill="none" stroke="#d98a4a" stroke-width="2" stroke-linejoin="round" />
+<polyline points="237.9,12.0 270.9,92.0 304.0,72.0 337.1,32.0 370.1,72.0 403.2,12.0 436.3,52.0 469.3,52.0 502.4,72.0 535.5,72.0 568.5,72.0 601.6,72.0 634.7,72.0 667.7,32.0 700.8,32.0 733.9,92.0" fill="none" stroke="#d98a4a" stroke-width="2" stroke-linejoin="round" />
+<polyline points="800.0,32.0 833.1,52.0 866.1,72.0" fill="none" stroke="#d98a4a" stroke-width="2" stroke-linejoin="round" />
+<polyline points="998.4,32.0 1031.5,32.0" fill="none" stroke="#d98a4a" stroke-width="2" stroke-linejoin="round" />
+<circle cx="72.5" cy="92" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="105.6" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="138.7" cy="52" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="171.7" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="237.9" cy="12" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="270.9" cy="92" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="304.0" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="337.1" cy="32" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="370.1" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="403.2" cy="12" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="436.3" cy="52" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="469.3" cy="52" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="502.4" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="535.5" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="568.5" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="601.6" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="634.7" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="667.7" cy="32" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="700.8" cy="32" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="733.9" cy="92" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="800.0" cy="32" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="833.1" cy="52" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="866.1" cy="72" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="932.3" cy="92" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="998.4" cy="32" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<circle cx="1031.5" cy="32" r="3.2" fill="#d98a4a" stroke="#1a1a19" stroke-width="2" />
+<line x1="56" x2="1048" y1="210" y2="210" stroke="#2c2c2a" /><text x="48" y="214" fill="#898781" font-size="11" text-anchor="end">0h</text>
+<line x1="56" x2="1048" y1="174" y2="174" stroke="#2c2c2a" /><text x="48" y="178" fill="#898781" font-size="11" text-anchor="end">4h</text>
+<line x1="56" x2="1048" y1="138" y2="138" stroke="#2c2c2a" /><text x="48" y="142" fill="#898781" font-size="11" text-anchor="end">8h</text>
+<text x="26" y="165" fill="#c3c2b7" font-size="11.5" text-anchor="middle" transform="rotate(-90 26 165)">前一晚睡眠</text>
+<rect x="64.5" y="160.5" width="16" height="49.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<text x="105.6" y="206" fill="#555" font-size="11" text-anchor="middle">·</text>
+<rect x="130.7" y="142.5" width="16" height="67.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="163.7" y="165.0" width="16" height="45.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="196.8" y="138.0" width="16" height="72.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="229.9" y="138.0" width="16" height="72.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="262.9" y="169.5" width="16" height="40.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="296.0" y="160.5" width="16" height="49.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="329.1" y="138.0" width="16" height="72.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<text x="370.1" y="206" fill="#555" font-size="11" text-anchor="middle">·</text>
+<rect x="395.2" y="142.5" width="16" height="67.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<text x="436.3" y="206" fill="#555" font-size="11" text-anchor="middle">·</text>
+<rect x="461.3" y="151.5" width="16" height="58.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="494.4" y="156.0" width="16" height="54.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<text x="535.5" y="206" fill="#555" font-size="11" text-anchor="middle">·</text>
+<rect x="560.5" y="147.0" width="16" height="63.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<text x="601.6" y="206" fill="#555" font-size="11" text-anchor="middle">·</text>
+<rect x="626.7" y="147.0" width="16" height="63.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="659.7" y="138.0" width="16" height="72.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="692.8" y="151.5" width="16" height="58.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="725.9" y="165.0" width="16" height="45.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="758.9" y="165.0" width="16" height="45.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="792.0" y="138.0" width="16" height="72.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="825.1" y="147.0" width="16" height="63.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<text x="866.1" y="206" fill="#555" font-size="11" text-anchor="middle">·</text>
+<rect x="891.2" y="147.0" width="16" height="63.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="924.3" y="169.5" width="16" height="40.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="957.3" y="147.0" width="16" height="63.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="990.4" y="142.5" width="16" height="67.5" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<rect x="1023.5" y="147.0" width="16" height="63.0" rx="3" fill="#3987e5" fill-opacity="0.75" />
+<line x1="56" x2="1048" y1="156" y2="156" stroke="#5a5a56" stroke-dasharray="3 4" />
+<text x="1048" y="152" fill="#898781" font-size="10.5" text-anchor="end">6 小时</text>
+<rect x="915.7" y="6" width="33.1" height="208" fill="rgba(255,255,255,0.06)" rx="3" />
+<text x="72.5" y="234" fill="#898781" font-size="11" text-anchor="middle">10/31</text>
+<text x="237.9" y="234" fill="#898781" font-size="11" text-anchor="middle">11/5</text>
+<text x="403.2" y="234" fill="#898781" font-size="11" text-anchor="middle">11/10</text>
+<text x="568.5" y="234" fill="#898781" font-size="11" text-anchor="middle">11/15</text>
+<text x="733.9" y="234" fill="#898781" font-size="11" text-anchor="middle">11/20</text>
+<text x="899.2" y="234" fill="#898781" font-size="11" text-anchor="middle">11/25</text>
+<text x="1031.5" y="234" fill="#898781" font-size="11" text-anchor="middle">11/29</text>
+</svg>
+          <div class="tip" style="right: 70px; top: 196px">
+            11/26 周四 · <b>精力 1</b>，前一晚 <b>睡了 4.5 小时</b><br /><span
+              >日记 1127「昨日精力：1，下午撑不住」· 日记 1127「昨日睡眠：孩子夜里醒了三次…」</span
+            >
+          </div>
+        </div>
+
+        <div class="row2">
+          <div class="chart">
+            <div class="chart-head">
+              <b>心情</b><span>近 18 周 · 自己打的分 · 记了 61 天</span><span class="gap"></span>
+            </div>
+            <div class="hm-wrap">
+              <div class="hm-days"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>
+              <div>
+                <div class="hm-months"><span style="grid-column:1 / span 3">8月</span><span style="grid-column:6 / span 3">9月</span><span style="grid-column:10 / span 3">10月</span><span style="grid-column:14 / span 3">11月</span></div>
+                <div class="hm-grid"><i class="hm none" style="grid-column:1;grid-row:1" title="7/27 没写"></i><i class="hm none" style="grid-column:1;grid-row:2" title="7/28 没写"></i><i class="hm none" style="grid-column:1;grid-row:3" title="7/29 没写"></i><i class="hm m1" style="grid-column:1;grid-row:4" title="7/30 4/10 累"></i><i class="hm none" style="grid-column:1;grid-row:5" title="7/31 没写"></i><i class="hm m1" style="grid-column:1;grid-row:6" title="8/1 4/10 累"></i><i class="hm m3" style="grid-column:1;grid-row:7" title="8/2 7/10 平静"></i><i class="hm none" style="grid-column:2;grid-row:1" title="8/3 没写"></i><i class="hm none" style="grid-column:2;grid-row:2" title="8/4 没写"></i><i class="hm none" style="grid-column:2;grid-row:3" title="8/5 没写"></i><i class="hm none" style="grid-column:2;grid-row:4" title="8/6 没写"></i><i class="hm none" style="grid-column:2;grid-row:5" title="8/7 没写"></i><i class="hm m4" style="grid-column:2;grid-row:6" title="8/8 9/10 踏实"></i><i class="hm none" style="grid-column:2;grid-row:7" title="8/9 没写"></i><i class="hm none" style="grid-column:3;grid-row:1" title="8/10 没写"></i><i class="hm none" style="grid-column:3;grid-row:2" title="8/11 没写"></i><i class="hm m2" style="grid-column:3;grid-row:3" title="8/12 5/10 还行"></i><i class="hm none" style="grid-column:3;grid-row:4" title="8/13 没写"></i><i class="hm m1" style="grid-column:3;grid-row:5" title="8/14 3/10 累"></i><i class="hm none" style="grid-column:3;grid-row:6" title="8/15 没写"></i><i class="hm none" style="grid-column:3;grid-row:7" title="8/16 没写"></i><i class="hm m2" style="grid-column:4;grid-row:1" title="8/17 6/10 还行"></i><i class="hm none" style="grid-column:4;grid-row:2" title="8/18 没写"></i><i class="hm none" style="grid-column:4;grid-row:3" title="8/19 没写"></i><i class="hm none" style="grid-column:4;grid-row:4" title="8/20 没写"></i><i class="hm none" style="grid-column:4;grid-row:5" title="8/21 没写"></i><i class="hm m1" style="grid-column:4;grid-row:6" title="8/22 4/10 委屈"></i><i class="hm none" style="grid-column:4;grid-row:7" title="8/23 没写"></i><i class="hm none" style="grid-column:5;grid-row:1" title="8/24 没写"></i><i class="hm m1" style="grid-column:5;grid-row:2" title="8/25 4/10 焦虑"></i><i class="hm none" style="grid-column:5;grid-row:3" title="8/26 没写"></i><i class="hm m1" style="grid-column:5;grid-row:4" title="8/27 4/10 累"></i><i class="hm m3" style="grid-column:5;grid-row:5" title="8/28 8/10 踏实"></i><i class="hm none" style="grid-column:5;grid-row:6" title="8/29 没写"></i><i class="hm none" style="grid-column:5;grid-row:7" title="8/30 没写"></i><i class="hm none" style="grid-column:6;grid-row:1" title="8/31 没写"></i><i class="hm none" style="grid-column:6;grid-row:2" title="9/1 没写"></i><i class="hm none" style="grid-column:6;grid-row:3" title="9/2 没写"></i><i class="hm m2" style="grid-column:6;grid-row:4" title="9/3 6/10 还行"></i><i class="hm none" style="grid-column:6;grid-row:5" title="9/4 没写"></i><i class="hm none" style="grid-column:6;grid-row:6" title="9/5 没写"></i><i class="hm none" style="grid-column:6;grid-row:7" title="9/6 没写"></i><i class="hm none" style="grid-column:7;grid-row:1" title="9/7 没写"></i><i class="hm m2" style="grid-column:7;grid-row:2" title="9/8 6/10 还行"></i><i class="hm m0" style="grid-column:7;grid-row:3" title="9/9 2/10 委屈"></i><i class="hm none" style="grid-column:7;grid-row:4" title="9/10 没写"></i><i class="hm none" style="grid-column:7;grid-row:5" title="9/11 没写"></i><i class="hm none" style="grid-column:7;grid-row:6" title="9/12 没写"></i><i class="hm m2" style="grid-column:7;grid-row:7" title="9/13 5/10 累"></i><i class="hm none" style="grid-column:8;grid-row:1" title="9/14 没写"></i><i class="hm none" style="grid-column:8;grid-row:2" title="9/15 没写"></i><i class="hm none" style="grid-column:8;grid-row:3" title="9/16 没写"></i><i class="hm none" style="grid-column:8;grid-row:4" title="9/17 没写"></i><i class="hm m1" style="grid-column:8;grid-row:5" title="9/18 4/10 累"></i><i class="hm none" style="grid-column:8;grid-row:6" title="9/19 没写"></i><i class="hm none" style="grid-column:8;grid-row:7" title="9/20 没写"></i><i class="hm none" style="grid-column:9;grid-row:1" title="9/21 没写"></i><i class="hm none" style="grid-column:9;grid-row:2" title="9/22 没写"></i><i class="hm m0" style="grid-column:9;grid-row:3" title="9/23 2/10 焦虑"></i><i class="hm none" style="grid-column:9;grid-row:4" title="9/24 没写"></i><i class="hm m3" style="grid-column:9;grid-row:5" title="9/25 7/10 平静"></i><i class="hm none" style="grid-column:9;grid-row:6" title="9/26 没写"></i><i class="hm nonum" style="grid-column:9;grid-row:7" title="9/27 焦虑（没打分）"></i><i class="hm none" style="grid-column:10;grid-row:1" title="9/28 没写"></i><i class="hm none" style="grid-column:10;grid-row:2" title="9/29 没写"></i><i class="hm none" style="grid-column:10;grid-row:3" title="9/30 没写"></i><i class="hm m1" style="grid-column:10;grid-row:4" title="10/1 4/10 累"></i><i class="hm none" style="grid-column:10;grid-row:5" title="10/2 没写"></i><i class="hm m1" style="grid-column:10;grid-row:6" title="10/3 4/10 累"></i><i class="hm m1" style="grid-column:10;grid-row:7" title="10/4 4/10 累"></i><i class="hm m3" style="grid-column:11;grid-row:1" title="10/5 7/10 踏实"></i><i class="hm none" style="grid-column:11;grid-row:2" title="10/6 没写"></i><i class="hm m1" style="grid-column:11;grid-row:3" title="10/7 4/10 累"></i><i class="hm m2" style="grid-column:11;grid-row:4" title="10/8 6/10 还行"></i><i class="hm m2" style="grid-column:11;grid-row:5" title="10/9 6/10 还行"></i><i class="hm none" style="grid-column:11;grid-row:6" title="10/10 没写"></i><i class="hm m3" style="grid-column:11;grid-row:7" title="10/11 8/10 踏实"></i><i class="hm m1" style="grid-column:12;grid-row:1" title="10/12 4/10 焦虑"></i><i class="hm none" style="grid-column:12;grid-row:2" title="10/13 没写"></i><i class="hm none" style="grid-column:12;grid-row:3" title="10/14 没写"></i><i class="hm m0" style="grid-column:12;grid-row:4" title="10/15 2/10 烦躁"></i><i class="hm none" style="grid-column:12;grid-row:5" title="10/16 没写"></i><i class="hm none" style="grid-column:12;grid-row:6" title="10/17 没写"></i><i class="hm m1" style="grid-column:12;grid-row:7" title="10/18 4/10 烦躁"></i><i class="hm m1" style="grid-column:13;grid-row:1" title="10/19 4/10 累"></i><i class="hm m3" style="grid-column:13;grid-row:2" title="10/20 7/10 踏实"></i><i class="hm none" style="grid-column:13;grid-row:3" title="10/21 没写"></i><i class="hm m2" style="grid-column:13;grid-row:4" title="10/22 5/10 还行"></i><i class="hm nonum" style="grid-column:13;grid-row:5" title="10/23 踏实（没打分）"></i><i class="hm none" style="grid-column:13;grid-row:6" title="10/24 没写"></i><i class="hm m1" style="grid-column:13;grid-row:7" title="10/25 3/10 焦虑"></i><i class="hm m1" style="grid-column:14;grid-row:1" title="10/26 4/10 委屈"></i><i class="hm m2" style="grid-column:14;grid-row:2" title="10/27 6/10 还行"></i><i class="hm none" style="grid-column:14;grid-row:3" title="10/28 没写"></i><i class="hm none" style="grid-column:14;grid-row:4" title="10/29 没写"></i><i class="hm m0" style="grid-column:14;grid-row:5" title="10/30 2/10 委屈"></i><i class="hm nonum" style="grid-column:14;grid-row:6" title="10/31 焦虑（没打分）"></i><i class="hm m1" style="grid-column:14;grid-row:7" title="11/1 4/10 累"></i><i class="hm none" style="grid-column:15;grid-row:1" title="11/2 没写"></i><i class="hm none" style="grid-column:15;grid-row:2" title="11/3 没写"></i><i class="hm m1" style="grid-column:15;grid-row:3" title="11/4 3/10 焦虑"></i><i class="hm none" style="grid-column:15;grid-row:4" title="11/5 没写"></i><i class="hm m2" style="grid-column:15;grid-row:5" title="11/6 5/10 累"></i><i class="hm m3" style="grid-column:15;grid-row:6" title="11/7 7/10 还行"></i><i class="hm none" style="grid-column:15;grid-row:7" title="11/8 没写"></i><i class="hm m3" style="grid-column:16;grid-row:1" title="11/9 7/10 平静"></i><i class="hm nonum" style="grid-column:16;grid-row:2" title="11/10 焦虑（没打分）"></i><i class="hm m1" style="grid-column:16;grid-row:3" title="11/11 4/10 委屈"></i><i class="hm m1" style="grid-column:16;grid-row:4" title="11/12 3/10 累"></i><i class="hm m2" style="grid-column:16;grid-row:5" title="11/13 5/10 还行"></i><i class="hm nonum" style="grid-column:16;grid-row:6" title="11/14 开心（没打分）"></i><i class="hm none" style="grid-column:16;grid-row:7" title="11/15 没写"></i><i class="hm m1" style="grid-column:17;grid-row:1" title="11/16 3/10 烦躁"></i><i class="hm m4" style="grid-column:17;grid-row:2" title="11/17 9/10 踏实"></i><i class="hm m1" style="grid-column:17;grid-row:3" title="11/18 4/10 累"></i><i class="hm m1" style="grid-column:17;grid-row:4" title="11/19 3/10 累"></i><i class="hm nonum" style="grid-column:17;grid-row:5" title="11/20 开心（没打分）"></i><i class="hm none" style="grid-column:17;grid-row:6" title="11/21 没写"></i><i class="hm m1" style="grid-column:17;grid-row:7" title="11/22 4/10 累"></i><i class="hm none" style="grid-column:18;grid-row:1" title="11/23 没写"></i><i class="hm m3" style="grid-column:18;grid-row:2" title="11/24 7/10 开心"></i><i class="hm m2" style="grid-column:18;grid-row:3" title="11/25 6/10 还行"></i><i class="hm m0 hover" style="grid-column:18;grid-row:4" title="11/26 2/10 崩溃"></i><i class="hm m3" style="grid-column:18;grid-row:5" title="11/27 8/10 踏实"></i><i class="hm m0" style="grid-column:18;grid-row:6" title="11/28 2/10 烦躁"></i><i class="hm none" style="grid-column:18;grid-row:7" title="11/29 没写"></i></div>
+              </div>
+              <div class="tip" style="left: 0; top: 178px; white-space: normal; width: 330px">
+                11/26 周四 · <b>2/10 崩溃</b><br /><span>日记 1127「昨日心情：2 崩溃，打板报价又被退回，孩子一直哭」</span>
+              </div>
+            </div>
+            <div class="hm-legend">
+              差 0 <i class="hm m0"></i><i class="hm m1"></i><i class="hm m2"></i><i class="hm m3"></i><i class="hm m4"></i> 10 好
+              <i class="hm nonum" style="margin-left: 12px"></i> 写了没打分
+              <i class="hm none" style="margin-left: 8px"></i> 没写
+            </div>
+          </div>
+          <div class="chart">
+            <div class="chart-head">
+              <b>常写的情绪词</b><span>近 30 天 · 按你写的原词计数，不合并近义词</span>
+            </div>
+            <div class="chips">
+              <span class="chip on">累<b>9</b></span><span class="chip">烦躁<b>5</b></span><span class="chip">还行<b>5</b></span
+              ><span class="chip">踏实<b>4</b></span><span class="chip">焦虑<b>3</b></span><span class="chip">开心<b>3</b></span
+              ><span class="chip">委屈<b>1</b></span><span class="chip">崩溃<b>1</b></span>
+            </div>
+            <div class="quotes">
+              <div><span class="d">11/28 周六</span><span>累 · 「抱着孩子走了两个小时」</span><span class="src"><span class="tag diary">日记 1129</span></span></div>
+              <div><span class="d">11/25 周三</span><span>累 · 「睡了 5 个小时，下午一直在等报价」</span><span class="src"><span class="tag own">手记</span></span></div>
+              <div><span class="d">11/22 周日</span><span>累 · （没写原因）</span><span class="src"><span class="tag diary">日记 1123</span></span></div>
+              <div><span class="d">11/19 周四</span><span>累 · 「额度用完，切了三个账号」</span><span class="src"><span class="tag diary">日记 1120</span></span></div>
+              <div style="color: #898781">再显示 5 条 ›</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="head" style="align-items: center">
+            <h4>想法记录</h4><span class="muted">卡住的时候写一条：当时发生了什么、脑子里冒出什么想法，再换个角度看。共 3 条</span>
+            <span class="gap"></span><button class="btn ghost">新建一条</button>
+          </div>
+          <div class="tr h"><span>日期</span><span>当时发生了什么</span><span>冒出来的想法</span><span>情绪</span><span>支持 / 不支持它的事实</span><span>换个角度看</span><span></span></div>
+          <div class="tr">
+            <span>11/26 周四</span><span>打板报价被退回，要重算</span><span>「我什么都推不动，这周白干了」</span><span>崩溃 8</span
+            ><span>退回的只是报价单；喇叭测完了，APP 首个用例跑通了</span><span class="e">（还没写）</span
+            ><span><button class="btn">陪我梳理</button></span>
+          </div>
+          <div class="tr">
+            <span>11/19 周四</span><span>三个 AI 账号额度都用完</span><span>「效率全靠额度，没额度我就是废的」</span><span>焦虑 6</span
+            ><span>上周没额度的那天把 BOM 核完了</span><span>额度影响速度，不决定我能不能干活</span
+            ><span><button class="btn ghost">陪我梳理</button></span>
+          </div>
+        </div>
+
+        <div class="fold">
+          <button class="fold-btn">▸ 明细 · 共 41 条，展开最近一周</button>
+          <span class="muted">和健康页一样：每点一次再多一周</span>
+        </div>
+      </div>
+    </div>
+    <p class="cap">
+      <b>心理页。</b>从上到下：记一条 → 精力和前一晚睡眠对照 → 心情日历 + 常写的情绪词（点一个词，下面列出那些天的原文）→ 想法记录 → 折叠的明细。鼠标停在点、竖条、格子上都显示日期、读出来的值和原文。
+    </p>
+
+    <h3>点「陪我梳理」之后：只把这一条发给右侧 Agent，由你发起</h3>
+    <div class="win" style="min-height: 0">
+      <div class="side"><div class="label">我的空间</div><div class="item"><span class="ico">▦</span>今天</div><div class="item"><span class="ico">✎</span>日记</div><div class="item"><span class="ico">☷</span>科技日报</div><div class="item"><span class="ico">▤</span>计划</div><div class="item"><span class="ico">☰</span>事务</div><div class="item"><span class="ico">◷</span>定时整理</div><div class="item"><span class="ico">$</span>财务</div><div class="item"><span class="ico">♡</span>健康</div><div class="item on"><span class="ico">◐</span>心理</div><div class="item"><span class="ico">⤓</span>导入历史</div><div class="item"><span class="ico">⎇</span>Git</div></div>
+      <div class="main">
+        <div class="head"><h2>想法记录 · 11/26 周四</h2><span class="gap"></span><span class="link">在 心理.md 中打开 ›</span></div>
+        <div class="tr h" style="margin-top: 14px"><span>日期</span><span>当时发生了什么</span><span>冒出来的想法</span><span>情绪</span><span>支持 / 不支持它的事实</span><span>换个角度看</span><span></span></div>
+        <div class="tr">
+          <span>11/26 周四</span><span>打板报价被退回，要重算</span><span>「我什么都推不动，这周白干了」</span><span>崩溃 8</span
+          ><span>退回的只是报价单；喇叭测完了，APP 首个用例跑通了</span><span style="outline: 2px dashed #4b8; border-radius: 4px; padding: 0 4px">这周推动了两件，报价是卡住的一件</span><span></span>
+        </div>
+        <p class="muted" style="margin-top: 14px; line-height: 1.8">
+          「换个角度看」由你自己填。Agent 的话不会写进 心理.md；你要用，就自己抄过去或改写。
+        </p>
+      </div>
+      <div class="agent">
+        <div class="notice">这条想法记录（只有这一条）会发给 Claude 处理。其他心理记录、日记都不会发。这不是心理咨询或诊断。</div>
+        <div class="who">你</div>
+        <div class="bubble me">帮我看看这条</div>
+        <div class="who">Agent</div>
+        <div class="bubble">
+          你写的想法是「什么都推不动，这周白干了」。但事实那一栏里，你自己记下了两件推进了的事。<br />
+          想问你一句：「什么都推不动」说的是这一周，还是那一刻的感觉？如果只算报价这一件，你会怎么写？
+        </div>
+        <div class="who">你</div>
+        <div class="bubble me">是那一刻。报价是卡住了，别的有进展</div>
+        <div class="who">Agent</div>
+        <div class="bubble">那「换个角度看」可以写成你自己的话，比如“这周推动了两件，报价是卡住的一件”。要不要再写一下，报价下一步最小能做的是什么？</div>
+      </div>
+    </div>
+    <p class="cap">
+      <b>边界：</b>Agent 只提问、帮你对照你自己写的事实，不下结论、不给诊断名、不劝你“想开点”。进行中的会话和普通 Agent 会话一样留在会话列表，但标题不带记录内容。
+    </p>
+
+    <h3>记一条或想法记录里出现伤害自己的字眼时</h3>
+    <div class="win" style="min-height: 0">
+      <div class="side"><div class="label">我的空间</div><div class="item"><span class="ico">▦</span>今天</div><div class="item"><span class="ico">✎</span>日记</div><div class="item"><span class="ico">☷</span>科技日报</div><div class="item"><span class="ico">▤</span>计划</div><div class="item"><span class="ico">☰</span>事务</div><div class="item"><span class="ico">◷</span>定时整理</div><div class="item"><span class="ico">$</span>财务</div><div class="item"><span class="ico">♡</span>健康</div><div class="item on"><span class="ico">◐</span>心理</div><div class="item"><span class="ico">⤓</span>导入历史</div><div class="item"><span class="ico">⎇</span>Git</div></div>
+      <div class="main">
+        <div class="care">
+          你刚写下的话里有「<b>不想活了</b>」。<br />
+          如果你现在有伤害自己的念头，请先联系能马上接住你的人：
+          <div class="tel">全国心理援助热线 <b>12356</b>　·　希望 24 热线 <b>400-161-9995</b>　·　紧急情况 <b>120 / 110</b></div>
+          也可以现在就给一个信得过的人打电话。你写的这条已经存好了，不会因为这个提示丢失。
+          <div style="margin-top: 12px; display: flex; gap: 8px">
+            <button class="btn">复制热线号码</button><button class="btn ghost">我现在是安全的，继续</button>
+          </div>
+        </div>
+        <p class="muted" style="margin-top: 12px; line-height: 1.8">
+          在本机按固定词表匹配，不调用 AI、不联网、不上报。每次保存最多弹一次；关掉后这条记录照常显示，不加任何标记。
+        </p>
+      </div>
+    </div>
+
+    <h3>产品逻辑</h3>
+    <ul class="logic">
+      <li><b>入口：</b>我的空间侧栏，「健康」下面加「心理」。页面结构、悬停、明细折叠都沿用健康页。</li>
+      <li><b>数据来源：</b>和健康页一样只读最近 120 篇日记开头的字段，再加记录文件 心理.md。
+        <ul>
+          <li>日记开头新增两行：「昨日心情：7 踏实，因为…」「昨日精力：4」。今日 / 昨日的日期规则和健康页相同。</li>
+          <li>心情：0–10 是你自己打的分，越大越好；后面第一个词算情绪词，「因为」之后算原因。只写了词没写数字 → 心情日历画空心格，原文照常进悬停和情绪词。</li>
+          <li>精力：只认 1–5 的数字；写了别的不画点，原文留在明细里。</li>
+          <li>同一天日记和手记都写了：两条都留在明细里，图上用手记那条（手记是你专门记的）。</li>
+        </ul>
+      </li>
+      <li><b>精力和睡眠对照：</b>睡眠时长直接用健康页已经读出来的结果，不另外解析。精力画在「那一天」，睡眠画「那一天早上醒来前的那一觉」。只并排放，不算相关系数、不下“睡少了精力就差”的结论。</li>
+      <li><b>心情日历：</b>近 18 周，一列一周，周一在上，和健康页的大便热力图同一种画法。颜色按你打的分：0–2 / 3–4 / 5–6 / 7–8 / 9–10 五档，低分偏橙、高分偏蓝。</li>
+      <li><b>常写的情绪词：</b>近 30 天，按原词计数，不合并近义词（「累」和「疲惫」分开算），不判断正面负面。点一个词，下面列出那些天的原文和来源，点来源打开日记或 心理.md。</li>
+      <li><b>想法记录：</b>存在 心理.md 的「## 想法记录」一节，一条一个表格行，六格固定。新建时在页面里填，写回文件前和别的写入一样先比对编辑器里有没有未保存修改。</li>
+      <li><b>陪我梳理：</b>只有点了按钮才发，而且只发这一条想法记录。用右侧现有的 Agent 面板，带一段固定的角色说明：只提问和对照事实，不诊断、不评价、不替你填「换个角度看」。</li>
+      <li><b>伤害自己的字眼：</b>记一条、想法记录保存时，在本机用固定词表匹配，命中就在页面里显示求助卡片。不拦截保存，不发给 AI，不记日志。</li>
+      <li><b>隐私（默认值，待你确认）：</b>
+        <ul>
+          <li>心理.md 默认写进我的空间的 .gitignore，只在本机。日记开头的两行在日记文件里，会跟着日记进 Git，页面顶部写明这一点。</li>
+          <li>定时整理用 AI 起草日记时，不生成、不改写「昨日心情 / 昨日精力」两行，留空给你填；也不把 心理.md 当作起草素材。</li>
+        </ul>
+      </li>
+      <li><b>不做：</b>自动从日记正文判断情绪、心情评分 / 平均值 / 趋势结论、PHQ-9 这类量表、提醒推送、和公司空间或远程服务打通、AI 陪聊入口（只在想法记录里由你发起）。</li>
+    </ul>
+
+    <h3>需要你拍板的三件事</h3>
+    <div class="decide">
+      <b>1. 心理.md 进不进 Git：</b>效果图默认<b>不进</b>（只在本机）。代价是换电脑或重装后这部分没有了，日记里的两行不受影响。<br />
+      <b>2. 日记开头要不要放心情 / 精力：</b>放在日记里最顺手、坚持得下来，但会跟着日记同步。另一种是只在心理页记，全部只在本机。<br />
+      <b>3. 定时整理的 AI 能不能读到这两行：</b>效果图默认既不生成也不改写，但如果起草时会参考前几天的日记，那几天写的心情就会被模型看到。要彻底不让它看到，就得在送给模型之前把这两行去掉。
+    </div>
+  </body>
+</html>
