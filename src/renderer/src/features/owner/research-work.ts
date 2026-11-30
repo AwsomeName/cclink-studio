@@ -453,7 +453,16 @@ const instruction = z
     /** Local files outside the folders, named in evidence already read; each needs approval. */
     files: z.array(z.string().trim().min(1).max(600)).max(2).default([]),
   })
-  .refine((o) => o.requests.length + o.files.length > 0)
+  .refine((o) => o.requests.length + o.files.length > 0, '至少给出一个检索请求或本地文件')
+/** Names what is wrong with a dispatch so Owner can fix it instead of resending the same order. */
+function orderProblem(error: z.ZodError | undefined) {
+  const issue = error?.issues[0]
+  if (!issue) return '格式不符'
+  const where = issue.path.length ? issue.path.join('.') + '：' : ''
+  return issue.code === 'custom' && issue.message !== 'Invalid input'
+    ? where + issue.message
+    : where + '格式不符（' + issue.message + '）'
+}
 const clip = (n: number) =>
   z
     .string()
@@ -784,7 +793,7 @@ const lookupFormat =
   '取证返回 {action:"read",reason:"用中文说明已有证据、还差哪项证据、为什么查它",requests:[{repo:"计划中的原样仓库名或本地目录 key",terms:["用于匹配文件路径的关键词"]}],worker:{use:"已有执行会话的字母"} 或 {new:"新会话负责什么，一句话"},workerReason:"为什么续用或新开",ask:"本步问题",deliverable:"要交回什么",doneWhen:"怎样算完成，可逐项核对"}。terms 为空数组表示读项目根 README；对本地目录表示列出全部文件。多个 terms 按命中数量排序，使用具体的文件或模块名；本地文件名可用中文。' +
   '分配执行会话：本步依赖某个会话已读到的内容或结论（例如沿它读过的文档继续追源码）时续用该会话；本步与已有会话的工作互不依赖（例如另一个项目、另一类问题）时新开会话，不把无关上下文堆进同一个会话。workers 列出已有会话及各自负责什么。' +
   '若 lastDispatch 存在且尚无 verdict，必须给出 verdict:{met:true或false,note:"按该派工单 doneWhen 逐项说明满足或缺什么"}。' +
-  '若约定包含公开网页（plan.web），可在 requests 中用 {repo:"web",terms:["搜索","词"]} 联网搜索，terms 以空格连成一条搜索词；webBudget 是剩余联网次数，每次搜索或读取一页各算 1 次，用完会先问用户。只有 Studio 存档的网页片段能当证据，凭记忆或模型自带搜索得到的网址不能直接引用，要先搜索或读取。' +
+  '若约定包含公开网页（plan.web），可在 requests 中用 {repo:"web",terms:["systemic immune-inflammation index","thyroid"]} 联网搜索，terms 可含空格和标点，Studio 以空格连成一条搜索词（合计不超过 128 个字符）；仓库和本地目录的 terms 仍是不含空格的文件路径关键词；webBudget 是剩余联网次数，每次搜索或读取一页各算 1 次，用完会先问用户。只有 Studio 存档的网页片段能当证据，凭记忆或模型自带搜索得到的网址不能直接引用，要先搜索或读取。' +
   '若已读资料明确写出某个本地文件路径、而它不在约定的目录里，可在 read 中给 files:["该文件的完整路径，原样照抄"]（最多 2 个，可不带 requests）；Studio 会请用户允许，60 秒无回应即跳过并继续，skipped 中的文件不要再请求。'
 
 // Older snapshots store their bytes and blob hash but lack the line offset.
@@ -1069,7 +1078,9 @@ export async function research(id: string, reassign = false, partial = false) {
       if (!parsedOrder.success || outOfScope) {
         correction = outOfScope
           ? '取证对象超出已确认的来源范围，只能查：' + planSources(state.plan).join('、')
-          : '派工单无效：每次最多 4 个检索请求和 2 个本地文件，至少给出一项；多个独立问题请分多次派给不同会话。'
+          : '派工单无效：' +
+            orderProblem(parsedOrder.error) +
+            '。每次最多 4 个检索请求和 2 个本地文件，至少给出一项；多个独立问题请分多次派给不同会话。'
         await remember(id, '派工未通过校验：' + correction)
         if (++invalid >= 3) throw Error(correction)
         continue

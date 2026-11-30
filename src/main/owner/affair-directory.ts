@@ -195,7 +195,14 @@ export class AffairDirectoryService {
     const marker = join(path, '.owner.json')
     const { files, reportFile } = directoryFiles(j.record, j.history, path, j.revision, j.version)
     const publishing = reportFile && !j.hashes[reportFile]
-    const hashes: Record<string, string> = {}
+    // Files Studio wrote earlier keep their hash while they are out of the current set (a
+    // revision moves a delivered report aside), so delivering under the same name again
+    // still recognises Studio's own copy instead of calling it someone else's edit.
+    const hashes: Record<string, string> = Object.fromEntries(
+      Object.entries(j.hashes).filter(([name]) => !Object.hasOwn(files, name)),
+    )
+    // An older copy whose text is also being written elsewhere in this flush loses nothing.
+    const preserved = new Set(Object.values(files))
     try {
       for (const [name, content] of Object.entries(files)) {
         hashes[name] = digest(content)
@@ -209,7 +216,11 @@ export class AffairDirectoryService {
           if (!missing(e)) throw e
         }
         if (original === content) continue
-        if (original !== undefined && digest(original) !== j.hashes[name])
+        if (
+          original !== undefined &&
+          digest(original) !== j.hashes[name] &&
+          !preserved.has(original)
+        )
           throw Error('文件已有其他修改，请先保留或移走该文件再重试：' + name)
         await atomic(target, content, original === undefined)
         if ((await regular(target)) !== content) throw Error('文件写入后核验失败：' + name)

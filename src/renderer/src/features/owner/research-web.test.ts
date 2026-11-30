@@ -123,7 +123,7 @@ it('searches and archives pages through Studio, stops at the cap without an answ
     return respond(task, {
       action: 'read',
       reason: '先看维护活跃度',
-      requests: [{ repo: 'web', terms: ['Ibex', 'maintenance'] }],
+      requests: [{ repo: 'web', terms: ['Ibex maintenance', '(last month)'] }],
       worker: { new: '查两项目的网页资料' },
       workerReason: '独立的问题',
       ask: 'Ibex 最近是否活跃',
@@ -154,15 +154,39 @@ it('searches and archives pages through Studio, stops at the cap without an answ
   await vi.advanceTimersByTimeAsync(5000)
   await job
   const web = vi.mocked(window.cclinkStudio.ownerWeb)
-  expect(web.search).toHaveBeenCalledWith(id, 'Ibex maintenance')
+  expect(web.search).toHaveBeenCalledWith(id, 'Ibex maintenance (last month)')
   expect(web.fetch).toHaveBeenCalledTimes(1)
   expect(web.more).toHaveBeenCalledWith(id, 'owner-' + id + '-a', 2, 2)
   const r = items[0].research!
   expect(r.web).toMatchObject({ used: 2, extra: 0, stopped: true })
-  expect(r.web?.searches).toMatchObject([{ q: 'Ibex maintenance', hits: 2 }])
+  expect(r.web?.searches).toMatchObject([{ q: 'Ibex maintenance (last month)', hits: 2 }])
   expect(r.web?.pages).toMatchObject([{ url: pulse, sha: 'd'.repeat(64) }])
   expect(r.docs).toMatchObject([{ repo: 'web', path: 'github.com/lowRISC/ibex/pulse', url: pulse }])
   expect(r.log.some((l) => l.includes('60 秒无回应') && l.includes('停止联网'))).toBe(true)
   expect(r.phase).toBe('done')
   expect(r.report?.items).toMatchObject([{ repo: 'web', url: pulse, line: 2 }])
+})
+
+it('tells Owner exactly what is wrong with a rejected dispatch', async () => {
+  setup()
+  const bad = {
+    action: 'read',
+    reason: '先查 SII 的定义',
+    requests: [{ repo: 'web', terms: [] }],
+    worker: { new: '查 SII 文献' },
+    workerReason: '独立的问题',
+    ask: 'SII 怎么算',
+    deliverable: '带出处的公式',
+    doneWhen: '有一条存档网页写出公式',
+  }
+  const tasks: string[] = []
+  send.mockImplementation((task) => {
+    tasks.push(task)
+    return respond(task, bad)
+  })
+  const job = research(id)
+  await vi.advanceTimersByTimeAsync(5000)
+  await job
+  expect(tasks[1]).toContain('派工单无效：requests.0.terms：联网搜索的 terms 连起来是一条搜索词')
+  expect(window.cclinkStudio.ownerWeb.search).not.toHaveBeenCalled()
 })

@@ -123,6 +123,18 @@ describe('public web as a source', () => {
     })
     expect(webLimit({ plan: web, web: { extra: 10 } })).toBe(30)
   })
+
+  it('takes whole search phrases for the web but keeps path keywords for repositories', () => {
+    const ok = (repo: string, terms: string[]) => researchRequest.safeParse({ repo, terms }).success
+    expect(ok('web', ['systemic immune-inflammation index (SII)', '甲状腺乳头状癌'])).toBe(true)
+    expect(ok('web', ['https://pubmed.ncbi.nlm.nih.gov/?term=SII+thyroid'])).toBe(true)
+    expect(ok('web', [])).toBe(false)
+    expect(ok('web', ['x'.repeat(100), 'y'.repeat(40)])).toBe(false)
+    const repo = researchRequest.safeParse({ repo: 'a/b', terms: ['immune index'] })
+    expect(repo.success).toBe(false)
+    expect(repo.error?.issues[0].message).toContain('不能有空格')
+    expect(ok('a/b', ['clinical.R'])).toBe(true)
+  })
   it('does not require a web citation but checks web quotes against the snapshot', () => {
     const plan = { ...web, repos: ['lowRISC/ibex'] }
     const r = {

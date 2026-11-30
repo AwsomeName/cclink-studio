@@ -349,4 +349,19 @@ it('replaces a confirmed plan only through a confirmed revision and keeps the pa
   )
   expect(await store.preview(affair.id, '工作记录.md')).toContain('你确认约定修订 v2')
   await expect(store.amend(affair.id, amended.directory!.revision)).rejects.toThrow()
+
+  // The first delivery's file is still on disk under the same name; delivering again replaces
+  // Studio's own copy instead of reporting it as someone else's edit.
+  const report = join(amended.directory!.path, '交付物', '入门卡.md')
+  expect(await readFile(report, 'utf8')).toContain('采样')
+  Object.assign(affair, amended)
+  affair.research!.phase = 'done'
+  affair.research!.report = {
+    conclusion: '# 入门卡',
+    items: [{ repo, url, finding: '补齐社区评价后的采样', quote: 'q <= d;' }],
+  }
+  const redelivered = await store.save(affair, amended.directory!.revision)
+  expect(redelivered.directory!.error).toBeUndefined()
+  expect(redelivered.directory!.reportFile).toBe('交付物/入门卡.md')
+  expect(await readFile(report, 'utf8')).toContain('补齐社区评价后的采样')
 })

@@ -202,11 +202,39 @@ export const reportSchema = z.object({
   /** Agreed outcomes this delivery leaves unfinished; only when the user accepted a partial delivery. */
   gaps: z.array(gapSchema).min(1).max(8).optional(),
 })
-export const researchRequest = z.object({
-  repo: sourceKey,
-  // Local notes may be named in any language; GitHub tree search still validates its own terms.
-  terms: z.array(z.string().regex(/^[\p{L}\p{N}_.+/-]{1,60}$/u)).max(8),
-})
+/** A web search term may hold spaces, quotes or punctuation; only control characters are refused. */
+const webTerm = /^[^\p{Cc}]+$/u
+/** Studio sends the joined terms as one query; the main process refuses longer ones. */
+export const WEB_QUERY_MAX = 128
+export const researchRequest = z
+  .object({
+    repo: sourceKey,
+    terms: z.array(z.string().trim().min(1).max(WEB_QUERY_MAX)).max(8),
+  })
+  .superRefine(({ repo, terms }, ctx) => {
+    if (isWebKey(repo)) {
+      const query = terms.join(' ')
+      if (
+        !terms.length ||
+        !terms.every((t) => webTerm.test(t)) ||
+        [...query].length > WEB_QUERY_MAX
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['terms'],
+          message: `联网搜索的 terms 连起来是一条搜索词，需要 1–${WEB_QUERY_MAX} 个字符`,
+        })
+      return
+    }
+    // Local notes may be named in any language; GitHub tree search still validates its own terms.
+    const bad = terms.find((t) => !/^[\p{L}\p{N}_.+/-]{1,60}$/u.test(t))
+    if (bad !== undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['terms'],
+        message: `仓库和本地目录的 terms 是文件路径关键词，每个 1–60 个字符，只能含字母、数字和 _.+/-，不能有空格：「${bad.slice(0, 60)}」`,
+      })
+  })
 export const workerFilesSchema = z
   .array(
     z
