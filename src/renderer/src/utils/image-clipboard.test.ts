@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   base64ToBlob,
   copyBase64ImageToClipboard,
+  copyImageBlobToClipboard,
   type ImageClipboardEnvironment,
 } from './image-clipboard'
 
@@ -46,5 +47,39 @@ describe('image clipboard', () => {
     )
     expect(environment.createClipboardItem).toHaveBeenCalledWith({ 'image/png': png })
     expect(environment.write).toHaveBeenCalledWith([item])
+  })
+
+  it('starts the write before the image bytes arrive', async () => {
+    let resolveBlob: (blob: Blob) => void = () => undefined
+    const pending = new Promise<Blob>((resolve) => {
+      resolveBlob = resolve
+    })
+    const item = {} as ClipboardItem
+    const environment: ImageClipboardEnvironment = {
+      createClipboardItem: vi.fn().mockReturnValue(item),
+      write: vi.fn().mockResolvedValue(undefined),
+      convertToPng: vi.fn(),
+    }
+
+    const copied = copyImageBlobToClipboard(pending, environment)
+
+    expect(environment.write).toHaveBeenCalledWith([item])
+    const written = vi.mocked(environment.createClipboardItem).mock.calls[0]![0]['image/png']
+    const png = new Blob(['png'], { type: 'image/png' })
+    resolveBlob(png)
+    await copied
+    await expect(written).resolves.toBe(png)
+  })
+
+  it('reports a failed image read', async () => {
+    const environment: ImageClipboardEnvironment = {
+      createClipboardItem: vi.fn().mockReturnValue({} as ClipboardItem),
+      write: vi.fn().mockResolvedValue(undefined),
+      convertToPng: vi.fn(),
+    }
+
+    await expect(
+      copyImageBlobToClipboard(Promise.reject(new Error('读取失败')), environment),
+    ).rejects.toThrow('读取失败')
   })
 })

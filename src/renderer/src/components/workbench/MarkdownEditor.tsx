@@ -12,7 +12,7 @@ import { Table } from '@tiptap/extension-table'
 import { TableRow } from '@tiptap/extension-table-row'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
-import { TextSelection } from '@tiptap/pm/state'
+import { TextSelection, type EditorState } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorView } from '@tiptap/pm/view'
 import Link from '@tiptap/extension-link'
@@ -81,6 +81,13 @@ import {
   SEND_SELECTION_COMMAND_ID,
 } from '../../features/context-actions/editor-context-surface'
 import { copyTextToClipboard } from '../../utils/clipboard'
+import { copyImageBlobToClipboard } from '../../utils/image-clipboard'
+import {
+  canCopyMarkdownImageBytes,
+  loadMarkdownImageBlob,
+  markdownImageLeafText,
+  selectedMarkdownImageSource,
+} from '../../features/markdown/markdown-image-clipboard'
 import {
   clearMarkdownDiagnosticReport,
   publishMarkdownDiagnosticReport,
@@ -165,6 +172,24 @@ export function MarkdownEditor({
     Boolean(filePath && isMarkdownDocumentPath(filePath) && markdownAutoSave),
   )
   const showToast = useToastStore((state) => state.show)
+  // A clicked image copies as the picture itself (pastes into chat apps, Feishu, Finder previews).
+  // Network images keep the native copy: the renderer does not fetch other origins.
+  const copySelectedImage = useCallback(
+    (state: EditorState): boolean => {
+      const source = selectedMarkdownImageSource(state, filePathRef.current ?? undefined)
+      if (!source || !canCopyMarkdownImageBytes(source)) return false
+      void copyImageBlobToClipboard(loadMarkdownImageBlob(source)).catch((error: unknown) => {
+        showToast(
+          error instanceof Error ? `复制图片失败：${error.message}` : '复制图片失败',
+          'error',
+        )
+      })
+      return true
+    },
+    [showToast],
+  )
+  const copySelectedImageRef = useRef(copySelectedImage)
+  copySelectedImageRef.current = copySelectedImage
   const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
   const dirty = fileState?.dirty ?? false
   const diagnostics = fileState?.diagnostics ?? []
@@ -267,7 +292,7 @@ export function MarkdownEditor({
         // A copied cell range pastes into Feishu or Excel as a grid; the HTML flavor is the table.
         clipboardTextSerializer: (slice, view) =>
           markdownTableSelectionToTsv(view.state) ??
-          slice.content.textBetween(0, slice.content.size, '\n\n'),
+          slice.content.textBetween(0, slice.content.size, '\n\n', markdownImageLeafText),
         handlePaste: (_view, event) => {
           const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
             file.type.startsWith('image/'),
@@ -287,6 +312,17 @@ export function MarkdownEditor({
           return true
         },
         handleDOMEvents: {
+          copy: (view, event) => {
+            if (!copySelectedImageRef.current(view.state)) return false
+            event.preventDefault()
+            return true
+          },
+          cut: (view, event) => {
+            if (!view.editable || !copySelectedImageRef.current(view.state)) return false
+            event.preventDefault()
+            view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
+            return true
+          },
           click: (_view, event) => {
             const link = resolveBrowserLinkClick(event)
             if (!link) return false
@@ -499,6 +535,7 @@ export function MarkdownEditor({
           return from === to ? '' : editor.state.doc.textBetween(from, to, '\n')
         },
         copy: async () => {
+          if (copySelectedImage(editor.state)) return
           if (editor.state.selection instanceof CellSelection) {
             copyMarkdownTableCells(editor, 'copy')
             return
@@ -507,6 +544,10 @@ export function MarkdownEditor({
           if (from !== to) await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
         },
         cut: async () => {
+          if (copySelectedImage(editor.state)) {
+            editor.chain().focus().deleteSelection().run()
+            return
+          }
           if (editor.state.selection instanceof CellSelection) {
             copyMarkdownTableCells(editor, 'cut')
             return
@@ -530,7 +571,16 @@ export function MarkdownEditor({
       },
       { embedded },
     )
-  }, [closeFind, currentWysiwygSelection, editor, embedded, openFind, openLinkEditor, tabId])
+  }, [
+    closeFind,
+    copySelectedImage,
+    currentWysiwygSelection,
+    editor,
+    embedded,
+    openFind,
+    openLinkEditor,
+    tabId,
+  ])
 
   const saveClipboardImage = useCallback(
     async (image: File) => {

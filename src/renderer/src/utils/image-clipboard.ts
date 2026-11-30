@@ -1,5 +1,5 @@
 export interface ImageClipboardEnvironment {
-  createClipboardItem(items: Record<string, Blob>): ClipboardItem
+  createClipboardItem(items: Record<string, Blob | Promise<Blob>>): ClipboardItem
   write(items: ClipboardItem[]): Promise<void>
   convertToPng(blob: Blob): Promise<Blob>
 }
@@ -13,6 +13,24 @@ export async function copyBase64ImageToClipboard(
   const source = base64ToBlob(content, mimeType)
   const png = mimeType === 'image/png' ? source : await environment.convertToPng(source)
   await environment.write([environment.createClipboardItem({ 'image/png': png })])
+}
+
+/**
+ * Start the clipboard write at once (inside the user's copy gesture) and let the image bytes
+ * arrive later: Chromium accepts a promised blob, so a slow file read does not lose the gesture.
+ */
+export async function copyImageBlobToClipboard(
+  source: Promise<Blob>,
+  environment: ImageClipboardEnvironment = browserImageClipboardEnvironment(),
+): Promise<void> {
+  const png = source.then((blob) => {
+    if (!blob.type.startsWith('image/')) throw new Error('当前内容不是图片')
+    return blob.type === 'image/png' ? blob : environment.convertToPng(blob)
+  })
+  // The write rejects with the load error, so the caller sees why nothing was copied.
+  png.catch(() => undefined)
+  await environment.write([environment.createClipboardItem({ 'image/png': png })])
+  await png
 }
 
 export function base64ToBlob(content: string, mimeType: string): Blob {

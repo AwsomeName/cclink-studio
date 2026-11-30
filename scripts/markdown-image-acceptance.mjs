@@ -253,6 +253,53 @@ try {
     { meta, dirtyAfterView },
   )
 
+  // 3b) Click an image and press ⌘C: the system clipboard holds the picture, not empty text.
+  const readClipboardImage = () =>
+    app.evaluate(({ clipboard }) => {
+      const image = clipboard.readImage()
+      return { size: image.getSize(), formats: clipboard.availableFormats() }
+    })
+  const copyImageBy = async (selector, expected) => {
+    await app.evaluate(({ clipboard }) => clipboard.writeText('before-copy'))
+    // Images load only near the viewport: bring the node in first, then click the picture.
+    await page
+      .locator(`${selector} >> xpath=ancestor-or-self::*[@data-markdown-image]`)
+      .first()
+      .scrollIntoViewIfNeeded()
+    const target = page.locator(`${selector} img`).first()
+    await target.waitFor()
+    await target.click()
+    await page.keyboard.press('Meta+c')
+    let copied = await readClipboardImage()
+    for (let i = 0; i < 20 && copied.size.width !== expected.width; i++) {
+      await sleep(150)
+      copied = await readClipboardImage()
+    }
+    return copied
+  }
+  const blockCopy = await copyImageBy(
+    'figure.markdown-image-node:has(img[alt="喇叭B"]), figure.markdown-image-node:has(figcaption:text-is("喇叭B"))',
+    {
+      width: 500,
+      height: 300,
+    },
+  )
+  const inlineCopy = await copyImageBy('p .markdown-image-node.inline', {
+    width: 600,
+    height: 400,
+  })
+  const dirtyAfterCopy = await page.locator('.tab.active .tab-dirty-dot').count()
+  record(
+    'copy-image',
+    blockCopy.size.width === 500 &&
+      blockCopy.size.height === 300 &&
+      inlineCopy.size.width === 600 &&
+      inlineCopy.size.height === 400 &&
+      dirtyAfterCopy === 0,
+    '单击图片后 ⌘C，系统剪贴板得到原图（块级与行内），文档无改动',
+    { blockCopy, inlineCopy, dirtyAfterCopy },
+  )
+
   // 4) Drag back to full width writes plain Markdown again; ⌘Z restores the width.
   const img2 = page.locator('td .markdown-image-node').first()
   await img2.locator('img').click()
