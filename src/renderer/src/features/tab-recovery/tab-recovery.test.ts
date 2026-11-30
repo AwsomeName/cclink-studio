@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Tab } from '../../types'
+import { useBrowserStore } from '../../stores/browser-store'
+import { useEditorStore } from '../../stores/editor-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useToastStore } from '../../components/common/Toast'
+import { closeTabWithDraftPolicy, closeTabsWithDraftPolicy } from '../../utils/close-tab'
+import { getRendererDiagnosticLogSnapshot } from '../diagnostics/renderer-diagnostic-log'
+import { isDraftAlive } from './deferred-draft-cleanup'
+import { useRecentlyClosedStore } from './recently-closed-store'
+import { reopenLastClosedTabs, restoreClosedBatch } from './tab-recovery'
+
+const WORKSPACE = { kind: 'local' as const, path: '/ws' }
+
+function browserTab(id: string, url: string, draftId?: string): Tab {
+  return {
+    id,
+    type: 'browser',
+    title: id,
+    icon: '🌐',
+    workspaceRef: WORKSPACE,
+    initialUrl: url,
+    browserProfile: draftId ? `profile-${draftId}` : null,
+    ...(draftId ? { webResourceDraftRef: { draftId } } : {}),
+  }
+}
+
+function fileTab(id: string, filePath: string): Tab {
+  return { id, type: 'editor', title: id, icon: '📄', workspaceRef: WORKSPACE, filePath }
+}
+
+const home: Tab = {
+  id: 'home',
+  type: 'workspace-home',
+  title: '项目首页',
+  icon: '⌂',
+  pinned: true,
+  workspaceRef: WORKSPACE,
+}
+
+let cancelDraft: ReturnType<typeof vi.fn>
+let existingFiles: Set<string>
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  useEditorStore.setState(useEditorStore.getInitialState(), true)
+  useBrowserStore.setState({ tabs: {} })
+  useToastStore.setState({ message: '', type: 'info', visible: false, action: null })
+  useWorkspaceStore.setState({ activeWorkspaceRef: WORKSPACE })
+  useRecentlyClosedStore.getState().hydrate(null, '/ws')
+  existingFiles = new Set(['/ws/a.md'])
+  cancelDraft = vi.fn().mockResolvedValue({ success: true, data: { cleaned: true } })
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      dialog: { showMessageBox: vi.fn().mockResolvedValue({ response: 0 }) },
+      fs: {
+        stat: vi.fn(async (path: string) => {
+          if (!existingFiles.has(path)) throw new Error('ENOENT')
+          return { size: 1 }
+        }),
+      },
+      webResources: {
+        cancelDraft,
+        beginDraft: vi.fn().mockResolvedValue({
+          success: true,
+          data: { draftId: 'draft-new', browserProfileId: 'profile-new' },
+        }),
+      },
+    },
+  })
+  useTabStore.setState({
+    tabs: [
+      home,
+      browserTab('jlc-1', 'https://www.jlc.com/newOrder/', 'draft-jlc'),
+      fileTab('doc', '/ws/a.md'),
+      browserTab('jlc-2', 'https://member.jlc.com/', 'draft-jlc'),
+      browserTab('book', 'http://127.0.0.1:8765/book/'),
+    ],
+    activeTabId: 'jlc-2',
+  })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('批量关闭后的撤销与恢复', () => {
+  it('records one batch, offers undo, and keeps the login environment during the undo window', async () => {
+    await closeTabsWithDraftPolicy(['jlc-1', 'doc', 'jlc-2'], 'close-others')
+
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['home', 'book'])
+    const [batch] = useRecentlyClosedStore.getState().batches
+    expect(batch.reason).toBe('close-others')
+    expect(batch.entries.map((entry) => entry.id)).toEqual(['jlc-1', 'doc', 'jlc-2'])
+    expect(useToastStore.getState().message).toBe('已关闭 3 个 Tab')
+    expect(useToastStore.getState().action?.detail).toContain('3 个 Tab（2 个网页、1 个文件）')
+    expect(useToastStore.getState().action?.label).toBe('撤销')
+    expect(cancelDraft).not.toHaveBeenCalled()
+    expect(isDraftAlive('draft-jlc')).toBe(true)
+    expect(
+      getRendererDiagnosticLogSnapshot().entries.some((entry) =>
+        entry.message.includes('[TabClose] batch'),
+      ),
+    ).toBe(true)
+
+    useToastStore.getState().action!.run()
+    await vi.runAllTimersAsync()
+
+    const tabs = useTabStore.getState().tabs
+    expect(tabs.map((tab) => tab.title)).toEqual(['项目首页', 'jlc-1', 'doc', 'jlc-2', 'book'])
+    const restoredJlc = tabs.filter((tab) => tab.title.startsWith('jlc'))
+    expect(restoredJlc.every((tab) => tab.webResourceDraftRef?.draftId === 'draft-jlc')).toBe(true)
+    expect(restoredJlc.map((tab) => tab.initialUrl)).toEqual([
+      'https://www.jlc.com/newOrder/',
+      'https://member.jlc.com/',
+    ])
+    expect(useTabStore.getState().getActiveTab()?.title).toBe('jlc-2')
+    expect(useRecentlyClosedStore.getState().batches).toEqual([])
+    expect(cancelDraft).not.toHaveBeenCalled()
+  })
+
+  it('clears an unsaved login environment only after the undo window, then restores into one new environment', async () => {
+    await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'], 'close-right')
+    await vi.advanceTimersByTimeAsync(11_500)
+    expect(cancelDraft).toHaveBeenCalledTimes(1)
+    expect(isDraftAlive('draft-jlc')).toBe(false)
+
+    const batchId = useRecentlyClosedStore.getState().batches[0].id
+    await restoreClosedBatch(batchId)
+
+    const restored = useTabStore.getState().tabs.filter((tab) => tab.title.startsWith('jlc'))
+    expect(restored).toHaveLength(2)
+    expect(restored.every((tab) => tab.webResourceDraftRef?.draftId === 'draft-new')).toBe(true)
+  })
+
+  it('reopens a single ⌘W close with the shortcut command path', async () => {
+    useBrowserStore.setState({
+      tabs: { book: { url: 'http://127.0.0.1:8765/book/chapter-2' } as never },
+    })
+    await closeTabWithDraftPolicy('book')
+    expect(useToastStore.getState().visible).toBe(false)
+
+    await reopenLastClosedTabs()
+    const reopened = useTabStore.getState().getActiveTab()
+    expect(reopened?.initialUrl).toBe('http://127.0.0.1:8765/book/chapter-2')
+    expect(reopened?.browserProfile ?? null).toBeNull()
+  })
+
+  it('skips files that no longer exist and reports them', async () => {
+    await closeTabsWithDraftPolicy(['doc', 'book'], 'close-others')
+    existingFiles.clear()
+
+    const result = await reopenLastClosedTabs()
+
+    expect(result).toEqual({ restored: 1, missing: 1 })
+    expect(useTabStore.getState().tabs.some((tab) => tab.filePath === '/ws/a.md')).toBe(false)
+    expect(useToastStore.getState().type).toBe('error')
+  })
+
+  it('does not record agent, terminal or blank browser tabs', async () => {
+    useTabStore.setState({
+      tabs: [
+        home,
+        { id: 'term', type: 'terminal', title: 'zsh', icon: '>', workspaceRef: WORKSPACE },
+        browserTab('blank', 'about:blank'),
+      ],
+      activeTabId: 'blank',
+    })
+    await closeTabsWithDraftPolicy(['term', 'blank'], 'close-others')
+    expect(useRecentlyClosedStore.getState().batches).toEqual([])
+  })
+
+  it('does not show records from another project', async () => {
+    await closeTabsWithDraftPolicy(['book', 'doc'], 'close-others')
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/other' } })
+
+    expect(await reopenLastClosedTabs()).toEqual({ restored: 0, missing: 0 })
+  })
+})

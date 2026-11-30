@@ -305,6 +305,8 @@ interface TabState {
   activateTab: (id: string | null) => void
   /** 拖拽排序：把 fromId 移动到 toId 的位置 */
   reorderTabs: (fromId: string, toId: string) => void
+  /** 把 Tab 放回指定位置（恢复已关闭 Tab 用），不跨越首页/固定/普通分组。 */
+  placeTabAt: (id: string, index: number) => void
   /** 更新 Tab 标题 */
   setEditorPresentation: (id: string, mode: 'markdown' | 'source') => void
   setDesktopTarget: (id: string, title: string, target: NonNullable<Tab['desktopTarget']>) => void
@@ -754,6 +756,24 @@ export const useTabStore = create<TabState>((set, get) => ({
       const [moved] = next.splice(fromIdx, 1)
       next.splice(toIdx, 0, moved)
       return { tabs: next }
+    })
+  },
+
+  placeTabAt: (id, index) => {
+    set((state) => {
+      const fromIdx = state.tabs.findIndex((tab) => tab.id === id)
+      if (fromIdx === -1) return state
+      const rest = state.tabs.filter((tab) => tab.id !== id)
+      const moved = state.tabs[fromIdx]
+      const group = tabGroup(moved)
+      let lower = 0
+      while (lower < rest.length && tabGroup(rest[lower]) < group) lower++
+      let upper = lower
+      while (upper < rest.length && tabGroup(rest[upper]) === group) upper++
+      const target = Math.min(Math.max(index, lower), upper)
+      if (target === fromIdx) return state
+      rest.splice(target, 0, moved)
+      return { tabs: rest }
     })
   },
 

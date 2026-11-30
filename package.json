@@ -68,6 +68,7 @@
     "smoke:workflow": "node scripts/workflow-smoke.mjs",
     "smoke:remote-desktop-keep-alive": "node scripts/remote-desktop-keep-alive-smoke.mjs",
     "smoke:restore": "node scripts/restore-smoke.mjs",
+    "smoke:tab-recovery": "node scripts/tab-recovery-smoke.mjs",
     "smoke:scheduled-tasks": "node scripts/scheduled-tasks-smoke.mjs",
     "smoke:scheduled-task-git-sharing": "node scripts/scheduled-task-git-sharing-smoke.mjs",
     "smoke:auth-window": "node scripts/auth-window-smoke.cjs",

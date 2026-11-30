@@ -39,6 +39,7 @@ import {
   isDesktopSessionLive,
   useDesktopSessionStore,
 } from '../../features/remote-desktop/desktop-session-store'
+import { RecentlyClosedMenu } from './RecentlyClosedMenu'
 
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
   if (clientX < 0 || clientY < 0 || clientX >= window.innerWidth || clientY >= window.innerHeight) {
@@ -591,7 +592,7 @@ export interface TabCreateHandlers {
   onNewTerminal: () => void
 }
 
-/** 新建浏览器页 / Markdown / Terminal / 远程桌面. Also shown in a My Space page toolbar when the
+/** 新建浏览器页 / Markdown / Terminal / 远程桌面，以及最近关闭/历史入口. Also shown in a My Space page toolbar when the
  * tab strip is folded away (only the home tab is open). */
 export function TabCreateActions({
   onNewDocument,
@@ -638,6 +639,7 @@ export function TabCreateActions({
       >
         <IconMonitor size={16} />
       </button>
+      <RecentlyClosedMenu />
     </div>
   )
 }

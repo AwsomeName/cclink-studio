@@ -10,6 +10,7 @@ import {
   workspaceRefFromKey,
 } from '../utils/conversation-workspace'
 import { recordRendererDiagnosticLog } from '../features/diagnostics/renderer-diagnostic-log'
+import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
 
 export interface WorkspaceBootstrapDeps {
   getSettings: () => Promise<AppSettings | null>
@@ -27,6 +28,7 @@ export interface WorkspaceBootstrapDeps {
   }
   hydrateBrowserTabs: (value: unknown) => void
   hydrateTabs: (value: unknown, ref: WorkspaceRef) => void
+  hydrateRecentlyClosedTabs?: (value: unknown, ref: WorkspaceRef) => void
   hydrateEditorDrafts: (value: unknown) => void
   hydrateFileTree: (value: unknown) => void
   hydrateAgentConversations: (
@@ -135,6 +137,7 @@ export async function restoreWorkspaceState(
       scopeWorkspaceBrowserSnapshot(sections.browserTabs ?? { tabs: {} }, scopedTabsSnapshot),
     )
     deps.hydrateTabs(scopedTabsSnapshot, workspaceRef)
+    deps.hydrateRecentlyClosedTabs?.(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
     deps.hydrateEditorDrafts(
       scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
     )

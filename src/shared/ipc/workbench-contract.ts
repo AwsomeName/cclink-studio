@@ -134,6 +134,7 @@ export const workspaceStateSectionSchema = z.enum([
   'projectStrip',
   'personalDiarySource',
   'projectSyncChoice',
+  'recentlyClosedTabs',
 ])
 export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024, '工作空间状态')
 export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
@@ -147,11 +148,48 @@ const projectSyncChoiceValueSchema = z
   .strict()
   .nullable()
 
+/** 按项目保存的“最近关闭 Tab”：最多 20 批、100 个 Tab，只含网址、文件路径和登录环境引用。 */
+const closedTabEntrySchema = z
+  .object({
+    id: z.string().min(1).max(256),
+    tabType: z.enum(['browser', 'editor', 'file-preview', 'model']),
+    title: z.string().max(1_024),
+    icon: z.string().max(64),
+    url: z.string().max(8_192).optional(),
+    filePath: z.string().max(4_096).optional(),
+    browserProfile: z.string().max(256).nullable().optional(),
+    webResourceRef: z.object({ accountId: z.string().min(1).max(256) }).strict().optional(),
+    webResourceDraftRef: z.object({ draftId: z.string().min(1).max(256) }).strict().optional(),
+    editorPresentation: z.enum(['markdown', 'source']).optional(),
+    pinned: z.boolean().optional(),
+    index: z.number().int().min(0).max(10_000),
+  })
+  .strict()
+const recentlyClosedTabsValueSchema = z
+  .object({
+    version: z.literal(1),
+    batches: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(128),
+            reason: z.enum(['close', 'close-others', 'close-right']),
+            closedAt: z.number().finite(),
+            activeTabIdBefore: z.string().max(256).nullable(),
+            entries: z.array(closedTabEntrySchema).max(100),
+          })
+          .strict(),
+      )
+      .max(20),
+  })
+  .strict()
+
 export function parseWorkspaceStateSectionValue(
   section: z.infer<typeof workspaceStateSectionSchema>,
   value: unknown,
 ): unknown {
   if (section === 'projectSyncChoice') return projectSyncChoiceValueSchema.parse(value)
+  if (section === 'recentlyClosedTabs') return recentlyClosedTabsValueSchema.parse(value)
   return section === 'agentConversations'
     ? workspaceStateConversationValueSchema.parse(value)
     : workspaceStateValueSchema.parse(value)

@@ -8,6 +8,10 @@ import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbe
 import { moveBrowserTabToNewWindow } from '../../utils/move-browser-tab-to-window'
 import { buildTerminalTabDraft } from '../../utils/terminal-tab'
 import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
+import {
+  hasRecentlyClosedTabs,
+  reopenLastClosedTabs,
+} from '../../features/tab-recovery/tab-recovery'
 
 export function createTabCommands(): Command[] {
   const mac = isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform)
@@ -84,6 +88,27 @@ export function createTabCommands(): Command[] {
         const { activeTabId } = useTabStore.getState()
         const tabId = context?.target?.kind === 'tab' ? context.target.tabId : activeTabId
         if (tabId) return closeTabWithDraftPolicy(tabId)
+      },
+    },
+    {
+      id: 'workbench.reopenClosedTab',
+      label: '重新打开已关闭的 Tab',
+      category: 'Tab',
+      configurable: true,
+      shortcutPolicy: {
+        scope: 'global',
+        inputPolicy: 'allow',
+        defaultBindings: [{ code: 'KeyT', modifiers: ['primary', 'shift'] }],
+      },
+      enabled: () => {
+        const enabled = hasRecentlyClosedTabs()
+        return { enabled, reason: enabled ? undefined : '当前项目没有可恢复的已关闭 Tab' }
+      },
+      action: async () => {
+        const result = await reopenLastClosedTabs()
+        if (result.restored === 0 && result.missing === 0) {
+          throw new Error('当前项目没有可恢复的已关闭 Tab')
+        }
       },
     },
     {

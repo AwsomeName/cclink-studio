@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>撤销批量关闭 · 重开已关闭 Tab · 历史入口 · 设计图</title>
+<style>
+  :root {
+    --bg-page: #141414;
+    --bg-chrome: #252526;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-card: #1e1e1e;
+    --bg-menu: #252526;
+    --bg-hover: #2a2d2e;
+    --border: #3c3c3c;
+    --border-subtle: #333;
+    --text: #cccccc;
+    --text-strong: #f0f0f0;
+    --text-muted: #a8a8a8;
+    --text-faint: #8a8a8a;
+    --accent: #3794d6;
+    --accent-line: #007acc;
+    --accent-bg: #0e3a5c;
+    --warn: #cca35b;
+    --ok: #4fb87a;
+    --danger: #d16969;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg-page); color: var(--text);
+    font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', system-ui, sans-serif;
+    font-size: 14px; line-height: 1.6;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 40px 24px 96px; display: flex; flex-direction: column; gap: 56px; }
+  h1 { margin: 0; font-size: 26px; color: var(--text-strong); font-weight: 600; }
+  h2 { margin: 0 0 4px; font-size: 18px; color: var(--text-strong); font-weight: 600; }
+  h3 { margin: 0; font-size: 15px; color: var(--text-strong); font-weight: 600; }
+  p { margin: 0; }
+  .lead { color: var(--text-muted); margin-top: 8px; max-width: 820px; }
+  .muted { color: var(--text-muted); }
+  .faint { color: var(--text-faint); }
+  .small { font-size: 12px; }
+  section { display: flex; flex-direction: column; gap: 16px; }
+  .chip { font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-muted); white-space: nowrap; }
+  .chip.new { border-color: #2f5f86; color: #8cc3ea; }
+  .chip.warn { border-color: #6b5a33; color: var(--warn); }
+  kbd {
+    font-family: inherit; font-size: 11px; color: var(--text-muted);
+    border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px;
+  }
+
+  /* ---------- 应用外壳 ---------- */
+  .frame { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg-tab-active); position: relative; }
+  .projectbar { height: 34px; background: #1b1b1b; display: flex; align-items: center; gap: 4px; padding: 0 10px; font-size: 12px; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); }
+  .projectbar .proj { padding: 3px 10px; border-radius: 6px; }
+  .projectbar .proj.on { background: #2b3a4a; color: #fff; border: 1px solid #3d5a78; }
+  .body { display: flex; min-height: 340px; }
+  .side { width: 150px; background: var(--bg-chrome); border-right: 1px solid var(--border-subtle); padding: 12px 10px; font-size: 12px; color: var(--text-muted); display: flex; flex-direction: column; gap: 8px; }
+  .side .it { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 5px; }
+  .side .it.on { background: var(--bg-hover); color: #fff; }
+  .side .label { font-size: 11px; color: var(--text-faint); margin-top: 4px; }
+  .work { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  .strip { display: flex; align-items: stretch; height: 36px; background: var(--bg-tab); border-bottom: 1px solid var(--border-subtle); }
+  .tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 12px; font-size: 12.5px; color: #969696; border-right: 1px solid var(--border-subtle); white-space: nowrap; }
+  .tab.icon { width: 40px; justify-content: center; padding: 0; }
+  .tab.active { background: var(--bg-tab-active); color: #fff; }
+  .tab.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent-line); }
+  .tab.ghost { opacity: .35; text-decoration: line-through; }
+  .tile { width: 16px; height: 16px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 9px; font-weight: 700; flex: 0 0 auto; }
+  .t-jlc { background: #2f74c0; }
+  .t-a { background: #2a8c8c; }
+  .t-md { background: #5c6b7a; }
+  .t-agent { background: #7a5cc4; }
+  .strip .spacer { flex: 1; }
+  .strip .tools { display: flex; align-items: center; gap: 2px; padding: 0 8px; }
+  .tbtn { width: 28px; height: 26px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); position: relative; }
+  .tbtn svg { width: 16px; height: 16px; }
+  .tbtn.new { color: #8cc3ea; outline: 1px dashed #2f5f86; outline-offset: 1px; }
+  .tbtn.open { background: var(--bg-hover); color: #fff; outline: none; }
+  .tbtn .dot { position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+  .page { flex: 1; background: #f4f6f9; position: relative; overflow: hidden; }
+  .page .fake { position: absolute; inset: 18px 24px; display: flex; flex-direction: column; gap: 10px; }
+  .page .bar { height: 12px; border-radius: 4px; background: #dfe4ea; }
+  .page .bar.s { width: 40%; } .page .bar.m { width: 70%; } .page .bar.l { width: 90%; }
+  .page .block { height: 90px; border-radius: 8px; background: #e7ebf0; }
+
+  /* ---------- 菜单 / 弹层 ---------- */
+  .menu {
+    position: absolute; background: var(--bg-menu); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5); padding: 5px; font-size: 13px; color: var(--text); z-index: 5;
+  }
+  .menu .row { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 5px; white-space: nowrap; }
+  .menu .row .ic { width: 14px; text-align: center; color: var(--text-faint); font-size: 12px; }
+  .menu .row .k { margin-left: auto; padding-left: 24px; color: var(--text-faint); font-size: 11.5px; }
+  .menu .row.hl { background: #04395e; color: #fff; }
+  .menu .row.new-item { box-shadow: inset 2px 0 0 #3794d6; }
+  .menu .row.dis { color: #6a6a6a; }
+  .menu .sep { height: 1px; background: var(--border-subtle); margin: 4px 6px; }
+
+  .pop {
+    position: absolute; width: 380px; background: var(--bg-menu); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 14px 40px rgba(0,0,0,.55); font-size: 13px; z-index: 5; overflow: hidden;
+  }
+  .pop .head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; font-size: 12px; color: var(--text-muted); }
+  .pop .head b { color: var(--text-strong); font-weight: 600; font-size: 12.5px; }
+  .pop .head .act { margin-left: auto; color: #8cc3ea; }
+  .batch { margin: 2px 6px 6px; border: 1px solid var(--border-subtle); border-radius: 8px; }
+  .batch .bh { display: flex; align-items: center; gap: 8px; padding: 7px 10px; }
+  .batch .bh .why { color: var(--text-strong); }
+  .batch .bh .btn { margin-left: auto; font-size: 12px; padding: 2px 10px; border-radius: 5px; background: #0e639c; color: #fff; }
+  .entry { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 14px; }
+  .entry:hover, .entry.hl { background: var(--bg-hover); }
+  .entry .ttl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .entry .meta { color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
+  .entry.dis .ttl { color: #6a6a6a; }
+  .pop .foot { border-top: 1px solid var(--border-subtle); padding: 8px 12px; display: flex; justify-content: space-between; color: #8cc3ea; font-size: 12px; }
+  .pop .divider { height: 1px; background: var(--border-subtle); margin: 4px 0; }
+
+  .toast {
+    position: absolute; right: 18px; bottom: 16px; display: flex; align-items: center; gap: 12px;
+    background: #2b2b2b; border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px 9px 14px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 13px; color: var(--text-strong); z-index: 5;
+  }
+  .toast .undo { color: #fff; background: #0e639c; border-radius: 5px; padding: 2px 12px; font-size: 12.5px; }
+  .toast .x { color: var(--text-faint); }
+  .toast .bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 64%; background: var(--accent-line); border-radius: 0 0 0 8px; }
+
+  .callout { position: absolute; font-size: 11.5px; color: #8cc3ea; background: rgba(14,58,92,.9); border: 1px solid #2f5f86; border-radius: 6px; padding: 3px 8px; z-index: 6; white-space: nowrap; }
+
+  /* ---------- 文档区 ---------- */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .card.rec { border-color: #2f5f86; }
+  ul, ol { margin: 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  .table-box { border: 1px solid var(--border-subtle); border-radius: 10px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+  th { color: var(--text-muted); font-weight: 500; background: #191919; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.y { color: var(--ok); white-space: nowrap; } td.n { color: var(--danger); white-space: nowrap; } td.p { color: var(--warn); white-space: nowrap; }
+  .q { display: flex; gap: 12px; }
+  .q .num { flex: 0 0 26px; height: 26px; border-radius: 50%; background: #2b3a4a; color: #8cc3ea; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; }
+  .q .opts { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+  .q .opt { font-size: 13px; color: var(--text-muted); }
+  .q .opt.rec { color: var(--text); }
+  .q .opt.rec::before { content: '推荐 · '; color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>撤销批量关闭 · 重开已关闭 Tab · 历史入口</h1>
+  <p class="lead">
+    起因：2026-11-30 在 air-app 项目里，浏览器和编辑器 Tab 一次性全没了，没有地方能找回，也找不到历史记录。
+    v0.2.42 的现状：右键「关闭其他 Tab / 关闭右侧 Tab」不需要确认、不能撤销，也不写诊断；没有「重新打开已关闭的 Tab」；
+    浏览历史一直在记录，但入口只有「工具 → 浏览器 → 访问历史」和自动收起的地址栏「••• → 历史」两处。
+  </p>
+  <p class="lead">本稿只改三处：<b>批量关闭后可撤销</b>、<b>最近关闭可找回</b>、<b>历史入口放到明处</b>。不加确认弹窗、不新增独立的历史页面。</p>
+</header>
+
+<!-- ================= 场景 1：右键菜单 ================= -->
+<section>
+  <div>
+    <h2>① Tab 右键菜单：写明会关几个，并新增「重新打开」</h2>
+    <p class="muted">「关闭其他 Tab」紧贴在「关闭 Tab」下面，最容易点错。菜单项直接显示会关掉几个，0 个时置灰；最后一组新增「重新打开已关闭的 Tab」。</p>
+  </div>
+  <div class="frame">
+    <div class="projectbar"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">air-app</span><span class="proj">研发日记</span><span class="proj">桌面机器人</span></div>
+    <div class="body">
+      <div class="side"><div class="it on">▦ 项目首页</div><div class="label">工作</div><div class="it">▤ 文件</div><div class="it">▭ 会话</div><div class="it">⚒ 工具</div></div>
+      <div class="work">
+        <div class="strip">
+          <div class="tab icon">⌂</div>
+          <div class="tab"><span class="tile t-a">A</span>书站</div>
+          <div class="tab active"><span class="tile t-jlc">JLC</span>嘉立创下单</div>
+          <div class="tab"><span class="tile t-jlc">JLC</span>会员中心</div>
+          <div class="tab"><span class="tile t-jlc">JLC</span>SMT 贴片下单</div>
+          <div class="tab"><span class="tile t-md">MD</span>1130_周一.md</div>
+          <div class="tab"><span class="tile t-md">MD</span>调研报告.md</div>
+          <div class="spacer"></div>
+          <div class="tools">
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg></span>
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 2h5l3 3v9H4z"/></svg></span>
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 7l2 1.5L5 10"/></svg></span>
+          </div>
+        </div>
+        <div class="page"><div class="fake"><div class="bar s"></div><div class="bar l"></div><div class="block"></div><div class="bar m"></div></div></div>
+      </div>
+    </div>
+    <div class="menu" style="left: 360px; top: 72px; width: 270px;">
+      <div class="row"><span class="ic">⧉</span>复制此页</div>
+      <div class="row"><span class="ic">↗</span>移到新窗口</div>
+      <div class="sep"></div>
+      <div class="row"><span class="ic">✕</span>关闭 Tab<span class="k">⌘W</span></div>
+      <div class="row hl"><span class="ic">✕</span>关闭其他 Tab（5 个）</div>
+      <div class="row"><span class="ic">→</span>关闭右侧 Tab（4 个）</div>
+      <div class="sep"></div>
+      <div class="row new-item"><span class="ic">↺</span>重新打开已关闭的 Tab<span class="k">⌘⇧T</span></div>
+    </div>
+    <div class="callout" style="left: 640px; top: 168px;">显示数量：已固定的 Tab 不算在内</div>
+    <div class="callout" style="left: 640px; top: 240px;">新增；没有可恢复的记录时置灰</div>
+  </div>
+</section>
+
+<!-- ================= 场景 2：批量关闭后 ================= -->
+<section>
+  <div>
+    <h2>② 批量关闭后：右下角出现「撤销」提示 10 秒</h2>
+    <p class="muted">一次关闭 ≥ 2 个 Tab 时才出现（关闭其他 / 关闭右侧 / 删除文件连带关闭等）。点「撤销」按原位置恢复，并回到关闭前激活的 Tab。单个 ⌘W 不弹提示，用 ⌘⇧T 恢复。</p>
+  </div>
+  <div class="frame">
+    <div class="projectbar"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">air-app</span><span class="proj">研发日记</span><span class="proj">桌面机器人</span></div>
+    <div class="body">
+      <div class="side"><div class="it on">▦ 项目首页</div><div class="label">工作</div><div class="it">▤ 文件</div><div class="it">▭ 会话</div><div class="it">⚒ 工具</div></div>
+      <div class="work">
+        <div class="strip">
+          <div class="tab icon">⌂</div>
+          <div class="tab active"><span class="tile t-a">A</span>书站</div>
+          <div class="spacer"></div>
+          <div class="tools">
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg></span>
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 2h5l3 3v9H4z"/></svg></span>
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 7l2 1.5L5 10"/></svg></span>
+            <span class="tbtn new"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3.2 6.2A5 5 0 1 1 3 9"/><path d="M3 3v3.3h3.3"/><path d="M8 5.5V8l1.8 1.2"/></svg><span class="dot"></span></span>
+          </div>
+        </div>
+        <div class="page"><div class="fake"><div class="bar s"></div><div class="bar l"></div><div class="block"></div><div class="bar m"></div></div></div>
+      </div>
+    </div>
+    <div class="toast">
+      <span>已关闭 6 个 Tab（4 个网页、2 个文件）</span>
+      <span class="undo">撤销</span>
+      <span class="x">✕</span>
+      <span class="bar"></span>
+    </div>
+    <div class="callout" style="right: 18px; bottom: 62px;">10 秒后自动消失；之后仍可从「最近关闭」整批恢复</div>
+    <div class="callout" style="right: 6px; top: 78px;">新增按钮：有新记录时显示蓝点</div>
+  </div>
+</section>
+
+<!-- ================= 场景 3：最近关闭 + 历史下拉 ================= -->
+<section>
+  <div>
+    <h2>③ Tab 栏右侧新增「最近关闭 / 历史」按钮</h2>
+    <p class="muted">一个下拉同时解决「找回刚关掉的」和「找不到历史入口」两件事。上半部分是本项目的最近关闭（按批次分组，可整批恢复），下半部分是最近 8 条浏览历史，底部可以打开完整历史和搜索。</p>
+  </div>
+  <div class="frame" style="min-height: 660px;">
+    <div class="projectbar"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">air-app</span><span class="proj">研发日记</span><span class="proj">桌面机器人</span></div>
+    <div class="body" style="min-height: 626px;">
+      <div class="side"><div class="it on">▦ 项目首页</div><div class="label">工作</div><div class="it">▤ 文件</div><div class="it">▭ 会话</div><div class="it">⚒ 工具</div></div>
+      <div class="work">
+        <div class="strip">
+          <div class="tab icon">⌂</div>
+          <div class="tab"><span class="tile t-a">A</span>书站</div>
+          <div class="tab active"><span class="tile t-jlc">JLC</span>SMT贴片下单</div>
+          <div class="spacer"></div>
+          <div class="tools">
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg></span>
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 2h5l3 3v9H4z"/></svg></span>
+            <span class="tbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 7l2 1.5L5 10"/></svg></span>
+            <span class="tbtn new open"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3.2 6.2A5 5 0 1 1 3 9"/><path d="M3 3v3.3h3.3"/><path d="M8 5.5V8l1.8 1.2"/></svg></span>
+          </div>
+        </div>
+        <div class="page"><div class="fake"><div class="bar s"></div><div class="bar l"></div><div class="block"></div><div class="bar m"></div></div></div>
+      </div>
+    </div>
+
+    <div class="pop" style="right: 8px; top: 72px;">
+      <div class="head"><b>最近关闭</b><span class="faint">· 仅当前项目 air-app</span><span class="act">清空</span></div>
+
+      <div class="batch">
+        <div class="bh"><span class="why">21:56 · 关闭其他 Tab</span><span class="faint small">6 个</span><span class="btn">全部恢复</span></div>
+        <div class="entry hl"><span class="tile t-jlc">JLC</span><span class="ttl">嘉立创下单 - newOrder</span><span class="meta">网页</span></div>
+        <div class="entry"><span class="tile t-jlc">JLC</span><span class="ttl">会员中心</span><span class="meta">网页</span></div>
+        <div class="entry"><span class="tile t-jlc">JLC</span><span class="ttl">SMT贴片下单_PCBA在线下单</span><span class="meta">网页</span></div>
+        <div class="entry"><span class="tile t-jlc">JLC</span><span class="ttl">嘉立创 - 首页</span><span class="meta">网页</span></div>
+        <div class="entry"><span class="tile t-md">MD</span><span class="ttl">1130_周一.md</span><span class="meta">文件</span></div>
+        <div class="entry dis"><span class="tile t-md">MD</span><span class="ttl">调研报告.md</span><span class="meta">文件已不存在</span></div>
+      </div>
+
+      <div class="entry"><span class="tile t-jlc">JLC</span><span class="ttl">在线客服</span><span class="meta">21:47 · 单个</span></div>
+      <div class="entry"><span class="tile t-md">MD</span><span class="ttl">周计划.md</span><span class="meta">昨天 · 单个</span></div>
+
+      <div class="divider"></div>
+      <div class="head"><b>浏览历史</b><span class="faint">· 最近 8 条</span></div>
+      <div class="entry"><span class="tile t-jlc">JLC</span><span class="ttl">SMT贴片下单_PCBA在线下单｜嘉立创SMT</span><span class="meta">21:56</span></div>
+      <div class="entry"><span class="tile t-a">A</span><span class="ttl">127.0.0.1:8765 · book</span><span class="meta">21:56</span></div>
+      <div class="entry"><span class="tile t-jlc">JLC</span><span class="ttl">嘉立创下单 - newOrder</span><span class="meta">21:55</span></div>
+      <div class="foot"><span>查看全部历史并搜索 →</span><span class="faint">⌘⇧T 恢复最近一批</span></div>
+    </div>
+    <div class="callout" style="left: 180px; top: 120px;">点单条：新开并激活该 Tab，原位置优先</div>
+    <div class="callout" style="left: 180px; top: 152px;">「全部恢复」：整批按原顺序插回</div>
+    <div class="callout" style="left: 180px; top: 560px;">「查看全部历史」= 打开左侧 工具 → 浏览器 面板，定位到访问历史（已有页面）</div>
+  </div>
+</section>
+
+<!-- ================= 产品逻辑 ================= -->
+<section>
+  <h2>产品逻辑</h2>
+  <div class="table-box">
+    <table>
+      <tr><th>项</th><th>规则</th></tr>
+      <tr><td>记录什么</td><td>用户在工作台主动关闭的浏览器 Tab 和文件 Tab：单个关闭、关闭其他、关闭右侧、删除文件连带关闭、从会话侧栏连带关闭。每条记录包含类型、标题、URL 或文件路径、所属项目、登录环境/账号、固定状态、原来的位置、关闭时间、批次号和关闭原因。</td></tr>
+      <tr><td>不记录什么</td><td>Agent 会话 Tab（已有会话列表）；Terminal Tab（进程已结束，没法恢复）；设置页和项目首页；网页自己调用 <code>window.close()</code> 关掉的弹窗（例如登录弹窗）；弹窗接管失败或超时被清理的 Tab。</td></tr>
+      <tr><td>批次</td><td>同一次操作关掉的 Tab 是一批。批量关闭在下拉里显示为一组，可以「全部恢复」；⌘⇧T 每次恢复最近的一整批，或最近关闭的单个 Tab。</td></tr>
+      <tr><td>恢复后的样子</td><td>网页：在原来的登录环境里重新打开 URL（Cookie 都在，表单里没提交的内容找不回）。文件：重新打开同一路径，文件不存在则置灰并标注。恢复后按原顺序插回原位置附近，激活关闭前的那个 Tab。</td></tr>
+      <tr><td>范围与保留</td><td>按项目分开记录，切换项目只看本项目的。每个项目最多保留 20 批 / 100 个 Tab，超出丢弃最旧的。<b>重启后仍可恢复</b>（存在项目状态里，跟 Tab 列表一起保存）。</td></tr>
+      <tr><td>撤销提示</td><td>一次关闭 ≥ 2 个 Tab 才出现，显示 10 秒；期间再做一次批量关闭会替换为新提示。点 ✕ 只关提示，记录仍保留在「最近关闭」。</td></tr>
+      <tr><td>历史入口</td><td>浏览历史还是原来那份（最多 200 条，跨项目），只多一个入口：Tab 栏下拉显示最近 8 条，「查看全部」跳转到已有的 工具 → 浏览器 → 访问历史。不另做历史页面。</td></tr>
+      <tr><td>状态所有者</td><td>最近关闭记录归 Tab Store（renderer）所有，随工作台状态一起持久化；主进程浏览器运行时只发生命周期事件，不保存第二份。浏览历史仍由主进程 browser-instance-store 所有。</td></tr>
+      <tr><td>诊断</td><td>每次批量关闭写一条框架日志：<code>[TabClose] batch reason=close-others count=6 browser=4 editor=2 kept=…</code>；每次恢复也写一条。不写 URL 查询参数和文件内容。下次再发生「突然全关」，框架诊断报告里能直接看到是谁、哪个操作关的。</td></tr>
+      <tr><td>不做</td><td>批量关闭前的确认弹窗（每次都打断，撤销更好）；跨项目的全局最近关闭；恢复网页滚动位置和表单内容；新的历史页面。</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 验收 ================= -->
+<section>
+  <h2>真人验收步骤（真实应用）</h2>
+  <div class="card">
+    <ol>
+      <li>在一个项目里打开 4 个网页 Tab（包括一个已登录网站的弹窗 Tab）和 2 个 Markdown 文件 Tab。</li>
+      <li>右键任意 Tab：菜单里显示「关闭其他 Tab（5 个）」，点它 → 右下角出现「已关闭 5 个 Tab · 撤销」，点「撤销」→ 5 个 Tab 按原顺序回来，登录状态还在。</li>
+      <li>再关一次，等提示消失 → 点 Tab 栏右侧新按钮 → 「最近关闭」里有这一批 → 点「全部恢复」→ 全部回来。</li>
+      <li>⌘W 关一个文件 Tab → 按 ⌘⇧T → 文件 Tab 回到原位。</li>
+      <li>批量关闭后退出并重启 Studio → 打开下拉，「最近关闭」里仍有这一批，可恢复。</li>
+      <li>切换到另一个项目 → 下拉里看不到上一个项目的记录。</li>
+      <li>在下拉里点「查看全部历史」→ 左侧打开浏览器面板，定位到访问历史。</li>
+      <li>导出框架诊断日志 → 能看到 <code>[TabClose] batch reason=close-others count=5</code>。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ================= 待确认 ================= -->
+<section>
+  <h2>待你确认</h2>
+  <div class="card rec">
+    <div class="q"><span class="num">1</span><div><h3>新按钮放在 Tab 栏右侧图标组里吗？</h3>
+      <div class="opts"><span class="opt rec">放在 新网页 / 新文件 / 新终端 后面，图标是带箭头的时钟</span><span class="opt">放在 Tab 栏最左侧的项目首页按钮旁边</span><span class="opt">不加按钮，只放进命令面板和右键菜单</span></div></div></div>
+  </div>
+  <div class="card rec">
+    <div class="q"><span class="num">2</span><div><h3>单个 ⌘W 关闭也弹撤销提示吗？</h3>
+      <div class="opts"><span class="opt rec">不弹，只有一次关闭 ≥ 2 个才弹；单个用 ⌘⇧T 或下拉找回</span><span class="opt">每次关闭都弹</span></div></div></div>
+  </div>
+  <div class="card rec">
+    <div class="q"><span class="num">3</span><div><h3>重启后还能恢复吗？</h3>
+      <div class="opts"><span class="opt rec">能，按项目持久化，最多 20 批 / 100 个 Tab</span><span class="opt">只保留本次运行期间，重启清空</span></div></div></div>
+  </div>
+  <div class="card rec">
+    <div class="q"><span class="num">4</span><div><h3>「查看全部历史」跳到哪里？</h3>
+      <div class="opts"><span class="opt rec">跳到已有的 工具 → 浏览器 → 访问历史（不做新页面）</span><span class="opt">新做一个全屏「历史」Tab，带搜索和按天分组</span></div></div></div>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

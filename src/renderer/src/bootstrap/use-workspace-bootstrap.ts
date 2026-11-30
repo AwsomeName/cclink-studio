@@ -26,6 +26,7 @@ import {
   reconcileTerminalRuntimeStatuses,
 } from '../utils/workspace-runtime'
 import { runOpenProjectsBootstrapOnce } from '../stores/open-projects-store'
+import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { restoreCclinkConnectionForOpenProjects } from '../features/cclink-remote/cclink-connection-policy'
 import { recoverPendingFileRelocations } from '../features/file-relocation/file-relocation-transition'
 import { createWorkspaceLayoutRestore } from '../stores/ui-store'
@@ -54,6 +55,7 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
     hydrateBrowserTabs: (value) => useBrowserStore.getState().hydrateFromWorkspaceState(value),
     hydrateTabs: (value, workspaceRef) =>
       useTabStore.getState().hydrateFromWorkspaceState(value, { workspaceRef }),
+    hydrateRecentlyClosedTabs,
     hydrateEditorDrafts: (value) => useEditorStore.getState().hydrateFromWorkspaceState(value),
     hydrateFileTree: (value) => useFsStore.getState().hydrateFromWorkspaceState(value),
     hydrateAgentConversations: (value, options) =>

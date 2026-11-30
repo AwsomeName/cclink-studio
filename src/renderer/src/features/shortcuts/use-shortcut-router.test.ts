@@ -26,6 +26,39 @@ describe('selectShortcutBinding', () => {
     ).toBe('markdown.bold')
   })
 
+  it('falls through to the next command when the more specific one is unavailable', () => {
+    const shiftT = { code: 'KeyT', modifiers: ['primary', 'shift'] as const }
+    const bindings: EffectiveKeybinding[] = [
+      {
+        commandId: 'workbench.reopenClosedTab',
+        chord: { code: shiftT.code, modifiers: [...shiftT.modifiers] },
+        scope: 'global',
+        inputPolicy: 'allow',
+      },
+      {
+        commandId: 'markdown.insertTime',
+        chord: { code: shiftT.code, modifiers: [...shiftT.modifiers] },
+        scope: 'markdown',
+        inputPolicy: 'allow',
+      },
+    ]
+    const scopes = new Set(['global', 'markdown'])
+    const editorFocused = (binding: EffectiveKeybinding) => binding.commandId !== ''
+    const editorBlurred = (binding: EffectiveKeybinding) =>
+      binding.commandId !== 'markdown.insertTime'
+    expect(
+      selectShortcutBinding(bindings, 'primary+shift:KeyT', scopes, false, editorFocused)
+        ?.commandId,
+    ).toBe('markdown.insertTime')
+    expect(
+      selectShortcutBinding(bindings, 'primary+shift:KeyT', scopes, false, editorBlurred)
+        ?.commandId,
+    ).toBe('workbench.reopenClosedTab')
+    expect(
+      selectShortcutBinding(bindings, 'primary+shift:KeyT', scopes, false, () => false)?.commandId,
+    ).toBe('markdown.insertTime')
+  })
+
   it('does not run a deny-input command while typing', () => {
     const bindings: EffectiveKeybinding[] = [
       {

@@ -1,0 +1,289 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { BrowserHistoryEntry } from '@shared/ipc/browser'
+import { FloatingSurface } from '../common/FloatingSurface'
+import { IconFile, IconGlobe, IconReopen } from '../common/Icons'
+import { useTabStore } from '../../stores/tab-store'
+import { useBrowserStore } from '../../stores/browser-store'
+import { useUIStore } from '../../stores/ui-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useToastStore } from '../common/Toast'
+import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
+import { observeBrowserHistoryChanged } from '../../features/browser/browser-history-events'
+import { openDefaultBrowserTab } from '../../features/web-resources/open-default-browser-tab'
+import { findOrdinaryBrowserTabByUrl } from '../sidebar/browser-sidebar-view-model'
+import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
+import { restoreClosedBatch } from '../../features/tab-recovery/tab-recovery'
+import {
+  closeReasonLabel,
+  type ClosedTabBatch,
+  type ClosedTabEntry,
+} from '../../features/tab-recovery/recently-closed-model'
+
+const HISTORY_PREVIEW_LIMIT = 8
+
+function formatClosedTime(timestamp: number, now = Date.now()): string {
+  const date = new Date(timestamp)
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const dayStart = new Date(timestamp)
+  dayStart.setHours(0, 0, 0, 0)
+  const days = Math.round((today.getTime() - dayStart.getTime()) / 86_400_000)
+  if (days <= 0) return time
+  if (days === 1) return `昨天 ${time}`
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
+}
+
+function formatUrl(url: string | undefined): string {
+  if (!url) return ''
+  try {
+    const parsed = new URL(url)
+    return parsed.host + (parsed.pathname === '/' ? '' : parsed.pathname)
+  } catch {
+    return url
+  }
+}
+
+function projectName(key: string | null): string {
+  if (!key) return ''
+  return key.split('/').filter(Boolean).pop() ?? key
+}
+
+function EntryIcon({ entry }: { entry: ClosedTabEntry }): React.ReactElement {
+  return entry.tabType === 'browser' && !entry.filePath ? (
+    <IconGlobe size={13} />
+  ) : (
+    <IconFile size={12} />
+  )
+}
+
+/** Tab 栏右侧的“最近关闭 / 浏览历史”入口；Tab 栏折叠时也随新建按钮一起出现。 */
+export function RecentlyClosedMenu(): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
+  const [missingFiles, setMissingFiles] = useState<Set<string>>(new Set())
+  const anchorRef = useRef<HTMLDivElement>(null)
+  const batches = useRecentlyClosedStore((state) => state.batches)
+  const storeWorkspaceKey = useRecentlyClosedStore((state) => state.workspaceKey)
+  const unseen = useRecentlyClosedStore((state) => state.unseen)
+  const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const reopenShortcut = useCommandShortcutLabel('workbench.reopenClosedTab')
+  const showToast = useToastStore((state) => state.show)
+  const visibleBatches = storeWorkspaceKey && activeWorkspaceRef.kind === 'local' ? batches : []
+
+  const loadHistory = useCallback(async (): Promise<void> => {
+    try {
+      setHistory(await window.cclinkStudio.browser.listHistory(HISTORY_PREVIEW_LIMIT))
+    } catch {
+      setHistory([])
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    void loadHistory()
+    return observeBrowserHistoryChanged(() => void loadHistory())
+  }, [open, loadHistory])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    const files = visibleBatches.flatMap((batch) =>
+      batch.entries.flatMap((entry) =>
+        entry.tabType !== 'browser' && entry.filePath ? [entry.filePath] : [],
+      ),
+    )
+    void Promise.all(
+      [...new Set(files)].map(async (filePath) => {
+        try {
+          await window.cclinkStudio.fs.stat(filePath)
+          return null
+        } catch {
+          return filePath
+        }
+      }),
+    ).then((results) => {
+      if (!cancelled) setMissingFiles(new Set(results.filter((item): item is string => !!item)))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, visibleBatches])
+
+  const toggle = (): void => {
+    setOpen((current) => {
+      if (!current) useRecentlyClosedStore.getState().markSeen()
+      return !current
+    })
+  }
+
+  const restore = (batch: ClosedTabBatch, entryIds?: string[]): void => {
+    setOpen(false)
+    void restoreClosedBatch(batch.id, entryIds).catch((error: unknown) =>
+      showToast(error instanceof Error ? error.message : String(error), 'error'),
+    )
+  }
+
+  const openHistory = (entry: BrowserHistoryEntry): void => {
+    setOpen(false)
+    const existing = findOrdinaryBrowserTabByUrl(
+      useTabStore.getState().tabs,
+      useBrowserStore.getState().tabs,
+      entry.url,
+    )
+    if (existing) {
+      useTabStore.getState().activateTab(existing.id)
+      return
+    }
+    void openDefaultBrowserTab(activeWorkspaceRef, {
+      initialUrl: entry.url,
+      title: entry.title?.trim() || '浏览器',
+      reuseSiteLogin: true,
+    })
+  }
+
+  const showAllHistory = (): void => {
+    setOpen(false)
+    useUIStore.getState().showPanel('browser')
+    requestAnimationFrame(() => {
+      document
+        .querySelector('.browser-sidebar-history-section')
+        ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    })
+  }
+
+  const renderEntry = (batch: ClosedTabBatch, entry: ClosedTabEntry, meta: string) => {
+    const missing = Boolean(
+      entry.filePath && entry.tabType !== 'browser' && missingFiles.has(entry.filePath),
+    )
+    return (
+      <button
+        key={`${batch.id}:${entry.id}`}
+        type="button"
+        className="recently-closed-entry"
+        disabled={missing}
+        title={entry.url ?? entry.filePath}
+        onClick={() => restore(batch, [entry.id])}
+      >
+        <EntryIcon entry={entry} />
+        <span className="recently-closed-entry-title">{entry.title || formatUrl(entry.url)}</span>
+        <span className="recently-closed-entry-meta">{missing ? '文件已不存在' : meta}</span>
+      </button>
+    )
+  }
+
+  return (
+    <div className="recently-closed-menu" ref={anchorRef}>
+      <button
+        type="button"
+        className="tab-create-button recently-closed-button"
+        title={`最近关闭和浏览历史${reopenShortcut ? `（${reopenShortcut} 恢复最近一批）` : ''}`}
+        aria-label="最近关闭和浏览历史"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={toggle}
+      >
+        <IconReopen size={16} />
+        {unseen && visibleBatches.length > 0 && (
+          <span className="recently-closed-dot" aria-hidden="true" />
+        )}
+      </button>
+      <FloatingSurface
+        anchorRef={anchorRef}
+        open={open}
+        placement="bottom-end"
+        gap={6}
+        role="dialog"
+        className="recently-closed-popover"
+        style={{ maxHeight: 'min(560px, calc(100vh - 16px))' }}
+        onRequestClose={() => setOpen(false)}
+      >
+        <div className="recently-closed-header">
+          <strong>最近关闭</strong>
+          {storeWorkspaceKey && (
+            <span className="recently-closed-scope">
+              · 仅当前项目 {projectName(storeWorkspaceKey)}
+            </span>
+          )}
+          {visibleBatches.length > 0 && (
+            <button
+              type="button"
+              className="recently-closed-text-action"
+              onClick={() => useRecentlyClosedStore.getState().clear()}
+            >
+              清空
+            </button>
+          )}
+        </div>
+        {visibleBatches.length === 0 ? (
+          <div className="recently-closed-empty">
+            {activeWorkspaceRef.kind === 'local'
+              ? '当前项目还没有关闭过的网页或文件'
+              : '远程项目暂不记录'}
+          </div>
+        ) : (
+          <div className="recently-closed-list">
+            {visibleBatches.map((batch) =>
+              batch.entries.length > 1 ? (
+                <div key={batch.id} className="recently-closed-batch">
+                  <div className="recently-closed-batch-header">
+                    <span className="recently-closed-batch-title">
+                      {formatClosedTime(batch.closedAt)} · {closeReasonLabel(batch.reason)}
+                    </span>
+                    <span className="recently-closed-entry-meta">{batch.entries.length} 个</span>
+                    <button
+                      type="button"
+                      className="recently-closed-restore-all"
+                      onClick={() => restore(batch)}
+                    >
+                      全部恢复
+                    </button>
+                  </div>
+                  {batch.entries.map((entry) =>
+                    renderEntry(batch, entry, entry.tabType === 'browser' ? '网页' : '文件'),
+                  )}
+                </div>
+              ) : (
+                renderEntry(batch, batch.entries[0], `${formatClosedTime(batch.closedAt)} · 单个`)
+              ),
+            )}
+          </div>
+        )}
+        <div className="recently-closed-divider" />
+        <div className="recently-closed-header">
+          <strong>浏览历史</strong>
+          <span className="recently-closed-scope">· 最近 {HISTORY_PREVIEW_LIMIT} 条</span>
+        </div>
+        {history.length === 0 ? (
+          <div className="recently-closed-empty">暂无访问记录</div>
+        ) : (
+          <div className="recently-closed-list">
+            {history.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className="recently-closed-entry"
+                title={entry.url}
+                onClick={() => openHistory(entry)}
+              >
+                <IconGlobe size={13} />
+                <span className="recently-closed-entry-title">
+                  {entry.title || formatUrl(entry.url)}
+                </span>
+                <span className="recently-closed-entry-meta">
+                  {formatClosedTime(entry.visitedAt)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="recently-closed-footer">
+          <button type="button" className="recently-closed-text-action" onClick={showAllHistory}>
+            查看全部历史 →
+          </button>
+          {reopenShortcut && <span>{reopenShortcut} 恢复最近一批</span>}
+        </div>
+      </FloatingSurface>
+    </div>
+  )
+}

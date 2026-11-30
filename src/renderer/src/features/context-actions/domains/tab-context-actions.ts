@@ -299,6 +299,13 @@ export function createTabContextCommands(): Command[] {
       label: '关闭其他 Tab',
       contextOnly: true,
       category: 'Tab',
+      contextLabel: (context) => {
+        const tabId = tabIdFromContext(context)
+        const count = useTabStore
+          .getState()
+          .tabs.filter((tab) => tab.id !== tabId && !tab.pinned).length
+        return count > 0 ? `关闭其他 Tab（${count} 个）` : '关闭其他 Tab'
+      },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
         const tabs = useTabStore.getState().tabs
@@ -327,6 +334,13 @@ export function createTabContextCommands(): Command[] {
       label: '关闭右侧 Tab',
       contextOnly: true,
       category: 'Tab',
+      contextLabel: (context) => {
+        const tabId = tabIdFromContext(context)
+        const tabs = useTabStore.getState().tabs
+        const index = tabs.findIndex((tab) => tab.id === tabId)
+        const count = index < 0 ? 0 : tabs.slice(index + 1).filter((tab) => !tab.pinned).length
+        return count > 0 ? `关闭右侧 Tab（${count} 个）` : '关闭右侧 Tab'
+      },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
         const tabs = useTabStore.getState().tabs
@@ -347,6 +361,7 @@ export function createTabContextCommands(): Command[] {
             .filter((tab) => !tab.pinned)
             .map((tab) => tab.id)
             .reverse(),
+          'close-right',
         )
       },
     },
@@ -499,5 +514,13 @@ export const tabMenuContributions: MenuContribution[] = [
     order: 30,
     commandId: 'workbench.closeTabsToRight',
     icon: '→',
+  },
+  {
+    id: 'tab.reopen-closed',
+    targetKinds: ['tab'],
+    group: '95-recover',
+    order: 10,
+    commandId: 'workbench.reopenClosedTab',
+    icon: '↺',
   },
 ]

@@ -5940,6 +5940,185 @@ body.is-resizing-panels .main-area > div {
   outline-offset: -2px;
 }
 
+.recently-closed-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.recently-closed-button {
+  position: relative;
+}
+
+.recently-closed-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-accent);
+}
+
+.recently-closed-popover {
+  width: 380px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.recently-closed-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.recently-closed-header strong {
+  flex: 0 0 auto;
+  color: var(--text-active);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.recently-closed-scope {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recently-closed-text-action {
+  flex: 0 0 auto;
+  margin-left: auto;
+  white-space: nowrap;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recently-closed-list {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 6px;
+}
+
+.recently-closed-batch {
+  margin: 2px 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.recently-closed-batch-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.recently-closed-batch-title {
+  color: var(--text-active);
+}
+
+.recently-closed-restore-all {
+  margin-left: auto;
+  padding: 1px 10px;
+  border: none;
+  border-radius: 4px;
+  background: var(--accent-color, #0e639c);
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.recently-closed-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.recently-closed-batch .recently-closed-entry {
+  padding-left: 14px;
+  border-radius: 0;
+}
+
+.recently-closed-entry:hover:not(:disabled),
+.recently-closed-entry:focus-visible {
+  background: var(--bg-hover);
+}
+
+.recently-closed-entry:disabled {
+  color: var(--text-secondary);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.recently-closed-entry > svg {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.recently-closed-entry-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recently-closed-entry-meta {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.recently-closed-empty {
+  padding: 6px 14px 10px;
+  color: var(--text-secondary);
+}
+
+.recently-closed-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border-subtle);
+}
+
+.recently-closed-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.recently-closed-footer .recently-closed-text-action {
+  margin-left: 0;
+}
+
 @container workbench (max-width: 760px) {
   .tab-create-actions {
     padding: 0 6px;
@@ -10427,6 +10606,12 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   visibility: hidden;
 }
 
+/* An undo prompt needs room for its text and button; the side items shorten with an
+   ellipsis while it is shown (10 seconds), and the status bar stays one line. */
+.status-bar-center:has(> .toast-with-action) {
+  min-width: min(260px, 40cqi);
+}
+
 @container statusbar (max-width: 1100px) {
   .status-bar-clock-full {
     display: none;
@@ -14632,6 +14817,45 @@ button.context-menu-item {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.toast-with-action .toast-icon {
+  display: none;
+}
+
+.toast-action {
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 0 10px;
+  height: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.toast-dismiss {
+  flex-shrink: 0;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.toast-action:focus-visible,
+.toast-dismiss:focus-visible {
+  outline: 1px solid #ffffff;
+  outline-offset: 1px;
 }
 
 @keyframes toast-in {

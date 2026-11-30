@@ -1,0 +1,282 @@
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { useBrowserStore } from '../../stores/browser-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useToastStore } from '../../components/common/Toast'
+import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
+import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
+import { isDraftAlive, keepDraftAlive, TAB_CLOSE_UNDO_WINDOW_MS } from './deferred-draft-cleanup'
+import {
+  captureClosedTabEntry,
+  describeClosedEntries,
+  type ClosedTabBatch,
+  type ClosedTabEntry,
+  type TabCloseReason,
+} from './recently-closed-model'
+import { useRecentlyClosedStore } from './recently-closed-store'
+
+export interface TabCloseCapture {
+  reason: TabCloseReason
+  workspaceKey: string | null
+  activeTabIdBefore: string | null
+  entries: Map<string, ClosedTabEntry>
+  /** 不进入最近关闭的 Tab 类型计数，只用于诊断。 */
+  skipped: number
+}
+
+let batchSequence = 0
+
+function nextBatchId(): string {
+  batchSequence += 1
+  return `closed-${Date.now().toString(36)}-${batchSequence}`
+}
+
+/** 关闭前抓取 Tab 的位置、网址和登录环境；关闭后这些信息已不可得。 */
+export function captureTabsBeforeClose(tabIds: string[], reason: TabCloseReason): TabCloseCapture {
+  const { tabs, activeTabId } = useTabStore.getState()
+  const browserTabs = useBrowserStore.getState().tabs
+  const entries = new Map<string, ClosedTabEntry>()
+  let skipped = 0
+  for (const tabId of tabIds) {
+    const index = tabs.findIndex((tab) => tab.id === tabId)
+    if (index < 0) continue
+    const tab = tabs[index]
+    const browserState = browserTabs[tab.id]
+    const entry = captureClosedTabEntry(
+      tab,
+      index,
+      browserState?.url || undefined,
+      browserState?.title,
+    )
+    if (entry) entries.set(tabId, entry)
+    else if (tab.type !== 'workspace-home') skipped += 1
+  }
+  return {
+    reason,
+    workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+    activeTabIdBefore: activeTabId,
+    entries,
+    skipped,
+  }
+}
+
+function isStillOpen(tabId: string): boolean {
+  return useTabStore.getState().tabs.some((tab) => tab.id === tabId)
+}
+
+/** 关闭流程结束后写入最近关闭；批量关闭写诊断并给出撤销提示。 */
+export function recordClosedTabs(capture: TabCloseCapture, requestedCount: number): void {
+  const closed = [...capture.entries.values()].filter((entry) => !isStillOpen(entry.id))
+  if (capture.reason !== 'close') {
+    const browserCount = closed.filter((entry) => entry.tabType === 'browser').length
+    recordRendererDiagnosticLog('info', [
+      '[TabClose] batch',
+      {
+        reason: capture.reason,
+        requested: requestedCount,
+        recorded: closed.length,
+        browser: browserCount,
+        file: closed.length - browserCount,
+        notRestorable: capture.skipped,
+        keptActive: useTabStore.getState().activeTabId,
+      },
+    ])
+  }
+  if (closed.length === 0 || !capture.workspaceKey) return
+  const batch: ClosedTabBatch = {
+    id: nextBatchId(),
+    reason: capture.reason,
+    closedAt: Date.now(),
+    activeTabIdBefore: capture.activeTabIdBefore,
+    entries: closed.sort((a, b) => a.index - b.index),
+  }
+  useRecentlyClosedStore.getState().record(batch, capture.workspaceKey)
+  if (closed.length >= 2) {
+    useToastStore.getState().show(`已关闭 ${closed.length} 个 Tab`, 'info', {
+      action: {
+        label: '撤销',
+        run: () => void restoreClosedBatch(batch.id),
+        detail: `已关闭 ${describeClosedEntries(closed)}，点“撤销”按原位置恢复`,
+      },
+      durationMs: TAB_CLOSE_UNDO_WINDOW_MS,
+    })
+  }
+}
+
+interface RestoreContext {
+  workspaceRef: WorkspaceRef
+  /** 原登录环境已清理时，同一批里共享它的 Tab 改为共享同一个新环境。 */
+  replacedDrafts: Map<string, { browserProfile: string; draftId: string }>
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await window.cclinkStudio.fs.stat(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function activeTabId(): string | null {
+  return useTabStore.getState().activeTabId
+}
+
+async function openBrowserEntry(
+  entry: ClosedTabEntry,
+  context: RestoreContext,
+): Promise<string | null> {
+  const tabStore = useTabStore.getState()
+  const common = {
+    type: 'browser' as const,
+    title: entry.title,
+    icon: entry.icon,
+    initialUrl: entry.url,
+    filePath: entry.filePath,
+    workspaceRef: context.workspaceRef,
+  }
+  if (entry.webResourceRef) {
+    tabStore.openTab({
+      ...common,
+      browserProfile: entry.browserProfile ?? null,
+      webResourceRef: entry.webResourceRef,
+    })
+    return activeTabId()
+  }
+  const draftId = entry.webResourceDraftRef?.draftId
+  if (draftId && entry.browserProfile) {
+    if (isDraftAlive(draftId)) {
+      keepDraftAlive(draftId)
+      tabStore.openTab({
+        ...common,
+        browserProfile: entry.browserProfile,
+        webResourceDraftRef: { draftId },
+        forceNew: true,
+      })
+      return activeTabId()
+    }
+    const replaced = context.replacedDrafts.get(draftId)
+    if (replaced) {
+      tabStore.openTab({
+        ...common,
+        browserProfile: replaced.browserProfile,
+        webResourceDraftRef: { draftId: replaced.draftId },
+        forceNew: true,
+      })
+      return activeTabId()
+    }
+    const result = await openDefaultBrowserTab(context.workspaceRef, {
+      initialUrl: entry.url,
+      title: entry.title,
+      reuseSiteLogin: true,
+    })
+    const opened = useTabStore.getState().tabs.find((tab) => tab.id === result.tabId)
+    if (opened?.webResourceDraftRef && opened.browserProfile) {
+      context.replacedDrafts.set(draftId, {
+        browserProfile: opened.browserProfile,
+        draftId: opened.webResourceDraftRef.draftId,
+      })
+    }
+    return result.tabId
+  }
+  tabStore.openTab({ ...common, browserProfile: null, forceNew: !entry.filePath })
+  return activeTabId()
+}
+
+async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promise<string | null> {
+  if (entry.tabType === 'browser') return openBrowserEntry(entry, context)
+  if (!entry.filePath || !(await fileExists(entry.filePath))) return null
+  useTabStore.getState().openTab({
+    type: entry.tabType,
+    title: entry.title,
+    icon: entry.icon,
+    filePath: entry.filePath,
+    workspaceRef: context.workspaceRef,
+  })
+  const tabId = activeTabId()
+  if (tabId && entry.tabType === 'editor' && entry.editorPresentation) {
+    useTabStore.getState().setEditorPresentation(tabId, entry.editorPresentation)
+  }
+  return tabId
+}
+
+export interface RestoreResult {
+  restored: number
+  missing: number
+}
+
+/** 恢复整批（或其中若干条），按原位置插回并回到关闭前的 Tab。 */
+export async function restoreClosedBatch(
+  batchId: string,
+  entryIds?: string[],
+): Promise<RestoreResult> {
+  const store = useRecentlyClosedStore.getState()
+  const batch = store.batches.find((candidate) => candidate.id === batchId)
+  const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
+  if (
+    !batch ||
+    workspaceRef.kind !== 'local' ||
+    workspaceRefKey(workspaceRef) !== store.workspaceKey
+  ) {
+    return { restored: 0, missing: 0 }
+  }
+  const wanted = entryIds ? new Set(entryIds) : null
+  const entries = batch.entries.filter((entry) => !wanted || wanted.has(entry.id))
+  // 先从记录里移除，避免连点重复恢复。
+  store.remove(
+    batch.id,
+    entries.map((entry) => entry.id),
+  )
+  const context: RestoreContext = { workspaceRef, replacedDrafts: new Map() }
+  const reopened = new Map<string, string>()
+  let missing = 0
+  for (const entry of entries) {
+    try {
+      const tabId = await openEntry(entry, context)
+      if (!tabId) {
+        missing += 1
+        continue
+      }
+      reopened.set(entry.id, tabId)
+      const tabStore = useTabStore.getState()
+      if (entry.pinned) tabStore.setTabPinned(tabId, true)
+      tabStore.placeTabAt(tabId, entry.index)
+    } catch (error) {
+      missing += 1
+      recordRendererDiagnosticLog('warn', [
+        '[TabClose] 恢复单个 Tab 失败',
+        { tabType: entry.tabType, message: error instanceof Error ? error.message : String(error) },
+      ])
+    }
+  }
+  const focus =
+    (batch.activeTabIdBefore && reopened.get(batch.activeTabIdBefore)) ??
+    [...reopened.values()].at(-1)
+  if (focus) useTabStore.getState().activateTab(focus)
+  recordRendererDiagnosticLog('info', [
+    '[TabClose] restore',
+    { reason: batch.reason, requested: entries.length, restored: reopened.size, missing },
+  ])
+  if (missing > 0) {
+    useToastStore
+      .getState()
+      .show(
+        `已恢复 ${reopened.size} 个 Tab，${missing} 个无法恢复（文件已不存在或打开失败）`,
+        'error',
+      )
+  }
+  return { restored: reopened.size, missing }
+}
+
+/** ⌘⇧T：恢复最近一次关闭（整批或单个）。 */
+export async function reopenLastClosedTabs(): Promise<RestoreResult> {
+  const latest = useRecentlyClosedStore.getState().batches[0]
+  if (!latest) return { restored: 0, missing: 0 }
+  return restoreClosedBatch(latest.id)
+}
+
+export function hasRecentlyClosedTabs(): boolean {
+  const store = useRecentlyClosedStore.getState()
+  const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
+  return store.batches.length > 0 && workspaceRefKey(workspaceRef) === store.workspaceKey
+}

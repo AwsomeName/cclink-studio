@@ -22,6 +22,7 @@ const PRIMARY_COMMANDS = new Set([
   'workbench.showCommands',
   'workbench.newTab',
   'workbench.closeTab',
+  'workbench.reopenClosedTab',
   'tab.nextTab',
   'tab.prevTab',
   'settings.open',

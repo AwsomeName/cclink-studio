@@ -4,6 +4,8 @@ import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agen
 import { useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
+import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
+import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import { useUIStore } from '../stores/ui-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../stores/workbench-window-store'
@@ -85,6 +87,7 @@ export function hydrateRuntimeSections(
     useTabStore
       .getState()
       .hydrateFromWorkspaceState(scopedTabsSnapshot, { preserveTabIds, workspaceRef })
+    hydrateRecentlyClosedTabs(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
     // A connected remote desktop outlives a project switch for a while instead of dropping VNC.
     const tabIdsAfter = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
     parkLiveDesktopTabs(tabsBefore.filter((tab) => !tabIdsAfter.has(tab.id)))

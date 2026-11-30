@@ -62,15 +62,39 @@ export function selectShortcutBinding(
   chordId: string,
   activeScopes: ReadonlySet<string>,
   editing: boolean,
+  /**
+   * 可选：更具体作用域的命令当前不可用时（例如 Markdown 插入时间要求光标在编辑器里），
+   * 让同一按键落到下一个可用命令，而不是被静默吞掉。都不可用时仍返回最具体的一个。
+   */
+  isAvailable?: (binding: EffectiveKeybinding) => boolean,
 ): EffectiveKeybinding | undefined {
-  return bindings
+  const candidates = bindings
     .filter(
       (candidate) =>
         keyChordId(candidate.chord) === chordId &&
         activeScopes.has(candidate.scope) &&
         (!editing || candidate.inputPolicy === 'allow'),
     )
-    .sort((left, right) => SCOPE_PRIORITY[right.scope] - SCOPE_PRIORITY[left.scope])[0]
+    .sort((left, right) => SCOPE_PRIORITY[right.scope] - SCOPE_PRIORITY[left.scope])
+  if (!isAvailable || candidates.length < 2) return candidates[0]
+  return candidates.find((candidate) => isAvailable(candidate)) ?? candidates[0]
+}
+
+/** 快捷键路由用的可用性判断；Agent 作用域依赖输入框目标，不在这里预判。 */
+function isShortcutBindingAvailable(binding: EffectiveKeybinding): boolean {
+  if (binding.scope === 'agent') return true
+  const command = useCommandStore
+    .getState()
+    .commands.find((candidate) => candidate.id === binding.commandId)
+  if (!command) return false
+  try {
+    const context = { source: 'shortcut' as const }
+    if (command.visible && !command.visible(context)) return false
+    const availability = command.enabled?.(context) ?? true
+    return typeof availability === 'boolean' ? availability : availability.enabled
+  } catch {
+    return false
+  }
 }
 
 export function shouldSuppressShortcutForUi(input: {
@@ -196,6 +220,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         chordId,
         activeShortcutScopes(event.target),
         editing,
+        isShortcutBindingAvailable,
       )
       if (!binding) return
       const commandState = useCommandStore.getState()

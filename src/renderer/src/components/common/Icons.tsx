@@ -626,6 +626,35 @@ export function IconPin(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 重新打开已关闭：逆时针箭头 + 时钟指针 */
+export function IconReopen(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <path
+        d="M3.2 6.2A5 5 0 1 1 3 9"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      <path
+        d="M3 3v3.3h3.3"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 5.5V8l1.8 1.2"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </>,
+  )
+}
+
 /** 历史/时钟 */
 export function IconHistory(p: IconProps = defaults): React.ReactElement {
   return I(
