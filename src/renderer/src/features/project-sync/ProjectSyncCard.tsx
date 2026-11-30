@@ -1,15 +1,22 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { parseGitHubHttpsRepository } from '@shared/git'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import {
+  deferProjectSync,
   isProjectSyncPaused,
   loadProjectSyncPreview,
+  needsProjectSyncChoice,
+  setupProjectSync,
+  useProjectSyncDraft,
+  type ProjectSyncSetupChoice,
   openProjectSyncSettings,
   projectSyncLabel,
   runProjectSync,
   useProjectSync,
 } from './project-sync-view-state'
+import { DiarySyncChoice, diarySyncChoiceReady } from '../workspace-open/DiarySyncChoice'
+import { defaultRepositoryName } from './ProjectSyncPanel'
 import './project-sync.css'
 
 /** The local project that may use project sync: not My Space, not a diary, not remote. */
@@ -85,7 +92,9 @@ export function ProjectSyncCard({
       <section className={'project-sync-card ' + className} aria-label="同步">
         {heading}
         <p>
-          把这个项目同步到你自己的 GitHub 私有仓库，另一台电脑下载后两边自动保持一致，也可当作备份。
+          {state.deferred
+            ? '这个项目只在这台电脑上，手机和 iPad 上看不到。设置后另一台电脑、手机和 iPad 都能打开，也可当作备份。'
+            : '把这个项目同步到你自己的 GitHub 私有仓库，另一台电脑、手机和 iPad 都能打开，两边自动保持一致，也可当作备份。'}
         </p>
         <dl className="project-sync-kv">
           <dt>会同步</dt>
@@ -168,5 +177,78 @@ export function ProjectSyncStatus({ path }: { path: string }): React.ReactElemen
     >
       {isProjectSyncPaused(state) ? '⚠' : '↻'} {projectSyncLabel(state)}
     </button>
+  )
+}
+
+/**
+ * 第一次打开项目时首页顶部的“这个项目要同步吗？”（效果稿 ② / ⑤）。不弹窗、不挡住其他区域；
+ * 选“暂不同步”记在本机，选同步则带着选择进入项目设置 › 同步看会上传什么。
+ */
+export function ProjectSyncChoiceBanner(): React.ReactElement | null {
+  const path = useProjectSyncPath()
+  const state = useProjectSync(path)
+  const [choice, setChoice] = useState<ProjectSyncSetupChoice>(() => ({
+    mode: 'none',
+    name: path ? defaultRepositoryName(path) : '',
+    url: '',
+  }))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  // Until the saved account is read the default option may still change; don't act on it yet.
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    if (path) void loadProjectSyncPreview(path).catch(() => {})
+  }, [path])
+  useEffect(() => {
+    setChoice((c) => ({ ...c, name: path ? defaultRepositoryName(path) : '' }))
+  }, [path])
+  if (!path || !needsProjectSyncChoice(state)) return null
+  const failed = Boolean(state.error)
+  const defer = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      await deferProjectSync(path)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const next = (): void => {
+    if (choice.mode === 'none') return void defer()
+    if (failed) return void setupProjectSync(path, choice)
+    useProjectSyncDraft.setState({ path, choice })
+    openProjectSyncSettings(path)
+  }
+  return (
+    <section className="project-sync-choice-banner" aria-label="这个项目要同步吗">
+      <h2>这个项目要同步吗？</h2>
+      <DiarySyncChoice
+        value={choice}
+        onChange={setChoice}
+        disabled={busy}
+        noneLabel="暂不同步"
+        noneHint="只在这台电脑；手机和 iPad 上看不到，之后可在项目设置里开启"
+        onDefaultSettled={() => setSettled(true)}
+      />
+      {failed && <p role="alert">{state.error}</p>}
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button
+          className="primary"
+          disabled={busy || !settled || !diarySyncChoiceReady(choice)}
+          onClick={next}
+        >
+          {choice.mode === 'none' ? '确定暂不同步' : failed ? '重试' : '下一步：看会上传什么'}
+        </button>
+        {failed && choice.mode !== 'none' && (
+          <button disabled={busy} onClick={() => void defer()}>
+            改为暂不同步
+          </button>
+        )}
+        <span className="muted">选完就不再询问</span>
+      </footer>
+    </section>
   )
 }

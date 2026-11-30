@@ -20,6 +20,15 @@ export interface ProjectSyncState {
   snapshot?: GitTransferSnapshot | null
   pending?: boolean
   preview?: ProjectSyncPreview
+  /** The user chose 暂不同步 on this computer; the one-time choice is not asked again. */
+  deferred?: boolean
+}
+
+/** Renderer-owned record of the one-time 同步 choice; the sync state itself stays in 'project-sync'. */
+export const PROJECT_SYNC_CHOICE_SECTION = 'projectSyncChoice'
+interface ProjectSyncChoiceRecord {
+  choice: 'none'
+  decidedAt: string
 }
 
 const empty: ProjectSyncState = { loaded: false }
@@ -40,7 +49,12 @@ export function isProjectSyncPaused(state: ProjectSyncState): boolean {
 
 export function projectSyncLabel(state: ProjectSyncState): string {
   if (state.busy) return '同步中…'
-  if (!state.snapshot?.remoteUrl) return '未设置同步'
+  if (!state.snapshot?.remoteUrl)
+    return state.error
+      ? '同步没有设置成功 · 查看原因'
+      : state.deferred
+        ? '未设置同步 · 手机和 iPad 上看不到'
+        : '尚未选择同步'
   if (isProjectSyncPaused(state)) return '同步暂停 · 查看原因'
   if (state.pending) return '有待同步的改动'
   return state.snapshot.checkedAt
@@ -54,11 +68,92 @@ export function projectSyncLabel(state: ProjectSyncState): string {
 
 /** Reads what this computer last recorded; never contacts GitHub. */
 export async function loadProjectSync(path: string): Promise<void> {
-  const saved = await window.cclinkStudio.workspaceState
+  const sections = await window.cclinkStudio.workspaceState
     .get(path)
-    .then((v) => v.sections[PROJECT_SYNC_SECTION] as GitTransferSnapshot | undefined | null)
+    .then((v) => v.sections)
     .catch(() => undefined)
-  patch(path, { loaded: true, snapshot: saved?.remoteUrl ? saved : null })
+  const saved = sections?.[PROJECT_SYNC_SECTION] as GitTransferSnapshot | undefined | null
+  const choice = sections?.[PROJECT_SYNC_CHOICE_SECTION] as ProjectSyncChoiceRecord | undefined
+  patch(path, {
+    loaded: true,
+    snapshot: saved?.remoteUrl ? saved : null,
+    deferred: choice?.choice === 'none',
+  })
+}
+
+/**
+ * The project still waits for its one-time 同步 choice: not synced, not deferred, and not a
+ * folder that is already a Git repository (those keep the Git item, ADR 0026).
+ */
+export function needsProjectSyncChoice(state: ProjectSyncState): boolean {
+  return Boolean(
+    state.loaded &&
+    !state.busy &&
+    !state.snapshot?.remoteUrl &&
+    !state.deferred &&
+    state.preview &&
+    !state.preview.gitManaged,
+  )
+}
+
+/** 暂不同步: remembered on this computer so the choice is not asked again. */
+export async function deferProjectSync(path: string): Promise<void> {
+  const value: ProjectSyncChoiceRecord = { choice: 'none', decidedAt: new Date().toISOString() }
+  const result = await window.cclinkStudio.workspaceState.setSection(
+    path,
+    PROJECT_SYNC_CHOICE_SECTION,
+    value,
+  )
+  if (!result.success) throw Error(result.error || '保存同步选择失败')
+  patch(path, { deferred: true, error: undefined, errorCode: undefined })
+}
+
+/** A sync choice the user picked before the first round (new project form, home choice). */
+export interface ProjectSyncSetupChoice {
+  mode: 'none' | 'create' | 'url'
+  name: string
+  url: string
+}
+
+/** The choice carried from the home banner into 项目设置 › 同步, so it is not picked twice. */
+export const useProjectSyncDraft = create<{ path: string | null; choice?: ProjectSyncSetupChoice }>(
+  () => ({ path: null }),
+)
+
+/**
+ * Carries out a choice: 暂不同步 is recorded; otherwise the private repository is created (or the
+ * address is checked) and the first round runs. Failures stay on the project's sync state so the
+ * home choice and the status bar show why; the project itself is unaffected.
+ */
+export async function setupProjectSync(
+  path: string,
+  choice: ProjectSyncSetupChoice,
+): Promise<boolean> {
+  if (choice.mode === 'none') {
+    await deferProjectSync(path)
+    return true
+  }
+  let url = choice.url.trim()
+  if (choice.mode === 'create') {
+    patch(path, { busy: true, error: undefined, errorCode: undefined })
+    try {
+      const created = await window.cclinkStudio.gitBackup.createPrivateRepository(
+        choice.name.trim(),
+      )
+      if (!created.success || !created.cloneUrl)
+        throw Error(
+          created.errorCode === 'REMOTE_CONFLICT'
+            ? `GitHub 上已有公开仓库 ${choice.name.trim()}，项目只能同步到私有仓库。请换一个仓库名。`
+            : `仓库没有建成：${(created.error || '连不上 GitHub').replace(/[。.]$/, '')}。可以稍后重试，或先选“暂不同步”，之后在项目设置里开启。`,
+        )
+      url = created.cloneUrl
+    } catch (e) {
+      patch(path, { busy: false, error: e instanceof Error ? e.message : String(e) })
+      return false
+    }
+    patch(path, { busy: false })
+  }
+  return runProjectSync(path, true, { url })
 }
 
 export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncPreview> {
@@ -118,6 +213,8 @@ export async function stopProjectSync(path: string): Promise<void> {
   })
   if (!result.success) throw Error(result.error.message)
   patch(path, { snapshot: null, error: undefined, errorCode: undefined, pending: false })
+  // Stopping is a decision not to sync: the one-time choice is not asked again.
+  await deferProjectSync(path).catch(() => {})
 }
 
 /** A newly saved GitHub account lifts account-related pauses. */

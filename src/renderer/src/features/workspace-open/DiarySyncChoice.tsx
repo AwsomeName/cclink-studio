@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 
 export type DiarySyncChoiceValue = { mode: 'none' | 'create' | 'url'; name: string; url: string }
@@ -40,11 +40,18 @@ export function DiarySyncChoice({
   onChange,
   allowNone = true,
   disabled,
+  noneLabel = '不同步',
+  noneHint,
+  onDefaultSettled,
 }: {
   value: DiarySyncChoiceValue
   onChange: (value: DiarySyncChoiceValue) => void
   allowNone?: boolean
   disabled?: boolean
+  noneLabel?: string
+  noneHint?: string
+  /** Told once the saved GitHub account has been read and the default option is final. */
+  onDefaultSettled?: () => void
 }): React.ReactElement {
   const [account, setAccount] = useState<{ username: string; token: boolean } | null>(null)
   useEffect(() => {
@@ -68,15 +75,25 @@ export function DiarySyncChoice({
   }, [])
   // With a saved GitHub account, creating a private repository is the default.
   const [defaultedFor, setDefaultedFor] = useState<boolean | null>(null)
+  // Once the user has picked an option, a late account read never changes it back.
+  const touched = useRef(false)
   useEffect(() => {
-    if (!account || defaultedFor === account.token) return
+    if (!account || defaultedFor === account.token || touched.current) return
     setDefaultedFor(account.token)
     if (account.token && value.mode === (allowNone ? 'none' : 'url') && !value.url)
       onChange({ ...value, mode: 'create' })
     else if (!account.token && value.mode === 'create')
       onChange({ ...value, mode: allowNone ? 'none' : 'url' })
   }, [account, defaultedFor, value, onChange, allowNone])
-  const set = (patch: Partial<DiarySyncChoiceValue>): void => onChange({ ...value, ...patch })
+  const settledRef = useRef(onDefaultSettled)
+  settledRef.current = onDefaultSettled
+  useEffect(() => {
+    if (account) settledRef.current?.()
+  }, [account])
+  const set = (patch: Partial<DiarySyncChoiceValue>): void => {
+    touched.current = true
+    onChange({ ...value, ...patch })
+  }
   const canCreate = Boolean(account?.token)
   return (
     <div className="diary-sync-choice" role="radiogroup" aria-label="同步方式">
@@ -89,7 +106,8 @@ export function DiarySyncChoice({
             onChange={() => set({ mode: 'none' })}
           />
           <span>
-            <b>不同步</b>
+            <b>{noneLabel}</b>
+            {noneHint && <span className="muted">{noneHint}</span>}
           </span>
         </label>
       )}

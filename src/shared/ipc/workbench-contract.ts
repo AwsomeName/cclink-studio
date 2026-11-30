@@ -131,6 +131,7 @@ export const workspaceStateSectionSchema = z.enum([
   'agentConversations',
   'projectStrip',
   'personalDiarySource',
+  'projectSyncChoice',
 ])
 export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024, '工作空间状态')
 export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
@@ -138,10 +139,17 @@ export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
   'Agent 会话状态',
 )
 
+/** The one-time 同步 choice of an ordinary project on this computer: only 暂不同步 is recorded. */
+const projectSyncChoiceValueSchema = z
+  .object({ choice: z.literal('none'), decidedAt: z.string().datetime() })
+  .strict()
+  .nullable()
+
 export function parseWorkspaceStateSectionValue(
   section: z.infer<typeof workspaceStateSectionSchema>,
   value: unknown,
 ): unknown {
+  if (section === 'projectSyncChoice') return projectSyncChoiceValueSchema.parse(value)
   return section === 'agentConversations'
     ? workspaceStateConversationValueSchema.parse(value)
     : workspaceStateValueSchema.parse(value)

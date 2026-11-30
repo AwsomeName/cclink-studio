@@ -15,8 +15,10 @@ import {
   loadProjectSyncPreview,
   projectSyncLabel,
   runProjectSync,
+  setupProjectSync,
   stopProjectSync,
   useProjectSync,
+  useProjectSyncDraft,
   useProjectSyncFocus,
 } from './project-sync-view-state'
 import '../workspace-open/fixed-spaces.css'
@@ -169,35 +171,30 @@ function usePreview(path: string): { preview?: ProjectSyncPreview; error: string
 function SetupView({ path }: { path: string }): React.ReactElement {
   const name = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name) ?? ''
   const { preview, error: previewError } = usePreview(path)
-  const [choice, setChoice] = useState<DiarySyncChoiceValue>({
-    mode: 'none',
-    name: defaultRepositoryName(path),
-    url: '',
+  const state = useProjectSync(path)
+  // The home choice (“下一步：看会上传什么”) carries its pick here so it is not chosen twice.
+  const [choice, setChoice] = useState<DiarySyncChoiceValue>(() => {
+    const draft = useProjectSyncDraft.getState()
+    return draft.path === path && draft.choice
+      ? draft.choice
+      : { mode: 'none', name: defaultRepositoryName(path), url: '' }
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const urlInvalid =
     choice.mode === 'url' && choice.url.trim() !== '' && !parseGitHubHttpsRepository(choice.url)
-  const ready = choice.mode !== 'none' && diarySyncChoiceReady(choice) && !urlInvalid && !!preview
+  const ready =
+    choice.mode === 'none'
+      ? !state.deferred
+      : diarySyncChoiceReady(choice) && !urlInvalid && !!preview
   const save = async () => {
     setBusy(true)
     setError('')
     try {
-      let url = choice.url.trim()
-      if (choice.mode === 'create') {
-        const created = await window.cclinkStudio.gitBackup.createPrivateRepository(
-          choice.name.trim(),
-        )
-        if (!created.success || !created.cloneUrl)
-          throw Error(
-            created.errorCode === 'REMOTE_CONFLICT'
-              ? `GitHub 上已有公开仓库 ${choice.name.trim()}，项目只能同步到私有仓库。请换一个仓库名。`
-              : created.error || 'GitHub 新建仓库失败',
-          )
-        url = created.cloneUrl
-      }
-      // The panel turns into the live status once the address is recorded.
-      await runProjectSync(path, true, { url })
+      // The panel turns into the live status once the address is recorded; failures stay on the
+      // project's sync state and show below.
+      await setupProjectSync(path, choice)
+      useProjectSyncDraft.setState({ path: null, choice: undefined })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -221,7 +218,13 @@ function SetupView({ path }: { path: string }): React.ReactElement {
         {name} · {path}
       </p>
       <h4>同步到哪里</h4>
-      <DiarySyncChoice value={choice} onChange={setChoice} disabled={busy} />
+      <DiarySyncChoice
+        value={choice}
+        onChange={setChoice}
+        disabled={busy}
+        noneLabel="暂不同步"
+        noneHint="只在这台电脑；手机和 iPad 上看不到"
+      />
       {urlInvalid && (
         <p role="alert">只接受 GitHub 私有仓库地址，例如 https://github.com/你的账号/仓库.git</p>
       )}
@@ -251,9 +254,19 @@ function SetupView({ path }: { path: string }): React.ReactElement {
         保存后，进入这个项目时、留在前台每个整点自动双向同步，也可随时点“立即同步”。两边改了同一处时会暂停等你决定，不会覆盖任何一份。
       </p>
       {error && <p role="alert">{error}</p>}
+      {state.error && <p role="alert">{state.error}</p>}
+      {state.deferred && choice.mode === 'none' && (
+        <p className="project-sync-hint">
+          已选暂不同步：这个项目只在这台电脑上，手机和 iPad 上看不到。
+        </p>
+      )}
       <footer>
-        <button className="primary" disabled={!ready || busy} onClick={() => void save()}>
-          {busy ? '正在同步…' : '保存并同步'}
+        <button
+          className="primary"
+          disabled={!ready || busy || state.busy}
+          onClick={() => void save()}
+        >
+          {busy || state.busy ? '正在同步…' : choice.mode === 'none' ? '暂不同步' : '保存并同步'}
         </button>
       </footer>
     </>
@@ -500,12 +513,7 @@ export function ProjectSyncPanel({ path }: { path: string }): React.ReactElement
     if (focus) ref.current?.scrollIntoView({ block: 'start' })
   }, [focus])
   return (
-    <section
-      ref={ref}
-      id="project-sync"
-      className="project-sync-panel"
-      aria-label="项目同步"
-    >
+    <section ref={ref} id="project-sync" className="project-sync-panel" aria-label="项目同步">
       {!state.loaded ? (
         <>
           <h3>同步</h3>
