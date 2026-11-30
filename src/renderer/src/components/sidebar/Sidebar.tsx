@@ -559,6 +559,7 @@ function BrowserManagementView(): React.ReactElement {
     void openDefaultBrowserTab(activeWorkspaceRef, {
       initialUrl: bookmark.url,
       title: bookmark.title,
+      reuseSiteLogin: true,
     })
   }
 
@@ -571,6 +572,7 @@ function BrowserManagementView(): React.ReactElement {
     void openDefaultBrowserTab(activeWorkspaceRef, {
       initialUrl: entry.url,
       title: entry.title?.trim() || '浏览器',
+      reuseSiteLogin: true,
     })
   }
 

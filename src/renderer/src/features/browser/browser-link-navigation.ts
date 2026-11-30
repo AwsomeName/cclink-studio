@@ -67,6 +67,7 @@ export async function openHttpUrlInNewBrowserTab(input: {
   await openDefaultBrowserTab(sourceWorkspaceRef, {
     initialUrl: url,
     title: input.title?.trim().slice(0, 40) || '链接',
+    reuseSiteLogin: true,
   })
   return true
 }

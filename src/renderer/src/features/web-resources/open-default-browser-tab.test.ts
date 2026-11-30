@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { globalWorkspaceRef, localWorkspaceRef } from '@shared/workspace-ref'
+import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
-import { openDefaultBrowserTab, openWebAccountDraftTab } from './open-default-browser-tab'
+import {
+  findReusableDraftBinding,
+  openDefaultBrowserTab,
+  openWebAccountDraftTab,
+} from './open-default-browser-tab'
 
 const workspaceRef = localWorkspaceRef('/workspace/current')
 const beginDraft = vi.fn()
@@ -19,7 +24,29 @@ beforeEach(() => {
     },
   })
   useTabStore.setState({ tabs: [], activeTabId: null })
+  useBrowserStore.setState({ tabs: {} })
 })
+
+function seedDraftTab(id: string, draftId: string, url: string, ref = workspaceRef): void {
+  useTabStore.setState((state) => ({
+    tabs: [
+      ...state.tabs,
+      {
+        id,
+        type: 'browser',
+        title: id,
+        icon: '🌐',
+        browserProfile: `profile-${draftId}`,
+        webResourceDraftRef: { draftId },
+        workspaceRef: ref,
+        initialUrl: 'about:blank',
+      },
+    ],
+  }))
+  useBrowserStore.setState((state) => ({
+    tabs: { ...state.tabs, [id]: { ...(state.tabs[id] ?? {}), url } as never },
+  }))
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -122,5 +149,61 @@ describe('openWebAccountDraftTab', () => {
     })
     expect(beginDraft).not.toHaveBeenCalled()
     expect(useTabStore.getState().tabs).toEqual([])
+  })
+})
+
+describe('same-site login reuse', () => {
+  it('opens a user-initiated tab in the existing login environment of the same site', async () => {
+    seedDraftTab('jlc-home', 'draft-jlc', 'https://www.jlc.com/newOrder/')
+
+    const result = await openDefaultBrowserTab(workspaceRef, {
+      initialUrl: 'https://member.jlc.com/',
+      reuseSiteLogin: true,
+    })
+
+    expect(beginDraft).not.toHaveBeenCalled()
+    expect(result.saveable).toBe(true)
+    expect(useTabStore.getState().tabs.find((tab) => tab.id === result.tabId)).toMatchObject({
+      browserProfile: 'profile-draft-jlc',
+      webResourceDraftRef: { draftId: 'draft-jlc' },
+    })
+  })
+
+  it('keeps Agent or unmarked opens in a fresh environment', async () => {
+    seedDraftTab('jlc-home', 'draft-jlc', 'https://www.jlc.com/')
+
+    await openDefaultBrowserTab(workspaceRef, { initialUrl: 'https://www.jlc.com/' })
+
+    expect(beginDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not guess when the same site has two different login environments', () => {
+    seedDraftTab('jlc-a', 'draft-a', 'https://www.jlc.com/')
+    seedDraftTab('jlc-b', 'draft-b', 'https://member.jlc.com/')
+
+    expect(findReusableDraftBinding(workspaceRef, 'https://www.jlc.com/')).toBeNull()
+  })
+
+  it('never reuses another project, another site or a saved account', () => {
+    seedDraftTab('other-project', 'draft-x', 'https://www.jlc.com/', localWorkspaceRef('/other'))
+    seedDraftTab('other-site', 'draft-y', 'https://www.jlc-smt.com/order')
+    useTabStore.setState((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: 'saved',
+          type: 'browser',
+          title: 'saved',
+          icon: '🌐',
+          browserProfile: 'saved-profile',
+          webResourceRef: { accountId: 'account-1' },
+          workspaceRef,
+          initialUrl: 'https://www.jlc.com/',
+        },
+      ],
+    }))
+
+    expect(findReusableDraftBinding(workspaceRef, 'https://www.jlc.com/')).toBeNull()
+    expect(findReusableDraftBinding(workspaceRef, 'about:blank')).toBeNull()
   })
 })

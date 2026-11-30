@@ -22,6 +22,7 @@ import {
   readRemoteConversationDragData,
 } from '../../features/agent-conversations/conversation-workbench'
 import {
+  findReusableDraftBinding,
   openDefaultBrowserTab,
   openWebAccountDraftTab,
 } from '../../features/web-resources/open-default-browser-tab'
@@ -186,11 +187,34 @@ export function Workbench({
     [executeCommand, showToast],
   )
 
+  /**
+   * 空白新标签页自己的登录环境是空的；同站已有登录现场时改在共享该现场的新 Tab 打开，
+   * 再关掉这个空白页，避免“新开一个 Tab 就掉登录”。返回 true 表示已接管本次打开。
+   */
+  const switchBlankTabToSiteLogin = useCallback(
+    (url: string): boolean => {
+      if (!activeTabId || !showBrowserNewTab || activeTab?.type !== 'browser') return false
+      const ownDraftId = activeTab.webResourceDraftRef?.draftId
+      if (!ownDraftId) return false
+      const reusable = findReusableDraftBinding(activeWorkspaceRef, url, activeTabId)
+      if (!reusable || reusable.draftId === ownDraftId) return false
+      const blankTabId = activeTabId
+      void openDefaultBrowserTab(activeWorkspaceRef, { initialUrl: url, reuseSiteLogin: true })
+        .then(() => closeTabWithDraftPolicy(blankTabId))
+        .catch((error: unknown) =>
+          showToast(error instanceof Error ? error.message : String(error), 'error'),
+        )
+      return true
+    },
+    [activeTab, activeTabId, activeWorkspaceRef, showBrowserNewTab, showToast],
+  )
+
   const handleNavigate = useCallback(
     (value: string): void => {
       if (!activeTabId) return
       const url = normalizeBrowserAddress(value)
       if (!url) return
+      if (switchBlankTabToSiteLogin(url)) return
       beginBrowserNavigation(activeTabId, url)
       collapseAddressBar(activeTabId)
       void window.cclinkStudio.browser
@@ -209,6 +233,7 @@ export function Workbench({
       completeBrowserNavigation,
       failBrowserNavigation,
       showToast,
+      switchBlankTabToSiteLogin,
     ],
   )
 
@@ -324,12 +349,13 @@ export function Workbench({
       // 新标签页自身已经是统一入口创建的草稿时，直接在该草稿内导航；
       // 已保存账号、降级页或其他 Browser Tab 不得被“最近访问”改造成另一个网站。
       if (activeTabId && activeTab?.type === 'browser' && activeTab.webResourceDraftRef) {
+        if (switchBlankTabToSiteLogin(url)) return
         window.cclinkStudio.browser.navigate(activeTabId, url)
         return
       }
-      void openDefaultBrowserTab(activeWorkspaceRef, { initialUrl: url })
+      void openDefaultBrowserTab(activeWorkspaceRef, { initialUrl: url, reuseSiteLogin: true })
     },
-    [activeTab, activeTabId, activeWorkspaceRef],
+    [activeTab, activeTabId, activeWorkspaceRef, switchBlankTabToSiteLogin],
   )
 
   const openBrowserAccount = useCallback(
