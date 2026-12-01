@@ -104,6 +104,12 @@ export type AffairStep = {
   note?: string
   /** Live run id of the step in progress, for diagnostics and smoke checks. */
   run?: string
+  /** Swimlane: 'owner', 'w:<session key>' for an execution session, or 'studio'. */
+  lane: string
+  /** Why the step exists: the agreement, Owner adding it while running, or an approval prompt. */
+  origin: 'agreed' | 'added' | 'approval'
+  /** Owner's own reason for dispatching this step, when it recorded one. */
+  reason?: string
 }
 export const STATE_LABEL: Record<StepState, string> = {
   todo: '待开始',
@@ -138,6 +144,8 @@ export function affairSteps(
     can: ['写事务目录'],
     done: '你确认约定',
     out: '事务配置.md、调度.md',
+    lane: 'owner',
+    origin: 'agreed',
     state: a.confirmed ? 'done' : r.plan ? 'wait' : ctx.active ? 'run' : 'todo',
   })
   const decisions = r.decisions ?? []
@@ -181,6 +189,10 @@ export function affairSteps(
       can: can.length ? can : ['无外部能力'],
       done: d.doneWhen ?? '交回带出处的结果，由 Owner 核对',
       out: '资料/',
+      lane: fileOnly ? 'studio' : 'w:' + key,
+      // The first dispatch carries out the agreement; later ones are Owner's own additions.
+      origin: d.kind === 'more' ? 'added' : 'agreed',
+      reason: d.reason,
       state:
         !last || d.workerReturned || (fileOnly && d.localFilesDone)
           ? 'done'
@@ -207,6 +219,8 @@ export function affairSteps(
       can: ['读约定外的本地文件 · 先问你'],
       done: k.affects ? '读到：' + k.affects : '读到文件内容',
       out: '资料/',
+      lane: 'studio',
+      origin: 'approval',
       state: k.status === 'read' ? 'done' : k.status === 'granted' ? 'run' : 'skip',
       required: k.required,
       note:
@@ -230,6 +244,8 @@ export function affairSteps(
     can: ['写事务目录'],
     done: '每条引用都能在资料快照里找到原文；必需步骤都已完成',
     out: a.directory?.reportFile ?? '交付物/',
+    lane: 'studio',
+    origin: 'agreed',
     state:
       r.phase === 'done'
         ? a.directory?.error

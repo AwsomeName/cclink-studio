@@ -83,7 +83,7 @@ function SourceFolder({
   )
 }
 
-/** Fixed 208px Owner sidebar: progress, this affair's read-only directories, saved documents. */
+/** Fixed 208px Owner sidebar: the agreement, this affair's read-only directories, saved documents. */
 export function OwnerSidebar({
   a,
   title,
@@ -198,7 +198,7 @@ export function OwnerSidebar({
         className={'own-side-item own-side-main' + (view.active === BOARD ? ' active' : '')}
         onClick={() => activate(a.id, BOARD)}
       >
-        ▤ 事务进度
+        § 约定
       </button>
 
       <h4>本事务可读目录</h4>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
 import type { Affair } from './affair'
 import { EvidencePreview, localReference, withLegacyAnchors } from './evidence-preview'
-import { tabKey, useOwnerView, type OwnerDocTab } from './owner-view-store'
+import { tabKey, useOwnerView, type OwnerFileTab } from './owner-view-store'
 
 // Generated affair documents carry a short identity header; show it as file content only in Finder.
 const withoutFrontMatter = (s: string) => s.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
@@ -12,7 +12,7 @@ type Loaded =
   | { key: string; error: string }
 
 /** One center document tab: an affair file (by affair ID + relative path) or a read-only source file. */
-export function OwnerDocument({ a, tab }: { a: Affair; tab: OwnerDocTab }) {
+export function OwnerDocument({ a, tab }: { a: Affair; tab: OwnerFileTab }) {
   const key = tabKey(tab)
   const revision = a.directory?.revision ?? 0
   const stamp = tab.kind === 'affair' ? revision : 'source'

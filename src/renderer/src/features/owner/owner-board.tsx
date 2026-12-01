@@ -1,13 +1,7 @@
 import type { Affair } from './affair'
-import {
-  authorization,
-  runtimeName,
-  STATE_LABEL,
-  TIER_HINT,
-  TIER_LABEL,
-  type AffairStep,
-} from './affair-plan'
-import { sessionStatus, statusChips } from './owner-status'
+import { authorization, runtimeName, TIER_HINT, TIER_LABEL, type AffairStep } from './affair-plan'
+import { sessionStatus } from './owner-status'
+import { TierTag } from './owner-flow'
 import { addedSources } from '@shared/owner/amendment'
 import {
   sourceLabel,
@@ -19,111 +13,6 @@ import {
   workerLabel,
   workersOf,
 } from './research-model'
-
-export function StatusChips({
-  a,
-  active,
-  workerLoading,
-}: {
-  a: Affair
-  active: boolean
-  workerLoading: boolean
-}) {
-  const c = statusChips(a, active, workerLoading)
-  return (
-    <div className="own-chips" data-owner-chips>
-      <span className={'own-chip ' + c.tone}>
-        <span>事务</span>
-        <b>{c.state}</b>
-      </span>
-      <span className="own-chip">
-        <span>Owner</span>
-        <b>{c.owner}</b>
-      </span>
-      <span className={'own-chip' + (workerLoading ? ' blue' : '')}>
-        <span>执行会话</span>
-        <b>{c.worker}</b>
-      </span>
-    </div>
-  )
-}
-
-/** The terms Owner proposes; confirmed once before any dispatch. */
-export function AgreementCard({ a, sourceGrants }: { a: Affair; sourceGrants: number }) {
-  const plan = a.research?.plan
-  if (!plan)
-    return (
-      <div className="own-card">
-        <h3>调研约定</h3>
-        <p>Owner 正在把你的要求整理成范围、交付物和验收依据；需要补充时会在右侧问你。</p>
-      </div>
-    )
-  return (
-    <div className={'own-card' + (a.confirmed ? '' : ' amber')} data-owner-agreement>
-      <h3>
-        {a.confirmed ? '已确认的调研约定' : '调研约定 · 待你确认'}
-        <small>{a.confirmed ? '变更需重新确认' : '确认后生效，之后常规补查不再问你'}</small>
-      </h3>
-      <dl className="own-kv">
-        <dt>目标</dt>
-        <dd>{a.goal}</dd>
-        <dt>范围</dt>
-        <dd>{plan.scope}</dd>
-        <dt>交付与验收</dt>
-        <dd>{plan.output}</dd>
-        <dt>时间限制</dt>
-        <dd>{plan.timing ?? '无硬截止 · 无投入上限 · 按回执推进'}</dd>
-        {(plan.outcomes ?? []).length > 0 && (
-          <>
-            <dt>交付结果</dt>
-            <dd data-owner-outcomes>
-              {plan.outcomes!.map((o, i) => (
-                <div key={i}>
-                  <span className={'own-tool' + (o.required ? ' required' : '')}>
-                    {o.required ? '必需' : '可选'}
-                  </span>
-                  {o.text}
-                </div>
-              ))}
-              <small>必需结果依赖的步骤被跳过时，不会标为已交付。</small>
-            </dd>
-          </>
-        )}
-        <dt>这次会用到</dt>
-        <dd data-owner-tools>
-          {plan.repos.map((repo) => (
-            <div key={repo}>
-              <span className="own-tool github">GitHub</span>
-              {repo} · 只读
-            </div>
-          ))}
-          {(plan.folders ?? []).map((f) => (
-            <div key={f.key}>
-              <span className="own-tool local">本地</span>
-              {f.label} · 只读
-            </div>
-          ))}
-          {(plan.folders ?? []).length > 0 && (
-            <small>所选本地片段会交给本次使用的模型分析；撤销授权后立即停止读取。</small>
-          )}
-          <small>
-            其他本地文件：每次询问，60 秒无回应则跳过并继续；允许只对该文件、本事务、只读有效。
-          </small>
-          {!a.confirmed && sourceGrants > (plan.folders ?? []).length && (
-            <small>另有已授权的本地目录未列入约定；需要使用时，在右侧告诉 Owner 加入。</small>
-          )}
-        </dd>
-        {a.directory && (
-          <>
-            <dt>保存位置</dt>
-            <dd className="own-path">{a.directory.path}</dd>
-          </>
-        )}
-      </dl>
-      {!a.confirmed && <small>在右侧确认，或继续讨论修改；已写入 事务配置.md（待确认草案）</small>}
-    </div>
-  )
-}
 
 /** The agreement's authorization in three tiers; derived from the plan, grants nothing itself. */
 export function AuthorizationCard({ a }: { a: Affair }) {
@@ -199,53 +88,6 @@ export function RosterCard({ steps }: { steps: AffairStep[] }) {
         尚未接入。
       </small>
     </div>
-  )
-}
-
-/** Every step with what it sees, what it may use, when it is done and where it writes. */
-export function StepsCard({ steps }: { steps: AffairStep[] }) {
-  const current = steps.find((s) => s.state === 'run' || s.state === 'wait')?.key
-  return (
-    <section className="own-steps" data-owner-steps>
-      <h3>
-        计划与进度<small>点一步查看：给它看的文件、能用的能力、完成条件、写回哪里</small>
-      </h3>
-      <ol>
-        {steps.map((s, i) => (
-          <li key={s.key} className={'own-step ' + s.state} data-owner-step-state={s.state}>
-            <details open={s.key === current}>
-              <summary>
-                <span className="own-step-n">{s.state === 'done' ? '✓' : i + 1}</span>
-                <span className="own-step-t">
-                  {s.title}
-                  {s.required !== undefined && (
-                    <span className={'own-tool' + (s.required ? ' required' : '')}>
-                      {s.required ? '必需' : '可选'}
-                    </span>
-                  )}
-                  {s.note && <small>{s.note}</small>}
-                </span>
-                <span className="own-step-who">
-                  {s.who} · {s.runtime}
-                </span>
-                <span className={'own-st ' + s.state}>{STATE_LABEL[s.state]}</span>
-                {s.run && <span data-owner-worker-run={s.run} />}
-              </summary>
-              <dl className="own-kv">
-                <dt>给它看</dt>
-                <dd>{s.sees.join('、')}</dd>
-                <dt>能用的能力</dt>
-                <dd>{s.can.join('、')}</dd>
-                <dt>完成条件</dt>
-                <dd>{s.done}</dd>
-                <dt>写回</dt>
-                <dd>{s.out}</dd>
-              </dl>
-            </details>
-          </li>
-        ))}
-      </ol>
-    </section>
   )
 }
 
@@ -500,6 +342,7 @@ export function SkippedCard({
               >
                 允许读取此文件并补查
               </button>
+              <TierTag t="confirm" />
               {!k.required && (
                 <button disabled={busy} onClick={() => decline(k.id)}>
                   不需要

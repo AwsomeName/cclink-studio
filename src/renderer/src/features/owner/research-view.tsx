@@ -27,32 +27,24 @@ import {
 import { addedSources } from '@shared/owner/amendment'
 import {
   citationPlace,
-  decisionTitle,
   freshResearch,
-  isLocalKey,
+  pendingSkips,
   sourceLabel,
   webLimit,
+  workerLabel,
 } from './research-model'
 import { OWNER_WEB_EXTRA } from '@shared/ipc/owner-web'
 import { OwnerSidebar } from './owner-sidebar'
 import { OwnerDocument } from './owner-document'
 import { CopyOwnerDiagnostics } from './owner-diagnostics-button'
-import {
-  AgreementCard,
-  AuthorizationCard,
-  BlockCard,
-  ProposalDiff,
-  DeliveryCard,
-  RosterCard,
-  SessionsCard,
-  SkippedCard,
-  StatusChips,
-  StepsCard,
-  WebEvidenceCard,
-} from './owner-board'
+import { BlockCard, ProposalDiff, DeliveryCard, SkippedCard, WebEvidenceCard } from './owner-board'
+import { agreementVersion, flowLanes, flowSteps, focusStep, lifecycleStage } from './affair-flow'
+import { AgreementDoc } from './owner-agreement'
+import { FlowPanel, OwnerStatusBar, TierTag } from './owner-flow'
+import { StepDoc, type StepAction } from './owner-step'
 import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
 import { affairSteps, authorization, pendingCount, runtimeName } from './affair-plan'
-import { currentWorker } from './owner-status'
+import { currentWorker, sessionStatus } from './owner-status'
 import { BOARD, ownerView, tabKey, tabTitle, useOwnerView } from './owner-view-store'
 import { session } from './owner-agent'
 import { next, type Affair } from './affair'
@@ -162,7 +154,8 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
     [notice, setNotice] = useState(''),
     active = useSyncExternalStore(subscribeWork, () => !interrupted(a.id)),
     questionId = useSyncExternalStore(subscribeWork, () => activeQuestion(a.id)),
-    bottom = useRef<HTMLDivElement>(null)
+    bottom = useRef<HTMLDivElement>(null),
+    input = useRef<HTMLTextAreaElement>(null)
   const draftVersion = useRef<number | undefined>(undefined)
   const revision = a.directory?.revision
   const view = useOwnerView((s) => ownerView(s, a.id))
@@ -235,10 +228,254 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
     set('')
     void discuss(a.id, t)
   }
+  const flow = flowSteps(a, steps)
+  const lanes = flowLanes(a, flow)
+  const stage = lifecycleStage(a)
+  const version = agreementVersion(a)
+  const focus = focusStep(
+    flow,
+    pendingSkips(r).map((k) => 'k' + k.id),
+  )
+  const reportFile = !a.directory?.error ? a.directory?.reportFile : undefined
+  function ask(prefix: string) {
+    set(prefix)
+    draftVersion.current = revision ?? a.updated
+    requestAnimationFrame(() => {
+      const box = input.current
+      if (!box) return
+      box.focus()
+      box.setSelectionRange(prefix.length, prefix.length)
+    })
+  }
+  function openStep(s: { key: string; title: string }) {
+    openTab(a.id, { kind: 'step', key: s.key, title: s.title })
+  }
+  // What needs the user decides which tab opens: the agreement while it waits for confirmation,
+  // then the step that waits or runs, then the deliverable. Only a change of target moves focus.
+  const attention =
+    !r.plan || !a.confirmed || r.proposal
+      ? BOARD
+      : focus
+        ? 'step:' + focus.key
+        : r.phase === 'done' && reportFile
+          ? 'affair:' + reportFile
+          : ''
+  useEffect(() => {
+    if (!attention) return
+    if (attention === BOARD) activate(a.id, BOARD)
+    else if (attention.startsWith('step:') && focus) openStep(focus)
+    else if (reportFile) openFile(reportFile)
+    // Focus moves only when the target changes, never on unrelated re-renders.
+  }, [attention, a.id])
+  const resumeKey = focus?.key ?? 'owner'
+  function actionsFor(key: string): StepAction[] {
+    const s = flow.find((x) => x.key === key)
+    if (!s) return []
+    const out: StepAction[] = []
+    if (key === 'owner' && !a.confirmed)
+      out.push({
+        label: '确认约定，开始',
+        tier: 'confirm',
+        primary: true,
+        disabled: !canConfirm,
+        hint: canConfirm ? '确认即授权，约定内的步骤不再逐项问你' : 'Owner 还在整理约定',
+        run: () => act(() => confirmResearch(a)),
+      })
+    if (key === resumeKey && resumable) {
+      out.push({
+        label: unfinishedWorker(r) ? '核对原委托并继续' : '从这里继续',
+        tier: 'now',
+        primary: true,
+        run: () =>
+          act(() =>
+            a.confirmed ? research(a.id) : discuss(a.id, '请根据刚才的要求重新提出调研约定。'),
+          ),
+      })
+      if (r.phase === 'error' && unfinishedWorker(r))
+        out.push({
+          label: '结束等待，重新取证',
+          tier: 'now',
+          run: () => act(() => research(a.id, true)),
+        })
+    }
+    const skip = (r.skips ?? []).find((k) => 'k' + k.id === key)
+    if (skip?.status === 'skipped') {
+      out.push({
+        label: '允许读取此文件并补查',
+        tier: 'confirm',
+        primary: !!skip.required,
+        disabled: active,
+        hint: '扩大授权：仅此文件、本事务、只读',
+        run: () => act(() => grantSkip(a.id, skip.id)),
+      })
+      if (!skip.required)
+        out.push({
+          label: '不需要',
+          tier: 'confirm',
+          disabled: active,
+          hint: '列为未完成项，交付时写明',
+          run: () => act(() => declineSkip(a.id, skip.id)),
+        })
+    }
+    if (key === 'deliver' && deciding && r.block) {
+      if (r.block.kind === 'rounds')
+        out.push({
+          label: '按原来源再查一轮',
+          tier: 'now',
+          primary: true,
+          run: () => act(() => continueSameSources(a.id)),
+        })
+      if (r.block.proposal)
+        out.push({
+          label: '扩大来源（看修改稿）',
+          tier: 'confirm',
+          primary: r.block.kind === 'sources',
+          disabled: !!r.block.proposal.web && !webState?.ready,
+          hint:
+            r.block.proposal.web && webState && !webState.ready
+              ? '本机还不能联网：' + (webState.reason ?? '联网搜索未启用')
+              : 'Owner 写好修改稿，你确认后才生效',
+          run: () => act(() => proposeSources(a.id)),
+        })
+      out.push({
+        label: '按现有证据交付',
+        tier: 'confirm',
+        hint: '简报写明没完成的结果，记为“已交付 · 有缺口”',
+        run: () => act(() => deliverPartial(a.id)),
+      })
+      out.push({
+        label: '改目标…',
+        tier: 'confirm',
+        hint: 'Owner 写修改稿，你确认后才继续',
+        run: () => ask('改约定 · 目标：'),
+      })
+    }
+    if (key === 'deliver' && r.report?.gaps && r.block?.proposal && !r.proposal && !deciding)
+      out.push({
+        label: '扩大来源，补齐 ' + r.report.gaps.length + ' 项',
+        tier: 'confirm',
+        primary: true,
+        disabled: active,
+        run: () => act(() => proposeSources(a.id)),
+      })
+    return out
+  }
+  function ranOf(key: string) {
+    const s = flow.find((x) => x.key === key)
+    if (!s) return null
+    if (s.lane.startsWith('w:')) {
+      const id = s.lane.slice(2)
+      const st = sessionStatus(r, id, !!workerLoading && workerKey === id)
+      return (
+        <>
+          <p>
+            执行会话 {workerLabel(id)}：<span className={'own-st ' + st.tone}>{st.text}</span>
+          </p>
+          {s.can.some((c) => c.startsWith('查公开网页')) && <WebEvidenceCard a={a} />}
+        </>
+      )
+    }
+    if (key === 'deliver') return <BlockCard a={a} />
+    return null
+  }
+  function producedOf(key: string) {
+    const files = a.directory?.error ? [] : (a.directory?.files ?? [])
+    const fileLinks = (names: string[]) =>
+      names.length ? (
+        <div className="own-step-files">
+          {names.map((n) => (
+            <button key={n} className="own-link" onClick={() => openFile(n)}>
+              📄 {n}
+            </button>
+          ))}
+        </div>
+      ) : null
+    if (key === 'owner')
+      return fileLinks(['事务配置.md', '调度.md'].filter((f) => files.includes(f)))
+    const s = flow.find((x) => x.key === key)
+    if (s?.lane.startsWith('w:') || s?.origin === 'approval')
+      return r.docs.length ? (
+        <small>资料/ 已存 {r.docs.length} 份原文快照，在左侧“已落地文档”里打开。</small>
+      ) : null
+    if (key !== 'deliver') return null
+    return (
+      <>
+        <DeliveryCard
+          a={a}
+          openReport={() => openFile(a.directory!.reportFile!)}
+          reveal={() =>
+            void window.cclinkStudio.ownerDirectories
+              .reveal(a.id)
+              .catch((e) => setNotice(String(e)))
+          }
+        />
+        {r.report?.gaps && !a.directory?.error && (
+          <div className="own-card amber" data-owner-gaps>
+            <h3>
+              已交付 · 有缺口
+              <small>简报开头写明了这些未完成项，不当作已完成交付</small>
+            </h3>
+            <ul>
+              {r.report.gaps.map((g, i) => (
+                <li key={i}>
+                  <span className={'own-tool' + (g.required ? ' required' : '')}>
+                    {g.required ? '必需' : '可选'}
+                  </span>
+                  {g.text}
+                  <small>{g.why}</small>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {r.report && !a.directory?.error && (
+          <section>
+            <ConversationMarkdown source={r.report.conclusion} />
+            <button onClick={exportReport}>导出 Markdown</button>
+          </section>
+        )}
+      </>
+    )
+  }
+  async function exportReport() {
+    try {
+      const target = await window.cclinkStudio.dialog.showSaveDialog({
+        title: '导出调研简报',
+        defaultPath: '开源项目调研.md',
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      })
+      if (!target.filePath || target.canceled) return
+      await window.cclinkStudio.fs.saveMarkdownDocumentAs({
+        targetPath: target.filePath,
+        content: [
+          '# ' + a.title,
+          r.report!.conclusion,
+          ...r.report!.items.map(
+            (v) =>
+              '## ' +
+              sourceLabel(r.plan, v.repo, r.files) +
+              '\n\n' +
+              v.finding +
+              '\n\n> ' +
+              v.quote +
+              '\n\n' +
+              citationPlace(r, v),
+          ),
+        ].join('\n\n'),
+      })
+      setNotice('已导出简报')
+    } catch (e) {
+      setNotice(String(e))
+    }
+  }
   return (
     <>
       <OwnerSidebar a={a} title={title} back={back} notify={setNotice} />
-      <main className="own-center">
+      <main
+        className="own-center"
+        data-owner-phase={a.directory?.error ? 'pending-save' : r.phase}
+        data-owner-id={a.id}
+      >
         <div className="own-tabs" role="tablist" aria-label="Owner 中间标签">
           <button
             role="tab"
@@ -246,7 +483,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
             className={view.active === BOARD ? 'active' : ''}
             onClick={() => activate(a.id, BOARD)}
           >
-            ▤ 事务进度
+            § 约定{version.draft ? ' · 待确认' : ''}
           </button>
           {view.tabs.map((t) => {
             const key = tabKey(t)
@@ -255,9 +492,16 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                 <button
                   role="tab"
                   aria-selected={view.active === key}
-                  title={t.kind === 'affair' ? t.name : t.label + '/' + t.rel}
+                  title={
+                    t.kind === 'affair'
+                      ? t.name
+                      : t.kind === 'step'
+                        ? t.title
+                        : t.label + '/' + t.rel
+                  }
                   onClick={() => activate(a.id, key)}
                 >
+                  {t.kind === 'step' ? '▸ ' : ''}
                   {tabTitle(t)}
                 </button>
                 <button
@@ -270,193 +514,61 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
               </span>
             )
           })}
+          <span className="own-flex" />
+          <CopyOwnerDiagnostics a={a} active={active} workerLoading={!!workerLoading} />
         </div>
-        {activeDoc && <OwnerDocument a={a} tab={activeDoc} key={tabKey(activeDoc)} />}
-        <article
-          hidden={!!activeDoc}
-          data-owner-phase={a.directory?.error ? 'pending-save' : r.phase}
-          data-owner-id={a.id}
-        >
-          <small className="own-crumb">Owner　›　{title}</small>
-          <div className="own-title-row">
-            <h1>{title}</h1>
-            <span className="own-flex" />
-            <CopyOwnerDiagnostics a={a} active={active} workerLoading={!!workerLoading} />
+        {(a.directory?.error || ['需要处理', '待恢复'].includes(label)) && (
+          <div className="own-banner red own-center-alert" role="alert">
+            <b>
+              {a.directory?.error
+                ? r.report
+                  ? '引文已核对，报告待保存'
+                  : '事务文件待保存'
+                : waitingForReentry
+                  ? '上次操作中断，未自动重派'
+                  : a.issue || detail}
+            </b>
+            <small>在右侧事务官里处理 →</small>
           </div>
-          {a.directory?.error && <p role="alert">{a.directory.error} </p>}
-          <StatusChips a={a} active={active} workerLoading={!!workerLoading} />
-          {waiting > 0 && (
-            <p className="own-pointer" role="status">
-              有 {waiting} 件事等你，在右侧事务官对话里处理 <span aria-hidden>→</span>
-            </p>
+        )}
+        <div className="own-center-body">
+          {!activeDoc ? (
+            <AgreementDoc
+              a={a}
+              steps={steps}
+              version={version}
+              sourceGrants={sourceGrants}
+              canConfirm={canConfirm}
+              busy={active}
+              running={workerLoading ? workerKey : undefined}
+              confirm={() => act(() => confirmResearch(a))}
+              confirmRevision={() => act(() => confirmAmendment(a.id))}
+              withdraw={() => act(() => withdrawProposal(a.id))}
+              ask={ask}
+            />
+          ) : activeDoc.kind === 'step' ? (
+            <StepDoc
+              key={activeDoc.key}
+              step={flow.find((s) => s.key === activeDoc.key)}
+              index={flow.findIndex((s) => s.key === activeDoc.key)}
+              lane={lanes.find((l) => l.key === flow.find((s) => s.key === activeDoc.key)?.lane)}
+              actions={actionsFor(activeDoc.key)}
+              ran={ranOf(activeDoc.key)}
+              produced={producedOf(activeDoc.key)}
+              ask={ask}
+            />
+          ) : (
+            <OwnerDocument a={a} tab={activeDoc} key={tabKey(activeDoc)} />
           )}
-          {['待保存', '需要处理', '待恢复'].includes(label) && (
-            <div className="own-call">
-              <small>{label}</small>
-              <h2>
-                {a.directory?.error
-                  ? r.report
-                    ? '引文已核对，报告待保存'
-                    : '事务文件待保存'
-                  : waitingForReentry
-                    ? '上次操作中断，未自动重派'
-                    : a.issue ||
-                      (r.phase === 'reading'
-                        ? '取证中 · 已取得 ' + r.docs.length + ' 份原文'
-                        : detail)}
-              </h2>
-            </div>
-          )}
-          {!a.confirmed && (
-            <>
-              <AgreementCard a={a} sourceGrants={sourceGrants} />
-              <AuthorizationCard a={a} />
-              <RosterCard steps={steps} />
-            </>
-          )}
-          <BlockCard a={a} />
-          <StepsCard steps={steps} />
-          <WebEvidenceCard a={a} />
-          <SessionsCard a={a} running={workerLoading ? workerKey : undefined} />
-          <DeliveryCard
-            a={a}
-            openReport={() => openFile(a.directory!.reportFile!)}
-            reveal={() =>
-              void window.cclinkStudio.ownerDirectories
-                .reveal(a.id)
-                .catch((e) => setNotice(String(e)))
-            }
-          />
-          {r.report?.gaps && !a.directory?.error && (
-            <div className="own-card amber" data-owner-gaps>
-              <h3>
-                已交付 · 有缺口
-                <small>简报开头写明了这些未完成项，不当作已完成交付</small>
-              </h3>
-              <ul>
-                {r.report.gaps.map((g, i) => (
-                  <li key={i}>
-                    <span className={'own-tool' + (g.required ? ' required' : '')}>
-                      {g.required ? '必需' : '可选'}
-                    </span>
-                    {g.text}
-                    <small>{g.why}</small>
-                  </li>
-                ))}
-              </ul>
-              {r.block?.proposal && !r.proposal && (
-                <div className="own-card-actions">
-                  <button
-                    className="own-primary"
-                    disabled={active}
-                    onClick={() => act(() => proposeSources(a.id))}
-                  >
-                    扩大来源，补齐这 {r.report.gaps.length} 项
-                  </button>
-                  <small>补齐后简报出新版本，这一版另存为“有缺口版”</small>
-                </div>
-              )}
-              {!r.block?.proposal && <small>要补齐，在右侧告诉 Owner 怎么改约定。</small>}
-            </div>
-          )}
-          {r.report && !a.directory?.error && (
-            <section>
-              <h3>调研简报</h3>
-              <ConversationMarkdown source={r.report.conclusion} />
-              {r.report.items.map((it, i) => (
-                <div key={i}>
-                  <h3>{sourceLabel(r.plan, it.repo, r.files)}</h3>
-                  <p>{it.finding}</p>
-                  <blockquote>{it.quote}</blockquote>
-                  <small>{citationPlace(r, it)}</small>
-                </div>
-              ))}
-              <button
-                onClick={async () => {
-                  try {
-                    const target = await window.cclinkStudio.dialog.showSaveDialog({
-                      title: '导出调研简报',
-                      defaultPath: '开源项目调研.md',
-                      filters: [{ name: 'Markdown', extensions: ['md'] }],
-                    })
-                    if (!target.filePath || target.canceled) return
-                    await window.cclinkStudio.fs.saveMarkdownDocumentAs({
-                      targetPath: target.filePath,
-                      content: [
-                        '# ' + a.title,
-                        r.report!.conclusion,
-                        ...r.report!.items.map(
-                          (v) =>
-                            '## ' +
-                            sourceLabel(r.plan, v.repo, r.files) +
-                            '\n\n' +
-                            v.finding +
-                            '\n\n> ' +
-                            v.quote +
-                            '\n\n' +
-                            citationPlace(r, v),
-                        ),
-                      ].join('\n\n'),
-                    })
-                    setNotice('已导出简报')
-                  } catch (e) {
-                    setNotice(String(e))
-                  }
-                }}
-              >
-                导出 Markdown
-              </button>
-            </section>
-          )}
-          {a.confirmed && (
-            <details className="own-more">
-              <summary>已确认的约定、授权与分工</summary>
-              <AgreementCard a={a} sourceGrants={sourceGrants} />
-              <AuthorizationCard a={a} />
-              <RosterCard steps={steps} />
-            </details>
-          )}
-          {!!r.decisions?.length && (
-            <details className="own-more">
-              <summary>Owner 的全部判断 · {r.decisions.length}</summary>
-              {r.decisions.map((d, i) => (
-                <div key={i} className={'own-decision ' + d.kind}>
-                  <b>{decisionTitle(d)}</b>
-                  <p>{d.reason}</p>
-                </div>
-              ))}
-            </details>
-          )}
-          {r.log.length > 0 && (
-            <details className="own-more">
-              <summary>执行记录 · {r.log.length}</summary>
-              <ol className="own-progress">
-                {r.log.map((l, i) => (
-                  <li key={i}>{l}</li>
-                ))}
-              </ol>
-            </details>
-          )}
-          {r.docs.length > 0 && (
-            <details className="own-more">
-              <summary>已获得的来源 · {r.docs.length}</summary>
-              {r.docs.map((d, i) => (
-                <details key={i}>
-                  <summary>
-                    {sourceLabel(r.plan, d.repo, r.files)} · {d.path ?? 'README'}
-                  </summary>
-                  {!isLocalKey(d.repo) && <p>{d.url}</p>}
-                  <small>
-                    读取于 {new Date(d.at).toLocaleString()} ·{' '}
-                    {isLocalKey(d.repo) ? 'SHA-256 ' : '内容版本 '}
-                    {d.sha.slice(0, 10)}
-                  </small>
-                  <pre>{d.text}</pre>
-                </details>
-              ))}
-            </details>
-          )}
-        </article>
+        </div>
+        <FlowPanel
+          a={a}
+          steps={flow}
+          lanes={lanes}
+          stage={stage}
+          selected={activeDoc?.kind === 'step' ? activeDoc.key : undefined}
+          open={openStep}
+        />
       </main>
       <aside data-owner-officer>
         <div className="own-officer-head">
@@ -512,6 +624,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                   ? '联网次数已用完（' + (r.web?.used ?? 0) + ' / ' + webLimit(r) + '）'
                   : p.toolName + ' · ' + p.riskLevel}
             </b>
+            <TierTag t="confirm" />
             {p.toolName === 'owner_read_local_file' && (
               <small>只读、仅此文件、仅本事务；60 秒无回应将跳过，其余步骤继续。</small>
             )}
@@ -556,6 +669,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
         {confirmingRevision && (
           <div className="own-perm own-act" data-owner-confirm-revision>
             <b>{r.proposal!.kind === 'goal' ? '确认修订后的约定' : '确认约定修订'}</b>
+            <TierTag t="confirm" />
             <ProposalDiff a={a} />
             <small>
               {sentence(r.proposal!.why)}
@@ -596,6 +710,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                 >
                   再查一轮
                 </button>
+                <TierTag t="now" />
               </div>
             )}
             {r.block.proposal && (
@@ -629,6 +744,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                     查看约定修订
                   </button>
                 )}
+                <TierTag t="confirm" />
               </div>
             )}
             <div className="own-option">
@@ -637,9 +753,11 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                 简报写明哪些结果没完成；事务记为“已交付 · 有缺口”，之后仍可扩大来源补齐。
               </small>
               <button onClick={() => act(() => deliverPartial(a.id))}>按现有证据交付</button>
+              <TierTag t="confirm" />
             </div>
             <div className="own-option">
               <b>改目标</b>
+              <TierTag t="confirm" />
               <small>
                 在下面告诉 Owner 怎么改，例如“SII 部分先只写成假设”。Owner
                 会提出修订后的约定，你确认后才继续。
@@ -660,6 +778,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                     : '运行出错，等你决定怎么继续'
                   : '这件事务缺少配置与调度文档'}
             </b>
+            <TierTag t="now" />
             {a.directory?.error && <small>{a.directory.error}</small>}
             <div className="own-card-actions">
               {a.directory?.error && (
@@ -721,6 +840,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
         {canConfirm && (
           <div className="own-perm own-act" data-owner-confirm>
             <b>确认约定</b>
+            <TierTag t="confirm" />
             <small>
               直接做 {tiers.filter((c) => c.tier === 'direct').length} 项 · 先问我{' '}
               {tiers.filter((c) => c.tier === 'ask').length} 项 · 不做{' '}
@@ -737,6 +857,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
         )}
         {notice && <p role="status">{notice}</p>}
         <textarea
+          ref={input}
           aria-label="和 Owner 沟通"
           value={text}
           maxLength={1500}
@@ -756,6 +877,20 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
           {chatBusy ? '等待 Owner 答复' : '发送给 Owner'}
         </button>
       </aside>
+      <OwnerStatusBar
+        a={a}
+        active={active}
+        workerLoading={!!workerLoading}
+        version={version}
+        steps={flow}
+        waiting={waiting}
+        openAgreement={() => activate(a.id, BOARD)}
+        openWaiting={() => {
+          if (!a.confirmed || r.proposal) activate(a.id, BOARD)
+          else if (focus) openStep(focus)
+          input.current?.focus()
+        }}
+      />
     </>
   )
 }
