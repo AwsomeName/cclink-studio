@@ -386,7 +386,11 @@ export function BlockCard({ a }: { a: Affair }) {
   return (
     <div className="own-card amber" data-owner-block={b.kind}>
       <h3>
-        {b.kind === 'rounds' ? '派工轮次已用完 · 未交付' : '约定的来源不够 · 未交付'}
+        {b.kind === 'rounds'
+          ? '派工轮次已用完 · 未交付'
+          : b.kind === 'request'
+            ? '你的要求需要改约定 · 已停下'
+            : '约定的来源不够 · 未交付'}
         <small>已核实的 {r.docs.length} 份原文保持有效，无论怎么选都不重做</small>
       </h3>
       <p>{b.reason}</p>

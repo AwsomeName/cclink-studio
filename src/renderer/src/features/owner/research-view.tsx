@@ -23,6 +23,7 @@ import {
   confirmAmendment,
   deliverPartial,
   continueSameSources,
+  steerable,
   holding,
   withdrawStep,
   dispatchNow,
@@ -150,6 +151,24 @@ function useSourceGrantCount(id: string, enabled: boolean) {
     }
   }, [id, enabled])
   return count
+}
+const DIRECTIVE_STATE = {
+  pending: ['wait', '已转给执行流程 · 等 Owner 下一次判断时处理'],
+  adjusted: ['ok', '已按这条调整流程'],
+  agreement: ['agree', '超出已确认约定 · 转为约定修改'],
+  declined: ['no', '未采纳'],
+} as const
+/** Where an instruction given in the chat went: still queued, or how Owner handled it. */
+function DirectiveState({ r, from }: { r: NonNullable<Affair['research']>; from: string }) {
+  const d = r.directives?.find((x) => x.from === from)
+  if (!d) return null
+  const [tone, label] = DIRECTIVE_STATE[d.outcome ?? 'pending']
+  return (
+    <small className={'own-directive ' + tone} data-owner-directive={d.outcome ?? 'pending'}>
+      → {label}
+      {d.note && d.outcome !== 'adjusted' ? '：' + d.note : ''}
+    </small>
+  )
 }
 export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
   const r = a.research!,
@@ -344,6 +363,12 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
         })
     }
     if (key === 'deliver' && deciding && r.block) {
+      if (r.block.kind === 'request')
+        out.push({
+          label: '不改约定，按原约定继续',
+          tier: 'now',
+          run: () => act(() => continueSameSources(a.id)),
+        })
       if (r.block.kind === 'rounds')
         out.push({
           label: '按原来源再查一轮',
@@ -363,12 +388,13 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
               : 'Owner 写好修改稿，你确认后才生效',
           run: () => act(() => proposeSources(a.id)),
         })
-      out.push({
-        label: '按现有证据交付',
-        tier: 'confirm',
-        hint: '简报写明没完成的结果，记为“已交付 · 有缺口”',
-        run: () => act(() => deliverPartial(a.id)),
-      })
+      if (r.block.kind !== 'request')
+        out.push({
+          label: '按现有证据交付',
+          tier: 'confirm',
+          hint: '简报写明没完成的结果，记为“已交付 · 有缺口”',
+          run: () => act(() => deliverPartial(a.id)),
+        })
       out.push({
         label: '改目标…',
         tier: 'confirm',
@@ -631,6 +657,7 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                   <div className="own-answer">
                     <b>Owner</b>
                     <p>{m.answer}</p>
+                    <DirectiveState r={r} from={m.questionId} />
                   </div>
                 ) : m.questionId === questionId ? (
                   <small role="status">已收到，等待 Owner 主会话答复…</small>
@@ -725,15 +752,33 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
             <b>
               {r.block.kind === 'rounds'
                 ? '本次派工轮次已用完，等你决定'
-                : '约定的来源不够完成 ' +
-                  r.block.gaps.filter((g) => g.required).length +
-                  ' 项必需结果'}
+                : r.block.kind === 'request'
+                  ? '你的要求超出已确认约定'
+                  : '约定的来源不够完成 ' +
+                    r.block.gaps.filter((g) => g.required).length +
+                    ' 项必需结果'}
             </b>
             <small>
               {r.block.kind === 'rounds'
                 ? 'Owner 还想继续查。可以按原来源再查一轮，或从下面选一条路。'
-                : '照原来源再跑一遍，结论不会变。从下面选一条路。'}
+                : r.block.kind === 'request'
+                  ? r.block.reason
+                  : '照原来源再跑一遍，结论不会变。从下面选一条路。'}
             </small>
+            {r.block.kind === 'request' && (
+              <div className="own-option rec">
+                <b>不改约定，按原约定继续</b>
+                <small>放下这条要求，Owner 按当前约定接着做。要改约定就在下面说明怎么改。</small>
+                <button
+                  className="own-primary"
+                  onClick={() => act(() => continueSameSources(a.id))}
+                  data-owner-continue-agreement
+                >
+                  按原约定继续
+                </button>
+                <TierTag t="now" />
+              </div>
+            )}
             {r.block.kind === 'rounds' && (
               <div className="own-option rec">
                 <b>按原来源再查一轮</b>
@@ -781,14 +826,16 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
                 <TierTag t="confirm" />
               </div>
             )}
-            <div className="own-option">
-              <b>先交付已核实部分</b>
-              <small>
-                简报写明哪些结果没完成；事务记为“已交付 · 有缺口”，之后仍可扩大来源补齐。
-              </small>
-              <button onClick={() => act(() => deliverPartial(a.id))}>按现有证据交付</button>
-              <TierTag t="confirm" />
-            </div>
+            {r.block.kind !== 'request' && (
+              <div className="own-option">
+                <b>先交付已核实部分</b>
+                <small>
+                  简报写明哪些结果没完成；事务记为“已交付 · 有缺口”，之后仍可扩大来源补齐。
+                </small>
+                <button onClick={() => act(() => deliverPartial(a.id))}>按现有证据交付</button>
+                <TierTag t="confirm" />
+              </div>
+            )}
             <div className="own-option">
               <b>改目标</b>
               <TierTag t="confirm" />
@@ -902,9 +949,11 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
           placeholder={
             deciding || (r.report?.gaps && !r.proposal)
               ? '告诉 Owner 怎么改目标或约定…'
-              : a.confirmed
-                ? '问 Owner 当前进展或补查原因…'
-                : '调整对象、比较维度或交付形式…'
+              : steerable(a)
+                ? '问进展，或让 Owner 换个做法、加查或不查某项…'
+                : a.confirmed
+                  ? '问 Owner 当前进展或补查原因…'
+                  : '调整对象、比较维度或交付形式…'
           }
         />
         <button disabled={chatBusy || !!a.directory?.error || !text.trim()} onClick={send}>

@@ -1708,3 +1708,20 @@
   border-color: #56a8de;
   border-style: dashed;
 }
+
+/* Where a chat instruction went */
+.own-directive {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #8fb7d6;
+}
+.own-directive.ok {
+  color: #7fbf8f;
+}
+.own-directive.agree {
+  color: #d6b26a;
+}
+.own-directive.no {
+  color: #c98a8a;
+}

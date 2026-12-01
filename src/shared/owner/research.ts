@@ -149,10 +149,11 @@ export const gapSchema = z.object({
 export type Gap = z.infer<typeof gapSchema>
 /**
  * Owner stopped because the agreed sources cannot settle a required outcome ('sources'), or
- * because this run used up its dispatch rounds while it still wanted to read ('rounds').
+ * because this run used up its dispatch rounds while it still wanted to read ('rounds'), or
+ * because something the user asked for while it ran needs a revised agreement ('request').
  */
 export const blockSchema = z.object({
-  kind: z.enum(['sources', 'rounds']),
+  kind: z.enum(['sources', 'rounds', 'request']),
   reason: phrase,
   /** One entry per agreed outcome, by its 1-based position in plan.outcomes. */
   outcomes: z
@@ -359,6 +360,25 @@ export const researchSchema = z.object({
     .max(16)
     .optional(),
   skips: z.array(skipSchema).max(20).optional(),
+  /**
+   * What the user told Owner to change while it was running, in order. Owner handles each at its
+   * next judgment; the outcome says whether it adjusted the flow inside the agreement, needs a
+   * revision the user confirms, or declined.
+   */
+  directives: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        text: z.string().trim().min(1).max(600),
+        at: z.number(),
+        /** The chat message it came from. */
+        from: z.string().uuid().optional(),
+        outcome: z.enum(['adjusted', 'agreement', 'declined']).optional(),
+        note: z.string().max(600).optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** A checked report held back because a required step was skipped; never a deliverable. */
   draft: reportSchema.nullable().optional(),
   /** Why Owner stopped short of delivery and what it suggests; cleared by a confirmed revision. */
@@ -442,7 +462,11 @@ export function researchStatus(r: Research, active: boolean): [string, string] {
           '待你决定',
           r.block.kind === 'rounds'
             ? '本次运行的派工轮次已用完，尚未交付'
-            : '约定的来源不够完成 ' + r.block.gaps.filter((g) => g.required).length + ' 项必需结果',
+            : r.block.kind === 'request'
+              ? '你的要求超出已确认约定，需要改约定'
+              : '约定的来源不够完成 ' +
+                r.block.gaps.filter((g) => g.required).length +
+                ' 项必需结果',
         ]
       return [
         '待你决定',

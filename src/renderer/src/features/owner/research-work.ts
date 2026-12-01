@@ -243,6 +243,30 @@ function hold(decisionId: string, until: number) {
 export const withdrawStep = (decisionId: string) => holds.get(decisionId)?.(false)
 /** Dispatches an Owner-added step now instead of waiting out its window. */
 export const dispatchNow = (decisionId: string) => holds.get(decisionId)?.(true)
+/**
+ * Whether something the user says now can still change how this run goes. Before confirmation it
+ * drafts the agreement and after a stop it drafts a revision; both are handled elsewhere.
+ */
+export function steerable(a: Affair) {
+  const r = a.research
+  return !!(
+    a.confirmed &&
+    r?.plan &&
+    !r.report &&
+    !r.proposal &&
+    !a.directory?.error &&
+    r.phase !== 'decide' &&
+    r.phase !== 'done'
+  )
+}
+/** Instructions Owner has not handled yet. */
+export const pendingDirectives = (r: Research) => (r.directives ?? []).filter((d) => !d.outcome)
+const DIRECTIVE_LABEL = {
+  adjusted: '按你的要求调整了流程',
+  agreement: '你的要求超出已确认约定，需要改约定',
+  declined: '没有按你的要求调整',
+} as const
+
 const answering = new Map<string, string>()
 export const activeQuestion = (id: string) => answering.get(id)
 
@@ -265,9 +289,11 @@ export async function askOwner(id: string, text: string, retryId?: string) {
     const out = await run(
       a,
       'main',
-      '你是这件事务的 Owner。请直接回答右侧用户关于进展、决策或依据的问题，用两三句话解释。以下是提问时的看板快照，区分已取得的资料和准备核实的内容。此次是只读答疑，不派工，不改变目标、交付或进度。若用户提出变更，说明本次交办当前仍按已确认约定执行。返回 {reply:"中文答复"}。\n' +
+      '你是这件事务的 Owner。请直接回答右侧用户关于进展、决策或依据的问题，用两三句话解释。以下是提问时的看板快照，区分已取得的资料和准备核实的内容。这一轮只答复，不派工，也不自己改目标、交付或进度。' +
+        '若用户是在要求改变执行（加查或不查某项、换个做法或问题、改来源、改范围或交付物、先交付等）且 canSteer=true，把要求改写成一句完整、明确、可执行的指令放进 instruction，reply 只说明已转给执行流程、你下一次判断时处理，不要承诺结果；canSteer=false 时省略 instruction，说明现在为什么不能调整。只是提问就省略 instruction。返回 {reply:"中文答复",instruction:"可省略"}。\n' +
         JSON.stringify({
           question: text,
+          canSteer: steerable(a),
           goal: a.goal,
           plan: r.plan,
           phase: r.phase,
@@ -285,10 +311,22 @@ export async function askOwner(id: string, text: string, retryId?: string) {
       true,
     )
     const reply = z.string().trim().min(1).max(4500).parse(out.reply)
+    // Studio, not Owner, decides whether an instruction can still reach the run.
+    const instruction = steerable(current(id)!)
+      ? z.string().trim().min(1).max(600).safeParse(out.instruction).data
+      : undefined
     await change(id, (r) => {
       const m = r.chat.find((m) => m.questionId === questionId)
       if (m) m.answer = reply
+      if (!instruction) return
+      r.directives = [
+        ...(r.directives ?? []),
+        { id: crypto.randomUUID(), text: instruction, at: Date.now(), from: questionId },
+      ].slice(-20)
+      event(r, '你的指令已转给执行流程：' + instruction.slice(0, 200))
     })
+    // A run that stopped picks the instruction up the same way the continue button would.
+    if (instruction && !busy.has(id)) void research(id)
   } catch (error) {
     if (current(id)?.directory?.error) return
     await change(id, (r) => {
@@ -762,6 +800,17 @@ const blockFormat =
   ' 约定的来源确实查不到必需结果的证据、照原来源再查也不会有新证据时，返回 {action:"blocked",reason:"两三句话：已核实了什么、还缺什么、为什么现有来源补不上",outcomes:[{index:"约定 outcomes 的序号，从 1 开始",state:"ok|part|miss",why:"依据或缺什么，一句话"}],gaps:[{text:"缺口，一句话",why:"为什么现有来源补不上",required:"是否必需结果，布尔值"}],proposal:{repos:["建议增加的 GitHub 仓库，可空"],folders:["建议增加的已授权本地目录 key（见 localFolders），可空"],web:"是否建议增加公开网页，布尔值",why:"为什么这些来源能补上缺口"}}。outcomes 对约定的每一项结果各给一条；gaps 至少有一项必需结果，没有必需缺口就应交付。没有合适的来源可建议时省略 proposal。Studio 会把这些交给用户决定：扩大来源、先交付已核实部分或改目标；不要自行降级必需结果。'
 const partialFormat =
   ' 用户已选择先交付已核实部分：这一轮必须返回 deliver，items 只用已核实的证据；另附 gaps:[{text:"未完成的约定结果",why:"为什么没完成",required:"是否必需结果，布尔值"}]，conclusion 开头先写明这些未完成项，不能把它们写成已完成。'
+const directiveFormat =
+  ' 用户在执行中给了指令（directives，按时间先后）。逐条处理，并附 directives:[{id:"原样 id",outcome:"adjusted|agreement|declined",note:"一句话告诉用户你怎么处理"}]：在已确认约定内（不增加来源，不改范围、交付物和必需结果）能做到的，据此决定本轮动作，outcome=adjusted；需要增加来源，或改范围、交付物、必需结果的，outcome=agreement，本轮不要越过约定，Studio 会据此写约定修改稿交给用户确认；做不到或与约定冲突的，outcome=declined 并说明原因。约定边界由 Studio 核对，超出来源的派工会被退回。'
+const directiveReply = z
+  .array(
+    z.object({
+      id: z.string(),
+      outcome: z.enum(['adjusted', 'agreement', 'declined']),
+      note: z.string().trim().min(1).max(600),
+    }),
+  )
+  .max(20)
 const blockReply = blockSchema.omit({ at: true, kind: true })
 /** Owner's stop must say, per agreed outcome, what is settled and what the sources cannot reach. */
 function parseBlock(
@@ -951,6 +1000,7 @@ export async function research(id: string, reassign = false, partial = false) {
     let exhausted = false
     for (;;) {
       const state = current(id)!.research!
+      const asked = pendingDirectives(state)
       const out = await run(
         a,
         'main',
@@ -962,10 +1012,12 @@ export async function research(id: string, reassign = false, partial = false) {
           (partial ? partialFormat : '') +
           '若 skipped 非空且你要交付，必须附 skips:[{id:"原样 id",required:"约定中 required=true 的结果是否依赖它，布尔值",affects:"影响哪项结果，一句话"}]；Studio 只在没有必需步骤被跳过时才算交付，否则保留为草稿等用户允许。' +
           (draftHint(state) ?? '') +
+          (asked.length ? directiveFormat : '') +
           '\n' +
           JSON.stringify({
             goal: a.goal,
             plan: state.plan,
+            ...(asked.length && { directives: asked.map(({ id, text }) => ({ id, text })) }),
             skipped: pendingSkips(state)
               .filter((k) => k.required === undefined)
               .map(({ id, path, why }) => ({ id, path, why })),
@@ -1008,6 +1060,60 @@ export async function research(id: string, reassign = false, partial = false) {
               (verdict.data.met ? '满足完成标准' : '未满足 · ' + verdict.data.note),
           )
         })
+      let steered = false
+      if (asked.length) {
+        const answers = directiveReply.safeParse(out.directives)
+        const missing = asked.filter((d) => !answers.data?.some((x) => x.id === d.id))
+        if (!answers.success || missing.length) {
+          correction =
+            '必须对 directives 里的每条用户指令给出 directives 回复，还缺：' +
+            missing.map((d) => d.text.slice(0, 60)).join('、')
+          await remember(id, '处理你的指令未通过校验：' + correction)
+          if (++invalid >= 3) throw Error(correction)
+          continue
+        }
+        const handled = asked.map((d) => ({ ...d, ...answers.data.find((x) => x.id === d.id)! }))
+        await change(id, (r) => {
+          for (const h of handled) {
+            const d = r.directives?.find((x) => x.id === h.id)
+            if (!d) continue
+            d.outcome = h.outcome
+            d.note = h.note
+            say(r, 'Owner', DIRECTIVE_LABEL[h.outcome] + '：' + h.note)
+            event(r, DIRECTIVE_LABEL[h.outcome] + '：' + h.text.slice(0, 120))
+          }
+        })
+        const revise = handled.filter((h) => h.outcome === 'agreement')
+        if (revise.length) {
+          // Owner cannot widen its own agreement. Studio stops and drafts a revision instead.
+          await change(id, (r) => {
+            delete r.proposal
+            r.block = {
+              kind: 'request',
+              reason: revise
+                .map((h) => h.note)
+                .join('；')
+                .slice(0, 1200),
+              outcomes: [],
+              gaps: revise.slice(0, 6).map((h) => ({
+                text: h.text.slice(0, 300),
+                why: h.note.slice(0, 300),
+                required: true,
+              })),
+              at: Date.now(),
+            }
+            r.phase = 'decide'
+          })
+          await reviseAgreement(id, revise.map((h) => h.text).join('；'), false)
+          return
+        }
+        steered = handled.some((h) => h.outcome === 'adjusted')
+      }
+      // An instruction that arrived during this judgment is handled before the run can end.
+      if (out.action !== 'read' && pendingDirectives(current(id)!.research!).length) {
+        correction = '用户在你判断期间给了新指令，按 directives 重新判断。'
+        continue
+      }
       if (partial && out.action !== 'deliver') {
         correction = '用户已选择先交付已核实部分，这一轮只能返回 deliver 并附 gaps。'
         await remember(id, '部分交付未通过校验：' + correction)
@@ -1172,7 +1278,7 @@ export async function research(id: string, reassign = false, partial = false) {
         // waits a short window so the user can withdraw it before anything runs.
         const kind = r.decisions?.some((d) => d.workerRunId) || r.docs.length ? 'more' : 'read'
         decision(r, kind, reason, order.requests, {
-          ...(kind === 'more' && { holdUntil: Date.now() + OWNER_HOLD_MS }),
+          ...((kind === 'more' || steered) && { holdUntil: Date.now() + OWNER_HOLD_MS }),
           ...(files.length && { localFiles: files }),
           worker: key,
           workerChoice: choice,
@@ -1436,12 +1542,13 @@ export async function deliverPartial(id: string) {
 /** After the run used up its rounds, the user lets Owner keep reading the same sources. */
 export async function continueSameSources(id: string) {
   const a = current(id)
-  if (a?.research?.block?.kind !== 'rounds' || a.research.phase !== 'decide') return
+  const kind = a?.research?.block?.kind
+  if ((kind !== 'rounds' && kind !== 'request') || a?.research?.phase !== 'decide') return
   await change(id, (r) => {
     delete r.block
     delete r.proposal
     r.phase = 'checking'
-    event(r, '你让 Owner 按原来源再查一轮')
+    event(r, kind === 'request' ? '你决定不改约定，按原约定继续' : '你让 Owner 按原来源再查一轮')
   })
   await research(id)
 }
@@ -1449,13 +1556,15 @@ export async function continueSameSources(id: string) {
  * The user tells Owner how to change the goal after it stopped. Owner proposes a revised
  * agreement that keeps every agreed source; it waits for the user's confirmation.
  */
-export async function reviseAgreement(id: string, text: string) {
+export async function reviseAgreement(id: string, text: string, echo = true) {
   if (!text.trim() || answering.has(id)) return
   // Shares the chat's busy marker; a failure is said in the chat and leaves the stop as it was.
   answering.set(id, crypto.randomUUID())
   notify()
   try {
-    const a = await change(id, (r) => say(r, '你', text))
+    const a = await change(id, (r) => {
+      if (echo) say(r, '你', text)
+    })
     const r = a.research!
     const grants = await grantedFolders(id)
     const web = await webAccess(r.plan)

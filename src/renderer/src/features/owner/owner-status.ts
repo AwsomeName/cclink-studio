@@ -126,7 +126,11 @@ export function statusChips(a: Affair, active: boolean, workerLoading: boolean) 
             decide: r.proposal
               ? '等你确认约定修订'
               : r.block
-                ? '来源不够，等你决定'
+                ? {
+                    sources: '来源不够，等你决定',
+                    rounds: '轮次用完，等你决定',
+                    request: '你的要求要改约定，等你决定',
+                  }[r.block.kind]
                 : '等你决定跳过的步骤',
             done: r.proposal ? '等你确认约定修订' : '无后续派工',
             error: '已停下',
