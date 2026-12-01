@@ -144,6 +144,53 @@ describe('EditorToolModule file access', () => {
     ).rejects.toThrow('不支持把二进制文件作为文本读取')
   })
 
+  it('xlsx 通过只读解析提取为按工作表分隔的文本', async () => {
+    const { module, fileAccess } = createFixture()
+    fileAccess.renderFile = vi.fn().mockResolvedValue({
+      kind: 'spreadsheet-preview',
+      fileName: '华秋.xlsx',
+      path: '/project/华秋.xlsx',
+      sheetsTruncated: false,
+      sheets: [
+        {
+          name: '报价',
+          hidden: false,
+          merges: [],
+          totalRows: 2,
+          totalColumns: 2,
+          truncated: false,
+          rows: [
+            [{ text: '物料' }, { text: '数量' }],
+            [{ text: 'R1\t0402' }, { text: '10', numeric: true }],
+          ],
+        },
+      ],
+    })
+
+    const result = (await module.execute('editor_read', { filePath: '/project/华秋.xlsx' })) as {
+      content: string
+    }
+
+    expect(fileAccess.readFile).not.toHaveBeenCalled()
+    expect(result.content).toContain('## 工作表：报价')
+    expect(result.content).toContain('1\t物料\t数量')
+    expect(result.content).toContain('2\tR1 0402\t10')
+  })
+
+  it('Office 解析失败时报告原因而不是返回乱码', async () => {
+    const { module, fileAccess } = createFixture()
+    fileAccess.renderFile = vi.fn().mockResolvedValue({
+      kind: 'unsupported',
+      reason: 'xlsx 文件损坏',
+      fileName: 'a.xlsx',
+      path: '/project/a.xlsx',
+    })
+
+    await expect(module.execute('editor_read', { filePath: '/project/a.xlsx' })).rejects.toThrow(
+      'xlsx 文件损坏',
+    )
+  })
+
   it('写入经受管保存落盘，并携带读取时的磁盘版本', async () => {
     const { module, fileAccess, send } = createFixture()
 

@@ -19,14 +19,21 @@ import {
   type EditorSessionState,
   type EditorSessionStateRequest,
 } from '../../../../shared/ipc/editor'
-import type { FsSaveTextDocumentResult, FsTextDocumentSnapshot } from '../../../../shared/ipc/fs'
+import type {
+  FsRenderResult,
+  FsSaveTextDocumentResult,
+  FsTextDocumentSnapshot,
+} from '../../../../shared/ipc/fs'
 import type { DirEntry } from '../../../fs/file-service'
 import type { FileAccessContext } from '../../../fs/file-service'
+import { isOfficeTextExtractable, officeRenderResultToText } from './office-text'
 
 export interface EditorFileAccess {
   readFile(filePath: string): Promise<{ content: string; encoding: string }>
   readDir(dirPath: string, options?: { showHiddenFiles?: boolean }): Promise<DirEntry[]>
   readTextDocument(filePath: string): Promise<FsTextDocumentSnapshot>
+  /** 只读解析（docx/pptx/xlsx 等），用于把 Office 文件提取成文本。 */
+  renderFile?(filePath: string): Promise<FsRenderResult>
   /** Versioned, atomic document save (the same path the editor's own save uses). */
   saveTextDocument(input: {
     filePath: string
@@ -144,7 +151,7 @@ const EDITOR_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'editor_read',
     description:
-      '读取文本文件。指定 filePath 时直接读取磁盘文件，不要求文件已在编辑器中打开；省略 filePath 时读取当前活跃编辑器内容。不要用浏览器打开本地目录。',
+      '读取文本文件；xlsx/xlsm/docx/pptx 会自动提取为只读文本（表格按工作表、Tab 分隔）。指定 filePath 时直接读取磁盘文件，不要求文件已在编辑器中打开；省略 filePath 时读取当前活跃编辑器内容。不要用浏览器打开本地目录。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -341,6 +348,13 @@ export class EditorToolModule implements ToolModule {
     }
     const filePath = typeof params.filePath === 'string' ? params.filePath.trim() : ''
     if (filePath) {
+      if (isOfficeTextExtractable(filePath) && this.fileAccess.renderFile) {
+        const rendered = await this.fileAccess.renderFile(filePath)
+        const text = officeRenderResultToText(rendered)
+        if (text !== null) return { content: text, extractedFrom: 'office' }
+        const reason = rendered.kind === 'unsupported' ? rendered.reason : rendered.kind
+        throw new Error(`无法从 Office 文件提取文本: ${filePath}（${reason}）`)
+      }
       const result = await this.fileAccess.readFile(filePath)
       if (result.encoding !== 'utf-8') {
         throw new Error(`不支持把二进制文件作为文本读取: ${filePath}`)
