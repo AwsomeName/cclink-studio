@@ -519,7 +519,6 @@ async function main() {
       await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
       'project home missing',
     )
-    assert((await bar.locator('button').count()) === 16, 'navigation entries changed')
     assert(
       JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
         JSON.stringify(['工作', '工作模式', '全部工具']),
@@ -533,7 +532,6 @@ async function main() {
       'Owner ↗',
       '工具',
       '产品造型',
-      '零件',
       '浏览器',
       '终端',
       '文章发布',
@@ -543,6 +541,11 @@ async function main() {
       '视频创作',
       '硬件生产',
     ]
+    const buttonCount = await bar.locator('button').count()
+    assert(
+      buttonCount === labels.length,
+      `expected ${labels.length} navigation buttons, got ${buttonCount}`,
+    )
     assert(
       JSON.stringify(await bar.locator('.activity-bar-label').allTextContents()) ===
         JSON.stringify(labels),
