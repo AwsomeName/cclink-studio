@@ -203,6 +203,14 @@ export type FsRenderResult =
       path: string
     }
   | {
+      kind: 'spreadsheet-preview'
+      sheets: FsSpreadsheetSheet[]
+      sheetsTruncated: boolean
+      warning?: string
+      fileName: string
+      path: string
+    }
+  | {
       kind: 'unsupported'
       reason: string
       fileName: string
@@ -225,6 +233,28 @@ export type FsOfficePreviewBlock =
       title: string
       lines: string[]
     }
+
+/** xlsx 只读数据视图中的一个工作表；行列从 A1 开始致密排列。 */
+export interface FsSpreadsheetSheet {
+  name: string
+  hidden: boolean
+  rows: FsSpreadsheetCell[][]
+  /** 0 起始的合并区域，已裁剪到预览范围内。 */
+  merges: FsSpreadsheetMerge[]
+  totalRows: number
+  totalColumns: number
+  truncated: boolean
+  error?: string
+}
+
+export type FsSpreadsheetCell = { text: string; numeric?: boolean } | null
+
+export interface FsSpreadsheetMerge {
+  row: number
+  column: number
+  rowSpan: number
+  columnSpan: number
+}
 
 export interface FsExtractZipResult {
   targetDir: string

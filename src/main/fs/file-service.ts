@@ -61,6 +61,7 @@ import {
   type AltiumProjectPreview,
 } from '../../shared/altium-preview'
 import { renderAltiumPreview } from '../altium/altium-preview'
+import { buildXlsxPreview, isXlsxPreviewEntry } from './xlsx-preview'
 
 const MAX_INLINE_VIDEO_BYTES = 300 * 1024 * 1024
 const MAX_OFFICE_PREVIEW_BLOCKS = 400
@@ -972,11 +973,15 @@ export class FileService {
       return renderPptxPreview(safe, parsed.base)
     }
 
+    if (ext === '.xlsx' || ext === '.xlsm') {
+      return renderXlsxPreview(safe, parsed.base)
+    }
+
     if (isOfficeFileExtension(ext)) {
       return {
         kind: 'unsupported',
         reason:
-          '该 Office/OpenDocument 文件暂不做内置预览。docx/pptx 已支持只读内容预览，完整所见即所得编辑后续单独设计。',
+          '该 Office/OpenDocument 文件暂不做内置预览。docx/pptx/xlsx 已支持只读内容预览，旧版 doc/xls/ppt 请另存为新格式或用系统应用打开。',
         fileName: parsed.base,
         path: safe,
       }
@@ -1932,6 +1937,37 @@ async function renderPptxPreview(filePath: string, fileName: string): Promise<Fs
   }
 }
 
+async function renderXlsxPreview(filePath: string, fileName: string): Promise<FsRenderResult> {
+  const oversized = new Set<string>()
+  let entries: Map<string, string>
+  try {
+    entries = await readZipTextEntries(
+      filePath,
+      isXlsxPreviewEntry,
+      Number.POSITIVE_INFINITY,
+      oversized,
+    )
+  } catch (error) {
+    return unsupportedOfficePreview(
+      filePath,
+      fileName,
+      `xlsx 文件无法读取: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+
+  const preview = buildXlsxPreview(entries, oversized)
+  if (preview.error) return unsupportedOfficePreview(filePath, fileName, preview.error)
+
+  return {
+    kind: 'spreadsheet-preview',
+    sheets: preview.sheets,
+    sheetsTruncated: preview.sheetsTruncated,
+    warning: '只读数据视图：显示单元格的值和公式缓存结果，不还原字体、颜色、图表与条件格式。',
+    fileName,
+    path: filePath,
+  }
+}
+
 function unsupportedOfficePreview(
   filePath: string,
   fileName: string,
@@ -2008,6 +2044,7 @@ async function readZipTextEntries(
   filePath: string,
   shouldRead: (entryName: string) => boolean,
   maxEntries = Number.POSITIVE_INFINITY,
+  oversizedEntries?: Set<string>,
 ): Promise<Map<string, string>> {
   const zipFile = await openZip(filePath)
   return new Promise((resolveEntries, rejectEntries) => {
@@ -2040,13 +2077,22 @@ async function readZipTextEntries(
           results.set(entry.fileName, buffer.toString('utf-8'))
           zipFile.readEntry()
         })
-        .catch(fail)
+        .catch((error: unknown) => {
+          if (oversizedEntries && error instanceof ZipEntryTooLargeError) {
+            oversizedEntries.add(entry.fileName)
+            zipFile.readEntry()
+            return
+          }
+          fail(error instanceof Error ? error : new Error(String(error)))
+        })
     })
     zipFile.on('end', finish)
     zipFile.on('error', fail)
     zipFile.readEntry()
   })
 }
+
+class ZipEntryTooLargeError extends Error {}
 
 function readStreamToBuffer(stream: NodeJS.ReadableStream, maxBytes: number): Promise<Buffer> {
   return new Promise((resolveBuffer, rejectBuffer) => {
@@ -2058,7 +2104,9 @@ function readStreamToBuffer(stream: NodeJS.ReadableStream, maxBytes: number): Pr
       size += buffer.length
       if (size > maxBytes) {
         const destroyable = stream as NodeJS.ReadableStream & { destroy?: (error?: Error) => void }
-        destroyable.destroy?.(new Error(`zip entry 超过预览大小限制: ${maxBytes} bytes`))
+        destroyable.destroy?.(
+          new ZipEntryTooLargeError(`zip entry 超过预览大小限制: ${maxBytes} bytes`),
+        )
         return
       }
       chunks.push(buffer)

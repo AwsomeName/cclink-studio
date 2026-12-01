@@ -69,6 +69,7 @@
     "smoke:work-task-part-real": "node scripts/work-task-part-smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:altium-preview": "node scripts/altium-preview-smoke.mjs",
+    "smoke:xlsx-preview": "node scripts/xlsx-preview-smoke.mjs",
     "smoke:pdf-preview": "node scripts/ui-smoke.mjs --pdf-only",
     "smoke:media-production": "node scripts/media-production-smoke.mjs",
     "smoke:workflow": "node scripts/workflow-smoke.mjs",

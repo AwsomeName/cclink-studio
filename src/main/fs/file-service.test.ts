@@ -1242,6 +1242,87 @@ describe('FileService', () => {
     })
   })
 
+  it('renders xlsx files as read-only spreadsheet previews', async () => {
+    const service = createFileService()
+    const filePath = join(tempDir, 'bom.xlsx')
+    const xml = (text: string): Buffer => Buffer.from(text, 'utf-8')
+    await writeFile(
+      filePath,
+      createStoredZip([
+        {
+          name: 'xl/workbook.xml',
+          content: xml(
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+              '<sheets><sheet name="物料" sheetId="1" r:id="rId1"/><sheet name="备注" sheetId="2" state="hidden" r:id="rId2"/></sheets>' +
+              '</workbook>',
+          ),
+        },
+        {
+          name: 'xl/_rels/workbook.xml.rels',
+          content: xml(
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+              '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>' +
+              '<Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/>' +
+              '</Relationships>',
+          ),
+        },
+        {
+          name: 'xl/sharedStrings.xml',
+          content: xml(
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+              '<si><t>型号</t></si><si><t>00123</t></si><si><r><t>电阻</t></r><r><t xml:space="preserve"> 10k</t></r></si>' +
+              '</sst>',
+          ),
+        },
+        {
+          name: 'xl/styles.xml',
+          content: xml(
+            '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+              '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="10"/></cellXfs>' +
+              '</styleSheet>',
+          ),
+        },
+        {
+          name: 'xl/worksheets/sheet1.xml',
+          content: xml(
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+              '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>2</v></c></row>' +
+              '<row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><v>0.30000000000000004</v></c><c r="C2" s="1"><v>45627</v></c><c r="D2" s="2"><v>0.125</v></c></row>' +
+              '<row r="3"><c r="A3" t="b"><v>1</v></c><c r="B3"><f>B2*2</f><v>0.6</v></c><c r="C3" t="inlineStr"><is><t>内联</t></is></c></row>' +
+              '</sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>',
+          ),
+        },
+        {
+          name: 'xl/worksheets/sheet2.xml',
+          content: xml(
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>',
+          ),
+        },
+      ]),
+    )
+
+    const result = await service.renderFile(filePath)
+    expect(result).toMatchObject({
+      kind: 'spreadsheet-preview',
+      fileName: 'bom.xlsx',
+      sheetsTruncated: false,
+    })
+    if (result.kind !== 'spreadsheet-preview') throw new Error('expected spreadsheet preview')
+    expect(result.sheets.map((sheet) => [sheet.name, sheet.hidden])).toEqual([
+      ['物料', false],
+      ['备注', true],
+    ])
+    const [sheet] = result.sheets
+    expect(sheet.rows.map((row) => row.map((cell) => cell?.text ?? ''))).toEqual([
+      ['型号', '', '电阻 10k', ''],
+      ['00123', '0.3', '2024-12-01', '12.50%'],
+      ['TRUE', '0.6', '内联', ''],
+    ])
+    expect(sheet.rows[1][1]).toEqual({ text: '0.3', numeric: true })
+    expect(sheet.merges).toEqual([{ row: 0, column: 0, rowSpan: 1, columnSpan: 2 }])
+    expect(sheet).toMatchObject({ totalRows: 3, totalColumns: 4, truncated: false })
+  })
+
   it.each(['.doc', '.xls', '.xlsx', '.ppt', '.odt', '.ods', '.odp'])(
     'renders office file %s as unsupported until S-level WYSIWYG is designed',
     async (extension) => {

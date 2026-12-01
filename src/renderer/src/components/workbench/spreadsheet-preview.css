@@ -1,0 +1,141 @@
+.file-preview.spreadsheet {
+  overflow: hidden;
+}
+
+.spreadsheet-preview-notice,
+.spreadsheet-preview-sheet-note {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.spreadsheet-preview-stage {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.spreadsheet-preview-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.spreadsheet-preview-empty {
+  margin: auto;
+  padding: 24px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.spreadsheet-preview-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.spreadsheet-preview-grid th,
+.spreadsheet-preview-grid td {
+  border-right: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.spreadsheet-preview-grid td {
+  min-width: 64px;
+  max-width: 320px;
+  padding: 3px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.spreadsheet-preview-grid td.numeric {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.spreadsheet-preview-col-head,
+.spreadsheet-preview-row-head,
+.spreadsheet-preview-corner {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-weight: 500;
+  text-align: center;
+  user-select: none;
+}
+
+.spreadsheet-preview-col-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 3px 6px;
+}
+
+.spreadsheet-preview-row-head {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 36px;
+  padding: 3px 6px;
+}
+
+.spreadsheet-preview-corner {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 3;
+}
+
+.spreadsheet-preview-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  overflow-x: auto;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.spreadsheet-preview-tab {
+  flex: 0 0 auto;
+  max-width: 200px;
+  padding: 3px 10px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spreadsheet-preview-tab:hover {
+  color: var(--text-primary);
+}
+
+.spreadsheet-preview-tab.active {
+  border-color: var(--border-color);
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+}
+
+.spreadsheet-preview-tab.hidden-sheet {
+  font-style: italic;
+  opacity: 0.7;
+}
+
+.spreadsheet-preview-tabs-note {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
