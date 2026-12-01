@@ -519,15 +519,18 @@ async function main() {
       await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
       'project home missing',
     )
-    assert((await bar.locator('button').count()) === 13, 'navigation entries changed')
+    assert((await bar.locator('button').count()) === 16, 'navigation entries changed')
     assert(
       JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
-        JSON.stringify(['工作', '全部工具']),
+        JSON.stringify(['工作', '工作模式', '全部工具']),
       'visible group headings missing',
     )
     const labels = [
       '文件',
       '会话',
+      '短工作',
+      '长期任务',
+      'Owner ↗',
       '工具',
       '产品造型',
       '零件',
