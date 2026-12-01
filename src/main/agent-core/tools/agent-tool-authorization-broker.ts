@@ -5,6 +5,7 @@ import type {
   ToolExecutionPolicy,
 } from './types.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
+import { workTaskDenialFor } from './work-task-write-policy.js'
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
@@ -190,6 +191,15 @@ export class AgentToolAuthorizationBroker {
       }
     }
 
+    // 短工作（ADR 0035）：只允许写任务的可写资源，任何权限模式都不能放宽。
+    const workTaskDenial = workTaskDenialFor(
+      request.context,
+      request.toolName,
+      request.params,
+      request.annotations,
+    )
+    if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
+
     if (request.context.scheduledTaskPolicy) {
       return request.annotations.readOnlyHint && !request.annotations.destructiveHint
         ? { behavior: 'allow' }
@@ -280,6 +290,9 @@ export class AgentToolAuthorizationBroker {
   ): Promise<ToolAuthorizationResult> {
     const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
     if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
+
+    const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
+    if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
 
     if (request.toolName.startsWith('mcp__cclink_studio__')) {
       // Studio 内部 MCP 在 loopback ToolHost 执行前再次经过 authorizeInternalTool。

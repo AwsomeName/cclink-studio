@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>主栏上下分区</title>
+<style>
+:root{--bg:#1e1f22;--bg2:#25262a;--bg3:#2b2d31;--line:#3a3c42;--tx:#e6e6e6;--tx2:#a3a6ad;--tx3:#787b82;--ac:#4c8dff;--ok:#3fb27f;--warn:#e0a526;--err:#e5534b;--short:#6ea8ff;--owner:#f0a35e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+.app{width:1440px;height:900px;display:grid;grid-template-rows:38px 1fr 26px;overflow:hidden}
+.top{display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.proj{padding:4px 12px;border-radius:6px;color:var(--tx2)}.proj.on{background:var(--bg3);color:var(--tx);border:1px solid var(--ac)}
+.sp{flex:1}.muted{color:var(--tx2)}.dim{color:var(--tx3)}
+.main{display:flex;min-height:0}
+.nav{width:52px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.ni{width:40px;padding:8px 0;text-align:center;border-radius:6px;color:var(--tx2)}.ni.on{background:var(--bg3);color:var(--tx);box-shadow:inset 3px 0 0 var(--short)}
+.sepl{width:28px;height:1px;background:var(--line);margin:6px 0}
+.panel{width:250px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.ph{display:flex;align-items:center;gap:6px;padding:8px 10px 8px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:12px;color:var(--short)}
+.ib{width:22px;text-align:center;color:var(--tx2);font-weight:400}
+.r{display:flex;align-items:center;gap:6px;height:26px;padding-right:10px;color:var(--tx2);white-space:nowrap}.r.sel{background:rgba(76,141,255,.18);color:var(--tx)}
+.r .tw{width:12px;color:var(--tx3);font-size:10px;text-align:center}.r .meta{margin-left:auto;font-size:11px;color:var(--tx3)}
+.ext{font-size:10px;color:var(--tx3);margin-left:2px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}.dot.run{background:var(--ac)}.dot.wait{background:var(--warn)}.dot.ok{background:var(--ok)}.dot.err{background:var(--err)}.dot.draft{border:1px solid var(--tx3)}
+.center{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.tabs{display:flex;height:34px;background:var(--bg2);border-bottom:1px solid var(--line);flex-shrink:0}
+.tab{display:flex;align-items:center;gap:6px;padding:0 14px;border-right:1px solid var(--line);color:var(--tx2);white-space:nowrap}.tab.on{background:var(--bg);color:var(--tx);box-shadow:inset 0 2px 0 var(--ac)}
+.bar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--bg2);flex-shrink:0}
+.viz{flex:1;position:relative;background:#18191c;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.split{height:6px;background:var(--bg2);border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;justify-content:center;align-items:center;flex-shrink:0}.split::after{content:'';width:40px;height:2px;border-radius:1px;background:var(--tx3)}
+.lower{height:340px;flex-shrink:0;display:flex;flex-direction:column;background:var(--bg)}
+.ltabs{display:flex;align-items:center;height:32px;border-bottom:1px solid var(--line);padding:0 8px;gap:2px;flex-shrink:0}
+.lt{padding:4px 10px;border-radius:5px;color:var(--tx2);font-size:12px}.lt.on{background:var(--bg3);color:var(--tx)}
+.lbody{flex:1;display:grid;grid-template-columns:1.25fr 1fr;gap:0;min-height:0}
+.col{padding:10px 14px;overflow:hidden}.col+.col{border-left:1px solid var(--line)}
+.ch{font-size:11px;color:var(--tx3);margin-bottom:6px;display:flex;align-items:center}
+.step{display:flex;align-items:flex-start;gap:8px;padding:2px 0;line-height:1.35}
+.si{width:18px;height:18px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;font-size:11px;margin-top:1px}
+.si.ok{background:rgba(63,178,127,.2);color:var(--ok)}.si.run{background:rgba(76,141,255,.25);color:var(--ac)}.si.wait{background:rgba(224,165,38,.2);color:var(--warn)}.si.todo{border:1px solid var(--line);color:var(--tx3)}.si.err{background:rgba(229,83,75,.2);color:var(--err)}
+.st b{font-weight:500}.st .d{font-size:12px;color:var(--tx3)}
+.kv{display:grid;grid-template-columns:90px 1fr;row-gap:5px;font-size:12px}.kv .k{color:var(--tx3)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}
+.btn{display:inline-block;padding:4px 11px;border:1px solid var(--line);border-radius:6px;color:var(--tx);font-size:12px}.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+.agent{width:300px;flex-shrink:0;background:var(--bg2);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.agent-h{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600;color:var(--short)}
+.ctx{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-weight:400}.ctx span{padding:1px 8px;border:1px solid var(--line);border-radius:10px;font-size:11px;color:var(--tx2)}
+.msgs{flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.m{padding:8px 10px;border-radius:8px;background:var(--bg3)}.m.me{align-self:flex-end;background:rgba(76,141,255,.18)}
+.input{margin:10px 14px 12px;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--tx3);height:56px}
+.status{display:flex;align-items:center;gap:16px;padding:0 12px;background:#2f6fe4;color:#fff;font-size:12px}
+.callout{position:absolute;background:#ffd84d;color:#1e1f22;font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.4);z-index:5;white-space:nowrap}
+.callout::before{content:attr(data-n);display:inline-flex;width:16px;height:16px;border-radius:50%;background:#1e1f22;color:#ffd84d;align-items:center;justify-content:center;margin-right:6px;font-size:11px}
+.chip{display:inline-flex;padding:1px 8px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--tx2);margin:0 4px 4px 0}
+.ovl{position:absolute;background:rgba(30,31,34,.88);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+<script>
+const s = new URLSearchParams(location.search).get('screen') || 'part'
+const topBar = `<div class="top"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">眼镜研发</span><span class="proj">＋</span><span class="sp"></span><span class="proj" style="border:1px solid rgba(240,163,94,.6);color:var(--owner)">◆ Owner</span><span class="muted" style="margin-left:10px">设置</span></div>`
+const status = `<div class="status"><span>本地 · 眼镜研发</span><span>● 进行中 1 · 等你确认 1</span><span class="sp"></span><span>CCLink Studio</span></div>`
+const nav = `<div class="nav"><div class="ni">⌂</div><div class="ni">▣</div><div class="sepl"></div><div class="ni on">◇</div><div class="ni">◎</div><div class="ni">◆</div><div class="sepl"></div><div class="ni">▤</div><div class="ni">◷</div><span class="sp"></span><div class="ni">⚙</div></div>`
+const r = (lv, tw, fi, name, meta='', cls='') => `<div class="r ${cls}" style="padding-left:${10+lv*14}px"><span class="tw">${tw}</span><span>${fi}</span><span>${name}</span>${meta?`<span class="meta">${meta}</span>`:''}</div>`
+const tree = (sel) => `<div class="panel"><div class="ph">短工作<span class="sp"></span><span class="ib">＋</span><span class="ib">⊞</span><span class="ib">⊟</span></div><div style="padding:4px 0">
+ ${r(0,'▾','▭','结构设计')}${r(1,'▸','<span class="dot wait"></span>','底座右边加宽 5 mm<span class="ext">.wkmd</span>','',sel==='part'?'sel':'')}
+ ${r(0,'▾','▭','电路')}${r(1,'▸','<span class="dot run"></span>','检查主板生产资料<span class="ext">.wkmd</span>','',sel==='pcb'?'sel':'')}
+ ${r(0,'▾','▭','运营')}${r(1,'▸','<span class="dot wait"></span>','知乎发布 · 样机评测<span class="ext">.wkmd</span>','',sel==='pub'?'sel':'')}${r(1,'▸','<span class="dot run"></span>','样机 30 秒介绍视频<span class="ext">.wkmd</span>','',sel==='video'?'sel':'')}
+ </div></div>`
+const step = (cls, ic, t, d='') => `<div class="step"><span class="si ${cls}">${ic}</span><div class="st"><b>${t}</b>${d?`<div class="d">${d}</div>`:''}</div></div>`
+const lower = (tabsOn, left, right) => `<div class="split"></div><div class="lower"><div class="ltabs">${['进度','详情','记录','原文'].map(t=>`<span class="lt ${t===tabsOn?'on':''}">${t}</span>`).join('')}<span class="sp"></span><span class="dim" style="font-size:12px">⌃\` 收起</span></div><div class="lbody"><div class="col">${left}</div><div class="col">${right}</div></div></div>`
+const agent = (title, ctx, msg) => `<div class="agent"><div class="agent-h">◇ ${title}<div class="ctx">${ctx.map(c=>`<span>${c}</span>`).join('')}</div></div><div class="msgs">${msg}</div><div class="input">接着说…</div></div>`
+
+function part(){
+  return `${topBar}<div class="main">${nav}${tree('part')}
+<div class="center"><div class="tabs"><div class="tab on">◇ 底座 · 3D</div><div class="tab">尺寸图.pdf</div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);border-right:none">版面：3D ▾</div></div>
+<div class="bar"><span class="muted">选中：角 3</span><span class="sp"></span><span class="btn">锁住这条边</span><span class="btn">移动这个角…</span><span class="btn">与上一次对比</span></div>
+<div class="viz"><svg width="520" height="300" viewBox="0 0 460 260"><g stroke="#2c2f35">${Array.from({length:12},(_,i)=>`<line x1="${i*40}" y1="260" x2="${230+(i-6)*12}" y2="120"/>`).join('')}</g>
+ <polygon points="110,190 350,190 330,90 150,75" fill="#7aa6c8"/><polygon points="150,75 330,90 340,60 165,46" fill="#9cc0dc"/><polygon points="330,90 350,190 362,162 340,60" fill="#5e8bae"/>
+ <polygon points="330,90 350,190 370,190 352,90" fill="none" stroke="#3fb27f" stroke-dasharray="4 3"/><line x1="110" y1="190" x2="350" y2="190" stroke="#e0a526" stroke-width="4"/><circle cx="330" cy="90" r="6" fill="none" stroke="#4c8dff" stroke-width="3"/></svg>
+ <div class="ovl" style="left:14px;top:12px">60 × 40 × 20 mm → <b>65</b> × 40 × 20 mm</div>
+ <div class="callout" data-n="1" style="right:14px;top:12px">上半部分：可视化（3D、点选、对比）</div></div>
+${lower('进度',
+ `<div class="ch">进度</div>${step('ok','✓','开始','16:20 · Agent：结构设计')}${step('ok','✓','生成新外形','16:24 · Blender 后台')}${step('ok','✓','核验','锁定面偏差 0.0003 mm ≤ 0.001 · 右边 +5.00 mm')}${step('wait','!','等你确认','在上面 3D 里看一下效果')}${step('todo','','提交到 Git','只提交 结构设计/底座/ 和这份 .wkmd')}
+  <div style="margin-top:8px;display:flex;gap:8px"><span class="btn pri">确认并提交</span><span class="btn">再改改</span><span class="btn">放弃这次结果</span></div>`,
+ `<div class="ch">核验结果</div><div class="kv"><span class="k">锁定的底边</span><span class="ok">偏差 0.0003 mm ✓</span><span class="k">右边宽度</span><span class="ok">+5.00 mm ✓</span><span class="k">实体有效</span><span class="ok">是 ✓</span><span class="k">体积</span><span>48.0 → 52.0 cm³</span></div>
+  <div class="ch" style="margin-top:10px">这一步的要求</div><span class="chip">🔒 底边不动</span><span class="chip">完成：右边 +5 mm</span><span class="chip">可改：结构设计/底座/</span>`)}
+<div class="callout" data-n="2" style="right:110px;bottom:313px">下半部分：进度、核验、要求；分隔条可拖动，可收起</div>
+</div>
+${agent('这件短工作的 Agent',['底座右边加宽 5 mm.wkmd'],'<div class="m">已生成并核验通过，请看上面的 3D，没问题就点下面的「确认并提交」。</div>')}
+</div>${status}`
+}
+
+function pcb(){
+  const dots=[]; for(let i=0;i<14;i++)dots.push(`<circle cx="${190+i*14}" cy="236" r="3" fill="#c9a227"/>`)
+  return `${topBar}<div class="main">${nav}${tree('pcb')}
+<div class="center"><div class="tabs"><div class="tab on">▦ 主板 · 板层</div><div class="tab">原理图 power_audio</div><div class="tab">BOM.xlsx</div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);border-right:none">版面：板层 ▾</div></div>
+<div class="bar"><span class="chip" style="border-color:#c0392b;color:#e57368">顶层铜</span><span class="chip">底层铜</span><span class="chip" style="border-color:#3fb27f;color:#3fb27f">丝印</span><span class="chip">外形</span><span class="sp"></span><span class="muted">选中：U9</span></div>
+<div class="viz"><svg width="620" height="300" viewBox="0 0 620 300">
+ <rect x="80" y="30" width="460" height="230" rx="14" fill="#123528" stroke="#3fb27f"/>
+ <g stroke="#c0392b" stroke-width="2" fill="none"><path d="M150 90 H300 V150"/><path d="M330 120 H470"/><path d="M220 180 V220 H420"/><path d="M380 70 V200"/></g>
+ <rect x="280" y="140" width="56" height="44" fill="#222" stroke="#4c8dff" stroke-width="3"/><text x="292" y="167" fill="#ddd" font-size="12">U9</text>
+ <rect x="130" y="70" width="40" height="34" fill="#222"/><text x="138" y="92" fill="#aaa" font-size="11">U5</text>
+ <rect x="440" y="100" width="70" height="40" fill="#222"/><text x="455" y="124" fill="#aaa" font-size="11">J9</text>
+ <rect x="360" y="200" width="20" height="12" fill="#e5534b"/>${dots.join('')}</svg>
+ <div class="ovl" style="right:14px;top:12px;max-width:240px"><b>U9 · CS4344</b><br>把数字声音变成左右声道模拟信号</div>
+ <div class="callout" data-n="1" style="left:14px;top:12px">上半部分：板层可视化，点选器件</div></div>
+${lower('进度',
+ `<div class="ch">检查进度</div>${step('ok','✓','识别资料','Gerber 9 层 · BOM 86 行 · 坐标 84 行')}${step('ok','✓','Gerber 外形与层','外形闭合，层完整')}${step('err','×','BOM ↔ 坐标','缺 2 项：C83、R49 在 BOM 中没有坐标')}${step('run','…','板侧与版次核对','正在比对 左/右眼 FPC')}${step('todo','','生成检查报告','')}`,
+ `<div class="ch">选中：U9</div><div class="kv"><span class="k">型号</span><span>CS4344</span><span class="k">封装</span><span>TSSOP-10</span><span class="k">BOM</span><span class="ok">第 41 行 ✓</span><span class="k">坐标</span><span class="ok">(42.1, 18.6) 顶层 ✓</span><span class="k">相关网络</span><span>AOUTL → C83 → R49</span></div>
+  <div class="ch" style="margin-top:10px">问题</div><div class="err" style="font-size:12px">● C83、R49 缺坐标（红点处）</div>`)}
+<div class="callout" data-n="2" style="right:110px;bottom:313px">下半部分：检查进度 + 选中器件的信息，上下联动</div>
+</div>
+${agent('这件短工作的 Agent',['检查主板生产资料.wkmd','只读：电路/主板/'],'<div class="m">BOM 和坐标对不上 2 项：C83、R49。这两个都在 U9 的左声道输出上，我已在板上标红。要我起草一份缺失清单吗？</div>')}
+</div>${status}`
+}
+
+function pub(){
+  return `${topBar}<div class="main">${nav}${tree('pub')}
+<div class="center"><div class="tabs"><div class="tab on">🌐 知乎 · 编辑器</div><div class="tab">样机评测.md</div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);border-right:none">版面：网页 ▾</div></div>
+<div class="bar"><span class="muted">账号：知乎 · 研发小号 ✓</span><span class="sp"></span><span class="btn">接管浏览器</span><span class="btn">打开公开页面</span></div>
+<div class="viz" style="align-items:flex-start;padding:16px"><div style="width:640px;background:#fff;color:#222;border-radius:8px;padding:16px 22px;height:250px;overflow:hidden">
+ <div style="font-size:12px;color:#888;border-bottom:1px solid #eee;padding-bottom:6px">zhuanlan.zhihu.com/write</div>
+ <div style="font-size:20px;font-weight:700;margin:12px 0 6px">AI 眼镜样机评测：第一周的 5 个发现</div>
+ <div style="font-size:13px;line-height:1.8;color:#444">这一周我们把样机戴了 40 小时……<br><div style="width:220px;height:80px;background:#d9e4ef;margin:8px 0;display:flex;align-items:center;justify-content:center;color:#678">图 1 · 镜腿特写</div>续航方面……</div></div>
+ <div class="callout" data-n="1" style="right:14px;top:12px">上半部分：投稿网页，实时可见、可接管</div></div>
+${lower('进度',
+ `<div class="ch">发布执行计划（由网页事务服务驱动）</div>${step('ok','✓','账号与原稿核验','知乎 · 研发小号已登录；原稿 样机评测.md')}${step('ok','✓','正文与图片','6 张图上传完成')}${step('ok','✓','平台字段','话题：智能眼镜、可穿戴；封面已选')}${step('ok','✓','保存草稿','草稿链接已记录')}${step('wait','!','提交发布','需要你确认：这是公开发布')}${step('todo','','结果核验','发布后打开公开页面核对')}`,
+ `<div class="ch">这一步</div><div class="kv"><span class="k">执行者</span><span>Agent（浏览器）</span><span class="k">进入条件</span><span>草稿已保存 ✓</span><span class="k">等待原因</span><span class="warn">公开发布需要你确认</span><span class="k">完成证据</span><span>公开页面地址 + 截图</span></div>
+  <div style="margin-top:10px;display:flex;gap:8px"><span class="btn pri">确认发布</span><span class="btn">先不发</span></div>`)}
+<div class="callout" data-n="2" style="right:110px;bottom:313px">下半部分：执行计划的小步骤，状态来自真实事件</div>
+</div>
+${agent('这件短工作的 Agent',['知乎发布 · 样机评测.wkmd','账号：研发小号'],'<div class="m">草稿已保存，上面是编辑器里的实际样子。点「确认发布」后我会提交，并打开公开页面核对。</div>')}
+</div>${status}`
+}
+
+function video(){
+  const clips=['开场 · 戴上眼镜','续航 40 h','镜腿特写','口播收尾'].map((t,i)=>`<div style="flex:${[3,4,3,2][i]};height:34px;background:${['#3a5f8f','#4b6f9f','#5a7caa','#36507a'][i]};border-radius:4px;margin-right:3px;font-size:11px;padding:3px 6px;color:#dde">${t}</div>`).join('')
+  return `${topBar}<div class="main">${nav}${tree('video')}
+<div class="center"><div class="tabs"><div class="tab on">▶ 预览</div><div class="tab">口播稿.md</div><div class="tab">素材/</div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);border-right:none">版面：剪辑 ▾</div></div>
+<div class="bar"><span class="muted">00:12 / 00:30</span><span class="sp"></span><span class="btn">▶ 播放</span><span class="btn">重新渲染</span></div>
+<div class="viz" style="flex-direction:column;gap:10px;padding:12px">
+ <div style="width:440px;height:200px;background:linear-gradient(135deg,#2b3a4d,#1b2430);border-radius:6px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:12px;color:#fff;font-size:14px">「这副眼镜，一次充电能用 40 小时」</div>
+ <div style="width:92%;display:flex">${clips}</div>
+ <div style="width:92%;height:16px;background:#2b2d31;border-radius:3px;font-size:10px;color:#9a9;padding-left:6px">口播 ▁▂▃▅▃▂▁▂▃▅▆▅▃▂ 字幕 ✓</div>
+ <div class="callout" data-n="1" style="right:14px;top:12px">上半部分：视频预览 + 时间线</div></div>
+${lower('进度',
+ `<div class="ch">进度</div>${step('ok','✓','选素材','12 段实拍，挑出 4 段')}${step('ok','✓','口播与字幕','口播 28 秒，字幕已对齐')}${step('run','…','渲染 MP4','62% · 预计 40 秒')}${step('todo','','你确认成片','')}${step('todo','','保存到 输出/','')}`,
+ `<div class="ch">成片信息</div><div class="kv"><span class="k">时长</span><span>30 秒</span><span class="k">分辨率</span><span>1080 × 1920</span><span class="k">口播</span><span>本机 Kokoro 配音</span><span class="k">素材授权</span><span class="ok">全部自有 ✓</span></div>`)}
+<div class="callout" data-n="2" style="right:110px;bottom:313px">下半部分：渲染进度和成片信息</div>
+</div>
+${agent('这件短工作的 Agent',['样机 30 秒介绍视频.wkmd','可改：运营/视频/'],'<div class="m">正在渲染。渲染完会在上面自动播放，你看完点确认。</div>')}
+</div>${status}`
+}
+const map={part,pcb,pub,video}
+document.getElementById('app').innerHTML=(map[s]||part)()
+</script>
+</body>
+</html>

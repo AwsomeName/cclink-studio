@@ -1,0 +1,102 @@
+import { z } from 'zod'
+import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
+import { workTaskIpc } from './work-task'
+import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
+import { workTaskModes, workTaskResourcePath } from '../work-task/work-task-file'
+
+function bind<Args extends unknown[], Result>(
+  definition: IpcInvokeDefinition<Args, Result>,
+  parseArgs: (args: unknown[]) => Args,
+) {
+  return bindIpcParser(
+    definition,
+    parseArgs,
+    async () => ({ success: false, error: '短工作参数无效' }) as Result,
+  )
+}
+
+function one<T>(args: unknown[], schema: z.ZodType<T>): [T] {
+  if (args.length !== 1) throw new Error('短工作 IPC 需要且仅需要一个参数')
+  return ipcArgs(schema.parse(args[0]))
+}
+
+const taskPath = absolutePathSchema.refine((path) => /\.work\.md$/i.test(path), {
+  message: '不是短工作文件',
+})
+const hash = z.string().regex(/^[a-f0-9]{64}$/i)
+const resources = z
+  .array(z.strictObject({ path: workTaskResourcePath, access: z.enum(['read', 'write']) }))
+  .max(50)
+const requirements = z
+  .array(
+    z.strictObject({
+      lock: z.string().max(300).optional(),
+      tolerance_mm: z.number().nonnegative().max(1000).optional(),
+      done_when: z.string().max(300).optional(),
+      note: z.string().max(300).optional(),
+    }),
+  )
+  .max(50)
+const onFinish = z.enum(['confirm-then-commit', 'auto-commit'])
+
+export const workTaskIpcContracts = {
+  list: bind(workTaskIpc.list, (args) => {
+    if (args.length !== 0) throw new Error('不接受参数')
+    return [] as []
+  }),
+  read: bind(workTaskIpc.read, (args) => one(args, z.strictObject({ path: taskPath }))),
+  create: bind(workTaskIpc.create, (args) =>
+    one(
+      args,
+      z.strictObject({
+        folder: z.string().max(1024).optional(),
+        title: z.string().trim().min(1).max(120),
+        goal: z.string().max(20_000),
+        mode: z.enum(workTaskModes),
+        resources,
+        requirements: requirements.optional(),
+        onFinish: onFinish.optional(),
+      }),
+    ),
+  ),
+  updateGoal: bind(workTaskIpc.updateGoal, (args) =>
+    one(args, z.strictObject({ path: taskPath, expectedHash: hash, goal: z.string().max(20_000) })),
+  ),
+  updateProperties: bind(workTaskIpc.updateProperties, (args) =>
+    one(
+      args,
+      z.strictObject({
+        path: taskPath,
+        expectedHash: hash,
+        patch: z.strictObject({
+          title: z.string().trim().min(1).max(120).optional(),
+          mode: z.enum(workTaskModes).optional(),
+          resources: resources.optional(),
+          requirements: requirements.optional(),
+          on_finish: onFinish.optional(),
+        }),
+      }),
+    ),
+  ),
+  transition: bind(workTaskIpc.transition, (args) =>
+    one(
+      args,
+      z.strictObject({
+        path: taskPath,
+        to: z.enum(['dropped']),
+        reason: z.string().max(300),
+      }),
+    ),
+  ),
+  complete: bind(workTaskIpc.complete, (args) => one(args, z.strictObject({ path: taskPath }))),
+  getSession: bind(workTaskIpc.getSession, (args) => one(args, z.strictObject({ path: taskPath }))),
+  bindSession: bind(workTaskIpc.bindSession, (args) =>
+    one(
+      args,
+      z.strictObject({
+        path: taskPath,
+        conversationId: boundedIdentifierSchema(),
+      }),
+    ),
+  ),
+} as const

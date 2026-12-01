@@ -1,4 +1,5 @@
 import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
+import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import {
   mountedDesktopTabs,
   useDesktopKeepAliveStore,
@@ -191,6 +192,7 @@ export function WorkbenchContent({
               />
             )}
             {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
+            {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}
             {activeTab.type === 'part' && (
               <PartView
                 key={activeTab.id}

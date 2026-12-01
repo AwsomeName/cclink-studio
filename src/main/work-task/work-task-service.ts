@@ -1,0 +1,296 @@
+import { randomUUID } from 'node:crypto'
+import { basename, dirname, join, relative, sep } from 'node:path'
+import {
+  WORK_TASK_FORMAT,
+  WORK_TASK_STATUS_LABEL,
+  appendWorkTaskRecord,
+  canTransitionWorkTask,
+  isWorkTaskPath,
+  newWorkTaskBody,
+  parseWorkTaskFile,
+  replaceWorkTaskGoal,
+  serializeWorkTask,
+  workTaskFileName,
+  workTaskProperties,
+  type WorkTaskDocument,
+  type WorkTaskMode,
+  type WorkTaskParseError,
+  type WorkTaskProperties,
+  type WorkTaskStatus,
+} from '../../shared/work-task/work-task-file'
+import type { FileService } from '../fs/file-service'
+
+export const DEFAULT_WORK_TASK_DIR = '任务/短工作'
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.cclink-studio', 'dist', 'out', 'build'])
+const MAX_DEPTH = 8
+const MAX_ENTRIES = 5000
+
+export interface WorkTaskSnapshot {
+  /** Absolute path of the .work.md file. */
+  path: string
+  /** Path relative to the project root, POSIX separators. */
+  relativePath: string
+  /** sha256 of the file text; pass it back to detect outside edits. */
+  hash: string
+  document: WorkTaskDocument | null
+  error: WorkTaskParseError | null
+}
+
+export interface WorkTaskListItem {
+  path: string
+  relativePath: string
+  title: string
+  status: WorkTaskStatus | null
+  mode: WorkTaskMode | null
+  id: string | null
+  error: string | null
+}
+
+export interface CreateWorkTaskInput {
+  root: string
+  /** Project-relative folder; defaults to 任务/短工作. */
+  folder?: string
+  title: string
+  goal: string
+  mode: WorkTaskMode
+  resources: WorkTaskProperties['resources']
+  requirements?: WorkTaskProperties['requirements']
+  onFinish?: WorkTaskProperties['on_finish']
+}
+
+export class WorkTaskConflictError extends Error {
+  constructor() {
+    super('任务文件已在外部变化，请刷新后再操作')
+  }
+}
+
+function toPosix(path: string): string {
+  return path.split(sep).join('/')
+}
+
+function timestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Local ISO time with offset, e.g. 2026-11-30T16:20:00+08:00. */
+function isoWithOffset(date: Date): string {
+  const pad = (n: number) => String(Math.abs(n)).padStart(2, '0')
+  const offset = -date.getTimezoneOffset()
+  const sign = offset >= 0 ? '+' : '-'
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` +
+    `${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`
+  )
+}
+
+/**
+ * The single owner of short-work (短工作) definitions and status (ADR 0035). Everything it
+ * knows is read from the .work.md files; it keeps no cache, so outside edits are always seen.
+ */
+export class WorkTaskService {
+  constructor(
+    private readonly files: FileService,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async read(path: string, root: string): Promise<WorkTaskSnapshot> {
+    if (!isWorkTaskPath(path)) throw new Error('不是短工作文件（.work.md）')
+    const text = await this.files.readTextDocument(path)
+    const parsed = parseWorkTaskFile(text.content)
+    return {
+      path: text.path,
+      relativePath: toPosix(relative(root, text.path)),
+      hash: text.hash,
+      document: parsed.ok ? parsed.document : null,
+      error: parsed.ok ? null : parsed.error,
+    }
+  }
+
+  /** Every .work.md under the project, bounded and skipping build/VCS folders. */
+  async list(root: string): Promise<WorkTaskListItem[]> {
+    const found: string[] = []
+    let visited = 0
+    const walk = async (dir: string, depth: number): Promise<void> => {
+      if (depth > MAX_DEPTH || visited > MAX_ENTRIES) return
+      const entries = await this.files.readDir(dir).catch(() => [])
+      for (const entry of entries) {
+        visited++
+        if (visited > MAX_ENTRIES) return
+        if (entry.type === 'directory') {
+          if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.') || entry.symbolicLink)
+            continue
+          await walk(entry.path, depth + 1)
+        } else if (isWorkTaskPath(entry.name)) {
+          found.push(entry.path)
+        }
+      }
+    }
+    await walk(root, 0)
+    const items: WorkTaskListItem[] = []
+    for (const path of found.sort()) {
+      const snapshot = await this.read(path, root).catch((error: unknown) => ({
+        path,
+        relativePath: toPosix(relative(root, path)),
+        hash: '',
+        document: null,
+        error: { line: null, message: error instanceof Error ? error.message : String(error) },
+      }))
+      const properties = snapshot.document?.properties
+      items.push({
+        path: snapshot.path,
+        relativePath: snapshot.relativePath,
+        title: properties?.title ?? basename(path).replace(/\.work\.md$/i, ''),
+        status: properties?.status ?? null,
+        mode: properties?.mode ?? null,
+        id: properties?.id ?? null,
+        error: snapshot.error?.message ?? null,
+      })
+    }
+    return items
+  }
+
+  private async save(path: string, content: string, expectedHash: string): Promise<void> {
+    const result = await this.files.saveTextDocument({ filePath: path, content, expectedHash })
+    if (result.status === 'conflict') throw new WorkTaskConflictError()
+  }
+
+  private async load(
+    path: string,
+    root: string,
+    expectedHash?: string,
+  ): Promise<WorkTaskSnapshot & { document: WorkTaskDocument }> {
+    const snapshot = await this.read(path, root)
+    if (expectedHash !== undefined && snapshot.hash !== expectedHash)
+      throw new WorkTaskConflictError()
+    if (!snapshot.document)
+      throw new Error(
+        `任务文件格式有误${snapshot.error?.line ? `（第 ${snapshot.error.line} 行）` : ''}：` +
+          (snapshot.error?.message ?? '无法读取') +
+          '。请先修正，Studio 不会覆盖它。',
+      )
+    return snapshot as WorkTaskSnapshot & { document: WorkTaskDocument }
+  }
+
+  async create(input: CreateWorkTaskInput): Promise<WorkTaskSnapshot> {
+    const folderRel = (input.folder ?? DEFAULT_WORK_TASK_DIR).replace(/^\/+|\/+$/g, '')
+    if (folderRel.split('/').some((part) => part === '..'))
+      throw new Error('任务文件夹必须在项目内')
+    const folder = folderRel ? join(input.root, ...folderRel.split('/')) : input.root
+    const now = this.now()
+    const properties = workTaskProperties.parse({
+      cclink: WORK_TASK_FORMAT,
+      id: randomUUID(),
+      title: input.title,
+      status: 'draft',
+      mode: input.mode,
+      resources: input.resources,
+      requirements: input.requirements ?? [],
+      on_finish: input.onFinish ?? 'confirm-then-commit',
+      created: isoWithOffset(now),
+    } satisfies Record<string, unknown>)
+    const body = appendWorkTaskRecord(newWorkTaskBody(input.goal), `${timestamp(now)} 新建`)
+    await this.files.mkdir(folder)
+    const base = workTaskFileName(properties.title)
+    let path = join(folder, base)
+    for (let n = 2; await this.exists(path); n++) {
+      path = join(folder, base.replace(/\.work\.md$/i, ` ${n}.work.md`))
+      if (n > 999) throw new Error('同名任务太多，请换一个标题')
+    }
+    const result = await this.files.saveTextDocument({
+      filePath: path,
+      content: serializeWorkTask(properties, body),
+      expectedHash: undefined,
+    })
+    if (result.status !== 'saved') throw new Error('任务文件写入失败')
+    return this.read(path, input.root)
+  }
+
+  private async exists(path: string): Promise<boolean> {
+    try {
+      await this.files.stat(path)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Changes editable properties. Status is never edited here; use transition(). */
+  async updateProperties(
+    path: string,
+    root: string,
+    expectedHash: string,
+    patch: Partial<
+      Pick<WorkTaskProperties, 'title' | 'mode' | 'resources' | 'requirements' | 'on_finish'>
+    >,
+  ): Promise<WorkTaskSnapshot> {
+    const current = await this.load(path, root, expectedHash)
+    const next = workTaskProperties.parse({ ...current.document.properties, ...patch })
+    await this.save(path, serializeWorkTask(next, current.document.body), current.hash)
+    return this.read(path, root)
+  }
+
+  async updateGoal(
+    path: string,
+    root: string,
+    expectedHash: string,
+    goal: string,
+  ): Promise<WorkTaskSnapshot> {
+    const current = await this.load(path, root, expectedHash)
+    const body = replaceWorkTaskGoal(current.document.body, goal)
+    await this.save(path, serializeWorkTask(current.document.properties, body), current.hash)
+    return this.read(path, root)
+  }
+
+  async appendRecord(path: string, root: string, text: string): Promise<WorkTaskSnapshot> {
+    const current = await this.load(path, root)
+    const body = appendWorkTaskRecord(current.document.body, `${timestamp(this.now())} ${text}`)
+    await this.save(path, serializeWorkTask(current.document.properties, body), current.hash)
+    return this.read(path, root)
+  }
+
+  /**
+   * Moves the status forward and records why. Callers pass the real event that caused it
+   * (a run started, a check passed, the user confirmed); illegal moves are refused.
+   */
+  async transition(
+    path: string,
+    root: string,
+    to: WorkTaskStatus,
+    reason: string,
+  ): Promise<WorkTaskSnapshot> {
+    const current = await this.load(path, root)
+    const from = current.document.properties.status
+    if (from === to) return current
+    if (!canTransitionWorkTask(from, to))
+      throw new Error(
+        `不能从「${WORK_TASK_STATUS_LABEL[from]}」变成「${WORK_TASK_STATUS_LABEL[to]}」`,
+      )
+    const now = this.now()
+    const properties: WorkTaskProperties = {
+      ...current.document.properties,
+      status: to,
+      ...(to === 'done' || to === 'dropped' ? { finished: isoWithOffset(now) } : {}),
+    }
+    const body = appendWorkTaskRecord(
+      current.document.body,
+      `${timestamp(now)} ${WORK_TASK_STATUS_LABEL[to]}${reason ? ' · ' + reason : ''}`,
+    )
+    await this.save(path, serializeWorkTask(properties, body), current.hash)
+    return this.read(path, root)
+  }
+
+  /** Absolute paths the task may write: its write resources plus the task file itself. */
+  writablePaths(snapshot: WorkTaskSnapshot, root: string): string[] {
+    const resources = snapshot.document?.properties.resources ?? []
+    return [
+      snapshot.path,
+      ...resources.filter((r) => r.access === 'write').map((r) => join(root, ...r.path.split('/'))),
+    ]
+  }
+
+  folderOf(snapshot: WorkTaskSnapshot): string {
+    return dirname(snapshot.path)
+  }
+}

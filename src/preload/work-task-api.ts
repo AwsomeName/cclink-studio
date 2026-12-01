@@ -1,0 +1,28 @@
+import {
+  parseWorkTaskChangedEvent,
+  workTaskIpc,
+  workTaskIpcEvents,
+  type WorkTaskApiContract,
+} from '../shared/ipc/work-task'
+import { ipcRenderer } from 'electron'
+import { invokeIpcContract } from './ipc-contract-client'
+
+export const workTaskApi: WorkTaskApiContract = {
+  list: () => invokeIpcContract(workTaskIpc.list),
+  read: (input) => invokeIpcContract(workTaskIpc.read, input),
+  create: (input) => invokeIpcContract(workTaskIpc.create, input),
+  updateGoal: (input) => invokeIpcContract(workTaskIpc.updateGoal, input),
+  updateProperties: (input) => invokeIpcContract(workTaskIpc.updateProperties, input),
+  transition: (input) => invokeIpcContract(workTaskIpc.transition, input),
+  complete: (input) => invokeIpcContract(workTaskIpc.complete, input),
+  getSession: (input) => invokeIpcContract(workTaskIpc.getSession, input),
+  bindSession: (input) => invokeIpcContract(workTaskIpc.bindSession, input),
+  onChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      const root = parseWorkTaskChangedEvent(value)
+      if (root) callback(root)
+    }
+    ipcRenderer.on(workTaskIpcEvents.changed, handler)
+    return () => ipcRenderer.removeListener(workTaskIpcEvents.changed, handler)
+  },
+}

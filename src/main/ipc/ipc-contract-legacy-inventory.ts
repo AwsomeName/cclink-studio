@@ -7,6 +7,7 @@ import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
+import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
 import { articlePublishingIpc } from '../../shared/article-publishing/article-publishing'
 import { gitIpc } from '../../shared/git/git-contract'
@@ -344,6 +345,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: techDailyIpc,
     handlerFiles: ['src/main/techdaily/techdaily-ipc.ts'],
     preloadFiles: ['src/preload/techdaily-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'WorkTask',
+    definitionFile: 'src/shared/ipc/work-task.ts',
+    definitionName: 'workTaskIpc',
+    definitions: workTaskIpc,
+    handlerFiles: ['src/main/work-task/work-task-ipc.ts'],
+    preloadFiles: ['src/preload/work-task-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'CompanyWorkspace',

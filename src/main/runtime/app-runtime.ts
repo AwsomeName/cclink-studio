@@ -139,6 +139,7 @@ export interface CclinkStudioRuntimeState {
   updateSnapshotUnsubscribe: (() => void) | null
   scheduledTaskService: ScheduledTaskService | null
   diaryChangeTracker: DiaryChangeTracker | null
+  workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
   mediaProjectService: MediaProjectService | null
   mediaAssetService: MediaAssetService | null
   videoGenerationService: VideoGenerationService | null
@@ -221,6 +222,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     updateSnapshotUnsubscribe: null,
     scheduledTaskService: null,
     diaryChangeTracker: null,
+    workTaskAgentBinding: null,
     mediaProjectService: null,
     mediaAssetService: null,
     videoGenerationService: null,

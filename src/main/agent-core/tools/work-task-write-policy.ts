@@ -1,0 +1,117 @@
+import { isAbsolute, relative, resolve } from 'node:path'
+import type { ToolAnnotations, ToolExecutionContext } from './types.js'
+
+/**
+ * Short work (短工作, ADR 0035) write boundary. A run bound to a task may only change the
+ * task's writable resources. This is a hard check inside the authorization broker, which every
+ * local backend (Claude Code PreToolUse, Codex approvals, Studio MCP) already goes through.
+ */
+export type WorkTaskRunPolicy = NonNullable<ToolExecutionContext['workTaskPolicy']>
+
+const PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath', 'path', 'paths']
+
+/** Native tools that change files by path. */
+const NATIVE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+/** Studio editor tools that change files by path. */
+const EDITOR_WRITE_TOOLS = new Set([
+  'editor_write',
+  'editor_append',
+  'editor_insert',
+  'editor_save',
+])
+/** Shell commands can write anywhere, so they are closed for bound runs. */
+const SHELL_TOOLS = new Set(['Bash', 'KillShell', 'android_shell'])
+const CODEX_FILE_CHANGE = 'Codex 文件修改'
+
+/**
+ * Tasks you dropped while a run was still going. A dropped task never reopens, so this only
+ * grows; it closes writes at once, before the run's cancellation lands.
+ */
+const closedTasks = new Set<string>()
+
+export function closeWorkTaskWrites(taskId: string): void {
+  closedTasks.add(taskId)
+}
+
+const READ_ONLY_NATIVE_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch'])
+
+function isReadOnlyNative(name: string): boolean {
+  return READ_ONLY_NATIVE_TOOLS.has(name)
+}
+
+function bareName(toolName: string): string {
+  const index = toolName.lastIndexOf('__')
+  return toolName.startsWith('mcp__') && index !== -1 ? toolName.slice(index + 2) : toolName
+}
+
+function pathsOf(params: Record<string, unknown>): string[] {
+  const found: string[] = []
+  for (const key of PATH_KEYS) {
+    const value = params[key]
+    for (const item of Array.isArray(value) ? value : [value])
+      if (typeof item === 'string' && item.trim()) found.push(item)
+  }
+  return found
+}
+
+function display(policy: WorkTaskRunPolicy, path: string): string {
+  const rel = relative(policy.workspaceRoot, path)
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split('\\').join('/') : path
+}
+
+function allowedList(policy: WorkTaskRunPolicy): string {
+  return policy.writableLabels.length > 0 ? policy.writableLabels.join('、') : '（没有可写资源）'
+}
+
+function outside(policy: WorkTaskRunPolicy, paths: string[]): string | null {
+  const writable = new Set(policy.writablePaths)
+  for (const path of paths) {
+    const absolute = isAbsolute(path) ? resolve(path) : resolve(policy.workspaceRoot, path)
+    if (!writable.has(absolute)) return absolute
+  }
+  return null
+}
+
+/** Returns a readable denial reason, or null when the call stays inside the task's boundary. */
+export function workTaskDenialFor(
+  context: ToolExecutionContext,
+  toolName: string,
+  params: Record<string, unknown>,
+  annotations?: ToolAnnotations,
+): string | null {
+  const policy = context.workTaskPolicy
+  if (!policy) return null
+  const name = bareName(toolName)
+  const prefix = `这件短工作「${policy.title}」只允许修改：${allowedList(policy)}。`
+  if (closedTasks.has(policy.taskId) && !(annotations?.readOnlyHint ?? isReadOnlyNative(name)))
+    return `这件短工作「${policy.title}」已放弃，Agent 不能再修改文件。`
+  if (SHELL_TOOLS.has(name))
+    return `${prefix}短工作运行中不能执行命令行（命令可能改动范围外的文件），请改用文件读写工具。`
+  if (name === CODEX_FILE_CHANGE) {
+    const changes = Array.isArray(params.changes) ? params.changes : []
+    // A patch may also move a file (kind.move_path): the destination must be writable too.
+    const paths = changes
+      .flatMap((change) => {
+        if (!change || typeof change !== 'object') return [null]
+        const { path, kind } = change as { path?: unknown; kind?: unknown }
+        const movePath =
+          kind && typeof kind === 'object' ? (kind as { move_path?: unknown }).move_path : null
+        return movePath === null || movePath === undefined ? [path] : [path, movePath]
+      })
+      .filter((path): path is string => typeof path === 'string')
+    if (paths.length < changes.length) return `${prefix}无法确认这次改动的文件，已拒绝。`
+    if (paths.length === 0) return `${prefix}无法确认这次改动的文件，已拒绝。`
+    const escaped = outside(policy, paths)
+    return escaped ? `${prefix}「${display(policy, escaped)}」不在可写资源里，已拒绝。` : null
+  }
+  if (NATIVE_WRITE_TOOLS.has(name) || EDITOR_WRITE_TOOLS.has(name)) {
+    const paths = pathsOf(params)
+    if (paths.length === 0) return `${prefix}无法确认要写的文件，已拒绝。`
+    const escaped = outside(policy, paths)
+    return escaped ? `${prefix}「${display(policy, escaped)}」不在可写资源里，已拒绝。` : null
+  }
+  // Any other Studio tool that changes state could write files outside the task. Reads stay open.
+  if (annotations && !annotations.readOnlyHint)
+    return `${prefix}工具 ${name} 会改动文件或状态，短工作运行中不可用。`
+  return null
+}

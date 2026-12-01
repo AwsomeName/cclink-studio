@@ -14,6 +14,8 @@ import type { CommandContext, ContextTarget } from '../context-target'
 import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { isWorkTaskPath } from '@shared/work-task/work-task-file'
+import { openNewWorkTaskForm, projectRelativePath } from '../../work-task/work-task-actions'
 import {
   attachMarkdownImages,
   describeMarkdownImageAttach,
@@ -190,6 +192,24 @@ export function createFileContextCommands(): Command[] {
       action: (context) => {
         const target = requireFileTarget(context)
         useTabStore.getState().openTab(buildHtmlTextTabDraft(target.path, target.name))
+      },
+    },
+    {
+      id: 'fileTree.startShortWork',
+      label: '对它开始短工作',
+      contextOnly: true,
+      category: '文件',
+      visible: (context) => {
+        const target = fileTarget(context)
+        return Boolean(target && target.fileType !== 'directory' && !isWorkTaskPath(target.path))
+      },
+      action: (context) => {
+        const target = requireFileTarget(context)
+        const relative = target.workspaceKey
+          ? projectRelativePath(target.workspaceKey, target.path)
+          : null
+        if (!relative) throw new Error('只能对当前项目里的文件开始短工作')
+        openNewWorkTaskForm([{ path: relative, access: 'write' }])
       },
     },
     {
@@ -553,6 +573,14 @@ export const fileMenuContributions: MenuContribution[] = [
     order: 20,
     commandId: 'fileTree.openHtmlAsText',
     icon: '</>',
+  },
+  {
+    id: 'file.start-short-work',
+    targetKinds: ['file'],
+    group: '30-edit',
+    order: 5,
+    commandId: 'fileTree.startShortWork',
+    icon: '◎',
   },
   {
     id: 'file.send',

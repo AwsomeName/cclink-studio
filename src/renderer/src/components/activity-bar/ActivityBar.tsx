@@ -43,6 +43,7 @@ import {
   ActivityWebAccountsIcon,
 } from './activity-bar-icons'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import {
@@ -125,6 +126,33 @@ export function ActivityBar(): React.ReactElement {
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
+  const [openWorkCount, setOpenWorkCount] = useState(0)
+
+  // 短工作件数（未完成的）；任务文件经 Studio 变化时刷新。
+  useEffect(() => {
+    setOpenWorkCount(0)
+    if (activeRef.kind !== 'local') return
+    let disposed = false
+    const refresh = (): void => {
+      void window.cclinkStudio.workTask
+        .list()
+        .then((result) => {
+          if (!disposed && result.success)
+            setOpenWorkCount(
+              result.data.filter((t) => t.status !== 'done' && t.status !== 'dropped').length,
+            )
+        })
+        .catch(() => undefined)
+    }
+    refresh()
+    const unsubscribe = window.cclinkStudio.workTask.onChanged((root) => {
+      if (root === activeRef.path) refresh()
+    })
+    return () => {
+      disposed = true
+      unsubscribe()
+    }
+  }, [activeRef])
 
   useEffect(() => {
     setScheduledRunCount(0)
@@ -368,6 +396,62 @@ export function ActivityBar(): React.ReactElement {
             (item) => item.id === 'files' || item.id === 'sessions',
           ),
         })}
+        {activeRef.kind === 'local' && (
+          <div className="activity-bar-group" role="group" aria-label="工作模式">
+            <div className="activity-bar-group-label" aria-hidden="true">
+              工作模式
+            </div>
+            <button
+              type="button"
+              className={`activity-bar-icon ${selectedItem === 'short-work' ? 'active' : ''}`}
+              onClick={() => handleClick('short-work')}
+              aria-label="短工作"
+              aria-pressed={selectedItem === 'short-work'}
+              title="短工作：一件具体的事，绑定项目里的文件"
+            >
+              <IconClipboard size={18} />
+              <span className="activity-bar-label" aria-hidden="true">
+                短工作
+              </span>
+              {openWorkCount > 0 && (
+                <span
+                  className="activity-bar-badge"
+                  role="status"
+                  aria-label={`${openWorkCount} 件未完成的短工作`}
+                >
+                  {openWorkCount > 99 ? '99+' : openWorkCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="activity-bar-icon"
+              disabled
+              aria-label="长期任务（即将推出）"
+              title="长期任务：定时任务 + Agent，即将推出"
+            >
+              <IconClock size={18} />
+              <span className="activity-bar-label" aria-hidden="true">
+                长期任务
+              </span>
+            </button>
+            <button
+              type="button"
+              className="activity-bar-icon"
+              aria-label="Owner"
+              title="Owner：长任务，在独立空间里进行"
+              onClick={() => {
+                if (useAppPageStore.getState().page !== 'owner')
+                  useAppPageStore.getState().toggleOwner()
+              }}
+            >
+              <IconUser size={18} />
+              <span className="activity-bar-label" aria-hidden="true">
+                Owner ↗
+              </span>
+            </button>
+          </div>
+        )}
         {visiblePinnedTools.length > 0 &&
           renderGroup({
             id: 'pinned',

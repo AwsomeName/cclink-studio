@@ -1,0 +1,94 @@
+import { WORK_TASK_SUFFIX } from '@shared/work-task/work-task-file'
+import type { WorkspaceRef } from '@shared/workspace-ref'
+import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
+
+export type WorkTaskDraftResource = { path: string; access: 'read' | 'write' }
+
+export function workTaskTitleFromPath(path: string): string {
+  const name = path.split('/').pop() ?? path
+  return name.toLowerCase().endsWith(WORK_TASK_SUFFIX)
+    ? name.slice(0, -WORK_TASK_SUFFIX.length)
+    : name
+}
+
+/** Opens a task file as a 短工作 Tab (one Tab per file). */
+export function openWorkTaskTab(path: string, title?: string): void {
+  useTabStore.getState().openTab({
+    type: 'work-task',
+    title: title ?? workTaskTitleFromPath(path),
+    icon: '◎',
+    filePath: path,
+  })
+}
+
+/** Opens the new-task form in the main area. Nothing is written until you press 开始 or 保存. */
+export function openNewWorkTaskForm(resources: WorkTaskDraftResource[] = []): void {
+  useTabStore.getState().openTab({
+    type: 'work-task',
+    title: '新建短工作',
+    icon: '◎',
+    workTaskDraft: { resources },
+    forceNew: true,
+  })
+}
+
+/** Project-relative POSIX path of an absolute path inside the project, or null. */
+export function projectRelativePath(root: string, path: string): string | null {
+  const base = root.endsWith('/') ? root : root + '/'
+  return path.startsWith(base) ? path.slice(base.length) : null
+}
+
+function revealConversation(conversationId: string): void {
+  const agent = useAgentStore.getState()
+  agent.switchConversation(conversationId)
+  useUIStore.getState().setAgentContentMode('chat')
+  useUIStore.getState().setAgentPanelMode('right', 'user')
+}
+
+/**
+ * Shows the task's Agent conversation on the right. With `create`, a task without a session gets
+ * a new one bound to it on this device (ADR 0035). Returns the conversation id or null.
+ */
+export async function showWorkTaskConversation(
+  path: string,
+  title: string,
+  options: { create: boolean },
+): Promise<string | null> {
+  const session = await window.cclinkStudio.workTask.getSession({ path })
+  if (!session.success) throw new Error(session.error)
+  const agent = useAgentStore.getState()
+  if (session.data && agent.conversations[session.data]) {
+    revealConversation(session.data)
+    return session.data
+  }
+  if (!options.create) return null
+  const workspaceRef: WorkspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
+  if (workspaceRef.kind !== 'local') throw new Error('短工作只能在本地项目中运行')
+  const binding = agent.conversations[agent.activeConversationId]?.runtimeBinding
+  const id = agent.createConversation({
+    runtime: createConversationRuntimeForWorkspace(workspaceRef),
+    runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
+    activate: true,
+  })
+  useAgentStore.getState().renameConversation(id, `短工作 · ${title}`)
+  const bound = await window.cclinkStudio.workTask.bindSession({ path, conversationId: id })
+  if (!bound.success) throw new Error(bound.error)
+  revealConversation(id)
+  return id
+}
+
+/** Starts (or continues) the Agent on a task. Studio attaches the task context in main. */
+export async function startWorkTaskRun(
+  path: string,
+  title: string,
+  message: string,
+): Promise<void> {
+  const conversationId = await showWorkTaskConversation(path, title, { create: true })
+  if (!conversationId) throw new Error('无法打开这件短工作的会话')
+  const result = await createConversationRunController({ conversationId }).send(message)
+  if (result.status === 'failed') throw new Error(result.error)
+  if (result.status !== 'accepted' && result.status !== 'queued')
+    throw new Error('Agent 没有开始，请在右侧会话中查看原因')
+}

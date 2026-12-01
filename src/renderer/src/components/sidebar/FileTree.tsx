@@ -1,4 +1,6 @@
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
+import { isWorkTaskPath } from '@shared/work-task/work-task-file'
+import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
 import { FileTreeDisplayName } from '../../features/cad/CadScriptVersionName'
 import { useFsStore, useTabStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -267,6 +269,11 @@ export function FileTree(): React.ReactElement {
       }
       if (isHtmlFileExtension(node.extension)) {
         openTab(buildHtmlBrowserTabDraft(node.path, node.name))
+        return
+      }
+      // 短工作文件（ADR 0035）原地识别：打开为短工作 Tab，而不是普通 Markdown。
+      if (isWorkTaskPath(node.name)) {
+        openWorkTaskTab(node.path)
         return
       }
       openTab({

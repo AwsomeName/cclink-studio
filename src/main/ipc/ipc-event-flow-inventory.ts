@@ -1,6 +1,7 @@
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
+import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { webResourcesIpcEvents } from '../../shared/web-resources/web-resource'
 import { agentIpcEvents } from '../../shared/ipc/agent'
@@ -367,6 +368,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/components/workbench/Workbench.tsx'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onTabDetachReleased'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: workTaskIpcEvents,
+    owner: 'WorkTask',
+    definitionFile: 'src/shared/ipc/work-task.ts',
+    definitionName: 'workTaskIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/work-task/work-task-ipc.ts'],
+    bridgeFiles: ['src/preload/work-task-api.ts'],
+    consumerFiles: ['src/renderer/src/features/work-task/ShortWorkSidebar.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

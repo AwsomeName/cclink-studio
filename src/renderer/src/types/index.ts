@@ -30,6 +30,7 @@ export type ActivityPanel =
   | 'sessions'
   | 'agent-roles'
   | 'scheduled-tasks'
+  | 'short-work'
   | 'cclink'
 
 /** Workbench Tab 类型 */
@@ -61,6 +62,7 @@ export type TabType =
   | 'media-production'
   | 'company-accounts'
   | 'company-workspace'
+  | 'work-task'
 
 export type ConversationSurface = 'assistant-panel' | 'workbench-tab'
 
@@ -181,6 +183,10 @@ export interface Tab {
   pinned?: boolean
   /** Tab 所属工作空间；设置页等全局 Tab 可省略。 */
   workspaceRef?: WorkspaceRef
+  /** 新建短工作表单的初始资源（work-task Tab 尚未写出文件时）。 */
+  workTaskDraft?: {
+    resources: Array<{ path: string; access: 'read' | 'write' }>
+  }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */

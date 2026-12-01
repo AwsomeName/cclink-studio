@@ -582,6 +582,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? { articlePublishingPolicy: options.articlePublishingPolicy }
         : {}),
       ...(options?.imageResearchPolicy ? { imageResearchPolicy: options.imageResearchPolicy } : {}),
+      ...(options?.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'claude-code',
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
