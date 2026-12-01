@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作 Tab 效果图</title>
+<style>
+:root{--bg:#1e1f22;--bg2:#25262a;--bg3:#2b2d31;--line:#3a3c42;--tx:#e6e6e6;--tx2:#a3a6ad;--tx3:#787b82;--ac:#4c8dff;--ok:#3fb27f;--warn:#e0a526;--err:#e5534b;--part:#6ea8ff;--board:#58c39a;--doc:#c792ea;--pub:#f0a35e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+.app{width:1440px;height:900px;display:grid;grid-template-rows:38px 1fr 26px;overflow:hidden}
+.top{display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.proj{padding:4px 12px;border-radius:6px;color:var(--tx2)}.proj.on{background:var(--bg3);color:var(--tx);border:1px solid var(--ac)}
+.sp{flex:1}.muted{color:var(--tx2)}.dim{color:var(--tx3)}
+.main{display:grid;grid-template-columns:210px 1fr 340px;min-height:0}
+.nav{background:var(--bg2);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.nav .it{padding:6px 10px;border-radius:6px;color:var(--tx2);display:flex;gap:8px;align-items:center}.nav .it.on{background:var(--bg3);color:var(--tx)}
+.nav .h{font-size:11px;color:var(--tx3);padding:10px 10px 4px}
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;height:34px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:6px;padding:0 14px;border-right:1px solid var(--line);color:var(--tx2);white-space:nowrap}
+.tab.on{background:var(--bg);color:var(--tx);box-shadow:inset 0 2px 0 var(--ac)}
+.tab .x{color:var(--tx3);margin-left:4px}
+.ic{display:inline-flex;width:18px;height:18px;border-radius:4px;align-items:center;justify-content:center;font-size:11px;font-weight:600}
+.ic.part{background:rgba(110,168,255,.18);color:var(--part)}.ic.board{background:rgba(88,195,154,.18);color:var(--board)}.ic.doc{background:rgba(199,146,234,.18);color:var(--doc)}.ic.pub{background:rgba(240,163,94,.18);color:var(--pub)}.ic.chat{background:rgba(255,255,255,.08);color:var(--tx2)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}.dot.run{background:var(--ac)}.dot.wait{background:var(--warn)}.dot.err{background:var(--err)}.dot.ok{background:var(--ok)}
+.body{flex:1;overflow:hidden;min-height:0}
+.agent{background:var(--bg2);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.agent-h{padding:10px 14px;border-bottom:1px solid var(--line)}
+.agent-h .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.ctx{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chip{padding:2px 8px;border:1px solid var(--line);border-radius:10px;font-size:11px;color:var(--tx2)}
+.chip.lock{border-color:rgba(224,165,38,.5);color:var(--warn)}
+.msgs{flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.m{padding:8px 10px;border-radius:8px;background:var(--bg3);max-width:92%}.m.me{align-self:flex-end;background:rgba(76,141,255,.18)}
+.tool{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px}
+.input{margin:10px 14px 12px;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--tx3);height:74px}
+.status{display:flex;align-items:center;gap:16px;padding:0 12px;background:#2f6fe4;color:#fff;font-size:12px}
+.btn{padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--tx);font-size:12px}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff}
+h1{font-size:20px;margin:0}h2{font-size:13px;margin:0;color:var(--tx2);font-weight:600;display:flex;align-items:center;gap:8px}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.card .n{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+.stages{display:flex;gap:4px;font-size:11px}.st{padding:1px 6px;border-radius:4px;background:var(--bg3);color:var(--tx3)}.st.done{color:var(--ok)}.st.cur{color:var(--ac);background:rgba(76,141,255,.15)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.callout{position:absolute;background:#ffd84d;color:#1e1f22;font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.4);z-index:5;white-space:nowrap}
+.callout::before{content:attr(data-n);display:inline-flex;width:16px;height:16px;border-radius:50%;background:#1e1f22;color:#ffd84d;align-items:center;justify-content:center;margin-right:6px;font-size:11px}
+.menu{position:absolute;background:#2e3035;border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.5);z-index:4;min-width:210px}
+.menu .mi{padding:6px 10px;border-radius:5px;display:flex;align-items:center;gap:8px}.menu .mi.on{background:rgba(76,141,255,.25)}.menu .sep{height:1px;background:var(--line);margin:4px 0}
+.tree .r{padding:3px 10px;display:flex;align-items:center;gap:6px;color:var(--tx2)}.tree .r.work{color:var(--tx)}
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+<script>
+const screen = new URLSearchParams(location.search).get('screen') || 'home'
+const ic = (k, s) => `<span class="ic ${k}">${s}</span>`
+const P = ic('part','◇'), B = ic('board','▦'), D = ic('doc','✎'), U = ic('pub','↗'), C = ic('chat','◎')
+const topBar = `<div class="top"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">眼镜研发 · 电子开发</span><span class="proj">＋ 新建 / 打开</span><span class="sp"></span><span class="muted">Studio 设置</span></div>`
+const status = `<div class="status"><span>● 进行中的工作 2</span><span>本地 · 眼镜研发</span><span class="sp"></span><span>CCLink Studio v0.2.x</span></div>`
+const nav = (on, extra='') => `<div class="nav">
+<div class="it ${on==='home'?'on':''}">⌂ 项目首页</div><div class="h">工作</div>
+<div class="it">${P} 零件 <span class="sp"></span><span class="dim">3</span></div>
+<div class="it">${B} 板子 <span class="sp"></span><span class="dim">2</span></div>
+<div class="it">${D} 文档 <span class="sp"></span><span class="dim">2</span></div>
+<div class="it">${U} 发布 <span class="sp"></span><span class="dim">1</span></div>
+<div class="h">资料</div><div class="it ${on==='files'?'on':''}">▤ 文件</div><div class="it">◷ 会话</div>${extra}
+<span class="sp"></span><div class="it">⚙ 项目设置</div></div>`
+
+function homeScreen(){
+  const card = (icon,name,ver,stages,dot,dotText) => `<div class="card"><div class="n">${icon}${name}<span class="sp"></span>${dot?`<span class="dot ${dot}"></span><span class="muted" style="font-size:12px;font-weight:400">${dotText}</span>`:''}</div><div class="muted">${ver}</div>${stages}</div>`
+  const st = (arr) => `<div class="stages">${arr.map(([t,c])=>`<span class="st ${c}">${t}</span>`).join('')}</div>`
+  return `${topBar}<div class="main">${nav('home')}
+<div class="center"><div class="tabs"><div class="tab on">⌂ 项目首页</div><div class="tab">${P} 底座 <span class="dot run"></span></div><div class="tab">${B} 主板</div><div class="tab">${C} 自由对话</div></div>
+<div class="body" style="padding:22px 26px;position:relative;display:flex;flex-direction:column;gap:18px">
+ <div style="display:flex;align-items:center;gap:12px"><h1>眼镜研发</h1><span class="muted">电子开发项目 · 8 件工作</span><span class="sp"></span>
+  <button class="btn pri" id="newbtn">＋ 新建工作 ▾</button></div>
+ <div class="card" style="flex-direction:row;align-items:center;gap:14px;border-color:rgba(224,165,38,.45)">
+  <strong style="color:var(--warn)">需要你处理 2</strong>
+  <span>${P} 右镜腿 · 生成完成，等你确认锁定检查</span><span class="dim">|</span>
+  <span>${U} 知乎发布 · 回执未知，需要核对公开页面</span><span class="sp"></span><button class="btn">去处理</button></div>
+ <div class="card" style="flex-direction:row;align-items:center;gap:12px"><span class="muted">继续上次：</span>${P}<strong>底座</strong><span class="muted">正在做结构 · Agent 进行中</span><span class="dot run"></span><span class="sp"></span><button class="btn">打开</button></div>
+ <h2>${P} 零件</h2><div class="grid">
+  ${card(P,'底座','最近：右上角外移 6 mm · 今天 16:20',st([['外形','done'],['结构','cur'],['出图',''],['试装','']]),'run','进行中')}
+  ${card(P,'右镜腿','最近：锁定铰链位置 · 有未保存的改动',st([['外形','cur'],['结构',''],['出图',''],['试装','']]),'wait','待确认')}
+  ${card(P,'盖板','最近：直壁初版 · 前天',st([['外形','cur'],['结构',''],['出图',''],['试装','']]),'','')}
+ </div>
+ <h2>${B} 板子</h2><div class="grid">
+  ${card(B,'主板','最近：B 版生产资料 · 检查通过',st([['读板','done'],['生产检查','done'],['下单','']]),'ok','已检查')}
+  ${card(B,'左眼 FPC','最近：导入抄板资料 · 外形待改',st([['读板','done'],['外形','cur'],['生产检查','']]),'err','BOM 缺 2 项')}
+ </div>
+ <h2>${D} 文档 · ${U} 发布</h2><div class="grid">
+  ${card(D,'需求说明.md','昨天 18:20 · 3 处待补',`<div class="dim">由文档 Agent 整理</div>`,'','')}
+  ${card(D,'样机测试记录.md','今天 09:10',`<div class="dim">普通文件已转为工作</div>`,'','')}
+  ${card(U,'知乎 · 样机评测','提交成功，回执未知',st([['准备','done'],['提交','done'],['结果核验','cur']]),'wait','待核对')}
+ </div>
+ <div class="menu" style="right:26px;top:62px">
+  <div class="dim" style="padding:4px 10px;font-size:11px">新建工作（来自模式登记表）</div>
+  <div class="mi on">${P} 新建零件<span class="sp"></span><span class="dim">结构设计</span></div>
+  <div class="mi">${B} 新建板子<span class="sp"></span><span class="dim">电路</span></div>
+  <div class="mi">${D} 新建文档</div><div class="mi">${U} 新建文章发布</div>
+  <div class="sep"></div><div class="mi muted">把已有目录作为工作…</div></div>
+ <div class="callout" data-n="1" style="right:190px;top:24px">新建：按模式列出</div>
+ <div class="callout" data-n="2" style="left:420px;top:62px">待确认、出问题的工作集中在这里</div>
+ <div class="callout" data-n="3" style="left:200px;top:196px">第二天从这里一键接着做</div>
+ <div class="callout" data-n="4" style="left:120px;top:332px">每件工作：最近改动 + 阶段 + 状态点</div>
+</div></div>
+<div class="agent"><div class="agent-h"><div class="t">${C} 自由对话</div><div class="ctx"><span class="chip">项目：眼镜研发</span></div></div>
+<div class="msgs"><div class="m me">新建一个右镜腿的盖板零件，参考主板 B 版次</div>
+<div class="tool">✓ 已新建工作「镜腿盖板」（零件）<br><span class="dim">已挂参考：主板 · B 版次（只读）</span><br><span style="color:var(--ac)">→ 打开它的工作 Tab</span></div>
+<div class="m">已建好，后续请在「镜腿盖板」里继续，那里的 Agent 只负责这个零件。</div></div>
+<div class="input">在首页时，右侧是自由对话…</div></div>
+</div>${status}`
+}
+
+function workScreen(){
+  const sec = (t, body, extra='') => `<div style="padding:10px 12px;border-bottom:1px solid var(--line)"><div style="display:flex;align-items:center;font-size:11px;color:var(--tx3);margin-bottom:6px">${t}<span class="sp"></span>${extra}</div>${body}</div>`
+  const commit = (msg, meta, cls='') => `<div style="padding:4px 0;display:flex;gap:8px"><span style="width:8px;height:8px;margin-top:6px;border-radius:50%;border:2px solid ${cls==='head'?'var(--ac)':'var(--tx3)'};flex-shrink:0"></span><div><div style="${cls==='head'?'color:var(--tx)':'color:var(--tx2)'}">${msg}</div><div class="dim" style="font-size:11px">${meta}</div></div></div>`
+  const side = `<div class="nav" style="padding:0;gap:0;overflow:hidden">
+   <div style="padding:8px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px" class="muted">← 眼镜研发 <span class="sp"></span><span class="dim" style="font-size:11px">项目导航</span></div>
+   <div style="padding:10px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px">${P} 底座<span class="sp"></span><span class="dot run"></span></div>
+   ${sec('阶段', `<div style="display:flex;flex-direction:column;gap:3px"><span style="color:var(--ok)">✓ 外形</span><span style="color:var(--ac)">● 结构 <span class="dim">进行中</span></span><span class="dim">○ 出图</span><span class="dim">○ 试装</span></div>`)}
+   ${sec('这次的要求', `<div class="chip lock" style="border-radius:6px;padding:4px 8px;margin-bottom:5px">🔒 底边不动 ≤ 0.001 mm</div>
+     <div class="chip" style="border-radius:6px;padding:4px 8px;margin-bottom:5px">▤ 尺寸图.pdf</div>
+     <div class="chip" style="border-radius:6px;padding:4px 8px;margin-bottom:5px">${B} 主板 <span style="color:var(--warn)">· 已更新，需复查</span></div>
+     <div class="chip" style="border-radius:6px;padding:4px 8px">目标：卡进现有外壳</div>`, '<span class="dim">＋</span>')}
+   ${sec('历史 · Git', `<div style="padding:4px 0;color:var(--warn);font-size:12px">● 未保存的改动：角 3 外移 5 mm（生成中）</div>
+     ${commit('右上角外移 6 mm','今天 16:20 · 锁定面偏差 0.0003','head')}
+     ${commit('加宽底面','昨天 21:05')}
+     ${commit('直壁初版 60×40×20','前天')}`, '<span class="dim">对比</span>')}
+   ${sec('文件', `<div class="muted" style="line-height:1.9">◇ 外形.blend<br>▸ 参考/<br>▸ 输出/ <span class="dim">底座.step</span><br><span class="dim">工作.json</span></div>`)}
+  </div>`
+  return `${topBar}<div class="main">${side}
+<div class="center"><div class="tabs"><div class="tab">⌂ 项目首页</div><div class="tab on">${P} 底座 <span class="dot run"></span><span class="x">×</span></div><div class="tab">${P} 右镜腿 <span class="dot wait"></span></div><div class="tab">${B} 主板</div><div class="tab">▤ 尺寸图.pdf</div><div class="tab">⌨ 终端</div></div>
+<div class="body" style="display:flex;flex-direction:column;position:relative">
+ <div style="display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--bg2)">
+  <span class="muted">选中：角 3 · 锁定：底边</span><span class="sp"></span>
+  <button class="btn">锁住这条边</button><button class="btn">移动这个角…</button><button class="btn">版面：3D ▾</button><button class="btn pri">做结构</button></div>
+ <div style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;background:#1a1b1e">
+   <svg width="620" height="400" viewBox="0 0 460 300"><g stroke="#33363c">${Array.from({length:12},(_,i)=>`<line x1="${i*40}" y1="300" x2="${230+(i-6)*12}" y2="140"/>`).join('')}</g>
+   <polygon points="110,210 350,210 330,110 150,95" fill="#7aa6c8" opacity=".9"/><polygon points="150,95 330,110 340,80 165,66" fill="#9cc0dc"/><polygon points="330,110 350,210 362,182 340,80" fill="#5e8bae"/>
+   <line x1="110" y1="210" x2="350" y2="210" stroke="#e0a526" stroke-width="4"/><circle cx="330" cy="110" r="7" fill="none" stroke="#4c8dff" stroke-width="3"/></svg>
+   <div style="position:absolute;left:14px;bottom:12px" class="muted">黄线：锁定的底边 · 蓝圈：你选中的角 3 · 中间只放主画面</div>
+ </div>
+ <div class="callout" data-n="1" style="left:14px;top:110px">← 侧栏换成底座自己的视图</div>
+ <div class="callout" data-n="2" style="left:14px;top:330px">← 历史就是 Git 提交，核验通过自动提交</div>
+ <div class="callout" data-n="3" style="left:14px;top:60px">中间只有 3D 和操作，不再塞列表</div>
+</div></div>
+<div class="agent" style="position:relative"><div class="agent-h"><div class="t">${P} 底座的 Agent<span class="sp"></span><span class="dot run"></span><span class="muted" style="font-weight:400;font-size:12px">进行中</span></div>
+<div class="muted" style="font-size:12px;margin-top:2px">结构设计助手 · 会话 1/2 ▾</div>
+<div class="ctx"><span class="chip">正在改：底座</span><span class="chip">选中：角 3</span><span class="chip lock">锁定：底边</span><span class="chip">可写：结构设计/底座/</span></div></div>
+<div class="msgs"><div class="m me">这个角再往外 5 mm</div>
+<div class="tool">cad_revise_shape · 锁定边 0 · 角 3 → (71, 40)<br><span style="color:var(--ok)">✓ 已允许</span></div>
+<div class="tool">生成中 · Blender 后台 …</div>
+<div class="m">生成后我会量锁定的底边。偏差不超过 0.001 mm 就自动提交为「角 3 外移 5 mm」，超过就不提交。</div></div>
+<div class="input">接着说要怎么改…（不用再说明是哪个零件）</div>
+<div class="callout" data-n="4" style="left:20px;top:520px">切到「主板」，侧栏和这里都换成主板的</div></div>
+</div>${status}`
+}
+
+function entryScreen(){
+  const r = (pad,txt,cls='') => `<div class="r ${cls}" style="padding-left:${10+pad*14}px">${txt}</div>`
+  return `${topBar}<div class="main">${nav('files')}
+<div class="center"><div class="tabs"><div class="tab">⌂ 项目首页</div><div class="tab on">▤ 需求说明.md</div><div class="tab">${P} 底座 <span class="dot run"></span></div><span class="sp"></span><div class="tab" style="border-left:1px solid var(--line);color:var(--tx)">＋</div></div>
+<div class="body" style="display:grid;grid-template-columns:300px 1fr;position:relative">
+ <div class="tree" style="border-right:1px solid var(--line);padding:8px 0;background:var(--bg2)">
+  <div class="dim" style="padding:0 10px 6px;font-size:11px">文件 · 眼镜研发</div>
+  ${r(0,'▾ 结构设计')}
+  ${r(1,`${P} 底座 <span class="dim">16:20</span><span class="sp"></span><span class="dot run"></span>`,'work')}
+  ${r(1,`${P} 右镜腿 <span class="dim">未保存</span><span class="sp"></span><span class="dot wait"></span>`,'work')}
+  ${r(1,`${P} 盖板`,'work')}
+  ${r(0,'▾ 电路')}
+  ${r(1,`${B} 主板 <span class="dim">B 版次</span>`,'work')}
+  ${r(1,`${B} 左眼 FPC <span class="dim">A 版次</span><span class="sp"></span><span class="dot err"></span>`,'work')}
+  ${r(1,'▸ 右眼FPC_抄板资料')}
+  ${r(0,'▸ 产品造型 <span class="dim">（旧版本）</span>')}
+  ${r(0,`${D} 需求说明.md`,'work')}
+  ${r(0,'▤ 样机照片.jpg')}
+  <div class="menu" style="left:170px;top:206px">
+   <div class="mi">打开</div><div class="mi">在访达中显示</div><div class="sep"></div>
+   <div class="mi on">作为…工作 ▸</div><div class="sep"></div><div class="mi">重命名</div><div class="mi">删除</div></div>
+  <div class="menu" style="left:384px;top:262px;min-width:190px">
+   <div class="mi on">${B} 作为板子工作</div><div class="mi">${P} 作为零件工作</div><div class="mi muted">${D} 作为文档工作（不适用）</div></div>
+ </div>
+ <div style="padding:18px 26px;position:relative">
+  <div style="display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--bg2)">
+   <span class="muted">这是普通 Tab：只查看和编辑</span><span class="sp"></span><button class="btn pri">开始工作 · 用文档 Agent 整理</button></div>
+  <div style="margin-top:64px;line-height:2" class="muted"># 需求说明<br>镜腿厚度不超过 6 mm……<br>主板需从右镜腿出线……</div>
+ </div>
+ <div class="callout" data-n="1" style="left:310px;top:96px">← 文件树认出工作目录：图标 + 最近改动 + 状态</div>
+ <div class="callout" data-n="2" style="left:20px;top:420px">右键普通目录：作为…工作</div>
+ <div class="callout" data-n="3" style="left:700px;top:70px">普通 Tab 一键转成工作 Tab</div>
+</div></div>
+<div class="agent"><div class="agent-h"><div class="t">${C} 自由对话</div><div class="ctx"><span class="chip">当前是普通 Tab</span></div></div>
+<div class="msgs"><div class="m">在普通 Tab 上，右侧显示自由对话。点「开始工作」后，这里换成这份文档自己的 Agent。</div></div>
+<div class="input">问点什么…</div></div>
+</div>${status}`
+}
+document.getElementById('app').innerHTML = screen === 'work' ? workScreen() : screen === 'entry' ? entryScreen() : homeScreen()
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>侧栏与新建</title>
+<style>
+:root{--bg:#1e1f22;--bg2:#25262a;--bg3:#2b2d31;--line:#3a3c42;--tx:#e6e6e6;--tx2:#a3a6ad;--tx3:#787b82;--ac:#4c8dff;--ok:#3fb27f;--warn:#e0a526;--short:#6ea8ff;--long:#c792ea;--owner:#f0a35e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+.app{width:1440px;height:900px;display:grid;grid-template-rows:38px 1fr 26px;overflow:hidden}
+.top{display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.proj{padding:4px 12px;border-radius:6px;color:var(--tx2)}.proj.on{background:var(--bg3);color:var(--tx);border:1px solid var(--ac)}
+.sp{flex:1}.muted{color:var(--tx2)}.dim{color:var(--tx3)}
+.main{display:flex;min-height:0}
+.nav{width:190px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;gap:1px;position:relative}
+.nav.compact{width:52px;align-items:center}
+.gl{font-size:11px;color:var(--tx3);padding:10px 10px 3px}
+.it{display:flex;align-items:center;gap:9px;padding:6px 10px;border-radius:6px;color:var(--tx2);white-space:nowrap}
+.it.on{background:var(--bg3);color:var(--tx)}.it .ic{width:18px;text-align:center}
+.nav.compact .it{padding:8px 0;justify-content:center;width:40px}.nav.compact .lb,.nav.compact .gl,.nav.compact .cnt{display:none}
+.nav.compact .sepl{width:28px;height:1px;background:var(--line);margin:6px 0}
+.cnt{margin-left:auto;font-size:11px;padding:0 6px;border-radius:8px;background:var(--bg3);color:var(--tx2)}
+.it.s.on{box-shadow:inset 3px 0 0 var(--short)}.it.l.on{box-shadow:inset 3px 0 0 var(--long)}
+.badge{position:absolute;right:4px;top:4px;width:7px;height:7px;border-radius:50%;background:var(--ac)}
+.panel{width:270px;flex-shrink:0;background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;position:relative}
+.ph{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:600}
+.sec{padding:8px 12px;border-bottom:1px solid var(--line)}.sh{display:flex;align-items:center;font-size:11px;color:var(--tx3);margin-bottom:5px}
+.row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;color:var(--tx2)}.row.on{background:var(--bg3);color:var(--tx);box-shadow:inset 3px 0 0 var(--short)}.row.onl{background:var(--bg3);color:var(--tx);box-shadow:inset 3px 0 0 var(--long)}
+.row.new{border:1px dashed var(--short);color:var(--short)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}.dot.run{background:var(--ac)}.dot.wait{background:var(--warn)}.dot.ok{background:var(--ok)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:12px;color:var(--tx2);margin:0 6px 6px 0}.chip.lock{border-color:rgba(224,165,38,.5);color:var(--warn)}
+.chip.sel{border-color:var(--ac);color:var(--tx);background:rgba(76,141,255,.12)}
+.center{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.tabs{display:flex;height:34px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:6px;padding:0 14px;border-right:1px solid var(--line);color:var(--tx2)}.tab.on{background:var(--bg);color:var(--tx);box-shadow:inset 0 2px 0 var(--ac)}
+.body{flex:1;position:relative;overflow:hidden}
+.agent{width:330px;flex-shrink:0;background:var(--bg2);border-left:1px solid var(--line);display:flex;flex-direction:column;position:relative}
+.agent-h{padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
+.msgs{flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.m{padding:8px 10px;border-radius:8px;background:var(--bg3)}.m.me{align-self:flex-end;background:rgba(76,141,255,.18)}
+.input{margin:10px 14px 12px;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--tx3);height:64px}
+.status{display:flex;align-items:center;gap:16px;padding:0 12px;background:#2f6fe4;color:#fff;font-size:12px}
+.btn{display:inline-block;padding:5px 12px;border:1px solid var(--line);border-radius:6px;color:var(--tx);font-size:12px}.btn.pri{background:var(--ac);border-color:var(--ac);color:#fff}.btn.lp{background:#8a5cc4;border-color:#8a5cc4;color:#fff}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.form{max-width:760px;margin:22px auto;display:flex;flex-direction:column;gap:16px}
+.f label{display:block;font-weight:600;margin-bottom:6px}.f .hint{font-size:12px;color:var(--tx3);margin-top:4px}
+.inp{border:1px solid var(--line);border-radius:8px;padding:9px 12px;background:var(--bg2);color:var(--tx)}
+.inp.big{min-height:62px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg span{padding:6px 12px;border-right:1px solid var(--line);color:var(--tx2)}.seg span:last-child{border-right:none}.seg .on{background:rgba(76,141,255,.2);color:var(--tx)}
+.callout{position:absolute;background:#ffd84d;color:#1e1f22;font-size:12px;font-weight:600;padding:4px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.4);z-index:5;white-space:nowrap}
+.callout::before{content:attr(data-n);display:inline-flex;width:16px;height:16px;border-radius:50%;background:#1e1f22;color:#ffd84d;align-items:center;justify-content:center;margin-right:6px;font-size:11px}
+.tip{position:absolute;left:58px;background:#3b3e45;border:1px solid var(--line);padding:3px 8px;border-radius:5px;font-size:12px;white-space:nowrap;z-index:4}
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+<script>
+const s = new URLSearchParams(location.search).get('screen') || 'overview'
+const topBar = `<div class="top"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">眼镜研发</span><span class="proj">＋</span><span class="sp"></span><span class="proj" style="border:1px solid rgba(240,163,94,.6);color:var(--owner)">◆ Owner</span><span class="muted" style="margin-left:10px">设置</span></div>`
+const status = `<div class="status"><span>本地 · 眼镜研发</span><span>● 进行中 1 · 等你确认 1</span><span class="sp"></span><span>CCLink Studio</span></div>`
+const it = (ic, lb, on='', cnt='', cls='') => `<div class="it ${cls} ${on}"><span class="ic">${ic}</span><span class="lb">${lb}</span>${cnt?`<span class="cnt">${cnt}</span>`:''}</div>`
+const nav = (sel, compact=false) => `<div class="nav ${compact?'compact':''}">
+ <div class="gl">眼镜研发</div>
+ ${it('⌂','项目首页',sel==='home'?'on':'')}${it('▣','生产资料与检查',sel==='prod'?'on':'')}
+ ${compact?'<div class="sepl"></div>':''}<div class="gl">工作模式</div>
+ ${it('◇','短工作',sel==='short'?'on':'','2','s')}${it('◎','长期任务',sel==='long'?'on':'','2','l')}${it('◆','Owner 事务 ↗','','')}
+ ${compact?'<div class="sepl"></div>':''}<div class="gl">资料</div>
+ ${it('▤','文件',sel==='files'?'on':'')}${it('◷','会话',sel==='sess'?'on':'')}
+ ${compact?'<div class="sepl"></div>':''}<div class="gl">常用工具</div>
+ ${it('⌨','终端')}${it('◐','定时任务')}
+ <div class="gl">▸ 全部工具</div>
+ <span class="sp"></span>${it('⚙','项目设置')}</div>`
+const agentBox = (title, body, input='问点什么…', color='') => `<div class="agent"><div class="agent-h" style="${color?`color:${color}`:''}">${title}</div><div class="msgs">${body}</div><div class="input">${input}</div></div>`
+
+function overview(){
+  return `${topBar}<div class="main">${nav('home')}
+<div class="center"><div class="tabs"><div class="tab on">⌂ 项目首页</div></div>
+<div class="body" style="padding:22px 26px;display:flex;flex-direction:column;gap:14px">
+ <div style="display:flex;align-items:center;gap:10px"><div style="font-size:20px;font-weight:600">眼镜研发</div><span class="dim">电子开发</span><span class="sp"></span><span class="btn pri">＋ 新建 ▾</span></div>
+ <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+  <div class="card"><div style="display:flex;font-weight:600;color:var(--short)">◇ 短工作<span class="sp"></span><span class="btn">＋ 新短工作</span></div>
+   <div class="row" style="margin-top:8px"><span class="dot run"></span>底座右边加宽 5 mm<span class="sp"></span><span class="dim">生成中</span></div>
+   <div class="row"><span class="dot wait"></span>检查主板生产资料<span class="sp"></span><span class="dim">等你确认</span></div></div>
+  <div class="card"><div style="display:flex;font-weight:600;color:var(--long)">◎ 长期任务<span class="sp"></span><span class="btn">＋ 新长期任务</span></div>
+   <div class="row" style="margin-top:8px"><span class="dot ok"></span>外壳与主板兼容性周检<span class="sp"></span><span class="dim">周一 09:00</span></div>
+   <div class="row"><span class="dot wait"></span>样机评测稿每周整理<span class="sp"></span><span class="dim">发现 1 个问题</span></div></div>
+ </div>
+ <div class="card"><div style="font-weight:600">生产资料与检查</div><div class="muted" style="margin-top:6px">原有电子开发首页内容保持不变……</div></div>
+ <div class="callout" data-n="3" style="left:26px;top:290px">首页：两种模式的状态和新建入口，原有内容不变</div>
+</div></div>
+${agentBox('项目助手','<div class="m">在项目首页和普通内容里，右侧是项目助手。</div>')}
+</div>${status}
+<div class="callout" data-n="1" style="left:200px;top:440px">← 左栏：原有导航不动，新增一组「工作模式」：短工作、长期任务，Owner 作为外链入口</div>
+<div class="callout" data-n="2" style="left:200px;top:480px">← 文件、会话、常用工具、全部工具、项目设置都保留原样</div>`
+}
+
+function shortMode(){
+  return `${topBar}<div class="main">${nav('short',true)}
+<div class="panel">
+ <div class="ph" style="color:var(--short)">◇ 短工作<span class="sp"></span><span class="btn" style="font-weight:400">＋ 新建</span></div>
+ <div class="sec"><div class="row on"><span class="dot run"></span>底座右边加宽 5 mm</div><div class="row"><span class="dot wait"></span>检查主板生产资料</div><div class="row dim">▸ 已完成 6</div></div>
+ <div class="sec"><div class="sh">处理什么</div><span class="chip">◇ 结构设计/底座/ · 可改</span><span class="chip">▤ 尺寸图.pdf · 只读</span></div>
+ <div class="sec"><div class="sh">要求</div><span class="chip lock">🔒 底边不动 ≤ 0.001 mm</span><span class="chip">完成标准：右边宽 5 mm</span></div>
+ <div class="sec"><div class="sh">完成后</div><div class="muted" style="font-size:12px">核验通过 → 你确认 → 提交到 Git → 结束</div></div>
+</div>
+<div class="center"><div class="tabs"><div class="tab on">◇ 底座 · 3D</div><div class="tab">尺寸图.pdf</div></div>
+<div class="body" style="display:flex;flex-direction:column"><div style="display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--bg2)"><span class="muted">选中：角 3</span><span class="sp"></span><span class="btn">锁住这条边</span><span class="btn">移动这个角…</span><span class="btn pri">完成并提交</span></div>
+ <div style="flex:1;display:flex;align-items:center;justify-content:center;background:#1a1b1e"><svg width="480" height="320" viewBox="0 0 460 300"><polygon points="110,210 350,210 330,110 150,95" fill="#7aa6c8"/><polygon points="150,95 330,110 340,80 165,66" fill="#9cc0dc"/><polygon points="330,110 350,210 362,182 340,80" fill="#5e8bae"/><line x1="110" y1="210" x2="350" y2="210" stroke="#e0a526" stroke-width="4"/><circle cx="330" cy="110" r="7" fill="none" stroke="#4c8dff" stroke-width="3"/></svg></div></div>
+</div>
+${agentBox('◇ 这件短工作的 Agent','<div class="m me">这个角往外 5 mm</div><div class="m">生成中，完成后会量锁定的底边。</div>','接着说…','var(--short)')}
+</div>${status}
+<div class="tip" style="top:262px">文件（临时查看，不离开短工作）</div>
+<div class="callout" data-n="1" style="left:340px;top:360px">← 进入模式后，原导航收成最左边的图标条，位置和顺序不变</div>
+<div class="callout" data-n="2" style="left:340px;top:400px">← 图标条右侧是模式面板：上面是清单，下面是当前这件</div>
+<div class="callout" data-n="3" style="left:340px;top:440px">← 在图标条上点「文件」「会话」等：面板临时换成文件树，中间和右侧仍是这件短工作；再点「短工作」回来</div>`
+}
+
+function newShort(){
+  return `${topBar}<div class="main">${nav('short',true)}
+<div class="panel">
+ <div class="ph" style="color:var(--short)">◇ 短工作<span class="sp"></span><span class="btn" style="font-weight:400">＋ 新建</span></div>
+ <div class="sec"><div class="row new">＋ 新短工作（填写中）</div><div class="row"><span class="dot run"></span>底座右边加宽 5 mm</div><div class="row"><span class="dot wait"></span>检查主板生产资料</div><div class="row dim">▸ 已完成 6</div></div>
+ <div class="sec dim" style="font-size:12px">从这些地方也能新建：<br>· 项目首页「＋ 新短工作」<br>· 文件树右键「对它开始短工作」<br>· 长期任务结果「为此开始短工作」<br>· 跟项目助手说一句话</div>
+</div>
+<div class="center"><div class="tabs"><div class="tab on">◇ 新短工作</div></div>
+<div class="body" style="overflow:hidden"><div class="form">
+ <div class="f"><label>1　要做什么</label><div class="inp big">把右镜腿内腔加高 0.5 mm，给 J1 连接器留够空间</div></div>
+ <div class="f"><label>2　处理什么</label><span class="chip sel">◇ 结构设计/右镜腿/ · 可改 ▾</span><span class="chip">▦ 电路/主板/ · 只读 ▾</span><span class="chip">＋ 添加</span><div class="hint">从右键进来时已自动填好；每项可选「可改」或「只读」。Agent 只能改「可改」的部分。</div></div>
+ <div class="f"><label>3　用哪种方式</label><div class="seg"><span class="on">◇ 零件修改（推荐）</span><span>▦ 板子检查</span><span>✎ 写作</span><span>更多 ▾</span></div><div class="hint">按资源自动推荐：零件修改 = 3D 界面 + 结构设计 Agent + CAD 工具。</div></div>
+ <div class="f"><label>4　要求（可选）</label><span class="chip lock">🔒 外形不动</span><span class="chip">完成标准：J1 上方间隙 ≥ 0.3 mm</span><span class="chip">＋ 添加</span></div>
+ <div class="f"><label>5　完成后</label><div class="seg"><span class="on">我确认后提交</span><span>核验通过自动提交</span></div></div>
+ <div style="display:flex;gap:10px;align-items:center"><span class="btn pri">开始</span><span class="btn">只建好，稍后开始</span><span class="sp"></span><span class="dim">开始后进入这件短工作，Agent 立即动手</span></div>
+</div>
+<div class="callout" data-n="1" style="left:200px;top:22px">← 新建在中间填，不弹窗；左侧清单里出现「填写中」</div>
+<div class="callout" data-n="2" style="left:200px;top:126px">← 资源带权限：可改 / 只读</div>
+<div class="callout" data-n="3" style="left:200px;top:222px">← 方式按资源自动推荐</div>
+</div></div>
+${agentBox('项目助手','<div class="m">我看了右镜腿和主板：J1 上方现在只剩 0.1 mm。建议用「零件修改」，并把主板设为只读参考。已帮你填好第 2、3、4 项。</div>','也可以直接说要做什么，我来填表…')}
+</div>${status}
+<div class="callout" data-n="4" style="right:20px;top:200px">新建时右侧是项目助手，可以帮你填表</div>`
+}
+
+function newLong(){
+  return `${topBar}<div class="main">${nav('long',true)}
+<div class="panel">
+ <div class="ph" style="color:var(--long)">◎ 长期任务<span class="sp"></span><span class="btn" style="font-weight:400">＋ 新建</span></div>
+ <div class="sec"><div class="row new" style="border-color:var(--long);color:var(--long)">＋ 新长期任务（填写中）</div><div class="row"><span class="dot ok"></span>外壳与主板兼容性周检</div><div class="row"><span class="dot wait"></span>样机评测稿每周整理</div></div>
+</div>
+<div class="center"><div class="tabs"><div class="tab on">◎ 新长期任务</div></div>
+<div class="body" style="overflow:hidden"><div class="form" style="gap:14px">
+ <div class="f"><label>1　名称和职责</label><div class="inp">BOM 缺货监控</div><div class="inp" style="margin-top:6px">每天检查主板和 FPC 的 BOM，发现缺货或涨价超过 20% 就告诉我</div></div>
+ <div class="f"><label>2　绑定的资源</label><span class="chip sel">▦ 电路/主板/BOM.xlsx · 只读</span><span class="chip sel">▦ 电路/左眼FPC/ · 只读</span><span class="chip">🌐 立创商城账号 · 只读</span><span class="chip">＋ 添加</span><div class="hint">长期任务默认只读；需要改文件时，由它开短工作，不直接改。</div></div>
+ <div class="f"><label>3　什么时候运行</label><div style="display:flex;gap:10px;flex-wrap:wrap"><span class="chip sel">⏰ 每天 09:00</span><span class="chip">⚡ 资源有新提交时</span><span class="chip">⚡ 手动</span></div><div class="hint">定时由现有「定时任务」负责，在定时任务列表里也能看到，标注「属于：BOM 缺货监控」。</div></div>
+ <div class="f"><label>4　发现问题时</label><div class="seg"><span class="on">只告诉我</span><span>开一件短工作等我确认</span><span>交给 Owner</span></div></div>
+ <div class="f"><label>5　长期规则（可选）</label><span class="chip">涨价阈值 20%</span><span class="chip">只看在用的料号</span><span class="chip">＋ 添加</span></div>
+ <div style="display:flex;gap:10px;align-items:center"><span class="btn lp">创建并试运行一次</span><span class="btn">只创建</span><span class="sp"></span><span class="dim">试运行结果出现在这件长期任务的运行记录里</span></div>
+</div>
+<div class="callout" data-n="1" style="left:220px;top:22px">← 名称 + 一句话职责</div>
+<div class="callout" data-n="2" style="left:220px;top:148px">← 默认只读，要改就开短工作</div>
+<div class="callout" data-n="3" style="left:220px;top:243px">← 触发复用现有定时任务</div>
+<div class="callout" data-n="4" style="left:220px;top:340px">← 发现问题怎么处理</div>
+</div></div>
+${agentBox('项目助手','<div class="m">BOM.xlsx 里有 86 个料号，其中 12 个标了“停用”，已按规则排除。建议先试运行一次看看结果。</div>','说说想长期盯什么…')}
+</div>${status}`
+}
+const map={overview,short:shortMode,newshort:newShort,newlong:newLong}
+document.getElementById('app').innerHTML=(map[s]||overview)()
+</script>
+</body>
+</html>
