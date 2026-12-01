@@ -7,7 +7,7 @@ import {
 } from '../../shared/git'
 import { transferRepository } from './git-transfer'
 import { lstat, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PROJECT_SYNC_SECTION, parseGitHubHttpsRepository } from '../../shared/git/project-sync'
 import type { SyncScope } from './sync-diary'
 import {
@@ -611,6 +611,97 @@ export class GitWorkspaceService {
       snapshot = await this.getSnapshot(input.workspacePath)
       const failure = normalizeGitFailure(error)
       return operationFailure(snapshot, failure.message, failure.code)
+    } finally {
+      this.activeOperations.delete(repositoryRoot)
+    }
+  }
+
+  /**
+   * Commits exactly the given paths (ADR 0035 short work completion). Other staged or modified
+   * files are left as they were; paths outside the repository are refused.
+   */
+  async commitPaths(input: {
+    workspacePath: string
+    paths: string[]
+    message: string
+  }): Promise<{ success: boolean; message: string; commit: string | null }> {
+    const snapshot = await this.getSnapshot(input.workspacePath)
+    if (snapshot.availability !== 'available' || !snapshot.repositoryRoot) {
+      return {
+        success: false,
+        message: snapshot.error ?? '当前项目还没有开启 Git 历史',
+        commit: null,
+      }
+    }
+    const repositoryRoot = snapshot.repositoryRoot
+    if (this.activeOperations.has(repositoryRoot)) {
+      return { success: false, message: '当前仓库正在执行 Git 操作，请稍候', commit: null }
+    }
+    if (snapshot.detached)
+      return { success: false, message: 'detached HEAD 不支持提交', commit: null }
+    if (snapshot.conflictedCount > 0) {
+      return { success: false, message: '存在冲突文件，请先处理冲突', commit: null }
+    }
+    const canonicalRoot = await realpath(repositoryRoot)
+    const relativePaths: string[] = []
+    for (const path of input.paths) {
+      const resolvedParent = await realpath(dirname(path)).catch(() => dirname(path))
+      const rel = relative(canonicalRoot, join(resolvedParent, basename(path)))
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+        return { success: false, message: `路径不在仓库内：${path}`, commit: null }
+      }
+      relativePaths.push(rel.split(sep).join('/'))
+    }
+    if (relativePaths.length === 0)
+      return { success: false, message: '没有要提交的路径', commit: null }
+    const sensitiveFiles = findSensitiveFiles(relativePaths)
+    if (sensitiveFiles.length > 0) {
+      return {
+        success: false,
+        message: `发现敏感文件，已停止提交：${sensitiveFiles.join('、')}`,
+        commit: null,
+      }
+    }
+    this.activeOperations.add(repositoryRoot)
+    try {
+      await this.runner.run(repositoryRoot, ['add', '-A', '--', ...relativePaths])
+      const changed = await this.runner
+        .run(repositoryRoot, [
+          'diff',
+          '--cached',
+          '--name-only',
+          '-z',
+          'HEAD',
+          '--',
+          ...relativePaths,
+        ])
+        .catch(() =>
+          // A repository without commits has no HEAD yet; everything staged under the paths counts.
+          this.runner.run(repositoryRoot, [
+            'diff',
+            '--cached',
+            '--name-only',
+            '-z',
+            '--',
+            ...relativePaths,
+          ]),
+        )
+      if (!changed.stdout.split('\0').some(Boolean)) {
+        return { success: false, message: '这些文件没有需要提交的改动', commit: null }
+      }
+      await this.assertGitIdentity(repositoryRoot)
+      await this.runner.run(repositoryRoot, [
+        'commit',
+        '--only',
+        '-m',
+        input.message,
+        '--',
+        ...relativePaths,
+      ])
+      const head = await this.runner.run(repositoryRoot, ['rev-parse', 'HEAD'])
+      return { success: true, message: '提交成功', commit: head.stdout.trim() }
+    } catch (error: unknown) {
+      return { success: false, message: normalizeGitFailure(error).message, commit: null }
     } finally {
       this.activeOperations.delete(repositoryRoot)
     }

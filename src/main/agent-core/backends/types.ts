@@ -112,6 +112,8 @@ export interface AgentSendOptions {
   /** 随一次 MCP session 固定的文章发布执行身份；只能由 main 注入。 */
   articlePublishingPolicy?: import('../tools/types.js').ToolExecutionContext['articlePublishingPolicy']
   imageResearchPolicy?: import('../tools/types.js').ToolExecutionContext['imageResearchPolicy']
+  /** 短工作写入边界（ADR 0035）；只能由 main 按任务文件注入。 */
+  workTaskPolicy?: import('../tools/types.js').ToolExecutionContext['workTaskPolicy']
   /** 主进程解析后的内置角色；renderer 不得直接提供 system instructions。 */
   agentProfile?: {
     ref: import('../../../shared/agent-role').AgentRoleRef

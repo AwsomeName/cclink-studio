@@ -1,0 +1,139 @@
+import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
+import { workTaskIpcEvents, type WorkTaskResult } from '../../shared/ipc/work-task'
+import { WORK_TASK_MODE_LABEL } from '../../shared/work-task/work-task-file'
+import type { FileService } from '../fs/file-service'
+import type { GitWorkspaceService } from '../git/git-workspace-service'
+import {
+  registerTrustedIpcContract,
+  type TrustedRendererGuard,
+} from '../ipc/trusted-renderer-guard'
+import type { WorkTaskService } from './work-task-service'
+import type { WorkTaskAgentBinding } from './work-task-agent-binding'
+
+async function run<T>(operation: () => Promise<T>): Promise<WorkTaskResult<T>> {
+  try {
+    return { success: true, data: await operation() }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : '短工作操作失败' }
+  }
+}
+
+export function registerWorkTaskIpc(options: {
+  service: WorkTaskService
+  fileService: FileService
+  git: () => GitWorkspaceService | null
+  binding: WorkTaskAgentBinding
+  getMainWindow: () => Electron.BrowserWindow | null
+  guard: TrustedRendererGuard
+}): void {
+  const { service, fileService, guard, binding } = options
+  const notify = (root: string): void => {
+    const window = options.getMainWindow()
+    if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
+  }
+  binding.onChanged(notify)
+  const inWorkspace = <T>(
+    event: Electron.IpcMainInvokeEvent,
+    operation: (root: string) => Promise<T>,
+    changes = true,
+  ): Promise<WorkTaskResult<T>> =>
+    run(() =>
+      fileService.withAccess({ rendererId: event.sender.id }, async () => {
+        const root = fileService.getCurrentAccessRoot()
+        if (!root) throw new Error('短工作必须属于当前本地项目')
+        try {
+          return await operation(root)
+        } finally {
+          if (changes) notify(root)
+        }
+      }),
+    )
+
+  registerTrustedIpcContract(workTaskIpcContracts.list, guard, (event) =>
+    inWorkspace(
+      event,
+      async (root) => {
+        const items = await service.list(root)
+        // A task left 进行中 without a live run was interrupted: it now waits for you.
+        for (const item of items) {
+          if (item.status !== 'running') continue
+          const snapshot = await binding.reconcile(await service.read(item.path, root), root)
+          item.status = snapshot.document?.properties.status ?? item.status
+        }
+        return items
+      },
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.read, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => binding.reconcile(await service.read(input.path, root), root),
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.getSession, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => binding.getSession(await service.read(input.path, root)),
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.bindSession, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => {
+        await binding.bindSession(await service.read(input.path, root), root, input.conversationId)
+        return null
+      },
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.create, guard, (event, input) =>
+    inWorkspace(event, (root) => service.create({ root, ...input })),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.updateGoal, guard, (event, input) =>
+    inWorkspace(event, (root) =>
+      service.updateGoal(input.path, root, input.expectedHash, input.goal),
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.updateProperties, guard, (event, input) =>
+    inWorkspace(event, (root) =>
+      service.updateProperties(input.path, root, input.expectedHash, input.patch),
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.transition, guard, (event, input) =>
+    inWorkspace(event, async (root) => {
+      // 放弃: close writes and stop the running Agent before the status is written.
+      const id = (await service.read(input.path, root)).document?.properties.id
+      if (id && input.to === 'dropped') binding.stopTask(id)
+      return service.transition(input.path, root, input.to, input.reason)
+    }),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.complete, guard, (event, input) =>
+    inWorkspace(event, async (root) => {
+      const current = await service.read(input.path, root)
+      const properties = current.document?.properties
+      if (!properties) throw new Error(current.error?.message ?? '任务文件格式有误')
+      // While the Agent still runs, confirming would commit a half-finished change.
+      if (properties.status !== 'waiting')
+        throw new Error('只有「等你确认」的短工作才能完成；Agent 还在修改时请等它结束')
+      // Record completion first so the commit carries the finished task file.
+      const done = await service.transition(input.path, root, 'done', '你确认完成')
+      const commitMessage =
+        `${properties.title}\n\n短工作（${WORK_TASK_MODE_LABEL[properties.mode]}）完成。\n\n` +
+        `Studio-Work: ${properties.id}`
+      const git = options.git()
+      if (!git) return { snapshot: done, commit: null, commitMessage }
+      const result = await git.commitPaths({
+        workspacePath: root,
+        paths: service.writablePaths(done, root),
+        message: commitMessage,
+      })
+      const snapshot = result.success
+        ? done
+        : await service.appendRecord(input.path, root, `未提交到 Git：${result.message}`)
+      return { snapshot, commit: result.commit, commitMessage }
+    }),
+  )
+}

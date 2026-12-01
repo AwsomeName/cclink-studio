@@ -468,3 +468,71 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
   const result = await execFileAsync('git', args, { cwd })
   return String(result.stdout)
 }
+
+describe('commitPaths (ADR 0035)', () => {
+  it('commits only the given paths and leaves other staged and modified files alone', async () => {
+    const workspacePath = join(tempDir, 'paths-workspace')
+    await mkdir(join(workspacePath, '任务'), { recursive: true })
+    await git(workspacePath, ['init', '-b', 'main'])
+    await git(workspacePath, ['config', 'user.name', 'Test User'])
+    await git(workspacePath, ['config', 'user.email', 'test@example.com'])
+    await writeFile(join(workspacePath, '需求说明.md'), 'v1\n', 'utf-8')
+    await writeFile(join(workspacePath, '别的.md'), 'v1\n', 'utf-8')
+    await git(workspacePath, ['add', '.'])
+    await git(workspacePath, ['commit', '-m', 'initial'])
+
+    await writeFile(join(workspacePath, '需求说明.md'), 'v2\n', 'utf-8')
+    await writeFile(join(workspacePath, '任务', '整理.work.md'), 'task\n', 'utf-8')
+    await writeFile(join(workspacePath, '别的.md'), 'staged by user\n', 'utf-8')
+    await git(workspacePath, ['add', '别的.md'])
+    await writeFile(join(workspacePath, '未跟踪.txt'), 'x\n', 'utf-8')
+
+    const service = createService(workspacePath)
+    const result = await service.commitPaths({
+      workspacePath,
+      paths: [join(workspacePath, '需求说明.md'), join(workspacePath, '任务', '整理.work.md')],
+      message: '整理需求说明\n\nStudio-Work: 1234',
+    })
+    expect(result).toMatchObject({ success: true })
+    expect(result.commit).toMatch(/^[0-9a-f]{40}$/)
+    expect(
+      (
+        await gitOutput(workspacePath, [
+          '-c',
+          'core.quotepath=false',
+          'show',
+          '--name-only',
+          '--format=',
+          'HEAD',
+        ])
+      )
+        .trim()
+        .split('\n')
+        .sort(),
+    ).toEqual(['任务/整理.work.md', '需求说明.md'].sort())
+    // The user's own staged change stays staged and uncommitted.
+    expect(
+      await gitOutput(workspacePath, [
+        '-c',
+        'core.quotepath=false',
+        'diff',
+        '--cached',
+        '--name-only',
+      ]),
+    ).toBe('别的.md\n')
+    expect(await gitOutput(workspacePath, ['show', 'HEAD:别的.md'])).toBe('v1\n')
+
+    const again = await service.commitPaths({
+      workspacePath,
+      paths: [join(workspacePath, '需求说明.md')],
+      message: 'nothing',
+    })
+    expect(again).toMatchObject({ success: false, message: '这些文件没有需要提交的改动' })
+    const outside = await service.commitPaths({
+      workspacePath,
+      paths: [join(tempDir, 'elsewhere.md')],
+      message: 'x',
+    })
+    expect(outside.success).toBe(false)
+  })
+})

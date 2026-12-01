@@ -1059,9 +1059,12 @@ export class FileService {
       return { status: 'conflict', current }
     }
 
-    const prepared = isMarkdownDocumentPath(safe)
-      ? await this.markdownDocuments.prepareSave(safe, input.content)
-      : null
+    // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
+    // its metadata comment in front of them and create an asset manifest beside the task.
+    const prepared =
+      isMarkdownDocumentPath(safe) && !/\.(?:work|longterm)\.md$/i.test(safe)
+        ? await this.markdownDocuments.prepareSave(safe, input.content)
+        : null
     const content = prepared?.content ?? input.content
     const tempPath = join(dirname(diskPath), `.${basename(safe)}.${randomUUID()}.tmp`)
     try {

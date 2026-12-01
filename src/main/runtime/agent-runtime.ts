@@ -213,6 +213,13 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         },
       )
       if (runtime.diaryChangeTracker) runtime.agentBridge.setRunObserver(runtime.diaryChangeTracker)
+      if (runtime.workTaskAgentBinding) {
+        runtime.agentBridge.setWorkTaskHook(runtime.workTaskAgentBinding)
+        runtime.workTaskAgentBinding.setRunCanceller(
+          async (conversationId, runId) =>
+            runtime.agentBridge?.abort(conversationId, runId) ?? null,
+        )
+      }
       startingCclinkAgentService = null
 
       if (runtime.browserManager) {

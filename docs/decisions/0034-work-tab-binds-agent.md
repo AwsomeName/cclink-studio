@@ -1,8 +1,8 @@
 # ADR 0034：工作 Tab——工作件、专用界面与 Agent 绑定为一体
 
-> **2026-11-30 待重写**：用户确认三种任务（短工作、长任务、长期任务）各为工作台级模式，不在 Tab 层；短工作与长期任务绑定项目资源，Owner 保持独立空间。见[项目备忘](../project-memo.md)。本 ADR 保持 proposed，不得据此实现。
+> **2026-11-30 已被 [ADR 0035](./0035-work-modes-and-task-files.md) 取代**：三种工作模式为工作台级，短工作与长期任务是项目中的 `.work.md` / `.longterm.md` 文件。本 ADR 不得据此实现。
 
-- 状态：proposed（2026-11-30 用户确认方向：工作 Tab 名称、统一 `工作.json`、会话存本机；待用户审阅本 ADR 后改为 accepted）
+- 状态：superseded by 0035（原 proposed：2026-11-30 用户确认方向：工作 Tab 名称、统一 `工作.json`、会话存本机；待用户审阅本 ADR 后改为 accepted）
 - 产品方案：[`docs/features/work-tab.md`](../features/work-tab.md)
 - 修订：[`docs/design/workbench-modes-2026-11-18/product-design.md`](../design/workbench-modes-2026-11-18/product-design.md) 中"会话对象不归模式独占"一条，以及"工作模式"一词的含义。
 

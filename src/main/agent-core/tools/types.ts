@@ -76,6 +76,21 @@ export interface ToolExecutionContext {
     executionGeneration: number
     launchOperationId: string
   }
+  /**
+   * 短工作（ADR 0035）运行由主进程按任务文件签发：只允许写可写资源，命令行关闭。
+   * 渲染端 IPC 和模型参数都不能提供或覆盖它。
+   */
+  workTaskPolicy?: {
+    origin: 'work-task'
+    taskId: string
+    title: string
+    taskPath: string
+    workspaceRoot: string
+    /** 绝对路径；同时含字面路径和解析符号链接后的路径。不含任务文件本身。 */
+    writablePaths: string[]
+    /** 面向用户的项目相对路径，用于拒绝原因。 */
+    writableLabels: string[]
+  }
   /** 图片调研运行由主进程签发的不可伪造身份。 */
   imageResearchPolicy?: {
     origin: 'image-research'

@@ -137,6 +137,7 @@ export class LocalCodexBackend implements IAgentBackend {
       scheduledTaskPolicy: options.scheduledTaskPolicy,
       articlePublishingPolicy: options.articlePublishingPolicy,
       imageResearchPolicy: options.imageResearchPolicy,
+      ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'codex',
       ...(options.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
