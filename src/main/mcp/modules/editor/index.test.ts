@@ -67,6 +67,21 @@ describe('EditorToolModule file access', () => {
     expect(fileAccess.withAccess).toHaveBeenCalledWith({ trustedWorkspace }, expect.any(Function))
   })
 
+  it('相对路径按 Run 的本地项目解析，而不是 Studio 进程目录', async () => {
+    const { module, fileAccess } = createFixture()
+    const trustedWorkspace = {
+      kind: 'local' as const,
+      rootPath: '/project-a',
+      workspaceKey: '/project-a',
+    }
+
+    await module.execute('editor_read', { filePath: '需求说明.md' }, { trustedWorkspace })
+    await module.execute('editor_list', { dirPath: 'docs' }, { trustedWorkspace })
+
+    expect(fileAccess.readFile).toHaveBeenCalledWith('/project-a/需求说明.md')
+    expect(fileAccess.readDir).toHaveBeenCalledWith('/project-a/docs', expect.anything())
+  })
+
   it('指定 filePath 时直接读取磁盘，不依赖已挂载的编辑器组件', async () => {
     const { module, fileAccess, send } = createFixture()
 
