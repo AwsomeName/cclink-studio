@@ -135,6 +135,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'terminal',
   'operations',
   'scheduled-tasks',
+  'short-work',
   'affairs',
   'article-publishing',
   'cclink',

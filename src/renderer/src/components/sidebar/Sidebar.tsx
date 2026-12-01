@@ -60,6 +60,7 @@ import {
   getBrowserUrlLabel,
 } from './browser-sidebar-view-model'
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
+import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
@@ -119,6 +120,8 @@ function getSidebarTitle(
       return '角色'
     case 'scheduled-tasks':
       return '定时任务'
+    case 'short-work':
+      return '短工作'
     case 'files':
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':
@@ -198,6 +201,13 @@ export function Sidebar(): React.ReactElement {
   }, [activeWorkspaceRef, openTab])
 
   if (activePanel === 'workspace-home') return <></>
+  // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
+  if (activePanel === 'short-work')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <ShortWorkSidebar workspaceRef={activeWorkspaceRef} />
+      </div>
+    )
   return (
     <div
       className="sidebar"

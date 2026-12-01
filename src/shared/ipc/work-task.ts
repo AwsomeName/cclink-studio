@@ -1,0 +1,119 @@
+import { defineIpcCall } from './contract'
+import type {
+  WorkTaskDocument,
+  WorkTaskMode,
+  WorkTaskParseError,
+  WorkTaskProperties,
+  WorkTaskStatus,
+} from '../work-task/work-task-file'
+
+export type WorkTaskResult<T> = { success: true; data: T } | { success: false; error: string }
+
+export interface WorkTaskSnapshotDto {
+  path: string
+  relativePath: string
+  hash: string
+  document: WorkTaskDocument | null
+  error: WorkTaskParseError | null
+}
+
+export interface WorkTaskListItemDto {
+  path: string
+  relativePath: string
+  title: string
+  status: WorkTaskStatus | null
+  mode: WorkTaskMode | null
+  id: string | null
+  error: string | null
+}
+
+export interface CreateWorkTaskRequest {
+  folder?: string
+  title: string
+  goal: string
+  mode: WorkTaskMode
+  resources: WorkTaskProperties['resources']
+  requirements?: WorkTaskProperties['requirements']
+  onFinish?: WorkTaskProperties['on_finish']
+}
+
+export interface WorkTaskCompleteResult {
+  snapshot: WorkTaskSnapshotDto
+  /** null when the project has no Git history or nothing changed. */
+  commit: string | null
+  commitMessage: string
+}
+
+/** Status moves the renderer may ask for; running/waiting/done come from real events in main. */
+export type WorkTaskUserTransition = 'dropped'
+
+export interface WorkTaskApiContract {
+  list(): Promise<WorkTaskResult<WorkTaskListItemDto[]>>
+  read(input: { path: string }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
+  create(input: CreateWorkTaskRequest): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
+  updateGoal(input: {
+    path: string
+    expectedHash: string
+    goal: string
+  }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
+  updateProperties(input: {
+    path: string
+    expectedHash: string
+    patch: Partial<
+      Pick<WorkTaskProperties, 'title' | 'mode' | 'resources' | 'requirements' | 'on_finish'>
+    >
+  }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
+  transition(input: {
+    path: string
+    to: WorkTaskUserTransition
+    reason: string
+  }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
+  complete(input: { path: string }): Promise<WorkTaskResult<WorkTaskCompleteResult>>
+  /** The task's current Agent conversation on this device, or null. */
+  getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
+  bindSession(input: { path: string; conversationId: string }): Promise<WorkTaskResult<null>>
+  /** Fires with the project root whenever a task file changed through Studio. */
+  onChanged(callback: (root: string) => void): () => void
+}
+
+export const workTaskIpc = {
+  list: defineIpcCall<[], WorkTaskResult<WorkTaskListItemDto[]>>('work-task:list'),
+  read: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskSnapshotDto>>('work-task:read'),
+  create: defineIpcCall<[CreateWorkTaskRequest], WorkTaskResult<WorkTaskSnapshotDto>>(
+    'work-task:create',
+  ),
+  updateGoal: defineIpcCall<
+    [{ path: string; expectedHash: string; goal: string }],
+    WorkTaskResult<WorkTaskSnapshotDto>
+  >('work-task:update-goal'),
+  updateProperties: defineIpcCall<
+    [Parameters<WorkTaskApiContract['updateProperties']>[0]],
+    WorkTaskResult<WorkTaskSnapshotDto>
+  >('work-task:update-properties'),
+  transition: defineIpcCall<
+    [{ path: string; to: WorkTaskUserTransition; reason: string }],
+    WorkTaskResult<WorkTaskSnapshotDto>
+  >('work-task:transition'),
+  complete: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskCompleteResult>>(
+    'work-task:complete',
+  ),
+  getSession: defineIpcCall<[{ path: string }], WorkTaskResult<string | null>>(
+    'work-task:get-session',
+  ),
+  bindSession: defineIpcCall<[{ path: string; conversationId: string }], WorkTaskResult<null>>(
+    'work-task:bind-session',
+  ),
+} as const
+
+export const workTaskIpcEvents = {
+  changed: 'work-task:changed',
+} as const
+
+export function parseWorkTaskChangedEvent(value: unknown): string | null {
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 4096 &&
+    value.startsWith('/')
+    ? value
+    : null
+}

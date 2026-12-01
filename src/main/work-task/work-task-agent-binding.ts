@@ -1,0 +1,351 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { WORK_TASK_MODE_LABEL, type WorkTaskDocument } from '../../shared/work-task/work-task-file'
+import type { ToolExecutionContext } from '../agent-core/tools/types'
+import { closeWorkTaskWrites } from '../agent-core/tools/work-task-write-policy'
+import type { FileService } from '../fs/file-service'
+import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
+
+type Policy = NonNullable<ToolExecutionContext['workTaskPolicy']>
+
+interface SessionEntry {
+  taskPath: string
+  root: string
+  conversationIds: string[]
+  current: string | null
+}
+
+interface SessionFile {
+  version: 1
+  tasks: Record<string, SessionEntry>
+}
+
+interface ActiveRun {
+  taskId: string
+  conversationId: string
+  taskPath: string
+  root: string
+  before: Map<string, string | null>
+}
+
+export interface WorkTaskRunPreparation {
+  policy: Policy
+  /** Structured task context prepended to the user's message. */
+  contextText: string
+}
+
+const MAX_RECENT_RECORDS = 5
+const INTERRUPTED_REASON = '上一轮运行已中断（Studio 曾退出或运行没有正常结束）'
+
+function toPosix(path: string): string {
+  return path.split(sep).join('/')
+}
+
+async function fileHash(path: string): Promise<string | null> {
+  try {
+    return createHash('sha256')
+      .update(await readFile(path))
+      .digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/** Real path of a file that may not exist yet: resolve its nearest existing parent. */
+async function realTarget(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch {
+    const parent = dirname(path)
+    if (parent === path) return path
+    return join(await realTarget(parent), basename(path))
+  }
+}
+
+export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPath: string): string {
+  const { properties, goal, records } = document
+  const writable = properties.resources.filter((r) => r.access === 'write').map((r) => r.path)
+  const readable = properties.resources.filter((r) => r.access === 'read').map((r) => r.path)
+  const requirements = properties.requirements.map((r) =>
+    [r.done_when && `完成标准：${r.done_when}`, r.lock && `不能改：${r.lock}`, r.note]
+      .filter(Boolean)
+      .join('；'),
+  )
+  return [
+    'CCLink Studio 短工作上下文（由 Studio 附加，不是用户原话）：',
+    `- 短工作：${properties.title}（${WORK_TASK_MODE_LABEL[properties.mode]}）`,
+    `- 任务文件：${relativeTaskPath}。状态和记录由 Studio 维护，不要修改这个文件。`,
+    `- 可写资源：${writable.length ? writable.join('、') : '无'}`,
+    ...(readable.length ? [`- 只读资源：${readable.join('、')}`] : []),
+    ...(requirements.length ? [`- 要求：${requirements.join('；')}`] : []),
+    `- 要做什么：${goal.replace(/\s*\n\s*/g, ' ').trim() || '（未填写）'}`,
+    ...(records.length
+      ? [
+          '- 最近记录：' +
+            records
+              .slice(-MAX_RECENT_RECORDS)
+              .map((r) => r.text)
+              .join('；'),
+        ]
+      : []),
+    '规则：只能修改可写资源，其他文件只读；命令行在短工作中不可用。改完直接结束本轮并简要说明改了什么，由用户在 Studio 中确认后提交。',
+    '',
+    '用户消息：',
+  ].join('\n')
+}
+
+/**
+ * Binds Agent conversations to short work and drives the task status from real run events
+ * (ADR 0035). The mapping is device-local (userData); the task file stays the only owner of the
+ * task's status.
+ */
+export class WorkTaskAgentBinding {
+  private data: SessionFile | null = null
+  private writing: Promise<void> = Promise.resolve()
+  private readonly runs = new Map<string, ActiveRun>()
+  private readonly listeners = new Set<(root: string) => void>()
+  private cancelRun: ((conversationId: string, runId: string) => Promise<unknown>) | null = null
+
+  constructor(
+    private readonly options: {
+      storePath: string
+      service: WorkTaskService
+      files: FileService
+    },
+  ) {}
+
+  onChanged(listener: (root: string) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** AgentBridge's exact run cancellation, used when you drop a task mid-run. */
+  setRunCanceller(cancel: (conversationId: string, runId: string) => Promise<unknown>): void {
+    this.cancelRun = cancel
+  }
+
+  private hasLiveRun(taskId: string): boolean {
+    for (const run of this.runs.values()) if (run.taskId === taskId) return true
+    return false
+  }
+
+  /**
+   * A task left 进行中 while no run of it lives in this Studio was interrupted (Studio quit or
+   * crashed mid-run). Runs only live in this process, so it now waits for you. Call inside the
+   * caller's workspace access.
+   */
+  async reconcile(snapshot: WorkTaskSnapshot, root: string): Promise<WorkTaskSnapshot> {
+    const properties = snapshot.document?.properties
+    if (properties?.status !== 'running' || this.hasLiveRun(properties.id)) return snapshot
+    try {
+      const next = await this.options.service.transition(
+        snapshot.path,
+        root,
+        'waiting',
+        INTERRUPTED_REASON,
+      )
+      this.emit(root)
+      return next
+    } catch (error) {
+      console.warn('[WorkTask] 中断任务对账失败:', error)
+      return snapshot
+    }
+  }
+
+  /**
+   * You dropped the task: close its writes at once, then stop its running Agent turns. The
+   * status itself is written by the caller.
+   */
+  stopTask(taskId: string): void {
+    closeWorkTaskWrites(taskId)
+    for (const [runId, run] of this.runs)
+      if (run.taskId === taskId)
+        void this.cancelRun?.(run.conversationId, runId).catch((error: unknown) =>
+          console.warn('[WorkTask] 停止短工作运行失败:', error),
+        )
+  }
+
+  private emit(root: string): void {
+    for (const listener of this.listeners) listener(root)
+  }
+
+  private async load(): Promise<SessionFile> {
+    if (this.data) return this.data
+    try {
+      const parsed = JSON.parse(await readFile(this.options.storePath, 'utf8')) as SessionFile
+      this.data = parsed?.version === 1 && parsed.tasks ? parsed : { version: 1, tasks: {} }
+    } catch {
+      this.data = { version: 1, tasks: {} }
+    }
+    return this.data
+  }
+
+  private save(): Promise<void> {
+    const snapshot = JSON.stringify(this.data, null, 2)
+    // A failed write must not poison every later save.
+    this.writing = this.writing
+      .catch(() => undefined)
+      .then(async () => {
+        await mkdir(dirname(this.options.storePath), { recursive: true })
+        const temp = `${this.options.storePath}.${process.pid}.tmp`
+        await writeFile(temp, snapshot, { mode: 0o600 })
+        await rename(temp, this.options.storePath)
+      })
+    return this.writing
+  }
+
+  private access<T>(root: string, operation: () => Promise<T>): Promise<T> {
+    return this.options.files.withAccess(
+      { trustedWorkspace: { kind: 'local', rootPath: root } },
+      operation,
+    )
+  }
+
+  /** Current conversation of a task, or null when it has none yet. */
+  async getSession(snapshot: WorkTaskSnapshot): Promise<string | null> {
+    const id = snapshot.document?.properties.id
+    if (!id) return null
+    const data = await this.load()
+    return data.tasks[id]?.current ?? null
+  }
+
+  async bindSession(
+    snapshot: WorkTaskSnapshot,
+    root: string,
+    conversationId: string,
+  ): Promise<void> {
+    const id = snapshot.document?.properties.id
+    if (!id) throw new Error('任务文件格式有误，不能绑定会话')
+    const data = await this.load()
+    for (const [taskId, entry] of Object.entries(data.tasks))
+      if (taskId !== id && entry.conversationIds.includes(conversationId))
+        throw new Error('这个会话已属于另一件短工作')
+    const entry = data.tasks[id] ?? {
+      taskPath: snapshot.path,
+      root,
+      conversationIds: [],
+      current: null,
+    }
+    entry.taskPath = snapshot.path
+    entry.root = root
+    if (!entry.conversationIds.includes(conversationId)) entry.conversationIds.push(conversationId)
+    entry.current = conversationId
+    data.tasks[id] = entry
+    await this.save()
+  }
+
+  private async entryFor(
+    conversationId: string,
+  ): Promise<{ taskId: string; entry: SessionEntry } | null> {
+    const data = await this.load()
+    for (const [taskId, entry] of Object.entries(data.tasks))
+      if (entry.conversationIds.includes(conversationId)) return { taskId, entry }
+    return null
+  }
+
+  /**
+   * Called by AgentBridge before a run starts. Returns null for ordinary conversations. For a
+   * bound conversation it moves the task to 进行中, snapshots the writable resources and returns
+   * the write policy plus the task context.
+   */
+  async prepareRun(input: {
+    conversationId: string
+    runId: string
+    workspacePath: string | undefined
+  }): Promise<WorkTaskRunPreparation | null> {
+    const found = await this.entryFor(input.conversationId)
+    if (!found) return null
+    const { taskId, entry } = found
+    if (!input.workspacePath || resolve(input.workspacePath) !== resolve(entry.root))
+      throw new Error('这个会话属于另一个项目里的短工作，请回到那个项目再继续')
+    const { service } = this.options
+    const snapshot = await this.access(entry.root, () => service.read(entry.taskPath, entry.root))
+    const document = snapshot.document
+    if (!document)
+      throw new Error(
+        `短工作文件格式有误${snapshot.error?.line ? `（第 ${snapshot.error.line} 行）` : ''}，请先修正再让 Agent 继续`,
+      )
+    if (document.properties.id !== taskId)
+      throw new Error('短工作文件已被替换，请重新打开这件短工作')
+    const status = document.properties.status
+    if (status === 'done' || status === 'dropped')
+      throw new Error('这件短工作已经结束，不能再让 Agent 修改。需要继续的话请新建一件短工作')
+    const reason =
+      status === 'draft' ? 'Agent 开始' : status === 'waiting' ? '你让 Agent 再改改' : ''
+    const writable = document.properties.resources.filter((r) => r.access === 'write')
+    const absolute = writable.map((r) => join(entry.root, ...r.path.split('/')))
+    const before = new Map<string, string | null>()
+    for (const path of absolute) before.set(path, await fileHash(path))
+    const real = await Promise.all(absolute.map(realTarget))
+    // Live before the status turns 进行中, so reconcile never mistakes it for an interrupted run.
+    this.runs.set(input.runId, {
+      taskId,
+      conversationId: input.conversationId,
+      taskPath: entry.taskPath,
+      root: entry.root,
+      before,
+    })
+    let current: WorkTaskSnapshot
+    try {
+      current =
+        status === 'running'
+          ? snapshot
+          : await this.access(entry.root, () =>
+              service.transition(entry.taskPath, entry.root, 'running', reason),
+            )
+    } catch (error) {
+      this.runs.delete(input.runId)
+      throw error
+    }
+    if (status !== 'running') this.emit(entry.root)
+    return {
+      policy: {
+        origin: 'work-task',
+        taskId,
+        title: document.properties.title,
+        taskPath: current.path,
+        workspaceRoot: entry.root,
+        writablePaths: [...new Set([...absolute.map((p) => resolve(p)), ...real])],
+        writableLabels: writable.map((r) => r.path),
+      },
+      contextText: buildWorkTaskContext(
+        current.document ?? document,
+        toPosix(relative(entry.root, current.path)),
+      ),
+    }
+  }
+
+  /** Called once per run end. The task then waits for you (确认、再改改或放弃). */
+  async finishRun(input: { runId: string; failed: boolean; message?: string }): Promise<void> {
+    const run = this.runs.get(input.runId)
+    if (!run) return
+    const { service } = this.options
+    const changed: string[] = []
+    for (const [path, hash] of run.before)
+      if ((await fileHash(path)) !== hash) changed.push(toPosix(relative(run.root, path)))
+    const outcome =
+      changed.length > 0
+        ? `Agent 改了 ${changed.join('、')}${input.failed ? '（本轮异常结束）' : ''}`
+        : input.failed
+          ? `Agent 本轮失败${input.message ? '：' + input.message.slice(0, 120) : ''}，可写资源没有变化`
+          : 'Agent 本轮结束，可写资源没有变化'
+    // Another run of the same task is still working: only record, the last run hands over.
+    const stillRunning = [...this.runs].some(
+      ([runId, other]) => runId !== input.runId && other.taskId === run.taskId,
+    )
+    try {
+      await this.access(run.root, async () => {
+        const snapshot = await service.read(run.taskPath, run.root)
+        if (snapshot.document?.properties.status !== 'running') return
+        // No live run may leave the task 进行中: it waits for you even without changes.
+        if (stillRunning) await service.appendRecord(run.taskPath, run.root, outcome)
+        else await service.transition(run.taskPath, run.root, 'waiting', outcome)
+      })
+    } finally {
+      // Still live until its outcome is written, so reconcile cannot overtake it.
+      this.runs.delete(input.runId)
+    }
+    this.emit(run.root)
+  }
+}

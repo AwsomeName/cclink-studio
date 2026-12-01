@@ -109,6 +109,9 @@ import { WebSearchService } from '../web-search/web-search-service'
 import { registerWebSearchIpc } from '../web-search/web-search-ipc'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
+import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
+import { WorkTaskService } from '../work-task/work-task-service'
+import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
 import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
 import { defaultDiaryTimezone } from '../../shared/personal-diary-source'
 import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
@@ -678,6 +681,22 @@ export async function bootstrapMainProcessServices(
 
   registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
+  // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
+  // the commit on completion, not the task files themselves.
+  const workTaskService = new WorkTaskService(runtime.fileService)
+  runtime.workTaskAgentBinding = new WorkTaskAgentBinding({
+    storePath: join(app.getPath('userData'), 'work-task-sessions.json'),
+    service: workTaskService,
+    files: runtime.fileService,
+  })
+  registerWorkTaskIpc({
+    service: workTaskService,
+    fileService: runtime.fileService,
+    git: () => runtime.gitWorkspaceService ?? null,
+    binding: runtime.workTaskAgentBinding,
+    getMainWindow: () => runtime.mainWindow ?? null,
+    guard: runtime.trustedRendererGuard,
+  })
 
   try {
     runtime.gitWorkspaceService = new GitWorkspaceService(runtime.workspaceStateService!, {

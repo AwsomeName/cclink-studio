@@ -272,6 +272,8 @@ interface OpenTabOptions {
   mediaProject?: Tab['mediaProject']
   companyWorkspace?: Tab['companyWorkspace']
   companyAccounts?: Tab['companyAccounts']
+  /** 新建短工作表单的初始资源 */
+  workTaskDraft?: Tab['workTaskDraft']
   /** 强制新建，跳过所有去重 */
   forceNew?: boolean
   /** 显式指定 Tab 归属；缺省使用当前工作空间。 */
@@ -394,6 +396,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     mediaProject,
     companyWorkspace,
     companyAccounts,
+    workTaskDraft,
     forceNew,
     workspaceRef,
   }) => {
@@ -673,6 +676,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         mediaProject,
         companyWorkspace,
         companyAccounts,
+        ...(workTaskDraft ? { workTaskDraft } : {}),
       }
       return {
         tabs:

@@ -301,6 +301,25 @@ export class AgentBridge {
     this.runObserver = observer
   }
 
+  /** Short work (ADR 0035): binds runs of task conversations to the task's write boundary. */
+  private workTaskHook: {
+    prepareRun(input: {
+      conversationId: string
+      runId: string
+      workspacePath: string | undefined
+    }): Promise<{
+      policy: NonNullable<
+        import('../agent-core/tools/types.js').ToolExecutionContext['workTaskPolicy']
+      >
+      contextText: string
+    } | null>
+    finishRun(input: { runId: string; failed: boolean; message?: string }): Promise<void>
+  } | null = null
+
+  setWorkTaskHook(hook: AgentBridge['workTaskHook']): void {
+    this.workTaskHook = hook
+  }
+
   async sendMessage(
     message: string,
     conversationId = DEFAULT_CONVERSATION_ID,
@@ -335,6 +354,7 @@ export class AgentBridge {
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
+    let workTaskRunId: string | null = null
     const preparation = context?.automaticRuntime
       ? this.createRunPreparation(conversationId, runId)
       : null
@@ -376,6 +396,14 @@ export class AgentBridge {
       } else if (context?.sessionId === null) {
         this.runtime.restoreConversation(conversationId, null)
       }
+      // Studio-issued task boundary; renderer IPC can never supply it.
+      const workTask = await this.workTaskHook?.prepareRun({
+        conversationId,
+        runId,
+        workspacePath:
+          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+      })
+      if (workTask) workTaskRunId = runId
       const sendPlan = this.resolveSendPlan(conversationId, context)
       const noTools = context?.disableBuiltinTools && context.allowedTools?.length === 0
       if (sendPlan.options.forceVisibleBrowser && noTools)
@@ -409,7 +437,7 @@ export class AgentBridge {
       })
       this.finishRunPreparation(conversationId, preparation, true)
       await this.runtime.sendMessage(
-        buildAgentMessageWithContext(message, {
+        buildAgentMessageWithContext(workTask ? `${workTask.contextText}\n${message}` : message, {
           resources: context?.resources,
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,
@@ -431,10 +459,19 @@ export class AgentBridge {
           continuity: context?.continuity,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
+          ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
         },
       )
     } catch (error) {
+      if (workTaskRunId)
+        void this.workTaskHook
+          ?.finishRun({
+            runId: workTaskRunId,
+            failed: true,
+            message: this.extractErrorMessage(error),
+          })
+          .catch((hookError) => console.warn('[AgentBridge] 短工作运行收尾失败:', hookError))
       this.failActiveBrowserTask(conversationId, error)
       const terminal = await this.runtimeStateStore.finishRun(
         conversationId,
@@ -1209,6 +1246,10 @@ export class AgentBridge {
       this.trustedClaudeSessions.delete(event.conversationId)
       void this.runtimeStateStore.clearSession(event.conversationId)
     }
+    if ((event.type === 'complete' || event.type === 'error') && event.runId)
+      void this.workTaskHook
+        ?.finishRun({ runId: event.runId, failed: event.type === 'error' })
+        .catch((error) => console.warn('[AgentBridge] 短工作运行收尾失败:', error))
     if ((event.type === 'complete' || event.type === 'error') && event.runId)
       void this.runObserver
         ?.afterRun({ runId: event.runId })

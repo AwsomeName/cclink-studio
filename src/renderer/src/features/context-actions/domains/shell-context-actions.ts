@@ -43,6 +43,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'video-creation': '视频创作',
   production: '硬件生产',
   'scheduled-tasks': '定时任务',
+  'short-work': '短工作',
   settings: '设置',
 }
 

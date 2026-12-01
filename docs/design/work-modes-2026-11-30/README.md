@@ -1,5 +1,7 @@
 # 三种工作模式设计图（2026-11-30）
 
+> 后缀已定为 `.work.md` / `.longterm.md`；图中显示的 `.wkmd` / `.ltmd` 是旧提议，以[方案](../../features/work-modes.md)为准。
+
 设计示意，数据虚构，不代表已实现。方案记录见[项目备忘](../../project-memo.md)「2026-11-30 · 三种工作模式」。源文件：[mockup.html](./mockup.html)（`?screen=project|short|long`）。
 
 | 图                                                           | 内容                                                                                                                                                           |
@@ -24,3 +26,14 @@
 | [9-wkmd-document.png](./9-wkmd-document.png)     | 打开 `.wkmd`：属性区 + 自由正文 + 只追加的记录                  |
 | [10-wkmd-text.png](./10-wkmd-text.png)           | 文本版面：`.wkmd` 原文（YAML 属性 + Markdown）                  |
 | [11-ltmd-document.png](./11-ltmd-document.png)   | 长期任务树与 `.ltmd` 文档：触发、规则、经验、运行记录、本机启用 |
+
+## 主栏上下分区（第 12–15 张）
+
+源文件：[main.html](./main.html)（`?screen=part|pcb|pub|video`）。上半部分是可视化，下半部分是进度、详情、记录、原文。第 9、11 张的整页文档视图改为放进下半部分的「详情」「记录」页签。
+
+| 图                                                 | 内容                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------- |
+| [12-main-structure.png](./12-main-structure.png)   | 零件修改：上为 3D 与对比，下为进度步骤和核验结果               |
+| [13-main-circuit.png](./13-main-circuit.png)       | 板子检查：上为板层与选中器件，下为检查进度和器件信息，上下联动 |
+| [14-main-publishing.png](./14-main-publishing.png) | 文章发布：上为投稿网页，下为发布执行计划的小步骤               |
+| [15-main-video.png](./15-main-video.png)           | 视频制作：上为预览和时间线，下为渲染进度和成片信息             |
