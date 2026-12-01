@@ -90,6 +90,19 @@ function treeContainsPath(
   )
 }
 
+/** The id in a folder's video-project.json, or null when it is not a video project. */
+async function readVideoProjectId(directory: string): Promise<string | null> {
+  try {
+    const file = await window.cclinkStudio.fs.readFile(
+      `${directory.replace(/\/+$/, '')}/video-project.json`,
+    )
+    const value = JSON.parse(file.content) as { id?: unknown }
+    return typeof value.id === 'string' ? value.id : null
+  } catch {
+    return null
+  }
+}
+
 function parentPath(path: string): string {
   const index = path.lastIndexOf('/')
   return index > 0 ? path.slice(0, index) : '/'
@@ -200,6 +213,36 @@ export function createFileContextCommands(): Command[] {
       },
     },
     {
+      id: 'fileTree.openVideoProject',
+      label: '打开视频工程',
+      contextOnly: true,
+      category: '文件',
+      // Shown when the tree already lists video-project.json in the folder (menus decide synchronously).
+      visible: (context) => {
+        const target = fileTarget(context)
+        return Boolean(
+          target?.fileType === 'directory' &&
+          treeContainsPath(
+            useFsStore.getState().tree,
+            `${target.path.replace(/\/+$/, '')}/video-project.json`,
+          ),
+        )
+      },
+      action: async (context) => {
+        const target = requireFileTarget(context)
+        const projectId = await readVideoProjectId(target.path)
+        const workspacePath = target.workspaceKey
+        if (!projectId || !workspacePath) throw new Error('这个文件夹不是视频工程')
+        useTabStore.getState().openTab({
+          type: 'media-production',
+          title: target.name,
+          icon: '🎬',
+          workspaceRef: { kind: 'local', path: workspacePath },
+          mediaProject: { projectId },
+        })
+      },
+    },
+    {
       id: 'fileTree.startShortWork',
       label: '对它开始短工作',
       contextOnly: true,
@@ -221,7 +264,13 @@ export function createFileContextCommands(): Command[] {
             .stat(`${target.path.replace(/\/+$/, '')}/model.step`)
             .then((info) => info.type === 'file')
             .catch(() => false))
+        const isVideo =
+          !isPart &&
+          target.fileType === 'directory' &&
+          Boolean(await readVideoProjectId(target.path))
         if (isPart) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'part-edit')
+        // A video project folder: the Agent edits its storyboard, Studio renders it.
+        else if (isVideo) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'ai-video')
         // Another folder is a board to check: read it, write only a report inside it.
         else if (target.fileType === 'directory')
           openNewWorkTaskForm(
@@ -613,6 +662,14 @@ export const fileMenuContributions: MenuContribution[] = [
     order: 20,
     commandId: 'fileTree.openHtmlAsText',
     icon: '</>',
+  },
+  {
+    id: 'file.open-video-project',
+    targetKinds: ['file'],
+    group: '30-edit',
+    order: 4,
+    commandId: 'fileTree.openVideoProject',
+    icon: '🎬',
   },
   {
     id: 'file.start-short-work',

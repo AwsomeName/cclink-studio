@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, realpath, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { parseMediaProjectAsset } from '../../shared/media-production/media-project-schema'
 import type {
   CreateMediaVideoTaskInput,
@@ -237,6 +237,8 @@ export class VideoGenerationService {
       else tasks.push(task)
       const path = await this.taskFile(task.workspacePath, task.projectId)
       const temporaryPath = `${path}.${process.pid}.tmp`
+      // Ledgers stay device-local in the hidden folder, also for projects in a visible folder.
+      await mkdir(dirname(path), { recursive: true })
       await writeFile(temporaryPath, `${JSON.stringify(tasks, null, 2)}\n`, 'utf-8')
       await rename(temporaryPath, path)
     })

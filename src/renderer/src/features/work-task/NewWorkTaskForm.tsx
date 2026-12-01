@@ -18,7 +18,13 @@ import {
 import { launchArticlePublishing } from '../article-publishing/launch-article-publishing'
 
 /** Modes that work in this build; the rest are listed but not yet selectable. */
-const READY_MODES = new Set<WorkTaskMode>(['writing', 'board-check', 'publishing', 'part-edit'])
+const READY_MODES = new Set<WorkTaskMode>([
+  'writing',
+  'board-check',
+  'publishing',
+  'part-edit',
+  'ai-video',
+])
 
 const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
   'board-check':
@@ -40,7 +46,11 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
       .pop()
       ?.replace(/\.[^.]+$/, '') ?? ''
   const verb =
-    initialMode === 'board-check' ? '检查' : initialMode === 'part-edit' ? '修改' : '整理'
+    initialMode === 'board-check'
+      ? '检查'
+      : initialMode === 'part-edit' || initialMode === 'ai-video'
+        ? '修改'
+        : '整理'
   const [title, setTitle] = useState(firstName ? `${verb}${firstName}` : '')
   const [mode, setMode] = useState<WorkTaskMode>(initialMode)
   const [goal, setGoal] = useState(DEFAULT_GOAL[initialMode] ?? '')
@@ -73,6 +83,8 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
       return setError('文章发布只需要一个资源：要发布的那篇 Markdown')
     if (mode === 'part-edit' && cleaned.filter((item) => item.access === 'write').length !== 1)
       return setError('零件修改需要且只能有一个可写资源：要修改的零件目录（含 model.step）')
+    if (mode === 'ai-video' && cleaned.filter((item) => item.access === 'write').length !== 1)
+      return setError('AI 视频需要且只能有一个可写资源：视频工程文件夹（含 video-project.json）')
     if (start && !isPublishing && !cleaned.some((item) => item.access === 'write'))
       return setError('至少要有一个可写资源，Agent 才能动手')
     // The article is only read; the platform page is the publishing task's own.
@@ -172,7 +184,9 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           placeholder={
             mode === 'part-edit'
               ? '例如：右边加宽 5 mm，四个安装孔位置不变。'
-              : '例如：把需求说明整理成三段：背景、要求、验收。'
+              : mode === 'ai-video'
+                ? '例如：续航那个镜头缩到 4 秒，字幕改短；其他镜头不动。'
+                : '例如：把需求说明整理成三段：背景、要求、验收。'
           }
         />
       </label>

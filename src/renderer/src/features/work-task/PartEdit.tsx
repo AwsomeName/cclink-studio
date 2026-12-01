@@ -527,12 +527,22 @@ export function partEditSteps(status: WorkTaskStatus | null, state: PartEditStat
   ]
 }
 
-export function PartEditSteps({
+export function PartEditSteps<
+  S extends {
+    key: string
+    label: string
+    state: PartStep['state']
+    evidence?: string
+    progress?: number
+  },
+>({
   steps,
   actions,
+  label = '零件修改步骤',
 }: {
-  steps: PartStep[]
-  actions: (key: PartStep['key']) => React.ReactNode
+  steps: S[]
+  actions: (key: S['key']) => React.ReactNode
+  label?: string
 }): React.ReactElement {
   const mark = useCallback(
     (state: PartStep['state']) =>
@@ -540,7 +550,7 @@ export function PartEditSteps({
     [],
   )
   return (
-    <ol className="work-task-steps" aria-label="零件修改步骤">
+    <ol className="work-task-steps" aria-label={label}>
       {steps.map((step) => (
         <li
           key={step.key}
@@ -551,6 +561,15 @@ export function PartEditSteps({
           <span className="work-task-step-label">
             {step.label}
             {step.evidence && <small>{step.evidence}</small>}
+            {step.progress !== undefined && (
+              <span
+                className="work-task-step-progress"
+                role="progressbar"
+                aria-valuenow={step.progress}
+              >
+                <i style={{ width: `${Math.min(100, Math.max(0, step.progress))}%` }} />
+              </span>
+            )}
           </span>
           <span className="work-task-step-actions">{actions(step.key)}</span>
         </li>

@@ -125,6 +125,8 @@ export interface WorkTaskPartBaselineDto {
   stlBase64: string | null
   /** The 改前 revision.json text, when the part had one. */
   revisionJson: string | null
+  /** AI 视频：改前的 video-project.json 文本。 */
+  videoProjectJson: string | null
 }
 
 export const workTaskIpc = {

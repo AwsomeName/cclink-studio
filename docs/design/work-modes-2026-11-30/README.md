@@ -48,3 +48,15 @@
 | [17-publishing-running.png](./17-publishing-running.png)         | 运行中：真实编辑器占大部分，底部执行条显示 8 个阶段和当前小步骤                   |
 | [18-publishing-handoff.png](./18-publishing-handoff.png)         | 需要你处理：网页交给你，执行条变黄说明原因，处理完交还 Agent                      |
 | [19-publishing-draft-saved.png](./19-publishing-draft-saved.png) | 草稿已保存：执行条展开显示小步骤与证据，「只保存草稿，结束」或「确认发布这一篇…」 |
+
+## W5 AI 视频（第 20–24 张，2026-12-01，待确认）
+
+源文件：[w5-video.html](./w5-video.html)（`?screen=new|tree|running|confirm|missing`）。视频工程是项目里一个看得见的文件夹，由你选位置；产品逻辑见[开发计划 W5](../../features/work-modes-development-plan.md)。
+
+| 图                                                 | 内容                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------- |
+| [20-video-new.png](./20-video-new.png)             | 新建视频：选「保存到」文件夹，预览将创建的结构；旧隐藏工程提示移到项目目录 |
+| [21-video-folder.png](./21-video-folder.png)       | 文件树里的视频工程文件夹，右键「对它开始短工作」                           |
+| [22-video-rendering.png](./22-video-rendering.png) | 运行中：上为预览和场景时间线（本轮改过的镜头标黄），下为渲染进度和分镜改动 |
+| [23-video-confirm.png](./23-video-confirm.png)     | 等你确认：自动播放新成片，列出将提交的内容，「确认并提交」「再改改」       |
+| [24-video-no-ffmpeg.png](./24-video-no-ffmpeg.png) | 缺 FFmpeg：渲染标红说明原因和处理方法，分镜改动不丢，可只提交分镜          |

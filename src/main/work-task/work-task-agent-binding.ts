@@ -52,6 +52,8 @@ const MAX_RECENT_RECORDS = 5
 const MODE_GUIDANCE: Partial<Record<WorkTaskDocument['properties']['mode'], string>> = {
   'board-check':
     '- 板子检查：用 hardware_inspect_production_package（传只读资源目录的绝对路径）等只读工具检查生产资料，把结论和每个问题写进可写的检查报告；问题里写明位号（例如 C83），Studio 会在板上标出。',
+  'ai-video':
+    '- AI 视频生成：可写资源是视频工程文件夹（含 video-project.json）。先 Read 这个文件看 scenes（每个镜头的 id、时长、口播、字幕、画面说明、assetId），再用 video_update_storyboard 修改（projectDir=该文件夹，按 sceneId 只写要改的字段；换素材用 assetPath 指向项目里的图片或视频）。不要直接写 video-project.json，不要调用付费生成，也不要自己运行 FFmpeg：这一轮结束后 Studio 会渲染成片给用户确认。',
   'part-edit':
     '- 零件修改：可写资源是零件目录（含 model.step）。先读目录里的 model.js（有的话）和 revision.json 了解当前外形，再用 cad_run_script 提交完整的新脚本，并传 partDir=该零件目录，结果会原地替换零件；目录里没有 model.js 时，脚本以变量 base（原 STEP）为基体修改。不要新建 产品造型/ 版本。用户在 3D 里点选的位置以「点选位置 (x, y, z) mm」给出，坐标就是零件自身坐标，可用 EdgeFinder/FaceFinder 的 containsPoint 选中那里。生成后看实测尺寸是否符合要求，不符合就改脚本重试。',
 }
@@ -88,8 +90,11 @@ async function fileHash(path: string): Promise<string | null> {
   }
 }
 
-/** Part files kept as the 改前 shape for a 零件修改 short work (device-local preview cache). */
-const BASELINE_FILES = ['model.stl', 'revision.json'] as const
+/** Files kept as 改前 before a task's first run (device-local preview cache), per mode. */
+const BASELINE_FILES: Partial<Record<WorkTaskDocument['properties']['mode'], string[]>> = {
+  'part-edit': ['model.stl', 'revision.json'],
+  'ai-video': ['video-project.json'],
+}
 
 export interface PartBaseline {
   capturedAt: string
@@ -97,6 +102,8 @@ export interface PartBaseline {
   partPath: string
   stlBase64: string | null
   revisionJson: string | null
+  /** AI 视频：改前的 video-project.json 文本。 */
+  videoProjectJson: string | null
 }
 
 /** Real path of a file that may not exist yet: resolve its nearest existing parent. */
@@ -318,13 +325,18 @@ export class WorkTaskAgentBinding {
    * Keeps the part's shape from before the task's first run, so 改前/改后 can be compared before
    * anything is committed. Captured once; later rounds compare against the same 改前.
    */
-  private async captureBaseline(taskId: string, root: string, partPath: string): Promise<void> {
+  private async captureBaseline(
+    taskId: string,
+    root: string,
+    partPath: string,
+    files: string[],
+  ): Promise<void> {
     const dir = this.baselineDir(taskId)
     if (await stat(join(dir, 'baseline.json')).catch(() => null)) return
     const source = join(root, ...partPath.split('/'))
     if (!(await stat(source).catch(() => null))?.isDirectory()) return
     await mkdir(dir, { recursive: true })
-    for (const name of BASELINE_FILES)
+    for (const name of files)
       await copyFile(join(source, name), join(dir, name)).catch(() => undefined)
     await writeFile(
       join(dir, 'baseline.json'),
@@ -346,6 +358,7 @@ export class WorkTaskAgentBinding {
       partPath,
       stlBase64: stl ? stl.toString('base64') : null,
       revisionJson: await readFile(join(dir, 'revision.json'), 'utf8').catch(() => null),
+      videoProjectJson: await readFile(join(dir, 'video-project.json'), 'utf8').catch(() => null),
     }
   }
 
@@ -412,8 +425,9 @@ export class WorkTaskAgentBinding {
     const before = new Map<string, string | null>()
     for (const path of absolute) before.set(path, await fileHash(path))
     const real = await Promise.all(absolute.map(realTarget))
-    if (document.properties.mode === 'part-edit' && writable[0])
-      await this.captureBaseline(taskId, entry.root, writable[0].path)
+    const baselineFiles = BASELINE_FILES[document.properties.mode]
+    if (baselineFiles && writable[0])
+      await this.captureBaseline(taskId, entry.root, writable[0].path, baselineFiles)
     // Live before the status turns 进行中, so reconcile never mistakes it for an interrupted run.
     this.runs.set(input.runId, {
       taskId,
