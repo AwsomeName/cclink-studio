@@ -9,6 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { isAbsolute, resolve } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import type { ToolModule, ToolDefinition, ToolExecutionContext } from '../../types'
 import {
@@ -43,6 +44,26 @@ interface PendingOperation {
   resolve: (result: unknown) => void
   reject: (error: Error) => void
   timeout: ReturnType<typeof setTimeout>
+}
+
+/**
+ * Agents often pass project-relative paths ("需求说明.md"). Node would resolve them against the
+ * Studio process directory, so resolve them against the run's trusted local project instead.
+ */
+export function withProjectRelativePaths(
+  params: Record<string, unknown>,
+  context?: ToolExecutionContext,
+): Record<string, unknown> {
+  const root =
+    context?.trustedWorkspace?.kind === 'local' ? context.trustedWorkspace.rootPath : null
+  if (!root) return params
+  let next = params
+  for (const key of ['filePath', 'dirPath'] as const) {
+    const value = params[key]
+    if (typeof value !== 'string' || !value.trim() || isAbsolute(value.trim())) continue
+    next = { ...next, [key]: resolve(root, value.trim()) }
+  }
+  return next
 }
 
 /** 超时时间（毫秒） */
@@ -201,6 +222,7 @@ export class EditorToolModule implements ToolModule {
       throw new Error('主窗口不可用')
     }
 
+    params = withProjectRelativePaths(params, context)
     const operation = async (): Promise<unknown> => {
       const action = toolName.replace(/^editor_/, '')
       switch (action) {
