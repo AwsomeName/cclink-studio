@@ -37,3 +37,14 @@
 | [13-main-circuit.png](./13-main-circuit.png)       | 板子检查：上为板层与选中器件，下为检查进度和器件信息，上下联动 |
 | [14-main-publishing.png](./14-main-publishing.png) | 文章发布：上为投稿网页，下为发布执行计划的小步骤               |
 | [15-main-video.png](./15-main-video.png)           | 视频制作：上为预览和时间线，下为渲染进度和成片信息             |
+
+## W3 文章发布（第 16–19 张，2026-12-01）
+
+源文件：[w3-publishing.html](./w3-publishing.html)（`?screen=form|running|handoff|draft`）。投稿网页占主区大部分，下面是执行条；产品逻辑见[开发计划 W3](../../features/work-modes-development-plan.md)。
+
+| 图                                                               | 内容                                                                              |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [16-publishing-new.png](./16-publishing-new.png)                 | 新建：方式选文章发布，选已登录账号、平台字段、做到哪一步                          |
+| [17-publishing-running.png](./17-publishing-running.png)         | 运行中：真实编辑器占大部分，底部执行条显示 8 个阶段和当前小步骤                   |
+| [18-publishing-handoff.png](./18-publishing-handoff.png)         | 需要你处理：网页交给你，执行条变黄说明原因，处理完交还 Agent                      |
+| [19-publishing-draft-saved.png](./19-publishing-draft-saved.png) | 草稿已保存：执行条展开显示小步骤与证据，「只保存草稿，结束」或「确认发布这一篇…」 |

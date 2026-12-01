@@ -356,6 +356,10 @@ export const articlePublishingStateSchema = z
       'jike',
     ]),
     composer: articlePublishingComposerSchema.optional(),
+    publishHold: z
+      .object({ heldAt: z.string().min(1).max(64) })
+      .strict()
+      .optional(),
     adapterVersion: z.literal(1),
     source: z
       .object({
@@ -521,6 +525,7 @@ export const inspectArticlePublishingSourceInputSchema = z
 export const createArticlePublishingTaskInputSchema = z
   .object({
     composer: articlePublishingComposerSchema.optional(),
+    holdPublish: z.literal(true).optional(),
     existingDraft: z
       .object({
         localDraftId: z.string().uuid().optional(),

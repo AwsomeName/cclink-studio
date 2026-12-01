@@ -111,6 +111,12 @@ export function evaluateArticlePublishingCheckpoint({
         '图文动态完成步骤必须核验目标 UID、冻结正文和逐图现场',
       )
     if (
+      publishing.publishHold &&
+      ['publish', 'verify-publication'].includes(input.stepId) &&
+      ['completed', 'verifying'].includes(input.status)
+    )
+      return checkpointError('EVIDENCE_REQUIRED', '本任务只做到保存草稿，未授权公开发布')
+    if (
       ['weibo', 'bilibili', 'jike'].includes(publishing.adapterId) &&
       ['publish', 'verify-publication'].includes(input.stepId) &&
       publishing.composer?.allowPublish !== true

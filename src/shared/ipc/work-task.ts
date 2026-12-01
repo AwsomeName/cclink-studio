@@ -97,7 +97,11 @@ export interface WorkTaskApiContract {
     to: WorkTaskUserTransition
     reason: string
   }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
-  complete(input: { path: string }): Promise<WorkTaskResult<WorkTaskCompleteResult>>
+  /** `note` goes into the completion record (e.g. 只保存草稿，未公开发布). */
+  complete(input: { path: string; note?: string }): Promise<WorkTaskResult<WorkTaskCompleteResult>>
+  /** 文章发布短工作：这台电脑上关联的网页事务 ID，或 null。 */
+  getAffair(input: { path: string }): Promise<WorkTaskResult<string | null>>
+  bindAffair(input: { path: string; affairId: string }): Promise<WorkTaskResult<null>>
   /** The task's current Agent conversation on this device, or null. */
   getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindSession(input: { path: string; conversationId: string }): Promise<WorkTaskResult<null>>
@@ -129,8 +133,15 @@ export const workTaskIpc = {
     [{ path: string; to: WorkTaskUserTransition; reason: string }],
     WorkTaskResult<WorkTaskSnapshotDto>
   >('work-task:transition'),
-  complete: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskCompleteResult>>(
-    'work-task:complete',
+  complete: defineIpcCall<
+    [{ path: string; note?: string }],
+    WorkTaskResult<WorkTaskCompleteResult>
+  >('work-task:complete'),
+  getAffair: defineIpcCall<[{ path: string }], WorkTaskResult<string | null>>(
+    'work-task:get-affair',
+  ),
+  bindAffair: defineIpcCall<[{ path: string; affairId: string }], WorkTaskResult<null>>(
+    'work-task:bind-affair',
   ),
   getSession: defineIpcCall<[{ path: string }], WorkTaskResult<string | null>>(
     'work-task:get-session',

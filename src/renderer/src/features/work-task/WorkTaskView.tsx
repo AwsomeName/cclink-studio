@@ -13,6 +13,7 @@ import type { Tab } from '../../types'
 import { NewWorkTaskForm } from './NewWorkTaskForm'
 import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
 import { LongtermView, NewLongtermForm } from './Longterm'
+import { PublishingStrip, PublishingTop, usePublishingAffair } from './Publishing'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
@@ -123,6 +124,14 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const resources = properties?.resources ?? []
   const writable = resources.filter((item) => item.access === 'write')
   const isBoard = properties?.mode === 'board-check'
+  const isPublishing = properties?.mode === 'publishing'
+  const publishing = usePublishingAffair(path, workspaceRef, isPublishing)
+  // The publishing page takes the space; 详情/记录 stay one click away below the strip.
+  useEffect(() => {
+    if (!isPublishing) return
+    setBottomCollapsed(true)
+    setBottom('records')
+  }, [isPublishing])
   const check = useBoardCheck(
     root,
     resources.filter((item) => item.access === 'read').map((item) => item.path),
@@ -203,9 +212,12 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
 
   const start = (): Promise<void> =>
     act('start', () => startWorkTaskRun(path, properties!.title, '请开始这件短工作。'))
-  const complete = (): Promise<void> =>
+  const complete = (note?: string): Promise<void> =>
     act('complete', async () => {
-      const result = await window.cclinkStudio.workTask.complete({ path })
+      const result = await window.cclinkStudio.workTask.complete({
+        path,
+        ...(note ? { note } : {}),
+      })
       if (!result.success) throw new Error(result.error)
       toast(
         result.data.commit
@@ -218,10 +230,30 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     act('drop', async () => {
       if (
         !window.confirm(
-          '放弃这件短工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
+          isPublishing
+            ? '放弃这件短工作？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
+            : '放弃这件短工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
         )
       )
         return
+      // 文章发布：先停下发布任务的执行，状态仍由发布任务自己记录。
+      const execution = publishing.affair?.articlePublishing?.execution
+      if (
+        isPublishing &&
+        publishing.affair &&
+        execution?.currentAttemptId &&
+        execution.currentLaunchOperationId &&
+        ['preparing', 'running', 'checking-runtime', 'waiting-human'].includes(execution.status)
+      ) {
+        const stopped = await window.cclinkStudio.articlePublishing.terminateRuntime({
+          workspaceRef,
+          affairId: publishing.affair.id,
+          attemptId: execution.currentAttemptId,
+          executionGeneration: execution.currentGeneration,
+          launchOperationId: execution.currentLaunchOperationId,
+        })
+        if (!stopped.success) throw new Error(`发布没有停下：${stopped.error.message}`)
+      }
       const result = await window.cclinkStudio.workTask.transition({
         path,
         to: 'dropped',
@@ -387,8 +419,27 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         )}
       </header>
 
+      {isPublishing && (
+        <>
+          <section className="work-task-top publishing" aria-label="投稿网页">
+            <PublishingTop
+              ownerTabId={tab.id}
+              affair={publishing.affair}
+              error={publishing.error}
+            />
+          </section>
+          <PublishingStrip
+            affair={publishing.affair}
+            workspaceRef={workspaceRef}
+            taskStatus={status}
+            busy={busy !== null}
+            onFinishDraft={() => void complete('只保存草稿，未公开发布')}
+          />
+        </>
+      )}
       <section
         className="work-task-top"
+        hidden={isPublishing}
         style={{ flexBasis: bottomCollapsed ? 'calc(100% - 36px)' : `${split * 100}%` }}
         aria-label="资源"
       >
@@ -465,7 +516,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <div className="work-task-subtabs" role="tablist" aria-label="进度与信息">
           {(
             [
-              ['progress', '进度'],
+              ...(isPublishing ? [] : [['progress', '进度']]),
               ['details', '详情'],
               ['records', `记录 ${document.records.length}`],
               ['source', '原文'],

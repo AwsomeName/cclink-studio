@@ -14,6 +14,8 @@ interface SessionEntry {
   root: string
   conversationIds: string[]
   current: string | null
+  /** 文章发布短工作：这台电脑上对应的网页事务（WebAffair）。 */
+  affairId?: string
 }
 
 interface SessionFile {
@@ -240,6 +242,53 @@ export class WorkTaskAgentBinding {
     entry.current = conversationId
     data.tasks[id] = entry
     await this.save()
+  }
+
+  /** The publishing task (WebAffair) linked to this short work on this device, or null. */
+  async getAffair(snapshot: WorkTaskSnapshot): Promise<string | null> {
+    const id = snapshot.document?.properties.id
+    if (!id) return null
+    return (await this.load()).tasks[id]?.affairId ?? null
+  }
+
+  async bindAffair(snapshot: WorkTaskSnapshot, root: string, affairId: string): Promise<void> {
+    const id = snapshot.document?.properties.id
+    if (!id) throw new Error('任务文件格式有误，不能关联发布任务')
+    const data = await this.load()
+    for (const [taskId, entry] of Object.entries(data.tasks))
+      if (taskId !== id && entry.affairId === affairId)
+        throw new Error('这个发布任务已属于另一件短工作')
+    const entry = data.tasks[id] ?? {
+      taskPath: snapshot.path,
+      root,
+      conversationIds: [],
+      current: null,
+    }
+    entry.taskPath = snapshot.path
+    entry.root = root
+    entry.affairId = affairId
+    data.tasks[id] = entry
+    await this.save()
+  }
+
+  /** Short works linked to a publishing task (normally one). */
+  async tasksForAffair(
+    affairId: string,
+  ): Promise<Array<{ taskId: string; taskPath: string; root: string }>> {
+    const data = await this.load()
+    return Object.entries(data.tasks)
+      .filter(([, entry]) => entry.affairId === affairId)
+      .map(([taskId, entry]) => ({ taskId, taskPath: entry.taskPath, root: entry.root }))
+  }
+
+  /** Runs a task-file operation with this project's trusted access (for event followers). */
+  withRoot<T>(root: string, operation: () => Promise<T>): Promise<T> {
+    return this.access(root, operation)
+  }
+
+  /** Lets other followers announce a task-file change to the renderer. */
+  notifyChanged(root: string): void {
+    this.emit(root)
   }
 
   private async entryFor(

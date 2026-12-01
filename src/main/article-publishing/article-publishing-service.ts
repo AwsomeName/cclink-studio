@@ -2007,6 +2007,7 @@ export class ArticlePublishingService {
         preview: previewResult.data,
         existingDraft: parsed.data.existingDraft,
         composer: parsed.data.composer,
+        ...(parsed.data.holdPublish ? { holdPublish: true as const } : {}),
         reviseDraftFromAffairId: parsed.data.reviseDraftFromAffairId,
         accountId: parsed.data.accountId,
         fields: parsed.data.fields,
@@ -3019,7 +3020,21 @@ function isPathWithin(rootPath: string, targetPath: string): boolean {
   )
 }
 
+/** Said before and after the platform prompt so no later line can be read as overriding it. */
+export const PUBLISH_HOLD_PROMPT =
+  '本任务只做到保存草稿（用户未授权公开发布）：保存并复核草稿完成后，到 publish 检查点立即调用 article_publishing_report_checkpoint(stepId=publish,status=waiting-human,error={code:"publish_not_authorized",message:"等待用户授权公开发布"})，然后结束本次运行。禁止点击发布，禁止建议用户发布；主进程也会拒绝任何发布动作。'
+
 export function buildAgentPrompt(
+  affair: import('../../shared/web-affairs/web-affair-types').WebAffair,
+  attemptId: string,
+): string {
+  const body = buildPlatformAgentPrompt(affair, attemptId)
+  return affair.articlePublishing?.publishHold
+    ? `${PUBLISH_HOLD_PROMPT}\n${body}\n${PUBLISH_HOLD_PROMPT}`
+    : body
+}
+
+function buildPlatformAgentPrompt(
   affair: import('../../shared/web-affairs/web-affair-types').WebAffair,
   attemptId: string,
 ): string {

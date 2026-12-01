@@ -110,6 +110,19 @@ export function registerWorkTaskIpc(options: {
   registerTrustedIpcContract(workTaskIpcContracts.createLongterm, guard, (event, input) =>
     inWorkspace(event, (root) => longterm.create({ root, ...input })),
   )
+  registerTrustedIpcContract(workTaskIpcContracts.getAffair, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => binding.getAffair(await service.read(input.path, root)),
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.bindAffair, guard, (event, input) =>
+    inWorkspace(event, async (root) => {
+      await binding.bindAffair(await service.read(input.path, root), root, input.affairId)
+      return null
+    }),
+  )
   registerTrustedIpcContract(workTaskIpcContracts.create, guard, (event, input) =>
     inWorkspace(event, (root) => service.create({ root, ...input })),
   )
@@ -140,7 +153,12 @@ export function registerWorkTaskIpc(options: {
       if (properties.status !== 'waiting')
         throw new Error('只有「等你确认」的短工作才能完成；Agent 还在修改时请等它结束')
       // Record completion first so the commit carries the finished task file.
-      const done = await service.transition(input.path, root, 'done', '你确认完成')
+      const done = await service.transition(
+        input.path,
+        root,
+        'done',
+        input.note ? `你确认完成 · ${input.note}` : '你确认完成',
+      )
       const commitMessage =
         `${properties.title}\n\n短工作（${WORK_TASK_MODE_LABEL[properties.mode]}）完成。\n\n` +
         `Studio-Work: ${properties.id}`

@@ -140,6 +140,9 @@ export interface CclinkStudioRuntimeState {
   scheduledTaskService: ScheduledTaskService | null
   diaryChangeTracker: DiaryChangeTracker | null
   workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
+  publishingTaskFollower:
+    | import('../work-task/publishing-task-follower').PublishingTaskFollower
+    | null
   mediaProjectService: MediaProjectService | null
   mediaAssetService: MediaAssetService | null
   videoGenerationService: VideoGenerationService | null
@@ -223,6 +226,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     scheduledTaskService: null,
     diaryChangeTracker: null,
     workTaskAgentBinding: null,
+    publishingTaskFollower: null,
     mediaProjectService: null,
     mediaAssetService: null,
     videoGenerationService: null,

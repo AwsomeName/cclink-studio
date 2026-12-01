@@ -111,6 +111,7 @@ import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
 import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
 import { LongtermTaskService } from '../work-task/longterm-task-service'
+import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
 import { WorkTaskService } from '../work-task/work-task-service'
 import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
 import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
@@ -690,6 +691,16 @@ export async function bootstrapMainProcessServices(
     service: workTaskService,
     files: runtime.fileService,
   })
+  runtime.publishingTaskFollower = new PublishingTaskFollower({
+    service: workTaskService,
+    binding: runtime.workTaskAgentBinding,
+    getAffair: (affairId) => {
+      const snapshot = runtime.webAffairService?.getSnapshot()
+      return snapshot?.success
+        ? (snapshot.data.affairs.find((affair) => affair.id === affairId) ?? null)
+        : null
+    },
+  })
   const longtermTaskService = new LongtermTaskService(
     runtime.fileService,
     () => runtime.scheduledTaskService ?? null,
@@ -837,6 +848,8 @@ export async function bootstrapMainProcessServices(
       undefined,
       undefined,
       (affairId, revision) => {
+        // 文章发布短工作只跟随网页事务的真实执行事实（ADR 0035）。
+        void runtime.publishingTaskFollower?.affairChanged(affairId)
         if (!runtime.mainWindow?.isDestroyed()) {
           runtime.mainWindow?.webContents.send(webAffairsIpcEvents.changed, {
             affairId,

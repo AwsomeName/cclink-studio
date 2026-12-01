@@ -491,6 +491,7 @@ export class WebAffairService {
       preview: ArticlePublishingSourcePreview
       existingDraft?: { url: string; platformAccountId: string; localDraftId?: string }
       composer?: import('../../shared/article-publishing/article-publishing-types').ArticlePublishingComposer
+      holdPublish?: true
       reviseDraftFromAffairId?: string
       accountId: string
       fields: ArticlePublishingFields
@@ -2261,6 +2262,7 @@ export class WebAffairService {
       preview: ArticlePublishingSourcePreview
       existingDraft?: { url: string; platformAccountId: string; localDraftId?: string }
       composer?: import('../../shared/article-publishing/article-publishing-types').ArticlePublishingComposer
+      holdPublish?: true
       reviseDraftFromAffairId?: string
       accountId: string
       fields: ArticlePublishingFields
@@ -2530,6 +2532,7 @@ export class WebAffairService {
     const articlePublishing = articlePublishingStateSchema.parse({
       adapterId,
       ...(input.composer ? { composer: input.composer } : {}),
+      ...(input.holdPublish ? { publishHold: { heldAt: new Date().toISOString() } } : {}),
       adapterVersion: 1,
       source: input.preview.source,
       accountId: input.accountId,
@@ -7117,6 +7120,8 @@ export class WebAffairService {
       return this.transitionError('该网页副作用已经派发、结果未知或完成，不能重复执行')
     }
     if (kind === 'publish') {
+      if (publishing.publishHold)
+        return this.transitionError('本任务只做到保存草稿，公开发布尚未获得用户授权')
       if (
         ['weibo', 'bilibili', 'jike'].includes(publishing.adapterId) &&
         publishing.composer?.allowPublish !== true

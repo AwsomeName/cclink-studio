@@ -92,7 +92,12 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
-  complete: bind(workTaskIpc.complete, (args) => one(args, z.strictObject({ path: taskPath }))),
+  complete: bind(workTaskIpc.complete, (args) =>
+    one(
+      args,
+      z.strictObject({ path: taskPath, note: z.string().trim().min(1).max(300).optional() }),
+    ),
+  ),
   getSession: bind(workTaskIpc.getSession, (args) => one(args, z.strictObject({ path: taskPath }))),
   bindSession: bind(workTaskIpc.bindSession, (args) =>
     one(
@@ -102,6 +107,10 @@ export const workTaskIpcContracts = {
         conversationId: boundedIdentifierSchema(),
       }),
     ),
+  ),
+  getAffair: bind(workTaskIpc.getAffair, (args) => one(args, z.strictObject({ path: taskPath }))),
+  bindAffair: bind(workTaskIpc.bindAffair, (args) =>
+    one(args, z.strictObject({ path: taskPath, affairId: z.uuid() })),
   ),
   listLongterm: bind(workTaskIpc.listLongterm, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')
