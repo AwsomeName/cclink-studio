@@ -42,6 +42,11 @@ export function registerMediaProjectIpc(
   registerTrustedIpcContract(mediaProjectsIpc.create, trustedRendererGuard, (_event, input) =>
     service.create(input),
   )
+  registerTrustedIpcContract(
+    mediaProjectsIpc.moveToWorkspace,
+    trustedRendererGuard,
+    (_event, input) => service.moveToWorkspace(input),
+  )
   registerTrustedIpcContract(mediaProjectsIpc.save, trustedRendererGuard, (_event, input) =>
     service.save(input),
   )

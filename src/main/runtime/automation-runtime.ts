@@ -1,3 +1,4 @@
+import { VideoToolModule } from '../mcp/modules/video'
 import { discoverCdpPort } from '../cdp/cdp-port-discovery'
 import { PlaywrightBridge } from '../playwright/playwright-bridge'
 import { McpToolHost } from '../mcp/tool-host'
@@ -177,6 +178,18 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       console.log('[CCLink Studio] web-search MCP 工具模块已注册')
     } catch (error) {
       console.error('[CCLink Studio] web-search MCP 工具模块注册失败:', error)
+    }
+  }
+
+  // AI 视频短工作（W5b）: storyboard edits go through the video project service.
+  if (runtime.toolHost && runtime.mediaProjectService && runtime.mediaAssetService) {
+    try {
+      runtime.toolHost.registerModule(
+        new VideoToolModule(runtime.mediaProjectService, runtime.mediaAssetService),
+      )
+      console.log('[CCLink Studio] video MCP 工具模块已注册')
+    } catch (error) {
+      console.error('[CCLink Studio] video MCP 工具模块注册失败:', error)
     }
   }
 

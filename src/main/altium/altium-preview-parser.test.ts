@@ -31,6 +31,25 @@ describe('local read-only Altium conversion', () => {
     expect(svg).toContain('&lt;script&gt;')
   })
 
+  it('places PCB components in the same coordinates as the board image', () => {
+    const withComponent =
+      pcb +
+      '\n|RECORD=Component|ID=0|X=500mil|Y=300mil|LAYER=TOP|ROTATION=90|SOURCEDESIGNATOR=U1|PATTERN=SOIC8|COMMENT=LM358'
+    const result = parseAltiumPreview({
+      bytes: new TextEncoder().encode(withComponent),
+      fileName: 'board.PcbDoc',
+      path: '/workspace/board.PcbDoc',
+    })
+    if (result.kind !== 'altium-drawing') throw new Error('expected drawing')
+    // Board 0..1000 mil with a 3.5% margin on each side.
+    expect(result.board).toMatchObject({ width: 1070, height: 1070 })
+    expect(result.board?.components).toEqual([
+      expect.objectContaining({ designator: 'U1', side: 'top', x: 535, y: 735, rotation: 90 }),
+    ])
+    const svg = Buffer.from(result.content, 'base64').toString()
+    expect(svg).toContain('viewBox="0 0 1070 1070"')
+  })
+
   it('reads binary PCB tracks and renders distinct, validated layers', () => {
     const bytes = serializeAltiumPcbDocToBinary(parseAltiumPcbDoc(pcb))
     const job = { bytes, fileName: 'board.PcbDoc', path: '/workspace/board.PcbDoc' }

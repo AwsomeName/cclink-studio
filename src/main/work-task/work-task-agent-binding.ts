@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { WORK_TASK_MODE_LABEL, type WorkTaskDocument } from '../../shared/work-task/work-task-file'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
@@ -14,6 +23,8 @@ interface SessionEntry {
   root: string
   conversationIds: string[]
   current: string | null
+  /** 文章发布短工作：这台电脑上对应的网页事务（WebAffair）。 */
+  affairId?: string
 }
 
 interface SessionFile {
@@ -36,20 +47,63 @@ export interface WorkTaskRunPreparation {
 }
 
 const MAX_RECENT_RECORDS = 5
+
+/** What each mode's Agent is expected to do, in one line. */
+const MODE_GUIDANCE: Partial<Record<WorkTaskDocument['properties']['mode'], string>> = {
+  'board-check':
+    '- 板子检查：用 hardware_inspect_production_package（传只读资源目录的绝对路径）等只读工具检查生产资料，把结论和每个问题写进可写的检查报告；问题里写明位号（例如 C83），Studio 会在板上标出。',
+  'ai-video':
+    '- AI 视频生成：可写资源是视频工程文件夹（含 video-project.json）。先 Read 这个文件看 scenes（每个镜头的 id、时长、口播、字幕、画面说明、assetId），再用 video_update_storyboard 修改（projectDir=该文件夹，按 sceneId 只写要改的字段；换素材用 assetPath 指向项目里的图片或视频）。不要直接写 video-project.json，不要调用付费生成，也不要自己运行 FFmpeg：这一轮结束后 Studio 会渲染成片给用户确认。',
+  'part-edit':
+    '- 零件修改：可写资源是零件目录（含 model.step）。先读目录里的 model.js（有的话）和 revision.json 了解当前外形，再用 cad_run_script 提交完整的新脚本，并传 partDir=该零件目录，结果会原地替换零件；目录里没有 model.js 时，脚本以变量 base（原 STEP）为基体修改。不要新建 产品造型/ 版本。用户在 3D 里点选的位置以「点选位置 (x, y, z) mm」给出，坐标就是零件自身坐标，可用 EdgeFinder/FaceFinder 的 containsPoint 选中那里。生成后看实测尺寸是否符合要求，不符合就改脚本重试。',
+}
 const INTERRUPTED_REASON = '上一轮运行已中断（Studio 曾退出或运行没有正常结束）'
 
 function toPosix(path: string): string {
   return path.split(sep).join('/')
 }
 
+const MAX_HASHED_FILES = 500
+
+/** Content hash of a file, or of every file under a directory (a part folder), or null. */
 async function fileHash(path: string): Promise<string | null> {
   try {
-    return createHash('sha256')
-      .update(await readFile(path))
-      .digest('hex')
+    if (!(await stat(path)).isDirectory())
+      return createHash('sha256')
+        .update(await readFile(path))
+        .digest('hex')
+    const hash = createHash('sha256')
+    const entries = await readdir(path, { recursive: true, withFileTypes: true })
+    const files = entries
+      .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+      .map((entry) => join(entry.parentPath, entry.name))
+      .sort()
+      .slice(0, MAX_HASHED_FILES)
+    for (const file of files)
+      hash
+        .update(relative(path, file))
+        .update('\0')
+        .update(await readFile(file))
+    return hash.digest('hex')
   } catch {
     return null
   }
+}
+
+/** Files kept as 改前 before a task's first run (device-local preview cache), per mode. */
+const BASELINE_FILES: Partial<Record<WorkTaskDocument['properties']['mode'], string[]>> = {
+  'part-edit': ['model.stl', 'revision.json'],
+  'ai-video': ['video-project.json'],
+}
+
+export interface PartBaseline {
+  capturedAt: string
+  /** The part directory relative to the project root. */
+  partPath: string
+  stlBase64: string | null
+  revisionJson: string | null
+  /** AI 视频：改前的 video-project.json 文本。 */
+  videoProjectJson: string | null
 }
 
 /** Real path of a file that may not exist yet: resolve its nearest existing parent. */
@@ -89,6 +143,7 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
               .join('；'),
         ]
       : []),
+    ...(MODE_GUIDANCE[properties.mode] ? [MODE_GUIDANCE[properties.mode]!] : []),
     '规则：只能修改可写资源，其他文件只读；命令行在短工作中不可用。改完直接结束本轮并简要说明改了什么，由用户在 Studio 中确认后提交。',
     '',
     '用户消息：',
@@ -235,6 +290,98 @@ export class WorkTaskAgentBinding {
     await this.save()
   }
 
+  /** The publishing task (WebAffair) linked to this short work on this device, or null. */
+  async getAffair(snapshot: WorkTaskSnapshot): Promise<string | null> {
+    const id = snapshot.document?.properties.id
+    if (!id) return null
+    return (await this.load()).tasks[id]?.affairId ?? null
+  }
+
+  async bindAffair(snapshot: WorkTaskSnapshot, root: string, affairId: string): Promise<void> {
+    const id = snapshot.document?.properties.id
+    if (!id) throw new Error('任务文件格式有误，不能关联发布任务')
+    const data = await this.load()
+    for (const [taskId, entry] of Object.entries(data.tasks))
+      if (taskId !== id && entry.affairId === affairId)
+        throw new Error('这个发布任务已属于另一件短工作')
+    const entry = data.tasks[id] ?? {
+      taskPath: snapshot.path,
+      root,
+      conversationIds: [],
+      current: null,
+    }
+    entry.taskPath = snapshot.path
+    entry.root = root
+    entry.affairId = affairId
+    data.tasks[id] = entry
+    await this.save()
+  }
+
+  private baselineDir(taskId: string): string {
+    return join(dirname(this.options.storePath), 'work-task-part-baselines', taskId)
+  }
+
+  /**
+   * Keeps the part's shape from before the task's first run, so 改前/改后 can be compared before
+   * anything is committed. Captured once; later rounds compare against the same 改前.
+   */
+  private async captureBaseline(
+    taskId: string,
+    root: string,
+    partPath: string,
+    files: string[],
+  ): Promise<void> {
+    const dir = this.baselineDir(taskId)
+    if (await stat(join(dir, 'baseline.json')).catch(() => null)) return
+    const source = join(root, ...partPath.split('/'))
+    if (!(await stat(source).catch(() => null))?.isDirectory()) return
+    await mkdir(dir, { recursive: true })
+    for (const name of files)
+      await copyFile(join(source, name), join(dir, name)).catch(() => undefined)
+    await writeFile(
+      join(dir, 'baseline.json'),
+      JSON.stringify({ capturedAt: new Date().toISOString(), partPath }),
+    )
+  }
+
+  /** The 改前 shape of a 零件修改 short work on this device, or null before its first run. */
+  async readBaseline(snapshot: WorkTaskSnapshot): Promise<PartBaseline | null> {
+    const id = snapshot.document?.properties.id
+    if (!id) return null
+    const dir = this.baselineDir(id)
+    const meta = await readFile(join(dir, 'baseline.json'), 'utf8').catch(() => null)
+    if (!meta) return null
+    const { capturedAt, partPath } = JSON.parse(meta) as { capturedAt: string; partPath: string }
+    const stl = await readFile(join(dir, 'model.stl')).catch(() => null)
+    return {
+      capturedAt,
+      partPath,
+      stlBase64: stl ? stl.toString('base64') : null,
+      revisionJson: await readFile(join(dir, 'revision.json'), 'utf8').catch(() => null),
+      videoProjectJson: await readFile(join(dir, 'video-project.json'), 'utf8').catch(() => null),
+    }
+  }
+
+  /** Short works linked to a publishing task (normally one). */
+  async tasksForAffair(
+    affairId: string,
+  ): Promise<Array<{ taskId: string; taskPath: string; root: string }>> {
+    const data = await this.load()
+    return Object.entries(data.tasks)
+      .filter(([, entry]) => entry.affairId === affairId)
+      .map(([taskId, entry]) => ({ taskId, taskPath: entry.taskPath, root: entry.root }))
+  }
+
+  /** Runs a task-file operation with this project's trusted access (for event followers). */
+  withRoot<T>(root: string, operation: () => Promise<T>): Promise<T> {
+    return this.access(root, operation)
+  }
+
+  /** Lets other followers announce a task-file change to the renderer. */
+  notifyChanged(root: string): void {
+    this.emit(root)
+  }
+
   private async entryFor(
     conversationId: string,
   ): Promise<{ taskId: string; entry: SessionEntry } | null> {
@@ -278,6 +425,9 @@ export class WorkTaskAgentBinding {
     const before = new Map<string, string | null>()
     for (const path of absolute) before.set(path, await fileHash(path))
     const real = await Promise.all(absolute.map(realTarget))
+    const baselineFiles = BASELINE_FILES[document.properties.mode]
+    if (baselineFiles && writable[0])
+      await this.captureBaseline(taskId, entry.root, writable[0].path, baselineFiles)
     // Live before the status turns 进行中, so reconcile never mistakes it for an interrupted run.
     this.runs.set(input.runId, {
       taskId,

@@ -1,6 +1,9 @@
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
 import { workTaskIpcEvents, type WorkTaskResult } from '../../shared/ipc/work-task'
-import { WORK_TASK_MODE_LABEL } from '../../shared/work-task/work-task-file'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { cadScriptRevision } from '../../shared/cad/cad-script'
+import { WORK_TASK_MODE_LABEL, type WorkTaskDocument } from '../../shared/work-task/work-task-file'
 import type { FileService } from '../fs/file-service'
 import type { GitWorkspaceService } from '../git/git-workspace-service'
 import {
@@ -9,6 +12,7 @@ import {
 } from '../ipc/trusted-renderer-guard'
 import type { WorkTaskService } from './work-task-service'
 import type { WorkTaskAgentBinding } from './work-task-agent-binding'
+import type { LongtermTaskService } from './longterm-task-service'
 
 async function run<T>(operation: () => Promise<T>): Promise<WorkTaskResult<T>> {
   try {
@@ -18,11 +22,33 @@ async function run<T>(operation: () => Promise<T>): Promise<WorkTaskResult<T>> {
   }
 }
 
+/** The part's current revision.json must be a valid solid measured by the kernel. */
+export async function assertPartVerified(
+  root: string,
+  resources: WorkTaskDocument['properties']['resources'],
+): Promise<void> {
+  const part = resources.find((item) => item.access === 'write')
+  if (!part) throw new Error('零件修改没有可写的零件目录')
+  const text = await readFile(join(root, ...part.path.split('/'), 'revision.json'), 'utf8').catch(
+    () => null,
+  )
+  let parsed: ReturnType<typeof cadScriptRevision.safeParse> | null = null
+  try {
+    parsed = text ? cadScriptRevision.safeParse(JSON.parse(text)) : null
+  } catch {
+    parsed = null
+  }
+  const measurements = parsed?.success ? parsed.data.measurements : null
+  if (!measurements?.valid || measurements.solidCount < 1)
+    throw new Error('零件的新外形没有通过核验（实体无效或尚未生成），不能提交')
+}
+
 export function registerWorkTaskIpc(options: {
   service: WorkTaskService
   fileService: FileService
   git: () => GitWorkspaceService | null
   binding: WorkTaskAgentBinding
+  longterm: LongtermTaskService
   getMainWindow: () => Electron.BrowserWindow | null
   guard: TrustedRendererGuard
 }): void {
@@ -32,6 +58,8 @@ export function registerWorkTaskIpc(options: {
     if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
   }
   binding.onChanged(notify)
+  options.longterm.onChanged(notify)
+  const { longterm } = options
   const inWorkspace = <T>(
     event: Electron.IpcMainInvokeEvent,
     operation: (root: string) => Promise<T>,
@@ -89,6 +117,43 @@ export function registerWorkTaskIpc(options: {
       false,
     ),
   )
+  registerTrustedIpcContract(workTaskIpcContracts.listLongterm, guard, (event) =>
+    inWorkspace(
+      event,
+      async (root) => {
+        // Catch up on runs that finished while no change was observed (e.g. before a restart).
+        void longterm.reconcile(root)
+        return longterm.list(root)
+      },
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.readLongterm, guard, (event, input) =>
+    inWorkspace(event, (root) => longterm.read(input.path, root), false),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.createLongterm, guard, (event, input) =>
+    inWorkspace(event, (root) => longterm.create({ root, ...input })),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.getAffair, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => binding.getAffair(await service.read(input.path, root)),
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.partBaseline, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => binding.readBaseline(await service.read(input.path, root)),
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.bindAffair, guard, (event, input) =>
+    inWorkspace(event, async (root) => {
+      await binding.bindAffair(await service.read(input.path, root), root, input.affairId)
+      return null
+    }),
+  )
   registerTrustedIpcContract(workTaskIpcContracts.create, guard, (event, input) =>
     inWorkspace(event, (root) => service.create({ root, ...input })),
   )
@@ -118,8 +183,15 @@ export function registerWorkTaskIpc(options: {
       // While the Agent still runs, confirming would commit a half-finished change.
       if (properties.status !== 'waiting')
         throw new Error('只有「等你确认」的短工作才能完成；Agent 还在修改时请等它结束')
+      // 零件修改: only a shape that passed the kernel's check may be committed.
+      if (properties.mode === 'part-edit') await assertPartVerified(root, properties.resources)
       // Record completion first so the commit carries the finished task file.
-      const done = await service.transition(input.path, root, 'done', '你确认完成')
+      const done = await service.transition(
+        input.path,
+        root,
+        'done',
+        input.note ? `你确认完成 · ${input.note}` : '你确认完成',
+      )
       const commitMessage =
         `${properties.title}\n\n短工作（${WORK_TASK_MODE_LABEL[properties.mode]}）完成。\n\n` +
         `Studio-Work: ${properties.id}`

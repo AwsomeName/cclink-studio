@@ -810,10 +810,17 @@ export class GitWorkspaceService {
         this.runner.run(repositoryRoot, ['config', '--get', 'user.email']),
       ])
       if (!name.stdout.trim() || !email.stdout.trim()) throw new Error('identity missing')
-    } catch {
+    } catch (error: unknown) {
+      // Only a missing value means "not configured"; any other Git failure is reported as is.
+      // `git config --get` exits with 1 when the key is unset.
+      const missing =
+        (error instanceof Error && error.message === 'identity missing') ||
+        (error instanceof GitBackupError && error.details?.exitCode === 1)
       throw new GitBackupError(
         'GIT_COMMAND_FAILED',
-        'Git identity 未配置，请先设置 user.name 和 user.email',
+        missing
+          ? 'Git identity 未配置，请先设置 user.name 和 user.email'
+          : `读取 Git 身份失败：${normalizeGitFailure(error).message}`,
       )
     }
   }

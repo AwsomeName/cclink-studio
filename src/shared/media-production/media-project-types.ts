@@ -88,6 +88,7 @@ export interface MediaProjectSummary {
   narrationSegmentCount?: number
   revision: number
   updatedAt: number
+  location?: MediaProjectLocationInfo
 }
 
 export interface CreateMediaProjectInput {
@@ -96,6 +97,24 @@ export interface CreateMediaProjectInput {
   platform: MediaProjectPlatform
   aspectRatio: MediaAspectRatio
   targetDurationSeconds: number
+  /** Workspace-relative folder for the project; default 稿件旁的 `视频/<标题>`. */
+  folder?: string
+}
+
+/** Moves a project made before W5a out of the hidden folder into the project. */
+export interface MoveMediaProjectInput {
+  workspacePath: string
+  projectId: string
+  /** Workspace-relative target folder; default 稿件旁的 `视频/<标题>`. */
+  folder?: string
+}
+
+/** Where a project lives: a visible folder in the project, or the old hidden one. */
+export interface MediaProjectLocationInfo {
+  directory: string
+  /** Relative to the project root, POSIX separators. */
+  relativeDirectory: string
+  legacy: boolean
 }
 
 export interface SaveMediaProjectInput {
@@ -214,7 +233,12 @@ export type MediaProjectListResult =
   | { success: false; projects: []; error: MediaProjectFailure }
 
 export type MediaProjectOperationResult =
-  | { success: true; project: MediaProject; warnings?: string[] }
+  | {
+      success: true
+      project: MediaProject
+      warnings?: string[]
+      location?: MediaProjectLocationInfo
+    }
   | { success: false; error: MediaProjectFailure }
 
 export type MediaStoryboardProposalResult =
@@ -251,6 +275,7 @@ export interface MediaProjectsApiContract {
   list: (workspacePath: string) => Promise<MediaProjectListResult>
   get: (workspacePath: string, projectId: string) => Promise<MediaProjectOperationResult>
   create: (input: CreateMediaProjectInput) => Promise<MediaProjectOperationResult>
+  moveToWorkspace: (input: MoveMediaProjectInput) => Promise<MediaProjectOperationResult>
   save: (input: SaveMediaProjectInput) => Promise<MediaProjectOperationResult>
   proposeStoryboard: (input: ProposeMediaStoryboardInput) => Promise<MediaStoryboardProposalResult>
   importAsset: (input: ImportMediaProjectAssetInput) => Promise<MediaProjectAssetImportResult>

@@ -36,6 +36,7 @@ export function VideoCreationWorkspace({
 }): React.ReactElement {
   const workspacePath = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : null
   const projectId = tab.mediaProject?.projectId
+  const [directory, setDirectory] = useState<string | null>(null)
   const [draft, setDraft] = useState<ReturnType<typeof withNarration> | null>(null)
   const [stage, setStage] = useState(0)
   const [dirty, setDirty] = useState(false)
@@ -84,8 +85,10 @@ export function VideoCreationWorkspace({
       .get(workspacePath, projectId)
       .then((result) => {
         if (cancelled) return
-        if (result.success) accept(result.project)
-        else setError(result.error.message)
+        if (result.success) {
+          accept(result.project)
+          setDirectory(result.location?.directory ?? null)
+        } else setError(result.error.message)
       })
       .catch(() => {
         if (!cancelled) setError('无法读取视频工程，请关闭后重开')
@@ -237,7 +240,6 @@ export function VideoCreationWorkspace({
   const proposal = script.proposal
   const proposalAdopted = proposal?.id === script.appliedProposalId
   const proposalStale = proposal && (dirty || proposal.baseNarrationRevision !== script.revision)
-  const directory = `${workspacePath}/.cclink-studio/media-projects/${projectId}`
 
   return (
     <div className="video-creation-workspace" data-stage={stage}>
@@ -496,14 +498,14 @@ export function VideoCreationWorkspace({
                 <div className="vc-storage">
                   <strong>已在独立工程目录保存</strong>
                   <p>
-                    正文在 project.json，口播可读副本在
+                    工程在 {directory ?? '（位置未知）'}，口播可读副本在
                     script/narration.md。副本外部修改不会自动导入。
                   </p>
                   <button
-                    disabled={dirty || busy}
+                    disabled={dirty || busy || !directory}
                     onClick={() =>
                       void window.cclinkStudio.fs
-                        .openPath(directory)
+                        .openPath(directory!)
                         .catch(() => setError('无法打开工程目录'))
                     }
                   >

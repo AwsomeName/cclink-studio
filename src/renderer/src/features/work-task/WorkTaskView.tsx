@@ -11,12 +11,24 @@ import { useToastStore } from '../../components/common/Toast'
 import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import type { Tab } from '../../types'
 import { NewWorkTaskForm } from './NewWorkTaskForm'
+import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
+import { LongtermView, NewLongtermForm } from './Longterm'
+import { PublishingStrip, PublishingTop, usePublishingAffair } from './Publishing'
+import { PartEditSteps, PartEditTop, partEditSteps, usePartEdit } from './PartEdit'
+import { AiVideoChanges, AiVideoTop, aiVideoSteps, useAiVideo, useAutoRender } from './AiVideo'
+import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
 import './work-task.css'
 
 type BottomTab = 'progress' | 'details' | 'records' | 'source'
 const SPLIT_KEY = 'cclink-studio.work-task.split'
+/** The board view's subtab id in 板子检查 (not a resource path). */
+const BOARD_TAB = ':board'
+/** The 3D view's subtab id in 零件修改. */
+const PART_TAB = ':part'
+/** The video preview's subtab id in AI 视频. */
+const VIDEO_TAB = ':video'
 
 interface ResourceDiff {
   path: string
@@ -49,7 +61,14 @@ function diffBody(content: string): string[] {
 }
 
 export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
-  if (!tab.filePath) return <NewWorkTaskForm tab={tab} />
+  if (!tab.filePath)
+    return tab.workTaskDraft?.kind === 'longterm' ? (
+      <NewLongtermForm tab={tab} />
+    ) : (
+      <NewWorkTaskForm tab={tab} />
+    )
+  if (isLongtermPath(tab.filePath))
+    return <LongtermView key={tab.filePath} tab={tab} path={tab.filePath} />
   return <WorkTaskDetail key={tab.filePath} tab={tab} path={tab.filePath} />
 }
 
@@ -110,6 +129,32 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const status = properties?.status ?? null
   const resources = properties?.resources ?? []
   const writable = resources.filter((item) => item.access === 'write')
+  const isBoard = properties?.mode === 'board-check'
+  const isPublishing = properties?.mode === 'publishing'
+  const isPart = properties?.mode === 'part-edit'
+  const part = usePartEdit(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isPart)
+  const partSteps = isPart ? partEditSteps(status, part) : []
+  const partVerified = partSteps.find((step) => step.key === 'verify')?.state === 'done'
+  const isVideo = properties?.mode === 'ai-video'
+  const video = useAiVideo(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isVideo)
+  const autoRender = useAutoRender(video, root, isVideo ? status : null)
+  const videoSteps = isVideo ? aiVideoSteps(status, video, autoRender.error) : []
+  const videoRendered = videoSteps.find((step) => step.key === 'render')?.state === 'done'
+  const videoRenderStuck = ['failed', 'pending'].includes(
+    videoSteps.find((step) => step.key === 'render')?.state ?? '',
+  )
+  const publishing = usePublishingAffair(path, workspaceRef, isPublishing)
+  // The publishing page takes the space; 详情/记录 stay one click away below the strip.
+  useEffect(() => {
+    if (!isPublishing) return
+    setBottomCollapsed(true)
+    setBottom('records')
+  }, [isPublishing])
+  const check = useBoardCheck(
+    root,
+    resources.filter((item) => item.access === 'read').map((item) => item.path),
+    isBoard,
+  )
 
   // Entering the task shows its own conversation on the right (no new session just by looking).
   useEffect(() => {
@@ -119,8 +164,11 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   }, [path, properties?.id])
 
   useEffect(() => {
-    if (!resource && resources.length > 0) setResource(resources[0].path)
-  }, [resource, resources])
+    if (!resource && isBoard) setResource(BOARD_TAB)
+    else if (!resource && isPart) setResource(PART_TAB)
+    else if (!resource && isVideo) setResource(VIDEO_TAB)
+    else if (!resource && resources.length > 0) setResource(resources[0].path)
+  }, [resource, resources, isBoard, isPart, isVideo])
 
   const loadDiffs = useCallback(async () => {
     if (!root || writable.length === 0) return setDiffs([])
@@ -184,9 +232,12 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
 
   const start = (): Promise<void> =>
     act('start', () => startWorkTaskRun(path, properties!.title, '请开始这件短工作。'))
-  const complete = (): Promise<void> =>
+  const complete = (note?: string): Promise<void> =>
     act('complete', async () => {
-      const result = await window.cclinkStudio.workTask.complete({ path })
+      const result = await window.cclinkStudio.workTask.complete({
+        path,
+        ...(note ? { note } : {}),
+      })
       if (!result.success) throw new Error(result.error)
       toast(
         result.data.commit
@@ -199,10 +250,30 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     act('drop', async () => {
       if (
         !window.confirm(
-          '放弃这件短工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
+          isPublishing
+            ? '放弃这件短工作？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
+            : '放弃这件短工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
         )
       )
         return
+      // 文章发布：先停下发布任务的执行，状态仍由发布任务自己记录。
+      const execution = publishing.affair?.articlePublishing?.execution
+      if (
+        isPublishing &&
+        publishing.affair &&
+        execution?.currentAttemptId &&
+        execution.currentLaunchOperationId &&
+        ['preparing', 'running', 'checking-runtime', 'waiting-human'].includes(execution.status)
+      ) {
+        const stopped = await window.cclinkStudio.articlePublishing.terminateRuntime({
+          workspaceRef,
+          affairId: publishing.affair.id,
+          attemptId: execution.currentAttemptId,
+          executionGeneration: execution.currentGeneration,
+          launchOperationId: execution.currentLaunchOperationId,
+        })
+        if (!stopped.success) throw new Error(`发布没有停下：${stopped.error.message}`)
+      }
       const result = await window.cclinkStudio.workTask.transition({
         path,
         to: 'dropped',
@@ -333,11 +404,27 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           <button
             type="button"
             className="primary"
-            disabled={busy !== null}
+            disabled={busy !== null || (isPart && !partVerified) || (isVideo && !videoRendered)}
+            title={
+              isPart && !partVerified
+                ? '新外形还没有通过核验'
+                : isVideo && !videoRendered
+                  ? '新成片还没有渲染完成'
+                  : undefined
+            }
             onClick={() => void complete()}
           >
             {busy === 'complete' ? '正在提交…' : '确认并提交'}
           </button>
+          {isVideo && !videoRendered && videoRenderStuck && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void complete('只提交分镜，没有新成片')}
+            >
+              只提交分镜
+            </button>
+          )}
           <button type="button" disabled={busy !== null} onClick={() => void reviseAgain()}>
             再改改
           </button>
@@ -368,12 +455,64 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         )}
       </header>
 
+      {isPublishing && (
+        <>
+          <section className="work-task-top publishing" aria-label="投稿网页">
+            <PublishingTop
+              ownerTabId={tab.id}
+              affair={publishing.affair}
+              error={publishing.error}
+            />
+          </section>
+          <PublishingStrip
+            affair={publishing.affair}
+            workspaceRef={workspaceRef}
+            taskStatus={status}
+            busy={busy !== null}
+            onFinishDraft={() => void complete('只保存草稿，未公开发布')}
+          />
+        </>
+      )}
       <section
         className="work-task-top"
+        hidden={isPublishing}
         style={{ flexBasis: bottomCollapsed ? 'calc(100% - 36px)' : `${split * 100}%` }}
         aria-label="资源"
       >
         <div className="work-task-subtabs" role="tablist" aria-label="资源">
+          {isBoard && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resource === BOARD_TAB}
+              className={resource === BOARD_TAB ? 'active' : ''}
+              onClick={() => setResource(BOARD_TAB)}
+            >
+              板子
+            </button>
+          )}
+          {isVideo && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resource === VIDEO_TAB}
+              className={resource === VIDEO_TAB ? 'active' : ''}
+              onClick={() => setResource(VIDEO_TAB)}
+            >
+              ▶ 预览
+            </button>
+          )}
+          {isPart && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resource === PART_TAB}
+              className={resource === PART_TAB ? 'active' : ''}
+              onClick={() => setResource(PART_TAB)}
+            >
+              3D
+            </button>
+          )}
           {resources.map((item) => (
             <button
               type="button"
@@ -390,7 +529,13 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           ))}
         </div>
         <div className="work-task-top-body">
-          {!activeResource || !resourcePath ? (
+          {resource === BOARD_TAB ? (
+            <BoardTop check={check} />
+          ) : resource === VIDEO_TAB ? (
+            <AiVideoTop state={video} />
+          ) : resource === PART_TAB ? (
+            <PartEditTop state={part} taskPath={path} title={properties.title} />
+          ) : !activeResource || !resourcePath ? (
             <p className="work-task-empty">这件短工作还没有资源。在「详情」里添加。</p>
           ) : isMarkdownDocumentPath(resourcePath) ? (
             <MarkdownEditor
@@ -433,7 +578,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <div className="work-task-subtabs" role="tablist" aria-label="进度与信息">
           {(
             [
-              ['progress', '进度'],
+              ...(isPublishing ? [] : [['progress', '进度']]),
               ['details', '详情'],
               ['records', `记录 ${document.records.length}`],
               ['source', '原文'],
@@ -467,7 +612,50 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
             {bottom === 'progress' && (
               <div className="work-task-progress">
                 {status === 'dropped' && <p className="work-task-note">这件短工作已放弃。</p>}
-                <ol className="work-task-steps">
+                {isPart && (
+                  <PartEditSteps
+                    steps={partSteps}
+                    actions={(key) =>
+                      actionButtons(
+                        key === 'start'
+                          ? 'define'
+                          : key === 'generate'
+                            ? 'agent'
+                            : key === 'confirm'
+                              ? 'confirm'
+                              : key,
+                      )
+                    }
+                  />
+                )}
+                {isVideo && (
+                  <div className="ai-video-progress">
+                    <PartEditSteps
+                      label="AI 视频步骤"
+                      steps={videoSteps}
+                      actions={(key) =>
+                        key === 'edit' ? (
+                          actionButtons(status === 'draft' ? 'define' : 'agent')
+                        ) : key === 'render' ? (
+                          status === 'waiting' &&
+                          videoSteps.find((step) => step.key === 'render')?.state !== 'active' ? (
+                            <button
+                              type="button"
+                              disabled={busy !== null}
+                              onClick={() => void autoRender.start()}
+                            >
+                              重新渲染
+                            </button>
+                          ) : null
+                        ) : key === 'confirm' ? (
+                          actionButtons('confirm')
+                        ) : null
+                      }
+                    />
+                    <AiVideoChanges state={video} />
+                  </div>
+                )}
+                <ol className="work-task-steps" hidden={isPart || isVideo}>
                   {STEPS.map((step) => {
                     const done = status ? step.doneAt.includes(status) : false
                     const active = status ? step.activeAt.includes(status) : false
@@ -494,7 +682,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                     )
                   })}
                 </ol>
-                {diffs && diffs.length > 0 && (
+                {isBoard && <BoardCheckResults check={check} />}
+                {diffs && diffs.length > 0 && !isPart && !isVideo && (
                   <div className="work-task-diffs" aria-label="可写资源的改动">
                     <h3>可写资源的改动（与上次提交相比）</h3>
                     {diffs.map((diff) => (

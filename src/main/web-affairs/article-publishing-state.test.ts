@@ -40,6 +40,29 @@ describe('article publishing persistent state', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
+  it('refuses any publish action while a short-work task holds publishing at the draft', async () => {
+    const created = await createStartedTask(directory, sourcePath, imagePath)
+    const internal = Reflect.get(created.service, 'snapshot') as WebAffairSnapshot
+    const state = internal.affairs.find((a) => a.id === created.affairId)!.articlePublishing!
+    state.publishHold = { heldAt: '2026-12-01T00:00:00Z' }
+    state.execution.currentStepId = 'publish'
+    state.assets = state.assets.map((asset) => ({ ...asset, status: 'uploaded' }))
+    const result = await created.service.reserveArticlePublishingSideEffect(
+      created.affairId,
+      created.attemptId,
+      created.reporter.executionGeneration,
+      'publish',
+      'final',
+      '77777777-7777-4777-8777-777777777777',
+      WORKSPACE_ID,
+    )
+    expect(result).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('未获得用户授权') },
+    })
+    expect(state.sideEffects.some((effect) => effect.kind === 'publish')).toBe(false)
+  })
+
   it.each(['published', 'waiting-human', 'result-unknown'] as const)(
     'projects completed CSDN plan without erasing the old unknown effect: %s',
     async (status) => {

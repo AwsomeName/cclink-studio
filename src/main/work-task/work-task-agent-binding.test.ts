@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -147,5 +147,40 @@ describe('WorkTaskAgentBinding', () => {
     expect(cancel).toHaveBeenCalledWith('conv-1', 'run-1')
     expect(workTaskDenialFor(context, 'Write', target)).toContain('已放弃')
     expect(workTaskDenialFor(context, 'Read', target)).toBeNull()
+  })
+
+  it('keeps the 改前 part once and sees changes inside a part directory', async () => {
+    const part = join(root, '结构设计', '底座')
+    await mkdir(part, { recursive: true })
+    await writeFile(join(part, 'model.step'), 'ISO-10303-21; old')
+    await writeFile(join(part, 'model.stl'), Buffer.from([1, 2, 3]))
+    const task = await access(() =>
+      tasks.create({
+        root,
+        title: '底座右边加宽 5 mm',
+        goal: '右边加宽 5 mm',
+        mode: 'part-edit',
+        resources: [{ path: '结构设计/底座', access: 'write' }],
+      }),
+    )
+    expect(await binding.readBaseline(task)).toBeNull()
+    await binding.bindSession(task, root, 'conv-p')
+    const prepared = await binding.prepareRun({
+      conversationId: 'conv-p',
+      runId: 'run-p1',
+      workspacePath: root,
+    })
+    expect(prepared?.contextText).toContain('partDir')
+    await writeFile(join(part, 'model.stl'), Buffer.from([9, 9]))
+    await binding.finishRun({ runId: 'run-p1', failed: false })
+    const current = await access(() => tasks.read(task.path, root))
+    expect(current.document?.records.at(-1)?.text).toContain('Agent 改了 结构设计/底座')
+
+    // A second round keeps comparing against the shape from before the first run.
+    await binding.prepareRun({ conversationId: 'conv-p', runId: 'run-p2', workspacePath: root })
+    const baseline = await binding.readBaseline(current)
+    expect(baseline?.partPath).toBe('结构设计/底座')
+    expect(Buffer.from(baseline!.stlBase64!, 'base64')).toEqual(Buffer.from([1, 2, 3]))
+    expect(baseline?.revisionJson).toBeNull()
   })
 })

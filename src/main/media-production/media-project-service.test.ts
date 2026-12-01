@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -9,6 +9,8 @@ import { MediaAssetService } from './media-asset-service'
 let tempDirectory = ''
 let workspacePath = ''
 let sourcePath = ''
+/** Other project roots the workspace mock accepts (e.g. a copy of the project). */
+let extraWorkspaces: string[] = []
 
 beforeEach(async () => {
   tempDirectory = await mkdtemp(join(tmpdir(), 'cclink-studio-media-project-'))
@@ -33,6 +35,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  extraWorkspaces = []
   await rm(tempDirectory, { recursive: true, force: true })
 })
 
@@ -53,15 +56,16 @@ describe('MediaProjectService', () => {
     expect(created.project.scenes[0].subtitle).toBe('CCLink Studio 新版本')
     expect(created.project.scenes.every((scene) => scene.subtitle.length <= 33)).toBe(true)
 
-    const projectFile = join(
-      workspacePath,
-      '.cclink-studio/media-projects',
-      created.project.id,
-      'project.json',
-    )
+    // A new project is a visible folder next to the Markdown, stored with relative paths.
+    expect(created.location).toMatchObject({
+      relativeDirectory: '视频/CCLink Studio 新版本',
+      legacy: false,
+    })
+    const projectFile = join(workspacePath, '视频', 'CCLink Studio 新版本', 'video-project.json')
     expect(JSON.parse(await readFile(projectFile, 'utf-8'))).toMatchObject({
       id: created.project.id,
-      source: { path: created.project.source.path },
+      workspaceRef: { kind: 'local', path: '.' },
+      source: { path: 'launch.md' },
     })
 
     const restored = await createService().get(workspacePath, created.project.id)
@@ -204,6 +208,99 @@ describe('MediaProjectService', () => {
   })
 })
 
+describe('MediaProjectService · 工程在项目目录里（W5a）', () => {
+  it('creates in the folder you chose, refuses a used or escaping folder', async () => {
+    const service = createService()
+    const created = await service.create({ ...createInput(), folder: '运营/视频/发布会' })
+    if (!created.success) throw new Error(JSON.stringify(created.error))
+    expect(created.location?.relativeDirectory).toBe('运营/视频/发布会')
+    expect((await readdir(join(workspacePath, '运营/视频/发布会'))).sort()).toEqual([
+      'script',
+      'video-project.json',
+      '成片',
+    ])
+    const again = await service.create({ ...createInput(), folder: '运营/视频/发布会' })
+    expect(again).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('已经有文件') },
+    })
+    // Without a folder the default is numbered when taken.
+    const first = await service.create(createInput())
+    const second = await service.create(createInput())
+    expect(first.success && first.location?.relativeDirectory).toBe('视频/CCLink Studio 新版本')
+    expect(second.success && second.location?.relativeDirectory).toBe('视频/CCLink Studio 新版本 2')
+  })
+
+  it('opens a copy of the whole project elsewhere, with its assets', async () => {
+    const workspaceState = createWorkspaceStateService()
+    const assetService = new MediaAssetService(workspaceState, () => 1_000)
+    const service = new MediaProjectService(workspaceState, () => 1_000, assetService)
+    const created = await service.create(createInput())
+    if (!created.success) throw new Error('fixture')
+    const cover = join(tempDirectory, 'cover.png')
+    await writeFile(cover, Buffer.from('fake-png'))
+    const imported = await assetService.importAsset({
+      workspacePath,
+      projectId: created.project.id,
+      sourcePath: cover,
+    })
+    if (!imported.success) throw new Error('import')
+    expect(imported.asset.path).toContain(join('视频', 'CCLink Studio 新版本', '素材'))
+    const saved = await service.save({
+      workspacePath,
+      expectedRevision: 1,
+      project: { ...created.project, assets: [imported.asset] },
+    })
+    if (!saved.success) throw new Error(JSON.stringify(saved.error))
+
+    const copy = join(tempDirectory, 'copy')
+    await cp(workspacePath, copy, { recursive: true })
+    extraWorkspaces = [copy]
+    const reopened = await createService().get(copy, created.project.id)
+    if (!reopened.success) throw new Error(JSON.stringify(reopened.error))
+    expect(reopened.project.source.path.endsWith(join('copy', 'launch.md'))).toBe(true)
+    expect(await readFile(reopened.project.assets![0].path, 'utf-8')).toBe('fake-png')
+    const copyAssets = new MediaAssetService(createWorkspaceStateService(), () => 1_000)
+    const duplicate = await copyAssets.importAsset({
+      workspacePath: copy,
+      projectId: created.project.id,
+      sourcePath: cover,
+    })
+    expect(duplicate).toMatchObject({ success: true, asset: { id: imported.asset.id } })
+  })
+
+  it('keeps an old hidden project working and moves it into the project on request', async () => {
+    const service = createService()
+    const created = await service.create(createInput())
+    if (!created.success) throw new Error('fixture')
+    // Simulate a project made before W5a: same file in the hidden folder, absolute paths.
+    const visible = join(workspacePath, '视频', 'CCLink Studio 新版本')
+    const hidden = join(workspacePath, '.cclink-studio', 'media-projects', created.project.id)
+    await mkdir(hidden, { recursive: true })
+    await writeFile(join(hidden, 'project.json'), JSON.stringify(created.project))
+    await rm(visible, { recursive: true })
+
+    const listed = await createService().list(workspacePath)
+    expect(listed).toMatchObject({
+      success: true,
+      projects: [{ id: created.project.id, location: { legacy: true } }],
+    })
+    const moved = await createService().moveToWorkspace({
+      workspacePath,
+      projectId: created.project.id,
+      folder: '运营/视频/旧工程',
+    })
+    if (!moved.success) throw new Error(JSON.stringify(moved.error))
+    expect(moved.location).toMatchObject({ relativeDirectory: '运营/视频/旧工程', legacy: false })
+    expect(await readdir(hidden)).toContain('project.json.moved')
+    const after = await createService().list(workspacePath)
+    expect(after.success && after.projects.map((p) => p.location?.legacy)).toEqual([false])
+    expect(
+      await createService().moveToWorkspace({ workspacePath, projectId: created.project.id }),
+    ).toMatchObject({ success: false, error: { message: '这个工程已经在项目目录里' } })
+  })
+})
+
 function createInput() {
   return {
     workspacePath,
@@ -220,10 +317,11 @@ function createService(): MediaProjectService {
 
 function createWorkspaceStateService(): WorkspaceStateService {
   return {
-    resolveLocalWorkspace: async (path: string) => ({
-      valid: resolve(path) === resolve(workspacePath),
-      workspacePath: resolve(path) === resolve(workspacePath) ? resolve(workspacePath) : null,
-    }),
+    resolveLocalWorkspace: async (path: string) => {
+      const known = [workspacePath, ...extraWorkspaces].map((item) => resolve(item))
+      const match = known.find((item) => item === resolve(path)) ?? null
+      return { valid: Boolean(match), workspacePath: match }
+    },
     getLocalProjectId: async () => 'workspace-1',
   } as unknown as WorkspaceStateService
 }

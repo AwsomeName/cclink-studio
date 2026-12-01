@@ -8,9 +8,30 @@ import { useTabStore } from '../../stores'
 import { useToastStore } from '../../components/common/Toast'
 import type { Tab } from '../../types'
 import { openWorkTaskTab, startWorkTaskRun, type WorkTaskDraftResource } from './work-task-actions'
+import { useWorkspaceStore } from '../../stores'
+import {
+  EMPTY_PUBLISHING_DRAFT,
+  PublishingFields,
+  createHeldPublishingAffair,
+  type PublishingDraft,
+} from './Publishing'
+import { launchArticlePublishing } from '../article-publishing/launch-article-publishing'
 
 /** Modes that work in this build; the rest are listed but not yet selectable. */
-const READY_MODES = new Set<WorkTaskMode>(['writing'])
+const READY_MODES = new Set<WorkTaskMode>([
+  'writing',
+  'board-check',
+  'publishing',
+  'part-edit',
+  'ai-video',
+])
+
+const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
+  'board-check':
+    '检查这块板子的生产资料（Gerber、BOM、坐标、PCB），把结论和每个问题（写明位号）写进检查报告。',
+  publishing: '把这篇文章发到平台，保存草稿并核验后等我决定。',
+  'part-edit': '',
+}
 
 /**
  * The new-task form shown in the main area (not a dialog). The task file is written only when you
@@ -18,20 +39,33 @@ const READY_MODES = new Set<WorkTaskMode>(['writing'])
  */
 export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   const initial = tab.workTaskDraft?.resources ?? []
+  const initialMode = tab.workTaskDraft?.mode ?? 'writing'
   const firstName =
     initial[0]?.path
       .split('/')
       .pop()
       ?.replace(/\.[^.]+$/, '') ?? ''
-  const [title, setTitle] = useState(firstName ? `整理${firstName}` : '')
-  const [mode, setMode] = useState<WorkTaskMode>('writing')
-  const [goal, setGoal] = useState('')
+  const verb =
+    initialMode === 'board-check'
+      ? '检查'
+      : initialMode === 'part-edit' || initialMode === 'ai-video'
+        ? '修改'
+        : '整理'
+  const [title, setTitle] = useState(firstName ? `${verb}${firstName}` : '')
+  const [mode, setMode] = useState<WorkTaskMode>(initialMode)
+  const [goal, setGoal] = useState(DEFAULT_GOAL[initialMode] ?? '')
   const [doneWhen, setDoneWhen] = useState('')
   const [folder, setFolder] = useState('任务/短工作')
   const [resources, setResources] = useState<WorkTaskDraftResource[]>(
     initial.length ? initial : [{ path: '', access: 'write' }],
   )
   const [busy, setBusy] = useState<null | 'start' | 'draft'>(null)
+  const [publishing, setPublishing] = useState<PublishingDraft>(EMPTY_PUBLISHING_DRAFT)
+  const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const root = workspaceRef.kind === 'local' ? workspaceRef.path.replace(/\/+$/, '') : null
+  const articlePath = resources.find((item) => /\.md$/i.test(item.path.trim()))?.path.trim()
+  const articleAbsolute =
+    root && articlePath ? `${root}/${articlePath.replace(/^\.?\/+/, '')}` : null
   const [error, setError] = useState<string | null>(null)
 
   const update = (index: number, patch: Partial<WorkTaskDraftResource>): void =>
@@ -44,8 +78,19 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
       .filter((item) => item.path)
     if (!title.trim()) return setError('请写一个标题')
     if (start && !goal.trim()) return setError('请写清楚要做什么')
-    if (start && !cleaned.some((item) => item.access === 'write'))
+    const isPublishing = mode === 'publishing'
+    if (isPublishing && (!articleAbsolute || cleaned.length !== 1))
+      return setError('文章发布只需要一个资源：要发布的那篇 Markdown')
+    if (mode === 'part-edit' && cleaned.filter((item) => item.access === 'write').length !== 1)
+      return setError('零件修改需要且只能有一个可写资源：要修改的零件目录（含 model.step）')
+    if (mode === 'ai-video' && cleaned.filter((item) => item.access === 'write').length !== 1)
+      return setError('AI 视频需要且只能有一个可写资源：视频工程文件夹（含 video-project.json）')
+    if (start && !isPublishing && !cleaned.some((item) => item.access === 'write'))
       return setError('至少要有一个可写资源，Agent 才能动手')
+    // The article is only read; the platform page is the publishing task's own.
+    const taskResources = isPublishing
+      ? cleaned.map((item) => ({ ...item, access: 'read' as const }))
+      : cleaned
     setBusy(start ? 'start' : 'draft')
     try {
       const created = await window.cclinkStudio.workTask.create({
@@ -53,12 +98,32 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
         title: title.trim(),
         goal: goal.trim(),
         mode,
-        resources: cleaned,
+        resources: taskResources,
         requirements: doneWhen.trim() ? [{ done_when: doneWhen.trim() }] : [],
       })
       if (!created.success) throw new Error(created.error)
       const path = created.data.path
       const name = created.data.document?.properties.title ?? title.trim()
+      if (isPublishing) {
+        const affairId = await createHeldPublishingAffair(
+          workspaceRef,
+          articleAbsolute!,
+          publishing,
+        )
+        const bound = await window.cclinkStudio.workTask.bindAffair({ path, affairId })
+        if (!bound.success) throw new Error(bound.error)
+        useTabStore.getState().closeTab(tab.id)
+        openWorkTaskTab(path, name)
+        if (start) {
+          const snapshot = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
+          const affair = snapshot.success
+            ? snapshot.data.affairs.find((item) => item.id === affairId)
+            : undefined
+          if (!affair) throw new Error('发布任务已创建，但没有读到它；请在短工作里点「开始」')
+          await launchArticlePublishing(workspaceRef, affair, { revealPanel: true })
+        }
+        return
+      }
       useTabStore.getState().closeTab(tab.id)
       openWorkTaskTab(path, name)
       if (start) await startWorkTaskRun(path, name, '请开始这件短工作。')
@@ -116,9 +181,24 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
           rows={5}
-          placeholder="例如：把需求说明整理成三段：背景、要求、验收。"
+          placeholder={
+            mode === 'part-edit'
+              ? '例如：右边加宽 5 mm，四个安装孔位置不变。'
+              : mode === 'ai-video'
+                ? '例如：续航那个镜头缩到 4 秒，字幕改短；其他镜头不动。'
+                : '例如：把需求说明整理成三段：背景、要求、验收。'
+          }
         />
       </label>
+
+      {mode === 'publishing' && (
+        <PublishingFields
+          workspaceRef={workspaceRef}
+          markdownPath={articleAbsolute}
+          value={publishing}
+          onChange={setPublishing}
+        />
+      )}
 
       <fieldset className="work-task-field">
         <legend>资源（项目内路径）</legend>

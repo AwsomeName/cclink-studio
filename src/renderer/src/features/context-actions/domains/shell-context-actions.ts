@@ -44,6 +44,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   production: '硬件生产',
   'scheduled-tasks': '定时任务',
   'short-work': '短工作',
+  longterm: '长期任务',
   settings: '设置',
 }
 

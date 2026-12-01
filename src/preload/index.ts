@@ -263,6 +263,7 @@ const mediaProjectsApi: MediaProjectsApiContract = {
   get: (workspacePath, projectId) =>
     invokeIpcContract(mediaProjectsIpc.get, workspacePath, projectId),
   create: (input) => invokeIpcContract(mediaProjectsIpc.create, input),
+  moveToWorkspace: (input) => invokeIpcContract(mediaProjectsIpc.moveToWorkspace, input),
   save: (input) => invokeIpcContract(mediaProjectsIpc.save, input),
   proposeStoryboard: (input) => invokeIpcContract(mediaProjectsIpc.proposeStoryboard, input),
   generateNarration: (input) => invokeIpcContract(mediaProjectsIpc.generateNarration, input),

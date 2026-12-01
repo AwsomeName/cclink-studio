@@ -298,7 +298,10 @@ export class MediaRenderService {
 
   private async resolveRuntime(): Promise<ResolvedRuntime> {
     this.runtimePromise ??= this.detectRuntime()
-    return this.runtimePromise
+    const runtime = await this.runtimePromise
+    // Only a found FFmpeg is kept: installing it later works without restarting Studio.
+    if (!runtime.executable) this.runtimePromise = null
+    return runtime
   }
 
   private async detectRuntime(): Promise<ResolvedRuntime> {
@@ -308,6 +311,9 @@ export class MediaRenderService {
       { executable: 'ffmpeg', source: 'system-path' as const },
       { executable: '/opt/homebrew/bin/ffmpeg', source: 'system-path' as const },
       { executable: '/usr/local/bin/ffmpeg', source: 'system-path' as const },
+      // Homebrew's slim `ffmpeg` has no libass (no subtitles filter); `ffmpeg-full` is keg-only.
+      { executable: '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg', source: 'system-path' as const },
+      { executable: '/usr/local/opt/ffmpeg-full/bin/ffmpeg', source: 'system-path' as const },
     ]
     const checked = new Set<string>()
     for (const candidate of candidates) {
@@ -344,7 +350,8 @@ export class MediaRenderService {
         available: false,
         version: null,
         source: 'unavailable',
-        reason: '未检测到同时支持 libx264 和 subtitles 滤镜的 FFmpeg',
+        reason:
+          '未检测到同时支持 libx264 和 subtitles 滤镜的 FFmpeg（Homebrew 请装 ffmpeg-full：brew install ffmpeg-full）',
       },
     }
   }
@@ -378,6 +385,8 @@ export class MediaRenderService {
   ): Promise<void> {
     const path = await this.taskFile(workspacePath, projectId)
     const temporaryPath = `${path}.${process.pid}.tmp`
+    // Ledgers stay device-local in the hidden folder, also for projects in a visible folder.
+    await mkdir(dirname(path), { recursive: true })
     await writeFile(temporaryPath, `${JSON.stringify(tasks, null, 2)}\n`, 'utf-8')
     await rename(temporaryPath, path)
   }

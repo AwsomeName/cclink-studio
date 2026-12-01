@@ -15,7 +15,12 @@ import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { openNewWorkTaskForm, projectRelativePath } from '../../work-task/work-task-actions'
+import { isLongtermPath } from '@shared/work-task/longterm-task-file'
+import {
+  openNewLongtermForm,
+  openNewWorkTaskForm,
+  projectRelativePath,
+} from '../../work-task/work-task-actions'
 import {
   attachMarkdownImages,
   describeMarkdownImageAttach,
@@ -83,6 +88,19 @@ function treeContainsPath(
   return nodes.some(
     (node) => node.path === path || (node.children ? treeContainsPath(node.children, path) : false),
   )
+}
+
+/** The id in a folder's video-project.json, or null when it is not a video project. */
+async function readVideoProjectId(directory: string): Promise<string | null> {
+  try {
+    const file = await window.cclinkStudio.fs.readFile(
+      `${directory.replace(/\/+$/, '')}/video-project.json`,
+    )
+    const value = JSON.parse(file.content) as { id?: unknown }
+    return typeof value.id === 'string' ? value.id : null
+  } catch {
+    return null
+  }
 }
 
 function parentPath(path: string): string {
@@ -195,21 +213,92 @@ export function createFileContextCommands(): Command[] {
       },
     },
     {
+      id: 'fileTree.openVideoProject',
+      label: '打开视频工程',
+      contextOnly: true,
+      category: '文件',
+      // Shown when the tree already lists video-project.json in the folder (menus decide synchronously).
+      visible: (context) => {
+        const target = fileTarget(context)
+        return Boolean(
+          target?.fileType === 'directory' &&
+          treeContainsPath(
+            useFsStore.getState().tree,
+            `${target.path.replace(/\/+$/, '')}/video-project.json`,
+          ),
+        )
+      },
+      action: async (context) => {
+        const target = requireFileTarget(context)
+        const projectId = await readVideoProjectId(target.path)
+        const workspacePath = target.workspaceKey
+        if (!projectId || !workspacePath) throw new Error('这个文件夹不是视频工程')
+        useTabStore.getState().openTab({
+          type: 'media-production',
+          title: target.name,
+          icon: '🎬',
+          workspaceRef: { kind: 'local', path: workspacePath },
+          mediaProject: { projectId },
+        })
+      },
+    },
+    {
       id: 'fileTree.startShortWork',
       label: '对它开始短工作',
       contextOnly: true,
       category: '文件',
       visible: (context) => {
         const target = fileTarget(context)
-        return Boolean(target && target.fileType !== 'directory' && !isWorkTaskPath(target.path))
+        return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
+      },
+      action: async (context) => {
+        const target = requireFileTarget(context)
+        const relative = target.workspaceKey
+          ? projectRelativePath(target.workspaceKey, target.path)
+          : null
+        if (!relative) throw new Error('只能对当前项目里的文件开始短工作')
+        // A folder with model.step is a part to edit in place.
+        const isPart =
+          target.fileType === 'directory' &&
+          (await window.cclinkStudio.fs
+            .stat(`${target.path.replace(/\/+$/, '')}/model.step`)
+            .then((info) => info.type === 'file')
+            .catch(() => false))
+        const isVideo =
+          !isPart &&
+          target.fileType === 'directory' &&
+          Boolean(await readVideoProjectId(target.path))
+        if (isPart) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'part-edit')
+        // A video project folder: the Agent edits its storyboard, Studio renders it.
+        else if (isVideo) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'ai-video')
+        // Another folder is a board to check: read it, write only a report inside it.
+        else if (target.fileType === 'directory')
+          openNewWorkTaskForm(
+            [
+              { path: relative, access: 'read' },
+              { path: `${relative}/检查报告.md`, access: 'write' },
+            ],
+            'board-check',
+          )
+        else openNewWorkTaskForm([{ path: relative, access: 'write' }])
+      },
+    },
+    {
+      id: 'fileTree.createLongterm',
+      label: '为它建长期任务',
+      contextOnly: true,
+      category: '文件',
+      visible: (context) => {
+        const target = fileTarget(context)
+        return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
       },
       action: (context) => {
         const target = requireFileTarget(context)
         const relative = target.workspaceKey
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
-        if (!relative) throw new Error('只能对当前项目里的文件开始短工作')
-        openNewWorkTaskForm([{ path: relative, access: 'write' }])
+        if (!relative) throw new Error('只能为当前项目里的文件或文件夹建长期任务')
+        openNewLongtermForm([relative])
       },
     },
     {
@@ -575,12 +664,28 @@ export const fileMenuContributions: MenuContribution[] = [
     icon: '</>',
   },
   {
+    id: 'file.open-video-project',
+    targetKinds: ['file'],
+    group: '30-edit',
+    order: 4,
+    commandId: 'fileTree.openVideoProject',
+    icon: '🎬',
+  },
+  {
     id: 'file.start-short-work',
     targetKinds: ['file'],
     group: '30-edit',
     order: 5,
     commandId: 'fileTree.startShortWork',
     icon: '◎',
+  },
+  {
+    id: 'file.create-longterm',
+    targetKinds: ['file'],
+    group: '30-edit',
+    order: 6,
+    commandId: 'fileTree.createLongterm',
+    icon: '◷',
   },
   {
     id: 'file.send',

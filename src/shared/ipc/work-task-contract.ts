@@ -3,6 +3,7 @@ import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
 import { workTaskIpc } from './work-task'
 import { absolutePathSchema, boundedIdentifierSchema } from './input-schema'
 import { workTaskModes, workTaskResourcePath } from '../work-task/work-task-file'
+import { longtermSchedule } from '../work-task/longterm-task-file'
 
 function bind<Args extends unknown[], Result>(
   definition: IpcInvokeDefinition<Args, Result>,
@@ -22,6 +23,9 @@ function one<T>(args: unknown[], schema: z.ZodType<T>): [T] {
 
 const taskPath = absolutePathSchema.refine((path) => /\.work\.md$/i.test(path), {
   message: '不是短工作文件',
+})
+const longtermPath = absolutePathSchema.refine((path) => /\.longterm\.md$/i.test(path), {
+  message: '不是长期任务文件',
 })
 const hash = z.string().regex(/^[a-f0-9]{64}$/i)
 const resources = z
@@ -88,7 +92,12 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
-  complete: bind(workTaskIpc.complete, (args) => one(args, z.strictObject({ path: taskPath }))),
+  complete: bind(workTaskIpc.complete, (args) =>
+    one(
+      args,
+      z.strictObject({ path: taskPath, note: z.string().trim().min(1).max(300).optional() }),
+    ),
+  ),
   getSession: bind(workTaskIpc.getSession, (args) => one(args, z.strictObject({ path: taskPath }))),
   bindSession: bind(workTaskIpc.bindSession, (args) =>
     one(
@@ -96,6 +105,34 @@ export const workTaskIpcContracts = {
       z.strictObject({
         path: taskPath,
         conversationId: boundedIdentifierSchema(),
+      }),
+    ),
+  ),
+  getAffair: bind(workTaskIpc.getAffair, (args) => one(args, z.strictObject({ path: taskPath }))),
+  bindAffair: bind(workTaskIpc.bindAffair, (args) =>
+    one(args, z.strictObject({ path: taskPath, affairId: z.uuid() })),
+  ),
+  partBaseline: bind(workTaskIpc.partBaseline, (args) =>
+    one(args, z.strictObject({ path: taskPath })),
+  ),
+  listLongterm: bind(workTaskIpc.listLongterm, (args) => {
+    if (args.length !== 0) throw new Error('不接受参数')
+    return [] as []
+  }),
+  readLongterm: bind(workTaskIpc.readLongterm, (args) =>
+    one(args, z.strictObject({ path: longtermPath })),
+  ),
+  createLongterm: bind(workTaskIpc.createLongterm, (args) =>
+    one(
+      args,
+      z.strictObject({
+        folder: z.string().max(1024).optional(),
+        title: z.string().trim().min(1).max(120),
+        duty: z.string().trim().min(1).max(500),
+        resources: z.array(workTaskResourcePath).min(1).max(50),
+        schedule: longtermSchedule,
+        rules: z.array(z.string().trim().min(1).max(300)).max(30),
+        trialRun: z.boolean(),
       }),
     ),
   ),

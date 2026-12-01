@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "workspace": "/Users/apple/.cclink-studio-longterm-smoke-i9SHat",
+  "runDir": "/var/folders/8p/y388yyk13db7phrvgrlw58h40000gn/T/studio-longterm-XD5cCl",
+  "observed": {
+    "steps": [
+      {
+        "name": "1 新建长期任务：写出 .longterm.md 并登记定时任务",
+        "at": "2026-12-01T06:11:25.187Z",
+        "task": "---\ncclink: longterm/1\nid: 459e7c15-d49a-41ae-8d5a-46ea63d727e5\ntitle: 主板资料核对\nduty: 核对 BOM.md 里的每个位号在 坐标.md 里都有坐标；缺坐标的位号算问题。\nresources:\n  - path: 主板资料\n    access: read\nschedule:\n  kind: daily\n  time: 09:00\n  timezone: America/New_York\nrules:\n  - 只报告，不直接修改文件\non_issue: notify\nscheduled_task: 2f3c1b4d-fb25-4d5a-9e56-12c67c94f202\ncreated: 2026-12-01T01:11:25-05:00\n---\n\n## 积累的经验\n\n（运行中发现的经验由你确认后写在这里）\n\n## 运行记录\n\n<!-- 以下由 Studio 追加，请勿手改 -->\n- 2026-12-01 01:11 新建\n- 2026-12-01 01:11 已登记定时任务（每天 09:00），并在本机启用\n",
+        "shared": "2f3c1b4d-fb25-4d5a-9e56-12c67c94f202.json"
+      },
+      {
+        "name": "2 试运行完成：运行记录多一行，显示结论和结果",
+        "at": "2026-12-01T06:11:49.373Z",
+        "runs": "\n\n<!-- 以下由 Studio 追加，请勿手改 -->\n- 2026-12-01 01:11 新建\n- 2026-12-01 01:11 已登记定时任务（每天 09:00），并在本机启用\n- 2026-12-01 01:11 手动运行 · 完成 · 结论：发现问题 → [结果](<运行结果/主板资料核对/2026-12-01-0111.md>)（运行 cf35470c）\n"
+      },
+      {
+        "name": "3 侧栏显示长期任务与下次运行时间",
+        "at": "2026-12-01T06:11:49.590Z",
+        "rowText": "主板资料核对下次 12月1日 09:00"
+      },
+      {
+        "name": "4 换电脑默认未启用，手动启用后才排期",
+        "at": "2026-12-01T06:12:01.217Z"
+      }
+    ]
+  }
+}

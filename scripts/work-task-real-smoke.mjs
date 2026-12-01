@@ -213,6 +213,16 @@ try {
   assert(/##\s*背景/.test(changed) && /##\s*验收/.test(changed), 'Agent 没有整理成三段')
   await page.getByRole('button', { name: '确认并提交' }).click()
   await waitStatus(taskPath, ['done'], 30_000)
+  {
+    // 「已完成」先写入任务文件，提交随后进行；等提交真正落地或失败记录出现。
+    const deadline = Date.now() + 60_000
+    while (!git('log', '-1', '--format=%B').includes('Studio-Work: ')) {
+      if (readTask(taskPath).text.includes('未提交到 Git'))
+        throw new Error(`提交失败：${readTask(taskPath).text.split('\n').slice(-2).join(' ')}`)
+      if (Date.now() > deadline) throw new Error('确认后 60 秒内没有生成提交')
+      await sleep(1000)
+    }
+  }
   await page.locator('.work-task-status-done').waitFor({ timeout: 20_000 })
   const committed = git('show', '--name-only', '--format=%B', 'HEAD')
   assert(committed.includes('Studio-Work: '), `提交信息里没有 Studio-Work：${committed}`)

@@ -20,6 +20,7 @@ import {
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PdfPreview } from './PdfPreview'
 import { AltiumPreview } from './AltiumPreview'
+import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { shouldUseLegacyReadFallback } from '../../utils/file-preview-errors'
 
 interface FilePreviewProps {
@@ -124,6 +125,10 @@ export function FilePreview({
 
   if (result.kind === 'altium-drawing' || result.kind === 'altium-project') {
     return <AltiumPreview key={filePath} result={result} onOpenExternal={openExternal} />
+  }
+
+  if (result.kind === 'spreadsheet-preview') {
+    return <SpreadsheetPreview key={filePath} result={result} onOpenExternal={openExternal} />
   }
 
   if (result.kind === 'image') {

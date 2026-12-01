@@ -1,0 +1,867 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>W3 文章发布</title>
+    <style>
+      :root {
+        --bg: #1e1f22;
+        --bg2: #25262a;
+        --bg3: #2b2d31;
+        --line: #3a3c42;
+        --tx: #e6e6e6;
+        --tx2: #a3a6ad;
+        --tx3: #787b82;
+        --ac: #4c8dff;
+        --ok: #3fb27f;
+        --warn: #e0a526;
+        --err: #e5534b;
+        --short: #6ea8ff;
+        --owner: #f0a35e;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--tx);
+        font:
+          13px/1.5 -apple-system,
+          'PingFang SC',
+          'Helvetica Neue',
+          sans-serif;
+      }
+      .app {
+        width: 1440px;
+        height: 900px;
+        display: grid;
+        grid-template-rows: 38px 1fr 26px;
+        overflow: hidden;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 10px;
+        background: var(--bg2);
+        border-bottom: 1px solid var(--line);
+      }
+      .proj {
+        padding: 4px 12px;
+        border-radius: 6px;
+        color: var(--tx2);
+      }
+      .proj.on {
+        background: var(--bg3);
+        color: var(--tx);
+        border: 1px solid var(--ac);
+      }
+      .sp {
+        flex: 1;
+      }
+      .muted {
+        color: var(--tx2);
+      }
+      .dim {
+        color: var(--tx3);
+      }
+      .main {
+        display: flex;
+        min-height: 0;
+      }
+      .nav {
+        width: 52px;
+        flex-shrink: 0;
+        background: var(--bg2);
+        border-right: 1px solid var(--line);
+        padding: 8px 6px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+      }
+      .ni {
+        width: 40px;
+        padding: 8px 0;
+        text-align: center;
+        border-radius: 6px;
+        color: var(--tx2);
+      }
+      .ni.on {
+        background: var(--bg3);
+        color: var(--tx);
+        box-shadow: inset 3px 0 0 var(--short);
+      }
+      .sepl {
+        width: 28px;
+        height: 1px;
+        background: var(--line);
+        margin: 6px 0;
+      }
+      .panel {
+        width: 250px;
+        flex-shrink: 0;
+        background: var(--bg2);
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+      }
+      .ph {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 10px 8px 12px;
+        border-bottom: 1px solid var(--line);
+        font-weight: 600;
+        font-size: 12px;
+        color: var(--short);
+      }
+      .ib {
+        width: 22px;
+        text-align: center;
+        color: var(--tx2);
+        font-weight: 400;
+      }
+      .r {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding-right: 10px;
+        color: var(--tx2);
+        white-space: nowrap;
+      }
+      .r.sel {
+        background: rgba(76, 141, 255, 0.18);
+        color: var(--tx);
+      }
+      .r .tw {
+        width: 12px;
+        color: var(--tx3);
+        font-size: 10px;
+        text-align: center;
+      }
+      .r .meta {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--tx3);
+      }
+      .ext {
+        font-size: 10px;
+        color: var(--tx3);
+        margin-left: 2px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+      .dot.run {
+        background: var(--ac);
+      }
+      .dot.wait {
+        background: var(--warn);
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .dot.err {
+        background: var(--err);
+      }
+      .dot.draft {
+        border: 1px solid var(--tx3);
+      }
+      .center {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        position: relative;
+      }
+      .tabs {
+        display: flex;
+        height: 34px;
+        background: var(--bg2);
+        border-bottom: 1px solid var(--line);
+        flex-shrink: 0;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 14px;
+        border-right: 1px solid var(--line);
+        color: var(--tx2);
+        white-space: nowrap;
+      }
+      .tab.on {
+        background: var(--bg);
+        color: var(--tx);
+        box-shadow: inset 0 2px 0 var(--ac);
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--line);
+        background: var(--bg2);
+        flex-shrink: 0;
+      }
+      .viz {
+        flex: 1;
+        position: relative;
+        background: #18191c;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+      }
+      .split {
+        height: 6px;
+        background: var(--bg2);
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-shrink: 0;
+      }
+      .split::after {
+        content: '';
+        width: 40px;
+        height: 2px;
+        border-radius: 1px;
+        background: var(--tx3);
+      }
+      .lower {
+        height: 340px;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+      }
+      .ltabs {
+        display: flex;
+        align-items: center;
+        height: 32px;
+        border-bottom: 1px solid var(--line);
+        padding: 0 8px;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+      .lt {
+        padding: 4px 10px;
+        border-radius: 5px;
+        color: var(--tx2);
+        font-size: 12px;
+      }
+      .lt.on {
+        background: var(--bg3);
+        color: var(--tx);
+      }
+      .lbody {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 1.25fr 1fr;
+        gap: 0;
+        min-height: 0;
+      }
+      .col {
+        padding: 10px 14px;
+        overflow: hidden;
+      }
+      .col + .col {
+        border-left: 1px solid var(--line);
+      }
+      .ch {
+        font-size: 11px;
+        color: var(--tx3);
+        margin-bottom: 6px;
+        display: flex;
+        align-items: center;
+      }
+      .step {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 2px 0;
+        line-height: 1.35;
+      }
+      .si {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        margin-top: 1px;
+      }
+      .si.ok {
+        background: rgba(63, 178, 127, 0.2);
+        color: var(--ok);
+      }
+      .si.run {
+        background: rgba(76, 141, 255, 0.25);
+        color: var(--ac);
+      }
+      .si.wait {
+        background: rgba(224, 165, 38, 0.2);
+        color: var(--warn);
+      }
+      .si.todo {
+        border: 1px solid var(--line);
+        color: var(--tx3);
+      }
+      .si.err {
+        background: rgba(229, 83, 75, 0.2);
+        color: var(--err);
+      }
+      .st b {
+        font-weight: 500;
+      }
+      .st .d {
+        font-size: 12px;
+        color: var(--tx3);
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 90px 1fr;
+        row-gap: 5px;
+        font-size: 12px;
+      }
+      .kv .k {
+        color: var(--tx3);
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .err {
+        color: var(--err);
+      }
+      .btn {
+        display: inline-block;
+        padding: 4px 11px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--tx);
+        font-size: 12px;
+      }
+      .btn.pri {
+        background: var(--ac);
+        border-color: var(--ac);
+        color: #fff;
+      }
+      .agent {
+        width: 300px;
+        flex-shrink: 0;
+        background: var(--bg2);
+        border-left: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+      }
+      .agent-h {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+        font-weight: 600;
+        color: var(--short);
+      }
+      .ctx {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+        font-weight: 400;
+      }
+      .ctx span {
+        padding: 1px 8px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        font-size: 11px;
+        color: var(--tx2);
+      }
+      .msgs {
+        flex: 1;
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .m {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--bg3);
+      }
+      .m.me {
+        align-self: flex-end;
+        background: rgba(76, 141, 255, 0.18);
+      }
+      .input {
+        margin: 10px 14px 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px;
+        color: var(--tx3);
+        height: 56px;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 0 12px;
+        background: #2f6fe4;
+        color: #fff;
+        font-size: 12px;
+      }
+      .callout {
+        position: absolute;
+        background: #ffd84d;
+        color: #1e1f22;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 8px;
+        border-radius: 6px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+        z-index: 5;
+        white-space: nowrap;
+      }
+      .callout::before {
+        content: attr(data-n);
+        display: inline-flex;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #1e1f22;
+        color: #ffd84d;
+        align-items: center;
+        justify-content: center;
+        margin-right: 6px;
+        font-size: 11px;
+      }
+      .chip {
+        display: inline-flex;
+        padding: 1px 8px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        font-size: 12px;
+        color: var(--tx2);
+        margin: 0 4px 4px 0;
+      }
+      .ovl {
+        position: absolute;
+        background: rgba(30, 31, 34, 0.88);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 12px;
+      }
+
+      .pagebar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-bottom: 1px solid var(--line);
+        background: var(--bg2);
+        flex-shrink: 0;
+        font-size: 12px;
+      }
+      .url {
+        flex: 1;
+        min-width: 0;
+        padding: 3px 10px;
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--tx2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        border: 1px solid var(--line);
+      }
+      .who {
+        padding: 2px 8px;
+        border-radius: 10px;
+        font-size: 11px;
+      }
+      .who.agent {
+        background: rgba(76, 141, 255, 0.18);
+        color: var(--ac);
+      }
+      .who.me {
+        background: rgba(224, 165, 38, 0.2);
+        color: var(--warn);
+      }
+      .web {
+        flex: 1;
+        min-height: 0;
+        background: #f4f5f7;
+        position: relative;
+        overflow: hidden;
+        color: #1a1a1a;
+      }
+      .web .zh-top {
+        height: 46px;
+        background: #fff;
+        border-bottom: 1px solid #e5e6eb;
+        display: flex;
+        align-items: center;
+        padding: 0 24px;
+        gap: 14px;
+        font-size: 13px;
+        color: #555;
+      }
+      .web .zh-logo {
+        color: #1772f6;
+        font-weight: 800;
+        font-size: 18px;
+      }
+      .web .paper {
+        width: 720px;
+        margin: 18px auto;
+        background: #fff;
+        border-radius: 4px;
+        padding: 26px 40px;
+        min-height: 600px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      }
+      .web h1 {
+        font-size: 26px;
+        margin: 0 0 14px;
+      }
+      .web p {
+        font-size: 15px;
+        line-height: 1.8;
+        margin: 0 0 12px;
+        color: #333;
+      }
+      .web .img {
+        height: 150px;
+        background: #dfe6ef;
+        border-radius: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #6b7a8f;
+        margin: 4px 0 14px;
+        font-size: 13px;
+      }
+      .web .img.up {
+        background: repeating-linear-gradient(
+          45deg,
+          #e8edf3,
+          #e8edf3 8px,
+          #dde4ec 8px,
+          #dde4ec 16px
+        );
+      }
+      .web .cursor {
+        display: inline-block;
+        width: 2px;
+        height: 18px;
+        background: #1772f6;
+        vertical-align: middle;
+        animation: none;
+      }
+      .web .captcha {
+        position: absolute;
+        left: 50%;
+        top: 46%;
+        transform: translate(-50%, -50%);
+        width: 340px;
+        background: #fff;
+        border-radius: 8px;
+        box-shadow: 0 8px 40px rgba(0, 0, 0, 0.3);
+        padding: 18px;
+        font-size: 13px;
+        color: #333;
+      }
+      .web .mask {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.45);
+      }
+      .web .slider {
+        height: 38px;
+        border-radius: 19px;
+        background: #eef1f5;
+        margin-top: 12px;
+        position: relative;
+      }
+      .web .slider span {
+        position: absolute;
+        left: 3px;
+        top: 3px;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: #1772f6;
+      }
+      .web .puzzle {
+        height: 120px;
+        background: linear-gradient(135deg, #8aa9c9, #c6d6e6);
+        border-radius: 4px;
+        margin-top: 8px;
+      }
+      .strip {
+        flex-shrink: 0;
+        border-top: 1px solid var(--line);
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+      }
+      .chain {
+        display: flex;
+        gap: 3px;
+        align-items: stretch;
+        padding: 8px 14px 4px;
+      }
+      .seg {
+        flex: 1;
+        min-width: 0;
+      }
+      .seg i {
+        display: block;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--line);
+      }
+      .seg.ok i {
+        background: var(--ok);
+      }
+      .seg.run i {
+        background: var(--ac);
+      }
+      .seg.wait i {
+        background: var(--warn);
+      }
+      .seg.err i {
+        background: var(--err);
+      }
+      .seg span {
+        display: block;
+        font-size: 11px;
+        color: var(--tx3);
+        margin-top: 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .seg.run span,
+      .seg.wait span {
+        color: var(--tx);
+      }
+      .now {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 14px 10px;
+        font-size: 12.5px;
+      }
+      .now .lead {
+        font-weight: 600;
+      }
+      .banner {
+        margin: 0 14px 10px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 12.5px;
+      }
+      .banner.wait {
+        background: rgba(224, 165, 38, 0.14);
+        border: 1px solid rgba(224, 165, 38, 0.45);
+      }
+      .banner.ok {
+        background: rgba(63, 178, 127, 0.12);
+        border: 1px solid rgba(63, 178, 127, 0.45);
+      }
+      .detail {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        border-top: 1px solid var(--line);
+        min-height: 0;
+        flex: 1;
+      }
+      .ops {
+        padding: 8px 14px;
+        overflow: hidden;
+      }
+      .ops .grp {
+        font-size: 11px;
+        color: var(--tx3);
+        margin: 6px 0 2px;
+      }
+      .op {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        padding: 2px 0;
+        font-size: 12.5px;
+        line-height: 1.35;
+      }
+      .op .d {
+        font-size: 11.5px;
+        color: var(--tx3);
+      }
+      .card {
+        padding: 10px 14px;
+        border-left: 1px solid var(--line);
+      }
+      .form {
+        padding: 22px 32px;
+        overflow: hidden;
+      }
+      .form h2 {
+        margin: 0 0 14px;
+        font-size: 18px;
+      }
+      .fr {
+        display: grid;
+        grid-template-columns: 110px 1fr;
+        gap: 10px;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      .fr .k {
+        color: var(--tx2);
+      }
+      .inp {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px 10px;
+        background: var(--bg2);
+      }
+      .seg2 {
+        display: flex;
+        gap: 6px;
+      }
+      .seg2 span {
+        padding: 5px 12px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--tx2);
+      }
+      .seg2 span.on {
+        border-color: var(--ac);
+        color: var(--tx);
+        background: rgba(76, 141, 255, 0.15);
+      }
+      .banner .btn,
+      .now .btn {
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .note {
+        font-size: 12px;
+        color: var(--tx3);
+        line-height: 1.6;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app" id="app"></div>
+    <script>
+      const s = new URLSearchParams(location.search).get('screen') || 'running'
+      const topBar = `<div class="top"><span class="proj">我的空间</span><span class="proj">我的公司</span><span class="proj on">眼镜研发</span><span class="proj">＋</span><span class="sp"></span><span class="proj" style="border:1px solid rgba(240,163,94,.6);color:var(--owner)">◆ Owner</span><span class="muted" style="margin-left:10px">设置</span></div>`
+      const status = (t) =>
+        `<div class="status"><span>本地 · 眼镜研发</span><span>${t}</span><span class="sp"></span><span>CCLink Studio</span></div>`
+      const nav = `<div class="nav"><div class="ni">⌂</div><div class="ni">▣</div><div class="sepl"></div><div class="ni on">◇</div><div class="ni">◷</div><div class="ni">◆</div><span class="sp"></span><div class="ni">⚙</div></div>`
+      const r = (lv, tw, fi, name, meta = '', cls = '') =>
+        `<div class="r ${cls}" style="padding-left:${10 + lv * 14}px"><span class="tw">${tw}</span><span>${fi}</span><span>${name}</span>${meta ? `<span class="meta">${meta}</span>` : ''}</div>`
+      const tree = (
+        dot,
+      ) => `<div class="panel" style="width:220px"><div class="ph">短工作<span class="sp"></span><span class="ib">＋</span><span class="ib">↻</span><span class="ib">⊟</span></div><div style="padding:4px 0">
+ ${r(0, '▾', '▭', '任务')}${r(1, '▾', '▭', '短工作')}${r(2, '', '<span class="dot ' + dot + '"></span>', '知乎发布 · 样机评测', '', ' sel')}${r(2, '', '<span class="dot ok"></span>', '检查主板', '')}${r(2, '', '<span class="dot draft"></span>', '整理需求说明', '')}
+ </div></div>`
+      const chips = (st, cls) =>
+        `<div class="bar" style="gap:10px"><span class="dot ${cls}"></span><b style="font-size:14px">知乎发布 · 样机评测</b><span class="chip" style="margin:0">文章发布</span><span class="chip" style="margin:0;color:var(--${cls === 'wait' ? 'warn' : cls === 'ok' ? 'ok' : 'ac'})">${st}</span><span class="dim" style="font-size:12px">任务/短工作/知乎发布 · 样机评测.work.md</span><span class="sp"></span><span class="btn">放弃</span></div>`
+      const pagebar = (who, url, extra = '') =>
+        `<div class="pagebar"><span class="chip" style="margin:0">知乎 · 研发小号 ✓</span><span class="url">🔒 ${url}</span>${who === 'agent' ? '<span class="who agent">● Agent 在操作</span><span class="btn">接管</span>' : '<span class="who me">● 你在操作</span><span class="btn pri">交还 Agent</span>'}${extra}<span class="dim">100%</span></div>`
+      const seg = (cls, t) => `<div class="seg ${cls}"><i></i><span>${t}</span></div>`
+      const chain = (states) =>
+        `<div class="chain">${['打开编辑器', '核验账号', '上传图片', '填写正文', '平台字段', '保存草稿', '提交发布', '结果核验'].map((t, i) => seg(states[i], t)).join('')}</div>`
+      const agent = (msg, ctx = ['知乎发布 · 样机评测.work.md', '只读：样机评测.md']) =>
+        `<div class="agent" style="width:280px"><div class="agent-h">◇ 发布 Agent<div class="ctx">${ctx.map((c) => `<span>${c}</span>`).join('')}</div></div><div class="msgs">${msg}</div><div class="input">接着说…</div></div>`
+      const webEditor = (
+        imgs,
+        typing = true,
+        overlay = '',
+      ) => `<div class="web"><div class="zh-top"><span class="zh-logo">知乎</span><span>写文章</span><span class="sp"></span><span>草稿${typing ? '自动保存中…' : '已保存'}</span><span style="background:#1772f6;color:#fff;padding:4px 14px;border-radius:4px">发布</span></div>
+<div class="paper"><h1>AI 眼镜样机评测：第一周的 5 个发现</h1><p>这一周我们把样机戴了 40 小时，下面是最值得说的五件事。</p>${imgs}<p>续航方面，持续录像 52 分钟后机身温度到 41℃……${typing ? '<span class="cursor"></span>' : ''}</p></div>${overlay}</div>`
+      const callout = (n, t, x, y) =>
+        `<div class="callout" data-n="${n}" style="left:${x}px;top:${y}px">${t}</div>`
+
+      function running() {
+        return `${topBar}<div class="main">${nav}${tree('run')}<div class="center">${chips('进行中', 'run')}
+  ${pagebar('agent', 'zhuanlan.zhihu.com/p/7351…/edit')}
+  ${webEditor('<div class="img">图 1 · 镜腿特写 ✓</div><div class="img up">图 2 · 正在上传 62%</div>')}
+  <div class="strip">${chain(['ok', 'ok', 'run', 'todo', 'todo', 'todo', 'todo', 'todo'])}
+   <div class="now"><span class="si run">●</span><span class="lead">正在：上传第 2/6 张图</span><span class="muted">Agent · 开始于 10:02:14 · 最后活动 3 秒前</span><span class="sp"></span><span class="dim">完成条件：服务端草稿回读到这张图</span><span class="btn">执行计划 ▴</span></div></div>
+  ${callout(1, '网页占主区大部分：真实编辑器，实时可见，随时接管', 560, 118)}${callout(2, '底部执行条：8 个阶段 + 当前这一小步，状态来自真实事件', 240, 760)}
+  </div>${agent('<div class="m">图 1 已上传并在服务端草稿中回读到。正在上传图 2（共 6 张）。</div>')}</div>${status('● 进行中 1')}`
+      }
+
+      function handoff() {
+        return `${topBar}<div class="main">${nav}${tree('wait')}<div class="center">${chips('等你处理', 'wait')}
+  ${pagebar('me', 'zhuanlan.zhihu.com/p/7351…/edit')}
+  ${webEditor('<div class="img">图 1 ✓</div><div class="img">图 2 ✓</div>', false, '<div class="mask"></div><div class="captcha"><b>请完成安全验证</b><div class="puzzle"></div><div class="slider"><span></span></div><div style="margin-top:8px;color:#888;font-size:12px">向右拖动滑块填充拼图</div></div>')}
+  <div class="strip">${chain(['ok', 'ok', 'wait', 'todo', 'todo', 'todo', 'todo', 'todo'])}
+   <div class="banner wait"><span class="si wait">!</span><div><b>需要你：完成知乎的滑块验证</b><div class="muted" style="font-size:12px">Agent 不处理验证码。上面的网页已交给你操作；完成后点「处理完了」，Studio 先核对页面和账号，再让 Agent 从「上传第 3/6 张图」继续。</div></div><span class="sp"></span><span class="btn pri">处理完了，交还 Agent</span><span class="btn">暂停任务</span></div></div>
+  ${callout(1, '需要人的时候：网页交给你操作，执行条变黄并说明原因', 300, 118)}
+  </div>${agent('<div class="m">知乎弹出了滑块验证，这一步需要你来做。我会等你点「处理完了」。</div>')}</div>${status('● 等你处理 1')}`
+      }
+
+      function draft() {
+        return `${topBar}<div class="main">${nav}${tree('wait')}<div class="center">${chips('等你确认', 'wait')}
+  ${pagebar('agent', 'zhuanlan.zhihu.com/p/7351…/edit', '<span class="btn">打开草稿箱</span>')}
+  ${webEditor('<div class="img">图 1 ✓</div>', false)}
+  <div class="strip" style="height:380px">${chain(['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'wait', 'todo'])}
+   <div class="detail"><div class="ops">
+    <div class="grp">保存草稿 · 已完成</div>
+    <div class="op"><span class="si ok">✓</span><div>点击保存<div class="d">Agent · 10:14:02 · 页面提示「已保存」</div></div></div>
+    <div class="op"><span class="si ok">✓</span><div>服务端回读草稿<div class="d">Studio · 账号、草稿 ID 7351…、标题、正文 1,820 字、6 张图全部一致</div></div></div>
+    <div class="grp">提交发布 · 等你确认</div>
+    <div class="op"><span class="si wait">!</span><div>公开发布需要你的授权<div class="d">进入条件：草稿已核验 ✓ · 授权范围：这一篇、这个账号、这一次</div></div></div>
+    <div class="grp">结果核验</div>
+    <div class="op"><span class="si todo"> </span><div>打开公开页核对账号、标题、全文和图片<div class="d">完成证据：公开页地址 + 回读结果</div></div></div>
+   </div><div class="card">
+    <div class="ch">这一步</div>
+    <div class="kv"><span class="k">执行者</span><span>你</span><span class="k">当前状态</span><span class="warn">等你确认</span><span class="k">草稿</span><span>知乎 · 研发小号 · ID 7351…（已回读）</span><span class="k">原稿</span><span>样机评测.md（大小、修改时间未变）</span><span class="k">如果发布</span><span>Agent 只点一次「发布」；结果未知时只去核验，不会重复提交</span></div>
+    <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><span class="btn">只保存草稿，结束</span><span class="btn pri">确认发布这一篇…</span></div>
+    <div class="note" style="margin-top:10px">「只保存草稿，结束」：短工作标为已完成，记录草稿 ID，不公开发布。<br>「确认发布」会再弹一次确认，写明账号和文章。</div>
+   </div></div></div>
+  ${callout(1, '等你决定时执行条自动展开；网页只变矮，不变窄，缩放不受影响', 470, 470)}
+  </div>${agent('<div class="m">草稿已保存，服务端回读和本地原稿一致。要公开发布，请在下面确认；也可以只留草稿。</div>')}</div>${status('● 等你确认 1')}`
+      }
+
+      function form() {
+        return `${topBar}<div class="main">${nav}${tree('draft')}<div class="center"><div class="tabs"><div class="tab on">◎ 新建短工作</div></div>
+  <div class="form"><h2>新建短工作</h2>
+   <div class="fr"><span class="k">方式</span><div class="seg2"><span>写作</span><span>板子检查</span><span class="on">文章发布</span><span class="dim">零件修改</span><span class="dim">AI 视频生成</span></div></div>
+   <div class="fr"><span class="k">标题</span><div class="inp">知乎发布 · 样机评测</div></div>
+   <div class="fr"><span class="k">文章（只读）</span><div class="inp">运营/样机评测.md　<span class="dim">1,820 字 · 6 张图，均在项目内</span></div></div>
+   <div class="fr"><span class="k">平台</span><div class="seg2"><span class="on">知乎</span><span>CSDN</span></div></div>
+   <div class="fr"><span class="k">账号</span><div class="inp">知乎 · 研发小号 ✓ 已登录　<span class="dim">只列出 Studio 里已登录的账号</span></div></div>
+   <div class="fr"><span class="k">平台字段</span><div class="inp">话题：智能眼镜、可穿戴　·　封面：图 1</div></div>
+   <div class="fr"><span class="k">做到哪一步</span><div class="seg2"><span class="on">保存草稿后等我决定</span><span>保存草稿就结束</span></div></div>
+   <div class="note" style="margin:6px 0 16px 120px">公开发布永远要你在执行条里再确认一次。任务开始后，原稿或图片有改动会停止并要求重新开始。</div>
+   <div style="margin-left:120px;display:flex;gap:8px"><span class="btn pri">开始</span><span class="btn">存为草稿</span><span class="btn">取消</span></div>
+  </div></div>${agent('<div class="m">右键 样机评测.md →「对它开始短工作」会预先填好文章；方式选「文章发布」后再选平台和账号。</div>', ['新建短工作'])}</div>${status('● 进行中 0')}`
+      }
+
+      document.getElementById('app').innerHTML = { running, handoff, draft, form }[s]()
+    </script>
+  </body>
+</html>

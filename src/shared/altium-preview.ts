@@ -4,6 +4,17 @@ export interface AltiumRenderOptions {
   altiumShowHidden?: boolean
 }
 
+/** A placed PCB component in the drawing's SVG user space (same coordinates as the image). */
+export interface AltiumBoardComponent {
+  designator: string
+  comment?: string
+  footprint?: string
+  side: 'top' | 'bottom' | 'unknown'
+  x: number
+  y: number
+  rotation: number
+}
+
 export interface AltiumDrawingPreview {
   kind: 'altium-drawing'
   documentKind: 'schematic' | 'pcb'
@@ -17,6 +28,8 @@ export interface AltiumDrawingPreview {
   showHidden: boolean
   counts: Array<{ label: string; value: number }>
   warnings: string[]
+  /** PCB only, when the board outline is known: image size in SVG units and placed components. */
+  board?: { width: number; height: number; components: AltiumBoardComponent[] }
 }
 
 export interface AltiumProjectPreview {
@@ -34,3 +47,4 @@ export interface AltiumProjectPreview {
 export type AltiumPreview = AltiumDrawingPreview | AltiumProjectPreview
 
 export const ALTIUM_MAX_FILE_BYTES = 32 * 1024 * 1024
+export const ALTIUM_MAX_BOARD_COMPONENTS = 5_000

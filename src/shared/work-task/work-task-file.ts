@@ -10,7 +10,7 @@ export const WORK_TASK_SUFFIX = '.work.md'
 export const WORK_TASK_FORMAT = 'work/1'
 export const WORK_TASK_GOAL_HEADING = '## 要做什么'
 export const WORK_TASK_RECORD_HEADING = '## 记录'
-const RECORD_NOTE = '<!-- 以下由 Studio 追加，请勿手改 -->'
+export const RECORD_NOTE = '<!-- 以下由 Studio 追加，请勿手改 -->'
 
 export const workTaskStatuses = ['draft', 'running', 'waiting', 'done', 'dropped'] as const
 export type WorkTaskStatus = (typeof workTaskStatuses)[number]
@@ -118,7 +118,9 @@ export type WorkTaskParseResult =
   | { ok: true; document: WorkTaskDocument }
   | { ok: false; error: WorkTaskParseError }
 
-function splitFrontMatter(text: string): { yaml: string; body: string; bodyLine: number } | null {
+export function splitFrontMatter(
+  text: string,
+): { yaml: string; body: string; bodyLine: number } | null {
   const normalized = text
     .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
@@ -133,7 +135,7 @@ function splitFrontMatter(text: string): { yaml: string; body: string; bodyLine:
   return { yaml, body, bodyLine: yaml.split('\n').length + 2 }
 }
 
-function sectionText(body: string, heading: string): string | null {
+export function sectionText(body: string, heading: string): string | null {
   const lines = body.split('\n')
   const start = lines.findIndex((line) => line.trim() === heading)
   if (start === -1) return null
@@ -147,7 +149,7 @@ function sectionText(body: string, heading: string): string | null {
   return lines.slice(start + 1, end).join('\n')
 }
 
-function keyLine(yaml: string, key: PropertyKey | undefined): number | null {
+export function keyLine(yaml: string, key: PropertyKey | undefined): number | null {
   if (typeof key !== 'string') return null
   const index = yaml.split('\n').findIndex((line) => line.startsWith(`${key}:`))
   return index === -1 ? null : index + 2
@@ -222,11 +224,16 @@ export function newWorkTaskBody(goal: string): string {
 
 /** Appends `- text` at the end of the 记录 section, creating the section when it is missing. */
 export function appendWorkTaskRecord(body: string, text: string): string {
+  return appendLineUnder(body, WORK_TASK_RECORD_HEADING, text)
+}
+
+/** Appends `- text` at the end of a `## heading` section, creating it (with the note) if missing. */
+export function appendLineUnder(body: string, heading: string, text: string): string {
   const line = `- ${text.replace(/\s*\n\s*/g, ' ').trim()}`
   const lines = body.replace(/\n+$/, '').split('\n')
-  const start = lines.findIndex((l) => l.trim() === WORK_TASK_RECORD_HEADING)
+  const start = lines.findIndex((l) => l.trim() === heading)
   if (start === -1) {
-    return `${lines.join('\n')}\n\n${WORK_TASK_RECORD_HEADING}\n\n${RECORD_NOTE}\n${line}\n`
+    return `${lines.join('\n')}\n\n${heading}\n\n${RECORD_NOTE}\n${line}\n`
   }
   let end = lines.length
   for (let i = start + 1; i < lines.length; i++) {
