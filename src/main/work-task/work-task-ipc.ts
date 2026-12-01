@@ -9,6 +9,7 @@ import {
 } from '../ipc/trusted-renderer-guard'
 import type { WorkTaskService } from './work-task-service'
 import type { WorkTaskAgentBinding } from './work-task-agent-binding'
+import type { LongtermTaskService } from './longterm-task-service'
 
 async function run<T>(operation: () => Promise<T>): Promise<WorkTaskResult<T>> {
   try {
@@ -23,6 +24,7 @@ export function registerWorkTaskIpc(options: {
   fileService: FileService
   git: () => GitWorkspaceService | null
   binding: WorkTaskAgentBinding
+  longterm: LongtermTaskService
   getMainWindow: () => Electron.BrowserWindow | null
   guard: TrustedRendererGuard
 }): void {
@@ -32,6 +34,8 @@ export function registerWorkTaskIpc(options: {
     if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
   }
   binding.onChanged(notify)
+  options.longterm.onChanged(notify)
+  const { longterm } = options
   const inWorkspace = <T>(
     event: Electron.IpcMainInvokeEvent,
     operation: (root: string) => Promise<T>,
@@ -88,6 +92,23 @@ export function registerWorkTaskIpc(options: {
       },
       false,
     ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.listLongterm, guard, (event) =>
+    inWorkspace(
+      event,
+      async (root) => {
+        // Catch up on runs that finished while no change was observed (e.g. before a restart).
+        void longterm.reconcile(root)
+        return longterm.list(root)
+      },
+      false,
+    ),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.readLongterm, guard, (event, input) =>
+    inWorkspace(event, (root) => longterm.read(input.path, root), false),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.createLongterm, guard, (event, input) =>
+    inWorkspace(event, (root) => longterm.create({ root, ...input })),
   )
   registerTrustedIpcContract(workTaskIpcContracts.create, guard, (event, input) =>
     inWorkspace(event, (root) => service.create({ root, ...input })),

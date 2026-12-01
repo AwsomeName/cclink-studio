@@ -110,6 +110,7 @@ import { registerWebSearchIpc } from '../web-search/web-search-ipc'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
 import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
+import { LongtermTaskService } from '../work-task/longterm-task-service'
 import { WorkTaskService } from '../work-task/work-task-service'
 import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
 import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
@@ -689,7 +690,13 @@ export async function bootstrapMainProcessServices(
     service: workTaskService,
     files: runtime.fileService,
   })
+  const longtermTaskService = new LongtermTaskService(
+    runtime.fileService,
+    () => runtime.scheduledTaskService ?? null,
+  )
+  longtermTaskService.start()
   registerWorkTaskIpc({
+    longterm: longtermTaskService,
     service: workTaskService,
     fileService: runtime.fileService,
     git: () => runtime.gitWorkspaceService ?? null,

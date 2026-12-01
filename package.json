@@ -64,6 +64,7 @@
     "smoke:part-tab-real": "node scripts/part-tab-real-smoke.mjs",
     "smoke:work-task-real": "node scripts/work-task-real-smoke.mjs",
     "smoke:work-task-board-real": "node scripts/work-task-board-smoke.mjs",
+    "smoke:work-task-longterm-real": "node scripts/work-task-longterm-smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:altium-preview": "node scripts/altium-preview-smoke.mjs",
     "smoke:pdf-preview": "node scripts/ui-smoke.mjs --pdf-only",

@@ -671,3 +671,54 @@
   margin: 0;
   word-break: break-all;
 }
+
+/* 长期任务 (L1) */
+.longterm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-secondary);
+  flex: none;
+}
+.longterm-dot.on {
+  background: #52c41a;
+  border-color: #52c41a;
+}
+.longterm-bottom {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.longterm-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr);
+  gap: 16px;
+  padding: 12px 16px;
+}
+.longterm-panels h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.longterm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.longterm-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  border: none;
+  padding: 0;
+}
+.longterm-schedule legend {
+  width: 100%;
+  margin-bottom: 4px;
+}
+.longterm-weekday {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  font-size: 12px;
+}

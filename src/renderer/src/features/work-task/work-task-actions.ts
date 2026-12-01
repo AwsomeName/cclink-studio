@@ -1,4 +1,5 @@
 import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
+import { LONGTERM_SUFFIX } from '@shared/work-task/longterm-task-file'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -8,9 +9,9 @@ export type WorkTaskDraftResource = { path: string; access: 'read' | 'write' }
 
 export function workTaskTitleFromPath(path: string): string {
   const name = path.split('/').pop() ?? path
-  return name.toLowerCase().endsWith(WORK_TASK_SUFFIX)
-    ? name.slice(0, -WORK_TASK_SUFFIX.length)
-    : name
+  for (const suffix of [WORK_TASK_SUFFIX, LONGTERM_SUFFIX])
+    if (name.toLowerCase().endsWith(suffix)) return name.slice(0, -suffix.length)
+  return name
 }
 
 /** Opens a task file as a 短工作 Tab (one Tab per file). */
@@ -33,6 +34,17 @@ export function openNewWorkTaskForm(
     title: '新建短工作',
     icon: '◎',
     workTaskDraft: { resources, ...(mode ? { mode } : {}) },
+    forceNew: true,
+  })
+}
+
+/** Opens the new 长期任务 form; resources are pre-filled as read-only. */
+export function openNewLongtermForm(paths: string[] = []): void {
+  useTabStore.getState().openTab({
+    type: 'work-task',
+    title: '新建长期任务',
+    icon: '◷',
+    workTaskDraft: { resources: paths.map((path) => ({ path, access: 'read' })), kind: 'longterm' },
     forceNew: true,
   })
 }

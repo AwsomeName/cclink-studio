@@ -423,10 +423,11 @@ export function ActivityBar(): React.ReactElement {
             </button>
             <button
               type="button"
-              className="activity-bar-icon"
-              disabled
-              aria-label="长期任务（即将推出）"
-              title="长期任务：定时任务 + Agent，即将推出"
+              className={`activity-bar-icon ${selectedItem === 'longterm' ? 'active' : ''}`}
+              onClick={() => handleClick('longterm')}
+              aria-label="长期任务"
+              aria-pressed={selectedItem === 'longterm'}
+              title="长期任务：定时运行的 Agent，定义放在项目里，是否运行由本机决定"
             >
               <IconClock size={18} />
               <span className="activity-bar-label" aria-hidden="true">

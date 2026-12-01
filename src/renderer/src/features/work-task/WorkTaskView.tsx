@@ -12,6 +12,8 @@ import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import type { Tab } from '../../types'
 import { NewWorkTaskForm } from './NewWorkTaskForm'
 import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
+import { LongtermView, NewLongtermForm } from './Longterm'
+import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
 import './work-task.css'
@@ -52,7 +54,14 @@ function diffBody(content: string): string[] {
 }
 
 export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
-  if (!tab.filePath) return <NewWorkTaskForm tab={tab} />
+  if (!tab.filePath)
+    return tab.workTaskDraft?.kind === 'longterm' ? (
+      <NewLongtermForm tab={tab} />
+    ) : (
+      <NewWorkTaskForm tab={tab} />
+    )
+  if (isLongtermPath(tab.filePath))
+    return <LongtermView key={tab.filePath} tab={tab} path={tab.filePath} />
   return <WorkTaskDetail key={tab.filePath} tab={tab} path={tab.filePath} />
 }
 

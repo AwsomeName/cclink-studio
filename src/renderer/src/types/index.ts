@@ -31,6 +31,7 @@ export type ActivityPanel =
   | 'agent-roles'
   | 'scheduled-tasks'
   | 'short-work'
+  | 'longterm'
   | 'cclink'
 
 /** Workbench Tab 类型 */
@@ -187,6 +188,8 @@ export interface Tab {
   workTaskDraft?: {
     resources: Array<{ path: string; access: 'read' | 'write' }>
     mode?: import('@shared/work-task/work-task-file').WorkTaskMode
+    /** A new 长期任务 instead of a 短工作. */
+    kind?: 'longterm'
   }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string

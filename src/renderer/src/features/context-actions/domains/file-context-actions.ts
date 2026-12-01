@@ -15,7 +15,12 @@ import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { openNewWorkTaskForm, projectRelativePath } from '../../work-task/work-task-actions'
+import { isLongtermPath } from '@shared/work-task/longterm-task-file'
+import {
+  openNewLongtermForm,
+  openNewWorkTaskForm,
+  projectRelativePath,
+} from '../../work-task/work-task-actions'
 import {
   attachMarkdownImages,
   describeMarkdownImageAttach,
@@ -201,7 +206,7 @@ export function createFileContextCommands(): Command[] {
       category: '文件',
       visible: (context) => {
         const target = fileTarget(context)
-        return Boolean(target && !isWorkTaskPath(target.path))
+        return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
       },
       action: (context) => {
         const target = requireFileTarget(context)
@@ -219,6 +224,24 @@ export function createFileContextCommands(): Command[] {
             'board-check',
           )
         else openNewWorkTaskForm([{ path: relative, access: 'write' }])
+      },
+    },
+    {
+      id: 'fileTree.createLongterm',
+      label: '为它建长期任务',
+      contextOnly: true,
+      category: '文件',
+      visible: (context) => {
+        const target = fileTarget(context)
+        return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
+      },
+      action: (context) => {
+        const target = requireFileTarget(context)
+        const relative = target.workspaceKey
+          ? projectRelativePath(target.workspaceKey, target.path)
+          : null
+        if (!relative) throw new Error('只能为当前项目里的文件或文件夹建长期任务')
+        openNewLongtermForm([relative])
       },
     },
     {
@@ -590,6 +613,14 @@ export const fileMenuContributions: MenuContribution[] = [
     order: 5,
     commandId: 'fileTree.startShortWork',
     icon: '◎',
+  },
+  {
+    id: 'file.create-longterm',
+    targetKinds: ['file'],
+    group: '30-edit',
+    order: 6,
+    commandId: 'fileTree.createLongterm',
+    icon: '◷',
   },
   {
     id: 'file.send',
