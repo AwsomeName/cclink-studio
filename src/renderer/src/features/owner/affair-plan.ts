@@ -110,6 +110,10 @@ export type AffairStep = {
   origin: 'agreed' | 'added' | 'approval'
   /** Owner's own reason for dispatching this step, when it recorded one. */
   reason?: string
+  /** An Owner-added step not yet dispatched: when its withdraw window ends. */
+  holdUntil?: number
+  /** Overrides the state label where the state alone would mislead, e.g. a withdrawn step. */
+  stateLabel?: string
 }
 export const STATE_LABEL: Record<StepState, string> = {
   todo: '待开始',
@@ -167,7 +171,8 @@ export function affairSteps(
       ),
     ]
     if (d.localFiles?.length) can.push('读约定外的本地文件 · 先问你')
-    const live = last && ctx.active && !d.workerReturned
+    const held = last && ctx.active && !!d.holdUntil
+    const live = last && ctx.active && !d.workerReturned && !held
     steps.push({
       key: 'd' + i,
       title: fileOnly
@@ -193,17 +198,26 @@ export function affairSteps(
       // The first dispatch carries out the agreement; later ones are Owner's own additions.
       origin: d.kind === 'more' ? 'added' : 'agreed',
       reason: d.reason,
-      state:
-        !last || d.workerReturned || (fileOnly && d.localFilesDone)
-          ? 'done'
-          : live
-            ? 'run'
-            : 'wait',
-      note: d.verdict
-        ? d.verdict.met
-          ? 'Owner 已核对'
-          : 'Owner 核对未通过：' + short(d.verdict.note, 50)
-        : undefined,
+      state: d.withdrawn
+        ? 'skip'
+        : held
+          ? 'todo'
+          : !last || d.workerReturned || (fileOnly && d.localFilesDone)
+            ? 'done'
+            : live
+              ? 'run'
+              : 'wait',
+      ...(held && { holdUntil: d.holdUntil }),
+      ...(d.withdrawn && { stateLabel: '已撤回' }),
+      note: d.withdrawn
+        ? '你已撤回，未派出'
+        : held
+          ? '派出前可撤回'
+          : d.verdict
+            ? d.verdict.met
+              ? 'Owner 已核对'
+              : 'Owner 核对未通过：' + short(d.verdict.note, 50)
+            : undefined,
       run: live ? (ctx.workerRun ?? d.workerRunId) : undefined,
     })
   })

@@ -116,8 +116,9 @@ export function statusChips(a: Affair, active: boolean, workerLoading: boolean) 
             draft: '整理约定',
             planning: '整理约定',
             ready: '等你确认约定',
-            reading:
-              last?.workerRunId && !last.workerReturned
+            reading: last?.holdUntil
+              ? '追加一步，派出前可撤回'
+              : last?.workerRunId && !last.workerReturned
                 ? '等 ' + workerLabel(decisionWorker(last)) + ' 交回'
                 : '派工',
             checking: last ? '核对证据' : '准备派工',

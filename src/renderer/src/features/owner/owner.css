@@ -1674,3 +1674,37 @@
 .own-chip-dot.green {
   background: #7cc8a0;
 }
+
+/* Owner-added step waiting out its withdraw window */
+.own-banner.own-hold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 16px 0;
+  border-color: #2f5476;
+  background: #1c2a38;
+}
+.own-hold-n {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #56a8de;
+  display: grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.own-hold-t {
+  flex: 1;
+  min-width: 0;
+}
+.own-hold-t small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.owner-dialog .own-node.held {
+  border-color: #56a8de;
+  border-style: dashed;
+}

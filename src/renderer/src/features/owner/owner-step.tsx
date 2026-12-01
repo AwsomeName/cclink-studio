@@ -48,7 +48,7 @@ export function StepDoc({
       <div className="own-agree-head">
         <h3>{step.title}</h3>
         <span className={'own-st ' + step.state}>
-          {step.planned ? '计划' : STATE_LABEL[step.state]}
+          {step.planned ? '计划' : (step.stateLabel ?? STATE_LABEL[step.state])}
         </span>
         {origin && <span className="own-node-origin">{origin}</span>}
       </div>
@@ -111,7 +111,7 @@ export function StepDoc({
             <dl className="own-kv">
               <dt>状态</dt>
               <dd>
-                {STATE_LABEL[step.state]}
+                {step.stateLabel ?? STATE_LABEL[step.state]}
                 {step.note && <small>{step.note}</small>}
               </dd>
               {step.run && (

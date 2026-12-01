@@ -313,6 +313,10 @@ export const researchSchema = z.object({
         /** Local files outside the folders this step asked to read; each needs approval. */
         localFiles: z.array(z.string().min(1).max(600)).max(2).optional(),
         localFilesDone: z.boolean().optional(),
+        /** An Owner-added step waits until this time before dispatch, so the user can withdraw it. */
+        holdUntil: z.number().int().min(0).optional(),
+        /** The user withdrew this Owner-added step before it was dispatched; it never ran. */
+        withdrawn: z.boolean().optional(),
       }),
     )
     .max(60)

@@ -23,6 +23,9 @@ import {
   confirmAmendment,
   deliverPartial,
   continueSameSources,
+  holding,
+  withdrawStep,
+  dispatchNow,
 } from './research-work'
 import { addedSources } from '@shared/owner/amendment'
 import {
@@ -40,7 +43,7 @@ import { CopyOwnerDiagnostics } from './owner-diagnostics-button'
 import { BlockCard, ProposalDiff, DeliveryCard, SkippedCard, WebEvidenceCard } from './owner-board'
 import { agreementVersion, flowLanes, flowSteps, focusStep, lifecycleStage } from './affair-flow'
 import { AgreementDoc } from './owner-agreement'
-import { FlowPanel, OwnerStatusBar, TierTag } from './owner-flow'
+import { FlowPanel, HoldBanner, OwnerStatusBar, TierTag } from './owner-flow'
 import { StepDoc, type StepAction } from './owner-step'
 import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
 import { affairSteps, authorization, pendingCount, runtimeName } from './affair-plan'
@@ -237,6 +240,14 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
     pendingSkips(r).map((k) => 'k' + k.id),
   )
   const reportFile = !a.directory?.error ? a.directory?.reportFile : undefined
+  // An Owner-added step in its withdraw window, if this run holds one.
+  const decisionOf = (key: string) =>
+    /^d\d+$/.test(key) ? r.decisions?.[Number(key.slice(1))] : undefined
+  const holdingNow = useSyncExternalStore(subscribeWork, () =>
+    flow.some((s) => s.holdUntil && holding(decisionOf(s.key)?.id)),
+  )
+  const held = holdingNow ? flow.find((s) => s.holdUntil) : undefined
+  const heldId = held && decisionOf(held.key)?.id
   function ask(prefix: string) {
     set(prefix)
     draftVersion.current = revision ?? a.updated
@@ -272,6 +283,21 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
     const s = flow.find((x) => x.key === key)
     if (!s) return []
     const out: StepAction[] = []
+    if (s.holdUntil && s.key === held?.key && heldId) {
+      out.push({
+        label: '撤回这一步',
+        tier: 'now',
+        primary: true,
+        hint: '不派出；Owner 改用已有证据或别的做法',
+        run: () => withdrawStep(heldId),
+      })
+      out.push({
+        label: '现在派出',
+        tier: 'now',
+        hint: '不等倒计时',
+        run: () => dispatchNow(heldId),
+      })
+    }
     if (key === 'owner' && !a.confirmed)
       out.push({
         label: '确认约定，开始',
@@ -530,6 +556,14 @@ export function ResearchView({ a, back }: { a: Affair; back: () => void }) {
             </b>
             <small>在右侧事务官里处理 →</small>
           </div>
+        )}
+        {held && heldId && (
+          <HoldBanner
+            step={held}
+            withdraw={() => withdrawStep(heldId)}
+            dispatch={() => dispatchNow(heldId)}
+            open={() => openStep(held)}
+          />
         )}
         <div className="own-center-body">
           {!activeDoc ? (

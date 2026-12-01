@@ -163,6 +163,7 @@ export function scheduleDocument(a: AffairRecord, revision: number) {
       assignment?.ask && '本步问题：' + assignment.ask,
       assignment?.deliverable && '要交回：' + assignment.deliverable,
       assignment?.doneWhen && '完成标准：' + assignment.doneWhen,
+      assignment?.withdrawn && '这一步在派出前被你撤回，未执行。',
       assignment?.verdict &&
         '验收：' + (assignment.verdict.met ? '满足' : '未满足') + ' · ' + assignment.verdict.note,
       assignment?.workerRunId &&

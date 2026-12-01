@@ -82,6 +82,32 @@ describe('agreement and flow', () => {
     expect(lifecycleStage(a)).toBe(2)
   })
 
+  it('shows an added step in its withdraw window, and a withdrawn one as never run', () => {
+    const d = { kind: 'more' as const, reason: '缺 SII', worker: 'a' }
+    const held = base(
+      { confirmed: true },
+      { plan, phase: 'reading', decisions: [{ ...d, holdUntil: 9 }] },
+    )
+    const [, step] = flowSteps(held, affairSteps(held, { active: true }))
+    expect(step).toMatchObject({
+      state: 'todo',
+      holdUntil: 9,
+      note: '派出前可撤回',
+      origin: 'added',
+    })
+    expect(step.run).toBeUndefined()
+    // After an interruption the window has no timer; the step is not drawn as held.
+    const [, stale] = flowSteps(held, affairSteps(held, { active: false }))
+    expect(stale.holdUntil).toBeUndefined()
+    const gone = base(
+      { confirmed: true },
+      { plan, phase: 'checking', decisions: [{ ...d, withdrawn: true }] },
+    )
+    const [, out] = flowSteps(gone, affairSteps(gone, { active: true }))
+    expect(out).toMatchObject({ state: 'skip', stateLabel: '已撤回', note: '你已撤回，未派出' })
+    expect(focusStep([out])).toBeUndefined()
+  })
+
   it('reaches done only when the deliverable is saved', () => {
     const done = base({ confirmed: true }, { plan, phase: 'done' })
     expect(lifecycleStage(done)).toBe(4)

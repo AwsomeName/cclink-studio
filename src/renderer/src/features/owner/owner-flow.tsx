@@ -98,6 +98,7 @@ function Swimlanes({
                 'own-node ' +
                 s.state +
                 (s.planned ? ' planned' : '') +
+                (s.holdUntil ? ' held' : '') +
                 (selected === s.key ? ' selected' : '')
               }
               style={{ gridRow: Math.max(row, 0) + 1, gridColumn: i + 2 }}
@@ -109,7 +110,7 @@ function Swimlanes({
               <span className="own-node-top">
                 <span className="own-node-n">{s.state === 'done' ? '✓' : i + 1}</span>
                 <span className={'own-st ' + s.state}>
-                  {s.planned ? '计划' : STATE_LABEL[s.state]}
+                  {s.planned ? '计划' : (s.stateLabel ?? STATE_LABEL[s.state])}
                 </span>
                 {origin && !s.planned && <span className="own-node-origin">{origin}</span>}
                 {s.required && <span className="own-tool required">必需</span>}
@@ -214,6 +215,59 @@ export function FlowPanel({
         <Records a={a} />
       )}
     </section>
+  )
+}
+
+/** Seconds left until a held step dispatches, ticking while it is shown. */
+export function useSecondsLeft(until?: number) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!until) return
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [until])
+  return until ? Math.max(0, Math.ceil((until - now) / 1000)) : 0
+}
+
+/**
+ * Undo window for a step Owner added while running: it dispatches by itself when the countdown
+ * ends, and until then the user can withdraw it or send it at once. Neither changes the agreement.
+ */
+export function HoldBanner({
+  step,
+  withdraw,
+  dispatch,
+  open,
+}: {
+  step: FlowStep
+  withdraw: () => void
+  dispatch: () => void
+  open: () => void
+}) {
+  const left = useSecondsLeft(step.holdUntil)
+  return (
+    <div className="own-banner own-hold" role="status" data-owner-hold={step.key}>
+      <span className="own-hold-n" aria-label={left + ' 秒后派出'}>
+        {left}
+      </span>
+      <div className="own-hold-t">
+        <b>Owner 追加了一步 · {left} 秒后自动派出</b>
+        <small>
+          {step.title}
+          {step.reason ? ' — 原因：' + step.reason : ''}
+        </small>
+      </div>
+      <button className="own-link" onClick={open}>
+        查看
+      </button>
+      <button onClick={dispatch} data-owner-dispatch-now>
+        现在派出
+      </button>
+      <button className="own-primary" onClick={withdraw} data-owner-withdraw>
+        撤回这一步
+      </button>
+      <TierTag t="now" />
+    </div>
   )
 }
 

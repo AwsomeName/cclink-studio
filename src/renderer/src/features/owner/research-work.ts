@@ -218,6 +218,31 @@ async function work(id: string, fn: () => Promise<void>) {
 export function interrupted(id: string) {
   return !busy.has(id)
 }
+
+/** How long a step Owner adds while running waits before dispatch, so the user can withdraw it. */
+export const OWNER_HOLD_MS = 30_000
+const holds = new Map<string, (go: boolean) => void>()
+/** True while this decision is in its withdraw window in the current run. */
+export const holding = (decisionId?: string) => !!decisionId && holds.has(decisionId)
+/** Resolves true when the window ends or the user dispatches now, false when they withdraw. */
+function hold(decisionId: string, until: number) {
+  return new Promise<boolean>((resolve) => {
+    const settle = (go: boolean) => {
+      if (holds.get(decisionId) !== settle) return
+      clearTimeout(timer)
+      holds.delete(decisionId)
+      notify()
+      resolve(go)
+    }
+    const timer = setTimeout(() => settle(true), Math.max(0, until - Date.now()))
+    holds.set(decisionId, settle)
+    notify()
+  })
+}
+/** Withdraws an Owner-added step still in its window; it is never dispatched. */
+export const withdrawStep = (decisionId: string) => holds.get(decisionId)?.(false)
+/** Dispatches an Owner-added step now instead of waiting out its window. */
+export const dispatchNow = (decisionId: string) => holds.get(decisionId)?.(true)
 const answering = new Map<string, string>()
 export const activeQuestion = (id: string) => answering.get(id)
 
@@ -891,8 +916,21 @@ export async function research(id: string, reassign = false, partial = false) {
         await finishCollection(id)
       }
     }
+    // A window has no timer after an interruption. The step was never dispatched, so it is
+    // withdrawn and Owner judges again rather than sending it while nobody watched.
+    if (current(id)!.research!.decisions?.some((d) => d.holdUntil))
+      await change(id, (r) => {
+        for (const d of r.decisions ?? []) {
+          if (!d.holdUntil) continue
+          delete d.holdUntil
+          d.withdrawn = true
+          d.collectionClosed = true
+          event(r, 'Owner 追加的一步在派出前中断，未执行，由 Owner 重新判断')
+        }
+      })
     const last = current(id)!.research!.decisions?.at(-1)
-    if (last?.localFiles?.length && !last.localFilesDone) await askLocalFiles(id, last.id!)
+    if (last?.localFiles?.length && !last.localFilesDone && !last.withdrawn)
+      await askLocalFiles(id, last.id!)
     const rerun = await readGrantedSkips(id)
     const a = await change(id, (r, a) => {
       if (!r.plan || r.report) throw Error('没有可执行的调研约定')
@@ -1130,21 +1168,19 @@ export async function research(id: string, reassign = false, partial = false) {
           }
       await change(id, (r) => {
         const { key, choice } = assignWorker(r, sheet)
-        decision(
-          r,
-          r.decisions?.some((d) => d.workerRunId) || r.docs.length ? 'more' : 'read',
-          reason,
-          order.requests,
-          {
-            ...(files.length && { localFiles: files }),
-            worker: key,
-            workerChoice: choice,
-            choiceReason: sheet.workerReason,
-            ask: sheet.ask,
-            deliverable: sheet.deliverable,
-            doneWhen: sheet.doneWhen,
-          },
-        )
+        // The first dispatch carries out the agreement; a later one is Owner's own addition and
+        // waits a short window so the user can withdraw it before anything runs.
+        const kind = r.decisions?.some((d) => d.workerRunId) || r.docs.length ? 'more' : 'read'
+        decision(r, kind, reason, order.requests, {
+          ...(kind === 'more' && { holdUntil: Date.now() + OWNER_HOLD_MS }),
+          ...(files.length && { localFiles: files }),
+          worker: key,
+          workerChoice: choice,
+          choiceReason: sheet.workerReason,
+          ask: sheet.ask,
+          deliverable: sheet.deliverable,
+          doneWhen: sheet.doneWhen,
+        })
         event(
           r,
           (choice === 'new' ? '新开执行会话 ' : '续用执行会话 ') +
@@ -1154,6 +1190,35 @@ export async function research(id: string, reassign = false, partial = false) {
         )
         r.phase = 'reading'
       })
+      const added = current(id)!.research!.decisions!.at(-1)!
+      if (added.holdUntil) {
+        const go = await hold(added.id!, added.holdUntil)
+        await change(id, (r) => {
+          const d = r.decisions?.find((x) => x.id === added.id)
+          if (!d) return
+          delete d.holdUntil
+          if (go) return
+          d.withdrawn = true
+          d.collectionClosed = true
+          // A session opened only for this step never ran, so it goes with the step.
+          if (
+            d.workerChoice === 'new' &&
+            !r.decisions!.some(
+              (x) => x !== d && x.kind !== 'deliver' && decisionWorker(x) === d.worker,
+            )
+          )
+            r.workers = r.workers?.filter((w) => w.key !== d.worker)
+          r.phase = 'checking'
+          event(r, '你撤回了 Owner 追加的一步，未派出：' + (d.ask ?? d.reason).slice(0, 160))
+        })
+        if (!go) {
+          correction =
+            '用户在派出前撤回了你追加的这一步（' +
+            (added.ask ?? added.reason).slice(0, 200) +
+            '）。不要再派同样的取证；用已有证据判断能否交付，改查别的问题，或返回 blocked 说明还缺什么。'
+          continue
+        }
+      }
       if (files.length) await askLocalFiles(id, current(id)!.research!.decisions!.at(-1)!.id!)
       await collect(a, order)
       await finishCollection(id)
