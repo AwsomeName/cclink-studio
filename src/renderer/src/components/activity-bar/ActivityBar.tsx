@@ -488,23 +488,6 @@ export function ActivityBar(): React.ReactElement {
               <span className="activity-bar-label">产品造型</span>
             </button>
           )}
-          {activeRef.kind === 'local' && (
-            <button
-              className="activity-bar-icon"
-              aria-label="零件"
-              onClick={() =>
-                useTabStore.getState().openTab({
-                  type: 'part',
-                  title: '零件',
-                  icon: '◇',
-                  workspaceRef: activeRef,
-                })
-              }
-            >
-              <ActivityProductionIcon size={18} />
-              <span className="activity-bar-label">零件</span>
-            </button>
-          )}
           {renderGroup({
             id: 'tools',
             label: '全部工具',

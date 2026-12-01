@@ -102,6 +102,8 @@ export interface WorkTaskApiContract {
   /** 文章发布短工作：这台电脑上关联的网页事务 ID，或 null。 */
   getAffair(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindAffair(input: { path: string; affairId: string }): Promise<WorkTaskResult<null>>
+  /** 零件修改短工作：第一次运行前的零件外形（这台电脑上保存），或 null。 */
+  partBaseline(input: { path: string }): Promise<WorkTaskResult<WorkTaskPartBaselineDto | null>>
   /** The task's current Agent conversation on this device, or null. */
   getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindSession(input: { path: string; conversationId: string }): Promise<WorkTaskResult<null>>
@@ -113,6 +115,16 @@ export interface WorkTaskApiContract {
   ): Promise<WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>>
   /** Fires with the project root whenever a task file changed through Studio. */
   onChanged(callback: (root: string) => void): () => void
+}
+
+export interface WorkTaskPartBaselineDto {
+  capturedAt: string
+  /** The part directory relative to the project root. */
+  partPath: string
+  /** Binary STL of the 改前 shape, base64; null when the part had no preview. */
+  stlBase64: string | null
+  /** The 改前 revision.json text, when the part had one. */
+  revisionJson: string | null
 }
 
 export const workTaskIpc = {
@@ -142,6 +154,9 @@ export const workTaskIpc = {
   ),
   bindAffair: defineIpcCall<[{ path: string; affairId: string }], WorkTaskResult<null>>(
     'work-task:bind-affair',
+  ),
+  partBaseline: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskPartBaselineDto | null>>(
+    'work-task:part-baseline',
   ),
   getSession: defineIpcCall<[{ path: string }], WorkTaskResult<string | null>>(
     'work-task:get-session',

@@ -882,3 +882,95 @@
   align-items: center;
   margin-bottom: 6px;
 }
+
+/* 零件修改 (W4) */
+.part-edit-top {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.part-edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.part-edit-views {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.part-edit-views button {
+  border: 0;
+  border-radius: 0;
+  padding: 2px 10px;
+  background: transparent;
+}
+.part-edit-views button.active {
+  background: var(--accent-color);
+  color: #fff;
+}
+.part-edit-pick {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.part-edit-pick small {
+  color: var(--text-secondary);
+}
+.part-edit-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.part-edit-viewer {
+  position: absolute;
+  inset: 0;
+}
+.part-edit-viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.part-edit-badges {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.part-edit-badges span,
+.part-edit-legend span {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ddd;
+  font-size: 12px;
+}
+.part-edit-badges span.changed {
+  color: #ffd27a;
+}
+.part-edit-legend {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+  pointer-events: none;
+}
+.part-edit-legend .after {
+  border-left: 10px solid #8dd5ff;
+}
+.part-edit-legend .before {
+  border-left: 10px solid #ffa95c;
+}
+.work-task-steps li.failed .work-task-step-mark {
+  color: var(--error-color, #f14c4c);
+}

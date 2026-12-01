@@ -14,6 +14,7 @@ import { NewWorkTaskForm } from './NewWorkTaskForm'
 import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
 import { LongtermView, NewLongtermForm } from './Longterm'
 import { PublishingStrip, PublishingTop, usePublishingAffair } from './Publishing'
+import { PartEditSteps, PartEditTop, partEditSteps, usePartEdit } from './PartEdit'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
@@ -23,6 +24,8 @@ type BottomTab = 'progress' | 'details' | 'records' | 'source'
 const SPLIT_KEY = 'cclink-studio.work-task.split'
 /** The board view's subtab id in 板子检查 (not a resource path). */
 const BOARD_TAB = ':board'
+/** The 3D view's subtab id in 零件修改. */
+const PART_TAB = ':part'
 
 interface ResourceDiff {
   path: string
@@ -125,6 +128,10 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const writable = resources.filter((item) => item.access === 'write')
   const isBoard = properties?.mode === 'board-check'
   const isPublishing = properties?.mode === 'publishing'
+  const isPart = properties?.mode === 'part-edit'
+  const part = usePartEdit(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isPart)
+  const partSteps = isPart ? partEditSteps(status, part) : []
+  const partVerified = partSteps.find((step) => step.key === 'verify')?.state === 'done'
   const publishing = usePublishingAffair(path, workspaceRef, isPublishing)
   // The publishing page takes the space; 详情/记录 stay one click away below the strip.
   useEffect(() => {
@@ -147,8 +154,9 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
 
   useEffect(() => {
     if (!resource && isBoard) setResource(BOARD_TAB)
+    else if (!resource && isPart) setResource(PART_TAB)
     else if (!resource && resources.length > 0) setResource(resources[0].path)
-  }, [resource, resources, isBoard])
+  }, [resource, resources, isBoard, isPart])
 
   const loadDiffs = useCallback(async () => {
     if (!root || writable.length === 0) return setDiffs([])
@@ -384,7 +392,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           <button
             type="button"
             className="primary"
-            disabled={busy !== null}
+            disabled={busy !== null || (isPart && !partVerified)}
+            title={isPart && !partVerified ? '新外形还没有通过核验' : undefined}
             onClick={() => void complete()}
           >
             {busy === 'complete' ? '正在提交…' : '确认并提交'}
@@ -455,6 +464,17 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
               板子
             </button>
           )}
+          {isPart && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resource === PART_TAB}
+              className={resource === PART_TAB ? 'active' : ''}
+              onClick={() => setResource(PART_TAB)}
+            >
+              3D
+            </button>
+          )}
           {resources.map((item) => (
             <button
               type="button"
@@ -473,6 +493,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <div className="work-task-top-body">
           {resource === BOARD_TAB ? (
             <BoardTop check={check} />
+          ) : resource === PART_TAB ? (
+            <PartEditTop state={part} taskPath={path} title={properties.title} />
           ) : !activeResource || !resourcePath ? (
             <p className="work-task-empty">这件短工作还没有资源。在「详情」里添加。</p>
           ) : isMarkdownDocumentPath(resourcePath) ? (
@@ -550,7 +572,23 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
             {bottom === 'progress' && (
               <div className="work-task-progress">
                 {status === 'dropped' && <p className="work-task-note">这件短工作已放弃。</p>}
-                <ol className="work-task-steps">
+                {isPart && (
+                  <PartEditSteps
+                    steps={partSteps}
+                    actions={(key) =>
+                      actionButtons(
+                        key === 'start'
+                          ? 'define'
+                          : key === 'generate'
+                            ? 'agent'
+                            : key === 'confirm'
+                              ? 'confirm'
+                              : key,
+                      )
+                    }
+                  />
+                )}
+                <ol className="work-task-steps" hidden={isPart}>
                   {STEPS.map((step) => {
                     const done = status ? step.doneAt.includes(status) : false
                     const active = status ? step.activeAt.includes(status) : false
@@ -578,7 +616,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                   })}
                 </ol>
                 {isBoard && <BoardCheckResults check={check} />}
-                {diffs && diffs.length > 0 && (
+                {diffs && diffs.length > 0 && !isPart && (
                   <div className="work-task-diffs" aria-label="可写资源的改动">
                     <h3>可写资源的改动（与上次提交相比）</h3>
                     {diffs.map((diff) => (

@@ -66,6 +66,7 @@
     "smoke:work-task-board-real": "node scripts/work-task-board-smoke.mjs",
     "smoke:work-task-longterm-real": "node scripts/work-task-longterm-smoke.mjs",
     "smoke:browser-host-slot": "node scripts/browser-host-slot-smoke.mjs",
+    "smoke:work-task-part-real": "node scripts/work-task-part-smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:altium-preview": "node scripts/altium-preview-smoke.mjs",
     "smoke:pdf-preview": "node scripts/ui-smoke.mjs --pdf-only",

@@ -67,4 +67,21 @@ describe('work task write policy', () => {
     expect(workTaskDenialFor(context, 'editor_read', { path: 'README.md' }, read)).toBeNull()
     expect(workTaskDenialFor(context, 'browser_click', {}, write)).toContain('短工作运行中不可用')
   })
+
+  it('lets cad_run_script write only into a writable part directory', () => {
+    const part: ToolExecutionContext = {
+      workTaskPolicy: {
+        ...context.workTaskPolicy!,
+        writablePaths: ['/p/结构设计/底座'],
+        writableLabels: ['结构设计/底座'],
+      },
+    }
+    const tool = 'mcp__cclink_studio__cad_run_script'
+    expect(workTaskDenialFor(part, tool, { partDir: '/p/结构设计/底座/' }, write)).toBeNull()
+    expect(workTaskDenialFor(part, tool, { partDir: '结构设计/底座' }, write)).toBeNull()
+    expect(workTaskDenialFor(part, tool, { partDir: '/p/结构设计/盖板' }, write)).toContain(
+      '「结构设计/盖板」不在可写资源里',
+    )
+    expect(workTaskDenialFor(part, tool, { code: 'return x' }, write)).toContain('请用 partDir')
+  })
 })

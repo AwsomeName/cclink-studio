@@ -18,12 +18,13 @@ import {
 import { launchArticlePublishing } from '../article-publishing/launch-article-publishing'
 
 /** Modes that work in this build; the rest are listed but not yet selectable. */
-const READY_MODES = new Set<WorkTaskMode>(['writing', 'board-check', 'publishing'])
+const READY_MODES = new Set<WorkTaskMode>(['writing', 'board-check', 'publishing', 'part-edit'])
 
 const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
   'board-check':
     '检查这块板子的生产资料（Gerber、BOM、坐标、PCB），把结论和每个问题（写明位号）写进检查报告。',
   publishing: '把这篇文章发到平台，保存草稿并核验后等我决定。',
+  'part-edit': '',
 }
 
 /**
@@ -38,7 +39,8 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
       .split('/')
       .pop()
       ?.replace(/\.[^.]+$/, '') ?? ''
-  const verb = initialMode === 'board-check' ? '检查' : '整理'
+  const verb =
+    initialMode === 'board-check' ? '检查' : initialMode === 'part-edit' ? '修改' : '整理'
   const [title, setTitle] = useState(firstName ? `${verb}${firstName}` : '')
   const [mode, setMode] = useState<WorkTaskMode>(initialMode)
   const [goal, setGoal] = useState(DEFAULT_GOAL[initialMode] ?? '')
@@ -69,6 +71,8 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
     const isPublishing = mode === 'publishing'
     if (isPublishing && (!articleAbsolute || cleaned.length !== 1))
       return setError('文章发布只需要一个资源：要发布的那篇 Markdown')
+    if (mode === 'part-edit' && cleaned.filter((item) => item.access === 'write').length !== 1)
+      return setError('零件修改需要且只能有一个可写资源：要修改的零件目录（含 model.step）')
     if (start && !isPublishing && !cleaned.some((item) => item.access === 'write'))
       return setError('至少要有一个可写资源，Agent 才能动手')
     // The article is only read; the platform page is the publishing task's own.
@@ -165,7 +169,11 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
           rows={5}
-          placeholder="例如：把需求说明整理成三段：背景、要求、验收。"
+          placeholder={
+            mode === 'part-edit'
+              ? '例如：右边加宽 5 mm，四个安装孔位置不变。'
+              : '例如：把需求说明整理成三段：背景、要求、验收。'
+          }
         />
       </label>
 

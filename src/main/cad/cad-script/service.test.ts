@@ -132,4 +132,65 @@ describe('cad_run_script', () => {
       await rm(jobDir, { recursive: true, force: true })
     }
   })
+
+  it(
+    'edits a part directory in place, chaining the revision and keeping no staging files',
+    { timeout: 90_000 },
+    async () => {
+      const first = await run({ brief: '盒子', partName: '底座', code: BOX })
+      const partDir = join(root, '结构设计', '底座')
+      await files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: root } }, async () => {
+        for (const name of ['model.step', 'model.stl', 'model.js', 'revision.json'])
+          await files.publishAuthorizedFile(
+            join(root, '产品造型', first.versionId, name),
+            join(partDir, name),
+          )
+      })
+      const wider = await run({
+        brief: '右边加宽 5 mm',
+        partDir: '结构设计/底座',
+        code: BOX.replace('makeBaseBox(60, 40, 20)', 'makeBaseBox(65, 40, 20)'),
+      })
+      expect('inPlace' in wider && wider.inPlace).toBe(true)
+      expect(wider.versionLabel).toBe('底座·第2版')
+      expect(wider.parentId).toBe(first.versionId)
+      expect(wider.measurements.bounds.size.x).toBeCloseTo(65)
+      expect(wider.stepPath).toBe(join(partDir, 'model.step'))
+      expect((await readdir(partDir)).sort()).toEqual([
+        'model.js',
+        'model.step',
+        'model.stl',
+        'revision.json',
+      ])
+      expect(await versions()).toHaveLength(1)
+
+      // A failing script leaves the part exactly as it was.
+      const before = await readFile(join(partDir, 'model.step'), 'utf8')
+      await expect(
+        run({ brief: '坏脚本', partDir: '结构设计/底座', code: 'return 1' }),
+      ).rejects.toThrow('零件没有改动')
+      expect(await readFile(join(partDir, 'model.step'), 'utf8')).toBe(before)
+      expect(await readdir(partDir)).toHaveLength(4)
+    },
+  )
+
+  it('treats a STEP-only part as the base on its first edit', { timeout: 90_000 }, async () => {
+    const first = await run({ brief: '盒子', partName: '供应商件', code: BOX })
+    const partDir = join(root, '外购件')
+    await files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: root } }, () =>
+      files.publishAuthorizedFile(first.stepPath, join(partDir, 'model.step')),
+    )
+    const drilled = await run({
+      brief: '中间开孔',
+      partDir,
+      code: 'return base.cut(makeCylinder(5, 50, [0, 0, -10]))',
+    })
+    expect(drilled.versionLabel).toBe('外购件·第1版')
+    expect(drilled.base?.sourcePath).toBe('外购件/model.step')
+    expect(drilled.measurements.volumeMm3).toBeLessThan(first.measurements.volumeMm3)
+    expect((await readdir(partDir)).sort()).toContain('base.step')
+    await expect(
+      run({ brief: 'x', partDir, sourceId: first.versionId, code: 'return base' }),
+    ).rejects.toThrow('不能和 sourceId')
+  })
 })

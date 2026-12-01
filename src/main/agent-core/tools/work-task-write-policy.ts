@@ -22,6 +22,13 @@ const EDITOR_WRITE_TOOLS = new Set([
 /** Shell commands can write anywhere, so they are closed for bound runs. */
 const SHELL_TOOLS = new Set(['Bash', 'KillShell', 'android_shell'])
 const CODEX_FILE_CHANGE = 'Codex 文件修改'
+/** Studio tools that write only into the directory one parameter names (零件修改, W4). */
+const TARGET_DIR_TOOLS: Record<string, { key: string; hint: string }> = {
+  cad_run_script: {
+    key: 'partDir',
+    hint: '零件修改短工作里请用 partDir 指向可写的零件目录，结果会原地替换该零件。',
+  },
+}
 
 /**
  * Tasks you dropped while a run was still going. A dropped task never reopens, so this only
@@ -108,6 +115,13 @@ export function workTaskDenialFor(
     const paths = pathsOf(params)
     if (paths.length === 0) return `${prefix}无法确认要写的文件，已拒绝。`
     const escaped = outside(policy, paths)
+    return escaped ? `${prefix}「${display(policy, escaped)}」不在可写资源里，已拒绝。` : null
+  }
+  const target = TARGET_DIR_TOOLS[name]
+  if (target) {
+    const dir = params[target.key]
+    if (typeof dir !== 'string' || !dir.trim()) return `${prefix}${target.hint}`
+    const escaped = outside(policy, [dir])
     return escaped ? `${prefix}「${display(policy, escaped)}」不在可写资源里，已拒绝。` : null
   }
   // Any other Studio tool that changes state could write files outside the task. Reads stay open.

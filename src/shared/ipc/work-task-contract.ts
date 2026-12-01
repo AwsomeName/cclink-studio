@@ -112,6 +112,9 @@ export const workTaskIpcContracts = {
   bindAffair: bind(workTaskIpc.bindAffair, (args) =>
     one(args, z.strictObject({ path: taskPath, affairId: z.uuid() })),
   ),
+  partBaseline: bind(workTaskIpc.partBaseline, (args) =>
+    one(args, z.strictObject({ path: taskPath })),
+  ),
   listLongterm: bind(workTaskIpc.listLongterm, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')
     return [] as []

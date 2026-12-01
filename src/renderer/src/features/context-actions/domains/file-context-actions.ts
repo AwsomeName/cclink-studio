@@ -208,14 +208,22 @@ export function createFileContextCommands(): Command[] {
         const target = fileTarget(context)
         return Boolean(target && !isWorkTaskPath(target.path) && !isLongtermPath(target.path))
       },
-      action: (context) => {
+      action: async (context) => {
         const target = requireFileTarget(context)
         const relative = target.workspaceKey
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
         if (!relative) throw new Error('只能对当前项目里的文件开始短工作')
-        // A folder is a board to check: read it, write only a report inside it.
-        if (target.fileType === 'directory')
+        // A folder with model.step is a part to edit in place.
+        const isPart =
+          target.fileType === 'directory' &&
+          (await window.cclinkStudio.fs
+            .stat(`${target.path.replace(/\/+$/, '')}/model.step`)
+            .then((info) => info.type === 'file')
+            .catch(() => false))
+        if (isPart) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'part-edit')
+        // Another folder is a board to check: read it, write only a report inside it.
+        else if (target.fileType === 'directory')
           openNewWorkTaskForm(
             [
               { path: relative, access: 'read' },

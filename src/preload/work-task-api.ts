@@ -17,6 +17,7 @@ export const workTaskApi: WorkTaskApiContract = {
   complete: (input) => invokeIpcContract(workTaskIpc.complete, input),
   getAffair: (input) => invokeIpcContract(workTaskIpc.getAffair, input),
   bindAffair: (input) => invokeIpcContract(workTaskIpc.bindAffair, input),
+  partBaseline: (input) => invokeIpcContract(workTaskIpc.partBaseline, input),
   getSession: (input) => invokeIpcContract(workTaskIpc.getSession, input),
   bindSession: (input) => invokeIpcContract(workTaskIpc.bindSession, input),
   listLongterm: () => invokeIpcContract(workTaskIpc.listLongterm),

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, join, relative } from 'node:path'
+import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import {
   CAD_SCRIPT_FOLDER,
@@ -9,6 +9,7 @@ import {
   cadScriptRequest,
   cadScriptRevision,
   cadScriptVersionLabel,
+  type CadScriptRequest,
   type CadScriptRevision,
   type CadScriptWorkerResult,
 } from '../../../shared/cad/cad-script'
@@ -80,6 +81,7 @@ export class CadScriptService {
   async execute(params: Record<string, unknown>, root: string, abort?: AbortSignal) {
     const signal = abort ? AbortSignal.any([abort, this.lifetime.signal]) : this.lifetime.signal
     const input = cadScriptRequest.parse(params)
+    if (input.partDir) return this.executeInPlace(input, root, signal)
     const versionsRoot = join(root, CAD_SCRIPT_FOLDER)
     const id = randomUUID()
     const folder = join(versionsRoot, id)
@@ -193,6 +195,156 @@ export class CadScriptService {
           .then((path) => rmdir(path))
           .catch(() => undefined)
       }
+      await Promise.allSettled(snapshots.map((source) => source.cleanup()))
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * 零件修改短工作（W4, ADR 0035）: replaces the part's files in its own directory. Git keeps the
+   * old shape, so no version folder is created. New files are staged next to the old ones first;
+   * the old ones are replaced only after everything was built and the sources are unchanged.
+   */
+  private async executeInPlace(input: CadScriptRequest, root: string, signal: AbortSignal) {
+    if (input.sourceId) throw new Error('partDir 不能和 sourceId 同时使用')
+    const requested = input.partDir!
+    const partDir = await this.files.assertWritableTarget(
+      isAbsolute(requested) ? requested : join(root, requested),
+    )
+    if (!(await this.files.isDirectory(partDir))) throw new Error(`partDir 不是目录：${requested}`)
+    const id = randomUUID()
+    const scratch = await mkdtemp(join(tmpdir(), 'cclink-cad-script-'))
+    const snapshots: AuthorizedFileSnapshot[] = []
+    const staged: Array<{ from: string; to: string }> = []
+    const exists = (name: string) =>
+      this.files
+        .stat(join(partDir, name))
+        .then((info) => info.type === 'file')
+        .catch(() => false)
+    const snapshot = async (name: string) => {
+      const taken = await this.files.createAuthorizedFileSnapshot(join(partDir, name))
+      snapshots.push(taken)
+      return taken
+    }
+    let swapping = false
+    try {
+      if (!(await exists('model.step')))
+        throw new Error('partDir 里没有 model.step，不是可修改的零件目录')
+      // Guards the replacement: an outside change to the current shape stops the swap.
+      await snapshot('model.step')
+
+      let parent: CadScriptRevision | null = null
+      if (await exists('revision.json')) {
+        const manifest = await snapshot('revision.json')
+        const parsed = cadScriptRevision.safeParse(
+          JSON.parse(await readFile(manifest.snapshotPath, 'utf8')),
+        )
+        parent = parsed.success ? parsed.data : null
+      }
+
+      let base: CadScriptRevision['base'] = null
+      let writeBase = false
+      const basePath = join(scratch, 'base.step')
+      if (input.baseStepPath) {
+        const source = await this.files.assertReadableFile(input.baseStepPath)
+        if (!['.step', '.stp'].includes(extname(source).toLowerCase()))
+          throw new Error('baseStepPath 必须是 .step 或 .stp 文件')
+        const taken = await this.files.createAuthorizedFileSnapshot(source)
+        snapshots.push(taken)
+        await copyFile(taken.snapshotPath, basePath)
+        base = { sourcePath: relative(root, source) || source, hash: taken.hash }
+        writeBase = true
+      } else if (await exists('base.step')) {
+        const taken = await snapshot('base.step')
+        await copyFile(taken.snapshotPath, basePath)
+        base = parent?.base ?? {
+          sourcePath: relative(root, join(partDir, 'base.step')),
+          hash: taken.hash,
+        }
+      } else if (!(await exists('model.js'))) {
+        // A part without a script (for example a supplier STEP): its current shape is the base.
+        const taken = snapshots[0]
+        await copyFile(taken.snapshotPath, basePath)
+        base = { sourcePath: relative(root, join(partDir, 'model.step')), hash: taken.hash }
+        writeBase = true
+      }
+
+      const result = await this.executor(
+        {
+          code: input.code,
+          jobDir: scratch,
+          basePath: base ? basePath : undefined,
+          timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
+        },
+        signal,
+      )
+      if (!result.ok) {
+        const logs = result.logs.length ? `\n脚本输出：\n${result.logs.slice(-10).join('\n')}` : ''
+        throw new Error(`建模失败，零件没有改动：${result.message}${logs}`)
+      }
+
+      const revision = cadScriptRevision.parse({
+        kind: CAD_SCRIPT_REVISION_KIND,
+        id,
+        parentId: parent?.id ?? null,
+        partName: input.partName ?? parent?.partName ?? basename(partDir),
+        generation: (parent?.generation ?? 0) + 1,
+        brief: input.brief,
+        codeHash: sha256(input.code),
+        base,
+        engine: result.engine,
+        createdAt: new Date().toISOString(),
+        measurements: result.measurements,
+      })
+      await writeFile(join(scratch, 'model.js'), input.code)
+      await writeFile(join(scratch, 'revision.json'), JSON.stringify(revision, null, 2))
+      const artifacts = ['model.step', 'model.stl', 'model.js', 'revision.json']
+      if (writeBase) artifacts.push('base.step')
+
+      signal.throwIfAborted()
+      for (const name of artifacts) {
+        const from = await this.files.publishAuthorizedFile(
+          join(scratch, name),
+          join(partDir, `.${name}.new-${id}`),
+        )
+        staged.push({ from, to: join(partDir, name) })
+      }
+      for (const source of snapshots) await source.verifyUnchanged()
+      signal.throwIfAborted()
+      swapping = true
+      for (const file of staged) {
+        await this.files.delete(file.to).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        })
+        await this.files.rename(file.from, file.to)
+      }
+      staged.length = 0
+
+      return {
+        kind: 'cad-script-result' as const,
+        success: true as const,
+        inPlace: true as const,
+        partDir,
+        versionId: id,
+        versionLabel: cadScriptVersionLabel(revision),
+        parentId: revision.parentId,
+        outputPath: join(partDir, 'model.stl'),
+        stepPath: join(partDir, 'model.step'),
+        scriptPath: join(partDir, 'model.js'),
+        files: artifacts.map((name) => join(partDir, name)),
+        measurements: revision.measurements,
+        base: revision.base,
+        logs: result.logs,
+        note: '零件目录已原地更新，旧外形在 Git 里。尺寸由 OpenCascade 从实体实测；请用户在短工作上方对比新旧外形后确认。',
+      }
+    } catch (error) {
+      if (swapping)
+        throw new Error(
+          `替换零件文件时中断，目录里可能新旧混合，可用 Git 恢复：${error instanceof Error ? error.message : String(error)}`,
+        )
+      throw error
+    } finally {
+      await Promise.allSettled(staged.map((file) => this.files.delete(file.from)))
       await Promise.allSettled(snapshots.map((source) => source.cleanup()))
       await rm(scratch, { recursive: true, force: true })
     }
