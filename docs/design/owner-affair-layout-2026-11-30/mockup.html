@@ -3,205 +3,408 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Owner 事务页重排</title>
+<title>Owner 事务 · 约定与流程</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--bg:#191b1e;--pane:#202226;--pane2:#26292e;--edge:#363a40;--ink:#eceef1;--muted:#a6aeb9;--dim:#7d8590;--blue:#79bfff;--bluebg:#1f3347;--amber:#f2c786;--amberbg:#3a3020;--green:#8ed4af;--greenbg:#1e3329;--red:#f29a9a;--redbg:#3d2224}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
-button{font:inherit;color:inherit;cursor:pointer;background:var(--pane2);border:1px solid var(--edge);border-radius:5px;padding:4px 10px}
-button:hover{border-color:#5a6573}
-button.pri{background:#2b6cb0;border-color:#3b82c4;color:#fff}
-.top{height:44px;display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--edge);background:var(--pane);font-size:13px;color:var(--muted)}
-.top b{color:var(--ink)}
-.head{padding:14px 24px 0;border-bottom:1px solid var(--edge);background:var(--bg)}
-.crumb{font-size:12px;color:var(--dim)}
-.h1{font-size:20px;font-weight:600;margin:2px 0 10px;line-height:1.4}
-.status{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:6px;margin-bottom:12px;font-size:13px}
-.status.wait{background:var(--amberbg);border:1px solid #5e4c2c;color:var(--amber)}
-.status.run{background:var(--bluebg);border:1px solid #43627f;color:#cfe6ff}
-.status.ok{background:var(--greenbg);border:1px solid #2f5a45;color:var(--green)}
-.status small{color:var(--muted)}
-.status .go{margin-left:auto;font-size:12px;background:none;border-color:currentColor;color:inherit}
-.tabs{display:flex;gap:2px}
-.tabs button{border:0;border-radius:0;background:none;padding:6px 14px 9px;color:var(--muted);border-bottom:2px solid transparent}
-.tabs button.on{color:#d8ecff;border-bottom-color:#56aff8}
-.tabs .n{font-size:11px;color:var(--dim);margin-left:4px}
-.body{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:calc(100vh - 44px - var(--headh,150px))}
-.center{overflow:auto;padding:18px 24px 40px}
-.chat{border-left:1px solid var(--edge);background:var(--pane);display:flex;flex-direction:column;min-height:0}
-.chead{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--edge)}
-.chead b{font-size:15px}
-.msgs{flex:1;overflow:auto;padding:12px 14px}
-.m{margin:0 0 12px;font-size:13px}
-.m .who{font-size:11px;color:var(--dim)}
-.m .bd{background:var(--pane2);border-radius:6px;padding:7px 10px}
-.m.me .bd{background:var(--bluebg)}
-.ev{font-size:12px;color:var(--dim);margin:0 0 10px;display:flex;gap:6px;align-items:baseline;cursor:pointer}
-.ev:hover{color:var(--muted)}
-.ev .x{display:none;color:var(--muted)}
-.ev.open .x{display:block}
-.act{margin:0 14px 10px;border:1px solid #5e4c2c;background:#2a251c;border-radius:8px;padding:10px 12px;font-size:13px}
-.act b{display:block}
-.act small{color:var(--muted);display:block;margin:2px 0 8px}
-.inp{padding:10px 14px;border-top:1px solid var(--edge)}
-.inp textarea{width:100%;height:56px;background:var(--pane2);border:1px solid var(--edge);border-radius:6px;color:var(--ink);padding:7px 9px;font:inherit;font-size:13px;resize:none}
-.menu{position:relative;margin-left:auto}
-.menu .pop{display:none;position:absolute;right:0;top:30px;background:var(--pane2);border:1px solid var(--edge);border-radius:6px;padding:4px;z-index:5;width:170px}
-.menu.open .pop{display:block}
-.pop div{padding:6px 10px;border-radius:4px;font-size:13px}
-.pop div:hover{background:#30353c}
-.card{background:var(--pane);border:1px solid var(--edge);border-radius:8px;padding:14px 16px;margin:0 0 14px}
-.card h3{margin:0 0 8px;font-size:14px;display:flex;gap:8px;align-items:baseline}
-.card h3 small{font-weight:400;color:var(--dim);font-size:12px}
-.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:6px 12px;font-size:13px}
-.kv .l{color:var(--dim)}
-.tag{display:inline-block;font-size:11px;padding:0 7px;border-radius:9px;border:1px solid var(--edge);color:var(--muted);white-space:nowrap}
-.t-g{background:var(--greenbg);border-color:#2f5a45;color:var(--green)}
-.t-a{background:var(--amberbg);border-color:#5e4c2c;color:var(--amber)}
-.t-r{background:var(--redbg);border-color:#5e3236;color:var(--red)}
-.t-b{background:var(--bluebg);border-color:#43627f;color:#a8d7ff}
-.tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.tier{background:var(--pane2);border-radius:6px;padding:8px 10px;font-size:12px}
-.tier div{margin-top:5px}
-.flow{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
-.list .ph{font-size:11px;letter-spacing:.06em;color:var(--dim);margin:14px 0 6px}
-.list .ph:first-child{margin-top:0}
-.st{display:flex;gap:9px;align-items:flex-start;width:100%;text-align:left;border:1px solid transparent;background:none;border-radius:6px;padding:7px 8px;margin:0 0 2px}
-.st:hover{background:#24282d}
-.st.sel{background:#232c37;border-color:#3b5673}
-.st .ic{width:18px;height:18px;flex:none;border-radius:50%;font-size:10px;display:flex;align-items:center;justify-content:center;margin-top:2px;background:#30353c;color:var(--muted)}
-.st.done .ic{background:var(--greenbg);color:var(--green)}
-.st.fail .ic{background:var(--redbg);color:var(--red)}
-.st.run .ic{background:var(--bluebg);color:#a8d7ff}
-.st .tt{font-size:13px;line-height:1.45}
-.st .sub{font-size:11px;color:var(--dim)}
-.detail .hd{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
-.detail .hd h2{font-size:16px;margin:0;line-height:1.45;flex:1}
-.sec{margin:0 0 14px}
-.sec .k{font-size:11px;letter-spacing:.06em;color:var(--dim);margin-bottom:4px}
-.quote{background:var(--pane2);border-left:2px solid #4a6a8a;border-radius:0 6px 6px 0;padding:8px 12px;font-size:13px;white-space:pre-wrap}
-.doc{display:flex;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--edge);border-radius:5px;margin:0 0 6px;font-size:12px;cursor:pointer;background:var(--pane2)}
-.doc:hover{border-color:#5a6573}
-.doc code{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#d9dde3}
-.doc span:last-child{margin-left:auto;color:var(--dim)}
-table.res{width:100%;border-collapse:collapse;font-size:13px}
-table.res th,table.res td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--edge);vertical-align:top}
-table.res th{color:var(--dim);font-weight:500;font-size:12px}
-table.res tr.sel td{background:#232c37}
-table.res tr{cursor:pointer}
-pre.snap{white-space:pre-wrap;background:var(--pane2);border-radius:6px;padding:10px 12px;font:12px/1.6 ui-monospace,Menlo,monospace;margin:0}
-.link{color:var(--blue);cursor:pointer}
-.note{font-size:12px;color:var(--dim)}
-.file{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--edge);font-size:13px}
-.file span:last-child{margin-left:auto;color:var(--dim);font-size:12px}
+:root{color-scheme:dark;--bg-titlebar:#323233;--bg-activitybar:#333;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#007acc;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--bg-active:#37373d;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.pri:hover{background:#006abc}
+button.link{background:none;padding:0 3px;color:var(--blue)}
+button.link:hover{text-decoration:underline}
+.app{display:grid;grid-template-rows:30px minmax(0,1fr) 22px;height:100vh}
+.title{background:var(--bg-titlebar);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--fg2);border-bottom:1px solid #252526;position:relative}
+.demo{position:absolute;right:10px;top:4px;display:flex;gap:4px;align-items:center;font-size:11px}
+.demo button{font-size:11px;padding:1px 8px;background:#4a3a68;color:#e9ddff}
+.demo button.on{background:#7c5cc4;color:#fff}
+.main{display:grid;grid-template-columns:48px 250px minmax(0,1fr) 330px;min-height:0}
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px}
+.act span{width:48px;height:42px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:17px;border-left:2px solid transparent}
+.act span.on{color:#fff;border-left-color:#fff}
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.side .sh{height:35px;display:flex;align-items:center;padding:0 10px 0 16px;font-size:11px;letter-spacing:.06em;color:var(--fg2)}
+.affair{padding:2px 16px 10px;border-bottom:1px solid #1f1f1f}
+.affair b{display:block;font-size:13px;color:#e7e7e7;line-height:1.4}
+.affair small{color:var(--fg2);font-size:11px}
+.tree{flex:1;overflow:auto;padding:4px 0 20px}
+.row{display:flex;align-items:center;gap:5px;height:22px;padding-right:8px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row .tw{width:16px;text-align:center;color:var(--fg2);font-size:10px;flex:none}
+.row .ic{width:16px;text-align:center;flex:none;font-size:12px}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:11px;color:var(--fg2);flex:none}
+.row.folder .nm{font-weight:600;font-size:11px;letter-spacing:.04em;color:#bbb}
+.row.empty{color:#666;font-size:12px;cursor:default}
+.row.empty:hover{background:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-r{background:var(--red)}.d-a{background:var(--amber)}.d-m{background:#666}.d-b{background:var(--blue)}
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden}
+.tab{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;font-size:13px;color:#969696;border-right:1px solid #252526;cursor:pointer;max-width:230px;white-space:nowrap}
+.tab .nm{overflow:hidden;text-overflow:ellipsis}
+.tab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.tab .x{opacity:0;font-size:12px}
+.tab:hover .x,.tab.on .x{opacity:.7}
+.editor{flex:1;overflow:auto;padding:0 0 30px;min-height:0}
+.crumbs{height:24px;display:flex;align-items:center;gap:4px;padding:0 16px;font-size:12px;color:var(--fg2);border-bottom:1px solid #2b2b2b}
+.prov{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 16px;background:#252526;border-bottom:1px solid #2b2b2b;font-size:12px;color:var(--fg2)}
+.prov b{color:var(--fg);font-weight:500}
+.prov .r{margin-left:auto;display:flex;gap:6px}
+.page{padding:16px 24px;max-width:860px}
+.page h1{font-size:18px;margin:0 0 4px;font-weight:600;color:#e7e7e7;line-height:1.4;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sec{margin:18px 0 0}
+.sec>.k{display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.05em;color:var(--fg2);margin:0 0 6px;padding-bottom:4px;border-bottom:1px solid #2b2b2b}
+.sec>.k .r{margin-left:auto}
+pre.code{margin:0;padding:12px 16px;font:12.5px/1.65 ui-monospace,Menlo,monospace;white-space:pre-wrap;counter-reset:l}
+pre.code span{display:block;padding-left:44px;position:relative}
+pre.code span::before{counter-increment:l;content:counter(l);position:absolute;left:0;width:34px;text-align:right;color:#5a5a5a}
+.md{font-size:14px;line-height:1.75;color:#d4d4d4}
+.cite{font-size:11px;padding:0 5px;border-radius:3px;background:var(--bluebg);color:#9cdcfe;cursor:pointer}
+.warn{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:12px 0;font-size:13px}
+.w-r{background:var(--redbg);border:1px solid #6b3530}
+.w-a{background:var(--amberbg);border:1px solid #6a5630}
+.w-g{background:var(--greenbg);border:1px solid #2f5a3a}
+.w-b{background:var(--bluebg);border:1px solid #2c5577}
+.warn .r{margin-left:auto;display:flex;gap:6px;flex:none}
+.kv{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;font-size:13px}
+.kv .l{color:var(--fg2)}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#bbb;white-space:nowrap;font-weight:400;line-height:18px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-r{background:var(--redbg);color:var(--red)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-p{background:#35294d;color:#cdb8ff}
+.quote{background:#252526;border-left:2px solid #3c6e9c;padding:6px 12px;font-size:13px;white-space:pre-wrap}
+.tl{list-style:none;margin:6px 0 0;padding:0;font-size:12px}
+.tl li{display:grid;grid-template-columns:64px 12px minmax(0,1fr);gap:6px}
+.tl .tm{color:var(--fg2);font-variant-numeric:tabular-nums}
+.tl .dot{margin-top:6px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:1px 8px;border-radius:3px;background:#2d2d30;border:1px solid var(--border);cursor:pointer;margin:0 6px 6px 0}
+.chip:hover{border-color:var(--accent)}
+.diff{font:12.5px/1.7 ui-monospace,Menlo,monospace;border:1px solid var(--border);border-radius:4px;overflow:hidden;margin-top:6px}
+.diff div{padding:0 12px}
+.diff .a{background:#1f3a24;color:#b5e8b0}.diff .d{background:#45201f;color:#f2b8b0}
+/* tier-labelled actions */
+.acts{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.acts .a{display:grid;grid-template-columns:150px 110px minmax(0,1fr);gap:10px;align-items:center;font-size:12px}
+.acts .a button{justify-self:start}
+.tier{font-size:11px;border-radius:3px;padding:0 6px;line-height:18px;white-space:nowrap;justify-self:start}
+.tr-now{background:#2d2d30;color:#ddd}
+.tr-owner{background:var(--bluebg);color:#9cdcfe}
+.tr-you{background:var(--amberbg);color:var(--amber)}
+.legend{display:flex;gap:10px;align-items:center;font-size:11px;color:var(--fg2)}
+/* agreement doc */
+.vers{display:flex;gap:4px;align-items:center;margin:6px 0 0}
+.vers button{font-size:11px;padding:0 8px;background:#2d2d30;border:1px solid var(--border)}
+.vers button.on{border-color:var(--accent);color:#fff}
+.tiers3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tiers3>div{background:#252526;border-radius:4px;padding:8px 10px;font-size:12.5px}
+.tiers3>div div{margin-top:3px}
+table.t{width:100%;border-collapse:collapse;font-size:12.5px}
+table.t th{text-align:left;color:var(--fg2);font-weight:500;padding:4px 8px;border-bottom:1px solid var(--border)}
+table.t td{padding:4px 8px;border-bottom:1px solid #2b2b2b;vertical-align:top}
+/* bottom panel */
+.panel{flex:none;height:310px;border-top:1px solid var(--border);display:flex;flex-direction:column;background:var(--bg-workbench)}
+.panel.closed{display:none}
+.ptabs{height:33px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none}
+.ptabs>button{background:none;border-radius:0;padding:6px 10px;font-size:11px;letter-spacing:.05em;color:var(--fg2);border-bottom:1px solid transparent}
+.ptabs>button.on{color:#e7e7e7;border-bottom-color:#e7e7e7}
+.ptabs .r{margin-left:auto;display:flex;gap:10px;align-items:center}
+.pbody{flex:1;overflow:auto;padding:0 14px 12px;min-height:0}
+.life{display:flex;align-items:center;gap:6px;font-size:12px;margin:0 0 6px;color:var(--fg2)}
+.life .s{padding:1px 8px;border-radius:10px;border:1px solid var(--border)}
+.life .s.done{color:var(--green);border-color:#2f5a3a}
+.life .s.cur{color:#fff;background:var(--accent);border-color:var(--accent)}
+.life .ar{color:#555}
+.life .sum{margin-left:auto}
+/* swimlane flow */
+.lanes{display:grid;gap:0;min-width:max-content}
+.lanes .ph{font-size:11px;color:var(--fg2);padding:2px 8px;border-bottom:2px solid #3a3d41;text-align:left;letter-spacing:.05em}
+.lanes .lh{position:sticky;left:0;background:var(--bg-workbench);z-index:2;padding:4px 10px 4px 0;font-size:12px;border-top:1px solid #2b2b2b;display:flex;flex-direction:column;justify-content:center}
+.lanes .lh b{font-weight:600;color:#ddd}
+.lanes .lh small{color:var(--fg2);font-size:11px}
+.lanes .cell{border-top:1px solid #2b2b2b;padding:5px 5px;position:relative;min-height:54px}
+.lanes .cell.track::before{content:'';position:absolute;left:0;right:0;top:50%;border-top:1px dotted #333}
+.node{position:relative;z-index:1;width:156px;border:1px solid #4a4d52;border-radius:5px;background:#252526;padding:3px 8px;cursor:pointer;font-size:12px;line-height:1.4}
+.node:hover{border-color:#7a7d82}
+.node.sel{outline:2px solid var(--accent);outline-offset:1px}
+.node .n{font-size:10px;color:var(--fg2);display:flex;gap:4px;align-items:center}
+.node .t{color:#e2e2e2;margin:0 0 2px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.node .f{display:flex;gap:4px;align-items:center;font-size:10.5px;color:var(--fg2);flex-wrap:wrap}
+.node.todo{border-style:dashed;background:#1e1e1e}
+.node.todo .t{color:#aaa}
+.node.done{border-left:3px solid var(--green)}
+.node.run{border-color:var(--blue);box-shadow:0 0 0 1px #1d4a6b}
+.node.wait{border-color:#b08a42;background:#2c2618}
+.node.fail{border-color:#a5463d;background:#2d1d1b}
+.node.skip{border-left:3px solid #777}
+.node .add{position:absolute;top:-8px;right:6px;font-size:10px;padding:0 5px;border-radius:3px;background:#1d3448;color:#9cdcfe;border:1px solid #2c5577}
+.node .add.new{background:#35294d;color:#cdb8ff;border-color:#5a4688}
+.evs{font-size:12.5px}
+.evs .e{display:grid;grid-template-columns:64px 96px minmax(0,1fr) auto;gap:8px;padding:4px 0;border-bottom:1px solid #2b2b2b;align-items:baseline}
+.evs .e .tm{color:var(--fg2);font-variant-numeric:tabular-nums}
+.filt{display:flex;gap:4px;margin:2px 0 6px}
+.filt button{font-size:11px;padding:0 8px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+/* agent */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0}
+.ah{height:35px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #1f1f1f}
+.ah b{font-size:13px}
+.ah .r{margin-left:auto}
+.msgs{flex:1;overflow:auto;padding:12px}
+.m{margin:0 0 12px}
+.m .who{font-size:11px;color:var(--fg2)}
+.m .bd{background:#2d2d30;border-radius:4px;padding:6px 10px;white-space:pre-wrap}
+.m.me .bd{background:#264f78}
+.ev{font-size:12px;color:var(--fg2);margin:0 0 10px;display:flex;gap:6px;align-items:baseline}
+.ev button{font-size:11px;padding:0 6px}
+.card{margin:0 12px 8px;border-radius:4px;padding:8px 10px;font-size:12.5px}
+.card .k{font-size:11px;color:var(--fg2);display:flex;gap:6px;align-items:center}
+.card b{display:block;margin:2px 0}
+.card small{display:block;color:#aaa;margin-bottom:6px}
+.card.flash{animation:fl 1s 2}
+@keyframes fl{50%{box-shadow:0 0 0 2px var(--amber)}}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f}
+.ctx{display:none;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+.ctx.on{display:flex}
+.inp textarea{width:100%;height:54px;background:var(--bg-input);border:1px solid transparent;border-radius:3px;color:var(--fg);padding:6px 8px;font:inherit;resize:none}
+.inp .row2{display:flex;justify-content:flex-end;margin-top:6px}
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:12px;padding:0 6px}
+.sb span{padding:0 8px;height:22px;display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap}
+.sb span:hover{background:rgba(255,255,255,.12)}
+.sb .sp{margin-left:auto}
+.sb .warn2{background:#c27c0e}
+.note{font-size:12px;color:var(--fg2)}
 </style>
 </head>
 <body>
-<div class="top"><b>◈ Owner</b><span>我的事务 › “基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”</span><span style="margin-left:auto"><button style="font-size:12px">返回工作台</button></span></div>
-<div class="head" id="head">
-  <div class="crumb">Owner 事务 · 约定 v2 · 统筹 Codex</div>
-  <div class="h1">基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达、临床意义及其与 SII 相关性研究</div>
-  <div class="status wait" id="status"></div>
-  <div class="tabs" id="tabs"></div>
-</div>
-<div class="body">
-  <main class="center" id="center"></main>
-  <aside class="chat">
-    <div class="chead"><b>事务官</b><span class="tag t-a" id="waitTag">等你 1</span>
-      <div class="menu" id="menu"><button style="font-size:12px" onclick="document.getElementById('menu').classList.toggle('open')">⋯</button>
-        <div class="pop"><div>复制 Owner 诊断</div><div>打开事务目录</div><div>打开 Owner 会话</div></div></div>
-    </div>
-    <div class="msgs" id="msgs"></div>
-    <div class="act" id="act"></div>
-    <div class="inp"><textarea placeholder="告诉 Owner 怎么改：目标、范围、交付形式…（会写进事务文件）"></textarea></div>
+<div class="app">
+ <div class="title">CCLink Studio — Owner 事务<div class="demo">演示场景 <span id="demo"></span></div></div>
+ <div class="main">
+  <nav class="act"><span>▤</span><span>⎘</span><span>☰</span><span class="on">◈</span><span>◎</span><span>›_</span></nav>
+  <aside class="side">
+   <div class="sh">事务资源</div>
+   <div class="affair"><b>XXX 在甲状腺乳头状癌中的表达及其与 SII 相关性</b><small id="sideSub"></small></div>
+   <div class="tree" id="tree"></div>
   </aside>
+  <section class="center">
+   <div class="tabs" id="tabs"></div>
+   <div class="editor" id="editor"></div>
+   <div class="panel" id="panel"><div class="ptabs" id="ptabs"></div><div class="pbody" id="pbody"></div></div>
+  </section>
+  <aside class="agent">
+   <div class="ah"><b>事务官</b><span class="tag t-a" id="waitTag"></span><button class="r">⋯</button></div>
+   <div class="msgs" id="msgs"></div>
+   <div id="cards"></div>
+   <div class="inp"><div class="ctx" id="ctx"></div><textarea id="ta" placeholder="和 Owner 说：改约定、改流程、问进度…"></textarea><div class="row2"><button class="pri" onclick="send()">发送</button></div></div>
+  </aside>
+ </div>
+ <footer class="sb" id="sb"></footer>
 </div>
 <script>
-const steps=[
- {ph:'约定',id:'s1',t:'写约定 v1',who:'Owner',rt:'Codex',st:'done',sub:'11/30 15:02 · 你已确认',
-  ask:'把你的题目整理成目标、范围、交付物和验收依据。',ret:'目标：讲清题目在问什么、需要哪些公开数据与方法；交付一份调研报告。来源：GitHub 官方仓库。',docs:[],verdict:'你确认了 v1',auth:['写事务目录'],out:'事务配置.md、调度.md',run:'Owner 会话 · 第 1 次运行 · 48 秒'},
- {ph:'约定',id:'s2',t:'修订约定 v2：先科普，增加公开网页',who:'Owner',rt:'Codex',st:'done',sub:'11/30 15:20 · 你已确认',
-  ask:'你要求“先给我科普”，并增加来源：公开网页，最多 20 次。',ret:'交付顺序改为：先讲清题目在问什么 → 推荐论文和项目 → 选题可行性判断。增加公开网页（最多 20 次）。',docs:[],verdict:'你确认了 v2',auth:['写事务目录'],out:'事务配置.md（v2）',run:'Owner 会话 · 第 3 次运行 · 1 分 05 秒'},
- {ph:'取证',id:'s3',t:'找一份官方的基因差异表达分析教程',who:'执行 A',rt:'Codex',st:'done',sub:'第 1 次运行 · 读了 3 份 · Owner 已核对',
-  ask:'找到一份实际展示基因差异表达分析的官方教程或示例。核对示例癌种、比较的两组样本、筛选候选基因的条件，以及原文是否展示筛选结果。',deliver:'三项事实各附原文行号；没有就写“原文未展示”。',done:'癌种、两组样本、筛选条件三项都有原文支撑。',
-  look:['bioconductor/DESeq2 · vignettes/DESeq2.Rmd · 检索 “pvalue padj”','bioconductor/limma · README'],
-  ret:'DESeq2 官方示例使用 pasilla 数据（果蝇，不是癌症），比较 treated 与 untreated；筛选条件为 padj < 0.1。原文展示了筛选结果表。limma README 未给出具体癌种示例。',
-  docs:['d1','d2','d3'],verdict:'满足：三项事实均有原文；指出示例并非肿瘤数据，后续需找 TCGA 示例。',auth:['查公开资料 · GitHub'],out:'资料/（3 份快照）',run:'会话 A · 第 1 次运行 · 2 分 14 秒'},
- {ph:'取证',id:'s4',t:'把研究原文与甲状腺乳头状癌组织学诊断对应起来',who:'执行 B',rt:'Codex',st:'done',sub:'第 1 次运行 · 读了 2 份 · Owner 已核对',
-  ask:'仓库中哪些原文能把具体研究与甲状腺乳头状癌组织学诊断对应起来？优先核对研究说明和论文引用，再沿已确认的队列检查表达数据、患者与样本的对应。',deliver:'能对应上的研究名称、队列编号、原文行号。',done:'至少一个队列能从诊断追到表达数据。',
-  look:['cBioPortal/datahub · public/thca_tcga · meta_study.txt','cBioPortal/datahub · public/thca_tcga · data_clinical_patient.txt（前 40 行）'],
-  ret:'TCGA THCA 队列（thca_tcga）的研究说明写明为甲状腺癌；临床文件含 HISTOLOGICAL_DIAGNOSIS 字段，取值包括 Classical/usual 等乳头状癌亚型。',docs:['d4','d5'],verdict:'满足：找到可从组织学诊断追到样本的队列。',auth:['查公开资料 · GitHub'],out:'资料/（2 份快照）',run:'会话 B · 第 1 次运行 · 3 分 02 秒'},
- {ph:'取证',id:'s5',t:'cBioPortal 如何描述分子数据和临床数据的用途',who:'执行 B',rt:'Codex',st:'done',sub:'第 2 次运行 · 读了 1 份 · Owner 已核对',
-  ask:'根据 README 说明 cBioPortal 对分子数据和临床数据的用途；它将研究数据、数据格式文档和项目论文分别指向哪里？',deliver:'三个去向的原文与行号。',done:'三项都有原文。',
-  look:['cBioPortal/cbioportal · README.md'],ret:'README 说明 cBioPortal 用于可视化、分析和下载大规模癌症基因组数据；数据集指向 datahub，格式说明指向 docs.cbioportal.org，论文引用指向 Cerami 2012 与 Gao 2013。',docs:['d6'],verdict:'满足。',auth:['查公开资料 · GitHub'],out:'资料/（1 份快照）',run:'会话 B · 第 2 次运行 · 1 分 37 秒'},
- {ph:'取证',id:'s6',t:'在函数文档中定位 THCA、甲状腺或乳头状',who:'执行 A',rt:'Codex',st:'done',sub:'第 2 次运行 · 读了 2 份 · Owner 已核对',
-  ask:'请在命中的函数文档、源码或随包数据说明正文中定位 THCA、thyroid 或 papillary。核对有无明确的乳头状癌诊断。',deliver:'命中位置与原文。',done:'给出命中或明确“未命中”。',
-  look:['BioinformaticsFMRP/TCGAbiolinks · R/query.R · 检索 “THCA”','BioinformaticsFMRP/TCGAbiolinks · vignettes/query.Rmd'],ret:'TCGAbiolinks 的 GDCquery 示例以 project = "TCGA-THCA" 查询转录组数据；未在函数文档中看到乳头状癌亚型的说明。',docs:['d7','d8'],verdict:'满足：给出命中位置，并说明亚型信息需回到临床文件。',auth:['查公开资料 · GitHub'],out:'资料/（2 份快照）',run:'会话 A · 第 2 次运行 · 2 分 41 秒'},
- {ph:'取证',id:'s7',t:'核实 SII 算法并推荐近期论文',who:'执行 A',rt:'Codex',st:'skip',sub:'未运行 · Studio 退回了 2 次网页请求',
-  ask:'用公开网页核实 SII（全身免疫炎症指数）的计算公式，并推荐 3 篇近期甲状腺癌相关论文。',deliver:'公式原文与出处；论文标题、期刊、年份、链接。',done:'公式有医学文献原文；论文可访问。',look:['网页搜索 “systemic immune-inflammation index formula”','网页搜索 “SII papillary thyroid carcinoma 2024”'],
-  ret:'',docs:[],verdict:'',err:'联网搜索尚未启用（Studio 设置里没有可用的搜索服务），网页请求在执行前被退回；20 次联网额度未使用。报告里这一项列为“未完成”。',auth:['查公开网页（约定 v2 已授权，但服务未就绪）'],out:'—',run:'未派出'},
- {ph:'核对与交付',id:'s8',t:'Owner 核对证据并写报告草稿',who:'Owner',rt:'Codex',st:'done',sub:'引用 11 条 · 已核对',ask:'按约定 v2 的顺序写报告，每条结论必须引用已取得的资料。',ret:'报告草稿：先科普题目，再给数据与方法路线，最后给可行性判断；SII 算法与论文推荐因网页未取得列为未完成。',docs:[],verdict:'11 条引用都能在资料快照里找到原文。',auth:['写事务目录'],out:'交付物/调研报告.md（草稿）',run:'Owner 会话 · 第 6 次运行 · 2 分 20 秒'},
- {ph:'核对与交付',id:'s9',t:'写入交付物',who:'Studio',rt:'—',st:'fail',sub:'保存失败 · 等你处理',ask:'把已核对的报告写入 交付物/调研报告.md。',ret:'',docs:[],verdict:'',err:'交付物/调研报告.md 在 Studio 上次写入后被修改过（可能是你或其他程序改的）。为避免覆盖你的修改，Studio 没有写入。可以先把那份文件移走或另存，再重试。',auth:['写事务目录'],out:'交付物/调研报告.md',run:'Studio 文件服务'}
-];
-const docs={
- d1:{src:'bioconductor/DESeq2',file:'vignettes/DESeq2.Rmd',lines:'L120–148',step:'s3',cite:2,sha:'a91c3e0',text:'dds <- DESeqDataSetFromMatrix(countData = cts,\n  colData = coldata, design = ~ condition)\n...\nres <- results(dds, alpha=0.1)\nsummary(res)'},
- d2:{src:'bioconductor/DESeq2',file:'vignettes/DESeq2.Rmd',lines:'L60–82',step:'s3',cite:1,sha:'a91c3e0',text:'The pasilla dataset ... treated vs untreated ...'},
- d3:{src:'bioconductor/limma',file:'README',lines:'L1–30',step:'s3',cite:0,sha:'3f02b7d',text:'limma: Linear Models for Microarray and RNA-Seq Data ...'},
- d4:{src:'cBioPortal/datahub',file:'public/thca_tcga/meta_study.txt',lines:'L1–12',step:'s4',cite:2,sha:'7be11d4',text:'type_of_cancer: thpa\nname: Papillary Thyroid Carcinoma (TCGA, Firehose Legacy)'},
- d5:{src:'cBioPortal/datahub',file:'public/thca_tcga/data_clinical_patient.txt',lines:'L1–40',step:'s4',cite:3,sha:'c02e981',text:'#Patient Identifier\tHISTOLOGICAL_DIAGNOSIS\t...\nTCGA-BJ-A0YZ\tThyroid Papillary Carcinoma - Classical/usual'},
- d6:{src:'cBioPortal/cbioportal',file:'README.md',lines:'L1–48',step:'s5',cite:2,sha:'e45aa10',text:'The cBioPortal for Cancer Genomics provides visualization, analysis and download of large-scale cancer genomics data sets.'},
- d7:{src:'BioinformaticsFMRP/TCGAbiolinks',file:'R/query.R',lines:'L210–236',step:'s6',cite:1,sha:'9d4e2b1',text:'GDCquery(project = "TCGA-THCA", data.category = "Transcriptome Profiling", ...)'},
- d8:{src:'BioinformaticsFMRP/TCGAbiolinks',file:'vignettes/query.Rmd',lines:'L88–104',step:'s6',cite:0,sha:'1aa07c3',text:'query <- GDCquery(project = "TCGA-THCA", ...)'}
-};
-let tab='flow',sel='s9',seldoc='d5';
-const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const SICON={done:'✓',fail:'!',skip:'–',run:'…'},STAG={done:'<span class="tag t-g">完成</span>',fail:'<span class="tag t-r">失败</span>',skip:'<span class="tag">未运行</span>',run:'<span class="tag t-b">进行中</span>'};
-function status(){ $('status').innerHTML='<b>现在：</b>报告已核对，写入交付物时发现文件被改过，没有覆盖。<small>其余 8 步已完成；SII 算法一项因联网未启用列为未完成。</small><button class="go" onclick="pick(\'s9\')">看这一步</button>' }
-function tabs(){const t=[['overview','概览'],['flow','流程',steps.length],['res','资料',Object.keys(docs).length],['out','交付物']];
- $('tabs').innerHTML=t.map(([k,n,c])=>`<button class="${tab===k?'on':''}" onclick="go('${k}')">${n}${c?`<span class="n">${c}</span>`:''}</button>`).join('')}
-function go(k){tab=k;render()}
-function pick(id){tab='flow';sel=id;render()}
-function openDoc(id){tab='res';seldoc=id;render()}
-function overview(){return `
- <div class="card"><h3>目标 <small>约定 v2 · 11/30 15:20 你已确认</small></h3><div style="font-size:13px">讲清这个题目在问什么，给出所需公开数据和分析路线，并判断选题可行性。</div></div>
- <div class="card"><h3>交付结果</h3><div class="kv">
-  <span class="l"><span class="tag t-a">必需</span></span><span>用自己的话讲清题目在问什么 <span class="tag t-g">已完成</span></span>
-  <span class="l"><span class="tag t-a">必需</span></span><span>公开数据与分析路线（含出处） <span class="tag t-g">已完成</span></span>
-  <span class="l"><span class="tag">可选</span></span><span>SII 算法核实与近期论文推荐 <span class="tag">未完成 · 联网未启用</span></span>
-  <span class="l"><span class="tag t-a">必需</span></span><span>选题可行性判断 <span class="tag t-g">已完成</span></span></div></div>
- <div class="card"><h3>授权 <small>确认约定即授权</small></h3><div class="tiers">
-  <div class="tier"><span class="tag t-g">直接做</span><div>查公开资料 · GitHub 官方仓库</div><div>查公开网页 · 最多 20 次</div><div>写事务目录</div></div>
-  <div class="tier"><span class="tag t-a">先问我</span><div>读约定外的本地文件</div></div>
-  <div class="tier"><span class="tag t-r">不做</span><div>对外发布或发送</div></div></div></div>
- <div class="card"><h3>分工</h3><div class="kv"><span class="l">统筹</span><span>Codex <span class="note">— 统筹首选 Codex</span></span><span class="l">检索取证</span><span>Codex <span class="note">— 执行 A、B</span></span></div></div>
- <div class="card"><h3>保存与参考目录</h3><div class="kv"><span class="l">事务目录</span><span class="note">/Users/lc/CCLink Studio/我的空间/Owner 事务/基于生物信息学…</span><span class="l">参考目录</span><span class="note">未授权本地目录</span></div></div>`}
-function flow(){const ph=[...new Set(steps.map(s=>s.ph))];
- const list=ph.map(p=>`<div class="ph">${p}</div>`+steps.filter(s=>s.ph===p).map(s=>`<button class="st ${s.st} ${sel===s.id?'sel':''}" onclick="pick('${s.id}')"><span class="ic">${SICON[s.st]}</span><span><div class="tt">${esc(s.t)}</div><div class="sub">${esc(s.who)} · ${esc(s.sub)}</div></span></button>`).join('')).join('');
- const s=steps.find(x=>x.id===sel);
- const d=`<div class="detail"><div class="hd"><h2>${esc(s.t)}</h2>${STAG[s.st]}</div>
-  <div class="kv" style="margin-bottom:14px"><span class="l">谁做的</span><span>${esc(s.who)} · ${esc(s.rt)}</span><span class="l">运行</span><span>${esc(s.run)} ${s.who.startsWith('执行')?'<span class="link">打开会话完整对话 ↗</span>':''}</span><span class="l">用到的授权</span><span>${s.auth.map(esc).join('、')}</span><span class="l">写回</span><span>${esc(s.out)}</span></div>
-  ${s.err?`<div class="sec"><div class="k">为什么没完成</div><div class="quote" style="border-left-color:#a05a5a">${esc(s.err)}</div>${s.st==='fail'?'<div style="margin-top:8px"><span class="note">处理入口在右侧事务官对话。</span></div>':''}</div>`:''}
-  <div class="sec"><div class="k">委托（Owner 写的）</div><div class="quote">${esc(s.ask)}${s.deliver?'\n\n要交回：'+esc(s.deliver):''}${s.done?'\n完成标准：'+esc(s.done):''}</div></div>
-  ${s.look?`<div class="sec"><div class="k">本轮查找</div>${s.look.map(l=>`<div class="note">· ${esc(l)}</div>`).join('')}</div>`:''}
-  ${s.ret?`<div class="sec"><div class="k">交回内容</div><div class="quote">${esc(s.ret)}</div></div>`:''}
-  ${s.docs.length?`<div class="sec"><div class="k">取得的资料 · ${s.docs.length}</div>${s.docs.map(id=>{const x=docs[id];return `<div class="doc" onclick="openDoc('${id}')"><code>${esc(x.src)} · ${esc(x.file)}</code><span class="note">${x.lines}</span><span>报告引用 ${x.cite} 次 ›</span></div>`}).join('')}</div>`:''}
-  ${s.verdict?`<div class="sec"><div class="k">核对结论</div><div class="quote" style="border-left-color:#4f8a6c">${esc(s.verdict)}</div></div>`:''}
- </div>`;
- return `<div class="flow"><div class="list">${list}</div><div class="card" style="margin:0">${d}</div></div>`}
-function res(){const ids=Object.keys(docs);const x=docs[seldoc];const st=steps.find(s=>s.id===x.step);
- return `<div class="card"><h3>资料快照 <small>每份记下读取时的版本，报告引用都指向这里</small></h3><table class="res"><tr><th>来源</th><th>文件与行号</th><th>哪一步读的</th><th>报告引用</th><th>快照</th></tr>
- ${ids.map(id=>{const d=docs[id],s=steps.find(t=>t.id===d.step);return `<tr class="${id===seldoc?'sel':''}" onclick="openDoc('${id}')"><td>${esc(d.src)}</td><td>${esc(d.file)}<div class="note">${d.lines}</div></td><td>${esc(s.who)}<div class="note">${esc(s.t.slice(0,18))}…</div></td><td>${d.cite?d.cite+' 次':'<span class="note">未引用</span>'}</td><td class="note">${d.sha}</td></tr>`}).join('')}</table></div>
- <div class="card"><h3>${esc(x.src)} · ${esc(x.file)} <small>${x.lines} · 快照 ${x.sha}</small></h3><pre class="snap">${esc(x.text)}</pre><div style="margin-top:8px" class="note">由 <span class="link" onclick="pick('${st.id}')">${esc(st.who)}：${esc(st.t)}</span> 读取 · 报告引用 ${x.cite} 次</div></div>`}
-function out(){return `
- <div class="card"><h3>交付物/调研报告.md <span class="tag t-r">未写入</span></h3><div class="kv"><span class="l">引用核对</span><span>11 / 11 条与资料原文一致</span><span class="l">未完成项</span><span>SII 算法核实与论文推荐（可选，联网未启用）</span><span class="l">写入</span><span>文件在上次写入后被改过，没有覆盖；处理入口在右侧。</span></div></div>
- <div class="card"><h3>报告预览 <small>已核对的草稿</small></h3><div style="font-size:13px"><b>一、这个题目在问什么</b><br>从许多基因中挑出一个（XXX），看它在甲状腺乳头状癌组织里是否更活跃，再看它的活跃程度是否与患者病情、以及血常规反映的炎症水平（SII）有关…<br><br><b>二、需要的公开数据与分析路线</b><br>TCGA 甲状腺癌队列（thca_tcga）提供表达数据和组织学诊断 <span class="link" onclick="openDoc('d5')">[资料 5]</span>；差异表达可参照 DESeq2 官方示例的流程 <span class="link" onclick="openDoc('d1')">[资料 1]</span>…</div></div>
- <div class="card"><h3>事务文件</h3>${[['事务.md','从这里开始'],['事务配置.md','约定 v2 与授权'],['调度.md','每一步'],['工作记录.md','发生过什么'],['资料/','8 份快照']].map(([n,d])=>`<div class="file"><span class="link">${n}</span><span>${d}</span></div>`).join('')}</div>`}
-function chat(){const m=[['me','“基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”'],['o','这个题目想问的是：从许多基因中挑出一个，看它在甲状腺乳头状癌组织里是否更活跃，再看它是否与病情、炎症水平（SII）有关。我拟了约定 v1，请确认。'],['me','先给我科普，增加公开网页来源。'],['o','已改成约定 v2：先讲清题目，再推荐论文和项目，最后判断可行性；增加公开网页，最多 20 次。'],['me','确认约定 v2'],['ev','Studio 退回了 2 次网页请求','联网搜索未启用（设置里没有可用的搜索服务），20 次额度未使用。'],['o','两份开源项目的资料足以讲清筛选和配对的思路，但核实 SII 算法和推荐近期论文需要医学文献原文，这一项列为未完成。'],['ev','保存报告失败','交付物/调研报告.md 在上次写入后被修改过，没有覆盖。']];
- $('msgs').innerHTML=m.map(([w,t,x])=>w==='ev'?`<div class="ev" onclick="this.classList.toggle('open')"><span>· ${esc(t)}</span><span class="x">${esc(x)}</span></div>`:`<div class="m ${w==='me'?'me':''}"><div class="who">${w==='me'?'你':'Owner'}</div><div class="bd">${esc(t)}</div></div>`).join('');
- $('act').innerHTML='<b>报告已核对，但没写入</b><small>交付物/调研报告.md 被改过。先移走或另存那份文件，再重试；也可以让 Owner 另存为新文件名。</small><button class="pri">重试保存</button> <button>另存为新文件</button> <button onclick="pick(\'s9\')">看详情</button>'}
-function render(){status();tabs();const c=$('center');c.innerHTML=tab==='overview'?overview():tab==='flow'?flow():tab==='res'?res():out();c.scrollTop=0;
- document.documentElement.style.setProperty('--headh',$('head').offsetHeight+'px')}
-chat();render();window.addEventListener('resize',render);
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const TIER={now:['tr-now','⚡ 立即生效'],owner:['tr-owner','↻ Owner 调整'],you:['tr-you','✓ 需你确认']};
+const tier=k=>`<span class="tier ${TIER[k][0]}">${TIER[k][1]}</span>`;
+const STATE={todo:['','计划'],run:['t-b','进行中'],wait:['t-a','等你'],done:['t-g','完成'],fail:['t-r','失败'],skip:['','未完成']};
+const stag=s=>`<span class="tag ${STATE[s][0]}">${STATE[s][1]}</span>`;
+
+/* ================== 场景数据 ================== */
+const LANES=[{id:'O',name:'Owner',sub:'统筹 · Codex'},{id:'A',name:'执行 A',sub:'检索取证 · Codex'},{id:'B',name:'执行 B',sub:'检索取证 · Codex'},{id:'S',name:'Studio',sub:'核验 · 不调用模型'}];
+const AGREE={
+ 1:{goal:'讲清题目在问什么，给出需要的公开数据与分析路线，并判断选题可行性。',
+   outs:[['必需','用自己的话讲清题目在问什么'],['必需','公开数据与分析路线（含出处）'],['必需','选题可行性判断']],
+   direct:['查公开资料 · GitHub 官方仓库','写事务目录'],ask:['读约定外的本地文件'],never:['修改本地资料','对外发布或发送'],
+   roles:[['统筹','Codex','统筹首选 Claude Code 未就绪，按顺序改用 Codex'],['检索取证','Codex','检索取证首选 Codex'],['核验与写入','Studio','按规则核对，不调用模型']],
+   order:'先给数据与路线，再判断可行性'},
+ 2:null,3:null};
+AGREE[2]=JSON.parse(JSON.stringify(AGREE[1]));Object.assign(AGREE[2],{order:'先科普题目 → 再推荐论文和项目 → 最后判断可行性'});
+AGREE[2].outs.splice(2,0,['可选','SII 算法核实与近期论文推荐']);AGREE[2].direct.splice(1,0,'查公开网页 · 最多 20 次');AGREE[2].ask.push('超过联网上限');
+AGREE[3]=JSON.parse(JSON.stringify(AGREE[2]));AGREE[3].direct.push('读本地资料 · ~/Papers（只读）');
+const DIFF={2:['~ 交付顺序：先科普题目 → 再推荐论文和项目 → 最后判断可行性','+ 交付物（可选）：SII 算法核实与近期论文推荐','+ 授权·直接做：查公开网页 · 最多 20 次','+ 授权·先问我：超过联网上限'],3:['+ 授权·直接做：读本地资料 · ~/Papers（只读）','（流程随之调整：步骤 5 网页不可用时改读本地 PDF）']};
+
+function baseSteps(){return [
+ {id:'s0',n:0,lane:'O',ph:'约定',t:'写约定 v2',st:'done',meta:'你 15:20 确认',origin:'固定步骤',
+  plan:{does:'把你的话整理成约定：目标、交付物、授权、分工',ret:'约定.md',done:'你确认'},runs:[]},
+ {id:'s1',n:1,lane:'A',ph:'取证',t:'找官方的差异表达分析示例',st:'done',meta:'1 次 · 2分14秒',origin:'约定时计划',
+  plan:{does:'找一份实际展示差异表达分析的官方示例',can:'查公开资料 · GitHub',ret:'示例癌种、两组样本、筛选条件，各附原文行号',done:'三项都有原文'},
+  runs:[{n:1,who:'会话 A · Codex',dur:'2 分 14 秒',res:'Owner 核对通过',ask:'找到一份实际展示基因差异表达分析的官方示例，核对示例癌种、两组样本、筛选条件。',tl:[['15:21:04','m','Owner 派出'],['15:21:30','m','读 DESeq2 · vignettes/DESeq2.Rmd'],['15:23:18','g','交回 · 3 份资料'],['15:23:40','g','Owner 核对：满足']]}],out:['d1','d2']},
+ {id:'s2',n:2,lane:'B',ph:'取证',t:'找能对应甲状腺乳头状癌诊断的公开队列',st:'done',meta:'1 次 · 3分02秒',origin:'约定时计划',
+  plan:{does:'找能从组织学诊断追到表达数据的公开队列',can:'查公开资料 · GitHub',ret:'研究名称、队列编号、原文行号',done:'至少一个队列能追到表达数据'},
+  runs:[{n:1,who:'会话 B · Codex',dur:'3 分 02 秒',res:'Owner 核对通过',ask:'仓库中哪些原文能把具体研究与甲状腺乳头状癌组织学诊断对应起来？',tl:[['15:23:45','m','Owner 派出'],['15:25:10','m','读 thca_tcga/data_clinical_patient.txt'],['15:26:47','g','交回 · 2 份资料'],['15:27:05','g','Owner 核对：满足']]}],out:['d5']},
+ {id:'s3',n:3,lane:'B',ph:'取证',t:'说明数据平台对分子与临床数据的用途',st:'done',meta:'1 次 · 1分37秒',origin:'Owner 追加',why:'步骤 2 交回的队列来自 cBioPortal，报告需要讲清这个平台是什么',
+  plan:{does:'读 cBioPortal 的说明',can:'查公开资料 · GitHub',ret:'数据集、格式文档、论文三个去向',done:'三项都有原文'},
+  runs:[{n:1,who:'会话 B · Codex（续用）',dur:'1 分 37 秒',res:'Owner 核对通过',ask:'根据 README 说明 cBioPortal 对分子数据和临床数据的用途。',tl:[['15:27:20','m','Owner 派出（续用会话 B）'],['15:28:57','g','交回 · 1 份资料'],['15:29:10','g','Owner 核对：满足']]}],out:['d6']},
+ {id:'s4',n:4,lane:'A',ph:'取证',t:'定位工具包里 THCA 的用法',st:'done',meta:'1 次 · 2分41秒',origin:'Owner 追加',why:'步骤 1 的示例是果蝇数据，需要一个能直接下载 TCGA 甲状腺癌数据的工具',
+  plan:{does:'在 TCGAbiolinks 里找 THCA 的用法',can:'查公开资料 · GitHub',ret:'命中位置与原文',done:'给出命中，或明确未命中'},
+  runs:[{n:1,who:'会话 A · Codex（续用）',dur:'2 分 41 秒',res:'Owner 核对通过',ask:'在函数文档或源码中定位 THCA、thyroid 或 papillary。',tl:[['15:29:30','m','Owner 派出（续用会话 A）'],['15:32:11','g','交回 · 2 份资料'],['15:32:30','g','Owner 核对：满足']]}],out:['d7']},
+ {id:'s5',n:5,lane:'A',ph:'取证',t:'核实 SII 算法并推荐近期论文',st:'skip',meta:'网页请求被退回',origin:'约定 v2 新增',
+  why2:'联网服务未就绪，网页请求在执行前被退回，20 次额度没用。这是可选交付，报告里列为“未完成”。',
+  plan:{does:'用公开网页核实 SII 公式，推荐 3 篇近期论文',can:'查公开网页',ret:'公式原文与出处；3 篇论文',done:'公式有医学文献原文'},
+  runs:[{n:1,who:'会话 A · Codex',dur:'—',res:'Studio 退回',ask:'用公开网页核实 SII 的计算公式，并推荐 3 篇近期论文。',tl:[['15:32:45','m','Owner 派出'],['15:32:46','r','Studio 退回网页搜索 ×2'],['15:33:02','a','Owner：列为未完成，继续交付']]}],out:[]},
+ {id:'s6',n:6,lane:'O',ph:'交付',t:'核对证据并写报告',st:'done',meta:'2分20秒 · 引用 11 条',origin:'约定时计划',
+  plan:{does:'按约定顺序写报告，每条结论引用资料',can:'写事务目录',ret:'报告草稿',done:'覆盖全部必需交付'},
+  runs:[{n:1,who:'Owner 会话 · Codex',dur:'2 分 20 秒',res:'草稿完成',ask:'按约定 v2 的顺序写报告。',tl:[['15:33:10','m','开始写'],['15:35:30','g','草稿完成 · 11 条引用']]}],out:['o1']},
+ {id:'s7',n:7,lane:'S',ph:'交付',t:'核对引用并写入交付物',st:'wait',meta:'写入被拒 · 等你',origin:'固定步骤',
+  why2:'调研报告.md 在 Studio 上次写入后被改过（可能是你或别的程序）。为避免覆盖，Studio 没有写入。',
+  plan:{does:'逐条核对引用，写入交付物',can:'写事务目录',ret:'交付物/调研报告.md',done:'每条引用都在快照里找到原文'},
+  runs:[{n:1,who:'Studio',dur:'1 秒',res:'未写入',ask:'核对 11 条引用并写入 交付物/调研报告.md。',tl:[['15:35:32','g','引用核对 11/11 通过'],['15:35:33','r','写入被拒：文件在上次写入后被修改']]}],out:['o1']}]}
+
+const SCEN={
+ draft:()=>({ver:0,draftVer:1,stage:1,steps:[
+   {id:'s0',n:0,lane:'O',ph:'约定',t:'写约定 v1',st:'wait',meta:'草稿 · 等你确认',origin:'固定步骤',plan:{does:'把你的话整理成约定',ret:'约定.md',done:'你确认'},runs:[]},
+   {id:'s1',n:1,lane:'A',ph:'取证',t:'找官方的差异表达分析示例',st:'todo',meta:'确认后派出',origin:'约定时计划',plan:baseSteps()[1].plan,runs:[]},
+   {id:'s2',n:2,lane:'B',ph:'取证',t:'找能对应甲状腺乳头状癌诊断的公开队列',st:'todo',meta:'确认后派出',origin:'约定时计划',plan:baseSteps()[2].plan,runs:[]},
+   {id:'s6',n:3,lane:'O',ph:'交付',t:'核对证据并写报告',st:'todo',meta:'',origin:'约定时计划',plan:baseSteps()[6].plan,runs:[]},
+   {id:'s7',n:4,lane:'S',ph:'交付',t:'核对引用并写入交付物',st:'todo',meta:'',origin:'固定步骤',plan:baseSteps()[7].plan,runs:[]}],
+  msgs:[['me','“基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”'],['o','我拟了约定 v1 和初步流程：两个执行会话分别找分析示例和对应队列，我核对后写报告。请看中间的约定，确认后开始。']],
+  wait:1,status:'约定 v1 草稿，确认后开始'}),
+ run:()=>({ver:2,stage:3,steps:baseSteps(),
+  msgs:[['me','“基于生物信息学探讨XXX…与SII相关性研究”'],['o','约定 v1 已拟好，请确认。'],['me','先给我科普，增加公开网页来源。'],['o','改成约定 v2：先科普，再推荐论文和项目，最后判断可行性；加公开网页，最多 20 次。'],['ev','你确认了约定 v2'],['ev','Owner 追加步骤 3：说明数据平台用途','步骤 2 的队列来自 cBioPortal'],['ev','Owner 追加步骤 4：定位 THCA 用法','步骤 1 的示例是果蝇数据'],['ev','步骤 5 未完成：网页请求被 Studio 退回'],['ev','步骤 7 写入被拒，等你处理']],
+  wait:1,status:'报告已核对，写入时发现文件被改过，等你处理'}),
+ adjust:()=>{const st=baseSteps();st[5].st='skip';
+  st.splice(6,0,{id:'s5b',n:'5b',lane:'B',ph:'取证',t:'在 GitHub 找 SII 计算的开源实现',st:'todo',meta:'30 秒后派出',origin:'Owner 追加',fresh:true,
+   why:'步骤 5 联网不可用；约定已授权 GitHub，可以先从开源代码里核对 SII 公式（血小板 × 中性粒细胞 / 淋巴细胞）',
+   plan:{does:'在 GitHub 搜 SII 的计算实现，核对公式',can:'查公开资料 · GitHub',ret:'公式代码与仓库出处',done:'至少一个实现与文献公式一致'},runs:[],out:[]});
+  st[7].st='todo';st[7].meta='等步骤 5b';st[8].st='todo';st[8].meta='';
+  return {ver:2,draftVer:3,stage:2,steps:st,
+  msgs:[['ev','你确认了约定 v2'],['ev','步骤 5 未完成：网页请求被 Studio 退回'],['me','SII 能不能先用我 ~/Papers 里的 PDF？'],['o','可以，但读本地目录超出了 v2 的授权，我写成了约定修改稿 v3，请确认。\n\n另外我先在已授权的 GitHub 范围内加了步骤 5b：找 SII 计算的开源实现，30 秒后派出，你可以撤销。'],['ev','Owner 追加步骤 5b','约定范围内，30 秒后派出',true]],
+  wait:1,status:'Owner 调整了流程；约定修改稿 v3 等你确认'}}};
+
+/* ================== 资源（沿用上一版） ================== */
+const R=[
+ {id:'o1',type:'交付物',ic:'📄',t:'调研报告.md',step:'s6',st:'r',badge:'未写入'},
+ {id:'d1',type:'检索结果',ic:'⌗',t:'DESeq2.Rmd L120–148',src:'bioconductor/DESeq2 · vignettes/DESeq2.Rmd',step:'s1',cite:2,body:'res <- results(dds, alpha=0.1)\nsummary(res)'},
+ {id:'d2',type:'检索结果',ic:'⌗',t:'DESeq2.Rmd L60–82',src:'bioconductor/DESeq2 · vignettes/DESeq2.Rmd',step:'s1',cite:1,body:'The pasilla dataset ... treated vs untreated'},
+ {id:'d5',type:'检索结果',ic:'⌗',t:'data_clinical_patient.txt',src:'cBioPortal/datahub · thca_tcga/data_clinical_patient.txt',step:'s2',cite:3,body:'PATIENT_ID\tHISTOLOGICAL_DIAGNOSIS\nTCGA-BJ-A0YZ\tThyroid Papillary Carcinoma - Classical/usual'},
+ {id:'d6',type:'检索结果',ic:'⌗',t:'cbioportal README',src:'cBioPortal/cbioportal · README.md',step:'s3',cite:2,body:'The cBioPortal for Cancer Genomics provides visualization, analysis and download of large-scale cancer genomics data sets.'},
+ {id:'d7',type:'检索结果',ic:'⌗',t:'query.R L210–236',src:'TCGAbiolinks · R/query.R',step:'s4',cite:1,body:'GDCquery(project = "TCGA-THCA", ...)'},
+ {id:'n1',type:'输入资料',ic:'✉',t:'你的题目原话',body:'“基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”'},
+ {id:'n2',type:'输入资料',ic:'⎇',t:'GitHub 官方仓库',badge:'已授权',body:'只读公开仓库。'},
+ {id:'f1',type:'事务文件',ic:'📄',t:'约定.md',body:''},
+ {id:'f2',type:'事务文件',ic:'📄',t:'流程.md',body:'按步骤列出计划与状态（由 Owner 维护）'},
+ {id:'f3',type:'事务文件',ic:'📄',t:'工作记录.md',body:'按时间记录发生过的事'}];
+const res=id=>R.find(r=>r.id===id);
+
+/* ================== 状态 ================== */
+let scen='run',S,open,active,ptab='flow',panelOpen=true,ctx=null,evFilter='全部',agreeView=null,showDiff=false;
+function load(k){scen=k;const i=R.findIndex(r=>r.id==='n3');if(i>=0)R.splice(i,1);S=SCEN[k]();ptab='flow';panelOpen=true;showDiff=false;
+ if(k==='draft'){open=['agree'];active='agree';agreeView=1}
+ else if(k==='run'){open=['step:s7','o1'];active='step:s7';agreeView=2}
+ else{open=['step:s5b','agree'];active='step:s5b';agreeView=3}
+ render()}
+const step=id=>S.steps.find(s=>s.id===id);
+const curVer=()=>S.ver||S.draftVer;
+
+/* ================== 左：资源目录 ================== */
+function tree(){const TYPES=['交付物','检索结果','输入资料','事务文件'];
+ const vis=r=>scen!=='draft'||['输入资料','事务文件'].includes(r.type);
+ $('tree').innerHTML=TYPES.map(t=>{const items=R.filter(r=>r.type===t&&vis(r));
+  return `<div class="row folder" style="padding-left:4px"><span class="tw">▾</span><span class="nm">${t}</span><span class="bd">${items.length}</span></div>`+(items.length?items.map(r=>`<div class="row ${active===r.id||(r.id==='f1'&&active==='agree')?'sel':''}" style="padding-left:16px" onclick="${r.id==='f1'?"openTab('agree')":`openTab('${r.id}')`}"><span class="tw"></span><span class="ic">${r.ic}</span><span class="nm">${esc(r.t)}</span><span class="bd">${r.st?`<span class="dot d-${r.st}"></span> `:''}${r.badge||(r.cite!=null?'引用 '+r.cite:'')}</span></div>`).join(''):'<div class="row empty" style="padding-left:36px">确认约定后开始产出</div>')}).join('');
+ $('sideSub').innerHTML=(S.ver?'约定 v'+S.ver:'约定 v1 草稿')+(S.draftVer&&S.ver?' · v'+S.draftVer+' 修改稿':'')+' · <span style="color:var(--amber)">等你 '+S.wait+'</span>'}
+
+/* ================== 中：标签页 ================== */
+function openTab(id){if(!open.includes(id))open.push(id);active=id;render()}
+function closeTab(id,e){e.stopPropagation();open=open.filter(x=>x!==id);if(active===id)active=open[open.length-1]||null;render()}
+function tabName(id){if(id==='agree')return ['📜','约定'+(S.ver?' v'+S.ver:' v1 草稿')];if(id.startsWith('step:')){const s=step(id.slice(5));return ['▶','步骤 '+s.n+' · '+s.t]}const r=res(id);return [r.ic,r.t]}
+function tabs(){$('tabs').innerHTML=open.map(id=>{const [ic,t]=tabName(id);return `<div class="tab ${active===id?'on':''}" onclick="active='${id}';render()" title="${esc(t)}"><span>${ic}</span><span class="nm">${esc(t)}</span><span class="x" onclick="closeTab('${id}',event)">✕</span></div>`}).join('')}
+function editor(){const e=$('editor');
+ if(!active)return e.innerHTML='<div class="page note">从左侧资源目录或底栏流程图打开。</div>';
+ if(active==='agree')return e.innerHTML=agreeDoc();
+ if(active.startsWith('step:'))return e.innerHTML=stepDoc(step(active.slice(5)));
+ const r=res(active);
+ if(r.id==='o1')return e.innerHTML=`<div class="crumbs">交付物 › 调研报告.md</div><div class="prov"><span>来自 <button class="link" onclick="openStep('s6')">步骤 6 · 核对证据并写报告</button></span><span>引用核对 <b>11/11</b></span></div><div class="page"><div class="md"><b>一、这个题目在问什么</b><br>从许多基因中挑出一个（XXX），看它在甲状腺乳头状癌组织里是否更活跃，再看它与病情、炎症水平（SII）是否有关。<br><br><b>二、公开数据与分析路线</b><br>TCGA 甲状腺癌队列提供表达数据和组织学诊断 <span class="cite" onclick="openTab('d5')">d5</span>；差异表达参照 DESeq2 官方示例 <span class="cite" onclick="openTab('d1')">d1</span>……</div></div>`;
+ e.innerHTML=`<div class="crumbs">${r.type} › ${esc(r.t)}</div>${r.step?`<div class="prov"><span>来自 <button class="link" onclick="openStep('${r.step}')">步骤 ${step(r.step)?.n} · ${esc(step(r.step)?.t||'')}</button></span>${r.cite!=null?`<span>报告引用 <b>${r.cite}</b> 次</span>`:''}<span class="r"><button>打开来源</button><button>排除这一条</button></span></div><pre class="code">${r.body.split('\n').map(l=>`<span>${esc(l)}</span>`).join('')}</pre>`:`<div class="page"><div class="md">${esc(r.body)}</div></div>`}`}
+
+/* ---- 约定文档：唯一的查看/确认/修改入口 ---- */
+function agreeDoc(){const v=agreeView,A=AGREE[v],isDraft=!!S.draftVer&&v===S.draftVer;
+ const vs=[1,2,3].filter(x=>x<=Math.max(S.ver,S.draftVer||0));
+ const banner=isDraft?(scen==='draft'?`<div class="warn w-a"><span><b>这是草稿。</b>确认后才会开始执行；确认即授权下面“直接做”的事。</span><span class="r"><button class="pri" onclick="confirmDraft()">确认约定，开始</button></span></div>`
+  :`<div class="warn w-a"><span><b>修改稿 v3，等你确认。</b>它扩大了授权。确认前按 v2 继续执行。</span><span class="r"><button class="pri" onclick="confirmDraft()">确认 v3</button><button onclick="dropDraft()">不改</button></span></div>`)
+  :`<div class="warn w-g"><span>当前生效：约定 v${v}${v===2?'（11/30 15:20 你确认）':''}。要改，点各节的“改”或在右侧说；Owner 写修改稿，你确认后生效。</span></div>`;
+ const sec=(k,body)=>`<div class="sec"><div class="k">${k}<span class="r"><button class="link" onclick="edit('约定 · ${k.split(' ')[0]}')">改</button></span></div>${body}</div>`;
+ const d=showDiff&&DIFF[v];
+ return `<div class="crumbs">事务文件 › 约定.md</div><div class="page"><h1>约定 ${isDraft?'v'+v+' <span class="tag t-a">草稿</span>':'v'+v+(v===S.ver?' <span class="tag t-g">生效中</span>':' <span class="tag">历史版本</span>')}</h1>
+ <div class="vers">版本 ${vs.map(x=>`<button class="${x===v?'on':''}" onclick="agreeView=${x};showDiff=false;render()">v${x}${x===S.draftVer?' 草稿':''}</button>`).join('')}${DIFF[v]?`<button class="link" onclick="showDiff=!showDiff;render()">${showDiff?'看全文':'和 v'+(v-1)+' 对比'}</button>`:''}</div>
+ ${banner}
+ ${d?`<div class="diff">${DIFF[v].map(l=>`<div class="${l[0]==='+'?'a':l[0]==='-'?'d':''}">${esc(l)}</div>`).join('')}</div>`:
+ sec('目标',`<div>${A.goal}</div><div class="note">交付顺序：${A.order}</div>`)+
+ sec('交付物',A.outs.map(([n,t])=>`<div><span class="tag ${n==='必需'?'t-a':''}">${n}</span> ${t}</div>`).join(''))+
+ sec('授权 <span class="note">确认约定即授权</span>',`<div class="tiers3">${[['direct','t-g','直接做'],['ask','t-a','先问我'],['never','t-r','不做']].map(([k,c,n])=>`<div><span class="tag ${c}">${n}</span>${A[k].map(x=>`<div>${esc(x)}</div>`).join('')}</div>`).join('')}</div>`)+
+ sec('分工 <span class="note">工作类型 → 运行时，按 Owner 设置的顺序选</span>',`<table class="t"><tbody>${A.roles.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td class="note">${r[2]}</td></tr>`).join('')}</tbody></table>`)+
+ `<div class="sec"><div class="k">流程</div><div class="note">约定只定目标、交付和边界，不定死步骤。具体步骤在底栏“流程”里看；在这个约定范围内，Owner 可以直接增减步骤，会通知你，开始前可以撤销。</div></div>`}</div>`}
+
+/* ---- 步骤详情：计划 / 执行 / 产出 + 按层级标注的操作 ---- */
+function stepActs(s){const a=[];
+ if(s.id==='s0'&&s.st==='wait')a.push(['确认约定，开始','you','确认即授权；之后在约定范围内不再逐项问你',"confirmDraft()",1]);
+ if(s.st==='todo'&&s.id!=='s0'){if(s.fresh)a.push(['撤销这一步','now','Owner 刚追加，派出前可以撤销',"undoAdd()",1]);
+  a.push(['改这一步',scenNeedsYou(s)?'you':'owner','在约定范围内 Owner 直接改；超出约定会变成修改稿',`edit('流程 · 步骤 ${s.n}')`]);
+  a.push(['删掉这一步','owner','必需交付受影响时，Owner 会先问你',`edit('流程 · 删掉步骤 ${s.n}')`])}
+ if(s.st==='run')a.push(['暂停','now','停在下一个安全点',''],['停止这一步','now','标为未完成，其余继续','']);
+ if(s.st==='done'&&s.id!=='s0')a.push(['重跑','now','新增一次运行，旧的保留',''],['结论不对，告诉 Owner','owner','Owner 重新核对或追加步骤',`edit('流程 · 步骤 ${s.n} 的结论')`]);
+ if(s.st==='skip')a.push(['重试','now','按当前约定重新派出',''],['换个做法','owner','比如改用别的来源；超出约定会变成修改稿',`edit('流程 · 步骤 ${s.n} 换个做法','SII 能不能先用我 ~/Papers 里的 PDF？')`]);
+ if(s.st==='wait'&&s.id==='s7')a.push(['重试写入','now','先把那份文件移走或另存',"",1],['另存为新文件','now','写到 调研报告-2.md','']);
+ return a}
+const scenNeedsYou=()=>false;
+function stepDoc(s){const p=s.plan;
+ return `<div class="crumbs">流程 › 步骤 ${s.n}</div><div class="page"><h1>${esc(s.t)} ${stag(s.st)}</h1>
+ <div class="note">${LANES.find(l=>l.id===s.lane).name} · ${LANES.find(l=>l.id===s.lane).sub}${s.meta?' · '+esc(s.meta):''}</div>
+ ${s.why2?`<div class="warn ${s.st==='wait'?'w-a':'w-r'}"><span>${esc(s.why2)}</span></div>`:''}
+ <div class="sec"><div class="k">能做什么 <span class="r legend">${tier('now')}${tier('owner')}${tier('you')}</span></div><div class="acts">${stepActs(s).map(([n,t,h,fn,pri])=>`<div class="a"><button class="${pri?'pri':''}" onclick="${fn}">${n}</button>${tier(t)}<span class="note">${h}</span></div>`).join('')||'<span class="note">这一步已结束，没有可做的操作。</span>'}</div></div>
+ <div class="sec"><div class="k">计划</div><div class="kv"><span class="l">来源</span><span>${s.origin==='Owner 追加'?`<span class="tag t-b">Owner 追加</span> ${esc(s.why||'')}`:esc(s.origin)}</span><span class="l">做什么</span><span>${esc(p.does)}</span>${p.can?`<span class="l">可用</span><span>${esc(p.can)} <span class="note">（来自约定授权）</span></span>`:''}<span class="l">交回</span><span>${esc(p.ret)}</span><span class="l">完成标准</span><span>${esc(p.done)}</span></div></div>
+ <div class="sec"><div class="k">执行 · ${s.runs.length} 次</div>${s.runs.length?s.runs.map(r=>`<div><b>第 ${r.n} 次</b> <span class="note">${esc(r.who)} · ${r.dur} · ${esc(r.res)}</span><div class="note" style="margin-top:4px">实际发出的委托</div><div class="quote">${esc(r.ask)}</div><ul class="tl">${r.tl.map(([tm,c,t])=>`<li><span class="tm">${tm}</span><span class="dot d-${c}"></span><span>${esc(t)}</span></li>`).join('')}</ul>${r.who.includes('会话')?'<button class="link" style="margin-top:4px">打开会话完整对话 ↗</button>':''}</div>`).join(''):`<span class="note">${s.id==='s0'?'约定由 Owner 起草，见约定文档。':'还没开始。'}</span>`}${s.id==='s0'?` <button class="link" onclick="openTab('agree')">打开约定</button>`:''}</div>
+ <div class="sec"><div class="k">产出</div>${(s.out||[]).filter(res).map(id=>`<span class="chip" onclick="openTab('${id}')">${res(id).ic} ${esc(res(id).t)}</span>`).join('')||'<span class="note">无</span>'}</div></div>`}
+function openStep(id){openTab('step:'+id)}
+
+/* ================== 底栏：流程 / 记录 ================== */
+function ptabsView(){const S2=S.steps,done=S2.filter(s=>s.st==='done').length;
+ $('ptabs').innerHTML=`<button class="${ptab==='flow'?'on':''}" onclick="ptab='flow';render()">流程</button><button class="${ptab==='log'?'on':''}" onclick="ptab='log';render()">记录</button><span class="r"><span class="legend"><span class="node todo" style="width:auto;padding:0 6px;display:inline-block;cursor:default">虚线</span>计划未开始 <span class="tag t-b">Owner 追加</span></span><button onclick="panelOpen=false;render()">✕</button></span>`}
+function lifeBar(){const L=['起草约定','你确认','执行','交付','完成'];
+ const done=S.steps.filter(s=>s.st==='done').length,T=S.steps.length;
+ return `<div class="life">${L.map((n,i)=>`<span class="s ${i<S.stage?'done':i===S.stage?'cur':''}">${i<S.stage?'✓ ':''}${n}</span>`).join('<span class="ar">→</span>')}<span class="sum">${done}/${T} 步完成 · 等你 ${S.wait} · <span class="note">${esc(S.status)}</span></span></div>`}
+function flow(){const phs=[...new Set(S.steps.map(s=>s.ph))];
+ const cols=S.steps.length;
+ let h=`<div class="lanes" style="grid-template-columns:120px repeat(${cols},162px)"><div></div>`;
+ phs.forEach(p=>{const n=S.steps.filter(s=>s.ph===p).length;h+=`<div class="ph" style="grid-column:span ${n}">${p}</div>`});
+ LANES.forEach(l=>{h+=`<div class="lh"><b>${l.name}</b><small>${l.sub}</small></div>`;
+  S.steps.forEach(s=>{h+=`<div class="cell ${s.lane===l.id?'':'track'}">${s.lane===l.id?node(s):''}</div>`})});
+ return lifeBar()+h+'</div>'}
+function node(s){const sel=active==='step:'+s.id;
+ return `<div class="node ${s.st} ${sel?'sel':''}" onclick="openStep('${s.id}')">${s.origin==='Owner 追加'?`<span class="add ${s.fresh?'new':''}">${s.fresh?'Owner 刚追加':'Owner 追加'}</span>`:''}<div class="t" title="${esc(s.t)}"><span class="note">#${s.n}</span> ${esc(s.t)}</div><div class="f">${stag(s.st)}<span>${esc(s.meta||'')}</span></div></div>`}
+function log(){const E={
+  draft:[['14:58','约定','Owner 起草约定 v1 和初步流程','you'],['14:58','等你','约定 v1 等你确认','you']],
+  run:[['15:02','约定','你确认约定 v1','you'],['15:20','约定','你确认约定 v2（加公开网页）','you'],['15:21','执行','派出步骤 1 · 会话 A','now'],['15:23','执行','派出步骤 2 · 会话 B','now'],['15:27','调整','Owner 追加步骤 3：步骤 2 的队列来自 cBioPortal','owner'],['15:29','调整','Owner 追加步骤 4：步骤 1 的示例是果蝇数据','owner'],['15:32','失败','步骤 5 网页请求被退回，列为未完成','now'],['15:35','执行','步骤 6 报告草稿完成','now'],['15:35','等你','步骤 7 写入被拒：文件被改过','you']],
+  adjust:[['15:20','约定','你确认约定 v2','you'],['15:32','失败','步骤 5 网页请求被退回','now'],['16:01','调整','Owner 追加步骤 5b（约定范围内，30 秒后派出）','owner'],['16:01','约定','Owner 写了约定修改稿 v3：加读本地 ~/Papers','you'],['16:01','等你','修改稿 v3 等你确认','you']]}[scen];
+ const F=['全部','等你','调整','约定','失败'];
+ return `<div class="filt">${F.map(f=>`<button class="${evFilter===f?'on':''}" onclick="evFilter='${f}';render()">${f}</button>`).join('')}</div><div class="evs">${E.filter(e=>evFilter==='全部'||e[1]===evFilter).map(([tm,k,t,tr])=>`<div class="e"><span class="tm">${tm}</span><span><span class="tag ${k==='等你'?'t-a':k==='失败'?'t-r':k==='调整'?'t-b':''}">${k}</span></span><span>${esc(t)}</span>${tier(tr)}</div>`).join('')}</div>`}
+
+/* ================== 右：事务官 ================== */
+function edit(what,pre){ctx=what;$('ctx').className='ctx on';$('ctx').innerHTML=`<span class="tag t-b">${esc(what)}</span><button class="link" onclick="clearCtx()">✕</button>`;$('ta').value=pre||'';$('ta').focus()}
+function clearCtx(){ctx=null;$('ctx').className='ctx';$('ta').value=''}
+function send(){const v=$('ta').value.trim();if(!v)return;S.msgs.push(['me',(ctx?'【'+ctx+'】\n':'')+v]);
+ if(/Papers/.test(v)&&scen!=='adjust'){clearCtx();return load('adjust')}
+ S.msgs.push(['o',ctx&&ctx.startsWith('约定')?'好，我写成约定修改稿给你确认。':'在约定范围内，我直接调整流程，底栏会标出来；超出范围我会写成修改稿。']);clearCtx();render()}
+function confirmDraft(){if(scen==='draft'){S.ver=1;S.draftVer=0;S.stage=2;S.steps[0].st='done';S.steps[0].meta='你刚确认';S.steps[0].t='写约定 v1';S.steps[1].st='run';S.steps[1].meta='会话 A 运行中';S.steps[2].st='run';S.steps[2].meta='会话 B 运行中';S.wait=0;S.status='执行中：步骤 1、2 同时进行';
+  S.msgs.push(['ev','你确认了约定 v1'],['ev','派出步骤 1 · 会话 A；步骤 2 · 会话 B']);active='step:s1';open=['agree','step:s1'];agreeView=1}
+ else if(scen==='adjust'){S.ver=3;S.draftVer=0;S.wait=0;S.status='约定 v3 生效；步骤 5 将按 v3 重试';S.steps.find(s=>s.id==='s5').st='todo';S.steps.find(s=>s.id==='s5').meta='按 v3 待重试';S.steps.find(s=>s.id==='s5').origin='约定 v3 修改';
+  R.push({id:'n3',type:'输入资料',ic:'📁',t:'~/Papers',badge:'v3 授权',body:'只读。'});S.msgs.push(['ev','你确认了约定 v3']);agreeView=3}
+ render()}
+function dropDraft(){S.draftVer=0;S.wait=0;S.status='保持约定 v2';S.msgs.push(['ev','修改稿 v3 已撤回']);agreeView=2;render()}
+function undoAdd(){S.steps=S.steps.filter(s=>s.id!=='s5b');S.msgs.push(['ev','你撤销了步骤 5b']);open=open.filter(x=>x!=='step:s5b');active=open[0]||null;render()}
+function chat(){$('msgs').innerHTML=S.msgs.map(([w,t,x,undo])=>w==='ev'?`<div class="ev">· <span>${esc(t)}${x?' <span class="note">— '+esc(x)+'</span>':''}</span>${undo&&step('s5b')?'<button onclick="undoAdd()">撤销</button>':''}</div>`:`<div class="m ${w==='me'?'me':''}"><div class="who">${w==='me'?'你':'Owner'}</div><div class="bd">${esc(t)}</div></div>`).join('');$('msgs').scrollTop=1e5;
+ const c=[];
+ if(scen==='draft'&&!S.ver)c.push(`<div class="card w-a"><div class="k">${tier('you')} 约定</div><b>约定 v1 草稿</b><small>确认后开始执行，并授权“直接做”的事。</small><button class="pri" onclick="confirmDraft()">确认约定，开始</button> <button onclick="openTab('agree')">看约定</button></div>`);
+ if(scen==='adjust'&&S.draftVer)c.push(`<div class="card w-a"><div class="k">${tier('you')} 约定修改稿</div><b>v3：加读本地 ~/Papers（只读）</b><small>扩大了授权。确认前按 v2 继续。</small><button class="pri" onclick="confirmDraft()">确认 v3</button> <button onclick="agreeView=3;showDiff=true;openTab('agree')">看改动</button> <button onclick="dropDraft()">不改</button></div>`);
+ if(scen==='run'&&step('s7').st==='wait')c.push(`<div class="card w-a"><div class="k">${tier('now')} 流程 · 步骤 7</div><b>报告已核对，但没写入</b><small>调研报告.md 被改过。先移走再重试，或另存为新文件。</small><button class="pri">重试写入</button> <button>另存为新文件</button> <button onclick="openStep('s7')">看这一步</button></div>`);
+ $('cards').innerHTML=c.join('');$('waitTag').textContent='等你 '+S.wait;$('waitTag').style.display=S.wait?'':'none'}
+
+/* ================== 状态栏 ================== */
+function sbar(){const d=S.steps.filter(s=>s.st==='done').length;
+ $('sb').innerHTML=`<span>◈ Owner 事务</span><span onclick="openTab('agree')">📜 ${S.ver?'约定 v'+S.ver:'约定 v1 草稿'}${S.draftVer&&S.ver?' · v'+S.draftVer+' 待确认':''}</span><span onclick="ptab='flow';panelOpen=true;render()">流程 ${d}/${S.steps.length}</span>${S.wait?`<span class="warn2" onclick="flash()">⚠ 等你 ${S.wait}</span>`:''}<span onclick="ptab='log';panelOpen=true;render()">记录</span><span class="sp" onclick="panelOpen=!panelOpen;render()">${panelOpen?'▾ 收起面板':'▴ 展开面板'}</span>`}
+function flash(){const c=document.querySelector('#cards .card');if(c){c.classList.remove('flash');void c.offsetWidth;c.classList.add('flash')}}
+
+function render(){$('demo').innerHTML=[['draft','① 起草待确认'],['run','② 执行中等你'],['adjust','③ 调整流程']].map(([k,n])=>`<button class="${scen===k?'on':''}" onclick="load('${k}')">${n}</button>`).join('');
+ tree();tabs();editor();$('panel').className='panel'+(panelOpen?'':' closed');ptabsView();$('pbody').innerHTML=ptab==='flow'?flow():log();chat();sbar();const n=document.querySelector('.node.sel')||document.querySelector('.node.wait,.node.fail,.node.run');if(n){const pb=$('pbody');pb.scrollLeft=Math.max(0,n.offsetLeft-pb.clientWidth/2)}}
+load('run');window.addEventListener('resize',()=>render());
 </script>
 </body>
 </html>
