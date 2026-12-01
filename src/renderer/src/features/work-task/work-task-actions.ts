@@ -1,4 +1,4 @@
-import { WORK_TASK_SUFFIX } from '@shared/work-task/work-task-file'
+import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -24,12 +24,15 @@ export function openWorkTaskTab(path: string, title?: string): void {
 }
 
 /** Opens the new-task form in the main area. Nothing is written until you press 开始 or 保存. */
-export function openNewWorkTaskForm(resources: WorkTaskDraftResource[] = []): void {
+export function openNewWorkTaskForm(
+  resources: WorkTaskDraftResource[] = [],
+  mode?: WorkTaskMode,
+): void {
   useTabStore.getState().openTab({
     type: 'work-task',
     title: '新建短工作',
     icon: '◎',
-    workTaskDraft: { resources },
+    workTaskDraft: { resources, ...(mode ? { mode } : {}) },
     forceNew: true,
   })
 }

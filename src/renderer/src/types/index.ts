@@ -186,6 +186,7 @@ export interface Tab {
   /** 新建短工作表单的初始资源（work-task Tab 尚未写出文件时）。 */
   workTaskDraft?: {
     resources: Array<{ path: string; access: 'read' | 'write' }>
+    mode?: import('@shared/work-task/work-task-file').WorkTaskMode
   }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string

@@ -24,6 +24,7 @@ interface GitExecutorOptions {
 interface ExecFileError extends Error {
   code?: string | number
   killed?: boolean
+  signal?: string | null
   stdout?: string | Buffer
   stderr?: string | Buffer
 }
@@ -115,7 +116,12 @@ export class GitExecutor {
             reject(new GitBackupError('GIT_NOT_FOUND', '未检测到 Git，请先安装 Git'))
             return
           }
-          const detail = (sanitizedStderr || sanitizedStdout || error.message).trim()
+          // A silent failure still says how Git ended; the command line itself adds nothing.
+          const detail = (
+            sanitizedStderr ||
+            sanitizedStdout ||
+            `Git 没有输出（退出码 ${execError.code ?? '未知'}${execError.signal ? `，信号 ${execError.signal}` : ''}）`
+          ).trim()
           reject(
             new GitBackupError(
               classifyGitFailure(detail),

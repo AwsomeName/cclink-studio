@@ -36,6 +36,12 @@ export interface WorkTaskRunPreparation {
 }
 
 const MAX_RECENT_RECORDS = 5
+
+/** What each mode's Agent is expected to do, in one line. */
+const MODE_GUIDANCE: Partial<Record<WorkTaskDocument['properties']['mode'], string>> = {
+  'board-check':
+    '- 板子检查：用 hardware_inspect_production_package（传只读资源目录的绝对路径）等只读工具检查生产资料，把结论和每个问题写进可写的检查报告；问题里写明位号（例如 C83），Studio 会在板上标出。',
+}
 const INTERRUPTED_REASON = '上一轮运行已中断（Studio 曾退出或运行没有正常结束）'
 
 function toPosix(path: string): string {
@@ -89,6 +95,7 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
               .join('；'),
         ]
       : []),
+    ...(MODE_GUIDANCE[properties.mode] ? [MODE_GUIDANCE[properties.mode]!] : []),
     '规则：只能修改可写资源，其他文件只读；命令行在短工作中不可用。改完直接结束本轮并简要说明改了什么，由用户在 Studio 中确认后提交。',
     '',
     '用户消息：',

@@ -201,7 +201,7 @@ export function createFileContextCommands(): Command[] {
       category: '文件',
       visible: (context) => {
         const target = fileTarget(context)
-        return Boolean(target && target.fileType !== 'directory' && !isWorkTaskPath(target.path))
+        return Boolean(target && !isWorkTaskPath(target.path))
       },
       action: (context) => {
         const target = requireFileTarget(context)
@@ -209,7 +209,16 @@ export function createFileContextCommands(): Command[] {
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
         if (!relative) throw new Error('只能对当前项目里的文件开始短工作')
-        openNewWorkTaskForm([{ path: relative, access: 'write' }])
+        // A folder is a board to check: read it, write only a report inside it.
+        if (target.fileType === 'directory')
+          openNewWorkTaskForm(
+            [
+              { path: relative, access: 'read' },
+              { path: `${relative}/检查报告.md`, access: 'write' },
+            ],
+            'board-check',
+          )
+        else openNewWorkTaskForm([{ path: relative, access: 'write' }])
       },
     },
     {

@@ -10,7 +10,12 @@ import type { Tab } from '../../types'
 import { openWorkTaskTab, startWorkTaskRun, type WorkTaskDraftResource } from './work-task-actions'
 
 /** Modes that work in this build; the rest are listed but not yet selectable. */
-const READY_MODES = new Set<WorkTaskMode>(['writing'])
+const READY_MODES = new Set<WorkTaskMode>(['writing', 'board-check'])
+
+const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
+  'board-check':
+    '检查这块板子的生产资料（Gerber、BOM、坐标、PCB），把结论和每个问题（写明位号）写进检查报告。',
+}
 
 /**
  * The new-task form shown in the main area (not a dialog). The task file is written only when you
@@ -18,14 +23,16 @@ const READY_MODES = new Set<WorkTaskMode>(['writing'])
  */
 export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   const initial = tab.workTaskDraft?.resources ?? []
+  const initialMode = tab.workTaskDraft?.mode ?? 'writing'
   const firstName =
     initial[0]?.path
       .split('/')
       .pop()
       ?.replace(/\.[^.]+$/, '') ?? ''
-  const [title, setTitle] = useState(firstName ? `整理${firstName}` : '')
-  const [mode, setMode] = useState<WorkTaskMode>('writing')
-  const [goal, setGoal] = useState('')
+  const verb = initialMode === 'board-check' ? '检查' : '整理'
+  const [title, setTitle] = useState(firstName ? `${verb}${firstName}` : '')
+  const [mode, setMode] = useState<WorkTaskMode>(initialMode)
+  const [goal, setGoal] = useState(DEFAULT_GOAL[initialMode] ?? '')
   const [doneWhen, setDoneWhen] = useState('')
   const [folder, setFolder] = useState('任务/短工作')
   const [resources, setResources] = useState<WorkTaskDraftResource[]>(

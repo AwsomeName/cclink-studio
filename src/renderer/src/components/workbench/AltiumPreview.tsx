@@ -6,12 +6,23 @@ import type {
 import { useTabStore } from '../../stores/tab-store'
 import './altium-preview.css'
 
+/** Optional component picking on a PCB (used by 板子检查 short work). */
+export interface AltiumBoardSelection {
+  selected: string | null
+  /** Designators to mark as problems. */
+  highlighted: string[]
+  /** Bump to center the selected component. */
+  focusKey: number
+  onSelect: (designator: string) => void
+}
+
 interface Props {
   result: AltiumPreviewResult
   onOpenExternal: () => void
+  board?: AltiumBoardSelection
 }
 
-export function AltiumPreview({ result, onOpenExternal }: Props): React.ReactElement {
+export function AltiumPreview({ result, onOpenExternal, board }: Props): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   if (result.kind === 'altium-project') {
     return (
@@ -55,15 +66,24 @@ export function AltiumPreview({ result, onOpenExternal }: Props): React.ReactEle
       </div>
     )
   }
-  return <AltiumDrawing key={result.path} initial={result} onOpenExternal={onOpenExternal} />
+  return (
+    <AltiumDrawing
+      key={result.path}
+      initial={result}
+      onOpenExternal={onOpenExternal}
+      board={board}
+    />
+  )
 }
 
 function AltiumDrawing({
   initial,
   onOpenExternal,
+  board,
 }: {
   initial: AltiumDrawingPreview
   onOpenExternal: () => void
+  board?: AltiumBoardSelection
 }): React.ReactElement {
   const [drawing, setDrawing] = useState(initial)
   const [selectedLayer, setSelectedLayer] = useState(initial.selectedLayer ?? '')
@@ -128,6 +148,25 @@ function AltiumDrawing({
     return () => element.removeEventListener('wheel', onWheel)
   }, [zoom])
   const fit = (): void => setView({ scale: 1, x: 0, y: 0 })
+
+  const geometry = drawing.board
+  const picking = board && geometry ? board : null
+  // Center the selected component when asked (e.g. you clicked a problem below).
+  useEffect(() => {
+    if (!picking?.selected || !geometry || !picking.focusKey) return
+    const target = geometry.components.find((item) => item.designator === picking.selected)
+    const element = stage.current
+    if (!target || !element) return
+    const { width, height } = element.getBoundingClientRect()
+    const fitScale = Math.min(width / geometry.width, height / geometry.height)
+    const scale = 3
+    setView({
+      scale,
+      x: -(target.x - geometry.width / 2) * fitScale * scale,
+      y: -(target.y - geometry.height / 2) * fitScale * scale,
+    })
+    // Only a new focus request moves the view.
+  }, [picking?.focusKey])
 
   return (
     <div
@@ -257,13 +296,55 @@ function AltiumDrawing({
             </button>
           </div>
         ) : (
-          <img
-            alt={`${initial.fileName} ${selectedLayer || '全部层'}只读图纸`}
-            draggable={false}
-            src={`data:image/svg+xml;base64,${drawing.content}`}
-            onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-          />
+          <>
+            <img
+              alt={`${initial.fileName} ${selectedLayer || '全部层'}只读图纸`}
+              draggable={false}
+              src={`data:image/svg+xml;base64,${drawing.content}`}
+              onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
+              style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+            />
+            {picking && geometry && (
+              <svg
+                className="altium-board-markers"
+                viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+                preserveAspectRatio="xMidYMid meet"
+                style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+                aria-label="器件位置"
+              >
+                {geometry.components.map((item) => {
+                  const r = Math.max(geometry.width, geometry.height) / 160
+                  const state =
+                    item.designator === picking.selected
+                      ? 'selected'
+                      : picking.highlighted.includes(item.designator)
+                        ? 'problem'
+                        : 'normal'
+                  return (
+                    <g
+                      key={item.designator}
+                      className={`altium-board-marker ${state}`}
+                      data-designator={item.designator}
+                      role="button"
+                      aria-label={`器件 ${item.designator}`}
+                      onPointerDown={(event) => {
+                        // Picking a component is not the start of a pan.
+                        event.stopPropagation()
+                        picking.onSelect(item.designator)
+                      }}
+                    >
+                      <circle cx={item.x} cy={item.y} r={r} />
+                      {state !== 'normal' && (
+                        <text x={item.x + r * 1.3} y={item.y - r * 1.3} fontSize={r * 2.4}>
+                          {item.designator}
+                        </text>
+                      )}
+                    </g>
+                  )
+                })}
+              </svg>
+            )}
+          </>
         )}
       </div>
       {drawing.warnings.length > 0 && (

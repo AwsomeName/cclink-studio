@@ -11,12 +11,15 @@ import { useToastStore } from '../../components/common/Toast'
 import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import type { Tab } from '../../types'
 import { NewWorkTaskForm } from './NewWorkTaskForm'
+import { BoardCheckResults, BoardTop, useBoardCheck } from './BoardCheck'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
 import './work-task.css'
 
 type BottomTab = 'progress' | 'details' | 'records' | 'source'
 const SPLIT_KEY = 'cclink-studio.work-task.split'
+/** The board view's subtab id in 板子检查 (not a resource path). */
+const BOARD_TAB = ':board'
 
 interface ResourceDiff {
   path: string
@@ -110,6 +113,12 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const status = properties?.status ?? null
   const resources = properties?.resources ?? []
   const writable = resources.filter((item) => item.access === 'write')
+  const isBoard = properties?.mode === 'board-check'
+  const check = useBoardCheck(
+    root,
+    resources.filter((item) => item.access === 'read').map((item) => item.path),
+    isBoard,
+  )
 
   // Entering the task shows its own conversation on the right (no new session just by looking).
   useEffect(() => {
@@ -119,8 +128,9 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   }, [path, properties?.id])
 
   useEffect(() => {
-    if (!resource && resources.length > 0) setResource(resources[0].path)
-  }, [resource, resources])
+    if (!resource && isBoard) setResource(BOARD_TAB)
+    else if (!resource && resources.length > 0) setResource(resources[0].path)
+  }, [resource, resources, isBoard])
 
   const loadDiffs = useCallback(async () => {
     if (!root || writable.length === 0) return setDiffs([])
@@ -374,6 +384,17 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         aria-label="资源"
       >
         <div className="work-task-subtabs" role="tablist" aria-label="资源">
+          {isBoard && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resource === BOARD_TAB}
+              className={resource === BOARD_TAB ? 'active' : ''}
+              onClick={() => setResource(BOARD_TAB)}
+            >
+              板子
+            </button>
+          )}
           {resources.map((item) => (
             <button
               type="button"
@@ -390,7 +411,9 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           ))}
         </div>
         <div className="work-task-top-body">
-          {!activeResource || !resourcePath ? (
+          {resource === BOARD_TAB ? (
+            <BoardTop check={check} />
+          ) : !activeResource || !resourcePath ? (
             <p className="work-task-empty">这件短工作还没有资源。在「详情」里添加。</p>
           ) : isMarkdownDocumentPath(resourcePath) ? (
             <MarkdownEditor
@@ -494,6 +517,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                     )
                   })}
                 </ol>
+                {isBoard && <BoardCheckResults check={check} />}
                 {diffs && diffs.length > 0 && (
                   <div className="work-task-diffs" aria-label="可写资源的改动">
                     <h3>可写资源的改动（与上次提交相比）</h3>

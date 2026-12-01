@@ -12,7 +12,9 @@ import {
   validateAltiumDocument,
 } from 'altiumts'
 import {
+  ALTIUM_MAX_BOARD_COMPONENTS,
   ALTIUM_MAX_FILE_BYTES,
+  type AltiumBoardComponent,
   type AltiumDrawingPreview,
   type AltiumRenderOptions,
 } from '../../shared/altium-preview'
@@ -98,6 +100,23 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
     }
   }
   if (pcb) preparePcbDimensionsForPreview(document, warnings)
+  // An explicit crop from the board outline keeps component positions and the image in the same
+  // coordinates (the same framing altiumts uses by default: outline plus 3.5% margin).
+  const outline = pcb ? document.boardGeometry.outline.bounds : undefined
+  const crop =
+    outline && outline.maxX > outline.minX && outline.maxY > outline.minY
+      ? (() => {
+          const width = outline.maxX - outline.minX
+          const height = outline.maxY - outline.minY
+          const margin = Math.max(width, height) * 0.035
+          return {
+            x: outline.minX - margin,
+            y: outline.minY - margin,
+            width: width + margin * 2,
+            height: height + margin * 2,
+          }
+        })()
+      : undefined
   const svg = schematic
     ? serializeAltiumSheetToSvg(document, {
         documentName: job.fileName,
@@ -108,6 +127,7 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
         layers: layer ? [layer] : undefined,
         title: job.fileName,
         showHidden: job.options?.altiumShowHidden,
+        ...(crop ? { viewBox: crop, margin: 0 } : {}),
       })
   if (Buffer.byteLength(svg) > 16 * 1024 * 1024)
     throw new Error('预览图超过 16 MB，请用专业软件查看')
@@ -124,6 +144,29 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
         { label: '过孔', value: document.getRecordsByKind('Via').length },
         { label: '网络', value: document.nets.length },
       ]
+  let board: AltiumDrawingPreview['board']
+  if (pcb && crop) {
+    const components: AltiumBoardComponent[] = []
+    for (const component of document.components) {
+      const position = component.position
+      const designator = component.designator?.trim()
+      if (!position || !designator) continue
+      if (components.length >= ALTIUM_MAX_BOARD_COMPONENTS) {
+        warnings.add(`元件超过 ${ALTIUM_MAX_BOARD_COMPONENTS} 个，只标出前面的部分`)
+        break
+      }
+      components.push({
+        designator: designator.slice(0, 64),
+        ...(component.comment ? { comment: component.comment.slice(0, 200) } : {}),
+        ...(component.footprint ? { footprint: component.footprint.slice(0, 200) } : {}),
+        side: component.side,
+        x: position.x - crop.x,
+        y: crop.y + crop.height - position.y,
+        rotation: component.rotation,
+      })
+    }
+    board = { width: crop.width, height: crop.height, components }
+  }
   return {
     kind: 'altium-drawing',
     documentKind: schematic ? 'schematic' : 'pcb',
@@ -135,5 +178,6 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
     showHidden: job.options?.altiumShowHidden ?? false,
     counts,
     warnings: [...warnings].slice(0, 30),
+    ...(board ? { board } : {}),
   }
 }
