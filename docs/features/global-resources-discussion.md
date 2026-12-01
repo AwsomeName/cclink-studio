@@ -1,6 +1,6 @@
 # 全局资源统筹讨论记录
 
-更新日期：2026-12-01。状态：前期讨论记录，未实现；已起草 [ADR 0036](../decisions/0036-global-resource-catalog-and-ai-exposure.md) 与 [ADR 0037](../decisions/0037-script-remote-elevation-confirmation.md)（proposed，待审阅）；不授权修改代码。
+更新日期：2026-12-01。状态：前期讨论记录，未实现；已起草 [ADR 0036](../decisions/0036-global-resource-catalog-and-ai-exposure.md) 与 [ADR 0037](../decisions/0037-script-remote-elevation-confirmation.md)（accepted，未实现）；不授权修改代码。
 
 ## 起因
 
