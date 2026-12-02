@@ -45,6 +45,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'scheduled-tasks': '定时任务',
   'short-work': '短工作',
   longterm: '长期任务',
+  owner: 'Owner 事务',
   settings: '设置',
 }
 

@@ -32,6 +32,7 @@ export type ActivityPanel =
   | 'scheduled-tasks'
   | 'short-work'
   | 'longterm'
+  | 'owner'
   | 'cclink'
 
 /** Workbench Tab 类型 */
@@ -64,6 +65,7 @@ export type TabType =
   | 'company-accounts'
   | 'company-workspace'
   | 'work-task'
+  | 'owner'
 
 export type ConversationSurface = 'assistant-panel' | 'workbench-tab'
 
@@ -191,6 +193,8 @@ export interface Tab {
     /** A new 长期任务 instead of a 短工作. */
     kind?: 'longterm'
   }
+  /** Owner 事务 Tab：一件事务一个 Tab；没有 affairId 时是 Owner 首页（新建、列表、设置）。 */
+  ownerAffair?: { affairId?: string; home?: 'list' | 'new' | 'settings' }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */

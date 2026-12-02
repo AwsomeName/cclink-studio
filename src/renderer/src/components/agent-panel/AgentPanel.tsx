@@ -78,6 +78,7 @@ import {
 } from './agent-panel-view'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
+import { agentPanelSurfaces } from './agent-panel-surfaces'
 import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
@@ -102,7 +103,19 @@ export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactEl
     )
   }
 
-  return <LocalAgentPanelController variant={variant} />
+  return <ClaimedLocalAgentPanel variant={variant} />
+}
+
+/** The local panel, unless a registered feature claims what the panel shows. */
+function ClaimedLocalAgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactElement {
+  // The registry is filled at module load and never shrinks, so the hook count is stable.
+  let render: ((standard: React.ReactElement) => React.ReactElement) | null = null
+  for (const surface of agentPanelSurfaces()) {
+    const claimed = surface.useClaim()
+    if (!render && claimed) render = claimed
+  }
+  const standard = <LocalAgentPanelController variant={variant} />
+  return render ? render(standard) : standard
 }
 
 function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React.ReactElement {

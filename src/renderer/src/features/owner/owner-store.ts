@@ -7,6 +7,8 @@ type State = {
   items: Affair[]
   error: string
   blocked: boolean
+  /** The affair directories have been read once (successfully or not). */
+  loaded: boolean
   save: (v: Affair) => boolean
   remove: (id: string) => void
 }
@@ -35,6 +37,7 @@ export const useOwners = create<State>((set, get) => {
   }
   return {
     ...load(),
+    loaded: false,
     save: (v) =>
       write([{ ...v, updated: Date.now() }, ...get().items.filter((a) => a.id !== v.id)]),
     remove: (id) => {
@@ -101,5 +104,7 @@ export async function loadDirectories() {
     if (errors.length) useOwners.setState({ error: errors.join('；') })
   } catch (e) {
     useOwners.setState({ error: '事务目录读取失败：' + String(e) })
+  } finally {
+    useOwners.setState({ loaded: true })
   }
 }

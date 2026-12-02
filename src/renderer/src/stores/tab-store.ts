@@ -274,6 +274,8 @@ interface OpenTabOptions {
   companyAccounts?: Tab['companyAccounts']
   /** 新建短工作表单的初始资源 */
   workTaskDraft?: Tab['workTaskDraft']
+  /** Owner 事务 Tab */
+  ownerAffair?: Tab['ownerAffair']
   /** 强制新建，跳过所有去重 */
   forceNew?: boolean
   /** 显式指定 Tab 归属；缺省使用当前工作空间。 */
@@ -399,6 +401,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     companyWorkspace,
     companyAccounts,
     workTaskDraft,
+    ownerAffair,
     forceNew,
     workspaceRef,
   }) => {
@@ -475,6 +478,20 @@ export const useTabStore = create<TabState>((set, get) => ({
                       companyAccounts: companyAccounts ?? tab.companyAccounts,
                     }
                   : tab,
+              ),
+              activeTabId: existing.id,
+            }
+        }
+        // One Tab per Owner affair, and one Owner home Tab whose view follows the latest request.
+        if (type === 'owner') {
+          const affairId = ownerAffair?.affairId
+          const existing = state.tabs.find(
+            (tab) => tab.type === 'owner' && tab.ownerAffair?.affairId === affairId,
+          )
+          if (existing)
+            return {
+              tabs: state.tabs.map((tab) =>
+                tab.id === existing.id ? { ...tab, title, ownerAffair } : tab,
               ),
               activeTabId: existing.id,
             }
@@ -679,6 +696,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         companyWorkspace,
         companyAccounts,
         ...(workTaskDraft ? { workTaskDraft } : {}),
+        ...(ownerAffair ? { ownerAffair } : {}),
       }
       return {
         tabs:

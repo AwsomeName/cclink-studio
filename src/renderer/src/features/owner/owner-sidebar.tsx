@@ -6,6 +6,7 @@ import type {
 } from '@shared/ipc/owner-source'
 import type { OwnerRoot } from '@shared/ipc/owner-preferences'
 import type { Affair } from './affair'
+import { affairTitle } from './owner-workbench'
 import { BOARD, ownerView, tabKey, useOwnerView } from './owner-view-store'
 
 function SourceFolder({
@@ -83,17 +84,18 @@ function SourceFolder({
   )
 }
 
-/** Fixed 208px Owner sidebar: the agreement, this affair's read-only directories, saved documents. */
-export function OwnerSidebar({
+/**
+ * One affair's children in Studio's Owner sidebar tree: the agreement, the affair's read-only
+ * directories and its saved documents. Any click inside also brings the affair's Tab forward.
+ */
+export function OwnerAffairChildren({
   a,
-  title,
-  back,
   notify,
+  focus,
 }: {
   a: Affair
-  title: string
-  back: () => void
   notify: (message: string) => void
+  focus: () => void
 }) {
   const view = useOwnerView((s) => ownerView(s, a.id))
   const { open: openTab, activate, closeSource } = useOwnerView.getState()
@@ -187,13 +189,7 @@ export function OwnerSidebar({
     )
   }
   return (
-    <nav className="own-side" aria-label="Owner 事务侧栏">
-      <button className="own-side-back" onClick={back}>
-        ‹ 我的事务
-      </button>
-      <b className="own-side-title" title={a.title}>
-        {title}
-      </b>
+    <div className="own-side own-side-embedded" onClickCapture={focus}>
       <button
         className={'own-side-item own-side-main' + (view.active === BOARD ? ' active' : '')}
         onClick={() => activate(a.id, BOARD)}
@@ -333,7 +329,7 @@ export function OwnerSidebar({
                     </span>
                   </dd>
                   <dt>只授权给</dt>
-                  <dd>{title}</dd>
+                  <dd>{affairTitle(a)}</dd>
                   <dt>方式</dt>
                   <dd>只读 · 可随时撤销</dd>
                 </dl>
@@ -366,6 +362,6 @@ export function OwnerSidebar({
           </div>
         </div>
       )}
-    </nav>
+    </div>
   )
 }

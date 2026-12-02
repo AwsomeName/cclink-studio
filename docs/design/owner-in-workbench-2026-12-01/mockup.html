@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner 接入工作台</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.ghost{background:none;border-color:var(--border)}
+.app{display:grid;grid-template-rows:38px minmax(0,1fr) 22px;height:100vh}
+/* top bar: the real Studio top bar, unchanged */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:13px;white-space:nowrap}
+.top .ws{padding:4px 12px;border-radius:5px;color:#aaa;display:flex;gap:6px;align-items:center}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:4px 12px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630}
+.top .own.on{background:#5a4520;color:#fff}
+.top .ic{color:#999;padding:4px 8px}
+/* demo switcher (not part of the design) */
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:30px;z-index:50;display:flex;gap:4px;align-items:center;font-size:11px;background:#1a1426ee;border:1px solid #5a4688;border-radius:6px;padding:5px 8px;box-shadow:0 6px 24px #0008}
+.demo b{color:#cdb8ff;font-weight:500;margin-right:4px}
+.demo button{font-size:11px;padding:2px 9px;background:#3a2d55;color:#e9ddff}
+.demo button.on{background:#7c5cc4;color:#fff}
+.main{display:grid;grid-template-columns:48px 270px minmax(0,1fr) 360px;min-height:0}
+.main.noagent{grid-template-columns:48px 270px minmax(0,1fr) 0}
+.main.noagent .agent{display:none}
+/* activity bar: Studio's own */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:48px;height:40px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:16px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span:hover{color:#ddd}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:7px;top:6px;font-size:9px;font-weight:500;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act hr{width:24px;border:0;border-top:1px solid #444;margin:6px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar: Studio's own sidebar showing the Owner tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:35px;display:flex;align-items:center;gap:2px;padding:0 6px 0 14px;font-size:11px;letter-spacing:.06em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1}
+.sh i{font-style:normal;color:#aaa;padding:2px 5px;border-radius:3px;cursor:pointer}
+.sh i:hover{background:#3a3d41}
+.filt{display:flex;gap:4px;padding:0 12px 6px;flex:none}
+.filt button{font-size:11px;padding:0 8px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+.tree{flex:1;overflow:auto;padding:2px 0 12px}
+.row{display:flex;align-items:center;gap:5px;min-height:24px;padding-right:8px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row.cur{background:#2a2d2e}
+.row .tw{width:14px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .ic{width:16px;text-align:center;flex:none;font-size:12px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:11px;color:var(--fg2);flex:none;padding-left:6px}
+.row .bd.w{color:var(--amber)}
+.row .bd.r{color:var(--blue)}
+.row.affair .nm{color:#e2e2e2}
+.row.sub{font-size:12.5px;color:#bbb}
+.row.hint{color:#777;font-size:11.5px;cursor:default}
+.row.hint:hover{background:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-m{background:#666}.d-o{background:none;border:1px solid #999}
+.sfoot{border-top:1px solid #1f1f1f;padding:6px 10px;font-size:11.5px;color:var(--fg2);display:flex;gap:10px;flex:none}
+.sfoot span{cursor:pointer}.sfoot span:hover{color:#ddd}
+/* center */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.wtabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;font-size:13px;color:#969696;border-right:1px solid #252526;cursor:pointer;max-width:260px;white-space:nowrap}
+.wtab .nm{overflow:hidden;text-overflow:ellipsis}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .x{opacity:.5;font-size:12px}
+.wtab .k{font-size:12px;color:var(--amber)}
+.inner{height:32px;display:flex;align-items:stretch;gap:0;padding:0 8px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12.5px}
+.inner span{display:flex;align-items:center;padding:0 10px;color:#999;cursor:pointer;border-bottom:2px solid transparent}
+.inner span.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;color:var(--fg2);font-size:12px}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:14px 26px 30px;max-width:880px}
+.page h1{font-size:17px;margin:0 0 6px;font-weight:600;color:#e7e7e7;line-height:1.45}
+.page h2{font-size:14px;margin:18px 0 6px;color:#e2e2e2}
+.page p{margin:4px 0}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#bbb;white-space:nowrap;line-height:18px;vertical-align:1px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-p{background:var(--purplebg);color:var(--purple)}
+.warn{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:10px 0;font-size:12.5px}
+.w-a{background:var(--amberbg);border:1px solid #6a5630}
+.w-b{background:var(--bluebg);border:1px solid #2c5577}
+.warn .r{margin-left:auto;display:flex;gap:6px;flex:none}
+.kv{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;font-size:13px}
+.kv .l{color:var(--fg2)}
+.quote{background:#252526;border-left:2px solid #3c6e9c;padding:6px 12px;font-size:13px;margin:6px 0}
+.cite{font-size:11px;padding:0 5px;border-radius:3px;background:var(--bluebg);color:#9cdcfe}
+/* bottom panel (still inside the Owner tab) */
+.panel{flex:none;height:230px;border-top:1px solid var(--border);display:flex;flex-direction:column}
+.ptabs{height:30px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none;font-size:11px}
+.ptabs>span{padding:6px 10px;letter-spacing:.05em;color:var(--fg2);border-bottom:1px solid transparent;cursor:pointer}
+.ptabs>span.on{color:#e7e7e7;border-bottom-color:#e7e7e7}
+.ptabs .life{margin-left:14px;display:flex;gap:5px;align-items:center;color:var(--fg2)}
+.ptabs .life .s{padding:0 7px;border-radius:9px;border:1px solid var(--border)}
+.ptabs .life .s.done{color:var(--green);border-color:#2f5a3a}
+.ptabs .life .s.cur{color:#fff;background:var(--accent);border-color:var(--accent)}
+.ptabs .r{margin-left:auto;color:var(--fg2)}
+.pbody{flex:1;overflow:auto;padding:4px 14px 10px;min-height:0}
+.lanes{display:grid;grid-template-columns:90px repeat(5,176px);min-width:max-content}
+.lanes .lh{padding:6px 10px 6px 0;font-size:12px;border-top:1px solid #2b2b2b;display:flex;flex-direction:column;justify-content:center}
+.lanes .lh b{color:#ddd}.lanes .lh small{color:var(--fg2);font-size:11px}
+.lanes .cell{border-top:1px solid #2b2b2b;padding:5px}
+.node{border:1px solid #4a4d52;border-radius:5px;background:#252526;padding:3px 8px;font-size:12px;line-height:1.4;width:166px;cursor:pointer}
+.node .t{color:#e2e2e2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .f{font-size:10.5px;color:var(--fg2)}
+.node.done{border-left:3px solid var(--green)}
+.node.run{border-color:var(--blue);box-shadow:0 0 0 1px #1d4a6b}
+.node.wait{border-color:#b08a42;background:#2c2618}
+.node.todo{border-style:dashed;background:#1e1e1e}
+.node.sel{outline:2px solid var(--accent);outline-offset:1px}
+/* Agent panel: Studio's own panel, Owner only supplies the conversation body */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0;position:relative}
+.ah{height:35px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.ah i{font-style:normal;color:#999;padding:2px 5px;border-radius:3px;cursor:pointer}
+.ah i:hover{background:#3a3d41}
+.bind{padding:7px 12px 8px;border-bottom:1px solid #1f1f1f;flex:none;background:#2a2620}
+.bind .k{font-size:11px;color:var(--amber);display:flex;align-items:center;gap:6px}
+.bind .k .r{margin-left:auto;color:var(--fg2);cursor:pointer}
+.sess{display:flex;gap:4px;margin:6px 0 4px;flex-wrap:wrap}
+.sess span{font-size:11.5px;padding:1px 8px;border-radius:10px;border:1px solid var(--border);cursor:pointer;display:flex;gap:4px;align-items:center}
+.sess span.on{background:#04395e;border-color:var(--accent);color:#fff}
+.scope{font-size:11px;color:var(--fg2)}
+.view{display:flex;gap:0;margin-top:6px;font-size:11px}
+.view span{padding:1px 9px;border:1px solid var(--border);cursor:pointer;color:var(--fg2)}
+.view span:first-child{border-radius:3px 0 0 3px}.view span:last-child{border-radius:0 3px 3px 0;border-left:0}
+.view span.on{background:#3a3d41;color:#fff}
+.msgs{flex:1;overflow:auto;padding:12px}
+.m{margin:0 0 12px}
+.m .who{font-size:11px;color:var(--fg2);margin-bottom:2px}
+.m .bd{background:#2d2d30;border-radius:6px;padding:6px 10px;white-space:pre-wrap}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:88%}
+.ev{font-size:11.5px;color:var(--fg2);margin:0 0 10px;padding-left:8px;border-left:2px solid #444}
+.raw{font:11.5px/1.55 ui-monospace,Menlo,monospace;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 8px;white-space:pre-wrap;color:#bdbdbd;margin:0 0 10px}
+.raw .h{color:#888;font-family:-apple-system,'PingFang SC',sans-serif;font-size:11px;margin-bottom:2px;display:block}
+.tool{font-size:12px;border:1px solid #3a3d41;border-radius:4px;padding:4px 8px;margin:0 0 8px;background:#1f1f1f}
+.tool b{font-weight:500;color:#9cdcfe}
+.tool small{display:block;color:var(--fg2)}
+.card{margin:0 12px 8px;border-radius:5px;padding:8px 10px;font-size:12.5px;background:var(--amberbg);border:1px solid #6a5630}
+.card .k{font-size:11px;color:var(--fg2);display:flex;gap:6px;align-items:center}
+.card b{display:block;margin:2px 0}
+.card small{display:block;color:#bbb;margin-bottom:6px}
+.tier{font-size:11px;border-radius:3px;padding:0 6px;line-height:18px;background:var(--amberbg);color:var(--amber);border:1px solid #6a5630}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:52px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:6px 8px;font:inherit;resize:none}
+.inp .row2{display:flex;align-items:center;margin-top:6px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:12px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 8px}
+.sb .sp{margin-left:auto}
+/* callouts explaining the design */
+.co{position:absolute;z-index:30;background:#ffd84d;color:#1a1a1a;font-size:12px;font-weight:600;border-radius:5px;padding:4px 9px;box-shadow:0 3px 12px #0007;max-width:300px;line-height:1.45;pointer-events:none}
+.co .n{display:inline-flex;width:17px;height:17px;border-radius:50%;background:#1a1a1a;color:#ffd84d;align-items:center;justify-content:center;font-size:11px;margin-right:5px}
+.inner span,.ptabs span,.demo button,.wtab{white-space:nowrap;flex:none}
+.ptabs,.inner{overflow:hidden}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top">
+  <span class="ic">▣</span>
+  <span class="ws on" id="wsMine">▢ 我的空间</span><span class="ws">▢ 我的公司</span><span class="ws">⊞ air-app</span><span class="ws">⊞ 研发日记</span><span class="ws">⊞ 桌面机器人</span><span class="ws" style="color:#888">＋ 新建 / 打开</span>
+  <span class="sp"></span>
+  <span class="ic">⚙ Studio 设置</span>
+  <span class="own on" id="ownBtn">◈ Owner · 1 等你</span>
+  <span class="ic">⊕</span><span class="ic">☰</span><span class="ic" id="agentToggle" style="cursor:pointer">▥</span>
+ </header>
+ <div class="main" id="main">
+  <nav class="act" id="act"></nav>
+  <aside class="side" id="side"></aside>
+  <section class="center" id="center"></section>
+  <aside class="agent" id="agent"></aside>
+ </div>
+ <footer class="sb" id="sb"></footer>
+</div>
+<div class="demo" id="demo"></div>
+<div id="calls"></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- data ---------- */
+const AFFAIRS=[
+ {id:'thca',title:'XXX 在甲状腺乳头状癌中的表达及其与 SII 相关性',dot:'d-a',st:'等你 · 写入被拒',stc:'w',ver:2,flow:'7/8',phase:3,
+  files:{'资料/':13,'交付物/':['调研报告.md','调研报告（有缺口版）.md']},grants:['~/Papers（只读）'],web:'0/20',rt:'Codex',
+  sessions:[['main','Owner'],['a','执行 A'],['b','执行 B']]},
+ {id:'chip',title:'开源芯片项目调研',dot:'d-b',st:'执行中 · 步骤 3',stc:'r',ver:1,flow:'2/5',phase:2,
+  files:{'资料/':4,'交付物/':[]},grants:[],web:'3/20',rt:'Claude Code',sessions:[['main','Owner'],['a','执行 A']]},
+ {id:'robot',title:'桌面机器人竞品梳理',dot:'d-o',st:'约定 v1 草稿 · 等你确认',stc:'w',ver:0,flow:'0/4',phase:1,
+  files:{'资料/':0,'交付物/':[]},grants:[],web:'0/20',rt:'Codex',sessions:[['main','Owner']]},
+ {id:'done1',title:'Electron 43 升级影响评估',dot:'d-g',st:'已交付',stc:'',ver:1,flow:'5/5',phase:5,files:{'资料/':6,'交付物/':['评估.md']},grants:[],web:'—',rt:'Codex',sessions:[['main','Owner'],['a','执行 A']],done:true}];
+
+const S={scene:'run',affair:'thca',session:'main',view:'tidy',filter:'open',expanded:{thca:true},panel:'owner',agent:true,inner:'report',calls:true};
+
+const SCENES=[
+ ['run','① 执行中：三栏各归其位'],
+ ['switch','② 侧栏点另一件事务'],
+ ['worker','③ 右侧切到执行 A'],
+ ['raw','④ Owner 原始会话'],
+ ['files','⑤ 图标条临时换到「文件」'],
+ ['noagent','⑥ 收起 Agent 面板']];
+
+function setScene(k){
+ Object.assign(S,{scene:k,affair:'thca',session:'main',view:'tidy',panel:'owner',agent:true,inner:'report'});
+ if(k==='switch'){S.affair='robot';S.inner='agreement';S.expanded.robot=true}
+ if(k==='worker')S.session='a';
+ if(k==='raw')S.view='raw';
+ if(k==='files')S.panel='files';
+ if(k==='noagent')S.agent=false;
+ render();
+}
+const A=()=>AFFAIRS.find(a=>a.id===S.affair);
+
+/* ---------- activity bar (Studio) ---------- */
+function act(){
+ const it=(k,ic,t,n)=>`<span class="${S.panel===k?'on':''}" title="${t}" onclick="S.panel='${k}';render()">${ic}${n?`<b class="n">${n}</b>`:''}</span>`;
+ $('act').innerHTML=it('home','⌂','空间首页')+it('files','▤','文件')+it('conv','☰','会话')+'<hr>'+it('short','◇','短工作')+it('long','◎','长期任务')+it('owner','◈','Owner 事务',1)+'<hr>'+it('tools','⚒','常用工具')+`<span class="bot">⚙</span>`;
+}
+
+/* ---------- sidebar (Studio) ---------- */
+function side(){
+ if(S.panel==='files'){
+  $('side').innerHTML=`<div class="sh"><b>文件 · 我的空间</b><i>＋</i><i>⊞</i><i>↻</i></div><div class="tree">
+  ${[['▾','▢','我的空间',0],['▾','▢','Owner 事务',1],['▸','▢','“基于生物信息学探讨XXX…”',2,'sel'],['▸','▢','开源芯片项目调研',2],['▸','▢','桌面机器人竞品梳理',2],['▸','▢','日记',1],['▸','▢','心理',1],['','▤','README.md',1]].map(([tw,ic,nm,d,c])=>`<div class="row ${c||''}" style="padding-left:${8+d*14}px"><span class="tw">${tw}</span><span class="ic">${ic}</span><span class="nm">${nm}</span></div>`).join('')}
+  <div class="row hint" style="padding:8px 14px;white-space:normal">中间仍是这件事务，右侧仍是它的会话；再点图标条上的 ◈ 回到事务树。</div></div>`;
+  return;
+ }
+ if(S.panel!=='owner'){ $('side').innerHTML=`<div class="sh"><b>${{home:'空间首页',conv:'会话',short:'短工作',long:'长期任务',tools:'常用工具'}[S.panel]}</b></div><div class="tree"><div class="row hint" style="padding:8px 14px;white-space:normal">（原有侧栏内容）</div></div>`;return}
+ const list=AFFAIRS.filter(a=>S.filter==='all'||(S.filter==='wait'?a.stc==='w':!a.done));
+ let h=`<div class="sh"><b>OWNER 事务</b><i title="新建事务">＋</i><i title="刷新">↻</i><i title="全部折叠">⊟</i><i title="Owner 设置">⋯</i></div>
+ <div class="filt">${[['open','进行中'],['wait','等你'],['all','全部']].map(([k,t])=>`<button class="${S.filter===k?'on':''}" onclick="S.filter='${k}';render()">${t}</button>`).join('')}</div><div class="tree">`;
+ for(const a of list){
+  const open=!!S.expanded[a.id],sel=a.id===S.affair;
+  h+=`<div class="row affair ${sel&&S.inner!=='agreement'&&S.inner!=='report'?'sel':sel?'cur':''}" style="padding-left:6px" onclick="pick('${a.id}')"><span class="tw" onclick="event.stopPropagation();S.expanded['${a.id}']=!S.expanded['${a.id}'];render()">${open?'▾':'▸'}</span><span class="dot ${a.dot}"></span><span class="nm" title="${esc(a.title)}">${esc(a.title)}</span></div>
+  <div class="row hint" style="padding-left:42px;min-height:18px;margin-top:-4px"><span class="bd ${a.stc}" style="margin-left:0;padding-left:0">${a.st}</span></div>`;
+  if(open){
+   const sub=(ic,nm,bd,key,d=1)=>`<div class="row sub ${sel&&S.inner===key?'sel':''}" style="padding-left:${22+d*14}px" onclick="pick('${a.id}','${key||''}')"><span class="tw"></span><span class="ic">${ic}</span><span class="nm">${nm}</span>${bd?`<span class="bd">${bd}</span>`:''}</div>`;
+   h+=sub('§','约定',a.ver?'v'+a.ver:'草稿','agreement');
+   h+=sub('▦','流程',a.flow,'flow');
+   h+=sub('▸','资料/',a.files['资料/']||'','');
+   h+=sub('▾','交付物/',a.files['交付物/'].length||'','');
+   a.files['交付物/'].forEach((f,i)=>h+=sub('▤',f,'',i===0?'report':'',2));
+   h+=`<div class="row sub" style="padding-left:36px"><span class="tw"></span><span class="ic">▱</span><span class="nm">可读目录</span><span class="bd">${a.grants.length}</span></div>`;
+   a.grants.forEach(g=>h+=`<div class="row sub" style="padding-left:50px"><span class="tw"></span><span class="ic">▢</span><span class="nm">${g}</span><span class="bd" title="撤销只读授权">×</span></div>`);
+   h+=`<div class="row sub" style="padding-left:50px;color:var(--blue)"><span class="tw"></span><span class="ic">＋</span><span class="nm">配置参考目录…</span></div>`;
+  }
+ }
+ h+=`</div><div class="sfoot"><span>▱ 常用目录</span><span>⚙ Owner 设置</span></div>`;
+ $('side').innerHTML=h;
+}
+function pick(id,key){S.affair=id;S.expanded[id]=true;S.session='main';S.view='tidy';S.inner=key||(id==='robot'?'agreement':'report');render()}
+
+/* ---------- center: workbench tabs + the Owner affair tab ---------- */
+function center(){
+ const a=A();
+ const tabs=[['thca','◈','“基于生物信息学探讨XXX…”',true],['chip','◈','开源芯片项目调研'],['md','▤','研发日记 2026-12-01.md'],['robot','◈','桌面机器人竞品梳理']].filter(t=>t[0]!=='robot'||S.affair==='robot');
+ let h=`<div class="wtabs">${tabs.map(([id,ic,nm,w])=>`<div class="wtab ${id===S.affair?'on':''}" onclick="${AFFAIRS.some(x=>x.id===id)?`pick('${id}')`:''}"><span>${ic}</span><span class="nm">${nm}</span>${w||id==='robot'?'<span class="k">●</span>':''}<span class="x">×</span></div>`).join('')}</div>`;
+ const inner=a.id==='robot'?[['agreement','§ 约定 v1 草稿']]:[['agreement','§ 约定 v'+a.ver],['report','调研报告.md'],['flow','步骤 7 详情']];
+ h+=`<div class="inner">${inner.map(([k,t])=>`<span class="${S.inner===k?'on':''}" onclick="S.inner='${k}';render()">${t}</span>`).join('')}<span class="r">⧉ 复制 Owner 诊断</span></div>`;
+ h+=`<div class="editor">${page(a)}</div>`;
+ h+=panel(a);
+ $('center').innerHTML=h;
+}
+function page(a){
+ if(a.id==='robot')return `<div class="page"><div class="warn w-a">约定 v1 草稿 · 确认后才会开始执行<span class="r"><span class="tier">✓ 需你确认</span></span></div>
+ <h1>桌面机器人竞品梳理</h1><div class="kv"><span class="l">目标</span><span>梳理 5 款在售桌面机器人的硬件方案、交互方式和价格</span><span class="l">交付物</span><span>竞品对比表 · 每项附出处</span><span class="l">来源</span><span>公开网页（最多 20 次）· GitHub</span><span class="l">分工</span><span>统筹 Codex · 检索取证 Codex</span></div>
+ <h2>授权</h2><p><span class="tag t-g">直接做</span> 查公开网页、写事务目录　<span class="tag t-a">先问我</span> 读约定外本地文件　<span class="tag">不做</span> 对外发布或发送</p></div>`;
+ if(S.inner==='agreement')return `<div class="page"><h1>§ 约定 v2 <span class="tag t-g">生效中</span></h1><div class="kv"><span class="l">目标</span><span>先用零基础能懂的话讲清题目在问什么，再推荐论文和项目，最后判断可行性</span><span class="l">交付物</span><span>零基础短文 · 数据与路线 · 可行性判断 · （可选）SII 核实</span><span class="l">来源</span><span>GitHub · 公开网页 · ~/Papers（只读）</span></div></div>`;
+ if(S.inner==='flow')return `<div class="page"><h1>流程 › 第 7 步 · Studio</h1><div class="warn w-a">调研报告.md 在 Studio 上次写入后被改过，为避免覆盖没有写入。<span class="r"><button class="pri">载入目录版本</button><button>覆盖写入</button></span></div><p style="color:var(--fg2)">按钮在这一步旁边；右侧会话只用文字说明。</p></div>`;
+ return `<div class="page"><h1>调研报告（零基础版）</h1>
+ <div class="warn w-b">已交付 · 有缺口：SII 算法核实未完成（联网服务未就绪）。<span class="r"><button>扩大来源补齐</button></span></div>
+ <h2>一、这个题目在问什么</h2><p>从很多基因里挑出 XXX，看它在甲状腺乳头状癌组织里是不是更活跃；再看它的活跃程度，是否和病情、以及血常规算出来的炎症指标 SII 有关。</p>
+ <h2>二、要用到哪些公开数据</h2><p>TCGA 甲状腺癌队列（THCA）同时有基因表达和临床分期 <span class="cite">[3]</span>；cBioPortal 可以直接浏览这些数据 <span class="cite">[5]</span>。</p>
+ <div class="quote">between-lane normalization procedures to adjust for distributional differences between lanes (e.g., sequencing depth)</div>
+ <h2>三、分析路线</h2><p>差异表达 → 分期比较 → 生存分析 → 与 SII 做相关 <span class="cite">[1]</span><span class="cite">[7]</span></p></div>`;
+}
+function panel(a){
+ const ph=['起草约定','你确认','执行','交付','完成'];
+ const life=ph.map((p,i)=>`<span class="s ${i<a.phase-1?'done':i===a.phase-1?'cur':''}">${p}</span>`).join('<span style="color:#555">›</span>');
+ const robot=a.id==='robot';
+ const lanes=robot?[['Owner','Codex',[['写约定 v1','草稿 · 等你确认','wait'],null,null,['核对证据并写报告','','todo'],null]],['执行 A','Codex',[null,['找 5 款在售产品','确认后派出','todo'],null,null,null]],['Studio','核验',[null,null,null,null,['核对引用并写入','','todo']]]]
+  :[['Owner','Codex',[['写约定 v2','你 15:20 确认','done'],null,null,['核对证据并写报告','引用 11 条','done'],null]],['执行 A','Codex',[null,['找差异表达分析示例','1 次 · 2分14秒','done'],['定位 THCA 用法','Owner 追加','done'],null,null]],['执行 B','Codex',[null,['找对应的公开队列','1 次 · 3分02秒','done'],['说明数据平台用途','Owner 追加','done'],null,null]],['Studio','核验',[null,null,null,null,['核对引用并写入','写入被拒 · 等你','wait sel']]]];
+ return `<div class="panel"><div class="ptabs"><span class="on">流程</span><span>记录 · ${robot?2:60}</span><span class="life">${life}</span><span class="r">⌄</span></div><div class="pbody"><div class="lanes">
+ ${lanes.map(([n,s,cells])=>`<div class="lh"><b>${n}</b><small>${s}</small></div>${cells.map(c=>`<div class="cell">${c?`<div class="node ${c[2]}" onclick="S.inner='flow';render()"><div class="t">${c[0]}</div><div class="f">${c[1]}</div></div>`:''}</div>`).join('')}`).join('')}
+ </div></div></div>`;
+}
+
+/* ---------- Agent panel (Studio) ---------- */
+function agent(){
+ const a=A(),s=a.sessions.find(x=>x[0]===S.session)||a.sessions[0];
+ const isOwner=s[0]==='main';
+ let h=`<div class="ah"><b>${s[1]} · ${esc(a.title)}</b><i title="新建会话">⊕</i><i title="会话列表">☰</i><i title="收起" onclick="S.agent=false;render()">⟩</i></div>
+ <div class="bind"><div class="k">◈ 这件事务的会话<span class="r" onclick="S.panel='owner';render()">在侧栏定位</span></div>
+ <div class="sess">${a.sessions.map(([k,n])=>`<span class="${k===s[0]?'on':''}" onclick="S.session='${k}';S.view='tidy';render()">${k==='main'?'◈ ':''}${n}${k==='main'&&a.stc==='w'?' <em style="font-style:normal;color:var(--amber)">●</em>':''}</span>`).join('')}</div>
+ <div class="scope">${isOwner?`统筹 · ${a.rt} · 可读目录 ${a.grants.length} · 联网 ${a.web} · 你说的话会写进事务文件`:`检索取证 · Codex · 只读本事务约定的来源 · 由 Owner 派出`}</div>
+ ${isOwner?`<div class="view"><span class="${S.view==='tidy'?'on':''}" onclick="S.view='tidy';render()">对话</span><span class="${S.view==='raw'?'on':''}" onclick="S.view='raw';render()">原始会话</span></div>`:''}</div>`;
+ h+=`<div class="msgs">${isOwner?(S.view==='raw'?rawOwner():tidy(a)):worker()}</div>`;
+ if(isOwner&&S.view==='tidy')h+=cards(a);
+ h+=`<div class="inp"><textarea placeholder="${isOwner?(a.id==='robot'?'调整对象、比较维度或交付形式…':'问 Owner 进展，或告诉它怎么改…'):'执行会话由 Owner 派工，这里只读'}" ${isOwner?'':'disabled'}></textarea><div class="row2">${isOwner?'发给 Owner · 走事务流程':'要改执行，请切回 Owner 会话'}<button class="pri" ${isOwner?'':'disabled'}>发送</button></div></div>`;
+ $('agent').innerHTML=h;
+}
+function tidy(a){
+ if(a.id==='robot')return `<div class="m me"><div class="who">你</div><div class="bd">帮我梳理一下在售的桌面机器人竞品</div></div><div class="m"><div class="who">Owner</div><div class="bd">我拟了约定 v1：查 5 款在售产品的硬件、交互和价格，交付对比表。请看中间的约定，确认后开始。</div></div>`;
+ return `<div class="m me"><div class="who">你</div><div class="bd">我有点儿看不懂，你这个给我交付的是什么？不是让你先给我科普吗？</div></div>
+ <div class="m"><div class="who">Owner</div><div class="bd">改后你会先收到一篇零基础中文短文，读完就能用自己的话说清这个题目在问什么。论文和项目放在后面。请确认这个交付顺序。</div></div>
+ <div class="ev">你确认了约定 v2</div><div class="ev">Owner 追加 2 步 · 已派出</div>
+ <div class="m"><div class="who">Owner</div><div class="bd">报告已放在中间。已核对 10 条引文；SII 部分因联网未就绪列为缺口。</div></div>
+ <div class="m me"><div class="who">你</div><div class="bd">你能否直接回答我，我应该如何从零开始研究这个方向？</div></div>
+ <div class="ev">已转给执行流程 · 等 Owner 下一次判断时处理</div>`;
+}
+function cards(a){
+ if(a.id==='robot')return `<div class="card"><div class="k"><span class="tier">✓ 需你确认</span></div><b>确认约定，开始</b><small>直接做 2 项 · 先问我 1 项 · 不做 1 项。确认即授权。</small><button class="pri">确认约定，开始</button></div>`;
+ return `<div class="card"><div class="k"><span class="tier">等你处理</span>步骤 7</div><b>报告写入被拒：文件被改过</b><small>按钮在中间第 7 步旁边。</small><button onclick="S.inner='flow';render()">去第 7 步</button></div>`;
+}
+function rawOwner(){
+ return `<div class="raw"><span class="h">Studio → Owner · 15:33:08</span>{"ticket":"9f2c…","phase":"report","agreement":{"version":2,…},"evidence":[{"step":1,"docs":3},…],"instruction":"按约定 v2 的顺序写报告。只输出 JSON 对象…"}</div>
+ <div class="raw"><span class="h">Owner → Studio · 15:35:30</span>{"ticket":"9f2c…","reply":"报告已放在中间…","report":{"conclusion":"…","items":[11]},"gaps":[{"text":"SII 算法核实","required":false}]}</div>
+ <div class="ev">原始会话只供查问题；平时看「对话」即可。这里不能发消息。</div>`;
+}
+function worker(){
+ return `<div class="m me"><div class="who">Owner 派出 · 15:21:04</div><div class="bd">找到一份实际展示基因差异表达分析的官方示例，核对示例癌种、两组样本、筛选条件。只用约定的来源。</div></div>
+ <div class="tool"><b>github_read</b> DESeq2 · vignettes/DESeq2.Rmd<small>读取 412 行 · 15:21:30</small></div>
+ <div class="tool"><b>github_read</b> TCGAbiolinks · R/analysis.R<small>读取 188 行 · 15:22:41</small></div>
+ <div class="m"><div class="who">执行 A · Codex</div><div class="bd">交回 3 份资料：示例癌种为果蝇细胞系，两组样本是处理组 / 对照组，筛选条件 padj &lt; 0.1。各附原文行号。</div></div>
+ <div class="ev">Owner 核对：满足 · 15:23:40</div>`;
+}
+
+/* ---------- status bar & callouts ---------- */
+function status(){
+ const a=A();
+ $('sb').innerHTML=`<span>☰ 进行中的工作 · 2 个会话</span><span>本地 · 我的空间</span><span>◈ Owner · ${esc(a.title.slice(0,12))}… · 约定 ${a.ver?'v'+a.ver:'草稿'} · 流程 ${a.flow}</span><span class="sp"></span><span>CCLink Studio 开源版 v0.2.47</span>`;
+}
+const CALLS={
+ run:[[56,.62,1,'图标条和侧栏是 Studio 自己的；Owner 只提供侧栏里的「事务树」'],[340,.5,2,'中间是一个普通工作台 Tab，可以和文件、网页 Tab 并排'],[null,.3,3,'右侧是 Studio 的 Agent 面板；Owner 只提供会话内容和卡片']],
+ switch:[[56,.62,1,'在侧栏点另一件事务：中间 Tab 和右侧会话一起换，不用回首页']],
+ worker:[[null,.42,1,'执行会话是普通 Agent 会话，原样显示工具调用，只读']],
+ raw:[[null,.5,1,'Owner 主会话是 JSON 协议；默认显示整理后的对话，原始内容放在开关后面']],
+ files:[[56,.5,1,'点图标条「文件」，侧栏临时换成文件树；中间和右侧不动']],
+ noagent:[[null,.12,1,'Agent 面板收起后 Owner 页照常可用；右上角按钮可再展开']]};
+function calls(){
+ const W=innerWidth;
+ $('calls').innerHTML=(S.calls?CALLS[S.scene]||[]:[]).map(([x,y,n,t])=>`<div class="co" style="left:${x===null?W-(S.agent?350:330):x}px;top:${Math.round(y*innerHeight)}px"><span class="n">${n}</span>${t}</div>`).join('');
+}
+function demo(){
+ $('demo').innerHTML='<b>演示</b>'+SCENES.map(([k,t])=>`<button class="${S.scene===k?'on':''}" onclick="setScene('${k}')">${t}</button>`).join('')+`<button onclick="S.calls=!S.calls;render()">${S.calls?'隐藏标注':'显示标注'}</button>`;
+}
+function render(){
+ $('main').className='main'+(S.agent?'':' noagent');
+ act();side();center();if(S.agent)agent();status();demo();calls();
+}
+$('agentToggle').onclick=()=>{S.agent=!S.agent;render()};
+addEventListener('resize',calls);
+const q=new URLSearchParams(location.search).get('s');
+setScene(q&&SCENES.some(s=>s[0]===q)?q:'run');
+</script>
+</body>
+</html>

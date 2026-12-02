@@ -8,7 +8,14 @@ import { brief, next, verify, type Affair } from './affair'
 import { dispatch, ensureSession, reconcile, session } from './owner-agent'
 import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
-import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
+import type { Tab } from '../../types'
+import {
+  openOwner,
+  openOwnerAffair,
+  openOwnerHome,
+  showOwnerConversation,
+  type OwnerHomeView,
+} from './owner-workbench'
 import './owner.css'
 
 function Inspector({ a, back }: { a: Affair; back: () => void }) {
@@ -296,7 +303,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
     </>
   )
 }
-export function OwnerEntry({ open, toggle }: { open: boolean; toggle: () => void }) {
+export function OwnerEntry() {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const showCount = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount ?? true)
   const load = useOwnerPrefs((s) => s.load)
@@ -307,30 +314,22 @@ export function OwnerEntry({ open, toggle }: { open: boolean; toggle: () => void
   return (
     <button
       className="app-topbar-open-project"
-      onClick={toggle}
-      aria-expanded={open}
-      aria-controls="owner-board"
+      onClick={() => void openOwner()}
+      title="在我的空间打开 Owner 事务"
     >
       ◈ Owner{showCount && count ? ' · ' + count + ' 等你' : ''}
     </button>
   )
 }
-export function OwnerPanel({ open, close }: { open: boolean; close: () => void }) {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
-  const [sel, setSel] = useState<string | null>(null),
-    [create, setCreate] = useState(false),
-    [view, setView] = useState<HomeView>({ kind: 'list', filter: 'all' }),
-    [title, setTitle] = useState(''),
-    [goal, setGoal] = useState(''),
-    [names, setNames] = useState('')
-  const items = useOwners((s) => s.items),
-    error = useOwners((s) => s.error),
-    save = useOwners((s) => s.save),
-    selected = items.find((a) => a.id === sel)
+/**
+ * Keeps Owner running whatever is on screen: loads the affair directories once and reconciles
+ * dispatches that were in flight. Renders nothing.
+ */
+export function OwnerBackground() {
+  const items = useOwners((s) => s.items)
   useEffect(() => {
     void loadDirectories()
   }, [])
-  useFloatingSurfaceRegistration(open)
   useEffect(() => {
     if (!items.some((a) => a.attempt)) return
     let pending = false
@@ -345,143 +344,160 @@ export function OwnerPanel({ open, close }: { open: boolean; close: () => void }
     }, 1200)
     return () => clearInterval(handle)
   }, [items])
+  return null
+}
+/** The center of an Owner workbench Tab: one affair, or Owner's home (list, new, settings). */
+export function OwnerTabView({ tab }: { tab: Tab }) {
+  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const affairId = tab.ownerAffair?.affairId
+  const items = useOwners((s) => s.items),
+    loaded = useOwners((s) => s.loaded),
+    error = useOwners((s) => s.error),
+    save = useOwners((s) => s.save)
+  const a = affairId ? items.find((x) => x.id === affairId) : undefined
+  const [view, setView] = useState<HomeView>(() => homeView(tab.ownerAffair?.home))
+  const [create, setCreate] = useState(false),
+    [title, setTitle] = useState(''),
+    [goal, setGoal] = useState(''),
+    [names, setNames] = useState('')
+  useEffect(() => setView(homeView(tab.ownerAffair?.home)), [tab.ownerAffair?.home])
+  // Like 短工作: whenever an affair's Tab is shown (also after a restart, and once its Owner
+  // conversation is restored), the Agent panel follows it. A panel you closed stays closed.
+  const mainExists = useAgentStore((s) =>
+    affairId ? !!s.conversations[session({ id: affairId }, 'main')] : false,
+  )
   useEffect(() => {
-    if (!open) {
-      setSel(null)
-      setCreate(false)
-      setView({ kind: 'list', filter: 'all' })
-    }
-  }, [open])
-  if (!open) return null
+    if (affairId) showOwnerConversation(affairId, 'main', { reveal: false })
+  }, [affairId, mainExists])
+  const setSel = (id: string) => openOwnerAffair(id)
   return (
-    <section id="owner-board" className="owner-dialog" aria-label="Owner 事务面板">
-      <header>
-        <b>◈　Owner</b>
-        <span>
-          {selected
-            ? '我的事务 › ' + (selected.title.split(/[，。；！？]/u)[0] || selected.title)
-            : view.kind === 'settings'
-              ? 'Owner 设置'
-              : '我的事务'}
-        </span>
-        <button onClick={close}>返回工作台</button>
-      </header>
+    <section className="owner-dialog owner-host-tab" aria-label="Owner 事务">
       {error && <p role="alert">{error}</p>}
-      {open &&
-        (selected ? (
-          <div className={selected.research ? 'own-detail own-work' : 'own-detail'}>
-            {selected.research ? (
-              <ResearchView a={selected} key={selected.id} back={() => setSel(null)} />
-            ) : (
-              <Inspector a={selected} key={selected.id} back={() => setSel(null)} />
-            )}
-          </div>
-        ) : create ? (
-          <div className="own-legacy">
-            <article className="own-index">
-              <small>OWNER　 /　 资料摘录</small>
-              <h1>新建事务</h1>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const sourceNames = names
-                    .split('\n')
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                  if (
-                    !sourceNames.length ||
-                    sourceNames.length > 6 ||
-                    new Set(sourceNames).size !== sourceNames.length ||
-                    sourceNames.some((n) => n.length > 120)
-                  ) {
-                    const field = e.currentTarget.elements.namedItem(
-                      'sources',
-                    ) as HTMLTextAreaElement
-                    field.setCustomValidity('请填写 1 到 6 个不同的材料名，每个不超过 120 字。')
-                    field.reportValidity()
-                    return
-                  }
-                  const id = crypto.randomUUID()
-                  if (
-                    save({
-                      id,
-                      title: title.trim(),
-                      goal: goal.trim(),
-                      sources: sourceNames.map((name) => ({ name, text: '' })),
-                      confirmed: false,
-                      attempt: null,
-                      run: null,
-                      issue: '',
-                      result: null,
-                      method: null,
-                      updated: Date.now(),
-                    })
-                  ) {
-                    setSel(id)
-                    setCreate(false)
-                    setTitle('')
-                    setGoal('')
-                    setNames('')
-                  }
-                }}
-              >
-                <label>
-                  事务名称
-                  <input
-                    required
-                    maxLength={120}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="例如：开源芯片资料摘录"
-                  />
-                </label>
-                <label>
-                  交办目标
-                  <textarea
-                    required
-                    maxLength={1500}
-                    value={goal}
-                    onChange={(e) => setGoal(e.target.value)}
-                    placeholder="这份简报给谁看，需要摘出什么？"
-                  />
-                </label>
-                <label>
-                  所需材料 · 每行一份，最多六份，名称不能重复
-                  <textarea
-                    required
-                    name="sources"
-                    onInput={(e) => e.currentTarget.setCustomValidity('')}
-                    maxLength={726}
-                    value={names}
-                    onChange={(e) => setNames(e.target.value)}
-                    placeholder={'Ibex 流水线说明\nEarl Grey 系统框图说明'}
-                  />
-                </label>
-                <button
-                  className="own-primary"
-                  disabled={!title.trim() || !goal.trim() || !names.trim()}
-                >
-                  创建交办草案
-                </button>
-                <button type="button" onClick={() => setCreate(false)}>
-                  返回列表
-                </button>
-              </form>
-            </article>
-          </div>
+      {affairId ? (
+        a ? (
+          a.research ? (
+            <div className="own-detail own-work own-tab-work">
+              <ResearchView a={a} key={a.id} part="center" />
+            </div>
+          ) : (
+            <div className="own-detail">
+              <Inspector a={a} key={a.id} back={() => openOwnerHome('list')} />
+            </div>
+          )
         ) : (
-          <OwnerHome
-            items={items}
-            active={active}
-            view={view}
-            setView={setView}
-            open={(id) => {
-              setSel(id)
-              setView({ kind: 'list', filter: 'all' })
-            }}
-            legacy={() => setCreate(true)}
-          />
-        ))}
+          <p className="own-tab-empty">
+            {loaded ? '这件事务已不在 Owner 事务目录里。' : '读取中…'}
+          </p>
+        )
+      ) : create ? (
+        <div className="own-legacy">
+          <article className="own-index">
+            <small>OWNER　 /　 资料摘录</small>
+            <h1>新建事务</h1>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const sourceNames = names
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                if (
+                  !sourceNames.length ||
+                  sourceNames.length > 6 ||
+                  new Set(sourceNames).size !== sourceNames.length ||
+                  sourceNames.some((n) => n.length > 120)
+                ) {
+                  const field = e.currentTarget.elements.namedItem('sources') as HTMLTextAreaElement
+                  field.setCustomValidity('请填写 1 到 6 个不同的材料名，每个不超过 120 字。')
+                  field.reportValidity()
+                  return
+                }
+                const id = crypto.randomUUID()
+                if (
+                  save({
+                    id,
+                    title: title.trim(),
+                    goal: goal.trim(),
+                    sources: sourceNames.map((name) => ({ name, text: '' })),
+                    confirmed: false,
+                    attempt: null,
+                    run: null,
+                    issue: '',
+                    result: null,
+                    method: null,
+                    updated: Date.now(),
+                  })
+                ) {
+                  setSel(id)
+                  setCreate(false)
+                  setTitle('')
+                  setGoal('')
+                  setNames('')
+                }
+              }}
+            >
+              <label>
+                事务名称
+                <input
+                  required
+                  maxLength={120}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="例如：开源芯片资料摘录"
+                />
+              </label>
+              <label>
+                交办目标
+                <textarea
+                  required
+                  maxLength={1500}
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
+                  placeholder="这份简报给谁看，需要摘出什么？"
+                />
+              </label>
+              <label>
+                所需材料 · 每行一份，最多六份，名称不能重复
+                <textarea
+                  required
+                  name="sources"
+                  onInput={(e) => e.currentTarget.setCustomValidity('')}
+                  maxLength={726}
+                  value={names}
+                  onChange={(e) => setNames(e.target.value)}
+                  placeholder={'Ibex 流水线说明\nEarl Grey 系统框图说明'}
+                />
+              </label>
+              <button
+                className="own-primary"
+                disabled={!title.trim() || !goal.trim() || !names.trim()}
+              >
+                创建交办草案
+              </button>
+              <button type="button" onClick={() => setCreate(false)}>
+                返回列表
+              </button>
+            </form>
+          </article>
+        </div>
+      ) : (
+        <OwnerHome
+          items={items}
+          active={active}
+          view={view}
+          setView={setView}
+          open={setSel}
+          legacy={() => setCreate(true)}
+          embedded
+        />
+      )}
     </section>
   )
+}
+function homeView(home: OwnerHomeView | undefined): HomeView {
+  return home === 'new'
+    ? { kind: 'new' }
+    : home === 'settings'
+      ? { kind: 'settings' }
+      : { kind: 'list', filter: 'all' }
 }

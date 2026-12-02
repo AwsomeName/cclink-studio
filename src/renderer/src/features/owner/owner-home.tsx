@@ -279,6 +279,7 @@ export function OwnerHome({
   setView,
   open,
   legacy,
+  embedded = false,
 }: {
   items: Affair[]
   active: ReadonlySet<string>
@@ -286,6 +287,8 @@ export function OwnerHome({
   setView: (v: HomeView) => void
   open: (id: string) => void
   legacy: () => void
+  /** In a workbench Tab, Studio's sidebar holds the affair list, so the home has no nav. */
+  embedded?: boolean
 }) {
   const load = useOwnerPrefs((s) => s.load)
   useEffect(() => {
@@ -293,8 +296,8 @@ export function OwnerHome({
   }, [load, view.kind])
   const shown: HomeView = view.kind === 'list' && !items.length ? { kind: 'new' } : view
   return (
-    <div className="own-detail own-home">
-      <HomeNav items={items} active={active} view={shown} setView={setView} />
+    <div className={'own-detail own-home' + (embedded ? ' own-home-embedded' : '')}>
+      {!embedded && <HomeNav items={items} active={active} view={shown} setView={setView} />}
       <main className="own-home-main">
         {shown.kind === 'settings' ? (
           <OwnerSettings />

@@ -43,7 +43,7 @@ import {
   ActivityWebAccountsIcon,
 } from './activity-bar-icons'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import { useAppPageStore } from '../../stores/app-page-store'
+import { openOwner } from '../../features/owner/owner-workbench'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import {
@@ -438,17 +438,15 @@ export function ActivityBar(): React.ReactElement {
             </button>
             <button
               type="button"
-              className="activity-bar-icon"
-              aria-label="Owner"
-              title="Owner：长任务，在独立空间里进行"
-              onClick={() => {
-                if (useAppPageStore.getState().page !== 'owner')
-                  useAppPageStore.getState().toggleOwner()
-              }}
+              className={`activity-bar-icon ${selectedItem === 'owner' ? 'active' : ''}`}
+              aria-label="Owner 事务"
+              aria-pressed={selectedItem === 'owner'}
+              title="Owner 事务：长任务，事务保存在我的空间"
+              onClick={() => void openOwner()}
             >
               <IconUser size={18} />
               <span className="activity-bar-label" aria-hidden="true">
-                Owner ↗
+                Owner 事务
               </span>
             </button>
           </div>

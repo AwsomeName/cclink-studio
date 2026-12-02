@@ -48,7 +48,8 @@ import { useBrowserViewLifecycle } from './components/workbench/use-browser-view
 import { useBrowserOpenRequests } from './bootstrap/use-browser-open-requests'
 import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-resource-launch-requests'
 import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onboarding'
-import { OwnerEntry, OwnerPanel } from './features/owner/owner-panel'
+import { OwnerBackground, OwnerEntry } from './features/owner/owner-panel'
+import './features/owner/owner-agent-surface'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -68,7 +69,6 @@ import { EditorDraftFailureBanner } from './features/markdown/EditorPersistenceS
 /** 主布局。 */
 function MainLayout(): React.ReactElement {
   const appPage = useAppPageStore((s) => s.page)
-  const ownerOpen = appPage === 'owner'
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
@@ -280,9 +280,7 @@ function MainLayout(): React.ReactElement {
             appPage !== 'workbench' &&
             e.target instanceof Element &&
             e.target.closest('button') &&
-            !e.target.closest(
-              '[aria-controls="owner-board"], [aria-controls="studio-settings-page"]',
-            )
+            !e.target.closest('[aria-controls="studio-settings-page"]')
           )
             useAppPageStore.getState().showWorkbench()
         }}
@@ -358,7 +356,7 @@ function MainLayout(): React.ReactElement {
             <IconSettings size={15} />
             <span>Studio 设置</span>
           </button>
-          <OwnerEntry open={ownerOpen} toggle={() => useAppPageStore.getState().toggleOwner()} />
+          <OwnerEntry />
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
             <button
               type="button"
@@ -423,7 +421,7 @@ function MainLayout(): React.ReactElement {
           </button>
         </div>
       )}
-      <OwnerPanel open={ownerOpen} close={() => useAppPageStore.getState().showWorkbench()} />
+      <OwnerBackground />
       <StudioSettingsPanel />
       <div className="main-area" style={appPage !== 'workbench' ? { display: 'none' } : undefined}>
         <div

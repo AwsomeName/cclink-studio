@@ -62,6 +62,7 @@ import {
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
+import { OwnerTreeSidebar } from '../../features/owner/owner-tree'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
@@ -125,6 +126,8 @@ function getSidebarTitle(
       return '短工作'
     case 'longterm':
       return '长期任务'
+    case 'owner':
+      return 'Owner 事务'
     case 'files':
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':
@@ -209,6 +212,12 @@ export function Sidebar(): React.ReactElement {
     return (
       <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
         <ShortWorkSidebar workspaceRef={activeWorkspaceRef} />
+      </div>
+    )
+  if (activePanel === 'owner')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <OwnerTreeSidebar />
       </div>
     )
   if (activePanel === 'longterm')
