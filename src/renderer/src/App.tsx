@@ -303,7 +303,7 @@ function MainLayout(): React.ReactElement {
           openButton={
             <button
               ref={workspaceOpenButtonRef}
-              className="app-topbar-open-project"
+              className="app-topbar-open-project project-strip-add"
               type="button"
               onClick={() => {
                 if (workspaceOpen) {
@@ -317,14 +317,14 @@ function MainLayout(): React.ReactElement {
               aria-label="新建或打开项目"
               aria-expanded={workspaceOpen}
             >
-              <IconPlus size={14} />
-              <span>新建／打开</span>
+              <IconPlus size={15} />
             </button>
           }
         />
         <div className="app-topbar-right">
           <button
-            className="app-topbar-open-project"
+            type="button"
+            className={`app-topbar-icon ${appPage === 'settings' ? 'active' : ''}`}
             title="Studio 设置"
             aria-label="Studio 设置"
             aria-expanded={appPage === 'settings'}
@@ -355,8 +355,7 @@ function MainLayout(): React.ReactElement {
               else void executeCommand('settings.open', { source: 'toolbar' })
             }}
           >
-            <IconSettings size={15} />
-            <span>Studio 设置</span>
+            <IconSettings size={16} />
           </button>
           <OwnerEntry open={ownerOpen} toggle={() => useAppPageStore.getState().toggleOwner()} />
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">

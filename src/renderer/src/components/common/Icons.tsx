@@ -599,6 +599,20 @@ export function IconDollar(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 公司楼宇 */
+export function IconBuilding(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 书签 */
 export function IconBookmark(p: IconProps = defaults): React.ReactElement {
   return I(

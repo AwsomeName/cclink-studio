@@ -296,6 +296,19 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
     </>
   )
 }
+function IconOwner(): React.ReactElement {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.8 14.2 8 8 14.2 1.8 8zM8 5.2 10.8 8 8 10.8 5.2 8z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 export function OwnerEntry({ open, toggle }: { open: boolean; toggle: () => void }) {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const showCount = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount ?? true)
@@ -304,14 +317,20 @@ export function OwnerEntry({ open, toggle }: { open: boolean; toggle: () => void
     void load()
   }, [load])
   const count = useOwners((s) => s.items.filter((a) => waitsForMe(a, active.has(a.id))).length)
+  const waiting = showCount && count > 0
   return (
     <button
-      className="app-topbar-open-project"
+      type="button"
+      className={`app-topbar-owner ${waiting ? 'waiting' : ''}`}
       onClick={toggle}
       aria-expanded={open}
       aria-controls="owner-board"
+      aria-label={waiting ? `Owner · ${count} 等你` : 'Owner'}
+      title={waiting ? `Owner：${count} 件事等你处理` : 'Owner'}
     >
-      ◈ Owner{showCount && count ? ' · ' + count + ' 等你' : ''}
+      <IconOwner />
+      <span>Owner</span>
+      {waiting && <span className="app-topbar-owner-badge">{count}</span>}
     </button>
   )
 }
