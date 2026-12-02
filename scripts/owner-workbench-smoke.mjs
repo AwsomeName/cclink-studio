@@ -2,8 +2,7 @@
 // Real Electron acceptance for Owner in the Studio workbench
 // (docs/design/owner-in-workbench-2026-12-01): isolated home and profile, real main process.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-workbench-smoke.mjs
-// No Agent is configured in the isolated profile, so Owner cannot reply; the run checks where
-// Owner shows (sidebar, Tab, Agent panel), switching, and the chat input path up to Owner.
+// Drafting and replying require an available Owner runtime.
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
@@ -120,18 +119,16 @@ try {
   // 9. Talk to Owner from the Agent panel: the message goes through the affair flow.
   const officer = again.locator('.owner-host-agent aside[data-owner-officer]')
   await officer.waitFor({ timeout: 20000 })
-  const before = await officer.locator('.own-thread > div:not(:empty)').count()
-  await officer.getByLabel('和 Owner 沟通').fill('范围先只看 OpenTitan 一个项目')
+  const question = '范围先只看 OpenTitan 一个项目'
+  await officer.getByLabel('和 Owner 沟通').fill(question)
   await officer.getByRole('button', { name: '发送给 Owner' }).click()
-  await again.waitForFunction(
-    (n) =>
-      document.querySelectorAll('.owner-host-agent aside[data-owner-officer] .own-thread > div:not(:empty)')
-        .length >= n + 2,
-    before,
-    { timeout: 180000 },
-  )
-  const last = await officer.locator('.own-thread > div:not(:empty)').last().innerText()
-  assert(last.startsWith('Owner'), '最后一条不是 Owner 的回复：' + last.slice(0, 80))
+  const answer = officer.locator('.own-thread > div')
+    .filter({ has: again.getByText(question, { exact: true }) })
+    .locator('.own-answer')
+    .last()
+  await answer.waitFor({ timeout: 180000 })
+  const last = await answer.innerText()
+  assert(last.startsWith('Owner') && last.trim() !== 'Owner', '缺少 Owner 对这条消息的答复')
   await again.screenshot({ path: join(root, '9-reply.png') })
   step('9 在右侧 Agent 面板里发消息，Owner 回复', { reply: last.slice(0, 120) })
 

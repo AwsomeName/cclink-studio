@@ -23,7 +23,7 @@ export function affairTitle(a: Pick<Affair, 'title' | 'goal'>): string {
   return a.title === a.goal.slice(0, 60) ? a.title.split(/[，。；！？]/u)[0] || a.title : a.title
 }
 
-const OWNER_CONVERSATION = /^owner-(.+)-(main|[a-z])$/
+const OWNER_CONVERSATION = /^owner-(.+)-(main|chat|[a-z])$/
 /** The affair and session a conversation id belongs to, if it is an Owner conversation. */
 export function parseOwnerConversation(
   id: string | null | undefined,
@@ -83,7 +83,11 @@ export function showOwnerConversation(
   options: { reveal?: boolean } = {},
 ): void {
   const agent = useAgentStore.getState()
-  const id = 'owner-' + affairId + '-' + mode
+  const prefix = 'owner-' + affairId + '-'
+  const id =
+    mode === 'main' && !agent.conversations[prefix + 'main'] && agent.conversations[prefix + 'chat']
+      ? prefix + 'chat'
+      : prefix + mode
   if (agent.conversations[id]) {
     agent.switchConversation(id)
     useOwnerShared.getState().setFocus(null)

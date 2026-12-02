@@ -8,13 +8,13 @@ import {
   useSavedDirectory,
 } from './owner-store'
 import {
-  discuss,
+  converse,
   confirmResearch,
   research,
   interrupted,
   unfinishedWorker,
   subscribeWork,
-  askOwner,
+  questionQueued,
   activeQuestion,
   grantSkip,
   declineSkip,
@@ -23,7 +23,6 @@ import {
   confirmAmendment,
   deliverPartial,
   continueSameSources,
-  steerable,
   holding,
   withdrawStep,
   dispatchNow,
@@ -92,7 +91,7 @@ export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
         ),
       )
       begin(id)
-      if (!created.directory?.error) void discuss(id, t)
+      if (!created.directory?.error) void converse(id, t)
     } catch (e) {
       setError(String(e))
     } finally {
@@ -188,17 +187,14 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   const draft = useOwnerShared((s) => s.drafts[a.id])
   const notice = useOwnerShared((s) => s.notices[a.id] ?? '')
   const text = draft?.text ?? ''
-  const set = (value: string) =>
-    useOwnerShared.getState().setDraft(a.id, value, draftVersion.current)
+  const set = (value: string) => useOwnerShared.getState().setDraft(a.id, value)
   const setNotice = (value: string) => useOwnerShared.getState().setNotice(a.id, value)
   const r = a.research!,
     active = useSyncExternalStore(subscribeWork, () => !interrupted(a.id)),
     questionId = useSyncExternalStore(subscribeWork, () => activeQuestion(a.id)),
+    queued = useSyncExternalStore(subscribeWork, () => questionQueued(a.id)),
     bottom = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null)
-  const draftVersion = useRef<number | undefined>(draft?.version)
-  draftVersion.current = draft?.version
-  const revision = a.directory?.revision
   const view = useOwnerView((s) => ownerView(s, a.id))
   const activeDoc = view.tabs.find((t) => tabKey(t) === view.active)
   const { open: openTab, close: closeTab, activate } = useOwnerView.getState()
@@ -219,7 +215,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     return binding.kind === 'acp' ? binding.implementationId : binding.kind
   })
   const mine = perms.filter((p) => !!p.conversationId?.startsWith('owner-' + a.id + '-'))
-  const canConfirm = ready && !a.directory?.error
+  const canConfirm = ready && !a.directory?.error && !questionId
   const resumable = (r.phase === 'error' || waitingForReentry) && !a.directory?.error && !active
   const needsRecovery = !!a.directory?.error || resumable
   const deciding =
@@ -254,27 +250,15 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     window.addEventListener(OWNER_FOCUS_COMPOSER, onFocus)
     return () => window.removeEventListener(OWNER_FOCUS_COMPOSER, onFocus)
   }, [center, a.id])
-  const chatBusy = a.confirmed ? !!questionId : active
+  const chatBusy = !!questionId
   function openFile(name: string, line?: number) {
     openTab(a.id, { kind: 'affair', name, line })
   }
   function send() {
     const t = text.trim()
     if (chatBusy || !t) return
-    if (
-      !a.confirmed &&
-      /^(确认范围和交付物[，, ]*开始调研|确认[，, ]*开始调研)[。！! ]*$/.test(t)
-    ) {
-      if (!ready || draftVersion.current !== (revision ?? a.updated)) {
-        setNotice('调研约定已更新，请查看当前范围和交付物，再点击确认。')
-        return
-      }
-      set('')
-      void confirmResearch(a).catch((e) => setNotice(String(e)))
-      return
-    }
     set('')
-    void discuss(a.id, t)
+    void converse(a.id, t)
   }
   const flow = flowSteps(a, steps)
   const lanes = flowLanes(a, flow)
@@ -294,7 +278,6 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   const held = holdingNow ? flow.find((s) => s.holdUntil) : undefined
   const heldId = held && decisionOf(held.key)?.id
   function ask(prefix: string) {
-    draftVersion.current = revision ?? a.updated
     set(prefix)
     focusOwnerComposer(a.id)
   }
@@ -354,7 +337,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         primary: true,
         run: () =>
           act(() =>
-            a.confirmed ? research(a.id) : discuss(a.id, '请根据刚才的要求重新提出调研约定。'),
+            a.confirmed ? research(a.id) : converse(a.id, '请根据刚才的要求重新提出调研约定。'),
           ),
       })
       if (r.phase === 'error' && unfinishedWorker(r))
@@ -696,17 +679,19 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
               (m.answer ? (
                 <div className="own-answer">
                   <b>Owner</b>
-                  <p>{m.answer}</p>
+                  <ConversationMarkdown source={m.answer} />
                   <DirectiveState r={r} from={m.questionId} />
                 </div>
               ) : m.questionId === questionId ? (
-                <small role="status">已收到，等待 Owner 主会话答复…</small>
+                <small role="status">
+                  {queued ? '对话会话暂不可用，排在 Owner 当前判断之后答复…' : 'Owner 正在答复…'}
+                </small>
               ) : (
                 <div>
                   <small>{m.answerError || '上次提问尚未取得答复。'}</small>
                   <button
                     disabled={!!questionId}
-                    onClick={() => void askOwner(a.id, m.text, m.questionId)}
+                    onClick={() => void converse(a.id, m.text, m.questionId)}
                   >
                     重新询问
                   </button>
@@ -920,7 +905,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
                 onClick={() =>
                   void (a.confirmed
                     ? research(a.id)
-                    : discuss(a.id, '请根据刚才的要求重新提出调研约定。'))
+                    : converse(a.id, '请根据刚才的要求重新提出调研约定。'))
                 }
               >
                 {unfinishedWorker(r) ? '核对原委托并继续' : '从这里继续'}
@@ -979,10 +964,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         aria-label="和 Owner 沟通"
         value={text}
         maxLength={1500}
-        onChange={(e) => {
-          if (!text.trim()) draftVersion.current = revision ?? a.updated
-          set(e.target.value)
-        }}
+        onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
             e.preventDefault()
@@ -991,12 +973,10 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         }}
         placeholder={
           deciding || (r.report?.gaps && !r.proposal)
-            ? '告诉 Owner 怎么改目标或约定…'
-            : steerable(a)
-              ? '问进展，或让 Owner 换个做法、加查或不查某项…'
-              : a.confirmed
-                ? '问 Owner 当前进展或补查原因…'
-                : '调整对象、比较维度或交付形式…'
+            ? '问 Owner 任何问题，或说要怎么改目标…'
+            : a.confirmed
+              ? '问 Owner 任何问题，例如进展或补查原因…'
+              : '问 Owner 任何问题，或调整对象、维度和交付形式…'
         }
       />
       <button disabled={chatBusy || !!a.directory?.error || !text.trim()} onClick={send}>

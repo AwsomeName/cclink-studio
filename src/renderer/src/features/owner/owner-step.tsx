@@ -76,10 +76,10 @@ export function StepDoc({
           {!step.planned && (
             <div className="own-step-act">
               <button onClick={() => ask('关于第 ' + (index + 1) + ' 步「' + step.title + '」：')}>
-                让 Owner 换个做法…
+                问 Owner 这一步…
               </button>
               <TierTag t="owner" />
-              <small>约定内 Owner 直接改流程；超出约定的会写成修改稿等你确认</small>
+              <small>运行中可询问做法和进展。</small>
             </div>
           )}
         </div>

@@ -1,10 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
-  askOwner,
+  converse,
   continueSameSources,
-  discuss,
+  research,
   pendingDirectives,
-  steerable,
   withdrawProposal,
   withdrawStep,
 } from './research-work'
@@ -36,7 +35,9 @@ vi.mock('../agent-conversations/conversation-run-controller', () => ({
   createConversationRunController: () => ({ send }),
 }))
 vi.mock('../../stores/agent-store', () => ({
-  useAgentStore: { getState: () => ({ conversations: { main: { messages } } }) },
+  useAgentStore: {
+    getState: () => ({ conversations: { main: { messages }, chat: { messages } } }),
+  },
 }))
 
 const id = '99999999-9999-4999-8999-999999999999'
@@ -137,13 +138,16 @@ afterEach(() => {
   send.mockReset()
 })
 
-it('turns an instruction in the chat into a held step Owner adds within the agreement', async () => {
+function seedDirective(text: string) {
+  const r = items[0].research!
+  const from = crypto.randomUUID()
+  r.chat.push({ who: '你', text, questionId: from, answer: '已转给执行流程。' })
+  r.directives = [{ id: crypto.randomUUID(), from, text, at: 1 }]
+}
+
+it('honors a directive saved by an older version with the usual withdrawal window', async () => {
   setup()
-  expect(steerable(items[0])).toBe(true)
-  send.mockImplementationOnce((task) => {
-    expect(task).toContain('"canSteer":true')
-    return respond(task, { reply: '已转给执行流程。', instruction: '先查 SII 的定义再继续' })
-  })
+  seedDirective('先查 SII 的定义再继续')
   send.mockImplementationOnce((task) => {
     expect(task).toContain('用户在执行中给了指令')
     return respond(task, {
@@ -152,14 +156,7 @@ it('turns an instruction in the chat into a held step Owner adds within the agre
     })
   })
   send.mockImplementationOnce((task) => respond(task, deliver))
-  const asking = discuss(id, '先把 SII 的定义查清楚')
-  await vi.advanceTimersByTimeAsync(1000)
-  await asking
-  const queued = items[0].research!.directives!
-  expect(queued).toMatchObject([{ text: '先查 SII 的定义再继续' }])
-  expect(items[0].research!.chat.at(-1)).toMatchObject({ who: '你', answer: '已转给执行流程。' })
-  expect(queued[0].from).toBe(items[0].research!.chat.at(-1)!.questionId)
-  // The stopped run picked the instruction up by itself.
+  const job = research(id)
   await vi.advanceTimersByTimeAsync(2000)
   const r = items[0].research!
   expect(pendingDirectives(r)).toEqual([])
@@ -170,14 +167,13 @@ it('turns an instruction in the chat into a held step Owner adds within the agre
   expect(step.holdUntil).toBeDefined()
   withdrawStep(step.id!)
   await vi.advanceTimersByTimeAsync(3000)
+  await job
   expect(items[0].research!.phase).toBe('done')
 })
 
 it('stops and drafts a revision when the instruction needs a wider agreement', async () => {
   setup()
-  send.mockImplementationOnce((task) =>
-    respond(task, { reply: '已转给执行流程。', instruction: '把交付物改成只讲表达部分' }),
-  )
+  seedDirective('把交付物改成只讲表达部分')
   send.mockImplementationOnce((task) =>
     respond(task, {
       ...deliver,
@@ -192,9 +188,10 @@ it('stops and drafts a revision when the instruction needs a wider agreement', a
       plan: { ...items[0].research!.plan, output: '只讲表达部分的简报' },
     })
   })
-  await settleAsk(askOwner(id, '交付物只讲表达就行'))
+  const resuming = research(id)
   await vi.advanceTimersByTimeAsync(3000)
   const r = items[0].research!
+  await resuming
   // Owner's delivery in the same reply is not taken: the agreement changes first.
   expect(r.report).toBeNull()
   expect(r.phase).toBe('decide')
@@ -228,7 +225,6 @@ it('asks Owner again until every instruction is answered', async () => {
       directives: [{ id: directiveId(task), outcome: 'declined', note: '临床部分是必需结果' }],
     })
   })
-  const { research } = await import('./research-work')
   const job = research(id)
   await vi.advanceTimersByTimeAsync(3000)
   await job
@@ -237,12 +233,20 @@ it('asks Owner again until every instruction is answered', async () => {
   expect(r.phase).toBe('done')
 })
 
-it('only answers when the message is a question or the run can no longer change', async () => {
+it('keeps new chat requests read-only during execution and after delivery', async () => {
   setup()
-  send.mockImplementationOnce((task) => respond(task, { reply: '正在核对亚型资料。' }))
-  await settleAsk(askOwner(id, '现在进行到哪了？'))
+  send.mockImplementationOnce((task) =>
+    respond(task, {
+      reply: '正在核对亚型资料。',
+      instruction: '再查一个来源',
+      plan: { ...items[0].research!.plan, output: '新交付' },
+    }),
+  )
+  await settleAsk(converse(id, '再查一个来源'))
   await vi.advanceTimersByTimeAsync(1000)
   expect(items[0].research!.directives).toBeUndefined()
+  expect(items[0].research!.plan!.output).toBe('初学者调研简报')
+  expect(items[0].research!.proposal).toBeFalsy()
   expect(send).toHaveBeenCalledTimes(1)
 
   items[0].research!.phase = 'done'
@@ -250,12 +254,10 @@ it('only answers when the message is a question or the run can no longer change'
     conclusion: '# 简报',
     items: [],
   } as unknown as NonNullable<Affair['research']>['report']
-  expect(steerable(items[0])).toBe(false)
   send.mockImplementationOnce((task) => {
-    expect(task).toContain('"canSteer":false')
     return respond(task, { reply: '已交付，不能再改。', instruction: '重新查一遍' })
   })
-  await settleAsk(askOwner(id, '重新查一遍'))
+  await settleAsk(converse(id, '重新查一遍'))
   await vi.advanceTimersByTimeAsync(1000)
   expect(items[0].research!.directives).toBeUndefined()
   expect(send).toHaveBeenCalledTimes(2)

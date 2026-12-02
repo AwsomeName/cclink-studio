@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   confirmAmendment,
+  converse,
   deliverPartial,
   proposeSources,
   research,
-  reviseAgreement,
 } from './research-work'
 import { freshResearch } from './research-model'
 import { next, type Affair } from './affair'
@@ -35,7 +35,9 @@ vi.mock('../agent-conversations/conversation-run-controller', () => ({
   createConversationRunController: () => ({ send }),
 }))
 vi.mock('../../stores/agent-store', () => ({
-  useAgentStore: { getState: () => ({ conversations: { main: { messages } } }) },
+  useAgentStore: {
+    getState: () => ({ conversations: { main: { messages }, chat: { messages } } }),
+  },
 }))
 
 const id = '66666666-6666-4666-8666-666666666666'
@@ -224,9 +226,95 @@ it('turns a goal change into a revision that keeps every agreed source', async (
       },
     }),
   )
-  await settle(reviseAgreement(id, 'SII 部分先只写成待检验假设'))
+  await settle(converse(id, 'SII 部分先只写成待检验假设'))
   const r = items[0].research!
   expect(r.phase).toBe('decide')
   expect(r.proposal).toMatchObject({ kind: 'goal', plan: { repos: [repo] } })
-  expect(r.chat.at(-1)?.text).toContain('论文推荐表改为可选')
+  expect(r.chat.at(-1)?.answer).toContain('论文推荐表改为可选')
+})
+
+it('answers a question after the stop instead of drafting a revision', async () => {
+  setup(false)
+  send.mockImplementationOnce((task) => respond(task, blocked))
+  await settle(research(id))
+  const plan = items[0].research!.plan
+  send.mockImplementationOnce((task) => {
+    expect(task).toContain('用户只是提问时不附 plan')
+    return respond(task, { reply: '先读综述，再学 TCGA 数据下载和差异表达。' })
+  })
+  await settle(converse(id, '我应该如何从零开始研究这个方向？'))
+  const r = items[0].research!
+  expect(r.phase).toBe('decide')
+  expect(r.proposal).toBeUndefined()
+  expect(r.plan).toEqual(plan)
+  expect(r.chat.at(-1)).toMatchObject({
+    who: '你',
+    text: '我应该如何从零开始研究这个方向？',
+    answer: expect.stringContaining('先读综述'),
+  })
+})
+
+function drafting() {
+  setup(false)
+  const a = items[0]
+  a.confirmed = false
+  a.research = { ...a.research!, phase: 'ready', docs: [], chat: [{ who: '你', text: a.goal }] }
+  return a.research.plan
+}
+
+it('answers a question while drafting and keeps the draft on the table', async () => {
+  const plan = drafting()
+  send.mockImplementationOnce((task) => respond(task, { reply: 'SII 是全身免疫炎症指数。' }))
+  await settle(converse(id, 'SII 是什么？'))
+  const r = items[0].research!
+  expect(r.phase).toBe('ready')
+  expect(r.plan).toEqual(plan)
+  expect(r.chat.at(-1)?.answer).toContain('全身免疫炎症指数')
+})
+
+it('replaces the draft only when Owner attaches a new one', async () => {
+  drafting()
+  send.mockImplementationOnce((task) =>
+    respond(task, {
+      reply: '已改成只看表达。',
+      plan: { repos: [repo], scope: '只看表达', output: '简报', outcomes: [] },
+    }),
+  )
+  await settle(converse(id, '只看表达就行'))
+  const r = items[0].research!
+  expect(items[0].confirmed).toBe(false)
+  expect(r).toMatchObject({ phase: 'ready', plan: { scope: '只看表达' } })
+})
+
+it('never changes a confirmed agreement while Owner is still working', async () => {
+  setup(false)
+  const plan = items[0].research!.plan
+  send.mockImplementationOnce((task) => {
+    expect(task).toContain('这次只对话')
+    return respond(task, {
+      reply: '当前仍按已确认约定执行。',
+      plan: { repos: [], scope: '别的', output: '别的', outcomes: [] },
+    })
+  })
+  await settle(converse(id, '改成只看表达'))
+  const r = items[0].research!
+  expect(r.plan).toEqual(plan)
+  expect(r.proposal).toBeUndefined()
+  expect(r.chat.at(-1)?.answer).toContain('已确认约定')
+})
+
+it('keeps the answer when the attached draft is unusable', async () => {
+  drafting()
+  send.mockImplementationOnce((task) =>
+    respond(task, {
+      reply: '可以先按这个方向拟约定。',
+      plan: { repos: [], scope: '只看表达', output: '简报', outcomes: [] },
+    }),
+  )
+  await settle(converse(id, '请拟一份约定'))
+  const m = items[0].research!.chat.at(-1)!
+  expect(m.answerError).toBeUndefined()
+  expect(m.answer).toContain('可以先按这个方向拟约定。')
+  expect(m.answer).toContain('没有生效')
+  expect(items[0].research!.plan?.scope).not.toBe('只看表达')
 })

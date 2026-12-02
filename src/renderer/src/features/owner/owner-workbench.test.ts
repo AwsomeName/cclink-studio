@@ -5,6 +5,7 @@ describe('Owner in the workbench', () => {
   it('reads the affair and session from an Owner conversation id', () => {
     const id = '2c1e7f4a-1111-4222-8333-444455556666'
     expect(parseOwnerConversation('owner-' + id + '-main')).toEqual({ affairId: id, mode: 'main' })
+    expect(parseOwnerConversation('owner-' + id + '-chat')).toEqual({ affairId: id, mode: 'chat' })
     expect(parseOwnerConversation('owner-' + id + '-b')).toEqual({ affairId: id, mode: 'b' })
     expect(parseOwnerConversation('conv-123')).toBeNull()
     expect(parseOwnerConversation('owner-' + id + '-B')).toBeNull()

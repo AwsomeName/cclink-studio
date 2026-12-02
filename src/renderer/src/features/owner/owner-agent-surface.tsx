@@ -26,7 +26,7 @@ function useOwnerClaim(): ((standard: ReactElement) => ReactElement) | null {
   const a = useOwners((s) => (claim ? s.items.find((x) => x.id === claim.affairId) : undefined))
   const view = useOwnerShared((s) => (claim ? (s.agentView[claim.affairId] ?? 'tidy') : 'tidy'))
   if (!claim || !a) return null
-  const mode = claim.mode
+  const mode = claim.mode === 'chat' ? 'main' : claim.mode
   // Affairs from before research (摘录简报) keep their chat in the Tab; show the plain conversation.
   if (!a.research && mode === 'main') return null
   return (standard) => (

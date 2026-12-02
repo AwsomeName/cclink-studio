@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { acceptDirectory } from './owner-store'
-import { discuss } from './research-work'
+import { converse } from './research-work'
 import { freshResearch } from './research-model'
 import { next, type Affair } from './affair'
 import {
@@ -125,7 +125,7 @@ function Compose({
       )
       set('')
       begin(id)
-      if (!created.directory?.error) void discuss(id, t)
+      if (!created.directory?.error) void converse(id, t)
     } catch (e) {
       // The draft stays in the box so nothing typed is lost.
       setError(String(e))

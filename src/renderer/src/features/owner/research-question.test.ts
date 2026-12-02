@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { askOwner, research } from './research-work'
+import { converse, research } from './research-work'
 import { freshResearch } from './research-model'
 import type { Affair } from './affair'
 
-const { items, send, messages } = vi.hoisted(() => ({
+const { items, send, messages, prepare } = vi.hoisted(() => ({
   items: [] as Affair[],
   send: vi.fn(),
+  prepare: vi.fn(async (_a: unknown, mode: string) => ({ id: mode })),
   messages: [] as { role: string; content: { type: string; text: string }[] }[],
 }))
 vi.mock('./owner-store', () => ({
@@ -21,14 +22,18 @@ vi.mock('./owner-store', () => ({
 }))
 vi.mock('./owner-agent', () => ({
   ensureSession: (_a: Affair, mode: string) => mode,
-  prepareSession: async (_a: Affair, mode: string) => ({ id: mode }),
+  prepareSession: prepare,
   session: (_a: Affair, mode: string) => mode,
 }))
 vi.mock('../agent-conversations/conversation-run-controller', () => ({
   createConversationRunController: () => ({ send }),
 }))
 vi.mock('../../stores/agent-store', () => ({
-  useAgentStore: { getState: () => ({ conversations: { main: { messages }, a: { messages } } }) },
+  useAgentStore: {
+    getState: () => ({
+      conversations: { main: { messages }, a: { messages }, chat: { messages } },
+    }),
+  },
 }))
 
 function setup() {
@@ -85,17 +90,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
   items.length = messages.length = 0
   send.mockReset()
+  prepare.mockReset()
+  prepare.mockImplementation(async (_a, mode) => ({ id: mode }))
 })
 
 it('keeps a failed question on its message and retries without changing the affair or A', async () => {
   setup()
   send.mockResolvedValueOnce({ status: 'failed', error: '答疑断线' })
-  await askOwner('affair', '为什么要补查？')
+  await converse('affair', '为什么要补查？')
   const first = items[0].research!.chat[0]
   expect(first.answerError).toContain('答疑断线')
   send.mockImplementationOnce((task) => respond(task, { reply: '需要定位赋值语句。' }))
-  const retry = askOwner('affair', first.text, first.questionId)
-  await askOwner('affair', first.text, first.questionId)
+  const retry = converse('affair', first.text, first.questionId)
+  await converse('affair', first.text, first.questionId)
   await vi.advanceTimersByTimeAsync(800)
   await retry
   expect(items[0]).toMatchObject({
@@ -110,25 +117,43 @@ it('keeps a failed question on its message and retries without changing the affa
   expect(send).toHaveBeenCalledTimes(2)
 })
 
-it('serializes a question with an in-flight Owner decision and keeps both receipts', async () => {
+const chatting = (task: string) => task.includes('正在和用户对话')
+
+it('answers on the chat session without waiting for an in-flight Owner decision', async () => {
   setup()
-  send.mockImplementationOnce((task) => respond(task, stop('官方资料缺少时序定义')))
-  send.mockImplementationOnce((task) => respond(task, { reply: '还需要时序依据。' }))
+  send.mockImplementation((task) =>
+    chatting(task)
+      ? respond(task, { reply: '还需要时序依据。' })
+      : respond(task, stop('官方资料缺少时序定义')),
+  )
   const job = research('affair')
   await vi.advanceTimersByTimeAsync(1)
-  const question = askOwner('affair', '当前依据是什么？')
-  expect(send).toHaveBeenCalledTimes(1)
+  const question = converse('affair', '当前依据是什么？')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(prepare.mock.calls.map((c) => c[1])).toEqual(['main', 'chat'])
   await vi.advanceTimersByTimeAsync(2000)
   await Promise.all([job, question])
-  expect(send).toHaveBeenCalledTimes(2)
-  expect(items[0]).toMatchObject({
-    issue: '',
-    research: {
-      phase: 'decide',
-      block: { reason: '官方资料缺少时序定义' },
-      chat: [{ answer: '还需要时序依据。' }, { who: 'Owner', text: '官方资料缺少时序定义' }],
-    },
+  expect(items[0].research).toMatchObject({
+    phase: 'decide',
+    block: { reason: '官方资料缺少时序定义' },
   })
+  expect(items[0].research!.chat.find((m) => m.questionId)?.answer).toBe('还需要时序依据。')
+})
+
+it('falls back to the main session when the chat session cannot start', async () => {
+  setup()
+  prepare.mockImplementation(async (_a, mode) => {
+    if (mode === 'chat') throw Error('关联会话已归档')
+    return { id: mode }
+  })
+  send.mockImplementationOnce((task) => respond(task, { reply: '按主会话答复。' }))
+  const question = converse('affair', '进展如何？')
+  await vi.advanceTimersByTimeAsync(1000)
+  await question
+  expect(prepare.mock.calls.map((c) => c[1])).toEqual(['chat', 'main'])
+  expect(items[0].research!.chat[0]).toMatchObject({ answer: '按主会话答复。' })
+  expect(send).toHaveBeenCalledTimes(1)
 })
 
 it.each(['matching receipt', 'saved file selection'] as const)(
