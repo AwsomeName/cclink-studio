@@ -97,7 +97,7 @@ try {
   assert(await page.locator(`.owner-host-agent[data-owner-agent="${currentId}"]`).isVisible(), '切到文件后右侧变了')
   await shot('6-files-panel')
   // Back through the top bar's Owner button (in My Space the nav sits behind 收起文件).
-  await page.locator('.app-topbar').getByRole('button', { name: /^◈ Owner/ }).click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Owner/ }).click()
   await page.locator('.owner-host-side').waitFor()
   step('6 图标条切到文件再回来：中间和右侧不变')
 
