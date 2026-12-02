@@ -1033,19 +1033,9 @@ export function ComposerFrame({
           />
           <ActionBar model={model} submit={submit} />
         </div>
-        {model.allowQueueWhileRunning &&
-        (!compact ||
-          model.hint ||
-          model.submitting ||
-          model.queue?.pauseReason ||
-          model.queue?.items.length) ? (
+        {model.allowQueueWhileRunning && (model.hint || model.queue?.pauseReason) ? (
           <p className="agent-composer-queue-hint">
-            {model.hint ||
-              (model.queue?.pauseReason
-                ? '队列已暂停，点击「继续队列」后发送。'
-                : model.submitting || model.queue?.items.length
-                  ? '当前轮结束后，按顺序发送后续消息。'
-                  : 'Enter 发送 · Shift+Enter 换行')}
+            {model.hint || '队列已暂停，点击「继续队列」后发送。'}
           </p>
         ) : null}
       </div>

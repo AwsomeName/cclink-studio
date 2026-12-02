@@ -379,8 +379,9 @@ try {
       await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
       assert.equal(await queue.count(), 0, 'A failed single message must not leave a paused queue')
       assert.equal(
-        await panel.locator('.agent-composer-queue-hint').innerText(),
-        'Enter 发送 · Shift+Enter 换行',
+        await panel.locator('.agent-composer-queue-hint').count(),
+        0,
+        'A failed single message must not leave a queue hint',
       )
       assert.equal(
         await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length),
