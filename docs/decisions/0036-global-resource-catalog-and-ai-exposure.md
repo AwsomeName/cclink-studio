@@ -1,6 +1,6 @@
 # ADR 0036：全局资源目录与“交给 AI”
 
-- 状态：proposed（2026-12-01 起草，待用户审阅）
+- 状态：accepted（2026-12-01 用户确认效率优先、局域网默认交给 AI、sshpass 登录，并审阅通过本 ADR）
 - 讨论记录：[`docs/features/global-resources-discussion.md`](../features/global-resources-discussion.md)
 - 修订：[ADR 0003 本地明文凭证](./0003-plaintext-local-credentials.md) 的管理范围，新增 SSH 登录密码。
 - 关联：[ADR 0014 全局网站账号目录](./0014-global-web-account-catalog.md)、[ADR 0016 Agent 网站账号执行](./0016-agent-web-account-execution.md)、[ADR 0024 个人/公司空间](./0024-personal-company-space-bindings.md)、[ADR 0037 高风险命令确认](./0037-script-remote-elevation-confirmation.md)。
