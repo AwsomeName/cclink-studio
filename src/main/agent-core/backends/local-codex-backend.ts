@@ -12,6 +12,7 @@ import {
   assertNativeChatgptConfiguration,
 } from './codex-runtime-policy'
 import type { CodexRuntimeDiagnostic } from '../../../shared/codex-runtime'
+import type { AgentContextUsageSnapshot } from '../../../shared/agent-protocol'
 import type { CreateModelUsageObserver, ModelUsageObserver } from '../../../shared/model-usage'
 import { resolveProjectedSymlinkTarget } from './claude-native-scheduling-policy'
 
@@ -22,6 +23,35 @@ function record(value: unknown): Record<string, unknown> {
 }
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+/**
+ * Codex app-server `thread/tokenUsage/updated` → context window snapshot. The latest response's
+ * `last.totalTokens` is what currently occupies the window (Codex TUI uses the same figure);
+ * without `modelContextWindow` there is no honest percentage, so no snapshot.
+ */
+export function codexContextUsageSnapshot(
+  tokenUsage: Record<string, unknown>,
+  model: string | null,
+  now = Date.now(),
+): AgentContextUsageSnapshot | null {
+  const maxTokens = count(tokenUsage.modelContextWindow)
+  const used = count(record(tokenUsage.last).totalTokens)
+  if (!maxTokens || used === null) return null
+  return {
+    totalTokens: used,
+    maxTokens,
+    rawMaxTokens: maxTokens,
+    percentage: Math.min(100, Math.round((used / maxTokens) * 1000) / 10),
+    model: model ?? '',
+    categories: [],
+    autoCompactThreshold: null,
+    isAutoCompactEnabled: true,
+    capturedAt: now,
+  }
 }
 
 /** Validate both ends of a native rename, including missing destinations behind symlinks. */
@@ -75,6 +105,7 @@ export class LocalCodexBackend implements IAgentBackend {
   private diagnostic: CodexRuntimeDiagnostic | undefined
   private usage: ModelUsageObserver | undefined
   private model: string | null = null
+  private lastContextUsage: AgentContextUsageSnapshot | null = null
 
   constructor(
     private readonly toolHost: McpToolHost,
@@ -98,10 +129,15 @@ export class LocalCodexBackend implements IAgentBackend {
     return this.sessionId
   }
   setSessionId(id: string | null): void {
+    if (id !== this.sessionId) this.lastContextUsage = null
     this.sessionId = id
   }
   resetSession(): void {
     this.sessionId = null
+    this.lastContextUsage = null
+  }
+  async getContextUsage(): Promise<AgentContextUsageSnapshot | null> {
+    return this.lastContextUsage
   }
 
   async sendMessage(message: string, options: AgentSendOptions = {}): Promise<void> {
@@ -421,6 +457,16 @@ export class LocalCodexBackend implements IAgentBackend {
           })
         } catch {
           console.warn('[ModelUsage] event recording failed; Agent continues')
+        }
+        const snapshot = codexContextUsageSnapshot(usage, this.model)
+        if (snapshot) {
+          this.lastContextUsage = snapshot
+          this.handler?.('system', {
+            type: 'system',
+            subtype: 'context_usage',
+            session_id: this.sessionId ?? undefined,
+            contextUsage: snapshot,
+          })
         }
         break
       }
