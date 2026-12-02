@@ -235,11 +235,9 @@ export function AgentComposerToolbar({
 
   return (
     <div className="agent-composer-toolbar">
-      {!compact && (
+      {!compact && contextUsage && (
         <span className="agent-conversation-usage">
-          {contextUsage
-            ? `上下文已用 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens`
-            : '上下文用量待上报'}
+          {`上下文已用 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens`}
         </span>
       )}
       <div className="agent-composer-tools">

@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LocalCodexBackend, codexPatchStaysInWorkspace } from './local-codex-backend'
+import {
+  LocalCodexBackend,
+  codexContextUsageSnapshot,
+  codexPatchStaysInWorkspace,
+} from './local-codex-backend'
 import { McpToolHost } from '../tools/tool-host'
 import { codexEnvironment } from './codex-app-server'
 
@@ -136,4 +140,29 @@ describe.skipIf(process.env.CCLINK_CODEX_REAL_SMOKE !== '1')('real local Codex',
       await rm(cwd, { recursive: true, force: true })
     }
   }, 180_000)
+})
+
+describe('codexContextUsageSnapshot', () => {
+  it('maps app-server token usage to a context window snapshot', () => {
+    const snapshot = codexContextUsageSnapshot(
+      {
+        last: { totalTokens: 54_321 },
+        total: { totalTokens: 999_999 },
+        modelContextWindow: 258_400,
+      },
+      'gpt-5-codex',
+      1,
+    )
+    expect(snapshot).toMatchObject({
+      totalTokens: 54_321,
+      maxTokens: 258_400,
+      percentage: 21,
+      model: 'gpt-5-codex',
+      capturedAt: 1,
+    })
+  })
+
+  it('reports nothing without a known context window', () => {
+    expect(codexContextUsageSnapshot({ last: { totalTokens: 10 } }, null)).toBeNull()
+  })
 })
