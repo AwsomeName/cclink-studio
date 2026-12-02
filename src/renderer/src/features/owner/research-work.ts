@@ -24,6 +24,7 @@ import {
   pendingSkips,
   planSources,
   sourceLabel,
+  researchStatus,
   blockSchema,
   gapSchema,
   type Block,
@@ -85,7 +86,7 @@ function event(r: Research, text: string) {
 function say(r: Research, who: '你' | 'Owner', text: string) {
   r.chat = [...r.chat, { who, text: text.slice(0, 6000) }].slice(-100)
 }
-// A works independently. Questions and decisions share the affair's one native Owner chat.
+// Execution sessions work independently; Owner's decisions take turns on its main session.
 const ownerTurns = new Map<string, Promise<void>>()
 function run(a: Affair, mode: string, task: string, question = false) {
   if (mode !== 'main') return sendRun(a, mode, task, false)
@@ -102,10 +103,19 @@ function run(a: Affair, mode: string, task: string, question = false) {
   })
   return turn
 }
+/** The turn never reached a session, so it may safely go elsewhere. */
+class NotStarted extends Error {}
 async function sendRun(a: Affair, mode: string, task: string, question: boolean) {
-  if (mode !== 'main' && (!current(a.id)?.confirmed || current(a.id)?.directory?.error))
+  const worker = mode !== 'main' && mode !== CHAT
+  if (worker && (!current(a.id)?.confirmed || current(a.id)?.directory?.error))
     throw Error('未取得生效约定，不能派工')
-  const { id, created, why } = await prepareSession(a, mode)
+  let prepared: Awaited<ReturnType<typeof prepareSession>>
+  try {
+    prepared = await prepareSession(a, mode)
+  } catch (e) {
+    throw new NotStarted(e instanceof Error ? e.message : String(e))
+  }
+  const { id, created, why } = prepared
   const ticket = crypto.randomUUID(),
     agent = useAgentStore.getState().conversations[id]
   if (created && mode === 'main')
@@ -113,7 +123,9 @@ async function sendRun(a: Affair, mode: string, task: string, question: boolean)
       r.owner = { agent: created, why: why ?? '启动前检查可用' }
       event(r, 'Owner 使用 ' + runtimeName(created) + '（' + r.owner.why + '）')
     })
-  if (created && mode !== 'main')
+  if (created && mode === CHAT)
+    await change(a.id, (r) => event(r, 'Owner 对话使用 ' + runtimeName(created)))
+  if (created && worker)
     await change(a.id, (r) => {
       const w = r.workers?.find((x) => x.key === mode)
       if (w) {
@@ -131,8 +143,9 @@ async function sendRun(a: Affair, mode: string, task: string, question: boolean)
           '）',
       )
     })
-  if (agent.loading || agent.activeRunId) throw Error('原会话仍在运行。请等它结束后再继续。')
-  if (mode !== 'main')
+  if (agent?.loading || agent?.activeRunId)
+    throw new NotStarted('原会话仍在运行。请等它结束后再继续。')
+  if (worker)
     await change(a.id, (r) => {
       const order = r.decisions?.at(-1)
       if (!order || order.kind === 'deliver') throw Error('缺少待执行的委托')
@@ -146,13 +159,13 @@ async function sendRun(a: Affair, mode: string, task: string, question: boolean)
     'text-only-now',
   )
   if (res.status === 'ignored' && res.reason === 'busy')
-    throw Error('会话正在运行、压缩或已有排队消息。待会话空闲后可重试。')
+    throw new NotStarted('会话正在运行、压缩或已有排队消息。待会话空闲后可重试。')
   if (res.status !== 'accepted' || !res.runId)
     throw Error(res.status === 'failed' ? res.error : '会话没有接受委托：' + res.status)
   console.info('[Owner] 会话已接收', { affairId: a.id, session: mode, runId: res.runId })
   if (!question)
     await change(a.id, (r, v) => {
-      if (mode !== 'main') {
+      if (worker) {
         const order = r.decisions?.at(-1)
         if (order && order.kind !== 'deliver') order.workerRunId = res.runId
         event(r, '执行会话 ' + workerLabel(mode) + ' 已接收本轮委托')
@@ -218,106 +231,193 @@ async function work(id: string, fn: () => Promise<void>) {
 export function interrupted(id: string) {
   return !busy.has(id)
 }
-const answering = new Map<string, string>()
-export const activeQuestion = (id: string) => answering.get(id)
-
-export async function askOwner(id: string, text: string, retryId?: string) {
-  if (!text.trim() || !current(id)?.confirmed || answering.has(id)) return
+/** Owner's own chat session: answers never queue behind dispatch decisions on 'main'. */
+const CHAT = 'chat'
+const answering = new Map<string, { questionId: string; queued?: boolean }>()
+export const activeQuestion = (id: string) => answering.get(id)?.questionId
+/** True while the chat session was unavailable and the answer waits behind Owner's decisions. */
+export const questionQueued = (id: string) => !!answering.get(id)?.queued
+/** What Owner may attach to a reply at the affair's current point; talking never changes state. */
+type Offer = 'draft' | 'revision' | 'none'
+function offerOf(a: Affair): Offer {
+  if (!a.confirmed) return 'draft'
+  return revisable(a.research!) ? 'revision' : 'none'
+}
+const repoPlanning =
+  '选择 0 至 4 个真实公开 GitHub 仓库的规范 owner/repo 名，若用户没指定，主动建议。用户只需定目标和交付物。由你决定选哪些项目、查阅概览、官方仓库文档或源码以及证据标准，不向用户索要材料或检索步骤。能力是只读公开 GitHub 仓库，不承诺实跑。若用户给了具体目标就保留其粒度，不擅自扩张交付。outcomes 列 1 至 6 项：用户明确要求的结果 required=true，锦上添花的 required=false。plan 至少要有一个来源（仓库、本地目录或网页）；没有可用来源时不附 plan，在 reply 中说明需要启用联网或授权目录。'
+const planShape =
+  '{scope:"具体范围和比较维度",output:"交付物和判断标准",timing:"仅在用户提出时记录时间要求，否则省略；说明只支持按回执推进",repos:["组织/项目"],folders:["需要读取的本地目录 key，可省略"],outcomes:[{text:"交付必须达成或可选的一项结果",required:true}],web:"需要联网查公开网页时为 true，否则省略"}'
+function offerPrompt(
+  offer: Offer,
+  grants: FolderGrant[],
+  web: WebAccess | null,
+  delivered: boolean,
+) {
+  if (offer === 'none' || !web)
+    return (
+      '约定已确认。这次只对话，不改目标、交付或进度，也不派工，也不要自称已提出或拟好修订。' +
+      (delivered
+        ? '这件事务已完整交付，约定不能再修订；若用户要求变更，如实说明这一点，建议按新要求另交办一件事务。'
+        : '事务正在执行；若用户要求变更，说明当前仍按已确认约定执行，等你停下等用户决定或交付后有缺口时，可以在这里提出修订。') +
+      '返回 {reply:"中文答复"}。'
+    )
+  const planning = localPlanning(grants) + webPlanning(web) + sourceFit + repoPlanning
+  if (offer === 'draft')
+    return (
+      '本事务的约定还没确认。还没有草案而用户在交代要做的事时，必须附上 plan；之后只有用户要求改目标、范围、交付物、结果或来源时，才附上 plan 作为新的约定草案，由用户点确认才生效；用户只是提问时不附 plan，现有草案原样保留。关键信息不足时在 reply 里提问，不附 plan。不开始调研。' +
+      planning +
+      '返回 {reply:"中文答复",plan:可省略，' +
+      planShape +
+      '}。'
+    )
+  return (
+    '约定已确认，你已停下（等用户决定或已部分交付）。只有用户明确要求改目标、范围、交付物、结果或来源时，才附上修订后的完整 plan 和一句 why，由用户确认后生效；现有全部来源（repos、folders、web）都会保留，可以增加；哪些结果改成可选由用户原话决定，不得擅自降级。用户只是提问时不附 plan。意见不清楚时在 reply 里问清楚，不附 plan。不开始调研。' +
+    planning +
+    '返回 {reply:"中文答复",why:"附 plan 时一句话概括修订",plan:可省略，与原约定同结构}。'
+  )
+}
+/**
+ * Every message to Owner goes through here. Owner always replies; at points where the agreement
+ * may change it can attach a draft, which only takes effect through the user's confirmation.
+ */
+export async function converse(id: string, text: string, retryId?: string) {
+  const known = current(id)
+  if (!text.trim() || !known?.research || known.directory?.error || answering.has(id)) return
   const questionId = retryId ?? crypto.randomUUID()
-  answering.set(id, questionId)
+  answering.set(id, { questionId })
   notify()
   try {
-    const a = await change(id, (r) => {
+    const a = await change(id, (r, a) => {
       if (retryId) {
         const original = r.chat.find((m) => m.questionId === retryId)
         if (!original || original.answer || original.text !== text) throw Error('问题已变更')
         delete original.answerError
-      } else {
-        r.chat = [...r.chat, { who: '你' as const, text, questionId }].slice(-100)
+        return
       }
+      if (!a.confirmed && !r.plan && !r.chat.length) {
+        a.goal = text.slice(0, 1500)
+        a.title = text.slice(0, 60)
+      }
+      r.chat = [...r.chat, { who: '你' as const, text: text.slice(0, 6000), questionId }].slice(
+        -100,
+      )
     })
     const r = a.research!
-    const out = await run(
-      a,
-      'main',
-      '你是这件事务的 Owner。请直接回答右侧用户关于进展、决策或依据的问题，用两三句话解释。以下是提问时的看板快照，区分已取得的资料和准备核实的内容。此次是只读答疑，不派工，不改变目标、交付或进度。若用户提出变更，说明本次交办当前仍按已确认约定执行。返回 {reply:"中文答复"}。\n' +
-        JSON.stringify({
-          question: text,
-          goal: a.goal,
-          plan: r.plan,
-          phase: r.phase,
-          issue: a.issue,
-          decisions: r.decisions,
-          activity: r.log.slice(-8),
-          report: r.report,
-          sources: r.docs.map((d) => ({ repo: d.repo, path: d.path, url: d.url })),
-          dialogue: r.chat.slice(-6).map(({ who, text, answer }) => ({
-            who,
-            text: text.slice(0, 600),
-            answer: answer?.slice(0, 600),
-          })),
-        }),
-      true,
-    )
-    const reply = z.string().trim().min(1).max(4500).parse(out.reply)
-    await change(id, (r) => {
+    const offer = offerOf(a)
+    const grants = offer === 'none' ? [] : await grantedFolders(id)
+    const web = offer === 'none' ? null : await webAccess(r.plan)
+    const task =
+      '你是这件事务的 Owner，正在和用户对话。先直接回应用户这句话：提问（概念、方法、怎么做、为什么、进展、依据、建议）就完整作答，可以结合事务资料和你自己的知识，必要时分点说明，可用 Markdown；引用事务资料时区分已核实的证据和尚待核实的内容。说话本身不改变事务。用户询问不等于批准。' +
+      offerPrompt(offer, grants, web, r.phase === 'done') +
+      '\n' +
+      JSON.stringify({
+        question: text,
+        goal: a.goal,
+        status: researchStatus(r, busy.has(id)),
+        plan: r.plan,
+        pendingRevision: r.proposal?.plan,
+        issue: a.issue,
+        block: r.block,
+        decisions: (r.decisions ?? []).slice(-8).map((d) => ({ kind: d.kind, reason: d.reason })),
+        activity: r.log.slice(-8),
+        report: r.report,
+        sources: r.docs.map((d) => ({ repo: d.repo, path: d.path, url: d.url })),
+        localFolders: grants.map((g) => ({ key: g.key, name: g.label })),
+        dialogue: r.chat.slice(-10).map(({ who, text, answer }) => ({
+          who,
+          text: text.slice(0, 600),
+          answer: answer?.slice(0, 600),
+        })),
+      })
+    const out = await chatRun(a, task)
+    const reply = clip(4500).parse(out.reply)
+    // An unusable draft never costs the user the answer; it is named under the reply instead.
+    let plan: Plan | null = null,
+      planError = ''
+    if (out.plan && offer !== 'none')
+      try {
+        const drafted = withWeb(withFolderLabels(out.plan, grants), web!) as Partial<Plan>
+        // A revision keeps every agreed source before it is checked.
+        plan =
+          offer === 'draft' ? planSchema.parse(drafted) : keepSources(a.research!.plan!, drafted)
+      } catch (e) {
+        planError = e instanceof z.ZodError ? e.issues.map((i) => i.message).join('；') : String(e)
+      }
+    await change(id, (r, now) => {
       const m = r.chat.find((m) => m.questionId === questionId)
-      if (m) m.answer = reply
+      if (m)
+        m.answer = planError
+          ? (reply + '\n\n（附带的约定草案没有生效：' + planError + '）').slice(0, 4500)
+          : reply
+      // An interrupted draft from before this chat model waits for the user again.
+      if (!now.confirmed && ['planning', 'error'].includes(r.phase))
+        r.phase = r.plan ? 'ready' : 'draft'
+      // The affair moved on while Owner was answering; the draft no longer fits.
+      if (!plan || offerOf(now) !== offer) return
+      if (offer === 'draft') {
+        r.plan = plan
+        r.phase = 'ready'
+        event(r, 'Owner 已提交调研约定，等待你确认')
+        return
+      }
+      r.proposal = {
+        kind: 'goal',
+        plan,
+        why: z.string().trim().min(1).max(600).safeParse(out.why).data ?? text.slice(0, 600),
+        at: Date.now(),
+      }
+      const problem = proposalProblem(r)
+      if (problem) {
+        delete r.proposal
+        if (m) m.answer = reply + '\n\n（这次修订没有生效：' + problem + '）'
+        return
+      }
+      event(r, 'Owner 提出修订后的约定，等你确认')
     })
   } catch (error) {
     if (current(id)?.directory?.error) return
     await change(id, (r) => {
       const m = r.chat.find((m) => m.questionId === questionId)
       if (m) m.answerError = String(error).slice(0, 600)
-    })
+    }).catch(() => {})
   } finally {
     answering.delete(id)
     notify()
   }
 }
-export async function discuss(id: string, text: string) {
-  if (!text.trim()) return
-  const known = current(id)
-  if (known?.confirmed && known.research && revisable(known.research))
-    return reviseAgreement(id, text)
-  if (known?.confirmed) return askOwner(id, text)
-  await work(id, async () => {
-    const a = await change(id, (r, a) => {
-      a.issue = ''
-      if (!r.chat.length) {
-        a.goal = text.slice(0, 1500)
-        a.title = text.slice(0, 60)
-      }
-      say(r, '你', text)
-      if (!a.confirmed) r.phase = 'planning'
-    })
-    const r = a.research!
-    const grants = await grantedFolders(a.id)
-    const web = await webAccess(r.plan)
-    const out = await run(
-      a,
-      'main',
-      '你是负责开源项目调研的 Owner。根据用户原话和讨论提出或修订一份可执行约定，不开始调研。' +
-        localPlanning(grants) +
-        webPlanning(web) +
-        sourceFit +
-        '选择 0 至 4 个真实公开 GitHub 仓库的规范 owner/repo 名，若用户没指定，主动建议。用户只需定目标和交付物。由你决定选哪些项目、查阅概览、官方仓库文档或源码以及证据标准，不向用户索要材料或检索步骤。能力是只读公开 GitHub 仓库，不承诺实跑。若用户给了具体目标就保留其粒度，不擅自扩张交付。若关键信息不足可先提问并令 plan=null。返回 {reply:"简短说明建议和要用户确认的地方",plan:{scope:"具体范围和比较维度",output:"交付物和判断标准",timing:"仅在用户提出时记录时间要求，否则省略；说明只支持按回执推进",repos:["组织/项目"],folders:["需要读取的本地目录 key，可省略"],outcomes:[{text:"交付必须达成或可选的一项结果",required:true}],web:"需要联网查公开网页时为 true，否则省略"}}。outcomes 列 1 至 6 项：用户明确要求的结果 required=true，锦上添花的 required=false。用户询问不等于批准。\n' +
-        JSON.stringify({
-          previous: r.plan,
-          goal: a.goal,
-          dialog: r.chat.slice(-10),
-          localFolders: grants.map((g) => ({ key: g.key, name: g.label })),
-        }),
-    )
-    const reply = z.string().min(1).max(3200).parse(out.reply),
-      plan = planSchema.nullable().parse(withWeb(withFolderLabels(out.plan, grants), web))
-    await change(id, (r) => {
-      r.plan = plan
-      r.phase = plan ? 'ready' : 'draft'
-      say(r, 'Owner', reply)
-      event(r, plan ? 'Owner 已提交调研约定，等待你确认' : '等待明确目标或交付物')
-    })
+/** Every agreed source stays in a revision; evidence already read depends on them. */
+function keepSources(old: Plan, drafted: Partial<Plan>): Plan {
+  return planSchema.parse({
+    ...drafted,
+    repos: [
+      ...old.repos,
+      ...(drafted.repos ?? []).filter(
+        (x) => !old.repos.some((o) => o.toLowerCase() === x.toLowerCase()),
+      ),
+    ].slice(0, 4),
+    folders: [
+      ...(old.folders ?? []),
+      ...(drafted.folders ?? []).filter((f) => !old.folders?.some((o) => o.key === f.key)),
+    ],
+    web: old.web ?? drafted.web,
   })
+}
+/**
+ * Runs a chat turn on Owner's chat session. If that session cannot take the turn (no runtime,
+ * archived, busy), the turn waits for Owner's main session instead and the UI says it is queued.
+ * A turn that was accepted is never sent twice.
+ */
+async function chatRun(a: Affair, task: string) {
+  try {
+    return await sendRun(a, CHAT, task, true)
+  } catch (e) {
+    if (!(e instanceof NotStarted)) throw e
+    console.warn('[Owner] 对话会话不可用，改由主会话排队答复', { affairId: a.id, error: e.message })
+    const entry = answering.get(a.id)
+    if (entry) answering.set(a.id, { ...entry, queued: true })
+    notify()
+    return run(a, 'main', task, true)
+  }
 }
 type WebAccess = { ready: boolean; reason?: string; limit: number }
 /** Whether this machine can search the public web for Owner, and the cap new agreements get. */
@@ -1368,85 +1468,4 @@ export async function continueSameSources(id: string) {
     event(r, '你让 Owner 按原来源再查一轮')
   })
   await research(id)
-}
-/**
- * The user tells Owner how to change the goal after it stopped. Owner proposes a revised
- * agreement that keeps every agreed source; it waits for the user's confirmation.
- */
-export async function reviseAgreement(id: string, text: string) {
-  if (!text.trim() || answering.has(id)) return
-  // Shares the chat's busy marker; a failure is said in the chat and leaves the stop as it was.
-  answering.set(id, crypto.randomUUID())
-  notify()
-  try {
-    const a = await change(id, (r) => say(r, '你', text))
-    const r = a.research!
-    const grants = await grantedFolders(id)
-    const web = await webAccess(r.plan)
-    const out = await run(
-      a,
-      'main',
-      '你是这件事务的 Owner。约定已确认、已取得部分证据，你停下后用户提出了修改意见。根据用户原话修订约定，不开始调研。现有全部来源（repos、folders、web）都会保留，可以增加；可以调整 scope、output 和 outcomes，哪些结果改成可选由用户原话决定，不得擅自降级。' +
-        localPlanning(grants) +
-        webPlanning(web) +
-        sourceFit +
-        '若意见不清楚，先提问并令 plan=null。返回 {reply:"简短说明改了什么、要用户确认什么",why:"一句话概括这次修订",plan:与原约定同结构的完整约定}。\n' +
-        JSON.stringify({
-          goal: a.goal,
-          plan: r.plan,
-          block: r.block,
-          report: r.report && { gaps: r.report.gaps },
-          request: text,
-          dialog: r.chat.slice(-10),
-          localFolders: grants,
-        }),
-    )
-    const reply = z.string().min(1).max(3200).parse(out.reply)
-    const old = r.plan!
-    const drafted = out.plan
-      ? (withWeb(withFolderLabels(out.plan, grants), web) as Partial<Plan>)
-      : null
-    // Every agreed source stays; evidence already read depends on them.
-    const plan = drafted
-      ? planSchema.parse({
-          ...drafted,
-          repos: [
-            ...old.repos,
-            ...(drafted.repos ?? []).filter(
-              (x) => !old.repos.some((o) => o.toLowerCase() === x.toLowerCase()),
-            ),
-          ].slice(0, 4),
-          folders: [
-            ...(old.folders ?? []),
-            ...(drafted.folders ?? []).filter((f) => !old.folders?.some((o) => o.key === f.key)),
-          ],
-          web: old.web ?? drafted.web,
-        })
-      : null
-    await change(id, (r) => {
-      say(r, 'Owner', reply)
-      if (!plan) return
-      r.proposal = {
-        kind: 'goal',
-        plan,
-        why: z.string().trim().min(1).max(600).safeParse(out.why).data ?? text.slice(0, 600),
-        at: Date.now(),
-      }
-      const problem = proposalProblem(r)
-      if (problem) {
-        delete r.proposal
-        say(r, 'Owner', '这次修订没有生效：' + problem)
-        return
-      }
-      event(r, 'Owner 提出修订后的约定，等你确认')
-    })
-  } catch (e) {
-    if (!current(id)?.directory?.error)
-      await change(id, (r) =>
-        say(r, 'Owner', '没能拟好修订：' + (e instanceof Error ? e.message : String(e))),
-      ).catch(() => {})
-  } finally {
-    answering.delete(id)
-    notify()
-  }
 }

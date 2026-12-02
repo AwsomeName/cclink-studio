@@ -38,6 +38,11 @@ async function launch() {
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1340, 860),
   )
+  // A fresh profile has no personal space yet; Owner saves affairs there.
+  await page.evaluate(() => window.cclinkStudio.workspaceState.initializePersonalSpace())
+  // It also opens the personal-space first-use guide over the top bar.
+  const firstUse = page.getByRole('button', { name: '关闭首次使用' })
+  if (await firstUse.isVisible({ timeout: 3000 }).catch(() => false)) await firstUse.click()
   await page.getByRole('button', { name: /^◈ Owner/ }).click()
 }
 const click = (t) => page.getByRole('button', { name: t, exact: true }).click()
@@ -302,6 +307,160 @@ try {
     console.log(
       'PASS interrupted planning → restart → pending badge and list → manual resume → plan ready',
     )
+  } else if (process.argv.includes('--chat')) {
+    // Owner chat acceptance: questions are answered at every point, changes only become drafts.
+    page.on('console', (m) => {
+      if (/Owner/.test(m.text())) console.log('[renderer]', m.text().slice(0, 600))
+    })
+    process.on('exit', () => console.log('结束'))
+    const state = () =>
+      page.evaluate(async () => (await window.cclinkStudio.ownerDirectories.list()).items[0])
+    const shot = async (name) => {
+      if (process.env.OWNER_CHAT_SHOTS)
+        await page.screenshot({ path: join(process.env.OWNER_CHAT_SHOTS, name + '.png') })
+    }
+    await page.evaluate(() => {
+      window.ownerChatSessions = new Set()
+      window.cclinkStudio.agent.onRunStatus((run) =>
+        window.ownerChatSessions.add(run.conversationId),
+      )
+    })
+    const answers = () => page.locator('.own-answer').count()
+    const ask = async (q) => {
+      const n = await answers()
+      await page.getByLabel('和 Owner 沟通').fill(q)
+      await click('发送给 Owner')
+      const t0 = Date.now()
+      const failed = () => page.getByRole('button', { name: '重新询问' }).count()
+      const f0 = await failed()
+      await page.waitForFunction(
+        ([n, f0]) =>
+          document.querySelectorAll('.own-answer').length > n ||
+          [...document.querySelectorAll('button')].filter((b) => b.textContent === '重新询问')
+            .length > f0,
+        [n, f0],
+        { timeout: 300000 },
+      )
+      if ((await failed()) > f0) {
+        const st = await state()
+        throw Error('答复失败：' + st.research.chat.findLast((m) => m.answerError)?.answerError)
+      }
+      const text = await page.locator('.own-answer').nth(n).innerText()
+      console.log(
+        '问：' + q + '（' + Math.round((Date.now() - t0) / 1000) + 's）\n答：',
+        text.slice(0, 400),
+      )
+      return text
+    }
+    await page
+      .getByPlaceholder('帮我调研开源芯片项目', { exact: true })
+      .fill(
+        '基于生物信息学探讨 FOXP3 在甲状腺乳头状癌中的表达、临床意义及其与 SII 的相关性。请交付一份给零基础初学者的中文调研简报。',
+      )
+    await click('交给 Owner')
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('.own-answer').length > 0, null, {
+        timeout: 300000,
+      })
+    } catch (e) {
+      const f = await state()
+      console.log(
+        '首轮无答复',
+        JSON.stringify({ issue: f?.issue, research: f?.research }).slice(0, 3000),
+      )
+      await shot('0-first-turn-timeout')
+      throw e
+    }
+    let s = await state()
+    console.log(
+      '首轮',
+      s.research.phase,
+      '有草案',
+      !!s.research.plan,
+      '\n答：',
+      s.research.chat[0]?.answer?.slice(0, 300),
+    )
+    for (const q of [
+      '请按这个目标拟一份约定。',
+      '请用公开仓库 BioinformaticsFMRP/TCGAbiolinks 作为来源拟一份约定。',
+    ]) {
+      if (s.research.plan) break
+      await ask(q)
+      s = await state()
+    }
+    assert.equal(s.research.phase, 'ready', s.issue)
+    // 1. A question while drafting keeps the draft.
+    const draft = s.research.plan
+    await ask('SII 是什么？它怎么计算？')
+    s = await state()
+    assert.equal(s.confirmed, false)
+    assert.equal(s.research.phase, 'ready')
+    assert.deepEqual(s.research.plan, draft)
+    await shot('1-draft-question')
+    console.log('✓ 验收 1：确认前提问直接作答，草案未变')
+    await click('确认约定，开始')
+    // 2. A question during execution is answered without waiting for the run to finish.
+    await page.waitForFunction(() => !!document.querySelector('[data-owner-worker-run]'), null, {
+      timeout: 200000,
+    })
+    await ask('现在进行到哪一步了？')
+    const mid = await state()
+    console.log('答复到达时阶段', mid.research.phase)
+    const sessions = await page.evaluate(() => [...window.ownerChatSessions])
+    assert.ok(
+      sessions.some((c) => c.endsWith('-chat')),
+      '答复没有走 Owner 对话会话：' + sessions,
+    )
+    await shot('2-running-question')
+    console.log(
+      ['done', 'decide', 'error'].includes(mid.research.phase)
+        ? '△ 验收 2：答复到达时执行已结束，无法证明不排队'
+        : '✓ 验收 2：执行中提问已作答，执行仍在进行',
+    )
+    await page.waitForFunction(
+      () =>
+        ['done', 'decide', 'error'].includes(
+          document.querySelector('[data-owner-phase]')?.dataset.ownerPhase,
+        ),
+      null,
+      { timeout: 1200000 },
+    )
+    s = await state()
+    console.log(
+      '终态',
+      s.research.phase,
+      s.issue || '',
+      '缺口',
+      s.research.report?.gaps?.length ?? 0,
+      '停下',
+      !!s.research.block,
+    )
+    assert.notEqual(s.research.phase, 'error', s.issue)
+    await shot('3-terminal')
+    // 3. A question after the stop is answered, not turned into a revision.
+    const plan = s.research.plan
+    await ask('你能否直接回答我，我应该如何从零开始研究这个方向？')
+    s = await state()
+    assert.equal(s.research.proposal, undefined)
+    assert.deepEqual(s.research.plan, plan)
+    await shot('4-stop-question')
+    console.log('✓ 验收 3：停下后提问直接作答，没有修订卡')
+    // 4. An explicit change becomes a revision card; the agreement holds until confirmed.
+    await ask('把 SII 部分改成只写成待检验的假设，论文推荐改为可选。')
+    s = await state()
+    await shot('5-revision')
+    const revisable =
+      (s.research.phase === 'decide' && !!s.research.block) ||
+      (s.research.phase === 'done' && !!s.research.report?.gaps?.length)
+    if (revisable) {
+      assert.ok(s.research.proposal, '明确修改没有生成修订卡')
+      assert.deepEqual(s.research.plan, plan)
+      await page.locator('[data-owner-confirm-revision]').waitFor()
+      console.log('✓ 验收 4：明确修改生成修订卡，确认前约定不变')
+    } else {
+      assert.deepEqual(s.research.plan, plan)
+      console.log('△ 验收 4：本次完整交付、无缺口，不可修订；Owner 应说明原因，约定未变')
+    }
   } else if (process.argv.includes('--research')) {
     const snap = async (name) => {
       if (process.env.OWNER_RESEARCH_SHOTS)
