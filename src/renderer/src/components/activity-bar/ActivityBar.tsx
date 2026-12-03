@@ -1,5 +1,6 @@
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import { useProjectHomeNavigation } from '../../features/workspace-open/project-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import React, { useEffect, useState } from 'react'
 import {
@@ -13,6 +14,7 @@ import {
   IconRefresh,
   IconPencil,
   IconClipboard,
+  IconCube,
   IconClock,
   IconDollar,
   IconHeart,
@@ -46,6 +48,14 @@ import { useContextMenuStore } from '../../features/context-actions/context-menu
 import { openOwner } from '../../features/owner/owner-workbench'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import {
+  WORK_MODE_ENTRIES,
+  countWorkByMode,
+  orderedWorkModes,
+  type WorkModeCount,
+  type WorkModeEntry,
+} from '../../features/work-task/work-modes'
+import type { WorkTaskMode } from '@shared/work-task/work-task-file'
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
@@ -81,9 +91,8 @@ const MAIN_ICON_GROUPS: Array<{ id: string; label: string; items: ActivityBarIte
     id: 'flows',
     label: '流程',
     items: [
-      { id: 'article-publishing', Icon: ActivityArticlePublishingIcon, label: '文章发布' },
-      { id: 'affairs', Icon: ActivityAffairsIcon, label: '事务' },
-      { id: 'scheduled-tasks', Icon: ActivityScheduledTasksIcon, label: '定时任务' },
+      { id: 'affairs', Icon: ActivityAffairsIcon, label: '网页事务' },
+      { id: 'scheduled-tasks', Icon: ActivityScheduledTasksIcon, label: '定时调度' },
     ],
   },
   {
@@ -98,13 +107,20 @@ const MAIN_ICON_GROUPS: Array<{ id: string; label: string; items: ActivityBarIte
   {
     id: 'more',
     label: '更多工具',
-    items: [
-      { id: 'video-creation', Icon: ActivityVideoCreationIcon, label: '视频创作' },
-      { id: 'production', Icon: ActivityProductionIcon, label: '硬件生产' },
-      { id: 'cclink', Icon: ActivityRemoteIcon, label: 'CCLink 远程' },
-    ],
+    items: [{ id: 'cclink', Icon: ActivityRemoteIcon, label: 'CCLink 远程' }],
   },
 ]
+
+/** 工作模式 icons: each 做法 keeps the icon its former tool entry had. */
+const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number }>> = {
+  writing: IconPencil,
+  publishing: ActivityArticlePublishingIcon,
+  'ai-video': ActivityVideoCreationIcon,
+  'part-edit': IconCube,
+  'board-check': ActivityProductionIcon,
+}
+
+const WORK_MODE_PANELS = new Set<ActivityPanel>(WORK_MODE_ENTRIES.map((entry) => entry.panel))
 
 export function ActivityBar(): React.ReactElement {
   const workspaceType = useWorkspaceStore(
@@ -113,6 +129,7 @@ export function ActivityBar(): React.ReactElement {
   const pinnedTools = useUIStore((state) => state.pinnedTools)
   const toolsExpanded = useUIStore((state) => state.toolsExpanded)
   const diaryPage = useDiaryNavigation((state) => state.page)
+  const projectPage = useProjectHomeNavigation((state) => state.page)
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
@@ -126,21 +143,18 @@ export function ActivityBar(): React.ReactElement {
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
-  const [openWorkCount, setOpenWorkCount] = useState(0)
+  const [workCounts, setWorkCounts] = useState<Record<WorkTaskMode, WorkModeCount> | null>(null)
 
-  // 短工作件数（未完成的）；任务文件经 Studio 变化时刷新。
+  // 每个做法未完成 / 等你确认的件数；任务文件经 Studio 变化时刷新。
   useEffect(() => {
-    setOpenWorkCount(0)
+    setWorkCounts(null)
     if (activeRef.kind !== 'local') return
     let disposed = false
     const refresh = (): void => {
       void window.cclinkStudio.workTask
         .list()
         .then((result) => {
-          if (!disposed && result.success)
-            setOpenWorkCount(
-              result.data.filter((t) => t.status !== 'done' && t.status !== 'dropped').length,
-            )
+          if (!disposed && result.success) setWorkCounts(countWorkByMode(result.data))
         })
         .catch(() => undefined)
     }
@@ -212,6 +226,8 @@ export function ActivityBar(): React.ReactElement {
     if (id === 'browser') setAgentPanelMode('right', 'user')
   }
 
+  const homeSelected =
+    activePanel !== 'files' && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const inSettings = activeTab?.type === 'settings'
   const selectedItem = inSettings
     ? null
@@ -220,11 +236,78 @@ export function ActivityBar(): React.ReactElement {
       : sessionsActive && activePanel !== 'company-workspace'
         ? 'sessions'
         : activePanel
+  // 网站与账号 is a tool everywhere except company spaces, whose 推广 section already holds it.
   const isTypeEntry = (id: ActivityPanel): boolean =>
-    ['company-workspace', 'company-accounts', 'cclink', 'operations', 'agent-roles'].includes(id) ||
-    (workspaceType === 'electronics' && id === 'production') ||
-    (workspaceType === 'diary' && id === 'scheduled-tasks')
+    ['company-workspace', 'company-accounts', 'cclink', 'agent-roles'].includes(id) ||
+    (workspaceType === 'company' && id === 'operations') ||
+    (workspaceType === 'diary' && id === 'scheduled-tasks') ||
+    WORK_MODE_PANELS.has(id)
   const visiblePinnedTools = pinnedTools.filter((id) => !isTypeEntry(id))
+  const hiddenWorkModes = useUIStore((s) => s.hiddenWorkModes)
+  const allModes = orderedWorkModes(workspaceType)
+  const visibleModes = allModes.filter((entry) => !hiddenWorkModes.includes(entry.panel))
+  const moreModes = allModes.filter((entry) => hiddenWorkModes.includes(entry.panel))
+  const moreCount = moreModes.reduce(
+    (sum, entry) => {
+      const count = workCounts?.[entry.mode]
+      return { open: sum.open + (count?.open ?? 0), waiting: sum.waiting + (count?.waiting ?? 0) }
+    },
+    { open: 0, waiting: 0 },
+  )
+  const countBadge = (count: WorkModeCount | undefined, label: string): React.ReactNode =>
+    count &&
+    count.open > 0 && (
+      <span
+        className={`activity-bar-badge${count.waiting > 0 ? ' activity-bar-badge-waiting' : ''}`}
+        role="status"
+        aria-label={
+          count.waiting > 0
+            ? `${label}：${count.open} 件未完成，${count.waiting} 件等你确认`
+            : `${label}：${count.open} 件未完成`
+        }
+      >
+        {count.open > 99 ? '99+' : count.open}
+      </span>
+    )
+  const renderWorkMode = ({ panel, mode, label, hint }: WorkModeEntry): React.ReactElement => {
+    const Icon = WORK_MODE_ICONS[mode]
+    return (
+      <button
+        type="button"
+        key={panel}
+        className={`activity-bar-icon ${selectedItem === panel ? 'active' : ''}`}
+        onClick={() => handleClick(panel)}
+        aria-label={label}
+        aria-pressed={selectedItem === panel}
+        title={hint}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          showContextMenu({
+            target: { kind: 'activity', activityId: panel },
+            x: event.clientX,
+            y: event.clientY,
+            focusReturn: event.currentTarget,
+          })
+        }}
+        onKeyDown={(event) => {
+          if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
+          event.preventDefault()
+          showContextMenu(
+            buildKeyboardContextMenuInput(
+              { kind: 'activity', activityId: panel },
+              event.currentTarget,
+            ),
+          )
+        }}
+      >
+        <Icon size={18} />
+        <span className="activity-bar-label" aria-hidden="true">
+          {label}
+        </span>
+        {countBadge(workCounts?.[mode], label)}
+      </button>
+    )
+  }
   const renderGroup = (group: (typeof MAIN_ICON_GROUPS)[number]): React.ReactElement => (
     <div key={group.id} className="activity-bar-group" role="group" aria-label={group.label}>
       <div className="activity-bar-group-label" aria-hidden="true">
@@ -335,13 +418,33 @@ export function ActivityBar(): React.ReactElement {
               })}
             </>
           ) : (
-            <button
-              className={`activity-bar-icon ${activePanel !== 'files' && activeTab?.type === 'workspace-home' && !activeTab.settingsSection ? 'active' : ''}`}
-              onClick={() => handleClick('workspace-home')}
-            >
-              <ActivityProjectsIcon size={18} />
-              项目首页
-            </button>
+            <>
+              <button
+                className={`activity-bar-icon ${homeSelected && projectPage === 'home' ? 'active' : ''}`}
+                onClick={() => {
+                  useProjectHomeNavigation.getState().setPage('home')
+                  handleClick('workspace-home')
+                }}
+              >
+                <ActivityProjectsIcon size={18} />
+                项目首页
+              </button>
+              {activeRef.kind === 'local' && (
+                <button
+                  className={`activity-bar-icon ${homeSelected && projectPage === 'progress' ? 'active' : ''}`}
+                  aria-label="进度"
+                  aria-current={homeSelected && projectPage === 'progress' ? 'page' : undefined}
+                  title="进度：项目日志里每件事的目标、进展和计划"
+                  onClick={() => {
+                    useProjectHomeNavigation.getState().setPage('progress')
+                    showWorkspaceHome(activeRef)
+                  }}
+                >
+                  <IconHistory size={18} />
+                  进度
+                </button>
+              )}
+            </>
           )}
           {workspaceType === 'company' && (
             <>
@@ -377,17 +480,6 @@ export function ActivityBar(): React.ReactElement {
               })}
             </>
           )}
-          {workspaceType === 'electronics' && (
-            <button
-              className="activity-bar-icon"
-              onClick={() => handleClick('production')}
-              title="生产资料与检查"
-              aria-label="生产资料与检查"
-            >
-              <ActivityProductionIcon size={18} />
-              <span className="activity-bar-label">生产资料与检查</span>
-            </button>
-          )}
         </div>
         {renderGroup({
           id: 'common',
@@ -401,39 +493,18 @@ export function ActivityBar(): React.ReactElement {
             <div className="activity-bar-group-label" aria-hidden="true">
               工作模式
             </div>
-            <button
-              type="button"
-              className={`activity-bar-icon ${selectedItem === 'short-work' ? 'active' : ''}`}
-              onClick={() => handleClick('short-work')}
-              aria-label="短工作"
-              aria-pressed={selectedItem === 'short-work'}
-              title="短工作：一件具体的事，绑定项目里的文件"
-            >
-              <IconClipboard size={18} />
-              <span className="activity-bar-label" aria-hidden="true">
-                短工作
-              </span>
-              {openWorkCount > 0 && (
-                <span
-                  className="activity-bar-badge"
-                  role="status"
-                  aria-label={`${openWorkCount} 件未完成的短工作`}
-                >
-                  {openWorkCount > 99 ? '99+' : openWorkCount}
-                </span>
-              )}
-            </button>
+            {visibleModes.map(renderWorkMode)}
             <button
               type="button"
               className={`activity-bar-icon ${selectedItem === 'longterm' ? 'active' : ''}`}
               onClick={() => handleClick('longterm')}
-              aria-label="长期任务"
+              aria-label="周期值守"
               aria-pressed={selectedItem === 'longterm'}
-              title="长期任务：定时运行的 Agent，定义放在项目里，是否运行由本机决定"
+              title="周期值守：项目里定义的持续职责，按计划反复运行；是否在本机运行由你决定"
             >
               <IconClock size={18} />
               <span className="activity-bar-label" aria-hidden="true">
-                长期任务
+                周期值守
               </span>
             </button>
             <button
@@ -449,6 +520,15 @@ export function ActivityBar(): React.ReactElement {
                 Owner 事务
               </span>
             </button>
+            {moreModes.length > 0 && (
+              <details className="activity-more-modes">
+                <summary aria-label="更多工作模式" title="右键做法可以放回">
+                  <span className="activity-bar-label">更多工作模式</span>
+                  {countBadge(moreCount, '更多工作模式')}
+                </summary>
+                {moreModes.map(renderWorkMode)}
+              </details>
+            )}
           </div>
         )}
         {visiblePinnedTools.length > 0 &&
@@ -471,23 +551,6 @@ export function ActivityBar(): React.ReactElement {
             <IconTool size={18} />
             <span className="activity-bar-label">工具</span>
           </summary>
-          {activeRef.kind === 'local' && (
-            <button
-              className="activity-bar-icon"
-              aria-label="产品造型"
-              onClick={() =>
-                useTabStore.getState().openTab({
-                  type: 'product-shape',
-                  title: '新建产品造型',
-                  icon: '◇',
-                  workspaceRef: activeRef,
-                })
-              }
-            >
-              <ActivityProductionIcon size={18} />
-              <span className="activity-bar-label">产品造型</span>
-            </button>
-          )}
           {renderGroup({
             id: 'tools',
             label: '全部工具',
@@ -495,9 +558,7 @@ export function ActivityBar(): React.ReactElement {
               (item) =>
                 !pinnedTools.includes(item.id) &&
                 !isTypeEntry(item.id) &&
-                !['workspace-home', 'files', 'sessions', 'operations', 'agent-roles'].includes(
-                  item.id,
-                ),
+                !['workspace-home', 'files', 'sessions', 'agent-roles'].includes(item.id),
             ),
           })}
         </details>

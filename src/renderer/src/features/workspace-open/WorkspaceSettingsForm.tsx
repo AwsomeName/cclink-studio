@@ -69,12 +69,9 @@ function TypeSelector({
 const toolOptions: [ActivityPanel, string][] = [
   ['browser', '浏览器'],
   ['terminal', '终端'],
-  ['article-publishing', '文章发布'],
-  ['affairs', '事务'],
-  ['scheduled-tasks', '定时任务'],
+  ['affairs', '网页事务'],
+  ['scheduled-tasks', '定时调度'],
   ['data-sources', '数据源'],
-  ['video-creation', '视频创作'],
-  ['production', '硬件生产'],
 ]
 
 function SidebarPreferences(): React.ReactElement {

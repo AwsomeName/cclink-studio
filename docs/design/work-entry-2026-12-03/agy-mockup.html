@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>工作模式展开（agy 方案）</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #141414; color: #ccc; font: 14px -apple-system, 'PingFang SC', sans-serif; padding: 28px; width: 1400px; }
+      h1 { font-size: 20px; color: #fff; margin: 0 0 4px; }
+      h3 { color: #fff; font-size: 15px; margin: 34px 0 10px; }
+      .note { color: #999; margin: 0 0 18px; line-height: 1.7; }
+      .cap { color: #aaa; font-size: 13px; margin: 10px 0 0; line-height: 1.8; }
+      .cap b { color: #fff; }
+      .n { display: inline-flex; width: 18px; height: 18px; border-radius: 9px; background: #e0a55a; color: #141414; font-size: 11.5px; font-weight: 700; align-items: center; justify-content: center; margin: 0 4px 0 0; vertical-align: 1px; }
+      .win { width: 1340px; display: flex; border: 1px solid #3a3a3a; border-radius: 10px; overflow: hidden; background: #1e1e1e; }
+      .side { width: 180px; flex-shrink: 0; background: #252526; border-right: 1px solid #333; padding: 12px 8px; font-size: 14.5px; }
+      .side .label { color: #999; font-size: 12.5px; padding: 12px 10px 6px; display: flex; }
+      .side .label span { margin-left: auto; color: #666; }
+      .side .item { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 6px; color: #ddd; }
+      .side .item.on { background: #2a3a4a; box-shadow: inset 3px 0 0 #0e8ae0; }
+      .side .item.dim { color: #777; }
+      .side .item .badge { margin-left: auto; background: #0e639c; color: #fff; font-size: 11px; border-radius: 9px; padding: 0 6px; }
+      .side .item .badge.wait { background: #b5762a; }
+      .side .ico { width: 18px; text-align: center; color: #aaa; }
+      .side hr { border: 0; border-top: 1px solid #333; margin: 8px 4px; }
+      .panel { width: 290px; flex-shrink: 0; background: #212122; border-right: 1px solid #333; display: flex; flex-direction: column; }
+      .half { padding: 12px 10px; }
+      .half + .half { border-top: 1px solid #333; }
+      .ph { display: flex; align-items: center; color: #fff; font-size: 13px; font-weight: 600; padding: 0 4px 8px; }
+      .ph .plus { margin-left: auto; color: #8fb8e0; font-weight: normal; font-size: 12.5px; }
+      .ph em { font-style: normal; color: #777; font-weight: normal; font-size: 11.5px; margin-left: 8px; }
+      .w { padding: 7px 8px; border-radius: 6px; display: grid; grid-template-columns: 12px 1fr auto; column-gap: 8px; row-gap: 2px; align-items: baseline; }
+      .w.on { background: #2a3a4a; box-shadow: inset 3px 0 0 #0e8ae0; }
+      .w b { color: #eee; font-weight: normal; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .w .k { font-size: 11px; color: #9a9a9a; border: 1px solid #3a3a3a; border-radius: 4px; padding: 0 5px; }
+      .w .s { grid-column: 2 / 4; color: #888; font-size: 12px; }
+      .w .s.wait { color: #e0a55a; }
+      .dot { width: 8px; height: 8px; border-radius: 4px; background: #3987e5; display: inline-block; }
+      .dot.wait { background: #e0a55a; }
+      .dot.done { background: #5aa86a; }
+      .dot.off { background: #666; }
+      .lib { padding: 6px 8px; display: flex; gap: 8px; align-items: center; color: #ccc; font-size: 13px; border-radius: 6px; }
+      .lib .t { width: 44px; height: 26px; border-radius: 3px; background: linear-gradient(135deg, #3a4a5a, #24303a); flex-shrink: 0; }
+      .lib small { margin-left: auto; color: #777; font-size: 11.5px; }
+      .main { flex: 1; min-width: 0; padding: 18px 24px; }
+      .dh { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+      .dh b { color: #fff; font-size: 17px; }
+      .chip { font-size: 11.5px; border-radius: 4px; padding: 1px 7px; color: #8fb8e0; background: rgba(106, 159, 212, 0.16); }
+      .chip.form { color: #c9a7e8; background: rgba(170, 120, 220, 0.16); }
+      .chip.wait { color: #e0a55a; background: rgba(224, 165, 90, 0.16); }
+      .meta { color: #888; font-size: 12.5px; margin-bottom: 14px; }
+      .stage { height: 250px; border-radius: 8px; background: #111; border: 1px solid #2e2e2e; display: flex; align-items: center; justify-content: center; color: #555; font-size: 13px; }
+      .timeline { display: flex; gap: 4px; margin: 10px 0 16px; }
+      .timeline span { flex: 1; height: 34px; border-radius: 4px; background: #2a3440; color: #8a9aaa; font-size: 11.5px; display: flex; align-items: center; justify-content: center; }
+      .timeline span.ch { outline: 1.5px solid #e0a55a; }
+      .steps { border-top: 1px solid #2e2e2e; padding-top: 12px; }
+      .step { display: flex; gap: 10px; padding: 5px 0; color: #ccc; font-size: 13px; }
+      .step i { font-style: normal; width: 16px; color: #5aa86a; }
+      .step.now i { color: #3987e5; }
+      .step.todo { color: #777; }
+      .step.todo i { color: #555; }
+      .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .box { border: 1px solid #333; border-radius: 8px; padding: 12px 14px; background: #232323; }
+      .box h4 { margin: 0 0 8px; color: #fff; font-size: 13.5px; font-weight: 600; }
+      .box p { margin: 0 0 6px; color: #aaa; font-size: 12.5px; line-height: 1.7; }
+      .box p b { color: #ddd; font-weight: normal; }
+      .ro { color: #888; font-size: 11.5px; border: 1px dashed #444; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+      .q { color: #aaa; line-height: 1.9; font-size: 13px; margin: 6px 0 0; padding-left: 20px; }
+      .q b { color: #fff; }
+    </style>
+  </head>
+  <body>
+    <h1>工作模式展开（agy 方案效果图）</h1>
+    <p class="note">按 agy-plan.md 画的设计示意，数据虚构，未实现。后端服务与数据所有者不变，只改入口和侧栏组织。</p>
+
+    <h3>一、左栏展开，进入「视频创作」：上半是正在做的事，下半是全部视频项目</h3>
+    <div class="win">
+      <div class="side">
+        <div class="item"><span class="ico">⌂</span>项目首页</div>
+        <div class="item"><span class="ico">↗</span>进度</div>
+        <hr />
+        <div class="item"><span class="ico">▤</span>文件</div>
+        <div class="item"><span class="ico">▭</span>会话</div>
+        <div class="label">工作模式</div>
+        <div class="item"><span class="ico">✎</span>写作</div>
+        <div class="item"><span class="ico">▤</span>文章发布<span class="badge wait">1</span></div>
+        <div class="item on"><span class="ico">▶</span>视频创作<span class="badge">1</span></div>
+        <div class="item"><span class="ico">▦</span>产品造型<span class="badge">1</span></div>
+        <div class="item"><span class="ico">▦</span>硬件生产</div>
+        <div class="item"><span class="ico">◷</span>周期值守</div>
+        <div class="item"><span class="ico">◯</span>Owner ↗</div>
+        <div class="label">工具<span>▸</span></div>
+        <div class="item dim"><span class="ico">◍</span>浏览器</div>
+        <div class="item dim"><span class="ico">▸</span>终端</div>
+        <div class="item dim"><span class="ico">▥</span>数据源</div>
+        <div class="item dim"><span class="ico">⋱</span>网页事务</div>
+        <div class="item dim"><span class="ico">◴</span>定时调度</div>
+        <div class="item dim"><span class="ico">@</span>网站与账号</div>
+      </div>
+      <div class="panel">
+        <div class="half">
+          <div class="ph">正在做<em>单次工作</em><span class="plus">＋ 新建</span></div>
+          <div class="w on"><span class="dot"></span><b>宣传片 30 秒版</b><span class="k">渲染中</span><span class="s">第 3 段改了旁白 · 2/5</span></div>
+          <div class="w"><span class="dot wait"></span><b>产品开箱 15 秒</b><span class="k">等你确认</span><span class="s wait">对比改前改后后确认</span></div>
+          <div class="w"><span class="dot done"></span><b>发布会预告</b><span class="k">已完成</span><span class="s">12/01</span></div>
+        </div>
+        <div class="half">
+          <div class="ph">全部视频项目<em>视频项目服务</em><span class="plus">＋ 新项目</span></div>
+          <div class="lib"><span class="t"></span>宣传片<small>5 段 · 0:30</small></div>
+          <div class="lib"><span class="t"></span>产品开箱<small>3 段 · 0:15</small></div>
+          <div class="lib"><span class="t"></span>发布会预告<small>4 段 · 0:20</small></div>
+          <div class="lib"><span class="t"></span>教程 01 装配<small>8 段 · 1:40</small></div>
+        </div>
+      </div>
+      <div class="main">
+        <div class="dh"><b>宣传片 30 秒版</b><span class="chip form">单次</span><span class="chip">渲染中</span></div>
+        <div class="meta">绑定：video/宣传片/ · 来自 宣传片.work.md · 现有 AI 视频界面，不变</div>
+        <div class="stage">预览（现有 AI 视频界面）</div>
+        <div class="timeline"><span>1 开场</span><span>2 产品</span><span class="ch">3 旁白已改</span><span>4 细节</span><span>5 结尾</span></div>
+        <div class="steps">
+          <div class="step"><i>✓</i>改分镜：第 3 段旁白缩短到 6 秒</div>
+          <div class="step now"><i>●</i>渲染 2/5 段</div>
+          <div class="step todo"><i>○</i>逐段对比改前改后，等你确认</div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">
+      <span class="n">1</span><b>工作模式常驻展开 7 项</b>：5 个做法 + 周期值守 + Owner ↗。角标是该做法里进行中的件数，橙色是有事等你确认。<br />
+      <span class="n">2</span><b>「视频创作」工具和「AI 视频」短工作合成一个入口</b>。侧栏上半按做法过滤原短工作列表，下半挂原来的视频项目列表；两块的数据仍由原服务持有。<br />
+      <span class="n">3</span><b>「短工作」不再出现</b>，改成标签「单次」。工具折叠，「事务」改名「网页事务」，「定时任务」改名「定时调度」，补回「网站与账号」。
+    </div>
+
+    <h3>二、「周期值守」与「定时调度」的分工</h3>
+    <div class="win">
+      <div class="side">
+        <div class="item"><span class="ico">⌂</span>项目首页</div>
+        <div class="item"><span class="ico">↗</span>进度</div>
+        <hr />
+        <div class="item"><span class="ico">▤</span>文件</div>
+        <div class="item"><span class="ico">▭</span>会话</div>
+        <div class="label">工作模式</div>
+        <div class="item"><span class="ico">✎</span>写作</div>
+        <div class="item"><span class="ico">▤</span>文章发布<span class="badge wait">1</span></div>
+        <div class="item"><span class="ico">▶</span>视频创作<span class="badge">1</span></div>
+        <div class="item"><span class="ico">▦</span>产品造型<span class="badge">1</span></div>
+        <div class="item"><span class="ico">▦</span>硬件生产</div>
+        <div class="item on"><span class="ico">◷</span>周期值守</div>
+        <div class="item"><span class="ico">◯</span>Owner ↗</div>
+        <div class="label">工具<span>▸</span></div>
+      </div>
+      <div class="panel">
+        <div class="half">
+          <div class="ph">周期值守<em>项目里定义</em><span class="plus">＋ 新建</span></div>
+          <div class="w on"><span class="dot"></span><b>每周检查 BOM 缺料</b><span class="k">每周一 09:00</span><span class="s">本机已启用 · 上次 11/30 发现 2 项</span></div>
+          <div class="w"><span class="dot off"></span><b>每日竞品新闻摘要</b><span class="k">每天 08:00</span><span class="s">本机未启用</span></div>
+        </div>
+      </div>
+      <div class="main">
+        <div class="dh"><b>每周检查 BOM 缺料</b><span class="chip form">周期</span><span class="chip">本机已启用</span></div>
+        <div class="meta">定义：任务/每周检查BOM.longterm.md · 现有长期任务界面，不变</div>
+        <div class="row2">
+          <div class="box">
+            <h4>在「周期值守」里（定义的唯一入口）</h4>
+            <p><b>职责</b>：检查 BOM 里库存低于 50 的料号，列出替代料。</p>
+            <p><b>资源</b>：hardware/bom.xlsx（只读）</p>
+            <p><b>计划</b>：每周一 09:00 · 改这里，写回 .longterm.md</p>
+            <p><b>运行记录</b>：11/30 发现 2 项 → 已转成单次工作</p>
+          </div>
+          <div class="box">
+            <h4>在工具「定时调度」里看到同一条<span class="ro">定义只读</span></h4>
+            <p><b>每周检查 BOM 缺料</b> · 来自周期值守</p>
+            <p>可以：启停本机运行、看运行历史、立即补跑一次</p>
+            <p>不能：改职责、资源、计划 → 「去周期值守编辑 ↗」</p>
+            <p style="color: #777">其他纯本机定时任务（如日记整理）照常在这里新建和编辑</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">
+      <span class="n">4</span><b>「周期值守」是定义的唯一入口</b>，改动写回 <code>.longterm.md</code>。<br />
+      <span class="n">5</span><b>「定时调度」是本机的运行控制台</b>：周期值守派生的条目只能启停、看记录、补跑，定义只读，避免两处可改。
+    </div>
+
+    <h3>三、我对这个方案的疑问（待你判断）</h3>
+    <ol class="q">
+      <li><b>左栏变长</b>：7 项工作模式 + 工具，纯代码项目里产品造型、硬件生产长期为空。agy 的应对是右键收进"更多"；也可以按项目类型自动决定显示哪几项。</li>
+      <li><b>名字不是同一类词</b>：「写作」是动作，「视频创作」「硬件生产」是领域，「周期值守」是节奏。</li>
+      <li><b>「定时调度」与「周期值守」</b>：同一条计划在两处出现，即使一处只读，用户仍可能困惑该去哪。</li>
+      <li><b>工作量</b>：每个做法的侧栏都要上下分区、挂原资料列表，第二步不只是改名。</li>
+    </ol>
+  </body>
+</html>

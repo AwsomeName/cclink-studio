@@ -35,6 +35,21 @@ describe('CCLink Studio tracked path policy', () => {
     ])
   })
 
+  it('allows only day files of the project journal', () => {
+    expect(
+      findForbiddenCclinkStudioPaths([
+        '.cclink-studio/shared/journal/2026-12-02.md',
+        '.cclink-studio/shared/journal/notes.md',
+        '.cclink-studio/shared/journal/sub/2026-12-02.md',
+        '.cclink-studio/journal/2026-12-02.md',
+      ]),
+    ).toEqual([
+      '.cclink-studio/shared/journal/notes.md',
+      '.cclink-studio/shared/journal/sub/2026-12-02.md',
+      '.cclink-studio/journal/2026-12-02.md',
+    ])
+  })
+
   it('updates its managed ignore block while preserving user rules', () => {
     const first = updateCclinkStudioExcludeBlock(
       'user-rule\n# CCLink Studio manual backup\n.cclink-studio/\n',

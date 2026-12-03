@@ -1,5 +1,6 @@
 import { workspaceSettingsPath, workspaceSettingsSchema } from '../../shared/workspace-settings'
 import { parseStoredScheduledTaskDefinition } from '../../shared/scheduled-task/scheduled-task-schema'
+import { isJournalPath } from '../../shared/project-journal'
 
 const SHARED_TASK_PATH_PATTERN =
   /^\.cclink-studio\/shared\/scheduled-tasks\/[0-9a-f]{8}-[0-9a-f-]{27,35}\.json$/i
@@ -17,6 +18,10 @@ const CCLINK_STUDIO_EXCLUDE_RULES = [
   '!/.cclink-studio/shared/scheduled-tasks/',
   '/.cclink-studio/shared/scheduled-tasks/*',
   '!/.cclink-studio/shared/scheduled-tasks/*.json',
+  // Project journal (docs/features/project-journal.md): one Markdown file per day.
+  '!/.cclink-studio/shared/journal/',
+  '/.cclink-studio/shared/journal/*',
+  '!/.cclink-studio/shared/journal/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md',
 ]
 
 interface GitPathPolicyRunner {
@@ -55,7 +60,8 @@ export function findForbiddenCclinkStudioPaths(paths: string[]): string[] {
           (path) =>
             !SHARED_TASK_PATH_PATTERN.test(path) &&
             path !== workspaceSettingsPath &&
-            !isCompanyCopyPath(path),
+            !isCompanyCopyPath(path) &&
+            !isJournalPath(path),
         ),
     ),
   ).slice(0, 20)

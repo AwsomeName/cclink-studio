@@ -26,7 +26,7 @@ const SKIP_DIRS = new Set(['.git', 'node_modules', '.cclink-studio', 'dist', 'ou
 const MAX_DEPTH = 8
 const MAX_ENTRIES = 5000
 
-type Scheduled = Pick<ScheduledTaskService, 'save' | 'runNow' | 'listRuns' | 'onChanged'>
+type Scheduled = Pick<ScheduledTaskService, 'save' | 'get' | 'runNow' | 'listRuns' | 'onChanged'>
 
 export interface LongtermSnapshot {
   path: string
@@ -55,6 +55,14 @@ export interface CreateLongtermInput {
   rules: string[]
   /** 创建并试运行一次：在本机启用并立即运行；否则只写文件、登记但不在本机启用。 */
   trialRun: boolean
+}
+
+export interface UpdateLongtermInput {
+  root: string
+  path: string
+  duty: string
+  schedule: LongtermSchedule
+  rules: string[]
 }
 
 const TRIGGER_LABEL: Record<ScheduledTaskRun['trigger'], string> = {
@@ -99,7 +107,7 @@ function runTag(run: ScheduledTaskRun): string {
 export function longtermInstruction(document: LongtermDocument, relativeTaskPath: string): string {
   const { properties, experience } = document
   return [
-    `这是 CCLink Studio 长期任务「${properties.title}」（任务文件 ${relativeTaskPath}）。`,
+    `这是 CCLink Studio 周期值守「${properties.title}」（任务文件 ${relativeTaskPath}）。`,
     `职责：${properties.duty}`,
     `只读资源：${properties.resources.map((r) => r.path).join('、')}`,
     ...(properties.rules.length ? [`规则：${properties.rules.join('；')}`] : []),
@@ -291,7 +299,7 @@ export class LongtermTaskService {
     try {
       saveInput = parseSaveScheduledTaskInput({
         workspacePath: input.root,
-        title: `长期任务 · ${properties.title}`,
+        title: `周期值守 · ${properties.title}`,
         instruction: longtermInstruction(snapshot.document!, relativeTaskPath),
         schedule: properties.schedule as ScheduledTaskSchedule,
         resources,
@@ -328,6 +336,80 @@ export class LongtermTaskService {
     }
     this.emit(input.root)
     return { snapshot, problem: null }
+  }
+
+  /**
+   * Changes 职责、计划、规则 in the file — the definition's only owner — and re-registers the linked
+   * scheduled task with the new instruction and schedule, keeping its title, resources, output
+   * and this device's enablement. 定时调度 shows such a task read-only.
+   */
+  async update(
+    input: UpdateLongtermInput,
+  ): Promise<{ snapshot: LongtermSnapshot; problem: string | null }> {
+    const snapshot = await this.read(input.path, input.root)
+    if (!snapshot.document) throw new Error('任务文件格式有误，不能修改')
+    const previous = snapshot.document.properties
+    const properties = longtermProperties.parse({
+      ...previous,
+      duty: input.duty,
+      schedule: input.schedule,
+      rules: input.rules,
+    })
+    const changed = [
+      previous.duty !== properties.duty && '职责',
+      JSON.stringify(previous.schedule) !== JSON.stringify(properties.schedule) && '计划',
+      JSON.stringify(previous.rules) !== JSON.stringify(properties.rules) && '规则',
+    ].filter(Boolean)
+    if (changed.length === 0) return { snapshot, problem: null }
+    const document = {
+      ...snapshot.document,
+      properties,
+      body: appendLongtermRun(
+        snapshot.document.body,
+        `${stamp(this.now())} 修改了${changed.join('、')}（${describeLongtermSchedule(properties.schedule)}）`,
+      ),
+    }
+    await this.write(snapshot, document)
+    let next = await this.read(input.path, input.root)
+    const problem = async (
+      text: string,
+    ): Promise<{ snapshot: LongtermSnapshot; problem: string }> => {
+      await this.appendRun(input.path, input.root, `${stamp(this.now())} ${text}`)
+      this.emit(input.root)
+      return { snapshot: await this.read(input.path, input.root), problem: text }
+    }
+    const taskId = properties.scheduled_task
+    const scheduled = this.scheduled()
+    if (!taskId) {
+      this.emit(input.root)
+      return { snapshot: next, problem: null }
+    }
+    if (!scheduled) return problem('本机定时任务服务不可用，计划没有同步到定时调度')
+    const current = await scheduled.get(input.root, taskId)
+    if (!current.success || !current.task)
+      return problem(`没有找到登记的定时任务：${current.error?.message ?? '可能已被删除'}`)
+    const definition = current.task.definition
+    let saveInput: ReturnType<typeof parseSaveScheduledTaskInput>
+    try {
+      saveInput = parseSaveScheduledTaskInput({
+        workspacePath: input.root,
+        taskId,
+        title: definition.title,
+        instruction: longtermInstruction(next.document!, next.relativePath),
+        schedule: properties.schedule as ScheduledTaskSchedule,
+        resources: definition.resources,
+        outputPolicy: definition.outputPolicy,
+        definitionSource: definition.source,
+        enable: current.task.activation.enabled,
+      })
+    } catch (error) {
+      return problem(`同步定时任务失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const saved = await scheduled.save(saveInput)
+    if (!saved.success) return problem(`同步定时任务失败：${saved.error?.message ?? '未知原因'}`)
+    next = await this.read(input.path, input.root)
+    this.emit(input.root)
+    return { snapshot: next, problem: null }
   }
 
   private emit(root: string): void {

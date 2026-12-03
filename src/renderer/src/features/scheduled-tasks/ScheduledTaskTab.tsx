@@ -26,6 +26,8 @@ import {
 } from './scheduled-task-run-diagnostic-report'
 import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
 import './scheduled-tasks.css'
+import { useLongtermOwner } from './longterm-owner'
+import { openWorkTaskTab } from '../work-task/work-task-actions'
 
 interface TaskForm {
   title: string
@@ -115,6 +117,8 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const showToast = useToastStore((state) => state.show)
   const task = tasks.find((candidate) => candidate.definition.id === taskId)
+  // A task registered by a 周期值守 is defined there; here it is only started, stopped and run.
+  const duty = useLongtermOwner(workspacePath, task?.definition.id)
   const [form, setForm] = useState<TaskForm>(() => createDefaultForm())
   const baseSignatureRef = useRef(formSignature(form))
   const loadedRevisionRef = useRef<number | undefined>(undefined)
@@ -199,6 +203,10 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const handleSave = useCallback(
     async (enable: boolean): Promise<boolean> => {
       if (!workspacePath || saving) return false
+      if (duty) {
+        setActionError(`定义归周期值守「${duty.title}」管理，请到周期值守里修改`)
+        return false
+      }
       setSaving(true)
       setActionError(null)
       setSaveFeedback(null)
@@ -253,6 +261,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       }
     },
     [
+      duty,
       form,
       load,
       save,
@@ -474,7 +483,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
                   : '启用'}
             </button>
           )}
-          {task && (
+          {task && !duty && (
             <button
               type="button"
               disabled={saving || runningAction}
@@ -483,14 +492,21 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
               删除
             </button>
           )}
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void executeCommand('workbench.save', { source: 'toolbar' })}
-          >
-            {saving ? '保存中…' : '保存'}
-          </button>
-          {!activation?.enabled && (
+          {duty && (
+            <button type="button" onClick={() => openWorkTaskTab(duty.path, duty.title)}>
+              去周期值守 ↗
+            </button>
+          )}
+          {!duty && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void executeCommand('workbench.save', { source: 'toolbar' })}
+            >
+              {saving ? '保存中…' : '保存'}
+            </button>
+          )}
+          {!duty && !activation?.enabled && (
             <button
               className="primary"
               type="button"
@@ -504,6 +520,12 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       </header>
 
       {actionError && <div className="scheduled-task-form-error">{actionError}</div>}
+      {duty && (
+        <div className="scheduled-task-confirmation-note" role="note">
+          <strong>来自周期值守「{duty.title}」</strong>
+          <span>职责、计划和资源在周期值守里定义，这里只读；可以启停、立即运行、看运行记录。</span>
+        </div>
+      )}
       {task && <SharedTaskActivationNote task={task} />}
       {gitSharingHint && <div className="scheduled-task-git-note">{gitSharingHint}</div>}
       {externalUpdatePending && task && (
@@ -529,228 +551,238 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       )}
 
       <main className="scheduled-task-editor">
-        <TaskSection title="任务">
-          <label>
-            <span>任务名称</span>
-            <input
-              value={form.title}
-              maxLength={120}
-              placeholder="例如：每周工作总结"
-              onChange={(event) => setForm({ ...form, title: event.target.value })}
-            />
-          </label>
-          <label>
-            <span>任务内容</span>
-            <textarea
-              value={form.instruction}
-              rows={7}
-              placeholder="说明需要读取什么、整理什么，以及期望生成什么。"
-              onChange={(event) => setForm({ ...form, instruction: event.target.value })}
-            />
-          </label>
-        </TaskSection>
-
-        <TaskSection title="共享范围">
-          <div className="scheduled-task-source-options">
+        <fieldset
+          className="scheduled-task-definition"
+          disabled={Boolean(duty)}
+          aria-label={duty ? '任务定义（只读）' : '任务定义'}
+        >
+          <TaskSection title="任务">
             <label>
+              <span>任务名称</span>
               <input
-                type="radio"
-                name={`scheduled-task-source-${tab.id}`}
-                checked={form.definitionSource === 'local'}
-                onChange={() => {
-                  if (
-                    task?.definition.source !== 'shared' ||
-                    confirmScheduledTaskAction(
-                      'switch-to-local',
-                      task?.definition.id,
-                      '改为仅本机后，其他设备同步后将不再有这个任务。继续吗？',
-                    )
-                  ) {
-                    setForm({ ...form, definitionSource: 'local' })
-                  }
-                }}
+                value={form.title}
+                maxLength={120}
+                placeholder="例如：每周工作总结"
+                onChange={(event) => setForm({ ...form, title: event.target.value })}
               />
-              <span>
-                <strong>仅本机</strong>
-              </span>
             </label>
             <label>
-              <input
-                type="radio"
-                name={`scheduled-task-source-${tab.id}`}
-                checked={form.definitionSource === 'shared'}
-                onChange={() => {
-                  if (
-                    confirmScheduledTaskAction(
-                      'switch-to-shared',
-                      task?.definition.id,
-                      '任务内容会随项目同步到其他设备，请勿写入密码或 Token。继续吗？',
-                    )
-                  ) {
-                    setForm({ ...form, definitionSource: 'shared' })
-                  }
-                }}
+              <span>任务内容</span>
+              <textarea
+                value={form.instruction}
+                rows={7}
+                placeholder="说明需要读取什么、整理什么，以及期望生成什么。"
+                onChange={(event) => setForm({ ...form, instruction: event.target.value })}
               />
-              <span>
-                <strong>随项目共享</strong>
-                <small>其他设备需各自启用</small>
-              </span>
             </label>
-          </div>
-        </TaskSection>
+          </TaskSection>
 
-        <TaskSection title="执行时间">
-          <div className="scheduled-task-form-grid">
+          <TaskSection title="共享范围">
+            <div className="scheduled-task-source-options">
+              <label>
+                <input
+                  type="radio"
+                  name={`scheduled-task-source-${tab.id}`}
+                  checked={form.definitionSource === 'local'}
+                  onChange={() => {
+                    if (
+                      task?.definition.source !== 'shared' ||
+                      confirmScheduledTaskAction(
+                        'switch-to-local',
+                        task?.definition.id,
+                        '改为仅本机后，其他设备同步后将不再有这个任务。继续吗？',
+                      )
+                    ) {
+                      setForm({ ...form, definitionSource: 'local' })
+                    }
+                  }}
+                />
+                <span>
+                  <strong>仅本机</strong>
+                </span>
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name={`scheduled-task-source-${tab.id}`}
+                  checked={form.definitionSource === 'shared'}
+                  onChange={() => {
+                    if (
+                      confirmScheduledTaskAction(
+                        'switch-to-shared',
+                        task?.definition.id,
+                        '任务内容会随项目同步到其他设备，请勿写入密码或 Token。继续吗？',
+                      )
+                    ) {
+                      setForm({ ...form, definitionSource: 'shared' })
+                    }
+                  }}
+                />
+                <span>
+                  <strong>随项目共享</strong>
+                  <small>其他设备需各自启用</small>
+                </span>
+              </label>
+            </div>
+          </TaskSection>
+
+          <TaskSection title="执行时间">
+            <div className="scheduled-task-form-grid">
+              <label>
+                <span>周期</span>
+                <select
+                  value={form.scheduleKind}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      scheduleKind: event.target.value as ScheduledTaskSchedule['kind'],
+                    })
+                  }
+                >
+                  <option value="once">单次</option>
+                  <option value="daily">每天</option>
+                  <option value="monthly">每月最后一天</option>
+                  <option value="yearly">每年 12 月 31 日</option>
+                  <option value="weekdays">工作日</option>
+                  <option value="weekly">每周</option>
+                </select>
+              </label>
+              {form.scheduleKind === 'once' ? (
+                <label>
+                  <span>日期与时间</span>
+                  <input
+                    type="datetime-local"
+                    value={form.onceAt}
+                    onChange={(event) => setForm({ ...form, onceAt: event.target.value })}
+                  />
+                </label>
+              ) : (
+                <label>
+                  <span>执行时刻</span>
+                  <input
+                    type="time"
+                    value={form.time}
+                    onChange={(event) => setForm({ ...form, time: event.target.value })}
+                  />
+                </label>
+              )}
+              <label>
+                <span>时区</span>
+                <input
+                  value={form.timezone}
+                  onChange={(event) => setForm({ ...form, timezone: event.target.value })}
+                />
+              </label>
+            </div>
+            {form.scheduleKind === 'weekly' && (
+              <div className="scheduled-task-weekdays" aria-label="每周执行日">
+                {WEEKDAYS.map((weekday) => (
+                  <label key={weekday.value}>
+                    <input
+                      type="checkbox"
+                      checked={form.weekdays.includes(weekday.value)}
+                      onChange={() =>
+                        setForm({
+                          ...form,
+                          weekdays: form.weekdays.includes(weekday.value)
+                            ? form.weekdays.filter((value) => value !== weekday.value)
+                            : [...form.weekdays, weekday.value],
+                        })
+                      }
+                    />
+                    {weekday.label}
+                  </label>
+                ))}
+              </div>
+            )}
+            <p className="scheduled-task-summary">
+              {describeSchedule(scheduleFromForm(form))} · {form.timezone} · Studio 运行时执行
+            </p>
+          </TaskSection>
+
+          <TaskSection title="额外读取">
             <label>
-              <span>周期</span>
+              <span>文件或目录，每行一个（可留空）</span>
+              <textarea
+                value={form.resourcePaths}
+                rows={4}
+                placeholder={'docs/发布记录.md\nmaterials/'}
+                onChange={(event) => setForm({ ...form, resourcePaths: event.target.value })}
+              />
+            </label>
+          </TaskSection>
+
+          <TaskSection title="运行结果">
+            <label>
+              <span>结果保存到</span>
               <select
-                value={form.scheduleKind}
+                value={form.resultMode}
                 onChange={(event) =>
                   setForm({
                     ...form,
-                    scheduleKind: event.target.value as ScheduledTaskSchedule['kind'],
+                    resultMode: event.target.value as TaskForm['resultMode'],
                   })
                 }
               >
-                <option value="once">单次</option>
-                <option value="daily">每天</option>
-                <option value="monthly">每月最后一天</option>
-                <option value="yearly">每年 12 月 31 日</option>
-                <option value="weekdays">工作日</option>
-                <option value="weekly">每周</option>
+                <option value="history">运行历史</option>
+                <option value="workspace-file">Markdown 文件</option>
               </select>
             </label>
-            {form.scheduleKind === 'once' ? (
-              <label>
-                <span>日期与时间</span>
-                <input
-                  type="datetime-local"
-                  value={form.onceAt}
-                  onChange={(event) => setForm({ ...form, onceAt: event.target.value })}
-                />
-              </label>
-            ) : (
-              <label>
-                <span>执行时刻</span>
-                <input
-                  type="time"
-                  value={form.time}
-                  onChange={(event) => setForm({ ...form, time: event.target.value })}
-                />
-              </label>
+            {form.resultMode === 'workspace-file' && (
+              <>
+                <div className="scheduled-task-form-grid scheduled-task-output-grid">
+                  <label>
+                    <span>目录</span>
+                    <input
+                      value={form.outputDirectory}
+                      placeholder="docs/周报"
+                      onChange={(event) =>
+                        setForm({ ...form, outputDirectory: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span>文件名</span>
+                    <input
+                      value={form.fileNameTemplate}
+                      placeholder="report-{date}.md"
+                      onChange={(event) =>
+                        setForm({ ...form, fileNameTemplate: event.target.value })
+                      }
+                    />
+                  </label>
+                </div>
+                <p className="scheduled-task-help">
+                  {fileNamePreview ? (
+                    <>
+                      下次生成 <code>{fileNamePreview}</code> ·{' '}
+                    </>
+                  ) : null}
+                  不覆盖已有文件
+                </p>
+              </>
             )}
+          </TaskSection>
+
+          <TaskSection title="AI 失败时">
             <label>
-              <span>时区</span>
-              <input
-                value={form.timezone}
-                onChange={(event) => setForm({ ...form, timezone: event.target.value })}
+              <span>改为写入此模板（可选）</span>
+              <textarea
+                value={form.failureTemplate}
+                rows={10}
+                maxLength={32_000}
+                placeholder="未配置时，AI 失败不会创建文件。"
+                onChange={(event) => setForm({ ...form, failureTemplate: event.target.value })}
               />
             </label>
-          </div>
-          {form.scheduleKind === 'weekly' && (
-            <div className="scheduled-task-weekdays" aria-label="每周执行日">
-              {WEEKDAYS.map((weekday) => (
-                <label key={weekday.value}>
-                  <input
-                    type="checkbox"
-                    checked={form.weekdays.includes(weekday.value)}
-                    onChange={() =>
-                      setForm({
-                        ...form,
-                        weekdays: form.weekdays.includes(weekday.value)
-                          ? form.weekdays.filter((value) => value !== weekday.value)
-                          : [...form.weekdays, weekday.value],
-                      })
-                    }
-                  />
-                  {weekday.label}
-                </label>
-              ))}
-            </div>
-          )}
-          <p className="scheduled-task-summary">
-            {describeSchedule(scheduleFromForm(form))} · {form.timezone} · Studio 运行时执行
-          </p>
-        </TaskSection>
-
-        <TaskSection title="额外读取">
-          <label>
-            <span>文件或目录，每行一个（可留空）</span>
-            <textarea
-              value={form.resourcePaths}
-              rows={4}
-              placeholder={'docs/发布记录.md\nmaterials/'}
-              onChange={(event) => setForm({ ...form, resourcePaths: event.target.value })}
-            />
-          </label>
-        </TaskSection>
-
-        <TaskSection title="运行结果">
-          <label>
-            <span>结果保存到</span>
-            <select
-              value={form.resultMode}
-              onChange={(event) =>
-                setForm({
-                  ...form,
-                  resultMode: event.target.value as TaskForm['resultMode'],
-                })
-              }
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, failureTemplate: DAILY_LOG_TEMPLATE })}
             >
-              <option value="history">运行历史</option>
-              <option value="workspace-file">Markdown 文件</option>
-            </select>
-          </label>
-          {form.resultMode === 'workspace-file' && (
-            <>
-              <div className="scheduled-task-form-grid scheduled-task-output-grid">
-                <label>
-                  <span>目录</span>
-                  <input
-                    value={form.outputDirectory}
-                    placeholder="docs/周报"
-                    onChange={(event) => setForm({ ...form, outputDirectory: event.target.value })}
-                  />
-                </label>
-                <label>
-                  <span>文件名</span>
-                  <input
-                    value={form.fileNameTemplate}
-                    placeholder="report-{date}.md"
-                    onChange={(event) => setForm({ ...form, fileNameTemplate: event.target.value })}
-                  />
-                </label>
-              </div>
-              <p className="scheduled-task-help">
-                {fileNamePreview ? (
-                  <>
-                    下次生成 <code>{fileNamePreview}</code> ·{' '}
-                  </>
-                ) : null}
-                不覆盖已有文件
-              </p>
-            </>
-          )}
-        </TaskSection>
-
-        <TaskSection title="AI 失败时">
-          <label>
-            <span>改为写入此模板（可选）</span>
-            <textarea
-              value={form.failureTemplate}
-              rows={10}
-              maxLength={32_000}
-              placeholder="未配置时，AI 失败不会创建文件。"
-              onChange={(event) => setForm({ ...form, failureTemplate: event.target.value })}
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => setForm({ ...form, failureTemplate: DAILY_LOG_TEMPLATE })}
-          >
-            填入每日日志模板
-          </button>
-        </TaskSection>
+              填入每日日志模板
+            </button>
+          </TaskSection>
+        </fieldset>
 
         {task && (
           <TaskSection title="运行历史">

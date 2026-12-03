@@ -1,6 +1,7 @@
 import { showWorkspaceHome } from './workspace-home-navigation'
 import { WorkspaceSettingsForm } from './WorkspaceSettingsForm'
 import { workspaceTypeLabels } from '@shared/workspace-settings'
+import { OngoingWork } from '../work-task/OngoingWork'
 import { HardwareProductionSection } from '../../components/sidebar/HardwareProductionSection'
 import { CompanyWorkbench } from '../company-workspace/CompanyWorkbench'
 import { useUIStore } from '../../stores/ui-store'
@@ -16,6 +17,8 @@ import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import { openConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import './fixed-spaces.css'
 import { ProjectSyncCard, ProjectSyncChoiceBanner } from '../project-sync/ProjectSyncCard'
+import { ProjectProgressView } from './ProjectProgressView'
+import { useProjectHomeNavigation } from './project-home-navigation'
 
 export async function createPersonalNote(): Promise<void> {
   const { activeWorkspaceRef: ref, generation } = useWorkspaceStore.getState()
@@ -85,6 +88,7 @@ function HomeContent(): React.ReactElement {
     )
     .slice(-5)
     .reverse()
+  const page = useProjectHomeNavigation((state) => state.page)
   const execute = (id: string): void => {
     void useCommandStore
       .getState()
@@ -93,6 +97,13 @@ function HomeContent(): React.ReactElement {
         if (!result.ok) useToastStore.getState().show(result.message || '操作失败', 'error')
       })
   }
+  if (page === 'progress' && ref.kind === 'local' && !personal)
+    return (
+      <div className="workspace-home project-progress-home">
+        {settingsSnapshot?.error && <p role="alert">{settingsSnapshot.error}</p>}
+        <ProjectProgressView key={key} workspacePath={ref.path} />
+      </div>
+    )
   if (settingsSnapshot?.settings.type === 'company' && ref.kind === 'local')
     return (
       <>
@@ -164,6 +175,7 @@ function HomeContent(): React.ReactElement {
           打开网页<span>浏览与整理资料</span>
         </button>
       </div>
+      {ref.kind === 'local' && <OngoingWork key={key} root={ref.path} />}
       <section>
         <h2>最近打开的文档</h2>
         {recent.length ? (

@@ -14,7 +14,7 @@ export function workTaskTitleFromPath(path: string): string {
   return name
 }
 
-/** Opens a task file as a 短工作 Tab (one Tab per file). */
+/** Opens a work file as a Tab (one Tab per file). */
 export function openWorkTaskTab(path: string, title?: string): void {
   useTabStore.getState().openTab({
     type: 'work-task',
@@ -28,21 +28,26 @@ export function openWorkTaskTab(path: string, title?: string): void {
 export function openNewWorkTaskForm(
   resources: WorkTaskDraftResource[] = [],
   mode?: WorkTaskMode,
+  options: { lockMode?: boolean; label?: string } = {},
 ): void {
   useTabStore.getState().openTab({
     type: 'work-task',
-    title: '新建短工作',
+    title: options.label ? `新建${options.label}` : '新建工作',
     icon: '◎',
-    workTaskDraft: { resources, ...(mode ? { mode } : {}) },
+    workTaskDraft: {
+      resources,
+      ...(mode ? { mode } : {}),
+      ...(mode && options.lockMode ? { lockMode: true } : {}),
+    },
     forceNew: true,
   })
 }
 
-/** Opens the new 长期任务 form; resources are pre-filled as read-only. */
+/** Opens the new 周期值守 form; resources are pre-filled as read-only. */
 export function openNewLongtermForm(paths: string[] = []): void {
   useTabStore.getState().openTab({
     type: 'work-task',
-    title: '新建长期任务',
+    title: '新建周期值守',
     icon: '◷',
     workTaskDraft: { resources: paths.map((path) => ({ path, access: 'read' })), kind: 'longterm' },
     forceNew: true,
@@ -80,14 +85,14 @@ export async function showWorkTaskConversation(
   }
   if (!options.create) return null
   const workspaceRef: WorkspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
-  if (workspaceRef.kind !== 'local') throw new Error('短工作只能在本地项目中运行')
+  if (workspaceRef.kind !== 'local') throw new Error('工作只能在本地项目中运行')
   const binding = agent.conversations[agent.activeConversationId]?.runtimeBinding
   const id = agent.createConversation({
     runtime: createConversationRuntimeForWorkspace(workspaceRef),
     runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
     activate: true,
   })
-  useAgentStore.getState().renameConversation(id, `短工作 · ${title}`)
+  useAgentStore.getState().renameConversation(id, `工作 · ${title}`)
   const bound = await window.cclinkStudio.workTask.bindSession({ path, conversationId: id })
   if (!bound.success) throw new Error(bound.error)
   revealConversation(id)
@@ -101,7 +106,7 @@ export async function startWorkTaskRun(
   message: string,
 ): Promise<void> {
   const conversationId = await showWorkTaskConversation(path, title, { create: true })
-  if (!conversationId) throw new Error('无法打开这件短工作的会话')
+  if (!conversationId) throw new Error('无法打开这件工作的会话')
   const result = await createConversationRunController({ conversationId }).send(message)
   if (result.status === 'failed') throw new Error(result.error)
   if (result.status !== 'accepted' && result.status !== 'queued')

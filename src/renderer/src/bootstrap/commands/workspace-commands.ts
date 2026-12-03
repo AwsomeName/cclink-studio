@@ -1,4 +1,5 @@
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
+import { useProjectHomeNavigation } from '../../features/workspace-open/project-home-navigation'
 import type { Command } from '../../stores/command-store'
 import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
 import { openDefaultWorkspace } from '../../features/workspace-open/workspace-open-controller'
@@ -25,6 +26,18 @@ export function createWorkspaceCommands(): Command[] {
         const ref = useWorkspaceStore.getState().activeWorkspaceRef
         if (ref.kind === 'global') return openPersonalSpace()
         useDiaryNavigation.getState().setPage('今天')
+        useProjectHomeNavigation.getState().setPage('home')
+        showWorkspaceHome(ref)
+      },
+    },
+    {
+      id: 'workspace.progress',
+      label: '打开项目进度',
+      category: '工作空间',
+      action: () => {
+        const ref = useWorkspaceStore.getState().activeWorkspaceRef
+        if (ref.kind !== 'local') return
+        useProjectHomeNavigation.getState().setPage('progress')
         showWorkspaceHome(ref)
       },
     },

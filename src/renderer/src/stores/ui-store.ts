@@ -42,6 +42,8 @@ export interface WorkspaceLayoutSnapshot {
   /** 本机当前项目的通用工具固定顺序；不进入可共享项目设置。 */
   pinnedTools: ActivityPanel[]
   toolsExpanded: boolean
+  /** 本项目收进「更多工作模式」的做法入口（右键收起）；只在本机生效。 */
+  hiddenWorkModes: ActivityPanel[]
   /** 当前激活的 Activity Bar 面板 */
   activePanel: ActivityPanel
   /** 侧栏是否展开 */
@@ -67,6 +69,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   agentDrawerOpen: boolean
   setAgentDrawerOpen: (open: boolean) => void
   setPinnedTools: (tools: ActivityPanel[]) => void
+  setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
   setToolsExpanded: (expanded: boolean) => void
   // --- Actions ---
   setActivePanel: (panel: ActivityPanel) => void
@@ -94,6 +97,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
 export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   pinnedTools: [],
   toolsExpanded: false,
+  hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
   sidebarVisible: true,
   agentPanelVisible: true,
@@ -111,13 +115,19 @@ export const PINNABLE_TOOLS = new Set<ActivityPanel>([
   'terminal',
   'company-workspace',
   'company-accounts',
-  'article-publishing',
   'affairs',
   'scheduled-tasks',
   'data-sources',
-  'video-creation',
-  'production',
   'cclink',
+])
+
+/** 工作模式里可以收起的做法入口（周期值守和 Owner 常驻）。 */
+export const HIDEABLE_WORK_MODES = new Set<ActivityPanel>([
+  'writing',
+  'article-publishing',
+  'video-creation',
+  'product-shape',
+  'production',
 ])
 
 const UI_STORAGE_KEY = 'cclink-studio-ui-state'
@@ -135,7 +145,8 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'terminal',
   'operations',
   'scheduled-tasks',
-  'short-work',
+  'writing',
+  'product-shape',
   'longterm',
   'owner',
   'affairs',
@@ -146,6 +157,8 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
   if (panel === 'projects') return 'files'
+  // 「短工作」入口已按做法拆进工作模式；旧快照落到「写作」。
+  if (panel === 'short-work') return 'writing'
   return typeof panel === 'string' && VISIBLE_ACTIVITY_PANELS.has(panel as ActivityPanel)
     ? (panel as ActivityPanel)
     : UI_DEFAULTS.activePanel
@@ -189,6 +202,9 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
       ? [...new Set(parsed.pinnedTools.filter((id) => PINNABLE_TOOLS.has(id)))]
       : [],
     toolsExpanded: parsed.toolsExpanded === true,
+    hiddenWorkModes: Array.isArray(parsed.hiddenWorkModes)
+      ? [...new Set(parsed.hiddenWorkModes.filter((id) => HIDEABLE_WORK_MODES.has(id)))]
+      : [],
     activePanel:
       parsed.activePanel === 'sessions' ? 'files' : normalizeActivityPanel(parsed.activePanel),
     sidebarVisible:
@@ -463,6 +479,12 @@ export const useUIStore = create<UIState>((set) => ({
   setPinnedTools: (tools) =>
     set({ pinnedTools: [...new Set(tools.filter((id) => PINNABLE_TOOLS.has(id)))] }),
   setToolsExpanded: (toolsExpanded) => set({ toolsExpanded }),
+  setWorkModeHidden: (panel, hidden) =>
+    set((state) => {
+      if (!HIDEABLE_WORK_MODES.has(panel)) return {}
+      const rest = state.hiddenWorkModes.filter((id) => id !== panel)
+      return { hiddenWorkModes: hidden ? [...rest, panel] : rest }
+    }),
   hydrateFromWorkspaceState: (value) => {
     set({ ...normalizeWorkspaceLayout(value), agentDrawerOpen: false })
   },

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { useTabStore } from '../../stores/tab-store'
+import { base64ToArrayBuffer, createThreeStage, parseStl } from './three-stage'
 
 type CameraListener = (position: THREE.Vector3, target: THREE.Vector3) => void
 
@@ -47,20 +47,6 @@ interface ModelInfo {
   }
 }
 
-type STLGeometryWithColor = THREE.BufferGeometry & {
-  hasColors?: boolean
-  alpha?: number
-}
-
-function base64ToArrayBuffer(base64: string): ArrayBuffer {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index)
-  }
-  return bytes.buffer
-}
-
 function getExtension(filePath: string): string {
   const fileName = filePath.split('/').pop() ?? ''
   const dotIndex = fileName.lastIndexOf('.')
@@ -76,10 +62,7 @@ function isStepExtension(extension: string): boolean {
 }
 
 function createSTLModel(arrayBuffer: ArrayBuffer, fileName: string): THREE.Mesh {
-  const geometry = new STLLoader().parse(arrayBuffer) as STLGeometryWithColor
-  if (!geometry.getAttribute('normal')) {
-    geometry.computeVertexNormals()
-  }
+  const geometry = parseStl(arrayBuffer)
 
   const alpha = geometry.alpha ?? 1
   const material = new THREE.MeshStandardMaterial({
@@ -251,22 +234,17 @@ export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): 
     const container = containerRef.current
     if (!container) return
 
-    const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0x1e1e1e)
-
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000)
+    let mixer: THREE.AnimationMixer | null = null
+    const stage = createThreeStage(container, {
+      onFrame: (delta) => {
+        mixer?.update(delta)
+        grid.visible = showGridRef.current
+      },
+    })
+    const { scene, camera, controls } = stage
     camera.position.set(4, 3, 6)
     cameraRef.current = camera
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    rendererRef.current = renderer
-    container.appendChild(renderer.domElement)
-
-    const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = true
-    controls.dampingFactor = 0.08
+    rendererRef.current = stage.renderer
     controlsRef.current = controls
     const viewerId = Symbol('model-viewer')
     let applyingLinkedCamera = false
@@ -291,23 +269,6 @@ export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): 
     grid.name = 'model-viewer-grid'
 
     scene.add(ambientLight, keyLight, fillLight, grid)
-
-    let animationId = 0
-    let mixer: THREE.AnimationMixer | null = null
-    const clock = new THREE.Clock()
-
-    const resize = (): void => {
-      const width = container.clientWidth
-      const height = container.clientHeight
-      if (width <= 0 || height <= 0) return
-      camera.aspect = width / height
-      camera.updateProjectionMatrix()
-      renderer.setSize(width, height, false)
-    }
-
-    const observer = new ResizeObserver(resize)
-    observer.observe(container)
-    resize()
 
     const setModelWireframe = (root: THREE.Object3D, enabled: boolean): void => {
       walkObjects(root, (object) => {
@@ -432,34 +393,11 @@ export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): 
       }
     }
 
-    const animate = (): void => {
-      animationId = requestAnimationFrame(animate)
-      const delta = clock.getDelta()
-      mixer?.update(delta)
-      controls.update()
-      grid.visible = showGridRef.current
-      renderer.render(scene, camera)
-    }
-
     void loadModel()
-    animate()
 
     return () => {
       unlinkCamera?.()
-      cancelAnimationFrame(animationId)
-      observer.disconnect()
-      controls.dispose()
-      renderer.dispose()
-      renderer.domElement.remove()
-      walkObjects(scene, (object) => {
-        const mesh = object as THREE.Mesh
-        if (!mesh.isMesh) return
-        mesh.geometry?.dispose()
-        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-        for (const material of materials) {
-          material.dispose()
-        }
-      })
+      stage.dispose()
       rendererRef.current = null
       cameraRef.current = null
       controlsRef.current = null
