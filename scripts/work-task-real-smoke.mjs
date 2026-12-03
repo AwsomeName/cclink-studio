@@ -143,7 +143,7 @@ async function waitStatus(path, wanted, timeout) {
 }
 
 async function nav(name) {
-  const already = name === '短工作' ? '.work-task-sidebar' : '.file-tree-shell'
+  const already = name === '写作' ? '.work-task-sidebar' : '.file-tree-shell'
   if (
     await page
       .locator(already)
@@ -165,9 +165,9 @@ try {
   await launch('first')
 
   // 1. 点「短工作」：导航收成图标条，空任务树显示新建入口。
-  await nav('短工作')
+  await nav('写作')
   await page.locator('.work-task-sidebar').waitFor({ timeout: 10_000 })
-  await page.getByText('这个项目还没有短工作。').waitFor({ timeout: 10_000 })
+  await page.getByText('这个项目还没有写作的工作。').waitFor({ timeout: 10_000 })
   await page.getByText('项目导航').first().waitFor({ timeout: 5_000 })
   await shot('1-empty-tree')
   step('1 短工作面板为空并显示新建入口，可返回项目导航')
@@ -177,7 +177,7 @@ try {
   const fileRow = page.locator('.file-tree-shell').getByText('需求说明.md', { exact: true })
   await fileRow.waitFor({ timeout: 10_000 })
   await fileRow.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它开始短工作/ }).click()
+  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(
@@ -194,7 +194,7 @@ try {
   await form.getByRole('button', { name: '开始', exact: true }).click()
   const taskPath = join(taskDir, '整理需求说明.work.md')
   await waitStatus(taskPath, ['running', 'waiting'], 60_000)
-  await nav('短工作')
+  await nav('写作')
   await page
     .locator('.work-task-tree-task', { hasText: '整理需求说明' })
     .waitFor({ timeout: 15_000 })
@@ -292,7 +292,7 @@ try {
   // 5. 重启后进入短工作，会话、记录和状态都还在。
   await stop()
   await launch('after restart')
-  await nav('短工作')
+  await nav('写作')
   await page.getByRole('radio', { name: '全部' }).click()
   await page.locator('.work-task-tree-task', { hasText: '整理需求说明' }).click()
   await page.locator('.work-task-status-done').waitFor({ timeout: 20_000 })
@@ -426,7 +426,7 @@ try {
     await stop()
     assert(readTask(path).status === 'running', '退出前任务应在进行中')
     await launch('after quitting mid-run')
-    await nav('短工作')
+    await nav('写作')
     await page.getByRole('radio', { name: '全部' }).click()
     await page.locator('.work-task-tree-task', { hasText: '中途退出' }).click()
     await page.locator('.work-task-status-waiting').waitFor({ timeout: 20_000 })

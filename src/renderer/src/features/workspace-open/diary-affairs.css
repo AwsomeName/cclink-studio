@@ -549,3 +549,156 @@
 .diary-affairs-timeline .plan {
   color: var(--affair-plan);
 }
+
+/* Project journal (进度): 目标 line, new-item form. docs/design/project-journal-2026-12-02 */
+.diary-affairs .diary-affairs-row .goal {
+  grid-column: 2 / 4;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+.diary-affairs .diary-affairs-row .goal i,
+.diary-affairs-timeline .txt .goal i {
+  margin-right: 6px;
+  font-style: normal;
+  opacity: 0.7;
+}
+.diary-affairs.journal .diary-affairs-card .field.goal .v {
+  font-weight: 500;
+}
+.diary-affairs .diary-affairs-add {
+  width: calc(100% - 8px);
+  margin: 6px 4px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-color);
+  border-radius: 6px;
+  background: none;
+  color: var(--accent-color, #3794ff);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.diary-affairs-new {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 4px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.diary-affairs-new label {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.diary-affairs-new label i {
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.diary-affairs-new input {
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+.diary-affairs-new .bar {
+  display: flex;
+  gap: 8px;
+  padding-left: 48px;
+}
+.diary-affairs-empty .diary-affairs-new {
+  max-width: 520px;
+  margin: 12px 0 0;
+}
+.project-journal-enable {
+  max-width: 680px;
+  margin: 48px auto;
+  color: var(--text-primary);
+}
+.project-journal-enable h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.project-journal-enable > p {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  line-height: 1.75;
+}
+.project-journal-enable .opt {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.project-journal-enable .opt .box {
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  border-radius: 3px;
+  background: var(--accent-color, #0e639c);
+  color: #fff;
+  font-size: 11px;
+  line-height: 15px;
+  text-align: center;
+}
+.project-journal-enable .opt input[type='checkbox'] {
+  align-self: start;
+  width: 15px;
+  height: 15px;
+  margin: 3px 0 0;
+}
+.project-journal-enable .opt b {
+  font-weight: 500;
+}
+.project-journal-enable .opt small {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.project-journal-enable .pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font:
+    12px/1.65 Menlo,
+    monospace;
+  white-space: pre-wrap;
+}
+.project-journal-enable .bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.project-journal-enable .bar .primary {
+  padding: 6px 16px;
+}
+.project-progress-home {
+  height: 100%;
+}
+.diary-affairs-new .bar button.primary,
+.project-journal-enable .bar button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.diary-affairs .diary-affairs-add {
+  color: var(--accent);
+}

@@ -248,7 +248,7 @@ try {
   const folder = tree.getByText('样机介绍', { exact: true }).first()
   await folder.waitFor({ timeout: 15_000 })
   await folder.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它开始短工作/ }).click()
+  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(await form.getByLabel('AI 视频生成').isChecked(), '方式没有自动选成 AI 视频生成')

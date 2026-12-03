@@ -1,0 +1,2943 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1400">
+<title>CCLink Studio · 左栏「工作模式」与工具入口重构效果图</title>
+<style>
+  :root {
+    --bg-canvas: #141415;
+    --bg-titlebar: #323233;
+    --bg-activitybar: #333333;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-input: #3c3c3c;
+    --bg-secondary: #2d2d2d;
+    --bg-elevated: #282829;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --bg-selected: rgba(55, 148, 255, 0.16);
+    --bg-statusbar: #007acc;
+
+    --text-primary: #cccccc;
+    --text-bright: #ffffff;
+    --text-secondary: #969696;
+    --text-muted: #6e6e6e;
+
+    --accent: #3794ff;
+    --accent-solid: #0078d4;
+    --accent-soft: rgba(55, 148, 255, 0.14);
+    --amber: #d7a12a;
+    --amber-soft: rgba(215, 161, 42, 0.16);
+    --green: #3fa266;
+    --green-soft: rgba(63, 162, 102, 0.16);
+    --purple: #b180d7;
+    --purple-soft: rgba(177, 128, 215, 0.16);
+    --red: #f48771;
+    --red-soft: rgba(244, 135, 113, 0.14);
+
+    --border: #3c3c3c;
+    --border-subtle: #2b2b2b;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    width: 1400px;
+    margin: 0 auto;
+    padding: 28px 28px 56px;
+  }
+
+  /* 顶部总览头 */
+  .doc-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    padding-bottom: 20px;
+    margin-bottom: 28px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .doc-title-group h1 {
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--text-bright);
+    letter-spacing: -0.01em;
+    margin-bottom: 6px;
+  }
+
+  .doc-title-group p {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .doc-pills {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .doc-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 4px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-size: 12px;
+  }
+
+  .doc-pill .num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  /* 每一屏区块 */
+  .screen-section {
+    margin-bottom: 44px;
+  }
+
+  .screen-section:last-child {
+    margin-bottom: 0;
+  }
+
+  .screen-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .screen-head-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .screen-index {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid rgba(55, 148, 255, 0.3);
+    padding: 2px 8px;
+    border-radius: 3px;
+  }
+
+  .screen-head h2 {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+
+  .screen-head-sub {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* 应用窗体容器 */
+  .app-window {
+    width: 1344px;
+    background: var(--bg-workbench);
+    border: 1px solid #454545;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  }
+
+  .titlebar {
+    height: 36px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #222222;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    user-select: none;
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .traffic-lights {
+    display: flex;
+    gap: 7px;
+  }
+
+  .tl {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+  }
+  .tl-r { background: #ff5f56; }
+  .tl-y { background: #ffbd2e; }
+  .tl-g { background: #27c93f; }
+
+  .project-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    background: #252526;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--text-bright);
+  }
+
+  .project-chip .tag-type {
+    font-size: 10px;
+    color: #8fd3ff;
+    background: rgba(55, 148, 255, 0.16);
+    padding: 1px 5px;
+    border-radius: 2px;
+  }
+
+  .titlebar-search {
+    width: 340px;
+    height: 24px;
+    background: #252526;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+
+  .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .layout-btn {
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: #2a2a2b;
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-size: 11px;
+  }
+
+  /* 通用工作台三栏/四栏 */
+  .app-body {
+    display: flex;
+    min-height: 580px;
+    position: relative;
+  }
+
+  /* 展开后的 Activity Bar */
+  .activity-bar {
+    width: 176px;
+    flex: none;
+    background: var(--bg-activitybar);
+    border-right: 1px solid #222222;
+    padding: 8px 0 10px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ab-section {
+    padding: 2px 0;
+  }
+
+  .ab-divider {
+    height: 1px;
+    background: #424242;
+    margin: 6px 10px;
+  }
+
+  .ab-group-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 12px 4px 14px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.02em;
+  }
+
+  .ab-group-hint {
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+
+  .ab-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 10px 0 14px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    border-left: 2px solid transparent;
+  }
+
+  .ab-item.active {
+    background: var(--bg-active);
+    color: var(--text-bright);
+    border-left-color: var(--accent);
+    font-weight: 500;
+  }
+
+  .ab-item.sub-highlight {
+    background: rgba(55, 148, 255, 0.08);
+  }
+
+  .ab-item .ico {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ab-item.active .ico {
+    color: var(--text-bright);
+  }
+
+  .ab-label {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ab-badge {
+    min-width: 17px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--accent-solid);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+  }
+
+  .ab-badge.amber {
+    background: var(--amber);
+    color: #1a1508;
+  }
+
+  .ab-badge.muted {
+    background: #464648;
+    color: #d4d4d4;
+  }
+
+  .ab-micro-tag {
+    font-size: 9.5px;
+    padding: 0 4px;
+    height: 15px;
+    line-height: 15px;
+    border-radius: 2px;
+    background: rgba(63, 162, 102, 0.18);
+    color: #7ee0a3;
+    border: 1px solid rgba(63, 162, 102, 0.35);
+  }
+
+  .ab-arrow {
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+
+  .ab-collapse-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 10px 0 14px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+  }
+
+  .ab-collapse-header .caret {
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-left: auto;
+  }
+
+  /* 侧栏 */
+  .sidebar {
+    width: 274px;
+    flex: none;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .sidebar-header {
+    height: 36px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+
+  .btn-xs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .btn-xs.primary {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: #fff;
+    font-weight: 500;
+  }
+
+  .btn-sm {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 4px;
+    font-size: 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .btn-sm.primary {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: #fff;
+    font-weight: 500;
+  }
+
+  .btn-sm.ghost {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+
+  /* 主区 */
+  .workbench {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-workbench);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .tabbar {
+    height: 36px;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: stretch;
+  }
+
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 14px;
+    background: var(--bg-tab);
+    border-right: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
+  .tab.active {
+    background: var(--bg-tab-active);
+    color: var(--text-bright);
+    border-top: 2px solid var(--accent);
+  }
+
+  .wb-content {
+    flex: 1;
+    padding: 18px 20px;
+    min-width: 0;
+  }
+
+  /* 右侧 Agent 面板 */
+  .agent-panel {
+    width: 286px;
+    flex: none;
+    background: var(--bg-panel);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .agent-header {
+    height: 36px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+
+  .agent-body {
+    flex: 1;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .chat-msg {
+    padding: 9px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
+  .chat-msg.user {
+    background: #2f333a;
+    border: 1px solid #3f4652;
+    color: var(--text-bright);
+  }
+
+  .chat-msg.assistant {
+    background: #1e1e1e;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+  }
+
+  .chat-role {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .agent-input {
+    margin: 10px 12px 12px;
+    padding: 8px 10px;
+    background: #1e1e1e;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* 状态栏 */
+  .statusbar {
+    height: 24px;
+    background: var(--bg-statusbar);
+    color: #ffffff;
+    font-size: 11px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sb-group {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* 标签与状态点 */
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+    display: inline-block;
+  }
+  .dot-running { background: var(--accent); }
+  .dot-waiting { background: var(--amber); }
+  .dot-done { background: var(--green); }
+  .dot-draft { background: var(--text-secondary); }
+  .dot-paused { background: transparent; border: 1.5px solid var(--text-secondary); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .pill-blue { background: var(--accent-soft); color: #7bc0ff; border: 1px solid rgba(55, 148, 255, 0.3); }
+  .pill-amber { background: var(--amber-soft); color: #f0c45b; border: 1px solid rgba(215, 161, 42, 0.35); }
+  .pill-green { background: var(--green-soft); color: #7ee0a3; border: 1px solid rgba(63, 162, 102, 0.35); }
+  .pill-purple { background: var(--purple-soft); color: #d3b2f0; border: 1px solid rgba(177, 128, 215, 0.35); }
+  .pill-gray { background: #2d2d2e; color: var(--text-secondary); border: 1px solid var(--border); }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  /* Screen 1 专用样式：工具展开对照浮层 + 项目首页汇总 */
+  .s1-tools-drawer {
+    width: 242px;
+    flex: none;
+    background: #232324;
+    border-right: 1px solid var(--border);
+    padding: 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .drawer-banner {
+    background: #2b2d30;
+    border: 1px dashed #4f5866;
+    border-radius: 5px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    color: #c5d6ea;
+  }
+
+  .drawer-banner strong {
+    color: var(--text-bright);
+    display: block;
+    margin-bottom: 2px;
+  }
+
+  .drawer-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .drawer-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 9px;
+    border-radius: 4px;
+    background: #2a2a2c;
+    border: 1px solid #343436;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .drawer-item-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .drawer-note {
+    font-size: 10px;
+    color: var(--text-secondary);
+  }
+
+  .removed-box {
+    margin-top: auto;
+    padding: 9px 10px;
+    border-radius: 5px;
+    background: rgba(244, 135, 113, 0.08);
+    border: 1px solid rgba(244, 135, 113, 0.28);
+    font-size: 11px;
+    color: #e6a89c;
+  }
+
+  .removed-box .title {
+    font-weight: 600;
+    color: var(--red);
+    margin-bottom: 4px;
+  }
+
+  .removed-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+  }
+
+  .removed-chip {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(244, 135, 113, 0.12);
+    color: #d69d92;
+    text-decoration: line-through;
+  }
+
+  .context-float {
+    margin-top: 6px;
+    padding: 6px;
+    background: #2c2c2d;
+    border: 1px solid #4d4d50;
+    border-radius: 5px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    font-size: 11.5px;
+  }
+
+  .context-float-title {
+    font-size: 10px;
+    color: var(--text-secondary);
+    padding: 2px 6px 4px;
+    border-bottom: 1px solid #3c3c3e;
+    margin-bottom: 3px;
+  }
+
+  .context-row {
+    padding: 4px 6px;
+    border-radius: 3px;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .context-row.hl {
+    background: var(--accent-solid);
+    color: #fff;
+  }
+
+  /* 项目首页只读汇总卡片 */
+  .home-hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  .home-hero h3 {
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--text-bright);
+    margin-bottom: 3px;
+  }
+
+  .home-hero p {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .seg-tabs {
+    display: inline-flex;
+    gap: 5px;
+  }
+
+  .seg-tab {
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11.5px;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    background: transparent;
+  }
+
+  .seg-tab.active {
+    border-color: var(--accent);
+    color: #7bc0ff;
+    background: var(--accent-soft);
+  }
+
+  .work-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .work-card {
+    background: #252526;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .work-card.waiting-card {
+    border-left: 3px solid var(--amber);
+  }
+
+  .work-card.running-card {
+    border-left: 3px solid var(--accent);
+  }
+
+  .work-card.cycle-card {
+    border-left: 3px solid var(--green);
+  }
+
+  .wc-main {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .wc-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 4px;
+    flex-wrap: wrap;
+  }
+
+  .wc-title {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-bright);
+  }
+
+  .wc-meta {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .owner-banner {
+    margin-top: 14px;
+    padding: 11px 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, rgba(177, 128, 215, 0.12), rgba(55, 148, 255, 0.06));
+    border: 1px solid rgba(177, 128, 215, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Screen 2 专用：上下分区侧栏 + 视频创作主区 */
+  .split-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .pane-upper {
+    flex: 0 0 248px;
+    display: flex;
+    flex-direction: column;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pane-lower {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: #222223;
+  }
+
+  .pane-subhead {
+    padding: 7px 10px;
+    background: #2b2b2c;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .pane-owner-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 400;
+    color: var(--text-secondary);
+    background: #1f1f20;
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid #353537;
+  }
+
+  .pane-filters {
+    display: flex;
+    gap: 4px;
+    padding: 6px 8px;
+  }
+
+  .pane-filter {
+    flex: 1;
+    text-align: center;
+    padding: 2px 4px;
+    border-radius: 10px;
+    font-size: 11px;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+  }
+
+  .pane-filter.active {
+    border-color: var(--accent);
+    color: #7bc0ff;
+    background: var(--accent-soft);
+  }
+
+  .list-row {
+    padding: 7px 10px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    border-left: 2px solid transparent;
+  }
+
+  .list-row.active {
+    background: var(--bg-selected);
+    border-left-color: var(--accent);
+  }
+
+  .list-row-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .list-row-title {
+    font-size: 12.5px;
+    color: var(--text-bright);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .list-row-sub {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .splitter-bar {
+    height: 18px;
+    background: #202021;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: var(--text-muted);
+    gap: 6px;
+  }
+
+  .media-row {
+    padding: 7px 10px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-bottom: 1px solid #2a2a2b;
+  }
+
+  .media-thumb {
+    width: 44px;
+    height: 28px;
+    border-radius: 3px;
+    flex: none;
+    border: 1px solid #454547;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: rgba(255,255,255,0.85);
+  }
+
+  .mt-1 { background: linear-gradient(135deg, #1f3c5c, #2f5e7a); }
+  .mt-2 { background: linear-gradient(135deg, #3c2b52, #5e3d75); }
+  .mt-3 { background: linear-gradient(135deg, #254638, #366953); }
+  .mt-4 { background: linear-gradient(135deg, #3a3a3d, #262628); }
+
+  /* 视频创作主区详情 */
+  .detail-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .detail-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-bright);
+    margin-bottom: 6px;
+  }
+
+  .detail-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .detail-actions {
+    display: flex;
+    gap: 7px;
+    flex: none;
+  }
+
+  .meta-strip {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .meta-box {
+    background: #252526;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 8px 11px;
+    font-size: 11.5px;
+  }
+
+  .meta-box-label {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .ref-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .ref-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: #1e1e1e;
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #d4d4d4;
+  }
+
+  .ref-chip.ext {
+    border-color: rgba(55, 148, 255, 0.45);
+    color: #8ccaff;
+  }
+
+  /* 视频预览画布 */
+  .video-stage {
+    background: #17181a;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+
+  .video-top {
+    display: grid;
+    grid-template-columns: 270px 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+
+  .video-screen {
+    height: 152px;
+    border-radius: 5px;
+    background: radial-gradient(circle at 65% 35%, #274a6e 0%, #162230 58%, #0f141b 100%);
+    border: 1px solid #354659;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 10px;
+  }
+
+  .vs-badge {
+    align-self: flex-start;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.55);
+    color: #9dd1ff;
+    font-family: var(--font-mono);
+  }
+
+  .vs-center {
+    text-align: center;
+  }
+
+  .vs-center .caption {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.62);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+
+  .vs-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #d0d7de;
+  }
+
+  .vs-bar {
+    flex: 1;
+    height: 4px;
+    background: rgba(255,255,255,0.2);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .vs-bar-fill {
+    width: 44%;
+    height: 100%;
+    background: var(--accent);
+  }
+
+  .storyboard-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .sb-card {
+    background: #232426;
+    border: 1px solid #343538;
+    border-radius: 4px;
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .sb-card.warn {
+    border-color: rgba(215, 161, 42, 0.55);
+    background: rgba(215, 161, 42, 0.06);
+  }
+
+  .sb-card-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-bright);
+    font-weight: 500;
+    margin-bottom: 3px;
+  }
+
+  .sb-card-desc {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .timeline-tracks {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #2b2c2e;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .track-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+
+  .track-label {
+    width: 34px;
+    flex: none;
+  }
+
+  .track-lane {
+    flex: 1;
+    height: 14px;
+    background: #222325;
+    border-radius: 2px;
+    display: flex;
+    gap: 3px;
+    padding: 2px;
+  }
+
+  .clip {
+    height: 100%;
+    border-radius: 2px;
+  }
+  .clip-v { background: #2d5f8a; }
+  .clip-a { background: #2f6b54; }
+  .clip-t { background: #6b5280; }
+
+  .record-box {
+    background: #252526;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 9px 12px;
+  }
+
+  .record-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .record-line {
+    font-size: 11.5px;
+    color: var(--text-primary);
+    display: flex;
+    gap: 8px;
+    margin-bottom: 3px;
+  }
+
+  .record-time {
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    flex: none;
+  }
+
+  /* 其他 3 个合并模式的同构条 */
+  .pattern-strip {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+
+  .pattern-card {
+    background: #1f1f21;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+
+  .pattern-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+
+  .pattern-line {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-bottom: 3px;
+  }
+
+  .pattern-line strong {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  /* Screen 3 专用：周期值守 <-> 定时调度 双面板对照 */
+  .dual-stage {
+    display: grid;
+    grid-template-columns: 602px 140px 602px;
+    align-items: stretch;
+  }
+
+  .mini-window {
+    background: var(--bg-workbench);
+    border: 1px solid #454545;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mini-titlebar {
+    height: 34px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #222;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-bright);
+  }
+
+  .mini-body {
+    display: flex;
+    flex: 1;
+    min-height: 492px;
+  }
+
+  .mini-sidebar {
+    width: 214px;
+    flex: none;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mini-main {
+    flex: 1;
+    min-width: 0;
+    padding: 14px;
+    background: var(--bg-workbench);
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .bridge-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px 8px;
+    gap: 20px;
+  }
+
+  .bridge-card {
+    width: 124px;
+    background: #232529;
+    border: 1px solid #3f4a5c;
+    border-radius: 6px;
+    padding: 9px 8px;
+    text-align: center;
+  }
+
+  .bridge-card.warn {
+    border-color: rgba(215, 161, 42, 0.5);
+    background: rgba(215, 161, 42, 0.08);
+  }
+
+  .bridge-arrow {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--accent);
+    margin-bottom: 3px;
+  }
+
+  .bridge-card.warn .bridge-arrow {
+    color: var(--amber);
+  }
+
+  .bridge-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-bright);
+    margin-bottom: 3px;
+  }
+
+  .bridge-desc {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+  }
+
+  .yaml-block {
+    background: #18191b;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 9px 11px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.55;
+    color: #c9d1d9;
+  }
+
+  .yk { color: #9cdcfe; }
+  .yv { color: #ce9178; }
+  .yc { color: #6a9955; }
+
+  .sched-group-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    padding: 2px 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sched-row {
+    background: #252526;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
+  }
+
+  .sched-row.derived {
+    border-left: 3px solid var(--purple);
+  }
+
+  .sched-row.local {
+    border-left: 3px solid #6b7280;
+  }
+
+  .sched-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+
+  .sched-name {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .toggle {
+    width: 30px;
+    height: 16px;
+    border-radius: 8px;
+    background: var(--green);
+    position: relative;
+    flex: none;
+  }
+
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #fff;
+  }
+
+  .toggle.off {
+    background: #4b4b4e;
+  }
+
+  .toggle.off::after {
+    right: auto;
+    left: 2px;
+    background: #c4c4c4;
+  }
+
+  .sched-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sched-actions {
+    display: flex;
+    gap: 5px;
+    margin-top: 7px;
+    align-items: center;
+  }
+
+  .ro-lock {
+    margin-left: auto;
+    font-size: 10.5px;
+    color: #d3b2f0;
+  }
+
+  .run-log-box {
+    margin-top: auto;
+    background: #181819;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 9px 11px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+  }
+
+  /* Screen 4 专用：新建一件事的三条路径 */
+  .flow-grid {
+    display: grid;
+    grid-template-columns: 516px 436px 364px;
+    gap: 14px;
+    align-items: stretch;
+  }
+
+  .flow-card {
+    background: var(--bg-workbench);
+    border: 1px solid #454545;
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+  }
+
+  .flow-card-head {
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #222;
+    padding: 9px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .flow-card-head-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-bright);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .flow-body {
+    padding: 15px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .locked-mode-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 11px;
+    border-radius: 5px;
+    background: rgba(55, 148, 255, 0.12);
+    border: 1px solid rgba(55, 148, 255, 0.35);
+    font-size: 12px;
+    color: var(--text-bright);
+  }
+
+  .form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .form-label {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .form-input {
+    background: #2a2a2c;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    color: var(--text-bright);
+  }
+
+  .check-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    background: #252526;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .chk {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid #5c5c60;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    flex: none;
+  }
+
+  .chk.on {
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
+    color: #fff;
+  }
+
+  .radio-row {
+    display: flex;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .radio-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .radio-dot {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 1.5px solid var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .radio-dot.on {
+    border-color: var(--accent);
+  }
+
+  .radio-dot.on::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .form-footer {
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* 文件树右键演示 */
+  .tree-stage {
+    position: relative;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 8px 0 12px;
+    min-height: 236px;
+  }
+
+  .tree-row {
+    height: 25px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .tree-row.indent-1 { padding-left: 26px; }
+  .tree-row.indent-2 { padding-left: 40px; }
+
+  .tree-row.selected {
+    background: var(--bg-selected);
+    color: var(--text-bright);
+  }
+
+  .ctx-menu {
+    position: absolute;
+    left: 112px;
+    top: 84px;
+    width: 152px;
+    background: #2b2b2d;
+    border: 1px solid #4c4c50;
+    border-radius: 5px;
+    padding: 4px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+    z-index: 2;
+  }
+
+  .ctx-sub {
+    position: absolute;
+    left: 210px;
+    top: 132px;
+    width: 190px;
+    background: #2b2b2d;
+    border: 1px solid #555860;
+    border-radius: 5px;
+    padding: 4px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+    z-index: 3;
+  }
+
+  .ctx-item {
+    padding: 4px 8px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .ctx-item.active {
+    background: var(--accent-solid);
+    color: #fff;
+    font-weight: 500;
+  }
+
+  .ctx-sep {
+    height: 1px;
+    background: #3f3f42;
+    margin: 3px 4px;
+  }
+
+  .ext-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    background: #232325;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+
+  .ext-table th,
+  .ext-table td {
+    padding: 6px 9px;
+    text-align: left;
+    border-bottom: 1px solid #2e2e30;
+  }
+
+  .ext-table th {
+    color: var(--text-secondary);
+    font-weight: 500;
+    background: #29292b;
+    font-size: 11px;
+  }
+
+  .ext-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .path-c-box {
+    background: #252526;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .path-c-box.owner {
+    border-color: rgba(177, 128, 215, 0.4);
+    background: linear-gradient(180deg, rgba(177, 128, 215, 0.08), #252526);
+  }
+
+  /* 每屏下方的要点标注区 */
+  .notes-bar {
+    margin-top: 12px;
+    background: #1b1b1d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+
+  .notes-bar.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .note-item {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .note-item strong {
+    display: block;
+    color: var(--text-bright);
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 3px;
+  }
+
+  .note-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- 顶部标题与索引 -->
+  <header class="doc-header">
+    <div class="doc-title-group">
+      <h1>CCLink Studio · 左栏「工作模式」与工具入口重构效果图</h1>
+      <p>依据 agy-plan.md 独立设计 · 核心原则：按「做什么事」组织入口，消除双入口与撞名，严格保持单一状态所有者</p>
+    </div>
+    <div class="doc-pills">
+      <div class="doc-pill"><span class="num">01</span>展开后的完整左栏</div>
+      <div class="doc-pill"><span class="num">02</span>合并模式 · 视频创作</div>
+      <div class="doc-pill"><span class="num">03</span>周期值守 ↔ 定时调度</div>
+      <div class="doc-pill"><span class="num">04</span>新建一件事的流程</div>
+    </div>
+  </header>
+
+  <!-- ==================== SCREEN 1 ==================== -->
+  <section class="screen-section">
+    <div class="screen-head">
+      <div class="screen-head-left">
+        <span class="screen-index">SCREEN 01</span>
+        <h2>展开后的完整左栏（本地项目 · 默认展开「工作模式」，折叠「工具」）</h2>
+      </div>
+      <div class="screen-head-sub">左侧为默认常驻结构，相邻透视栏展示展开后的「工具」清单与已合并移除项</div>
+    </div>
+
+    <div class="app-window">
+      <div class="titlebar">
+        <div class="titlebar-left">
+          <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="project-chip">
+            <span>智能桌面机器人 / robot-desk-v2</span>
+            <span class="tag-type">电子/硬件项目</span>
+          </div>
+        </div>
+        <div class="titlebar-search">
+          <span>搜索文件、工作单或运行命令…</span>
+          <span class="mono">⌘K</span>
+        </div>
+        <div class="titlebar-right">
+          <span class="layout-btn">Agent 面板</span>
+          <span>本地工作区 · 免登录</span>
+        </div>
+      </div>
+
+      <div class="app-body">
+        <!-- 完整左栏 -->
+        <aside class="activity-bar">
+          <div class="ab-section">
+            <div class="ab-item active">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 7.2 8 2.5l5.5 4.7V13.5h-4V9.8h-3v3.7h-4V7.2Z"/></svg></span>
+              <span class="ab-label">项目首页</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 12.5h11M4 10V7.5M8 10V4.5M12 10V6"/></svg></span>
+              <span class="ab-label">进度</span>
+            </div>
+          </div>
+
+          <div class="ab-divider"></div>
+
+          <div class="ab-section">
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11V3.5Z"/></svg></span>
+              <span class="ab-label">文件</span>
+              <span class="ab-arrow">›</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h11v7.5h-5l-3 2.3V11h-3V3.5Z"/></svg></span>
+              <span class="ab-label">会话</span>
+            </div>
+          </div>
+
+          <div class="ab-divider"></div>
+
+          <div class="ab-section">
+            <div class="ab-group-label">
+              <span>工作模式</span>
+              <span class="ab-group-hint">常驻展开</span>
+            </div>
+            <div class="ab-item sub-highlight">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="10" height="10" rx="1.5"/><path d="M6 1.5V3M10 1.5V3M6 13v1.5M10 13v1.5M1.5 6H3M1.5 10H3M13 6h1.5M13 10h1.5"/></svg></span>
+              <span class="ab-label">硬件生产</span>
+              <span class="ab-micro-tag">前置</span>
+              <span class="ab-badge">1</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 12.5 4.2 9.2 10.6 2.8l2.6 2.6-6.4 6.4L3 12.5Z"/></svg></span>
+              <span class="ab-label">写作</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 8 13.5 3 10.8 13 7.5 9.6 2.5 8Z"/></svg></span>
+              <span class="ab-label">文章发布</span>
+              <span class="ab-badge amber">1</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3.5" width="8.5" height="9" rx="1.5"/><path d="m10.5 6.8 3.5-2v6.4l-3.5-2"/></svg></span>
+              <span class="ab-label">视频创作</span>
+              <span class="ab-badge amber">2</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2 13.5 5v6L8 14l-5.5-3V5L8 2Zm0 0v12M2.5 5 8 8l5.5-3"/></svg></span>
+              <span class="ab-label">产品造型</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.3 1.5"/></svg></span>
+              <span class="ab-label">周期值守</span>
+              <span class="ab-badge muted">3</span>
+            </div>
+            <div class="ab-item">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.2 13.5c.7-2.4 2.5-3.7 4.8-3.7s4.1 1.3 4.8 3.7"/></svg></span>
+              <span class="ab-label">Owner ↗</span>
+            </div>
+          </div>
+
+          <div class="ab-divider"></div>
+
+          <div class="ab-section">
+            <div class="ab-collapse-header">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9.8 3.2a3.2 3.2 0 0 0 3 3l-6.6 6.6a1.4 1.4 0 0 1-2-2l6.6-6.6Z"/></svg></span>
+              <span>工具</span>
+              <span class="caret">默认折叠 ▸</span>
+            </div>
+          </div>
+
+          <div style="margin-top:auto; padding:0 8px;">
+            <div class="context-float">
+              <div class="context-float-title">右键「产品造型」可收起不常用模式</div>
+              <div class="context-row hl"><span>收起至「更多工作模式」</span><span>›</span></div>
+              <div class="context-row"><span>固定到工作模式顶部</span></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 透视展开后的「工具」清单 -->
+        <div class="s1-tools-drawer">
+          <div class="drawer-banner">
+            <strong>「工具」展开态透视（通用底层能力）</strong>
+            平时默认折叠，只保留跨领域通用工具，彻底与业务模式解耦
+          </div>
+
+          <div class="drawer-list">
+            <div class="drawer-item">
+              <div class="drawer-item-left">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 1.7 1.8 9.3 0 11M8 2.5c-1.8 1.7-1.8 9.3 0 11"/></svg>
+                <span>浏览器</span>
+              </div>
+              <span class="drawer-note">内嵌视图</span>
+            </div>
+            <div class="drawer-item">
+              <div class="drawer-item-left">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5l3 3-3 3M8 11h5"/></svg>
+                <span>终端</span>
+              </div>
+              <span class="drawer-note">本机 PTY</span>
+            </div>
+            <div class="drawer-item">
+              <div class="drawer-item-left">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8"/></svg>
+                <span>数据源</span>
+              </div>
+              <span class="drawer-note">只读查询</span>
+            </div>
+            <div class="drawer-item">
+              <div class="drawer-item-left">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6h11"/></svg>
+                <span>网页事务</span>
+              </div>
+              <span class="pill pill-blue" style="font-size:10px;padding:0 5px;">原「事务」</span>
+            </div>
+            <div class="drawer-item">
+              <div class="drawer-item-left">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8.5" r="5"/><path d="M8 5.5v3l2 1.2M6 2h4"/></svg>
+                <span>定时调度</span>
+              </div>
+              <span class="pill pill-purple" style="font-size:10px;padding:0 5px;">原「定时任务」</span>
+            </div>
+            <div class="drawer-item">
+              <div class="drawer-item-left">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="2.2"/><path d="M2.5 12.5c.6-1.8 1.9-2.8 3.5-2.8s2.9 1 3.5 2.8M10.5 6.5h3M10.5 9.5h3"/></svg>
+                <span>网站与账号</span>
+              </div>
+              <span class="drawer-note">补回入口</span>
+            </div>
+          </div>
+
+          <div class="removed-box">
+            <div class="title">已从「工具」撤除（消除双入口）</div>
+            不再在工具区重复列出，全部合入对应工作模式侧栏下区：
+            <div class="removed-chips">
+              <span class="removed-chip">视频创作</span>
+              <span class="removed-chip">文章发布</span>
+              <span class="removed-chip">产品造型</span>
+              <span class="removed-chip">硬件生产</span>
+              <span class="removed-chip">顶部·生产资料与检查</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 主区：项目首页（全部进行中工作只读汇总） -->
+        <main class="workbench">
+          <div class="tabbar">
+            <div class="tab active"><span>项目首页 · robot-desk-v2</span></div>
+            <div class="tab"><span>进度</span></div>
+          </div>
+          <div class="wb-content">
+            <div class="home-hero">
+              <div>
+                <h3>全部进行中工作</h3>
+                <p>只读汇总各工作模式的 *.work.md 与 *.longterm.md，不建第二状态库 · 点击直接跳入对应模式</p>
+              </div>
+              <span class="btn-sm primary">＋ 新建工作…</span>
+            </div>
+
+            <div class="filter-bar">
+              <div class="seg-tabs">
+                <span class="seg-tab active">全部活跃 (4)</span>
+                <span class="seg-tab">等你确认 (2)</span>
+                <span class="seg-tab">周期值守 (3)</span>
+              </div>
+              <span style="font-size:11px; color:var(--text-secondary);">执行形态仅作标签，不再做左栏入口名</span>
+            </div>
+
+            <div class="work-cards">
+              <div class="work-card waiting-card">
+                <div class="wc-main">
+                  <div class="wc-top">
+                    <span class="dot dot-waiting"></span>
+                    <span class="wc-title">新品开箱 30s 宣传片</span>
+                    <span class="pill pill-blue">视频创作</span>
+                    <span class="pill pill-gray">单次</span>
+                    <span class="pill pill-amber">等你确认</span>
+                  </div>
+                  <div class="wc-meta">
+                    <span class="mono">videos/launch-teaser.work.md</span>
+                    <span>关联视频项目 launch-teaser-v2 · 预览 1080p 已生成</span>
+                  </div>
+                </div>
+                <span class="btn-xs">进入核验 →</span>
+              </div>
+
+              <div class="work-card waiting-card">
+                <div class="wc-main">
+                  <div class="wc-top">
+                    <span class="dot dot-waiting"></span>
+                    <span class="wc-title">V2 硬件架构解析同步三平台</span>
+                    <span class="pill pill-blue">文章发布</span>
+                    <span class="pill pill-gray">单次</span>
+                    <span class="pill pill-amber">等你确认</span>
+                  </div>
+                  <div class="wc-meta">
+                    <span class="mono">WebAffair #wa-8821（唯一发布进度源）</span>
+                    <span>知乎已存草稿 · 公众号待确认提交</span>
+                  </div>
+                </div>
+                <span class="btn-xs">查看发布 →</span>
+              </div>
+
+              <div class="work-card running-card">
+                <div class="wc-main">
+                  <div class="wc-top">
+                    <span class="dot dot-running"></span>
+                    <span class="wc-title">主控板 Rev.C Gerber &amp; BOM 核验</span>
+                    <span class="pill pill-green">硬件生产</span>
+                    <span class="pill pill-gray">单次</span>
+                    <span class="pill pill-blue">进行中</span>
+                  </div>
+                  <div class="wc-meta">
+                    <span class="mono">hw/rev-c-check.work.md</span>
+                    <span>已校验 42/56 颗物料封装，发现 1 处位号偏差</span>
+                  </div>
+                </div>
+                <span class="btn-xs">查看进展 →</span>
+              </div>
+
+              <div class="work-card cycle-card">
+                <div class="wc-main">
+                  <div class="wc-top">
+                    <span class="dot dot-done"></span>
+                    <span class="wc-title">每日竞品固件与社区 Issue 巡检</span>
+                    <span class="pill pill-purple">周期值守</span>
+                    <span class="pill pill-green">周期</span>
+                  </div>
+                  <div class="wc-meta">
+                    <span class="mono">monitors/daily-radar.longterm.md</span>
+                    <span>每天 09:00 · 本机已启用 · 今日 09:00 已完成</span>
+                  </div>
+                </div>
+                <span class="btn-xs">查看定义 →</span>
+              </div>
+            </div>
+
+            <div class="owner-banner">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                  <strong style="color:var(--text-bright);font-size:13px;">Owner 独立长程空间</strong>
+                  <span class="pill pill-purple">独立自治</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--text-secondary);">1 项跨会话推进中：V2 量产前全链路交付统筹（自主拆解 6 个阶段）</div>
+              </div>
+              <span class="btn-sm">进入 Owner ↗</span>
+            </div>
+          </div>
+        </main>
+
+        <!-- 右侧 Agent 面板（紧凑呈现） -->
+        <aside class="agent-panel">
+          <div class="agent-header">
+            <span>Agent 助手</span>
+            <span class="pill pill-green" style="font-size:10px;">本机就绪</span>
+          </div>
+          <div class="agent-body">
+            <div class="chat-msg assistant">
+              <div class="chat-role"><span>CCLink Agent</span><span>14:12</span></div>
+              当前项目有 <strong>2 件工作等你确认</strong>：新品宣传片预览已渲染完成；文章发布已完成知乎草稿保存。你可以直接从左栏角标或首页进入确认。
+            </div>
+            <div class="chat-msg user">
+              <div class="chat-role"><span>你</span><span>14:15</span></div>
+              先帮我把 Rev.C 的 BOM 位号偏差列成清单，顺便打开宣传片预览。
+            </div>
+          </div>
+          <div class="agent-input">
+            <span>向当前工作区 Agent 交代任务…</span>
+            <span class="mono">⏎</span>
+          </div>
+        </aside>
+      </div>
+
+      <div class="statusbar">
+        <div class="sb-group">
+          <span>robot-desk-v2 (本地项目)</span>
+          <span>⎇ main</span>
+          <span>● 2 项等你确认</span>
+        </div>
+        <div class="sb-group">
+          <span>周期值守：2 启用 / 1 暂停</span>
+          <span>本机 Claude Code 就绪</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="notes-bar">
+      <div class="note-item">
+        <strong><span class="note-dot"></span>左栏按「做什么事」常驻展开</strong>
+        直接列出 5 个具体业务模式 + 周期值守 + Owner ↗；电子项目不再在顶部重复插「生产资料与检查」，改为将「硬件生产」在模式区高亮前置。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>「短/长」退居卡片标签</strong>
+        左栏不再出现「短工作」「长期任务」入口名；单次 / 周期 / 独立自治作为执行形态标签呈现在工作卡片与详情页中。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>「工具」默认折叠且彻底去重</strong>
+        视频创作、文章发布、产品造型、硬件生产从工具撤除；留下的 6 项均为底层通用能力，「事务」「定时任务」分别正名为「网页事务」「定时调度」。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>全局待办不造第二状态库</strong>
+        用左栏未处理角标 + 项目首页只读聚合视图覆盖“查看全部等你确认”的诉求，不新增额外总控入口，不常用模式支持右键收起。
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== SCREEN 2 ==================== -->
+  <section class="screen-section">
+    <div class="screen-head">
+      <div class="screen-head-left">
+        <span class="screen-index">SCREEN 02</span>
+        <h2>合并后的工作模式：选中「视频创作」（侧栏上下分区 + 主区联动）</h2>
+      </div>
+      <div class="screen-head-sub">上区管“正在做的事”（*.work.md），下区管“该领域全部资料”（MediaProjectService），零状态复制</div>
+    </div>
+
+    <div class="app-window">
+      <div class="titlebar">
+        <div class="titlebar-left">
+          <div class="traffic-lights"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="project-chip"><span>智能桌面机器人 / robot-desk-v2</span></div>
+        </div>
+        <div class="titlebar-search"><span>视频创作 · 新品开箱 30s 宣传片</span><span class="mono">⌘K</span></div>
+        <div class="titlebar-right"><span class="layout-btn">视频预览</span><span class="layout-btn">Agent 面板</span></div>
+      </div>
+
+      <div class="app-body">
+        <!-- 左栏（视频创作激活） -->
+        <aside class="activity-bar">
+          <div class="ab-section">
+            <div class="ab-item"><span class="ico">⌂</span><span class="ab-label">项目首页</span></div>
+            <div class="ab-item"><span class="ico">▤</span><span class="ab-label">进度</span></div>
+          </div>
+          <div class="ab-divider"></div>
+          <div class="ab-section">
+            <div class="ab-item"><span class="ico">◫</span><span class="ab-label">文件</span><span class="ab-arrow">›</span></div>
+            <div class="ab-item"><span class="ico">◷</span><span class="ab-label">会话</span></div>
+          </div>
+          <div class="ab-divider"></div>
+          <div class="ab-section">
+            <div class="ab-group-label"><span>工作模式</span></div>
+            <div class="ab-item"><span class="ico">❖</span><span class="ab-label">硬件生产</span><span class="ab-badge">1</span></div>
+            <div class="ab-item"><span class="ico">✎</span><span class="ab-label">写作</span></div>
+            <div class="ab-item"><span class="ico">➤</span><span class="ab-label">文章发布</span><span class="ab-badge amber">1</span></div>
+            <div class="ab-item active">
+              <span class="ico"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3.5" width="8.5" height="9" rx="1.5"/><path d="m10.5 6.8 3.5-2v6.4l-3.5-2"/></svg></span>
+              <span class="ab-label">视频创作</span>
+              <span class="ab-badge amber">2</span>
+            </div>
+            <div class="ab-item"><span class="ico">◇</span><span class="ab-label">产品造型</span></div>
+            <div class="ab-item"><span class="ico">◔</span><span class="ab-label">周期值守</span><span class="ab-badge muted">3</span></div>
+            <div class="ab-item"><span class="ico">◎</span><span class="ab-label">Owner ↗</span></div>
+          </div>
+          <div class="ab-divider"></div>
+          <div class="ab-collapse-header"><span>工具</span><span class="caret">▸</span></div>
+        </aside>
+
+        <!-- 上下分区侧栏 -->
+        <aside class="sidebar">
+          <div class="sidebar-header">
+            <span>视频创作</span>
+            <span class="btn-xs primary">＋ 新建工作</span>
+          </div>
+
+          <div class="split-pane">
+            <!-- 上区：进行中的工作单 -->
+            <div class="pane-upper">
+              <div class="pane-subhead">
+                <span>上区 · 进行中的工作</span>
+                <span class="pane-owner-tag">*.work.md · ai-video</span>
+              </div>
+              <div class="pane-filters">
+                <span class="pane-filter active">未完成 3</span>
+                <span class="pane-filter">等你确认 1</span>
+                <span class="pane-filter">全部</span>
+              </div>
+              <div>
+                <div class="list-row active">
+                  <span class="dot dot-waiting" style="margin-top:5px;"></span>
+                  <div class="list-row-body">
+                    <div class="list-row-title">新品开箱 30s 宣传片</div>
+                    <div class="list-row-sub">
+                      <span>等你确认</span>
+                      <span class="mono">launch-teaser.work.md</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="list-row">
+                  <span class="dot dot-running" style="margin-top:5px;"></span>
+                  <div class="list-row-body">
+                    <div class="list-row-title">桌面机械臂装配演示</div>
+                    <div class="list-row-sub">
+                      <span>进行中 · 68%</span>
+                      <span class="mono">arm-demo.work.md</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="list-row">
+                  <span class="dot dot-draft" style="margin-top:5px;"></span>
+                  <div class="list-row-body">
+                    <div class="list-row-title">众筹页首屏循环短视频</div>
+                    <div class="list-row-sub">
+                      <span>草稿</span>
+                      <span class="mono">hero-loop.work.md</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="splitter-bar">
+              <span>•••</span>
+              <span>只读组合投影 · 状态仍由各自服务唯一拥有</span>
+              <span>•••</span>
+            </div>
+
+            <!-- 下区：全量资料入口 -->
+            <div class="pane-lower">
+              <div class="pane-subhead">
+                <span>下区 · 全部视频项目 (4)</span>
+                <span class="pane-owner-tag">MediaProjectService</span>
+              </div>
+              <div style="padding:6px 10px 4px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-secondary);">
+                <span>不建工作单也可直接打开操作</span>
+                <span class="btn-xs" style="padding:1px 6px;font-size:10.5px;">＋ 空白项目</span>
+              </div>
+              <div>
+                <div class="media-row" style="background:rgba(55,148,255,0.08);">
+                  <div class="media-thumb mt-1">16:9</div>
+                  <div class="list-row-body">
+                    <div class="list-row-title" style="font-size:12px;">launch-teaser-v2</div>
+                    <div class="list-row-sub">
+                      <span>32s · 预览就绪</span>
+                      <span class="pill pill-blue" style="font-size:9.5px;padding:0 4px;">已引用</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="media-row">
+                  <div class="media-thumb mt-2">9:16</div>
+                  <div class="list-row-body">
+                    <div class="list-row-title" style="font-size:12px;">arm-demo-01</div>
+                    <div class="list-row-sub"><span>45s · 渲染中 68%</span></div>
+                  </div>
+                </div>
+                <div class="media-row">
+                  <div class="media-thumb mt-3">16:9</div>
+                  <div class="list-row-body">
+                    <div class="list-row-title" style="font-size:12px;">factory-tour-cut</div>
+                    <div class="list-row-sub"><span>01:20 · 已导出 MP4</span><span>独立资料</span></div>
+                  </div>
+                </div>
+                <div class="media-row" style="border-bottom:none;">
+                  <div class="media-thumb mt-4">16:9</div>
+                  <div class="list-row-body">
+                    <div class="list-row-title" style="font-size:12px;color:var(--text-secondary);">v1-archive-promo</div>
+                    <div class="list-row-sub"><span>28s · 已归档</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 主区：工作单 + 视频服务联动视图 -->
+        <main class="workbench">
+          <div class="tabbar">
+            <div class="tab active"><span class="dot dot-waiting"></span><span>新品开箱 30s 宣传片.work.md</span></div>
+            <div class="tab"><span>launch-teaser-v2 · 时间线</span></div>
+            <div class="tab"><span>launch-script.md</span></div>
+          </div>
+
+          <div class="wb-content" style="padding:14px 18px;">
+            <div class="detail-header">
+              <div>
+                <div class="detail-title">新品开箱 30s 宣传片</div>
+                <div class="detail-badges">
+                  <span class="pill pill-blue">视频创作</span>
+                  <span class="pill pill-gray">单次 · 绑定项目文件 · 做完归档</span>
+                  <span class="pill pill-amber">● 等你确认</span>
+                </div>
+              </div>
+              <div class="detail-actions">
+                <span class="btn-sm ghost">打开源文件</span>
+                <span class="btn-sm">让 Agent 调整</span>
+                <span class="btn-sm primary">确认并导出成片</span>
+              </div>
+            </div>
+
+            <div class="meta-strip">
+              <div class="meta-box">
+                <div class="meta-box-label">
+                  <span>绑定项目文件与引用对象</span>
+                  <span class="mono">只引用 ID，不复制渲染状态</span>
+                </div>
+                <div class="ref-chips">
+                  <span class="ref-chip ext">media://launch-teaser-v2</span>
+                  <span class="ref-chip">docs/launch-script.md (读写)</span>
+                  <span class="ref-chip">assets/hero-shot.png (只读)</span>
+                </div>
+              </div>
+              <div class="meta-box">
+                <div class="meta-box-label">
+                  <span>完成条件（done_when）</span>
+                  <span>确认后提交</span>
+                </div>
+                <div style="color:var(--text-primary);font-size:11.5px;">片长 28~32s，中文字幕对齐无错字，生成 1080p MP4 并经人工确认画面节奏。</div>
+              </div>
+            </div>
+
+            <div class="video-stage">
+              <div class="video-top">
+                <div class="video-screen">
+                  <span class="vs-badge">PREVIEW · 1080P · 30FPS</span>
+                  <div class="vs-center">
+                    <div style="width:36px;height:36px;margin:0 auto 8px;border-radius:50%;background:rgba(55,148,255,0.85);display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;">▶</div>
+                    <span class="caption">“一贴即合，桌面上的第二双手”</span>
+                  </div>
+                  <div class="vs-controls">
+                    <span>00:14</span>
+                    <div class="vs-bar"><div class="vs-bar-fill"></div></div>
+                    <span>00:32</span>
+                  </div>
+                </div>
+
+                <div class="storyboard-grid">
+                  <div class="sb-card">
+                    <div class="sb-card-head"><span>01 开箱特写</span><span class="pill pill-green" style="font-size:10px;">6s · 就绪</span></div>
+                    <div class="sb-card-desc">俯拍阻尼盒开启，露出磨砂铝合金主机与磁吸环。</div>
+                  </div>
+                  <div class="sb-card">
+                    <div class="sb-card-head"><span>02 磁吸快装</span><span class="pill pill-green" style="font-size:10px;">8s · 就绪</span></div>
+                    <div class="sb-card-desc">机械臂底座靠近即吸附，亮起呼吸灯并完成自检。</div>
+                  </div>
+                  <div class="sb-card">
+                    <div class="sb-card-head"><span>03 桌面交互</span><span class="pill pill-green" style="font-size:10px;">10s · 就绪</span></div>
+                    <div class="sb-card-desc">配合 Studio 工作台实时响应状态提示与手势切换。</div>
+                  </div>
+                  <div class="sb-card warn">
+                    <div class="sb-card-head"><span>04 Logo 收尾</span><span class="pill pill-amber" style="font-size:10px;">8s · 待确认</span></div>
+                    <div class="sb-card-desc">结尾口号停留 3.2s，请确认是否缩短至 2s 让节奏更利落。</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="timeline-tracks">
+                <div class="track-row">
+                  <span class="track-label">画面</span>
+                  <div class="track-lane">
+                    <div class="clip clip-v" style="width:19%;"></div>
+                    <div class="clip clip-v" style="width:25%;"></div>
+                    <div class="clip clip-v" style="width:31%;"></div>
+                    <div class="clip clip-v" style="width:24%;background:#7a622a;"></div>
+                  </div>
+                </div>
+                <div class="track-row">
+                  <span class="track-label">配音</span>
+                  <div class="track-lane">
+                    <div class="clip clip-a" style="width:42%;"></div>
+                    <div class="clip clip-a" style="width:48%;"></div>
+                  </div>
+                </div>
+                <div class="track-row">
+                  <span class="track-label">字幕</span>
+                  <div class="track-lane">
+                    <div class="clip clip-t" style="width:22%;"></div>
+                    <div class="clip clip-t" style="width:26%;"></div>
+                    <div class="clip clip-t" style="width:28%;"></div>
+                    <div class="clip clip-t" style="width:18%;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="record-box">
+              <div class="record-title">
+                <span>## 记录（Studio 自动追加，唯一事实落盘在 .work.md）</span>
+                <span>共 3 条</span>
+              </div>
+              <div class="record-line"><span class="record-time">12-03 13:52</span><span>开始执行：读取 docs/launch-script.md 并绑定媒体项目 launch-teaser-v2</span></div>
+              <div class="record-line"><span class="record-time">12-03 14:04</span><span>完成 4 段分镜生成与语音合成，提交 MediaProjectService 预览渲染</span></div>
+              <div class="record-line"><span class="record-time">12-03 14:12</span><span>预览渲染完成（1080p · 32s），状态转为「等你确认」</span></div>
+            </div>
+          </div>
+        </main>
+
+        <!-- 右侧 Agent -->
+        <aside class="agent-panel" style="width:246px;">
+          <div class="agent-header"><span>视频创作 Agent</span><span class="mono" style="color:var(--text-secondary);">ai-video</span></div>
+          <div class="agent-body">
+            <div class="chat-msg assistant">
+              <div class="chat-role"><span>Agent</span><span>14:12</span></div>
+              已按脚本生成 4 段分镜并合成 32s 预览。第 4 段收尾目前留白偏长，如需压缩到 30s 以内，回复我即可重排时间线。
+            </div>
+            <div class="chat-msg user">
+              <div class="chat-role"><span>你</span><span>14:16</span></div>
+              第 4 段压缩 2 秒，字幕字号调大一点，其余可以导出。
+            </div>
+          </div>
+          <div class="agent-input"><span>继续微调分镜或配音…</span><span class="mono">⏎</span></div>
+        </aside>
+      </div>
+
+      <div class="statusbar">
+        <div class="sb-group"><span>模式：视频创作</span><span>工作单：videos/launch-teaser.work.md</span></div>
+        <div class="sb-group"><span>MediaProjectService · 4 个项目</span><span>渲染引擎就绪</span></div>
+      </div>
+    </div>
+
+    <!-- 其余三个合并模式的同构对照 -->
+    <div class="pattern-strip">
+      <div class="pattern-card">
+        <div class="pattern-card-head"><span>文章发布（同构上下分区）</span><span class="pill pill-blue">publishing</span></div>
+        <div class="pattern-line"><strong>上区：</strong>mode=publishing 工作单与活跃发布进度</div>
+        <div class="pattern-line"><strong>下区：</strong>发布历史（WebAffairService）+ 顶栏一键直达「网站与账号」</div>
+      </div>
+      <div class="pattern-card">
+        <div class="pattern-card-head"><span>产品造型（同构上下分区）</span><span class="pill pill-blue">part-edit</span></div>
+        <div class="pattern-line"><strong>上区：</strong>mode=part-edit 工作单 + 新建产品造型</div>
+        <div class="pattern-line"><strong>下区：</strong>项目内零件/造型文件视图（直读文件系统，不建额外索引）</div>
+      </div>
+      <div class="pattern-card">
+        <div class="pattern-card-head"><span>硬件生产（同构上下分区）</span><span class="pill pill-green">board-check</span></div>
+        <div class="pattern-line"><strong>上区：</strong>mode=board-check 工作单</div>
+        <div class="pattern-line"><strong>下区：</strong>生产资料清单与历史检查报告（HardwareStore）</div>
+      </div>
+    </div>
+
+    <div class="notes-bar">
+      <div class="note-item">
+        <strong><span class="note-dot"></span>一个入口同时管“事”和“资料”</strong>
+        点左栏「视频创作」即可在同一侧栏处理正在推进的工作单（上区）和全部视频项目（下区），彻底解决过去“不知道点 AI 视频还是视频创作”的分裂感。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>严格遵守单一状态所有者</strong>
+        上区直读 *.work.md，下区直连 MediaProjectService；工作单只引用 media://launch-teaser-v2 外部 ID，绝不双向覆盖或复制渲染状态。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>不强制建工作单才能操作资料</strong>
+        下区保留独立项目（如 factory-tour-cut）和「＋空白项目」，用户做随手剪辑或查历史资产时零阻碍。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>四大领域统一交互范式</strong>
+        文章发布、视频创作、产品造型、硬件生产复用同一套“上工作单 / 下资料库”骨架，学习一次即可通用于全部业务模式。
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== SCREEN 3 ==================== -->
+  <section class="screen-section">
+    <div class="screen-head">
+      <div class="screen-head-left">
+        <span class="screen-index">SCREEN 03</span>
+        <h2>「周期值守」与「定时调度」的关系（定义归项目，触发归本机）</h2>
+      </div>
+      <div class="screen-head-sub">消除“长期任务 / 定时任务”两字之差导致的混淆；调度台对派生条目只读定义并一键回跳</div>
+    </div>
+
+    <div class="dual-stage">
+      <!-- 左侧：工作模式 -> 周期值守 -->
+      <div class="mini-window">
+        <div class="mini-titlebar">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="pill pill-purple">工作模式 → 周期值守</span>
+            <span style="color:var(--text-secondary);font-size:11px;">定义唯一源：*.longterm.md</span>
+          </div>
+          <span class="btn-xs primary">＋ 新建周期值守</span>
+        </div>
+
+        <div class="mini-body">
+          <div class="mini-sidebar">
+            <div class="pane-subhead">
+              <span>项目内职责 (3)</span>
+              <span class="pane-owner-tag">可随 Git 协作</span>
+            </div>
+            <div>
+              <div class="list-row active">
+                <span class="dot dot-done" style="margin-top:5px;"></span>
+                <div class="list-row-body">
+                  <div class="list-row-title">每日竞品固件与 Issue 巡检</div>
+                  <div class="list-row-sub"><span>每天 09:00 · 本机已启用</span></div>
+                </div>
+              </div>
+              <div class="list-row">
+                <span class="dot dot-done" style="margin-top:5px;"></span>
+                <div class="list-row-body">
+                  <div class="list-row-title">每周发布数据复盘与选题</div>
+                  <div class="list-row-sub"><span>每周一 10:00 · 本机已启用</span></div>
+                </div>
+              </div>
+              <div class="list-row">
+                <span class="dot dot-paused" style="margin-top:5px;"></span>
+                <div class="list-row-body">
+                  <div class="list-row-title" style="color:var(--text-secondary);">硬件 BOM 夜间变更核对</div>
+                  <div class="list-row-sub"><span>每天 22:00 · 本机已暂停</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mini-main">
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+                <strong style="font-size:14.5px;color:var(--text-bright);">每日竞品固件与社区 Issue 巡检</strong>
+                <span class="pill pill-green">● 本机已启用</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="pill pill-purple">周期</span>
+                <span class="mono" style="color:var(--text-secondary);">monitors/daily-radar.longterm.md</span>
+              </div>
+            </div>
+
+            <div class="yaml-block">
+              <div><span class="yc"># 此文件是职责与计划的唯一定义源（可编辑）</span></div>
+              <div><span class="yk">schedule:</span> <span class="yv">"0 9 * * *"</span> <span class="yc"># 每天 09:00</span></div>
+              <div><span class="yk">resources:</span> <span class="yv">docs/radar/ (写), docs/specs/v2.md (读)</span></div>
+              <div><span class="yk">goal:</span> <span class="yv">抓取 3 个竞品 Release 与社区高频问题，输出日报并标记需跟进项</span></div>
+            </div>
+
+            <div class="meta-box" style="display:flex;align-items:center;justify-content:space-between;">
+              <div>
+                <div style="font-size:12px;color:var(--text-bright);font-weight:500;">本机执行状态（由定时调度接管）</div>
+                <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">上次：今日 09:00 成功 (1m 18s) · 下次：明天 09:00</div>
+              </div>
+              <span class="btn-xs">前往定时调度看日志 ↗</span>
+            </div>
+
+            <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px;">
+              <span class="btn-sm">编辑职责正文</span>
+              <span class="btn-sm primary">保存定义</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 中间关系桥 -->
+      <div class="bridge-col">
+        <div class="bridge-card">
+          <div class="bridge-arrow">───▶</div>
+          <div class="bridge-title">自动派生触发器</div>
+          <div class="bridge-desc">项目内 .longterm.md 自动注册为本机可启停条目</div>
+        </div>
+
+        <div class="bridge-card warn">
+          <div class="bridge-arrow">◀───</div>
+          <div class="bridge-title">编辑定义回跳</div>
+          <div class="bridge-desc">调度台对派生项定义只读，点击即跳回 .longterm.md，防止双源漂移</div>
+        </div>
+      </div>
+
+      <!-- 右侧：工具 -> 定时调度 -->
+      <div class="mini-window">
+        <div class="mini-titlebar">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="pill pill-blue">工具 → 定时调度</span>
+            <span style="color:var(--text-secondary);font-size:11px;">本机触发器与运行控制台</span>
+          </div>
+          <span class="btn-xs">＋ 新建本机定时</span>
+        </div>
+
+        <div class="mini-main" style="padding:12px 14px;">
+          <div>
+            <div class="sched-group-title">
+              <span>来自周期值守（项目定义只读 · 本机可启停/补跑）</span>
+              <span class="mono">3 项</span>
+            </div>
+
+            <div class="sched-row derived">
+              <div class="sched-top">
+                <div class="sched-name">
+                  <span>每日竞品固件与社区 Issue 巡检</span>
+                  <span class="pill pill-purple" style="font-size:10px;">来自周期值守</span>
+                </div>
+                <div class="toggle"></div>
+              </div>
+              <div class="sched-meta">
+                <span>每天 09:00 · 下次 明天 09:00</span>
+                <span style="color:#7ee0a3;">✓ 今日 09:00 成功 (1m 18s)</span>
+              </div>
+              <div class="sched-actions">
+                <span class="btn-xs">立即补跑</span>
+                <span class="btn-xs">查看日志</span>
+                <span class="btn-xs" style="border-color:rgba(177,128,215,0.5);color:#d8b8f5;">编辑定义 ↗</span>
+                <span class="ro-lock">🔒 定义只读</span>
+              </div>
+            </div>
+
+            <div class="sched-row derived">
+              <div class="sched-top">
+                <div class="sched-name">
+                  <span>硬件 BOM 夜间变更核对</span>
+                  <span class="pill pill-purple" style="font-size:10px;">来自周期值守</span>
+                </div>
+                <div class="toggle off"></div>
+              </div>
+              <div class="sched-meta">
+                <span>每天 22:00 · 本机已关闭（不影响团队仓库定义）</span>
+                <span>未排队</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="sched-group-title">
+              <span>纯本机调度（不入项目仓库 · 直接在此编辑）</span>
+              <span class="mono">2 项</span>
+            </div>
+
+            <div class="sched-row local">
+              <div class="sched-top">
+                <div class="sched-name">
+                  <span>个人日记自动整理</span>
+                  <span class="pill pill-gray" style="font-size:10px;">纯本机任务</span>
+                </div>
+                <div class="toggle"></div>
+              </div>
+              <div class="sched-meta">
+                <span>每晚 23:30 · 昨晚 23:30 成功</span>
+                <span style="display:flex;gap:5px;"><span class="btn-xs">运行</span><span class="btn-xs">编辑</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="run-log-box">
+            <div style="color:var(--text-bright);margin-bottom:4px;">最近运行日志 · 每日竞品固件与社区 Issue 巡检 (2026-12-03 09:00:02)</div>
+            <div>[09:00:04] 读取定义 monitors/daily-radar.longterm.md</div>
+            <div>[09:00:39] 拉取 3 个竞品 Release 与 18 条社区讨论</div>
+            <div style="color:#7ee0a3;">[09:01:20] 已写入 docs/radar/2026-12-03.md · 状态：完成</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="notes-bar cols-3">
+      <div class="note-item">
+        <strong><span class="note-dot"></span>职责命名彻底消歧</strong>
+        「周期值守」留在工作模式，强调“项目内定义的持续职责”；「定时调度」留在折叠工具区，强调“本机触发器、开关、日志与补跑控制台”。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>项目定义与本机执行清晰分离</strong>
+        *.longterm.md 可随 Git 在团队/多设备间共享；但每台电脑是否真的定时跑、何时补跑，由本机「定时调度」单独控制。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>只读防漂移约束</strong>
+        由周期值守派生的调度项带「来自周期值守」标识，在调度台禁止修改目标与计划，点「编辑定义 ↗」直接回到 .longterm.md，守住单一事实源。
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== SCREEN 4 ==================== -->
+  <section class="screen-section">
+    <div class="screen-head">
+      <div class="screen-head-left">
+        <span class="screen-index">SCREEN 04</span>
+        <h2>新建一件事的流程（先选「做什么」，不再让用户先选「短/长」）</h2>
+      </div>
+      <div class="screen-head-sub">三条自然路径：模式内直建（主路径）· 文件树右键智能匹配 · 周期值守 / Owner 分流</div>
+    </div>
+
+    <div class="flow-grid">
+      <!-- 路径 1：模式内新建（主路径） -->
+      <div class="flow-card">
+        <div class="flow-card-head">
+          <div class="flow-card-head-title">
+            <span class="pill pill-blue">路径 1 · 主路径</span>
+            <span>模式内新建（跳过 mode 选择）</span>
+          </div>
+          <span class="mono" style="color:var(--text-secondary);">文章发布 → ＋新建</span>
+        </div>
+
+        <div class="flow-body">
+          <div class="locked-mode-banner">
+            <div>
+              <strong>模式已锁定：文章发布</strong>
+              <span style="font-size:11px;color:#9ccbff;margin-left:6px;">不再二次询问“短工作还是长任务”</span>
+            </div>
+            <span class="pill pill-gray">单次 · *.work.md</span>
+          </div>
+
+          <div class="form-field">
+            <div class="form-label"><span>工作目标</span><span>必填</span></div>
+            <div class="form-input">V2 固件低功耗架构解析 — 同步发布至技术专栏</div>
+          </div>
+
+          <div class="form-field">
+            <div class="form-label"><span>绑定项目原稿文件</span><span style="color:var(--accent);">＋ 添加文件</span></div>
+            <div class="ref-chips">
+              <span class="ref-chip">docs/blog/v2-low-power.md (读写)</span>
+              <span class="ref-chip">assets/power-curve.png (只读)</span>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <div class="form-label"><span>目标网站与账号（直连 WebResourceService）</span><span style="color:var(--accent);">管理账号 ↗</span></div>
+            <div class="check-list">
+              <div class="check-row"><span class="chk on">✓</span><span>微信公众号 · CCLink 硬件实验室</span><span class="pill pill-green" style="margin-left:auto;font-size:10px;">会话有效</span></div>
+              <div class="check-row"><span class="chk on">✓</span><span>知乎专栏 · 嵌入式工程笔记</span><span class="pill pill-green" style="margin-left:auto;font-size:10px;">会话有效</span></div>
+              <div class="check-row"><span class="chk"></span><span style="color:var(--text-secondary);">掘金 · 硬件与边缘计算</span><span class="pill pill-gray" style="margin-left:auto;font-size:10px;">未勾选</span></div>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <div class="form-label"><span>人工确认边界</span></div>
+            <div class="radio-row">
+              <span class="radio-item"><span class="radio-dot on"></span><span>填好字段后等我确认再提交</span></span>
+              <span class="radio-item"><span class="radio-dot"></span><span>仅保存草稿</span></span>
+            </div>
+          </div>
+
+          <div class="form-footer">
+            <span style="font-size:11px;color:var(--text-secondary);">生成：docs/blog/v2-low-power.work.md</span>
+            <div style="display:flex;gap:7px;">
+              <span class="btn-sm ghost">存为草稿</span>
+              <span class="btn-sm primary">创建并开始</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 路径 2：文件上下文直达 -->
+      <div class="flow-card">
+        <div class="flow-card-head">
+          <div class="flow-card-head-title">
+            <span class="pill pill-green">路径 2 · 文件直达</span>
+            <span>右键文件智能匹配模式</span>
+          </div>
+          <span class="mono" style="color:var(--text-secondary);">文件树上下文</span>
+        </div>
+
+        <div class="flow-body">
+          <div class="tree-stage">
+            <div class="tree-row"><span>▾</span><span style="color:#d4b36a;">docs/</span></div>
+            <div class="tree-row indent-1"><span>📄</span><span>v2-low-power.md</span></div>
+            <div class="tree-row"><span>▾</span><span style="color:#d4b36a;">hardware/rev-c/</span></div>
+            <div class="tree-row indent-1 selected"><span>📦</span><strong>gerber-rev-c.zip</strong><span class="pill pill-green" style="margin-left:auto;font-size:9.5px;">右键触发</span></div>
+            <div class="tree-row indent-1"><span>📊</span><span>bom-rev-c.csv</span></div>
+            <div class="tree-row"><span>▾</span><span style="color:#d4b36a;">cad/</span></div>
+            <div class="tree-row indent-1"><span>◇</span><span>base-shell.step</span></div>
+            <div class="tree-row"><span>▸</span><span style="color:#d4b36a;">monitors/</span></div>
+
+            <!-- 一级右键菜单 -->
+            <div class="ctx-menu">
+              <div class="ctx-item"><span>打开</span></div>
+              <div class="ctx-item"><span>重命名</span><span class="mono" style="color:var(--text-muted);">⏎</span></div>
+              <div class="ctx-sep"></div>
+              <div class="ctx-item active"><span>发起工作…</span><span>▸</span></div>
+              <div class="ctx-sep"></div>
+              <div class="ctx-item"><span>复制相对路径</span></div>
+            </div>
+
+            <!-- 二级模式菜单 -->
+            <div class="ctx-sub">
+              <div class="ctx-item active"><span>★ 硬件生产（自动匹配）</span></div>
+              <div class="ctx-item"><span>写作</span></div>
+              <div class="ctx-item"><span>产品造型</span></div>
+              <div class="ctx-sep"></div>
+              <div class="ctx-item"><span>新建「周期值守」职责…</span></div>
+            </div>
+          </div>
+
+          <table class="ext-table">
+            <thead>
+              <tr><th>选中对象 / 扩展名</th><th>默认推荐模式</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono">.md</td><td>写作 / 文章发布</td></tr>
+              <tr><td class="mono">Gerber / BOM / .kicad_pcb</td><td><strong style="color:#7ee0a3;">硬件生产</strong></td></tr>
+              <tr><td class="mono">.step / .stl / .3mf</td><td>产品造型</td></tr>
+              <tr><td class="mono">任意目录</td><td>一键建「周期值守」</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 路径 3：周期与自治路径 -->
+      <div class="flow-card">
+        <div class="flow-card-head">
+          <div class="flow-card-head-title">
+            <span class="pill pill-purple">路径 3 · 持续推进</span>
+            <span>周期与自治分流</span>
+          </div>
+        </div>
+
+        <div class="flow-body">
+          <div class="path-c-box">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <strong style="color:var(--text-bright);font-size:13px;">按计划反复跑 → 周期值守</strong>
+              <span class="pill pill-green">周期</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-secondary);">从左栏「周期值守 → ＋新建」，直接定义职责与触发周期：</div>
+            <div class="form-input" style="font-size:11.5px;padding:6px 8px;">每周固件依赖安全扫描</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;">
+              <span class="mono" style="color:var(--text-secondary);">每周五 18:00 · 本机启用</span>
+              <div class="toggle"></div>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);border-top:1px solid var(--border-subtle);padding-top:6px;">
+              写入 <span class="mono">monitors/sec-scan.longterm.md</span>，自动出现在「定时调度」
+            </div>
+          </div>
+
+          <div class="path-c-box owner" style="flex:1;">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <strong style="color:var(--text-bright);font-size:13px;">跨会话自主拆解 → Owner ↗</strong>
+              <span class="pill pill-purple">独立自治</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-secondary);">需要长周期多目标统筹、不想塞进当前项目单次工作列表时，点击左栏「Owner ↗」跳入独立空间：</div>
+            <div style="background:#1e1e1e;border:1px solid #3c3645;border-radius:4px;padding:8px 9px;font-size:11.5px;color:var(--text-primary);">
+              目标示例：统筹 V2 量产前全链路交付（并行协调贴片打样、固件压测与宣发物料）
+            </div>
+            <div style="margin-top:auto;display:flex;justify-content:flex-end;">
+              <span class="btn-sm" style="border-color:rgba(177,128,215,0.5);color:#dfc3f7;">前往 Owner 独立空间 ↗</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="notes-bar cols-3">
+      <div class="note-item">
+        <strong><span class="note-dot"></span>主路径少两跳心智判断</strong>
+        从具体工作模式点「＋新建」，自动锁定当前 mode 并带出该领域专属资源选择器（如文章发布直连账号列表），无需先选“短工作”再挑做法。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>从文件发起一步直达</strong>
+        用户在文件树看到具体文件（Gerber、STEP、Markdown）时右键「发起工作…」，按扩展名自动预选最匹配模式并预填绑定路径。
+      </div>
+      <div class="note-item">
+        <strong><span class="note-dot"></span>单次 / 周期 / 自治各归其位</strong>
+        做完归档进业务模式，反复执行进「周期值守」，跨会话长程统筹进「Owner ↗」——三条路径边界清晰，互不污染列表。
+      </div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

@@ -57,8 +57,8 @@ async function openScheduledTaskPanel(page) {
     active: document.querySelector('.activity-bar-icon.active')?.getAttribute('aria-label') ?? null,
     sidebarVisible: Boolean(document.querySelector('.sidebar')),
   }))
-  if (current.active !== '定时任务' || !current.sidebarVisible) {
-    await page.locator('[title="定时任务"]').first().click()
+  if (current.active !== '定时调度' || !current.sidebarVisible) {
+    await page.locator('[title="定时调度"]').first().click()
     await page.waitForTimeout(500)
   }
 }
@@ -225,11 +225,11 @@ async function main() {
     }
   })
   assert(
-    sidebarState.activeActivity === '定时任务',
+    sidebarState.activeActivity === '定时调度',
     `scheduled-task activity did not activate: ${JSON.stringify(sidebarState)}`,
   )
   assert(
-    sidebarState.visible && sidebarState.title === '定时任务',
+    sidebarState.visible && sidebarState.title === '定时调度',
     `scheduled-task sidebar did not open: ${JSON.stringify(sidebarState)}`,
   )
   await page

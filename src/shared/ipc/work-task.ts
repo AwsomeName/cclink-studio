@@ -73,6 +73,14 @@ export interface CreateLongtermRequest {
   trialRun: boolean
 }
 
+/** Changes a 周期值守's 职责、计划、规则; its scheduled task follows. */
+export interface UpdateLongtermRequest {
+  path: string
+  duty: string
+  schedule: LongtermSchedule
+  rules: string[]
+}
+
 /** Status moves the renderer may ask for; running/waiting/done come from real events in main. */
 export type WorkTaskUserTransition = 'dropped'
 
@@ -112,6 +120,10 @@ export interface WorkTaskApiContract {
   /** Writes the file and registers its schedule; `problem` says what did not happen. */
   createLongterm(
     input: CreateLongtermRequest,
+  ): Promise<WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>>
+  /** Rewrites 职责、计划、规则 and re-registers the schedule; `problem` says what did not happen. */
+  updateLongterm(
+    input: UpdateLongtermRequest,
   ): Promise<WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>>
   /** Fires with the project root whenever a task file changed through Studio. */
   onChanged(callback: (root: string) => void): () => void
@@ -174,6 +186,10 @@ export const workTaskIpc = {
     [CreateLongtermRequest],
     WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>
   >('work-task:create-longterm'),
+  updateLongterm: defineIpcCall<
+    [UpdateLongtermRequest],
+    WorkTaskResult<{ snapshot: LongtermSnapshotDto; problem: string | null }>
+  >('work-task:update-longterm'),
 } as const
 
 export const workTaskIpcEvents = {

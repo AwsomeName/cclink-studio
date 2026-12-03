@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   describeLongtermSchedule,
+  type LongtermProperties,
   type LongtermSchedule,
 } from '@shared/work-task/longterm-task-file'
 import type { LongtermListItemDto, LongtermSnapshotDto } from '@shared/ipc/work-task'
@@ -101,16 +102,17 @@ export function LongtermSidebar({
   }, [refresh, root])
 
   return (
-    <div className="work-task-sidebar" aria-label="长期任务">
+    <div className="work-task-sidebar" aria-label="周期值守">
       <div className="sidebar-header">
-        <span className="sidebar-header-title">长期任务</span>
+        <span className="sidebar-header-title">周期值守</span>
+        <span className="work-task-section-hint">周期</span>
         <button
           type="button"
           className="sidebar-header-action"
           onClick={() => openNewLongtermForm()}
           disabled={!root}
-          title="新建长期任务"
-          aria-label="新建长期任务"
+          title="新建周期值守"
+          aria-label="新建周期值守"
         >
           <IconPlus size={14} />
         </button>
@@ -120,29 +122,29 @@ export function LongtermSidebar({
           onClick={() => void Promise.all([refresh(), scheduled.refresh()])}
           disabled={!root}
           title="刷新"
-          aria-label="刷新长期任务"
+          aria-label="刷新周期值守"
         >
           <IconRefresh size={14} />
         </button>
       </div>
-      <div className="work-task-tree" role="tree" aria-label="长期任务列表">
+      <div className="work-task-tree" role="tree" aria-label="周期值守列表">
         {!root ? (
-          <p className="work-task-empty">长期任务属于本地项目，请先打开一个本地项目。</p>
+          <p className="work-task-empty">周期值守属于本地项目，请先打开一个本地项目。</p>
         ) : error ? (
           <p className="work-task-empty work-task-error">{error}</p>
         ) : items === null ? (
           <p className="work-task-empty">正在读取…</p>
         ) : items.length === 0 ? (
           <div className="work-task-empty">
-            <p>这个项目还没有长期任务。</p>
+            <p>这个项目还没有周期值守。</p>
             <button
               type="button"
               className="sidebar-primary-button"
               onClick={() => openNewLongtermForm()}
             >
-              新建长期任务
+              新建周期值守
             </button>
-            <p className="muted">也可以在文件树里右键一个文件夹，选「为它建长期任务」。</p>
+            <p className="muted">也可以在文件树里右键一个文件夹，选「为它建周期值守」。</p>
           </div>
         ) : (
           items.map((item) => {
@@ -210,10 +212,7 @@ export function NewLongtermForm({ tab }: { tab: Tab }): React.ReactElement {
     if (paths.length === 0) return setError('至少要有一个要看的资源')
     if (kind === 'weekly' && weekdays.length === 0) return setError('请选择每周哪几天运行')
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    const schedule: LongtermSchedule =
-      kind === 'weekly'
-        ? { kind, time, weekdays: [...weekdays].sort(), timezone }
-        : { kind, time, timezone }
+    const schedule = buildSchedule(kind, time, weekdays, timezone)
     setBusy(trialRun ? 'trial' : 'create')
     try {
       const created = await window.cclinkStudio.workTask.createLongterm({
@@ -245,13 +244,13 @@ export function NewLongtermForm({ tab }: { tab: Tab }): React.ReactElement {
     <div className="work-task-view">
       <form
         className="work-task-form"
-        aria-label="新建长期任务"
+        aria-label="新建周期值守"
         onSubmit={(event) => {
           event.preventDefault()
           void submit(true)
         }}
       >
-        <h2>新建长期任务</h2>
+        <h2>新建周期值守</h2>
         <label className="work-task-field">
           <span>名称</span>
           <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
@@ -269,39 +268,14 @@ export function NewLongtermForm({ tab }: { tab: Tab }): React.ReactElement {
           <span>要看的资源（每行一个，只读）</span>
           <textarea rows={2} value={resources} onChange={(e) => setResources(e.target.value)} />
         </label>
-        <fieldset className="work-task-field longterm-schedule">
-          <legend>什么时候运行</legend>
-          <select
-            aria-label="运行周期"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as LongtermSchedule['kind'])}
-          >
-            <option value="daily">每天</option>
-            <option value="weekdays">工作日</option>
-            <option value="weekly">每周</option>
-          </select>
-          {kind === 'weekly' &&
-            WEEKDAYS.map((label, day) => (
-              <label key={day} className="longterm-weekday">
-                <input
-                  type="checkbox"
-                  checked={weekdays.includes(day)}
-                  onChange={(e) =>
-                    setWeekdays((list) =>
-                      e.target.checked ? [...list, day] : list.filter((item) => item !== day),
-                    )
-                  }
-                />
-                周{label}
-              </label>
-            ))}
-          <input
-            aria-label="运行时刻"
-            type="time"
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-          />
-        </fieldset>
+        <ScheduleFields
+          kind={kind}
+          time={time}
+          weekdays={weekdays}
+          onKind={setKind}
+          onTime={setTime}
+          onWeekdays={setWeekdays}
+        />
         <label className="work-task-field">
           <span>长期规则（每行一条）</span>
           <textarea rows={2} value={rules} onChange={(e) => setRules(e.target.value)} />
@@ -338,6 +312,153 @@ export function NewLongtermForm({ tab }: { tab: Tab }): React.ReactElement {
   )
 }
 
+function ScheduleFields(props: {
+  kind: LongtermSchedule['kind']
+  time: string
+  weekdays: number[]
+  onKind: (kind: LongtermSchedule['kind']) => void
+  onTime: (time: string) => void
+  onWeekdays: (update: (list: number[]) => number[]) => void
+}): React.ReactElement {
+  const { kind, time, weekdays } = props
+  return (
+    <fieldset className="work-task-field longterm-schedule">
+      <legend>什么时候运行</legend>
+      <select
+        aria-label="运行周期"
+        value={kind}
+        onChange={(e) => props.onKind(e.target.value as LongtermSchedule['kind'])}
+      >
+        <option value="daily">每天</option>
+        <option value="weekdays">工作日</option>
+        <option value="weekly">每周</option>
+      </select>
+      {kind === 'weekly' &&
+        WEEKDAYS.map((label, day) => (
+          <label key={day} className="longterm-weekday">
+            <input
+              type="checkbox"
+              checked={weekdays.includes(day)}
+              onChange={(e) =>
+                props.onWeekdays((list) =>
+                  e.target.checked ? [...list, day] : list.filter((item) => item !== day),
+                )
+              }
+            />
+            周{label}
+          </label>
+        ))}
+      <input
+        aria-label="运行时刻"
+        type="time"
+        value={time}
+        onChange={(e) => props.onTime(e.target.value)}
+      />
+    </fieldset>
+  )
+}
+
+function buildSchedule(
+  kind: LongtermSchedule['kind'],
+  time: string,
+  weekdays: number[],
+  timezone: string,
+): LongtermSchedule {
+  return kind === 'weekly'
+    ? { kind, time, weekdays: [...weekdays].sort(), timezone }
+    : { kind, time, timezone }
+}
+
+/** 修改职责、计划、规则: the file is written first, then the scheduled task follows. */
+function LongtermEdit({
+  path,
+  properties,
+  onDone,
+}: {
+  path: string
+  properties: LongtermProperties
+  onDone: () => void
+}): React.ReactElement {
+  const schedule = properties.schedule
+  const [duty, setDuty] = useState(properties.duty)
+  const [kind, setKind] = useState<LongtermSchedule['kind']>(schedule.kind)
+  const [time, setTime] = useState(schedule.time)
+  const [weekdays, setWeekdays] = useState<number[]>(
+    schedule.kind === 'weekly' ? [...schedule.weekdays] : [1],
+  )
+  const [rules, setRules] = useState(properties.rules.join('\n'))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const toast = useToastStore((state) => state.show)
+
+  const save = async (): Promise<void> => {
+    setError(null)
+    if (!duty.trim()) return setError('请写清楚它的职责')
+    if (kind === 'weekly' && weekdays.length === 0) return setError('请选择每周哪几天运行')
+    setBusy(true)
+    try {
+      const result = await window.cclinkStudio.workTask.updateLongterm({
+        path,
+        duty: duty.trim(),
+        schedule: buildSchedule(kind, time, weekdays, schedule.timezone),
+        rules: rules
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
+      })
+      if (!result.success) throw new Error(result.error)
+      if (result.data.problem) toast(result.data.problem, 'error')
+      else toast('已保存，定时调度已同步', 'success')
+      onDone()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="work-task-form longterm-edit"
+      aria-label="修改周期值守"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void save()
+      }}
+    >
+      <label className="work-task-field">
+        <span>职责</span>
+        <textarea rows={3} value={duty} onChange={(e) => setDuty(e.target.value)} />
+      </label>
+      <ScheduleFields
+        kind={kind}
+        time={time}
+        weekdays={weekdays}
+        onKind={setKind}
+        onTime={setTime}
+        onWeekdays={setWeekdays}
+      />
+      <label className="work-task-field">
+        <span>长期规则（每行一条）</span>
+        <textarea rows={2} value={rules} onChange={(e) => setRules(e.target.value)} />
+      </label>
+      {error && (
+        <p className="work-task-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="work-task-form-actions">
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? '正在保存…' : '保存'}
+        </button>
+        <button type="button" disabled={busy} onClick={onDone}>
+          取消
+        </button>
+      </div>
+    </form>
+  )
+}
+
 /** Markdown link target in a 运行记录 line, resolved against the task file's folder. */
 function resultPath(taskPath: string, line: string): string | null {
   const match = line.match(/\]\(<([^>]+)>\)/)
@@ -358,6 +479,7 @@ export function LongtermView({ tab, path }: { tab: Tab; path: string }): React.R
   const [busy, setBusy] = useState<string | null>(null)
   const scheduled = useScheduled(root)
   const toast = useToastStore((state) => state.show)
+  const [editing, setEditing] = useState(false)
 
   const load = useCallback(async () => {
     const result = await window.cclinkStudio.workTask.readLongterm({ path })
@@ -429,7 +551,7 @@ export function LongtermView({ tab, path }: { tab: Tab; path: string }): React.R
     return (
       <div className="work-task-view">
         <div className="work-task-broken" role="alert">
-          <h2>无法读取这件长期任务</h2>
+          <h2>无法读取这项周期值守</h2>
           <p>{loadError}</p>
         </div>
       </div>
@@ -454,7 +576,7 @@ export function LongtermView({ tab, path }: { tab: Tab; path: string }): React.R
       <header className="work-task-header">
         <span className={`longterm-dot ${task?.activation.enabled ? 'on' : ''}`} />
         <h2 title={snapshot.relativePath}>{properties.title}</h2>
-        <span className="work-task-chip">长期任务</span>
+        <span className="work-task-chip">周期值守</span>
         <span className="work-task-chip longterm-enabled" role="status">
           {running ? '运行中' : enabledLabel(task)}
         </span>
@@ -489,65 +611,80 @@ export function LongtermView({ tab, path }: { tab: Tab; path: string }): React.R
               ))}
             </ol>
           </div>
-          <dl className="work-task-details">
-            <dt>职责</dt>
-            <dd>{properties.duty}</dd>
-            <dt>什么时候运行</dt>
-            <dd>{describeLongtermSchedule(properties.schedule)}</dd>
-            <dt>本机</dt>
-            <dd>
-              {enabledLabel(task)}
-              {task?.activation.enabled && <> · 下次 {formatTime(task.activation.nextRunAt)}</>}
-              {task?.latestRun && (
+          {editing ? (
+            <LongtermEdit
+              path={path}
+              properties={properties}
+              onDone={() => {
+                setEditing(false)
+                void load()
+                void scheduled.refresh()
+              }}
+            />
+          ) : (
+            <dl className="work-task-details">
+              <dt>职责</dt>
+              <dd>{properties.duty}</dd>
+              <dt>什么时候运行</dt>
+              <dd>{describeLongtermSchedule(properties.schedule)}</dd>
+              <dt>本机</dt>
+              <dd>
+                {enabledLabel(task)}
+                {task?.activation.enabled && <> · 下次 {formatTime(task.activation.nextRunAt)}</>}
+                {task?.latestRun && (
+                  <>
+                    <br />
+                    最近一次：{RUN_STATUS[task.latestRun.status] ?? task.latestRun.status}（
+                    {formatTime(task.latestRun.finishedAt ?? task.latestRun.createdAt)}）
+                  </>
+                )}
+              </dd>
+              <dt>资源（只读）</dt>
+              <dd>{properties.resources.map((r) => r.path).join('、')}</dd>
+              {properties.rules.length > 0 && (
                 <>
-                  <br />
-                  最近一次：{RUN_STATUS[task.latestRun.status] ?? task.latestRun.status}（
-                  {formatTime(task.latestRun.finishedAt ?? task.latestRun.createdAt)}）
+                  <dt>规则</dt>
+                  <dd>{properties.rules.join('；')}</dd>
                 </>
               )}
-            </dd>
-            <dt>资源（只读）</dt>
-            <dd>{properties.resources.map((r) => r.path).join('、')}</dd>
-            {properties.rules.length > 0 && (
-              <>
-                <dt>规则</dt>
-                <dd>{properties.rules.join('；')}</dd>
-              </>
-            )}
-            <dt>操作</dt>
-            <dd className="longterm-actions">
-              {!taskId ? (
-                <span className="muted">没有登记定时任务，见运行记录里的原因</span>
-              ) : task?.activation.enabled ? (
-                <>
+              <dt>操作</dt>
+              <dd className="longterm-actions">
+                {!taskId ? (
+                  <span className="muted">没有登记定时任务，见运行记录里的原因</span>
+                ) : task?.activation.enabled ? (
+                  <>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy !== null || running}
+                      onClick={() => void runNow()}
+                    >
+                      {running ? '运行中…' : '立即运行一次'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void setEnabled(false)}
+                    >
+                      在本机停用
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
                     className="primary"
-                    disabled={busy !== null || running}
-                    onClick={() => void runNow()}
+                    disabled={busy !== null || !task}
+                    onClick={() => void setEnabled(true)}
                   >
-                    {running ? '运行中…' : '立即运行一次'}
+                    在本机启用
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => void setEnabled(false)}
-                  >
-                    在本机停用
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy !== null || !task}
-                  onClick={() => void setEnabled(true)}
-                >
-                  在本机启用
+                )}
+                <button type="button" disabled={busy !== null} onClick={() => setEditing(true)}>
+                  修改职责和计划
                 </button>
-              )}
-            </dd>
-          </dl>
+              </dd>
+            </dl>
+          )}
         </div>
       </section>
     </div>

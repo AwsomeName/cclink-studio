@@ -223,7 +223,7 @@ try {
   await page.getByText('验收服务商', { exact: true }).first().waitFor()
   pass('B02 原账目导入、确认、公司财务绑定及原流水下钻')
 
-  await page.locator('[title="定时任务"]').first().click()
+  await page.locator('[title="定时调度"]').first().click()
   await page.getByRole('button', { name: '新建定时任务', exact: true }).first().click()
   await page.getByLabel('任务名称').fill('默认空间资料验收')
   await page

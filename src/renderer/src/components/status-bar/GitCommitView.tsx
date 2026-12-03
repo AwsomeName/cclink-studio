@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { GitRepositorySnapshot } from '@shared/git'
 import { IconCheck, IconCloud } from '../common/Icons'
+import { GitJournalPrompt } from './GitJournalPrompt'
 
 interface GitCommitViewProps {
   snapshot: GitRepositorySnapshot
@@ -80,6 +81,14 @@ export function GitCommitView({
         onKeyDown={handleMessageKeyDown}
         placeholder="提交信息（留空将自动生成）"
         aria-label="提交信息"
+      />
+
+      <GitJournalPrompt
+        snapshot={snapshot}
+        message={message}
+        fallbackMessage={createDefaultCommitMessage(snapshot, selectedPaths)}
+        selectedPaths={selectedPaths}
+        disabled={operation !== null || stale}
       />
 
       <label className={`git-include-unstaged ${stageablePaths.length === 0 ? 'disabled' : ''}`}>

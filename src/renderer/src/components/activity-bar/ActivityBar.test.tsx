@@ -36,17 +36,25 @@ describe('ActivityBar', () => {
       '会话',
       '浏览器',
       'Terminal',
-      '文章发布',
-      '事务',
-      '定时任务',
+      '网页事务',
+      '定时调度',
       '数据源',
-      '视频创作',
-      '硬件生产',
+      '网站与账号',
     ])
       expect(markup).toContain(`title="${label}"`)
     expect(markup).toContain('项目首页</button>')
     expect(markup).not.toContain('项目设置')
-    expect(markup).not.toContain('title="网站与账号"')
+    // 文章发布、视频创作、硬件生产 are 工作模式 entries now, and only local projects have them.
+    for (const label of [
+      '文章发布',
+      '视频创作',
+      '硬件生产',
+      '短工作',
+      '长期任务',
+      '事务"',
+      '定时任务',
+    ])
+      expect(markup).not.toContain(`aria-label="${label}`)
     expect(markup).not.toContain('title="角色"')
     for (const label of ['公司经营', '公司账目', 'CCLink 远程', 'Studio 设置'])
       expect(markup).not.toContain(`title="${label}"`)

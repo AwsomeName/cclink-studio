@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>项目日志与进度看板</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #141414; color: #ccc; font: 14px -apple-system, 'PingFang SC', sans-serif; padding: 28px; width: 1400px; }
+      h1 { font-size: 20px; color: #fff; margin: 0 0 4px; }
+      h3 { color: #fff; font-size: 15px; margin: 34px 0 10px; }
+      code { font: 12.5px Menlo, monospace; color: #c9b88a; }
+      .note { color: #999; margin: 0 0 18px; line-height: 1.7; }
+      .cap { color: #aaa; font-size: 13px; margin: 10px 0 0; line-height: 1.8; }
+      .cap b { color: #fff; }
+      .n { display: inline-flex; width: 18px; height: 18px; border-radius: 9px; background: #e0a55a; color: #141414; font-size: 11.5px; font-weight: 700; align-items: center; justify-content: center; margin: 0 4px 0 0; vertical-align: 1px; }
+      .win { width: 1340px; display: flex; border: 1px solid #3a3a3a; border-radius: 10px; overflow: hidden; background: #1e1e1e; position: relative; }
+      .side { width: 170px; flex-shrink: 0; background: #252526; border-right: 1px solid #333; padding: 12px 8px; font-size: 14.5px; }
+      .side .label { color: #999; font-size: 12.5px; padding: 10px 10px 8px; }
+      .side .label:first-child { padding-top: 0; }
+      .side div.item { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 6px; color: #ddd; }
+      .side div.item.on { background: #2a3a4a; box-shadow: inset 3px 0 0 #0e8ae0; }
+      .side div.item .sub { color: #777; font-size: 11.5px; margin-left: auto; }
+      .side .ico { width: 18px; text-align: center; color: #aaa; }
+      .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .top { padding: 16px 24px 0; border-bottom: 1px solid #2e2e2e; }
+      .top .t { display: flex; align-items: baseline; gap: 12px; }
+      .top .t b { color: #fff; font-size: 16px; }
+      .top .t .m { color: #888; font-size: 12.5px; }
+      .top .t .r { margin-left: auto; color: #8fb8e0; font-size: 12.5px; }
+      .tabs { display: flex; gap: 2px; margin-top: 12px; }
+      .tabs span { padding: 8px 14px; color: #aaa; font-size: 13.5px; border-bottom: 2px solid transparent; }
+      .tabs span em { font-style: normal; color: #777; margin-left: 6px; font-size: 12px; }
+      .tabs span.on { color: #fff; border-color: #0e8ae0; }
+      .tabs span.add { color: #777; }
+      .body { flex: 1; display: flex; min-height: 0; }
+      .list { width: 400px; flex-shrink: 0; border-right: 1px solid #2e2e2e; padding: 10px 10px; }
+      .chips { display: flex; gap: 6px; padding: 2px 6px 10px; }
+      .chips span { font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid #3a3a3a; color: #aaa; }
+      .chips span.on { background: #0e639c; border-color: #0e639c; color: #fff; }
+      .row { padding: 9px 10px; border-radius: 6px; display: grid; grid-template-columns: 14px 1fr auto; column-gap: 8px; row-gap: 3px; align-items: baseline; }
+      .row.on { background: #2a3a4a; box-shadow: inset 3px 0 0 #0e8ae0; }
+      .dot { width: 8px; height: 8px; border-radius: 4px; background: #3987e5; display: inline-block; }
+      .dot.done { background: #5aa86a; }
+      .row .name { color: #eee; font-size: 14px; }
+      .row .age { color: #888; font-size: 12px; }
+      .row .age.stale { color: #e0a55a; }
+      .row .goal { grid-column: 2 / 4; color: #888; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .row .goal i { font-style: normal; color: #666; margin-right: 4px; }
+      .row .new { grid-column: 2 / 4; color: #9fcfaa; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .row .new.quiet { color: #777; }
+      .addrow { margin: 6px 6px 0; padding: 8px 10px; border: 1px dashed #3a3a3a; border-radius: 6px; color: #8fb8e0; font-size: 13px; }
+      .fold { margin: 8px 6px 0; padding: 9px 10px; border-top: 1px dashed #333; color: #888; font-size: 12.5px; }
+      .fold b { color: #bbb; font-weight: normal; }
+      .detail { flex: 1; min-width: 0; padding: 18px 26px; }
+      .dh { display: flex; align-items: center; gap: 10px; }
+      .dh b { color: #fff; font-size: 17px; }
+      .chip { font-size: 12px; border-radius: 4px; padding: 2px 8px; color: #8fb8e0; background: rgba(106, 159, 212, 0.16); }
+      .chip.src { color: #aaa; background: rgba(128, 128, 128, 0.14); font-size: 11.5px; padding: 1px 7px; }
+      .chip.you { color: #8fb8e0; background: rgba(106, 159, 212, 0.16); font-size: 11.5px; padding: 1px 7px; }
+      .chip.ai { color: #c9a7e8; background: rgba(170, 120, 220, 0.16); font-size: 11.5px; padding: 1px 7px; }
+      .dm { color: #888; font-size: 12.5px; margin: 6px 0 14px; }
+      .card { border: 1px solid #333; border-radius: 8px; padding: 4px 0; background: #222; }
+      .field { padding: 10px 14px; display: grid; grid-template-columns: 44px 1fr; gap: 10px; position: relative; }
+      .field + .field { border-top: 1px solid #2c2c2c; }
+      .field i { font-style: normal; color: #888; font-size: 12.5px; padding-top: 2px; }
+      .field .v { color: #ddd; line-height: 1.75; }
+      .field .v ins { text-decoration: none; background: rgba(120, 200, 140, 0.18); color: #b9e8c3; border-radius: 3px; padding: 0 2px; }
+      .field.goal .v { color: #fff; }
+      .field.hover { background: rgba(106, 159, 212, 0.07); outline: 1px solid #3a5a7a; border-radius: 6px; }
+      .field .pen { position: absolute; right: 12px; top: 10px; color: #8fb8e0; font-size: 12px; }
+      .cardh { display: flex; justify-content: space-between; color: #999; font-size: 12.5px; margin: 0 0 8px; }
+      .btn { display: inline-block; padding: 5px 14px; border-radius: 5px; font-size: 13px; margin-right: 8px; border: 1px solid #444; color: #ddd; }
+      .btn.p { background: #0e639c; border-color: #0e639c; color: #fff; }
+      .kbd { color: #777; font-size: 12px; }
+      .tl { margin: 22px 0 0; }
+      .tl h4 { color: #bbb; font-size: 13px; font-weight: normal; margin: 0 0 10px; display: flex; justify-content: space-between; }
+      .tl h4 span { color: #777; font-size: 12px; }
+      .node { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid #262626; font-size: 13px; }
+      .node .w { color: #aaa; }
+      .node .w b { color: #ddd; font-weight: 500; display: block; }
+      .node .c { color: #bbb; line-height: 1.7; }
+      .node .c ins { text-decoration: none; color: #b9e8c3; }
+      .node .c del { color: #a77; }
+      .node .c .muted { color: #777; }
+      .commit { color: #999; font-size: 12.5px; border-left: 2px solid #3a4a5a; padding-left: 8px; margin-top: 4px; }
+      .commit code { color: #8fb8e0; margin-right: 6px; }
+      .ann { position: absolute; display: inline-flex; width: 22px; height: 22px; border-radius: 11px; background: #e0a55a; color: #141414; font-size: 12.5px; font-weight: 700; align-items: center; justify-content: center; box-shadow: 0 0 0 3px #1e1e1e; }
+      /* ① empty state */
+      .empty { max-width: 640px; margin: 70px auto; }
+      .empty h2 { color: #fff; font-size: 18px; margin: 0 0 8px; }
+      .empty p { color: #aaa; line-height: 1.75; margin: 0 0 16px; }
+      .opt { border: 1px solid #333; background: #222; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; display: grid; grid-template-columns: 22px 1fr; gap: 8px; }
+      .opt .box { width: 15px; height: 15px; border-radius: 3px; border: 1px solid #666; margin-top: 3px; }
+      .opt .box.on { background: #0e639c; border-color: #0e639c; color: #fff; font-size: 11px; line-height: 14px; text-align: center; }
+      .opt b { color: #eee; font-weight: 500; }
+      .opt small { display: block; color: #888; font-size: 12.5px; margin-top: 3px; line-height: 1.6; }
+      .pre { font: 12px/1.65 Menlo, monospace; color: #aaa; background: #1a1a1a; border-radius: 5px; padding: 8px 10px; margin-top: 8px; white-space: pre; }
+      .pre .k { color: #6a8; }
+      /* ③ git window */
+      .git { width: 760px; margin: 26px auto; border: 1px solid #3a3a3a; border-radius: 10px; background: #252526; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+      .git .gh { padding: 12px 16px; border-bottom: 1px solid #333; color: #fff; display: flex; gap: 10px; align-items: baseline; }
+      .git .gh span { color: #888; font-size: 12.5px; }
+      .git .gb { padding: 14px 16px; }
+      .files { font: 12.5px Menlo, monospace; color: #bbb; line-height: 1.9; margin-bottom: 12px; }
+      .files .m { color: #e0c07a; margin-right: 8px; }
+      .files .a { color: #9fcfaa; margin-right: 8px; }
+      .msg { background: #1a1a1a; border: 1px solid #3a3a3a; border-radius: 5px; padding: 8px 10px; color: #eee; margin-bottom: 12px; }
+      .warn { border: 1px solid #6a5530; background: rgba(224, 165, 90, 0.08); border-radius: 8px; padding: 12px 14px; }
+      .warn .h { color: #e8c48a; margin-bottom: 8px; }
+      .draft { background: #1e1e1e; border: 1px solid #3a3a3a; border-radius: 6px; padding: 10px 12px; color: #ddd; line-height: 1.8; font-size: 13px; margin-bottom: 10px; }
+      .draft .lbl { color: #888; font-size: 12px; display: block; }
+      .draft ins { text-decoration: none; color: #b9e8c3; }
+      .gf { padding: 12px 16px; border-top: 1px solid #333; display: flex; align-items: center; }
+      .gf .kbd { margin-left: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>通用项目 › 进度 · 效果图</h1>
+    <p class="note">
+      每个项目在 <code>.cclink-studio/shared/journal/</code> 下按天记项目日志，日志里的「项目进度与计划」就是进度看板的唯一事实源。左侧入口叫<b style="color:#fff">「进度」</b>，和现有的「事务」（网页事务）分开。看板布局沿用我的空间·事务 v3，多了一列<b style="color:#fff">目标</b>，经过里附上当天的提交。与 Owner 事务、短工作 / 长期任务完全独立。（图中事项与提交是示意。）
+    </p>
+
+    <h3>① 第一次打开「进度」：开启项目日志</h3>
+    <div class="win" style="height: 600px">
+      <div class="side">
+        <div class="label">air-app</div>
+        <div class="item"><span class="ico">▦</span>工作台</div>
+        <div class="item"><span class="ico">▤</span>文件</div>
+        <div class="item"><span class="ico">◌</span>会话</div>
+        <div class="item on"><span class="ico">◷</span>进度</div>
+        <div class="item"><span class="ico">◍</span>浏览器</div>
+        <div class="item"><span class="ico">›_</span>终端</div>
+        <div class="label">流程</div>
+        <div class="item"><span class="ico">✉</span>文章发布</div>
+        <div class="item"><span class="ico">◇</span>事务<span class="sub">网页</span></div>
+        <div class="item"><span class="ico">◴</span>定时任务</div>
+      </div>
+      <div class="main">
+        <div class="empty">
+          <h2>给 air-app 开启项目日志</h2>
+          <p>Studio 会在项目里按天写日志，记录做了什么和每件事的进展。进度看板只读这些日志，不另存状态。</p>
+          <div class="opt">
+            <span class="box on">✓</span>
+            <div><b>日志放在 <code>.cclink-studio/shared/journal/</code>，跟项目一起进 Git</b>
+              <small>只在有提交或你手动记录的日子生成，不补空文件。隐藏目录在文件树里看不到，可从看板「打开今天的日志」进入。</small></div>
+          </div>
+          <div class="opt">
+            <span class="box on">✓</span>
+            <div><b>在 AGENTS.md 里写入日志约定</b>　<span class="kbd">检测到 AGENTS.md，没有 CLAUDE.md</span>
+              <small>让 Agent 自己提交时也同步更新日志。只写下面这一段，以后可以删，删掉不会再补回。</small>
+              <div class="pre"><span class="k">&lt;!-- cclink:journal --&gt;</span>
+## 项目日志
+每次 commit 前，在 .cclink-studio/shared/journal/&lt;今天&gt;.md 的「今天做了什么」追加一条，
+并更新「项目进度与计划」里相关事项的进展；和代码放进同一个提交。
+<span class="k">&lt;!-- /cclink:journal --&gt;</span></div></div>
+          </div>
+          <div style="margin-top: 16px"><span class="btn p">开启项目日志</span><span class="btn">取消</span><span class="kbd">之后可在项目设置里关闭；不安装 git hook</span></div>
+        </div>
+      </div>
+      <span class="ann" style="left: 176px; top: 112px">1</span>
+      <span class="ann" style="left: 1100px; top: 210px">2</span>
+      <span class="ann" style="left: 1100px; top: 300px">3</span>
+    </div>
+    <p class="cap">
+      <span class="n">1</span>通用项目新增<b>「进度」</b>入口，放在工作区一组；现有网页事务保留在流程里，标「网页」区分。<br />
+      <span class="n">2</span>日志目录<b>进 Git</b>，和 <code>.cclink-studio/</code> 里只在本机的数据库、同步状态分开。<br />
+      <span class="n">3</span><b>AGENTS.md / CLAUDE.md 写入要你勾选</b>，内容先展示再写；用标记括住，重复开启只更新段内。不是 Git 仓库时这一项不出现，看板照常可用。
+    </p>
+
+    <h3>② 进度看板：按组看，选一件看目标、进展和经过</h3>
+    <div class="win" style="height: 720px">
+      <div class="side">
+        <div class="label">air-app</div>
+        <div class="item"><span class="ico">▦</span>工作台</div>
+        <div class="item"><span class="ico">▤</span>文件</div>
+        <div class="item"><span class="ico">◌</span>会话</div>
+        <div class="item on"><span class="ico">◷</span>进度</div>
+        <div class="item"><span class="ico">◍</span>浏览器</div>
+        <div class="item"><span class="ico">›_</span>终端</div>
+      </div>
+      <div class="main">
+        <div class="top">
+          <div class="t">
+            <b>进度</b><span class="m">今天 12/02 · 9 项 · 本周有进展 5 · 超过 7 天没动 1 · 读取 14 篇日志</span>
+            <span class="r">打开今天的日志 2026-12-02.md ›</span>
+          </div>
+          <div class="tabs">
+            <span class="on">硬件<em>4</em></span>
+            <span>App<em>3</em></span>
+            <span>生产<em>2</em></span>
+            <span class="add">＋ 分组</span>
+          </div>
+        </div>
+        <div class="body">
+          <div class="list">
+            <div class="chips">
+              <span class="on">进行中 3</span><span>本周有进展 2</span><span>超过 7 天没动 1</span>
+            </div>
+            <div class="row on">
+              <span class="dot"></span><span class="name">主板 v2 改版</span><span class="age">今天</span>
+              <span class="goal"><i>目标</i>12/10 前投板，供电与电容位号核对完</span>
+              <span class="new">+ 确认 C12、C13 为 VBUS 滤波电容，已改 BOM</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">喇叭与音频</span><span class="age">2 天前</span>
+              <span class="goal"><i>目标</i>样机播放无爆音</span>
+              <span class="new">+ 换 8Ω 喇叭后底噪下降，待对比</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">FPC 走线</span><span class="age stale">9 天没动</span>
+              <span class="goal"><i>目标</i>镜腿弯折 1 万次不断线</span>
+              <span class="new quiet">等结构确认弯折半径</span>
+            </div>
+            <div class="addrow">＋ 新增事项（写入今天日志）</div>
+            <div class="fold"><b>▸ 未开始 0</b>　　<b>▸ 已完成 1</b>　电源芯片选型</div>
+          </div>
+          <div class="detail">
+            <div class="dh"><b>主板 v2 改版</b><span class="chip">进行中</span></div>
+            <div class="dm">硬件 · 11/24 首次出现 · 进展变过 4 次 · 关联 3 个提交 · 2026-12-02.md 第 18 行</div>
+            <div class="cardh"><span>今天这一行　<span class="chip ai">Agent 起草</span></span><span class="kbd">点哪格改哪格，改的是今天日志里这一行</span></div>
+            <div class="card">
+              <div class="field goal">
+                <i>目标</i>
+                <div class="v">12/10 前投板，供电与电容位号核对完</div>
+              </div>
+              <div class="field">
+                <i>进展</i>
+                <div class="v">Layout 已完成，DRC 通过；<ins>确认 C12、C13 为 VBUS 滤波电容，已改 BOM。</ins></div>
+              </div>
+              <div class="field hover">
+                <i>计划</i>
+                <div class="v">12/04 前和嘉立创确认 SMT 订单，12/06 出 Gerber。</div>
+                <span class="pen">✎ 点击编辑</span>
+              </div>
+            </div>
+            <div class="tl">
+              <h4>经过<span>只列这一行变过的日子，附当天提交</span></h4>
+              <div class="node">
+                <div class="w"><b>12/02 周三</b><span class="chip ai">Agent 起草</span></div>
+                <div class="c">进展 Layout 已完成，DRC 通过；<ins>确认 C12、C13 为 VBUS 滤波电容，已改 BOM。</ins>
+                  <div class="commit"><code>647f1cb</code>更新 BOM：补 C12、C13 位号</div>
+                </div>
+              </div>
+              <div class="node">
+                <div class="w"><b>11/28 周六</b><span class="chip you">你改的</span></div>
+                <div class="c">目标 <del>12/05 前投板</del><ins>12/10 前投板，供电与电容位号核对完</ins></div>
+              </div>
+              <div class="node">
+                <div class="w"><b>11/25–27</b></div>
+                <div class="c muted">3 篇日志，这一行没变</div>
+              </div>
+              <div class="node">
+                <div class="w"><b>11/24 周一</b><span class="chip src">首次出现</span></div>
+                <div class="c">进展 开始 Layout。
+                  <div class="commit"><code>d8073c3</code>新建主板 v2 工程</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="ann" style="left: 1050px; top: 14px">4</span>
+      <span class="ann" style="left: 176px; top: 200px">5</span>
+      <span class="ann" style="left: 1300px; top: 250px">6</span>
+      <span class="ann" style="left: 1300px; top: 500px">7</span>
+    </div>
+    <p class="cap">
+      <span class="n">4</span>顶部写明<b>读取了几篇日志</b>；有损坏跳过的单篇会在这里标出。「打开今天的日志」直接进隐藏目录里的文件。<br />
+      <span class="n">5</span>列表每件三行：名字 + 多久没动、<b>目标</b>（灰）、最近新增的进展。底部可直接新增事项，写入今天日志的进度表。<br />
+      <span class="n">6</span><b>目标、进展、计划都能原地改</b>，⌘↩ 写入、Esc 放弃，写前看这一行改前改后，写后可撤销（同我的空间）。来源标「Agent 起草 / 你改的」。<br />
+      <span class="n">7</span>经过按日期列变化，并附上<b>改动这一行的提交</b>（从 Git 历史反查，日志里不写哈希），点哈希可看该提交改了哪些文件。
+    </p>
+
+    <h3>③ 提交时补日志：在 Git 操作窗口里，和代码同一个提交</h3>
+    <div class="win" style="height: 560px; background: #181818">
+      <div class="git">
+        <div class="gh">提交到 main<span>air-app · 3 个文件</span></div>
+        <div class="gb">
+          <div class="files">
+            <div><span class="m">M</span>hardware/main-v2/bom.xlsx</div>
+            <div><span class="m">M</span>hardware/main-v2/main-v2.kicad_pcb</div>
+            <div><span class="a">A</span>.cclink-studio/shared/journal/2026-12-02.md　<span class="kbd">← 补日志后自动加入</span></div>
+          </div>
+          <div class="msg">更新 BOM：补 C12、C13 位号</div>
+          <div class="warn">
+            <div class="h">今天的日志还没记这次提交</div>
+            <div class="draft">
+              <span class="lbl">今天做了什么　<span class="chip ai">Agent 起草</span></span>
+              <ins>- 更新 BOM：补 C12、C13 位号（VBUS 滤波电容）</ins>
+              <span class="lbl" style="margin-top: 6px">项目进度与计划 › 硬件 › 主板 v2 改版 · 进展</span>
+              Layout 已完成，DRC 通过；<ins>确认 C12、C13 为 VBUS 滤波电容，已改 BOM。</ins>
+            </div>
+            <span class="btn p">确认并写入日志</span><span class="btn">我自己写</span><span class="btn">本次跳过</span>
+          </div>
+        </div>
+        <div class="gf"><span class="btn p">提交</span><span class="btn">取消</span><span class="kbd">终端里直接 git commit 不会被拦</span></div>
+      </div>
+      <span class="ann" style="left: 1060px; top: 112px">8</span>
+      <span class="ann" style="left: 1060px; top: 250px">9</span>
+    </div>
+    <p class="cap">
+      <span class="n">8</span>提交前检查<b>今天的日志有没有改动</b>；确认写入后日志文件自动加入本次提交。日志里不写提交哈希（提交前还不知道），看板从 Git 历史里找到改动这一行的提交再显示。<br />
+      <span class="n">9</span>Agent 起草「做了什么」和相关事项的进展，<b>必须你确认才写入</b>；也可以自己写或本次跳过。不装 git hook，不拦终端提交。
+    </p>
+  </body>
+</html>

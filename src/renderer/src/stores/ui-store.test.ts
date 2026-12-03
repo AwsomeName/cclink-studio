@@ -128,6 +128,27 @@ describe('useUIStore', () => {
     })
   })
 
+  describe('工作模式', () => {
+    it('restores an old 短工作 panel as 写作 and keeps only hideable 做法 in the fold', () => {
+      expect(normalizeWorkspaceLayout({ activePanel: 'short-work' }).activePanel).toBe('writing')
+      expect(
+        normalizeWorkspaceLayout({
+          hiddenWorkModes: ['production', 'longterm', 'files', 'production', 'video-creation'],
+        }).hiddenWorkModes,
+      ).toEqual(['production', 'video-creation'])
+      expect(
+        normalizeWorkspaceLayout({ pinnedTools: ['video-creation', 'browser'] }).pinnedTools,
+      ).toEqual(['browser'])
+    })
+    it('folds and restores a 做法 entry', () => {
+      useUIStore.getState().setWorkModeHidden('production', true)
+      useUIStore.getState().setWorkModeHidden('longterm', true)
+      expect(useUIStore.getState().hiddenWorkModes).toEqual(['production'])
+      useUIStore.getState().setWorkModeHidden('production', false)
+      expect(useUIStore.getState().hiddenWorkModes).toEqual([])
+    })
+  })
+
   describe('showPanel', () => {
     it('keeps company accounts selectable and restorable instead of falling back to files', () => {
       useUIStore.getState().setActivePanel('company-accounts')

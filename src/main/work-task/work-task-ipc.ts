@@ -134,6 +134,9 @@ export function registerWorkTaskIpc(options: {
   registerTrustedIpcContract(workTaskIpcContracts.createLongterm, guard, (event, input) =>
     inWorkspace(event, (root) => longterm.create({ root, ...input })),
   )
+  registerTrustedIpcContract(workTaskIpcContracts.updateLongterm, guard, (event, input) =>
+    inWorkspace(event, (root) => longterm.update({ root, ...input })),
+  )
   registerTrustedIpcContract(workTaskIpcContracts.getAffair, guard, (event, input) =>
     inWorkspace(
       event,

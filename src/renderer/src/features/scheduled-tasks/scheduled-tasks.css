@@ -574,3 +574,11 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 周期值守生成的条目：定义只读。 */
+.scheduled-task-definition {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

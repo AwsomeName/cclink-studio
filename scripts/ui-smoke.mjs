@@ -323,8 +323,9 @@ async function ensureActivityPanel(page, panelId, title) {
     await showProjectNavigation(page)
     const bar = page.locator('.activity-bar')
     const more = bar.locator('details.activity-more')
-    const button = bar.locator(`button[title="${title}"]`)
-    if ((await more.locator(`button[title="${title}"]`).count()) && !(await button.isVisible())) {
+    const selector = `button[aria-label="${title}"]`
+    const button = bar.locator(selector)
+    if ((await more.locator(selector).count()) && !(await button.isVisible())) {
       await more.locator('summary').click()
     }
     await button.click()
@@ -513,11 +514,18 @@ async function main() {
       return openWorkspaceRef({ kind: 'local', path })
     }, separationWorkspace)
     assert(workspaceOpened, 'navigation separation fixture workspace did not open')
+    const firstUse = page.getByRole('dialog', { name: '设置我的空间' })
+    if (await firstUse.isVisible())
+      await firstUse.getByRole('button', { name: '关闭首次使用' }).click()
     await showProjectNavigation(page)
     const bar = page.locator('.activity-bar')
     assert(
       await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
       'project home missing',
+    )
+    assert(
+      await bar.getByRole('button', { name: '进度', exact: true }).isVisible(),
+      'project progress missing',
     )
     assert(
       JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
@@ -527,24 +535,25 @@ async function main() {
     const labels = [
       '文件',
       '会话',
-      '短工作',
-      '长期任务',
+      '写作',
+      '文章发布',
+      '视频创作',
+      '产品造型',
+      '硬件生产',
+      '周期值守',
       'Owner 事务',
       '工具',
-      '产品造型',
       '浏览器',
       '终端',
-      '文章发布',
-      '事务',
-      '定时任务',
+      '网页事务',
+      '定时调度',
+      '网站与账号',
       '数据源',
-      '视频创作',
-      '硬件生产',
     ]
     const buttonCount = await bar.locator('button').count()
     assert(
-      buttonCount === labels.length,
-      `expected ${labels.length} navigation buttons, got ${buttonCount}`,
+      buttonCount === labels.length + 1,
+      `expected ${labels.length + 1} navigation buttons, got ${buttonCount}`,
     )
     assert(
       JSON.stringify(await bar.locator('.activity-bar-label').allTextContents()) ===
@@ -3346,10 +3355,10 @@ async function main() {
   await runCheck(
     webAffairPersistenceCheck,
     async () => {
-      await clickByTitle(page, '事务')
+      await clickByTitle(page, '网页事务')
       await page.waitForTimeout(200)
       assert(
-        (await page.locator('.sidebar-header-title').innerText()) === '事务',
+        (await page.locator('.sidebar-header-title').innerText()) === '网页事务',
         'web affairs panel missing',
       )
 
@@ -3421,7 +3430,7 @@ async function main() {
         state: 'visible',
         timeout: 10_000,
       })
-      if ((await page.locator('.sidebar-header-title', { hasText: '事务' }).count()) === 0) {
+      if ((await page.locator('.sidebar-header-title', { hasText: '网页事务' }).count()) === 0) {
         await page
           .locator('[title="事务"]')
           .first()
@@ -3436,12 +3445,12 @@ async function main() {
   await runCheck(
     'web affair exposes A2-A4 handoff, wait, template, and flow-diff controls',
     async () => {
-      const affairSidebarTitle = page.locator('.sidebar-header-title', { hasText: '事务' })
+      const affairSidebarTitle = page.locator('.sidebar-header-title', { hasText: '网页事务' })
       if (
         (await affairSidebarTitle.count()) === 0 ||
         !(await affairSidebarTitle.first().isVisible())
       ) {
-        await clickByTitle(page, '事务')
+        await clickByTitle(page, '网页事务')
       }
       const affairTitle = 'UI Smoke Agent Affair Project v2'
       const affairRow = () => page.locator('.web-affair-row', { hasText: affairTitle })

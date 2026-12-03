@@ -142,10 +142,10 @@ async function waitStatus(path, wanted, timeout) {
 
 async function nav(name) {
   const already =
-    name === '长期任务'
-      ? '.work-task-sidebar[aria-label="长期任务"]'
-      : name === '短工作'
-        ? '.work-task-sidebar[aria-label="短工作"]'
+    name === '周期值守'
+      ? '.work-task-sidebar[aria-label="周期值守"]'
+      : name === '写作'
+        ? '.work-task-sidebar[aria-label="写作"]'
         : '.file-tree-shell'
   if (
     await page

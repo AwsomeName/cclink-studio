@@ -1,6 +1,12 @@
 import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAgentStore, useFsStore, useOpenProjectsStore, useWorkspaceStore } from '../../stores'
+import {
+  useAgentStore,
+  useCommandStore,
+  useFsStore,
+  useOpenProjectsStore,
+  useWorkspaceStore,
+} from '../../stores'
 import { workspaceStripGroup } from '../../stores/open-projects-store'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { ContextTarget } from '../../features/context-actions/context-target'
@@ -13,6 +19,7 @@ import {
   IconChevronDown,
   IconCloud,
   IconHome,
+  IconPlus,
   IconProjects,
 } from '../common/Icons'
 import { useToastStore } from '../common/Toast'
@@ -481,6 +488,21 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
 
             {historyOpen && (
               <div className="project-history-popover" style={historyPosition}>
+                <button
+                  type="button"
+                  className="project-history-item"
+                  disabled={workspaceBusy}
+                  onClick={() => {
+                    setHistoryOpen(false)
+                    void useCommandStore
+                      .getState()
+                      .executeCommand('workspace.open', { source: 'toolbar' })
+                  }}
+                >
+                  <IconPlus size={14} />
+                  <span>新建或打开项目…</span>
+                </button>
+                <div className="project-history-divider" role="separator" />
                 <div className="project-history-header">历史项目</div>
                 <div className="project-history-list">
                   <button

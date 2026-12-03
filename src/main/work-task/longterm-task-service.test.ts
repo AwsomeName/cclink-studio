@@ -16,7 +16,27 @@ describe('LongtermTaskService', () => {
   const scheduled = {
     save: vi.fn(async (input: { enable: boolean }) => ({
       success: true,
-      task: { definition: { id: 'sched-1' }, activation: { enabled: input.enable } },
+      task: {
+        definition: { id: '0b9c1f2e-4a5d-4e6f-8a7b-9c0d1e2f3a4b' },
+        activation: { enabled: input.enable },
+      },
+    })),
+    get: vi.fn(async () => ({
+      success: true,
+      task: {
+        definition: {
+          id: '0b9c1f2e-4a5d-4e6f-8a7b-9c0d1e2f3a4b',
+          title: '周期值守 · 主板资料周检',
+          source: 'shared',
+          resources: [{ kind: 'workspace' }, { kind: 'directory', path: '主板' }],
+          outputPolicy: {
+            directory: '任务/长期任务/运行结果/主板资料周检',
+            fileNameTemplate: '{date}-{time}.md',
+            mode: 'create-only',
+          },
+        },
+        activation: { enabled: true },
+      },
     })),
     runNow: vi.fn(async () => ({ success: true })),
     listRuns: vi.fn(async () => ({ success: true, runs })),
@@ -60,7 +80,9 @@ describe('LongtermTaskService', () => {
     const { snapshot, problem } = await create(true)
     expect(problem).toBeNull()
     expect(snapshot.relativePath).toBe('任务/长期任务/主板资料周检.longterm.md')
-    expect(snapshot.document?.properties.scheduled_task).toBe('sched-1')
+    expect(snapshot.document?.properties.scheduled_task).toBe(
+      '0b9c1f2e-4a5d-4e6f-8a7b-9c0d1e2f3a4b',
+    )
     expect(scheduled.save).toHaveBeenCalledWith(
       expect.objectContaining({
         definitionSource: 'shared',
@@ -69,7 +91,10 @@ describe('LongtermTaskService', () => {
         outputPolicy: expect.objectContaining({ directory: '任务/长期任务/运行结果/主板资料周检' }),
       }),
     )
-    expect(scheduled.runNow).toHaveBeenCalledWith({ workspacePath: root, taskId: 'sched-1' })
+    expect(scheduled.runNow).toHaveBeenCalledWith({
+      workspacePath: root,
+      taskId: '0b9c1f2e-4a5d-4e6f-8a7b-9c0d1e2f3a4b',
+    })
     expect(snapshot.document?.runs.at(-1)?.text).toContain('并在本机启用')
   })
 
@@ -90,6 +115,51 @@ describe('LongtermTaskService', () => {
         }),
       ),
     ).rejects.toThrow('不存在')
+  })
+
+  it('changes 职责 and 计划 in the file, then re-registers the same schedule keeping enablement', async () => {
+    const { snapshot } = await create(false)
+    scheduled.save.mockClear()
+    const { snapshot: next, problem } = await access(() =>
+      service().update({
+        root,
+        path: snapshot.path,
+        duty: '确认 BOM、坐标和 Gerber 一致',
+        schedule: { kind: 'weekly', time: '10:30', weekdays: [1, 4], timezone: 'Asia/Shanghai' },
+        rules: ['只报告'],
+      }),
+    )
+    expect(problem).toBeNull()
+    expect(next.document?.properties).toMatchObject({
+      duty: '确认 BOM、坐标和 Gerber 一致',
+      schedule: { kind: 'weekly', time: '10:30', weekdays: [1, 4] },
+      rules: ['只报告'],
+      scheduled_task: '0b9c1f2e-4a5d-4e6f-8a7b-9c0d1e2f3a4b',
+    })
+    expect(next.document?.runs.at(-1)?.text).toContain('修改了职责、计划、规则')
+    expect(scheduled.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: '0b9c1f2e-4a5d-4e6f-8a7b-9c0d1e2f3a4b',
+        title: '周期值守 · 主板资料周检',
+        enable: true,
+        definitionSource: 'shared',
+        schedule: expect.objectContaining({ kind: 'weekly', time: '10:30' }),
+        instruction: expect.stringContaining('确认 BOM、坐标和 Gerber 一致'),
+      }),
+    )
+    // Saving without a change writes nothing and does not touch the schedule.
+    scheduled.save.mockClear()
+    const same = await access(() =>
+      service().update({
+        root,
+        path: snapshot.path,
+        duty: '确认 BOM、坐标和 Gerber 一致',
+        schedule: { kind: 'weekly', time: '10:30', weekdays: [1, 4], timezone: 'Asia/Shanghai' },
+        rules: ['只报告'],
+      }),
+    )
+    expect(same.snapshot.hash).toBe(next.hash)
+    expect(scheduled.save).not.toHaveBeenCalled()
   })
 
   it('logs each finished run once, with its conclusion and a link to the result', async () => {

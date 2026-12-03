@@ -293,6 +293,7 @@ describe('workspace-open-controller', () => {
         agentListWidth: 200,
         pinnedTools: [],
         toolsExpanded: false,
+        hiddenWorkModes: [],
       },
       'local:owner',
     )

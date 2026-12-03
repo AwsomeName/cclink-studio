@@ -6,7 +6,17 @@ import {
   type GitTransferSnapshot,
 } from '../../shared/git'
 import { transferRepository } from './git-transfer'
-import { lstat, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import { PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PROJECT_SYNC_SECTION, parseGitHubHttpsRepository } from '../../shared/git/project-sync'
 import type { SyncScope } from './sync-diary'
@@ -39,6 +49,7 @@ import {
   inspectSharedTaskIndexSecrets,
   inspectSharedTaskOutgoingContent,
   resolveKnownRemoteBaseRef,
+  updateCclinkStudioExcludeBlock,
 } from './cclink-studio-path-policy'
 
 interface GitCommandRunner {
@@ -77,6 +88,7 @@ export class GitWorkspaceService {
   >
   private readonly transferRunner = new GitExecutor({ isolatedConfig: true })
   private readonly activeOperations = new Set<string>()
+  private readonly journalExcludesChecked = new Set<string>()
 
   constructor(
     private readonly workspaceStateService: WorkspaceStateService,
@@ -417,6 +429,7 @@ export class GitWorkspaceService {
         }
       }
 
+      await this.refreshJournalExcludes(workspacePath)
       const [statusResult, workingNumstatResult, stagedNumstatResult, ignoredSharedTasks] =
         await Promise.all([
           this.runner.run(workspacePath, [
@@ -822,6 +835,40 @@ export class GitWorkspaceService {
           ? 'Git identity 未配置，请先设置 user.name 和 user.email'
           : `读取 Git 身份失败：${normalizeGitFailure(error).message}`,
       )
+    }
+  }
+
+  /**
+   * A project with a journal (docs/features/project-journal.md) needs the current managed
+   * exclude block, which lets `.cclink-studio/shared/journal/<day>.md` through; older blocks hid
+   * the whole folder. Checked once per repository per run; failures only leave the journal unseen.
+   */
+  private async refreshJournalExcludes(repositoryRoot: string): Promise<void> {
+    if (this.journalExcludesChecked.has(repositoryRoot)) return
+    const journal = await stat(join(repositoryRoot, PROJECT_JOURNAL_DIR)).catch(() => null)
+    if (!journal?.isDirectory()) return
+    this.journalExcludesChecked.add(repositoryRoot)
+    try {
+      const result = await this.runner.run(repositoryRoot, [
+        'rev-parse',
+        '--git-path',
+        'info/exclude',
+      ])
+      const raw = result.stdout.trim()
+      if (!raw) return
+      const excludePath = isAbsolute(raw) ? raw : resolve(repositoryRoot, raw)
+      const current = await readFile(excludePath, 'utf-8').catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+        throw error
+      })
+      const next = updateCclinkStudioExcludeBlock(current)
+      if (next === current) return
+      await mkdir(dirname(excludePath), { recursive: true })
+      const temp = `${excludePath}.${process.pid}.cclink-studio.tmp`
+      await writeFile(temp, next, 'utf-8')
+      await rename(temp, excludePath)
+    } catch {
+      this.journalExcludesChecked.delete(repositoryRoot)
     }
   }
 
