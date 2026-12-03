@@ -1703,11 +1703,10 @@ async function main() {
     }
 
     await showProjectNavigation(page)
-    const moreTools = page.locator('.activity-bar details.activity-more')
-    if (!(await moreTools.evaluate((element) => element.open))) {
-      await moreTools.locator('summary').click()
-    }
-    await moreTools.getByRole('button', { name: '硬件生产', exact: true }).click()
+    await page
+      .getByRole('group', { name: '工作模式', exact: true })
+      .getByRole('button', { name: '硬件生产', exact: true })
+      .click()
     const production = page.locator('[data-context-target="production"]').first()
     await production.waitFor({ timeout: 15_000 })
     await verifyMouseAndKeyboardMenu(production, 'production.scan', 'production.copy-status')

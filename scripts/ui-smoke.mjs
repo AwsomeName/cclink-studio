@@ -296,7 +296,7 @@ async function clickByTitle(page, title) {
     await openResourceSettings(page, title)
     return
   }
-  const panels = { 文件: 'files', 会话: 'sessions', Terminal: 'terminal', 事务: 'affairs' }
+  const panels = { 文件: 'files', 会话: 'sessions', Terminal: 'terminal', 网页事务: 'affairs' }
   if (panels[title]) {
     await ensureActivityPanel(page, panels[title], title)
     return
@@ -3431,10 +3431,7 @@ async function main() {
         timeout: 10_000,
       })
       if ((await page.locator('.sidebar-header-title', { hasText: '网页事务' }).count()) === 0) {
-        await page
-          .locator('[title="事务"]')
-          .first()
-          .evaluate((element) => element.click())
+        await clickByTitle(page, '网页事务')
       }
       await affairRow().waitFor({ state: 'visible', timeout: 10_000 })
       return 'five-node affair, progress transition, and app restart persistence verified'
