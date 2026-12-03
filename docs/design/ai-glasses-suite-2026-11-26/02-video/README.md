@@ -7,6 +7,8 @@
 
 **2026-11-27 选型更新**　团队可先用剪映专业版剪中文实拍；Studio 的第一项 AI 编辑功能是按逐字稿找原片、去重说、锁定设备反馈区间、登记缺镜补拍。品牌广告如需几秒生成画面，首个可选云接口选北京地域的万相 3.0，需按时间段修改再评估 Seedance 2.5；已有独立 GPU 的自部署路线选 Wan2.2。下列研究覆盖国内外编辑器、模型、开放权重许可、Mac 条件、实际接口和按镜头成本。[最新工具与模型对比、采购及开发取舍](./ai-video-research-2026-11-27.md) · [逐字稿粗剪交互图](./transcript-review.html) · [逐字稿粗剪 PNG](./transcript-review.png)
 
+**2026-12-03 Blender 路线调研**　Blender 作为新增镜头来源，不替代云端模型：产品外形镜头由 Blender 模板直接渲染；需要可控机位的写实镜头用 Blender 灰模定机位，再交给 Seedance 2.5 参考生视频；功能证明仍用实拍。[Blender 与云端视频模型分工](./blender-ai-video-research-2026-12-03.md)
+
 **AI 生成视频支路**　以虚构新品「折光 One」的 36 秒发布片为例，沿着产品资料、六镜分镜、逐镜选模型、单镜重做、预览导出走完一遍。[逐步操作和 V1 开发范围](./generative-launch/README.md) · [流程图](./generative-launch/overview.png) · [可点工作台](./generative-launch/index.html)
 
 ## 一、功能设计
