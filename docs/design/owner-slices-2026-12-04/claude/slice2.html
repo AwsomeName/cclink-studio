@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner 第二刀 · 无人值守 · Claude 方案</title>
+<style>
+
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.ghost{background:none;border-color:var(--border)}
+.app{display:grid;grid-template-rows:38px minmax(0,1fr) 22px;height:100vh}
+/* top bar: the real Studio top bar, unchanged */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:13px;white-space:nowrap}
+.top .ws{padding:4px 12px;border-radius:5px;color:#aaa;display:flex;gap:6px;align-items:center}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:4px 12px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630}
+.top .own.on{background:#5a4520;color:#fff}
+.top .ic{color:#999;padding:4px 8px}
+/* demo switcher (not part of the design) */
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:30px;z-index:50;display:flex;gap:4px;align-items:center;font-size:11px;background:#1a1426ee;border:1px solid #5a4688;border-radius:6px;padding:5px 8px;box-shadow:0 6px 24px #0008}
+.demo b{color:#cdb8ff;font-weight:500;margin-right:4px}
+.demo button{font-size:11px;padding:2px 9px;background:#3a2d55;color:#e9ddff}
+.demo button.on{background:#7c5cc4;color:#fff}
+.main{display:grid;grid-template-columns:48px 270px minmax(0,1fr) 360px;min-height:0}
+.main.noagent{grid-template-columns:48px 270px minmax(0,1fr) 0}
+.main.noagent .agent{display:none}
+/* activity bar: Studio's own */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:48px;height:40px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:16px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span:hover{color:#ddd}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:7px;top:6px;font-size:9px;font-weight:500;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act hr{width:24px;border:0;border-top:1px solid #444;margin:6px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar: Studio's own sidebar showing the Owner tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:35px;display:flex;align-items:center;gap:2px;padding:0 6px 0 14px;font-size:11px;letter-spacing:.06em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1}
+.sh i{font-style:normal;color:#aaa;padding:2px 5px;border-radius:3px;cursor:pointer}
+.sh i:hover{background:#3a3d41}
+.filt{display:flex;gap:4px;padding:0 12px 6px;flex:none}
+.filt button{font-size:11px;padding:0 8px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+.tree{flex:1;overflow:auto;padding:2px 0 12px}
+.row{display:flex;align-items:center;gap:5px;min-height:24px;padding-right:8px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row.cur{background:#2a2d2e}
+.row .tw{width:14px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .ic{width:16px;text-align:center;flex:none;font-size:12px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:11px;color:var(--fg2);flex:none;padding-left:6px}
+.row .bd.w{color:var(--amber)}
+.row .bd.r{color:var(--blue)}
+.row.affair .nm{color:#e2e2e2}
+.row.sub{font-size:12.5px;color:#bbb}
+.row.hint{color:#777;font-size:11.5px;cursor:default}
+.row.hint:hover{background:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-m{background:#666}.d-o{background:none;border:1px solid #999}
+.sfoot{border-top:1px solid #1f1f1f;padding:6px 10px;font-size:11.5px;color:var(--fg2);display:flex;gap:10px;flex:none}
+.sfoot span{cursor:pointer}.sfoot span:hover{color:#ddd}
+/* center */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.wtabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;font-size:13px;color:#969696;border-right:1px solid #252526;cursor:pointer;max-width:260px;white-space:nowrap}
+.wtab .nm{overflow:hidden;text-overflow:ellipsis}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .x{opacity:.5;font-size:12px}
+.wtab .k{font-size:12px;color:var(--amber)}
+.inner{height:32px;display:flex;align-items:stretch;gap:0;padding:0 8px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12.5px}
+.inner span{display:flex;align-items:center;padding:0 10px;color:#999;cursor:pointer;border-bottom:2px solid transparent}
+.inner span.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;color:var(--fg2);font-size:12px}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:14px 26px 30px;max-width:880px}
+.page h1{font-size:17px;margin:0 0 6px;font-weight:600;color:#e7e7e7;line-height:1.45}
+.page h2{font-size:14px;margin:18px 0 6px;color:#e2e2e2}
+.page p{margin:4px 0}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#bbb;white-space:nowrap;line-height:18px;vertical-align:1px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-p{background:var(--purplebg);color:var(--purple)}
+.warn{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:10px 0;font-size:12.5px}
+.w-a{background:var(--amberbg);border:1px solid #6a5630}
+.w-b{background:var(--bluebg);border:1px solid #2c5577}
+.warn .r{margin-left:auto;display:flex;gap:6px;flex:none}
+.kv{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;font-size:13px}
+.kv .l{color:var(--fg2)}
+.quote{background:#252526;border-left:2px solid #3c6e9c;padding:6px 12px;font-size:13px;margin:6px 0}
+.cite{font-size:11px;padding:0 5px;border-radius:3px;background:var(--bluebg);color:#9cdcfe}
+/* bottom panel (still inside the Owner tab) */
+.panel{flex:none;height:230px;border-top:1px solid var(--border);display:flex;flex-direction:column}
+.ptabs{height:30px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none;font-size:11px}
+.ptabs>span{padding:6px 10px;letter-spacing:.05em;color:var(--fg2);border-bottom:1px solid transparent;cursor:pointer}
+.ptabs>span.on{color:#e7e7e7;border-bottom-color:#e7e7e7}
+.ptabs .life{margin-left:14px;display:flex;gap:5px;align-items:center;color:var(--fg2)}
+.ptabs .life .s{padding:0 7px;border-radius:9px;border:1px solid var(--border)}
+.ptabs .life .s.done{color:var(--green);border-color:#2f5a3a}
+.ptabs .life .s.cur{color:#fff;background:var(--accent);border-color:var(--accent)}
+.ptabs .r{margin-left:auto;color:var(--fg2)}
+.pbody{flex:1;overflow:auto;padding:4px 14px 10px;min-height:0}
+.lanes{display:grid;grid-template-columns:90px repeat(5,176px);min-width:max-content}
+.lanes .lh{padding:6px 10px 6px 0;font-size:12px;border-top:1px solid #2b2b2b;display:flex;flex-direction:column;justify-content:center}
+.lanes .lh b{color:#ddd}.lanes .lh small{color:var(--fg2);font-size:11px}
+.lanes .cell{border-top:1px solid #2b2b2b;padding:5px}
+.node{border:1px solid #4a4d52;border-radius:5px;background:#252526;padding:3px 8px;font-size:12px;line-height:1.4;width:166px;cursor:pointer}
+.node .t{color:#e2e2e2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .f{font-size:10.5px;color:var(--fg2)}
+.node.done{border-left:3px solid var(--green)}
+.node.run{border-color:var(--blue);box-shadow:0 0 0 1px #1d4a6b}
+.node.wait{border-color:#b08a42;background:#2c2618}
+.node.todo{border-style:dashed;background:#1e1e1e}
+.node.sel{outline:2px solid var(--accent);outline-offset:1px}
+/* Agent panel: Studio's own panel, Owner only supplies the conversation body */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0;position:relative}
+.ah{height:35px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.ah i{font-style:normal;color:#999;padding:2px 5px;border-radius:3px;cursor:pointer}
+.ah i:hover{background:#3a3d41}
+.bind{padding:7px 12px 8px;border-bottom:1px solid #1f1f1f;flex:none;background:#2a2620}
+.bind .k{font-size:11px;color:var(--amber);display:flex;align-items:center;gap:6px}
+.bind .k .r{margin-left:auto;color:var(--fg2);cursor:pointer}
+.sess{display:flex;gap:4px;margin:6px 0 4px;flex-wrap:wrap}
+.sess span{font-size:11.5px;padding:1px 8px;border-radius:10px;border:1px solid var(--border);cursor:pointer;display:flex;gap:4px;align-items:center}
+.sess span.on{background:#04395e;border-color:var(--accent);color:#fff}
+.scope{font-size:11px;color:var(--fg2)}
+.view{display:flex;gap:0;margin-top:6px;font-size:11px}
+.view span{padding:1px 9px;border:1px solid var(--border);cursor:pointer;color:var(--fg2)}
+.view span:first-child{border-radius:3px 0 0 3px}.view span:last-child{border-radius:0 3px 3px 0;border-left:0}
+.view span.on{background:#3a3d41;color:#fff}
+.msgs{flex:1;overflow:auto;padding:12px}
+.m{margin:0 0 12px}
+.m .who{font-size:11px;color:var(--fg2);margin-bottom:2px}
+.m .bd{background:#2d2d30;border-radius:6px;padding:6px 10px;white-space:pre-wrap}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:88%}
+.ev{font-size:11.5px;color:var(--fg2);margin:0 0 10px;padding-left:8px;border-left:2px solid #444}
+.raw{font:11.5px/1.55 ui-monospace,Menlo,monospace;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 8px;white-space:pre-wrap;color:#bdbdbd;margin:0 0 10px}
+.raw .h{color:#888;font-family:-apple-system,'PingFang SC',sans-serif;font-size:11px;margin-bottom:2px;display:block}
+.tool{font-size:12px;border:1px solid #3a3d41;border-radius:4px;padding:4px 8px;margin:0 0 8px;background:#1f1f1f}
+.tool b{font-weight:500;color:#9cdcfe}
+.tool small{display:block;color:var(--fg2)}
+.card{margin:0 12px 8px;border-radius:5px;padding:8px 10px;font-size:12.5px;background:var(--amberbg);border:1px solid #6a5630}
+.card .k{font-size:11px;color:var(--fg2);display:flex;gap:6px;align-items:center}
+.card b{display:block;margin:2px 0}
+.card small{display:block;color:#bbb;margin-bottom:6px}
+.tier{font-size:11px;border-radius:3px;padding:0 6px;line-height:18px;background:var(--amberbg);color:var(--amber);border:1px solid #6a5630}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:52px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:6px 8px;font:inherit;resize:none}
+.inp .row2{display:flex;align-items:center;margin-top:6px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:12px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 8px}
+.sb .sp{margin-left:auto}
+/* callouts explaining the design */
+.co{position:absolute;z-index:30;background:#ffd84d;color:#1a1a1a;font-size:12px;font-weight:600;border-radius:5px;padding:4px 9px;box-shadow:0 3px 12px #0007;max-width:300px;line-height:1.45;pointer-events:none}
+.co .n{display:inline-flex;width:17px;height:17px;border-radius:50%;background:#1a1a1a;color:#ffd84d;align-items:center;justify-content:center;font-size:11px;margin-right:5px}
+.inner span,.ptabs span,.demo button,.wtab{white-space:nowrap;flex:none}
+.ptabs,.inner{overflow:hidden}
+
+/* ---- additions for this mockup ---- */
+.grp{padding:8px 14px 3px;font-size:10.5px;letter-spacing:.08em;color:#8a8a8a;display:flex;align-items:center;gap:6px}
+.grp .r{margin-left:auto;color:#aaa;cursor:pointer;letter-spacing:0}
+.av{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;color:#fff;flex:none;font-weight:600}
+.av.lg{width:40px;height:40px;font-size:18px}
+.a1{background:#3d6fb6}.a2{background:#9a6a2c}.a3{background:#3f8a5a}.a4{background:#7a5aa8}.a0{background:#555}
+.role{font-size:10.5px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);line-height:16px}
+.lvl{font-size:10.5px;padding:0 6px;border-radius:3px;line-height:17px;border:1px solid}
+.lv-full{color:#f0b37e;border-color:#7a4d2a;background:#3a2618}
+.lv-dele{color:#9cdcfe;border-color:#2c5577;background:var(--bluebg)}
+.lv-ask{color:#bbb;border-color:#555;background:#2d2d30}
+.exe{padding:8px 10px 6px;border-bottom:1px solid #1f1f1f;flex:none}
+.exe .lab{font-size:10.5px;color:#8a8a8a;letter-spacing:.06em;margin-bottom:5px;display:flex}
+.exe .lab .r{margin-left:auto;letter-spacing:0;color:#aaa;cursor:pointer}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{display:flex;gap:5px;align-items:center;font-size:12px;padding:2px 8px 2px 3px;border:1px solid var(--border);border-radius:12px;cursor:pointer;white-space:nowrap}
+.chip.s{padding-left:8px}
+.chip.on{background:#04395e;border-color:var(--accent);color:#fff}
+.chip.add{border-style:dashed;color:#aaa;padding-left:8px}
+.chip.add.on{border-style:solid;color:#fff}
+.form{padding:12px;overflow:auto;flex:1}
+.form h3{margin:0 0 10px;font-size:13.5px;color:#e7e7e7;font-weight:600}
+.fl{font-size:11.5px;color:var(--fg2);margin:10px 0 4px}
+.fi{background:var(--bg-input);border-radius:3px;padding:5px 8px;font-size:12.5px;color:#e2e2e2;border:1px solid transparent}
+.fi.f{border-color:var(--accent)}
+.fi.ph{color:#888}
+.avs{display:flex;gap:6px}
+.avs .av{width:26px;height:26px;cursor:pointer}
+.avs .av.on{outline:2px solid #fff;outline-offset:1px}
+.opt{border:1px solid var(--border);border-radius:4px;padding:6px 9px;margin-bottom:5px;font-size:12px;cursor:pointer;display:grid;grid-template-columns:16px 1fr;gap:2px 6px}
+.opt .rb{width:12px;height:12px;border-radius:50%;border:1px solid #888;margin-top:3px}
+.opt.on{border-color:#a8703e;background:#2e2219}
+.opt.on .rb{border:4px solid #f0b37e}
+.opt b{font-weight:500;color:#e7e7e7}
+.opt small{grid-column:2;color:var(--fg2);font-size:11.5px;line-height:1.45}
+.floor{font-size:11.5px;background:#1f1f1f;border:1px solid #333;border-radius:4px;padding:6px 9px;color:#bbb;line-height:1.55;margin-top:6px}
+.floor b{color:var(--red);font-weight:500}
+.btns{display:flex;gap:6px;margin-top:12px;justify-content:flex-end}
+.btns button{padding:4px 12px}
+.oh{display:flex;gap:12px;align-items:center;margin-bottom:6px}
+.oh h1{margin:0}
+.oh .meta{font-size:12px;color:var(--fg2);display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.oh .act2{margin-left:auto;display:flex;gap:6px}
+.sec{border:1px solid #333;border-radius:5px;margin:10px 0;background:#202021}
+.sec .hd{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid #2d2d2d;font-size:12px;color:#ddd}
+.sec .hd .r{margin-left:auto;color:var(--fg2);font-size:11.5px;cursor:pointer}
+.tr{display:grid;grid-template-columns:14px minmax(0,1fr) 96px 150px;gap:8px;align-items:center;padding:5px 10px;font-size:12.5px;border-bottom:1px solid #2a2a2a;cursor:pointer}
+.tr:last-child{border-bottom:0}
+.tr:hover{background:var(--bg-hover)}
+.tr .k{color:var(--fg2);font-size:11.5px}
+.tr .go{color:#888;text-align:right}
+.wcard{display:flex;gap:8px;align-items:center;padding:7px 10px;font-size:12.5px;background:var(--amberbg);border-bottom:1px solid #4a3e24}
+.wcard:last-child{border-bottom:0}
+.wcard .r{margin-left:auto;display:flex;gap:6px}
+.mem{display:flex;gap:8px;align-items:flex-start;padding:5px 10px;font-size:12.5px;border-bottom:1px solid #2a2a2a}
+.mem:last-child{border-bottom:0}
+.mem .k{flex:none;font-size:10.5px;line-height:17px;padding:0 5px;border-radius:3px}
+.k-rule{background:var(--purplebg);color:var(--purple)}.k-fact{background:#2d2d30;color:#bbb}
+.mem .src{color:var(--fg2);font-size:11px}
+.mem .r{margin-left:auto;color:#888;font-size:11px;white-space:nowrap;cursor:pointer}
+.aud{font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#bbb}
+.aud div{display:grid;grid-template-columns:44px 74px minmax(0,1fr);gap:6px;padding:3px 0;border-bottom:1px dashed #2f2f2f}
+.aud .t{color:#888}.aud .w{color:#f0b37e}.aud .d{color:#9cdcfe}
+.modal{position:absolute;inset:0;background:#0009;display:flex;align-items:flex-start;justify-content:center;padding-top:70px;z-index:20}
+.dlg{width:520px;background:#252526;border:1px solid #454545;border-radius:6px;box-shadow:0 10px 40px #000a;padding:14px 16px}
+.dlg h3{margin:0 0 8px;font-size:14px;color:#eee}
+.dlg ul{margin:6px 0;padding-left:18px;font-size:12.5px;color:#ccc}
+.seg{display:flex;gap:0;margin:2px 0}
+.seg span{padding:3px 10px;border:1px solid var(--border);font-size:12px;cursor:pointer}
+.seg span:first-child{border-radius:3px 0 0 3px}.seg span:last-child{border-radius:0 3px 3px 0}
+.seg span+span{border-left:0}
+.seg span.on{background:#04395e;border-color:var(--accent);color:#fff}
+.sel{display:flex;align-items:center;gap:6px;background:var(--bg-input);border-radius:3px;padding:4px 8px;font-size:12.5px;border:1px solid var(--accent)}
+.menu{background:#2b2b2c;border:1px solid #454545;border-radius:4px;margin-top:3px;padding:3px 0;font-size:12.5px}
+.menu div{display:flex;gap:6px;align-items:center;padding:4px 10px;cursor:pointer}
+.menu div:hover,.menu div.on{background:#04395e}
+.menu small{margin-left:auto;color:var(--fg2)}
+.menu hr{border:0;border-top:1px solid #3a3a3a;margin:3px 0}
+.mcard{margin:0 0 12px;border-radius:5px;padding:8px 10px;font-size:12.5px;background:var(--purplebg);border:1px solid #5a4688}
+.mcard .k{font-size:11px;color:#bfaee6;display:flex;gap:6px;align-items:center}
+.mcard b{display:block;margin:3px 0;color:#fff;font-weight:500}
+.mcard small{display:block;color:#c9bfe0;margin-bottom:6px}
+.mcard .bt{display:flex;gap:6px}
+.mev{font-size:11.5px;color:#bfaee6;margin:0 0 10px;padding:3px 8px;border-left:2px solid #7c5cc4;background:#2a2238;display:flex;gap:8px}
+.mev .r{margin-left:auto;color:#fff;cursor:pointer;text-decoration:underline}
+.frommem{font-size:10.5px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);margin-left:6px;cursor:pointer}
+.pcard{margin:0 0 12px;border-radius:5px;padding:9px 10px;font-size:12.5px;background:#3a2618;border:1px solid #7a4d2a}
+.pcard b{display:block;color:#fff;font-weight:500;margin:2px 0 4px}
+.pcard small{display:block;color:#d8c2ad;margin-bottom:7px}
+.pcard .bt{display:flex;gap:6px;flex-wrap:wrap}
+.banner{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:8px 0;font-size:12.5px}
+.b-stop{background:#2d2d30;border:1px solid #555}
+.b-pause{background:#3a2618;border:1px solid #7a4d2a}
+.note{position:fixed;left:62px;bottom:66px;z-index:40;width:400px;background:#fffbe6;color:#222;border-radius:6px;box-shadow:0 6px 24px #000a;font-size:12.5px;line-height:1.6;padding:10px 14px 10px}
+.note h4{margin:0 0 4px;font-size:13px}
+.note ol,.note ul{margin:4px 0;padding-left:18px}
+.note .q{margin-top:6px;padding-top:6px;border-top:1px dashed #c9b76a;color:#6a4b00}
+.note .x{position:absolute;right:8px;top:6px;cursor:pointer;color:#888}
+.note.min{width:auto;padding:4px 10px}.note.min>*:not(.x):not(h4){display:none}.note.min h4{margin:0;padding-right:20px}
+.dim{opacity:.55}
+.rcpt{font-size:11.5px;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 8px;margin:6px 0;color:#bbb}
+.rcpt b{color:#bfaee6;font-weight:500}
+
+.cal{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;margin:6px 0}
+.cal span{height:30px;border-radius:3px;font-size:10.5px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:2px;color:#ddd}
+.c-ok{background:#25472d}.c-miss{background:#4a2a26}.c-warn{background:#4a3d22}.c-none{background:#2a2a2a;color:#777!important}.c-today{outline:2px solid var(--accent)}
+.phone{position:absolute;right:14px;top:46px;width:280px;height:600px;border-radius:36px;background:#0d0d0d;border:8px solid #333;box-shadow:0 12px 40px #000c;z-index:15;display:flex;flex-direction:column;overflow:hidden;font-size:13px}
+.phone .stb{height:26px;display:flex;justify-content:space-between;padding:6px 18px 0;font-size:11px;color:#ccc}
+.phone .ph{padding:8px 14px;border-bottom:1px solid #222;display:flex;gap:8px;align-items:center}
+.phone .pb{flex:1;overflow:auto;padding:10px 12px;background:#111}
+.phone .pi{padding:8px 10px;border-top:1px solid #222;display:flex;gap:6px}
+.phone .pi div{flex:1;background:#222;border-radius:16px;padding:6px 10px;color:#777;font-size:12px}
+.prow{display:flex;gap:9px;align-items:center;padding:9px 4px;border-bottom:1px solid #1d1d1d}
+.prow small{display:block;color:#888;font-size:11px}
+.bub{background:#222;border-radius:10px;padding:7px 10px;margin:0 0 8px;max-width:86%}
+.bub.me{background:#1f4a75;margin-left:auto}
+.push{position:absolute;left:10px;right:10px;top:30px;background:#2b2b2fee;border-radius:14px;padding:9px 12px;font-size:12px;z-index:3;box-shadow:0 6px 20px #000a}
+.push b{display:block;color:#fff}
+.q2{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.q2 div{border:1px solid #333;border-radius:5px;padding:8px;background:#202021;font-size:12px}
+.q2 b{display:block;color:#e7e7e7;font-weight:500;margin-bottom:2px}
+.diff{font:12px/1.6 ui-monospace,Menlo,monospace;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 10px;margin:6px 0}
+.diff .m{color:#f48771}.diff .p{color:#89d185}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top">
+  <span class="ic">▣</span>
+  <span class="ws on">▢ 我的空间</span><span class="ws">▢ 我的公司</span><span class="ws">⊞ air-app</span><span class="ws">⊞ 眼镜研发</span><span class="ws" style="color:#888">＋ 新建</span>
+  <span class="sp"></span><span class="ic">⚙ Studio 设置</span><span class="own on">◈ Owner · 2 等你</span><span class="ic">⊕</span><span class="ic">☰</span><span class="ic">▥</span>
+ </header>
+ <div class="main"><nav class="act" id="act"></nav><aside class="side" id="side"></aside><section class="center" id="center" style="position:relative"></section><aside class="agent" id="agent"></aside></div>
+ <footer class="sb" id="sb"></footer>
+</div>
+<div class="note" id="note"></div>
+<div class="demo" id="demo"></div>
+<script>
+const OW={
+ r:{n:'研究员',c:'a1',i:'研',role:'研究员',lv:'full',duty:'查开源芯片与技术资料，交付带出处的简报'},
+ h:{n:'小禾',c:'a2',i:'禾',role:'秘书',lv:'dele',duty:'打杂、查询各种事情，帮我盯日常'},
+ y:{n:'运营员',c:'a3',i:'运',role:'运营',lv:'full',duty:'每天投稿公众号，每周检查客户反馈'},
+ q:{n:'阿青',c:'a4',i:'青',role:'结构',lv:'edit',duty:'帮我改眼镜结构件'},
+};
+const LV={full:['完全访问','lv-full'],dele:['Owner 代批','lv-dele'],edit:['自动接受编辑','lv-ask'],ask:['逐项确认','lv-ask']};
+const av=(k,cls='')=>`<span class="av ${OW[k].c} ${cls}">${OW[k].i}</span>`;
+const lv=k=>`<span class="lvl ${LV[k][1]}">${LV[k][0]}</span>`;
+const S={scene:1,flag:false};
+function act(){return `<span title="文件">❐</span><span title="搜索">⌕</span><span class="on" title="执行者：会话与 Owner">◈<span class="n">${typeof WAIT!=='undefined'?WAIT:2}</span></span><span title="工作模式">◇</span><hr><span class="bot" title="设置">⚙</span>`}
+/* left-only executor tree. st: per-node status overrides; open: ids expanded; sel: selected id */
+function tree(o={}){
+ const st=o.st||{},open=new Set(o.open||['r','y']),sel=o.sel||'';
+ const R=(id,ind,ic,nm,sub,bd='',cls='')=>`<div class="row ${cls} ${sel===id?'sel':''}" style="padding-left:${8+ind*13}px">${ic}<span class="nm">${nm}${sub?`<div style="font-size:11px;color:var(--fg2);line-height:1.3">${sub}</div>`:''}</span>${bd}</div>`;
+ const tw=id=>`<span class="tw">${open.has(id)?'▾':'▸'}</span>`;
+ const sess=(id,ind,nm,sub,dot='d-m')=>R(id,ind,`<span class="tw"></span><span class="ic" style="font-size:11px">☰</span>`,nm,sub,`<span class="dot ${dot}" style="margin-left:auto"></span>`);
+ const aff=(id,ind,dot,nm,sub,kids=[])=>R(id,ind,(kids.length?tw(id):'<span class="tw"></span>')+`<span class="dot ${dot}"></span>`,nm,st[id]||sub,(st[id+'!']||''),'sub')+(open.has(id)?kids.join(''):'');
+ const own=(k,affs)=>{const x=OW[k];return R(k,0,tw(k)+av(k),`<b style="font-weight:500">${x.n}</b> <span class="role">${x.role}</span>`,'',st[k+'!']||'','affair')+(open.has(k)?[sess(k+'-desk',1,'总台','和 '+x.n+' 直接说话')].concat(affs).concat(((o.more||{})[k]||[]).map(a=>aff(a[0],1,a[1],a[2],a[3],[]))).join(''):'')};
+ let h=`<div class="sh"><b>会话与 OWNER</b><i title="新建会话">＋☰</i><i title="新建 Owner">＋◉</i><i title="新建事务">＋▤</i></div>
+ <div class="filt"><button class="on">全部</button><button>等你 ${typeof WAIT!=='undefined'?WAIT:2}</button><button>运行中</button></div><div class="tree">`;
+ h+=`<div class="grp">会话 · 不属于 Owner</div>`+R('s1',0,'<span class="tw"></span><span class="ic">☰</span>','查 Vite 构建报错','air-app · 昨天')+R('s2',0,'<span class="tw"></span><span class="ic">☰</span>','改写周报语气','我的空间 · 2 天前');
+ h+=`<div class="grp">OWNER<span class="r">＋ 新建</span></div>`;
+ h+=own('r',[aff('ibex',1,'d-b','Ibex 源码入门','长事务 · 执行中',[sess('ibex-c',2,'协调对话','研究员'),sess('ibex-a',2,'执行 A','读取 RTL','d-b')]),aff('cmp',1,'d-a','三款开源核对比','长事务 · 等你')]);
+ h+=own('h',[aff('misc',1,'d-g','日常杂事与查询','长事务 · 空闲',[sess('misc-c',2,'协调对话','小禾'),sess('misc-a',2,'执行 A','跑统计脚本','d-b')])]);
+ h+=own('y',[aff('post',1,'d-g','每日公众号投稿','重复 · 今天 09:00 ✓',[sess('post-c',2,'协调对话','运营员'),sess('post-run',2,'本轮执行 12-04','已完成','d-g')]),aff('fb',1,'d-m','客户反馈周检','重复 · 下次 周一 10:00')]);
+ if(o.extra)h+=o.extra;
+ h+=`<div class="grp">待指派</div>`+R('l1',0,'<span class="tw"></span><span class="dot d-o"></span>','芯片资料引用范围','旧事务 · 认领后继续','<span class="bd">认领</span>','sub');
+ return h+`</div><div class="sfoot"><span>⚙ Owner 设置</span><span>全局偏好</span></div>`;
+}
+function tabs(list){return `<div class="wtabs">${list.map(t=>`<div class="wtab ${t.on?'on':''}">${t.ic||''}<span class="nm">${t.n}</span><span class="x">×</span></div>`).join('')}</div>`}
+/* right panel: only the current conversation. who: owner key or 's' */
+function head(who,about,kind){
+ const w=who==='s'?'<span class="ic">☰</span> 会话':av(who)+' '+OW[who].n;
+ return `<div class="ah"><b style="display:flex;gap:6px;align-items:center">${w}<span style="color:var(--fg2);font-weight:400">· ${about}</span></b><i title="新建会话">＋</i><i>⋯</i><i>⇥</i></div>
+ <div class="bind" style="background:#232527"><div class="k" style="color:#aaa">${kind}<span class="r">在左侧切换</span></div></div>`;
+}
+function inp(ph,ctx,dis){return `<div class="inp"><textarea ${dis?'disabled':''} placeholder="${ph}"></textarea><div class="row2">${ctx||''}<button class="pri">发送</button></div></div>`}
+function render(){
+ const sc=SC[S.scene];
+ document.getElementById('act').innerHTML=act();
+ document.getElementById('side').innerHTML=sc.side();
+ document.getElementById('center').innerHTML=sc.center();
+ document.getElementById('agent').innerHTML=sc.agent();
+ document.getElementById('note').innerHTML='<span class="x" onclick="this.parentNode.classList.toggle(\'min\')">–</span>'+sc.note;
+ document.getElementById('sb').innerHTML=`<span>◈ Owner</span><span>我的空间</span><span class="sp"></span><span>${SLICE}</span><span>Claude 方案 · 效果图，非实现</span>`;
+ document.getElementById('demo').innerHTML='<b>演示场景</b>'+Object.keys(SC).map(k=>`<button class="${+k===S.scene?'on':''}" onclick="go(${k})">${SC[k].t}</button>`).join('')+(SC[S.scene].toggle?`<button onclick="S.flag=!S.flag;render()">${SC[S.scene].toggle[S.flag?1:0]}</button>`:'');
+}
+function go(n){S.scene=n;S.flag=false;render()}
+const hh=location.hash.match(/s(\d)/);if(hh)S.scene=+hh[1];
+
+const SLICE='第二刀 · 无人值守';const WAIT=2;
+const SC={};
+SC[1]={t:'1 交给 Owner 定时做',side:()=>tree({sel:'y',open:['y']}),
+center:()=>tabs([{n:'◉ 运营员',ic:av('y')},{n:'新建事务',on:true}])+`<div class="editor"><div class="page">
+ <h1>新建长期重复性事务</h1>
+ <div class="fl">要做什么</div><div class="fi f">每天投稿公众号：从「选题池.md」挑一篇，按模板排版，存草稿并提交发布</div>
+ <div class="fl">什么时候做</div><div class="seg"><span class="on">定时</span><span>事件（第三刀）</span><span>手动</span></div>
+ <div class="fi" style="margin-top:5px">每天 09:00 · 本机启用 ✓ · 错过时：Studio 启动后 30 分钟内补跑当天</div>
+ <div class="fl">可写资源（只限这些）</div>
+ <div class="kv"><span class="l">文件</span><span>我的空间/运营/选题池.md · 运营/已发布/</span><span class="l">网站账号</span><span>公众号 · 运营主号（发布需约定快照）</span></div>
+ <div class="fl">主负责 Owner · 必选</div><div class="sel">${av('y')} 运营员 <span class="role">运营</span> ${lv('full')}<span style="margin-left:auto;color:#888">▾</span></div>
+ <div class="warn w-b" style="margin-top:10px">ⓘ <span>到点运行时用<b>运营员的权限级别（完全访问）</b>：脚本、事务目录里的删除不再问你；写入仍只限上面声明的资源。公开发布只在内容与你确认过的快照一致时执行。</span></div>
+ <div class="fl">发布授权快照</div><div class="fi">每天一篇 · 账号：运营主号 · 对象：公众号图文 · 内容：选题池中标记 ✓ 的条目原文 · <span style="color:var(--amber)">每篇发出前与选题池原文逐字比对</span></div>
+ <div class="btns"><button class="ghost">取消</button><button class="ghost">先试跑一次</button><button class="pri">交给运营员</button></div>
+</div></div>`,
+agent:()=>head('y','总台','运营员的总台对话 · 不属于任何事务')+`<div class="msgs"><div class="m me"><div class="bd">以后每天早上帮我发一篇公众号，从选题池里挑。</div></div><div class="m"><div class="who">运营员</div><div class="bd">好。我在中间起草了这件长期重复性事务，触发、可写资源和发布快照你看一下，确认后从明天 09:00 开始。</div></div></div>${inp('对运营员说…','')}`,
+note:`<h4>① 把重复性的事交给 Owner</h4><ul><li>在 Owner 总台里说一句，Owner 起草；也可以从左侧＋新建。</li><li>写清三件事：何时触发、可写资源、主负责 Owner 及其权限级别。</li><li>公开发布必须有“授权快照”（宪法第 7 条有界授权），完全访问也不例外。</li><li>“先试跑一次”在你看着的时候跑一轮，不算正式运行。</li></ul><div class="q">待你决定：发布快照按“每篇逐字比对选题池原文”够不够，还是每篇都要你点一下？</div>`};
+
+SC[2]={t:'2 重复事务看板',side:()=>tree({sel:'post',open:['y','post']}),
+center:()=>tabs([{n:'◉ 运营员',ic:av('y')},{n:'每日公众号投稿',on:true}])+`<div class="inner"><span class="on">本轮</span><span>约定</span><span>资料</span><span class="r">长期重复性事务 · 运营员负责 · 下次 明天 09:00</span></div><div class="editor"><div class="page" style="max-width:940px">
+ <h1>每日公众号投稿</h1>
+ <div class="q2"><div><b>今天 12-04</b>✓ 已发布《RISC-V 入门三问》 · 09:06</div><div><b>近 14 天</b>12 成功 · 1 漏跑 · 1 异常</div><div><b>下次</b>明天 09:00 · 本机启用</div></div>
+ <h2>最近 14 天</h2>
+ <div class="cal">${['ok','ok','ok','miss','ok','ok','ok','ok','warn','ok','ok','ok','ok','ok'].map((c,i)=>`<span class="c-${c} ${i===13?'c-today':''}">${21+i>30?21+i-30:21+i}</span>`).join('')}</div>
+ <div style="font-size:12px;color:var(--fg2)">11-24 漏跑：Studio 当天未启动，超过补跑窗口 · 11-29 异常：草稿与快照不一致，已等你处理（已解决）</div>
+ <h2>今天的产物</h2><div class="quote">《RISC-V 入门三问》 · 已发布 · <span class="cite">公众号链接</span> · 与选题池原文一致 ✓</div>
+</div></div>
+<div class="panel"><div class="ptabs"><span class="on">本轮执行</span><span>运行记录</span><span>调度.md</span><span class="r">下层 · 执行过程</span></div><div class="pbody"><div class="aud">
+ <div><span class="t">09:00</span><span class="d">唤起</span><span>定时 · 运营员 · 完全访问</span></div>
+ <div><span class="t">09:01</span><span class="d">派工</span><span>执行会话：选题、排版</span></div>
+ <div><span class="t">09:04</span><span class="w">自动放行</span><span>python scripts/format_article.py · 事务目录内</span></div>
+ <div><span class="t">09:05</span><span class="d">核对</span><span>草稿与快照逐字比对 ✓</span></div>
+ <div><span class="t">09:06</span><span class="d">发布</span><span>运营主号 · 有界授权快照 #3 · 回执已核对</span></div></div></div></div>`,
+agent:()=>head('y','每日公众号投稿','协调对话 · 定时运行不需要你')+`<div class="msgs"><div class="ev">09:00 定时唤起 · 本轮 12-04</div><div class="m"><div class="who">运营员</div><div class="bd">今天发了《RISC-V 入门三问》，与选题池原文一致。选题池还剩 6 篇。</div></div></div>${inp('对运营员说…（关于这件事）','每日公众号投稿')}`,
+note:`<h4>② 重复事务看板：按“轮”看</h4><ul><li>上层：今天这一轮的结果、近 14 天日历（成功 / 漏跑 / 异常）、下次触发。</li><li>下层：本轮执行过程，自动放行和发布都在这里留痕。</li><li>漏跑写明原因：Studio 没开就不跑，不假装准时。</li></ul><div class="q">待你决定：日历显示 14 天还是 30 天？</div>`};
+
+SC[3]={t:'3 自动放行与降级',side:()=>tree({sel:'y',open:['y']}),
+center:()=>tabs([{n:'◉ 运营员',on:true,ic:av('y')},{n:'每日公众号投稿'}])+`<div class="editor"><div class="page" style="max-width:960px">
+ <div class="oh">${av('y','lg')}<div><h1>运营员</h1><div class="meta"><span class="role">运营 v1</span>${S.flag?lv('dele'):lv('full')}<span>每天投稿公众号，每周检查客户反馈</span></div></div><div class="act2"><button class="ghost">描述.md</button><button class="ghost">记忆 8</button></div></div>
+ ${S.flag?'<div class="warn w-b">已降为“Owner 代批”：以后本来要问你的，先由运营员判断并写理由，你同时能否决。正在跑的这一轮按新级别继续。</div>':''}
+ <div class="sec"><div class="hd">名下事务 · 2</div>
+  <div class="tr"><span class="dot d-g"></span><span>每日公众号投稿 <span class="tag t-b">重复</span></span><span class="k">今天 ✓</span><span class="k">下次 明天 09:00 ›</span></div>
+  <div class="tr"><span class="dot d-m"></span><span>客户反馈周检 <span class="tag t-b">重复</span></span><span class="k">空闲</span><span class="k">下次 周一 10:00 ›</span></div></div>
+</div></div>
+<div class="panel" style="height:280px"><div class="ptabs"><span>此刻</span><span class="on">代批与放行 · 本周 9</span><span>记忆变更</span><span class="r">权限：${S.flag?'Owner 代批':'完全访问'} · <a style="color:#9cdcfe;cursor:pointer" onclick="S.flag=!S.flag;render()">${S.flag?'改回完全访问':'一键降为 Owner 代批'}</a> · 逐项确认</span></div><div class="pbody"><div class="aud">
+ <div><span class="t">12-04</span><span class="w">自动放行</span><span>python scripts/format_article.py · 运行脚本（ADR 0037 类）· 每日公众号投稿 · 当时未读外来内容</span></div>
+ <div><span class="t">12-04</span><span class="w">自动放行</span><span>rm 运营/tmp/draft-1204.html · 事务写入范围内</span></div>
+ <div><span class="t">12-02</span><span class="w">自动放行</span><span>curl -F file=@cover.png 图床 · 提权外发（上传）· <span style="color:#f48771">读过外来内容</span></span></div>
+ <div><span class="t">12-01</span><span style="color:#f48771">底线暂停</span><span>发布内容与快照不一致 → 等你（已处理）</span></div>
+ <div><span class="t">11-30</span><span class="w">自动放行</span><span>ssh build-box "./deploy-preview.sh" · 远程执行（非生产主机）</span></div>
+</div></div></div>`,
+agent:()=>head('y','总台','运营员的总台对话')+`<div class="msgs"><div class="ev">每一次“本来会问你、因完全访问被放行”的动作都记在 Owner 看板下层和对应事务的 调度.md。</div></div>${inp('对运营员说…','')}`,
+toggle:['演示：一键降级','演示：改回'],
+note:`<h4>③ 完全访问：不问你，但每次都记下</h4><ul><li>Owner 看板下层“代批与放行”列出所有本来会弹确认的动作：类别、所属事务、是否读过外来内容。</li><li>读过外来内容的放行用红字标出——这是注入风险最高的情况。</li><li>右上一键降级，立即生效，不用进设置。</li></ul><div class="q">待你决定：读过外来内容后的放行，要不要额外推一条“等你看一眼”（不阻塞）？</div>`};
+
+SC[4]={t:'4 Owner 代批',side:()=>tree({sel:'misc-a',open:['h','misc']}),
+center:()=>tabs([{n:'◉ 小禾',ic:av('h')},{n:'日常杂事与查询',on:true}])+`<div class="inner"><span>约定</span><span class="on">流程</span><span>资料</span><span class="r">长事务 · 小禾负责 · Owner 代批</span></div><div class="editor"><div class="page">
+ <h1>日常杂事与查询</h1><h2>第 4 步 · 统计本月电费账单</h2>
+ <div class="tool"><b>Bash</b> python scripts/sum_bills.py 资料/账单/*.pdf <small>执行 A 请求 · 运行脚本（ADR 0037）· 需要确认</small></div>
+ ${S.flag?`<div class="warn w-a">✕ 你否决了：“不要跑脚本，直接手算三张账单。”小禾已转告执行 A，记入 调度.md。</div>`:`<div class="mcard" style="background:var(--bluebg);border-color:#2c5577"><div class="k" style="color:#9cdcfe">小禾 代批 · 14:22</div><b>放行：脚本在事务目录内，只读 3 个 PDF，输出到 资料/统计.md</b><small>判断依据：脚本由执行 A 本轮创建，前 20 行已读，无网络与删除；本轮未读外来内容。</small><div class="bt"><button onclick="S.flag=true;render()">我否决</button><span style="font-size:11px;color:#9cdcfe;align-self:center">你先答就以你为准 · 卡片 30 秒后收起</span></div></div>`}
+ <div class="rcpt">调度.md · 14:22 代批 · 来源 owner:小禾 · 级别 Owner 代批 · python scripts/sum_bills.py · 理由见上${S.flag?' · 14:22 被你否决':''}</div>
+</div></div>`,
+agent:()=>head('h','日常杂事与查询 · 执行 A','执行会话 · 只读查看，要改执行请切回协调对话')+`<div class="msgs"><div class="tool"><b>Write</b> scripts/sum_bills.py</div><div class="tool"><b>Bash</b> python scripts/sum_bills.py … <small>${S.flag?'被拒绝：用户否决':'等待确认 → 小禾已代批'}</small></div>${S.flag?'<div class="m"><div class="who">执行 A</div><div class="bd">收到，改为逐张读取账单并手工汇总。</div></div>':'<div class="tool"><b>结果</b> 资料/统计.md 已写入 <small>本月合计 ¥412.60</small></div>'}</div>${inp('执行会话只读','',true)}`,
+toggle:['演示：我否决','演示：重置'],
+note:`<h4>④ Owner 代批：它先判断，你随时能拦</h4><ul><li>执行会话的确认请求先交给负责的 Owner（小禾），它写出依据后放行。</li><li>同一张卡你也看得到，你先点就以你为准；否决理由会转告执行会话。</li><li>代批卡出现在事务流程里那一步旁边，不进“等你”计数（不阻塞）。</li></ul><div class="q">待你决定：代批卡在你眼前停留多久？（本稿 30 秒）</div>`};
+
+SC[5]={t:'5 硬底线暂停',side:()=>tree({sel:'post',open:['y','post'],st:{post:'重复 · 等你 · 内容与快照不一致','post!':'<span class="bd w">!</span>','y!':'<span class="bd w">1 等你</span>'}}),
+center:()=>tabs([{n:'◉ 运营员',ic:av('y')},{n:'每日公众号投稿',on:true}])+`<div class="inner"><span class="on">本轮</span><span>约定</span><span class="r">长期重复性事务 · 运营员负责</span></div><div class="editor"><div class="page">
+ <div class="banner b-pause">⏸ <span><b>停在发布前：</b>草稿和你确认过的快照不一致。完全访问也不能越过这一步。</span></div>
+ <h1>每日公众号投稿 · 12-05</h1>
+ <div class="diff"><div>选题池原文 · 第 2 段</div><div class="m">- Ibex 是两级流水的 32 位 RISC-V 核。</div><div class="p">+ Ibex 是业界最快的两级流水 32 位 RISC-V 核。</div></div>
+ <p style="font-size:12.5px">运营员排版时改写了一句话，加了无出处的“业界最快”。</p>
+ <div class="btns" style="justify-content:flex-start"><button class="pri">按原文发布</button><button>采用改写并更新快照</button><button class="ghost">今天不发</button></div>
+ <h2>同类：任何级别都会停</h2><div style="font-size:12.5px;color:var(--fg2)">付款 · 验证码 / 扫码 / 签名 · 账号与权限变更 · 事务范围外删除 · 修改 Owner 自己的权限 · 内容快照之外的发布或发送</div>
+</div></div>`,
+agent:()=>head('y','每日公众号投稿','协调对话')+`<div class="msgs"><div class="ev">09:05 核对：草稿与快照不一致 → 暂停，等你</div><div class="m"><div class="who">运营员</div><div class="bd">我在第 2 段加了“业界最快”，没有出处。按原文发还是用改写？我建议按原文。</div></div></div>${inp('对运营员说…','')}`,
+note:`<h4>⑤ 硬底线：完全访问也会停</h4><ul><li>停在“等你”，真身在事务里；顶栏、左侧树、Owner 看板都只是提示。</li><li>给出差异和三个明确选择；“采用改写”会生成新的授权快照。</li><li>其他底线同理：付款、验证码、签名、账号权限变更、范围外删除。</li></ul><div class="q">待你决定：“今天不发”算漏跑还是算正常跳过？</div>`};
+
+SC[6]={t:'6 熔断与重启',side:()=>tree({sel:'ibex',open:['r','ibex'],st:{ibex:S.flag?'长事务 · 中断，待核对':'长事务 · 需要你处理','ibex!':'<span class="bd w">!</span>','r!':'<span class="bd w">1 等你</span>'}}),
+center:()=>tabs([{n:'◉ 研究员',ic:av('r')},{n:'Ibex 源码入门',on:true}])+`<div class="inner"><span>约定</span><span class="on">流程</span><span class="r">长事务 · 研究员负责</span></div><div class="editor"><div class="page">
+ ${S.flag?`<div class="banner b-stop">⟲ <span><b>Studio 刚重启。</b>执行 A 第 3 轮在退出时还没结束，状态未知，已标为“中断，待核对”。没有自动重派。</span></div>
+ <div class="kv"><span class="l">已核对</span><span>RTL 文件读取到 ibex_id_stage.sv（回执存在）</span><span class="l">未知</span><span>第 3 轮是否写完 简报.md 第 4 节</span></div>
+ <div class="btns" style="justify-content:flex-start"><button class="pri">核对后继续</button><button>从第 3 轮重来</button><button class="ghost">暂停</button></div>`:
+ `<div class="banner b-pause">⚠ <span><b>第 3 步连续两次没有可核对的回执</b>，研究员停止续派，转给你处理。</span></div>
+ <div class="kv"><span class="l">第 1 次</span><span>执行 A 结束，回执缺少引文行号</span><span class="l">第 2 次</span><span>执行 A 结束，回执引用的文件不存在（rtl/ibex_fetch.sv）</span></div>
+ <div class="btns" style="justify-content:flex-start"><button class="pri">换个执行会话再试</button><button>改这一步的要求</button><button class="ghost">先放着</button></div>`}
+</div></div>`,
+agent:()=>head('r','Ibex 源码入门','协调对话')+`<div class="msgs">${S.flag?'<div class="ev">启动对账：事务日志 + 运行状态 · 1 个运行中断</div>':'<div class="ev">熔断：同一步 2 次无有效回执（ADR 0039）</div>'}<div class="m"><div class="who">研究员</div><div class="bd">${S.flag?'重启前那一轮的结果我还没核对，先别重派，我建议先核对简报第 4 节。':'两次回执都对不上，我判断是文件名记错了。建议换个执行会话，并把“先列出 rtl/ 目录”写进派工单。'}</div></div></div>${inp('对研究员说…','Ibex 源码入门')}`,
+toggle:['演示：重启后','演示：熔断'],
+note:`<h4>⑥ 出问题会停：熔断与重启对账</h4><ul><li>同一步连续两次没有可核对回执 → 停止续派，转“需要你处理”，不无限补查。</li><li>重启只对账、不重派：结果未知的运行标“中断，待核对”。</li><li>两种都给出 Owner 的判断和三个明确选项。</li></ul><div class="q">待你决定：熔断阈值 2 次合适吗？</div>`};
+
+render();
+</script>
+</body>
+</html>

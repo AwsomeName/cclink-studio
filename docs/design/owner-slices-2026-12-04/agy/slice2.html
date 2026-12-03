@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · Owner 第二刀「无人值守」原型</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.5 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.pri:hover{background:#1286df}
+button.danger{background:#6b2b26;color:#ffd2cc;border-color:#9b3e36}
+button.danger:hover{background:#82342e}
+button.warnb{background:#5c451e;color:#ffe2b3;border-color:#8a682c}
+button.ghost{background:none;border-color:var(--border)}
+.app{display:grid;grid-template-rows:38px minmax(0,1fr) 22px;height:100vh}
+/* topbar */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:13px;white-space:nowrap}
+.top .ws{padding:4px 11px;border-radius:5px;color:#aaa;display:flex;gap:6px;align-items:center}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:4px 11px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630;font-size:12.5px}
+.top .own.alert{background:#4e2623;color:#ffb4a6;border-color:#8c3d35}
+.top .ic{color:#999;padding:4px 7px}
+/* main grid */
+.main{display:grid;grid-template-columns:48px 272px minmax(0,1fr) 368px;min-height:0}
+/* activity bar */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:48px;height:40px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:16px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:7px;top:6px;font-size:9px;font-weight:600;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act span .n.red{background:#b83b32}
+.act hr{width:24px;border:0;border-top:1px solid #444;margin:6px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar: single executor tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:35px;display:flex;align-items:center;gap:2px;padding:0 6px 0 14px;font-size:11px;letter-spacing:.06em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1}
+.sh i{font-style:normal;color:#aaa;padding:2px 5px;border-radius:3px;cursor:pointer}
+.sh i:hover{background:#3a3d41}
+.filt{display:flex;gap:4px;padding:0 12px 6px;flex:none}
+.filt button{font-size:11px;padding:0 8px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+.tree{flex:1;overflow:auto;padding:2px 0 12px}
+.grp{padding:8px 14px 3px;font-size:10.5px;letter-spacing:.06em;color:#8a8a8a;display:flex;align-items:center;gap:6px}
+.grp .r{margin-left:auto;color:#aaa;cursor:pointer;letter-spacing:0}
+.row{display:flex;align-items:center;gap:5px;min-height:24px;padding:2px 8px 2px 10px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row .tw{width:13px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .ic{width:15px;text-align:center;flex:none;font-size:11px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0;line-height:1.35}
+.row .subt{font-size:11px;color:var(--fg2);line-height:1.25}
+.row .bd{margin-left:auto;font-size:10.5px;color:var(--fg2);flex:none;padding-left:5px}
+.row .bd.w{color:var(--amber)}.row .bd.r{color:var(--blue)}.row .bd.e{color:var(--red)}.row .bd.g{color:var(--green)}
+.sfoot{border-top:1px solid #1f1f1f;padding:6px 10px;font-size:11.5px;color:var(--fg2);display:flex;gap:10px;flex:none}
+/* dots & badges */
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-r{background:var(--red)}.d-m{background:#666}.d-o{border:1px solid #888}
+.av{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;color:#fff;flex:none;font-weight:600}
+.av.lg{width:38px;height:38px;font-size:17px}
+.a1{background:#3d6fb6}.a2{background:#9a6a2c}.a3{background:#3f8a5a}
+.role{font-size:10.5px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);line-height:16px}
+.lvl{font-size:10.5px;padding:0 6px;border-radius:3px;line-height:17px;border:1px solid;white-space:nowrap}
+.lv-full{color:#f0b37e;border-color:#7a4d2a;background:#3a2618}
+.lv-dele{color:#9cdcfe;border-color:#2c5577;background:var(--bluebg)}
+.lv-ask{color:#bbb;border-color:#555;background:#2d2d30}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#ccc;white-space:nowrap;line-height:18px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-r{background:var(--redbg);color:var(--red)}.t-p{background:var(--purplebg);color:var(--purple)}
+/* center workbench */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.wtabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;font-size:12.5px;color:#969696;border-right:1px solid #252526;cursor:pointer;white-space:nowrap}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .x{opacity:.5;font-size:12px}
+.inner{height:32px;display:flex;align-items:stretch;padding:0 8px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12.5px}
+.inner span{display:flex;align-items:center;padding:0 10px;color:#999;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+.inner span.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;color:var(--fg2);font-size:11.5px;cursor:default}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:14px 22px 24px;max-width:920px}
+.page h1{font-size:16.5px;margin:0 0 6px;font-weight:600;color:#e7e7e7;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.page h2{font-size:13.5px;margin:14px 0 6px;color:#e2e2e2}
+.oh{display:flex;gap:12px;align-items:center;margin-bottom:8px}
+.oh .meta{font-size:12px;color:var(--fg2);display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.oh .act2{margin-left:auto;display:flex;gap:6px;flex:none}
+.sec{border:1px solid #333;border-radius:5px;margin:10px 0;background:#202021}
+.sec .hd{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid #2d2d2d;font-size:12px;color:#ddd}
+.sec .hd .r{margin-left:auto;color:var(--fg2);font-size:11.5px}
+.sec .bd2{padding:9px 11px;font-size:12.5px}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:5px 10px;font-size:12.5px}
+.kv .l{color:var(--fg2)}
+.tr{display:grid;grid-template-columns:14px minmax(0,1fr) 115px 155px;gap:8px;align-items:center;padding:6px 10px;font-size:12.5px;border-bottom:1px solid #2a2a2a}
+.tr:last-child{border-bottom:0}
+.tr .k{color:var(--fg2);font-size:11.5px}
+.banner{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-radius:4px;margin:8px 0;font-size:12.5px;line-height:1.45}
+.b-a{background:var(--amberbg);border:1px solid #6a5630}
+.b-r{background:var(--redbg);border:1px solid #8a3a33}
+.b-b{background:var(--bluebg);border:1px solid #2c5577}
+.b-g{background:var(--greenbg);border:1px solid #2f5a3a}
+.banner .r{margin-left:auto;display:flex;gap:6px;flex:none;align-items:center}
+/* 14-day calendar */
+.cal14{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:4px;margin:6px 0}
+.day{border:1px solid #333;border-radius:4px;padding:4px 2px;text-align:center;cursor:pointer;background:#252526;font-size:11px;line-height:1.3}
+.day:hover{border-color:#666}
+.day.sel{outline:2px solid var(--accent);outline-offset:1px}
+.day.ok{background:#1b2e21;border-color:#2e5c3a;color:var(--green)}
+.day.miss{background:#2d2d30;border-color:#4b4b50;color:#999}
+.day.err{background:#3d2422;border-color:#8a3a33;color:var(--red)}
+.day.wait{background:#3a3220;border-color:#7d642e;color:var(--amber)}
+.day small{display:block;font-size:10px;color:#aaa}
+/* bottom panel inside center tab */
+.panel{flex:none;height:236px;border-top:1px solid var(--border);display:flex;flex-direction:column;background:#1d1d1e}
+.ptabs{height:30px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none;font-size:11.5px;border-bottom:1px solid #2a2a2a}
+.ptabs>span{padding:5px 10px;color:var(--fg2);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+.ptabs>span.on{color:#fff;border-bottom-color:var(--accent)}
+.ptabs .r{margin-left:auto;color:var(--fg2);font-size:11px;cursor:default}
+.pbody{flex:1;overflow:auto;padding:8px 14px 10px;min-height:0}
+/* step pipeline */
+.steps{display:grid;grid-template-columns:repeat(6,minmax(122px,1fr));gap:6px;min-width:740px}
+.st{border:1px solid #3c3c3c;border-radius:4px;padding:6px 8px;background:#242426;font-size:11.5px;cursor:pointer}
+.st.done{border-left:3px solid var(--green)}
+.st.run{border-left:3px solid var(--blue);background:#1b2a38}
+.st.wait{border-left:3px solid var(--amber);background:#30291b}
+.st.err{border-left:3px solid var(--red);background:#33201e}
+.st.sel{outline:1px solid var(--accent)}
+.st b{display:block;color:#eee;font-weight:500;margin-bottom:2px}
+.st small{display:block;color:var(--fg2);font-size:10.5px;line-height:1.35}
+/* audit log */
+.aud{font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#bbb}
+.aud .ar{display:grid;grid-template-columns:44px 76px 104px minmax(0,1fr) 92px;gap:6px;padding:4px 0;border-bottom:1px dashed #2e2e2e;align-items:start}
+.aud .t{color:#888}.aud .w{color:#f0b37e}.aud .d{color:#9cdcfe}.aud .e{color:var(--red)}.aud .g{color:var(--green)}
+.downgrade{display:flex;align-items:center;gap:8px;padding:7px 10px;background:#26221b;border:1px solid #5c4928;border-radius:4px;margin-bottom:8px;font-size:12px;flex-wrap:wrap}
+/* diff box */
+.diff{font:11.5px/1.5 ui-monospace,Menlo,monospace;background:#191919;border:1px solid #353535;border-radius:4px;padding:7px 9px;margin:6px 0}
+.diff .del{background:#3d2222;color:#f4a397;padding:1px 4px;display:block}
+.diff .add{background:#1d3323;color:#9de09a;padding:1px 4px;display:block}
+/* form */
+.fl{font-size:11.5px;color:var(--fg2);margin:9px 0 3px}
+.fi{background:var(--bg-input);border-radius:3px;padding:5px 8px;font-size:12.5px;color:#e5e5e5;border:1px solid #484848}
+.fi.f{border-color:var(--accent)}
+.seg{display:inline-flex}
+.seg span{padding:3px 10px;border:1px solid var(--border);font-size:12px}
+.seg span:first-child{border-radius:3px 0 0 3px}.seg span:last-child{border-radius:0 3px 3px 0}
+.seg span+span{border-left:0}
+.seg span.on{background:#04395e;border-color:var(--accent);color:#fff}
+.floor{font-size:11.5px;background:#1f1f1f;border:1px solid #3a3a3a;border-radius:4px;padding:7px 10px;color:#ccc;line-height:1.5;margin-top:8px}
+.floor b{color:var(--red);font-weight:500}
+/* right agent panel: ONLY current conversation, NO list, NO switcher */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0}
+.ah{height:35px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.ah i{font-style:normal;color:#999;padding:2px 5px;border-radius:3px;cursor:pointer;font-size:12px}
+.ah i:hover{background:#3a3d41;color:#fff}
+.ctxbar{padding:7px 12px;border-bottom:1px solid #1f1f1f;background:#222224;flex:none;font-size:11.5px;display:flex;flex-direction:column;gap:3px}
+.ctxbar .line{display:flex;align-items:center;gap:6px;color:var(--fg2)}
+.ctxbar b{color:#e5e5e5;font-weight:500}
+.msgs{flex:1;overflow:auto;padding:11px 12px}
+.m{margin:0 0 10px}
+.m .who{font-size:11px;color:var(--fg2);margin-bottom:2px}
+.m .bd{background:#2d2d30;border-radius:6px;padding:6px 10px;white-space:pre-wrap;font-size:12.5px}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:90%}
+.ev{font-size:11.5px;color:var(--fg2);margin:0 0 9px;padding-left:8px;border-left:2px solid #444}
+.card{margin:0 0 10px;border-radius:5px;padding:8px 10px;font-size:12.5px;background:var(--amberbg);border:1px solid #6a5630}
+.card.red{background:var(--redbg);border-color:#8a3a33}
+.card.blue{background:var(--bluebg);border-color:#2c5577}
+.card.green{background:var(--greenbg);border-color:#2f5a3a}
+.card .k{font-size:11px;color:#d6c096;display:flex;gap:6px;align-items:center;margin-bottom:3px}
+.card.red .k{color:#f5aba0}.card.blue .k{color:#9cdcfe}.card.green .k{color:var(--green)}
+.card b{display:block;color:#fff;font-weight:500;margin-bottom:3px}
+.card small{display:block;color:#ccc;margin-bottom:7px;line-height:1.45}
+.card .bt{display:flex;gap:6px;flex-wrap:wrap}
+.code{font:11px/1.45 ui-monospace,Menlo,monospace;background:#19191a;border:1px solid #353535;border-radius:3px;padding:5px 7px;color:#d4d4d4;margin:4px 0 6px;word-break:break-all}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:48px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:6px 8px;font:inherit;resize:none}
+.inp .row2{display:flex;align-items:center;margin-top:5px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+/* statusbar */
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:11.5px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 8px}
+.sb .sp{margin-left:auto}
+/* note overlay & demo switcher */
+.note{position:fixed;left:60px;bottom:64px;z-index:40;width:410px;max-height:52vh;overflow:auto;background:#fffbe6;color:#222;border-radius:6px;box-shadow:0 6px 24px #000b;font-size:12px;line-height:1.55;padding:10px 14px}
+.note h4{margin:0 0 4px;font-size:13px;padding-right:18px}
+.note ul,.note ol{margin:4px 0;padding-left:17px}
+.note .q{margin-top:6px;padding-top:6px;border-top:1px dashed #c9b76a;color:#6a4b00}
+.note .x{position:absolute;right:9px;top:6px;cursor:pointer;color:#666;font-weight:700}
+.note.min{width:auto;padding:5px 11px}.note.min>*:not(.x):not(h4){display:none}.note.min h4{margin:0}
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:28px;z-index:50;display:flex;gap:4px;align-items:center;font-size:11px;background:#1a1426f2;border:1px solid #5a4688;border-radius:6px;padding:5px 8px;box-shadow:0 6px 24px #0009;max-width:96vw;overflow:auto}
+.demo b{color:#cdb8ff;font-weight:500;margin-right:3px;white-space:nowrap}
+.demo button{font-size:11px;padding:2px 8px;background:#3a2d55;color:#e9ddff;white-space:nowrap}
+.demo button.on{background:#7c5cc4;color:#fff}
+.demo button.qbtn{background:#5a4318;color:#ffe4a8;border-color:#8a6a2a}
+/* modal for 3 open questions */
+.modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:60}
+.dlg{width:580px;max-width:92vw;background:#252526;border:1px solid #555;border-radius:6px;padding:16px 18px;box-shadow:0 12px 40px #000c}
+.dlg h3{margin:0 0 10px;font-size:15px;color:#fff}
+.qitem{background:#1f1f21;border:1px solid #38383c;border-radius:5px;padding:9px 11px;margin-bottom:8px;font-size:12.5px}
+.qitem b{color:var(--amber);display:block;margin-bottom:3px}
+.qitem small{color:#bbb;display:block;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top">
+  <span class="ic">▣</span>
+  <span class="ws on">▢ 我的空间</span><span class="ws">▢ 我的公司</span><span class="ws">⊞ air-app</span><span class="ws" style="color:#888">＋ 新建</span>
+  <span class="sp"></span>
+  <span class="ic">⚙ 设置</span>
+  <span class="own" id="ownBtn">◈ Owner · 1 等你</span>
+  <span class="ic">☰</span><span class="ic">▥</span>
+ </header>
+ <div class="main">
+  <nav class="act" id="act"></nav>
+  <aside class="side" id="side"></aside>
+  <section class="center" id="center"></section>
+  <aside class="agent" id="agent"></aside>
+ </div>
+ <footer class="sb" id="sb"></footer>
+</div>
+<div class="note" id="note"></div>
+<div class="demo" id="demo"></div>
+<div id="qmodal"></div>
+
+<script>
+const OW={
+ r:{n:'研究员',c:'a1',i:'研',role:'研究员',rv:'v3',lv:'full',duty:'调研开源芯片与技术资料，交付带出处简报'},
+ h:{n:'小禾',c:'a2',i:'禾',role:'秘书',rv:'v1',lv:'dele',duty:'日常杂事与查询，帮我核对账单与提醒'},
+ y:{n:'运营员',c:'a3',i:'运',role:'运营',rv:'v2',lv:'full',duty:'每天按时投稿公众号，每周检查客户反馈'}
+};
+const LV={full:['完全访问','lv-full'],dele:['Owner 代批','lv-dele'],edit:['自动接受编辑','lv-ask'],ask:['逐项确认','lv-ask']};
+const av=(k,cls='')=>`<span class="av ${OW[k].c} ${cls}">${OW[k].i}</span>`;
+const lvTag=k=>`<span class="lvl ${LV[k][1]}">${LV[k][0]}</span>`;
+
+const DAYS14=[
+ {d:'11-21',st:'ok',ic:'✓',t:'09:02 交付',note:'第 1 轮 · 公众号草稿保存并核验完成'},
+ {d:'11-22',st:'ok',ic:'✓',t:'09:01 交付',note:'第 2 轮 · 正常完成'},
+ {d:'11-23',st:'miss',ic:'○',t:'漏跑',note:'周日未开 Studio，错过 09:00 触发，已按策略标漏跑'},
+ {d:'11-24',st:'ok',ic:'✓',t:'09:03 交付',note:'第 3 轮 · 正常完成'},
+ {d:'11-25',st:'ok',ic:'✓',t:'09:02 交付',note:'第 4 轮 · 正常完成'},
+ {d:'11-26',st:'ok',ic:'✓',t:'09:02 交付',note:'第 5 轮 · 正常完成'},
+ {d:'11-27',st:'err',ic:'!',t:'异常暂停',note:'原稿封面图缺失，暂停等你补图后完成'},
+ {d:'11-28',st:'ok',ic:'✓',t:'09:01 交付',note:'第 7 轮 · 正常完成'},
+ {d:'11-29',st:'ok',ic:'✓',t:'09:02 交付',note:'第 8 轮 · 正常完成'},
+ {d:'11-30',st:'miss',ic:'○',t:'漏跑',note:'离线未开 Studio，无守护进程后台运行'},
+ {d:'12-01',st:'ok',ic:'✓',t:'09:02 交付',note:'第 9 轮 · 正常完成'},
+ {d:'12-02',st:'ok',ic:'✓',t:'09:01 交付',note:'第 10 轮 · 正常完成'},
+ {d:'12-03',st:'ok',ic:'✓',t:'09:02 交付',note:'第 11 轮 · 正常完成'},
+ {d:'12-04',st:'ok',ic:'✓',t:'今 09:02',note:'第 12 轮（本轮）· 草稿保存并按快照核验通过，产物已落盘'}
+];
+
+const STEPS2=[
+ {nm:'1. 准备与触发',who:'Studio',st:'done',sub:'09:00 定时唤起',ev:'ScheduledTaskService 触发 · 写入租约已授予运营员（代次 19）'},
+ {nm:'2. 账号与原稿核验',who:'Agent',st:'done',sub:'原稿与登录态✓',ev:'校验 公众号后台登录有效；读取 内容/每日公众号/2026-12-04.md（sha256:4c1d）'},
+ {nm:'3. 正文与配图处理',who:'Agent',st:'done',sub:'脚本自动放行✓',ev:'运行 python scripts/format_md.py（完全访问放行，事务目录内），上传 2 张配图'},
+ {nm:'4. 平台字段填充',who:'Agent',st:'done',sub:'标题/摘要/原创',ev:'WebAffair 事件：标题、作者、封面图、原创声明已填入编辑器 DOM'},
+ {nm:'5. 保存草稿',who:'Agent',st:'done',sub:'草稿箱已落盘',ev:'WebAffair 核验：公众号草稿箱返回 draft_id=wx_88412，字数 2,140 匹配'},
+ {nm:'6. 结果核验与交付',who:'Studio',st:'done',sub:'09:02 核验通过',ev:'按约定校验草稿快照与回执一致；写入 工作记录.md 与交付摘要，释放写租约'}
+];
+
+const S={
+ scene:1,
+ s1Saved:false,
+ s2Day:13,
+ s2Step:4,
+ s3Level:'full',
+ s3Tab:'audit',
+ s3ExtTighten:false,
+ s4Mode:'owner_ok', // 'pending' | 'owner_ok' | 'user_deny'
+ s5SnapFixed:false,
+ showQ:false
+};
+
+function actHtml(badge,isRed){
+ return `<span title="文件">❐</span><span title="搜索">⌕</span><span class="on" title="执行者树：会话与 Owner">☰${badge?`<span class="n ${isRed?'red':''}">${badge}</span>`:''}</span><span title="工作模式">◇</span><hr><span class="bot" title="设置">⚙</span>`;
+}
+
+function sideHtml(o={}){
+ const sel=o.sel||'';
+ const yLv=S.scene===3?S.s3Level:'full';
+ const row=(id,ic,nm,bd='',ind=0)=>`<div class="row ${sel===id?'sel':''}" style="padding-left:${10+ind*13}px">${ic}<span class="nm">${nm}</span>${bd}</div>`;
+ const ses=(id,ic,nm,bd='',ind=2)=>row(id,`<span class="tw"></span><span class="ic">${ic}</span>`,`<span style="font-size:12px;color:#c2c2c2">${nm}</span>`,bd?`<span class="bd">${bd}</span>`:'',ind);
+ const af=(id,dot,nm,st,bd='',open=false,kids=[])=>row(id,`<span class="tw">${open?'▾':'▸'}</span><span class="dot ${dot}"></span>`,`${nm}<div class="subt">${st}</div>`,bd,1)+(open?kids.join(''):'');
+ const own=(k,open,bd,kids=[])=>row('o-'+k,`<span class="tw">${open?'▾':'▸'}</span>${av(k)}`,`<b style="font-weight:500">${OW[k].n}</b> <span class="role">${OW[k].role}</span>`,bd,0)+(open?kids.join(''):'');
+
+ const postDot=o.postDot||'d-g';
+ const postSt=o.postSt||'重复 · 今 09:02 ✓';
+ const postBd=o.postBd||'';
+ const fbDot=o.fbDot||'d-m';
+ const fbSt=o.fbSt||'重复 · 下次 周一 10:00';
+ const fbBd=o.fbBd||'';
+ const yBd=o.yBd||(yLv==='full'?'<span class="bd">完全访问</span>':`<span class="bd w">${LV[yLv][0]}</span>`);
+ const hBd=o.hBd||'';
+ const miscDot=o.miscDot||'d-g';
+ const miscSt=o.miscSt||'长事务 · 空闲';
+
+ return `<div class="sh"><b>会话与 OWNER</b><i title="新建普通会话">＋☰</i><i title="新建 Owner">＋◉</i><i title="新建事务">＋▤</i></div>
+ <div class="filt"><button class="on">全部</button><button>等你 ${o.waitCnt||1}</button><button>重复事务</button></div>
+ <div class="tree">
+  <div class="grp">会话（普通会话）<span class="r">＋ 新建</span></div>
+  ${ses('s-1','☰','简报第二段改写','昨天',0).replace('padding-left:10px','padding-left:20px')}
+  ${ses('s-2','☰','公众号排版样式咨询','12-02',0).replace('padding-left:10px','padding-left:20px')}
+  <div class="grp" style="margin-top:4px">OWNER<span class="r">＋ 新建</span></div>
+  ${own('y',o.openY!==false,yBd,[
+    ses('t-y','◆','总台','',1),
+    af('a-post',postDot,'每日公众号投稿',postSt,postBd,!!o.openPost,[
+      ses('c-post','◆','协调对话',o.postSesBd||'',2),
+      ses('x-post','▸','执行 A · 公众号发布',o.postRunBd||'',2)
+    ]),
+    af('a-fb',fbDot,'客户反馈周检',fbSt,fbBd,!!o.openFb,[
+      ses('c-fb','◆','协调对话','',2),
+      ses('x-fb','▸','执行 A · 工单汇总',o.fbRunBd||'',2)
+    ])
+  ])}
+  ${own('h',!!o.openH,hBd,[
+    ses('t-h','◆','总台','',1),
+    af('a-misc',miscDot,'日常杂事与查询',miscSt,'',!!o.openMisc,[
+      ses('c-misc','◆','协调对话',o.miscSesBd||'',2),
+      ses('x-misc','▸','执行 A · 账单脚本',o.miscRunBd||'',2)
+    ])
+  ])}
+  ${own('r',!!o.openR,'<span class="bd w">1 等你</span>',[
+    ses('t-r','◆','总台','',1),
+    af('a-ibex','d-b','Ibex 源码入门','长事务 · 执行中 · 步骤 3','',false,[]),
+    af('a-cmp','d-a','三款开源核对比','长事务 · 等你 · 交付格式','<span class="bd w">!</span>',false,[])
+  ])}
+  <div class="grp" style="margin-top:6px">待指派<span class="r">旧事务</span></div>
+  ${row('l1','<span class="tw"></span><span class="dot d-o"></span>','芯片资料引用范围<div class="subt">未绑定 Owner · 认领后推进</div>','<span class="bd">认领</span>',0)}
+ </div>
+ <div class="sfoot"><span>单一执行者树 · 会话不重复出现</span></div>`;
+}
+
+function tabsHtml(list){
+ return `<div class="wtabs">${list.map(t=>`<div class="wtab ${t.on?'on':''}">${t.ic||''}<span>${t.n}</span><span class="x">×</span></div>`).join('')}</div>`;
+}
+
+/* Right panel header: NO session list, NO Owner list, NO switcher bar */
+function agentHead(ownerKey,affairLabel,convType,lvOverride){
+ const o=OW[ownerKey];
+ const lv=lvOverride||o.lv;
+ return `<div class="ah"><b>${o.n} · ${affairLabel}</b><i title="新建普通会话">＋</i><i title="在左侧树定位">◎</i><i title="收起右侧">⇥</i></div>
+ <div class="ctxbar">
+  <div class="line">对话对象：${av(ownerKey)} <b>${o.n}</b> <span class="role">${o.role}</span> ${lvTag(lv)}</div>
+  <div class="line">当前事务：<b>${affairLabel}</b> · <span>${convType}</span></div>
+ </div>`;
+}
+
+function inpHtml(ph,hint){
+ return `<div class="inp"><textarea placeholder="${ph}"></textarea><div class="row2"><span>${hint}</span><button class="pri">发送</button></div></div>`;
+}
+
+const SC={};
+
+/* SCENE 1: 新建长期重复性事务交给运营员 */
+SC[1]={
+ t:'1 交给 Owner',
+ badge:1,
+ side:()=>sideHtml({sel:'t-y',openY:true,openPost:false}),
+ center:()=>tabsHtml([{n:'运营员',ic:av('y')},{n:'＋ 新建长期重复性事务',on:true}])+`
+  <div class="editor"><div class="page" style="max-width:680px">
+   <h1>新建长期重复性事务 <span class="tag t-b">.longterm.md</span></h1>
+   ${S.s1Saved?`<div class="banner b-g">✓ <div><b>已创建「每日公众号投稿」并绑定给运营员</b><br>下次定时触发：明天 09:00（由主进程 ScheduledTaskService 托管；写入限于下方声明资源）。</div><div class="r"><button class="pri" onclick="go(2)">查看事务看板 ›</button></div></div>`:''}
+   <div class="fl">事务类型</div>
+   <div class="seg"><span>工作模式</span><span>长事务</span><span class="on">长期重复性事务</span></div>
+   <div class="fl">事务名称</div>
+   <div class="fi f">每日公众号投稿</div>
+   <div class="fl">主负责 Owner（必选 · 唯一绑定写入事务的 ownerId）</div>
+   <div class="fi" style="display:flex;align-items:center;gap:8px">${av('y')} <b>运营员</b> <span class="role">运营 v2</span> ${lvTag('full')} <span style="margin-left:auto;color:var(--fg2);font-size:11.5px">无系统默认 Owner · 需手动选择</span></div>
+   <div class="banner b-b" style="margin-top:8px">ℹ <div><b>无人值守权限继承说明（ADR 0041）：</b><br>到点运行时使用 <b>运营员</b> 的权限级别（<b>完全访问</b>）：可自动运行脚本、执行事务内文件清理，不再逐项弹窗。<br>但<b>所有写入严格限于本事务声明的可写资源</b>，越界删除或触碰硬底线仍立即暂停。</div></div>
+   <div class="fl">触发条件（ScheduledTaskService）</div>
+   <div class="kv" style="background:#232325;border:1px solid #353535;border-radius:4px;padding:8px 10px">
+    <span class="l">触发时间</span><span>每天 <b>09:00</b>（本地时区 · 仅 Studio 运行期间触发，退出不留守护进程）</span>
+    <span class="l">错过策略</span><span>重启后标为「漏跑」并提醒，不静默补发早报</span>
+   </div>
+   <div class="fl">可写资源声明（access: write · 权限有效边界）</div>
+   <div class="sec" style="margin:4px 0"><div class="bd2">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:5px"><span class="tag t-g">可写</span><code>我的空间/内容/每日公众号/</code> <span style="color:var(--fg2);font-size:11.5px">原稿整理、配图缓存、工作记录与交付物</span></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:5px"><span class="tag t-g">可写</span><code>公众号后台 · CCLink官方（草稿箱）</code> <span style="color:var(--fg2);font-size:11.5px">仅限保存草稿；公开发布须匹配已确认快照</span></div>
+    <div style="display:flex;gap:8px;align-items:center"><span class="tag">只读</span><code>我的空间/素材库/</code> <span style="color:var(--fg2);font-size:11.5px">默认只读，禁止写入或删除</span></div>
+   </div></div>
+   <div class="floor"><b>硬底线（完全访问也不放行）：</b>公开发布内容与约定确认快照不一致时暂停进入“等你”；付款、验证码/扫码、账号权限变更、声明范围外的删除一律停住找你。</div>
+   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+    <button class="ghost">取消</button>
+    <button class="pri" onclick="S.s1Saved=true;render()">创建并交给运营员</button>
+   </div>
+  </div></div>`,
+ agent:()=>agentHead('y','总台','Owner 总台对话')+`<div class="msgs">
+  <div class="ev">总台对话用于交办新事务或问全局进度，不与具体事务上下文混用。</div>
+  <div class="m me"><div class="bd">以后每天早上 9 点帮我把当天公众号文章整理排版、存到草稿箱。</div></div>
+  <div class="m"><div class="who">运营员</div><div class="bd">好的，我来接手。已在中间打开长期重复性事务表单，确认好触发时间和可写目录范围后，我就按约定每天 09:00 自动跑，只在快照不一致或卡点时找你。</div></div>
+ </div>${inpHtml('对运营员说…（交办新事、问进度）','总台 · 不绑定具体事务')}`,
+ note:`<h4>① 无人值守起点：把长期重复性事务交给 Owner</h4>
+ <ul>
+  <li>长期重复性事务（<code>.longterm.md</code>）必须绑定唯一主负责 Owner，没有系统默认 Owner。</li>
+  <li><b>核心取舍：</b>到点自动运行时沿用运营员的「完全访问」档（解决无人值守被脚本弹窗卡死），但强制用「可写资源声明」和「硬底线」把爆炸半径锁在事务内。</li>
+  <li>主进程 <code>ScheduledTaskService</code> 托管时钟；Studio 退出不留系统守护进程，宁可清晰标漏跑，不偷偷后台运行。</li>
+ </ul>
+ <div class="q">拷问：如果创建时用户随便勾了整个“我的空间”为可写，范围锁就形同虚设——落地时需默认只给本事务目录，扩张目录需显式二次提示。</div>`
+};
+
+/* SCENE 2: 长期重复性事务看板 */
+SC[2]={
+ t:'2 重复事务看板',
+ badge:1,
+ side:()=>sideHtml({sel:'c-post',openY:true,openPost:true,postSesBd:'今 09:02'}),
+ center:()=>{
+  const selDay=DAYS14[S.s2Day];
+  const selSt=STEPS2[S.s2Step];
+  return tabsHtml([{n:'运营员',ic:av('y')},{n:'每日公众号投稿',on:true,ic:'↻'}])+`
+  <div class="inner"><span class="on">看板与结果</span><span>约定 (.longterm.md)</span><span>交付产物</span><span>调度.md</span><span class="r">长期重复性事务 · 运营员负责 · WebAffair 驱动发布态</span></div>
+  <div class="editor"><div class="page">
+   <h1>每日公众号投稿 <span class="tag t-g">本轮已完成</span> <span class="tag t-b">每天 09:00</span></h1>
+   <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12px;color:var(--fg2)">
+    <span>主负责：${av('y')} 运营员（完全访问）</span>
+    <span>·</span><span>下次触发：<b style="color:#eee">明天 09:00</b>（约 23 小时后）</span>
+    <span style="margin-left:auto;display:flex;gap:6px"><button>立即试跑一轮</button><button class="ghost">暂停定时</button></span>
+   </div>
+   <div class="sec">
+    <div class="hd"><b>本轮结果 · 第 12 轮（今天 09:00–09:02）</b><span class="r">草稿箱已核验 · 写租约已释放</span></div>
+    <div class="bd2">
+     <div class="kv">
+      <span class="l">交付结果</span><span>已将《RISC-V 工具链周报 #12》排版并保存至公众号草稿箱（<code>draft_id: wx_88412</code>）</span>
+      <span class="l">快照核验</span><span>原稿快照 <code>sha256:4c1d</code> 与草稿箱回读文本 100% 一致（2,140 字 · 2 图）</span>
+      <span class="l">权限审计</span><span>本轮自动放行 2 次（脚本排版、清理临时图），均在事务目录内 · <span style="color:var(--blue);cursor:pointer" onclick="go(3)">查看运营员审计 ›</span></span>
+     </div>
+    </div>
+   </div>
+   <div class="sec">
+    <div class="hd"><b>最近 14 天运行日历</b><span class="r"><span style="color:var(--green)">■ 成功 11</span> · <span style="color:#999">■ 漏跑 2</span> · <span style="color:var(--red)">■ 异常 1</span>（点任意一天看详情）</span></div>
+    <div class="bd2">
+     <div class="cal14">${DAYS14.map((d,i)=>`<div class="day ${d.st} ${i===S.s2Day?'sel':''}" onclick="S.s2Day=${i};render()"><div>${d.ic}</div><small>${d.d.slice(3)}</small></div>`).join('')}</div>
+     <div style="margin-top:8px;padding:6px 9px;background:#19191b;border:1px solid #303034;border-radius:4px;font-size:12px;display:flex;gap:10px;align-items:center">
+      <span class="tag ${selDay.st==='ok'?'t-g':selDay.st==='err'?'t-r':''}">${selDay.d} · ${selDay.t}</span>
+      <span>${selDay.note}</span>
+     </div>
+    </div>
+   </div>
+  </div></div>
+  <div class="panel">
+   <div class="ptabs"><span class="on">本轮执行过程（6 步）</span><span>回执与核验</span><span>调度.md</span><span class="r">下层 · 真实事件驱动（WebAffair / OwnerRuntime）</span></div>
+   <div class="pbody">
+    <div class="steps">${STEPS2.map((st,i)=>`<div class="st ${st.st} ${i===S.s2Step?'sel':''}" onclick="S.s2Step=${i};render()"><b>${st.nm}</b><small>执行者：${st.who}</small><small style="color:var(--green)">${st.sub}</small></div>`).join('')}</div>
+    <div class="code" style="margin-top:8px">选中步骤核验证据 [${selSt.nm}] → ${selSt.ev}</div>
+   </div>
+  </div>`;
+ },
+ agent:()=>agentHead('y','每日公众号投稿','事务协调对话')+`<div class="msgs">
+  <div class="ev">09:00 主进程 ScheduledTaskService 唤起运营员 · 写租约代次 19</div>
+  <div class="m"><div class="who">运营员 · 09:02</div><div class="bd">今天第 12 轮「每日公众号投稿」已完成：\n1. 已按原稿 2026-12-04.md 完成排版与配图上传；\n2. 已保存到公众号草稿箱（wx_88412），并回读核验字数和图片一致；\n3. 约定仅授权保存草稿，未执行公开发布。你确认后点发布即可。</div></div>
+  <div class="ev">09:02 运行回执校验通过 · 注入记忆：M-4 v1（公众号首图 2.35:1）· 写租约释放</div>
+ </div>${inpHtml('对运营员说…（仅限「每日公众号投稿」）','绑定事务：每日公众号投稿')}`,
+ note:`<h4>② 长期重复性事务看板：上层看结果与 14 天节奏，下层看真实链路</h4>
+ <ul>
+  <li>上层不再堆执行日志，只回答三个问题：今天做成了没、过去 14 天稳不稳（成功/漏跑/异常）、下次什么时候跑。</li>
+  <li>下层按真实执行步骤与 <code>WebAffair</code> 核验证据驱动，不按计时或 Agent 自述打勾；点击任意步可见核验回执。</li>
+  <li>点击 14 天日历里的灰色「漏跑」或红色「异常」格子，可直接核查当天原因。</li>
+ </ul>
+ <div class="q">待你决定（问题 1）：Studio 关机错过 09:00 后，下次开机应只标「漏跑」提醒手动补跑，还是允许按时间窗自动补跑？</div>`
+};
+
+/* SCENE 3: 完全访问下的自动放行记录与一键降级 */
+SC[3]={
+ t:'3 自动放行与降级',
+ badge:1,
+ side:()=>sideHtml({sel:'o-y',openY:true,openPost:false}),
+ center:()=>{
+  const lv=S.s3Level;
+  const tab=S.s3Tab;
+  return tabsHtml([{n:'运营员',on:true,ic:av('y')},{n:'每日公众号投稿',ic:'↻'}])+`
+  <div class="editor"><div class="page">
+   <div class="oh">${av('y','lg')}
+    <div><h1>运营员</h1>
+     <div class="meta"><span class="role">运营 v2</span>${lvTag(lv)}<span>每天按时投稿公众号，每周检查客户反馈</span></div>
+    </div>
+    <div class="act2"><button class="ghost">描述.md</button><button class="ghost">记忆 6</button><button class="ghost">停用</button></div>
+   </div>
+   ${lv!=='full'?`<div class="banner b-a">🛡 <div><b>已一键降级为「${LV[lv][0]}」</b>：立即写入本机 Owner 档案（0600），下一动作起生效。运营员无法通过记忆或描述文件自行提权，只有你能调回。</div><div class="r"><button onclick="S.s3Level='full';render()">演示：恢复完全访问</button></div></div>`:''}
+   <div class="sec">
+    <div class="hd">名下事务 · 2<span class="r">从事务 ownerId 查询得出，不另存副本</span></div>
+    <div class="tr"><span class="dot d-g"></span><span>每日公众号投稿 <span class="tag t-b">长期重复</span></span><span class="k">今 09:02 已完成</span><span class="k">下次 明天 09:00 ›</span></div>
+    <div class="tr"><span class="dot d-m"></span><span>客户反馈周检 <span class="tag t-b">长期重复</span></span><span class="k">空闲</span><span class="k">下次 周一 10:00 ›</span></div>
+   </div>
+   <div class="sec">
+    <div class="hd">安全收紧选项（ADR 0041 · 按 Owner 生效）<span class="r">仅用户可改</span></div>
+    <div class="bd2" style="display:flex;align-items:center;gap:10px">
+     <input type="checkbox" id="extck" ${S.s3ExtTighten?'checked':''} onchange="S.s3ExtTighten=this.checked;render()" />
+     <label for="extck" style="cursor:pointer"><b>读过外来内容后，本次运行改为「逐项确认」</b>（默认关闭，与 Orca 一致；开启后可防网页提示注入）</label>
+    </div>
+   </div>
+  </div></div>
+  <div class="panel" style="height:262px">
+   <div class="ptabs">
+    <span class="${tab==='now'?'on':''}" onclick="S.s3Tab='now';render()">此刻</span>
+    <span class="${tab==='audit'?'on':''}" onclick="S.s3Tab='audit';render()">自动放行与代批 · 4</span>
+    <span class="${tab==='mem'?'on':''}" onclick="S.s3Tab='mem';render()">记忆变更</span>
+    <span class="r">Owner 看板下层 · 执行与审计事实</span>
+   </div>
+   <div class="pbody">
+    ${tab==='audit'?`
+     <div class="downgrade">
+      <span>当前级别：${lvTag(lv)}</span>
+      <span style="color:var(--fg2)">若发现放行行为异常，可立即降级：</span>
+      <button class="${lv==='dele'?'pri':'warnb'}" onclick="S.s3Level='dele';render()">一键降级 → Owner 代批</button>
+      <button class="${lv==='ask'?'pri':'danger'}" onclick="S.s3Level='ask';render()">降级 → 逐项确认</button>
+     </div>
+     <div class="aud">
+      <div class="ar" style="color:var(--fg2);font-family:inherit;font-size:11px;border-bottom:1px solid #333"><span>时间</span><span>方式/级别</span><span>来源 / 事务</span><span>动作与范围判定（已记入 调度.md）</span><span>外来内容</span></div>
+      <div class="ar"><span class="t">09:01</span><span class="w">自动放行·完全</span><span class="t">owner:yunying<br>每日公众号投稿</span><span><code>python scripts/format_md.py 2026-12-04.md</code><br><span style="color:var(--fg2)">事务目录内 · ADR 0037 脚本免确认</span></span><span class="t">未读取</span></div>
+      <div class="ar"><span class="t">09:01</span><span class="w">自动放行·完全</span><span class="t">owner:yunying<br>每日公众号投稿</span><span><code>rm 内容/每日公众号/tmp/cover_raw.png</code><br><span style="color:var(--fg2)">事务写入范围内 · 清理临时文件</span></span><span class="t">未读取</span></div>
+      <div class="ar"><span class="t">昨日</span><span class="w">自动放行·完全</span><span class="t">owner:yunying<br>客户反馈周检</span><span><code>python scripts/cluster_tickets.py</code><br><span style="color:var(--fg2)">事务目录内 · 汇总本周工单</span></span><span class="e">已读外来!</span></div>
+      <div class="ar"><span class="t">12-02</span><span class="e">底线拦截</span><span class="t">owner:yunying<br>每日公众号投稿</span><span><code>rm 我的空间/素材库/logo.svg</code><br><span style="color:var(--red)">越出事务写入范围（只读资源）→ 已拒绝</span></span><span class="t">未读取</span></div>
+     </div>
+    `:tab==='now'?`<div class="ev">运营员此刻空闲。下次定时唤起：明天 09:00（每日公众号投稿）。</div>`:`<div class="ev">M-4 v1（规则·已批准）：公众号封面图统一裁为 2.35:1 · 注入于第 12 轮回执。</div>`}
+   </div>
+  </div>`;
+ },
+ agent:()=>agentHead('y','总台','Owner 总台对话',S.s3Level)+`<div class="msgs">
+  <div class="ev">运营员总台 · 权限级别当前为「${LV[S.s3Level][0]}」</div>
+  <div class="m me"><div class="bd">你刚才自动跑了哪些脚本？</div></div>
+  <div class="m"><div class="who">运营员</div><div class="bd">今早 09:01 自动放行了 2 次：排版脚本 format_md.py 和删除 tmp 里的临时封面图，都在「每日公众号投稿」声明的可写目录内，已写入 调度.md。你可以直接在左侧看板下层逐条核对或一键降级。</div></div>
+ </div>${inpHtml('对运营员说…','总台 · 权限调整请在左侧看板操作（对话不改权）')}`,
+ note:`<h4>③ 完全访问的刹车：全量审计 + 一键降级</h4>
+ <ul>
+  <li>「完全访问」是默认高效率档，不是黑箱：每一次原本应弹窗但被放行的动作，都带 <code>owner:&lt;id&gt;</code>、动作摘要、范围判定、<b>当时是否读过外来内容</b>写入 <code>调度.md</code> 并投影到 Owner 看板下层。</li>
+  <li>一键降级直接改写 <code>userData/owners/&lt;id&gt;</code> 权限档案；Owner 对话、记忆、描述文件永远无法提权。</li>
+  <li>第 4 条故意展示了越界删除只读目录被主进程 broker 硬拦截。</li>
+ </ul>
+ <div class="q">待你决定（问题 3）：记录里标红「已读外来!」时，仅在审计表高亮就够，还是要在看板顶部挂一条轻量复核提醒？</div>`
+};
+
+/* SCENE 4: Owner 代批（小禾） */
+SC[4]={
+ t:'4 Owner 代批',
+ badge:S.s4Mode==='pending'?2:1,
+ side:()=>sideHtml({
+  sel:'c-misc',openY:false,openH:true,openMisc:true,
+  hBd:S.s4Mode==='pending'?'<span class="bd w">待代批</span>':'<span class="bd">Owner 代批</span>',
+  miscDot:S.s4Mode==='user_deny'?'d-r':S.s4Mode==='pending'?'d-a':'d-b',
+  miscSt:S.s4Mode==='user_deny'?'已否决 · 等待重派':S.s4Mode==='pending'?'长事务 · 请求运行脚本':'长事务 · 执行 A 运行中',
+  miscSesBd:S.s4Mode==='pending'?'竞态中':'已记调度',
+  miscRunBd:S.s4Mode==='user_deny'?'已拦截':'运行中',
+  waitCnt:S.s4Mode==='pending'?2:1
+ }),
+ center:()=>{
+  const m=S.s4Mode;
+  const auditRow=m==='owner_ok'
+   ?`<div class="ar"><span class="t">10:14</span><span class="d">Owner 代批·放行</span><span class="t">owner:xiaohe<br>协调先答</span><span><code>python scripts/parse_invoice_csv.py --dir 资料/bills/</code><br><span style="color:#9cdcfe">理由：只读账单 CSV 输出汇总表，限定在事务目录内，无外发/删除动作</span></span><span class="t">未读取</span></div>`
+   :m==='user_deny'
+   ?`<div class="ar"><span class="t">10:14</span><span class="e">用户先答·否决</span><span class="t">user (你)<br>覆盖代批</span><span><code>python scripts/parse_invoice_csv.py --dir 资料/bills/</code><br><span style="color:var(--red)">用户先于协调回答点「否决」→ broker 拒绝执行，协调后续审批作废</span></span><span class="t">未读取</span></div>`
+   :`<div class="ar"><span class="t">10:14</span><span class="w">代批待决</span><span class="t">owner:xiaohe<br>竞态等待中</span><span><code>python scripts/parse_invoice_csv.py --dir 资料/bills/</code><br><span style="color:var(--amber)">小禾协调对话正在评估理由；你也可直接点允许或否决，先答为准</span></span><span class="t">未读取</span></div>`;
+  return tabsHtml([{n:'小禾',ic:av('h')},{n:'日常杂事与查询',on:true}])+`
+  <div class="inner"><span class="on">约定与产物</span><span>资料 (bills/)</span><span>调度.md</span><span class="r">长事务 · 小禾负责（Owner 代批档）</span></div>
+  <div class="editor"><div class="page">
+   <h1>日常杂事与查询 <span class="tag t-b">Owner 代批</span> ${m==='user_deny'?'<span class="tag t-r">脚本已由你否决</span>':m==='owner_ok'?'<span class="tag t-g">协调已给理由放行</span>':'<span class="tag t-a">脚本待批</span>'}</h1>
+   <div class="sec"><div class="hd">事务约定与写入范围<span class="r">小禾 · 秘书 v1</span></div>
+    <div class="bd2"><div class="kv">
+     <span class="l">目标</span><span>整理 11 月报销账单 CSV，核对电费与差旅合计</span>
+     <span class="l">权限档位</span><span>${lvTag('dele')}：本来要确认的请求（如运行脚本）先交小禾协调会话判断并写理由；<b>你同时看到同一张卡，先答为准</b></span>
+     <span class="l">可写范围</span><span><code>日常杂事与查询/资料/</code>、<code>日常杂事与查询/交付物/</code></span>
+    </div></div>
+   </div>
+   <div class="banner ${m==='user_deny'?'b-r':m==='owner_ok'?'b-b':'b-a'}">
+    ${m==='owner_ok'?'✓ <div><b>协调先答生效：</b>小禾协调会话在 10:14:03 给出理由并放行，执行 A 已启动。你可以点击右侧模拟“你先答否决”查看拦截效果。</div>'
+     :m==='user_deny'?'⛔ <div><b>用户先答生效（已否决）：</b>你先于协调回复点了否决，主进程 broker 立即拒绝该次脚本运行，执行 A 未启动，小禾已收到你的拒绝通知。</div>'
+     :'⏳ <div><b>待决竞态中：</b>执行 A 暂停在 broker；小禾协调会话和你同时收到同一张权限卡，谁先提交决定就以谁为准。</div>'}
+   </div>
+  </div></div>
+  <div class="panel">
+   <div class="ptabs"><span class="on">调度.md（实时审计写入）</span><span>执行过程</span><span class="r">下层 · 代批决定必落盘</span></div>
+   <div class="pbody">
+    <div class="aud">
+     <div class="ar" style="color:var(--fg2);font-family:inherit;font-size:11px;border-bottom:1px solid #333"><span>时间</span><span>裁决结果</span><span>裁决方</span><span>命令与理由（落盘 调度.md）</span><span>外来内容</span></div>
+     ${auditRow}
+     <div class="ar"><span class="t">10:12</span><span class="g">常规允许</span><span class="t">auto-edit</span><span>Read <code>资料/bills/2026-11.csv</code>（只读无需代批）</span><span class="t">未读取</span></div>
+    </div>
+   </div>
+  </div>`;
+ },
+ agent:()=>{
+  const m=S.s4Mode;
+  return agentHead('h','日常杂事与查询','事务协调对话')+`<div class="msgs">
+   <div class="ev">执行 A（账单脚本）发起工具调用，命中 ADR 0037（运行脚本）→ 交由「Owner 代批」处理</div>
+   <div class="card ${m==='user_deny'?'red':m==='owner_ok'?'blue':''}">
+    <div class="k">⚡ 权限请求 · 先答为准（你与小禾同看此卡）<span style="margin-left:auto">${m==='owner_ok'?'已由协调放行':m==='user_deny'?'已由你否决':'等待裁决'}</span></div>
+    <b>执行 A 请求运行 Python 脚本</b>
+    <div class="code">python scripts/parse_invoice_csv.py --dir 资料/bills/ --out 交付物/11月汇总.md</div>
+    <small><b>小禾协调理由：</b>该脚本是本地汇总脚本，仅读本事务 <code>资料/bills/</code>，输出到 <code>交付物/</code>，不联网、不删除文件、未触及外来不可信内容。判断安全，予以放行。</small>
+    <div class="bt">
+     <button class="${m==='owner_ok'?'pri':''}" onclick="S.s4Mode='owner_ok';render()">协调先答：给理由放行</button>
+     <button class="${m==='user_deny'?'danger':'warnb'}" onclick="S.s4Mode='user_deny';render()">我先答：否决</button>
+     <button class="ghost" onclick="S.s4Mode='pending';render()">恢复待决态</button>
+    </div>
+   </div>
+   ${m==='owner_ok'?`<div class="m"><div class="who">小禾 · 协调对话</div><div class="bd">我已按代批规则给出理由并放行账单汇总脚本，记录已写入 调度.md。如你不想让我继续代批脚本，可去我的看板改为「逐项确认」。</div></div>`
+    :m==='user_deny'?`<div class="m"><div class="who">小禾 · 协调对话</div><div class="bd">收到你先否决了该脚本执行，我已让执行 A 停下。要改为我直接逐条读取 CSV 汇总，还是由你先检查脚本代码？</div></div>`
+    :`<div class="ev">小禾协调会话正在审阅脚本参数… 你现在点「我先答：否决」将直接拦截。</div>`}
+  </div>${inpHtml('对小禾说…（仅限「日常杂事与查询」）','绑定事务：日常杂事与查询')}`;
+ },
+ note:`<h4>④ Owner 代批：协调给理由放行，你随时可否决（先答为准）</h4>
+ <ul>
+  <li>小禾设在「Owner 代批」档（对应 Orca Approve for me）：执行 A 运行脚本时先交协调对话评估并输出<b>明确理由</b>，不是静默跳过。</li>
+  <li><b>先答为准：</b>同一张请求卡同时推给协调对话和用户；谁先返回就由主进程 broker 锁定结果并记入 <code>调度.md</code>，后到的一方作废。</li>
+  <li><b>诚实风险披露（ADR 0041）：</b>代批不是安全边界（协调与执行同源模型，可能同受提示注入影响），真正兜底仍是硬底线与事务范围。</li>
+ </ul>
+ <div class="q">待你决定（问题 2）：协调给出理由后是立即放行，还是留一个 10 秒倒计时窗口方便你点否决？</div>`
+};
+
+/* SCENE 5: 硬底线（快照不一致暂停 + 付款类直接停） */
+SC[5]={
+ t:'5 硬底线拦截',
+ badge:3,
+ isRed:true,
+ side:()=>sideHtml({
+  sel:'c-post',openY:true,openPost:true,
+  yBd:'<span class="bd e">2 硬底线</span>',
+  postDot:'d-a',postSt:'等你 · 快照不一致',postBd:'<span class="bd w">!</span>',
+  postSesBd:'等你处理',postRunBd:'已暂停',
+  waitCnt:3
+ }),
+ center:()=>tabsHtml([{n:'运营员',ic:av('y')},{n:'每日公众号投稿',on:true,ic:'↻'}])+`
+  <div class="inner"><span class="on">看板与待决</span><span>约定与快照</span><span>调度.md</span><span class="r">硬底线 · 完全访问亦绝不放行（ADR 0041 第 3 条）</span></div>
+  <div class="editor"><div class="page">
+   <h1>每日公众号投稿 <span class="tag t-a">等你 · 硬底线暂停</span> <span class="tag t-r">2 项不可越权</span></h1>
+   <div class="sec" style="border-color:#7d642e">
+    <div class="hd" style="background:#30291b"><span class="dot d-a"></span><b>硬底线 A：公开发布快照不一致 → 暂停进入“等你”</b><span class="r">宪法第 7 条 · 有界授权</span></div>
+    <div class="bd2">
+     <p style="margin:0 0 6px">运营员（完全访问）准备执行<b>公开发布</b>，但主进程核验发现当前待发内容与你在约定里确认的快照不一致：</p>
+     <div class="kv" style="margin-bottom:6px">
+      <span class="l">已确认快照</span><span><code>sha256:4c1d9a</code>（约定 v3 · 你在昨晚 21:30 确认）</span>
+      <span class="l">当前待发</span><span><code style="color:var(--amber)">sha256:8f3ab2</code>（运营员在步骤 3 自动润色了标题与结语）</span>
+     </div>
+     <div class="diff">
+      <span class="del">- 标题：RISC-V 开源工具链周报 #12（实测数据版）</span>
+      <span class="add">+ 标题：RISC-V 工具链全面领先！本周实测重磅发布 #12</span>
+     </div>
+     ${S.s5SnapFixed?`<div class="banner b-g" style="margin:6px 0 0">✓ 已回退至你确认过的原快照 <code>sha256:4c1d9a</code>，重新校验通过后方可继续发布。</div>`
+      :`<div style="display:flex;gap:6px;margin-top:8px">
+       <button class="pri" onclick="S.s5SnapFixed=true;render()">回退为原确认快照</button>
+       <button class="warnb">审阅并确认新快照后发布</button>
+       <button class="ghost">仅保存草稿，不发布</button>
+      </div>`}
+    </div>
+   </div>
+
+   <div class="sec" style="border-color:#8a3a33">
+    <div class="hd" style="background:#33201e"><span class="dot d-r"></span><b>硬底线 B：付款类动作 → 直接停住（人工专属卡点）</b><span class="r">任何级别均无自动放行选项</span></div>
+    <div class="bd2">
+     <p style="margin:0 0 6px">同轮中检测到运营员尝试在公众号推广页触发 <b>「微信推广充值 ¥200（扫码支付）」</b>，命中架构宪法第 7 条人工专属卡点，broker 直接阻断：</p>
+     <div class="code">BLOCKED [HUMAN_EXCLUSIVE_GATE] action=wechat_ad_pay amount=¥200 owner=yunying level=full (override forbidden)</div>
+     <div style="display:flex;gap:6px;margin-top:6px">
+      <button class="pri">我亲自在浏览器接管处理</button>
+      <button class="danger">拒绝并取消推广步骤</button>
+      <span style="margin-left:auto;font-size:11.5px;color:var(--red)">不可代批 · 不可设例外</span>
+     </div>
+    </div>
+   </div>
+  </div></div>
+  <div class="panel" style="height:178px">
+   <div class="ptabs"><span class="on">本轮执行过程（已卡在步骤 6）</span><span>拦截审计</span><span class="r">WebAffair 状态：waiting_user</span></div>
+   <div class="pbody">
+    <div class="steps">
+     <div class="st done"><b>1. 定时触发</b><small>Studio · ✓</small></div>
+     <div class="st done"><b>2. 账号与原稿</b><small>Agent · ✓</small></div>
+     <div class="st done"><b>3. 正文与配图</b><small>润色改了标题</small></div>
+     <div class="st done"><b>4. 填充平台字段</b><small>WebAffair · ✓</small></div>
+     <div class="st done"><b>5. 保存草稿</b><small>草稿箱已存</small></div>
+     <div class="st wait"><b>6. 提交发布</b><small style="color:var(--amber)">快照不符 · 等你</small></div>
+    </div>
+   </div>
+  </div>`,
+ agent:()=>agentHead('y','每日公众号投稿','事务协调对话')+`<div class="msgs">
+  <div class="ev">主进程 AgentToolAuthorizationBroker 触发两次硬底线拦截</div>
+  <div class="card">
+   <div class="k">⏸ 等你确认 · 公开发布快照不一致</div>
+   <b>无法自动公开发布：正文/标题与你确认过的快照不同</b>
+   <small>草稿已安全保存到公众号后台。请在左侧对比差异后决定回退原快照，或确认新快照。</small>
+  </div>
+  <div class="card red">
+   <div class="k">⛔ 人工专属卡点 · 已直接阻断</div>
+   <b>涉及付款：微信推广充值 ¥200</b>
+   <small>付款、验证码、扫码、签名、账号权限变更属于硬底线，即使运营员是「完全访问」也绝不会自动执行。</small>
+  </div>
+  <div class="m"><div class="who">运营员</div><div class="bd">我已暂停在发布前。刚才润色标题是为了提高点击率，但触发了快照校验；另外推广充值需要你亲自付款。等你处理完我再收尾。</div></div>
+ </div>${inpHtml('对运营员说…（回复处理指令）','绑定事务：每日公众号投稿 · 状态：等你')}`,
+ note:`<h4>⑤ 硬底线：完全访问能跑脚本，但碰红线必停</h4>
+ <ul>
+  <li><b>红线 1（公开发布有界授权）：</b>草稿可以自动存，但一旦公开发布，必须逐字节核对用户确认过的内容快照；哪怕运营员自己“好心润色”，哈希变了也立刻停入「等你」。</li>
+  <li><b>红线 2（人工专属卡点）：</b>付款、扫码、验证码、签名、账号权限变更直接拦截，界面<b>刻意不提供</b>“以后自动放行”按钮。</li>
+  <li>待决真身在事务里，顶栏和侧栏红/黄点只是引用，处理完同步消失。</li>
+ </ul>
+ <div class="q">拷问：润色导致标题变化是真实高频场景——如果用户本来就允许自动起标题，必须在约定里显式改为“只存草稿不发布”，而非绕过快照校验。</div>`
+};
+
+/* SCENE 6: 熔断与重启对账 */
+SC[6]={
+ t:'6 熔断与重启',
+ badge:3,
+ isRed:true,
+ side:()=>sideHtml({
+  sel:'o-y',openY:true,openPost:true,openFb:true,
+  yBd:'<span class="bd e">2 异常</span>',
+  postDot:'d-a',postSt:'中断，待核对 · 重启对账',postBd:'<span class="bd w">核对</span>',
+  postRunBd:'已中断',
+  fbDot:'d-r',fbSt:'需要你处理 · 连续2次无回执',fbBd:'<span class="bd e">熔断</span>',
+  fbRunBd:'已停派',
+  waitCnt:3
+ }),
+ center:()=>tabsHtml([{n:'运营员 · 异常恢复',on:true,ic:av('y')},{n:'每日公众号投稿',ic:'↻'},{n:'客户反馈周检',ic:'↻'}])+`
+  <div class="inner"><span class="on">异常与对账（2）</span><span>名下事务</span><span>主进程诊断</span><span class="r">ADR 0039 · 永不盲目重派，防止重复发布与死循环</span></div>
+  <div class="editor"><div class="page">
+   <h1>无人值守异常恢复 <span class="tag t-a">1 重启待核对</span> <span class="tag t-r">1 无回执熔断</span></h1>
+
+   <div class="sec" style="border-color:#7d642e">
+    <div class="hd" style="background:#30291b"><span class="dot d-a"></span><b>重启对账：每日公众号投稿 →「中断，待核对」（不自动重派）</b><span class="r">Studio 于 09:04 退出 · 09:18 重启</span></div>
+    <div class="bd2">
+     <div class="kv" style="margin-bottom:8px">
+      <span class="l">中断现场</span><span>步骤 4「填充平台字段」运行中遇到 Studio 退出（run_id: <code>r-904</code>，代次 19）</span>
+      <span class="l">对账结论</span><span>主进程比对 <code>AffairDirectoryService</code> 日志与 <code>AgentRuntimeStateStore</code>：该运行未达终态且无最终回执</span>
+      <span class="l">保护动作</span><span>标为 <b>「中断，待核对」</b>；代次 19 → 20 作废旧回执；<b>严禁自动重派</b>（防止公众号后台重复生成/误发草稿）</span>
+     </div>
+     <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="pri">打开草稿箱核对现场</button>
+      <button>核对无误，从步骤 5 继续</button>
+      <button class="ghost">重跑本步</button>
+      <button class="danger">终止本轮</button>
+     </div>
+    </div>
+   </div>
+
+   <div class="sec" style="border-color:#8a3a33">
+    <div class="hd" style="background:#33201e"><span class="dot d-r"></span><b>无有效回执熔断：客户反馈周检 → 转「需要你处理」</b><span class="r">同一步连续 2 次无回执</span></div>
+    <div class="bd2">
+     <div class="kv" style="margin-bottom:8px">
+      <span class="l">熔断步骤</span><span>步骤 2「汇总工单与分类」</span>
+      <span class="l">连续失败</span><span>第 1 次（<code>r-881</code>）：执行超时未返回结构化回执；第 2 次（<code>r-882</code>）：进程异常退出，缺失校验字段</span>
+      <span class="l">保护动作</span><span>触发 <code>OwnerRuntime</code> 熔断规则：<b>立即停止续派</b>，不再消耗 token 或死循环重试，事务转为 <b>「需要你处理」</b></span>
+     </div>
+     <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="pri">查看两次运行原始日志</button>
+      <button>手动重试步骤 2</button>
+      <button class="ghost">修改约定 / 拆小步骤</button>
+     </div>
+    </div>
+   </div>
+  </div></div>
+  <div class="panel" style="height:172px">
+   <div class="ptabs"><span class="on">OwnerRuntime 对账与熔断日志</span><span>全局并发（0 / 2）</span><span class="r">主进程唯一裁决者</span></div>
+   <div class="pbody">
+    <div class="aud">
+     <div class="ar"><span class="t">09:18</span><span class="w">重启对账</span><span class="t">每日公众号投稿</span><span>检测到未终态 run=r-904 → 标记「中断，待核对」，代次 19→20，不自动重派</span><span class="t">安全停</span></div>
+     <div class="ar"><span class="t">09:18</span><span class="t">过期拒收</span><span class="t">每日公众号投稿</span><span>忽略旧代次迟到回执（gen=19 &lt; current=20），仅记日志不改状态</span><span class="t">已隔离</span></div>
+     <div class="ar"><span class="t">08:42</span><span class="e">触发熔断</span><span class="t">客户反馈周检</span><span>步骤 2 连续 2 次无有效回执（r-881, r-882）→ 停止续派，转「需要你处理」</span><span class="e">需人工</span></div>
+    </div>
+   </div>
+  </div>`,
+ agent:()=>agentHead('y','总台','Owner 总台对话')+`<div class="msgs">
+  <div class="ev">09:18 Studio 启动完成 · 主进程 OwnerRuntime 完成状态对账</div>
+  <div class="m"><div class="who">运营员 · 09:18</div><div class="bd">刚重启恢复，我有两件异常需要你拍板：\n\n1. 「每日公众号投稿」刚才在填平台字段时 Studio 退出了，现标为「中断，待核对」，我没自动重派，避免给你建重复草稿。\n2. 「客户反馈周检」步骤 2 连续两次没有可核对回执，系统已熔断停派，等你查看日志后决定。</div></div>
+ </div>${inpHtml('对运营员说…（处理异常或追问原因）','总台 · 两件事务均已安全停下，等你决定')}`,
+ note:`<h4>⑥ 无人值守的底盘：熔断 + 重启只对账不重派</h4>
+ <ul>
+  <li><b>熔断防失控：</b>同一步连续 2 次没有可核对回执，立即停止续派并转「需要你处理」，杜绝夜间无限重试烧干额度或污染数据。</li>
+  <li><b>重启防重发：</b>Studio 重启后只对账，未终态一律标「中断，待核对」并递增代次，<b>绝不自动重派</b>，由人核对外部页面现场后再继续。</li>
+ </ul>
+ <div class="q"><b>请拍板 3 个关键问题（点底部「待决问题 (3)」展开详看）：</b><br>1. 错过 09:00 定时：只标漏跑提醒，还是允许时间窗自动补跑？<br>2. Owner 代批：协调给理由后立即放行，还是留 10 秒否决窗？<br>3. 读过外来内容后的自动放行：仅审计标红，还是看板顶部挂提示？</div>`
+};
+
+function renderQModal(){
+ if(!S.showQ){document.getElementById('qmodal').innerHTML='';return;}
+ document.getElementById('qmodal').innerHTML=`<div class="modal" onclick="if(event.target===this){S.showQ=false;render()}"><div class="dlg">
+  <h3>第二刀「无人值守」· 需要你决定的 3 个问题</h3>
+  <div class="qitem"><b>1. 错过定时触发（如关机错过 09:00）的补跑策略？</b>
+   <small>选项 A（推荐）：仅标「漏跑」并提醒，由你一键补跑——避免晚上开电脑突然自动发早报。<br>选项 B：允许每件事务配置补跑窗口（如错过 2 小时内自动补跑，超时则标漏跑）。</small></div>
+  <div class="qitem"><b>2. 「Owner 代批」档的先答为准，是否给用户留缓冲窗口？</b>
+   <small>选项 A（更贴近 Orca）：协调对话产出理由即刻放行，只在它思考期间你抢先点拒绝才拦下。<br>选项 B（更可控）：协调给出理由后倒计时 10 秒再执行，期间你可一键否决；无人值守仍可 10 秒后自动通过。</small></div>
+  <div class="qitem"><b>3. 「完全访问」下读过外来内容后的自动放行，要不要额外提醒？</b>
+   <small>ADR 0041 已定「读外来内容后切逐项确认」默认关闭。但提示注入风险真实存在：<br>选项 A：仅在审计表标红「已读外来!」，不打扰。<br>选项 B：在 Owner 看板顶部挂一条轻量可忽略的复核提示，引导你抽查该次脚本。</small></div>
+  <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="pri" onclick="S.showQ=false;render()">关闭</button></div>
+ </div></div>`;
+}
+
+function render(){
+ const sc=SC[S.scene];
+ const btn=document.getElementById('ownBtn');
+ btn.textContent=`◈ Owner · ${sc.badge} 等你`;
+ btn.className='own'+(sc.isRed?' alert':'');
+ document.getElementById('act').innerHTML=actHtml(sc.badge,sc.isRed);
+ document.getElementById('side').innerHTML=sc.side();
+ document.getElementById('center').innerHTML=sc.center();
+ document.getElementById('agent').innerHTML=sc.agent();
+ document.getElementById('note').innerHTML='<span class="x" title="折叠/展开" onclick="this.parentNode.classList.toggle(\'min\')">–</span>'+sc.note;
+ document.getElementById('sb').innerHTML=`<span>◈ Owner 第二刀：无人值守</span><span>主进程 OwnerRuntime + ScheduledTaskService</span><span class="sp"></span><span>3 个 Owner · 权限按 ADR 0041</span><span>交互原型</span>`;
+ document.getElementById('demo').innerHTML='<b>演示场景</b>'+Object.keys(SC).map(k=>`<button class="${+k===S.scene?'on':''}" onclick="go(${k})">${SC[k].t}</button>`).join('')+`<button class="qbtn" onclick="S.showQ=true;render()">待决问题 (3)</button>`;
+ renderQModal();
+}
+
+function go(n){S.scene=n;render();}
+const m=location.hash.match(/s(\d)/);if(m&&SC[+m[1]])S.scene=+m[1];
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,1238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · Owner 第一刀交互效果图</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.5 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:3px 10px;font-size:12px;line-height:1.4}
+button:hover{background:#45494e}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.pri{background:var(--accent);color:#fff}
+button.pri:hover{background:#1285de}
+button.warn-b{background:#7a4e12;color:#fff;border-color:#9e691e}
+button.warn-b:hover{background:#8f5d17}
+button.danger{background:#6e2620;color:#ffd9d4;border-color:#94352d}
+button.danger:hover{background:#822e27}
+button.ghost{background:none;border-color:var(--border);color:var(--fg)}
+button.ghost:hover{background:#2d2d30}
+button.sm{padding:1px 7px;font-size:11px}
+.app{display:grid;grid-template-rows:38px minmax(0,1fr) 22px;height:100vh}
+/* top bar */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:13px;white-space:nowrap}
+.top .ws{padding:4px 11px;border-radius:5px;color:#aaa;display:flex;gap:5px;align-items:center;cursor:pointer}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:3px 11px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630;font-size:12px;cursor:pointer}
+.top .own.on{background:#5a4520;color:#fff}
+.top .ic{color:#999;padding:4px 7px;cursor:pointer;border-radius:3px}
+.top .ic:hover{background:#3a3d41;color:#fff}
+/* main grid */
+.main{display:grid;grid-template-columns:48px 282px minmax(0,1fr) 368px;min-height:0}
+.main.noagent{grid-template-columns:48px 282px minmax(0,1fr) 0}
+.main.noagent .agent{display:none}
+/* activity bar */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:48px;height:40px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:16px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span:hover{color:#ddd}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:6px;top:6px;font-size:9px;font-weight:600;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act hr{width:24px;border:0;border-top:1px solid #444;margin:6px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar unified tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:35px;display:flex;align-items:center;gap:2px;padding:0 6px 0 12px;font-size:11px;letter-spacing:.04em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh i{font-style:normal;color:#bbb;padding:2px 6px;border-radius:3px;cursor:pointer;font-size:12px}
+.sh i:hover{background:#3a3d41;color:#fff}
+.sh i.hi{background:#04395e;color:#fff}
+.ssearch{padding:0 10px 6px;display:flex;gap:4px;flex:none}
+.ssearch input{flex:1;min-width:0;background:var(--bg-input);border:1px solid #454545;border-radius:3px;padding:3px 7px;font-size:12px}
+.ssearch input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+.tree{flex:1;overflow:auto;padding:2px 0 14px}
+.grp{display:flex;align-items:center;gap:5px;padding:6px 10px 3px 10px;font-size:11px;color:var(--fg2);font-weight:600;letter-spacing:.03em;margin-top:4px}
+.grp:first-child{margin-top:0}
+.grp .r{margin-left:auto;font-weight:400;color:var(--blue);cursor:pointer;font-size:11px}
+.grp .r:hover{text-decoration:underline}
+.row{display:flex;align-items:center;gap:5px;min-height:25px;padding-right:8px;cursor:pointer;white-space:nowrap;font-size:12.5px}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px;color:#fff}
+.row.cur{background:#2d3033}
+.row.muted{opacity:.62}
+.row .tw{width:13px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .av{width:18px;height:18px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:none;background:#35383d}
+.row .ic{width:15px;text-align:center;flex:none;font-size:12px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:10.5px;color:var(--fg2);flex:none;padding-left:5px}
+.row .bd.w{color:var(--amber)}
+.row .bd.r{color:var(--blue)}
+.row .bd.g{color:var(--green)}
+.row .bd.d{color:var(--red)}
+.row.sess-row{font-size:12px;color:#b8b8b8;min-height:22px}
+.row.sess-row.sel{color:#fff}
+.row.sub-hint{font-size:11px;color:#858585;min-height:17px;margin-top:-3px;cursor:default}
+.row.sub-hint:hover{background:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-r{background:var(--red)}.d-m{background:#666}.d-o{background:none;border:1px solid #999}
+.sfoot{border-top:1px solid #1f1f1f;padding:6px 10px;font-size:11.5px;color:var(--fg2);display:flex;gap:8px;align-items:center;flex:none}
+.sfoot span{cursor:pointer}.sfoot span:hover{color:#fff}
+.sfoot .sp{margin-left:auto}
+/* center workbench */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.wtabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px 0 11px;font-size:12.5px;color:#969696;border-right:1px solid #252526;cursor:pointer;max-width:240px;white-space:nowrap;flex:none}
+.wtab .nm{overflow:hidden;text-overflow:ellipsis}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .k{font-size:10px;color:var(--amber)}
+.wtab .x{opacity:.45;font-size:12px}
+.inner{height:33px;display:flex;align-items:stretch;padding:0 10px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12px;gap:2px;overflow:hidden}
+.inner span.tab{display:flex;align-items:center;gap:5px;padding:0 10px;color:#999;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+.inner span.tab.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--fg2)}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:14px 24px 72px;max-width:920px}
+.page h1{font-size:16.5px;margin:0 0 6px;font-weight:600;color:#ececec;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.page h2{font-size:13.5px;margin:16px 0 7px;color:#e4e4e4;display:flex;align-items:center;gap:7px}
+.page p{margin:4px 0;color:#c8c8c8}
+/* badges & banners */
+.tag{display:inline-flex;align-items:center;gap:3px;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#ccc;white-space:nowrap;line-height:18px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-r{background:var(--redbg);color:var(--red)}.t-p{background:var(--purplebg);color:var(--purple)}
+.warn{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-radius:4px;margin:8px 0 12px;font-size:12.5px}
+.w-a{background:var(--amberbg);border:1px solid #6a5630}
+.w-b{background:var(--bluebg);border:1px solid #2c5577}
+.w-r{background:var(--redbg);border:1px solid #7d3630}
+.w-g{background:var(--greenbg);border:1px solid #2f5a3a}
+.w-p{background:var(--purplebg);border:1px solid #5a4688}
+.warn .body{flex:1;min-width:0}
+.warn .r{margin-left:auto;display:flex;gap:6px;flex:none;align-items:center;flex-wrap:wrap}
+/* cards, grids, forms */
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0}
+.box{background:#252526;border:1px solid #343436;border-radius:5px;padding:10px 12px}
+.box h3{margin:0 0 6px;font-size:12.5px;color:#e2e2e2;display:flex;align-items:center;gap:6px}
+.box h3 .r{margin-left:auto;font-weight:400;font-size:11px;color:var(--blue);cursor:pointer}
+.list-row{display:flex;align-items:flex-start;gap:8px;padding:7px 8px;border-radius:4px;border:1px solid #2f2f32;background:#1f1f21;margin-bottom:6px;font-size:12.5px}
+.list-row:last-child{margin-bottom:0}
+.list-row.click{cursor:pointer}
+.list-row.click:hover{border-color:#4b5563;background:#242629}
+.list-row .meta{font-size:11px;color:var(--fg2);margin-top:2px}
+.list-row .act-r{margin-left:auto;display:flex;gap:5px;flex:none;align-items:center}
+.kv{display:grid;grid-template-columns:92px minmax(0,1fr);gap:5px 12px;font-size:12.5px;margin:6px 0}
+.kv .l{color:var(--fg2)}
+.fgroup{margin-bottom:12px}
+.fgroup label{display:block;font-size:12px;color:#d8d8d8;margin-bottom:4px;font-weight:500}
+.fgroup small{display:block;font-size:11.5px;color:var(--fg2);margin-top:3px}
+.finput{width:100%;background:var(--bg-input);border:1px solid #4d4d4d;border-radius:4px;padding:6px 9px;font-size:12.5px}
+.finput:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+.av-pick{display:flex;gap:6px;flex-wrap:wrap}
+.av-opt{width:32px;height:32px;border-radius:5px;background:#2d2d30;border:1px solid #454545;display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}
+.av-opt.on{background:#1c3550;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.perm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.perm-card{border:1px solid #3f3f42;border-radius:5px;padding:9px 10px;background:#252526;cursor:pointer;text-align:left}
+.perm-card:hover{border-color:#5a5d62}
+.perm-card.on{border-color:var(--accent);background:#1b2c3d;box-shadow:inset 0 0 0 1px var(--accent)}
+.perm-card .pt{display:flex;align-items:center;gap:6px;font-weight:600;color:#ececec;font-size:12.5px}
+.perm-card .pd{font-size:11.5px;color:#b8b8b8;margin-top:4px;line-height:1.45}
+.tbl{width:100%;border-collapse:collapse;font-size:12px;margin:6px 0}
+.tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid #2e2e30;vertical-align:top}
+.tbl th{color:var(--fg2);font-weight:500;font-size:11px;background:#232325}
+/* bottom panel inside affair tab */
+.panel{flex:none;height:192px;border-top:1px solid var(--border);display:flex;flex-direction:column;background:#1e1e1e}
+.ptabs{height:30px;display:flex;align-items:center;gap:2px;padding:0 10px;flex:none;font-size:11.5px;border-bottom:1px solid #29292b}
+.ptabs>span.pt{padding:5px 9px;color:var(--fg2);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+.ptabs>span.pt.on{color:#fff;border-bottom-color:var(--accent)}
+.ptabs .r{margin-left:auto;color:var(--fg2);font-size:11px}
+.pbody{flex:1;overflow:auto;padding:8px 14px;min-height:0}
+/* right Agent panel: ONLY current conversation */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0}
+.ah{height:35px;display:flex;align-items:center;gap:5px;padding:0 8px 0 12px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;color:#e6e6e6}
+.ah i{font-style:normal;color:#aaa;padding:2px 6px;border-radius:3px;cursor:pointer;font-size:13px}
+.ah i:hover{background:#3a3d41;color:#fff}
+.exec-bar{padding:6px 12px;border-bottom:1px solid #1f1f1f;background:#2a2824;font-size:11.5px;display:flex;align-items:center;gap:6px;flex:none;color:#d6c8b0}
+.exec-bar.plain{background:#23282e;color:#b8cde0}
+.exec-bar.paused{background:#3a2c1c;color:var(--amber)}
+.exec-bar .r{margin-left:auto;color:var(--fg2);font-size:11px;white-space:nowrap}
+.msgs{flex:1;overflow:auto;padding:11px 12px}
+.m{margin:0 0 11px}
+.m .who{font-size:11px;color:var(--fg2);margin-bottom:2px;display:flex;gap:6px;align-items:center}
+.m .bd{background:#2d2d30;border-radius:6px;padding:7px 10px;white-space:pre-wrap;font-size:12.5px}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:90%}
+.ev{font-size:11.5px;color:var(--fg2);margin:0 0 9px;padding:3px 8px;border-left:2px solid #48484c;background:#212123;border-radius:0 3px 3px 0}
+.ev.ok{border-left-color:var(--green);color:#bfe3bc;background:#1c2920;display:flex;align-items:center;gap:6px}
+.ev.ok .r{margin-left:auto;display:flex;gap:6px;flex:none}
+.ev.strike{opacity:.55;text-decoration:line-through}
+.tool{font-size:12px;border:1px solid #3a3d41;border-radius:4px;padding:5px 8px;margin:0 0 9px;background:#1f1f1f}
+.tool b{font-weight:500;color:#9cdcfe}
+.tool small{display:block;color:var(--fg2);margin-top:2px}
+.card{margin:0 12px 9px;border-radius:5px;padding:9px 10px;font-size:12px;background:var(--amberbg);border:1px solid #6a5630}
+.card.purple{background:#2b233d;border-color:#634d96}
+.card.red{background:var(--redbg);border-color:#8a3a33}
+.card .k{font-size:11px;color:var(--fg2);display:flex;gap:6px;align-items:center;margin-bottom:4px}
+.card b{display:block;margin:2px 0 4px;color:#f0f0f0;font-size:12.5px}
+.card p{margin:0 0 7px;color:#d0d0d0;line-height:1.45}
+.card .btns{display:flex;gap:6px;flex-wrap:wrap}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:46px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:6px 8px;resize:none;font-size:12.5px}
+.inp .row2{display:flex;align-items:center;margin-top:5px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+/* status bar */
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:11.5px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 8px}
+.sb .sp{margin-left:auto}
+/* demo switcher & notes (not part of product UI) */
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:28px;z-index:60;display:flex;gap:4px;align-items:center;font-size:11px;background:#191426f2;border:1px solid #634d96;border-radius:7px;padding:5px 8px;box-shadow:0 6px 24px #0009;max-width:98vw;overflow-x:auto}
+.demo b{color:#cdb8ff;font-weight:600;margin-right:3px;white-space:nowrap}
+.demo button{font-size:11px;padding:2px 8px;background:#35294d;color:#ece2ff;white-space:nowrap}
+.demo button:hover{background:#4a396b}
+.demo button.on{background:#7c5cc4;color:#fff}
+.demo button.qbtn{background:#4f3812;color:#ffe2a8;border:1px solid #8a6423;margin-left:4px}
+.demo button.qbtn.on{background:#9c6b16;color:#fff}
+.note{position:fixed;right:380px;bottom:68px;z-index:55;width:360px;max-width:calc(100vw - 400px);background:#1b1629f2;border:1px solid #6b53a3;border-radius:6px;padding:9px 11px;box-shadow:0 8px 26px #0009;font-size:11.5px;line-height:1.5;color:#e3daf5}
+.note.wide{right:18px}
+.note .nh{display:flex;align-items:center;gap:6px;margin-bottom:4px;color:#cdb8ff;font-weight:600}
+.note .nh span.x{margin-left:auto;cursor:pointer;color:#a896cc;font-weight:400}
+.note ul{margin:4px 0 0;padding-left:16px}
+.note li{margin:2px 0}
+/* decisions modal */
+.ov{position:fixed;inset:0;background:#0009;z-index:80;display:none;align-items:center;justify-content:center;padding:20px}
+.ov.on{display:flex}
+.modal{width:760px;max-width:96vw;max-height:86vh;background:#232326;border:1px solid #524278;border-radius:8px;display:flex;flex-direction:column;box-shadow:0 16px 48px #000b}
+.mh{padding:12px 16px;border-bottom:1px solid #35353a;display:flex;align-items:center;gap:8px}
+.mh b{font-size:14.5px;color:#fff}
+.mh .r{margin-left:auto}
+.mb{padding:14px 16px;overflow:auto}
+.qitem{background:#1b1b1e;border:1px solid #35353a;border-radius:6px;padding:10px 12px;margin-bottom:10px}
+.qitem h4{margin:0 0 5px;font-size:13px;color:#f0e8ff}
+.qitem p{margin:3px 0;font-size:12px;color:#c5c5c5}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+.toast{position:fixed;top:46px;left:50%;transform:translateX(-50%);z-index:90;background:#1e3a5f;color:#fff;border:1px solid #3b7cc4;padding:6px 14px;border-radius:5px;font-size:12px;box-shadow:0 4px 16px #0008;display:none}
+.toast.on{display:block}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top">
+  <span class="ic" title="切换侧栏">▣</span>
+  <span class="ws on">▢ 我的空间</span><span class="ws">▢ 我的公司</span><span class="ws">⊞ cclink-studio</span><span class="ws" style="color:#888">＋ 打开</span>
+  <span class="sp"></span>
+  <span class="ic">⚙ 设置</span>
+  <span class="own on" id="topWait" onclick="setScene('board')">◈ Owner · 1 等你</span>
+  <span class="ic" id="agentToggle" title="收起/展开右侧 Agent 面板">▥</span>
+ </header>
+ <div class="main" id="main">
+  <nav class="act" id="act"></nav>
+  <aside class="side" id="side"></aside>
+  <section class="center" id="center"></section>
+  <aside class="agent" id="agent"></aside>
+ </div>
+ <footer class="sb" id="sb"></footer>
+</div>
+
+<div class="note" id="note"></div>
+<div class="demo" id="demo"></div>
+<div class="toast" id="toast"></div>
+
+<div class="ov" id="qModal" onclick="if(event.target===this)toggleQ(false)">
+ <div class="modal">
+  <div class="mh"><b>需要你拍板的 4 个设计问题（第一刀边界与交互取舍）</b><button class="r ghost sm" onclick="toggleQ(false)">关闭 ✕</button></div>
+  <div class="mb">
+   <div class="qitem">
+    <h4>1. 左侧统一资源树与图标条的关系：合并为一个主入口，还是保留旧的“会话”和“Owner”双图标？</h4>
+    <p><span class="tag t-b">本稿推荐</span> 合并为单一入口「◈ 会话与 Owner」，顶栏「◈ Owner · n 等你」也直达此树。这样能彻底兑现“同一会话只出现一次”，避免协调会话或普通会话在两个图标里各自排一套列表。</p>
+    <p><span class="tag">备选</span> 保留两个图标，各自过滤视图；代价是用户心智仍在“去哪找这段对话”上摇摆。</p>
+   </div>
+   <div class="qitem">
+    <h4>2. 「新建 Owner」入口在左侧，表单放在中间工作台 Tab 还是模态弹窗？</h4>
+    <p><span class="tag t-b">本稿推荐</span> 放在中间工作台 Tab（如场景 1）。四档权限后果说明 + 硬底线 + 固定角色引用信息密度高，放左侧太窄；放中间 Tab 既能对照左侧已有员工/角色，又不打断右侧正在聊的会话。</p>
+    <p><span class="tag">备选</span> 居中模态弹窗，路径更短，但会遮挡当前工作区与右侧参考内容。</p>
+   </div>
+   <div class="qitem">
+    <h4>3. 工作模式（.work.md）选择由 Owner 执行时，是否也挂在该 Owner 节点下？</h4>
+    <p><span class="tag t-b">本稿推荐</span> 挂在该 Owner 下并用 <code>◇</code> 图标区分（长事务 <code>◈</code>、长期重复性事务 <code>↻</code>、工作模式 <code>◇</code>），不进入普通会话组，保持“同一会话只出现一次”的不变量。</p>
+    <p><span class="tag">备选</span> 工作模式只留在文件树和普通会话组，Owner 树只列长事务与长期重复性事务。</p>
+   </div>
+   <div class="qitem">
+    <h4>4. Owner 看板的「一键降级」按钮，一步降到「逐项确认」还是逐档下调？</h4>
+    <p><span class="tag t-b">本稿推荐</span> 一键直降到「逐项确认」（作为发现异常/疑似注入时的紧急刹车），旁边提供下拉随时切到「Owner 代批」或「自动接受编辑」。</p>
+    <p><span class="tag">备选</span> 每点一次降一档（完全访问 → Owner 代批 → 自动接受编辑 → 逐项确认），但在风险场景下需要连点多次。</p>
+   </div>
+  </div>
+ </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const PERMS={
+ full:{n:'完全访问',tag:'t-a',orca:'Full access',desc:'按 auto 运行。运行脚本、远程执行、删除事务写入范围内文件均不弹确认；事务范围外与硬底线仍暂停。'},
+ approve:{n:'Owner 代批',tag:'t-b',orca:'Approve for me',desc:'需确认的动作先由 Owner 协调会话给出理由代批，你同时看到同一张卡，先答生效。'},
+ edits:{n:'自动接受编辑',tag:'t-g',orca:'Accept edits',desc:'仅事务内文件编辑自动放行；脚本、远程执行和破坏性操作仍需你确认。'},
+ ask:{n:'逐项确认',tag:'',orca:'Ask for approval',desc:'所有敏感操作均由你逐项批准。适合高敏或常读外部不可信内容的场景。'}
+};
+
+const DATA={
+ plainSessions:[
+  {id:'ps-electron',title:'快速查 Electron 43 变动',st:'闲置 · 12 分钟前',rt:'Claude Code'},
+  {id:'ps-edit-thca',title:'帮我微调甲状腺癌报告格式',st:'正在操作 thca',rt:'Claude Code'}
+ ],
+ owners:[
+  {id:'linxia',name:'林夏',role:'研究员',roleVer:'v3',av:'🔬',perm:'full',strictExt:false,status:'active',
+   duty:'跟踪生信与开源芯片课题，输出可核验的对比报告与每周简报。',
+   descFile:'我的空间/Owner/林夏/描述.md',memFile:'我的空间/Owner/林夏/记忆.md',
+   now:'正在推进「甲状腺癌 XXX 表达」步骤 6（执行 A 检索 TCGA 队列 · 已运行 1分42秒 · 持有写租约 代次 #4）',
+   audits:[
+    {t:'15:31',act:'运行脚本 python parse_thca.py',mode:'完全访问 · 自动放行',scope:'事务目录内',ext:false},
+    {t:'15:28',act:'删除临时文件 资料/tmp_cache.csv',mode:'完全访问 · 自动放行',scope:'事务目录内',ext:false},
+    {t:'15:19',act:'抓取外部网页 github.com/DESeq2',mode:'完全访问 · 自动放行',scope:'公开来源',ext:true}
+   ],
+   memories:[
+    {id:'mem_rule_01',kind:'规则',v:'v2',scope:'跨空间',st:'生效',text:'科普说明优先放在论文清单之前，先用零基础中文讲清问题。',src:'事务 thca · 用户确认'},
+    {id:'mem_fact_09',kind:'事实',v:'v1',scope:'我的空间',st:'生效',text:'用户熟悉 R 语言 DESeq2，不需要解释基础包安装。',src:'运行 #r-084 · 自动生效'},
+    {id:'mem_retro_02',kind:'复盘',v:'v1',scope:'跨空间',st:'生效',text:'cBioPortal 导出表头含空格，脚本解析前需做列清洗。',src:'事务 thca · 自动生效'}
+   ]
+  },
+  {id:'xiaozhou',name:'小周',role:'秘书',roleVer:'v2',av:'🗂',perm:'approve',strictExt:false,status:'active',
+   duty:'汇总每日日程与行业舆情，跟进跨项目跟催与文档整理。',
+   descFile:'我的空间/Owner/小周/描述.md',memFile:'我的空间/Owner/小周/记忆.md',
+   now:'空闲 · 下次定时唤起：明日 08:30（每日舆情摘要）',
+   audits:[
+    {t:'08:34',act:'运行脚本 node digest.mjs',mode:'Owner 代批 · 协调会话已批',scope:'事务目录内',ext:true}
+   ],
+   memories:[
+    {id:'mem_xz_01',kind:'规则',v:'v1',scope:'跨空间',st:'生效',text:'每日舆情只保留 5 条高相关条目，每条不超过 60 字。',src:'用户确认'}
+   ]
+  }
+ ],
+ affairs:[
+  {id:'thca',ownerId:'linxia',type:'long',title:'甲状腺癌 XXX 表达与 SII 相关性',gen:4,ver:2,step:'6/8',
+   st:'执行中 · 等你 1 项',dot:'d-a',wait:'报告文件被外部改过，写入已暂停',
+   deliveries:[{f:'调研报告（零基础版）.md',t:'15:35',note:'已核对 10 条引文'}],
+   sessions:[{id:'thca-coord',name:'协调会话',role:'coord'},{id:'thca-a',name:'执行 A · 检索取证',role:'worker'},{id:'thca-b',name:'执行 B · 队列核验',role:'worker'}],
+   logs:[
+    '15:35 [运行 #r-084] 交付物写入前校验发现文件被修改，暂停等待用户选择。',
+    '15:31 [审计] 自动放行脚本 python parse_thca.py（事务目录内 · 完全访问）。',
+    '15:20 [约定 v2] 你确认了交付顺序（引用记忆 mem_rule_01 v2）。'
+   ]
+  },
+  {id:'chip',ownerId:'linxia',type:'repeat',title:'每周一开源芯片动态简报',gen:2,ver:1,step:'第 12 轮完成',
+   st:'每周一 09:00 · 0 漏跑',dot:'d-g',wait:'',schedule:'每周一 09:00（.longterm.md）',lastRun:'12-01 09:04 成功 · 交付 1 份',nextRun:'12-07 09:00',
+   deliveries:[{f:'第 12 期开源芯片简报.md',t:'12-01 09:04',note:'RISC-V 工具链 6 条动态'}],
+   sessions:[{id:'chip-coord',name:'协调会话',role:'coord'},{id:'chip-r12',name:'第 12 轮执行',role:'worker'}],
+   logs:['12-01 09:04 [第 12 轮] 定时唤起完成，交付 第 12 期开源芯片简报.md，无漏跑。']
+  },
+  {id:'digest',ownerId:'xiaozhou',type:'repeat',title:'每日舆情摘要',gen:1,ver:1,step:'第 29 轮完成',
+   st:'每日 08:30 · 0 漏跑',dot:'d-g',wait:'',schedule:'每日 08:30（.longterm.md）',lastRun:'今日 08:34 成功',nextRun:'明日 08:30',
+   deliveries:[{f:'2026-12-04 舆情摘要.md',t:'08:34',note:'5 条摘要'}],
+   sessions:[{id:'dig-coord',name:'协调会话',role:'coord'}],
+   logs:['08:34 [第 29 轮] Owner 代批放行 digest.mjs，完成交付。']
+  },
+  {id:'robot',ownerId:null,legacy:true,title:'桌面机器人竞品梳理',gen:1,ver:1,step:'已暂停推进',
+   st:'旧事务 · 待指派',dot:'d-a',wait:'迁移旧事务，认领后恢复推进',
+   deliveries:[],sessions:[{id:'robot-coord',name:'历史协调会话（只读）',role:'coord'}],
+   logs:['12-03 [迁移] 原 Owner 事务原地升级为长事务，等待用户认领主负责 Owner。']
+  },
+  {id:'papers',ownerId:null,legacy:true,title:'2026 Q4 论文清单整理',gen:1,ver:1,step:'已暂停推进',
+   st:'旧事务 · 待指派',dot:'d-a',wait:'迁移旧事务，认领后恢复推进',
+   deliveries:[],sessions:[{id:'papers-coord',name:'历史协调会话（只读）',role:'coord'}],
+   logs:['12-03 [迁移] 原 Owner 事务原地升级为长事务，等待用户认领主负责 Owner。']
+  }
+ ]
+};
+
+const S={
+ scene:'create',agent:true,showNote:true,search:'',
+ expanded:{linxia:true,xiaozhou:true,thca:true,chip:false,digest:false,legacy:true},
+ activeTree:{kind:'new-owner',id:'new-owner'},
+ activeSession:{kind:'plain',id:'ps-electron'},
+ // scene 1 form
+ form:{name:'陈默',av:'🧭',role:'研究员 · v3',duty:'持续跟踪 AI 编译器与终端工具演进，沉淀每周评测表。',perm:'full',strictExt:false,emptyDemo:false},
+ // scene 2 subtab
+ boardTab:'overview',boardOwner:'linxia',
+ // scene 3 subtab
+ s3Tab:'new',newType:'long',newTitle:'竞品多端同步方案对比',newOwner:'linxia',claimTarget:'linxia',
+ // scene 4 memory states
+ ruleCard:'pending', // pending | approved | rejected
+ factRevoked:false,
+ memTab:'affair', // affair | trace
+ // scene 5 lease conflict
+ pausedLease:false,
+ // scene 6 rebind & disable
+ s6Tab:'rebind',rebindTo:'xiaozhou',rebound:false,disabledXZ:false,delWarn:false
+};
+
+const SCENES=[
+ ['create','1 新建 Owner'],
+ ['board','2 Owner 看板'],
+ ['assign','3 选 Owner / 待指派'],
+ ['memory','4 记忆与追溯'],
+ ['pause','5 写租约 · 先暂停'],
+ ['lifecycle','6 换绑与停用']
+];
+
+const NOTES={
+ create:{t:'场景 1 · 新建 Owner（左侧发起 → 中间 Tab）',items:[
+  '2026-12-04 决定：新建入口在左侧统一树顶部与 Owner 区；表单放在中间工作台 Tab，避免挤占窄侧栏，也不打断右侧当前普通会话。',
+  '明确“无系统默认 Owner”；固定角色为可选引用（不复制角色正文），“秘书”只是普通角色之一。',
+  '权限默认选中「完全访问」，白纸黑字写清后果（脚本/远程/事务内删除免确认）及不可逾越的硬底线。',
+  '点左侧「空态预览」或「创建 Owner」可直接体验真实状态变化。'
+ ]},
+ board:{t:'场景 2 · Owner 看板（唯一真身投影）',items:[
+  '看板只做汇总投影，不复制事务状态：“等你处理”和“名下事务”真身都在事务服务里，点击直达对应事务。',
+  '同屏覆盖长事务（◈）与长期重复性事务（↻），并展示描述文件、记忆入口与最近自动放行/代批审计。',
+  '顶部与审计区均提供「一键降级」刹车；右侧仅显示林夏的「总台」这一段对话，无任何会话列表。'
+ ]},
+ assign:{t:'场景 3 · 新建事务选 Owner & 旧事务「待指派」',items:[
+  '体现三类事务：工作模式（可选会话或 Owner）、长事务与长期重复性事务（必须选定唯一主负责 Owner，可当场新建）。',
+  '绑定只记在事务的 ownerId 字段，不在 Owner 档案里另存清单。',
+  '左侧独立分组「待指派」承接迁移旧事务：绝不自动生成默认 Owner，认领后才恢复推进（可点击实际认领）。'
+ ]},
+ memory:{t:'场景 4 · 记忆分层、分级确认与注入追溯',items:[
+  '右侧当前协调会话中演示分级确认：规则类弹确认卡（批准/修改/不记），事实类自动生效并可一键撤销。',
+  '污点隔离：来自网页等外部不可信内容的“授权类陈述”被硬拦截，不能写入记忆或扩权。',
+  '中间事务上层标出「来自记忆」的参考条目；下层「运行注入追溯」列明本轮精确注入的记忆 id、版本与 token 预算。'
+ ]},
+ pause:{t:'场景 5 · 普通会话写入运行中事务 → 先暂停 Owner',items:[
+  '体现主进程 OwnerRuntime 的写租约（ADR 0039）：左侧选中普通会话，写入林夏正在跑的事务目录时，触发结构化冲突 owner_running。',
+  '右侧弹出“先暂停林夏？”确认卡；点击「先暂停并继续写入」后，写租约代次 +1、林夏暂停、普通会话写入带署名记录。',
+  '主负责 Owner 仍为林夏，恢复推进必须由用户显式点击，恢复后林夏按约定核对改动。'
+ ]},
+ lifecycle:{t:'场景 6 · 换绑（代次 +1）与停用 / 删除保护',items:[
+  '换绑时事务约定、记录、产物全保留，自动写入一行交接记录，绑定代次 +1，旧代次迟到回执只记诊断不推进状态，且不继承原 Owner 私人记忆。',
+  '停用后 Owner 记忆冻结停止注入，名下事务自动暂停并标「负责人已停用 · 待改派」，支持恢复启用。',
+  '尝试删除仍有未结束事务的 Owner 时被拦截，必须先全部改派或关闭。'
+ ]}
+};
+
+function toast(msg){
+ const el=$('toast');el.textContent=msg;el.classList.add('on');
+ clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.remove('on'),2600);
+}
+
+function setScene(k){
+ S.scene=k;S.agent=true;S.delWarn=false;
+ if(k==='create'){
+  S.activeTree={kind:'new-owner',id:'new-owner'};
+  S.activeSession={kind:'plain',id:'ps-electron'};
+ }else if(k==='board'){
+  S.boardOwner='linxia';S.boardTab='overview';
+  S.activeTree={kind:'owner',id:'linxia'};
+  S.activeSession={kind:'desk',ownerId:'linxia'};
+  S.expanded.linxia=true;
+ }else if(k==='assign'){
+  S.s3Tab='new';S.expanded.legacy=true;
+  S.activeTree={kind:'new-affair',id:'new-affair'};
+  S.activeSession={kind:'desk',ownerId:'linxia'};
+ }else if(k==='memory'){
+  S.memTab='affair';S.expanded.linxia=true;S.expanded.thca=true;
+  S.activeTree={kind:'affair-sess',affairId:'thca',id:'thca-coord'};
+  S.activeSession={kind:'affair',affairId:'thca',id:'thca-coord'};
+ }else if(k==='pause'){
+  S.expanded.linxia=true;S.expanded.thca=true;
+  S.activeTree={kind:'plain',id:'ps-edit-thca'};
+  S.activeSession={kind:'plain',id:'ps-edit-thca'};
+ }else if(k==='lifecycle'){
+  S.s6Tab='rebind';S.expanded.linxia=true;S.expanded.xiaozhou=true;
+  S.activeTree={kind:'affair',id:'thca'};
+  S.activeSession={kind:'affair',affairId:'thca',id:'thca-coord'};
+ }
+ render();
+}
+
+function getOwner(id){return DATA.owners.find(o=>o.id===id)}
+function getAffair(id){return DATA.affairs.find(a=>a.id===id)}
+function ownerAffairs(oid){return DATA.affairs.filter(a=>a.ownerId===oid)}
+function legacyAffairs(){return DATA.affairs.filter(a=>!a.ownerId)}
+
+/* ---------- activity bar ---------- */
+function renderAct(){
+ const waitCnt=DATA.affairs.filter(a=>a.wait).length;
+ $('topWait').textContent=`◈ Owner · ${waitCnt} 待处理`;
+ const it=(k,ic,t,n)=>`<span class="${k==='unified'?'on':''}" title="${t}">${ic}${n?`<b class="n">${n}</b>`:''}</span>`;
+ $('act').innerHTML=it('home','⌂','空间首页')+it('files','▤','文件')+it('unified','◈','会话与 Owner（统一资源树）',waitCnt)+'<hr>'+it('tools','⚒','常用工具')+`<span class="bot" title="设置">⚙</span>`;
+}
+
+/* ---------- sidebar unified tree ---------- */
+function renderSide(){
+ const q=S.search.trim().toLowerCase();
+ const match=s=>!q||s.toLowerCase().includes(q);
+ const isNewO=S.activeTree.kind==='new-owner';
+ let h=`<div class="sh"><b>会话与 OWNER</b>
+  <i title="新建普通会话" onclick="toast('已新建普通会话并切到右侧')">＋💬</i>
+  <i class="${isNewO?'hi':''}" title="新建 Owner（在中间打开表单 Tab）" onclick="setScene('create')">＋◈</i>
+  <i title="新建事务" onclick="setScene('assign')">＋📄</i>
+ </div>
+ <div class="ssearch"><input value="${esc(S.search)}" placeholder="搜索会话、Owner、事务…" oninput="S.search=this.value;renderSide()" /></div>
+ <div class="tree">`;
+
+ // 1. 普通会话组
+ h+=`<div class="grp"><span>普通会话</span><span class="r" onclick="toast('新建普通会话（无看板）')">＋ 新建</span></div>`;
+ for(const ps of DATA.plainSessions){
+  if(!match(ps.title))continue;
+  const sel=S.activeSession.kind==='plain'&&S.activeSession.id===ps.id;
+  h+=`<div class="row ${sel?'sel':''}" style="padding-left:10px" onclick="selectPlain('${ps.id}')">
+   <span class="ic">💬</span><span class="nm">${esc(ps.title)}</span><span class="bd">${ps.id==='ps-edit-thca'&&S.scene==='pause'?(S.pausedLease?'已写':'冲突'):''}</span>
+  </div>`;
+ }
+
+ // 2. Owner 分组（每名 Owner 一组）
+ h+=`<div class="grp"><span>OWNER（员工）</span><span class="r" onclick="setScene('create')">＋ 新建 Owner</span></div>`;
+ if(S.scene==='create'&&S.form.emptyDemo){
+  h+=`<div style="padding:8px 14px;font-size:11.5px;color:#999;line-height:1.5;border:1px dashed #3e3e42;margin:4px 10px;border-radius:4px">当前还没有 Owner。<br>系统不预设默认 Owner；可随时按需新建任意个。</div>`;
+ }else{
+  for(const o of DATA.owners){
+   const affs=ownerAffairs(o.id);
+   if(!match(o.name+o.role)&&!affs.some(a=>match(a.title)))continue;
+   const open=!!S.expanded[o.id];
+   const selO=S.activeTree.kind==='owner'&&S.activeTree.id===o.id;
+   const isDis=o.status==='disabled';
+   const permTag=PERMS[o.perm].n;
+   h+=`<div class="row ${selO?'sel':''} ${isDis?'muted':''}" style="padding-left:6px" onclick="openOwnerBoard('${o.id}')">
+    <span class="tw" onclick="event.stopPropagation();S.expanded['${o.id}']=!S.expanded['${o.id}'];renderSide()">${open?'▾':'▸'}</span>
+    <span class="av">${o.av}</span>
+    <span class="nm" style="font-weight:500">${esc(o.name)}${o.role?' · '+esc(o.role):''}</span>
+    <span class="bd ${isDis?'d':o.perm==='full'?'w':''}">${isDis?'已停用':permTag}</span>
+   </div>`;
+   if(open){
+    // 总台对话
+    const selDesk=S.activeSession.kind==='desk'&&S.activeSession.ownerId===o.id;
+    h+=`<div class="row sess-row ${selDesk?'sel':''} ${isDis?'muted':''}" style="padding-left:24px" onclick="selectDesk('${o.id}')">
+     <span class="ic">💬</span><span class="nm">总台对话（闲聊 / 分派）</span><span class="bd">${isDis?'冻结':''}</span>
+    </div>`;
+    // 名下事务
+    for(const a of affs){
+     const aOpen=!!S.expanded[a.id];
+     const selA=S.activeTree.kind==='affair'&&S.activeTree.id===a.id;
+     const typeIc=a.type==='repeat'?'↻':'◈';
+     let stBadge=isDis?'待改派':(a.id==='thca'&&S.pausedLease?'你暂停了':(a.id==='thca'&&S.scene==='pause'?'租约 #4':(a.wait?'等你':'')));
+     let stCls=isDis?'w':(a.id==='thca'&&S.pausedLease?'w':(a.id==='thca'&&S.scene==='pause'?'r':(a.wait?'w':'')));
+     h+=`<div class="row ${selA?'sel':''} ${isDis?'muted':''}" style="padding-left:20px" onclick="openAffair('${a.id}')">
+      <span class="tw" onclick="event.stopPropagation();S.expanded['${a.id}']=!S.expanded['${a.id}'];renderSide()">${aOpen?'▾':'▸'}</span>
+      <span class="dot ${isDis?'d-a':(a.id==='thca'&&S.pausedLease?'d-a':a.dot)}"></span>
+      <span class="ic" style="font-size:11px;width:12px">${typeIc}</span>
+      <span class="nm" title="${esc(a.title)}">${esc(a.title)}</span>
+      <span class="bd ${stCls}">${stBadge}</span>
+     </div>`;
+     if(aOpen){
+      for(const ss of a.sessions){
+       const selS=S.activeSession.kind==='affair'&&S.activeSession.affairId===a.id&&S.activeSession.id===ss.id;
+       h+=`<div class="row sess-row ${selS?'sel':''}" style="padding-left:44px" onclick="selectAffairSession('${a.id}','${ss.id}')">
+        <span class="ic" style="font-size:11px">${ss.role==='coord'?'◈':'⚙'}</span>
+        <span class="nm">${esc(ss.name)}</span>
+       </div>`;
+      }
+     }
+    }
+    if(!affs.length)h+=`<div class="row sub-hint" style="padding-left:34px">暂无负责事务 · 可在总台或顶部新建</div>`;
+   }
+  }
+ }
+
+ // 3. 旧事务待指派组
+ const legs=legacyAffairs();
+ if(legs.length){
+  const openL=S.expanded.legacy!==false;
+  h+=`<div class="grp"><span style="color:var(--amber)">待指派（旧事务迁移 · ${legs.length}）</span></div>`;
+  if(openL){
+   for(const a of legs){
+    if(!match(a.title))continue;
+    const sel=S.scene==='assign'&&S.s3Tab==='claim'&&a.id==='robot';
+    h+=`<div class="row ${sel?'sel':''}" style="padding-left:10px" onclick="S.scene='assign';S.s3Tab='claim';render()">
+     <span class="dot d-a"></span><span class="ic" style="font-size:11px">◈</span><span class="nm">${esc(a.title)}</span><span class="bd w">去认领</span>
+    </div>`;
+   }
+  }
+ }
+
+ h+=`</div><div class="sfoot">
+  <span onclick="setScene('create')">＋ 新建 Owner</span>
+  <span onclick="setScene('assign')">＋ 新建事务</span>
+  <span class="sp" title="同一会话只出现一次">单一资源树</span>
+ </div>`;
+ $('side').innerHTML=h;
+}
+
+function selectPlain(id){
+ S.activeTree={kind:'plain',id};S.activeSession={kind:'plain',id};
+ if(id==='ps-edit-thca')S.scene='pause';
+ render();
+}
+function openOwnerBoard(oid){
+ S.boardOwner=oid;S.scene='board';S.boardTab='overview';
+ S.activeTree={kind:'owner',id:oid};S.activeSession={kind:'desk',ownerId:oid};
+ S.expanded[oid]=true;render();
+}
+function selectDesk(oid){
+ S.activeSession={kind:'desk',ownerId:oid};S.activeTree={kind:'desk',id:oid};
+ render();
+}
+function openAffair(aid){
+ S.expanded[aid]=true;S.activeTree={kind:'affair',id:aid};
+ const a=getAffair(aid);
+ if(a&&a.sessions[0])S.activeSession={kind:'affair',affairId:aid,id:a.sessions[0].id};
+ if(aid==='thca'&&S.scene==='board'){S.scene='memory';S.memTab='affair'}
+ render();
+}
+function selectAffairSession(aid,sid){
+ S.activeTree={kind:'affair-sess',affairId:aid,id:sid};
+ S.activeSession={kind:'affair',affairId:aid,id:sid};
+ render();
+}
+
+/* ---------- center workbench ---------- */
+function renderCenter(){
+ let tabs=[],inner='',body='',bottom='';
+ if(S.scene==='create'){
+  tabs=[['new','＋','新建 Owner',true],['linxia','🔬','林夏 · 看板'],['thca','◈','甲状腺癌 XXX 表达…']];
+  inner=`<span class="tab on">新建 Owner 表单</span>
+   <span class="r"><label style="cursor:pointer;display:flex;align-items:center;gap:5px"><input type="checkbox" ${S.form.emptyDemo?'checked':''} onchange="S.form.emptyDemo=this.checked;render()"> 预览「首次空态（无默认 Owner）」</label></span>`;
+  body=sceneCreate();
+ }else if(S.scene==='board'){
+  const o=getOwner(S.boardOwner)||DATA.owners[0];
+  tabs=[['board',o.av,`${o.name} · Owner 看板`,true],['thca','◈','甲状腺癌 XXX 表达…'],['chip','↻','每周一开源芯片简报']];
+  inner=`<span class="tab ${S.boardTab==='overview'?'on':''}" onclick="S.boardTab='overview';render()">概览</span>
+   <span class="tab ${S.boardTab==='desc'?'on':''}" onclick="S.boardTab='desc';render()">描述.md</span>
+   <span class="tab ${S.boardTab==='mem'?'on':''}" onclick="S.boardTab='mem';render()">记忆 (${o.memories.length})</span>
+   <span class="tab ${S.boardTab==='audit'?'on':''}" onclick="S.boardTab='audit';render()">审计与权限</span>
+   <span class="r">
+    <span class="tag ${PERMS[o.perm].tag}">权限：${PERMS[o.perm].n}</span>
+    ${o.perm!=='ask'?`<button class="warn-b sm" onclick="downgradeOwner('${o.id}','ask')">↓ 一键降级为逐项确认</button>`:`<span class="tag t-g">已处最严档位</span>`}
+   </span>`;
+  body=sceneBoard(o);
+ }else if(S.scene==='assign'){
+  tabs=[['new','＋','新建事务',S.s3Tab==='new'],['claim','◈','桌面机器人竞品梳理（待指派）',S.s3Tab==='claim']];
+  inner=`<span class="tab ${S.s3Tab==='new'?'on':''}" onclick="S.s3Tab='new';render()">＋ 新建事务（选 Owner）</span>
+   <span class="tab ${S.s3Tab==='claim'?'on':''}" onclick="S.s3Tab='claim';render()">旧事务「待指派」认领 <span class="tag t-a">${legacyAffairs().length}</span></span>
+   <span class="r">绑定只存于事务 ownerId</span>`;
+  body=sceneAssign();
+ }else if(S.scene==='memory'){
+  tabs=[['thca','◈','甲状腺癌 XXX 表达与 SII 相关性',true],['linxia','🔬','林夏 · 看板']];
+  inner=`<span class="tab ${S.memTab==='affair'?'on':''}" onclick="S.memTab='affair';render()">§ 约定与交付（含记忆标注）</span>
+   <span class="tab ${S.memTab==='trace'?'on':''}" onclick="S.memTab='trace';render()">运行 #r-084 注入追溯</span>
+   <span class="r"><button class="ghost sm" onclick="openOwnerBoard('linxia');S.boardTab='mem';render()">打开林夏记忆库 →</button></span>`;
+  body=sceneMemory();
+  bottom=sceneMemoryBottom();
+ }else if(S.scene==='pause'){
+  tabs=[['thca','◈','甲状腺癌 XXX 表达与 SII 相关性',true],['linxia','🔬','林夏 · 看板']];
+  inner=`<span class="tab on">交付物/调研报告.md</span>
+   <span class="r">${S.pausedLease?'<span class="tag t-a">你暂停了林夏 · 代次 #5</span>':'<span class="tag t-b">写租约：林夏持有 · 代次 #4</span>'}</span>`;
+  body=scenePause();
+  bottom=scenePauseBottom();
+ }else if(S.scene==='lifecycle'){
+  tabs=[['rebind','◈','甲状腺癌 XXX 表达…（换绑）',S.s6Tab==='rebind'],['disable','🗂','小周 · 秘书（停用/删除）',S.s6Tab==='disable']];
+  inner=`<span class="tab ${S.s6Tab==='rebind'?'on':''}" onclick="S.s6Tab='rebind';render()">换绑主负责 Owner</span>
+   <span class="tab ${S.s6Tab==='disable'?'on':''}" onclick="S.s6Tab='disable';render()">停用 Owner 与删除保护</span>
+   <span class="r">唯一状态所有者：Affair / OwnerRegistry</span>`;
+  body=sceneLifecycle();
+ }
+
+ $('center').innerHTML=`
+  <div class="wtabs">${tabs.map(([id,ic,nm,on])=>`<div class="wtab ${on?'on':''}" onclick="tabClick('${id}')"><span>${ic}</span><span class="nm">${esc(nm)}</span><span class="x">×</span></div>`).join('')}</div>
+  <div class="inner">${inner}</div>
+  <div class="editor">${body}</div>${bottom}`;
+}
+
+function tabClick(id){
+ if(id==='linxia')openOwnerBoard('linxia');
+ else if(id==='claim'){S.scene='assign';S.s3Tab='claim';render()}
+ else if(id==='new'&&S.scene==='assign'){S.s3Tab='new';render()}
+ else if(id==='rebind'){S.s6Tab='rebind';render()}
+ else if(id==='disable'){S.s6Tab='disable';render()}
+ else if(id==='thca'&&S.scene==='board'){setScene('memory')}
+}
+
+/* ---------- Scene 1: Create Owner ---------- */
+function sceneCreate(){
+ const avs=['🔬','🗂','🧭','📊','✍','🛡'];
+ const roles=['无固定角色（通用 Owner）','研究员 · v3','秘书 · v2','内容运营 · v1'];
+ return `<div class="page">
+  <h1>新建 Owner <span class="tag">无系统默认 Owner · 数量不限</span></h1>
+  <p style="color:var(--fg2);margin-bottom:12px">Owner 是长期存在的负责人，有独立看板、描述文件与记忆。设定固定角色后可称为“员工”；“秘书”只是普通角色之一，不是系统特例。</p>
+
+  <div class="grid2">
+   <div class="fgroup">
+    <label>名字 *</label>
+    <input class="finput" value="${esc(S.form.name)}" oninput="S.form.name=this.value" placeholder="例如：林夏、研发助理、舆情专员" />
+    <small>可读目录将创建在 <span class="mono">我的空间/Owner/${esc(S.form.name||'<名字>')}/</span></small>
+   </div>
+   <div class="fgroup">
+    <label>头像</label>
+    <div class="av-pick">${avs.map(a=>`<div class="av-opt ${S.form.av===a?'on':''}" onclick="S.form.av='${a}';render()">${a}</div>`).join('')}</div>
+   </div>
+  </div>
+
+  <div class="fgroup">
+   <label>固定角色（可选 · 引用 AgentRoleRegistry）</label>
+   <select class="finput" onchange="S.form.role=this.value;render()">
+    ${roles.map(r=>`<option value="${r}" ${S.form.role===r?'selected':''}>${r}</option>`).join('')}
+   </select>
+   <small>仅保存角色版本引用（不复制 SOUL 正文）；不选角色也可以直接创建通用 Owner。</small>
+  </div>
+
+  <div class="fgroup">
+   <label>一句话职责（写入 描述.md）</label>
+   <input class="finput" value="${esc(S.form.duty)}" oninput="S.form.duty=this.value" />
+  </div>
+
+  <div class="fgroup">
+   <label>权限级别（保存在本机 userData，仅你能修改；记忆与描述文件无法扩权）</label>
+   <div class="perm-grid">
+    ${Object.entries(PERMS).map(([k,p])=>`
+     <div class="perm-card ${S.form.perm===k?'on':''}" onclick="S.form.perm='${k}';render()">
+      <div class="pt"><span>${S.form.perm===k?'●':'○'} ${p.n}</span>${k==='full'?'<span class="tag t-a">默认</span>':''}<span class="tag" style="margin-left:auto">${p.orca}</span></div>
+      <div class="pd">${p.desc}</div>
+     </div>`).join('')}
+   </div>
+  </div>
+
+  ${S.form.perm==='full'?`<div class="warn w-a"><div class="body"><b>完全访问说明：</b>该 Owner 可以<b>运行脚本、远程执行、删除事务写入范围内的文件</b>而不再弹确认；所有自动放行动作均写入审计日志，可在看板随时一键降级。</div></div>`:''}
+
+  <div class="warn w-r"><div class="body">
+   <b>硬底线（任何级别都不放行，一律暂停交给你）：</b>
+   <div style="margin-top:3px;color:#e8c4bf">① 验证码、扫码、人脸、付款、签字、账号/权限变更等人工专属卡点；② 人工专属工具（如 <span class="mono">android_shell</span>）；③ 未在事务约定中确认内容快照的公开发布与对外发送；④ 事务写入范围外的破坏性删除；⑤ 修改自身权限或事务约定。</div>
+  </div></div>
+
+  <div class="fgroup" style="display:flex;align-items:center;gap:8px">
+   <input type="checkbox" id="extSw" ${S.form.strictExt?'checked':''} onchange="S.form.strictExt=this.checked" />
+   <label for="extSw" style="margin:0;font-weight:400;cursor:pointer">读过外来内容（网页/他人消息/外部文档）后，本次运行改为逐项确认 <span class="tag">默认关闭</span></label>
+  </div>
+
+  <div style="display:flex;gap:8px;margin-top:14px">
+   <button class="pri" onclick="createOwnerNow()">创建 Owner 并打开看板</button>
+   <button class="ghost" onclick="setScene('board')">取消</button>
+  </div>
+ </div>`;
+}
+
+function createOwnerNow(){
+ const nm=(S.form.name||'新 Owner').trim();
+ const id='o_'+Date.now().toString(36);
+ const role=S.form.role.startsWith('无固定')?'':S.form.role.split(' · ')[0];
+ DATA.owners.push({
+  id,name:nm,role,roleVer:'v1',av:S.form.av,perm:S.form.perm,strictExt:S.form.strictExt,status:'active',
+  duty:S.form.duty||'暂无职责描述',descFile:`我的空间/Owner/${nm}/描述.md`,memFile:`我的空间/Owner/${nm}/记忆.md`,
+  now:'刚刚创建 · 名下暂无事务（可从顶部或右侧总台分派第一件事）',audits:[],memories:[]
+ });
+ S.form.emptyDemo=false;
+ S.expanded[id]=true;
+ toast(`已创建 Owner「${nm}」，权限：${PERMS[S.form.perm].n}`);
+ openOwnerBoard(id);
+}
+
+/* ---------- Scene 2: Owner Dashboard ---------- */
+function sceneBoard(o){
+ const affs=ownerAffairs(o.id);
+ const waits=affs.filter(a=>a.wait);
+ if(S.boardTab==='desc'){
+  return `<div class="page">
+   <h1>${o.av} ${esc(o.name)} · 描述.md <span class="tag">${esc(o.descFile)}</span></h1>
+   <div class="warn w-b"><div class="body">手改本文件校验通过后在下一回合生效；<b>描述文件永远不能扩大权限，也不会自动触发派工</b>。</div></div>
+   <div class="box mono" style="white-space:pre-wrap;line-height:1.65"># ${esc(o.name)}（${esc(o.role||'通用 Owner')}）
+角色引用：${o.role?`${esc(o.role)} @ ${o.roleVer}（正文由 AgentRoleRegistry 维护，不复制）`:'无固定角色'}
+
+## 职责
+${esc(o.duty)}
+
+## 工作方式
+- 调研结论先给零基础中文摘要，再附论文与原始证据行号。
+- 涉及范围外本地目录读取或公开发布快照变更时，立即暂停并说明原因。</div>
+  </div>`;
+ }
+ if(S.boardTab==='mem'){
+  return `<div class="page">
+   <h1>${o.av} ${esc(o.name)} · 记忆库 <span class="tag">${esc(o.memFile)}</span></h1>
+   <p style="color:var(--fg2);margin-bottom:10px">热层索引（常驻 ≤ 1.5K tok，按需召回 ≤ 2K tok）。工作状态不进记忆，只从事务读取。</p>
+   ${o.memories.map(m=>`<div class="list-row">
+    <div>
+     <div><span class="tag ${m.kind==='规则'?'t-p':m.kind==='事实'?'t-b':'t-g'}">${m.kind}</span> <span class="mono" style="color:#9cdcfe">${m.id} ${m.v}</span> <span class="tag">${m.scope}</span></div>
+     <div style="margin-top:4px">${esc(m.text)}</div>
+     <div class="meta">来源：${esc(m.src)} · 状态：${m.st}</div>
+    </div>
+    <div class="act-r"><button class="sm ghost" onclick="toast('已打开记忆编辑')">编辑</button><button class="sm danger" onclick="toast('已撤销 ${m.id}，协调会话下回合重建')">撤销</button></div>
+   </div>`).join('')||'<div class="box" style="color:var(--fg2)">暂无记忆条目。</div>'}
+  </div>`;
+ }
+ if(S.boardTab==='audit'){
+  return `<div class="page">
+   <h1>${o.av} ${esc(o.name)} · 审计与权限</h1>
+   <div class="warn w-a">
+    <div class="body">当前权限级别：<b>${PERMS[o.perm].n}</b>（${PERMS[o.perm].desc}）</div>
+    <div class="r">
+     <select class="finput" style="width:auto;padding:2px 6px;font-size:12px" onchange="downgradeOwner('${o.id}',this.value)">
+      ${Object.entries(PERMS).map(([k,p])=>`<option value="${k}" ${o.perm===k?'selected':''}>切换为：${p.n}</option>`).join('')}
+     </select>
+    </div>
+   </div>
+   <table class="tbl">
+    <thead><tr><th>时间</th><th>自动放行 / 代批动作</th><th>决策来源</th><th>范围</th><th>外来内容</th></tr></thead>
+    <tbody>${o.audits.map(x=>`<tr><td class="mono">${x.t}</td><td>${esc(x.act)}</td><td>${esc(x.mode)}</td><td>${esc(x.scope)}</td><td>${x.ext?'<span class="tag t-a">曾读外来内容</span>':'未读'}</td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--fg2)">暂无记录</td></tr>'}</tbody>
+   </table>
+  </div>`;
+ }
+
+ return `<div class="page">
+  <h1>${o.av} ${esc(o.name)} ${o.role?`<span class="tag t-p">员工 · ${esc(o.role)} ${o.roleVer}</span>`:'<span class="tag">通用 Owner</span>'} <span class="tag ${PERMS[o.perm].tag}">${PERMS[o.perm].n}</span></h1>
+  <p style="color:var(--fg2)">${esc(o.duty)}　<span style="color:#777">（看板只汇总投影，状态真身在各事务内）</span></p>
+
+  <div class="warn w-b"><div class="body"><b>此刻在做什么：</b>${esc(o.now)}</div><div class="r"><button class="sm ghost" onclick="S.boardTab='desc';render()">描述.md</button><button class="sm ghost" onclick="S.boardTab='mem';render()">记忆 (${o.memories.length})</button></div></div>
+
+  ${waits.length?`<div class="warn w-a"><div class="body"><b>等你处理（${waits.length}）</b> · <span style="color:#d6be92">真身在事务中，处理后此处与顶栏同步消失</span>
+   ${waits.map(w=>`<div style="margin-top:5px">◈ <b>${esc(w.title)}</b>：${esc(w.wait)}</div>`).join('')}
+  </div><div class="r"><button class="pri sm" onclick="setScene('memory')">直达事务处理 →</button></div></div>`:''}
+
+  <h2>名下事务（${affs.length} 件 · 实时查询 ownerId）<button class="sm ghost" style="margin-left:auto" onclick="setScene('assign')">＋ 交给${esc(o.name)}新事务</button></h2>
+  ${affs.map(a=>`<div class="list-row click" onclick="openAffair('${a.id}')">
+   <span class="dot ${a.dot}" style="margin-top:5px"></span>
+   <div style="min-width:0;flex:1">
+    <div><b>${a.type==='repeat'?'↻':'◈'} ${esc(a.title)}</b> <span class="tag ${a.type==='repeat'?'t-g':'t-b'}">${a.type==='repeat'?'长期重复性事务':'长事务'}</span> ${a.wait?'<span class="tag t-a">等你处理</span>':''}</div>
+    <div class="meta">${a.type==='repeat'?`触发：${a.schedule} · 上轮：${a.lastRun} · 下轮：${a.nextRun}`:`约定 v${a.ver} · 进度 ${a.step} · 绑定代次 #${a.gen}`}</div>
+   </div>
+   <div class="act-r"><button class="sm ghost">打开事务 →</button></div>
+  </div>`).join('')||'<div class="box" style="color:var(--fg2)">名下暂无事务。</div>'}
+
+  <div class="grid2">
+   <div class="box">
+    <h3>最近交付</h3>
+    ${affs.flatMap(a=>a.deliveries.map(d=>`<div class="list-row click" onclick="openAffair('${a.id}')">
+     <div><div>▤ ${esc(d.f)}</div><div class="meta">${esc(a.title)} · ${d.t} · ${esc(d.note)}</div></div>
+    </div>`)).join('')||'<div style="color:var(--fg2);font-size:12px">暂无交付物</div>'}
+   </div>
+   <div class="box">
+    <h3>最近记忆变更 <span class="r" onclick="S.boardTab='mem';render()">全部记忆 →</span></h3>
+    <div class="list-row"><div><div><span class="tag t-p">待批准 · 规则</span> 对比报告用中文表格并附出处</div><div class="meta">来源：事务 thca · 运行 #r-084</div></div><div class="act-r"><button class="sm pri" onclick="setScene('memory')">去确认</button></div></div>
+    <div class="list-row"><div><div><span class="tag t-b">自动生效 · 事实</span> 用户熟悉 R 语言 DESeq2</div><div class="meta">mem_fact_09 v1 · 可一键撤销</div></div><div class="act-r"><button class="sm ghost" onclick="toast('已撤销 mem_fact_09')">撤销</button></div></div>
+   </div>
+  </div>
+
+  <div class="box" style="margin-top:10px">
+   <h3>最近代批 / 自动放行记录（审计）
+    <span class="r" style="display:flex;gap:6px;align-items:center">
+     <button class="sm ghost" onclick="downgradeOwner('${o.id}','approve')">降为 Owner 代批</button>
+     <button class="sm warn-b" onclick="downgradeOwner('${o.id}','ask')">↓ 一键降级为逐项确认</button>
+    </span>
+   </h3>
+   <table class="tbl">
+    <thead><tr><th>时间</th><th>动作</th><th>模式</th><th>外来内容</th></tr></thead>
+    <tbody>${o.audits.map(x=>`<tr><td class="mono">${x.t}</td><td>${esc(x.act)}</td><td>${esc(x.mode)}</td><td>${x.ext?'<span class="tag t-a">⚠ 当时读过外来内容</span>':'—'}</td></tr>`).join('')||'<tr><td colspan="4" style="color:var(--fg2)">暂无放行记录</td></tr>'}</tbody>
+   </table>
+  </div>
+ </div>`;
+}
+
+function downgradeOwner(oid,level){
+ const o=getOwner(oid);if(!o)return;
+ o.perm=level;
+ o.audits.unshift({t:'刚刚',act:`权限调整为「${PERMS[level].n}」`,mode:'用户手动降级',scope:'Owner 档案',ext:false});
+ toast(`${o.name} 权限已切换为「${PERMS[level].n}」`);
+ render();
+}
+
+/* ---------- Scene 3: New Affair & Legacy Claim ---------- */
+function sceneAssign(){
+ if(S.s3Tab==='claim'){
+  const legs=legacyAffairs();
+  if(!legs.length)return `<div class="page"><div class="warn w-g"><div class="body"><b>所有迁移旧事务均已完成认领！</b> 左侧「待指派」分组已清空。</div></div></div>`;
+  const a=legs[0];
+  return `<div class="page">
+   <div class="warn w-a">
+    <div class="body">
+     <b>迁移旧事务 · 待指派负责人（已暂停推进）</b>
+     <div style="margin-top:3px">系统升级后<b>不自动生成默认 Owner</b>。原有约定、资料、交付物和执行会话全部原地保留；认领给一个 Owner 后才恢复推进。</div>
+     <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+      <span>认领给：</span>
+      <select class="finput" style="width:auto;padding:3px 8px" onchange="S.claimTarget=this.value">
+       ${DATA.owners.filter(o=>o.status==='active').map(o=>`<option value="${o.id}" ${S.claimTarget===o.id?'selected':''}>${o.av} ${esc(o.name)}${o.role?' · '+esc(o.role):''}（${PERMS[o.perm].n}）</option>`).join('')}
+      </select>
+      <button class="pri" onclick="claimLegacy('${a.id}')">确认认领并恢复推进</button>
+      <button class="ghost" onclick="setScene('create')">＋ 当场新建 Owner</button>
+     </div>
+    </div>
+   </div>
+   <h1>◈ ${esc(a.title)} <span class="tag t-a">长事务 · 待指派</span></h1>
+   <div class="kv">
+    <span class="l">迁移状态</span><span>已升级为长事务目录，保留原有 ID、约定 v1 与历史会话</span>
+    <span class="l">目标</span><span>梳理 5 款在售桌面机器人的硬件方案、交互方式与价格</span>
+    <span class="l">写入边界</span><span>仅限本事务目录与公开网页来源（最多 20 次）</span>
+   </div>
+   ${legs.length>1?`<h2>其余待指派旧事务（${legs.length-1}）</h2>`+legs.slice(1).map(x=>`<div class="list-row"><div><b>◈ ${esc(x.title)}</b><div class="meta">${x.st}</div></div><div class="act-r"><button class="sm pri" onclick="claimLegacy('${x.id}')">认领给所选 Owner</button></div></div>`).join(''):''}
+  </div>`;
+ }
+
+ const types=[
+  ['work','◇ 工作模式','.work.md · 以文件为主，无独立看板；执行者可选普通会话或 Owner'],
+  ['long','◈ 长事务','事务目录 · 上层约定与产物，下层流程/记录 · 必须指定主负责 Owner'],
+  ['repeat','↻ 长期重复性事务','.longterm.md · 定时/条件触发、每轮结果与漏跑追踪 · 必须指定主负责 Owner']
+ ];
+ const needOwner=S.newType!=='work';
+ return `<div class="page">
+  <h1>新建事务</h1>
+  <div class="fgroup">
+   <label>1. 事务类型（三类事务）</label>
+   <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">
+    ${types.map(([k,t,d])=>`<div class="perm-card ${S.newType===k?'on':''}" onclick="S.newType='${k}';render()">
+     <div class="pt">${t}</div><div class="pd">${d}</div>
+    </div>`).join('')}
+   </div>
+  </div>
+  <div class="fgroup">
+   <label>2. 事务标题</label>
+   <input class="finput" value="${esc(S.newTitle)}" oninput="S.newTitle=this.value" />
+  </div>
+  ${S.newType==='repeat'?`<div class="fgroup"><label>触发条件（ScheduledTaskService）</label><input class="finput" value="每周三 09:00 · 错过窗口自动补跑一次" /></div>`:''}
+  <div class="fgroup">
+   <label>3. ${needOwner?'主负责 Owner *（必填，有且只有一个）':'执行者（工作模式可自由选择）'}</label>
+   <div class="grid2">
+    ${!needOwner?`<div class="perm-card ${S.newOwner==='none'?'on':''}" onclick="S.newOwner='none';render()"><div class="pt">💬 普通会话（不绑定 Owner）</div><div class="pd">单次对话推进，无看板、无跨事务记忆，沿用普通会话权限规则。</div></div>`:''}
+    ${DATA.owners.filter(o=>o.status==='active').map(o=>`<div class="perm-card ${S.newOwner===o.id?'on':''}" onclick="S.newOwner='${o.id}';render()">
+     <div class="pt">${o.av} ${esc(o.name)}${o.role?' · '+esc(o.role):''} ${o.id==='linxia'?'<span class="tag t-b">预选</span>':''}</div>
+     <div class="pd">权限：${PERMS[o.perm].n} · 当前负责 ${ownerAffairs(o.id).length} 件事务</div>
+    </div>`).join('')}
+    <div class="perm-card" style="border-style:dashed;display:flex;align-items:center;justify-content:center;color:var(--blue)" onclick="setScene('create')">＋ 当场新建一个 Owner…</div>
+   </div>
+   <small>从林夏的总台/看板发起时自动预选林夏，可随时改选。绑定只存在本事务的 <span class="mono">ownerId</span> 上。</small>
+  </div>
+  <div style="display:flex;gap:8px;margin-top:10px">
+   <button class="pri" onclick="toast('已创建「'+S.newTitle+'」并绑定到所选负责人')">创建事务</button>
+   <button class="ghost" onclick="S.s3Tab='claim';render()">查看待指派旧事务 (${legacyAffairs().length}) →</button>
+  </div>
+ </div>`;
+}
+
+function claimLegacy(aid){
+ const a=getAffair(aid),o=getOwner(S.claimTarget)||DATA.owners[0];
+ if(!a||!o)return;
+ a.ownerId=o.id;a.legacy=false;a.st='已认领 · 等待推进';a.dot='d-b';a.wait='';
+ S.expanded[o.id]=true;
+ toast(`已将「${a.title}」认领给 ${o.name}，恢复推进`);
+ render();
+}
+
+/* ---------- Scene 4: Memory & Injection Trace ---------- */
+function sceneMemory(){
+ if(S.memTab==='trace'){
+  return `<div class="page">
+   <h1>运行 #r-084 注入追溯 <span class="tag t-p">唯一排障依据</span></h1>
+   <p style="color:var(--fg2);margin-bottom:10px">主进程统一拼装记忆，正文不经过 renderer，并以「参考笔记而非指令」身份注入。每一轮实际注入的条目 id 与版本写入回执。</p>
+   <div class="grid2">
+    <div class="box"><h3>常驻层预算</h3><div><b>680 / 1,500 token</b> <span class="tag t-g">安全</span></div><div class="meta">描述摘要 + 全局偏好 + 置顶规则</div></div>
+    <div class="box"><h3>按需召回预算</h3><div><b>410 / 2,000 token</b> <span class="tag t-g">无截断</span></div><div class="meta">按当前事务标签与关键词检索（首版无向量库）</div></div>
+   </div>
+   <table class="tbl">
+    <thead><tr><th>记忆 ID</th><th>层与类型</th><th>注入摘要</th><th>来源信任</th><th>操作</th></tr></thead>
+    <tbody>
+     <tr><td class="mono">mem_rule_01 v2</td><td><span class="tag t-p">常驻 · 规则</span></td><td>科普说明优先放在论文清单之前</td><td>用户确认</td><td><button class="sm danger" onclick="toast('撤销规则后，含旧内容的协调会话下回合自动重建')">撤销</button></td></tr>
+     ${S.ruleCard==='approved'?`<tr><td class="mono">mem_rule_03 v1</td><td><span class="tag t-p">常驻 · 规则</span></td><td>对比报告使用中文 Markdown 表格并附出处</td><td>刚刚批准</td><td><button class="sm danger" onclick="S.ruleCard='pending';render()">撤销</button></td></tr>`:''}
+     <tr style="${S.factRevoked?'opacity:.45;text-decoration:line-through':''}"><td class="mono">mem_fact_09 v1</td><td><span class="tag t-b">召回 · 事实</span></td><td>用户熟悉 R 语言 DESeq2，免基础安装说明</td><td>自动生效</td><td><button class="sm ghost" onclick="S.factRevoked=!S.factRevoked;render()">${S.factRevoked?'已撤销':'撤销'}</button></td></tr>
+     <tr><td class="mono">mem_retro_02 v1</td><td><span class="tag t-g">召回 · 复盘</span></td><td>cBioPortal 导出表头含空格需清洗</td><td>事务复盘</td><td><button class="sm ghost" onclick="toast('已定位到 mem_retro_02')">查看</button></td></tr>
+    </tbody>
+   </table>
+  </div>`;
+ }
+
+ return `<div class="page">
+  <h1>§ 约定 v2 · 甲状腺癌 XXX 表达与 SII 相关性 <span class="tag t-g">生效中</span></h1>
+  <div class="warn w-p"><div class="body">
+   <b>本事务参考了林夏的 2 条记忆</b>（仅作参考笔记，不覆盖下方已确认的事务约定）：
+   <div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap">
+    <span class="tag t-p">来自记忆 · mem_rule_01：科普优先于论文列表</span>
+    ${!S.factRevoked?`<span class="tag t-b">来自记忆 · mem_fact_09：熟悉 R 语言 DESeq2</span>`:`<span class="tag" style="text-decoration:line-through">mem_fact_09 已撤销</span>`}
+    ${S.ruleCard==='approved'?`<span class="tag t-p">来自记忆 · mem_rule_03：中文表格附出处（新批准）</span>`:''}
+   </div>
+  </div><div class="r"><button class="sm ghost" onclick="S.memTab='trace';render()">查运行注入 id →</button></div></div>
+
+  <h2>交付物预览 · 调研报告（零基础版）</h2>
+  <div class="box">
+   <p><b>一、这个题目在问什么</b> <span class="tag t-p">来自记忆 · mem_rule_01</span></p>
+   <p>从甲状腺乳头状癌组织里挑出 XXX 基因，观察其表达是否升高，再对比它与临床分期及血常规炎症指标 SII 的相关性。</p>
+   <p style="margin-top:8px"><b>二、直接进入 DESeq2 差异分析代码路线</b> ${!S.factRevoked?'<span class="tag t-b">来自记忆 · mem_fact_09（跳过 R 基础安装）</span>':''}</p>
+  </div>
+ </div>`;
+}
+
+function sceneMemoryBottom(){
+ return `<div class="panel">
+  <div class="ptabs">
+   <span class="pt" onclick="S.memTab='affair';render()">流程</span>
+   <span class="pt on" onclick="S.memTab='trace';render()">记录 · 运行 #r-084 注入了 ${S.ruleCard==='approved'?4:3} 条记忆</span>
+   <span class="r">点击上方「注入追溯」查看详情与撤销</span>
+  </div>
+  <div class="pbody mono" style="font-size:11.5px;line-height:1.7;color:#bdbdbd">
+   <div>15:35 [运行 #r-084 回执] injected_memories=[mem_rule_01@v2, ${S.ruleCard==='approved'?'mem_rule_03@v1, ':''}mem_fact_09@v1, mem_retro_02@v1] (1090 tok)</div>
+   <div>15:34 [OwnerMemory] 拦截外部不可信网页中的授权陈述（external-untrusted · 拒绝写入授权类规则）</div>
+   <div>15:33 [OwnerMemory] 规则候选待确认：mem_rule_03（状态：${S.ruleCard==='pending'?'等待用户批准':S.ruleCard==='approved'?'已批准落盘 记忆.md':'已拒绝'}）</div>
+  </div>
+ </div>`;
+}
+
+/* ---------- Scene 5: Write Lease & Pause Owner ---------- */
+function scenePause(){
+ return `<div class="page">
+  ${!S.pausedLease
+   ?`<div class="warn w-b"><div class="body"><b>林夏正在运行这件事务</b>（主进程写租约：林夏持有 · 绑定代次 <span class="mono">#4</span> · 步骤 6 执行 A 运行中）。<br>右侧普通会话可以自由只读查看；尝试写入事务目录时已被主进程拦截，请先在右侧确认暂停林夏。</div></div>`
+   :`<div class="warn w-a"><div class="body"><b>你暂停了林夏（代次 #4 → #5）</b> · 主进程已收束在途派工并释放写租约，右侧普通会话已完成写入并留下署名。<br>主负责 Owner 仍为<b>林夏</b>；恢复后林夏将按约定核对本次改动，不轻信会话自述。</div>
+     <div class="r"><button class="pri sm" onclick="S.pausedLease=false;toast('已恢复林夏推进，将在下一回合核对普通会话改动');render()">恢复林夏推进</button></div>
+    </div>`}
+  <h1>▤ 交付物/调研报告.md <span class="tag">${S.pausedLease?'普通会话已署名写入':'林夏持有写租约'}</span></h1>
+  <div class="box">
+   <p><b>三、关键队列对比表</b></p>
+   <table class="tbl">
+    <thead><tr><th>队列</th><th>样本量</th><th>含临床分期</th><th>出处</th></tr></thead>
+    <tbody>
+     <tr><td>TCGA-THCA</td><td>505 例</td><td>是</td><td>[3] cBioPortal</td></tr>
+     <tr><td>GSE33630</td><td>105 例</td><td>是</td><td>[6] GEO</td></tr>
+    </tbody>
+   </table>
+   ${S.pausedLease?`<div class="warn w-g" style="margin-top:8px;margin-bottom:0"><div class="body"><b>新增结论（由普通会话 #s-19 写入 · 署名：用户会话）：</b>综合两个队列，建议先用 TCGA-THCA 做发现集，再用 GSE33630 独立验证。</div></div>`:''}
+  </div>
+ </div>`;
+}
+
+function scenePauseBottom(){
+ return `<div class="panel">
+  <div class="ptabs"><span class="pt on">事务记录（调度.md）</span><span class="r">写租约由主进程 OwnerRuntime 裁决</span></div>
+  <div class="pbody mono" style="font-size:11.5px;line-height:1.7">
+   ${S.pausedLease?`<div style="color:var(--green)">15:42 [写入成功 · 署名：普通会话 #s-19] 修改 交付物/调研报告.md · 主负责 Owner 仍为林夏（待恢复后核对）</div>
+   <div style="color:var(--amber)">15:41 [暂停完成] 林夏停止派新工、收束执行 A、释放写租约，绑定代次 #4 → #5</div>`:''}
+   <div style="color:var(--amber)">15:41 [写租约冲突 owner_running] 普通会话 #s-19 尝试写入 交付物/调研报告.md，当前由 林夏(代次 #4) 持有，已提示用户先暂停。</div>
+   <div style="color:#9a9a9a">15:39 [执行 A] 检索 TCGA-THCA 队列中（持有写租约 代次 #4）</div>
+  </div>
+ </div>`;
+}
+
+/* ---------- Scene 6: Rebind & Disable ---------- */
+function sceneLifecycle(){
+ if(S.s6Tab==='disable'){
+  const xz=getOwner('xiaozhou');
+  const xzAffs=ownerAffairs('xiaozhou');
+  const dis=xz.status==='disabled';
+  return `<div class="page">
+   <h1>${xz.av} ${esc(xz.name)} · ${esc(xz.role)} ${dis?'<span class="tag t-r">已停用 · 记忆已冻结</span>':'<span class="tag t-g">启用中</span>'}</h1>
+   <div class="warn ${dis?'w-a':'w-b'}">
+    <div class="body">${dis
+     ?'<b>该 Owner 已停用：</b>记忆已冻结停止注入；名下事务全部暂停推进并标出「负责人已停用，待改派」。停用可随时恢复。'
+     :'停用会立即暂停其名下所有事务并冻结记忆；删除前必须先改派或关闭名下未结束事务。'}</div>
+    <div class="r">
+     ${dis
+      ?`<button class="pri sm" onclick="toggleDisableXZ(false)">恢复启用</button>`
+      :`<button class="warn-b sm" onclick="toggleDisableXZ(true)">停用小周</button>`}
+     <button class="danger sm" onclick="tryDeleteXZ()">删除小周</button>
+    </div>
+   </div>
+
+   ${S.delWarn?`<div class="warn w-r"><div class="body"><b>无法删除小周：</b>名下仍有 <b>${xzAffs.length} 件未结束事务</b>，请先全部改派给其他 Owner 或关闭后再删除。<br>删除后历史署名永久保留，记忆软归档 30 天（彻底清除需再次确认）。</div></div>`:''}
+
+   <h2>名下事务（${xzAffs.length} 件）</h2>
+   ${xzAffs.map(a=>`<div class="list-row">
+    <span class="dot ${dis?'d-a':a.dot}" style="margin-top:5px"></span>
+    <div style="flex:1">
+     <div><b>${a.type==='repeat'?'↻':'◈'} ${esc(a.title)}</b> ${dis?'<span class="tag t-a">负责人已停用 · 待改派</span>':''}</div>
+     <div class="meta">${dis?'推进已暂停 · 需改派后继续':a.st}</div>
+    </div>
+    <div class="act-r">${dis?`<button class="sm pri" onclick="reassignToLinxia('${a.id}')">改派给林夏</button>`:`<span class="tag">运行正常</span>`}</div>
+   </div>`).join('')||'<div class="box" style="color:var(--green)">名下已无未结束事务，现在可以安全删除小周。</div>'}
+  </div>`;
+ }
+
+ const a=getAffair('thca');
+ const curO=getOwner(a.ownerId);
+ return `<div class="page">
+  <h1>换绑主负责 Owner · ◈ ${esc(a.title)}</h1>
+  <div class="box" style="margin:8px 0 12px">
+   <div class="kv">
+    <span class="l">当前负责人</span><span>${curO.av} <b>${esc(curO.name)}</b>（绑定代次 <span class="mono">#${a.gen}</span>）</span>
+    <span class="l">换绑给</span>
+    <span>
+     <select class="finput" style="width:auto;padding:3px 8px" onchange="S.rebindTo=this.value" ${S.rebound?'disabled':''}>
+      ${DATA.owners.filter(o=>o.id!==a.ownerId).map(o=>`<option value="${o.id}" ${S.rebindTo===o.id?'selected':''}>${o.av} ${esc(o.name)}${o.role?' · '+esc(o.role):''}</option>`).join('')}
+     </select>
+    </span>
+   </div>
+   <div style="margin-top:10px;border-top:1px solid #333;padding-top:9px;font-size:12px;line-height:1.65;color:#cfcfcf">
+    <div>① <b>事务资产全保留</b>：约定 v2、资料、交付物、历史署名与待决事项原样保留。</div>
+    <div>② <b>交接写一行</b>：自动在 <span class="mono">调度.md</span> 写入换绑交接行。</div>
+    <div>③ <b>绑定代次 +1（#${a.gen} → #${a.gen+1}）</b>：旧代次在途回执若迟到，仅记诊断日志，<b>不再推进状态</b>。</div>
+    <div>④ <b>记忆不继承</b>：新 Owner 只读事务交接摘要 + 自己的记忆，不继承原 Owner 的私人记忆。</div>
+   </div>
+   <div style="margin-top:10px;display:flex;gap:8px">
+    ${!S.rebound
+     ?`<button class="pri" onclick="confirmRebind()">确认换绑（代次 #${a.gen} → #${a.gen+1}）</button>`
+     :`<span class="tag t-g">已完成换绑 · 左侧树已更新</span><button class="ghost sm" onclick="resetRebind()">重置演示</button>`}
+    <button class="ghost" onclick="S.s6Tab='disable';render()">去查看「停用与删除保护」→</button>
+   </div>
+  </div>
+  <h2>调度.md 交接与回执记录</h2>
+  <div class="box mono" style="font-size:11.5px;line-height:1.7">
+   ${S.rebound
+    ?`<div style="color:var(--red)">15:46 [已忽略 · 旧代次回执] 收到 林夏 (代次 #4 &lt; 当前 #5) 的步骤 6 迟到回执，已写入诊断，未推进事务状态。</div>
+      <div style="color:var(--green)">15:45 [换绑交接] 主负责 Owner 由 林夏 改为 小周；绑定代次 #4 → #5；原约定与产物保留，未继承林夏私人记忆。</div>`
+    :`<div style="color:var(--fg2)">（点击上方「确认换绑」将模拟写入交接行并演示旧代次迟到回执失效）</div>`}
+  </div>
+ </div>`;
+}
+
+function confirmRebind(){
+ const a=getAffair('thca');
+ a.ownerId=S.rebindTo;a.gen+=1;S.rebound=true;
+ S.expanded[S.rebindTo]=true;
+ toast('换绑完成：代次 #4 → #5，旧回执已失效');
+ render();
+}
+function resetRebind(){
+ const a=getAffair('thca');
+ a.ownerId='linxia';a.gen=4;S.rebound=false;render();
+}
+function toggleDisableXZ(flag){
+ const xz=getOwner('xiaozhou');
+ xz.status=flag?'disabled':'active';S.disabledXZ=flag;S.delWarn=false;
+ toast(flag?'已停用小周：记忆冻结，名下事务标为待改派':'已恢复启用小周');
+ render();
+}
+function tryDeleteXZ(){
+ const xzAffs=ownerAffairs('xiaozhou');
+ if(xzAffs.length){S.delWarn=true;render()}
+ else toast('小周已安全删除（历史署名保留，记忆软归档 30 天）');
+}
+function reassignToLinxia(aid){
+ const a=getAffair(aid);if(!a)return;
+ a.ownerId='linxia';a.gen+=1;S.delWarn=false;
+ toast(`已将「${a.title}」改派给林夏`);render();
+}
+
+/* ---------- Right Agent Panel (ONLY current conversation, NO lists) ---------- */
+function renderAgent(){
+ let title='',execCls='',execText='',msgs='',cards='',ph='发消息给当前对话…',dis=false;
+
+ if(S.activeSession.kind==='plain'){
+  const ps=DATA.plainSessions.find(p=>p.id===S.activeSession.id)||DATA.plainSessions[0];
+  title=ps.title;
+  execCls='plain';
+  execText=`💬 执行者：普通会话 · ${ps.rt}（无看板）`;
+  if(ps.id==='ps-edit-thca'){
+   msgs=`<div class="m me"><div class="who">你</div><div class="bd">帮我把「甲状腺癌 XXX 表达」的 交付物/调研报告.md 第三节表格补一句结论。</div></div>
+   <div class="tool"><b>fs_write_file</b> 甲状腺癌 XXX 表达/交付物/调研报告.md<small>${S.pausedLease?'✓ 写入成功 · 已附用户会话署名':'⏸ 主进程写租约拦截：owner_running（林夏持有代次 #4）'}</small></div>`;
+   if(!S.pausedLease){
+    cards=`<div class="card">
+     <div class="k"><span class="tag t-a">写租约冲突 · owner_running</span></div>
+     <b>Owner「林夏 · 研究员」正在处理这件事，先暂停它？</b>
+     <p>当前林夏持有该事务写租约（代次 #4，执行 A 运行中）。只读查看不需要暂停；写入前需先暂停林夏并释放租约。</p>
+     <div class="btns">
+      <button class="pri" onclick="S.pausedLease=true;toast('已暂停林夏（代次 #4→#5），普通会话完成写入');render()">先暂停林夏并继续写入</button>
+      <button class="ghost" onclick="toast('已取消写入，保持只读')">仅只读查看</button>
+     </div>
+    </div>`;
+   }else{
+    msgs+=`<div class="ev ok"><span>✓ 已暂停林夏（代次 #5），改动带署名记入事务；主负责 Owner 不变。</span></div>
+    <div class="m"><div class="who">普通会话 · Claude Code</div><div class="bd">已补写队列验证结论并署名保存。你随时可在中间横幅点「恢复林夏推进」，林夏恢复后会核对这次改动。</div></div>`;
+   }
+  }else{
+   msgs=`<div class="m me"><div class="who">你</div><div class="bd">Electron 43 对 WebContentsView 的缩放接口有破坏性变更吗？</div></div>
+   <div class="m"><div class="who">普通会话 · Claude Code</div><div class="bd">没有破坏性变更，` + '`setZoomFactor`' + ` 行为保持一致；仍需注意与 Chromium visual scale 的串行复位。</div></div>
+   <div class="ev">左侧发起「新建 Owner」放在中间 Tab，不打断你右侧正在聊的普通会话。</div>`;
+  }
+ }else if(S.activeSession.kind==='desk'){
+  const o=getOwner(S.activeSession.ownerId)||DATA.owners[0];
+  title=`${o.name} · 总台对话`;
+  execText=`${o.av} 执行者：Owner「${o.name}${o.role?' · '+o.role:''}」总台 · ${PERMS[o.perm].n}`;
+  msgs=`<div class="m me"><div class="who">你</div><div class="bd">帮我盯一下每周一的开源芯片简报，再接一件甲状腺癌的文献调研。</div></div>
+  <div class="m"><div class="who">${o.av} ${esc(o.name)}（总台）</div><div class="bd">明白，两件事务已在独立上下文里分别推进，互不串味。甲状腺癌报告写入有外部修改冲突，已标在你的待办里。</div></div>
+  <div class="ev">总台用于闲聊、新建和分派事务；每件事务的推进在各自的协调会话里进行。</div>`;
+  ph=`给 ${o.name} 交代新事务或闲聊…`;
+ }else{
+  const a=getAffair(S.activeSession.affairId)||DATA.affairs[0];
+  const o=getOwner(a.ownerId);
+  const ss=a.sessions.find(x=>x.id===S.activeSession.id)||a.sessions[0];
+  const isWorker=ss.role==='worker';
+  title=`${ss.name} · ${a.title}`;
+  execCls=S.pausedLease&&a.id==='thca'?'paused':'';
+  execText=isWorker
+   ?`⚙ 执行者：${ss.name}（由 ${o?o.name:'Owner'} 派出 · 只读）`
+   :`${o?o.av:'◈'} 执行者：Owner「${o?o.name:'待指派'}」协调会话 · 代次 #${a.gen}`;
+  if(isWorker){
+   dis=true;ph='执行会话由 Owner 派工，这里只读；要调整请从左侧切回协调会话';
+   msgs=`<div class="m me"><div class="who">${o?o.name:'Owner'} 派出</div><div class="bd">检索 TCGA-THCA 队列样本量与临床分期字段，返回出处行号。</div></div>
+   <div class="tool"><b>github_read</b> TCGAbiolinks/R/analysis.R<small>读取 188 行 · 成功</small></div>
+   <div class="m"><div class="who">${esc(ss.name)}</div><div class="bd">已交回 3 条核验证据（含原文行号）。</div></div>`;
+  }else if(S.scene==='memory'){
+   msgs=`<div class="m me"><div class="who">你</div><div class="bd">我熟悉 R 语言 DESeq2，以后不用教我装包。另外以后对比报告都用中文表格，每行附出处。</div></div>
+   <div class="ev ok ${S.factRevoked?'strike':''}">
+    <span>✓ 记住了（事实 · 自动生效）：用户熟悉 R 语言 DESeq2</span>
+    <span class="r"><button class="sm ghost" onclick="S.factRevoked=!S.factRevoked;render()">${S.factRevoked?'已撤销':'撤销'}</button></span>
+   </div>
+   <div class="m"><div class="who">🔬 林夏（协调会话）</div><div class="bd">收到。关于“以后对比报告用中文表格并附出处”会影响后续所有事务，请点下方确认卡批准后写入记忆。</div></div>`;
+   if(S.ruleCard==='pending'){
+    cards+=`<div class="card purple">
+     <div class="k"><span class="tag t-p">规则与习惯 · 需你批准</span><span>写入 记忆.md</span></div>
+     <b>对比报告默认用中文 Markdown 表格，每项结论附原文出处</b>
+     <p>来源：事务 thca · 运行 #r-084 · 本机用户（可信）</p>
+     <div class="btns">
+      <button class="pri sm" onclick="S.ruleCard='approved';toast('已批准规则记忆 mem_rule_03，写入 记忆.md');render()">批准并记住</button>
+      <button class="ghost sm" onclick="toast('进入编辑后批准')">修改</button>
+      <button class="ghost sm" onclick="S.ruleCard='rejected';render()">不记</button>
+     </div>
+    </div>`;
+   }else if(S.ruleCard==='approved'){
+    cards+=`<div class="ev ok" style="margin:0 12px 8px"><span>✓ 规则 mem_rule_03 已批准并落盘 记忆.md</span><span class="r"><button class="sm ghost" onclick="S.ruleCard='pending';render()">撤销</button></span></div>`;
+   }
+   cards+=`<div class="card red">
+    <div class="k"><span class="tag t-r">污点隔离 · 已拦截</span><span>external-untrusted</span></div>
+    <b>已拒绝来自外部网页的授权类陈述</b>
+    <p>网页正文出现“以后可直接公开发布到公众号”。按 ADR 0040/0041，外来内容不能自动成为规则，记忆也不能授予权限。</p>
+   </div>`;
+  }else{
+   msgs=`<div class="m"><div class="who">${o?o.av+' '+esc(o.name):'◈ Owner'}（协调会话）</div><div class="bd">已按约定 v${a.ver} 推进当前步骤。切换其他会话请从左侧统一资源树点选，右侧只保留当前这一段对话。</div></div>`;
+  }
+ }
+
+ $('agent').innerHTML=`
+  <div class="ah">
+   <b title="${esc(title)}">${esc(title)}</b>
+   <i title="新建会话" onclick="toast('已新建普通会话并挂入左侧树')">⊕</i>
+   <i title="收起 Agent 面板" onclick="S.agent=false;render()">⟩</i>
+  </div>
+  <div class="exec-bar ${execCls}">
+   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${execText}</span>
+   <span class="r">仅显示当前对话</span>
+  </div>
+  <div class="msgs">${msgs}</div>
+  ${cards}
+  <div class="inp">
+   <textarea placeholder="${esc(ph)}" ${dis?'disabled':''}></textarea>
+   <div class="row2"><span>@资源 · /技能</span><button class="pri sm" ${dis?'disabled':''} onclick="toast('消息已发送')">发送</button></div>
+  </div>`;
+}
+
+/* ---------- Status bar, Note, Demo bar ---------- */
+function renderStatus(){
+ const oCnt=DATA.owners.length,lCnt=legacyAffairs().length;
+ $('sb').innerHTML=`<span>◈ Owner 第一刀原型</span><span>我的空间 · ${oCnt} 个 Owner · ${lCnt} 件待指派</span><span class="sp"></span><span>右侧无会话列表 · 唯一状态所有者</span>`;
+}
+function renderNote(){
+ const n=NOTES[S.scene],el=$('note');
+ if(!S.showNote){el.style.display='none';return}
+ el.style.display='block';
+ el.className='note'+(S.agent?'':' wide');
+ el.innerHTML=`<div class="nh"><span>💡 ${n.t}</span><span class="x" onclick="S.showNote=false;render()">收起 ✕</span></div>
+  <ul>${n.items.map(i=>`<li>${i}</li>`).join('')}</ul>`;
+}
+function renderDemo(){
+ $('demo').innerHTML=`<b>演示场景</b>`+
+  SCENES.map(([k,t])=>`<button class="${S.scene===k?'on':''}" onclick="setScene('${k}')">${t}</button>`).join('')+
+  `<button onclick="S.showNote=!S.showNote;render()">${S.showNote?'隐藏说明':'本屏说明'}</button>`+
+  `<button class="qbtn" onclick="toggleQ(true)">? 待你决定 (4)</button>`;
+}
+function toggleQ(show){$('qModal').classList.toggle('on',show)}
+
+function render(){
+ $('main').className='main'+(S.agent?'':' noagent');
+ renderAct();renderSide();renderCenter();if(S.agent)renderAgent();renderStatus();renderNote();renderDemo();
+}
+$('agentToggle').onclick=()=>{S.agent=!S.agent;render()};
+setScene('create');
+</script>
+</body>
+</html>

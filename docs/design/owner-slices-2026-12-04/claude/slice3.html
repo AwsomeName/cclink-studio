@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner 第三刀 · 随时找得到 · Claude 方案</title>
+<style>
+
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.ghost{background:none;border-color:var(--border)}
+.app{display:grid;grid-template-rows:38px minmax(0,1fr) 22px;height:100vh}
+/* top bar: the real Studio top bar, unchanged */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:13px;white-space:nowrap}
+.top .ws{padding:4px 12px;border-radius:5px;color:#aaa;display:flex;gap:6px;align-items:center}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:4px 12px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630}
+.top .own.on{background:#5a4520;color:#fff}
+.top .ic{color:#999;padding:4px 8px}
+/* demo switcher (not part of the design) */
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:30px;z-index:50;display:flex;gap:4px;align-items:center;font-size:11px;background:#1a1426ee;border:1px solid #5a4688;border-radius:6px;padding:5px 8px;box-shadow:0 6px 24px #0008}
+.demo b{color:#cdb8ff;font-weight:500;margin-right:4px}
+.demo button{font-size:11px;padding:2px 9px;background:#3a2d55;color:#e9ddff}
+.demo button.on{background:#7c5cc4;color:#fff}
+.main{display:grid;grid-template-columns:48px 270px minmax(0,1fr) 360px;min-height:0}
+.main.noagent{grid-template-columns:48px 270px minmax(0,1fr) 0}
+.main.noagent .agent{display:none}
+/* activity bar: Studio's own */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:48px;height:40px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:16px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span:hover{color:#ddd}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:7px;top:6px;font-size:9px;font-weight:500;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act hr{width:24px;border:0;border-top:1px solid #444;margin:6px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar: Studio's own sidebar showing the Owner tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:35px;display:flex;align-items:center;gap:2px;padding:0 6px 0 14px;font-size:11px;letter-spacing:.06em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1}
+.sh i{font-style:normal;color:#aaa;padding:2px 5px;border-radius:3px;cursor:pointer}
+.sh i:hover{background:#3a3d41}
+.filt{display:flex;gap:4px;padding:0 12px 6px;flex:none}
+.filt button{font-size:11px;padding:0 8px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+.tree{flex:1;overflow:auto;padding:2px 0 12px}
+.row{display:flex;align-items:center;gap:5px;min-height:24px;padding-right:8px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row.cur{background:#2a2d2e}
+.row .tw{width:14px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .ic{width:16px;text-align:center;flex:none;font-size:12px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:11px;color:var(--fg2);flex:none;padding-left:6px}
+.row .bd.w{color:var(--amber)}
+.row .bd.r{color:var(--blue)}
+.row.affair .nm{color:#e2e2e2}
+.row.sub{font-size:12.5px;color:#bbb}
+.row.hint{color:#777;font-size:11.5px;cursor:default}
+.row.hint:hover{background:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-m{background:#666}.d-o{background:none;border:1px solid #999}
+.sfoot{border-top:1px solid #1f1f1f;padding:6px 10px;font-size:11.5px;color:var(--fg2);display:flex;gap:10px;flex:none}
+.sfoot span{cursor:pointer}.sfoot span:hover{color:#ddd}
+/* center */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.wtabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;font-size:13px;color:#969696;border-right:1px solid #252526;cursor:pointer;max-width:260px;white-space:nowrap}
+.wtab .nm{overflow:hidden;text-overflow:ellipsis}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .x{opacity:.5;font-size:12px}
+.wtab .k{font-size:12px;color:var(--amber)}
+.inner{height:32px;display:flex;align-items:stretch;gap:0;padding:0 8px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12.5px}
+.inner span{display:flex;align-items:center;padding:0 10px;color:#999;cursor:pointer;border-bottom:2px solid transparent}
+.inner span.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;color:var(--fg2);font-size:12px}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:14px 26px 30px;max-width:880px}
+.page h1{font-size:17px;margin:0 0 6px;font-weight:600;color:#e7e7e7;line-height:1.45}
+.page h2{font-size:14px;margin:18px 0 6px;color:#e2e2e2}
+.page p{margin:4px 0}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#bbb;white-space:nowrap;line-height:18px;vertical-align:1px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-p{background:var(--purplebg);color:var(--purple)}
+.warn{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:10px 0;font-size:12.5px}
+.w-a{background:var(--amberbg);border:1px solid #6a5630}
+.w-b{background:var(--bluebg);border:1px solid #2c5577}
+.warn .r{margin-left:auto;display:flex;gap:6px;flex:none}
+.kv{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;font-size:13px}
+.kv .l{color:var(--fg2)}
+.quote{background:#252526;border-left:2px solid #3c6e9c;padding:6px 12px;font-size:13px;margin:6px 0}
+.cite{font-size:11px;padding:0 5px;border-radius:3px;background:var(--bluebg);color:#9cdcfe}
+/* bottom panel (still inside the Owner tab) */
+.panel{flex:none;height:230px;border-top:1px solid var(--border);display:flex;flex-direction:column}
+.ptabs{height:30px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none;font-size:11px}
+.ptabs>span{padding:6px 10px;letter-spacing:.05em;color:var(--fg2);border-bottom:1px solid transparent;cursor:pointer}
+.ptabs>span.on{color:#e7e7e7;border-bottom-color:#e7e7e7}
+.ptabs .life{margin-left:14px;display:flex;gap:5px;align-items:center;color:var(--fg2)}
+.ptabs .life .s{padding:0 7px;border-radius:9px;border:1px solid var(--border)}
+.ptabs .life .s.done{color:var(--green);border-color:#2f5a3a}
+.ptabs .life .s.cur{color:#fff;background:var(--accent);border-color:var(--accent)}
+.ptabs .r{margin-left:auto;color:var(--fg2)}
+.pbody{flex:1;overflow:auto;padding:4px 14px 10px;min-height:0}
+.lanes{display:grid;grid-template-columns:90px repeat(5,176px);min-width:max-content}
+.lanes .lh{padding:6px 10px 6px 0;font-size:12px;border-top:1px solid #2b2b2b;display:flex;flex-direction:column;justify-content:center}
+.lanes .lh b{color:#ddd}.lanes .lh small{color:var(--fg2);font-size:11px}
+.lanes .cell{border-top:1px solid #2b2b2b;padding:5px}
+.node{border:1px solid #4a4d52;border-radius:5px;background:#252526;padding:3px 8px;font-size:12px;line-height:1.4;width:166px;cursor:pointer}
+.node .t{color:#e2e2e2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .f{font-size:10.5px;color:var(--fg2)}
+.node.done{border-left:3px solid var(--green)}
+.node.run{border-color:var(--blue);box-shadow:0 0 0 1px #1d4a6b}
+.node.wait{border-color:#b08a42;background:#2c2618}
+.node.todo{border-style:dashed;background:#1e1e1e}
+.node.sel{outline:2px solid var(--accent);outline-offset:1px}
+/* Agent panel: Studio's own panel, Owner only supplies the conversation body */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0;position:relative}
+.ah{height:35px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.ah i{font-style:normal;color:#999;padding:2px 5px;border-radius:3px;cursor:pointer}
+.ah i:hover{background:#3a3d41}
+.bind{padding:7px 12px 8px;border-bottom:1px solid #1f1f1f;flex:none;background:#2a2620}
+.bind .k{font-size:11px;color:var(--amber);display:flex;align-items:center;gap:6px}
+.bind .k .r{margin-left:auto;color:var(--fg2);cursor:pointer}
+.sess{display:flex;gap:4px;margin:6px 0 4px;flex-wrap:wrap}
+.sess span{font-size:11.5px;padding:1px 8px;border-radius:10px;border:1px solid var(--border);cursor:pointer;display:flex;gap:4px;align-items:center}
+.sess span.on{background:#04395e;border-color:var(--accent);color:#fff}
+.scope{font-size:11px;color:var(--fg2)}
+.view{display:flex;gap:0;margin-top:6px;font-size:11px}
+.view span{padding:1px 9px;border:1px solid var(--border);cursor:pointer;color:var(--fg2)}
+.view span:first-child{border-radius:3px 0 0 3px}.view span:last-child{border-radius:0 3px 3px 0;border-left:0}
+.view span.on{background:#3a3d41;color:#fff}
+.msgs{flex:1;overflow:auto;padding:12px}
+.m{margin:0 0 12px}
+.m .who{font-size:11px;color:var(--fg2);margin-bottom:2px}
+.m .bd{background:#2d2d30;border-radius:6px;padding:6px 10px;white-space:pre-wrap}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:88%}
+.ev{font-size:11.5px;color:var(--fg2);margin:0 0 10px;padding-left:8px;border-left:2px solid #444}
+.raw{font:11.5px/1.55 ui-monospace,Menlo,monospace;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 8px;white-space:pre-wrap;color:#bdbdbd;margin:0 0 10px}
+.raw .h{color:#888;font-family:-apple-system,'PingFang SC',sans-serif;font-size:11px;margin-bottom:2px;display:block}
+.tool{font-size:12px;border:1px solid #3a3d41;border-radius:4px;padding:4px 8px;margin:0 0 8px;background:#1f1f1f}
+.tool b{font-weight:500;color:#9cdcfe}
+.tool small{display:block;color:var(--fg2)}
+.card{margin:0 12px 8px;border-radius:5px;padding:8px 10px;font-size:12.5px;background:var(--amberbg);border:1px solid #6a5630}
+.card .k{font-size:11px;color:var(--fg2);display:flex;gap:6px;align-items:center}
+.card b{display:block;margin:2px 0}
+.card small{display:block;color:#bbb;margin-bottom:6px}
+.tier{font-size:11px;border-radius:3px;padding:0 6px;line-height:18px;background:var(--amberbg);color:var(--amber);border:1px solid #6a5630}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:52px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:6px 8px;font:inherit;resize:none}
+.inp .row2{display:flex;align-items:center;margin-top:6px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:12px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 8px}
+.sb .sp{margin-left:auto}
+/* callouts explaining the design */
+.co{position:absolute;z-index:30;background:#ffd84d;color:#1a1a1a;font-size:12px;font-weight:600;border-radius:5px;padding:4px 9px;box-shadow:0 3px 12px #0007;max-width:300px;line-height:1.45;pointer-events:none}
+.co .n{display:inline-flex;width:17px;height:17px;border-radius:50%;background:#1a1a1a;color:#ffd84d;align-items:center;justify-content:center;font-size:11px;margin-right:5px}
+.inner span,.ptabs span,.demo button,.wtab{white-space:nowrap;flex:none}
+.ptabs,.inner{overflow:hidden}
+
+/* ---- additions for this mockup ---- */
+.grp{padding:8px 14px 3px;font-size:10.5px;letter-spacing:.08em;color:#8a8a8a;display:flex;align-items:center;gap:6px}
+.grp .r{margin-left:auto;color:#aaa;cursor:pointer;letter-spacing:0}
+.av{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;color:#fff;flex:none;font-weight:600}
+.av.lg{width:40px;height:40px;font-size:18px}
+.a1{background:#3d6fb6}.a2{background:#9a6a2c}.a3{background:#3f8a5a}.a4{background:#7a5aa8}.a0{background:#555}
+.role{font-size:10.5px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);line-height:16px}
+.lvl{font-size:10.5px;padding:0 6px;border-radius:3px;line-height:17px;border:1px solid}
+.lv-full{color:#f0b37e;border-color:#7a4d2a;background:#3a2618}
+.lv-dele{color:#9cdcfe;border-color:#2c5577;background:var(--bluebg)}
+.lv-ask{color:#bbb;border-color:#555;background:#2d2d30}
+.exe{padding:8px 10px 6px;border-bottom:1px solid #1f1f1f;flex:none}
+.exe .lab{font-size:10.5px;color:#8a8a8a;letter-spacing:.06em;margin-bottom:5px;display:flex}
+.exe .lab .r{margin-left:auto;letter-spacing:0;color:#aaa;cursor:pointer}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{display:flex;gap:5px;align-items:center;font-size:12px;padding:2px 8px 2px 3px;border:1px solid var(--border);border-radius:12px;cursor:pointer;white-space:nowrap}
+.chip.s{padding-left:8px}
+.chip.on{background:#04395e;border-color:var(--accent);color:#fff}
+.chip.add{border-style:dashed;color:#aaa;padding-left:8px}
+.chip.add.on{border-style:solid;color:#fff}
+.form{padding:12px;overflow:auto;flex:1}
+.form h3{margin:0 0 10px;font-size:13.5px;color:#e7e7e7;font-weight:600}
+.fl{font-size:11.5px;color:var(--fg2);margin:10px 0 4px}
+.fi{background:var(--bg-input);border-radius:3px;padding:5px 8px;font-size:12.5px;color:#e2e2e2;border:1px solid transparent}
+.fi.f{border-color:var(--accent)}
+.fi.ph{color:#888}
+.avs{display:flex;gap:6px}
+.avs .av{width:26px;height:26px;cursor:pointer}
+.avs .av.on{outline:2px solid #fff;outline-offset:1px}
+.opt{border:1px solid var(--border);border-radius:4px;padding:6px 9px;margin-bottom:5px;font-size:12px;cursor:pointer;display:grid;grid-template-columns:16px 1fr;gap:2px 6px}
+.opt .rb{width:12px;height:12px;border-radius:50%;border:1px solid #888;margin-top:3px}
+.opt.on{border-color:#a8703e;background:#2e2219}
+.opt.on .rb{border:4px solid #f0b37e}
+.opt b{font-weight:500;color:#e7e7e7}
+.opt small{grid-column:2;color:var(--fg2);font-size:11.5px;line-height:1.45}
+.floor{font-size:11.5px;background:#1f1f1f;border:1px solid #333;border-radius:4px;padding:6px 9px;color:#bbb;line-height:1.55;margin-top:6px}
+.floor b{color:var(--red);font-weight:500}
+.btns{display:flex;gap:6px;margin-top:12px;justify-content:flex-end}
+.btns button{padding:4px 12px}
+.oh{display:flex;gap:12px;align-items:center;margin-bottom:6px}
+.oh h1{margin:0}
+.oh .meta{font-size:12px;color:var(--fg2);display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.oh .act2{margin-left:auto;display:flex;gap:6px}
+.sec{border:1px solid #333;border-radius:5px;margin:10px 0;background:#202021}
+.sec .hd{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid #2d2d2d;font-size:12px;color:#ddd}
+.sec .hd .r{margin-left:auto;color:var(--fg2);font-size:11.5px;cursor:pointer}
+.tr{display:grid;grid-template-columns:14px minmax(0,1fr) 96px 150px;gap:8px;align-items:center;padding:5px 10px;font-size:12.5px;border-bottom:1px solid #2a2a2a;cursor:pointer}
+.tr:last-child{border-bottom:0}
+.tr:hover{background:var(--bg-hover)}
+.tr .k{color:var(--fg2);font-size:11.5px}
+.tr .go{color:#888;text-align:right}
+.wcard{display:flex;gap:8px;align-items:center;padding:7px 10px;font-size:12.5px;background:var(--amberbg);border-bottom:1px solid #4a3e24}
+.wcard:last-child{border-bottom:0}
+.wcard .r{margin-left:auto;display:flex;gap:6px}
+.mem{display:flex;gap:8px;align-items:flex-start;padding:5px 10px;font-size:12.5px;border-bottom:1px solid #2a2a2a}
+.mem:last-child{border-bottom:0}
+.mem .k{flex:none;font-size:10.5px;line-height:17px;padding:0 5px;border-radius:3px}
+.k-rule{background:var(--purplebg);color:var(--purple)}.k-fact{background:#2d2d30;color:#bbb}
+.mem .src{color:var(--fg2);font-size:11px}
+.mem .r{margin-left:auto;color:#888;font-size:11px;white-space:nowrap;cursor:pointer}
+.aud{font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#bbb}
+.aud div{display:grid;grid-template-columns:44px 74px minmax(0,1fr);gap:6px;padding:3px 0;border-bottom:1px dashed #2f2f2f}
+.aud .t{color:#888}.aud .w{color:#f0b37e}.aud .d{color:#9cdcfe}
+.modal{position:absolute;inset:0;background:#0009;display:flex;align-items:flex-start;justify-content:center;padding-top:70px;z-index:20}
+.dlg{width:520px;background:#252526;border:1px solid #454545;border-radius:6px;box-shadow:0 10px 40px #000a;padding:14px 16px}
+.dlg h3{margin:0 0 8px;font-size:14px;color:#eee}
+.dlg ul{margin:6px 0;padding-left:18px;font-size:12.5px;color:#ccc}
+.seg{display:flex;gap:0;margin:2px 0}
+.seg span{padding:3px 10px;border:1px solid var(--border);font-size:12px;cursor:pointer}
+.seg span:first-child{border-radius:3px 0 0 3px}.seg span:last-child{border-radius:0 3px 3px 0}
+.seg span+span{border-left:0}
+.seg span.on{background:#04395e;border-color:var(--accent);color:#fff}
+.sel{display:flex;align-items:center;gap:6px;background:var(--bg-input);border-radius:3px;padding:4px 8px;font-size:12.5px;border:1px solid var(--accent)}
+.menu{background:#2b2b2c;border:1px solid #454545;border-radius:4px;margin-top:3px;padding:3px 0;font-size:12.5px}
+.menu div{display:flex;gap:6px;align-items:center;padding:4px 10px;cursor:pointer}
+.menu div:hover,.menu div.on{background:#04395e}
+.menu small{margin-left:auto;color:var(--fg2)}
+.menu hr{border:0;border-top:1px solid #3a3a3a;margin:3px 0}
+.mcard{margin:0 0 12px;border-radius:5px;padding:8px 10px;font-size:12.5px;background:var(--purplebg);border:1px solid #5a4688}
+.mcard .k{font-size:11px;color:#bfaee6;display:flex;gap:6px;align-items:center}
+.mcard b{display:block;margin:3px 0;color:#fff;font-weight:500}
+.mcard small{display:block;color:#c9bfe0;margin-bottom:6px}
+.mcard .bt{display:flex;gap:6px}
+.mev{font-size:11.5px;color:#bfaee6;margin:0 0 10px;padding:3px 8px;border-left:2px solid #7c5cc4;background:#2a2238;display:flex;gap:8px}
+.mev .r{margin-left:auto;color:#fff;cursor:pointer;text-decoration:underline}
+.frommem{font-size:10.5px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);margin-left:6px;cursor:pointer}
+.pcard{margin:0 0 12px;border-radius:5px;padding:9px 10px;font-size:12.5px;background:#3a2618;border:1px solid #7a4d2a}
+.pcard b{display:block;color:#fff;font-weight:500;margin:2px 0 4px}
+.pcard small{display:block;color:#d8c2ad;margin-bottom:7px}
+.pcard .bt{display:flex;gap:6px;flex-wrap:wrap}
+.banner{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:8px 0;font-size:12.5px}
+.b-stop{background:#2d2d30;border:1px solid #555}
+.b-pause{background:#3a2618;border:1px solid #7a4d2a}
+.note{position:fixed;left:62px;bottom:66px;z-index:40;width:400px;background:#fffbe6;color:#222;border-radius:6px;box-shadow:0 6px 24px #000a;font-size:12.5px;line-height:1.6;padding:10px 14px 10px}
+.note h4{margin:0 0 4px;font-size:13px}
+.note ol,.note ul{margin:4px 0;padding-left:18px}
+.note .q{margin-top:6px;padding-top:6px;border-top:1px dashed #c9b76a;color:#6a4b00}
+.note .x{position:absolute;right:8px;top:6px;cursor:pointer;color:#888}
+.note.min{width:auto;padding:4px 10px}.note.min>*:not(.x):not(h4){display:none}.note.min h4{margin:0;padding-right:20px}
+.dim{opacity:.55}
+.rcpt{font-size:11.5px;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 8px;margin:6px 0;color:#bbb}
+.rcpt b{color:#bfaee6;font-weight:500}
+
+.cal{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;margin:6px 0}
+.cal span{height:30px;border-radius:3px;font-size:10.5px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:2px;color:#ddd}
+.c-ok{background:#25472d}.c-miss{background:#4a2a26}.c-warn{background:#4a3d22}.c-none{background:#2a2a2a;color:#777!important}.c-today{outline:2px solid var(--accent)}
+.phone{position:absolute;right:14px;top:46px;width:280px;height:600px;border-radius:36px;background:#0d0d0d;border:8px solid #333;box-shadow:0 12px 40px #000c;z-index:15;display:flex;flex-direction:column;overflow:hidden;font-size:13px}
+.phone .stb{height:26px;display:flex;justify-content:space-between;padding:6px 18px 0;font-size:11px;color:#ccc}
+.phone .ph{padding:8px 14px;border-bottom:1px solid #222;display:flex;gap:8px;align-items:center}
+.phone .pb{flex:1;overflow:auto;padding:10px 12px;background:#111}
+.phone .pi{padding:8px 10px;border-top:1px solid #222;display:flex;gap:6px}
+.phone .pi div{flex:1;background:#222;border-radius:16px;padding:6px 10px;color:#777;font-size:12px}
+.prow{display:flex;gap:9px;align-items:center;padding:9px 4px;border-bottom:1px solid #1d1d1d}
+.prow small{display:block;color:#888;font-size:11px}
+.bub{background:#222;border-radius:10px;padding:7px 10px;margin:0 0 8px;max-width:86%}
+.bub.me{background:#1f4a75;margin-left:auto}
+.push{position:absolute;left:10px;right:10px;top:30px;background:#2b2b2fee;border-radius:14px;padding:9px 12px;font-size:12px;z-index:3;box-shadow:0 6px 20px #000a}
+.push b{display:block;color:#fff}
+.q2{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.q2 div{border:1px solid #333;border-radius:5px;padding:8px;background:#202021;font-size:12px}
+.q2 b{display:block;color:#e7e7e7;font-weight:500;margin-bottom:2px}
+.diff{font:12px/1.6 ui-monospace,Menlo,monospace;background:#1b1b1b;border:1px solid #333;border-radius:4px;padding:6px 10px;margin:6px 0}
+.diff .m{color:#f48771}.diff .p{color:#89d185}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top">
+  <span class="ic">▣</span>
+  <span class="ws on">▢ 我的空间</span><span class="ws">▢ 我的公司</span><span class="ws">⊞ air-app</span><span class="ws">⊞ 眼镜研发</span><span class="ws" style="color:#888">＋ 新建</span>
+  <span class="sp"></span><span class="ic">⚙ Studio 设置</span><span class="own on">◈ Owner · 1 等你</span><span class="ic">⊕</span><span class="ic">☰</span><span class="ic">▥</span>
+ </header>
+ <div class="main"><nav class="act" id="act"></nav><aside class="side" id="side"></aside><section class="center" id="center" style="position:relative"></section><aside class="agent" id="agent"></aside></div>
+ <footer class="sb" id="sb"></footer>
+</div>
+<div class="note" id="note"></div>
+<div class="demo" id="demo"></div>
+<script>
+const OW={
+ r:{n:'研究员',c:'a1',i:'研',role:'研究员',lv:'full',duty:'查开源芯片与技术资料，交付带出处的简报'},
+ h:{n:'小禾',c:'a2',i:'禾',role:'秘书',lv:'dele',duty:'打杂、查询各种事情，帮我盯日常'},
+ y:{n:'运营员',c:'a3',i:'运',role:'运营',lv:'full',duty:'每天投稿公众号，每周检查客户反馈'},
+ q:{n:'阿青',c:'a4',i:'青',role:'结构',lv:'edit',duty:'帮我改眼镜结构件'},
+};
+const LV={full:['完全访问','lv-full'],dele:['Owner 代批','lv-dele'],edit:['自动接受编辑','lv-ask'],ask:['逐项确认','lv-ask']};
+const av=(k,cls='')=>`<span class="av ${OW[k].c} ${cls}">${OW[k].i}</span>`;
+const lv=k=>`<span class="lvl ${LV[k][1]}">${LV[k][0]}</span>`;
+const S={scene:1,flag:false};
+function act(){return `<span title="文件">❐</span><span title="搜索">⌕</span><span class="on" title="执行者：会话与 Owner">◈<span class="n">${typeof WAIT!=='undefined'?WAIT:2}</span></span><span title="工作模式">◇</span><hr><span class="bot" title="设置">⚙</span>`}
+/* left-only executor tree. st: per-node status overrides; open: ids expanded; sel: selected id */
+function tree(o={}){
+ const st=o.st||{},open=new Set(o.open||['r','y']),sel=o.sel||'';
+ const R=(id,ind,ic,nm,sub,bd='',cls='')=>`<div class="row ${cls} ${sel===id?'sel':''}" style="padding-left:${8+ind*13}px">${ic}<span class="nm">${nm}${sub?`<div style="font-size:11px;color:var(--fg2);line-height:1.3">${sub}</div>`:''}</span>${bd}</div>`;
+ const tw=id=>`<span class="tw">${open.has(id)?'▾':'▸'}</span>`;
+ const sess=(id,ind,nm,sub,dot='d-m')=>R(id,ind,`<span class="tw"></span><span class="ic" style="font-size:11px">☰</span>`,nm,sub,`<span class="dot ${dot}" style="margin-left:auto"></span>`);
+ const aff=(id,ind,dot,nm,sub,kids=[])=>R(id,ind,(kids.length?tw(id):'<span class="tw"></span>')+`<span class="dot ${dot}"></span>`,nm,st[id]||sub,(st[id+'!']||''),'sub')+(open.has(id)?kids.join(''):'');
+ const own=(k,affs)=>{const x=OW[k];return R(k,0,tw(k)+av(k),`<b style="font-weight:500">${x.n}</b> <span class="role">${x.role}</span>`,'',st[k+'!']||'','affair')+(open.has(k)?[sess(k+'-desk',1,'总台','和 '+x.n+' 直接说话')].concat(affs).concat(((o.more||{})[k]||[]).map(a=>aff(a[0],1,a[1],a[2],a[3],[]))).join(''):'')};
+ let h=`<div class="sh"><b>会话与 OWNER</b><i title="新建会话">＋☰</i><i title="新建 Owner">＋◉</i><i title="新建事务">＋▤</i></div>
+ <div class="filt"><button class="on">全部</button><button>等你 ${typeof WAIT!=='undefined'?WAIT:2}</button><button>运行中</button></div><div class="tree">`;
+ h+=`<div class="grp">会话 · 不属于 Owner</div>`+R('s1',0,'<span class="tw"></span><span class="ic">☰</span>','查 Vite 构建报错','air-app · 昨天')+R('s2',0,'<span class="tw"></span><span class="ic">☰</span>','改写周报语气','我的空间 · 2 天前');
+ h+=`<div class="grp">OWNER<span class="r">＋ 新建</span></div>`;
+ h+=own('r',[aff('ibex',1,'d-b','Ibex 源码入门','长事务 · 执行中',[sess('ibex-c',2,'协调对话','研究员'),sess('ibex-a',2,'执行 A','读取 RTL','d-b')]),aff('cmp',1,'d-a','三款开源核对比','长事务 · 等你')]);
+ h+=own('h',[aff('misc',1,'d-g','日常杂事与查询','长事务 · 空闲',[sess('misc-c',2,'协调对话','小禾'),sess('misc-a',2,'执行 A','跑统计脚本','d-b')])]);
+ h+=own('y',[aff('post',1,'d-g','每日公众号投稿','重复 · 今天 09:00 ✓',[sess('post-c',2,'协调对话','运营员'),sess('post-run',2,'本轮执行 12-04','已完成','d-g')]),aff('fb',1,'d-m','客户反馈周检','重复 · 下次 周一 10:00')]);
+ if(o.extra)h+=o.extra;
+ h+=`<div class="grp">待指派</div>`+R('l1',0,'<span class="tw"></span><span class="dot d-o"></span>','芯片资料引用范围','旧事务 · 认领后继续','<span class="bd">认领</span>','sub');
+ return h+`</div><div class="sfoot"><span>⚙ Owner 设置</span><span>全局偏好</span></div>`;
+}
+function tabs(list){return `<div class="wtabs">${list.map(t=>`<div class="wtab ${t.on?'on':''}">${t.ic||''}<span class="nm">${t.n}</span><span class="x">×</span></div>`).join('')}</div>`}
+/* right panel: only the current conversation. who: owner key or 's' */
+function head(who,about,kind){
+ const w=who==='s'?'<span class="ic">☰</span> 会话':av(who)+' '+OW[who].n;
+ return `<div class="ah"><b style="display:flex;gap:6px;align-items:center">${w}<span style="color:var(--fg2);font-weight:400">· ${about}</span></b><i title="新建会话">＋</i><i>⋯</i><i>⇥</i></div>
+ <div class="bind" style="background:#232527"><div class="k" style="color:#aaa">${kind}<span class="r">在左侧切换</span></div></div>`;
+}
+function inp(ph,ctx,dis){return `<div class="inp"><textarea ${dis?'disabled':''} placeholder="${ph}"></textarea><div class="row2">${ctx||''}<button class="pri">发送</button></div></div>`}
+function render(){
+ const sc=SC[S.scene];
+ document.getElementById('act').innerHTML=act();
+ document.getElementById('side').innerHTML=sc.side();
+ document.getElementById('center').innerHTML=sc.center();
+ document.getElementById('agent').innerHTML=sc.agent();
+ document.getElementById('note').innerHTML='<span class="x" onclick="this.parentNode.classList.toggle(\'min\')">–</span>'+sc.note;
+ document.getElementById('sb').innerHTML=`<span>◈ Owner</span><span>我的空间</span><span class="sp"></span><span>${SLICE}</span><span>Claude 方案 · 效果图，非实现</span>`;
+ document.getElementById('demo').innerHTML='<b>演示场景</b>'+Object.keys(SC).map(k=>`<button class="${+k===S.scene?'on':''}" onclick="go(${k})">${SC[k].t}</button>`).join('')+(SC[S.scene].toggle?`<button onclick="S.flag=!S.flag;render()">${SC[S.scene].toggle[S.flag?1:0]}</button>`:'');
+}
+function go(n){S.scene=n;S.flag=false;render()}
+const hh=location.hash.match(/s(\d)/);if(hh)S.scene=+hh[1];
+
+const SLICE='第三刀 · 随时找得到';const WAIT=1;
+const SC={};
+const phone=(title,body,input,push)=>`<div class="phone"><div class="stb"><span>9:41</span><span>CCLink</span><span>●●● 85%</span></div>${push||''}<div class="ph">${title}</div><div class="pb">${body}</div>${input===false?'':`<div class="pi"><div>${input||'说点什么…'}</div><span>↑</span></div>`}</div>`;
+const desk=(t)=>`<div class="editor dim"><div class="page"><h1>${t}</h1><p style="color:var(--fg2)">（桌面 Studio 画面，右边是手机）</p></div></div>`;
+SC[1]={t:'1 手机找 Owner',side:()=>tree({sel:'r',open:['r']}),
+center:()=>tabs([{n:'◉ 研究员',on:true,ic:av('r')}])+desk('研究员')+phone('<b>我的 Owner</b><span style="margin-left:auto;color:#888;font-size:11px">MacBook · 在线</span>',
+ `<div class="prow">${av('r')}<div>研究员 <span class="role">研究员</span><small>Ibex 执行中 · 1 件等你</small></div><span style="margin-left:auto;color:var(--amber)">●</span></div>
+ <div class="prow">${av('h')}<div>小禾 <span class="role">秘书</span><small>空闲</small></div></div>
+ <div class="prow">${av('y')}<div>运营员 <span class="role">运营</span><small>今天投稿 ✓ 09:06</small></div></div>
+ <div style="margin-top:14px;font-size:11px;color:#777">只显示这台电脑上的 Owner · 只有本账号能找它们 · 会话列表不在手机上</div>`,false),
+agent:()=>head('r','总台','研究员的总台对话')+`<div class="msgs"><div class="m me"><div class="bd">（手机）Ibex 还要多久？</div></div><div class="m"><div class="who">研究员</div><div class="bd">还差取指级一轮，预计 20 分钟。</div></div></div>${inp('对研究员说…','')}`,
+note:`<h4>① 手机上找 Owner</h4><ul><li>手机 CCLink 列出这台电脑上的 Owner：状态一行、等你的数量。</li><li>点进去就是它的总台对话；手机上说的话在桌面同一段对话里出现，标“手机”。</li><li>只有本账号能找（ADR 0041 “谁能找 Owner”）；需要新 ADR 打通 IM 反向唤起。</li></ul><div class="q">待你决定：手机上要不要也能看事务看板，还是只要对话和“等你”？</div>`};
+
+SC[2]={t:'2 手机处理“等你”',side:()=>tree({sel:'cmp',open:['r'],st:S.flag?{cmp:'长事务 · 执行中'}:{'cmp!':'<span class="bd w">!</span>','r!':'<span class="bd w">1 等你</span>'}}),
+center:()=>tabs([{n:'◉ 研究员',ic:av('r')},{n:'三款开源核对比',on:true}])+`<div class="editor"><div class="page" style="max-width:400px"><h1>三款开源核对比</h1>${S.flag?'<div class="warn w-b">✓ 你在手机上选了“对比表”，14:31 · 研究员已继续</div>':'<div class="warn w-a">等你决定：交付用对比表还是逐项段落？<span class="r"><button class="pri">对比表</button><button>逐项段落</button></span></div>'}</div></div>`+
+ phone(`${av('r')}<b>研究员</b><span style="margin-left:auto;color:#888;font-size:11px">三款开源核对比</span>`,
+ S.flag?`<div class="bub me">对比表</div><div class="bub">好，按对比表交付，首段先列三条结论。</div>`:`<div class="bub" style="background:#3a3220;border:1px solid #6a5630"><b style="font-weight:500;color:#fff">等你决定</b><br>交付用对比表还是逐项段落？<div style="display:flex;gap:6px;margin-top:6px"><button class="pri" onclick="S.flag=true;render()">对比表</button><button>逐项段落</button></div></div>`,
+ '回复研究员…',S.flag?'':`<div class="push"><b>研究员 · 等你决定</b>三款开源核对比：交付用对比表还是逐项段落？</div>`),
+agent:()=>head('r','三款开源核对比','协调对话')+`<div class="msgs">${S.flag?'<div class="ev">14:31 你在手机上选择：对比表（同一张待决卡，桌面同步消失）</div>':'<div class="ev">已推送到手机：等你决定</div>'}</div>${inp('对研究员说…','三款开源核对比')}`,
+toggle:['演示：在手机上选择','演示：重置'],
+note:`<h4>② “等你”推到手机</h4><ul><li>推送只发“等你决定 / 等你提供资料 / 底线暂停”，运行中的普通进度不推。</li><li>手机上的按钮和桌面卡片是同一张待决卡：任一处选择，另一处同步消失。</li><li>硬底线（付款、验证码等）在手机上只提示，不能在手机上完成。</li></ul><div class="q">待你决定：夜间（22:00–8:00）推送要不要静音？</div>`};
+
+SC[3]={t:'3 手机交新事',side:()=>tree({sel:'cva6',open:['r'],more:{r:[['cva6','d-a','CVA6 许可证核对','长事务 · 来自手机 · 约定待确认']]}}),
+center:()=>tabs([{n:'◉ 研究员',ic:av('r')},{n:'CVA6 许可证核对',on:true}])+`<div class="editor"><div class="page" style="max-width:400px"><h1>CVA6 许可证核对</h1><p class="tag t-b">长事务 · 研究员负责 · 来自手机</p>
+ <h2>约定草案 v1 · 等你确认</h2><div class="kv"><span class="l">范围</span><span>CVA6 主仓库许可证与第三方依赖</span><span class="l">来源</span><span>只用官方仓库<span class="frommem">来自记忆 · M-7</span></span><span class="l">交付</span><span>一页清单</span></div>
+ <div class="btns" style="justify-content:flex-start"><button class="pri">确认约定</button><button>改一下</button></div></div></div>`+
+ phone(`${av('r')}<b>研究员</b><span style="margin-left:auto;color:#888;font-size:11px">总台</span>`,`<div class="bub me">帮我查一下 CVA6 的许可证和第三方依赖</div><div class="bub">好，我在电脑上新建了“CVA6 许可证核对”，约定草案等你确认，手机上也能确认。<div style="margin-top:6px"><button class="pri">确认约定</button> <button>看草案</button></div></div>`,'回复研究员…'),
+agent:()=>head('r','CVA6 许可证核对','协调对话 · 由手机消息新建')+`<div class="msgs"><div class="ev">来源：手机 · 研究员总台 · 14:40</div><div class="m"><div class="who">研究员</div><div class="bd">约定草案在中间，确认后开始。</div></div></div>${inp('对研究员说…','')}`,
+note:`<h4>③ 手机上交新事</h4><ul><li>在某个 Owner 的总台里交代，新事务直接归它（预选规则同桌面）。</li><li>桌面左侧研究员下多一件“CVA6 许可证核对”，标“来自手机”。</li><li>约定仍要你确认一次，手机或桌面都可以。</li></ul><div class="q">待你决定：手机上新建事务时，要不要允许当场换成别的 Owner？</div>`};
+
+SC[4]={t:'4 事件唤起',side:()=>tree({sel:'fb',open:['y']}),
+center:()=>tabs([{n:'◉ 运营员',ic:av('y')},{n:'客户反馈周检',on:true}])+`<div class="inner"><span>本轮</span><span class="on">触发</span><span>约定</span><span class="r">长期重复性事务 · 运营员负责</span></div><div class="editor"><div class="page">
+ <h1>客户反馈周检 · 什么时候做</h1>
+ <div class="sec"><div class="hd">定时</div><div class="tr" style="grid-template-columns:1fr 160px"><span>每周一 10:00</span><span class="k">本机启用 ✓</span></div></div>
+ <div class="sec"><div class="hd">事件<span class="r">＋ 添加事件</span></div>
+  <div class="tr" style="grid-template-columns:1fr 200px"><span>📨 新客户反馈到达（公司 · 售后表单）</span><span class="k">同一天合并为一轮</span></div>
+  <div class="tr" style="grid-template-columns:1fr 200px"><span>⎇ 仓库 air-app 有新提交（main）</span><span class="k">只看提交说明含 “fix”</span></div>
+  <div class="tr" style="grid-template-columns:1fr 200px"><span>◎ 网页事务“售后公告发布”变为已发布</span><span class="k">状态来自 WebAffair</span></div></div>
+ <div class="rcpt">最近一次：12-04 15:12 · 由“新客户反馈到达”唤起 · 运营员读取 3 条反馈，1 条转“等你”（退款诉求）</div>
+</div></div>`,
+agent:()=>head('y','客户反馈周检','协调对话')+`<div class="msgs"><div class="ev">15:12 事件唤起 · 新客户反馈到达 ×3</div><div class="m"><div class="who">运营员</div><div class="bd">3 条反馈：2 条是使用问题已整理答复草稿；1 条要求退款，需要你决定。</div></div></div>${inp('对运营员说…','')}`,
+note:`<h4>④ 事件唤起长期重复性事务</h4><ul><li>除了定时，还可以由事件唤起：新反馈、仓库提交、网页事务状态变化。</li><li>事件来源各自拥有事实（表单、Git、WebAffair），这里只登记“谁来唤起”。</li><li>同类事件可合并成一轮，避免一天跑几十次。</li></ul><div class="q">待你决定：第一版先支持哪两种事件？</div>`};
+
+SC[5]={t:'5 电脑不在线',side:()=>tree({sel:'r',open:['r']}),
+center:()=>tabs([{n:'◉ 研究员',on:true,ic:av('r')}])+`<div class="editor dim"><div class="page"><h1>（电脑合盖中）</h1></div></div>`+
+ phone(`<b>我的 Owner</b><span style="margin-left:auto;color:#f48771;font-size:11px">MacBook · 离线</span>`,`<div class="bub" style="background:#2d2d30">Studio 现在不在线（电脑合盖或未启动）。<br>你的消息已排队，<b>最长保留 24 小时</b>，Studio 恢复后研究员会处理。</div><div class="bub me">明早把 Ibex 简报发我 <small style="display:block;color:#9cc">排队中 · 1</small></div><div style="font-size:11px;color:#777;margin-top:8px">离线期间不会有定时运行；错过的按补跑规则处理。</div>`,'消息会排队…'),
+agent:()=>head('r','总台','研究员的总台对话')+`<div class="msgs"><div class="ev">Studio 恢复后：收到手机排队消息 1 条（离线 7 小时）</div></div>${inp('对研究员说…','')}`,
+note:`<h4>⑤ 电脑不在线时如实说</h4><ul><li>Owner 只在 Studio 运行时工作，手机上明确显示“离线 · 已排队”。</li><li>排队最长 24 小时，超时告诉你没送达，不假装处理过。</li><li>恢复后先处理排队消息，再按补跑规则处理错过的定时。</li></ul><div class="q">待你决定：要不要提供“保持唤醒”开关（防止空闲睡眠，合盖仍会睡）？</div>`};
+
+render();
+</script>
+</body>
+</html>

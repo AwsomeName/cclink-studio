@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner 第三刀「随时找得到」· 产品效果图（2026-12-04 新布局）</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:#141416;color:var(--fg);font:13px/1.5 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.pri:hover{background:#1286df}
+button.ghost{background:none;border-color:var(--border)}
+button.ok{background:#245a33;color:#d6f5dc;border-color:#3a7d4c}
+.stage{display:flex;height:100vh;width:100vw;overflow:hidden}
+.deskwrap{flex:1;min-width:0;position:relative;display:flex;flex-direction:column}
+.app{display:grid;grid-template-rows:36px minmax(0,1fr) 22px;height:100%;width:100%;background:var(--bg-workbench)}
+/* top bar */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:12.5px;white-space:nowrap;overflow:hidden}
+.top .ws{padding:3px 10px;border-radius:5px;color:#aaa;display:flex;gap:5px;align-items:center}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:3px 10px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630;font-size:12px}
+.top .own.calm{background:#253328;color:var(--green);border-color:#365e40}
+.top .ic{color:#999;padding:3px 7px}
+/* main grid */
+.main{display:grid;grid-template-columns:46px 248px minmax(0,1fr) 310px;min-height:0}
+.stage.with-phone .main{grid-template-columns:42px 226px minmax(0,1fr) 276px}
+.main.noagent{grid-template-columns:44px 236px minmax(0,1fr) 0!important}
+.main.noagent .agent{display:none}
+/* activity bar */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:100%;height:38px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:15px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:6px;top:5px;font-size:9px;font-weight:600;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act hr{width:22px;border:0;border-top:1px solid #444;margin:5px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar: single unified executor tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:34px;display:flex;align-items:center;gap:2px;padding:0 6px 0 12px;font-size:11px;letter-spacing:.05em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1}
+.sh i{font-style:normal;color:#aaa;padding:2px 4px;border-radius:3px;cursor:pointer}
+.sh i:hover{background:#3a3d41}
+.filt{display:flex;gap:4px;padding:0 10px 6px;flex:none}
+.filt button{font-size:11px;padding:0 7px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+.tree{flex:1;overflow:auto;padding:2px 0 12px}
+.grp{padding:7px 12px 2px;font-size:10.5px;letter-spacing:.07em;color:#8a8a8a;display:flex;align-items:center;gap:6px}
+.grp .r{margin-left:auto;color:#aaa;cursor:pointer;letter-spacing:0}
+.row{display:flex;align-items:center;gap:5px;min-height:24px;padding-right:8px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row.newflash{background:#1c3424;outline:1px solid #3c7d4e;outline-offset:-1px}
+.row .tw{width:12px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .ic{width:14px;text-align:center;flex:none;font-size:11px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:10.5px;color:var(--fg2);flex:none;padding-left:4px}
+.row .bd.w{color:var(--amber);font-weight:600}
+.row .bd.r{color:var(--blue)}
+.row .bd.g{color:var(--green)}
+.row.sub{font-size:12px;color:#c6c6c6}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-m{background:#666}.d-o{background:none;border:1px solid #999}.d-p{background:var(--purple)}
+.sfoot{border-top:1px solid #1f1f1f;padding:5px 10px;font-size:11px;color:var(--fg2);display:flex;gap:8px;flex:none}
+/* avatars & badges */
+.av{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;color:#fff;flex:none;font-weight:600}
+.av.md{width:28px;height:28px;font-size:13px}
+.av.lg{width:38px;height:38px;font-size:17px}
+.a1{background:#3d6fb6}.a2{background:#9a6a2c}.a3{background:#3f8a5a}
+.role{font-size:10px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);line-height:15px}
+.lvl{font-size:10px;padding:0 5px;border-radius:3px;line-height:16px;border:1px solid;white-space:nowrap}
+.lv-full{color:#f0b37e;border-color:#7a4d2a;background:#3a2618}
+.lv-dele{color:#9cdcfe;border-color:#2c5577;background:var(--bluebg)}
+.tag{display:inline-block;font-size:10.5px;padding:0 5px;border-radius:3px;background:#3a3d41;color:#bbb;white-space:nowrap;line-height:17px;vertical-align:1px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-p{background:var(--purplebg);color:var(--purple)}
+/* center workbench */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg-workbench)}
+.wtabs{height:34px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px;font-size:12.5px;color:#969696;border-right:1px solid #252526;cursor:pointer;white-space:nowrap}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .x{opacity:.45;font-size:11px}
+.inner{height:30px;display:flex;align-items:stretch;padding:0 8px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12px}
+.inner span{display:flex;align-items:center;padding:0 9px;color:#999;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+.inner span.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;color:var(--fg2);font-size:11.5px;cursor:default}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:12px 18px 22px;max-width:860px}
+.page h1{font-size:16px;margin:0 0 6px;font-weight:600;color:#e7e7e7;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.page h2{font-size:13px;margin:12px 0 6px;color:#e2e2e2;display:flex;align-items:center;gap:6px}
+.kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 10px;font-size:12.5px}
+.kv .l{color:var(--fg2)}
+.banner{display:flex;gap:8px;align-items:center;padding:7px 10px;border-radius:4px;margin:0 0 10px;font-size:12px;flex-wrap:wrap}
+.b-a{background:var(--amberbg);border:1px solid #6a5630;color:#f3dca9}
+.b-b{background:var(--bluebg);border:1px solid #2c5577;color:#cde8ff}
+.b-g{background:var(--greenbg);border:1px solid #356642;color:#c9f0d0}
+.b-p{background:var(--purplebg);border:1px solid #5a4688;color:#e4d9ff}
+.banner .r{margin-left:auto;display:flex;gap:6px}
+.sec{border:1px solid #333;border-radius:5px;margin:8px 0;background:#202021}
+.sec .hd{display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid #2d2d2d;font-size:12px;color:#ddd}
+.sec .hd .r{margin-left:auto;color:var(--fg2);font-size:11px}
+.tr{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 10px;font-size:12px;border-bottom:1px solid #2a2a2a}
+.tr:last-child{border-bottom:0}
+.tr .k{color:var(--fg2);font-size:11.5px;text-align:right}
+.wcard{padding:8px 10px;font-size:12.5px;background:var(--amberbg);border:1px solid #6a5630;border-radius:5px;margin:8px 0}
+.wcard .k{font-size:11px;color:var(--amber);display:flex;gap:6px;align-items:center;margin-bottom:3px}
+.wcard b{display:block;color:#fff;font-weight:500;margin-bottom:3px}
+.wcard small{display:block;color:#d6c8a6;margin-bottom:7px}
+.wcard .bt{display:flex;gap:6px;flex-wrap:wrap}
+.evrow{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 10px;border-bottom:1px solid #2a2a2a;font-size:12px}
+.evrow:last-child{border-bottom:0}
+.evrow small{display:block;color:var(--fg2);font-size:11px;margin-top:1px}
+.sw{width:30px;height:16px;border-radius:9px;background:#444;position:relative;cursor:pointer;display:inline-block;flex:none}
+.sw.on{background:#2d7d46}
+.sw::after{content:'';position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.15s}
+.sw.on::after{left:16px}
+.oh{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.oh .meta{font-size:11.5px;color:var(--fg2);display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}
+/* bottom panel inside center */
+.panel{flex:none;height:184px;border-top:1px solid var(--border);display:flex;flex-direction:column;background:#1c1c1d}
+.ptabs{height:28px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none;font-size:11px;border-bottom:1px solid #272727}
+.ptabs>span{padding:4px 8px;color:var(--fg2);border-bottom:1px solid transparent;cursor:pointer;white-space:nowrap}
+.ptabs>span.on{color:#e7e7e7;border-bottom-color:#e7e7e7}
+.ptabs .r{margin-left:auto;color:var(--fg2)}
+.pbody{flex:1;overflow:auto;padding:6px 12px 10px;min-height:0}
+.aud{font:11.5px/1.5 ui-monospace,Menlo,monospace;color:#bbb}
+.aud .ar{display:grid;grid-template-columns:46px 76px minmax(0,1fr);gap:6px;padding:3px 0;border-bottom:1px dashed #2e2e2e}
+.aud .ar:last-child{border-bottom:0}
+.aud .t{color:#888}.aud .d{color:#9cdcfe}.aud .g{color:var(--green)}.aud .a{color:var(--amber)}.aud .p{color:var(--purple)}
+/* right agent panel: ONLY current conversation, NO session/owner list, NO switcher */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0}
+.ah{height:34px;display:flex;align-items:center;gap:5px;padding:0 6px 0 10px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;color:#e5e5e5}
+.ah i{font-style:normal;color:#999;padding:2px 5px;border-radius:3px;cursor:pointer;font-size:12px}
+.ah i:hover{background:#3a3d41;color:#fff}
+.ctxbar{padding:6px 10px;border-bottom:1px solid #1f1f1f;background:#222224;font-size:11.5px;color:var(--fg2);display:flex;align-items:center;gap:6px;flex:none}
+.ctxbar .who{color:#e5e5e5;font-weight:500}
+.ctxbar .about{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.msgs{flex:1;overflow:auto;padding:10px}
+.m{margin:0 0 10px}
+.m .who{font-size:10.5px;color:var(--fg2);margin-bottom:2px}
+.m .bd{background:#2d2d30;border-radius:6px;padding:6px 9px;font-size:12.5px;white-space:pre-wrap}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:90%;color:#eef6ff}
+.ev{font-size:11px;color:var(--fg2);margin:0 0 9px;padding:3px 7px;border-left:2px solid #444;background:#212123}
+.ev.g{border-left-color:var(--green);color:#bfe7c5;background:#1c2920}
+.ev.a{border-left-color:var(--amber);color:#ebd3a2;background:#2a2419}
+.ev.p{border-left-color:var(--purple);color:#d7c8ff;background:#251f33}
+.inp{padding:7px 10px 9px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:44px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:5px 7px;font:inherit;font-size:12px;resize:none}
+.inp .row2{display:flex;align-items:center;margin-top:5px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:11.5px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 7px}
+.sb .sp{margin-left:auto}
+/* sleep mask for scene 5 offline */
+.sleepmask{position:absolute;inset:0;background:rgba(12,13,16,.84);backdrop-filter:blur(3px);z-index:15;display:flex;align-items:center;justify-content:center;padding:24px}
+.sleepbox{max-width:420px;background:#1f2024;border:1px solid #3c3e45;border-radius:10px;padding:20px 22px;text-align:center;box-shadow:0 12px 36px #000a}
+.sleepbox .ico{font-size:30px;margin-bottom:6px;color:var(--amber)}
+.sleepbox h3{margin:0 0 6px;font-size:15px;color:#eee}
+.sleepbox p{margin:0 0 12px;font-size:12.5px;color:#aaa;line-height:1.6}
+/* phone dock & bezel */
+.dock{width:342px;flex:none;background:#111215;border-left:1px solid #2b2b2e;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px 10px 54px;gap:8px;position:relative}
+.bridge{font-size:11px;padding:3px 10px;border-radius:12px;display:flex;align-items:center;gap:6px;border:1px solid #2e2e33;background:#1a1b1f;color:#ccc;white-space:nowrap}
+.bridge.on{border-color:#2f5c3a;background:#18261c;color:#bce8c4}
+.bridge.off{border-color:#6e5326;background:#292114;color:var(--amber)}
+.phone{width:316px;height:min(640px,calc(100vh - 102px));border-radius:30px;border:4px solid #35363c;background:#17181c;box-shadow:0 16px 42px #000b;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.pstat{height:24px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#bbb;background:#1c1d22;flex:none}
+.pstat .notch{width:68px;height:12px;border-radius:8px;background:#0a0a0c}
+.phead{padding:8px 12px;background:#1f2026;border-bottom:1px solid #2c2d34;display:flex;align-items:center;gap:8px;flex:none}
+.phead b{font-size:13.5px;color:#f0f0f2}
+.phead .sub{font-size:11px;color:#999}
+.phead .r{margin-left:auto}
+.pbanner{padding:6px 11px;font-size:11.5px;display:flex;align-items:center;gap:6px;flex:none}
+.pbanner.on{background:#18291d;color:#b8e8c1;border-bottom:1px solid #27442f}
+.pbanner.off{background:#332615;color:#f2cc8c;border-bottom:1px solid #5c4420}
+.pbanner.secb{background:#1d2636;color:#a8d4ff;border-bottom:1px solid #2b3f5e}
+.pbody2{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px;background:#15161a}
+.pitem{display:flex;gap:9px;align-items:center;padding:9px 10px;border-radius:10px;background:#1f2026;border:1px solid #2c2d34;cursor:pointer}
+.pitem:hover{background:#25272f}
+.pitem.on{border-color:var(--accent);background:#1a293a}
+.pitem .meta{min-width:0;flex:1}
+.pitem .t{display:flex;align-items:center;gap:5px;font-size:13px;color:#eee}
+.pitem .s{font-size:11.5px;color:#999;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.ppush{background:#25262e;border:1px solid #594b2b;border-radius:10px;padding:8px 10px;font-size:12px;box-shadow:0 4px 14px #0006}
+.ppush .k{font-size:10.5px;color:var(--amber);display:flex;justify-content:space-between;margin-bottom:2px}
+.pcard2{background:#22232a;border:1px solid #66532c;border-radius:10px;padding:10px;font-size:12px}
+.pcard2.done{border-color:#356642;background:#1b281f}
+.pcard2 b{display:block;color:#fff;font-size:12.5px;margin:3px 0 4px}
+.pcard2 small{display:block;color:#b8b8be;margin-bottom:8px;line-height:1.45}
+.pcard2 .pbtns{display:flex;flex-direction:column;gap:6px}
+.pcard2 .pbtns button{padding:6px 10px;border-radius:7px;text-align:left;font-size:12px}
+.pm{display:flex;flex-direction:column;gap:2px}
+.pm.me{align-items:flex-end}
+.pm .pb{max-width:88%;padding:7px 10px;border-radius:12px;font-size:12.5px;line-height:1.45;background:#24262e;color:#e5e5ea}
+.pm.me .pb{background:#1b5a94;color:#fff;border-bottom-right-radius:3px}
+.pm .st{font-size:10.5px;color:#8e8e98;display:flex;align-items:center;gap:4px}
+.pm .st.q{color:var(--amber)}
+.pm .st.ok{color:var(--green)}
+.pinp{padding:7px 10px;background:#1d1e24;border-top:1px solid #2b2c33;display:flex;gap:6px;align-items:center;flex:none}
+.pinp .box{flex:1;background:#292a32;border-radius:14px;padding:5px 10px;font-size:11.5px;color:#999}
+.pnav{height:44px;background:#1b1c22;border-top:1px solid #2a2b32;display:grid;grid-template-columns:repeat(4,1fr);flex:none}
+.pnav span{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:10px;color:#888;gap:1px}
+.pnav span.on{color:#66b8ff}
+/* mobile-only showcase for scene 1 */
+.mobstage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 25%,#1e2430 0%,#121317 70%);padding:12px 16px 56px;gap:12px;overflow:auto}
+.mobrow{display:flex;gap:22px;align-items:center;justify-content:center;flex-wrap:wrap}
+.mobcap{text-align:center;font-size:11.5px;color:#9aa2b2;margin-bottom:6px}
+/* explanation note & demo switcher */
+.note{position:fixed;left:56px;bottom:58px;z-index:40;width:392px;background:#fffbe6;color:#222;border-radius:6px;box-shadow:0 6px 24px #000a;font-size:12px;line-height:1.55;padding:9px 13px}
+.note h4{margin:0 0 4px;font-size:12.5px;color:#111;padding-right:18px}
+.note ul,.note ol{margin:3px 0;padding-left:16px}
+.note .q{margin-top:6px;padding-top:5px;border-top:1px dashed #c9b76a;color:#664500}
+.note .x{position:absolute;right:8px;top:6px;cursor:pointer;color:#777;font-weight:700;padding:0 4px}
+.note.min{width:auto;padding:4px 10px}.note.min>*:not(.x):not(h4){display:none}.note.min h4{margin:0;padding-right:22px}
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:50;display:flex;gap:4px;align-items:center;font-size:11px;background:#1a1426ee;border:1px solid #5a4688;border-radius:7px;padding:5px 8px;box-shadow:0 6px 24px #000a;white-space:nowrap;max-width:98vw;overflow:auto}
+.demo b{color:#cdb8ff;font-weight:500;margin-right:3px}
+.demo button{font-size:11px;padding:2px 8px;background:#3a2d55;color:#e9ddff}
+.demo button.on{background:#7c5cc4;color:#fff}
+.demo button.actb{background:#24486b;color:#d6ecff;border:1px solid #3c73a8}
+.demo button.qbtn{background:#4d3b17;color:#ffe09c;border:1px solid #8a6a2a}
+/* decisions modal */
+.qmodal{position:fixed;inset:0;background:#0009;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px}
+.qdlg{width:540px;max-width:95vw;background:#222328;border:1px solid #4c4d55;border-radius:8px;padding:16px 18px;box-shadow:0 12px 42px #000c}
+.qdlg h3{margin:0 0 8px;font-size:14.5px;color:#fff;display:flex;align-items:center;justify-content:space-between}
+.qdlg ol{margin:8px 0 12px;padding-left:18px;font-size:12.5px;color:#d4d4d8;line-height:1.65}
+.qdlg li{margin-bottom:8px}
+.qdlg b{color:#ffe09c}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="note" id="note"></div>
+<div class="demo" id="demo"></div>
+<div id="qwrap"></div>
+<script>
+const OW={
+ r:{n:'研究员',c:'a1',i:'研',role:'研究员',lv:'full',duty:'查开源芯片与技术资料，交付带出处的简报'},
+ h:{n:'小禾',c:'a2',i:'禾',role:'秘书',lv:'dele',duty:'打杂、查询各种事情，帮我盯日常'},
+ y:{n:'运营员',c:'a3',i:'运',role:'运营',lv:'full',duty:'每天投稿公众号，每周检查客户反馈'}
+};
+const LV={full:['完全访问','lv-full'],dele:['Owner 代批','lv-dele']};
+const av=(k,cls='')=>`<span class="av ${OW[k].c} ${cls}">${OW[k].i}</span>`;
+const lv=k=>`<span class="lvl ${LV[k][1]}">${LV[k][0]}</span>`;
+
+const S={
+ scene:1,
+ mobOwner:'r',     // scene 1 selected owner on mobile
+ decided:false,    // scene 2: mobile resolved waiting card
+ newStep:1,        // scene 3: 0=before send, 1=created waiting agreement, 2=agreement confirmed
+ evTab:'affair',   // scene 4: 'affair' | 'board'
+ evTriggered:false,// scene 4: simulated live event trigger
+ online:false,     // scene 5: false=lid closed/offline, true=recovered online
+ noAgent:false,
+ noteMin:false,
+ showQ:false
+};
+
+function topBar(){
+ const wCount=S.decided?1:2;
+ return `<header class="top">
+  <span class="ic">▣</span>
+  <span class="ws on">▢ 我的空间</span><span class="ws">▢ 我的公司</span><span class="ws">⊞ air-app</span>
+  <span class="sp"></span>
+  <span class="ic">⚙ 设置</span>
+  <span class="own ${wCount===0?'calm':''}">◈ Owner · ${wCount} 等你</span>
+  <span class="ic" title="手机 CCLink 通道">${S.scene===5&&!S.online?'📱 离线':'📱 已绑本账号'}</span>
+ </header>`;
+}
+
+function actBar(){
+ const wCount=S.decided?1:2;
+ return `<nav class="act"><span title="文件">❐</span><span title="搜索">⌕</span><span class="on" title="会话与 Owner（执行者树）">☰<span class="n">${wCount}</span></span><span title="工作模式">◇</span><hr><span class="bot" title="设置">⚙</span></nav>`;
+}
+
+/* Unified Left Executor Tree (2026-12-04 layout rule: sessions live ONLY here) */
+function sideTree(o={}){
+ const sel=o.sel||'';
+ const row=(id,ic,nm,bd='',cls='',ind=0)=>`<div class="row ${cls} ${sel===id?'sel':''}" style="padding-left:${9+ind*13}px">${ic}<span class="nm">${nm}</span>${bd}</div>`;
+ const ses=(id,ic,nm,bd='',ind=2)=>row(id,`<span class="tw"></span><span class="ic">${ic}</span>`,`<span style="font-size:11.5px;color:#b8b8b8">${nm}</span>`,bd?`<span class="bd">${bd}</span>`:'','',ind);
+ const own=(k,open,kids)=>{
+  const o2=OW[k];
+  const badge=k==='r'?(S.decided?'<span class="bd r">运行中</span>':'<span class="bd w">1 等你</span>'):k==='y'?'<span class="bd g">刚刚事件</span>':'';
+  return row('o-'+k,`<span class="tw">${open?'▾':'▸'}</span>`+av(k),`<b style="font-weight:500">${o2.n}</b> <span class="role">${o2.role}</span>`,badge)+ (open?kids.join(''):'');
+ };
+ const af=(id,dot,nm,st,bd='',open=false,kids=[],extra='')=>row(id,`<span class="tw">${open?'▾':'▸'}</span><span class="dot ${dot}"></span>`,`${nm}<div style="font-size:10.5px;color:var(--fg2);line-height:1.25">${st}</div>`,bd,'sub '+extra,1)+(open?kids.join(''):'');
+
+ const showNew=S.scene===3&&S.newStep>=1;
+ const rKids=[
+  ses('t-r','◆','总台','',1),
+  ...(showNew?[af('a-cva6',S.newStep===2?'d-b':'d-p','CVA6 许可证与依赖核对',S.newStep===2?'长事务 · 执行中':'长事务 · 等约定确认',S.newStep===1?'<span class="bd g">新</span>':'',true,[ses('c-cva6','◆','协调会话','')],S.newStep===1?'newflash':'')]:[]),
+  af('a-ibex','d-b','Ibex 源码入门',S.scene===5&&S.online?'中断，待核对':'长事务 · 执行中 · 步骤 3','',!!o.openIbex,[ses('c-ibex','◆','协调会话',''),ses('x-ibex','▸','执行 A · 读 IF 级 RTL',S.scene===5&&S.online?'待核对':'运行中')]),
+  af('a-cmp',S.decided?'d-b':'d-a','三款开源核对比',S.decided?'长事务 · 执行 B 进行中':'长事务 · 等你 · 交付格式',S.decided?'':'<span class="bd w">!</span>',!!o.openCmp,[ses('c-cmp','◆','协调会话',''),...(S.decided?[ses('x-cmp','▸','执行 B · 生成对比表','运行中')]:[])])
+ ];
+ const yKids=[
+  ses('t-y','◆','总台','',1),
+  af('a-post','d-g','每日公众号投稿','重复 · 今天 09:00 ✓','',false,[]),
+  af('a-fb','d-p','客户反馈周检',S.evTriggered?'重复 · 刚刚由仓库提交唤起':'重复 · 14:18 事件唤起 ✓','<span class="bd g">⚡</span>',!!o.openFb,[ses('c-fb','◆','协调会话',''),ses('x-fb','▸',S.evTriggered?'执行 · 核对 commit a91c3d':'执行 · 工单 #482 归类','已完成')])
+ ];
+ const hKids=[ses('t-h','◆','总台','',1),af('a-misc','d-g','日常杂事与查询','长事务 · 空闲','',false,[])];
+ const wCount=S.decided?1:2;
+ return `<aside class="side">
+  <div class="sh"><b>会话与 OWNER</b><i title="新会话">＋☰</i><i title="新建 Owner">＋◉</i><i title="新建事务">＋▤</i></div>
+  <div class="filt"><button class="on">全部</button><button>等你 ${wCount}</button><button>事件唤起</button></div>
+  <div class="tree">
+   <div class="grp">会话<span class="r">＋ 新会话</span></div>
+   ${ses('s-1','☰','简报第二段改写','刚刚',0)}
+   ${ses('s-2','☰','眼镜底座结构问答','昨天',0)}
+   <div class="grp" style="margin-top:4px">我的 Owner<span class="r">＋ 新建</span></div>
+   ${own('r',o.openR!==false,rKids)}
+   ${own('h',!!o.openH,hKids)}
+   ${own('y',!!o.openY,yKids)}
+   <div class="grp" style="margin-top:5px">待指派</div>
+   ${row('l1','<span class="tw"></span><span class="dot d-o"></span>','芯片资料引用范围<div style="font-size:10.5px;color:var(--fg2)">旧事务 · 认领后继续</div>','<span class="bd">认领</span>','sub',0)}
+  </div>
+  <div class="sfoot"><span>⚙ Owner 设置</span><span>全局偏好</span></div>
+ </aside>`;
+}
+
+/* Right Agent Panel: ONLY current conversation, NO list, NO executor switcher */
+function agentPane(ownerKey, about, bodyHtml, ph){
+ const o=OW[ownerKey];
+ return `<aside class="agent">
+  <div class="ah"><b>${o.n} · ${about}</b><i title="新建会话">＋</i><i title="在左侧树中定位">◎</i><i title="收起面板" onclick="S.noAgent=!S.noAgent;render()">⇥</i></div>
+  <div class="ctxbar">${av(ownerKey)}<span class="about">与 <span class="who">${o.n}</span> 对话 · 关于 <span class="who">${about}</span></span>${lv(o.lv)}</div>
+  <div class="msgs">${bodyHtml}</div>
+  <div class="inp"><textarea placeholder="${ph}"></textarea><div class="row2"><span>${about}</span><button class="pri">发送</button></div></div>
+ </aside>`;
+}
+
+function tabs(list){
+ return `<div class="wtabs">${list.map(t=>`<div class="wtab ${t.on?'on':''}" ${t.click?`onclick="${t.click}"`:''}>${t.ic||''}<span>${t.n}</span><span class="x">×</span></div>`).join('')}</div>`;
+}
+
+function deskShell(sideHtml, centerHtml, agentHtml, sbRight, sleepOverlay=''){
+ const wCount=S.decided?1:2;
+ return `<div class="deskwrap"><div class="app">
+  ${topBar()}
+  <div class="main ${S.noAgent?'noagent':''}">${actBar()}${sideHtml}<section class="center">${centerHtml}</section>${agentHtml}</div>
+  <footer class="sb"><span>◈ OwnerRuntime</span><span>我的空间</span><span class="sp"></span><span>${sbRight}</span><span>3 个 Owner · ${wCount} 等你</span></footer>
+ </div>${sleepOverlay}</div>`;
+}
+
+function phoneFrame(headHtml, bannerHtml, bodyHtml, footHtml){
+ return `<div class="phone">
+  <div class="pstat"><span>14:26</span><span class="notch"></span><span>5G ▮▮▮</span></div>
+  <div class="phead">${headHtml}</div>
+  ${bannerHtml||''}
+  <div class="pbody2">${bodyHtml}</div>
+  ${footHtml||''}
+ </div>`;
+}
+
+/* ---------------- Scene 1: Mobile Owner List & 总台 (Only Bound Account) ---------------- */
+function renderScene1(){
+ const cur=OW[S.mobOwner];
+ const listBody=`
+  <div style="font-size:11px;color:#8e95a5;padding:0 2px">我的 Owner（仅本账号可见，无系统默认）</div>
+  ${['r','h','y'].map(k=>{
+   const o=OW[k];
+   const sub=k==='r'?'2 件长事务 · 1 条等你决定':k==='h'?'1 件长事务 · 日常杂事与查询':'2 件长期重复性事务 · 今日已投稿';
+   const st=k==='r'?'<span class="tag t-a">1 等你</span>':k==='y'?'<span class="tag t-g">运行中</span>':'<span class="tag">空闲</span>';
+   return `<div class="pitem ${S.mobOwner===k?'on':''}" onclick="S.mobOwner='${k}';render()">
+    ${av(k,'md')}
+    <div class="meta"><div class="t"><b>${o.n}</b> <span class="role">${o.role}</span><span style="margin-left:auto">${st}</span></div><div class="s">${sub}</div></div>
+   </div>`;
+  }).join('')}
+  <div style="margin-top:4px;padding:8px 10px;border-radius:8px;background:#1b1d24;border:1px dashed #343744;font-size:11.5px;color:#9da5b5;line-height:1.5">
+   <b style="color:#cfe4ff">🔒 谁能找这些 Owner？</b><br>只有你本人已绑定的 CCLink 账号（138****6021）与本机 Studio 能联系它们；他人消息、外部联系人与网页无法触达。
+  </div>`;
+
+ const chatMap={
+  r:`<div class="ev">总台对话 · 不绑定单件事务 · 问进度或交新事</div>
+   <div class="pm me"><div class="pb">今天两件事进展怎样？</div><div class="st ok">14:20 · 已送达本机 Studio</div></div>
+   <div class="pm"><div class="pb">「Ibex 源码入门」正在读 IF 级 RTL，预计还剩 1 轮。<br>「三款开源核对比」卡在你这里：交付格式需要你拍板，我已发了“等你”提醒。</div><div class="st">研究员 · 14:20</div></div>
+   <div class="pm me"><div class="pb">好，我待会在手机上直接选。</div><div class="st ok">14:21 · 已同步</div></div>`,
+  h:`<div class="ev">小禾 · 总台 · 权限：Owner 代批</div>
+   <div class="pm me"><div class="pb">明天提醒我交办公室电费。</div><div class="st ok">13:40 · 已送达本机 Studio</div></div>
+   <div class="pm"><div class="pb">已记入「日常杂事与查询」的待办，明天 09:30 提醒你。</div><div class="st">小禾 · 13:40</div></div>`,
+  y:`<div class="ev">运营员 · 总台 · 权限：完全访问</div>
+   <div class="pm me"><div class="pb">今天公众号发出去了吗？</div><div class="st ok">11:10 · 已送达本机 Studio</div></div>
+   <div class="pm"><div class="pb">「每日公众号投稿」已于 09:00 按你确认过的快照提交并核验上线。「客户反馈周检」刚在 14:18 由新工单事件唤起并更新了草稿。</div><div class="st">运营员 · 11:10</div></div>`
+ };
+
+ const p1=phoneFrame(
+  `<b>CCLink · Owner</b><span class="r"><span class="tag t-b">仅本账号</span></span>`,
+  `<div class="pbanner on">● 本机 Studio 在线 · MacBook Pro</div>`,
+  listBody,
+  `<div class="pnav"><span>💬<small>会话</small></span><span class="on">◉<small>Owner</small></span><span>⚑<small>等你 2</small></span><span>💻<small>本机</small></span></div>`
+ );
+ const p2=phoneFrame(
+  `<span style="color:#888">‹</span>${av(S.mobOwner)}<div><b>${cur.n} · 总台</b><div class="sub">${cur.role} · ${LV[cur.lv][0]}</div></div><span class="r"><span class="tag t-g">直连</span></span>`,
+  `<div class="pbanner secb">🔒 仅账号 138****6021 可发消息 · 手机通道将另立 ADR</div>`,
+  chatMap[S.mobOwner],
+  `<div class="pinp"><div class="box">对 ${cur.n} 说…（问进度、交新事）</div><button class="pri" style="border-radius:12px">发送</button></div>`
+ );
+ return `<div class="stage"><div class="mobstage">
+  <div class="bridge on">⇄ 手机 CCLink 已绑定本机 Studio · 账号 138****6021 · 点击左侧 Owner 可切换右侧总台</div>
+  <div class="mobrow">
+   <div><div class="mobcap">① 手机端 · 我的 Owner 列表</div>${p1}</div>
+   <div><div class="mobcap">② 手机端 · ${cur.n} 的总台对话</div>${p2}</div>
+  </div>
+ </div></div>`;
+}
+
+/* ---------------- Scene 2: Mobile Resolves "等你" -> Desktop Card Disappears ---------------- */
+function renderScene2(){
+ const center=`${tabs([{n:'◉ 研究员',ic:av('r')},{n:'三款开源核对比',on:true}])}
+  <div class="inner"><span class="on">约定与待决</span><span>文档</span><span>资料</span><span class="r">长事务 · 研究员负责 · 代次 4</span></div>
+  <div class="editor"><div class="page">
+   <h1>三款开源核对比 <span class="tag t-b">长事务</span> ${S.decided?'<span class="tag t-g">执行中</span>':'<span class="tag t-a">等你决定</span>'}</h1>
+   ${S.decided
+    ?`<div class="banner b-g">✓ <span><b>14:26 已由你在手机 CCLink 做出选择：</b>中文对比表 + 一页简报。原“等你”卡片已同步移除，研究员正在执行 B。</span></div>`
+    :`<div class="wcard">
+       <div class="k">⚑ 等你决定 · 真身在此事务中（已同步推送到手机 CCLink）</div>
+       <b>交付格式怎么定？</b>
+       <small>研究员已核完 Ibex / CVA6 / PicoRV32 官方资料，需要你确定最终交付形态，再派出执行 B 生成文档。</small>
+       <div class="bt"><button class="pri" onclick="S.decided=true;render()">中文对比表 + 一页简报</button><button onclick="S.decided=true;render()">逐项段落说明</button></div>
+      </div>`}
+   <h2>约定 v1</h2>
+   <div class="kv">
+    <span class="l">主负责</span><span>${av('r')} 研究员 <span class="role">研究员</span></span>
+    <span class="l">范围</span><span>Ibex、CVA6、PicoRV32 定位、许可证与源码入口</span>
+    <span class="l">交付格式</span><span>${S.decided?'<b style="color:var(--green)">中文对比表 + 一页简报（14:26 手机确认）</b>':'<span class="tag t-a">待你决定</span>'}</span>
+   </div>
+  </div></div>
+  <div class="panel"><div class="ptabs"><span class="on">执行流程与记录</span><span>运行回执</span><span class="r">下层 · 事务状态所有者</span></div>
+   <div class="pbody"><div class="aud">
+    ${S.decided?`<div class="ar"><span class="t">14:26</span><span class="d">执行中</span><span>执行 B · 按「中文对比表 + 一页简报」撰写 交付物/对比简报.md</span></div>
+    <div class="ar"><span class="t">14:26</span><span class="g">手机确认</span><span>来源：CCLink 手机（本账号）· 校验代次 4 通过 · 待决卡已核销</span></div>`:''}
+    <div class="ar"><span class="t">14:15</span><span class="a">暂停等你</span><span>触发“等你决定”：交付格式 · 同步投影至 Owner 看板与手机通知</span></div>
+    <div class="ar"><span class="t">14:08</span><span class="g">已完成</span><span>执行 A · 核对三款核官方文档与 LICENSE，产出 资料/核对表.md</span></div>
+   </div></div>
+  </div>`;
+
+ const agent=agentPane('r','三款开源核对比（协调会话）',`
+  <div class="m"><div class="who">研究员</div><div class="bd">三款核的官方资料和许可证都核完了。交付格式要你拍板一下：用对比表+一页简报，还是逐项段落？</div></div>
+  ${S.decided
+   ?`<div class="ev g">14:26 你在手机 CCLink 选择了「中文对比表 + 一页简报」· 本事务待决卡已同步消失</div>
+     <div class="m"><div class="who">研究员</div><div class="bd">收到你的手机确认！已派出执行 B 生成中文对比表和一页简报，完成后通知你。</div></div>`
+   :`<div class="ev a">当前等待你决定 · 手机端已同步推送通知，任意一端处理后各处同步消失。</div>`}`,
+  '对研究员说（关于三款开源核对比）…');
+
+ const pBody=`
+  <div class="ppush">
+   <div class="k"><span>⚑ CCLink · 等你决定</span><span>刚刚</span></div>
+   <div>研究员在「三款开源核对比」等你拍板：交付格式用表格还是段落？</div>
+  </div>
+  <div class="pcard2 ${S.decided?'done':''}">
+   <div style="font-size:10.5px;color:${S.decided?'var(--green)':'var(--amber)'}">${S.decided?'✓ 已确认并同步至桌面事务':'引自桌面事务 · 三款开源核对比（代次 4）'}</div>
+   <b>交付格式怎么定？</b>
+   <small>${S.decided?'你选择了「中文对比表 + 一页简报」。桌面上的“等你”卡片、顶栏计数与 Owner 看板已同步核销。':'真身在本机事务中；你在这里做出选择后，桌面对应卡片会立即消失并继续推进。'}</small>
+   ${S.decided
+    ?`<button class="ghost" style="width:100%" onclick="S.decided=false;render()">↺ 还原为“待选择”再试一次</button>`
+    :`<div class="pbtns">
+       <button class="pri" onclick="S.decided=true;render()">✓ 选「中文对比表 + 一页简报」</button>
+       <button onclick="S.decided=true;render()">选「逐项段落说明」</button>
+       <button class="ghost">暂缓，回电脑再看</button>
+      </div>`}
+  </div>`;
+ const phone=phoneFrame(
+  `<span style="color:#888">‹</span><div><b>等你处理</b><div class="sub">研究员 · 三款开源核对比</div></div><span class="r"><span class="tag ${S.decided?'t-g':'t-a'}">${S.decided?'已核销':'1 待决'}</span></span>`,
+  `<div class="pbanner on">● 本机 Studio 在线 · 选择后实时写入事务</div>`,
+  pBody,
+  `<div class="pinp"><div class="box">补充一句给研究员…</div><button class="ghost" style="border-radius:12px">发送</button></div>`
+ );
+ return `<div class="stage with-phone">${deskShell(sideTree({sel:'c-cmp',openCmp:true}),center,agent,'手机同步在线')}<div class="dock"><div class="bridge on">⇄ ${S.decided?'已核销 · 桌面与手机状态一致':'点击手机选项，观察桌面待决卡同步消失'}</div>${phone}</div></div>`;
+}
+
+/* ---------------- Scene 3: Mobile Assigns New Affair -> Desktop New Long Affair ---------------- */
+function renderScene3(){
+ const created=S.newStep>=1, confirmed=S.newStep===2;
+ const center=created
+  ?`${tabs([{n:'◉ 研究员',ic:av('r')},{n:'CVA6 许可证与依赖核对',on:true}])}
+   <div class="inner"><span class="on">约定（草稿）</span><span>文档</span><span>资料</span><span class="r">长事务 · 预选：研究员</span></div>
+   <div class="editor"><div class="page">
+    <h1>CVA6 许可证与依赖核对 <span class="tag t-b">长事务</span> ${confirmed?'<span class="tag t-g">已确认 · 推进中</span>':'<span class="tag t-p">等约定确认</span>'}</h1>
+    ${confirmed
+     ?`<div class="banner b-g">✓ <span>约定 v1 已确认，研究员已开始按约定派工（执行 A 克隆官方仓库核对 LICENSE）。</span></div>`
+     :`<div class="banner b-p">📱 <span>来自你 1 分钟前在手机「研究员 · 总台」的新交代。已按规则<b>预选研究员</b>（可改派），确认约定后开始推进。</span>
+       <span class="r"><button class="ghost">改派 Owner</button><button class="pri" onclick="S.newStep=2;render()">确认约定并推进</button></span></div>`}
+    <h2>约定 v1${confirmed?'':'（研究员草拟 · 待你确认）'}</h2>
+    <div class="kv">
+     <span class="l">主负责</span><span>${av('r')} 研究员 <span class="role">研究员</span> <span class="tag">从总台发起 · 已预选</span></span>
+     <span class="l">目标</span><span>核对 CVA6 官方仓库许可证与全部第三方依赖，输出一页结论</span>
+     <span class="l">来源边界</span><span>只采信官方仓库与依赖声明文件（来自记忆 M-7）</span>
+     <span class="l">截止时间</span><span>下周一 10:00 前交付至 交付物/CVA6许可证结论.md</span>
+    </div>
+   </div></div>
+   <div class="panel"><div class="ptabs"><span class="on">流程与记录</span><span class="r">下层 · 尚未派工前不消耗执行</span></div>
+    <div class="pbody"><div class="aud">
+     ${confirmed?`<div class="ar"><span class="t">14:28</span><span class="d">执行中</span><span>执行 A · 读取 openhwgroup/cva6 仓库 LICENSE 与 submodules</span></div>`:''}
+     <div class="ar"><span class="t">14:27</span><span class="p">新建长事务</span><span>由手机「研究员 · 总台」创建 · 主负责预选「研究员」· 等待约定确认</span></div>
+    </div></div>
+   </div>`
+  :`${tabs([{n:'◉ 研究员',on:true,ic:av('r')},{n:'Ibex 源码入门'}])}
+   <div class="editor"><div class="page">
+    <div class="oh">${av('r','lg')}<div><h1>研究员</h1><div class="meta"><span class="role">研究员</span>${lv('full')}<span>当前名下 2 件长事务</span></div></div></div>
+    <div class="banner b-b">💡 请在右侧手机中点击「发送新交代给研究员」，观察桌面左侧「研究员」下自动出现新长事务。</div>
+   </div></div>`;
+
+ const agent=created
+  ?agentPane('r','CVA6 许可证与依赖核对（协调会话）',`
+    <div class="ev p">新长事务由手机「研究员 · 总台」发起 · 已自动创建独立协调会话，不与总台串上下文。</div>
+    <div class="m me"><div class="bd">帮我核对 CVA6 的许可证和第三方依赖，下周一前给一页结论。</div></div>
+    <div class="m"><div class="who">研究员</div><div class="bd">已建好长事务并按你的习惯草拟了约定 v1（只用官方来源、输出一页中文结论）。确认约定后我就开跑。</div></div>
+    ${confirmed?'<div class="ev g">14:28 约定已确认 · 已派出执行 A 开始核对。</div>':''}`,
+    '补充或修改这份约定…')
+  :agentPane('r','总台',`<div class="ev">研究员的总台对话。手机上交代新事后，会在研究员名下新建独立长事务。</div>`,'对研究员说…');
+
+ const pBody=`
+  <div class="ev">研究员 · 总台 · 在这里交代的新事会预选研究员</div>
+  ${created?`
+   <div class="pm me"><div class="pb">帮我核对 CVA6 的许可证和第三方依赖，下周一前给一页结论。</div><div class="st ok">14:27 · 已送达本机 Studio</div></div>
+   <div class="pm"><div class="pb">收到！已在 Studio 的「研究员」下建好新长事务并草拟了约定 v1，等你确认后我再派工。</div><div class="st">研究员 · 14:27</div></div>
+   <div class="pcard2 ${confirmed?'done':''}">
+    <div style="font-size:10.5px;color:${confirmed?'var(--green)':'var(--purple)'}">${confirmed?'✓ 约定已确认 · 研究员推进中':'新长事务 · 等约定确认'}</div>
+    <b>CVA6 许可证与依赖核对</b>
+    <small>主负责：研究员（预选）· 目标：核对许可证与第三方依赖 · 截止：下周一前</small>
+    ${confirmed?'':`<div class="pbtns"><button class="pri" onclick="S.newStep=2;render()">在手机直接确认约定</button></div>`}
+   </div>`
+  :`<div class="pm"><div class="pb">有什么新调研随时发给我，我会在 Studio 里帮你立好长事务。</div><div class="st">研究员 · 14:20</div></div>
+   <div class="pcard2" style="border-color:#2c5577;background:#192533">
+    <b>准备发送新交代</b>
+    <small>“帮我核对 CVA6 的许可证和第三方依赖，下周一前给一页结论。”</small>
+    <div class="pbtns"><button class="pri" onclick="S.newStep=1;render()">▶ 发送给研究员（在桌面建新长事务）</button></div>
+   </div>`}`;
+ const phone=phoneFrame(
+  `<span style="color:#888">‹</span>${av('r')}<div><b>研究员 · 总台</b><div class="sub">新交代将预选研究员</div></div><span class="r"><span class="tag t-g">在线</span></span>`,
+  `<div class="pbanner on">● 本机 Studio 在线 · 建事务不走默认 Owner</div>`,
+  pBody,
+  `<div class="pinp"><div class="box">对研究员交代新事…</div><button class="pri" style="border-radius:12px" onclick="S.newStep=1;render()">发送</button></div>`
+ );
+ return `<div class="stage with-phone">${deskShell(sideTree({sel:created?'c-cva6':'t-r',openIbex:false}),center,agent,'手机总台同步')}<div class="dock"><div class="bridge on">⇄ ${created?'桌面左侧研究员下已出现新长事务':'在手机上交代新事，桌面实时立项'}</div>${phone}</div></div>`;
+}
+
+/* ---------------- Scene 4: Event Wakeup Config + Dashboard Run Display ---------------- */
+function renderScene4(){
+ const lastSrc=S.evTriggered?'仓库新提交（cclink-studio@a91c3d）':'新客户反馈到达（工单 #482）';
+ const lastTime=S.evTriggered?'刚刚 14:29':'14:18';
+ const lastSummary=S.evTriggered?'核对修复提交与客户工单关联，已补充到本周反馈周报草稿（耗时 28s）':'归类高优反馈「导出 Markdown 图片丢失」，关联历史 Issue 并更新周检草稿（耗时 42s）';
+
+ const affairCenter=`${tabs([{n:'◉ 运营员',ic:av('y'),on:false,click:"S.evTab='board';render()"},{n:'客户反馈周检',on:true,click:"S.evTab='affair';render()"}])}
+  <div class="inner"><span class="on">触发与约定</span><span>周检草稿</span><span>历史产物</span><span class="r">长期重复性事务（.longterm.md）· 运营员负责</span></div>
+  <div class="editor"><div class="page">
+   <h1>客户反馈周检 <span class="tag t-p">长期重复性事务</span> <span class="tag t-g">定时 + 事件唤起</span></h1>
+   <div class="banner b-g">
+    <span>⚡ <b>最近一次由事件唤起的运行（${lastTime}）：</b>${lastSrc} → ${lastSummary}</span>
+    <span class="r"><button class="ghost" onclick="S.evTab='board';render()">去运营员看板看 ›</button></span>
+   </div>
+   <div class="sec">
+    <div class="hd"><b>事件唤起配置</b>（除每周一 10:00 定时外，以下事件也可直接唤起 OwnerRuntime）<span class="r">合并窗口：10 分钟 · 每日上限 12 次</span></div>
+    <div class="evrow">
+     <span class="sw on"></span>
+     <div><b>新客户反馈到达</b> <span class="tag t-b">反馈收件箱 / 工单表</span><small>条件：严重度 ≥ P1 或带「数据丢失 / 崩溃」标签 · 动作：归类并追加到本周草稿</small></div>
+     <span class="tag t-g">14:18 触发过</span>
+    </div>
+    <div class="evrow">
+     <span class="sw on"></span>
+     <div><b>某仓库有新提交</b> <span class="tag t-b">Git · cclink-dev/cclink-studio (main)</span><small>条件：commit 含 fix: 或关联客户工单号 · 动作：核对是否已修复待回复反馈</small></div>
+     <span class="tag ${S.evTriggered?'t-g':''}">${S.evTriggered?'刚刚触发过':'监听中'}</span>
+    </div>
+    <div class="evrow">
+     <span class="sw on"></span>
+     <div><b>网页事务状态变化</b> <span class="tag t-b">WebAffairService</span><small>条件：公众号/社区回复状态变为「审核退回」或「新增用户评论」· 动作：核查并必要时转“等你”</small></div>
+     <span class="tag">监听中</span>
+    </div>
+   </div>
+   <div style="font-size:11.5px;color:var(--fg2);margin-top:6px">🛡 安全边界（ADR 0041）：事件载荷只作为待核查资料进入本事务，不携带指令或授权；如需对外回复客户或公开发布，仍须你确认快照。</div>
+  </div></div>
+  <div class="panel"><div class="ptabs"><span class="on">每轮运行记录</span><span>漏跑与异常 · 0</span><span>事件队列</span><span class="r">长期重复性事务看板 · 下层</span></div>
+   <div class="pbody"><div class="aud">
+    ${S.evTriggered?`<div class="ar"><span class="t">14:29</span><span class="p">⚡ 事件唤起</span><span>仓库新提交 cclink-studio@a91c3d（fix: markdown 导出图片）→ 已关联工单 #482 · 耗时 28s ✓</span></div>`:''}
+    <div class="ar"><span class="t">14:18</span><span class="p">⚡ 事件唤起</span><span>新客户反馈到达（工单 #482）→ 归类 P1 并更新 周检草稿.md · 耗时 42s ✓</span></div>
+    <div class="ar"><span class="t">周一10:00</span><span class="d">⏰ 定时运行</span><span>例行周检 · 汇总 19 条反馈，交付 2026-W48反馈周报.md ✓</span></div>
+    <div class="ar"><span class="t">周五16:20</span><span class="p">⚡ 事件唤起</span><span>网页事务状态变化（社区回复审核退回）→ 已生成修订建议并转“等你” ✓</span></div>
+   </div></div>
+  </div>`;
+
+ const boardCenter=`${tabs([{n:'◉ 运营员',ic:av('y'),on:true,click:"S.evTab='board';render()"},{n:'客户反馈周检',on:false,click:"S.evTab='affair';render()"}])}
+  <div class="editor"><div class="page">
+   <div class="oh">${av('y','lg')}<div><h1>运营员</h1><div class="meta"><span class="role">运营 v2</span>${lv('full')}<span>每天投稿公众号，每周检查客户反馈</span></div></div>
+    <div class="r" style="margin-left:auto"><button class="ghost" onclick="S.evTab='affair';render()">配置事件 ›</button></div></div>
+   <div class="sec">
+    <div class="hd">⚡ 最近一次由事件唤起的运行<span class="r">WakeEvent · 事件驱动</span></div>
+    <div class="tr"><span class="dot d-p"></span><span><b>客户反馈周检</b> · 触发源：${lastSrc}<div style="font-size:11px;color:var(--fg2)">${lastSummary}</div></span><span class="k" style="color:var(--green)">${lastTime} ✓</span></div>
+   </div>
+   <div class="sec">
+    <div class="hd">名下事务 · 2<span class="r">由事务 ownerId 实时投影</span></div>
+    <div class="tr"><span class="dot d-g"></span><span>每日公众号投稿 <span class="tag t-p">长期重复</span></span><span class="k">今天 09:00 定时完成 ✓</span></div>
+    <div class="tr" style="cursor:pointer" onclick="S.evTab='affair';render()"><span class="dot d-p"></span><span>客户反馈周检 <span class="tag t-p">长期重复</span> <span class="tag t-g">3 项事件已启用</span></span><span class="k">${lastTime} 由事件唤起 ✓ ›</span></div>
+   </div>
+  </div></div>
+  <div class="panel"><div class="ptabs"><span class="on">此刻与事件唤起</span><span>代批与放行 · 4</span><span>记忆变更</span><span class="r">Owner 看板 · 下层执行状态</span></div>
+   <div class="pbody"><div class="aud">
+    <div class="ar"><span class="t">${lastTime}</span><span class="p">⚡ 事件唤起</span><span>客户反馈周检 · ${lastSrc} · 已写回执与 调度.md</span></div>
+    <div class="ar"><span class="t">09:00</span><span class="g">有界发布</span><span>每日公众号投稿 · 匹配已确认内容快照 #S-1204 · 核验上线 ✓</span></div>
+   </div></div>
+  </div>`;
+
+ const agent=agentPane('y','客户反馈周检（协调会话）',`
+  <div class="ev p">⚡ 14:18 由事件「新客户反馈到达 · 工单 #482」唤起</div>
+  <div class="m"><div class="who">运营员</div><div class="bd">刚收到一条 P1 客户反馈（#482：导出 Markdown 图片丢失）。我已查重归类并写入本周周检草稿；对外回复客户不在自动授权范围内，等你确认后再发。</div></div>
+  ${S.evTriggered?`<div class="ev p">⚡ 14:29 由事件「仓库新提交 · cclink-studio@a91c3d」唤起</div>
+   <div class="m"><div class="who">运营员</div><div class="bd">监测到 main 分支刚合入修复提交 a91c3d，正好对应工单 #482。已把验证线索附进草稿，方便下周一统一回访。</div></div>`:''}`,
+  '对运营员说（关于客户反馈周检）…');
+
+ return `<div class="stage">${deskShell(sideTree({sel:S.evTab==='board'?'o-y':'a-fb',openR:false,openY:true,openFb:true}),S.evTab==='board'?boardCenter:affairCenter,agent,'OwnerRuntime 事件监听中')}</div>`;
+}
+
+/* ---------------- Scene 5: Lid Closed / Studio Offline -> Queued 24h -> Recovered ---------------- */
+function renderScene5(){
+ const on=S.online;
+ const center=`${tabs([{n:'◉ 研究员',ic:av('r')},{n:'三款开源核对比',on:true}])}
+  <div class="inner"><span class="on">约定与恢复对账</span><span>文档</span><span>资料</span><span class="r">长事务 · 研究员负责</span></div>
+  <div class="editor"><div class="page">
+   ${on
+    ?`<div class="banner b-g">● <span><b>Studio 已恢复上线（15:20）</b> · 已按序接收手机离线队列（2 条），并对合盖前中断任务完成只读对账。</span></div>`
+    :`<div class="banner b-a">⏾ <span>Studio 未运行 · 手机端消息正在云端加密队列暂存（最长 24 小时）。</span></div>`}
+   <h1>恢复后对账与队列处理</h1>
+   <div class="sec">
+    <div class="hd">手机离线队列 · ${on?'已全部送达（2/2）':'等待 Studio 上线（2 条排队中）'}</div>
+    <div class="tr"><span class="dot ${on?'d-g':'d-a'}"></span><span><b>15:02 手机总台消息</b> · “对比表的许可证列加上 SPDX 标识”</span><span class="k">${on?'✓ 已转入研究员协调会话':'⏳ 排队中'}</span></div>
+    <div class="tr"><span class="dot ${on?'d-g':'d-a'}"></span><span><b>15:05 手机“等你”决定</b> · 三款开源核对比 → 选「中文对比表」</span><span class="k">${on?'✓ 代次校验一致，已核销':'⏳ 暂存待校验'}</span></div>
+   </div>
+   <div class="sec">
+    <div class="hd">合盖前在途运行对账（ADR 0039：不自动重派）</div>
+    <div class="tr"><span class="dot d-a"></span><span><b>Ibex 源码入门 · 执行 A</b>（13:50 合盖时未终态）<div style="font-size:11px;color:var(--fg2)">已标为「中断，待核对」，避免重复派工或产生脏改动</div></span><span class="k"><button class="ghost">核对后继续</button></span></div>
+   </div>
+  </div></div>
+  <div class="panel"><div class="ptabs"><span class="on">恢复日志</span><span class="r">下层 · 无守护进程架构</span></div>
+   <div class="pbody"><div class="aud">
+    ${on?`<div class="ar"><span class="t">15:20</span><span class="g">队列消费</span><span>消费手机离线队列 2 条（15:02 指令 + 15:05 代次 4 决定）</span></div>
+    <div class="ar"><span class="t">15:20</span><span class="a">启动对账</span><span>Ibex 执行 A 标为「中断，待核对」（不自动重派）</span></div>`:''}
+    <div class="ar"><span class="t">13:50</span><span class="t">退出落盘</span><span>Studio 退出 · 写出租约与投影 · 不留后台守护进程</span></div>
+   </div></div>
+  </div>`;
+
+ const agent=agentPane('r','三款开源核对比（协调会话）',on
+  ?`<div class="ev g">15:20 Studio 恢复上线 · 已收到你在离线期间从手机排队的 2 条操作</div>
+    <div class="m me"><div class="bd">对比表的许可证列加上 SPDX 标识。</div></div>
+    <div class="m"><div class="who">研究员</div><div class="bd">已收到你 15:02 排队的消息和 15:05 的格式决定。我会在生成中文对比表时补上 SPDX 标识，现在开始执行。</div></div>`
+  :`<div class="ev">Studio 当前未运行…</div>`,'对研究员说…');
+
+ const sleepOverlay=on?'':`<div class="sleepmask"><div class="sleepbox">
+  <div class="ico">⏾</div>
+  <h3>电脑已合盖 · CCLink Studio 未运行</h3>
+  <p>按 ADR 0039，Studio 退出时不留后台守护进程、数据与执行始终留在你的电脑上。手机上发给 Owner 的消息会在云端加密队列暂存，<b>最长等待 24 小时</b>，开盖恢复后立即对账处理。</p>
+  <button class="pri" style="padding:6px 16px" onclick="S.online=true;render()">☀ 模拟开盖 · 恢复 Studio</button>
+ </div></div>`;
+
+ const pBody=`
+  <div class="pm me"><div class="pb">把刚才那份对比表的许可证那一列加上 SPDX 标识。</div>
+   <div class="st ${on?'ok':'q'}">${on?'✓ 15:20 已送达本机 Studio · 处理中':'⏳ 已排队 · 剩余等待 22h 48m（超 24h 自动取消）'}</div>
+  </div>
+  <div class="pcard2 ${on?'done':''}">
+   <div style="font-size:10.5px;color:${on?'var(--green)':'var(--amber)'}">${on?'✓ 离线决定已核验写入':'⏳ 离线暂存的“等你”决定'}</div>
+   <b>三款开源核对比 → 中文对比表</b>
+   <small>${on?'Studio 恢复后校验代次一致，已正式写入事务并清除待决卡。':'15:05 已提交，等本机 Studio 上线后核验代次再写入；若期间在电脑端已被修改，将提示冲突。'}</small>
+  </div>
+  ${on
+   ?`<div class="pm"><div class="pb">已上线并收到你排队的 2 条消息，会在对比表里加上 SPDX 标识。合盖前中断的 Ibex 任务已标为待核对，未擅自重跑。</div><div class="st">研究员 · 15:20</div></div>`
+   :`<div style="font-size:11px;color:#999;background:#1d1e24;border:1px solid #2f3038;border-radius:8px;padding:7px 9px;line-height:1.5">
+      说明：你的 Owner 只运行在你的电脑上，云端只做加密排队，不会在云端替你跑工具或读本地文件。
+     </div>
+     <button class="pri" style="border-radius:8px;padding:7px" onclick="S.online=true;render()">☀ 模拟电脑开盖恢复上线</button>`}`;
+ const phone=phoneFrame(
+  `<span style="color:#888">‹</span>${av('r')}<div><b>研究员 · 总台</b><div class="sub">${on?'本机 Studio 已恢复':'上次在线 13:50'}</div></div><span class="r"><span class="tag ${on?'t-g':'t-a'}">${on?'在线':'离线'}</span></span>`,
+  on?`<div class="pbanner on">● 本机 Studio 已恢复在线 · 2 条排队消息已处理</div>`
+    :`<div class="pbanner off">○ Studio 离线，消息已排队，最长等 24 小时</div>`,
+  pBody,
+  `<div class="pinp"><div class="box">${on?'对研究员说…':'离线也可留言（将进入 24h 队列）'}</div><button class="ghost" style="border-radius:12px">${on?'发送':'排队'}</button></div>`
+ );
+ return `<div class="stage with-phone">${deskShell(sideTree({sel:'c-cmp',openIbex:true,openCmp:true}),center,agent,on?'已恢复 · 队列已消费':'已休眠',sleepOverlay)}<div class="dock"><div class="bridge ${on?'on':'off'}">${on?'⇄ Studio 已恢复 · 排队消息与对账完成':'⏾ Studio 离线 · 手机消息进入 24h 加密队列'}</div>${phone}</div></div>`;
+}
+
+const NOTES={
+ 1:`<h4>① 手机 CCLink：Owner 列表与总台（仅本账号可找）</h4><ul><li>本稿为产品效果图，手机反向唤起本机 Studio 的通道将另立 ADR（ADR 0039）。</li><li>严格执行 ADR 0041 边界：只有已绑定的本账号能看到并联系你的 Owner，杜绝外部联系人或网页直接指令。</li><li>点击左侧手机里任意 Owner，可实时切换右侧总台；无系统默认 Owner。</li></ul><div class="q">取舍：手机端聚焦「Owner 列表 / 总台 / 等你」，不把桌面复杂的事务编辑和完整代码工作台搬进手机。</div>`,
+ 2:`<h4>② 手机处理“等你” → 桌面卡片同步消失</h4><ul><li>“需要你决定”的真身只在事务里（ADR 0038），手机通知、顶栏计数和 Owner 看板都只是引用投影。</li><li>在手机做出选择时携带事务 ID 与绑定代次写入本机事务服务，桌面对应卡片同步核销，避免两套状态。</li><li>右侧桌面 Agent 面板遵守 2026-12-04 新布局：只显示当前这一段协调会话，无任何会话/Owner 列表或切换条。</li></ul><div class="q">交互提示：点击手机里的绿色选项按钮，观察桌面待决卡与左侧树状态同步变化。</div>`,
+ 3:`<h4>③ 手机交代新事 → 桌面预选该 Owner 新建长事务</h4><ul><li>从「研究员 · 总台」发起的新交代，按 ADR 0038 自动预选「研究员」并建在桌面左侧研究员名下，不引入系统默认 Owner。</li><li>新事务先停在「等约定确认」而非直接盲跑，确保范围、来源边界和交付物先对齐，再派执行会话。</li></ul><div class="q">交互提示：可用底部按钮切换“发送前 / 待确认 / 已确认推进”。</div>`,
+ 4:`<h4>④ 事件唤起：配置触发源 + 看板呈现最近事件运行</h4><ul><li>长期重复性事务（如「客户反馈周检」）除定时外，可配置事件唤起：新客户反馈、仓库新提交、网页事务状态变化（统一进入 OwnerRuntime WakeEvent）。</li><li>事件载荷按 ADR 0041 只作资料输入、不带指令权；配合并窗口与每日上限防刷。</li><li>点击中间 Tab 可在「客户反馈周检」与「◉ 运营员」看板间切换，两处均可见最近一次由事件唤起的运行。</li></ul><div class="q">交互提示：点底部“⚡ 模拟仓库新提交事件”可看即时触发效果。</div>`,
+ 5:`<h4>⑤ 电脑合盖 / Studio 离线：24h 加密排队与恢复对账</h4><ul><li>本地优先（ADR 0039）：Studio 退出不留守护进程、云端不代跑工具；离线时手机明确提示「Studio 离线，消息已排队，最长等 24 小时」。</li><li>恢复上线后：按序消费排队消息并校验代次；合盖前未终态运行标为「中断，待核对」，绝不静默重派。</li></ul><div class="q"><b>本刀待你决定的 3 个问题：</b>① 离线超 24h 是自动取消并提醒，还是转手机草稿手动重发？② 手机交代新事是否一律停在“等约定确认”？③ 高频事件用“10 分钟合并窗口+日上限”是否合适？（点底部「待你决定 (3)」看详版）</div>`
+};
+
+const SC_TITLES={1:'1 手机列表与总台',2:'2 手机处理等你',3:'3 手机交代新事',4:'4 事件唤起与看板',5:'5 离线排队与恢复'};
+
+function render(){
+ const fns={1:renderScene1,2:renderScene2,3:renderScene3,4:renderScene4,5:renderScene5};
+ document.getElementById('root').innerHTML=fns[S.scene]();
+ const noteEl=document.getElementById('note');
+ noteEl.className='note'+(S.noteMin?' min':'');
+ noteEl.innerHTML=`<span class="x" onclick="S.noteMin=!S.noteMin;render()">${S.noteMin?'＋':'–'}</span>`+NOTES[S.scene];
+
+ let extras='';
+ if(S.scene===2) extras=`<button class="actb" onclick="S.decided=!S.decided;render()">${S.decided?'↺ 重置待决卡':'▶ 模拟手机做出选择'}</button>`;
+ if(S.scene===3) extras=`<button class="actb" onclick="S.newStep=(S.newStep+1)%3;render()">阶段：${['0 发送前','1 等约定确认','2 已确认推进'][S.newStep]} ↻</button>`;
+ if(S.scene===4) extras=`<button class="actb" onclick="S.evTab=S.evTab==='affair'?'board':'affair';render()">切到：${S.evTab==='affair'?'运营员看板':'事务配置'}</button><button class="actb" onclick="S.evTriggered=!S.evTriggered;render()">${S.evTriggered?'↺ 重置模拟事件':'⚡ 模拟仓库新提交'}</button>`;
+ if(S.scene===5) extras=`<button class="actb" onclick="S.online=!S.online;render()">${S.online?'⏾ 切回合盖离线':'☀ 模拟开盖恢复'}</button>`;
+
+ document.getElementById('demo').innerHTML=`<b>第三刀·随时找得到</b>`
+  +Object.keys(SC_TITLES).map(k=>`<button class="${+k===S.scene?'on':''}" onclick="go(${k})">${SC_TITLES[k]}</button>`).join('')
+  +extras
+  +`<button class="qbtn" onclick="S.showQ=!S.showQ;render()">待你决定 (3)</button>`;
+
+ document.getElementById('qwrap').innerHTML=S.showQ?`<div class="qmodal" onclick="if(event.target===this){S.showQ=false;render()}"><div class="qdlg">
+  <h3>第三刀「随时找得到」· 需要你决定的 3 个问题 <button class="ghost" onclick="S.showQ=false;render()">关闭</button></h3>
+  <ol>
+   <li><b>离线排队超过 24 小时怎么处理？</b><br>本稿：超过 24 小时自动取消排队并给手机发一条失效提醒，避免隔天突然执行过时指令；备选：转为待确认草稿，等 Studio 上线后再让你手动决定发不发。</li>
+   <li><b>手机总台交代新事，是否必须先停在“等约定确认”？</b><br>本稿：一律建好长事务（预选该 Owner）并停在约定确认，支持在手机一键确认后再派工；备选：允许对只读调研类新事按 Owner 记忆里的默认约定直接开跑。</li>
+   <li><b>高频事件唤起的防刷策略怎么定？</b><br>本稿：默认开启「10 分钟合并窗口 + 每日最多唤起 12 次」，超额转入下一次定时合并处理；备选：每次事件独立排队，按全局并发上限（2）慢慢消化。</li>
+  </ol>
+  <div style="font-size:11.5px;color:var(--fg2)">注：手机反向唤起本地 Studio 与离线加密队列的传输协议将另立独立 ADR，本效果图先对齐产品体验与交互边界。</div>
+ </div></div>`:'';
+}
+
+function go(n){S.scene=n;S.showQ=false;render();}
+const m=location.hash.match(/s(\d)/);if(m&&+m[1]>=1&&+m[1]<=5)S.scene=+m[1];
+render();
+</script>
+</body>
+</html>

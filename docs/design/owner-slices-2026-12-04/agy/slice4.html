@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner 第四刀 · 越用越懂你、一起干</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg-titlebar:#2b2b2c;--bg-activitybar:#2c2c2c;--bg-sidebar:#252526;--bg-workbench:#1e1e1e;--bg-agent:#252526;--bg-statusbar:#2b6fd8;--bg-tab:#2d2d2d;--bg-tab-active:#1e1e1e;--bg-input:#3c3c3c;--bg-hover:#2a2d2e;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--blue:#4fc1ff;--green:#89d185;--amber:#e2c08d;--red:#f48771;--greenbg:#1e3324;--amberbg:#3a3220;--redbg:#3d2422;--bluebg:#1d3448;--purple:#cdb8ff;--purplebg:#35294d}
+html,body{height:100%}
+body{margin:0;background:var(--bg-workbench);color:var(--fg);font:13px/1.55 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:2px 9px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.pri:hover{background:#1184dc}
+button.ghost{background:none;border-color:var(--border)}
+button.sm{padding:1px 7px;font-size:11px}
+.app{display:grid;grid-template-rows:38px minmax(0,1fr) 22px;height:100vh}
+/* top bar */
+.top{background:var(--bg-titlebar);display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid #1f1f1f;font-size:13px;white-space:nowrap}
+.top .ws{padding:4px 12px;border-radius:5px;color:#aaa;display:flex;gap:6px;align-items:center;cursor:pointer}
+.top .ws.on{background:#1c3550;color:#fff;box-shadow:inset 0 0 0 1px #2f5c88}
+.top .sp{flex:1}
+.top .own{padding:4px 12px;border-radius:5px;background:#3a3020;color:var(--amber);border:1px solid #6a5630;cursor:pointer}
+.top .own.on{background:#5a4520;color:#fff}
+.top .ic{color:#999;padding:4px 8px;cursor:pointer}
+.top .ic:hover{color:#ddd}
+/* main grid */
+.main{display:grid;grid-template-columns:48px 270px minmax(0,1fr) 360px;min-height:0}
+/* activity bar */
+.act{background:var(--bg-activitybar);display:flex;flex-direction:column;align-items:center;padding-top:6px;border-right:1px solid #1f1f1f}
+.act span{width:48px;height:40px;display:flex;align-items:center;justify-content:center;color:#858585;font-size:16px;border-left:2px solid transparent;cursor:pointer;position:relative}
+.act span:hover{color:#ddd}
+.act span.on{color:#fff;border-left-color:#fff}
+.act span .n{position:absolute;right:7px;top:6px;font-size:9px;font-weight:500;background:#c27c0e;color:#fff;border-radius:7px;padding:0 4px;line-height:13px}
+.act hr{width:24px;border:0;border-top:1px solid #444;margin:6px 0}
+.act .bot{margin-top:auto;margin-bottom:6px}
+/* sidebar: single executor tree */
+.side{background:var(--bg-sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid #1f1f1f}
+.sh{height:35px;display:flex;align-items:center;gap:2px;padding:0 6px 0 14px;font-size:11px;letter-spacing:.06em;color:#bbb;flex:none}
+.sh b{font-weight:600;flex:1}
+.sh i{font-style:normal;color:#aaa;padding:2px 5px;border-radius:3px;cursor:pointer}
+.sh i:hover{background:#3a3d41}
+.filt{display:flex;gap:4px;padding:0 12px 6px;flex:none}
+.filt button{font-size:11px;padding:0 8px;background:#2d2d30}
+.filt button.on{background:#04395e;color:#fff}
+.tree{flex:1;overflow:auto;padding:2px 0 12px}
+.grp{padding:8px 14px 3px;font-size:10.5px;letter-spacing:.08em;color:#8a8a8a;display:flex;align-items:center;gap:6px}
+.grp .r{margin-left:auto;color:#aaa;cursor:pointer;letter-spacing:0}
+.row{display:flex;align-items:center;gap:5px;min-height:24px;padding-right:8px;cursor:pointer;white-space:nowrap}
+.row:hover{background:var(--bg-hover)}
+.row.sel{background:#04395e;outline:1px solid var(--accent);outline-offset:-1px}
+.row .tw{width:14px;text-align:center;color:var(--fg2);font-size:9px;flex:none}
+.row .ic{width:16px;text-align:center;flex:none;font-size:12px;color:#aaa}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .bd{margin-left:auto;font-size:11px;color:var(--fg2);flex:none;padding-left:6px}
+.row .bd.w{color:var(--amber)}
+.row .bd.r{color:var(--blue)}
+.row .bd.p{color:var(--purple)}
+.row.affair .nm{color:#e2e2e2}
+.row.sub{font-size:12.5px;color:#bbb;padding-top:2px;padding-bottom:2px}
+.row.hint{color:#777;font-size:11.5px;cursor:default}
+.row.hint:hover{background:none}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.d-g{background:var(--green)}.d-a{background:var(--amber)}.d-b{background:var(--blue)}.d-m{background:#666}.d-o{background:none;border:1px solid #999}.d-p{background:var(--purple)}
+.sfoot{border-top:1px solid #1f1f1f;padding:6px 10px;font-size:11.5px;color:var(--fg2);display:flex;gap:10px;flex:none}
+.sfoot span{cursor:pointer}.sfoot span:hover,.sfoot span.on{color:#fff}
+/* avatars & badges */
+.av{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;color:#fff;flex:none;font-weight:600}
+.av.lg{width:38px;height:38px;font-size:17px}
+.a1{background:#3d6fb6}.a2{background:#9a6a2c}.a3{background:#3f8a5a}
+.role{font-size:10.5px;padding:0 5px;border-radius:3px;background:var(--purplebg);color:var(--purple);line-height:16px}
+.lvl{font-size:10.5px;padding:0 6px;border-radius:3px;line-height:17px;border:1px solid;white-space:nowrap}
+.lv-full{color:#f0b37e;border-color:#7a4d2a;background:#3a2618}
+.lv-dele{color:#9cdcfe;border-color:#2c5577;background:var(--bluebg)}
+.lv-ask{color:#bbb;border-color:#555;background:#2d2d30}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:3px;background:#3a3d41;color:#bbb;white-space:nowrap;line-height:18px;vertical-align:1px}
+.t-g{background:var(--greenbg);color:var(--green)}.t-a{background:var(--amberbg);color:var(--amber)}.t-b{background:var(--bluebg);color:#9cdcfe}.t-p{background:var(--purplebg);color:var(--purple)}.t-r{background:var(--redbg);color:var(--red)}
+/* center workbench */
+.center{display:flex;flex-direction:column;min-width:0;min-height:0}
+.wtabs{height:35px;display:flex;background:var(--bg-tab);flex:none;overflow:hidden;border-bottom:1px solid #252526}
+.wtab{display:flex;align-items:center;gap:6px;padding:0 10px 0 12px;font-size:13px;color:#969696;border-right:1px solid #252526;cursor:pointer;max-width:260px;white-space:nowrap;flex:none}
+.wtab .nm{overflow:hidden;text-overflow:ellipsis}
+.wtab.on{background:var(--bg-tab-active);color:#fff;box-shadow:inset 0 1px 0 var(--accent)}
+.wtab .x{opacity:.5;font-size:12px}
+.inner{height:32px;display:flex;align-items:stretch;padding:0 8px;border-bottom:1px solid #2b2b2b;flex:none;font-size:12.5px;overflow:hidden}
+.inner span{display:flex;align-items:center;gap:5px;padding:0 10px;color:#999;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;flex:none}
+.inner span.on{color:#fff;border-bottom-color:var(--accent)}
+.inner .r{margin-left:auto;color:var(--fg2);font-size:11.5px;cursor:default}
+.editor{flex:1;overflow:auto;min-height:0}
+.page{padding:14px 24px 36px;max-width:920px}
+.page h1{font-size:17px;margin:0 0 6px;font-weight:600;color:#e7e7e7;line-height:1.4}
+.page h2{font-size:13.5px;margin:16px 0 6px;color:#e2e2e2;display:flex;align-items:center;gap:8px}
+.oh{display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.oh h1{margin:0}
+.oh .meta{font-size:12px;color:var(--fg2);display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.oh .act2{margin-left:auto;display:flex;gap:6px}
+.banner{display:flex;gap:10px;align-items:center;padding:8px 12px;border-radius:4px;margin:8px 0 12px;font-size:12.5px}
+.b-b{background:var(--bluebg);border:1px solid #2c5577;color:#d6ecff}
+.b-p{background:var(--purplebg);border:1px solid #5a4688;color:#e9ddff}
+.b-g{background:var(--greenbg);border:1px solid #2f5a3a;color:#c9f0c7}
+.b-a{background:var(--amberbg);border:1px solid #6a5630;color:#f3ddb4}
+.banner .r{margin-left:auto;display:flex;gap:6px;flex:none}
+.sec{border:1px solid #333;border-radius:5px;margin:10px 0;background:#202021}
+.sec .hd{display:flex;align-items:center;gap:8px;padding:7px 11px;border-bottom:1px solid #2d2d2d;font-size:12px;color:#ddd;font-weight:500}
+.sec .hd .r{margin-left:auto;color:var(--fg2);font-size:11.5px;font-weight:400}
+/* proposal cards (Scene 1) */
+.prop{padding:9px 11px;border-bottom:1px solid #2a2a2a;font-size:12.5px}
+.prop:last-child{border-bottom:0}
+.prop .topr{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.prop .diff{display:grid;grid-template-columns:1fr 22px 1fr;gap:6px;align-items:center;margin:6px 0}
+.prop .box{background:#1b1b1c;border:1px solid #333;border-radius:4px;padding:6px 8px;font-size:12px}
+.prop .box.new{border-color:#5a4688;background:#241e33}
+.prop .box.warn{border-color:#7a4d2a;background:#2b2118}
+.prop .box small{display:block;color:var(--fg2);font-size:11px;margin-top:2px}
+.choices{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.ch{border:1px solid var(--border);border-radius:4px;padding:4px 9px;font-size:12px;cursor:pointer;background:#262628}
+.ch.on{background:#04395e;border-color:var(--accent);color:#fff}
+.pfoot{display:flex;align-items:center;gap:8px;padding:9px 11px;background:#252527;border-top:1px solid #333;border-radius:0 0 5px 5px;font-size:12px;color:var(--fg2)}
+.pfoot .r{margin-left:auto;display:flex;gap:6px}
+/* 4-layer strip & form (Scene 2 & 5) */
+.layers{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0 12px}
+.lay{border:1px solid #333;border-radius:4px;padding:6px 8px;background:#222224;font-size:11.5px;color:var(--fg2)}
+.lay b{display:block;color:#ddd;font-size:12px;margin-bottom:2px}
+.lay.on{border-color:var(--accent);background:#172a3a;color:#cfe7ff}
+.lay.on b{color:#fff}
+.frow{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;padding:9px 12px;border-bottom:1px solid #2a2a2a;align-items:start;font-size:12.5px}
+.frow:last-child{border-bottom:0}
+.frow .fl{color:#ddd;font-weight:500;padding-top:3px}
+.frow .fl small{display:block;color:var(--fg2);font-weight:400;font-size:11px;margin-top:2px}
+.fi{background:var(--bg-input);border:1px solid #484848;border-radius:3px;padding:5px 8px;color:#e6e6e6;font-size:12.5px}
+.seg{display:inline-flex}
+.seg span{padding:3px 10px;border:1px solid var(--border);font-size:12px;cursor:pointer;background:#2a2a2c}
+.seg span:first-child{border-radius:3px 0 0 3px}.seg span:last-child{border-radius:0 3px 3px 0}.seg span+span{border-left:0}
+.seg span.on{background:#04395e;border-color:var(--accent);color:#fff}
+/* work.md view (Scene 3) */
+.wmeta{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 12px;background:#232325;border:1px solid #333;border-radius:5px;font-size:12px;margin-bottom:10px}
+.wmeta b{color:#eee;font-weight:500}
+.cadbox{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;padding:12px;background:#1b1b1d;border:1px solid #333;border-radius:5px;margin-bottom:10px}
+.code{font:11.5px/1.6 ui-monospace,Menlo,monospace;background:#181819;border:1px solid #303030;border-radius:4px;padding:10px 12px;white-space:pre-wrap;color:#ccc}
+.liteprog{flex:none;border-top:1px solid var(--border);background:#222224;padding:8px 16px;display:flex;align-items:center;gap:10px;font-size:12px}
+.steps{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.st{padding:2px 8px;border-radius:10px;border:1px solid #3d3d40;color:var(--fg2);font-size:11.5px}
+.st.done{border-color:#2f5a3a;color:var(--green);background:var(--greenbg)}
+.st.cur{border-color:var(--blue);color:#fff;background:var(--bluebg)}
+.liteprog .r{margin-left:auto;display:flex;gap:6px;align-items:center}
+/* concurrency (Scene 4) */
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 12px}
+.kpi{background:#232325;border:1px solid #333;border-radius:5px;padding:8px 11px}
+.kpi small{display:block;color:var(--fg2);font-size:11px}
+.kpi b{font-size:16px;color:#fff}
+.slot{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 11px;border-bottom:1px solid #2a2a2a;font-size:12.5px}
+.slot:last-child{border-bottom:0}
+.slot .sub{font-size:11.5px;color:var(--fg2);margin-top:2px}
+.bar{height:4px;background:#333;border-radius:2px;overflow:hidden;margin-top:5px;width:220px}
+.bar i{display:block;height:100%;background:var(--blue)}
+.qreason{display:inline-block;padding:1px 7px;border-radius:3px;font-size:11px;margin-right:6px}
+.qr-cap{background:var(--amberbg);color:var(--amber);border:1px solid #6a5630}
+.qr-ser{background:var(--purplebg);color:var(--purple);border:1px solid #5a4688}
+/* settings (Scene 5) */
+.opt{border:1px solid var(--border);border-radius:4px;padding:6px 9px;margin-bottom:5px;font-size:12px;cursor:pointer;display:grid;grid-template-columns:16px 1fr;gap:2px 6px}
+.opt .rb{width:12px;height:12px;border-radius:50%;border:1px solid #888;margin-top:3px}
+.opt.on{border-color:#a8703e;background:#2e2219}
+.opt.on .rb{border:4px solid #f0b37e}
+.opt.onb{border-color:var(--accent);background:#172a3a}
+.opt.onb .rb{border:4px solid var(--blue)}
+.opt b{font-weight:500;color:#e7e7e7}
+.opt small{grid-column:2;color:var(--fg2);font-size:11.5px;line-height:1.45}
+.floor{font-size:11.5px;background:#1f1f1f;border:1px solid #333;border-radius:4px;padding:6px 9px;color:#bbb;line-height:1.5;margin-top:6px}
+.floor b{color:var(--red);font-weight:500}
+.sw{display:inline-flex;align-items:center;width:34px;height:18px;border-radius:10px;background:#444;padding:2px;cursor:pointer;transition:.15s;flex:none}
+.sw i{width:14px;height:14px;border-radius:50%;background:#ddd;transition:.15s}
+.sw.on{background:var(--accent);justify-content:flex-end}
+.sw.on i{background:#fff}
+.otbl{width:100%;border-collapse:collapse;font-size:12px}
+.otbl th,.otbl td{text-align:left;padding:6px 10px;border-bottom:1px solid #2b2b2b}
+.otbl th{color:var(--fg2);font-weight:500;font-size:11px}
+.otbl tr:last-child td{border-bottom:0}
+/* bottom panel inside center */
+.panel{flex:none;height:165px;border-top:1px solid var(--border);display:flex;flex-direction:column}
+.ptabs{height:28px;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none;font-size:11px;border-bottom:1px solid #2b2b2b}
+.ptabs>span{padding:5px 10px;color:var(--fg2);border-bottom:1px solid transparent;cursor:pointer}
+.ptabs>span.on{color:#e7e7e7;border-bottom-color:#e7e7e7}
+.ptabs .r{margin-left:auto;color:var(--fg2)}
+.pbody{flex:1;overflow:auto;padding:6px 14px;min-height:0}
+.aud{font:11.5px/1.55 ui-monospace,Menlo,monospace;color:#bbb}
+.aud div{display:grid;grid-template-columns:44px 76px minmax(0,1fr);gap:6px;padding:2px 0;border-bottom:1px dashed #2e2e2e}
+.aud .t{color:#888}.aud .w{color:#f0b37e}.aud .d{color:#9cdcfe}.aud .p{color:var(--purple)}
+/* right agent panel: SINGLE conversation ONLY, NO lists/switchers */
+.agent{background:var(--bg-agent);border-left:1px solid #1f1f1f;display:flex;flex-direction:column;min-height:0}
+.ah{height:35px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;border-bottom:1px solid #1f1f1f;flex:none}
+.ah b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.ah i{font-style:normal;color:#999;padding:2px 6px;border-radius:3px;cursor:pointer;font-size:12px}
+.ah i:hover{background:#3a3d41;color:#fff}
+.ctxbar{padding:7px 12px;border-bottom:1px solid #1f1f1f;background:#212123;flex:none;font-size:11.5px;display:flex;flex-direction:column;gap:4px}
+.ctxbar .line{display:flex;align-items:center;gap:6px;color:#ddd}
+.ctxbar .sub{color:var(--fg2);display:flex;align-items:center;gap:6px}
+.msgs{flex:1;overflow:auto;padding:12px}
+.m{margin:0 0 11px}
+.m .who{font-size:11px;color:var(--fg2);margin-bottom:2px}
+.m .bd{background:#2d2d30;border-radius:6px;padding:6px 10px;white-space:pre-wrap}
+.m.me{display:flex;flex-direction:column;align-items:flex-end}
+.m.me .bd{background:#264f78;max-width:88%}
+.ev{font-size:11.5px;color:var(--fg2);margin:0 0 10px;padding:4px 8px;border-left:2px solid #444;background:#212123}
+.ev.p{border-left-color:#7c5cc4;background:#292136;color:#d6c8f2}
+.ev.a{border-left-color:var(--amber);background:#30291b;color:#edd5a8}
+.tool{font-size:12px;border:1px solid #3a3d41;border-radius:4px;padding:5px 8px;margin:0 0 9px;background:#1f1f1f}
+.tool b{font-weight:500;color:#9cdcfe}
+.tool small{display:block;color:var(--fg2)}
+.card{margin:0 0 10px;border-radius:5px;padding:8px 10px;font-size:12px;background:var(--amberbg);border:1px solid #6a5630}
+.card b{display:block;color:#fff;margin:2px 0 4px}
+.card small{display:block;color:#d8c7a2;margin-bottom:6px}
+.inp{padding:8px 12px 10px;border-top:1px solid #1f1f1f;flex:none}
+.inp textarea{width:100%;height:50px;background:var(--bg-input);border:1px solid transparent;border-radius:4px;color:var(--fg);padding:6px 8px;font:inherit;resize:none}
+.inp .row2{display:flex;align-items:center;margin-top:6px;font-size:11px;color:var(--fg2);gap:6px}
+.inp .row2 button{margin-left:auto}
+/* status bar */
+.sb{background:var(--bg-statusbar);color:#fff;display:flex;align-items:center;font-size:12px;padding:0 6px;white-space:nowrap}
+.sb span{padding:0 8px}
+.sb span.clk{cursor:pointer}
+.sb span.clk:hover{background:#ffffff22}
+.sb .sp{margin-left:auto}
+/* note & demo switcher */
+.note{position:fixed;left:60px;bottom:64px;z-index:40;width:410px;background:#fffbe6;color:#222;border-radius:6px;box-shadow:0 6px 24px #000a;font-size:12px;line-height:1.58;padding:10px 14px}
+.note h4{margin:0 0 4px;font-size:13px}
+.note ul{margin:4px 0;padding-left:17px}
+.note .q{margin-top:6px;padding-top:6px;border-top:1px dashed #c9b76a;color:#5c4100}
+.note .q b{display:block;margin-bottom:2px}
+.note .q ol{margin:2px 0 0;padding-left:17px}
+.note .x{position:absolute;right:8px;top:6px;cursor:pointer;color:#777;font-weight:700}
+.note.min{width:auto;padding:4px 10px}.note.min>*:not(.x):not(h4){display:none}.note.min h4{margin:0;padding-right:18px}
+.demo{position:fixed;left:50%;transform:translateX(-50%);bottom:28px;z-index:50;display:flex;gap:4px;align-items:center;font-size:11px;background:#1a1426ee;border:1px solid #5a4688;border-radius:6px;padding:5px 8px;box-shadow:0 6px 24px #0008;white-space:nowrap}
+.demo b{color:#cdb8ff;font-weight:500;margin-right:4px}
+.demo button{font-size:11px;padding:2px 9px;background:#3a2d55;color:#e9ddff}
+.demo button.on{background:#7c5cc4;color:#fff}
+</style>
+</head>
+<body>
+<div class="app">
+ <header class="top" id="top"></header>
+ <div class="main">
+  <nav class="act" id="act"></nav>
+  <aside class="side" id="side"></aside>
+  <section class="center" id="center"></section>
+  <aside class="agent" id="agent"></aside>
+ </div>
+ <footer class="sb" id="sb"></footer>
+</div>
+<div class="note" id="note"></div>
+<div class="demo" id="demo"></div>
+<script>
+const OW={
+ r:{n:'研究员',c:'a1',i:'研',role:'研究员',lv:'full',scope:'all',taint:false,duty:'查开源芯片与技术资料，交付带出处的简报'},
+ h:{n:'小禾',c:'a2',i:'禾',role:'秘书',lv:'dele',scope:'all',taint:false,duty:'打杂、查询各种事情，帮我盯日常'},
+ y:{n:'运营员',c:'a3',i:'运',role:'运营',lv:'full',scope:'all',taint:true,duty:'每天投稿公众号，每周检查客户反馈'},
+};
+const LV={full:['完全访问','lv-full'],dele:['Owner 代批','lv-dele'],edit:['自动接受编辑','lv-ask'],ask:['逐项确认','lv-ask']};
+const av=(k,cls='')=>`<span class="av ${OW[k].c} ${cls}">${OW[k].i}</span>`;
+const lv=k=>`<span class="lvl ${LV[k][1]}">${LV[k][0]}</span>`;
+
+const S={
+ scene:1, noteMin:false,
+ // Scene 1: memory consolidation proposal
+ pMerge:true, pConflict:'split', pCold:true, pRule:'keep', pApplied:false,
+ // Scene 2: global preferences
+ prefAddr:'陈默', prefFmt:'conclusion', prefSaved:false,
+ // Scene 3: work mode .work.md
+ workTab:'view', workStep:2,
+ // Scene 4: multi-owner concurrency
+ maxConc:2,
+ // Scene 5: Owner settings
+ defLv:'full', defScope:'all', defTaint:false,
+};
+
+function renderTop(){
+ const isAir=S.scene===3;
+ const runCount=S.maxConc>=3?3:2;
+ return `<span class="ic">▣</span>
+  <span class="ws ${!isAir?'on':''}" onclick="go(1)">▢ 我的空间</span>
+  <span class="ws">▢ 我的公司</span>
+  <span class="ws ${isAir?'on':''}" onclick="go(3)">⊞ air-app</span>
+  <span class="ws">⊞ 研发日记</span>
+  <span class="ws" style="color:#888">＋ 新建</span>
+  <span class="sp"></span>
+  <span class="ic" onclick="go(5)">⚙ Studio 设置</span>
+  <span class="own ${S.scene===4?'on':''}" onclick="go(4)">◈ Owner · 运行 ${runCount}/${S.maxConc} · 1 提案</span>
+  <span class="ic">⊕</span><span class="ic">☰</span><span class="ic">▥</span>`;
+}
+
+function renderAct(){
+ return `<span title="文件">❐</span><span title="搜索">⌕</span>
+  <span class="${S.scene!==3?'on':''}" title="会话与 Owner（统一执行者树）" onclick="go(1)">☰<span class="n">2</span></span>
+  <span class="${S.scene===3?'on':''}" title="工作模式（.work.md）" onclick="go(3)">◇</span>
+  <hr>
+  <span class="bot ${S.scene===5?'on':''}" title="Owner 设置" onclick="go(5)">⚙</span>`;
+}
+
+function renderSide(o={}){
+ const sel=o.sel||'';
+ const row=(id,ic,nm,bd='',cls='',ind=0,clk='')=>`<div class="row ${cls} ${sel===id?'sel':''}" style="padding-left:${10+ind*14}px" ${clk?`onclick="${clk}"`:''}>${ic}<span class="nm">${nm}</span>${bd}</div>`;
+ const ses=(id,ic,nm,bd='',ind=2,clk='')=>row(id,`<span class="tw"></span><span class="ic" style="font-size:11px">${ic}</span>`,`<span style="font-size:12px;color:#bbb">${nm}</span>`,bd?`<span class="bd">${bd}</span>`:'','',ind,clk);
+ const own=(k,open,bd,kids)=>{
+  const o2=OW[k];
+  return row('o-'+k,`<span class="tw">${open?'▾':'▸'}</span>`+av(k),`<b style="font-weight:500">${o2.n}</b> <span class="role">${o2.role}</span>`,bd,'affair',0,k==='r'?'go(1)':k==='h'?'go(2)':'go(5)')+(open?kids.join(''):'');
+ };
+ const af=(id,dot,nm,st,bd='',open=false,kids=[],clk='')=>row(id,`<span class="tw">${open?'▾':'▸'}</span><span class="dot ${dot}"></span>`,`${nm}<div style="font-size:11px;color:var(--fg2);line-height:1.3">${st}</div>`,bd,'sub',1,clk)+(open?kids.join(''):'');
+
+ const rBd=S.scene===1?(S.pApplied?'<span class="bd">已整理</span>':'<span class="bd p">提案 4</span>'):'<span class="bd r">运行中</span>';
+ const hRunning=S.scene===4&&S.maxConc>=3;
+ const hBd=S.scene===4?(hRunning?'<span class="bd r">运行中</span>':'<span class="bd w">排队中</span>'):'';
+ const yBd='<span class="bd r">运行中</span>';
+
+ const rKids=[
+  ses('t-r','◆','总台','',1,'go(1)'),
+  ...(S.scene===3?[af('a-clip','d-b','改造眼镜底座卡扣.work.md','air-app · 工作模式 · 步骤 '+S.workStep+'/4','',true,[
+    ses('c-clip','◇','对话 · 改造卡扣结构','当前',2,'go(3)')
+  ],'go(3)')]:[]),
+  af('a-ibex','d-b','Ibex 源码入门','长事务 · 执行中 · 步骤 3','',!!o.openIbex,[
+    ses('c-ibex','◆','协调会话',''),
+    ses('x-ibex','▸','执行 A · 读 IF 级 RTL','运行中')
+  ]),
+  af('a-cmp',S.scene===4?'d-p':'d-a','三款开源核对比',S.scene===4?'长事务 · 排队(同 Owner 串行)':'长事务 · 等你 · 交付格式',S.scene===4?'<span class="bd p">排队</span>':'<span class="bd w">!</span>',false,[
+    ses('c-cmp','◆','协调会话','')
+  ])
+ ];
+
+ const hKids=[
+  ses('t-h','◆','总台','',1,'go(2)'),
+  af('a-misc',hRunning?'d-b':(S.scene===4?'d-a':'d-g'),'日常杂事与查询',S.scene===4?(hRunning?'长事务 · 执行中':'长事务 · 排队(全局上限)'):'长事务 · 空闲','',S.scene===4,[
+    ses('c-misc','◆','协调会话',S.scene===4?(hRunning?'运行中':'排队 #1'):'',2,'go(4)')
+  ],'go(4)')
+ ];
+
+ const yKids=[
+  ses('t-y','◆','总台','',1),
+  af('a-post','d-b','每日公众号投稿','重复 · 运行中 · 检查配图','',S.scene===5,[
+    ses('c-post','◆','协调会话',OW.y.taint?'已降级确认':'运行中',2,'go(5)')
+  ]),
+  af('a-fb','d-m','客户反馈周检','重复 · 下次 周一 10:00')
+ ];
+
+ return `<div class="sh"><b>会话与 OWNER</b><i title="新普通会话">＋☰</i><i title="新建 Owner">＋◉</i><i title="新建事务">＋▤</i></div>
+ <div class="filt"><button class="on">全部</button><button>运行 ${S.maxConc>=3?3:2}</button><button onclick="go(4)">排队 ${S.maxConc>=3?1:2}</button></div>
+ <div class="tree">
+  <div class="grp">会话<span class="r">＋ 新会话</span></div>
+  ${ses('s-1','☰','简报第二段改写','刚刚',0).replace('padding-left:10px','padding-left:24px')}
+  ${ses('s-2','☰','眼镜底座结构问答','昨天',0).replace('padding-left:10px','padding-left:24px')}
+  <div class="row hint" style="padding-left:24px">查看全部 · 12</div>
+  <div class="grp" style="margin-top:4px">我的 Owner<span class="r">＋ 新建</span></div>
+  ${own('r',o.openR!==false,rBd,rKids)}
+  ${own('h',!!o.openH,hBd,hKids)}
+  ${own('y',!!o.openY,yBd,yKids)}
+  <div class="grp" style="margin-top:6px">待指派<span class="r">旧事务</span></div>
+  ${row('l1','<span class="tw"></span><span class="dot d-o"></span>','芯片资料引用范围<div style="font-size:11px;color:var(--fg2);line-height:1.3">旧事务 · 认领后继续</div>','<span class="bd">认领</span>','sub',0)}
+  ${row('l2','<span class="tw"></span><span class="dot d-o"></span>','开源芯片调研<div style="font-size:11px;color:var(--fg2);line-height:1.3">已交付 · 只读保留</div>','<span class="bd">查看</span>','sub',0)}
+ </div>
+ <div class="sfoot">
+  <span class="${S.scene===5?'on':''}" onclick="go(5)">⚙ Owner 设置</span>
+  <span class="${S.scene===2?'on':''}" onclick="go(2)">全局偏好</span>
+  <span class="${S.scene===4?'on':''}" onclick="go(4)">⚡ 并发</span>
+ </div>`;
+}
+
+function tabs(list){
+ return `<div class="wtabs">${list.map(t=>`<div class="wtab ${t.on?'on':''}" ${t.clk?`onclick="${t.clk}"`:''}>${t.ic||''}<span class="nm">${t.n}</span><span class="x">×</span></div>`).join('')}</div>`;
+}
+
+// Right panel: strictly single current conversation, NO lists or switchers
+function agentHead(ownerKey,affairLabel,sessionLabel){
+ const o=OW[ownerKey];
+ return `<div class="ah"><b>${o.n} · ${sessionLabel}</b><i title="新建会话">＋ 新建会话</i><i title="在左侧执行者树中定位">◎</i><i title="收起">⇥</i></div>
+ <div class="ctxbar">
+  <div class="line">${av(ownerKey)}<b style="font-weight:500">正在和 ${o.n} 对话</b><span class="role">${o.role}</span>${lv(o.lv)}</div>
+  <div class="sub"><span>关于：${affairLabel}</span></div>
+ </div>`;
+}
+
+function inp(ph,ctx){
+ return `<div class="inp"><textarea placeholder="${ph}"></textarea><div class="row2"><span>${ctx}</span><button class="pri">发送</button></div></div>`;
+}
+
+/* ==================== 5 SCENES ==================== */
+const SC={};
+
+/* --- SCENE 1: 记忆整理提案 --- */
+SC[1]={
+ t:'1 记忆整理提案',
+ side:()=>renderSide({sel:'o-r',openR:true,openIbex:false}),
+ center:()=>{
+  const selCount=(S.pMerge?1:0)+1+(S.pCold?1:0)+(S.pRule==='revoke'?1:0);
+  const conflictTxt={
+   m12:'保留 M-12：交付统一用中文对比表格（废止 M-19）',
+   m19:'保留 M-19：源码入门统一用分步骤段落（废止 M-12）',
+   split:'合并为条件规则 M-12 v3：横向对比用中文表格；源码入门用分步骤段落'
+  }[S.pConflict];
+  return tabs([{n:'研究员',on:true,ic:av('r')},{n:'Ibex 源码入门'}])+
+  `<div class="inner"><span>概览</span><span class="on">记忆 18 <span class="tag t-p">${S.pApplied?'已整理':'提案 4'}</span></span><span>描述.md</span><span>审计</span><span class="r">存储：我的空间/Owner/研究员/记忆.md</span></div>
+  <div class="editor"><div class="page">
+   <div class="oh">${av('r','lg')}<div><h1>研究员 · 记忆整理提案</h1><div class="meta"><span class="role">研究员 v3</span>${lv('full')}<span>空闲时段自动生成 · 仅读记忆、未调用任何外部工具</span></div></div>
+    <div class="act2"><button class="ghost" onclick="S.pApplied=false;render()">重新整理</button></div></div>
+   ${S.pApplied
+    ?`<div class="banner b-g">✓ <span>提案已生效：已原子写入 <b>记忆.md</b>（版本 v14 → v15）并追加至 memory-audit.jsonl；含旧规则的协调会话将在下一回合自动重建。</span><span class="r"><button class="ghost sm" onclick="S.pApplied=false;render()">撤销回提案视图</button></span></div>`
+    :`<div class="banner b-p">◆ <span>整理回合只产出提案，<b>不会静默改写</b>。请逐项确认（尤其标红的冲突项），点击底部“应用已选”后才生效。</span></div>`}
+
+   <div class="sec">
+    <div class="hd">1. 合并重复 · 1 项<span class="r">同义规则合并来源，节省常驻预算</span></div>
+    <div class="prop">
+     <div class="topr"><span class="tag t-p">合并建议</span><b>两条关于“只用官方来源”的规则高度重复</b><span style="margin-left:auto"><button class="sm ${S.pMerge?'pri':'ghost'}" onclick="S.pMerge=!S.pMerge;S.pApplied=false;render()">${S.pMerge?'✓ 接受合并':'已忽略 · 点此接受'}</button></span></div>
+     <div class="diff">
+      <div class="box"><b>M-7 v1</b>：只用官方仓库与官方文档<small>来源：开源芯片调研 · 命中 9 次</small><hr style="border:0;border-top:1px solid #2e2e2e;margin:5px 0"><b>M-14 v1</b>：技术结论附官方源码链接，不用二手博客<small>来源：Ibex 源码入门 · 命中 4 次</small></div>
+      <div style="text-align:center;color:var(--purple)">→</div>
+      <div class="box new"><b>合并为 M-7 v2（规则）</b><br>仅采信官方仓库与官方文档，关键结论附官方源码链接，不引用二手博客。<small>保留 M-7、M-14 双来源审计链 · 预计省 48 token</small></div>
+     </div>
+    </div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">2. 冲突裁决 · 1 项（需你指定）<span class="r">两条规则互相矛盾，系统不擅自取舍</span></div>
+    <div class="prop">
+     <div class="topr"><span class="tag t-r">规则冲突</span><b>交付形式：表格 vs 分步骤段落</b></div>
+     <div class="diff">
+      <div class="box warn"><b>M-12 v2（规则）</b>：交付优先用中文对比表格<small>11-20 · 三款开源核对比</small></div>
+      <div style="text-align:center;color:var(--red);font-weight:700">VS</div>
+      <div class="box warn"><b>M-19 v1（规则）</b>：源码入门用分步骤段落讲清流程，不要表格<small>11-29 · Ibex 源码入门</small></div>
+     </div>
+     <div class="choices">
+      <span class="ch ${S.pConflict==='split'?'on':''}" onclick="S.pConflict='split';S.pApplied=false;render()">按场景拆分：对比用表格、入门用段落（推荐）</span>
+      <span class="ch ${S.pConflict==='m12'?'on':''}" onclick="S.pConflict='m12';S.pApplied=false;render()">保留 M-12 表格</span>
+      <span class="ch ${S.pConflict==='m19'?'on':''}" onclick="S.pConflict='m19';S.pApplied=false;render()">保留 M-19 段落</span>
+     </div>
+     <div style="font-size:11.5px;color:var(--fg2);margin-top:6px">裁决预览：${conflictTxt}</div>
+    </div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">3. 过期事实降权 & 长期未验证规则 · 2 项<span class="r">事实 90 天未用转冷归档；规则永不自动过期</span></div>
+    <div class="prop">
+     <div class="topr"><span class="tag t-a">事实降权</span><b>M-3（事实）：“Ibex v0.2 默认分支为 master”</b><span style="color:var(--fg2);font-size:11.5px">108 天未被命中</span>
+      <span style="margin-left:auto"><button class="sm ${S.pCold?'pri':'ghost'}" onclick="S.pCold=!S.pCold;S.pApplied=false;render()">${S.pCold?'✓ 转入冷归档':'保留热层'}</button></span></div>
+     <div style="font-size:11.5px;color:var(--fg2)">降权后退出常驻与默认召回，不物理删除，仍可通过只读检索查到。</div>
+    </div>
+    <div class="prop">
+     <div class="topr"><span class="tag">规则提示</span><b>M-5（规则）：“英文术语首次出现加括号注原文”</b><span style="color:var(--fg2);font-size:11.5px">96 天未验证</span>
+      <span style="margin-left:auto;display:flex;gap:4px">
+       <button class="sm ${S.pRule==='keep'?'pri':'ghost'}" onclick="S.pRule='keep';S.pApplied=false;render()">继续保留</button>
+       <button class="sm ${S.pRule==='revoke'?'pri':'ghost'}" onclick="S.pRule='revoke';S.pApplied=false;render()">撤销规则</button>
+      </span></div>
+    </div>
+    <div class="pfoot">
+     <span>已选 ${selCount} 项变更 · 常驻注入预计 1.32K → 1.14K / 1.5K token</span>
+     <span class="r"><button class="ghost" onclick="S.pApplied=false;render()">暂不处理</button><button class="pri" onclick="S.pApplied=true;render()">${S.pApplied?'已应用到 记忆.md':'应用已选提案'}</button></span>
+    </div>
+   </div>
+  </div></div>
+  <div class="panel"><div class="ptabs"><span class="on">整理回合回执</span><span>记忆版本链</span><span class="r">执行状态（下层）</span></div>
+  <div class="pbody"><div class="aud">
+   <div><span class="t">14:15</span><span class="p">只读整理</span><span>触发：Studio 空闲且热层达 18 条 · 工具白名单：仅 owner_memory_read（无读写/联网/脚本权限）</span></div>
+   <div><span class="t">14:15</span><span class="d">脱敏扫描</span><span>0 条命中秘密扫描 · 0 条授权陈述 · 已附带全部条目来源与命中次数</span></div>
+   <div><span class="t">14:16</span><span class="w">${S.pApplied?'已生效':'待确认'}</span><span>${S.pApplied?'用户确认应用 3 项变更 · 写入 记忆.md (sha256:8a4f…) · 标记协调会话下轮重建':'等待用户在提案页点击“应用已选提案”；未接受前不改动 记忆.md'}</span></div>
+  </div></div></div>`;
+ },
+ agent:()=>agentHead('r','总台（不绑定具体事务）','总台')+`<div class="msgs">
+  <div class="m me"><div class="bd">你最近记得有点杂，帮我整理一份提案看看。</div></div>
+  <div class="ev p">◆ 主进程已调度只读整理回合（无外部工具）· 产出 4 项提案</div>
+  <div class="m"><div class="who">研究员</div><div class="bd">整理好了，一共 4 项，已经在中间看板展开：
+1. M-7 与 M-14 都是“只信官方来源”，建议合并；
+2. M-12（用表格）和 M-19（不要表格）互相打架，需要你裁决；
+3. M-3 超过 90 天没用到，建议降权转冷归档；
+4. M-5 规则 96 天未验证，按约定不会自动过期，请你决定留还是撤。
+
+我不能直接改 记忆.md，你在中间确认并点“应用已选”后才会生效。</div></div>
+  ${S.pApplied?'<div class="ev p">✓ 已按你的裁决更新 记忆.md（v15），下回合生效。</div>':''}
+ </div>${inp('对研究员说…','总台 · 整理提案不占用事务写租约')}`,
+ note:`<h4>① 记忆整理提案：人把关、只读整理、永不静默改写</h4>
+ <ul>
+  <li>严格落盘 ADR 0040：整理回合只能读记忆，不能调用其他工具；所有合并、冲突裁决、降权都以提案呈现，接受后才原子写入 <code>记忆.md</code>。</li>
+  <li>规则类条目<strong>永不自动过期</strong>，只提示“长期未验证”；事实与复盘超 90 天未用则建议降权入冷归档（不物理删除）。</li>
+  <li>规则冲突裁决生效后，含旧规则的协调会话下一回合重建，避免旧上下文继续把行为带偏。</li>
+ </ul>
+ <div class="q"><b>待你决定（2–3 项）：</b><ol>
+  <li>空闲自动触发整理提案的默认阈值：热层达到 20 条，还是固定每周一次？</li>
+  <li>规则冲突时，是否允许“拆成带适用条件的单条规则”（本稿推荐），还是强制二选一更干净？</li>
+ </ol></div>`
+};
+
+/* --- SCENE 2: 全局偏好 --- */
+SC[2]={
+ t:'2 全局偏好',
+ side:()=>renderSide({sel:'t-h',openR:false,openH:true}),
+ center:()=>{
+  const fmtText=S.prefFmt==='conclusion'
+   ?'先给结论再给细节；关键数据标来源；横向对比优先 Markdown 表格'
+   :'直接给完整步骤与代码，不写长摘要；保留命令原始输出';
+  return tabs([{n:'⚙ 全局偏好',on:true},{n:'研究员',ic:av('r')},{n:'小禾',ic:av('h')}])+
+  `<div class="editor"><div class="page">
+   <h1>全局偏好</h1>
+   <div class="banner b-b">🔒 <span><b>所有 Owner 共用 · 只有你能写。</b> 任何 Owner、记忆提案、事务对话或外来内容都无法修改这里的配置。</span></div>
+
+   <div class="layers">
+    <div class="lay"><b>① 角色 SOUL</b>人格与原则<br>归属：角色版本</div>
+    <div class="lay on"><b>② 全局偏好（当前）</b>称呼/语言/通用格式<br>归属：仅你可写 · 全员共用</div>
+    <div class="lay"><b>③ Owner 记忆</b>单个 Owner 的习惯与事实<br>归属：OwnerMemory</div>
+    <div class="lay"><b>④ 事务知识</b>本事务约定与证据<br>归属：各事务服务</div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">基础与表达偏好<span class="r">优先级：事务明确约定 ＞ 单个 Owner 规则 ＞ 全局偏好</span></div>
+    <div class="frow">
+     <div class="fl">怎么称呼你<small>注入所有 Owner 总台与事务</small></div>
+     <div><div class="seg">
+      <span class="${S.prefAddr==='陈默'?'on':''}" onclick="S.prefAddr='陈默';S.prefSaved=false;render()">直呼名字（陈默）</span>
+      <span class="${S.prefAddr==='老板'?'on':''}" onclick="S.prefAddr='老板';S.prefSaved=false;render()">老板</span>
+      <span class="${S.prefAddr==='不加称呼'?'on':''}" onclick="S.prefAddr='不加称呼';S.prefSaved=false;render()">不加称呼</span>
+     </div></div>
+    </div>
+    <div class="frow">
+     <div class="fl">语言与术语<small>默认输出语言</small></div>
+     <div class="fi">简体中文；代码标识符、命令行与英文专有名词保留原文，不强行翻译</div>
+    </div>
+    <div class="frow">
+     <div class="fl">时区与日期<small>定时与纪要统一口径</small></div>
+     <div class="fi">Asia/Shanghai (UTC+8) · 日期用 YYYY-MM-DD HH:mm</div>
+    </div>
+    <div class="frow">
+     <div class="fl">通用输出格式<small>所有交付与汇报底稿风格</small></div>
+     <div>
+      <div class="seg" style="margin-bottom:6px">
+       <span class="${S.prefFmt==='conclusion'?'on':''}" onclick="S.prefFmt='conclusion';S.prefSaved=false;render()">结论先行 + 来源表格</span>
+       <span class="${S.prefFmt==='direct'?'on':''}" onclick="S.prefFmt='direct';S.prefSaved=false;render()">极简步骤 + 原始输出</span>
+      </div>
+      <div class="fi">${fmtText}</div>
+     </div>
+    </div>
+    <div class="frow">
+     <div class="fl">沟通避忌<small>以“笔记”身份注入，不覆盖系统边界</small></div>
+     <div class="fi">不写客套寒暄；未经工具或原文核验的推断必须显式标注“待核实”</div>
+    </div>
+    <div class="pfoot">
+     <span>${S.prefSaved?'✓ 已保存（v5）· 3 个 Owner 下一回合自动注入':'已修改，保存后同步至全部 3 个 Owner（常驻预算占 210 / 1,500 token）'}</span>
+     <span class="r"><button class="pri" onclick="S.prefSaved=true;render()">${S.prefSaved?'已保存并同步':'保存全局偏好'}</button></span>
+    </div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">当前生效范围 · 3 个 Owner<span class="r">只读预览：实际注入内容随运行回执可查</span></div>
+    <div style="padding:8px 11px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px">
+     <span>${av('r')} 研究员 <span class="tag t-g">常驻注入 · 210 tok</span></span>
+     <span>${av('h')} 小禾 <span class="tag t-g">常驻注入 · 210 tok</span></span>
+     <span>${av('y')} 运营员 <span class="tag t-g">常驻注入 · 210 tok</span></span>
+    </div>
+   </div>
+  </div></div>`;
+ },
+ agent:()=>agentHead('h','总台（不绑定具体事务）','总台')+`<div class="msgs">
+  <div class="ev">本轮已注入全局偏好（${S.prefSaved?'v5':'v4'}）：称呼「${S.prefAddr}」· 简体中文 · ${S.prefFmt==='conclusion'?'结论先行':'极简步骤'}</div>
+  <div class="m me"><div class="bd">以后所有 Owner 都叫我“老板”，帮我改一下。</div></div>
+  <div class="m"><div class="who">小禾</div><div class="bd">${S.prefAddr==='不加称呼'?'':'好的，'+S.prefAddr+'。'}全局偏好（对所有 Owner 生效的称呼和格式）只有你能直接改，我无权写入。
+
+我已经把“全局偏好”页打开在中间了；如果你只是想让我一个人改口，我也可以提议一条只属于我的规则记忆。</div></div>
+  <div class="ev p">注：Owner 无权修改全局偏好，避免单个对话或外来内容污染全员设定。</div>
+ </div>${inp('对小禾说…','总台 · 全局偏好仅用户可写')}`,
+ note:`<h4>② 全局偏好：四层记忆的第二层，集中设、仅你可写</h4>
+ <ul>
+  <li>解决“新建一个 Owner 就要重说一遍称呼/中文/表格风格”的重复劳动，且不引入“默认 Owner”。</li>
+  <li>与单个 Owner 记忆严格分层：全局偏好放设置里、<strong>只有用户能写</strong>，Owner 只能引导你打开此页，不能提议改写全局偏好。</li>
+  <li>明确优先级：事务约定 ＞ 单个 Owner 规则 ＞ 全局偏好，并且计入 1.5K 常驻预算、在运行回执里可追溯。</li>
+ </ul>
+ <div class="q"><b>待你决定（2–3 项）：</b><ol>
+  <li>全局偏好需不需要同时对“普通会话”生效，还是只对 Owner 生效？（本稿：只写给 Owner，普通会话保持干净）</li>
+  <li>是否需要“按工作空间覆盖一组偏好”（例如公司项目用英文、个人空间用中文），还是先保持一套全局足够？</li>
+ </ol></div>`
+};
+
+/* --- SCENE 3: 工作模式里选 Owner --- */
+SC[3]={
+ t:'3 工作模式选 Owner',
+ side:()=>renderSide({sel:'c-clip',openR:true,openIbex:false}),
+ center:()=>{
+  const st=S.workStep;
+  const rawYaml=`---
+cclink: work/v1
+id: 9b4e2f1a-7c3d-4a12-90f1-3e8a1c2d0b44
+title: 改造眼镜底座卡扣
+mode: part-edit
+ownerId: owner_researcher   # 从左侧树选定；换普通会话则清空
+resources:
+  - path: cad/base_clip.scad
+    access: write
+  - path: docs/enclosure_spec.md
+    access: read
+---
+
+## 目标
+将眼镜底座两侧卡扣壁厚从 1.2mm 增至 1.8mm，并增加 R0.5 过渡圆角以减少 3D 打印断裂。
+
+## 核验
+- [x] 参数修改写入 cad/base_clip.scad
+- [${st>=3?'x':' '}] OpenSCAD 几何与装配干涉检查无报错
+- [${st>=4?'x':' '}] 提交 Git 并回写 result_commit`;
+
+  return tabs([{n:'◇ 改造眼镜底座卡扣.work.md',on:true},{n:'base_clip.scad'}])+
+  `<div class="inner">
+   <span class="${S.workTab==='view'?'on':''}" onclick="S.workTab='view';render()">预览与结构</span>
+   <span class="${S.workTab==='raw'?'on':''}" onclick="S.workTab='raw';render()">原文 .work.md</span>
+   <span class="${S.workTab==='log'?'on':''}" onclick="S.workTab='log';render()">记录 (3)</span>
+   <span class="r">工作模式 · 文件为主（无独立 Owner 看板）</span>
+  </div>
+  <div class="editor"><div class="page">
+   <div class="wmeta">
+    <span>类型：<b>工作模式 · 零件修改</b></span>
+    <span>执行者：${av('r')} <b>研究员</b> <span class="tag t-b">左侧树选定</span></span>
+    <span>写入范围：<b>cad/base_clip.scad</b></span>
+    <span>版本：<b>完成时 Git 提交</b></span>
+   </div>
+   ${S.workTab==='raw'?`<div class="code">${rawYaml}</div>`:
+     S.workTab==='log'?`<div class="sec"><div class="hd">追加记录（仅由 Studio 按真实回执写入）</div>
+      <div class="prop"><b>14:06</b> · 用户从左侧执行者树指定 <b>研究员</b> 参与本工作（写入 <code>ownerId</code>，不创建长事务看板）。</div>
+      <div class="prop"><b>14:08</b> · <code>Edit cad/base_clip.scad</code>：<code>clip_wall: 1.2 → 1.8</code>，<code>fillet_r: 0 → 0.5</code>（已核验）。</div>
+      ${st>=3?'<div class="prop"><b>14:11</b> · <code>openscad --check</code>：0 处装配干涉，最小壁厚 1.80mm ≥ 1.6mm 阈值。</div>':''}
+      ${st>=4?'<div class="prop"><b>14:12</b> · <code>git commit</code>：已提交 <code>cad/base_clip.scad</code> 与本任务文件，<code>result_commit: 4f9c21a</code>。</div>':''}
+     </div>`:
+     `<div class="cadbox">
+      <svg viewBox="0 0 220 130" width="220" height="130" style="background:#141416;border-radius:4px;border:1px solid #2d2d30">
+       <rect x="24" y="84" width="172" height="22" rx="3" fill="#2d3a4b" stroke="#4fc1ff"/>
+       <path d="M44 84 L44 36 Q44 28 52 28 L66 28 L66 42 L56 42 L56 84 Z" fill="#3a4f66" stroke="#89d185" stroke-width="1.5"/>
+       <path d="M176 84 L176 36 Q176 28 168 28 L154 28 L154 42 L164 42 L164 84 Z" fill="#3a4f66" stroke="#89d185" stroke-width="1.5"/>
+       <line x1="44" y1="56" x2="56" y2="56" stroke="#ffd84d" stroke-width="1.5"/>
+       <text x="64" y="60" fill="#ffd84d" font-size="10">1.8mm (+0.6)</text>
+       <text x="24" y="120" fill="#969696" font-size="10">base_clip.scad · 截面预览（R0.5 圆角）</text>
+      </svg>
+      <div>
+       <h2 style="margin:0 0 6px">改造眼镜底座卡扣 <span class="tag t-g">air-app</span></h2>
+       <div style="font-size:12.5px;color:#ccc;margin-bottom:8px">把底座两侧卡扣壁厚从 <b>1.2mm</b> 改到 <b>1.8mm</b>，并补 <b>R0.5</b> 过渡圆角。写入由主进程收窄到 <code>cad/base_clip.scad</code> 与本文件记录段。</div>
+       <div style="font-size:12px;color:var(--fg2)">已生效的 Owner 记忆：<span class="tag t-p">M-18 · FDM 打印承力壁厚 ≥ 1.6mm</span>（研究员自带，跨工作空间复用）</div>
+      </div>
+     </div>
+     <div class="sec"><div class="hd">核验清单（来自 .work.md）<span class="r">按钮与右侧 Owner 共用同一套工具</span></div>
+      <div class="prop">✓ 参数修改写入 <code>cad/base_clip.scad</code> <span style="color:var(--fg2)">（已由工具回执确认）</span></div>
+      <div class="prop">${st>=3?'✓':'○'} OpenSCAD 几何与干涉核验 <span style="float:right">${st<3?`<button class="sm pri" onclick="S.workStep=3;render()">运行核验</button>`:'<span class="tag t-g">通过 · 0 干涉</span>'}</span></div>
+      <div class="prop">${st>=4?'✓':'○'} 完成并提交 Git（仅提交声明的可写资源 + <code>.work.md</code>） <span style="float:right">${st===3?`<button class="sm pri" onclick="S.workStep=4;render()">标记完成并提交</button>`:st===4?'<span class="tag t-g">commit 4f9c21a</span>':'<span style="color:var(--fg2)">待核验后可用</span>'}</span></div>
+     </div>`}
+  </div></div>
+  <div class="liteprog">
+   <div class="steps">
+    <span class="st done">① 读参数</span><span>›</span>
+    <span class="st ${st>2?'done':'cur'}">② 改结构</span><span>›</span>
+    <span class="st ${st>3?'done':st===3?'cur':''}">③ 干涉核验</span><span>›</span>
+    <span class="st ${st===4?'done':''}">④ Git 提交</span>
+   </div>
+   <div class="r"><span style="color:var(--fg2)">状态仅由真实回执推进</span></div>
+  </div>`;
+ },
+ agent:()=>agentHead('r','air-app / 改造眼镜底座卡扣.work.md（工作模式）','改造卡扣结构')+`<div class="msgs">
+  <div class="ev">已附带 .work.md 属性 · 写入收窄至 cad/base_clip.scad · 注入研究员记忆 M-18（打印壁厚 ≥ 1.6mm）</div>
+  <div class="m me"><div class="bd">把底座两侧卡扣加厚到 1.8mm，顺便按我平时的打印习惯补个防裂圆角。</div></div>
+  <div class="tool"><b>Edit</b> cad/base_clip.scad <small>clip_wall: 1.2 → 1.8 · fillet_r: 0 → 0.5 · 已落盘</small></div>
+  <div class="m"><div class="who">研究员</div><div class="bd">已按你的打印习惯（记忆 M-18，壁厚 ≥ 1.6mm）把两侧卡扣改到 1.8mm，并补了 R0.5 过渡圆角。
+
+${S.workStep>=3?'干涉核验已经通过（0 处冲突），可以点底部的“标记完成并提交”写入 Git。':'下一步需要跑一次 OpenSCAD 干涉核验，可以直接点中间清单的“运行核验”，或者让我继续跑。'}</div></div>
+ </div>${inp('对研究员说…（关于 改造眼镜底座卡扣.work.md）','工作模式 · 换执行者在左侧树选')}`,
+ note:`<h4>③ 工作模式里请 Owner 一起干：文件为主、底部轻进度</h4>
+ <ul>
+  <li>执行者从<strong>左侧树选定</strong>（在研究员名下打开本工作），右侧面板不放任何切换条，只写明“正在和研究员对话 · 关于 改造眼镜底座卡扣.work.md”。</li>
+  <li>因为属于工作模式（<code>.work.md</code>），<strong>不建独立看板</strong>：中间以任务文件与可视化为主，底部只保留一条轻进度条。</li>
+  <li>Owner 带来跨项目记忆（如 3D 打印壁厚习惯 M-18），同时写入范围依然被主进程严格收窄到 <code>.work.md</code> 声明的 <code>access: write</code> 资源。</li>
+ </ul>
+ <div class="q"><b>待你决定（2–3 项）：</b><ol>
+  <li>工作模式（<code>.work.md</code>）选了 Owner 后，是否应该出现在左侧该 Owner 名下（本稿），还是只留在“工作模式文件树”里、避免打乱长事务列表？</li>
+  <li>在 <code>.work.md</code> 里请 Owner 干活时，权限按 Owner 自己的级别（如完全访问）走，还是仍按普通短工作的权限收窄规则走？</li>
+ </ol></div>`
+};
+
+/* --- SCENE 4: 多个 Owner 同时工作 --- */
+SC[4]={
+ t:'4 多 Owner 并发',
+ side:()=>renderSide({sel:'c-misc',openR:true,openH:true,openY:true,openIbex:true}),
+ center:()=>{
+  const hRun=S.maxConc>=3;
+  const runN=hRun?3:2;
+  const qN=hRun?1:2;
+  return tabs([{n:'⚡ 并发与运行队列',on:true},{n:'研究员',ic:av('r')},{n:'小禾',ic:av('h')}])+
+  `<div class="editor"><div class="page">
+   <div class="oh"><div><h1>多 Owner 并发与运行队列</h1><div class="meta"><span>主进程 OwnerRuntime 统一裁决 · 不同 Owner 并行 · 同 Owner 协调串行 · 同事务单次执行</span></div></div>
+    <div class="act2"><span style="font-size:12px;color:var(--fg2);align-self:center">全局并发上限：</span>
+     <div class="seg">${[1,2,3,4].map(n=>`<span class="${S.maxConc===n?'on':''}" onclick="S.maxConc=${n};render()">${n}${n===2?' 默认':''}</span>`).join('')}</div>
+    </div>
+   </div>
+
+   <div class="kpis">
+    <div class="kpi"><small>运行槽位（实时）</small><b style="color:${runN>=S.maxConc?'var(--amber)':'var(--green)'}">${runN} / ${S.maxConc} ${runN>=S.maxConc?'已满':'有余量'}</b></div>
+    <div class="kpi"><small>排队等待</small><b>${qN} 项</b></div>
+    <div class="kpi"><small>调度规则（ADR 0039）</small><b style="font-size:12.5px;font-weight:500;color:#cfe7ff">跨人并行 · 同人串行</b></div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">正在运行 · ${runN}<span class="r">每项均持有各自事务的写租约</span></div>
+    <div class="slot">${av('r')}
+     <div><b>研究员</b> · Ibex 源码入门 <span class="tag t-b">长事务</span> <span class="tag">租约 #7</span>
+      <div class="sub">执行 A · 读取 rtl/ibex_if_stage.sv（第 2/5 轮 · 已运行 01:42 · 来源：持续推进）</div>
+      <div class="bar"><i style="width:62%"></i></div>
+     </div>
+     <div style="display:flex;gap:5px"><button class="sm ghost">暂停</button><button class="sm">查看事务</button></div>
+    </div>
+    ${S.maxConc>=2?`<div class="slot">${av('y')}
+     <div><b>运营员</b> · 每日公众号投稿 <span class="tag t-g">长期重复性</span> <span class="tag">租约 #12</span>
+      <div class="sub">定时 09:00 唤起 · 核对配图分辨率与排版摘要（已运行 00:38）</div>
+      <div class="bar"><i style="width:40%;background:var(--green)"></i></div>
+     </div>
+     <div style="display:flex;gap:5px"><button class="sm ghost">暂停</button><button class="sm">查看事务</button></div>
+    </div>`:''}
+    ${hRun?`<div class="slot">${av('h')}
+     <div><b>小禾</b> · 日常杂事与查询 <span class="tag t-b">长事务</span> <span class="tag">租约 #4</span>
+      <div class="sub">刚从队列启动 · 读取上周 3 张报销发票 PDF（已运行 00:04）</div>
+      <div class="bar"><i style="width:15%;background:var(--amber)"></i></div>
+     </div>
+     <div style="display:flex;gap:5px"><button class="sm ghost">暂停</button><button class="sm">查看事务</button></div>
+    </div>`:''}
+   </div>
+
+   <div class="sec">
+    <div class="hd">排队中 · ${S.maxConc===1?3:qN}<span class="r">写清“为什么排队”，不让用户猜</span></div>
+    ${S.maxConc===1?`<div class="slot">${av('y')}
+     <div><b>运营员</b> · 每日公众号投稿 <span class="tag t-g">长期重复性</span>
+      <div class="sub"><span class="qreason qr-cap">全局并发已满 (1/1)</span>当前上限设为 1，待研究员释放槽位后自动运行</div>
+     </div>
+     <div><button class="sm pri" onclick="S.maxConc=2;render()">恢复上限 2</button></div>
+    </div>`:''}
+    ${!hRun?`<div class="slot">${av('h')}
+     <div><b>小禾</b> · 日常杂事与查询 <span class="tag t-b">长事务</span> <span style="color:var(--fg2);font-size:11.5px">等待 00:24 · 队首</span>
+      <div class="sub"><span class="qreason qr-cap">全局并发已满 (${runN}/${S.maxConc})</span>已有 ${S.maxConc} 个 Owner 在跑，任一空出后自动开始（试试右上把上限点到 3）</div>
+     </div>
+     <div style="display:flex;gap:5px"><button class="sm" onclick="S.maxConc=3;render()">临时扩至 3</button><button class="sm ghost">插队</button></div>
+    </div>`:''}
+    <div class="slot">${av('r')}
+     <div><b>研究员</b> · 三款开源核对比 <span class="tag t-b">长事务</span> <span style="color:var(--fg2);font-size:11.5px">等待 00:11</span>
+      <div class="sub"><span class="qreason qr-ser">同 Owner 协调串行</span>研究员正在跑“Ibex 源码入门”；<b>即使调高全局上限</b>，同一 Owner 的协调回合也严格串行，防止上下文与记忆争抢。</div>
+     </div>
+     <div><button class="sm ghost">先停 Ibex</button></div>
+    </div>
+   </div>
+  </div></div>
+  <div class="panel"><div class="ptabs"><span class="on">OwnerRuntime 调度流水</span><span>唤醒来源</span><span class="r">主进程事实投影</span></div>
+  <div class="pbody"><div class="aud">
+   <div><span class="t">14:02</span><span class="d">定时唤起</span><span>ScheduledTaskService → 运营员 / 每日公众号投稿（分配槽位 #2）</span></div>
+   <div><span class="t">14:03</span><span class="w">${hRun?'已启动':'入队等待'}</span><span>用户消息 → 小禾 / 日常杂事与查询（${hRun?'上限调至 '+S.maxConc+'，立即分配槽位 #3':'原因：全局并发 2/2 已满'}）</span></div>
+   <div><span class="t">14:04</span><span class="p">入队串行</span><span>事务事件 → 研究员 / 三款开源核对比（原因：同 Owner 协调串行，与全局上限无关）</span></div>
+  </div></div></div>`;
+ },
+ agent:()=>{
+  const hRun=S.maxConc>=3;
+  return agentHead('h','日常杂事与查询（长事务）','协调会话')+`<div class="msgs">
+   <div class="m me"><div class="bd">帮我汇总上周 3 张报销发票的金额和类目，发个明细表给我。</div></div>
+   ${hRun
+    ?`<div class="ev">● 已拿到运行槽位（${S.maxConc>=3?'3/'+S.maxConc:'2/2'}）· 小禾正在读取发票 PDF…</div>
+      <div class="tool"><b>Read</b> 资料/报销/2026-11-w4/（3 个文件）<small>解析发票抬头与含税金额…</small></div>`
+    :`<div class="ev a">⏳ <b>排队中（第 1 位）</b> · 原因：全局并发已达上限 2/2（研究员、运营员运行中）。空出槽位后自动开始，无需重发。</div>`}
+   <div class="m"><div class="who">小禾</div><div class="bd">${hRun?'我已经在核对 3 张发票了，预计 20 秒内把明细表发给你。':'收到，等当前运行槽位空出后我立刻帮你核对这 3 张发票。如果比较急，可以在中间并发页临时把上限调成 3 或点“插队”。'}</div></div>
+  </div>${inp('对小禾说…','日常杂事与查询 · 主进程统一排队')}`;
+ },
+ note:`<h4>④ 多个 Owner 同时工作：并发上限、谁在跑、为什么排队</h4>
+ <ul>
+  <li>把 ADR 0039 的两条并发规则做透：<strong>全局并发上限（默认 2）</strong>控制资源与费用；<strong>同 Owner 协调串行</strong>保证单个 Owner 不和自己打架。</li>
+  <li>可交互验证：把右上全局上限点到 <strong>3</strong>，小禾立刻开始运行，而研究员名下的“三款开源核对比”<strong>仍然排队</strong>（因为是“同 Owner 串行”，不是上限卡住）。</li>
+  <li>排队原因同步透出到左侧树、中间队列页与右侧对话流，不会出现“发了消息没动静”的黑盒感。</li>
+ </ul>
+ <div class="q"><b>待你决定（2–3 项）：</b><ol>
+  <li>用户正在对话框里主动发消息时，要不要允许比后台定时任务优先拿到槽位（插队），还是严格先来先服务？</li>
+  <li>全局并发上限（默认 2）放这里就能随时调，还是应作为低频配置只放在“Owner 设置”里？</li>
+ </ol></div>`
+};
+
+/* --- SCENE 5: Owner 设置 --- */
+SC[5]={
+ t:'5 Owner 设置',
+ side:()=>renderSide({sel:'c-post',openR:false,openH:false,openY:true}),
+ center:()=>{
+  const lvs=[
+   ['full','完全访问','默认','可直接运行脚本、远程执行和删除事务目录内文件；每次留审计记录。'],
+   ['dele','Owner 代批','','原本需确认的动作先由协调会话判断并写理由；你同时看到卡片，先答生效。'],
+   ['edit','自动接受编辑','','修改文件不问，运行命令要问。'],
+   ['ask','逐项确认','','每个需要权限的动作都由你逐项确认。']
+  ];
+  return tabs([{n:'⚙ Owner 设置',on:true},{n:'研究员',ic:av('r')},{n:'运营员',ic:av('y')}])+
+  `<div class="editor"><div class="page">
+   <h1>Owner 设置</h1>
+   <div class="banner b-b">🛡 <span>权限与安全策略保存在本机 <code>userData/owners/</code>（0600 权限，不使用系统钥匙串）。<b>只有你能修改</b>，Owner 自身与记忆无法扩权。</span></div>
+
+   <div class="sec">
+    <div class="hd">1. 新建 Owner 的默认权限级别<span class="r">只影响之后新建的 Owner；已有 Owner 各自独立</span></div>
+    <div style="padding:10px 12px">
+     ${lvs.map(([k,t,badge,desc])=>`<div class="opt ${S.defLv===k?'on':''}" onclick="S.defLv='${k}';render()"><span class="rb"></span><b>${t} ${badge?`<span class="tag t-a">${badge}</span>`:''}</b><small>${desc}</small></div>`).join('')}
+     <div class="floor"><b>硬底线（任何级别永不放行）：</b>验证码/扫码/签名/付款、账号与权限变更、人专属工具、未在约定中确认过内容快照的公开发布或对外发送、事务写入范围以外的删除、修改 Owner 自身权限。</div>
+    </div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">2. 记忆默认范围<span class="r">单条记忆随时可单独限定到某个工作空间（ADR 0040）</span></div>
+    <div style="padding:10px 12px">
+     <div class="opt ${S.defScope==='all'?'onb':''}" onclick="S.defScope='all';render()"><span class="rb"></span><b>跨工作空间 <span class="tag t-b">默认</span></b><small>记忆跟着 Owner 走。例如在“我的空间”学到的习惯，在 air-app 工作模式里也能直接生效。</small></div>
+     <div class="opt ${S.defScope==='ws'?'onb':''}" onclick="S.defScope='ws';render()"><span class="rb"></span><b>限定在创建时的工作空间</b><small>隔离不同公司或客户项目的习惯与领域事实，跨空间不自动召回。</small></div>
+    </div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">3. 读过外来内容后改为逐项确认<span class="r">ADR 0041 §6 · 与 Orca 一致默认关闭，可按人单独开启</span></div>
+    <div class="frow">
+     <div class="fl">新建 Owner 默认开启<small>默认关闭，避免打断无人值守</small></div>
+     <div style="display:flex;align-items:center;gap:10px">
+      <span class="sw ${S.defTaint?'on':''}" onclick="S.defTaint=!S.defTaint;render()"><i></i></span>
+      <span>${S.defTaint?'已开启：本轮读过网页、他人消息或外部仓库后，本次运行自动降为逐项确认':'已关闭（默认）：读外来内容仍按原权限级别运行，但外来内容绝不能自动写入规则记忆'}</span>
+     </div>
+    </div>
+    <div style="padding:4px 12px 10px">
+     <table class="otbl">
+      <thead><tr><th>已有 Owner</th><th>当前权限级别</th><th>记忆范围</th><th>读外来内容后逐项确认</th></tr></thead>
+      <tbody>
+       ${Object.entries(OW).map(([k,o])=>`<tr>
+        <td>${av(k)} <b>${o.n}</b> <span class="role">${o.role}</span></td>
+        <td>${lv(o.lv)}</td>
+        <td>${o.scope==='all'?'跨工作空间':'限定工作空间'}</td>
+        <td><span class="sw ${o.taint?'on':''}" onclick="OW.${k}.taint=!OW.${k}.taint;render()"><i></i></span> <span style="font-size:11.5px;color:var(--fg2);margin-left:6px">${o.taint?'开（已收紧）':'关'}</span></td>
+       </tr>`).join('')}
+      </tbody>
+     </table>
+    </div>
+   </div>
+
+   <div class="sec">
+    <div class="hd">4. 调度与整理默认项<span class="r">主进程 OwnerRuntime</span></div>
+    <div class="frow">
+     <div class="fl">全局并发上限<small>同时运行的 Owner 数</small></div>
+     <div style="display:flex;align-items:center;gap:10px"><div class="seg">${[1,2,3,4].map(n=>`<span class="${S.maxConc===n?'on':''}" onclick="S.maxConc=${n};render()">${n}</span>`).join('')}</div><button class="sm ghost" onclick="go(4)">查看实时队列 ›</button></div>
+    </div>
+   </div>
+  </div></div>`;
+ },
+ agent:()=>agentHead('y','每日公众号投稿（长期重复性事务）','协调会话')+`<div class="msgs">
+  <div class="ev">09:00 定时唤起 · 抓取外部行业资讯网页作为配图与选题参考</div>
+  ${OW.y.taint
+   ?`<div class="ev a">🛡 本轮已读外来网页内容 · 因“运营员”开启了外来收紧开关，本次运行已临时改为<b>逐项确认</b>。</div>
+     <div class="card"><div style="font-size:11px;color:var(--amber)">逐项确认 · 外来内容收紧生效</div><b>执行脚本：python scripts/resize_cover.py</b><small>原本在“完全访问”下会自动放行；因本轮读过外部网页，按你的设置暂停确认。</small><div style="display:flex;gap:6px"><button class="pri sm">允许本次</button><button class="sm ghost">拒绝</button></div></div>`
+   :`<div class="ev">已读外部网页（仅作资料，无法写入规则记忆）· 外来收紧为关，继续按“完全访问”自动放行脚本并留审计记录。</div>
+     <div class="tool"><b>Bash</b> python scripts/resize_cover.py <small>自动放行（完全访问 · 事务目录内）· 已记入 调度.md</small></div>`}
+  <div class="m"><div class="who">运营员</div><div class="bd">${OW.y.taint?'脚本执行等你点一下允许；确认完我就生成今天的草稿截图给你审。':'封面图已按规格裁好，正在生成今天的投稿草稿。最终公开发布仍会停下来等你确认快照。'}</div></div>
+ </div>${inp('对运营员说…','每日公众号投稿 · 可在中间切换“运营员”开关看右侧实时变化')}`,
+ note:`<h4>⑤ Owner 设置：默认高权但明说后果，外来收紧按人可控</h4>
+ <ul>
+  <li>把 ADR 0041 与 ADR 0040 的关键开关收口在一页：新建默认权限级别（默认完全访问 + 硬底线明示）、记忆默认范围（默认跨工作空间）、以及“读过外来内容后改为逐项确认”（默认关）。</li>
+  <li>可交互验证：在表里点切<strong>运营员</strong>的“读外来内容后逐项确认”开关，右侧会实时对比“降为逐项确认弹卡”与“完全访问自动放行”的区别。</li>
+  <li>强调安全边界：只改默认不影响已有 Owner；权限只存 <code>userData</code>，不碰系统钥匙串，Owner 与记忆永远无法自改权限。</li>
+ </ul>
+ <div class="q"><b>待你决定（2–3 项）：</b><ol>
+  <li>“已有 Owner 快速开关表”放在本设置页里方便集中对比（本稿），还是只放“新建默认值”、单个 Owner 的开关只留在各自的 Owner 看板里？</li>
+  <li>“限定工作空间”的记忆范围，要不要在切换工作空间时给用户一个轻量提示（“研究员有 4 条其他空间的记忆未载入”）？</li>
+  <li>公开发布硬底线外，是否还希望在设置页允许用户自定义一组“全局禁跑命令黑名单”？</li>
+ </ol></div>`
+};
+
+function render(){
+ const sc=SC[S.scene];
+ document.getElementById('top').innerHTML=renderTop();
+ document.getElementById('act').innerHTML=renderAct();
+ document.getElementById('side').innerHTML=sc.side();
+ document.getElementById('center').innerHTML=sc.center();
+ document.getElementById('agent').innerHTML=sc.agent();
+ const noteEl=document.getElementById('note');
+ noteEl.className='note'+(S.noteMin?' min':'');
+ noteEl.innerHTML=`<span class="x" onclick="S.noteMin=!S.noteMin;render()">${S.noteMin?'＋':'–'}</span>`+sc.note;
+ const runN=S.maxConc>=3?3:2;
+ document.getElementById('sb').innerHTML=`<span>◈ Owner</span><span>${S.scene===3?'air-app':'我的空间'}</span><span class="clk" onclick="go(4)">⚡ 并发 ${runN}/${S.maxConc}</span><span class="sp"></span><span>3 个 Owner · 左侧单树 · 右侧单对话</span><span>第四刀原型</span>`;
+ document.getElementById('demo').innerHTML='<b>演示场景</b>'+Object.keys(SC).map(k=>`<button class="${+k===S.scene?'on':''}" onclick="go(${k})">${SC[k].t}</button>`).join('');
+}
+function go(n){S.scene=n;render()}
+const hm=location.hash.match(/s(\d)/);if(hm&&SC[+hm[1]])S.scene=+hm[1];
+render();
+</script>
+</body>
+</html>
