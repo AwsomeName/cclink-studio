@@ -1152,6 +1152,16 @@ input:focus {
   -webkit-app-region: no-drag;
 }
 
+[data-theme='light'] .project-strip-spaces {
+  background: color-mix(in srgb, #000 7%, transparent);
+}
+
+.project-history-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-color);
+}
+
 .project-strip-item.project-strip-space {
   height: 26px;
   min-width: 28px;

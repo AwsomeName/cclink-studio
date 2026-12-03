@@ -39,11 +39,18 @@ async function launch() {
     BrowserWindow.getAllWindows()[0].setContentSize(1340, 860),
   )
   // A fresh profile has no personal space yet; Owner saves affairs there.
-  await page.evaluate(() => window.cclinkStudio.workspaceState.initializePersonalSpace())
+  await page
+    .evaluate(() => window.cclinkStudio.workspaceState.initializePersonalSpace())
+    .catch((error) => {
+      if (!String(error).includes('我的空间已设置')) throw error
+    })
   // It also opens the personal-space first-use guide over the top bar.
   const firstUse = page.getByRole('button', { name: '关闭首次使用' })
   if (await firstUse.isVisible({ timeout: 3000 }).catch(() => false)) await firstUse.click()
-  await page.getByRole('button', { name: /^Owner/ }).click()
+  await page
+    .locator('.app-topbar')
+    .getByRole('button', { name: /^Owner/ })
+    .click()
 }
 const click = (t) => page.getByRole('button', { name: t, exact: true }).click()
 async function start(title, ai) {
@@ -130,7 +137,13 @@ try {
     await side.getByRole('button', { name: /^[▸▾] chip-notes$/ }).waitFor()
     await side.getByRole('button', { name: '‹ 我的事务' }).click()
     await page.getByRole('heading', { name: /^等我确认/ }).waitFor()
-    assert.match(await page.getByRole('button', { name: /^Owner/ }).innerText(), /1 等你/)
+    assert.match(
+      (await page
+        .locator('.app-topbar')
+        .getByRole('button', { name: /^Owner/ })
+        .getAttribute('aria-label')) ?? '',
+      /1 等你/,
+    )
     await snap('v2-02-list')
     // Force a save conflict on confirmation: no dispatch, problem card offers retry and copy.
     await page.locator('.own-row').first().click()
@@ -299,7 +312,13 @@ try {
     app = null
     await launch()
     await page.getByRole('heading', { name: /^需要我处理/ }).waitFor()
-    assert.match(await page.getByRole('button', { name: /^Owner/ }).innerText(), /1 等你/)
+    assert.match(
+      (await page
+        .locator('.app-topbar')
+        .getByRole('button', { name: /^Owner/ })
+        .getAttribute('aria-label')) ?? '',
+      /1 等你/,
+    )
     await page.locator('.own-row').click()
     await page.getByText('待恢复', { exact: true }).waitFor()
     await click('从这里继续')

@@ -130,7 +130,10 @@ try {
   // The Owner list is read at startup; reload so the window reads the seeded affairs.
   await page.reload()
   await page.locator('.main-window').waitFor()
-  await page.getByRole('button', { name: /^Owner/ }).click()
+  await page
+    .locator('.app-topbar')
+    .getByRole('button', { name: /^Owner/ })
+    .click()
   await page.getByRole('heading', { name: /^需要我处理/ }).waitFor()
   const row = page.locator('.own-row', { hasText: '甲状腺乳头状癌 XXX 与 SII' })
   assert.match(await row.innerText(), /约定的来源不够完成 1 项必需结果/)
