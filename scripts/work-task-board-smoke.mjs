@@ -154,7 +154,7 @@ async function waitStatus(path, wanted, timeout) {
 }
 
 async function nav(name) {
-  const already = name === '短工作' ? '.work-task-sidebar' : '.file-tree-shell'
+  const already = name === '写作' ? '.work-task-sidebar' : '.file-tree-shell'
   if (
     await page
       .locator(already)
@@ -180,7 +180,7 @@ try {
   const folder = page.locator('.file-tree-shell').getByText('主板', { exact: true })
   await folder.waitFor({ timeout: 15_000 })
   await folder.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /对它开始短工作/ }).click()
+  await page.getByRole('menuitem', { name: /对它发起工作/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(await form.getByLabel('板子检查').isChecked(), '方式没有自动选成板子检查')

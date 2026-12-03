@@ -1,3 +1,4 @@
+import { suggestWorkFor } from '../../work-task/work-modes'
 import type { AgentMountedResource } from '../../../types'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useEditorStore } from '../../../stores/editor-store'
@@ -244,7 +245,7 @@ export function createFileContextCommands(): Command[] {
     },
     {
       id: 'fileTree.startShortWork',
-      label: '对它开始短工作',
+      label: '对它发起工作',
       contextOnly: true,
       category: '文件',
       visible: (context) => {
@@ -256,7 +257,7 @@ export function createFileContextCommands(): Command[] {
         const relative = target.workspaceKey
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
-        if (!relative) throw new Error('只能对当前项目里的文件开始短工作')
+        if (!relative) throw new Error('只能对当前项目里的文件发起工作')
         // A folder with model.step is a part to edit in place.
         const isPart =
           target.fileType === 'directory' &&
@@ -268,24 +269,25 @@ export function createFileContextCommands(): Command[] {
           !isPart &&
           target.fileType === 'directory' &&
           Boolean(await readVideoProjectId(target.path))
-        if (isPart) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'part-edit')
-        // A video project folder: the Agent edits its storyboard, Studio renders it.
-        else if (isVideo) openNewWorkTaskForm([{ path: relative, access: 'write' }], 'ai-video')
-        // Another folder is a board to check: read it, write only a report inside it.
-        else if (target.fileType === 'directory')
-          openNewWorkTaskForm(
-            [
-              { path: relative, access: 'read' },
-              { path: `${relative}/检查报告.md`, access: 'write' },
-            ],
-            'board-check',
-          )
-        else openNewWorkTaskForm([{ path: relative, access: 'write' }])
+        const children =
+          target.fileType === 'directory'
+            ? (await window.cclinkStudio.fs.readDir(target.path).catch(() => [])).map(
+                (entry) => entry.name,
+              )
+            : []
+        const suggestion = suggestWorkFor({
+          relative,
+          directory: target.fileType === 'directory',
+          isPart,
+          isVideo,
+          children,
+        })
+        openNewWorkTaskForm(suggestion.resources, suggestion.mode)
       },
     },
     {
       id: 'fileTree.createLongterm',
-      label: '为它建长期任务',
+      label: '为它建周期值守',
       contextOnly: true,
       category: '文件',
       visible: (context) => {
@@ -297,7 +299,7 @@ export function createFileContextCommands(): Command[] {
         const relative = target.workspaceKey
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
-        if (!relative) throw new Error('只能为当前项目里的文件或文件夹建长期任务')
+        if (!relative) throw new Error('只能为当前项目里的文件或文件夹建周期值守')
         openNewLongtermForm([relative])
       },
     },

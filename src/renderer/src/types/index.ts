@@ -31,6 +31,8 @@ export type ActivityPanel =
   | 'agent-roles'
   | 'scheduled-tasks'
   | 'short-work'
+  | 'writing'
+  | 'product-shape'
   | 'longterm'
   | 'cclink'
 
@@ -184,10 +186,12 @@ export interface Tab {
   pinned?: boolean
   /** Tab 所属工作空间；设置页等全局 Tab 可省略。 */
   workspaceRef?: WorkspaceRef
-  /** 新建短工作表单的初始资源（work-task Tab 尚未写出文件时）。 */
+  /** 新建工作表单的初始资源（work-task Tab 尚未写出文件时）。 */
   workTaskDraft?: {
     resources: Array<{ path: string; access: 'read' | 'write' }>
     mode?: import('@shared/work-task/work-task-file').WorkTaskMode
+    /** Opened from a 工作模式 entry: the 做法 is fixed and the form does not offer others. */
+    lockMode?: boolean
     /** A new 长期任务 instead of a 短工作. */
     kind?: 'longterm'
   }

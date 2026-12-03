@@ -133,7 +133,7 @@ try {
   )
   await page.reload()
   await page.waitForSelector('.main-window')
-  await page.locator('[title="定时任务"]').first().click()
+  await page.locator('[title="定时调度"]').first().click()
   await page.getByRole('button', { name: '新建定时任务', exact: true }).first().click()
   const taskTitle = '每日日志容错验收 · 用于验证窄侧栏的长任务名称'
   await page.getByLabel('任务名称', { exact: true }).fill(taskTitle)

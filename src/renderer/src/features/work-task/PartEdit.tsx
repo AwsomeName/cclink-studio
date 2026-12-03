@@ -157,7 +157,7 @@ export function PartEditTop({
     if (!picked) return
     try {
       const conversationId = await showWorkTaskConversation(taskPath, title, { create: true })
-      if (!conversationId) throw new Error('没有找到这件短工作的会话')
+      if (!conversationId) throw new Error('没有找到这件工作的会话')
       const agent = useAgentStore.getState()
       const current = agent.conversations[conversationId]?.input ?? ''
       const text = `点选位置 (${mm(picked.x)}, ${mm(picked.y)}, ${mm(picked.z)}) mm`

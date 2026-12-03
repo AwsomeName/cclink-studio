@@ -145,6 +145,9 @@ try {
     assert.equal(result.error.startupFailure.stage, 'read-state')
   }
   assert.match(failed.file.content, /Local workspace remains available/)
+  // 浏览器、网站与账号、网页事务 live in the folded 工具 group of the Activity Bar.
+  const toolMenu = page.locator('.activity-bar details.activity-more')
+  if ((await toolMenu.getAttribute('open')) === null) await toolMenu.locator('summary').click()
   await page.getByRole('button', { name: '浏览器', exact: true }).click()
   await page.getByRole('button', { name: '在当前项目新建浏览器', exact: true }).click()
   await page.locator('.browser-new-tab').waitFor()
@@ -159,7 +162,7 @@ try {
   })
   pass('Ordinary browser loads a real local page while account storage is unavailable')
   await checkNotice('网站与账号', failed.resources.error.startupFailure, 'resources-corrupt.png')
-  await checkNotice('事务', failed.affairs.error.startupFailure, 'affairs-corrupt.png')
+  await checkNotice('网页事务', failed.affairs.error.startupFailure, 'affairs-corrupt.png')
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -192,7 +195,7 @@ try {
   assert.equal(restored.affairs.success, true)
   await page.getByRole('button', { name: '网站与账号', exact: true }).click()
   assert.equal(await page.locator('.web-service-startup-notice').count(), 0)
-  await page.getByRole('button', { name: '事务', exact: true }).click()
+  await page.getByRole('button', { name: '网页事务', exact: true }).click()
   await page.locator('.web-affairs-empty').waitFor()
   assert.equal(await page.locator('.web-service-startup-notice').count(), 0)
   pass('Repair and restart restore both domains without stale failure notices')
@@ -209,7 +212,7 @@ try {
     blocked.resources.error.startupFailure,
     'resources-permission.png',
   )
-  await checkNotice('事务', blocked.affairs.error.startupFailure, 'affairs-recovery.png')
+  await checkNotice('网页事务', blocked.affairs.error.startupFailure, 'affairs-recovery.png')
   pass('Real read permission failure differs from corrupt execution recovery')
   await close()
   await chmod(resourcePath, 0o600)

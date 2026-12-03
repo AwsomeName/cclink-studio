@@ -9,7 +9,7 @@ import { useFsStore } from '../../../stores/fs-store'
 import { useGitBackupStore } from '../../../stores/git-backup-store'
 import { useGitStore } from '../../../stores/git-store'
 import { useTabStore } from '../../../stores/tab-store'
-import { useUIStore } from '../../../stores/ui-store'
+import { HIDEABLE_WORK_MODES, useUIStore } from '../../../stores/ui-store'
 import { useUpdateStore } from '../../../stores/update-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { ActivityPanel } from '../../../types'
@@ -32,7 +32,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'company-accounts': '公司账目',
   'agent-roles': '角色',
   cclink: 'CCLink 远程',
-  affairs: '事务',
+  affairs: '网页事务',
   'article-publishing': '文章发布',
   sessions: '会话',
   files: '文件',
@@ -42,9 +42,11 @@ const ACTIVITY_LABELS: Record<string, string> = {
   operations: '网站与账号',
   'video-creation': '视频创作',
   production: '硬件生产',
-  'scheduled-tasks': '定时任务',
-  'short-work': '短工作',
-  longterm: '长期任务',
+  'scheduled-tasks': '定时调度',
+  'short-work': '写作',
+  writing: '写作',
+  'product-shape': '产品造型',
+  longterm: '周期值守',
   settings: '设置',
 }
 
@@ -208,6 +210,40 @@ export function createShellContextCommands(): Command[] {
       },
     },
     {
+      id: 'activity.hideWorkMode',
+      label: '收进「更多工作模式」',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => {
+        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
+        return Boolean(
+          panel &&
+          HIDEABLE_WORK_MODES.has(panel) &&
+          !useUIStore.getState().hiddenWorkModes.includes(panel),
+        )
+      },
+      action: (context) => {
+        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
+        if (!panel) throw new Error('活动入口已失效')
+        useUIStore.getState().setWorkModeHidden(panel, true)
+      },
+    },
+    {
+      id: 'activity.showWorkMode',
+      label: '放回工作模式',
+      contextOnly: true,
+      category: '工作台',
+      visible: (context) => {
+        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
+        return Boolean(panel && useUIStore.getState().hiddenWorkModes.includes(panel))
+      },
+      action: (context) => {
+        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
+        if (!panel) throw new Error('活动入口已失效')
+        useUIStore.getState().setWorkModeHidden(panel, false)
+      },
+    },
+    {
       id: 'sidebar.createCurrent',
       label: '新建',
       contextOnly: true,
@@ -314,6 +350,22 @@ export const shellMenuContributions: MenuContribution[] = [
     order: 10,
     commandId: 'activity.open',
     icon: '↗',
+  },
+  {
+    id: 'activity.hideWorkMode',
+    targetKinds: ['activity'],
+    group: '70-arrange',
+    order: 10,
+    commandId: 'activity.hideWorkMode',
+    icon: '⇣',
+  },
+  {
+    id: 'activity.showWorkMode',
+    targetKinds: ['activity'],
+    group: '70-arrange',
+    order: 20,
+    commandId: 'activity.showWorkMode',
+    icon: '⇡',
   },
   {
     id: 'activity.sidebar',

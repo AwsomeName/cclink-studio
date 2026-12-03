@@ -334,7 +334,7 @@ try {
   if (await page.locator('.sidebar-back').isVisible()) await page.locator('.sidebar-back').click()
   if (!(await page.locator('.activity-more').evaluate((el) => el.open)))
     await page.locator('.activity-more summary').click()
-  await page.getByRole('button', { name: '定时任务', exact: true }).click()
+  await page.getByRole('button', { name: '定时调度', exact: true }).click()
   await page.getByText('模拟长整理任务', { exact: true }).first().click()
   await page.locator('.scheduled-task-tab').waitFor()
   await page

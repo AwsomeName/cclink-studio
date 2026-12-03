@@ -231,7 +231,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   }
 
   const start = (): Promise<void> =>
-    act('start', () => startWorkTaskRun(path, properties!.title, '请开始这件短工作。'))
+    act('start', () => startWorkTaskRun(path, properties!.title, '请开始这件工作。'))
   const complete = (note?: string): Promise<void> =>
     act('complete', async () => {
       const result = await window.cclinkStudio.workTask.complete({
@@ -251,8 +251,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       if (
         !window.confirm(
           isPublishing
-            ? '放弃这件短工作？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
-            : '放弃这件短工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
+            ? '放弃这件工作？正在进行的发布会被停下；平台上已保存的草稿会保留，需要时到平台草稿箱删除。'
+            : '放弃这件工作？正在运行的 Agent 会被停下；文件保留当前内容，状态变为「已放弃」，Agent 不能再修改。',
         )
       )
         return
@@ -335,7 +335,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     return (
       <div className="work-task-view">
         <div className="work-task-broken" role="alert">
-          <h2>无法读取这件短工作</h2>
+          <h2>无法读取这件工作</h2>
           <p>{loadError}</p>
         </div>
       </div>
@@ -536,7 +536,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           ) : resource === PART_TAB ? (
             <PartEditTop state={part} taskPath={path} title={properties.title} />
           ) : !activeResource || !resourcePath ? (
-            <p className="work-task-empty">这件短工作还没有资源。在「详情」里添加。</p>
+            <p className="work-task-empty">这件工作还没有资源。在「详情」里添加。</p>
           ) : isMarkdownDocumentPath(resourcePath) ? (
             <MarkdownEditor
               key={resourcePath}
@@ -611,7 +611,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           <div className="work-task-bottom-body">
             {bottom === 'progress' && (
               <div className="work-task-progress">
-                {status === 'dropped' && <p className="work-task-note">这件短工作已放弃。</p>}
+                {status === 'dropped' && <p className="work-task-note">这件工作已放弃。</p>}
                 {isPart && (
                   <PartEditSteps
                     steps={partSteps}

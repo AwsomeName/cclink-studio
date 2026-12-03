@@ -288,7 +288,7 @@ try {
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
   pass('A10 修复草稿存储后，工作空间切换可正常继续')
   await openFile('other-workspace.md')
-  await page.locator('[title="定时任务"]').first().click()
+  await page.locator('[title="定时调度"]').first().click()
   await page.locator('[aria-label="新建定时任务"]').click()
   await page.getByLabel('任务内容', { exact: true }).fill('UNSAVED-TASK-ASSESSMENT')
   const taskTabTitle = await page.locator('.tab.active .tab-title').innerText()

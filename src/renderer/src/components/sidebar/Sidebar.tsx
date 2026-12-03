@@ -62,6 +62,7 @@ import {
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
+import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
@@ -112,7 +113,7 @@ function getSidebarTitle(
     case 'operations':
       return '网站与账号'
     case 'affairs':
-      return '事务'
+      return '网页事务'
     case 'article-publishing':
       return '文章发布'
     case 'sessions':
@@ -120,11 +121,14 @@ function getSidebarTitle(
     case 'agent-roles':
       return '角色'
     case 'scheduled-tasks':
-      return '定时任务'
+      return '定时调度'
     case 'short-work':
-      return '短工作'
+    case 'writing':
+      return '写作'
+    case 'product-shape':
+      return '产品造型'
     case 'longterm':
-      return '长期任务'
+      return '周期值守'
     case 'files':
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':
@@ -205,10 +209,43 @@ export function Sidebar(): React.ReactElement {
 
   if (activePanel === 'workspace-home') return <></>
   // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
-  if (activePanel === 'short-work')
+  // 工作模式 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
+  // library its existing service owns below. Remote projects keep the plain tool view.
+  const workMode = activeWorkspaceRef.kind === 'local' ? workModeForPanel(activePanel) : null
+  if (workMode)
     return (
-      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
-        <ShortWorkSidebar workspaceRef={activeWorkspaceRef} />
+      <div
+        className="sidebar work-mode-sidebar"
+        style={{ width: sidebarWidth, minWidth: sidebarWidth }}
+      >
+        <div className="work-mode-current">
+          <ShortWorkSidebar
+            workspaceRef={activeWorkspaceRef}
+            mode={workMode.mode}
+            label={workMode.label}
+          />
+        </div>
+        {workMode.library && (
+          <section className="work-mode-library" aria-label={workMode.library}>
+            <div className="sidebar-header">
+              <span className="sidebar-header-title">{workMode.library}</span>
+              {workMode.panel === 'article-publishing' && (
+                <button
+                  className="sidebar-header-action"
+                  type="button"
+                  onClick={openNewArticlePublishing}
+                  title="不建工作，直接发一篇文章"
+                  aria-label="直接发布文章"
+                >
+                  <IconPlus size={14} />
+                </button>
+              )}
+            </div>
+            <div className="sidebar-content">
+              <WorkModeLibrary entry={workMode} workspacePath={workspacePath} />
+            </div>
+          </section>
+        )}
       </div>
     )
   if (activePanel === 'longterm')
@@ -853,6 +890,47 @@ function FilesSidebarView({
       {workspacePath ? <FileTree /> : <div className="project-panel-empty">尚未打开工作空间</div>}
     </div>
   )
+}
+
+/** The library under a 工作模式's work list; each view and its data belong to the former tool. */
+function WorkModeLibrary({
+  entry,
+  workspacePath,
+}: {
+  entry: WorkModeEntry
+  workspacePath: string | null
+}): React.ReactElement | null {
+  const workspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  switch (entry.panel) {
+    case 'article-publishing':
+      return <ArticlePublishingSidebar workspaceRef={workspaceRef} />
+    case 'video-creation':
+      return <VideoCreationSidebarView workspaceRef={workspaceRef} workspacePath={workspacePath} />
+    case 'production':
+      return <ProductionSidebarView workspaceRef={workspaceRef} workspacePath={workspacePath} />
+    case 'product-shape':
+      return (
+        <div className="work-mode-library-empty">
+          <p>从一句描述生成新的产品造型（不建工作）。</p>
+          <button
+            type="button"
+            className="sidebar-primary-button"
+            onClick={() =>
+              useTabStore.getState().openTab({
+                type: 'product-shape',
+                title: '新建产品造型',
+                icon: '◇',
+                workspaceRef,
+              })
+            }
+          >
+            新建产品造型
+          </button>
+        </div>
+      )
+    default:
+      return null
+  }
 }
 
 function ProductionSidebarView({

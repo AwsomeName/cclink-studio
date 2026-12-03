@@ -149,10 +149,10 @@ async function waitStatus(path, wanted, timeout) {
 
 async function nav(name) {
   const already =
-    name === '长期任务'
-      ? '.work-task-sidebar[aria-label="长期任务"]'
-      : name === '短工作'
-        ? '.work-task-sidebar[aria-label="短工作"]'
+    name === '周期值守'
+      ? '.work-task-sidebar[aria-label="周期值守"]'
+      : name === '写作'
+        ? '.work-task-sidebar[aria-label="写作"]'
         : '.file-tree-shell'
   if (
     await page
@@ -177,13 +177,13 @@ try {
   await launch('first')
 
   // 1. 长期任务面板为空；右键资料目录「为它建长期任务」，填写后「创建并试运行一次」。
-  await nav('长期任务')
-  await page.getByText('这个项目还没有长期任务。').waitFor({ timeout: 15_000 })
+  await nav('周期值守')
+  await page.getByText('这个项目还没有周期值守。').waitFor({ timeout: 15_000 })
   await nav('文件')
   const folder = page.locator('.file-tree-shell').getByText('主板资料', { exact: true })
   await folder.waitFor({ timeout: 15_000 })
   await folder.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /为它建长期任务/ }).click()
+  await page.getByRole('menuitem', { name: /为它建周期值守/ }).click()
   const form = page.locator('form.work-task-form')
   await form.waitFor({ timeout: 10_000 })
   assert(
@@ -229,7 +229,7 @@ try {
   step('2 试运行完成：运行记录多一行，显示结论和结果', { runs: afterRun.split('## 运行记录')[1] })
 
   // 3. 侧栏列出这件长期任务和下次运行时间。
-  await nav('长期任务')
+  await nav('周期值守')
   const row = page.locator('.longterm-tree-task', { hasText: '主板资料核对' })
   await row.waitFor({ timeout: 15_000 })
   const rowText = await row.textContent()
@@ -242,7 +242,7 @@ try {
   userData = join(runDir, 'user-data-other-computer')
   await writeSettings()
   await launch('other computer')
-  await nav('长期任务')
+  await nav('周期值守')
   const other = page.locator('.longterm-tree-task', { hasText: '主板资料核对' })
   await other.waitFor({ timeout: 20_000 })
   assert((await other.textContent()).includes('本机未启用'), '新电脑上不应已启用')

@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { WORK_TASK_STATUS_LABEL, type WorkTaskStatus } from '@shared/work-task/work-task-file'
+import {
+  WORK_TASK_STATUS_LABEL,
+  type WorkTaskMode,
+  type WorkTaskStatus,
+} from '@shared/work-task/work-task-file'
 import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores'
 import { IconPlus, IconRefresh } from '../../components/common/Icons'
 import { openNewWorkTaskForm, openWorkTaskTab } from './work-task-actions'
+import { belongsToMode } from './work-modes'
 import './work-task.css'
 
 type Filter = 'open' | 'waiting' | 'all'
@@ -62,11 +67,19 @@ export function StatusDot({ status }: { status: WorkTaskStatus | null }): React.
   return <span className={`work-task-dot work-task-dot-${status ?? 'broken'}`} aria-hidden="true" />
 }
 
-/** Left panel of 短工作 (ADR 0035): every .work.md in the project as a folder tree. */
+/**
+ * The 正在做 list of a 工作模式 entry: the project's .work.md files of one 做法 as a folder tree
+ * (ADR 0035). Without `mode` it lists every work file.
+ */
 export function ShortWorkSidebar({
   workspaceRef,
+  mode,
+  label = '工作',
 }: {
   workspaceRef: WorkspaceRef
+  mode?: WorkTaskMode
+  /** The entry's name, e.g. 视频创作. */
+  label?: string
 }): React.ReactElement {
   const [items, setItems] = useState<WorkTaskListItemDto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,10 +103,10 @@ export function ShortWorkSidebar({
     if (!local) return
     const result = await window.cclinkStudio.workTask.list()
     if (result.success) {
-      setItems(result.data)
+      setItems(mode ? result.data.filter((item) => belongsToMode(item, mode)) : result.data)
       setError(null)
     } else setError(result.error)
-  }, [local])
+  }, [local, mode])
 
   useEffect(() => {
     setItems(null)
@@ -125,6 +138,8 @@ export function ShortWorkSidebar({
   )
   const tree = useMemo(() => buildTree(visible), [visible])
   const hiddenCount = (items?.length ?? 0) - visible.length
+
+  const startNew = (): void => openNewWorkTaskForm([], mode, { lockMode: true, label })
 
   const toggle = (path: string): void =>
     setCollapsed((current) => {
@@ -187,16 +202,17 @@ export function ShortWorkSidebar({
   )
 
   return (
-    <div className="work-task-sidebar" aria-label="短工作">
+    <div className="work-task-sidebar" aria-label={label}>
       <div className="sidebar-header">
-        <span className="sidebar-header-title">短工作</span>
+        <span className="sidebar-header-title">{label}</span>
+        <span className="work-task-section-hint">单次</span>
         <button
           type="button"
           className="sidebar-header-action"
-          onClick={() => openNewWorkTaskForm()}
+          onClick={startNew}
           disabled={!local}
-          title="新建短工作"
-          aria-label="新建短工作"
+          title={`新建${label}`}
+          aria-label={`新建${label}`}
         >
           <IconPlus size={14} />
         </button>
@@ -206,7 +222,7 @@ export function ShortWorkSidebar({
           onClick={() => void refresh()}
           disabled={!local}
           title="刷新"
-          aria-label="刷新短工作"
+          aria-label={`刷新${label}`}
         >
           <IconRefresh size={14} />
         </button>
@@ -221,7 +237,7 @@ export function ShortWorkSidebar({
         </button>
       </div>
       {local && (
-        <div className="work-task-filters" role="radiogroup" aria-label="筛选短工作">
+        <div className="work-task-filters" role="radiogroup" aria-label={`筛选${label}`}>
           {FILTERS.map(([value, label]) => (
             <button
               type="button"
@@ -236,28 +252,24 @@ export function ShortWorkSidebar({
           ))}
         </div>
       )}
-      <div className="work-task-tree" role="tree" aria-label="短工作任务树">
+      <div className="work-task-tree" role="tree" aria-label={`${label}列表`}>
         {!local ? (
-          <p className="work-task-empty">短工作属于本地项目，请先打开一个本地项目。</p>
+          <p className="work-task-empty">工作属于本地项目，请先打开一个本地项目。</p>
         ) : error ? (
           <p className="work-task-empty work-task-error">{error}</p>
         ) : items === null ? (
           <p className="work-task-empty">正在读取…</p>
         ) : items.length === 0 ? (
           <div className="work-task-empty">
-            <p>这个项目还没有短工作。</p>
-            <button
-              type="button"
-              className="sidebar-primary-button"
-              onClick={() => openNewWorkTaskForm()}
-            >
-              新建短工作
+            <p>这个项目还没有{label}的工作。</p>
+            <button type="button" className="sidebar-primary-button" onClick={startNew}>
+              新建{label}
             </button>
-            <p className="muted">也可以在文件树里右键一个文件，选「对它开始短工作」。</p>
+            <p className="muted">也可以在文件树里右键一个文件，选「对它发起工作」。</p>
           </div>
         ) : visible.length === 0 ? (
           <p className="work-task-empty">
-            没有{filter === 'waiting' ? '等你确认' : '未完成'}的短工作。
+            没有{filter === 'waiting' ? '等你确认' : '未完成'}的工作。
             <button type="button" className="work-task-link" onClick={() => setFilter('all')}>
               查看全部 {items.length} 件
             </button>

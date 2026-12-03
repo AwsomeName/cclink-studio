@@ -136,4 +136,15 @@ export const workTaskIpcContracts = {
       }),
     ),
   ),
+  updateLongterm: bind(workTaskIpc.updateLongterm, (args) =>
+    one(
+      args,
+      z.strictObject({
+        path: longtermPath,
+        duty: z.string().trim().min(1).max(500),
+        schedule: longtermSchedule,
+        rules: z.array(z.string().trim().min(1).max(300)).max(30),
+      }),
+    ),
+  ),
 } as const

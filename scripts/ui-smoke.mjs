@@ -515,25 +515,29 @@ async function main() {
       await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
       'project home missing',
     )
-    assert((await bar.locator('button').count()) === 12, 'navigation entries changed')
+    assert((await bar.locator('button').count()) === 17, 'navigation entries changed')
     assert(
       JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
-        JSON.stringify(['工作', '全部工具']),
+        JSON.stringify(['工作', '工作模式', '全部工具']),
       'visible group headings missing',
     )
     const labels = [
       '文件',
       '会话',
-      '工具',
+      '写作',
+      '文章发布',
+      '视频创作',
       '产品造型',
+      '硬件生产',
+      '周期值守',
+      'Owner ↗',
+      '工具',
       '浏览器',
       '终端',
-      '文章发布',
-      '事务',
-      '定时任务',
+      '网页事务',
+      '定时调度',
+      '网站与账号',
       '数据源',
-      '视频创作',
-      '硬件生产',
     ]
     assert(
       JSON.stringify(await bar.locator('.activity-bar-label').allTextContents()) ===
@@ -3332,10 +3336,10 @@ async function main() {
   await runCheck(
     webAffairPersistenceCheck,
     async () => {
-      await clickByTitle(page, '事务')
+      await clickByTitle(page, '网页事务')
       await page.waitForTimeout(200)
       assert(
-        (await page.locator('.sidebar-header-title').innerText()) === '事务',
+        (await page.locator('.sidebar-header-title').innerText()) === '网页事务',
         'web affairs panel missing',
       )
 
@@ -3407,7 +3411,7 @@ async function main() {
         state: 'visible',
         timeout: 10_000,
       })
-      if ((await page.locator('.sidebar-header-title', { hasText: '事务' }).count()) === 0) {
+      if ((await page.locator('.sidebar-header-title', { hasText: '网页事务' }).count()) === 0) {
         await page
           .locator('[title="事务"]')
           .first()
@@ -3422,12 +3426,12 @@ async function main() {
   await runCheck(
     'web affair exposes A2-A4 handoff, wait, template, and flow-diff controls',
     async () => {
-      const affairSidebarTitle = page.locator('.sidebar-header-title', { hasText: '事务' })
+      const affairSidebarTitle = page.locator('.sidebar-header-title', { hasText: '网页事务' })
       if (
         (await affairSidebarTitle.count()) === 0 ||
         !(await affairSidebarTitle.first().isVisible())
       ) {
-        await clickByTitle(page, '事务')
+        await clickByTitle(page, '网页事务')
       }
       const affairTitle = 'UI Smoke Agent Affair Project v2'
       const affairRow = () => page.locator('.web-affair-row', { hasText: affairTitle })

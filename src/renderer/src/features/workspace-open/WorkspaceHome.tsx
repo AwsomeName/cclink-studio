@@ -1,6 +1,7 @@
 import { showWorkspaceHome } from './workspace-home-navigation'
 import { WorkspaceSettingsForm } from './WorkspaceSettingsForm'
 import { workspaceTypeLabels } from '@shared/workspace-settings'
+import { OngoingWork } from '../work-task/OngoingWork'
 import { HardwareProductionSection } from '../../components/sidebar/HardwareProductionSection'
 import { CompanyWorkbench } from '../company-workspace/CompanyWorkbench'
 import { useUIStore } from '../../stores/ui-store'
@@ -164,6 +165,7 @@ function HomeContent(): React.ReactElement {
           打开网页<span>浏览与整理资料</span>
         </button>
       </div>
+      {ref.kind === 'local' && <OngoingWork key={key} root={ref.path} />}
       <section>
         <h2>最近打开的文档</h2>
         {recent.length ? (

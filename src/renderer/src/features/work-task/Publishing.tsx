@@ -221,7 +221,7 @@ export function PublishingFields({
         </>
       )}
       <p className="muted">
-        这件短工作只做到保存草稿：主进程会拒绝任何发布动作。公开发布要在执行条里另行授权。
+        这件工作只做到保存草稿：主进程会拒绝任何发布动作。公开发布要在执行条里另行授权。
       </p>
     </fieldset>
   )
@@ -449,7 +449,7 @@ export function PublishingStrip({
               {publishing.draft?.platformDraftId
                 ? `平台草稿 ${publishing.draft.platformDraftId}；`
                 : ''}
-              这件短工作只做到保存草稿，主进程会拒绝任何发布动作。
+              这件工作只做到保存草稿，主进程会拒绝任何发布动作。
             </div>
           </div>
           {!finished && (

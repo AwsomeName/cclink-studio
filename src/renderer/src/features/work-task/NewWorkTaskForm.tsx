@@ -16,6 +16,7 @@ import {
   type PublishingDraft,
 } from './Publishing'
 import { launchArticlePublishing } from '../article-publishing/launch-article-publishing'
+import { workModeForMode } from './work-modes'
 
 /** Modes that work in this build; the rest are listed but not yet selectable. */
 const READY_MODES = new Set<WorkTaskMode>([
@@ -40,6 +41,8 @@ const DEFAULT_GOAL: Partial<Record<WorkTaskMode, string>> = {
 export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   const initial = tab.workTaskDraft?.resources ?? []
   const initialMode = tab.workTaskDraft?.mode ?? 'writing'
+  const modeLocked = tab.workTaskDraft?.lockMode === true
+  const entryLabel = workModeForMode(initialMode)?.label ?? WORK_TASK_MODE_LABEL[initialMode]
   const firstName =
     initial[0]?.path
       .split('/')
@@ -119,14 +122,15 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           const affair = snapshot.success
             ? snapshot.data.affairs.find((item) => item.id === affairId)
             : undefined
-          if (!affair) throw new Error('发布任务已创建，但没有读到它；请在短工作里点「开始」')
+          if (!affair)
+            throw new Error('发布任务已创建，但没有读到它；请在「文章发布」的工作列表里点「开始」')
           await launchArticlePublishing(workspaceRef, affair, { revealPanel: true })
         }
         return
       }
       useTabStore.getState().closeTab(tab.id)
       openWorkTaskTab(path, name)
-      if (start) await startWorkTaskRun(path, name, '请开始这件短工作。')
+      if (start) await startWorkTaskRun(path, name, '请开始这件工作。')
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure)
       setError(message)
@@ -139,15 +143,16 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
   return (
     <form
       className="work-task-form"
-      aria-label="新建短工作"
+      aria-label={modeLocked ? `新建${entryLabel}` : '新建工作'}
       onSubmit={(event) => {
         event.preventDefault()
         void submit(true)
       }}
     >
-      <h2>新建短工作</h2>
+      <h2>{modeLocked ? `新建${entryLabel}` : '新建工作'}</h2>
       <p className="muted">
-        一件短工作只做一个具体步骤。它会保存为项目里的一个 .work.md 文件，进 Git、可以换电脑继续。
+        单次工作：只做一个具体步骤，做完就结束。它会保存为项目里的一个 .work.md 文件，进
+        Git、可以换电脑继续。
       </p>
 
       <label className="work-task-field">
@@ -155,25 +160,27 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
         <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} autoFocus />
       </label>
 
-      <fieldset className="work-task-field">
-        <legend>方式</legend>
-        <div className="work-task-modes">
-          {workTaskModes.map((value) => (
-            <label key={value} className={READY_MODES.has(value) ? '' : 'disabled'}>
-              <input
-                type="radio"
-                name="mode"
-                value={value}
-                checked={mode === value}
-                disabled={!READY_MODES.has(value)}
-                onChange={() => setMode(value)}
-              />
-              {WORK_TASK_MODE_LABEL[value]}
-              {!READY_MODES.has(value) && <small>即将推出</small>}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {modeLocked ? null : (
+        <fieldset className="work-task-field">
+          <legend>做法</legend>
+          <div className="work-task-modes">
+            {workTaskModes.map((value) => (
+              <label key={value} className={READY_MODES.has(value) ? '' : 'disabled'}>
+                <input
+                  type="radio"
+                  name="mode"
+                  value={value}
+                  checked={mode === value}
+                  disabled={!READY_MODES.has(value)}
+                  onChange={() => setMode(value)}
+                />
+                {WORK_TASK_MODE_LABEL[value]}
+                {!READY_MODES.has(value) && <small>即将推出</small>}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <label className="work-task-field">
         <span>要做什么</span>
@@ -235,7 +242,7 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           + 添加资源
         </button>
         <p className="muted">
-          Agent 只能修改「可写」资源，其他文件一律被拒绝；命令行在短工作中不可用。
+          Agent 只能修改「可写」资源，其他文件一律被拒绝；命令行在单次工作中不可用。
         </p>
       </fieldset>
 

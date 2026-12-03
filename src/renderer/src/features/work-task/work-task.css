@@ -1061,3 +1061,136 @@
   border-radius: 2px;
   background: var(--accent-color, #3794ff);
 }
+
+/* 工作模式 (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, its library below. */
+.work-mode-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.work-mode-current {
+  flex: 1 1 50%;
+  min-height: 140px;
+  overflow: hidden;
+}
+
+.work-mode-library {
+  flex: 1 1 50%;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-color);
+}
+
+.work-mode-library > .sidebar-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.work-mode-library-empty {
+  padding: 10px 14px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.work-mode-library-empty p {
+  margin: 0 0 8px;
+}
+
+.work-task-sidebar .sidebar-header-title:has(+ .work-task-section-hint) {
+  flex: none;
+}
+
+.work-task-section-hint {
+  flex: 1;
+  margin-left: 8px;
+  overflow: hidden;
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 11px;
+  font-weight: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-bar-badge.activity-bar-badge-waiting {
+  background: var(--status-warning, #d29922);
+}
+
+/* 工作模式里被右键收起的做法。 */
+.activity-more-modes {
+  width: 100%;
+}
+
+.activity-more-modes summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12px;
+  list-style: none;
+}
+
+.activity-more-modes summary::-webkit-details-marker {
+  display: none;
+}
+
+.activity-more-modes summary::before {
+  content: '▸';
+  font-size: 10px;
+}
+
+.activity-more-modes[open] summary::before {
+  content: '▾';
+}
+
+.activity-more-modes summary:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* 项目首页「进行中的工作」 */
+.ongoing-work h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ongoing-work-count {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.workspace-home .ongoing-work-row {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.ongoing-work-row .work-task-dot {
+  flex-shrink: 0;
+}
+
+.ongoing-work-row .ongoing-work-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-home-record .ongoing-work-waiting {
+  color: var(--status-warning, #d29922);
+}
+
+.ongoing-work-more {
+  color: var(--text-secondary);
+  font-size: 12px;
+}

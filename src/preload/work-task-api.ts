@@ -23,6 +23,7 @@ export const workTaskApi: WorkTaskApiContract = {
   listLongterm: () => invokeIpcContract(workTaskIpc.listLongterm),
   readLongterm: (input) => invokeIpcContract(workTaskIpc.readLongterm, input),
   createLongterm: (input) => invokeIpcContract(workTaskIpc.createLongterm, input),
+  updateLongterm: (input) => invokeIpcContract(workTaskIpc.updateLongterm, input),
   onChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const root = parseWorkTaskChangedEvent(value)
