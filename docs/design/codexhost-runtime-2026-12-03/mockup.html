@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>CodexHost 并行接入 · 设计图</title>
+<style>
+  :root {
+    --bg: #161616; --bg-panel: #252526; --bg-workbench: #1e1e1e; --bg-input: #2d2d2d;
+    --bg-hover: #2a2d2e; --bg-active: #37373d; --border: #3c3c3c; --border-subtle: #2b2b2b;
+    --text: #cccccc; --text-2: #969696; --text-3: #6e6e6e; --text-hi: #ffffff; --accent: #3794ff;
+    --ok: #3fb950; --warn: #e2a03f; --err: #f14c4c; --ch: #a371f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 28px 60px; background: var(--bg); color: var(--text);
+    font: 13px -apple-system, "PingFang SC", sans-serif; }
+  h1 { font-size: 18px; color: var(--text-hi); margin: 0 0 6px; }
+  h2 { font-size: 14px; color: var(--text-hi); margin: 34px 0 8px; font-weight: 600; }
+  p.note { margin: 4px 0 0; color: var(--text-2); line-height: 1.7; max-width: 1180px; }
+  .row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; margin-top: 12px; }
+  .cap { font-size: 12px; color: var(--text-2); margin: 0 0 6px; }
+  .box { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; }
+  svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  .ok { background: var(--ok); } .warn { background: var(--warn); } .err { background: var(--err); }
+  .off { background: var(--text-3); }
+  .btn { height: 28px; padding: 0 12px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--bg-input); color: var(--text); display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+  .btn.pri { background: #0e639c; border-color: #0e639c; color: #fff; }
+  .btn.danger { color: #ff9b9b; }
+  .input { height: 28px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-input);
+    padding: 0 9px; display: flex; align-items: center; color: var(--text); font-size: 12px; }
+  .muted { color: var(--text-2); } .tiny { font-size: 11px; color: var(--text-3); }
+  .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: #3a3a3a; color: var(--text-2); }
+  .tag.ch { background: color-mix(in srgb, var(--ch) 22%, transparent); color: #d2b8ff; }
+
+  /* A. 设置卡片 */
+  .card { width: 380px; padding: 14px 16px; }
+  .card .hd { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .card .hd b { color: var(--text-hi); font-size: 13px; }
+  .card .hd .st { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
+  .field { margin-top: 10px; }
+  .field label { display: block; font-size: 11.5px; color: var(--text-2); margin-bottom: 4px; }
+  .kv { display: grid; grid-template-columns: 88px 1fr; gap: 6px 10px; font-size: 12px; margin: 4px 0 12px; }
+  .kv span:nth-child(odd) { color: var(--text-2); }
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .hint { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: #1f2a36; color: #9cc8f5; font-size: 11.5px; line-height: 1.6; }
+  .hint.e { background: #3a1f1f; color: #ffb4b4; }
+
+  /* B. Runtime 菜单 */
+  .composer { width: 460px; padding: 10px; background: var(--bg-workbench); }
+  .ta { height: 54px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input);
+    padding: 8px 10px; color: var(--text-3); }
+  .bar { display: flex; gap: 6px; margin-top: 8px; position: relative; }
+  .chip { height: 24px; padding: 0 8px; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px;
+    color: var(--text-2); font-size: 12px; }
+  .chip.on { background: var(--bg-active); color: var(--text-hi); }
+  .menu { position: relative; width: 320px; margin-top: 6px; padding: 6px; background: #2d2d2d;
+    border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 14px 38px rgba(0,0,0,.45); }
+  .grp { font-size: 11px; color: var(--text-3); padding: 8px 8px 4px; display: flex; align-items: center; gap: 6px; }
+  .grp .r { margin-left: auto; display: inline-flex; gap: 5px; align-items: center; }
+  .it { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; }
+  .it:hover, .it.sel { background: #04395e; }
+  .it .t { flex: 1; } .it .d { font-size: 11px; color: var(--text-3); }
+  .it.dis { opacity: .45; }
+  .ic { width: 18px; height: 18px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; color: #fff; flex: none; }
+  .sepl { height: 1px; background: var(--border); margin: 6px 4px; }
+
+  /* C. 对话 */
+  .chat { width: 520px; background: var(--bg-workbench); }
+  .chat .top { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle); }
+  .chat .top b { color: var(--text-hi); font-weight: 600; }
+  .chat .body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg-u { align-self: flex-end; max-width: 80%; background: #264f78; color: #fff; padding: 7px 10px; border-radius: 8px; }
+  .msg-a { line-height: 1.65; }
+  .tool { border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px;
+    display: flex; gap: 8px; align-items: center; color: var(--text-2); }
+  .tool code { color: #ce9178; font-family: Menlo, monospace; font-size: 11.5px; }
+  .appr { border: 1px solid color-mix(in srgb, var(--warn) 60%, transparent); border-radius: 8px;
+    background: color-mix(in srgb, var(--warn) 9%, transparent); padding: 10px 12px; }
+  .appr .h { display: flex; gap: 6px; align-items: center; color: #f0c37a; font-weight: 600; font-size: 12.5px; }
+  .appr pre { margin: 8px 0; padding: 7px 9px; background: #111; border-radius: 5px; color: #ce9178;
+    font: 11.5px Menlo, monospace; white-space: pre-wrap; }
+  .status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+  .banner { margin: 10px 14px 0; padding: 8px 10px; border-radius: 6px; background: #3a1f1f; color: #ffb4b4;
+    font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .banner .btn { margin-left: auto; height: 24px; }
+  .foot { padding: 10px 14px 12px; }
+  .foot .ta.dis { opacity: .5; }
+
+  /* 产品逻辑 */
+  table { border-collapse: collapse; margin-top: 10px; font-size: 12.5px; max-width: 1180px; }
+  td, th { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; line-height: 1.6; }
+  th { background: #222; color: var(--text-hi); font-weight: 600; }
+  ol, ul { margin: 6px 0; padding-left: 20px; line-height: 1.8; max-width: 1180px; }
+  .q { background: #1f2a36; border-radius: 8px; padding: 10px 14px; max-width: 1180px; margin-top: 10px; }
+  .q b { color: #9cc8f5; }
+</style>
+</head>
+<body>
+
+<h1>CodexHost 并行接入 · 设计图（待确认）</h1>
+<p class="note">
+  Studio 同时支持两类外部 Agent 宿主：<b>chatcc-agent</b>（CCLink 登录 + IM，现有远程功能域）和 <b>CodexHost</b>（HTTP + 访问令牌，本稿）。两者互不依赖，也不影响本机 Codex / Claude Code。
+  v1 只连<b>本机</b> CodexHost，会话固定在当前本地工作空间目录下执行。工程边界见 <code>docs/features/codexhost-integration.md</code>。
+</p>
+
+<!-- ================= A ================= -->
+<h2>A. 设置 → Agent 连接 → CodexHost</h2>
+<p class="note">连接只在用户主动进入此页并点击“连接”时建立。令牌粘贴后只存主进程的 0600 文件，界面不再回显。v1 只接受 127.0.0.1 / localhost 地址。</p>
+<div class="row">
+  <div>
+    <div class="cap">① 未配置</div>
+    <div class="box card">
+      <div class="hd"><span class="ic" style="background:var(--ch)">CH</span><b>CodexHost</b>
+        <span class="st"><span class="dot off"></span><span class="muted">未配置</span></span></div>
+      <div class="muted" style="font-size:12px;line-height:1.6">连接本机运行的 CodexHost，在 Agent 面板里直接使用它管理的 Codex、Claude Code、Grok 等 Agent。不需要登录 CCLink。</div>
+      <div class="field"><label>地址</label><div class="input">http://127.0.0.1:4400</div></div>
+      <div class="field"><label>访问令牌</label><div class="input" style="color:var(--text-3)">粘贴 CodexHost“设置 → 连接设备”中的访问令牌</div></div>
+      <div class="actions"><span class="btn pri">连接</span><span class="btn">如何获取令牌</span></div>
+      <div class="hint">令牌可以完全控制这台电脑上的 CodexHost，请勿分享。Studio 不会读取 CodexHost 目录下的任何文件。</div>
+    </div>
+  </div>
+  <div>
+    <div class="cap">② 已连接</div>
+    <div class="box card">
+      <div class="hd"><span class="ic" style="background:var(--ch)">CH</span><b>CodexHost</b>
+        <span class="st"><span class="dot ok"></span>已连接</span></div>
+      <div class="kv">
+        <span>地址</span><span>http://127.0.0.1:4400</span>
+        <span>版本</span><span>CodexHost 0.31.2 · 通道 v1</span>
+        <span>访问令牌</span><span>已配置（不显示）</span>
+        <span>可用 Agent</span><span>7 个可用，3 个未就绪</span>
+        <span>使用中会话</span><span>2 个</span>
+      </div>
+      <div class="actions"><span class="btn">重新检测</span><span class="btn">更换令牌</span><span class="btn danger">断开并删除令牌</span></div>
+    </div>
+  </div>
+  <div>
+    <div class="cap">③ 不可用（三种原因示例）</div>
+    <div class="box card">
+      <div class="hd"><span class="ic" style="background:var(--ch)">CH</span><b>CodexHost</b>
+        <span class="st"><span class="dot err"></span>不可用</span></div>
+      <div class="hint e">连接被拒绝：本机 4400 端口没有 CodexHost。请运行 <code>codexhost web</code> 后点“重新检测”。</div>
+      <div class="hint e">令牌无效（401）：CodexHost 可能重新生成了访问令牌，请更换令牌。</div>
+      <div class="hint e">版本不兼容：通道版本 v2，Studio 支持 v1。已禁止发送，请等待 Studio 更新。</div>
+      <div class="actions"><span class="btn">重新检测</span><span class="btn">更换令牌</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= B ================= -->
+<h2>B. Agent 面板 · Runtime 菜单新增 “CodexHost” 分组</h2>
+<p class="note">现有本机 Runtime 不变，下面加一个 CodexHost 分组，条目来自 CodexHost 报告的可用 Agent。未就绪的条目置灰并显示原因。只能在<b>新会话</b>里选择；已有会话的 Runtime 不能切换到 CodexHost（历史属于不同的事实源）。</p>
+<div class="row">
+  <div>
+    <div class="cap">已连接</div>
+    <div class="box composer">
+      <div class="ta">让 Agent 做点什么…</div>
+      <div class="bar">
+        <span class="chip on"><span class="ic" style="background:var(--ch);width:14px;height:14px;font-size:8px">CH</span>CodexHost · Grok
+          <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="chip">角色</span><span class="chip">上下文 12%</span>
+      </div>
+      <div class="menu">
+        <div class="grp">本机</div>
+        <div class="it"><span class="ic" style="background:#10a37f">C</span><span class="t">Codex</span><span class="d">本机 Codex</span></div>
+        <div class="it"><span class="ic" style="background:#d97757">CC</span><span class="t">Claude Code</span><span class="d">API Key</span></div>
+        <div class="it"><span class="ic" style="background:#4285f4">A</span><span class="t">Antigravity（agy）</span><span class="d">纯文本</span></div>
+        <div class="sepl"></div>
+        <div class="grp"><span class="ic" style="background:var(--ch);width:14px;height:14px;font-size:8px">CH</span>CodexHost · 本机
+          <span class="r"><span class="dot ok"></span>已连接</span></div>
+        <div class="it"><span class="ic" style="background:#10a37f">C</span><span class="t">Codex</span><span class="d">ChatGPT 登录</span></div>
+        <div class="it"><span class="ic" style="background:#d97757">CC</span><span class="t">Claude Code</span><span class="d">本机登录</span></div>
+        <div class="it sel"><span class="ic" style="background:#000;border:1px solid #444">G</span><span class="t">Grok</span><span class="d">grok-4.6</span></div>
+        <div class="it"><span class="ic" style="background:#222;border:1px solid #444">π</span><span class="t">Pi</span><span class="d">codex-pi</span></div>
+        <div class="it dis"><span class="ic" style="background:#4d6bfe">D</span><span class="t">DeepSeek Harness</span><span class="d">CLI 未安装</span></div>
+        <div class="it dis"><span class="ic" style="background:#6950ef">Q</span><span class="t">Qwen Code</span><span class="d">未登录</span></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="cap">未配置 / 不可用</div>
+    <div class="box composer">
+      <div class="menu" style="margin-top:0">
+        <div class="grp">本机</div>
+        <div class="it sel"><span class="ic" style="background:#10a37f">C</span><span class="t">Codex</span><span class="d">本机 Codex</span></div>
+        <div class="it"><span class="ic" style="background:#d97757">CC</span><span class="t">Claude Code</span><span class="d">API Key</span></div>
+        <div class="sepl"></div>
+        <div class="grp"><span class="ic" style="background:var(--ch);width:14px;height:14px;font-size:8px">CH</span>CodexHost
+          <span class="r"><span class="dot off"></span>未配置</span></div>
+        <div class="it"><span class="t muted">连接本机 CodexHost…</span><span class="d">打开设置</span></div>
+      </div>
+      <div class="menu">
+        <div class="grp"><span class="ic" style="background:var(--ch);width:14px;height:14px;font-size:8px">CH</span>CodexHost · 本机
+          <span class="r"><span class="dot err"></span>未运行</span></div>
+        <div class="it dis"><span class="t">Agent 列表不可用</span><span class="d">运行 codexhost web</span></div>
+        <div class="it"><span class="t muted">重新检测</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= C ================= -->
+<h2>C. 对话：执行中、审批、停止、断线</h2>
+<p class="note">消息内容来自 CodexHost 快照。收到 <code>changed</code> 事件就重新读取快照，界面“随执行刷新”，但不是逐字流式。审批卡片的选项严格来自 CodexHost 声明的选项，Studio 不自动批准。顶部徽标始终提示“这段对话在 CodexHost 里执行”。</p>
+<div class="row">
+  <div>
+    <div class="cap">执行中 + 命令审批</div>
+    <div class="box chat">
+      <div class="top"><b>修复登录页样式</b><span class="tag ch">CodexHost · Grok</span>
+        <span class="status" style="margin-left:auto"><span class="dot warn"></span>等待你审批</span></div>
+      <div class="body">
+        <div class="msg-u">登录页按钮在窄屏下溢出，帮我修一下</div>
+        <div class="msg-a">我先看一下登录页的样式文件和断点设置。</div>
+        <div class="tool"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg><code>rg -n "login-btn" src/</code><span style="margin-left:auto" class="tiny">完成</span></div>
+        <div class="tool"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>修改 <code>src/login/login.css</code><span style="margin-left:auto" class="tiny">+6 −2</span></div>
+        <div class="appr">
+          <div class="h"><svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>Grok 请求执行命令</div>
+          <pre>pnpm test -- login</pre>
+          <div class="tiny">工作目录：~/projects/web-app · 由 CodexHost 的权限模式发起</div>
+          <div class="actions"><span class="btn pri">允许一次</span><span class="btn">本会话内允许</span><span class="btn danger">拒绝</span></div>
+        </div>
+      </div>
+      <div class="foot"><div class="ta" style="height:38px">补充说明…（执行中发送 = 调整方向）</div>
+        <div class="bar"><span class="chip on">CodexHost · Grok</span><span class="chip" style="margin-left:auto;color:#ff9b9b">■ 停止</span></div></div>
+    </div>
+  </div>
+  <div>
+    <div class="cap">CodexHost 断线（本机 Agent 不受影响）</div>
+    <div class="box chat">
+      <div class="top"><b>修复登录页样式</b><span class="tag ch">CodexHost · Grok</span>
+        <span class="status" style="margin-left:auto"><span class="dot off"></span>未连接</span></div>
+      <div class="banner"><svg viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5M12 20h.01"/></svg>
+        CodexHost 未连接，下面是 12:41 的快照。任务可能仍在 CodexHost 里运行。<span class="btn">重新连接</span></div>
+      <div class="body">
+        <div class="msg-u">登录页按钮在窄屏下溢出，帮我修一下</div>
+        <div class="msg-a muted">我先看一下登录页的样式文件和断点设置。</div>
+        <div class="tool"><code>rg -n "login-btn" src/</code><span style="margin-left:auto" class="tiny">完成</span></div>
+        <div class="status"><span class="dot off"></span>最后已知状态：执行中（无法确认是否已结束）</div>
+      </div>
+      <div class="foot"><div class="ta dis" style="height:38px">CodexHost 未连接，暂时不能发送</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 产品逻辑 ================= -->
+<h2>产品逻辑</h2>
+<table>
+  <tr><th style="width:180px">场景</th><th>行为</th></tr>
+  <tr><td>新建 CodexHost 会话</td><td>Runtime 菜单选 “CodexHost · X” → 首条消息时在 CodexHost 创建 Thread（目录 = 当前本地工作空间），Studio 只保存 <code>{hostId, harnessId, threadId}</code>。</td></tr>
+  <tr><td>执行中再发消息</td><td>按 CodexHost 的“调整方向”（steer）发送；该 Agent 不支持时，发送按钮提示“等待当前轮结束”。</td></tr>
+  <tr><td>停止</td><td>调用 CodexHost 的中断；只有快照确认状态变化后，才显示“已中断”，不按超时推测。</td></tr>
+  <tr><td>在 CodexHost 那边继续聊</td><td>Studio 收到变化事件后刷新显示。双方看到的是同一个 Thread。</td></tr>
+  <tr><td>CodexHost 里删除了 Thread</td><td>Studio 会话显示“CodexHost 中已不存在”，保留最后快照为只读，不自动重建。</td></tr>
+  <tr><td>工作空间是远程（CCLink）</td><td>v1 不显示 CodexHost 分组；远程工作空间仍走 chatcc-agent。</td></tr>
+  <tr><td>Studio 退出</td><td>只断开连接，不中断 CodexHost 任务；下次打开从快照恢复显示。</td></tr>
+  <tr><td>Studio 工具</td><td>v1 中 CodexHost 的 Agent 不能调用 Studio 的浏览器、编辑器等工具；对话顶部徽标提醒执行位置。</td></tr>
+</table>
+
+<h2>需要你拍板</h2>
+<div class="q">
+<ol>
+  <li><b>v1 只连本机 CodexHost？</b> 推荐是。远程（中转地址）会把令牌发到外网，还要做远程项目选择，放到 v2。</li>
+  <li><b>连接方式：手动粘贴令牌？</b> 推荐是。让 Studio 调用 <code>codexhost web pair --json</code> 自动配对要等实测输出后再做。</li>
+  <li><b>入口放在 Runtime 菜单（本稿）？</b> 还是另做一个侧栏页，列出 CodexHost 里所有已有的 Thread（浏览 / 继续）？</li>
+  <li><b>接受 v1 的 CodexHost Agent 用不到 Studio 的浏览器、编辑器工具吗？</b> 这决定 v1 的价值是“在 Studio 里用 CodexHost”，而不是“让 CodexHost 用 Studio 的能力”。</li>
+</ol>
+</div>
+
+</body>
+</html>
