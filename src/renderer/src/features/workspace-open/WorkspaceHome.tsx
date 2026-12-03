@@ -17,6 +17,8 @@ import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import { openConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import './fixed-spaces.css'
 import { ProjectSyncCard, ProjectSyncChoiceBanner } from '../project-sync/ProjectSyncCard'
+import { ProjectProgressView } from './ProjectProgressView'
+import { useProjectHomeNavigation } from './project-home-navigation'
 
 export async function createPersonalNote(): Promise<void> {
   const { activeWorkspaceRef: ref, generation } = useWorkspaceStore.getState()
@@ -86,6 +88,7 @@ function HomeContent(): React.ReactElement {
     )
     .slice(-5)
     .reverse()
+  const page = useProjectHomeNavigation((state) => state.page)
   const execute = (id: string): void => {
     void useCommandStore
       .getState()
@@ -94,6 +97,13 @@ function HomeContent(): React.ReactElement {
         if (!result.ok) useToastStore.getState().show(result.message || '操作失败', 'error')
       })
   }
+  if (page === 'progress' && ref.kind === 'local' && !personal)
+    return (
+      <div className="workspace-home project-progress-home">
+        {settingsSnapshot?.error && <p role="alert">{settingsSnapshot.error}</p>}
+        <ProjectProgressView key={key} workspacePath={ref.path} />
+      </div>
+    )
   if (settingsSnapshot?.settings.type === 'company' && ref.kind === 'local')
     return (
       <>

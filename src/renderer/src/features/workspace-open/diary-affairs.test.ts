@@ -275,7 +275,69 @@ describe('writeAffair', () => {
     })
     expect(result.content.split('\n')[result.line - 1]).toBe('| 喇叭 | 到了 |  |')
     expect(parseAffairsSection(result.content)?.rows).toEqual([
-      { group: '眼镜项目', name: '喇叭', progress: '到了', plan: '' },
+      { group: '眼镜项目', name: '喇叭', goal: '', progress: '到了', plan: '' },
     ])
+  })
+})
+
+describe('project journal 目标 column', () => {
+  const day = (progress: string, goal = '12/10 投板') =>
+    [
+      '# 2026-12-02',
+      '',
+      '## 项目进度与计划',
+      '',
+      '### 硬件',
+      '',
+      '| 事项 | 目标 | 进展 | 计划 |',
+      '| --- | --- | --- | --- |',
+      `| 主板 v2 | ${goal} | ${progress} | 出 Gerber |`,
+      '',
+    ].join('\n')
+
+  it('reads 目标 and notices when it changes', () => {
+    const summary = summarizeAffairs([
+      { date: '2026-11-28', path: 'a', content: day('Layout', '12/05 投板') },
+      { date: '2026-12-02', path: 'b', content: day('Layout') },
+    ])
+    const [item] = summary.affairs
+    expect(item.latest.goal).toBe('12/10 投板')
+    expect(item.versions[1].goalChanged).toBe(true)
+    expect(item.versions[1].progressChanged).toBe(false)
+    expect(item.lastChange).toBe('2026-11-28')
+  })
+
+  it('writes 目标 into an existing row and new tables carry the column', () => {
+    const written = writeAffair(day('Layout'), {
+      group: '硬件',
+      name: '主板 v2',
+      goal: '12/12 投板',
+      progress: 'DRC 通过',
+      plan: '出 Gerber',
+    })
+    expect(written.after).toBe('| 主板 v2 | 12/12 投板 | DRC 通过 | 出 Gerber |')
+    const fresh = writeAffair('# 2026-12-02\n\n## 今天做了什么\n', {
+      group: '生产',
+      name: 'SMT',
+      goal: '50 片',
+      progress: '',
+      plan: '下单',
+    })
+    expect(fresh.content).toContain('| 事项 | 目标 | 进展 | 计划 |')
+    expect(parseAffairsSection(fresh.content)?.rows[0]).toMatchObject({
+      group: '生产',
+      name: 'SMT',
+      goal: '50 片',
+      plan: '下单',
+    })
+  })
+
+  it('leaves diary tables without 目标 unchanged', () => {
+    const diary =
+      '## 项目进度与计划\n\n| 事项 | 进展记录 | 计划 |\n| --- | --- | --- |\n| A | 1 | 2 |\n'
+    expect(parseAffairsSection(diary)?.rows[0].goal).toBe('')
+    expect(writeAffair(diary, { group: '', name: 'A', progress: '3', plan: '2' }).after).toBe(
+      '| A | 3 | 2 |',
+    )
   })
 })

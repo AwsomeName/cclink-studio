@@ -1,5 +1,6 @@
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import { useProjectHomeNavigation } from '../../features/workspace-open/project-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import React, { useEffect, useState } from 'react'
 import {
@@ -127,6 +128,7 @@ export function ActivityBar(): React.ReactElement {
   const pinnedTools = useUIStore((state) => state.pinnedTools)
   const toolsExpanded = useUIStore((state) => state.toolsExpanded)
   const diaryPage = useDiaryNavigation((state) => state.page)
+  const projectPage = useProjectHomeNavigation((state) => state.page)
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
@@ -223,6 +225,8 @@ export function ActivityBar(): React.ReactElement {
     if (id === 'browser') setAgentPanelMode('right', 'user')
   }
 
+  const homeSelected =
+    activePanel !== 'files' && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const inSettings = activeTab?.type === 'settings'
   const selectedItem = inSettings
     ? null
@@ -412,13 +416,33 @@ export function ActivityBar(): React.ReactElement {
               })}
             </>
           ) : (
-            <button
-              className={`activity-bar-icon ${activePanel !== 'files' && activeTab?.type === 'workspace-home' && !activeTab.settingsSection ? 'active' : ''}`}
-              onClick={() => handleClick('workspace-home')}
-            >
-              <ActivityProjectsIcon size={18} />
-              项目首页
-            </button>
+            <>
+              <button
+                className={`activity-bar-icon ${homeSelected && projectPage === 'home' ? 'active' : ''}`}
+                onClick={() => {
+                  useProjectHomeNavigation.getState().setPage('home')
+                  handleClick('workspace-home')
+                }}
+              >
+                <ActivityProjectsIcon size={18} />
+                项目首页
+              </button>
+              {activeRef.kind === 'local' && (
+                <button
+                  className={`activity-bar-icon ${homeSelected && projectPage === 'progress' ? 'active' : ''}`}
+                  aria-label="进度"
+                  aria-current={homeSelected && projectPage === 'progress' ? 'page' : undefined}
+                  title="进度：项目日志里每件事的目标、进展和计划"
+                  onClick={() => {
+                    useProjectHomeNavigation.getState().setPage('progress')
+                    showWorkspaceHome(activeRef)
+                  }}
+                >
+                  <IconHistory size={18} />
+                  进度
+                </button>
+              )}
+            </>
           )}
           {workspaceType === 'company' && (
             <>

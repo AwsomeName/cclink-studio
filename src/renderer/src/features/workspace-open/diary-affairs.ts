@@ -14,6 +14,8 @@ export const MENTION_SECTIONS = ['今日打卡', '今日待做', '昨日总结']
 export interface DiaryAffairRow {
   group: string
   name: string
+  /** 目标 column of a project journal; '' when the table has none. */
+  goal: string
   progress: string
   plan: string
 }
@@ -61,9 +63,14 @@ interface TableAt {
   nameColumn: number
   progressColumn: number
   planColumn: number
+  /** -1 when the table has no 目标 column. */
+  goalColumn: number
 }
 
-/** Item tables of the section: a header whose first column is 事项 and that has 进展 and 计划. */
+/**
+ * Item tables of the section: a header whose first column is 事项 and that has 进展 and 计划.
+ * A project journal's tables may also have 目标.
+ */
 function tablesIn(lines: string[], range: [number, number]): TableAt[] {
   const tables: TableAt[] = []
   let group = ''
@@ -77,10 +84,19 @@ function tablesIn(lines: string[], range: [number, number]): TableAt[] {
     const cells = splitCells(lines[index])
     const progressColumn = cells.findIndex((cell) => cell.startsWith('进展'))
     const planColumn = cells.findIndex((cell) => cell === '计划')
+    const goalColumn = cells.findIndex((cell) => cell === '目标')
     let last = index
     while (last + 1 < range[1] && lines[last + 1].trim().startsWith('|')) last++
     if (cells[0] === '事项' && progressColumn > 0 && planColumn > 0)
-      tables.push({ group, header: index, last, nameColumn: 0, progressColumn, planColumn })
+      tables.push({
+        group,
+        header: index,
+        last,
+        nameColumn: 0,
+        progressColumn,
+        planColumn,
+        goalColumn,
+      })
     index = last
   }
   return tables
@@ -103,6 +119,7 @@ export function parseAffairsSection(content: string): DiaryAffairsSection | null
       rows.push({
         group: table.group,
         name,
+        goal: table.goalColumn > 0 ? (cells[table.goalColumn] ?? '') : '',
         progress: cells[table.progressColumn] ?? '',
         plan: cells[table.planColumn] ?? '',
       })
@@ -154,25 +171,28 @@ export type AffairStatus = 'active' | 'idle' | 'removed'
 export interface AffairVersion {
   date: string
   path: string
+  goal: string
   progress: string
   plan: string
   /** First day the row appears (or reappears after it was gone). */
   appeared: boolean
   progressChanged: boolean
   planChanged: boolean
+  goalChanged: boolean
   /** The version this one is compared with; null for the first appearance. */
-  previous: { progress: string; plan: string } | null
+  previous: { goal: string; progress: string; plan: string } | null
   /** Set on a change when that day's draft is known. */
   source?: AffairChangeSource
   /** The row as the draft wrote it, when you changed it afterwards. */
   drafted?: { progress: string; plan: string }
 }
 
-const sameRow = (
-  a: { progress: string; plan: string },
-  b: { progress: string; plan: string },
-): boolean =>
-  plainText(a.progress) === plainText(b.progress) && plainText(a.plan) === plainText(b.plan)
+type RowCells = { goal?: string; progress: string; plan: string }
+
+const sameRow = (a: RowCells, b: RowCells): boolean =>
+  plainText(a.progress) === plainText(b.progress) &&
+  plainText(a.plan) === plainText(b.plan) &&
+  plainText(a.goal ?? '') === plainText(b.goal ?? '')
 
 /**
  * Who changed the row: the draft starts from the day before, so a draft row unlike the previous
@@ -180,9 +200,9 @@ const sameRow = (
  * was added by you.
  */
 export function changeSource(
-  row: { progress: string; plan: string },
-  previous: { progress: string; plan: string } | null,
-  drafted: { progress: string; plan: string } | undefined,
+  row: RowCells,
+  previous: RowCells | null,
+  drafted: RowCells | undefined,
 ): AffairChangeSource | undefined {
   if (previous && sameRow(row, previous)) return undefined
   if (!drafted) return 'you'
@@ -250,12 +270,16 @@ export function summarizeAffairs(diaries: AffairDiaryInput[]): DiaryAffairsSumma
       const version: AffairVersion = {
         date: diary.date,
         path: diary.path,
+        goal: row.goal,
         progress: row.progress,
         plan: row.plan,
         appeared,
         progressChanged: !before || plainText(before.progress) !== plainText(row.progress),
         planChanged: !before || plainText(before.plan) !== plainText(row.plan),
-        previous: before ? { progress: before.progress, plan: before.plan } : null,
+        goalChanged: !before || plainText(before.goal) !== plainText(row.goal),
+        previous: before
+          ? { goal: before.goal, progress: before.progress, plan: before.plan }
+          : null,
       }
       if (draftRows) {
         const drafted = draftRows.get(key)
@@ -465,6 +489,8 @@ export interface AffairEdit {
   name: string
   progress: string
   plan: string
+  /** Set to write the 目标 cell; new tables then get a 目标 column (project journal). */
+  goal?: string
 }
 
 export interface AffairWrite {
@@ -474,6 +500,21 @@ export interface AffairWrite {
   after: string
   /** 1-based line of the row after writing. */
   line: number
+}
+
+/** Header, separator and first row of a new item table; a journal's tables carry 目标. */
+function newTable(edit: AffairEdit): { header: string; separator: string; row: string } {
+  return edit.goal !== undefined
+    ? {
+        header: '| 事项 | 目标 | 进展 | 计划 |',
+        separator: '| --- | --- | --- | --- |',
+        row: `| ${cellText(edit.name)} | ${cellText(edit.goal)} | ${cellText(edit.progress)} | ${cellText(edit.plan)} |`,
+      }
+    : {
+        header: '| 事项 | 进展记录 | 计划 |',
+        separator: '| --- | --- | --- |',
+        row: `| ${cellText(edit.name)} | ${cellText(edit.progress)} | ${cellText(edit.plan)} |`,
+      }
 }
 
 /**
@@ -493,13 +534,23 @@ export function writeAffair(content: string, edit: AffairEdit): AffairWrite {
         const cells = splitCells(lines[index])
         if (isSeparator(cells) || affairKey(table.group, cells[table.nameColumn] ?? '') !== key)
           continue
-        const width = Math.max(cells.length, table.progressColumn + 1, table.planColumn + 1)
+        const width = Math.max(
+          cells.length,
+          table.progressColumn + 1,
+          table.planColumn + 1,
+          table.goalColumn + 1,
+        )
         const next = Array.from({ length: width }, (_, i) => cells[i] ?? '')
         next[table.progressColumn] = cellText(edit.progress)
         next[table.planColumn] = cellText(edit.plan)
+        const written = [table.progressColumn, table.planColumn]
+        if (edit.goal !== undefined && table.goalColumn > 0) {
+          next[table.goalColumn] = cellText(edit.goal)
+          written.push(table.goalColumn)
+        }
         const before = lines[index]
         const escape = (cell: string, i: number): string =>
-          i === table.progressColumn || i === table.planColumn ? cell : cell.replace(/\|/g, '\\|')
+          written.includes(i) ? cell : cell.replace(/\|/g, '\\|')
         lines[index] = `| ${next.map(escape).join(' | ')} |`
         return { content: lines.join('\n'), before, after: lines[index], line: index + 1 }
       }
@@ -511,20 +562,16 @@ export function writeAffair(content: string, edit: AffairEdit): AffairWrite {
       next[table.nameColumn] = cellText(edit.name)
       next[table.progressColumn] = cellText(edit.progress)
       next[table.planColumn] = cellText(edit.plan)
+      if (edit.goal !== undefined && table.goalColumn > 0)
+        next[table.goalColumn] = cellText(edit.goal)
       const row = `| ${next.join(' | ')} |`
       lines.splice(table.last + 1, 0, row)
       return { content: lines.join('\n'), before: null, after: row, line: table.last + 2 }
     }
     let end = range[1]
     while (end > range[0] + 1 && !lines[end - 1].trim()) end--
-    const row = `| ${cellText(edit.name)} | ${cellText(edit.progress)} | ${cellText(edit.plan)} |`
-    const block = [
-      '',
-      ...(edit.group ? [`### ${edit.group}`, ''] : []),
-      '| 事项 | 进展记录 | 计划 |',
-      '| --- | --- | --- |',
-      row,
-    ]
+    const { header, separator, row } = newTable(edit)
+    const block = ['', ...(edit.group ? [`### ${edit.group}`, ''] : []), header, separator, row]
     lines.splice(end, 0, ...block, ...(end < lines.length ? [''] : []))
     return {
       content: lines.join('\n'),
@@ -534,13 +581,13 @@ export function writeAffair(content: string, edit: AffairEdit): AffairWrite {
     }
   }
   const head = content.replace(/\s+$/, '')
-  const row = `| ${cellText(edit.name)} | ${cellText(edit.progress)} | ${cellText(edit.plan)} |`
+  const { header, separator, row } = newTable(edit)
   const block = [
     `## ${AFFAIRS_SECTION}`,
     '',
     ...(edit.group ? [`### ${edit.group}`, ''] : []),
-    '| 事项 | 进展记录 | 计划 |',
-    '| --- | --- | --- |',
+    header,
+    separator,
     row,
   ]
   const prefix = head ? head.split('\n').length + 1 : 0
