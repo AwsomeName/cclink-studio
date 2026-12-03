@@ -1,3 +1,4 @@
+import type { ScheduledTaskRun } from '@shared/scheduled-task/scheduled-task-types'
 import type {
   ScheduledTaskSchedule,
   ScheduledTaskSnapshot,
@@ -40,6 +41,8 @@ export function describeSchedule(schedule: ScheduledTaskSchedule): string {
     }).format(schedule.runAt)
   }
   if (schedule.kind === 'daily') return `每天 ${schedule.time}`
+  if (schedule.kind === 'monthly') return `每月最后一天 ${schedule.time}`
+  if (schedule.kind === 'yearly') return `每年 12 月 31 日 ${schedule.time}`
   if (schedule.kind === 'weekdays') return `工作日 ${schedule.time}`
   const labels = ['日', '一', '二', '三', '四', '五', '六']
   return `每周${schedule.weekdays.map((day) => labels[day]).join('、')} ${schedule.time}`
@@ -53,4 +56,18 @@ export function formatNextRun(nextRunAt: number | null): string {
     hour: '2-digit',
     minute: '2-digit',
   }).format(nextRunAt)
+}
+
+export function formatRunStatus(status: ScheduledTaskRun['status']): string {
+  const labels: Record<ScheduledTaskRun['status'], string> = {
+    queued: '排队中',
+    running: '运行中',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+    interrupted: '已中断',
+    missed: '已错过',
+    skipped: '已跳过',
+  }
+  return labels[status]
 }

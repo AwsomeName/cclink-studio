@@ -1,4 +1,5 @@
 import { defineIpcCall } from './contract'
+import type { AltiumPreview, AltiumRenderOptions } from '../altium-preview'
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
 
 export interface FsDirEntry {
@@ -164,6 +165,7 @@ export interface FsTrashMarkdownDocumentResult {
 }
 
 export type FsRenderResult =
+  | AltiumPreview
   | {
       kind: 'image'
       content: string
@@ -201,6 +203,14 @@ export type FsRenderResult =
       path: string
     }
   | {
+      kind: 'spreadsheet-preview'
+      sheets: FsSpreadsheetSheet[]
+      sheetsTruncated: boolean
+      warning?: string
+      fileName: string
+      path: string
+    }
+  | {
       kind: 'unsupported'
       reason: string
       fileName: string
@@ -223,6 +233,28 @@ export type FsOfficePreviewBlock =
       title: string
       lines: string[]
     }
+
+/** xlsx 只读数据视图中的一个工作表；行列从 A1 开始致密排列。 */
+export interface FsSpreadsheetSheet {
+  name: string
+  hidden: boolean
+  rows: FsSpreadsheetCell[][]
+  /** 0 起始的合并区域，已裁剪到预览范围内。 */
+  merges: FsSpreadsheetMerge[]
+  totalRows: number
+  totalColumns: number
+  truncated: boolean
+  error?: string
+}
+
+export type FsSpreadsheetCell = { text: string; numeric?: boolean } | null
+
+export interface FsSpreadsheetMerge {
+  row: number
+  column: number
+  rowSpan: number
+  columnSpan: number
+}
 
 export interface FsExtractZipResult {
   targetDir: string
@@ -294,7 +326,7 @@ export interface FsApiContract {
   listPendingFileRelocations: (workspacePath: string) => Promise<FsFileRelocationJournalEntry[]>
   readFile: (filePath: string) => Promise<FsReadResult>
   readTextDocument: (filePath: string) => Promise<FsTextDocumentSnapshot>
-  renderFile: (filePath: string) => Promise<FsRenderResult>
+  renderFile: (filePath: string, options?: AltiumRenderOptions) => Promise<FsRenderResult>
   writeFile: (filePath: string, content: string) => Promise<void>
   createFile: (filePath: string) => Promise<void>
   saveTextDocument: (input: FsSaveTextDocumentInput) => Promise<FsSaveTextDocumentResult>
@@ -336,7 +368,7 @@ export const fsIpc = {
   ),
   readFile: defineIpcCall<[string], FsReadResult>('fs:readFile'),
   readTextDocument: defineIpcCall<[string], FsTextDocumentSnapshot>('fs:readTextDocument'),
-  renderFile: defineIpcCall<[string], FsRenderResult>('fs:renderFile'),
+  renderFile: defineIpcCall<[string, AltiumRenderOptions?], FsRenderResult>('fs:renderFile'),
   writeFile: defineIpcCall<[string, string], void>('fs:writeFile'),
   createFile: defineIpcCall<[string], void>('fs:createFile'),
   saveTextDocument: defineIpcCall<[FsSaveTextDocumentInput], FsSaveTextDocumentResult>(

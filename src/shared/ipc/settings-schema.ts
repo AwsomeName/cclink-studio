@@ -3,6 +3,7 @@ import type { AppSettings } from '../settings-constants'
 import {
   APP_ZOOM_LEVEL_MAX,
   APP_ZOOM_LEVEL_MIN,
+  CLOCK_TIME_ZONES,
   PERMISSION_MODES,
   SUPPORTED_AGENT_PROVIDERS,
 } from '../settings-constants'
@@ -36,8 +37,8 @@ const settingsUpdateSchema = z
       .string()
       .max(64)
       .regex(/^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/),
-    codexAcpPath: pathString,
     defaultZoomMode: z.enum(['fit', 'manual']),
+    browserAddressBarAutoHide: z.boolean(),
     defaultDeviceMode: z.enum(['desktop', 'mobile']),
     provider: z.enum(SUPPORTED_AGENT_PROVIDERS),
     apiFormat: z.literal('anthropic'),
@@ -51,11 +52,17 @@ const settingsUpdateSchema = z
     editorFontSize: z.number().finite().min(6).max(96),
     editorTabSize: z.number().finite().int().min(1).max(16),
     editorWordWrap: z.boolean(),
+    markdownAutoSave: z.boolean(),
     editorLineNumbers: z.boolean(),
+    clockTimeZone: z.enum(CLOCK_TIME_ZONES),
     appZoomLevel: z.number().finite().min(APP_ZOOM_LEVEL_MIN).max(APP_ZOOM_LEVEL_MAX),
     recentWorkspacePaths: z.array(pathString).max(100),
+    startupWorkspaceTarget: z.enum(['resume', 'default', 'unfiled']),
     gitBackupUsername: z.string().max(256),
     showHiddenFiles: z.boolean(),
+    networkProxyMode: z.enum(['system', 'manual', 'direct', 'core']),
+    networkProxyUrl: z.string().trim().max(512),
+    networkProxyBypass: z.string().max(4096),
     keybindingOverrides: z
       .array(
         z
@@ -119,6 +126,36 @@ export function parseSettingsSecretValue(value: unknown): string {
   return settingsSecretValueSchema.parse(value)
 }
 
+export function parseClaudeConnectionInput(value: unknown) {
+  return z
+    .object({
+      provider: settingsUpdateSchema.shape.provider.unwrap(),
+      apiBaseUrl: z
+        .string()
+        .trim()
+        .min(1)
+        .max(2048)
+        .refine((value) => {
+          try {
+            const url = new URL(value)
+            return (
+              ['http:', 'https:'].includes(url.protocol) &&
+              !url.username &&
+              !url.password &&
+              !url.search &&
+              !url.hash
+            )
+          } catch {
+            return false
+          }
+        }, '请输入不含凭证、查询参数和片段的 HTTP(S) API 地址'),
+      modelName: z.string().trim().min(1).max(256),
+      apiKey: z.string().trim().min(1).max(8192).optional(),
+    })
+    .strict()
+    .parse(value)
+}
+
 export function parseSettingsKey(value: unknown): keyof AppSettings {
   return settingsKeySchema.parse(value)
 }
@@ -127,6 +164,10 @@ export function parseClaudeRuntimeSelection(value: unknown) {
   return claudeRuntimeSelectionSchema.parse(value)
 }
 
-export function parseCodexAcpPath(value: unknown): string {
-  return pathString.parse(value)
+export function parseProxyCoreSubscriptionInput(value: unknown): string {
+  return z.string().trim().min(1).max(4096).parse(value)
+}
+
+export function parseProxyCoreNodeName(value: unknown): string {
+  return z.string().min(1).max(512).parse(value)
 }

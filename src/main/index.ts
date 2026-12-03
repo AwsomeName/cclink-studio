@@ -20,6 +20,7 @@ import {
 } from './browser/browser-http-auth-child'
 import { parseTerminalBrowserOpenUrl } from './terminal/terminal-browser-launcher'
 import { installMainDiagnosticCapture } from './diagnostics/main-diagnostic-log'
+import { networkProxyController } from './network/network-proxy'
 
 installMainDiagnosticCapture()
 
@@ -72,6 +73,7 @@ function startMainApplication(): void {
   if (!ensureSingleInstance(app)) return
   configureAppCommandLine(app)
   registerProcessErrorHandlers()
+  networkProxyController.installSessionTracking(app)
 
   const runtime = createRuntimeState(!app.isPackaged)
   const windowOptions = {

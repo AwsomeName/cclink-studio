@@ -1,4 +1,3 @@
-import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import {
   useUIStore,
   useTabStore,
@@ -61,6 +60,9 @@ import {
   getBrowserUrlLabel,
 } from './browser-sidebar-view-model'
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
+import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
+import { LongtermSidebar } from '../../features/work-task/Longterm'
+import { OwnerTreeSidebar } from '../../features/owner/owner-tree'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
@@ -71,6 +73,7 @@ import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
 import { RemoteFileTree } from '../../features/cclink-remote/RemoteFileTree'
 import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
 import { PromotionalVideoSidebar } from '../../features/media-production/PromotionalVideoSidebar'
+import { DiaryFileShortcuts } from '../../features/workspace-open/DiaryFileShortcuts'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 
 function getProjectName(path: string): string {
@@ -89,6 +92,8 @@ function getSidebarTitle(
   workspacePath: string | null,
 ): string {
   switch (activePanel) {
+    case 'workspace-home':
+      return '工作台'
     case 'projects':
       return '项目'
     case 'browser':
@@ -117,6 +122,12 @@ function getSidebarTitle(
       return '角色'
     case 'scheduled-tasks':
       return '定时任务'
+    case 'short-work':
+      return '短工作'
+    case 'longterm':
+      return '长期任务'
+    case 'owner':
+      return 'Owner 事务'
     case 'files':
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':
@@ -195,6 +206,26 @@ export function Sidebar(): React.ReactElement {
     openTab(createArticlePublishingDraftTab(activeWorkspaceRef))
   }, [activeWorkspaceRef, openTab])
 
+  if (activePanel === 'workspace-home') return <></>
+  // 短工作面板自带标题栏和按钮（新建、刷新、折叠、筛选）。
+  if (activePanel === 'short-work')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <ShortWorkSidebar workspaceRef={activeWorkspaceRef} />
+      </div>
+    )
+  if (activePanel === 'owner')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <OwnerTreeSidebar />
+      </div>
+    )
+  if (activePanel === 'longterm')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <LongtermSidebar workspaceRef={activeWorkspaceRef} />
+      </div>
+    )
   return (
     <div
       className="sidebar"
@@ -281,11 +312,7 @@ export function Sidebar(): React.ReactElement {
       )}
 
       <div className="sidebar-content">
-        {activePanel === 'company-workspace' ? (
-          <CompanySidebar />
-        ) : (
-          <ProjectSidebarContent activePanel={activePanel} />
-        )}
+        <ProjectSidebarContent activePanel={activePanel} />
       </div>
     </div>
   )
@@ -328,7 +355,10 @@ function ProjectSidebarContent({
       return false
     }
   }
-  const projectTabs = tabs.filter((tab) => tab.type !== 'settings' && tab.type !== 'agent-role')
+  const projectTabs = tabs.filter(
+    (tab) =>
+      (tab.type !== 'settings' || tab.settingsSection === 'workspace') && tab.type !== 'agent-role',
+  )
   const sessionGroups = getWorkspaceConversationGroups(
     conversationOrder,
     conversations,
@@ -557,6 +587,7 @@ function BrowserManagementView(): React.ReactElement {
     void openDefaultBrowserTab(activeWorkspaceRef, {
       initialUrl: bookmark.url,
       title: bookmark.title,
+      reuseSiteLogin: true,
     })
   }
 
@@ -569,6 +600,7 @@ function BrowserManagementView(): React.ReactElement {
     void openDefaultBrowserTab(activeWorkspaceRef, {
       initialUrl: entry.url,
       title: entry.title?.trim() || '浏览器',
+      reuseSiteLogin: true,
     })
   }
 
@@ -828,6 +860,7 @@ function FilesSidebarView({
 
   return (
     <div className="sidebar-section project-files-section">
+      {workspacePath && <DiaryFileShortcuts />}
       {workspacePath ? <FileTree /> : <div className="project-panel-empty">尚未打开工作空间</div>}
     </div>
   )

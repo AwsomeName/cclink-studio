@@ -13,6 +13,21 @@ export function registerScheduledTaskIpc(
   mainWindow?: BrowserWindow,
 ): void {
   registerTrustedIpcContract(
+    scheduledTasksIpc.exportBundle,
+    trustedRendererGuard,
+    (_event, path, ids) => service.exportBundle(path, ids),
+  )
+  registerTrustedIpcContract(
+    scheduledTasksIpc.importBundle,
+    trustedRendererGuard,
+    (_event, path, bundle) => service.importBundle(path, bundle),
+  )
+  registerTrustedIpcContract(
+    scheduledTasksIpc.inspect,
+    trustedRendererGuard,
+    (_event, workspacePath) => service.inspect(workspacePath),
+  )
+  registerTrustedIpcContract(
     scheduledTasksIpc.list,
     trustedRendererGuard,
     (_event, workspacePath) => service.list(workspacePath),
@@ -41,6 +56,11 @@ export function registerScheduledTaskIpc(
     scheduledTasksIpc.listRuns,
     trustedRendererGuard,
     (_event, workspacePath, taskId) => service.listRuns(workspacePath, taskId),
+  )
+  registerTrustedIpcContract(
+    scheduledTasksIpc.readDrafts,
+    trustedRendererGuard,
+    (_event, workspacePath, paths) => service.readDrafts(workspacePath, paths),
   )
   registerTrustedIpcContract(scheduledTasksIpc.getRuntimeStatus, trustedRendererGuard, () =>
     service.getRuntimeStatus(),

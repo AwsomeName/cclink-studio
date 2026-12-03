@@ -1,5 +1,17 @@
+import type { EditorSessionState } from '../../shared/ipc/editor'
+import { blankSelfReportedLines } from '../../shared/personal-mind'
+import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { AgentRuntimeEvent } from '../agent-core/runtime/agent-runtime'
 import type { AgentBridge } from '../agent/agent-bridge'
@@ -7,7 +19,16 @@ import type {
   ScheduledTaskArtifact,
   ScheduledTaskDefinition,
 } from '../../shared/scheduled-task/scheduled-task-types'
-import { renderScheduledTaskFileName } from '../../shared/scheduled-task/scheduled-task-file-name'
+import {
+  renderScheduledTaskFileName,
+  renderScheduledTaskDirectory,
+} from '../../shared/scheduled-task/scheduled-task-file-name'
+
+import {
+  blankDiaryTemplate,
+  diaryDateParts,
+  diaryDayLocation,
+} from '../../shared/personal-diary-source'
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 const RUN_TIMEOUT_MS = 10 * 60 * 1000
@@ -21,10 +42,25 @@ export interface ScheduledTaskAgentRunInput {
 
 export interface ScheduledTaskAgentRunResult {
   artifact: ScheduledTaskArtifact
+  /** The Markdown written, kept so later edits can be told apart from the draft. */
+  draft?: string
   generationError?: string
 }
 
 class ScheduledTaskCancelledError extends Error {}
+
+/** Nothing was generated on purpose (e.g. today's diary already exists); not a failure. */
+export class ScheduledTaskSkippedError extends Error {}
+
+export interface ScheduledTaskAgentRunnerOptions {
+  /** Daily diary drafts sync first so two devices never generate two drafts for one day. */
+  beforeDiaryDraft?: (workspaceRoot: string, folder: string) => Promise<string[] | void>
+  /**
+   * Whether the open editor holds unsaved edits for a file. A draft only replaces today's untouched
+   * blank template, and the user may have started typing into it before autosave reached disk.
+   */
+  editorSessionState?: (filePath: string) => Promise<EditorSessionState>
+}
 
 export interface ScheduledTaskRunExecutor {
   run(input: ScheduledTaskAgentRunInput): Promise<ScheduledTaskAgentRunResult>
@@ -42,7 +78,10 @@ interface ActiveAgentRun {
 export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
   private readonly active = new Map<string, ActiveAgentRun>()
 
-  constructor(private readonly agentBridge: AgentBridge) {}
+  constructor(
+    private readonly agentBridge: AgentBridge,
+    private readonly options: ScheduledTaskAgentRunnerOptions = {},
+  ) {}
 
   async run(input: ScheduledTaskAgentRunInput): Promise<ScheduledTaskAgentRunResult> {
     const active: ActiveAgentRun = {
@@ -69,17 +108,72 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
     const { definition } = input
     const workspaceRoot = await realpath(definition.workspaceRef.path)
     const readRoots = await resolveReadRoots(definition, workspaceRoot)
-    const output = await resolveOutput(
-      definition,
-      workspaceRoot,
-      input.scheduledFor ?? Date.now(),
-      input.runId,
-    )
-    await assertOutputDoesNotExist(output.absolutePath)
+    const occurrenceAt = input.scheduledFor ?? Date.now()
+    const output = await resolveOutput(definition, workspaceRoot, occurrenceAt, input.runId)
+    const dayParts = diaryDateParts(definition.schedule.timezone, new Date(occurrenceAt))
+    const day = diaryDayLocation(dayParts)
+    const blank = blankDiaryTemplate(dayParts)
+    const diaryOutput =
+      definition.schedule.kind === 'daily' &&
+      ['{monthDay}_{weekday}.md', '{monthDay}-{weekday}.md'].includes(
+        definition.outputPolicy.fileNameTemplate,
+      ) &&
+      ('/' + dirname(output.relativePath)).endsWith('/' + day.folder)
+    // Today's file may be the untouched blank template that 今天 created while AI could not draft:
+    // the draft fills that file. Anything the user typed keeps the day as theirs (skipped).
+    let blankTarget: string | null = null
+    const isUntouchedBlank = async (name: string): Promise<boolean> =>
+      (await readFile(resolve(output.canonicalDirectory, name), 'utf-8').catch(() => null)) ===
+      blank
+    const checkDiaryCollision = async (): Promise<void> => {
+      if (!diaryOutput) return
+      const matches = (await readdir(output.canonicalDirectory).catch(() => [] as string[])).filter(
+        day.matchesName,
+      )
+      blankTarget = null
+      if (matches.length === 1 && (await isUntouchedBlank(matches[0]))) {
+        const candidate = resolve(output.canonicalDirectory, matches[0])
+        const session = this.options.editorSessionState
+          ? await this.options.editorSessionState(candidate).catch(() => null)
+          : { open: false, dirty: false, conflict: false }
+        // Unknown counts as editing: a blank day is better than a draft over the user's typing.
+        if (!session || session.dirty || session.conflict)
+          throw new ScheduledTaskSkippedError(
+            '用户正在编辑当天日记：' + matches[0] + '，未用草稿替换',
+          )
+        blankTarget = candidate
+        return
+      }
+      if (matches.length)
+        throw new ScheduledTaskSkippedError(
+          '当天已有日记：' + matches.join('、') + '，未生成新草稿',
+        )
+    }
+    if (diaryOutput && this.options.beforeDiaryDraft) {
+      const before = await readdir(output.canonicalDirectory).catch(() => [] as string[])
+      const remote = await this.options
+        .beforeDiaryDraft(workspaceRoot, dirname(output.relativePath))
+        .catch((error) => console.warn('[ScheduledTask] 起草前同步未完成，继续本机生成:', error))
+      if (remote?.some(day.matchesName))
+        throw new ScheduledTaskSkippedError('其他设备已有当日日记，等待同步取回')
+      const after = (await readdir(output.canonicalDirectory).catch(() => [] as string[])).filter(
+        day.matchesName,
+      )
+      if (after.some((name) => !before.includes(name)))
+        throw new ScheduledTaskSkippedError(
+          '远端已有当天日记（' + after.join('、') + '），已同步到本机，未重复生成',
+        )
+    }
+    await checkDiaryCollision()
+    if (!blankTarget)
+      await assertOutputDoesNotExist(
+        output.absolutePath,
+        definition.outputPolicy.directory.startsWith('{planRoot}/'),
+      )
     assertNotCancelled(active)
 
     let generationError: string | undefined
-    const markdown = await new Promise<string>((resolvePromise, rejectPromise) => {
+    const generated = await new Promise<string>((resolvePromise, rejectPromise) => {
       let settled = false
       const settle = (callback: () => void): void => {
         if (settled) return
@@ -104,7 +198,8 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
           const result = extractAgentResult(event)
           settle(() =>
             result
-              ? resolvePromise(normalizeMarkdown(result))
+              ? // 心情 / 精力 are only ever written by the user (心理 page).
+                resolvePromise(blankSelfReportedLines(normalizeMarkdown(result)))
               : rejectPromise(new Error('Agent 未返回可写入的 Markdown')),
           )
         } else if (event.type === 'error') {
@@ -149,6 +244,10 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
         )
       })
 
+    const markdown =
+      definition.outputPolicy.directory.startsWith('{planRoot}/') && !generationError
+        ? generated.trimEnd() + '\n\n*起草来源：AI 生成*\n'
+        : generated
     const bytes = Buffer.byteLength(markdown, 'utf-8')
     if (bytes === 0 || bytes > MAX_OUTPUT_BYTES) {
       throw new Error('Agent 生成的 Markdown 为空或超过 2 MiB')
@@ -157,18 +256,36 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
     if (currentOutputDirectory !== output.canonicalDirectory) {
       throw new Error('输出目录在运行期间发生变化，已拒绝写入')
     }
+    await checkDiaryCollision()
     assertNotCancelled(active)
-    await writeFile(output.absolutePath, markdown, {
-      encoding: 'utf-8',
-      flag: 'wx',
-      mode: 0o600,
-    })
-    const persisted = await readFile(output.absolutePath, 'utf-8')
+    const target: string = blankTarget ?? output.absolutePath
+    try {
+      if (blankTarget) {
+        // Replace the blank template atomically; it was re-checked as untouched just above.
+        const temporary = `${blankTarget}.${input.runId}.tmp`
+        await writeFile(temporary, markdown, { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
+        await rename(temporary, blankTarget)
+      } else
+        await writeFile(output.absolutePath, markdown, {
+          encoding: 'utf-8',
+          flag: 'wx',
+          mode: 0o600,
+        })
+    } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException).code === 'EEXIST' &&
+        definition.outputPolicy.directory.startsWith('{planRoot}/')
+      )
+        throw new ScheduledTaskSkippedError('本期计划已存在，保留原文')
+      throw error
+    }
+    const persisted = await readFile(target, 'utf-8')
     if (persisted !== markdown) throw new Error('Markdown 写后校验失败')
     return {
       ...(generationError === undefined ? {} : { generationError }),
+      draft: persisted,
       artifact: {
-        relativePath: output.relativePath,
+        relativePath: relative(workspaceRoot, target).replaceAll('\\', '/'),
         bytes,
         sha256: createHash('sha256').update(persisted).digest('hex'),
       },
@@ -212,8 +329,32 @@ async function resolveOutput(
   occurrenceAt: number,
   runId: string,
 ): Promise<{ absolutePath: string; relativePath: string; canonicalDirectory: string }> {
-  const outputDirectory = resolve(workspaceRoot, definition.outputPolicy.directory)
-  await mkdir(outputDirectory, { recursive: true })
+  const template = definition.outputPolicy.directory
+  let planDirectory = ''
+  if (template.startsWith('{planRoot}/')) {
+    const config = await readWorkspaceSettings(workspaceRoot)
+    if (config.status === 'invalid' || config.status === 'unavailable')
+      throw Error(config.error ?? '无法读取计划目录')
+    planDirectory = config.settings.diary?.planDirectory ?? '计划'
+  }
+  const outputDirectory = resolve(
+    workspaceRoot,
+    renderScheduledTaskDirectory(template, occurrenceAt, definition.schedule.timezone).replace(
+      /^\{planRoot\}\//,
+      () => planDirectory + '/',
+    ),
+  )
+  if (!isPathWithin(workspaceRoot, outputDirectory)) throw new Error('输出目录逃逸出工作空间')
+  let cursor = workspaceRoot
+  for (const part of relative(workspaceRoot, outputDirectory).split(/[\\/]/).filter(Boolean)) {
+    cursor = resolve(cursor, part)
+    await mkdir(cursor).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
+    const info = await lstat(cursor)
+    if (!info.isDirectory() || info.isSymbolicLink() || (await realpath(cursor)) !== cursor)
+      throw new Error('输出目录包含符号链接或不可用')
+  }
   const canonicalDirectory = await realpath(outputDirectory)
   if (!isPathWithin(workspaceRoot, canonicalDirectory)) {
     throw new Error('输出目录逃逸出工作空间')
@@ -236,9 +377,10 @@ async function resolveOutput(
   }
 }
 
-async function assertOutputDoesNotExist(filePath: string): Promise<void> {
+async function assertOutputDoesNotExist(filePath: string, plan: boolean): Promise<void> {
   try {
     await stat(filePath)
+    if (plan) throw new ScheduledTaskSkippedError('本期计划已存在，保留原文')
     throw new Error('输出文件已存在；create-only 任务不会覆盖它')
   } catch (error) {
     if (isMissingFileError(error)) return
@@ -265,6 +407,7 @@ function buildScheduledPrompt(
         ]
       : []),
     '只可使用 editor_read 和 editor_list 读取资料。',
+    '「心情」「精力」两行只由用户本人填写：不要生成或改写，保留为空。',
     '禁止使用 Terminal、Browser、Android、Git、数据源、网络、删除、追加或任何外部动作。',
     '不要调用写入工具。最终回答必须只包含完整 Markdown 正文，不要解释，不要使用代码围栏。',
   ].join('\n')

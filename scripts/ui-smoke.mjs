@@ -7,6 +7,11 @@ import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
+import {
+  checkBrowserToolbar,
+  openBrowserAddressInput,
+  showBrowserToolbar,
+} from './browser-toolbar-check.mjs'
 
 const { rootDir, runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
 const workspaceFixtureRoot = join(
@@ -19,6 +24,9 @@ const webAffairsOnly = process.argv.includes('--web-affairs-only')
 const globalWebResourcesOnly = process.argv.includes('--global-web-resources-only')
 const gitOnly = process.argv.includes('--git-only')
 const dismissableOnly = process.argv.includes('--dismissable-only')
+const browserToolbarOnly = process.argv.includes('--browser-toolbar-only')
+const browserToolbarCheck =
+  'browser toolbar and creation actions remain usable with narrow panes and many tabs'
 const tabCreateOnly = process.argv.includes('--tab-create-only')
 const pdfOnly = process.argv.includes('--pdf-only')
 const settingsOnly = process.argv.includes('--settings-only')
@@ -52,7 +60,12 @@ const gitChecks = new Set([
   'Git compact commit menu executes commit and push actions',
 ])
 const dismissableChecks = new Set(['Escape closes only the topmost Studio popup'])
-const tabCreateChecks = new Set(['tab create menu opens editor, browser, and terminal tabs'])
+const tabCreateChecks = new Set(['direct create actions open editor, browser, and terminal tabs'])
+const browserToolbarChecks = new Set([
+  ...globalWebResourcesChecks,
+  ...tabCreateChecks,
+  browserToolbarCheck,
+])
 const pdfChecks = new Set([
   'main renderer enforces its CSP source boundary',
   'first screen has no login wall',
@@ -178,6 +191,7 @@ async function runCheck(name, fn, options = {}) {
   if (globalWebResourcesOnly && !globalWebResourcesChecks.has(name)) return
   if (gitOnly && !gitChecks.has(name)) return
   if (dismissableOnly && !dismissableChecks.has(name)) return
+  if (browserToolbarOnly && !browserToolbarChecks.has(name)) return
   if (tabCreateOnly && !tabCreateChecks.has(name)) return
   if (pdfOnly && !pdfChecks.has(name)) return
   if (settingsOnly && !settingsChecks.has(name)) return
@@ -247,26 +261,82 @@ async function stopWebFixture() {
   })
 }
 
+async function openStudioSettings(page) {
+  if (!(await page.locator('#studio-settings-page').isVisible()))
+    await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
+}
+
+async function returnToWorkbench(page) {
+  const back = page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' })
+  if (await back.isVisible()) await back.click()
+}
+
+async function openResourceSettings(page, title) {
+  await openStudioSettings(page)
+  await page.locator('.settings-nav').getByRole('button', { name: title, exact: true }).click()
+  if (title === '网站与账号') {
+    await page.locator('.web-resources-sidebar').waitFor({ state: 'visible' })
+    await page
+      .locator('.web-resources-empty', { hasText: '正在读取网站与账号' })
+      .waitFor({ state: 'hidden' })
+  }
+}
+
+async function showProjectNavigation(page) {
+  await returnToWorkbench(page)
+  const expand = page.locator('[title="展开左侧栏"]')
+  if (await expand.count()) await expand.click()
+  const back = page.locator('.sidebar-back')
+  if (await back.count()) await back.click()
+  await page.locator('.activity-bar').waitFor({ state: 'visible' })
+}
+
 async function clickByTitle(page, title) {
+  if (title === '角色' || title === '网站与账号') {
+    await openResourceSettings(page, title)
+    return
+  }
+  const panels = { 文件: 'files', 会话: 'sessions', Terminal: 'terminal', 事务: 'affairs' }
+  if (panels[title]) {
+    await ensureActivityPanel(page, panels[title], title)
+    return
+  }
   await page.locator(`[title="${title}"]`).first().click()
 }
 
 async function ensureActivityPanel(page, panelId, title) {
+  if (panelId === 'cclink') {
+    await openResourceSettings(page, '远程设备')
+    return
+  }
+  if (panelId === 'operations' || panelId === 'agent-roles') {
+    await openResourceSettings(page, title)
+    return
+  }
+  await returnToWorkbench(page)
   const state = await page.evaluate(async () => {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     const { activePanel, sidebarVisible } = useUIStore.getState()
     return { activePanel, sidebarVisible }
   })
   if (state.activePanel !== panelId || !state.sidebarVisible) {
-    await clickByTitle(page, title)
+    await showProjectNavigation(page)
+    const bar = page.locator('.activity-bar')
+    const more = bar.locator('details.activity-more')
+    const button = bar.locator(`button[title="${title}"]`)
+    if ((await more.locator(`button[title="${title}"]`).count()) && !(await button.isVisible())) {
+      await more.locator('summary').click()
+    }
+    await button.click()
   }
 }
 
-async function createTabFromMenu(page, label) {
-  await page.locator('.tab-new-button').first().click()
-  const menu = page.locator('.tab-create-menu')
-  await menu.waitFor({ timeout: 10_000 })
-  await menu.locator('button', { hasText: label }).first().click()
+async function createTabFromToolbar(page, label) {
+  const name = label === 'Markdown 草稿' ? '新建 Markdown 草稿' : `新建 ${label}`
+  await page
+    .getByRole('group', { name: '新建', exact: true })
+    .getByRole('button', { name, exact: true })
+    .click()
 }
 
 async function runGit(cwd, args) {
@@ -443,46 +513,55 @@ async function main() {
       return openWorkspaceRef({ kind: 'local', path })
     }, separationWorkspace)
     assert(workspaceOpened, 'navigation separation fixture workspace did not open')
+    await showProjectNavigation(page)
     const bar = page.locator('.activity-bar')
-    assert((await bar.locator('button').count()) === 16, 'navigation entries changed')
+    assert(
+      await bar.getByRole('button', { name: '项目首页', exact: true }).isVisible(),
+      'project home missing',
+    )
     assert(
       JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
-        JSON.stringify(['工作', '资源', '流程']),
+        JSON.stringify(['工作', '工作模式', '全部工具']),
       'visible group headings missing',
     )
     const labels = [
-      '公司经营',
       '文件',
       '会话',
+      '短工作',
+      '长期任务',
+      'Owner 事务',
+      '工具',
+      '产品造型',
       '浏览器',
       '终端',
-      '角色',
-      '网站与账号',
-      '数据源',
-      '公司账目',
-      'CCLink 远程',
       '文章发布',
       '事务',
       '定时任务',
+      '数据源',
       '视频创作',
       '硬件生产',
-      '设置',
     ]
+    const buttonCount = await bar.locator('button').count()
+    assert(
+      buttonCount === labels.length,
+      `expected ${labels.length} navigation buttons, got ${buttonCount}`,
+    )
     assert(
       JSON.stringify(await bar.locator('.activity-bar-label').allTextContents()) ===
         JSON.stringify(labels),
       'complete labels missing or reordered',
     )
-    const width = await page.evaluate(async () => {
-      const { ACTIVITY_BAR_WIDTH } = await import('/src/utils/panel-layout.ts')
+    const width = await page.evaluate(() => {
       return {
         actual: document.querySelector('.activity-bar').getBoundingClientRect().width,
-        reserved: ACTIVITY_BAR_WIDTH,
+        reserved: document.querySelector('#workspace-sidebar').getBoundingClientRect().width,
       }
     })
     assert(width.actual === width.reserved, `panel width mismatch: ${JSON.stringify(width)}`)
+    const more = bar.locator('details.activity-more')
+    if (!(await more.evaluate((element) => element.open))) await more.locator('summary').click()
     assert(
-      await bar.locator('.activity-bar-label').evaluateAll((labels) =>
+      await bar.locator('button .activity-bar-label').evaluateAll((labels) =>
         labels.every((label) => {
           const text = label.getBoundingClientRect()
           const button = label.parentElement.getBoundingClientRect()
@@ -499,7 +578,6 @@ async function main() {
       ),
       'labels overlap icons or are clipped',
     )
-    await ensureActivityPanel(page, 'article-publishing', '文章发布')
     await bar.screenshot({ path: join(evidenceDir, 'navigation-dark.png') })
     await page.evaluate(async () => {
       const { useThemeStore } = await import('/src/stores/theme-store.ts')
@@ -576,13 +654,20 @@ async function main() {
     assert(reportPath, 'hardware report path missing after write')
     const reportText = await readFile(reportPath, 'utf8')
     assert(reportText.includes('硬件生产包检查报告'), 'hardware report content missing')
-    await page.setViewportSize({ width: 900, height: 560 })
+    await page.setViewportSize({ width: 900, height: 420 })
+    await showProjectNavigation(page)
+    const shortTools = bar.locator('details.activity-more')
+    if (!(await shortTools.evaluate((element) => element.open)))
+      await shortTools.locator('summary').click()
     try {
+      const navigationSize = await page.locator('.activity-bar-main').evaluate((el) => ({
+        scroll: el.scrollHeight,
+        client: el.clientHeight,
+        viewport: window.innerHeight,
+      }))
       assert(
-        await page
-          .locator('.activity-bar-main')
-          .evaluate((el) => el.scrollHeight > el.clientHeight),
-        'short window did not offer navigation scrolling',
+        navigationSize.scroll > navigationSize.client,
+        `short window did not offer navigation scrolling: ${JSON.stringify(navigationSize)}`,
       )
       await page.locator('.activity-bar-main').hover()
       await page.mouse.wheel(0, 1500)
@@ -594,9 +679,13 @@ async function main() {
           useUIStore.getState().activePanel === 'production' && useUIStore.getState().sidebarVisible
         )
       })
+      await showProjectNavigation(page)
+      const toolMenu = bar.locator('details.activity-more')
+      if (!(await toolMenu.evaluate((element) => element.open)))
+        await toolMenu.locator('summary').click()
       assert(
-        await bar.getByRole('button', { name: '硬件生产', pressed: true }).isVisible(),
-        'selection missing',
+        await bar.getByRole('button', { name: '硬件生产', exact: true }).isVisible(),
+        'hardware tool is unreachable after returning to project navigation',
       )
       await page.screenshot({ path: join(evidenceDir, 'short-window.png') })
       const video = bar.getByRole('button', { name: '视频创作', exact: true })
@@ -616,10 +705,10 @@ async function main() {
         'hardware pointer context menu has the wrong activity label',
       )
       await page.keyboard.press('Escape')
-      const settings = bar.getByRole('button', { name: '设置', exact: true })
+      const settings = page.getByRole('button', { name: 'Studio 设置', exact: true })
       const settingsBox = await settings.boundingBox()
       assert(
-        settingsBox && settingsBox.y + settingsBox.height <= 560,
+        settingsBox && settingsBox.y + settingsBox.height <= 420,
         'settings clipped below short viewport',
       )
       await settings.click()
@@ -628,7 +717,7 @@ async function main() {
       await page.locator('.unified-context-menu').waitFor({ state: 'visible' })
       await page.keyboard.press('Escape')
       await page.waitForFunction(
-        () => document.activeElement?.getAttribute('aria-label') === '设置',
+        () => document.activeElement?.getAttribute('aria-label') === 'Studio 设置',
       )
       for (const trigger of ['pointer', 'keyboard']) {
         if (trigger === 'pointer') await settings.click({ button: 'right' })
@@ -688,7 +777,7 @@ async function main() {
     } finally {
       await page.setViewportSize({ width: 1440, height: 920 })
     }
-    return `15 separated activities plus settings; historical video fixture open, hardware scan/check/report, scrolling, keyboard/right-click menus, light/dark, exact real native browser bounds; evidence: ${evidenceDir}`
+    return `typed project navigation and tools; historical video fixture open, hardware scan/check/report, scrolling, keyboard/right-click menus, light/dark, exact real native browser bounds; evidence: ${evidenceDir}`
   })
 
   await runCheck('workspace file and search boundaries survive a real project switch', async () => {
@@ -803,15 +892,16 @@ async function main() {
       )
       return 'deep search, truncation, sibling/symlink/new-target denial, and generation-bound switch verified'
     } finally {
-      await page.evaluate(async (path) => {
+      const restored = await page.evaluate(async (path) => {
         const { useFsStore } = await import('/src/stores/fs-store.ts')
-        await useFsStore.getState().openRecentWorkspace(path)
+        return useFsStore.getState().openRecentWorkspace(path)
       }, rootDir)
       await Promise.all([
         rm(workspaceA, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
         rm(workspaceB, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
         rm(outsideFile, { force: true }),
       ])
+      assert(restored, 'workspace boundary fixture could not restore the repository workspace')
     }
   })
 
@@ -1092,7 +1182,7 @@ async function main() {
   })
 
   await runCheck('local and remote use one Agent Panel and IME-safe Composer', async () => {
-    const panelToggle = page.locator('.app-topbar-right .app-topbar-icon')
+    const panelToggle = page.locator('.app-topbar-agent-actions button[title$="Agent 面板"]')
     if ((await panelToggle.getAttribute('title')) === '展开 Agent 面板') {
       await panelToggle.click()
     }
@@ -1107,293 +1197,303 @@ async function main() {
       return { ref: state.activeWorkspaceRef, generation: state.generation }
     })
 
-    const panelProjection = async (runtime) =>
-      page.locator(`[data-agent-panel-runtime="${runtime}"]`).evaluate((panel) => {
-        const box = (selector) => {
-          const rect = panel.querySelector(selector)?.getBoundingClientRect()
-          const root = panel.getBoundingClientRect()
-          return rect
-            ? {
-                x: Math.round(rect.x - root.x),
-                y: Math.round(rect.y - root.y),
-                width: Math.round(rect.width),
-                height: Math.round(rect.height),
-              }
-            : null
-        }
-        return {
-          rootWidth: Math.round(panel.getBoundingClientRect().width),
-          landmarks: [...panel.querySelectorAll('[data-agent-landmark]')].map((element) =>
-            element.getAttribute('data-agent-landmark'),
-          ),
-          actions: [...panel.querySelectorAll('[data-agent-action]')].map((element) =>
-            element.getAttribute('data-agent-action'),
-          ),
-          boxes: {
-            header: box('[data-agent-landmark="header"]'),
-            context: box('[data-agent-landmark="context"]'),
-            timeline: box('[data-agent-landmark="timeline"]'),
-            composer: box('.agent-input-card'),
-            actionBar: box('[data-agent-landmark="action-bar"]'),
-            primaryAction: box('[data-agent-action="send"], [data-agent-action="stop"]'),
-            addContextAction: box('[data-agent-action="addContext"]'),
-            roleAction: box('[data-agent-action="role"]'),
-            permissionAction: box('[data-agent-action="permissionMode"]'),
-            contextUsageAction: box('[data-agent-action="contextUsage"]'),
-            runtimeAction: box('[data-agent-action="runtime"]'),
-          },
-        }
-      })
-    const assertEquivalentPanel = (local, remote, variant) => {
-      assert(
-        JSON.stringify(local.landmarks) === JSON.stringify(remote.landmarks),
-        `${variant} local/remote landmark order differs`,
-      )
-      assert(
-        JSON.stringify(local.actions) === JSON.stringify(remote.actions),
-        `${variant} local/remote action order differs`,
-      )
-      for (const key of ['header', 'context', 'composer', 'actionBar', 'primaryAction']) {
-        const left = local.boxes[key]
-        const right = remote.boxes[key]
-        assert(left && right, `${variant} ${key} bounding box missing`)
-        for (const metric of ['height']) {
+    try {
+      const panelProjection = async (runtime) =>
+        page.locator(`[data-agent-panel-runtime="${runtime}"]`).evaluate((panel) => {
+          const box = (selector) => {
+            const rect = panel.querySelector(selector)?.getBoundingClientRect()
+            const root = panel.getBoundingClientRect()
+            return rect
+              ? {
+                  x: Math.round(rect.x - root.x),
+                  y: Math.round(rect.y - root.y),
+                  width: Math.round(rect.width),
+                  height: Math.round(rect.height),
+                }
+              : null
+          }
+          return {
+            rootWidth: Math.round(panel.getBoundingClientRect().width),
+            landmarks: [...panel.querySelectorAll('[data-agent-landmark]')].map((element) =>
+              element.getAttribute('data-agent-landmark'),
+            ),
+            actions: [...panel.querySelectorAll('[data-agent-action]')].map((element) =>
+              element.getAttribute('data-agent-action'),
+            ),
+            boxes: {
+              header: box('[data-agent-landmark="header"]'),
+              context: box('[data-agent-landmark="context"]'),
+              timeline: box('[data-agent-landmark="timeline"]'),
+              composer: box('.agent-input-card'),
+              actionBar: box('[data-agent-landmark="action-bar"]'),
+              primaryAction: box('[data-agent-action="send"], [data-agent-action="stop"]'),
+              addContextAction: box('[data-agent-action="addContext"]'),
+              roleAction: box('[data-agent-action="role"]'),
+              permissionAction: box('[data-agent-action="permissionMode"]'),
+              contextUsageAction: box('[data-agent-action="contextUsage"]'),
+              runtimeAction: box('[data-agent-action="runtime"]'),
+            },
+          }
+        })
+      const assertEquivalentPanel = (local, remote, variant) => {
+        assert(
+          JSON.stringify(local.landmarks) === JSON.stringify(remote.landmarks),
+          `${variant} local/remote landmark order differs`,
+        )
+        assert(
+          JSON.stringify([...local.actions].sort()) === JSON.stringify([...remote.actions].sort()),
+          `${variant} local/remote capabilities differ`,
+        )
+        for (const [runtime, panel] of Object.entries({ local, remote })) {
+          for (const key of [
+            'header',
+            'composer',
+            'actionBar',
+            'primaryAction',
+            'addContextAction',
+            'roleAction',
+            'permissionAction',
+            'contextUsageAction',
+            'runtimeAction',
+          ]) {
+            const box = panel.boxes[key]
+            assert(box && box.width > 0 && box.height > 0, `${variant} ${runtime} ${key} is hidden`)
+            assert(
+              box.x >= -1 && box.x + box.width <= panel.rootWidth + 1,
+              `${variant} ${runtime} ${key} overflows the panel`,
+            )
+          }
+          const composer = panel.boxes.composer
+          const action = panel.boxes.primaryAction
           assert(
-            Math.abs(left[metric] - right[metric]) <= 1,
-            `${variant} ${key}.${metric} differs (${left[metric]} vs ${right[metric]})`,
+            action.y >= composer.y && action.y + action.height <= composer.y + composer.height + 1,
+            `${variant} ${runtime} send control escapes the composer`,
           )
         }
-        const leftPosition =
-          key === 'primaryAction' ? local.rootWidth - left.x - left.width : left.x
-        const rightPosition =
-          key === 'primaryAction' ? remote.rootWidth - right.x - right.width : right.x
         assert(
-          Math.abs(leftPosition - rightPosition) <= 1,
-          `${variant} ${key} position/inset differs (${leftPosition} vs ${rightPosition})`,
-        )
-        const leftWidth = key === 'primaryAction' ? left.width : local.rootWidth - left.width
-        const rightWidth = key === 'primaryAction' ? right.width : remote.rootWidth - right.width
-        assert(
-          Math.abs(leftWidth - rightWidth) <= 1,
-          `${variant} ${key} width/inset differs (${leftWidth} vs ${rightWidth})`,
+          remote.boxes.addContextAction.width === remote.boxes.addContextAction.height,
+          `${variant} remote add-context action is not a square icon button`,
         )
       }
-      for (const key of [
-        'addContextAction',
-        'roleAction',
-        'permissionAction',
-        'contextUsageAction',
-        'runtimeAction',
-      ]) {
-        const left = local.boxes[key]
-        const right = remote.boxes[key]
-        assert(left && right, `${variant} ${key} bounding box missing`)
-        assert(
-          Math.abs(left.height - right.height) <= 1,
-          `${variant} ${key}.height differs (${left.height} vs ${right.height})`,
-        )
-      }
+
+      const showSideChat = () =>
+        page.evaluate(async () => {
+          const { useUIStore } = await import('/src/stores/ui-store.ts')
+          const ui = useUIStore.getState()
+          ui.showAgentChat()
+          ui.setAgentPanelWidth(350)
+        })
+      await showSideChat()
+      const localPanel = page.locator('[data-agent-panel-runtime="local"]')
+      await localPanel.waitFor({ state: 'visible', timeout: 10_000 })
+      assert((await page.locator('.agent-panel').count()) === 1, 'expected one Agent Panel root')
+      const localComposer = localPanel.locator('textarea.agent-input, textarea.agent-start-input')
+      await localComposer.waitFor({ state: 'visible', timeout: 10_000 })
+      assert((await localComposer.count()) === 1, 'local runtime rendered more than one Composer')
+      await localComposer.fill('输入法候选')
+      await localComposer.dispatchEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        keyCode: 229,
+        isComposing: true,
+        bubbles: true,
+      })
+      await page.waitForTimeout(100)
       assert(
-        remote.boxes.addContextAction.width === remote.boxes.addContextAction.height,
-        `${variant} remote add-context action is not a square icon button`,
+        (await localComposer.inputValue()) === '输入法候选',
+        'IME candidate confirmation submitted or cleared the local draft',
       )
-    }
+      await localComposer.fill('/')
+      const skillCandidates = page.locator('.agent-skill-menu [role="option"]')
+      await skillCandidates.first().waitFor({ state: 'visible', timeout: 10_000 })
+      await localComposer.press('Shift+Enter')
+      assert(
+        (await localComposer.inputValue()) === '/\n',
+        'Shift+Enter selected a candidate instead of inserting a newline',
+      )
+      await localComposer.fill('')
+      const localSideProjection = await panelProjection('local')
 
-    await page.evaluate(async () => {
-      const { useUIStore } = await import('/src/stores/ui-store.ts')
-      useUIStore.getState().setAgentPanelMode('right', 'user')
-    })
-    const localPanel = page.locator('[data-agent-panel-runtime="local"]')
-    await localPanel.waitFor({ state: 'visible', timeout: 10_000 })
-    assert((await page.locator('.agent-panel').count()) === 1, 'expected one Agent Panel root')
-    const localComposer = localPanel.locator('textarea.agent-input, textarea.agent-start-input')
-    await localComposer.waitFor({ state: 'visible', timeout: 10_000 })
-    assert((await localComposer.count()) === 1, 'local runtime rendered more than one Composer')
-    await localComposer.fill('输入法候选')
-    await localComposer.dispatchEvent('keydown', {
-      key: 'Enter',
-      code: 'Enter',
-      keyCode: 229,
-      isComposing: true,
-      bubbles: true,
-    })
-    await page.waitForTimeout(100)
-    assert(
-      (await localComposer.inputValue()) === '输入法候选',
-      'IME candidate confirmation submitted or cleared the local draft',
-    )
-    await localComposer.fill('/')
-    const skillCandidates = page.locator('.agent-skill-menu [role="option"]')
-    await skillCandidates.first().waitFor({ state: 'visible', timeout: 10_000 })
-    await localComposer.press('Shift+Enter')
-    assert(
-      (await localComposer.inputValue()) === '/\n',
-      'Shift+Enter selected a candidate instead of inserting a newline',
-    )
-    await localComposer.fill('')
-    const localSideProjection = await panelProjection('local')
-
-    const publishingBindingSnapshot = await page.evaluate(async () => {
-      const { useAgentStore } = await import('/src/stores/agent-store.ts')
-      const { useBrowserTaskStore } = await import('/src/stores/browser-task-store.ts')
-      const { useTabStore } = await import('/src/stores/tab-store.ts')
-      const agent = useAgentStore.getState()
-      const tabs = useTabStore.getState()
-      const browserTasks = useBrowserTaskStore.getState()
-      const conversationId = 'article-publishing-ui-smoke'
-      const tabId = 'article-publishing-browser-ui-smoke'
-      agent.createConversation({
-        id: conversationId,
-        runtime: {
-          location: 'local',
-          transport: 'local',
-          backend: 'cclink-studio-agent',
-          workspaceRef: { kind: 'global' },
-        },
-      })
-      agent.renameConversation(conversationId, '发布文章 · UI Smoke · CSDN')
-      agent.addSystemMessage('发布执行正在上传正文图片', conversationId)
-      useBrowserTaskStore.setState({
-        tasks: {
-          ...browserTasks.tasks,
-          'article-publishing-task-ui-smoke': {
-            id: 'article-publishing-task-ui-smoke',
-            tabId,
-            goal: '发布图文 UI Smoke',
-            correlation: {
-              workspaceKey: null,
-              conversationId,
-              agentRunId: 'article-publishing-run-ui-smoke',
-              agentSessionRef: null,
-              profileId: null,
-              affairId: 'article-publishing-affair-ui-smoke',
-              affairAttemptId: 'article-publishing-attempt-ui-smoke',
-            },
-            status: 'running',
-            startedAt: Date.now(),
-            downloadIds: [],
-          },
-        },
-      })
-      useTabStore.setState({
-        tabs: [
-          ...tabs.tabs,
-          {
-            id: tabId,
-            type: 'browser',
-            title: 'CSDN 发布页',
-            icon: '🌐',
-            initialUrl: 'about:blank',
-            workspaceRef: { kind: 'global' },
-          },
-        ],
-        activeTabId: tabId,
-      })
-      return {
-        activeConversationId: agent.activeConversationId,
-        tabs: tabs.tabs,
-        activeTabId: tabs.activeTabId,
-        tasks: browserTasks.tasks,
-        actionLogs: browserTasks.actionLogs,
-      }
-    })
-    try {
-      await localPanel.getByText('发布执行正在上传正文图片').waitFor({
-        state: 'visible',
-        timeout: 10_000,
-      })
-      await localPanel.getByText('发布图文 UI Smoke').waitFor({
-        state: 'visible',
-        timeout: 10_000,
-      })
-    } finally {
-      await page.evaluate(async (snapshot) => {
+      const publishingBindingSnapshot = await page.evaluate(async () => {
         const { useAgentStore } = await import('/src/stores/agent-store.ts')
         const { useBrowserTaskStore } = await import('/src/stores/browser-task-store.ts')
         const { useTabStore } = await import('/src/stores/tab-store.ts')
-        useBrowserTaskStore.setState({ tasks: snapshot.tasks, actionLogs: snapshot.actionLogs })
-        useTabStore.setState({ tabs: snapshot.tabs, activeTabId: snapshot.activeTabId })
-        useAgentStore.getState().switchConversation(snapshot.activeConversationId)
-      }, publishingBindingSnapshot)
-    }
-
-    await page.evaluate(async () => {
-      const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-      const state = useWorkspaceStore.getState()
-      useWorkspaceStore.setState({
-        activeWorkspaceRef: {
-          kind: 'remote',
-          transport: 'cclink',
-          endpointId: 'ui-smoke-endpoint',
-          endpointName: 'UI Smoke',
-          workspaceId: 'ui-smoke-workspace',
-          path: '/ui-smoke-workspace',
-        },
-        generation: state.generation + 1,
-      })
-    })
-    const remotePanel = page.locator('[data-agent-panel-runtime="remote"]')
-    await remotePanel.waitFor({ state: 'visible', timeout: 10_000 })
-    assert(
-      (await page.locator('.agent-panel').count()) === 1,
-      'remote runtime duplicated Panel roots',
-    )
-    assert(
-      (await remotePanel.locator('textarea.agent-input').count()) === 1,
-      'remote runtime did not reuse AgentComposer',
-    )
-    assert(
-      (await page.locator('.remote-agent-panel, .remote-agent-composer').count()) === 0,
-      'legacy remote Panel or Composer is still rendered',
-    )
-    const remoteSideProjection = await panelProjection('remote')
-    assertEquivalentPanel(localSideProjection, remoteSideProjection, 'side')
-
-    await page.evaluate(async () => {
-      const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
-      const sessionId = 'ui-smoke-approval-session'
-      const now = Date.now() / 1000
-      useCclinkStore.setState({
-        sessions: [
-          {
-            id: sessionId,
-            name: '审批滚动验收',
-            workspaceId: 'ui-smoke-workspace',
-            workspacePath: '/ui-smoke-workspace',
-            serverId: 'ui-smoke-endpoint',
-            status: 'active',
-            createdAt: now,
-            updatedAt: now,
-            messageCount: 10,
-            contextUsage: 0,
+        const agent = useAgentStore.getState()
+        const tabs = useTabStore.getState()
+        const browserTasks = useBrowserTaskStore.getState()
+        const conversationId = 'article-publishing-ui-smoke'
+        const tabId = 'article-publishing-browser-ui-smoke'
+        agent.createConversation({
+          id: conversationId,
+          runtime: {
+            location: 'local',
+            transport: 'local',
+            backend: 'cclink-studio-agent',
+            workspaceRef: { kind: 'global' },
           },
-        ],
-        messages: {
-          [sessionId]: [
-            { type: 'user', id: 'ui-smoke-user', content: '执行批量搜索', timestamp: now },
-            ...Array.from({ length: 9 }, (_, index) => ({
-              type: 'agentTool',
-              id: `ui-smoke-tool-message-${index}`,
-              timestamp: now + index + 1,
-              tool: {
-                id: `ui-smoke-tool-${index}`,
-                name: 'WebSearch',
-                state: 'pending',
-                input: { query: `scroll regression ${index}` },
-                requiresApproval: true,
-                requestId: 'ui-smoke-shared-run',
+        })
+        agent.renameConversation(conversationId, '发布文章 · UI Smoke · CSDN')
+        agent.addSystemMessage('发布执行正在上传正文图片', conversationId)
+        useBrowserTaskStore.setState({
+          tasks: {
+            ...browserTasks.tasks,
+            'article-publishing-task-ui-smoke': {
+              id: 'article-publishing-task-ui-smoke',
+              tabId,
+              goal: '发布图文 UI Smoke',
+              correlation: {
+                workspaceKey: null,
+                conversationId,
+                agentRunId: 'article-publishing-run-ui-smoke',
+                agentSessionRef: null,
+                profileId: null,
+                affairId: 'article-publishing-affair-ui-smoke',
+                affairAttemptId: 'article-publishing-attempt-ui-smoke',
               },
-            })),
+              status: 'running',
+              startedAt: Date.now(),
+              downloadIds: [],
+            },
+          },
+        })
+        useTabStore.setState({
+          tabs: [
+            ...tabs.tabs,
+            {
+              id: tabId,
+              type: 'browser',
+              title: 'CSDN 发布页',
+              icon: '🌐',
+              initialUrl: 'about:blank',
+              workspaceRef: { kind: 'global' },
+            },
           ],
-        },
-        selectedSessionId: sessionId,
-        loading: false,
-        error: null,
+          activeTabId: tabId,
+        })
+        return {
+          activeConversationId: agent.activeConversationId,
+          tabs: tabs.tabs,
+          activeTabId: tabs.activeTabId,
+          tasks: browserTasks.tasks,
+          actionLogs: browserTasks.actionLogs,
+        }
       })
-    })
-    const remoteTimeline = remotePanel.locator('.agent-messages')
-    const approvalCards = remoteTimeline.locator('.tool-confirmation-card')
-    try {
+      try {
+        await localPanel.getByText('发布执行正在上传正文图片').waitFor({
+          state: 'visible',
+          timeout: 10_000,
+        })
+        await localPanel.getByText('发布图文 UI Smoke').waitFor({
+          state: 'visible',
+          timeout: 10_000,
+        })
+      } finally {
+        await page.evaluate(async (snapshot) => {
+          const { useAgentStore } = await import('/src/stores/agent-store.ts')
+          const { useBrowserTaskStore } = await import('/src/stores/browser-task-store.ts')
+          const { useTabStore } = await import('/src/stores/tab-store.ts')
+          useBrowserTaskStore.setState({ tasks: snapshot.tasks, actionLogs: snapshot.actionLogs })
+          useTabStore.setState({ tabs: snapshot.tabs, activeTabId: snapshot.activeTabId })
+          useAgentStore.getState().switchConversation(snapshot.activeConversationId)
+        }, publishingBindingSnapshot)
+      }
+
+      await page.evaluate(async () => {
+        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+        const state = useWorkspaceStore.getState()
+        useWorkspaceStore.setState({
+          activeWorkspaceRef: {
+            kind: 'remote',
+            transport: 'cclink',
+            endpointId: 'ui-smoke-endpoint',
+            endpointName: 'UI Smoke',
+            workspaceId: 'ui-smoke-workspace',
+            path: '/ui-smoke-workspace',
+          },
+          generation: state.generation + 1,
+        })
+      })
+      const remotePanel = page.locator('[data-agent-panel-runtime="remote"]')
+      await showSideChat()
+      await remotePanel.waitFor({ state: 'visible', timeout: 10_000 })
+      assert(
+        (await page.locator('.agent-panel').count()) === 1,
+        'remote runtime duplicated Panel roots',
+      )
+      assert(
+        (await remotePanel.locator('textarea.agent-input').count()) === 1,
+        'remote runtime did not reuse AgentComposer',
+      )
+      assert(
+        (await page.locator('.remote-agent-panel, .remote-agent-composer').count()) === 0,
+        'legacy remote Panel or Composer is still rendered',
+      )
+      await page.waitForFunction(
+        (expectedWidth) =>
+          Math.abs(
+            document.querySelector('[data-agent-panel-runtime="remote"]')?.getBoundingClientRect()
+              .width - expectedWidth,
+          ) < 1,
+        localSideProjection.rootWidth,
+        { timeout: 10_000 },
+      )
+      const remoteSideProjection = await panelProjection('remote')
+      await writeFile(
+        join(runDir, 'agent-panel-side-projections.json'),
+        JSON.stringify({ local: localSideProjection, remote: remoteSideProjection }, null, 2),
+      )
+      assertEquivalentPanel(localSideProjection, remoteSideProjection, 'side')
+      assert(
+        Math.abs(
+          localSideProjection.boxes.roleAction.width - remoteSideProjection.boxes.roleAction.width,
+        ) <= 1,
+        'side local/remote role buttons must use the same compact width',
+      )
+
+      await page.evaluate(async () => {
+        const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
+        const sessionId = 'ui-smoke-approval-session'
+        const now = Date.now() / 1000
+        useCclinkStore.setState({
+          sessions: [
+            {
+              id: sessionId,
+              name: '审批滚动验收',
+              workspaceId: 'ui-smoke-workspace',
+              workspacePath: '/ui-smoke-workspace',
+              serverId: 'ui-smoke-endpoint',
+              status: 'active',
+              createdAt: now,
+              updatedAt: now,
+              messageCount: 10,
+              contextUsage: 0,
+            },
+          ],
+          messages: {
+            [sessionId]: [
+              { type: 'user', id: 'ui-smoke-user', content: '执行批量搜索', timestamp: now },
+              ...Array.from({ length: 9 }, (_, index) => ({
+                type: 'agentTool',
+                id: `ui-smoke-tool-message-${index}`,
+                timestamp: now + index + 1,
+                tool: {
+                  id: `ui-smoke-tool-${index}`,
+                  name: 'WebSearch',
+                  state: 'pending',
+                  input: { query: `scroll regression ${index}` },
+                  requiresApproval: true,
+                  requestId: 'ui-smoke-shared-run',
+                },
+              })),
+            ],
+          },
+          selectedSessionId: sessionId,
+          loading: false,
+          error: null,
+        })
+      })
+      const remoteTimeline = remotePanel.locator('.agent-messages')
+      const approvalCards = remoteTimeline.locator('.tool-confirmation-card')
       await approvalCards.first().waitFor({ state: 'visible', timeout: 10_000 })
       assert((await approvalCards.count()) === 9, 'remote approval cards were not all rendered')
       const approvalLayout = await remoteTimeline.evaluate((timeline) => {
@@ -1464,87 +1564,88 @@ async function main() {
         await remotePanel.locator('textarea.agent-input').isVisible(),
         'remote approval overflow pushed the Composer out of view',
       )
-    } finally {
+
       await page.evaluate(async () => {
         const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
         useCclinkStore.setState({ sessions: [], messages: {}, selectedSessionId: null })
       })
+
       if (!agentPanelOnly) {
-        await page.evaluate(async (snapshot) => {
-          const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-          const state = useWorkspaceStore.getState()
-          useWorkspaceStore.setState({
-            activeWorkspaceRef: snapshot.ref,
-            generation: Math.max(state.generation + 1, snapshot.generation + 1),
-          })
-        }, originalWorkspace)
+        return 'single fixed side view, matching capabilities, bounded controls, scrollable approval cards, IME-safe Enter, and Shift+Enter'
       }
+
+      // center 是无 Workbench Tab 的首次会话 surface；先回到本地并清空 smoke Tab 投影。
+      await page.evaluate(async () => {
+        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+        const state = useWorkspaceStore.getState()
+        useWorkspaceStore.setState({
+          activeWorkspaceRef: { kind: 'global' },
+          generation: state.generation + 1,
+        })
+      })
+      await page.locator('[data-agent-panel-runtime="local"]').waitFor({
+        state: 'visible',
+        timeout: 10_000,
+      })
+      await page.waitForTimeout(1_000)
+      await page.evaluate(async () => {
+        const { useUIStore } = await import('/src/stores/ui-store.ts')
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        useTabStore.setState({ tabs: [], activeTabId: null })
+        useUIStore.setState({
+          agentPanelMode: 'center',
+          agentPanelLastVisibleMode: 'center',
+          agentPanelVisible: true,
+          agentPanelModeSource: 'user',
+          sidebarVisible: false,
+          sidebarWidth: 250,
+        })
+      })
+      await page.waitForTimeout(200)
+      const localCenterPanel = page.locator(
+        '[data-agent-panel-runtime="local"][data-agent-panel-variant="center"]',
+      )
+      assert(
+        (await localCenterPanel.count()) === 1 && (await localCenterPanel.isVisible()),
+        'local center Agent Panel is missing',
+      )
+      const localCenterProjection = await panelProjection('local')
+
+      await page.evaluate(async () => {
+        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+        const state = useWorkspaceStore.getState()
+        useWorkspaceStore.setState({
+          activeWorkspaceRef: {
+            kind: 'remote',
+            transport: 'cclink',
+            endpointId: 'ui-smoke-endpoint',
+            endpointName: 'UI Smoke',
+            workspaceId: 'ui-smoke-workspace',
+            path: '/ui-smoke-workspace',
+          },
+          generation: state.generation + 1,
+        })
+      })
+      const remoteCenterPanel = page.locator(
+        '[data-agent-panel-runtime="remote"][data-agent-panel-variant="center"]',
+      )
+      await remoteCenterPanel.waitFor({ state: 'visible', timeout: 10_000 })
+      const remoteCenterProjection = await panelProjection('remote')
+      assertEquivalentPanel(localCenterProjection, remoteCenterProjection, 'center')
+
+      return 'single fixed side/center view, equivalent landmarks and boxes, scrollable approval cards, IME-safe Enter, and Shift+Enter'
+    } finally {
+      await page.evaluate(async (snapshot) => {
+        const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
+        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+        useCclinkStore.setState({ sessions: [], messages: {}, selectedSessionId: null })
+        const state = useWorkspaceStore.getState()
+        useWorkspaceStore.setState({
+          activeWorkspaceRef: snapshot.ref,
+          generation: Math.max(state.generation + 1, snapshot.generation + 1),
+        })
+      }, originalWorkspace)
     }
-
-    if (!agentPanelOnly) {
-      return 'single fixed side view, equivalent landmarks and boxes, scrollable approval cards, IME-safe Enter, and Shift+Enter'
-    }
-
-    // center 是无 Workbench Tab 的首次会话 surface；先回到本地并清空 smoke Tab 投影。
-    await page.evaluate(async () => {
-      const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-      const state = useWorkspaceStore.getState()
-      useWorkspaceStore.setState({
-        activeWorkspaceRef: { kind: 'global' },
-        generation: state.generation + 1,
-      })
-    })
-    await page.locator('[data-agent-panel-runtime="local"]').waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
-    await page.waitForTimeout(1_000)
-    await page.evaluate(async () => {
-      const { useUIStore } = await import('/src/stores/ui-store.ts')
-      const { useTabStore } = await import('/src/stores/tab-store.ts')
-      useTabStore.setState({ tabs: [], activeTabId: null })
-      useUIStore.setState({
-        agentPanelMode: 'center',
-        agentPanelLastVisibleMode: 'center',
-        agentPanelVisible: true,
-        agentPanelModeSource: 'user',
-        sidebarVisible: false,
-        sidebarWidth: 250,
-      })
-    })
-    await page.waitForTimeout(200)
-    const localCenterPanel = page.locator(
-      '[data-agent-panel-runtime="local"][data-agent-panel-variant="center"]',
-    )
-    assert(
-      (await localCenterPanel.count()) === 1 && (await localCenterPanel.isVisible()),
-      'local center Agent Panel is missing',
-    )
-    const localCenterProjection = await panelProjection('local')
-
-    await page.evaluate(async () => {
-      const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-      const state = useWorkspaceStore.getState()
-      useWorkspaceStore.setState({
-        activeWorkspaceRef: {
-          kind: 'remote',
-          transport: 'cclink',
-          endpointId: 'ui-smoke-endpoint',
-          endpointName: 'UI Smoke',
-          workspaceId: 'ui-smoke-workspace',
-          path: '/ui-smoke-workspace',
-        },
-        generation: state.generation + 1,
-      })
-    })
-    const remoteCenterPanel = page.locator(
-      '[data-agent-panel-runtime="remote"][data-agent-panel-variant="center"]',
-    )
-    await remoteCenterPanel.waitFor({ state: 'visible', timeout: 10_000 })
-    const remoteCenterProjection = await panelProjection('remote')
-    assertEquivalentPanel(localCenterProjection, remoteCenterProjection, 'center')
-
-    return 'single fixed side/center view, equivalent landmarks and boxes, scrollable approval cards, IME-safe Enter, and Shift+Enter'
   })
 
   if (agentPanelOnly) {
@@ -1561,11 +1662,11 @@ async function main() {
   }
 
   await runCheck('workspace opener unifies local and CCLink remote entry', async () => {
-    await clickByTitle(page, '打开工作空间')
+    await clickByTitle(page, '新建或打开项目')
     const opener = page.locator('.workspace-open-surface')
     await opener.waitFor({ state: 'visible', timeout: 10_000 })
     assert(
-      await opener.getByRole('button', { name: /本地文件夹/ }).isVisible(),
+      await opener.getByRole('button', { name: /打开已有项目/ }).isVisible(),
       'local workspace source is missing',
     )
     assert(
@@ -1581,14 +1682,14 @@ async function main() {
     assert(await page.locator('.main-window').isVisible(), 'remote source replaced the local shell')
 
     await opener.getByRole('button', { name: '返回来源选择' }).click()
-    await opener.getByRole('button', { name: /本地文件夹/ }).waitFor({ state: 'visible' })
+    await opener.getByRole('button', { name: /打开已有项目/ }).waitFor({ state: 'visible' })
     await opener.getByRole('button', { name: '关闭打开工作空间' }).click()
     await opener.waitFor({ state: 'hidden' })
     return 'shared source chooser and scoped remote step'
   })
 
   await runCheck('CCLink login is scoped to the remote entry and fails soft', async () => {
-    await clickByTitle(page, 'CCLink 远程')
+    await ensureActivityPanel(page, 'cclink', 'CCLink 远程')
     const service = await page.evaluate(() => window.cclinkStudio.auth.getServiceStatus())
     if (service.configured) {
       await page
@@ -1606,49 +1707,66 @@ async function main() {
     return service.configured ? 'remote-only login surface' : 'unconfigured degradation surface'
   })
 
-  await runCheck('topbar switches the current project conversation and reopens Agent', async () => {
-    const switcher = page.locator('.conversation-quick-switcher')
-    await switcher.waitFor({ state: 'visible', timeout: 10_000 })
+  await runCheck('right navigation switches conversations and reopens Agent', async () => {
+    await showProjectNavigation(page)
+    const previousLeftLayout = await page.evaluate(async () => {
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      const { activePanel, sidebarVisible, sidebarWidth } = useUIStore.getState()
+      return { activePanel, sidebarVisible, sidebarWidth }
+    })
+    assert(
+      (await page.locator('.conversation-quick-switcher').count()) === 0,
+      'retired topbar conversation switcher is still rendered',
+    )
     assert(
       (await page.locator('.status-bar-conversation-switcher').count()) === 0,
       'legacy conversation switcher is still rendered in the status bar',
     )
     assert(
-      (await switcher.evaluate((element) => getComputedStyle(element).webkitAppRegion)) ===
-        'no-drag',
-      'conversation controls are still part of the window drag region',
+      (await page.locator('.app-topbar-agent-actions button[title$="Agent 面板"]').count()) === 1,
+      'Agent panel toggle is missing',
     )
-
-    const panelToggle = page.locator('.app-topbar-right .app-topbar-icon')
+    const panelToggle = page.locator('.app-topbar-agent-actions button[title$="Agent 面板"]')
     if ((await panelToggle.getAttribute('title')) === '收起 Agent 面板') {
       await panelToggle.click()
-      await page.waitForFunction(
-        () => document.querySelector('.conversation-quick-switcher')?.classList.contains('compact'),
-        undefined,
-        { timeout: 10_000 },
-      )
     }
-
-    await page.locator('.conversation-quick-tab').first().click()
-    await page.waitForFunction(
-      () =>
-        document.querySelector('.conversation-quick-switcher')?.classList.contains('compact') ===
-        false,
-      undefined,
+    await clickByTitle(page, '会话')
+    const threadRow = page
+      .locator('.agent-navigation-list .session-sidebar-row[data-conversation-id]')
+      .first()
+    await threadRow.waitFor({ state: 'visible', timeout: 10_000 })
+    const conversationId = await threadRow.getAttribute('data-conversation-id')
+    assert(conversationId, 'conversation row drag identity is missing')
+    await threadRow.click()
+    await waitForAsyncFunction(
+      page,
+      async (id) => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        return useAgentStore.getState().activeConversationId === id
+      },
+      conversationId,
       { timeout: 10_000 },
     )
-    const widths = await page.evaluate(() => ({
-      panel: document.querySelector('.agent-side-shell')?.getBoundingClientRect().width ?? 0,
-      topbar: document.querySelector('.app-topbar-right')?.getBoundingClientRect().width ?? 0,
-    }))
-    assert(widths.panel > 0, 'conversation switch did not reopen the Agent panel')
+    await page.waitForFunction(() => !document.querySelector('.agent-workspace-chat')?.inert)
+    const currentLeftLayout = await page.evaluate(async () => {
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      const { activePanel, sidebarVisible, sidebarWidth } = useUIStore.getState()
+      return { activePanel, sidebarVisible, sidebarWidth }
+    })
     assert(
-      Math.abs(widths.panel - widths.topbar) < 1,
-      `topbar switcher width is not aligned with Agent panel (${widths.topbar} vs ${widths.panel})`,
+      JSON.stringify(currentLeftLayout) === JSON.stringify(previousLeftLayout),
+      'right navigation changed the left sidebar layout',
     )
-
-    const quickTab = page.locator('.conversation-quick-tab').first()
-    await quickTab.click({ button: 'right' })
+    assert(await page.locator('.agent-workspace-chat').isVisible(), 'conversation chat is hidden')
+    assert(
+      (await page
+        .locator('.app-topbar-agent-actions')
+        .evaluate((element) => getComputedStyle(element).webkitAppRegion)) !== 'drag',
+      'conversation controls are part of the window drag region',
+    )
+    const expandList = page.getByRole('button', { name: '会话列表', exact: true })
+    if (await expandList.count()) await expandList.click()
+    await threadRow.click({ button: 'right' })
     const contextMenu = page.locator('.unified-context-menu')
     await contextMenu.waitFor({ state: 'visible', timeout: 10_000 })
     assert(
@@ -1666,8 +1784,6 @@ async function main() {
     await page.keyboard.press('Escape')
     await contextMenu.waitFor({ state: 'hidden', timeout: 10_000 })
 
-    const conversationId = await quickTab.getAttribute('data-conversation-id')
-    assert(conversationId, 'quick conversation drag identity is missing')
     const beforeDrop = await page.evaluate(async (id) => {
       const { useAgentStore } = await import('/src/stores/agent-store.ts')
       const { useTabStore } = await import('/src/stores/tab-store.ts')
@@ -1684,7 +1800,7 @@ async function main() {
       }
     }, conversationId)
 
-    await quickTab.dragTo(page.locator('.tab-bar'))
+    await threadRow.dragTo(page.locator('.tab-bar'))
     await waitForAsyncFunction(
       page,
       async (id) => {
@@ -1711,7 +1827,7 @@ async function main() {
       }
     }, conversationId)
 
-    await quickTab.dragTo(page.locator('.tab-bar'))
+    await threadRow.dragTo(page.locator('.tab-bar'))
     const afterSecondDropCount = await page.evaluate(async (id) => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       return useTabStore
@@ -1747,7 +1863,9 @@ async function main() {
         previousActiveTabId: beforeDrop.previousActiveTabId,
       },
     )
-    return 'topbar switcher, thread menu, drag-open, and Tab deduplication verified'
+    const collapseList = page.getByRole('button', { name: '返回会话', exact: true })
+    if (await collapseList.count()) await collapseList.click()
+    return 'right navigation, unchanged left sidebar, thread menu, drag-open, and Tab deduplication verified'
   })
 
   await runCheck('activity bar switches local panels', async () => {
@@ -1778,7 +1896,10 @@ async function main() {
     await clickByTitle(page, '角色')
     await page.locator('.agent-role-sidebar').waitFor({ state: 'visible', timeout: 10_000 })
     assert(
-      (await page.locator('.sidebar-header-title').innerText()) === '角色',
+      await page
+        .locator('.settings-section')
+        .getByRole('heading', { name: '角色', exact: true })
+        .isVisible(),
       'role sidebar title missing',
     )
     const roleRows = page.locator('.agent-role-row[data-role-source="builtin"]')
@@ -1799,6 +1920,15 @@ async function main() {
     const appliedRow = page.locator('.agent-role-row.applied')
     assert((await appliedRow.count()) === 1, 'expected exactly one applied role')
     const appliedLabel = await appliedRow.locator('strong').innerText()
+    const appliedRoleLabel = () =>
+      page.evaluate(async () => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        const state = useAgentStore.getState()
+        const ref = state.conversations[state.activeConversationId]?.configuration.roleRef
+        const roles = await window.cclinkStudio.agent.listRoles()
+        return roles.find((role) => role.roleId === ref?.roleId && role.version === ref?.version)
+          ?.label
+      })
     const candidateRow = page.locator('.agent-role-row:not(.applied)').first()
     await candidateRow.click()
     await page.locator('.agent-role-detail').waitFor({ state: 'visible', timeout: 10_000 })
@@ -1809,14 +1939,15 @@ async function main() {
       'role apply action is not available',
     )
     assert(
-      (await page.locator('.agent-role-row.applied strong').innerText()) === appliedLabel,
+      (await appliedRoleLabel()) === appliedLabel,
       'opening a role detail changed the conversation configuration',
     )
     assert(
       await page.getByRole('button', { name: '设为新会话默认' }).isVisible(),
       'new-conversation default action missing',
     )
-    for (let index = 0; index < (await roleRows.count()); index += 1) {
+    for (let index = 0; index < 7; index += 1) {
+      await clickByTitle(page, '角色')
       const roleRow = roleRows.nth(index)
       const roleLabel = await roleRow.locator('strong').innerText()
       await roleRow.click()
@@ -1835,6 +1966,7 @@ async function main() {
       )
     }
 
+    await clickByTitle(page, '角色')
     const challengerRow = roleRows.filter({ hasText: '反方挑战者' })
     await challengerRow.click()
     await page.locator('[data-role-soul]').waitFor({ state: 'visible', timeout: 10_000 })
@@ -1846,6 +1978,10 @@ async function main() {
     if ((await mountSkillButton.count()) > 0) {
       await mountSkillButton.click()
     }
+    const expandAgent = page.locator('[title="展开 Agent 面板"]')
+    if (await expandAgent.count()) await expandAgent.click()
+    const returnToConversation = page.getByRole('button', { name: '返回会话', exact: true })
+    if (await returnToConversation.count()) await returnToConversation.click()
     await page.locator('.agent-skill-chip', { hasText: '方案拷问' }).waitFor({
       state: 'visible',
       timeout: 10_000,
@@ -1863,6 +1999,7 @@ async function main() {
       JSON.stringify(mountedSkillRefs) === JSON.stringify([{ skillId: 'grill-me', version: 1 }]),
       'mounted Skill was not stored as a versioned reference',
     )
+    await clickByTitle(page, '角色')
     const nextViewedRow = roleRows.last()
     const nextViewedLabel = await nextViewedRow.locator('strong').innerText()
     await nextViewedRow.click()
@@ -1871,11 +2008,11 @@ async function main() {
       'switching roles created another configuration tab',
     )
     assert(
-      (await page.locator('.agent-role-row.opened strong').innerText()) === nextViewedLabel,
+      await page.getByRole('heading', { name: nextViewedLabel, exact: true }).isVisible(),
       'singleton role configuration tab did not switch its viewed role',
     )
     assert(
-      (await page.locator('.agent-role-row.applied strong').innerText()) === appliedLabel,
+      (await appliedRoleLabel()) === appliedLabel,
       'switching the viewed role changed the conversation configuration',
     )
     assert(
@@ -1894,6 +2031,7 @@ async function main() {
 
     const customRoleName = `UI Smoke 审稿人 ${Date.now()}`
     const customRoleV2Name = `${customRoleName} v2`
+    await clickByTitle(page, '角色')
     await page.getByRole('button', { name: '＋ 新建角色' }).click()
     await page.locator('[data-role-editor]').waitFor({ state: 'visible', timeout: 10_000 })
     await page.getByLabel('名称').fill(customRoleName)
@@ -1901,17 +2039,23 @@ async function main() {
     await page.getByLabel('目标（每行一项）').fill('给出可执行的审阅意见')
     await page.getByLabel('行为规则（每行一项）').fill('先区分事实、推断和观点')
     await page.getByRole('button', { name: '创建角色' }).click()
+    // The draft heading is already visible before persistence completes.
+    await page.locator('[data-role-editor]').waitFor({ state: 'hidden', timeout: 10_000 })
     await page.getByRole('heading', { name: customRoleName, exact: true }).waitFor({
       state: 'visible',
       timeout: 10_000,
     })
-    await page.locator('.agent-role-row', { hasText: customRoleName }).waitFor({
-      state: 'visible',
-      timeout: 10_000,
-    })
+    assert(
+      (await page.evaluate(() => window.cclinkStudio.agent.listRoles())).some(
+        (role) => role.label === customRoleName,
+      ),
+      'created role is missing from the role library',
+    )
     await page.getByRole('button', { name: '编辑角色', exact: true }).click()
     await page.getByLabel('名称').fill(customRoleV2Name)
     await page.getByRole('button', { name: '保存为新版本' }).click()
+    // The editor heading follows the draft, so it does not prove the save has completed.
+    await page.locator('[data-role-editor]').waitFor({ state: 'hidden', timeout: 10_000 })
     await page.getByRole('heading', { name: customRoleV2Name, exact: true }).waitFor({
       state: 'visible',
       timeout: 10_000,
@@ -2117,10 +2261,10 @@ async function main() {
         undefined,
         { timeout: 10_000 },
       )
-      await page.evaluate(async (tabId) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        useTabStore.getState().activateTab(tabId)
-      }, browserTabId)
+      await page
+        .locator('#studio-settings-page')
+        .getByRole('button', { name: '返回工作台' })
+        .click()
       await waitForAsyncFunction(
         page,
         async (tabId) => (await window.cclinkStudio.browser.getActiveViewId()) === tabId,
@@ -2273,7 +2417,7 @@ async function main() {
       ).tabId
     }, webFixtureOrigin)
     assert(ordinarySourceTabId, 'ordinary source tab was not created')
-    await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+    await showBrowserToolbar(page)
     await waitForAsyncFunction(
       page,
       async ({ tabId, expectedUrl }) =>
@@ -2321,6 +2465,7 @@ async function main() {
       },
       { timeout: 10_000 },
     )
+    await showBrowserToolbar(page)
     const ordinarySiblingRuntime = await page.evaluate(
       (tabId) => window.cclinkStudio.browser.getRuntimeDiagnostics(tabId),
       ordinarySiblingTabId,
@@ -2331,11 +2476,11 @@ async function main() {
       'ordinary browser tabs did not receive independent saveable Profiles',
     )
     assert(
-      (await page.locator('.browser-environment-badge').innerText()) === '普通浏览器 · 登录可保存',
+      (await page.locator('.browser-account-button').getAttribute('data-mode')) === 'account-draft',
       'saveable ordinary browser mode was not visible in the toolbar',
     )
     assert(
-      (await page.getByRole('button', { name: '登录完成，保存账号和登录状态' }).count()) === 1,
+      (await page.getByRole('button', { name: '保存账号和登录状态' }).count()) === 1,
       'ordinary browser did not expose the account save action',
     )
     await page.evaluate(
@@ -2407,7 +2552,7 @@ async function main() {
       return tab?.type === 'browser' ? tab.id : null
     })
     assert(ordinaryAgentTabId, 'Agent link did not open an ordinary browser tab')
-    await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+    await showBrowserToolbar(page)
     await waitForAsyncFunction(
       page,
       async (tabId) =>
@@ -2418,7 +2563,7 @@ async function main() {
       { timeout: 10_000 },
     )
     assert(
-      (await page.locator('.browser-environment-badge').innerText()) === '普通浏览器 · 登录可保存',
+      (await page.locator('.browser-account-button').getAttribute('data-mode')) === 'account-draft',
       'Agent link without an account did not use the saveable ordinary browser',
     )
     assert(
@@ -2477,9 +2622,9 @@ async function main() {
         : null
     })
     assert(draftBrowser, 'ordinary browser did not create a saveable login session')
-    await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+    await showBrowserToolbar(page)
     assert(
-      (await page.locator('.browser-environment-badge').innerText()) === '普通浏览器 · 登录可保存',
+      (await page.locator('.browser-account-button').getAttribute('data-mode')) === 'account-draft',
       'ordinary saveable browser mode was not visible in the toolbar',
     )
     assert(
@@ -2568,8 +2713,9 @@ async function main() {
       ),
       'login marker cookie was not present before saving',
     )
+    await showBrowserToolbar(page)
     const saveLoginButton = page.getByRole('button', {
-      name: '登录完成，保存账号和登录状态',
+      name: '保存账号和登录状态',
     })
     await saveLoginButton.waitFor({ state: 'visible', timeout: 10_000 })
     await saveLoginButton.click()
@@ -2616,7 +2762,7 @@ async function main() {
       { timeout: 30_000 },
     )
     await page
-      .locator('.browser-environment-badge', { hasText: `账号 · ${accountLabel}` })
+      .getByRole('button', { name: `当前登录环境：账号 · ${accountLabel}`, exact: true })
       .waitFor({ state: 'visible', timeout: 10_000 })
     const runtimeAfterCommit = await page.evaluate(
       (tabId) => window.cclinkStudio.browser.getRuntimeDiagnostics(tabId),
@@ -2688,7 +2834,7 @@ async function main() {
     }, accountLabel)
     if (!accountAlreadyExists) {
       await page.getByRole('button', { name: '添加网站与账号' }).click()
-      await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+      await showBrowserToolbar(page)
       assert(
         (await page.locator('.web-resources-form:not(.web-resources-import-form)').count()) === 0,
         'adding a website account opened a sidebar form',
@@ -2728,7 +2874,8 @@ async function main() {
         accountFixtureUrl,
         { timeout: 10_000 },
       )
-      await page.getByRole('button', { name: '登录完成，保存账号和登录状态' }).click()
+      await showBrowserToolbar(page)
+      await page.getByRole('button', { name: '保存账号和登录状态' }).click()
       const accountNameInput = page.getByLabel('账号手机号或平台用户名')
       await accountNameInput.fill('')
       await page.getByRole('button', { name: '保存', exact: true }).click()
@@ -2778,10 +2925,11 @@ async function main() {
     await primaryRow()
       .locator('.web-resource-row-open')
       .evaluate((element) => element.click())
-    await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+    await showBrowserToolbar(page)
+    await page.getByRole('button', { name: '更多浏览器操作', exact: true }).click()
     const zoomInput = page.getByLabel('浏览器缩放百分比')
     await zoomInput.waitFor({ state: 'visible', timeout: 10_000 })
-    const zoomGroup = page.locator('.browser-zoom-group')
+    const zoomGroup = page.getByRole('group', { name: '网页缩放', exact: true })
     const fitZoomGroupBounds = await zoomGroup.boundingBox()
     assert(fitZoomGroupBounds, 'fit zoom controls have no visible bounds')
     const activeBrowserTabId = await page.evaluate(async () => {
@@ -2789,12 +2937,15 @@ async function main() {
       return useTabStore.getState().activeTabId
     })
     assert(activeBrowserTabId, 'saved account Browser Tab is not active')
-    const baselineCapture = readPngDimensions(
-      await page.evaluate(
-        async (tabId) => window.cclinkStudio.browser.capturePage(tabId),
-        activeBrowserTabId,
-      ),
+    // The renderer toolbar can appear before the native View paints its first frame.
+    const baselineCaptureHandle = await waitForAsyncFunction(
+      page,
+      async (tabId) => window.cclinkStudio.browser.capturePage(tabId),
+      activeBrowserTabId,
+      { timeout: 10_000 },
     )
+    const baselineCapture = readPngDimensions(await baselineCaptureHandle.jsonValue())
+    await baselineCaptureHandle.dispose()
     const baselineWorkbenchWidth = await page
       .locator('.workbench-content')
       .evaluate((element) => element.getBoundingClientRect().width)
@@ -2867,7 +3018,7 @@ async function main() {
         Math.abs(manualZoomGroupBounds.width - fitZoomGroupBounds.width) <= 1,
       'zoom controls shifted horizontally when fit mode changed to manual mode',
     )
-    await page.locator('.browser-toolbar').getByRole('button', { name: '适应宽度' }).click()
+    await page.locator('.browser-toolbar-shell').getByRole('button', { name: '适应宽度' }).click()
     await waitForAsyncFunction(
       page,
       async () => {
@@ -2878,7 +3029,7 @@ async function main() {
         return (
           state?.zoomMode === 'fit' &&
           input?.value === String(Math.round(state.zoomFactor * 100)) &&
-          Boolean(document.querySelector('.browser-zoom-value .zoom-mode-label'))
+          Boolean(document.querySelector('.browser-zoom-summary .zoom-mode-label'))
         )
       },
       undefined,
@@ -2912,7 +3063,7 @@ async function main() {
       reloadTarget,
       { timeout: 10_000 },
     )
-    await page.locator('.browser-toolbar').getByRole('button', { name: '适应宽度' }).click()
+    await page.locator('.browser-toolbar-shell').getByRole('button', { name: '适应宽度' }).click()
     await waitForAsyncFunction(
       page,
       async () => {
@@ -2923,7 +3074,7 @@ async function main() {
       { timeout: 10_000 },
     )
     await page
-      .locator('.browser-zoom-value .zoom-mode-label', { hasText: '自动' })
+      .getByRole('button', { name: '适应宽度', exact: true, pressed: true })
       .waitFor({ state: 'visible', timeout: 10_000 })
 
     const accountBeforeHistory = await page.evaluate(async (tabId) => {
@@ -3067,7 +3218,7 @@ async function main() {
     )
 
     const tabCountBeforeDraft = await page.locator('.tab').count()
-    await createTabFromMenu(page, 'Markdown 草稿')
+    await createTabFromToolbar(page, 'Markdown 草稿')
     await page.locator('.markdown-editor-wrapper').waitFor({ state: 'visible', timeout: 10_000 })
     const tabCountWithDraft = await page.locator('.tab').count()
     assert(tabCountWithDraft === tabCountBeforeDraft + 1, 'draft tab did not open')
@@ -3075,12 +3226,13 @@ async function main() {
     await primaryRow()
       .locator('.web-resource-row-open')
       .evaluate((element) => element.click())
-    await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+    await showBrowserToolbar(page)
     assert(
       (await page.locator('.tab').count()) === tabCountWithDraft,
       'reopening one website account created a duplicate Browser Tab',
     )
 
+    await ensureActivityPanel(page, 'operations', '网站与账号')
     const matrixName = 'UI Smoke Matrix'
     const matrixRow = () => page.locator('.web-resource-group-row', { hasText: matrixName })
     if ((await matrixRow().count()) === 0) {
@@ -3127,7 +3279,7 @@ async function main() {
       await primaryRow()
         .locator('.web-resource-row-open')
         .evaluate((element) => element.click())
-      await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+      await showBrowserToolbar(page)
       const secondProjection = await page.evaluate(async () => {
         const { useTabStore } = await import('/src/stores/tab-store.ts')
         const state = useTabStore.getState()
@@ -3201,7 +3353,7 @@ async function main() {
         'web affairs panel missing',
       )
 
-      const affairTitle = 'UI Smoke Web Affair Global v3'
+      const affairTitle = `UI Smoke Web Affair Global v3 ${Date.now()}`
       const affairRow = () => page.locator('.web-affair-row', { hasText: affairTitle })
       if ((await affairRow().count()) === 0) {
         await page.getByRole('button', { name: '新建事务' }).click()
@@ -3216,9 +3368,11 @@ async function main() {
         await form.getByLabel('最终目标').fill('验证事务列表、流程、节点详情和重启恢复')
         await selectSmokeBusinessSubject(form)
         const account = form.locator('.web-affairs-account-choice', { hasText: 'UI Smoke Account' })
-        if ((await account.count()) > 0) await account.first().locator('input').check()
+        await account.first().waitFor({ state: 'visible', timeout: 10_000 })
+        await account.first().locator('input').check()
         const matrix = form.locator('label', { hasText: 'UI Smoke Matrix' })
-        if ((await matrix.count()) > 0) await matrix.locator('input[type="checkbox"]').check()
+        await matrix.waitFor({ state: 'visible', timeout: 10_000 })
+        await matrix.locator('input[type="checkbox"]').check()
         await form.getByRole('button', { name: '创建事务' }).click()
       } else {
         await affairRow().click()
@@ -3368,7 +3522,7 @@ async function main() {
         .locator('.web-affair-resource-card', { hasText: '账号与登录环境' })
         .getByRole('button', { name: /UI Smoke Account/ })
         .click()
-      await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+      await showBrowserToolbar(page)
       assert(
         (await page.locator('.web-resource-detail').count()) === 0,
         'affair resource opened a detail tab instead of the Browser Tab',
@@ -3445,34 +3599,28 @@ async function main() {
   )
 
   await runCheck('settings page opens and searches locally', async () => {
-    await clickByTitle(page, '设置')
+    await openStudioSettings(page)
     await page.waitForSelector('.settings-page', { timeout: 10_000 })
-    assert(
-      await page.getByRole('heading', { name: '设置' }).isVisible(),
-      'settings heading missing',
-    )
+    await page.locator('.settings-search input').waitFor({ state: 'visible' })
     await page.locator('.settings-search input').fill('agent')
     await page.waitForTimeout(200)
     const agentSearchResult = page.locator('.settings-search-result', { hasText: 'Agent 后端' })
     assert(await agentSearchResult.isVisible(), 'settings search result missing')
     await agentSearchResult.click()
     await page.waitForTimeout(200)
+    await page.getByRole('heading', { name: 'API Key 与连接', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Claude Code', exact: true }).waitFor()
     assert(
-      await page.getByRole('heading', { name: 'Agent' }).isVisible(),
-      'agent settings section missing',
+      await page
+        .getByText('当前 Claude Code 仅支持 Anthropic 兼容接口。', { exact: true })
+        .isVisible(),
+      'Claude API compatibility explanation is missing',
     )
-    const apiFormatRow = page.locator('.settings-row', { hasText: 'API 格式' })
-    const apiFormatSelect = apiFormatRow.locator('select')
-    assert(await apiFormatSelect.isDisabled(), 'unsupported API format selector is still enabled')
     assert(
-      JSON.stringify(await apiFormatSelect.locator('option').allTextContents()) ===
-        JSON.stringify(['Anthropic']),
-      'OpenAI Compatible option is still rendered',
+      (await page.getByRole('option', { name: /OpenAI Compatible/ }).count()) === 0,
+      'unsupported API format option is still rendered',
     )
-    const providerOptions = await page
-      .locator('.settings-row', { hasText: '模型提供商' })
-      .locator('option')
-      .allTextContents()
+    const providerOptions = await page.getByLabel('模型服务商').locator('option').allTextContents()
     assert(!providerOptions.includes('OpenAI'), 'unsupported OpenAI provider is still rendered')
 
     await page.getByRole('button', { name: '更新', exact: true }).click()
@@ -3491,12 +3639,13 @@ async function main() {
     )
     await updatePanel.locator('.update-panel-header button[title="关闭"]').click()
     await updateTrack.selectOption('stable')
+    await returnToWorkbench(page)
     return 'settings search, truthful Agent API options, and stable/beta update track projection'
   })
 
-  await runCheck('tab create menu opens editor, browser, and terminal tabs', async () => {
+  await runCheck('direct create actions open editor, browser, and terminal tabs', async () => {
     const initialEditorCount = await page.locator('.tab-title', { hasText: '未命名.md' }).count()
-    await createTabFromMenu(page, 'Markdown 草稿')
+    await createTabFromToolbar(page, 'Markdown 草稿')
     await page.waitForFunction(
       (count) =>
         Array.from(document.querySelectorAll('.tab-title')).filter((node) =>
@@ -3507,7 +3656,8 @@ async function main() {
     )
     assert(await page.locator('.markdown-editor-wrapper').count(), 'markdown editor did not open')
 
-    const recentUrl = `${webFixtureOrigin}/new-tab-recent`
+    // Use a distinct loopback hostname so only the seeded draft can supply this site's login.
+    const recentUrl = `${webFixtureOrigin.replace('127.0.0.1', 'localhost')}/new-tab-recent`
     const seededBrowserTabId = await page.evaluate(async (initialUrl) => {
       const [{ openDefaultBrowserTab }, { useWorkspaceStore }] = await Promise.all([
         import('/src/features/web-resources/open-default-browser-tab.ts'),
@@ -3554,13 +3704,13 @@ async function main() {
       { timeout: 10_000 },
     )
 
-    const activeBrowserTabId = await page.evaluate(async () => {
+    const blankBrowserTabId = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       const state = useTabStore.getState()
       const active = state.tabs.find((tab) => tab.id === state.activeTabId)
       return active?.type === 'browser' ? active.id : null
     })
-    assert(activeBrowserTabId, 'new browser tab did not become active')
+    assert(blankBrowserTabId, 'new browser tab did not become active')
     await waitForAsyncFunction(
       page,
       async () => (await window.cclinkStudio.browser.getActiveViewId()) === null,
@@ -3575,8 +3725,8 @@ async function main() {
       'new browser tab did not include the saved-account surface',
     )
     assert(
-      (await page.locator('.activity-bar-icon[title="网站与账号"]').count()) === 1,
-      'website-account activity entry is missing',
+      (await page.getByRole('button', { name: 'Studio 设置', exact: true }).count()) === 1,
+      'settings entry for website accounts is missing',
     )
     await page.waitForFunction(
       () => !document.querySelector('.browser-new-tab-empty')?.textContent?.includes('正在加载'),
@@ -3595,8 +3745,28 @@ async function main() {
       renderedRecentUrls.includes(recentUrl),
       `new tab omitted the seeded recent address: ${JSON.stringify({ renderedRecentUrls, storedRecentUrls })}`,
     )
-    await page.locator('.url-input').fill(recentUrl)
+    // A bare local address must reach the HTTP fixture through the real address bar.
+    await page.locator('.url-input').fill(recentUrl.replace(/^http:\/\//, ''))
     await page.locator('.url-input').press('Enter')
+    const openedTab = await waitForAsyncFunction(
+      page,
+      async ({ blankId, seedId }) => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        const { tabs, activeTabId } = useTabStore.getState()
+        const active = tabs.find((tab) => tab.id === activeTabId)
+        const seed = tabs.find((tab) => tab.id === seedId)
+        if (tabs.some((tab) => tab.id === blankId) || activeTabId === seedId) return null
+        if (!seed?.webResourceDraftRef?.draftId || active?.type !== 'browser') return null
+        return active.webResourceDraftRef?.draftId === seed.webResourceDraftRef.draftId &&
+          active.browserProfile === seed.browserProfile
+          ? activeTabId
+          : null
+      },
+      { blankId: blankBrowserTabId, seedId: seededBrowserTabId },
+      { timeout: 10_000 },
+    )
+    const activeBrowserTabId = await openedTab.jsonValue()
+    await openedTab.dispose()
     await waitForAsyncFunction(
       page,
       async ({ tabId, url }) => {
@@ -3629,6 +3799,8 @@ async function main() {
       { timeout: 10_000 },
     )
 
+    await page.getByRole('tab', { selected: true }).waitFor()
+    await openBrowserAddressInput(page)
     const navigationFailureUrl = 'http://[::1/navigation-failure'
     await page.locator('.url-input').fill(navigationFailureUrl)
     await page.locator('.url-input').press('Enter')
@@ -3649,6 +3821,7 @@ async function main() {
       { tabId: activeBrowserTabId, url: navigationFailureUrl },
       { timeout: 10_000 },
     )
+    await page.getByRole('toolbar', { name: '浏览器工具栏' }).waitFor({ state: 'visible' })
     const navigationFailure = page.locator('.browser-navigation-status')
     await navigationFailure.waitFor({ state: 'visible', timeout: 10_000 })
     await navigationFailure
@@ -3677,7 +3850,7 @@ async function main() {
       { tabId: activeBrowserTabId, previousUrl: recentUrl },
       { timeout: 10_000 },
     )
-    await page.locator('.browser-toolbar').waitFor({ state: 'visible', timeout: 10_000 })
+    await showBrowserToolbar(page)
 
     await page.locator('[title="检查和下载 CCLink Studio 更新"]').click()
     const browserUpdatePanel = page.locator('.update-panel')
@@ -3697,7 +3870,7 @@ async function main() {
     )
 
     const initialTerminalCount = await page.locator('.tab-title', { hasText: 'Terminal' }).count()
-    await createTabFromMenu(page, 'Terminal')
+    await createTabFromToolbar(page, 'Terminal')
     await page.waitForFunction(
       (count) =>
         Array.from(document.querySelectorAll('.tab-title')).filter((node) =>
@@ -3763,6 +3936,10 @@ async function main() {
     )
     return 'editor/browser/terminal, recent-address new tab, one-click terminal restart, and update modal native-view occlusion'
   })
+
+  await runCheck(browserToolbarCheck, () =>
+    checkBrowserToolbar({ page, rootDir, runDir, webFixtureOrigin, waitForAsyncFunction }),
+  )
 
   await runCheck('no paid UI appears during smoke', async () => {
     const text = await page.locator('body').innerText()

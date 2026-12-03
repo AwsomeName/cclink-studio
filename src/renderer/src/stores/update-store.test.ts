@@ -1,4 +1,4 @@
-import type { UpdateCommandResult, UpdateSnapshot } from '@shared/update'
+import type { UpdateCommandResult, UpdateInstallPreparation, UpdateSnapshot } from '@shared/update'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUpdateStore } from './update-store'
 
@@ -42,7 +42,7 @@ const downloadingSnapshot: UpdateSnapshot = {
   },
 }
 
-describe('update store background download', () => {
+describe('update store', () => {
   beforeEach(() => {
     useUpdateStore.setState({
       snapshot: availableSnapshot,
@@ -75,12 +75,19 @@ describe('update store background download', () => {
     expect(useUpdateStore.getState().snapshot).toEqual(downloadingSnapshot)
   })
 
-  it('requires the main-process token and clears it on cancellation', async () => {
-    const ready: UpdateSnapshot = { ...availableSnapshot, phase: 'readyToInstall' }
+  const ready: UpdateSnapshot = {
+    ...availableSnapshot,
+    phase: 'readyToInstall',
+    canInstallAutomatically: true,
+  }
+
+  function setupInstall(impacts: UpdateInstallPreparation['impacts'] = []) {
+    useUpdateStore.setState({ snapshot: ready, panelOpen: false })
+    const ok = !impacts.some((impact) => impact.severity === 'blocked')
     const prepareInstall = vi.fn(async () => ({
-      ok: true,
-      confirmationToken: 'one-time',
-      impacts: [],
+      ok,
+      confirmationToken: ok ? 'one-time' : null,
+      impacts,
       snapshot: ready,
     }))
     const installAndRestart = vi.fn(async () => ({
@@ -91,17 +98,58 @@ describe('update store background download', () => {
     vi.stubGlobal('window', {
       cclinkStudio: { update: { prepareInstall, installAndRestart, defer } },
     })
-    await useUpdateStore.getState().confirmInstall()
-    expect(installAndRestart).not.toHaveBeenCalled()
-    await useUpdateStore.getState().prepareInstall()
-    useUpdateStore.getState().closePanel()
-    expect(defer).toHaveBeenCalledOnce()
-    expect(useUpdateStore.getState().installPreparation).toBeNull()
-    useUpdateStore.getState().openPanel()
-    await useUpdateStore.getState().prepareInstall()
-    await useUpdateStore.getState().confirmInstall()
-    expect(installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'one-time' })
+    return { prepareInstall, installAndRestart, defer }
+  }
+
+  it('uses a single click and serializes repeated clicks through inspection and install', async () => {
+    const api = setupInstall()
+    const start = useUpdateStore.getState().installAndRestart
+    const first = start()
     useUpdateStore.getState().closePanel()
     expect(useUpdateStore.getState().panelOpen).toBe(true)
+    await Promise.all([first, start()])
+    expect(api.prepareInstall).toHaveBeenCalledOnce()
+    expect(api.installAndRestart).toHaveBeenCalledOnce()
+    expect(api.installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'one-time' })
+    expect(useUpdateStore.getState().snapshot.phase).toBe('installing')
+  })
+
+  it('shows blockers and rechecks them on an explicit retry', async () => {
+    const blocker = {
+      kind: 'editor',
+      severity: 'blocked',
+      label: 'note.md',
+      detail: '未保存',
+    } as const
+    const api = setupInstall([blocker])
+    await useUpdateStore.getState().installAndRestart()
+    expect(useUpdateStore.getState().installPreparation?.impacts).toEqual([blocker])
+    expect(useUpdateStore.getState().panelOpen).toBe(true)
+    expect(api.installAndRestart).not.toHaveBeenCalled()
+    api.prepareInstall.mockResolvedValueOnce({
+      ok: true,
+      confirmationToken: 'retry-token',
+      impacts: [],
+      snapshot: ready,
+    })
+    await useUpdateStore.getState().installAndRestart()
+    expect(api.installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'retry-token' })
+  })
+
+  it('displays nonblocking impacts for confirmation and clears the token on cancellation', async () => {
+    const api = setupInstall([
+      { kind: 'long_task', severity: 'attention', label: '任务', detail: '请确认' },
+    ])
+    const start = useUpdateStore.getState().installAndRestart
+    await start()
+    expect(api.installAndRestart).not.toHaveBeenCalled()
+    useUpdateStore.getState().closePanel()
+    expect(api.defer).toHaveBeenCalledOnce()
+    expect(useUpdateStore.getState().installPreparation).toBeNull()
+    await start()
+    expect(api.installAndRestart).not.toHaveBeenCalled()
+    await start()
+    expect(api.prepareInstall).toHaveBeenCalledTimes(2)
+    expect(api.installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'one-time' })
   })
 })

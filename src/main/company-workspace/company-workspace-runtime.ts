@@ -1,3 +1,4 @@
+import { companyLinkedWorkspaceSchema } from '../../shared/company-workspace/company-workspace-schema'
 import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
@@ -25,6 +26,10 @@ export function createCompanyWorkspaceRuntime(runtime: CclinkStudioRuntimeState)
       }
       try {
         runtime.companyWorkspaceService = new CompanyWorkspaceService({
+          workspace: async (path, id) => {
+            if (!runtime.workspaceStateService) throw Error('工作空间服务不可用')
+            await runtime.workspaceStateService.verifyLocalIdentity(path, id)
+          },
           finance: (target, month) =>
             runtime.companyAccountsService?.getSnapshotForWorkspace(target.workspacePath, month) ??
             null,
@@ -59,6 +64,9 @@ export function createCompanyWorkspaceRuntime(runtime: CclinkStudioRuntimeState)
                 id: affair.id,
                 title: affair.title,
                 status: affair.articlePublishing!.publication.status,
+                execution: affair.articlePublishing!.execution.status,
+                adapterId: affair.articlePublishing!.adapterId,
+                updatedAt: affair.updatedAt,
                 url: affair.articlePublishing!.publication.url,
                 observedAt: affair.articlePublishing!.publication.observedAt,
               }))
@@ -83,6 +91,11 @@ export function createCompanyWorkspaceRuntime(runtime: CclinkStudioRuntimeState)
               'WORKSPACE_DENIED',
               '请从工作空间选择器打开已授权的本地目录',
             )
+          if ('kind' in input && input.kind === 'workspace' && 'target' in input) {
+            const link = companyLinkedWorkspaceSchema.parse(JSON.parse(String(input.target)))
+            if (!runtime.fileService?.canActivateWorkspace(event.sender.id, link.workspacePath))
+              throw new CompanyWorkspaceError('WORKSPACE_DENIED', '请先通过目录选择器选择关联工程')
+          }
           const workspacePath = await realpath(input.workspaceRef.path)
           const metadata = await lstat(join(workspacePath, '.cclink-studio')).catch((error) => {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -90,6 +103,19 @@ export function createCompanyWorkspaceRuntime(runtime: CclinkStudioRuntimeState)
           })
           if (metadata?.isSymbolicLink())
             throw new CompanyWorkspaceError('WORKSPACE_DENIED', '公司资料目录不能是符号链接')
+          // Restored tabs and direct domain calls must enforce the same protection as the anchor.
+          // Keep ordinary file access available; only the missing company's domain is unavailable.
+          const company = runtime.workspaceStateService?.getFixedSpaces().company
+          if (company?.workspacePath === workspacePath) {
+            try {
+              await runtime.workspaceStateService!.resolveFixedSpace('company')
+            } catch (error) {
+              throw new CompanyWorkspaceError(
+                'IO_ERROR',
+                error instanceof Error ? error.message : '原公司资料不可用，请恢复原目录',
+              )
+            }
+          }
           const workspaceId = await runtime.workspaceStateService?.getLocalProjectId(workspacePath)
           if (!workspaceId)
             throw new CompanyWorkspaceError(

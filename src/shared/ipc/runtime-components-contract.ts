@@ -32,7 +32,9 @@ function parseRuntimeResourceId(args: unknown[]): [componentId: RuntimeResourceC
   if (
     componentId !== 'occt-runtime' &&
     componentId !== 'scrcpy-server' &&
-    componentId !== 'agent-device-android-helpers'
+    componentId !== 'kokoro-tts-model' &&
+    componentId !== 'agent-device-android-helpers' &&
+    componentId !== 'proxy-core-mihomo'
   ) {
     throw new Error('Runtime 资源组件 ID 不在允许目录')
   }

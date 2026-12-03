@@ -20,6 +20,7 @@ import {
   parseWorkspacePath,
 } from '../../shared/scheduled-task/scheduled-task-schema'
 import type {
+  ScheduledTaskBundleResult,
   CancelScheduledTaskRunInput,
   DeleteScheduledTaskInput,
   RunScheduledTaskInput,
@@ -34,6 +35,8 @@ import type {
   ScheduledTaskOperationResult,
   ScheduledTaskRun,
   ScheduledTaskRunListResult,
+  ScheduledTaskDraft,
+  ScheduledTaskDraftListResult,
   ScheduledTaskRunResult,
   ScheduledTaskRunTrigger,
   ScheduledTaskRuntimeStatus,
@@ -47,9 +50,18 @@ import type { AgentBridge } from '../agent/agent-bridge'
 import { calculateNextRunAt } from '../../shared/scheduled-task/schedule-calculator'
 import {
   ScheduledTaskAgentRunner,
+  ScheduledTaskSkippedError,
+  type ScheduledTaskAgentRunnerOptions,
   type ScheduledTaskRunExecutor,
 } from './scheduled-task-agent-runner'
 import { ScheduledTaskRunStore } from './scheduled-task-run-store'
+import {
+  BUILT_IN_MAX_TIMER_MS,
+  planBuiltInDailyFlow,
+  resolveDueBuiltInFlow,
+  type BuiltInDailyFlow,
+  type BuiltInDailyPlan,
+} from './built-in-daily-flow'
 import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
 import {
   containsObviousSecretText,
@@ -85,10 +97,13 @@ interface DefinitionMigrationJournal {
 }
 
 interface ScheduledTaskServiceOptions {
+  getLocalOwnerKey?: () => Promise<string | null>
   userDataPath?: string
   homePath?: string
   now?: () => number
   runExecutor?: ScheduledTaskRunExecutor
+  beforeDiaryDraft?: ScheduledTaskAgentRunnerOptions['beforeDiaryDraft']
+  editorSessionState?: ScheduledTaskAgentRunnerOptions['editorSessionState']
 }
 
 class ScheduledTaskServiceError extends Error {
@@ -103,12 +118,16 @@ class ScheduledTaskServiceError extends Error {
 }
 
 export class ScheduledTaskService {
+  private readonly beforeDiaryDraft?: ScheduledTaskAgentRunnerOptions['beforeDiaryDraft']
+  private readonly editorSessionState?: ScheduledTaskAgentRunnerOptions['editorSessionState']
   private readonly activationFilePath: string
   private readonly activationBackupPath: string
   private readonly activationTempPath: string
   private readonly homePath: string
   private readonly now: () => number
   private readonly runStore: ScheduledTaskRunStore
+  /** `<runId>.md`: what each run wrote, as written; kept while the run is in the ledger. */
+  private readonly draftDirectory: string
   private runExecutor: ScheduledTaskRunExecutor | null
   private activationFile: ActivationFile = { schemaVersion: 2, activations: {} }
   private activationLoadError: Error | null = null
@@ -126,10 +145,18 @@ export class ScheduledTaskService {
   /** null 表示 Runtime 全局错误；路径表示只属于该工作空间。 */
   private lastRuntimeErrorWorkspacePath: string | null = null
 
+  private readonly getLocalOwnerKey?: () => Promise<string | null>
+  /** ADR 0029: code-registered daily flows sharing this service's single timer. */
+  private readonly builtInFlows = new Map<
+    string,
+    { flow: BuiltInDailyFlow; plan: BuiltInDailyPlan | null }
+  >()
+
   constructor(
     private readonly workspaceStateService: WorkspaceStateService,
     options: ScheduledTaskServiceOptions = {},
   ) {
+    this.getLocalOwnerKey = options.getLocalOwnerKey
     const root = join(options.userDataPath ?? app.getPath('userData'), 'scheduled-tasks')
     this.activationFilePath = join(root, 'activations.json')
     this.activationBackupPath = `${this.activationFilePath}.bak`
@@ -137,7 +164,10 @@ export class ScheduledTaskService {
     this.homePath = resolve(options.homePath ?? app.getPath('home'))
     this.now = options.now ?? Date.now
     this.runStore = new ScheduledTaskRunStore(join(root, 'runs.json'))
+    this.draftDirectory = join(root, 'drafts')
     this.runExecutor = options.runExecutor ?? null
+    this.beforeDiaryDraft = options.beforeDiaryDraft
+    this.editorSessionState = options.editorSessionState
   }
 
   async load(): Promise<void> {
@@ -164,6 +194,64 @@ export class ScheduledTaskService {
       this.runStoreLoadError = error instanceof Error ? error : new Error(String(error))
       console.error('[ScheduledTaskService] 运行账本加载失败，调度能力降级:', error)
     }
+    if (!this.runStoreLoadError) await this.pruneDrafts()
+  }
+
+  /** Drop drafts whose run has left the ledger (it keeps the newest runs only). */
+  private async pruneDrafts(): Promise<void> {
+    const names = await readdir(this.draftDirectory).catch(() => [] as string[])
+    const kept = new Set(this.runStore.list().map((run) => `${run.id}.md`))
+    for (const name of names)
+      if (!kept.has(name)) await unlink(join(this.draftDirectory, name)).catch(() => undefined)
+  }
+
+  private draftPath(runId: string): string {
+    if (!/^[\w-]{1,128}$/.test(runId)) throw new Error('运行 ID 无效')
+    return join(this.draftDirectory, `${runId}.md`)
+  }
+
+  /** Best effort: a draft that cannot be kept only loses the 起草／你改的 distinction. */
+  private async saveDraft(runId: string, markdown: string): Promise<void> {
+    try {
+      await mkdir(this.draftDirectory, { recursive: true, mode: 0o700 })
+      const target = this.draftPath(runId)
+      const temporary = `${target}.${process.pid}.tmp`
+      await writeFile(temporary, markdown, { encoding: 'utf-8', mode: 0o600 })
+      await rename(temporary, target)
+    } catch (error) {
+      console.warn('[ScheduledTaskService] 起草原稿未能保存:', error)
+    }
+  }
+
+  async readDrafts(
+    workspacePath: string,
+    relativePaths: string[],
+  ): Promise<ScheduledTaskDraftListResult> {
+    try {
+      this.assertRunStoreAvailable()
+      const context = await this.resolveWorkspace(workspacePath, false)
+      const wanted = new Set(relativePaths)
+      const latest = new Map<string, ScheduledTaskRun>()
+      // Newest first: the latest run that wrote each path holds that file's draft.
+      for (const run of this.runStore.list(context.workspacePath)) {
+        const path = run.artifact?.relativePath
+        if (path && wanted.has(path) && !latest.has(path)) latest.set(path, run)
+      }
+      const drafts: ScheduledTaskDraft[] = []
+      for (const [relativePath, run] of latest) {
+        const markdown = await readFile(this.draftPath(run.id), 'utf-8').catch(() => null)
+        // Only a snapshot matching what the run recorded writing counts as its draft.
+        if (
+          markdown === null ||
+          createHash('sha256').update(markdown).digest('hex') !== run.artifact?.sha256
+        )
+          continue
+        drafts.push({ relativePath, runId: run.id, markdown })
+      }
+      return { success: true, drafts }
+    } catch (error) {
+      return { success: false, drafts: [], error: toFailure(error) }
+    }
   }
 
   async startRuntime(agentBridge: AgentBridge): Promise<void> {
@@ -178,13 +266,17 @@ export class ScheduledTaskService {
       this.lastRuntimeErrorWorkspacePath = null
       return
     }
-    this.runExecutor ??= new ScheduledTaskAgentRunner(agentBridge)
+    this.runExecutor ??= new ScheduledTaskAgentRunner(agentBridge, {
+      beforeDiaryDraft: this.beforeDiaryDraft,
+      editorSessionState: this.editorSessionState,
+    })
     this.runtimeState = 'ready'
     this.runtimeStartedAt = this.now()
     this.lastRuntimeError = undefined
     this.lastRuntimeErrorWorkspacePath = null
     try {
       await this.reconcileMissedOccurrences()
+      await this.planBuiltInFlows(true)
       this.armScheduler()
     } catch (error) {
       this.runtimeState = 'degraded'
@@ -244,9 +336,123 @@ export class ScheduledTaskService {
     await this.flush()
   }
 
+  /** Registers a built-in daily flow (ADR 0029); planned with startup catch-up once ready. */
+  registerBuiltInFlow(flow: BuiltInDailyFlow): void {
+    this.builtInFlows.set(flow.id, { flow, plan: null })
+    if (this.runtimeState !== 'ready') return
+    void this.enqueue(async () => {
+      await this.planBuiltInFlows(true, flow.id)
+      this.armScheduler()
+    })
+  }
+
+  /**
+   * Re-reads built-in schedules after their settings changed. Changing the time never starts a
+   * catch-up; a flow that had no plan (off, or no My Space yet) catches up today when it turns on.
+   */
+  async refreshBuiltInFlows(): Promise<void> {
+    if (this.runtimeState !== 'ready') return
+    await this.enqueue(async () => {
+      await this.planBuiltInFlows('if-unplanned')
+      this.armScheduler()
+    })
+  }
+
+  /** Next planned firing of a built-in flow, for status display. */
+  getBuiltInFlowPlan(id: string): BuiltInDailyPlan | null {
+    const plan = this.builtInFlows.get(id)?.plan
+    return plan ? { ...plan } : null
+  }
+
+  /**
+   * `catchUp`: true at startup; 'if-unplanned' lets only flows without a plan catch up today
+   * (turned on, settings synced in, or My Space ready later than the scheduler).
+   */
+  private async planBuiltInFlows(
+    catchUp: boolean | 'if-unplanned',
+    onlyId?: string,
+    onlyUnplanned = false,
+  ): Promise<void> {
+    const timestamp = this.now()
+    for (const [id, entry] of this.builtInFlows) {
+      if (onlyId && id !== onlyId) continue
+      if (onlyUnplanned && entry.plan) continue
+      const schedule = await entry.flow.readSchedule().catch((error) => {
+        console.warn(`[ScheduledTaskService] 内置流程 ${id} 读取时间表失败:`, error)
+        return null
+      })
+      // A pending catch-up survives a refresh (e.g. saving settings within its 30 s delay).
+      const allowCatchUp =
+        catchUp === 'if-unplanned'
+          ? entry.plan === null || entry.plan.trigger === 'catch-up'
+          : catchUp
+      const previous = entry.plan
+      entry.plan = schedule ? planBuiltInDailyFlow(schedule, timestamp, allowCatchUp) : null
+      if (onlyUnplanned && previous === entry.plan) continue
+      console.log(
+        `[ScheduledTaskService] 内置流程 ${id} 排期:`,
+        entry.plan
+          ? `${entry.plan.trigger} @ ${new Date(entry.plan.dueAt).toISOString()}`
+          : '未开启',
+      )
+    }
+  }
+
+  private async runDueBuiltInFlows(): Promise<void> {
+    // Unplanned flows are re-read on every wake: settings may arrive by sync or be edited by hand.
+    await this.planBuiltInFlows('if-unplanned', undefined, true)
+    const timestamp = this.now()
+    for (const [id, entry] of this.builtInFlows) {
+      const plan = entry.plan
+      if (!plan || plan.dueAt > timestamp) continue
+      entry.plan = null
+      const schedule = await entry.flow.readSchedule().catch(() => null)
+      if (!schedule) continue // stays unplanned; the next wake re-reads it
+      const firing = resolveDueBuiltInFlow(plan, schedule, timestamp)
+      if (firing) {
+        console.log(
+          `[ScheduledTaskService] 内置流程 ${id} 触发: ${firing.trigger}（计划 ${new Date(firing.scheduledFor).toISOString()}）`,
+        )
+        await entry.flow.trigger(firing.trigger, firing.scheduledFor).catch((error) => {
+          console.warn(`[ScheduledTaskService] 内置流程 ${id} 触发失败:`, error)
+        })
+      }
+      entry.plan = planBuiltInDailyFlow(schedule, this.now(), false)
+    }
+  }
+
   onChanged(listener: (workspacePath: string) => void): () => void {
     this.changeListeners.add(listener)
     return () => this.changeListeners.delete(listener)
+  }
+
+  /** Read-only home projection: never recovers migrations or changes activations. */
+  async inspect(workspacePath: string): Promise<ScheduledTaskListResult> {
+    try {
+      const known = this.workspaceStateService
+        .listLocalWorkspaces(await this.getLocalOwnerKey?.())
+        .find((item) => item.workspacePath === workspacePath)
+      if (!known?.projectId) throw new Error('请先打开来源工作空间以确认原身份')
+      const manifestPath = join(workspacePath, '.cclink-studio', 'project.json')
+      if (
+        (await realpath(workspacePath)) !== workspacePath ||
+        (await realpath(manifestPath)) !== manifestPath
+      )
+        throw new Error('来源身份路径发生变化，请重新确认')
+      const metadata = await lstat(manifestPath)
+      if (!metadata.isFile() || metadata.size > 16384) throw new Error('来源身份文件无效')
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf-8'))
+      if (manifest.projectId !== known.projectId) throw new Error('来源身份已变化，请重新连接')
+      this.assertActivationStoreAvailable()
+      const { definitions, issues } = await this.readDefinitions(workspacePath, false)
+      return {
+        success: true,
+        issues,
+        tasks: definitions.map((definition) => this.createSnapshot(definition, known.projectId!)),
+      }
+    } catch (error) {
+      return { success: false, tasks: [], error: toFailure(error) }
+    }
   }
 
   async list(workspacePath: string): Promise<ScheduledTaskListResult> {
@@ -280,6 +486,86 @@ export class ScheduledTaskService {
     } catch (error) {
       return { success: false, error: toFailure(error) }
     }
+  }
+
+  async exportBundle(workspacePath: string, taskIds: string[]): Promise<ScheduledTaskBundleResult> {
+    try {
+      const inspected = await this.inspect(workspacePath)
+      if (!inspected.success || inspected.issues?.length)
+        throw Error(inspected.error?.message || '原任务有冲突，请先处理')
+      const tasks = [...new Set(taskIds)].map((id) => {
+        const task = inspected.tasks.find((item) => item.definition.id === id)
+        if (!task) throw Error('原任务已不存在，请刷新')
+        const stored = toStoredDefinition(task.definition)
+        if (containsObviousSecret(stored)) throw Error('任务包含疑似凭证，请移除后再导出')
+        return stored
+      })
+      return {
+        success: true,
+        bundle: JSON.stringify({ version: 1, tasks }, null, 2),
+        taskIds: tasks.map((task) => task.id),
+      }
+    } catch (error) {
+      return { success: false, error: toFailure(error) }
+    }
+  }
+
+  async importBundle(workspacePath: string, bundle: string): Promise<ScheduledTaskBundleResult> {
+    return this.enqueue(async () => {
+      try {
+        const raw = JSON.parse(bundle)
+        if (
+          raw?.version !== 1 ||
+          Object.keys(raw).some((key) => !['version', 'tasks'].includes(key)) ||
+          !Array.isArray(raw.tasks) ||
+          !raw.tasks.length ||
+          raw.tasks.length > 20
+        )
+          throw Error('任务定义包格式无效')
+        const tasks: StoredScheduledTaskDefinitionV2[] = raw.tasks.map((value: unknown) => {
+          const stored = parseStoredScheduledTaskDefinition(value)
+          if (stored.schemaVersion !== 2 || containsObviousSecret(stored))
+            throw Error('只接受不含凭证的 v2 原任务定义')
+          return stored
+        })
+        if (new Set(tasks.map((task) => task.id)).size !== tasks.length)
+          throw Error('任务定义包有重复身份')
+        const context = await this.resolveWorkspace(workspacePath, true)
+        this.assertActivationStoreAvailable()
+        const existing = await this.readDefinitions(context.workspacePath, false)
+        if (existing.issues.length) throw Error('项目中有任务冲突，请先处理')
+        for (const task of tasks) {
+          const previous = existing.definitions.find((item) => item.id === task.id)
+          if (previous && JSON.stringify(toStoredDefinition(previous)) !== JSON.stringify(task))
+            throw Error('同一任务已有不同定义，未覆盖：' + task.title)
+        }
+        const directory = definitionsDirectory(context.workspacePath, 'shared')
+        let parent = context.workspacePath
+        for (const name of ['.cclink-studio', 'shared', 'scheduled-tasks']) {
+          parent = join(parent, name)
+          await mkdir(parent).catch((error) => {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          })
+          const metadata = await lstat(parent)
+          if (!metadata.isDirectory() || metadata.isSymbolicLink())
+            throw Error('任务目录不是普通目录')
+        }
+        await assertDefinitionDirectorySafe(context.workspacePath, directory)
+        for (const task of tasks) {
+          if (existing.definitions.some((item) => item.id === task.id)) continue
+          await writeFile(
+            join(directory, task.id + '.json'),
+            JSON.stringify(task, null, 2) + '\n',
+            { encoding: 'utf8', flag: 'wx', mode: 0o600 },
+          )
+        }
+        // No activation is copied or enabled. Retry recognizes definitions already created.
+        this.notifyChanged(context.workspacePath)
+        return { success: true, taskIds: tasks.map((task) => task.id) }
+      } catch (error) {
+        return { success: false, error: toFailure(error) }
+      }
+    })
   }
 
   async save(input: SaveScheduledTaskInput): Promise<ScheduledTaskOperationResult> {
@@ -337,6 +623,7 @@ export class ScheduledTaskService {
         this.activationFile.activations[activationKey(context.workspaceId, definition.id)] =
           activation
         await this.writeActivationFile()
+        await this.catchUpTodayDraft(definition, context.workspaceId, activation)
         this.armScheduler()
         this.notifyChanged(context.workspacePath)
         return {
@@ -368,6 +655,10 @@ export class ScheduledTaskService {
         this.activationFile.activations[activationKey(context.workspaceId, definition.id)] =
           activation
         await this.writeActivationFile()
+        console.log(
+          `[ScheduledTaskService] 本机启用状态已写入: task=${shortId(definition.id)}, source=${definition.source}, enabled=${activation.enabled}, revision=${definition.revision}, digest=${shortDigest(definition.executionDigest)}`,
+        )
+        await this.catchUpTodayDraft(definition, context.workspaceId, activation)
         this.armScheduler()
         this.notifyChanged(context.workspacePath)
         return {
@@ -593,6 +884,32 @@ export class ScheduledTaskService {
     if (!this.runStoreLoadError) await this.runStore.flush()
   }
 
+  /**
+   * Enabling the daily diary draft after today's time still produces today's draft (once);
+   * the runner skips when today's diary already exists.
+   */
+  private async catchUpTodayDraft(
+    definition: ScheduledTaskDefinition,
+    workspaceId: string,
+    activation: ScheduledTaskActivation,
+  ): Promise<void> {
+    if (!activation.enabled || !isDailyDiaryDraft(definition) || this.runtimeState !== 'ready')
+      return
+    if (!isActivationRunnable(activation, definition)) return
+    const timestamp = this.now()
+    const occurrence = calculateNextRunAt(definition.schedule, timestamp - 86_400_000)
+    if (
+      occurrence === null ||
+      occurrence > timestamp ||
+      !sameScheduleDay(definition.schedule.timezone, occurrence, timestamp)
+    )
+      return
+    const key = occurrenceKey(workspaceId, definition.id, occurrence)
+    if (this.runStore.findOccurrence(key)) return
+    const run = await this.claimRun(definition, workspaceId, 'catch-up', occurrence, key)
+    this.queueRun(run)
+  }
+
   private async reconcileMissedOccurrences(): Promise<void> {
     const timestamp = this.now()
     for (const activation of Object.values(this.activationFile.activations)) {
@@ -621,7 +938,10 @@ export class ScheduledTaskService {
         if (!this.runStore.findOccurrence(key)) {
           if (
             definition.schedule.kind !== 'once' &&
-            timestamp - scheduledFor <= activation.catchUpPolicy.windowMinutes * 60_000
+            (timestamp - scheduledFor <= activation.catchUpPolicy.windowMinutes * 60_000 ||
+              // A missed daily diary draft is still useful later the same day.
+              (isDailyDiaryDraft(definition) &&
+                sameScheduleDay(definition.schedule.timezone, scheduledFor, timestamp)))
           ) {
             const run = await this.claimRun(
               definition,
@@ -666,9 +986,18 @@ export class ScheduledTaskService {
           earliest === null || activation.nextRunAt < earliest ? activation.nextRunAt : earliest,
         null,
       )
-    if (nextRunAt === null) return
-    this.timerDueAt = nextRunAt
-    const delay = Math.max(0, Math.min(nextRunAt - this.now(), 2_147_000_000))
+    const builtInDue = [...this.builtInFlows.values()]
+      .map((entry) => entry.plan?.dueAt ?? null)
+      .filter((dueAt): dueAt is number => dueAt !== null)
+    const earliest = [nextRunAt, ...builtInDue].filter((dueAt): dueAt is number => dueAt !== null)
+    // Registered built-in flows wake at least every 5 minutes: sleep stalls timers, and an
+    // unplanned flow re-reads its settings then.
+    const watching = this.builtInFlows.size > 0
+    if (earliest.length === 0 && !watching) return
+    const dueAt = earliest.length > 0 ? Math.min(...earliest) : this.now() + BUILT_IN_MAX_TIMER_MS
+    this.timerDueAt = dueAt
+    const cap = watching ? BUILT_IN_MAX_TIMER_MS : 2_147_000_000
+    const delay = Math.max(0, Math.min(dueAt - this.now(), cap))
     this.schedulerTimer = setTimeout(() => {
       this.schedulerTimer = null
       this.timerDueAt = null
@@ -740,7 +1069,8 @@ export class ScheduledTaskService {
           this.lastRuntimeErrorWorkspacePath = activation.workspaceRef.path
         }
       }
-      await this.writeActivationFile()
+      if (due.length > 0) await this.writeActivationFile()
+      await this.runDueBuiltInFlows()
       this.armScheduler()
     })
   }
@@ -916,6 +1246,7 @@ export class ScheduledTaskService {
         definition,
         scheduledFor: run.scheduledFor,
       })
+      if (result.draft !== undefined) await this.saveDraft(run.id, result.draft)
       const current = this.runStore.get(run.id)
       if (current?.status === 'running') {
         await this.updateRun(current, {
@@ -933,7 +1264,13 @@ export class ScheduledTaskService {
       }
     } catch (error) {
       const current = this.runStore.get(run.id)
-      if (current?.status === 'running') {
+      if (current?.status === 'running' && error instanceof ScheduledTaskSkippedError) {
+        await this.updateRun(current, {
+          status: 'skipped',
+          currentStep: error.message,
+          finishedAt: this.now(),
+        })
+      } else if (current?.status === 'running') {
         await this.updateRun(current, {
           status: 'failed',
           currentStep: '运行失败',
@@ -1021,8 +1358,21 @@ export class ScheduledTaskService {
     return { workspacePath: resolved.workspacePath, workspaceId }
   }
 
-  private async readDefinitions(workspacePath: string): Promise<DefinitionListReadResult> {
-    const migrationIssues = await this.recoverDefinitionMigrations(workspacePath)
+  private async readDefinitions(
+    workspacePath: string,
+    recover = true,
+  ): Promise<DefinitionListReadResult> {
+    if (!recover) {
+      const pending = await readdir(
+        join(workspacePath, '.cclink-studio', 'scheduled-task-migrations'),
+      ).catch((error) => {
+        if (isMissingFileError(error)) return []
+        throw error
+      })
+      if (pending.some((name) => name.endsWith('.json')))
+        throw new Error('原任务存在待处理转换，请在原空间处理后重新读取')
+    }
+    const migrationIssues = recover ? await this.recoverDefinitionMigrations(workspacePath) : []
     const blockedTaskIds = new Set(migrationIssues.flatMap((issue) => issue.taskId ?? []))
     const candidates = new Map<
       string,
@@ -1467,6 +1817,7 @@ export class ScheduledTaskService {
           activation.nextRunAt !== null ||
           activation.suspensionReason !== 'definition-changed'
         ) {
+          logDefinitionChangeSuspension('读取定义', activation, definition)
           activation.enabled = false
           activation.nextRunAt = null
           activation.suspensionReason = 'definition-changed'
@@ -1536,6 +1887,7 @@ export class ScheduledTaskService {
     activation: ScheduledTaskActivation,
     definition: ScheduledTaskDefinition,
   ): Promise<void> {
+    logDefinitionChangeSuspension('调度/运行前复验', activation, definition)
     activation.enabled = false
     activation.nextRunAt = null
     activation.suspensionReason = 'definition-changed'
@@ -1798,16 +2150,34 @@ function parseActivationFile(value: unknown): { file: ActivationFile; migrated: 
   return { file: { schemaVersion: 2, activations }, migrated }
 }
 
+function shortId(id: string): string {
+  return id.slice(0, 8)
+}
+
+function shortDigest(digest: string | null): string {
+  return digest ? digest.slice(0, 10) : '无'
+}
+
+/** Why this device paused a shared task: ids and digest prefixes only, never task content. */
+function logDefinitionChangeSuspension(
+  stage: string,
+  activation: ScheduledTaskActivation,
+  definition: ScheduledTaskDefinition,
+): void {
+  console.warn(
+    `[ScheduledTaskService] 共享任务本机暂停(definition-changed): stage=${stage}, task=${shortId(definition.id)}, wasEnabled=${activation.enabled}, previousReason=${activation.suspensionReason ?? '无'}, confirmedDigest=${shortDigest(activation.confirmedExecutionDigest)}, currentDigest=${shortDigest(definition.executionDigest)}, revision=${definition.revision}`,
+  )
+}
+
 function isActivationRunnable(
   activation: ScheduledTaskActivation | undefined,
   definition: ScheduledTaskDefinition,
 ): boolean {
   if (!activation?.enabled || activation.suspensionReason !== null) return false
   if (definition.source === 'local') return true
-  return (
-    activation.confirmedTaskRevision === definition.revision &&
-    activation.confirmedExecutionDigest === definition.executionDigest
-  )
+  // Confirmation binds execution semantics only; title edits or no-op saves on another device bump
+  // the revision without changing what runs, so they must not revoke this device's confirmation.
+  return activation.confirmedExecutionDigest === definition.executionDigest
 }
 
 function toStoredDefinition(definition: ScheduledTaskDefinition): StoredScheduledTaskDefinitionV2 {
@@ -2017,4 +2387,26 @@ function findUnsupportedCapability(instruction: string): string | null {
     [/(?:运行|执行|调用|使用|查询).{0,16}(?:数据源|database|数据库)/i, '数据源'],
   ]
   return patterns.find(([pattern]) => pattern.test(instruction))?.[1] ?? null
+}
+
+/** The built-in daily draft shape: daily schedule writing the dated diary file for the day. */
+export function isDailyDiaryDraft(definition: ScheduledTaskDefinition): boolean {
+  return (
+    definition.schedule.kind === 'daily' &&
+    ['{monthDay}_{weekday}.md', '{monthDay}-{weekday}.md'].includes(
+      definition.outputPolicy.fileNameTemplate,
+    ) &&
+    /\{year\}\/\{month\}$/.test(definition.outputPolicy.directory)
+  )
+}
+
+function sameScheduleDay(timezone: string, left: number, right: number): boolean {
+  const day = (value: number): string =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(value))
+  return day(left) === day(right)
 }

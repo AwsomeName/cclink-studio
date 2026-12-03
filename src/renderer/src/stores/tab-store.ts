@@ -3,6 +3,7 @@ import type { ConversationTabRef, Tab, TabType } from '../types'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { useBrowserStore } from './browser-store'
 import { useEditorStore } from './editor-store'
+import { useAppPageStore } from './app-page-store'
 import { getModelFileIcon, getTabTypeForFile } from '../utils/model-files'
 import {
   getWorkspaceStateKey,
@@ -11,9 +12,10 @@ import {
 } from '../utils/workspace-state'
 import { syncWorkbenchTabProjection } from '../utils/workbench-tab-model'
 import { workspaceRefFromKey } from '../utils/conversation-workspace'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { isHtmlFilePath } from '../utils/html-files'
 import { isValidBrowserTabMode } from '../features/browser/browser-tab-mode'
+import { isTabIdentityColor, normalizeTabShortName } from '../features/tab-identity/tab-identity'
 
 /** 自增 ID 计数器 */
 let nextId = 1
@@ -31,6 +33,24 @@ function getExtension(filePath?: string): string | undefined {
   return index >= 0 ? fileName.slice(index).toLowerCase() : undefined
 }
 
+/** 恢复时只保留合法的远程桌面简称和颜色，非法旧值直接丢弃。 */
+export function normalizeDesktopIdentity(value: unknown): Tab['desktopIdentity'] | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as { shortName?: unknown; color?: unknown }
+  const shortName = typeof raw.shortName === 'string' ? normalizeTabShortName(raw.shortName) : ''
+  const color = isTabIdentityColor(raw.color) ? raw.color : undefined
+  if (!shortName && !color) return undefined
+  return { ...(shortName ? { shortName } : {}), ...(color ? { color } : {}) }
+}
+
+function normalizeDesktopIdentityTab(tab: Tab): Tab {
+  if (tab.desktopIdentity === undefined) return tab
+  const desktopIdentity =
+    tab.type === 'remote-desktop' ? normalizeDesktopIdentity(tab.desktopIdentity) : undefined
+  const { desktopIdentity: _discarded, ...rest } = tab
+  return desktopIdentity ? { ...rest, desktopIdentity } : rest
+}
+
 function normalizeFileTab(tab: Tab): Tab {
   const extension = getExtension(tab.filePath)
   const type = getTabTypeForFile(extension)
@@ -45,7 +65,9 @@ function normalizeFileTab(tab: Tab): Tab {
 }
 
 function isProjectTab(tab: Tab): boolean {
-  return tab.type !== 'settings' && tab.type !== 'agent-role'
+  return (
+    (tab.type !== 'settings' || tab.settingsSection === 'workspace') && tab.type !== 'agent-role'
+  )
 }
 
 function getConversationRuntime(conversation?: ConversationTabRef): {
@@ -100,10 +122,19 @@ function isRestorableBrowserTab(tab: Tab): boolean {
   return isValidBrowserTabMode(tab)
 }
 
+function tabGroup(tab: Tab): number {
+  if (tab.type === 'workspace-home') return 0
+  return tab.pinned ? 1 : 2
+}
+
+function compareTabGroups(a: Tab, b: Tab): number {
+  return tabGroup(a) - tabGroup(b)
+}
+
 function normalizeTabsSnapshot(value: unknown): Pick<TabState, 'tabs' | 'activeTabId'> | null {
   if (!value || typeof value !== 'object') return null
   const parsed = value as { tabs?: Tab[]; activeTabId?: string | null }
-  const tabs = (parsed.tabs ?? [])
+  const restored = (parsed.tabs ?? [])
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
     // 普通浏览使用默认 Session；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
@@ -119,13 +150,40 @@ function normalizeTabsSnapshot(value: unknown): Pick<TabState, 'tabs' | 'activeT
           Boolean(tab.articlePublishing.affairId)),
     )
     .map(normalizeFileTab)
-    .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true))
+    .map(normalizeDesktopIdentityTab)
+
+  const home =
+    restored.find((tab) => tab.type === 'workspace-home') ??
+    restored.find((tab) => tab.type === 'settings' && tab.settingsSection === 'workspace')
+  const isHome = (tab: Tab) =>
+    tab.type === 'workspace-home' ||
+    (tab.type === 'settings' && tab.settingsSection === 'workspace')
+  const activeHome = restored.find((tab) => tab.id === parsed.activeTabId && isHome(tab))
+  const tabs = restored.flatMap((tab): Tab[] =>
+    !isHome(tab)
+      ? [tab]
+      : tab.id === home?.id
+        ? [
+            {
+              ...tab,
+              type: 'workspace-home',
+              pinned: true,
+              title: '项目首页',
+              icon: '⌂',
+              settingsSection: (activeHome ?? tab).settingsSection,
+            },
+          ]
+        : [],
+  )
+  tabs.sort(compareTabGroups)
   if (tabs.length === 0 && Array.isArray(parsed.tabs)) return { tabs: [], activeTabId: null }
   if (tabs.length === 0) return null
   const activeTabId =
-    parsed.activeTabId && tabs.some((tab) => tab.id === parsed.activeTabId)
-      ? parsed.activeTabId
-      : tabs[0].id
+    activeHome && home
+      ? home.id
+      : parsed.activeTabId && tabs.some((tab) => tab.id === parsed.activeTabId)
+        ? parsed.activeTabId
+        : tabs[0].id
   return { tabs, activeTabId }
 }
 
@@ -214,6 +272,10 @@ interface OpenTabOptions {
   mediaProject?: Tab['mediaProject']
   companyWorkspace?: Tab['companyWorkspace']
   companyAccounts?: Tab['companyAccounts']
+  /** 新建短工作表单的初始资源 */
+  workTaskDraft?: Tab['workTaskDraft']
+  /** Owner 事务 Tab */
+  ownerAffair?: Tab['ownerAffair']
   /** 强制新建，跳过所有去重 */
   forceNew?: boolean
   /** 显式指定 Tab 归属；缺省使用当前工作空间。 */
@@ -247,10 +309,18 @@ interface TabState {
   activateTab: (id: string | null) => void
   /** 拖拽排序：把 fromId 移动到 toId 的位置 */
   reorderTabs: (fromId: string, toId: string) => void
+  /** 把 Tab 放回指定位置（恢复已关闭 Tab 用），不跨越首页/固定/普通分组。 */
+  placeTabAt: (id: string, index: number) => void
   /** 更新 Tab 标题 */
+  setEditorPresentation: (id: string, mode: 'markdown' | 'source') => void
+  setDesktopTarget: (id: string, title: string, target: NonNullable<Tab['desktopTarget']>) => void
+  setDesktopView: (id: string, view: NonNullable<Tab['desktopView']>) => void
+  /** 改远程桌面标签的简称 / 颜色；传 null 恢复自动。 */
+  setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
   updateTabTitle: (id: string, title: string) => void
   /** 更新 Tab dirty 状态 */
   updateTabDirty: (id: string, dirty: boolean) => void
+  setTabLayout: (id: string, layout: 'standard' | 'focus') => void
   /** 远程文件或目录重命名后同步相关 Tab。 */
   rebaseRemoteFilePaths: (
     serverId: string,
@@ -292,7 +362,10 @@ interface TabState {
   /** 获取当前活跃 Tab */
   getActiveTab: () => Tab | undefined
   /** 从主进程 WorkspaceState 恢复 Tab 列表；独立窗口持有的 Tab 可跨项目切换保留。 */
-  hydrateFromWorkspaceState: (value: unknown, options?: { preserveTabIds?: string[] }) => void
+  hydrateFromWorkspaceState: (
+    value: unknown,
+    options?: { preserveTabIds?: string[]; workspaceRef?: WorkspaceRef },
+  ) => void
 }
 
 export const useTabStore = create<TabState>((set, get) => ({
@@ -327,9 +400,20 @@ export const useTabStore = create<TabState>((set, get) => ({
     mediaProject,
     companyWorkspace,
     companyAccounts,
+    workTaskDraft,
+    ownerAffair,
     forceNew,
     workspaceRef,
   }) => {
+    // Studio 设置是顶栏独立页面，不再作为 Tab 打开；项目设置（workspace）仍是项目 Tab。
+    if (type === 'settings' && settingsSection !== 'workspace') {
+      useAppPageStore.getState().openSettings(settingsSection)
+      return
+    }
+    // 与原先设置 Tab 的行为一致：从设置页里打开其它 Tab 时回到工作台显示它。
+    if (!restore && useAppPageStore.getState().page === 'settings') {
+      useAppPageStore.getState().showWorkbench()
+    }
     const resolvedWorkspaceRef = workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())
     if (
       type === 'browser' &&
@@ -371,8 +455,12 @@ export const useTabStore = create<TabState>((set, get) => ({
       }
 
       // forceNew 跳过允许多开的 Tab 去重
-      if (!forceNew) {
-        if (type === 'company-accounts' || type === 'company-workspace') {
+      if (!forceNew || type === 'workspace-home') {
+        if (
+          type === 'company-accounts' ||
+          type === 'company-workspace' ||
+          type === 'workspace-home'
+        ) {
           const existing = state.tabs.find(
             (tab) =>
               tab.type === type &&
@@ -385,10 +473,25 @@ export const useTabStore = create<TabState>((set, get) => ({
                 tab.id === existing.id
                   ? {
                       ...tab,
+                      ...(type === 'workspace-home' ? { title, settingsSection } : {}),
                       companyWorkspace: companyWorkspace ?? tab.companyWorkspace,
                       companyAccounts: companyAccounts ?? tab.companyAccounts,
                     }
                   : tab,
+              ),
+              activeTabId: existing.id,
+            }
+        }
+        // One Tab per Owner affair, and one Owner home Tab whose view follows the latest request.
+        if (type === 'owner') {
+          const affairId = ownerAffair?.affairId
+          const existing = state.tabs.find(
+            (tab) => tab.type === 'owner' && tab.ownerAffair?.affairId === affairId,
+          )
+          if (existing)
+            return {
+              tabs: state.tabs.map((tab) =>
+                tab.id === existing.id ? { ...tab, title, ownerAffair } : tab,
               ),
               activeTabId: existing.id,
             }
@@ -400,6 +503,17 @@ export const useTabStore = create<TabState>((set, get) => ({
               tab.webResourceRef?.accountId === webResourceRef.accountId &&
               workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
                 workspaceRefKey(workspaceRef ?? workspaceRefFromKey(null)),
+          )
+          if (existing) return { activeTabId: existing.id }
+        }
+        // 零件选择页（尚未指定零件目录）每个工作空间只保留一个。
+        if (type === 'part' && !filePath) {
+          const existing = state.tabs.find(
+            (tab) =>
+              tab.type === 'part' &&
+              !tab.filePath &&
+              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
+                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())),
           )
           if (existing) return { activeTabId: existing.id }
         }
@@ -440,8 +554,15 @@ export const useTabStore = create<TabState>((set, get) => ({
             return { tabs: nextTabs, activeTabId: existing.id }
           }
         } else if (type === 'settings') {
-          // settings 是单例，去重
-          const existing = state.tabs.find((t) => t.type === 'settings' && !t.filePath)
+          const existing = state.tabs.find(
+            (t) =>
+              t.type === 'settings' &&
+              (settingsSection === 'workspace'
+                ? t.settingsSection === 'workspace' &&
+                  workspaceRefKey(t.workspaceRef ?? resolvedWorkspaceRef) ===
+                    workspaceRefKey(resolvedWorkspaceRef)
+                : t.settingsSection !== 'workspace'),
+          )
           if (existing) {
             const nextTabs = state.tabs.map((tab) =>
               tab.id === existing.id
@@ -548,7 +669,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         type,
         title,
         icon,
-        ...(type === 'settings' || type === 'agent-role'
+        ...((type === 'settings' && settingsSection !== 'workspace') || type === 'agent-role'
           ? {}
           : { workspaceRef: resolvedWorkspaceRef }),
         filePath,
@@ -574,9 +695,14 @@ export const useTabStore = create<TabState>((set, get) => ({
         mediaProject,
         companyWorkspace,
         companyAccounts,
+        ...(workTaskDraft ? { workTaskDraft } : {}),
+        ...(ownerAffair ? { ownerAffair } : {}),
       }
       return {
-        tabs: [...state.tabs, newTab],
+        tabs:
+          type === 'workspace-home'
+            ? [{ ...newTab, pinned: true }, ...state.tabs]
+            : [...state.tabs, newTab],
         activeTabId: newTab.id,
       }
     })
@@ -634,6 +760,7 @@ export const useTabStore = create<TabState>((set, get) => ({
 
   closeTab: (id) => {
     set((state) => {
+      if (state.tabs.some((tab) => tab.id === id && tab.type === 'workspace-home')) return state
       const tabs = state.tabs.filter((t) => t.id !== id)
       // 如果关闭的是当前 Tab，切换到最后一个剩余 Tab
       const activeTabId =
@@ -645,8 +772,8 @@ export const useTabStore = create<TabState>((set, get) => ({
   setTabPinned: (id, pinned) =>
     set((state) => ({
       tabs: state.tabs
-        .map((tab) => (tab.id === id ? { ...tab, pinned } : tab))
-        .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true)),
+        .map((tab) => (tab.id === id && tab.type !== 'workspace-home' ? { ...tab, pinned } : tab))
+        .sort(compareTabGroups),
     })),
 
   activateTab: (id) => set({ activeTabId: id }),
@@ -657,7 +784,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       const fromIdx = state.tabs.findIndex((t) => t.id === fromId)
       const toIdx = state.tabs.findIndex((t) => t.id === toId)
       if (fromIdx === -1 || toIdx === -1) return state
-      if (Boolean(state.tabs[fromIdx].pinned) !== Boolean(state.tabs[toIdx].pinned)) return state
+      if (tabGroup(state.tabs[fromIdx]) !== tabGroup(state.tabs[toIdx])) return state
       const next = [...state.tabs]
       const [moved] = next.splice(fromIdx, 1)
       next.splice(toIdx, 0, moved)
@@ -665,11 +792,62 @@ export const useTabStore = create<TabState>((set, get) => ({
     })
   },
 
+  placeTabAt: (id, index) => {
+    set((state) => {
+      const fromIdx = state.tabs.findIndex((tab) => tab.id === id)
+      if (fromIdx === -1) return state
+      const rest = state.tabs.filter((tab) => tab.id !== id)
+      const moved = state.tabs[fromIdx]
+      const group = tabGroup(moved)
+      let lower = 0
+      while (lower < rest.length && tabGroup(rest[lower]) < group) lower++
+      let upper = lower
+      while (upper < rest.length && tabGroup(rest[upper]) === group) upper++
+      const target = Math.min(Math.max(index, lower), upper)
+      if (target === fromIdx) return state
+      rest.splice(target, 0, moved)
+      return { tabs: rest }
+    })
+  },
+
+  setEditorPresentation: (id, mode) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'editor' ? { ...tab, editorPresentation: mode } : tab,
+      ),
+    })),
+  setDesktopView: (id, view) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'remote-desktop' ? { ...tab, desktopView: view } : tab,
+      ),
+    })),
+  setDesktopIdentity: (id, identity) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id || tab.type !== 'remote-desktop') return tab
+        const desktopIdentity = identity ? normalizeDesktopIdentity(identity) : undefined
+        const { desktopIdentity: _previous, ...rest } = tab
+        return desktopIdentity ? { ...rest, desktopIdentity } : rest
+      }),
+    })),
+  setDesktopTarget: (id, title, target) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'remote-desktop'
+          ? { ...tab, title, desktopTarget: target }
+          : tab,
+      ),
+    })),
   updateTabTitle: (id, title) =>
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)),
     })),
 
+  setTabLayout: (id, layout) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, workbenchLayout: layout } : tab)),
+    })),
   updateTabDirty: (id, dirty) =>
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, dirty } : t)),
@@ -868,13 +1046,22 @@ export const useTabStore = create<TabState>((set, get) => ({
       const preservedDetachedTabs = state.tabs.filter(
         (tab) => isProjectTab(tab) && preserveTabIds.has(tab.id) && !incomingIds.has(tab.id),
       )
-      const tabs = [...globalTabs, ...preservedDetachedTabs, ...next.tabs].sort(
-        (a, b) => Number(b.pinned === true) - Number(a.pinned === true),
-      )
+      const tabs = [...globalTabs, ...preservedDetachedTabs, ...next.tabs].sort(compareTabGroups)
+      const ref = options?.workspaceRef
+      if (ref && ref.kind !== 'global' && !tabs.some((tab) => tab.type === 'workspace-home')) {
+        tabs.unshift({
+          id: generateTabId(),
+          type: 'workspace-home',
+          title: '项目首页',
+          icon: '⌂',
+          pinned: true,
+          workspaceRef: ref,
+        })
+      }
       const activeTabId =
         state.activeTabId && globalTabs.some((tab) => tab.id === state.activeTabId)
           ? state.activeTabId
-          : (next.activeTabId ?? globalTabs[0]?.id ?? null)
+          : (next.activeTabId ?? globalTabs[0]?.id ?? tabs[0]?.id ?? null)
       return { tabs, activeTabId }
     })
   },

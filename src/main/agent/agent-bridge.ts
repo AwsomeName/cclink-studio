@@ -1,3 +1,12 @@
+import { tmpdir } from 'node:os'
+import {
+  classifyClaudeNativeCommand,
+  normalizeCommandName,
+  parseLeadingSlashCommand,
+  toPassthroughClaudeCommands,
+  type AgentCommandSummary,
+} from '../../shared/agent-command'
+import { join } from 'node:path'
 /**
  * AgentBridge — AI 后端协调层
  *
@@ -39,15 +48,17 @@ import { SessionDiagnosticReferenceStore } from './session-diagnostic-reference-
 import type { ClaudeRuntimeProvenance } from '../../shared/claude-runtime'
 import {
   DEFAULT_AGENT_RUNTIME_BINDING,
+  NEW_LOCAL_AGENT_RUNTIME_BINDING,
+  RETIRED_ACP_MESSAGE,
+  isRetiredRuntimeBinding,
   agentRuntimeBindingsEqual,
   normalizeAgentRuntimeBinding,
   type AgentRuntimeBinding,
 } from '../../shared/agent-runtime'
-import { CODEX_ACP_EXPECTED_VERSION } from '../agent-core/backends/local-acp-backend'
 import type { UsageLedgerService } from '../usage/usage-ledger-service'
+import { codexHomeDirectory } from '../usage/model-usage-codex-import'
 import type { CclinkAgentService, CclinkAgentEndpoint } from './cclink-agent-service'
 import { AgentRuntimeStateStore, type TrustedAgentSessionRecord } from './agent-runtime-state-store'
-import { managedClaudeIsolationEnvironment } from './managed-claude-environment'
 import {
   AGENT_PROFILE_PROMPT_COMPILER_VERSION,
   BuiltinAgentRoleRegistry,
@@ -66,6 +77,14 @@ import {
   type AgentSkillRef,
 } from '../../shared/agent-role'
 import { SUPPORTED_AGENT_API_FORMATS } from '../../shared/settings-constants'
+import { selectAutomaticTaskAgent, type LocalTaskRuntime } from './automatic-agent-selection'
+
+interface AgentRunPreparation {
+  runId: string
+  controller: AbortController
+  done: Promise<void>
+  finish: () => void
+}
 
 export interface AgentBridgeOptions {
   /** 主进程角色定义唯一事实源；包含内置与 userData 本地不可变版本。 */
@@ -74,14 +93,14 @@ export interface AgentBridgeOptions {
   backendType?: 'claude-code' | 'http-api'
   /** 主进程 ClaudeRuntimeManager 已探测的 Claude Code executable 绝对路径。 */
   claudeCodePath?: string
+  claudeRuntimeError?: string
+  claudeConfigDir?: string
   /** Claude Code 运行时与 provider/model 组合的会话兼容指纹。 */
   sessionCompatibilityFingerprint?: string
   /** 已解析运行时的安全诊断投影，不包含绝对路径。 */
   runtimeProvenance?: ClaudeRuntimeProvenance
-  /** 可选的 Codex ACP runtime；不会参与 Studio 启动门禁。 */
-  codexAcpPath?: string
-  codexApiKey?: string
-  codexHome?: string
+  /** Parent folder for text-only ACP runtimes' own empty workspaces (ADR 0030). */
+  acpWorkspaceRoot?: string
   /** API 格式（当前本地 Agent 路径使用 Anthropic-compatible 配置） */
   apiFormat?: 'anthropic' | 'openai'
   /** API 基础地址（Anthropic 格式时注入为 ANTHROPIC_BASE_URL） */
@@ -158,18 +177,22 @@ export class AgentBridge {
     usageLedgerService?: UsageLedgerService
   }
   private readonly getWorkspacePath?: () => string
-  private readonly codexHome: string
+  private readonly claudeConfigDir: string
+  private readonly acpWorkspaceRoot: string
   private configurationChangePending = false
   private sessionCompatibilityFingerprint: string | null
   private runtimeProvenance: ClaudeRuntimeProvenance | null
   private defaultAgentConfig: BackendConfig
-  private acpConfig: Extract<BackendConfig, { type: 'local-acp' }>
+  /** 最近一次读取的 Claude Code 命令目录；目录中未审阅的内置命令同样不透传。 */
+  private claudeNativeCommandNames: ReadonlySet<string> | undefined
   private readonly cclinkAgentService: CclinkAgentService | null
   private readonly runtimeListeners = new Set<(event: AgentRuntimeEvent) => void>()
   private readonly rendererSuppressedConversationIds = new Set<string>()
   private readonly runtimeStateStore: AgentRuntimeStateStore
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
+  /** Probe resources only; execution status remains owned by runtimeStateStore. */
+  private readonly preparingRuns = new Map<string, AgentRunPreparation>()
   private readonly runtimeEpoch = Date.now()
   constructor(
     mainWindow: BrowserWindow,
@@ -197,11 +220,11 @@ export class AgentBridge {
       usageLedgerService: options?.usageLedgerService,
     }
     this.getWorkspacePath = options?.getWorkspacePath
-    this.codexHome = options?.codexHome ?? ''
+    this.claudeConfigDir = options?.claudeConfigDir ?? ''
+    this.acpWorkspaceRoot = options?.acpWorkspaceRoot ?? join(tmpdir(), 'cclink-acp-workspaces')
     this.sessionCompatibilityFingerprint = options?.sessionCompatibilityFingerprint ?? null
     this.runtimeProvenance = options?.runtimeProvenance ?? null
     this.defaultAgentConfig = this.buildBackendConfig(options)
-    this.acpConfig = this.buildAcpBackendConfig(options)
     this.cclinkAgentService = options?.experimentalCclinkAgent?.service ?? null
 
     this.runtime = new AgentRuntime({
@@ -246,17 +269,10 @@ export class AgentBridge {
     return {
       type: 'local-claude-code',
       claudeCode: {
+        createUsageObserver: this.deps.usageLedgerService?.startModelRun,
         claudeCodePath: options?.claudeCodePath,
-        env:
-          options?.runtimeProvenance?.source === 'managed'
-            ? {
-                DISABLE_UPDATES: '1',
-                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-                ...(options.claudeCodePath
-                  ? managedClaudeIsolationEnvironment(options.claudeCodePath)
-                  : {}),
-              }
-            : undefined,
+        runtimeError: options?.claudeRuntimeError,
+        claudeConfigDir: this.claudeConfigDir,
         apiBaseUrl: options?.apiBaseUrl,
         apiKey: options?.apiKey,
         modelName: options?.modelName,
@@ -270,36 +286,40 @@ export class AgentBridge {
     }
   }
 
-  private buildAcpBackendConfig(
-    options?: Pick<AgentBridgeOptions, 'codexAcpPath' | 'codexApiKey' | 'codexHome'>,
-  ): Extract<BackendConfig, { type: 'local-acp' }> {
-    return {
-      type: 'local-acp',
-      acp: {
-        implementationId: 'codex-acp',
-        executablePath: options?.codexAcpPath,
-        apiKey: options?.codexApiKey,
-        codexHome: options?.codexHome ?? this.codexHome,
-        expectedVersion: CODEX_ACP_EXPECTED_VERSION,
-        getWorkspacePath: this.getWorkspacePath,
-        requestPermission: async (request) => {
-          const authorization = await this.deps.toolHost.authorizeClassifiedTool({
-            toolName: request.toolName,
-            params: request.params,
-            riskLevel: request.riskLevel,
-            context: {
-              conversationId: request.conversationId,
-              agentRunId: request.runId,
-            },
-            reason: request.reason,
-          })
-          return authorization.behavior === 'allow'
-        },
-      },
-    }
+  /** 发送用户消息 */
+  private runObserver: {
+    beforeRun(input: {
+      conversationId: string
+      runId: string
+      workspacePath?: string
+    }): Promise<void>
+    afterRun(input: { runId: string }): Promise<unknown>
+  } | null = null
+
+  /** Observes user conversation runs (not scheduled tasks), e.g. diary change reports. */
+  setRunObserver(observer: AgentBridge['runObserver']): void {
+    this.runObserver = observer
   }
 
-  /** 发送用户消息 */
+  /** Short work (ADR 0035): binds runs of task conversations to the task's write boundary. */
+  private workTaskHook: {
+    prepareRun(input: {
+      conversationId: string
+      runId: string
+      workspacePath: string | undefined
+    }): Promise<{
+      policy: NonNullable<
+        import('../agent-core/tools/types.js').ToolExecutionContext['workTaskPolicy']
+      >
+      contextText: string
+    } | null>
+    finishRun(input: { runId: string; failed: boolean; message?: string }): Promise<void>
+  } | null = null
+
+  setWorkTaskHook(hook: AgentBridge['workTaskHook']): void {
+    this.workTaskHook = hook
+  }
+
   async sendMessage(
     message: string,
     conversationId = DEFAULT_CONVERSATION_ID,
@@ -308,24 +328,56 @@ export class AgentBridge {
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
     }
-    this.bindConversationRuntime(conversationId, context?.runtimeBinding)
+    // beginRun reserves ownership before its persistence await. Check that owner
+    // before touching bindings: a rejected duplicate must not change the first run.
+    const activeRun = this.runtimeStateStore.getActiveRun(conversationId)
+    if (activeRun) {
+      throw new Error(`Agent 当前 Thread 已有活动任务: ${activeRun.runId}`)
+    }
+    const requestedRuntime = context?.automaticRuntime
+      ? this.automaticTaskBinding(conversationId)
+      : context?.runtimeBinding
+    const effectiveRuntime = normalizeAgentRuntimeBinding(
+      requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
+    )
+    if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
+    if (
+      effectiveRuntime.kind === 'acp' &&
+      !(context?.disableBuiltinTools && context.allowedTools?.length === 0)
+    )
+      throw new Error('Antigravity（agy）目前只用于 Owner 的纯文本步骤')
+    this.assertNativeCommandAllowed(message, effectiveRuntime)
+    this.bindConversationRuntime(conversationId, requestedRuntime)
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
-    const startedRun = await this.runtimeStateStore.beginRun({
-      conversationId,
-      runId,
-      workspaceKey,
-    })
-    // Some product-owned runs (for example article publishing) start in main instead of
-    // going through the renderer conversation controller. Publish the canonical run identity
-    // before any stream event so the Agent panel can bind to it instead of discarding the
-    // entire execution as a stale run.
-    this.forwardRunStatus(startedRun)
+    let workTaskRunId: string | null = null
+    const preparation = context?.automaticRuntime
+      ? this.createRunPreparation(conversationId, runId)
+      : null
     try {
+      const startedRun = await this.runtimeStateStore.beginRun({
+        conversationId,
+        runId,
+        workspaceKey,
+      })
+      if (context?.workspaceRef?.kind === 'local')
+        await this.runObserver
+          ?.beforeRun({ conversationId, runId, workspacePath: context.workspaceRef.path })
+          .catch((error) => console.warn('[AgentBridge] 运行前改动快照失败:', error))
+      // Publish canonical ownership before probing or streaming.
+      this.forwardRunStatus(startedRun)
+      if (preparation) {
+        await this.prepareTaskRuntime(
+          conversationId,
+          preparation,
+          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+          context?.sessionId === null,
+        )
+      }
       if (this.runtime.isBusy(conversationId)) {
         throw new Error('Agent 当前 Thread 已有活动任务，请等待完成或取消后重试')
       }
@@ -344,7 +396,18 @@ export class AgentBridge {
       } else if (context?.sessionId === null) {
         this.runtime.restoreConversation(conversationId, null)
       }
+      // Studio-issued task boundary; renderer IPC can never supply it.
+      const workTask = await this.workTaskHook?.prepareRun({
+        conversationId,
+        runId,
+        workspacePath:
+          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+      })
+      if (workTask) workTaskRunId = runId
       const sendPlan = this.resolveSendPlan(conversationId, context)
+      const noTools = context?.disableBuiltinTools && context.allowedTools?.length === 0
+      if (sendPlan.options.forceVisibleBrowser && noTools)
+        throw new Error('纯文本回合不能绑定浏览器操作目标，请先移除该目标。')
       if (sendPlan.options.forceVisibleBrowser) {
         await this.syncVisibleBrowserPage(sendPlan.browserTabId, sendPlan.workspaceKey)
       }
@@ -353,10 +416,11 @@ export class AgentBridge {
         scope: this.runtime.getScope(conversationId),
         browserTabId: sendPlan.browserTabId,
         context,
-        browserManager: this.deps.browserManager,
-        playwrightBridge: this.deps.playwrightBridge,
+        browserManager: noTools ? undefined : this.deps.browserManager,
+        playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
         settings: this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS,
       })
+      preparation?.controller.signal.throwIfAborted()
       const browserTask = this.startBrowserTaskIfNeeded(
         conversationId,
         message,
@@ -371,8 +435,9 @@ export class AgentBridge {
         runId,
         browserTaskRunId: browserTask?.id ?? null,
       })
+      this.finishRunPreparation(conversationId, preparation, true)
       await this.runtime.sendMessage(
-        buildAgentMessageWithContext(message, {
+        buildAgentMessageWithContext(workTask ? `${workTask.contextText}\n${message}` : message, {
           resources: context?.resources,
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,
@@ -394,17 +459,33 @@ export class AgentBridge {
           continuity: context?.continuity,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
+          ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
         },
       )
     } catch (error) {
+      if (workTaskRunId)
+        void this.workTaskHook
+          ?.finishRun({
+            runId: workTaskRunId,
+            failed: true,
+            message: this.extractErrorMessage(error),
+          })
+          .catch((hookError) => console.warn('[AgentBridge] 短工作运行收尾失败:', hookError))
       this.failActiveBrowserTask(conversationId, error)
-      const terminal = await this.runtimeStateStore.finishRun(conversationId, runId, 'failed', {
-        code: 'run_start_failed',
-        message: this.extractErrorMessage(error),
-      })
+      const terminal = await this.runtimeStateStore.finishRun(
+        conversationId,
+        runId,
+        preparation?.controller.signal.aborted ? 'cancelled' : 'failed',
+        {
+          code: this.extractErrorCode(error) ?? 'run_start_failed',
+          message: this.extractErrorMessage(error),
+        },
+      )
       if (terminal) this.forwardRunStatus(terminal)
       throw error
+    } finally {
+      this.finishRunPreparation(conversationId, preparation)
     }
     return {
       conversationId,
@@ -429,15 +510,24 @@ export class AgentBridge {
     taskRevision: number
     readRoots: string[]
   }): Promise<void> {
+    if (this.configurationChangePending) {
+      throw new Error('Agent 配置正在切换，请稍后重试')
+    }
+    const activeRun = this.runtimeStateStore.getActiveRun(input.conversationId)
+    if (activeRun) throw new Error(`Agent 当前 Thread 已有活动任务: ${activeRun.runId}`)
+    this.bindConversationRuntime(input.conversationId, NEW_LOCAL_AGENT_RUNTIME_BINDING)
     const workspaceKey = workspaceRefKey({ kind: 'local', path: input.workspacePath })
     this.conversationWorkspaceKeys.set(input.conversationId, workspaceKey)
-    const startedRun = await this.runtimeStateStore.beginRun({
-      conversationId: input.conversationId,
-      runId: input.runId,
-      workspaceKey,
-    })
-    this.forwardRunStatus(startedRun)
+    const preparation = this.createRunPreparation(input.conversationId, input.runId)
     try {
+      const startedRun = await this.runtimeStateStore.beginRun({
+        conversationId: input.conversationId,
+        runId: input.runId,
+        workspaceKey,
+      })
+      this.forwardRunStatus(startedRun)
+      await this.prepareTaskRuntime(input.conversationId, preparation, input.workspacePath)
+      this.finishRunPreparation(input.conversationId, preparation, true)
       await this.runtime.sendMessage(input.message, input.conversationId, {
         runId: input.runId,
         workspacePath: input.workspacePath,
@@ -457,7 +547,7 @@ export class AgentBridge {
       const terminal = await this.runtimeStateStore.finishRun(
         input.conversationId,
         input.runId,
-        'failed',
+        preparation.controller.signal.aborted ? 'cancelled' : 'failed',
         {
           code: 'run_start_failed',
           message: this.extractErrorMessage(error),
@@ -465,6 +555,8 @@ export class AgentBridge {
       )
       if (terminal) this.forwardRunStatus(terminal)
       throw error
+    } finally {
+      this.finishRunPreparation(input.conversationId, preparation)
     }
   }
 
@@ -507,6 +599,10 @@ export class AgentBridge {
               event.data && typeof event.data === 'object'
                 ? (event.data as { result?: unknown }).result
                 : null
+            if (this.isErrorResult(event.data)) {
+              finish(() => reject(new Error(this.extractErrorMessage(event.data))))
+              return
+            }
             if (typeof text !== 'string' || !text.trim()) {
               finish(() => reject(new Error('Agent 未返回可解析的文本结果')))
               return
@@ -517,22 +613,29 @@ export class AgentBridge {
           }
         })
         timer = setTimeout(() => {
-          void this.runtime.abort(conversationId, runId).catch(() => undefined)
+          void this.abort(conversationId, runId).catch(() => undefined)
           finish(() => reject(new Error('Agent 生成超时，请稍后重试')))
         }, timeoutMs)
       })
 
-      await this.runtime.sendMessage(input.prompt, conversationId, {
+      // Observe rejection immediately even when a backend holds sendMessage until completion.
+      void result.catch(() => undefined)
+      const sending = this.sendMessage(input.prompt, conversationId, {
+        automaticRuntime: true,
         runId,
-        workspacePath: input.workspacePath,
+        workspaceRef: input.workspacePath
+          ? { kind: 'local', path: input.workspacePath }
+          : { kind: 'global' },
         allowedTools: [],
         disableBuiltinTools: true,
       })
-      return await result
+      const text = await Promise.race([sending.then(() => result), result])
+      await sending
+      return text
     } finally {
       if (timer) clearTimeout(timer)
       unsubscribe()
-      await this.runtime.closeConversation(conversationId).catch(() => undefined)
+      await this.closeConversation(conversationId).catch(() => undefined)
       this.rendererSuppressedConversationIds.delete(conversationId)
     }
   }
@@ -547,8 +650,8 @@ export class AgentBridge {
     conversationId: string,
     payload: AgentCompactConversationPayload,
   ): Promise<void> {
-    if (this.getConversationRuntimeBinding(conversationId).kind === 'acp') {
-      throw new Error('Codex ACP 暂不支持手动压缩上下文')
+    if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') {
+      throw new Error('当前 Codex 后端暂不支持手动压缩上下文')
     }
     if (this.isBusy(conversationId)) throw new Error('Agent 正在响应中，暂时不能压缩上下文')
     const binding = this.bindConversationConfiguration(conversationId, payload.configuration)
@@ -659,6 +762,20 @@ export class AgentBridge {
     }
   }
 
+  /** 补充只交给仍在执行的精确 Run，接收事实由后端回执确认。 */
+  async supplement(
+    conversationId: string,
+    input: import('../../shared/agent-protocol').AgentSupplementInput,
+  ): Promise<import('../../shared/agent-protocol').AgentSupplementResult> {
+    const run = this.runtimeStateStore.getRun(conversationId, input.runId)
+    if (run?.status !== 'running' || this.runtime.getStatus(conversationId).runId !== input.runId) {
+      return { status: 'rejected', error: '原任务已结束或正在停止，补充未发送' }
+    }
+    const backend = this.runtime.getBackend(conversationId)
+    if (!backend.supplement) return { status: 'rejected', error: '当前 Runtime 不支持补充当前任务' }
+    return backend.supplement(input)
+  }
+
   /** 精确取消指定 run；命令只发起取消，终态由 Runtime 结束确认后写入。 */
   async abort(conversationId: string, runId: string): Promise<AgentAbortResult> {
     const existing = this.runtimeStateStore.getRun(conversationId, runId)
@@ -673,6 +790,27 @@ export class AgentBridge {
     const key = `${conversationId}\0${runId}`
     if (existing.status === 'cancelling' && this.cancellingRuns.has(key)) {
       return { accepted: true, run: existing }
+    }
+    const preparation = this.preparingRuns.get(conversationId)
+    if (preparation?.runId === runId) {
+      // Stop before awaiting persistence so a completed probe cannot launch a model turn.
+      preparation.controller.abort(new Error('Agent 启动准备已取消'))
+      const cancelling = await this.runtimeStateStore.markCancelling(conversationId, runId)
+      if (cancelling) this.forwardRunStatus(cancelling)
+      const cancellation = preparation.done
+        .then(async () => {
+          const terminal = await this.runtimeStateStore.finishRun(
+            conversationId,
+            runId,
+            'cancelled',
+          )
+          if (terminal) this.forwardRunStatus(terminal)
+        })
+        .finally(() => {
+          if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
+        })
+      this.cancellingRuns.set(key, cancellation)
+      return { accepted: true, run: cancelling }
     }
     if (this.runtime.getStatus(conversationId).runId !== runId) {
       return { accepted: false, run: existing, error: '目标 run 当前不由该 Runtime 执行' }
@@ -766,13 +904,15 @@ export class AgentBridge {
     profilePromptCompilerVersion: number
     sessionRef: string | null
     ready: boolean
+    codexDiagnostic?: import('../../shared/codex-runtime').CodexRuntimeDiagnostic
     nativeSchedulingPolicy?: typeof CLAUDE_NATIVE_SCHEDULING_POLICY_STATUS
   } {
     const status = this.runtime.getStatus(conversationId)
     const conversationConfiguration = this.getConversationConfiguration(conversationId)
     return {
       ...status,
-      busy: this.runtime.isBusy(conversationId),
+      busy: this.isBusy(conversationId),
+      runId: status.runId ?? this.preparingRuns.get(conversationId)?.runId ?? null,
       runtimeBinding: this.getConversationRuntimeBinding(conversationId),
       sessionCompatibilityFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
       conversationConfiguration,
@@ -791,12 +931,13 @@ export class AgentBridge {
 
   /** 后端是否正在处理一条消息（响应进行中） */
   isBusy(conversationId = DEFAULT_CONVERSATION_ID): boolean {
-    return this.runtime.isBusy(conversationId)
+    return this.preparingRuns.has(conversationId) || this.runtime.isBusy(conversationId)
   }
 
   beginConfigurationChange(): boolean {
     if (
       this.configurationChangePending ||
+      this.runtimeStateStore.hasActiveRuns() ||
       this.runtime
         .getConversationIds()
         .some((conversationId) => this.runtime.isBusy(conversationId))
@@ -830,10 +971,13 @@ export class AgentBridge {
     runtimeBinding?: AgentRuntimeBinding,
     workspaceKey: string | null = null,
   ): void {
-    this.bindConversationRuntime(conversationId, runtimeBinding)
+    if (this.preparingRuns.has(conversationId))
+      throw new Error('Agent 正在启动，不能恢复或切换会话')
+    const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
     this.bindConversationConfiguration(conversationId, configuration)
     this.bindConversationSkills(conversationId, skills)
-    if (sessionId === null) {
+    // ACP session ids are never restored across Studio restarts (no trusted record).
+    if (sessionId === null || bound.kind === 'acp') {
       this.runtime.restoreConversation(conversationId, null)
       return
     }
@@ -858,15 +1002,47 @@ export class AgentBridge {
     return this.skillRegistry.list()
   }
 
+  /**
+   * 当前会话可透传的后端原生 “/” 命令（ADR 0032）。目前只有 Claude Code 提供；
+   * Codex 映射需本机实测后逐项开放，在此之前返回空。目录读取失败时降级为空，不影响发送。
+   */
+  async listCommands(conversationId = DEFAULT_CONVERSATION_ID): Promise<AgentCommandSummary[]> {
+    if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') return []
+    if (this.runtime.getBackendType(conversationId) !== 'local-claude-code') return []
+    try {
+      const commands = await this.runtime.listNativeCommands(conversationId)
+      this.claudeNativeCommandNames = new Set(
+        commands.map((command) => normalizeCommandName(command.name)),
+      )
+      return toPassthroughClaudeCommands(commands)
+    } catch (error) {
+      console.warn('[AgentBridge] Claude Code 命令目录不可用:', this.extractErrorMessage(error))
+      return []
+    }
+  }
+
+  /** 发送前拦截：会改变后端会话、模型、权限或配置的原生命令不得透传。 */
+  private assertNativeCommandAllowed(message: string, runtime: AgentRuntimeBinding): void {
+    if (runtime.kind !== 'claude-code') return
+    const parsed = parseLeadingSlashCommand(message)
+    if (!parsed) return
+    const decision = classifyClaudeNativeCommand(parsed.name, this.claudeNativeCommandNames)
+    if (decision.kind === 'redirect') {
+      throw new Error(`请使用 Studio 的 /${decision.studioCommand}，不直接透传 /${parsed.name}`)
+    }
+    if (decision.kind === 'blocked') throw new Error(decision.reason)
+  }
+
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */
   async closeConversation(conversationId = DEFAULT_CONVERSATION_ID): Promise<void> {
     const status = this.runtime.getStatus(conversationId)
-    if (status.runId) {
-      const aborted = await this.abort(conversationId, status.runId)
+    const activeRunId = this.preparingRuns.get(conversationId)?.runId ?? status.runId
+    if (activeRunId) {
+      const aborted = await this.abort(conversationId, activeRunId)
       if (!aborted.accepted) {
         throw new Error(aborted.error ?? '活动 Agent run 无法安全取消')
       }
-      const cancellation = this.cancellingRuns.get(`${conversationId}\0${status.runId}`)
+      const cancellation = this.cancellingRuns.get(`${conversationId}\0${activeRunId}`)
       if (cancellation) await cancellation
     }
     this.cancelActiveBrowserTask(conversationId)
@@ -976,8 +1152,11 @@ export class AgentBridge {
   /** 切换后端（使用存储的依赖） */
   switchBackend(config: BackendConfig, preserveSessions = true): void {
     if (!preserveSessions) {
-      this.trustedClaudeSessions.clear()
       for (const conversationId of this.runtime.getConversationIds()) {
+        // Changing the default Claude configuration does not reconfigure Codex
+        // backends, so their independently authenticated sessions remain valid.
+        if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') continue
+        this.trustedClaudeSessions.delete(conversationId)
         void this.runtimeStateStore.clearSession(conversationId)
       }
     }
@@ -993,23 +1172,17 @@ export class AgentBridge {
       apiBaseUrl?: string
       apiKey?: string
       modelName?: string
-      codexAcpPath?: string
-      codexApiKey?: string
-      codexHome?: string
+      claudeRuntimeError?: string
       sessionCompatibilityFingerprint?: string
       runtimeProvenance?: ClaudeRuntimeProvenance
     },
     options?: { forceResetSessions?: boolean },
   ): void {
-    if (this.defaultAgentConfig.type === 'cclink-agent') {
-      const nextAcpConfig = this.buildAcpBackendConfig(apiSettings)
-      this.runtime.reconfigureBackendType('local-acp', nextAcpConfig, false)
-      this.acpConfig = nextAcpConfig
-      return
-    }
+    if (this.defaultAgentConfig.type === 'cclink-agent') return
     const config = this.buildBackendConfig({
       agentEngine: 'local-claude-code',
       claudeCodePath: apiSettings.claudeCodePath,
+      claudeRuntimeError: apiSettings.claudeRuntimeError,
       apiBaseUrl: apiSettings.apiBaseUrl,
       apiKey: apiSettings.apiKey,
       modelName: apiSettings.modelName,
@@ -1022,9 +1195,6 @@ export class AgentBridge {
       this.sessionCompatibilityFingerprint !== null &&
       this.sessionCompatibilityFingerprint === nextFingerprint
     this.switchBackend(config, preserveSessions)
-    const nextAcpConfig = this.buildAcpBackendConfig(apiSettings)
-    this.runtime.reconfigureBackendType('local-acp', nextAcpConfig, false)
-    this.acpConfig = nextAcpConfig
     this.sessionCompatibilityFingerprint = nextFingerprint
     this.runtimeProvenance = apiSettings.runtimeProvenance ?? null
   }
@@ -1032,6 +1202,11 @@ export class AgentBridge {
   /** 销毁资源；普通调用严格等待，只有 App 明确退出时允许脱离未完成 run。 */
   async destroy(options: AgentBridgeDestroyOptions = {}): Promise<void> {
     this.mainWindow = null
+    const preparations = [...this.preparingRuns.values()]
+    for (const preparation of preparations)
+      preparation.controller.abort(new Error('Studio 正在退出'))
+    if (options.waitForActiveRuns !== false)
+      await Promise.all(preparations.map((preparation) => preparation.done))
     if (options.waitForActiveRuns === false) {
       // 先持久化 running/cancelling。Runtime 与工具若无法结束，下次启动会对账为
       // runtime_owner_lost；这里仍发出停止信号，但不能让 will-quit 无限等待。
@@ -1071,6 +1246,14 @@ export class AgentBridge {
       this.trustedClaudeSessions.delete(event.conversationId)
       void this.runtimeStateStore.clearSession(event.conversationId)
     }
+    if ((event.type === 'complete' || event.type === 'error') && event.runId)
+      void this.workTaskHook
+        ?.finishRun({ runId: event.runId, failed: event.type === 'error' })
+        .catch((error) => console.warn('[AgentBridge] 短工作运行收尾失败:', error))
+    if ((event.type === 'complete' || event.type === 'error') && event.runId)
+      void this.runObserver
+        ?.afterRun({ runId: event.runId })
+        .catch((error) => console.warn('[AgentBridge] 运行后改动报告失败:', error))
     if ((event.type === 'complete' || event.type === 'error') && event.runId) {
       const tracked = this.runtimeStateStore.getRun(event.conversationId, event.runId)
       if (tracked) {
@@ -1204,7 +1387,7 @@ export class AgentBridge {
         quantity: 1,
         unit: 'usd',
         amount: Math.max(0, totalCostUsd),
-        estimated: false,
+        estimated: true,
         status: this.isErrorResult(event.data) ? 'failed' : 'succeeded',
       })
       .catch((error) => {
@@ -1443,6 +1626,13 @@ export class AgentBridge {
     if (typeof error === 'object' && error !== null && 'message' in error) {
       return String((error as { message?: unknown }).message)
     }
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'result' in error &&
+      typeof error.result === 'string'
+    )
+      return error.result
     return String(error)
   }
 
@@ -1467,6 +1657,7 @@ export class AgentBridge {
             ...(data as Record<string, unknown>),
             conversationId,
             runId,
+            runtimeBinding: this.getConversationRuntimeBinding(conversationId),
             sessionCompatibilityFingerprint:
               this.getConversationCompatibilityFingerprint(conversationId),
             conversationConfiguration: this.getConversationConfiguration(conversationId),
@@ -1475,6 +1666,7 @@ export class AgentBridge {
             value: data,
             conversationId,
             runId,
+            runtimeBinding: this.getConversationRuntimeBinding(conversationId),
             sessionCompatibilityFingerprint:
               this.getConversationCompatibilityFingerprint(conversationId),
             conversationConfiguration: this.getConversationConfiguration(conversationId),
@@ -1518,7 +1710,7 @@ export class AgentBridge {
   }
 
   private async rememberTrustedClaudeSession(conversationId: string): Promise<void> {
-    if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') return
+    if (this.getConversationRuntimeBinding(conversationId).kind === 'acp') return
     const sessionId = this.runtime.getStatus(conversationId).sessionId?.trim()
     const compatibilityFingerprint = this.getConversationCompatibilityFingerprint(conversationId)
     if (!sessionId || !compatibilityFingerprint) return
@@ -1539,26 +1731,161 @@ export class AgentBridge {
       return 'cclink-agent:http-sse:1'
     }
     const binding = this.getConversationRuntimeBinding(conversationId)
-    return binding.kind === 'acp' ? `acp:${binding.implementationId}` : 'claude-code'
+    return binding.kind === 'acp' ? `acp:${binding.implementationId}` : binding.kind
   }
 
   private bindConversationRuntime(
     conversationId: string,
     requestedBinding?: AgentRuntimeBinding,
+    preparationRunId?: string,
   ): AgentRuntimeBinding {
     const binding = normalizeAgentRuntimeBinding(
       requestedBinding ?? this.conversationRuntimeBindings.get(conversationId),
     )
     const current = this.conversationRuntimeBindings.get(conversationId)
-    if (current && !agentRuntimeBindingsEqual(current, binding)) {
-      throw new Error('已有 Thread 不能切换 Agent runtime，请新建 Thread')
+    if (isRetiredRuntimeBinding(binding)) {
+      // Retired (ADR 0028): keep the label for history, never start codex-acp.
+      if (current && !agentRuntimeBindingsEqual(current, binding))
+        throw new Error('已有原生 Session 或运行中的会话不能切换 Agent，请新建会话')
+      this.conversationRuntimeBindings.set(conversationId, binding)
+      return binding
+    }
+    if (isRetiredRuntimeBinding(current) && !this.runtimeStateStore.hasActiveRuns(conversationId)) {
+      // Leaving a retired ACP conversation starts a fresh native session; nothing migrates.
+      this.trustedClaudeSessions.delete(conversationId)
+      void this.runtimeStateStore.clearSession(conversationId)
+      this.runtime.resetSession(conversationId)
+    } else if (current && !agentRuntimeBindingsEqual(current, binding)) {
+      const status = this.runtime.getStatus(conversationId)
+      const preparation = this.preparingRuns.get(conversationId)
+      const active = this.runtimeStateStore.getActiveRun(conversationId)
+      const ownsPreparation =
+        preparationRunId !== undefined &&
+        preparation?.runId === preparationRunId &&
+        !preparation.controller.signal.aborted &&
+        active?.runId === preparationRunId &&
+        active.status === 'running'
+      if (
+        (this.runtimeStateStore.hasActiveRuns(conversationId) && !ownsPreparation) ||
+        status.connected ||
+        status.runId ||
+        status.sessionId ||
+        this.runtimeStateStore.getSession(conversationId)
+      ) {
+        throw new Error('已有原生 Session 或运行中的会话不能切换 Agent，请新建会话')
+      }
     }
     this.runtime.bindConversationBackend(
       conversationId,
-      binding.kind === 'acp' ? this.acpConfig : this.buildBackendConfigFromCurrentAgent(),
+      binding.kind === 'codex'
+        ? {
+            type: 'local-codex',
+            codex: {
+              getWorkspacePath: this.getWorkspacePath,
+              createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+              codexHome: codexHomeDirectory(),
+            },
+          }
+        : binding.kind === 'acp' && binding.implementationId === 'agy'
+          ? {
+              type: 'local-acp',
+              acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
+            }
+          : this.buildBackendConfigFromCurrentAgent(),
     )
     this.conversationRuntimeBindings.set(conversationId, binding)
     return binding
+  }
+
+  private createRunPreparation(conversationId: string, runId: string): AgentRunPreparation {
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const preparation = { runId, controller: new AbortController(), done, finish }
+    this.preparingRuns.set(conversationId, preparation)
+    return preparation
+  }
+
+  /**
+   * Startup readiness for a brand-new Studio-owned session (Owner execution sessions).
+   * Same probe as automatic tasks; it only picks the engine for a conversation that has no
+   * native session yet and never moves an existing one.
+   */
+  async selectAgentForNewSession(
+    order?: readonly LocalTaskRuntime[],
+  ): Promise<{ binding: AgentRuntimeBinding; reason: string }> {
+    const controller = new AbortController()
+    return selectAutomaticTaskAgent({
+      workspacePath: this.getWorkspacePath?.() || undefined,
+      claudeConfig: this.defaultAgentConfig,
+      signal: controller.signal,
+      order,
+    })
+  }
+
+  private automaticTaskBinding(conversationId: string): AgentRuntimeBinding {
+    const current = this.conversationRuntimeBindings.get(conversationId)
+    if (current) return current
+    const key = this.runtimeStateStore.getSession(conversationId)?.runtimeBindingKey
+    return key === 'claude-code' || key === 'codex'
+      ? { kind: key }
+      : NEW_LOCAL_AGENT_RUNTIME_BINDING
+  }
+
+  private finishRunPreparation(
+    conversationId: string,
+    preparation: AgentRunPreparation | null,
+    beforeSend = false,
+  ): void {
+    if (!preparation) return
+    if (beforeSend) preparation.controller.signal.throwIfAborted()
+    if (this.preparingRuns.get(conversationId) === preparation)
+      this.preparingRuns.delete(conversationId)
+    preparation.finish()
+  }
+
+  private async prepareTaskRuntime(
+    conversationId: string,
+    preparation: AgentRunPreparation,
+    workspacePath?: string,
+    freshSession = false,
+  ): Promise<void> {
+    preparation.controller.signal.throwIfAborted()
+    // A product-owned new operation explicitly starts a fresh session; this is
+    // not a continuation or migration of the previous native session.
+    if (freshSession) {
+      this.runtime.resetSession(conversationId)
+      this.trustedClaudeSessions.delete(conversationId)
+      await this.runtimeStateStore.clearSession(conversationId)
+      preparation.controller.signal.throwIfAborted()
+    }
+    if (
+      this.runtime.getStatus(conversationId).sessionId ||
+      this.runtimeStateStore.getSession(conversationId)
+    )
+      return
+    const selected = await selectAutomaticTaskAgent({
+      workspacePath: workspacePath || this.getWorkspacePath?.() || undefined,
+      claudeConfig: this.defaultAgentConfig,
+      signal: preparation.controller.signal,
+    })
+    preparation.controller.signal.throwIfAborted()
+    this.bindConversationRuntime(conversationId, selected.binding, preparation.runId)
+    console.info(
+      `[AgentBridge] 自动选择 Agent conversation=${conversationId} run=${preparation.runId} selected=${selected.binding.kind} reason=${selected.reason}`,
+    )
+    this.deliverRuntimeEvent({
+      conversationId,
+      runId: preparation.runId,
+      type: 'system',
+      data: {
+        type: 'system',
+        subtype: 'runtime-selected',
+        runtimeBinding: selected.binding,
+        message: `任务已自动选择 ${selected.binding.kind === 'codex' ? 'Codex' : 'Claude Code'}`,
+      },
+    })
   }
 
   private buildBackendConfigFromCurrentAgent(): BackendConfig {
@@ -1572,9 +1899,9 @@ export class AgentBridge {
   private getRuntimeCompatibilityFingerprint(conversationId: string): string | null {
     const binding = this.getConversationRuntimeBinding(conversationId)
     if (binding.kind === 'claude-code') return this.sessionCompatibilityFingerprint
-    return createHash('sha256')
-      .update(`local-acp|${binding.implementationId}|${CODEX_ACP_EXPECTED_VERSION}|protocol-1`)
-      .digest('hex')
+    if (binding.kind === 'codex')
+      return createHash('sha256').update('codex-app-server|studio-v1').digest('hex')
+    return createHash('sha256').update(`local-acp|${binding.implementationId}|v1`).digest('hex')
   }
 
   private bindConversationConfiguration(

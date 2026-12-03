@@ -1,3 +1,5 @@
+import { useFixedSpacesStore } from './fixed-spaces-store'
+import { WorkspaceCreationForm, WorkspaceGitAcquire } from './WorkspaceSettingsForm'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
@@ -18,6 +20,8 @@ import {
 import { CclinkWorkspacePicker } from '../cclink-remote/CclinkPanel'
 import { openWorkspaceRef, pickLocalWorkspace } from './workspace-open-controller'
 import { useWorkspaceOpenStore } from './workspace-open-store'
+import { useCommandStore } from '../../stores/command-store'
+import { ProjectDownload } from '../project-sync/ProjectDownload'
 
 interface WorkspaceOpenSurfaceProps {
   anchorRef: RefObject<HTMLElement | null>
@@ -55,7 +59,17 @@ export function WorkspaceOpenSurface({
         </button>
       </div>
 
-      {step === 'sources' ? (
+      {step === 'create' ? (
+        <WorkspaceCreationForm onOpened={close} />
+      ) : step === 'git' ? (
+        <>
+          <ProjectDownload onOpened={close} />
+          <details className="workspace-open-other-git">
+            <summary>其他 Git 地址</summary>
+            <WorkspaceGitAcquire onOpened={close} />
+          </details>
+        </>
+      ) : step === 'sources' ? (
         <WorkspaceSourceChooser onRemote={showRemote} onOpened={close} />
       ) : (
         <div className="workspace-open-remote-step">
@@ -80,6 +94,19 @@ function WorkspaceSourceChooser({
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const runWorkspaceCommand = async (id: string): Promise<void> => {
+    setBusyKey(id)
+    setError(null)
+    try {
+      const result = await useCommandStore.getState().executeCommand(id, { source: 'toolbar' })
+      if (!result.ok) throw new Error(result.message || '工作空间操作失败')
+      onOpened()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setBusyKey(null)
+    }
+  }
   const pendingRemoteOperationRef = useRef<{
     generation: number
     requestId: string
@@ -150,6 +177,32 @@ function WorkspaceSourceChooser({
     <div className="workspace-open-content">
       <div className="workspace-open-source-grid">
         <button
+          className="workspace-open-source-card"
+          onClick={() => useWorkspaceOpenStore.getState().show('create')}
+        >
+          <strong>新建项目…</strong>
+          <small>选择类型、名称和位置</small>
+        </button>
+        <button
+          className="workspace-open-source-card"
+          onClick={() => {
+            onOpened()
+            useFixedSpacesStore.setState({
+              setup: { section: 'overview', generation: beginWorkspaceRuntimeTransition() },
+            })
+          }}
+        >
+          <strong>接回公司资料…</strong>
+          <small>选择已有公司目录</small>
+        </button>
+        <button
+          className="workspace-open-source-card"
+          onClick={() => useWorkspaceOpenStore.getState().show('git')}
+        >
+          <strong>从 GitHub 下载项目…</strong>
+          <small>另一台电脑上已同步的项目，下载后自动保持一致</small>
+        </button>
+        <button
           type="button"
           className="workspace-open-source-card"
           disabled={busyKey !== null}
@@ -157,7 +210,7 @@ function WorkspaceSourceChooser({
         >
           <IconFolder size={22} />
           <span>
-            <strong>本地文件夹</strong>
+            <strong>打开已有项目…</strong>
             <small>从这台电脑选择工作空间</small>
           </span>
           <IconChevronRight size={14} />
@@ -176,6 +229,14 @@ function WorkspaceSourceChooser({
           <IconChevronRight size={14} />
         </button>
       </div>
+
+      <button
+        type="button"
+        disabled={busyKey !== null}
+        onClick={() => void runWorkspaceCommand('workspace.unfiled')}
+      >
+        进入未归档
+      </button>
 
       {error && <div className="workspace-open-error">{error}</div>}
 

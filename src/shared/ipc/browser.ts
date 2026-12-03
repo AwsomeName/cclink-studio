@@ -10,6 +10,10 @@ export interface BrowserViewState {
   viewMode: BrowserViewModeType
   zoomMode: BrowserZoomModeType
   zoomFactor: number
+  /** 页面是否正在加载（瞬态，不持久化）。 */
+  loading?: boolean
+  /** 网页内鼠标按下计数；只增不减，用于收起临时展开的地址栏。 */
+  pagePointerSequence?: number
 }
 
 export interface BrowserFindShortcutSyncInput {
@@ -32,6 +36,10 @@ export interface BrowserFindShortcutTriggeredPayload extends BrowserRuntimeIdent
   commandId: 'workbench.find'
   configVersion: number
   triggerSequence: number
+}
+
+export interface BrowserShortcutHelpInputPayload extends BrowserRuntimeIdentity {
+  phase: 'start' | 'cancel' | 'release'
 }
 
 export interface BrowserFindRequest extends BrowserRuntimeIdentity {
@@ -396,6 +404,8 @@ export interface BrowserOpenTabRequest {
   sourceTabId?: string
   /** 原生网页菜单显式要求新建 Tab 时不得复用当前页面。 */
   forceNew?: boolean
+  /** Agent 需要不带登录草稿/账号 Profile 的默认环境 Tab；未保存草稿不能交给 Agent。 */
+  ordinaryOnly?: boolean
 }
 
 export type BrowserPopupDisposition =
@@ -472,6 +482,19 @@ export function parseBrowserFindShortcutTriggeredPayload(
     : null
 }
 
+export function parseBrowserShortcutHelpInputPayload(
+  value: unknown,
+): BrowserShortcutHelpInputPayload | null {
+  const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
+  return payload &&
+    hasBrowserRuntimeIdentity(payload) &&
+    (payload['phase'] === 'start' ||
+      payload['phase'] === 'cancel' ||
+      payload['phase'] === 'release')
+    ? (value as BrowserShortcutHelpInputPayload)
+    : null
+}
+
 export function parseBrowserFindResultPayload(value: unknown): BrowserFindResultPayload | null {
   const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
   return payload &&
@@ -522,7 +545,8 @@ export function parseBrowserOpenTabRequest(value: unknown): BrowserOpenTabReques
     (payload['profileId'] === undefined || isNullableBrowserString(payload['profileId'], 128)) &&
     isOptionalBrowserString(payload['accountId'], 128) &&
     isOptionalBrowserString(payload['sourceTabId'], 512) &&
-    (payload['forceNew'] === undefined || typeof payload['forceNew'] === 'boolean')
+    (payload['forceNew'] === undefined || typeof payload['forceNew'] === 'boolean') &&
+    (payload['ordinaryOnly'] === undefined || typeof payload['ordinaryOnly'] === 'boolean')
     ? (value as BrowserOpenTabRequest)
     : null
 }
@@ -656,7 +680,11 @@ export function parseBrowserViewStateChangedPayload(
     ['desktop', 'mobile'].includes(String(payload['viewMode'])) &&
     ['fit', 'manual'].includes(String(payload['zoomMode'])) &&
     typeof payload['zoomFactor'] === 'number' &&
-    Number.isFinite(payload['zoomFactor'])
+    Number.isFinite(payload['zoomFactor']) &&
+    (payload['loading'] === undefined || typeof payload['loading'] === 'boolean') &&
+    (payload['pagePointerSequence'] === undefined ||
+      (Number.isSafeInteger(payload['pagePointerSequence']) &&
+        (payload['pagePointerSequence'] as number) >= 0))
     ? (value as BrowserViewStateChangedPayload)
     : null
 }
@@ -747,6 +775,7 @@ export interface BrowserApiContract {
     callback: (payload: BrowserFindShortcutTriggeredPayload) => void,
   ) => () => void
   onFindResult: (callback: (payload: BrowserFindResultPayload) => void) => () => void
+  onShortcutHelpInput: (callback: (payload: BrowserShortcutHelpInputPayload) => void) => () => void
   getDiagnostics: (tabId: string) => Promise<BrowserPageDiagnosticSummary | null>
   getRuntimeDiagnostics: (tabId: string) => Promise<BrowserRuntimeDiagnosticSummary>
   getSessionDiagnostics: (
@@ -894,4 +923,5 @@ export const browserIpcEvents = {
   downloadChanged: 'browserDownload:changed',
   findShortcutTriggered: 'browser:findShortcutTriggered',
   findResult: 'browser:findResult',
+  shortcutHelpInput: 'browser:shortcutHelpInput',
 } as const

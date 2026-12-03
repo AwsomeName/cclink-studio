@@ -10,7 +10,12 @@ import type {
   companyUpdateBusinessSchema,
   companyLinkSchema,
   companyUnlinkSchema,
+  companyCreateCaseSchema,
+  companyUpdateCaseSchema,
+  companyCreateDecisionSchema,
+  companyUpdateDecisionSchema,
 } from './company-workspace-schema'
+import type { CompanyDecision } from './company-decision'
 
 export type CompanyWorkspaceScope = z.infer<typeof companyWorkspaceScopeSchema>
 export type CompanyConfigureInput = z.infer<typeof companyConfigureSchema>
@@ -18,6 +23,30 @@ export type CompanyCreateBusinessInput = z.infer<typeof companyCreateBusinessSch
 export type CompanyUpdateBusinessInput = z.infer<typeof companyUpdateBusinessSchema>
 export type CompanyLinkInput = z.infer<typeof companyLinkSchema>
 export type CompanyUnlinkInput = z.infer<typeof companyUnlinkSchema>
+export type CompanyCreateCaseInput = z.infer<typeof companyCreateCaseSchema>
+export type CompanyUpdateCaseInput = z.infer<typeof companyUpdateCaseSchema>
+export type CompanyCreateDecisionInput = z.infer<typeof companyCreateDecisionSchema>
+export type CompanyUpdateDecisionInput = z.infer<typeof companyUpdateDecisionSchema>
+export type CompanyCustomerCaseKind = CompanyCreateCaseInput['kind']
+export type CompanyCustomerCaseStatus = CompanyUpdateCaseInput['status']
+/** A customer inquiry or after-sales case the user records; stored locally under .cclink-studio and never in diagnostics. Project sync (ADR 0026) uploads it to the user's private GitHub repository. */
+export interface CompanyCustomerCase {
+  id: string
+  version: number
+  kind: CompanyCustomerCaseKind
+  status: CompanyCustomerCaseStatus
+  customer: string
+  channel: string
+  summary: string
+  orderRef: string
+  nextStep: string
+  businessId: string | null
+  /** When the case last started waiting on the user; null unless status is waiting-me. */
+  waitingSince: string | null
+  resolvedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
 export type CompanyWorkspaceErrorCode =
   | 'INVALID_INPUT'
   | 'WORKSPACE_DENIED'
@@ -58,7 +87,12 @@ export interface CompanyConversationSource {
 export interface CompanyPublishingSource {
   id: string
   title: string
+  /** Verified public-result status owned by WebAffair. */
   status: string
+  /** Execution status owned by WebAffair (for example waiting-human); absent for older sources. */
+  execution?: string
+  adapterId?: string
+  updatedAt?: string
   url?: string
   observedAt?: string
 }
@@ -69,6 +103,9 @@ export interface CompanyWorkspaceSnapshot {
   revision: number
   projects: CompanyBusiness[]
   links: CompanyResourceLink[]
+  cases: CompanyCustomerCase[]
+  /** Business decision records, newest first (ADR 0025). */
+  decisions: CompanyDecision[]
   conversations: CompanyConversationSource[]
   publications: CompanyPublishingSource[]
   sourceIssues: { conversations?: string; publications?: string }

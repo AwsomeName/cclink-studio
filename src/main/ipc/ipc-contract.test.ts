@@ -362,7 +362,11 @@ describe('IPC invoke contracts', () => {
     expect(Object.keys(projectOpsIpcContracts)).toEqual(Object.keys(projectOpsIpc))
     expect(Object.keys(editorIpcContracts)).toEqual(Object.keys(editorIpc))
     expect(Object.keys(wechatIpcContracts)).toEqual(Object.keys(wechatIpc))
-    expect(Object.keys(editorIpcEvents)).toEqual(['readRequest', 'saveRequest'])
+    expect(Object.keys(editorIpcEvents)).toEqual([
+      'readRequest',
+      'saveRequest',
+      'sessionStateRequest',
+    ])
 
     expect(workspaceStateIpcContracts.get.parseArgs(['/workspace', undefined])).toEqual([
       '/workspace',
@@ -572,7 +576,7 @@ describe('IPC invoke contracts', () => {
     expect(Object.keys(browserIpcContracts)).toEqual(Object.keys(browserIpc))
     expect(Object.keys(browserTaskIpcContracts)).toEqual(Object.keys(browserTaskIpc))
     expect(Object.keys(browserDownloadIpcContracts)).toEqual(Object.keys(browserDownloadIpc))
-    expect(Object.keys(browserIpcEvents)).toHaveLength(14)
+    expect(Object.keys(browserIpcEvents)).toHaveLength(15)
 
     expect(browserIpcContracts.createView.parseArgs(['tab-1'])).toEqual([
       'tab-1',

@@ -10,6 +10,7 @@ const keepRunning = process.argv.includes('--keep-running')
 const results = []
 let startedBySmoke = false
 let workspaceDir = null
+let personalSpaceDir = null
 let originalWorkspaceSettings = null
 let pageRef = null
 const workspaceDirsToCleanup = new Set()
@@ -69,11 +70,21 @@ async function runCheck(name, fn) {
   }
 }
 
+async function showProjectNavigation(page) {
+  await ensureSidebarVisible(page)
+  const back = page.locator('.sidebar-back')
+  if (await back.count()) await back.click()
+  await page.locator('.activity-bar').waitFor({ state: 'visible' })
+}
+
 async function clickByTitle(page, title) {
+  if (title === '文件') await showProjectNavigation(page)
   await page.locator(`[title="${title}"]`).first().click()
 }
 
 async function ensureSidebarVisible(page) {
+  const closeFirstUse = page.getByRole('button', { name: '关闭首次使用' })
+  if (await closeFirstUse.isVisible().catch(() => false)) await closeFirstUse.click()
   const expandButton = page.locator('[title="展开左侧栏"]').first()
   if ((await expandButton.count()) > 0) {
     await expandButton.click()
@@ -99,11 +110,12 @@ async function assertMarkdownEditorFocus(page, message) {
   assert(activeElement.insideEditor, `${message}: ${JSON.stringify(activeElement)}`)
 }
 
-async function createTabFromMenu(page, label) {
-  await page.locator('.tab-new-button').first().click()
-  const menu = page.locator('.tab-create-menu')
-  await menu.waitFor({ timeout: 10_000 })
-  await menu.locator('button', { hasText: label }).first().click()
+async function createTabFromToolbar(page, label) {
+  const name = label === 'Markdown 草稿' ? '新建 Markdown 草稿' : `新建 ${label}`
+  await page
+    .getByRole('group', { name: '新建', exact: true })
+    .getByRole('button', { name, exact: true })
+    .click()
 }
 
 async function restoreWorkspaceSettings() {
@@ -140,15 +152,32 @@ async function closeTemporaryWorkspaces() {
       hasText: '关闭项目',
     })
     await closeAction.waitFor({ timeout: 10_000 })
-    await closeAction.click()
-    await pageRef.waitForFunction(
-      (projectPath) =>
-        !Array.from(document.querySelectorAll('.project-strip-item')).some(
-          (element) => element.getAttribute('data-project-path') === projectPath,
-        ),
-      path,
-      { timeout: 15_000 },
-    )
+    const confirmClose = async (dialog) => {
+      if (dialog.type() === 'confirm' && dialog.message().includes('是否仅关闭视图？')) {
+        await dialog.accept()
+      } else {
+        await dialog.dismiss()
+      }
+    }
+    pageRef.on('dialog', confirmClose)
+    try {
+      await closeAction.click()
+      const closeDialog = pageRef.getByRole('dialog', { name: '关闭项目' })
+      await closeDialog
+        .getByRole('button', { name: '仅关闭视图' })
+        .click({ timeout: 5_000 })
+        .catch(() => {})
+      await pageRef.waitForFunction(
+        (projectPath) =>
+          !Array.from(document.querySelectorAll('.project-strip-item')).some(
+            (element) => element.getAttribute('data-project-path') === projectPath,
+          ),
+        path,
+        { timeout: 15_000 },
+      )
+    } finally {
+      pageRef.off('dialog', confirmClose)
+    }
   }
 }
 
@@ -182,6 +211,9 @@ async function prepareWorkspaceCapability(path) {
   state.version = 2
   state.workspaces ??= {}
   state.localWorkspaces ??= {}
+  // My Space only ever uses its fixed folder in the real home; leave it unset so this run
+  // never creates or binds it. The first-use dialog is dismissed by ensureSidebarVisible.
+  state.fixedSpaces = { version: 1, personal: null, company: null, legacyDefaultPath: '' }
   state.localWorkspaces['workflow-smoke-capability'] = {
     workspaceKey: path,
     workspacePath: path,
@@ -512,7 +544,7 @@ async function main() {
     'find shortcut can be rebound in settings and survives an app restart',
     async () => {
       const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
-      await page.locator('.activity-bar-icon[title="设置"]').first().click()
+      await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
       await page.locator('.settings-nav-item', { hasText: '快捷键' }).click()
       const findRow = page.locator('.keybindings-row', { hasText: '查找当前内容' }).first()
       await findRow.waitFor({ state: 'visible', timeout: 5_000 })
@@ -540,6 +572,10 @@ async function main() {
         'new find binding was not persisted',
       )
 
+      await page
+        .locator('#studio-settings-page')
+        .getByRole('button', { name: '返回工作台' })
+        .click()
       await page.getByRole('tab', { name: /notes\.md/ }).click()
       const editor = page.locator('.tiptap').first()
       await editor.click()
@@ -602,7 +638,7 @@ async function main() {
     )
     await page.keyboard.press('Escape')
 
-    await createTabFromMenu(page, 'Terminal')
+    await createTabFromToolbar(page, 'Terminal')
     const terminalTextarea = page.locator('.terminal-pty-surface .xterm-helper-textarea').first()
     await terminalTextarea.waitFor({ state: 'attached', timeout: 15_000 })
     await terminalTextarea.focus()
@@ -1016,8 +1052,8 @@ async function main() {
       'remaining empty ordered items were lost',
     )
     assert(
-      saved.split('\n').filter((line) => /^- \[ \] $/.test(line)).length === 3,
-      'empty task items were not preserved on disk',
+      saved.split('\n').filter((line) => line === '- [ ]').length === 3,
+      'untouched empty task items did not retain their original spelling on disk',
     )
 
     const tab = page.locator('.tab', { hasText: 'empty-lists.md' }).first()
@@ -1256,9 +1292,24 @@ async function main() {
     )
 
     const copyAll = page.locator('[data-agent-action="diagnostics"]')
+    if (!(await copyAll.isVisible())) {
+      await page.getByRole('button', { name: '会话信息', exact: true }).click()
+    }
     await copyAll.waitFor({ timeout: 10_000 })
     await copyAll.click()
-    const agentDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
+    let agentDiagnostic = ''
+    const copyDeadline = Date.now() + 10_000
+    while (Date.now() < copyDeadline) {
+      agentDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
+      if (
+        agentDiagnostic.startsWith('# CCLink Studio 完整诊断日志') &&
+        agentDiagnostic.includes('## Agent 与当前会话') &&
+        agentDiagnostic.includes('# CCLink Studio 诊断日志')
+      ) {
+        break
+      }
+      await page.waitForTimeout(50)
+    }
     assert(
       agentDiagnostic.startsWith('# CCLink Studio 完整诊断日志') &&
         agentDiagnostic.includes('## Agent 与当前会话') &&
@@ -1276,7 +1327,13 @@ async function main() {
     const copyFramework = page.locator('.framework-diagnostics-status')
     await copyFramework.waitFor({ timeout: 10_000 })
     await copyFramework.click()
-    const frameworkDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
+    let frameworkDiagnostic = ''
+    const frameworkCopyDeadline = Date.now() + 10_000
+    while (Date.now() < frameworkCopyDeadline) {
+      frameworkDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
+      if (frameworkDiagnostic.includes('# CCLink Studio 框架诊断日志')) break
+      await page.waitForTimeout(50)
+    }
     assert(
       frameworkDiagnostic.includes('# CCLink Studio 框架诊断日志'),
       'status bar diagnostic button did not copy the framework report',
@@ -1296,7 +1353,7 @@ async function main() {
 
   await runCheck('browser tab is available from the workbench', async () => {
     await page.locator('.tab-new-browser-button').click()
-    await page.waitForSelector('.browser-toolbar .url-input', { timeout: 15_000 })
+    await page.waitForSelector('.url-input', { timeout: 15_000 })
     const url = await page.evaluate(() => window.cclinkStudio.browser.getCurrentURL('browser'))
     assert(typeof url === 'string', 'browser current URL should be readable')
     return url || 'blank'
@@ -1366,7 +1423,7 @@ async function main() {
 
   await runCheck('shortcut conflict, recording guards, and defaults are recoverable', async () => {
     const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
-    await page.locator('.activity-bar-icon[title="设置"]').first().click()
+    await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
     await page.locator('.settings-nav-item', { hasText: '快捷键' }).click()
     await page.waitForFunction(
       () => document.querySelector('.keybindings-sync-status')?.textContent?.includes('已同步'),
@@ -1421,6 +1478,7 @@ async function main() {
     )
     assert((await findRow.locator('kbd').innerText()).includes('F'), 'find default did not return')
 
+    await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
     await page.getByRole('tab', { name: /notes\.md/ }).click()
     await page.locator('.tiptap').first().click()
     await page.keyboard.press(`${modifier}+F`)
@@ -1431,15 +1489,7 @@ async function main() {
 
   await runCheck('workbench frame context actions bind the intended target', async () => {
     await page.locator('.tab', { hasText: 'notes.md' }).first().click()
-    await ensureSidebarVisible(page)
-    const fileActivity = page.locator('.activity-bar-icon[title="文件"]').first()
-    await fileActivity.click()
-    await page.waitForFunction(
-      () =>
-        document.querySelector('.activity-bar-icon[title="文件"]')?.classList.contains('active'),
-      undefined,
-      { timeout: 10_000 },
-    )
+    await clickByTitle(page, '文件')
     const activeFileTree = page.locator('.sidebar .file-tree').first()
     await activeFileTree.waitFor({ timeout: 10_000 })
 
@@ -1544,6 +1594,7 @@ async function main() {
       'file copy did not generate a non-overwriting duplicate name',
     )
 
+    await showProjectNavigation(page)
     const activity = page.locator('.activity-bar-icon[title="文件"]').first()
     await verifyMouseAndKeyboardMenu(activity, 'activity.open')
     await openRendererContextMenu(activity)
@@ -1553,6 +1604,7 @@ async function main() {
     )
     await page.keyboard.press('Escape')
 
+    await clickByTitle(page, '文件')
     const sidebar = page.locator('.sidebar').first()
     const sidebarBox = await sidebar.boundingBox()
     assert(sidebarBox, 'sidebar bounds are unavailable')
@@ -1610,12 +1662,11 @@ async function main() {
 
       const message = page.locator('.agent-message').first()
       if ((await message.count()) === 0) {
-        const composer = page.locator('[data-agent-landmark="composer"] textarea').first()
-        const send = page.locator('[data-agent-action="send"]').first()
-        await composer.waitFor({ state: 'visible', timeout: 10_000 })
-        await composer.fill('Workflow smoke message context target')
-        await send.waitFor({ state: 'visible', timeout: 10_000 })
-        await send.click()
+        // This checks context-menu targets, not model authentication or message delivery.
+        await page.evaluate(async () => {
+          const { useAgentStore } = await import('/src/stores/agent-store.ts')
+          useAgentStore.getState().addUserMessage('Workflow smoke message context target')
+        })
       }
       await message.waitFor({ timeout: 10_000 })
       await message.click({ button: 'right' })
@@ -1626,7 +1677,7 @@ async function main() {
       await page.locator('[data-context-action="message.copy"]').waitFor({ timeout: 10_000 })
       await page.keyboard.press('Escape')
 
-      await createTabFromMenu(page, 'Terminal')
+      await createTabFromToolbar(page, 'Terminal')
       const terminal = page.locator('.terminal-pty-shell').first()
       await terminal.waitFor({ timeout: 15_000 })
       await terminal.click({ button: 'right' })
@@ -1651,8 +1702,12 @@ async function main() {
       await page.keyboard.press('Escape')
     }
 
-    await ensureSidebarVisible(page)
-    await clickByTitle(page, '硬件生产')
+    await showProjectNavigation(page)
+    const moreTools = page.locator('.activity-bar details.activity-more')
+    if (!(await moreTools.evaluate((element) => element.open))) {
+      await moreTools.locator('summary').click()
+    }
+    await moreTools.getByRole('button', { name: '硬件生产', exact: true }).click()
     const production = page.locator('[data-context-target="production"]').first()
     await production.waitFor({ timeout: 15_000 })
     await verifyMouseAndKeyboardMenu(production, 'production.scan', 'production.copy-status')
@@ -1670,8 +1725,9 @@ async function main() {
     )
     await page.keyboard.press('Escape')
 
-    await clickByTitle(page, '设置')
-    const setting = page.locator('[data-context-target="setting"]').first()
+    await clickByTitle(page, 'Studio 设置')
+    await page.locator('.settings-nav').getByRole('button', { name: '外观', exact: true }).click()
+    const setting = page.locator('[data-context-target="setting"]', { hasText: '应用缩放' })
     await setting.waitFor({ timeout: 15_000 })
     await verifyMouseAndKeyboardMenu(setting, 'settings.copy-key', 'settings.reset-current')
     await setting.focus()
@@ -1692,12 +1748,13 @@ async function main() {
     )
     await settingsCopyKeyAction.press('Space')
     await page.locator('.unified-context-menu').waitFor({ state: 'hidden' })
+    await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
     return 'mouse/Shift+F10/Space/disabled reason'
   })
 
   await runCheck('context menu stays inside a compact viewport', async () => {
     await page.setViewportSize({ width: 900, height: 620 })
-    const settingsButton = page.locator('.activity-bar-icon[title="设置"]').first()
+    const settingsButton = page.getByRole('button', { name: 'Studio 设置', exact: true })
     await settingsButton.click({ button: 'right' })
     const menu = page.locator('.unified-context-menu')
     await menu.waitFor({ timeout: 10_000 })
@@ -1831,6 +1888,7 @@ async function main() {
 
   const failed = results.filter((result) => result.status === 'fail')
   if (startedBySmoke && !keepRunning) runRestart('stop')
+  if (personalSpaceDir && !keepRunning) await rm(personalSpaceDir, { recursive: true, force: true })
   if (failed.length > 0) {
     console.error(`\nWorkflow smoke failed: ${failed.length}/${results.length}`)
     process.exit(1)
@@ -1860,6 +1918,9 @@ main().catch(async (error) => {
     } catch {
       // best effort cleanup
     }
+  }
+  if (personalSpaceDir && !keepRunning) {
+    await rm(personalSpaceDir, { recursive: true, force: true }).catch(() => {})
   }
   console.error(error)
   process.exit(1)

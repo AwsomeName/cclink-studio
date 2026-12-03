@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { BrowserWindow, Event } from 'electron'
+import { dialog, type BrowserWindow, type Event } from 'electron'
 import {
   parseWorkspaceStateFlushAcknowledgement,
   workspaceStateIpcEvents,
@@ -27,12 +27,14 @@ export class RendererWorkspaceStateFlushCoordinator {
     (value: WorkspaceStateFlushAcknowledgement | null) => void
   >()
   private closeAllowed = false
-  private closeFlushPromise: Promise<RendererWorkspaceFlushOutcome> | null = null
+  private closeFlushPromise: Promise<void> | null = null
+
+  private preloadFailed = false
 
   constructor(
     private readonly mainWindow: BrowserWindow,
     trustedRendererGuard: TrustedRendererGuard,
-    private readonly timeoutMs = RENDERER_FLUSH_TIMEOUT_MS,
+    private readonly options: { isDev?: boolean; timeoutMs?: number } = {},
   ) {
     registerTrustedIpcListener(
       workspaceStateIpcEvents.flushAcknowledged,
@@ -50,6 +52,10 @@ export class RendererWorkspaceStateFlushCoordinator {
         )
       },
     )
+    if (this.options.isDev) {
+      this.mainWindow.webContents.on('preload-error', this.handlePreloadError)
+      this.mainWindow.webContents.on('did-start-navigation', this.handleNavigation)
+    }
     this.mainWindow.on('close', this.handleWindowClose)
   }
 
@@ -68,7 +74,10 @@ export class RendererWorkspaceStateFlushCoordinator {
         this.pending.delete(requestId)
         resolve(outcome)
       }
-      const timeout = setTimeout(() => finish('timeout'), this.timeoutMs)
+      const timeout = setTimeout(
+        () => finish('timeout'),
+        this.options.timeoutMs ?? RENDERER_FLUSH_TIMEOUT_MS,
+      )
       this.pending.set(requestId, finish)
       this.mainWindow.webContents.send(workspaceStateIpcEvents.flushRequest, requestId)
     })
@@ -80,7 +89,10 @@ export class RendererWorkspaceStateFlushCoordinator {
       return Promise.resolve(null)
     const requestId = `update-inspect:${randomUUID()}`
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => finish(null), this.timeoutMs)
+      const timeout = setTimeout(
+        () => finish(null),
+        this.options.timeoutMs ?? RENDERER_FLUSH_TIMEOUT_MS,
+      )
       const finish = (value: WorkspaceStateFlushAcknowledgement | null): void => {
         clearTimeout(timeout)
         this.installReadiness.delete(requestId)
@@ -92,10 +104,28 @@ export class RendererWorkspaceStateFlushCoordinator {
   }
 
   dispose(): void {
+    if (
+      this.options.isDev &&
+      !this.mainWindow.isDestroyed() &&
+      !this.mainWindow.webContents.isDestroyed()
+    ) {
+      this.mainWindow.webContents.removeListener('preload-error', this.handlePreloadError)
+      this.mainWindow.webContents.removeListener('did-start-navigation', this.handleNavigation)
+    }
     for (const finish of this.installReadiness.values()) finish(null)
     this.mainWindow.removeListener('close', this.handleWindowClose)
     for (const finish of this.pending.values()) finish('unavailable')
     this.pending.clear()
+  }
+
+  private readonly handlePreloadError = (): void => {
+    this.preloadFailed = true
+  }
+
+  private readonly handleNavigation = (
+    event: Electron.WebContentsDidStartNavigationEventParams,
+  ): void => {
+    if (event.isMainFrame && !event.isSameDocument) this.preloadFailed = false
   }
 
   private readonly handleWindowClose = (event: Event): void => {
@@ -103,10 +133,49 @@ export class RendererWorkspaceStateFlushCoordinator {
     event.preventDefault()
     if (this.closeFlushPromise) return
 
-    this.closeFlushPromise = this.requestFlush()
+    this.closeFlushPromise = this.flushBeforeClose()
     void this.closeFlushPromise.finally(() => {
+      this.closeFlushPromise = null
+    })
+  }
+
+  private async flushBeforeClose(): Promise<void> {
+    try {
+      for (;;) {
+        const outcome = await this.requestFlush()
+        if (this.mainWindow.isDestroyed()) return
+        if (outcome === 'flushed') break
+        if (this.options.isDev) {
+          if (outcome === 'timeout' && this.preloadFailed) {
+            console.warn('[WorkspaceStateService] 调试窗口 preload 加载失败，关闭未启动的工作台')
+            break
+          }
+          console.warn(
+            '[WorkspaceStateService] 调试窗口保存未完成，已保留窗口，可再次关闭重试',
+            outcome,
+          )
+          return
+        }
+        const { response } = await dialog.showMessageBox(this.mainWindow, {
+          type: 'warning',
+          title: '工作现场尚未安全保存',
+          message: '草稿或工作现场保存失败，尚未关闭窗口。',
+          detail:
+            outcome === 'timeout'
+              ? '保存尚未在规定时间内完成。可以继续编辑或重试；直接关闭可能丢失最新修改。'
+              : '请继续编辑并保存文件、另存为，或修复存储问题后重试。直接关闭可能丢失最新修改。',
+          buttons: ['继续编辑', '重试保存', '放弃未保存内容并关闭'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        })
+        if (response === 0) return
+        if (response === 2) break
+      }
       this.closeAllowed = true
       if (!this.mainWindow.isDestroyed()) this.mainWindow.close()
-    })
+    } catch (error) {
+      console.error('[WorkspaceStateService] 关闭前保存失败，窗口已保留:', error)
+    }
   }
 }

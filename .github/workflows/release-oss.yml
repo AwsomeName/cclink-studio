@@ -126,6 +126,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: source/pnpm-lock.yaml
       - run: pnpm --dir source install --frozen-lockfile
+      - name: Enable bounded Apple ticket network retries
+        run: |
+          adapter_dir="$GITHUB_WORKSPACE/release-tools/scripts/release/bin"
+          chmod +x "$adapter_dir/xcrun"
+          echo "$adapter_dir" >> "$GITHUB_PATH"
       - name: Prepare Apple notarization key
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
@@ -245,6 +250,13 @@ jobs:
             grep -F -- "Authority=$CSC_NAME" <<<"$dmg_signature"
             grep -F -- "TeamIdentifier=$expected_team_id" <<<"$dmg_signature"
           done
+      - name: Smoke packaged local TTS
+        working-directory: source
+        timeout-minutes: 15
+        run: |
+          app_path="$(find dist -maxdepth 3 -type d -name '*.app' -print -quit)"
+          test -n "$app_path"
+          pnpm smoke:local-tts-packaged "$app_path"
       - name: Prepare release assets
         working-directory: source
         run: |
@@ -291,6 +303,7 @@ jobs:
           name: studio-${{ inputs.tag }}-arm64
           path: release-assets-arm64
           if-no-files-found: error
+          retention-days: 14
 
   publish:
     if: ${{ inputs.publish_release }}

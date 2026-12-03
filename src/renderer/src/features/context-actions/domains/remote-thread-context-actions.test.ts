@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import { useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
+import { useUIStore } from '../../../stores/ui-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { CommandContext } from '../context-target'
 import { resolveContextMenu } from '../resolve-context-menu'
@@ -54,11 +55,135 @@ beforeEach(() => {
   })
   useCclinkStore.setState(useCclinkStore.getInitialState(), true)
   useTabStore.setState(useTabStore.getInitialState(), true)
+  useUIStore.setState(useUIStore.getInitialState(), true)
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
   useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
 })
 
 describe('remote thread context actions', () => {
+  it('restores an archived session before selecting it and revealing chat', async () => {
+    let finishRestore!: (success: boolean) => void
+    const selectSession = vi.fn()
+    const loadMessages = vi.fn().mockResolvedValue(undefined)
+    const setSessionArchived = vi.fn(
+      () => new Promise<boolean>((resolve) => (finishRestore = resolve)),
+    )
+    useCclinkStore.setState({
+      sessions: [session('archived')],
+      selectSession,
+      loadMessages,
+      setSessionArchived,
+    })
+    useUIStore.setState({ agentContentMode: 'list', agentPanelWidth: 700, agentListWidth: 200 })
+    const command = createRemoteThreadContextCommands().find(
+      (candidate) => candidate.id === 'remoteAgent.openConversation',
+    )!
+    expect(command.visible?.(context())).toBe(true)
+    expect(command.contextLabel?.(context())).toBe('恢复并打开会话')
+    const opening = command.action(context())
+    expect(setSessionArchived).toHaveBeenCalledWith('remote-1', false)
+    expect(selectSession).not.toHaveBeenCalled()
+    finishRestore(true)
+    await opening
+    expect(selectSession).toHaveBeenCalledWith('remote-1')
+    expect(loadMessages).toHaveBeenCalledWith('remote-1')
+    expect(useUIStore.getState()).toMatchObject({ agentContentMode: 'chat', agentPanelWidth: 700 })
+  })
+
+  it('keeps the selection and layout when restoring an archived session fails', async () => {
+    const selectSession = vi.fn()
+    const loadMessages = vi.fn()
+    useCclinkStore.setState({
+      sessions: [session('archived')],
+      selectSession,
+      loadMessages,
+      error: '历史记录保存失败',
+      setSessionArchived: vi.fn().mockResolvedValue(false),
+    })
+    useUIStore.setState({ agentContentMode: 'list' })
+    const command = createRemoteThreadContextCommands().find(
+      (candidate) => candidate.id === 'remoteAgent.openConversation',
+    )!
+    await expect(command.action(context())).rejects.toThrow('历史记录保存失败')
+    expect(selectSession).not.toHaveBeenCalled()
+    expect(loadMessages).not.toHaveBeenCalled()
+    expect(useUIStore.getState().agentContentMode).toBe('list')
+  })
+
+  it('does not select an old target when restore finishes after switching workspaces', async () => {
+    let finishRestore!: (success: boolean) => void
+    const selectSession = vi.fn()
+    const loadMessages = vi.fn()
+    useCclinkStore.setState({
+      sessions: [session('archived')],
+      selectSession,
+      loadMessages,
+      setSessionArchived: () => new Promise<boolean>((resolve) => (finishRestore = resolve)),
+    })
+    useUIStore.setState({ agentContentMode: 'list' })
+    const command = createRemoteThreadContextCommands().find(
+      (candidate) => candidate.id === 'remoteAgent.openConversation',
+    )!
+    const opening = command.action(context())
+    useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/tmp/other-workspace'))
+    useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
+    finishRestore(true)
+    await opening
+    expect(selectSession).not.toHaveBeenCalled()
+    expect(loadMessages).not.toHaveBeenCalled()
+    expect(useUIStore.getState().agentContentMode).toBe('list')
+  })
+
+  it('restores the chat and saved outer width when opening from list-only mode', async () => {
+    useCclinkStore.setState({
+      sessions: [session()],
+      selectSession: vi.fn(),
+      loadMessages: vi.fn().mockResolvedValue(undefined),
+    })
+    useUIStore.setState({ agentContentMode: 'list', agentPanelWidth: 700, agentListWidth: 220 })
+    const command = createRemoteThreadContextCommands().find(
+      (candidate) => candidate.id === 'remoteAgent.openConversation',
+    )!
+
+    await command.action(context())
+
+    expect(useUIStore.getState()).toMatchObject({
+      agentContentMode: 'chat',
+      agentPanelMode: 'right',
+      agentPanelWidth: 700,
+      agentListWidth: 220,
+    })
+  })
+
+  it('does not reopen chat after a delayed load crosses workspace generations', async () => {
+    let finishLoad!: () => void
+    useCclinkStore.setState({
+      sessions: [session()],
+      selectSession: vi.fn(),
+      loadMessages: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishLoad = resolve
+          }),
+      ),
+    })
+    const command = createRemoteThreadContextCommands().find(
+      (candidate) => candidate.id === 'remoteAgent.openConversation',
+    )!
+    const opening = command.action(context())
+    useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/tmp/other-workspace'))
+    useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
+    useUIStore.setState({ agentContentMode: 'list', agentPanelWidth: 600, agentListWidth: 200 })
+    finishLoad()
+    await opening
+
+    expect(useUIStore.getState()).toMatchObject({
+      agentContentMode: 'list',
+      agentPanelWidth: 600,
+      agentListWidth: 200,
+    })
+  })
+
   it('shows open, open-in-workbench, and close for an idle remote session', () => {
     useCclinkStore.setState({ sessions: [session()] })
 

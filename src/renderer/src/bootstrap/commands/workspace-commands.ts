@@ -1,8 +1,51 @@
+import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import type { Command } from '../../stores/command-store'
 import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
+import { openDefaultWorkspace } from '../../features/workspace-open/workspace-open-controller'
+import { useFsStore } from '../../stores/fs-store'
+import { createOperationsDraft } from '../../features/article-publishing/create-operations-draft'
+import { createPersonalNote } from '../../features/workspace-open/WorkspaceHome'
+import { openPersonalSpace } from '../../features/workspace-open/fixed-spaces-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 
 export function createWorkspaceCommands(): Command[] {
   return [
+    {
+      id: 'workspace.new-note',
+      label: '新建笔记',
+      category: '工作空间',
+      action: createPersonalNote,
+    },
+    {
+      id: 'workspace.home',
+      label: '打开项目首页',
+      category: '工作空间',
+      action: () => {
+        const ref = useWorkspaceStore.getState().activeWorkspaceRef
+        if (ref.kind === 'global') return openPersonalSpace()
+        useDiaryNavigation.getState().setPage('今天')
+        showWorkspaceHome(ref)
+      },
+    },
+    {
+      id: 'workspace.create-operations-draft',
+      label: '新建运营稿',
+      category: '工作空间',
+      action: createOperationsDraft,
+    },
+    {
+      id: 'workspace.open-default',
+      label: '打开我的空间',
+      category: '工作空间',
+      action: openDefaultWorkspace,
+    },
+    {
+      id: 'workspace.unfiled',
+      label: '进入未归档',
+      category: '工作空间',
+      action: () => useFsStore.getState().closeWorkspace(),
+    },
     {
       id: 'workspace.open',
       label: '打开工作空间',

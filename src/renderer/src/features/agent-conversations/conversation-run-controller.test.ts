@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { createConversationRunController } from './conversation-run-controller'
+import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
+import { cancelImageImport, startImageImport } from './image-import-jobs'
 
 const SESSION_COMPATIBILITY_FINGERPRINT = 'a'.repeat(64)
 
@@ -56,6 +58,15 @@ function createConversation(updates: Partial<AgentConversationState> = {}): Agen
 function createHarness(conversation = createConversation()) {
   const store = {
     conversations: { 'agent-1': conversation },
+    beginSupplement: vi.fn(),
+    finishSupplement: vi.fn(),
+    setQueuedMessageDispatchId: vi.fn(),
+    enqueueMessage: vi.fn(() => 'queued-1'),
+    enqueueReplacement: vi.fn(() => 'replacement-1'),
+    removeQueuedMessage: vi.fn(),
+    restoreQueuedMessage: vi.fn(),
+    setMessageQueuePauseReason: vi.fn(),
+    restoreFailedMessage: vi.fn(),
     setInput: vi.fn(),
     addUserMessage: vi.fn(),
     setMessageImageAssets: vi.fn(),
@@ -104,15 +115,41 @@ function createHarness(conversation = createConversation()) {
   const controller = createConversationRunController({
     conversationId: 'agent-1',
     getStore: () => store,
-    getTabs: () => [],
     agentApi,
   })
   return { store, agentApi, controller }
 }
 
 describe('conversation-run-controller', () => {
-  it('未保存的登录草稿被挂载时在启动 Agent 前给出明确保存指引', async () => {
+  it('blocks send, supplement and replacement during image preparation without clearing text', async () => {
+    const { controller, store, agentApi } = createHarness(
+      createConversation({ loading: true, activeRunId: 'run-active' }),
+    )
+    startImageImport(
+      'local:agent-1',
+      [],
+      () => [],
+      () => {},
+      () => new Promise(() => {}),
+    )
+    try {
+      for (const action of [controller.send, controller.supplement, controller.stopAndSend]) {
+        await expect(action('保留文字')).resolves.toMatchObject({
+          status: 'failed',
+          error: expect.stringContaining('图片正在处理'),
+        })
+      }
+      expect(store.setInput).not.toHaveBeenCalled()
+      expect(store.enqueueMessage).not.toHaveBeenCalled()
+      expect(store.enqueueReplacement).not.toHaveBeenCalled()
+      expect(agentApi.sendMessage).not.toHaveBeenCalled()
+    } finally {
+      cancelImageImport('local:agent-1')
+    }
+  })
+  it('挂载未保存登录环境的浏览器 Tab 时仍可启动 Agent，由工具层只放开读取', async () => {
     const conversation = createConversation({
+      scope: { kind: 'browser', instanceId: 'draft-tab' },
       mountedResources: [
         {
           id: 'browser:draft-tab',
@@ -122,58 +159,11 @@ describe('conversation-run-controller', () => {
         },
       ],
     })
-    const { store, agentApi } = createHarness(conversation)
-    const controller = createConversationRunController({
-      conversationId: 'agent-1',
-      getStore: () => store,
-      getTabs: () => [
-        {
-          id: 'draft-tab',
-          type: 'browser',
-          title: '百度登录',
-          icon: 'G',
-          webResourceDraftRef: { draftId: 'draft-baidu' },
-        },
-      ],
-      agentApi,
-    })
+    const { store, agentApi, controller } = createHarness(conversation)
 
-    await expect(controller.send('打开百度站长')).resolves.toMatchObject({
-      status: 'failed',
-      error: expect.stringContaining('登录完成，保存账号和登录状态'),
-    })
-    expect(store.addSystemMessage).toHaveBeenCalledWith(
-      expect.stringContaining('Agent 不能操作'),
-      'agent-1',
-    )
-    expect(store.setInput).not.toHaveBeenCalled()
-    expect(store.addUserMessage).not.toHaveBeenCalled()
-    expect(store.beginRun).not.toHaveBeenCalled()
-    expect(agentApi.sendMessage).not.toHaveBeenCalled()
-  })
-
-  it('浏览器 scope 指向未保存登录草稿时同样拒绝启动 Agent', async () => {
-    const conversation = createConversation({
-      scope: { kind: 'browser', instanceId: 'draft-tab' },
-    })
-    const { store, agentApi } = createHarness(conversation)
-    const controller = createConversationRunController({
-      conversationId: 'agent-1',
-      getStore: () => store,
-      getTabs: () => [
-        {
-          id: 'draft-tab',
-          type: 'browser',
-          title: '百度登录',
-          icon: 'G',
-          webResourceDraftRef: { draftId: 'draft-baidu' },
-        },
-      ],
-      agentApi,
-    })
-
-    await expect(controller.send('继续操作')).resolves.toMatchObject({ status: 'failed' })
-    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+    await expect(controller.send('看看当前页面')).resolves.toMatchObject({ status: 'accepted' })
+    expect(store.addSystemMessage).not.toHaveBeenCalled()
+    expect(agentApi.sendMessage).toHaveBeenCalled()
   })
 
   it('发送消息时原子写入投影、启动 run 并调用后端', async () => {
@@ -190,7 +180,7 @@ describe('conversation-run-controller', () => {
       'agent-1',
       expect.objectContaining({ message: '你好', runId: 'run-1', sessionId: 'session-1' }),
     )
-    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1')
+    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
     expect(store.setRunConfigurationReceipt).toHaveBeenCalledWith(
       expect.objectContaining({
         roleRef: { roleId: 'default-assistant', version: 1 },
@@ -222,10 +212,10 @@ describe('conversation-run-controller', () => {
       error: expect.stringContaining('实际角色配置'),
     })
     expect(agentApi.abort).toHaveBeenCalledWith('agent-1', 'run-1')
-    expect(store.clearTransientResources).not.toHaveBeenCalled()
+    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
   })
 
-  it('allows an image-only turn and clears image data only after the backend accepts it', async () => {
+  it('allows an image-only turn and detaches its image data from the next draft', async () => {
     const image = {
       id: 'image-1',
       name: 'screen.png',
@@ -255,7 +245,7 @@ describe('conversation-run-controller', () => {
         images: [image],
       }),
     )
-    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1')
+    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
     expect(agentApi.saveMessageImages).toHaveBeenCalledWith('agent-1', [image])
     expect(store.setMessageImageAssets).toHaveBeenCalledWith('agent-1', [
       { id: 'image-1', assetId: `${'a'.repeat(64)}.png` },
@@ -286,28 +276,118 @@ describe('conversation-run-controller', () => {
   it.each([
     ['空消息', '   ', createConversation(), 'empty'],
     ['归档会话', 'hello', createConversation({ archivedAt: 2 }), 'archived'],
-    ['运行中会话', 'hello', createConversation({ loading: true }), 'busy'],
-    [
-      '压缩中会话',
-      'hello',
-      createConversation({
-        contextCompaction: {
-          status: 'compacting',
-          trigger: 'manual',
-          preTokens: 10,
-          postTokens: null,
-          error: null,
-          updatedAt: 2,
-        },
-      }),
-      'busy',
-    ],
   ])('%s 不启动发送事务', async (_label, content, conversation, reason) => {
     const { store, agentApi, controller } = createHarness(conversation)
 
     await expect(controller.send(content)).resolves.toEqual({ status: 'ignored', reason })
     expect(store.beginRun).not.toHaveBeenCalled()
     expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    createConversation({ loading: true }),
+    createConversation({
+      contextCompaction: {
+        status: 'compacting',
+        trigger: 'manual',
+        preTokens: null,
+        postTokens: null,
+        error: null,
+        updatedAt: 1,
+      },
+    }),
+  ])('queues messages while a run or compaction is active', async (conversation) => {
+    const { store, agentApi, controller } = createHarness(conversation)
+    await expect(controller.send('稍后执行')).resolves.toEqual({
+      status: 'queued',
+      messageId: 'queued-1',
+    })
+    expect(store.enqueueMessage).toHaveBeenCalledWith('稍后执行', 'agent-1')
+    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('refuses a text-only dispatch during running work instead of queuing a detached job', async () => {
+    const { controller, store, agentApi } = createHarness(createConversation({ loading: true }))
+    await expect(controller.send('调研', 'text-only-now')).resolves.toEqual({
+      status: 'ignored',
+      reason: 'busy',
+    })
+    expect(store.enqueueMessage).not.toHaveBeenCalled()
+    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('retries a text-only turn with an empty paused queue and preserves the chat draft', async () => {
+    const { controller, store, agentApi } = createHarness(
+      createConversation({ messageQueuePauseReason: '上次发送失败' }),
+    )
+    await expect(controller.send('调研', 'text-only-now')).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    expect(agentApi.sendMessage).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({ toolAccess: 'none' }),
+    )
+    expect(store.setInput).not.toHaveBeenCalled()
+    expect(store.enqueueMessage).not.toHaveBeenCalled()
+  })
+
+  function queuedConversation(): {
+    conversation: AgentConversationState
+    item: QueuedAgentMessage
+  } {
+    const base = createConversation({ input: '' })
+    const item: QueuedAgentMessage = {
+      id: 'queued-1',
+      content: '对，就是这个',
+      createdAt: 1,
+      contextKey: conversationQueueContextKey(base),
+      mountedResources: [],
+      pendingImages: [],
+    }
+    return { conversation: { ...base, queuedMessages: [item] }, item }
+  }
+
+  it('队列消息写入对话后立即离开队列，不等待整轮 Runtime 结束', async () => {
+    const { conversation, item } = queuedConversation()
+    const { store, agentApi, controller } = createHarness(conversation)
+    let finishTurn!: (value: unknown) => void
+    agentApi.sendMessage.mockReturnValue(new Promise((resolve) => (finishTurn = resolve)))
+
+    const pending = controller.sendQueued(item)
+    await vi.waitFor(() => expect(agentApi.sendMessage).toHaveBeenCalled())
+    expect(store.addUserMessage).toHaveBeenCalledWith('对，就是这个', 'agent-1', [])
+    expect(store.removeQueuedMessage).toHaveBeenCalledWith('queued-1', 'agent-1')
+    expect(store.setQueuedMessageDispatchId).toHaveBeenLastCalledWith(null, 'agent-1')
+
+    finishTurn({
+      success: true,
+      configurationReceipt: {
+        conversationId: 'agent-1',
+        runId: 'run-1',
+        roleRef: conversation.configuration.roleRef,
+        configurationRevision: conversation.configuration.revision,
+        configurationFingerprint: SESSION_COMPATIBILITY_FINGERPRINT,
+        runtimeSessionMode: 'resumed',
+        skills: [],
+      },
+    })
+    await expect(pending).resolves.toMatchObject({ status: 'accepted' })
+    expect(store.restoreQueuedMessage).not.toHaveBeenCalled()
+  })
+
+  it('队列消息发送失败时放回队首并暂停队列', async () => {
+    const { conversation, item } = queuedConversation()
+    const { store, agentApi, controller } = createHarness(conversation)
+    agentApi.sendMessage.mockResolvedValue({ success: false, error: 'runtime unavailable' })
+
+    await expect(controller.sendQueued(item)).resolves.toMatchObject({ status: 'failed' })
+    expect(store.removeQueuedMessage).toHaveBeenCalledWith('queued-1', 'agent-1')
+    expect(store.restoreQueuedMessage).toHaveBeenCalledWith(item, 'agent-1')
+    expect(store.setMessageQueuePauseReason).toHaveBeenCalledWith(
+      '发送失败，请检查后继续队列',
+      'agent-1',
+    )
+    expect(store.restoreFailedMessage).not.toHaveBeenCalled()
   })
 
   it('后端拒绝发送命令时按 runId 收敛失败投影', async () => {
@@ -322,7 +402,8 @@ describe('conversation-run-controller', () => {
     expect(store.cancelStreaming).toHaveBeenCalledWith('agent-1', 'error', 'run-1')
     expect(store.addSystemMessage).toHaveBeenCalledWith('发送失败: runtime unavailable', 'agent-1')
     expect(store.setBackendState).toHaveBeenCalledWith('error', 'agent-1')
-    expect(store.clearTransientResources).not.toHaveBeenCalled()
+    expect(store.restoreFailedMessage).toHaveBeenCalledWith('hello', expect.any(Object), 'agent-1')
+    expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
   })
 
   it('停止请求只进入 cancelling，且允许对同一 run 再次取消', async () => {

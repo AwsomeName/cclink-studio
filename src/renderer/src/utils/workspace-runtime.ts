@@ -1,9 +1,11 @@
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
-import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../stores/agent-store'
+import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
 import { useBrowserStore } from '../stores/browser-store'
-import { useEditorStore } from '../stores/editor-store'
+import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
+import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
+import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import { useUIStore } from '../stores/ui-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../stores/workbench-window-store'
@@ -25,9 +27,13 @@ import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { syncWorkbenchTabProjectionNow } from './workbench-tab-model'
 import { syncWorkbenchBookmarksNow, syncWorkbenchBrowserStateNow } from './workbench-browser-state'
 import { applyAgentRunStatusToStore } from '../bootstrap/use-agent-stream-events'
+import {
+  parkLiveDesktopTabs,
+  unparkDesktopTabs,
+} from '../features/remote-desktop/desktop-keep-alive'
 
 function isWorkspaceTab(tab: ReturnType<typeof useTabStore.getState>['tabs'][number]): boolean {
-  return tab.type !== 'settings'
+  return tab.type !== 'settings' || tab.settingsSection === 'workspace'
 }
 
 export function hydrateRuntimeSections(
@@ -77,7 +83,15 @@ export function hydrateRuntimeSections(
     const preserveTabIds = Object.values(placements)
       .filter(isDetachedFromMain)
       .map((placement) => placement.tabId)
-    useTabStore.getState().hydrateFromWorkspaceState(scopedTabsSnapshot, { preserveTabIds })
+    const tabsBefore = useTabStore.getState().tabs
+    useTabStore
+      .getState()
+      .hydrateFromWorkspaceState(scopedTabsSnapshot, { preserveTabIds, workspaceRef })
+    hydrateRecentlyClosedTabs(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
+    // A connected remote desktop outlives a project switch for a while instead of dropping VNC.
+    const tabIdsAfter = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
+    parkLiveDesktopTabs(tabsBefore.filter((tab) => !tabIdsAfter.has(tab.id)))
+    unparkDesktopTabs(tabIdsAfter)
     useEditorStore
       .getState()
       .hydrateFromWorkspaceState(
@@ -141,8 +155,6 @@ export async function persistRuntimeSections(
       ? tabState.activeTabId
       : (workspaceTabs[0]?.id ?? null)
 
-  const agentState = useAgentStore.getState()
-
   const writes = [
     {
       section: 'tabs' as const,
@@ -171,18 +183,17 @@ export async function persistRuntimeSections(
     },
     {
       section: 'editorDrafts' as const,
-      promise: persistWorkspaceSectionNow('editorDrafts', editorDrafts, targetWorkspaceKey),
+      promise:
+        targetWorkspaceKey === getWorkspaceStateKey()
+          ? persistEditorDrafts()
+          : persistWorkspaceSectionNow('editorDrafts', editorDrafts, targetWorkspaceKey),
     },
     ...(targetWorkspaceRef?.kind === 'remote'
       ? []
       : [
           {
             section: 'agentConversations' as const,
-            promise: persistWorkspaceSectionNow(
-              'agentConversations',
-              buildAgentConversationWorkspaceSnapshot(agentState, targetWorkspaceKey),
-              targetWorkspaceKey,
-            ),
+            promise: persistConversationWorkspaceByKey(targetWorkspaceKey),
           },
         ]),
   ]
@@ -221,11 +232,8 @@ export async function reconcileAgentRuntimeStatuses(
   const statuses = getStatus
     ? await Promise.allSettled(
         conversationIds.map(async (conversationId) => {
-          const conversation = useAgentStore.getState().conversations[conversationId]
+          const conversation = state.conversations[conversationId]
           return {
-            conversationId,
-            observedRunId: conversation?.activeRunId ?? null,
-            observedEventAt: conversation?.lastRunEventAt ?? null,
             status: await getStatus(conversationId),
             run:
               conversation?.activeRunId && getRunStatus
@@ -239,14 +247,15 @@ export async function reconcileAgentRuntimeStatuses(
 
   for (const [index, result] of statuses.entries()) {
     const conversationId = conversationIds[index]
+    const observed = state.conversations[conversationId]
+    const current = useAgentStore.getState().conversations[conversationId]
+    if (
+      !current ||
+      current.activeRunId !== observed.activeRunId ||
+      current.lastRunEventAt !== observed.lastRunEventAt
+    )
+      continue
     if (result.status === 'fulfilled') {
-      const current = useAgentStore.getState().conversations[conversationId]
-      if (
-        current?.activeRunId !== result.value.observedRunId ||
-        current?.lastRunEventAt !== result.value.observedEventAt
-      ) {
-        continue
-      }
       if (result.value.run) {
         applyAgentRunStatusToStore(result.value.run)
         if (

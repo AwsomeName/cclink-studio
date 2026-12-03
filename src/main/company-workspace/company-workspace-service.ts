@@ -1,3 +1,4 @@
+import { companyLinkedWorkspaceSchema } from '../../shared/company-workspace/company-workspace-schema'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, realpath, rename, rm, stat } from 'node:fs/promises'
@@ -9,6 +10,11 @@ import type {
   CompanyConfigureInput,
   CompanyConversationSource,
   CompanyCreateBusinessInput,
+  CompanyCreateCaseInput,
+  CompanyCreateDecisionInput,
+  CompanyCustomerCase,
+  CompanyUpdateDecisionInput,
+  CompanyUpdateCaseInput,
   CompanyLinkInput,
   CompanyPublishingSource,
   CompanyResourceLink,
@@ -17,18 +23,37 @@ import type {
   CompanyWorkspaceErrorCode,
   CompanyWorkspaceSnapshot,
 } from '../../shared/company-workspace/company-workspace-types'
+import type { CompanyDecision } from '../../shared/company-workspace/company-decision'
+import {
+  applyDecisionChange,
+  DECISION_COLUMNS,
+  DECISION_UPDATE,
+  decisionFromRow,
+  decisionToRow,
+  decisionUpdateArgs,
+  DECISIONS_DDL,
+  MAX_DECISIONS,
+  newDecision,
+} from './company-decisions'
 
 export interface CompanyWorkspaceTarget {
   workspacePath: string
   workspaceId: string
 }
 interface Sources {
+  workspace?(path: string, id: string): Promise<void>
   finance(target: CompanyWorkspaceTarget, month: string): CompanyAccountsSnapshot | null
   conversations(target: CompanyWorkspaceTarget): Promise<CompanyConversationSource[]>
   publications(target: CompanyWorkspaceTarget): CompanyPublishingSource[] | null
   changed?(workspaceId: string, revision: number): void
 }
 type Row = Record<string, unknown>
+const SCHEMA_VERSION = 3
+const SUPPORTED_VERSIONS = new Set([1, 2, SCHEMA_VERSION])
+const MAX_CASES = 5000
+/** v2 adds locally recorded customer inquiries and after-sales cases. */
+const CUSTOMER_CASES_DDL =
+  "CREATE TABLE IF NOT EXISTS customer_cases(id TEXT PRIMARY KEY,version INTEGER NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('lead','after-sales')),status TEXT NOT NULL CHECK(status IN ('waiting-me','waiting-customer','resolved')),customer TEXT NOT NULL,channel TEXT NOT NULL,summary TEXT NOT NULL,order_ref TEXT NOT NULL,next_step TEXT NOT NULL,business_id TEXT REFERENCES business_projects(id),waiting_since TEXT,resolved_at TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);"
 export class CompanyWorkspaceError extends Error {
   constructor(
     readonly code: CompanyWorkspaceErrorCode,
@@ -38,6 +63,39 @@ export class CompanyWorkspaceError extends Error {
   }
 }
 export class CompanyWorkspaceService {
+  /** Compatibility probe: never creates, repairs, migrates, or opens other domains. */
+  static async describeExisting(
+    target: CompanyWorkspaceTarget,
+  ): Promise<{ name: string; enabled: boolean } | null> {
+    let path = await realpath(target.workspacePath)
+    if (path !== target.workspacePath) throw new Error('公司目录尚未规范化')
+    for (const segment of ['.cclink-studio', 'company-workspace', 'company.sqlite']) {
+      path = join(path, segment)
+      const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (!info) return null
+      if (info.isSymbolicLink()) throw new Error('公司资料路径不能是符号链接，原资料已保留')
+    }
+    const db = new DatabaseSync(path, { readOnly: true })
+    try {
+      if (
+        !SUPPORTED_VERSIONS.has(
+          Number((db.prepare('PRAGMA user_version').get() as Row).user_version),
+        )
+      )
+        throw new Error('公司数据版本不支持，原资料已保留')
+      const row = db.prepare('SELECT workspace_id,name,enabled FROM settings WHERE id=1').get() as
+        | Row
+        | undefined
+      if (!row || row.workspace_id !== target.workspaceId || typeof row.name !== 'string')
+        throw new Error('公司数据与原工作空间身份不一致，原资料已保留')
+      return { name: row.name.slice(0, 128), enabled: Boolean(row.enabled) }
+    } finally {
+      db.close()
+    }
+  }
   private queue: Promise<unknown> = Promise.resolve()
   private disposed = false
   constructor(private readonly sources: Sources) {}
@@ -140,7 +198,13 @@ export class CompanyWorkspaceService {
       let linkTarget = input.target
       let size: number | null = null
       let modified: number | null = null
-      if (input.kind === 'file') {
+      if (input.kind === 'workspace') {
+        const link = companyLinkedWorkspaceSchema.parse(JSON.parse(input.target))
+        if (!this.sources.workspace)
+          throw new CompanyWorkspaceError('SERVICE_UNAVAILABLE', '工程关联暂不可用')
+        await this.sources.workspace(link.workspacePath, link.workspaceId)
+        linkTarget = JSON.stringify(link)
+      } else if (input.kind === 'file') {
         const path = await this.resourcePath(target.workspacePath, input.target)
         const info = await stat(path)
         if (!info.isFile())
@@ -193,6 +257,164 @@ export class CompanyWorkspaceService {
       return this.snapshot(target, input.month)
     })
   }
+  createCase(
+    target: CompanyWorkspaceTarget,
+    input: CompanyCreateCaseInput,
+  ): Promise<CompanyWorkspaceSnapshot> {
+    return this.enqueue(async () => {
+      await this.mutate(target, (db) => {
+        if (input.businessId) this.business(db, input.businessId)
+        if (
+          Number((db.prepare('SELECT COUNT(*) AS n FROM customer_cases').get() as Row).n) >=
+          MAX_CASES
+        )
+          throw new CompanyWorkspaceError('CONFLICT', '客户记录数量已达本版上限')
+        const now = new Date().toISOString()
+        db.prepare(
+          'INSERT INTO customer_cases(id,version,kind,status,customer,channel,summary,order_ref,next_step,business_id,waiting_since,resolved_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run(
+          randomUUID(),
+          1,
+          input.kind,
+          'waiting-me',
+          input.customer,
+          input.channel,
+          input.summary,
+          input.orderRef,
+          input.nextStep,
+          input.businessId,
+          now,
+          null,
+          now,
+          now,
+        )
+      })
+      return this.snapshot(target, input.month)
+    })
+  }
+  updateCase(
+    target: CompanyWorkspaceTarget,
+    input: CompanyUpdateCaseInput,
+  ): Promise<CompanyWorkspaceSnapshot> {
+    return this.enqueue(async () => {
+      await this.mutate(target, (db) => {
+        const before = db.prepare('SELECT * FROM customer_cases WHERE id=?').get(input.caseId) as
+          | Row
+          | undefined
+        if (!before) throw new CompanyWorkspaceError('NOT_FOUND', '客户记录不存在或不属于当前公司')
+        if (input.businessId) this.business(db, input.businessId)
+        const now = new Date().toISOString()
+        const previous = caseFromRow(before)
+        // Waiting time restarts only when the case newly becomes the user's turn.
+        const waitingSince =
+          input.status !== 'waiting-me'
+            ? null
+            : previous.status === 'waiting-me'
+              ? previous.waitingSince
+              : now
+        const resolvedAt =
+          input.status !== 'resolved'
+            ? null
+            : previous.status === 'resolved'
+              ? previous.resolvedAt
+              : now
+        const changed = db
+          .prepare(
+            'UPDATE customer_cases SET version=version+1,kind=?,status=?,customer=?,channel=?,summary=?,order_ref=?,next_step=?,business_id=?,waiting_since=?,resolved_at=?,updated_at=? WHERE id=? AND version=?',
+          )
+          .run(
+            input.kind,
+            input.status,
+            input.customer,
+            input.channel,
+            input.summary,
+            input.orderRef,
+            input.nextStep,
+            input.businessId,
+            waitingSince,
+            resolvedAt,
+            now,
+            input.caseId,
+            input.expectedVersion,
+          )
+        if (!Number(changed.changes))
+          throw new CompanyWorkspaceError('CONFLICT', '客户记录已变化，请刷新后重试')
+      })
+      return this.snapshot(target, input.month)
+    })
+  }
+  createDecision(
+    target: CompanyWorkspaceTarget,
+    input: CompanyCreateDecisionInput,
+  ): Promise<CompanyWorkspaceSnapshot> {
+    return this.enqueue(async () => {
+      await this.mutate(target, (db) => {
+        if (
+          Number((db.prepare('SELECT COUNT(*) AS n FROM decisions').get() as Row).n) >=
+          MAX_DECISIONS
+        )
+          throw new CompanyWorkspaceError('CONFLICT', '经营决策数量已达本版上限')
+        if (db.prepare('SELECT 1 FROM decisions WHERE id=?').get(input.decisionId))
+          throw new CompanyWorkspaceError('CONFLICT', '这条决策已存在，请刷新后重试')
+        const decision = newDecision(input, new Date().toISOString())
+        db.prepare(
+          `INSERT INTO decisions(${DECISION_COLUMNS}) VALUES (${DECISION_COLUMNS.split(',')
+            .map(() => '?')
+            .join(',')})`,
+        ).run(...(decisionToRow(decision) as never[]))
+      })
+      return this.snapshot(target, input.month)
+    })
+  }
+  /** Only changes the decision record; never touches ledger, cases, or publishing. */
+  updateDecision(
+    target: CompanyWorkspaceTarget,
+    input: CompanyUpdateDecisionInput,
+  ): Promise<CompanyWorkspaceSnapshot> {
+    return this.enqueue(async () => {
+      await this.mutate(target, (db) => {
+        const row = db.prepare('SELECT * FROM decisions WHERE id=?').get(input.decisionId) as
+          | Row
+          | undefined
+        if (!row) throw new CompanyWorkspaceError('NOT_FOUND', '决策不存在或不属于当前公司')
+        const current = decisionFromRow(row)
+        const result = applyDecisionChange(current, input.change, new Date().toISOString())
+        if (!result.ok) throw new CompanyWorkspaceError(result.code, result.message)
+        const changed = db
+          .prepare(DECISION_UPDATE)
+          .run(...(decisionUpdateArgs(result.next, current.version) as never[]))
+        if (!Number(changed.changes))
+          throw new CompanyWorkspaceError('CONFLICT', '决策已变化，请刷新后重试')
+      })
+      return this.snapshot(target, input.month)
+    })
+  }
+  /**
+   * Project sync (ADR 0026): records can arrive from another computer before 启用公司视图 here.
+   * Creates the (not yet enabled) database bound to this project's identity.
+   */
+  async ensureDatabaseForSync(target: CompanyWorkspaceTarget): Promise<string> {
+    await this.sources.workspace?.(target.workspacePath, target.workspaceId)
+    const path = await this.databasePath(target, true)
+    this.open(path, target.workspaceId).close()
+    return path
+  }
+
+  /** Tells open views that a sync read-in changed the records. */
+  async notifySynced(target: CompanyWorkspaceTarget): Promise<void> {
+    const path = await this.databasePath(target)
+    if (!existsSync(path)) return
+    const db = this.open(path, target.workspaceId, true)
+    try {
+      this.sources.changed?.(
+        target.workspaceId,
+        Number((db.prepare('SELECT revision FROM settings WHERE id=1').get() as Row).revision),
+      )
+    } finally {
+      db.close()
+    }
+  }
+
   private async verifyLedger(
     target: CompanyWorkspaceTarget,
     month: string,
@@ -229,7 +451,10 @@ export class CompanyWorkspaceService {
       try {
         db = new DatabaseSync(temporary)
         db.exec(
-          'BEGIN; CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), workspace_id TEXT NOT NULL, enabled INTEGER NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL); CREATE TABLE business_projects(id TEXT PRIMARY KEY,version INTEGER NOT NULL,name TEXT NOT NULL,goal TEXT NOT NULL,deliverable TEXT NOT NULL,due_date TEXT,ledger_project_id TEXT UNIQUE,archived INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL); CREATE TABLE resource_links(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES business_projects(id),kind TEXT NOT NULL,target TEXT NOT NULL,size INTEGER,modified REAL,created_at TEXT NOT NULL,UNIQUE(business_id,kind,target)); PRAGMA user_version=1;',
+          'BEGIN; CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), workspace_id TEXT NOT NULL, enabled INTEGER NOT NULL, name TEXT NOT NULL, revision INTEGER NOT NULL); CREATE TABLE business_projects(id TEXT PRIMARY KEY,version INTEGER NOT NULL,name TEXT NOT NULL,goal TEXT NOT NULL,deliverable TEXT NOT NULL,due_date TEXT,ledger_project_id TEXT UNIQUE,archived INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL); CREATE TABLE resource_links(id TEXT PRIMARY KEY,business_id TEXT NOT NULL REFERENCES business_projects(id),kind TEXT NOT NULL,target TEXT NOT NULL,size INTEGER,modified REAL,created_at TEXT NOT NULL,UNIQUE(business_id,kind,target)); ' +
+            CUSTOMER_CASES_DDL +
+            DECISIONS_DDL +
+            ` PRAGMA user_version=${SCHEMA_VERSION};`,
         )
         db.prepare('INSERT INTO settings VALUES (1,?,0,?,0)').run(
           target.workspaceId,
@@ -250,11 +475,19 @@ export class CompanyWorkspaceService {
     const db = new DatabaseSync(path, { readOnly })
     try {
       db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000;')
-      if (Number((db.prepare('PRAGMA user_version').get() as Row).user_version) !== 1)
+      const version = Number((db.prepare('PRAGMA user_version').get() as Row).user_version)
+      if (!SUPPORTED_VERSIONS.has(version))
         throw new CompanyWorkspaceError('IO_ERROR', '公司数据版本不支持，原数据已保留')
       const settings = db.prepare('SELECT * FROM settings WHERE id=1').get() as Row | undefined
       if (!settings || settings.workspace_id !== workspaceId)
         throw new CompanyWorkspaceError('IO_ERROR', '公司数据与工作空间身份不一致，原数据已保留')
+      if (version < SCHEMA_VERSION && !readOnly)
+        db.exec(
+          'BEGIN IMMEDIATE; ' +
+            CUSTOMER_CASES_DDL +
+            DECISIONS_DDL +
+            ` PRAGMA user_version=${SCHEMA_VERSION}; COMMIT;`,
+        )
       return db
     } catch (error) {
       db.close()
@@ -315,6 +548,8 @@ export class CompanyWorkspaceService {
     let revision = 0
     let projects: CompanyBusiness[] = []
     let rows: Row[] = []
+    let cases: CompanyCustomerCase[] = []
+    let decisions: CompanyDecision[] = []
     if (existsSync(path)) {
       const db = this.open(path, target.workspaceId, true)
       try {
@@ -332,6 +567,22 @@ export class CompanyWorkspaceService {
           .all() as Row[]
         if (projects.length > 500 || rows.length > 2000)
           throw new CompanyWorkspaceError('IO_ERROR', '公司资料超出本版范围，原数据已保留')
+        // A v1 database opened read-only has no case table until its first write migrates it.
+        if (Number((db.prepare('PRAGMA user_version').get() as Row).user_version) >= 2)
+          cases = (
+            db
+              .prepare(
+                "SELECT * FROM customer_cases ORDER BY status='resolved', COALESCE(waiting_since, updated_at), id LIMIT ?",
+              )
+              .all(MAX_CASES) as Row[]
+          ).map(caseFromRow)
+        // Older databases opened read-only gain the table on their first write.
+        if (Number((db.prepare('PRAGMA user_version').get() as Row).user_version) >= 3)
+          decisions = (
+            db
+              .prepare('SELECT * FROM decisions ORDER BY updated_at DESC, id LIMIT ?')
+              .all(MAX_DECISIONS) as Row[]
+          ).map(decisionFromRow)
       } finally {
         db.close()
       }
@@ -387,7 +638,17 @@ export class CompanyWorkspaceService {
           label: linkTarget,
           availability: 'missing',
         }
-        if (kind === 'file') {
+        if (kind === 'workspace') {
+          try {
+            const link = companyLinkedWorkspaceSchema.parse(JSON.parse(linkTarget))
+            item.label = basename(link.workspacePath)
+            if (!this.sources.workspace) throw Error('工程来源暂不可用')
+            await this.sources.workspace(link.workspacePath, link.workspaceId)
+            item.availability = 'available'
+          } catch {
+            item.issue = '工程失联或身份变化，请重新关联；原记录保留'
+          }
+        } else if (kind === 'file') {
           try {
             const info = await stat(await this.resourcePath(target.workspacePath, linkTarget))
             item.availability = info.isFile()
@@ -421,6 +682,8 @@ export class CompanyWorkspaceService {
       revision,
       projects,
       links,
+      cases,
+      decisions,
       conversations,
       publications,
       sourceIssues: {
@@ -441,6 +704,29 @@ function businessFromRow(row: Row): CompanyBusiness {
     dueDate: row.due_date === null ? null : String(row.due_date),
     ledgerProjectId: row.ledger_project_id === null ? null : String(row.ledger_project_id),
     archived: Boolean(row.archived),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  }
+}
+function caseFromRow(row: Row): CompanyCustomerCase {
+  return {
+    id: String(row.id),
+    version: Number(row.version),
+    kind: row.kind === 'lead' ? 'lead' : 'after-sales',
+    status:
+      row.status === 'resolved'
+        ? 'resolved'
+        : row.status === 'waiting-customer'
+          ? 'waiting-customer'
+          : 'waiting-me',
+    customer: String(row.customer),
+    channel: String(row.channel),
+    summary: String(row.summary),
+    orderRef: String(row.order_ref),
+    nextStep: String(row.next_step),
+    businessId: row.business_id === null ? null : String(row.business_id),
+    waitingSince: row.waiting_since === null ? null : String(row.waiting_since),
+    resolvedAt: row.resolved_at === null ? null : String(row.resolved_at),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   }

@@ -1,3 +1,4 @@
+import { applyInheritedNetworkProxyToChildApp } from '../network/network-proxy'
 import { BrowserWindow, type App, type Cookie, session } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { normalizeDesktopUserAgent } from './browser-stealth'
@@ -24,6 +25,7 @@ let activeBrowserAuthWindow: BrowserWindow | null = null
 export function configureBrowserAuthChildApp(app: App, options: BrowserAuthChildOptions): void {
   mkdirSync(options.userDataPath, { recursive: true })
   app.setName('CCLink Login')
+  applyInheritedNetworkProxyToChildApp(app)
   app.setPath('userData', options.userDataPath)
 }
 

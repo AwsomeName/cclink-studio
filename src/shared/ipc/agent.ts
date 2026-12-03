@@ -8,6 +8,8 @@ import type { AgentMessageImageSaveResult, AgentMessageImageReadResult } from '.
 import type {
   AgentApiContract as CoreAgentApiContract,
   AgentAbortResult,
+  AgentSupplementInput,
+  AgentSupplementResult,
   AgentCapabilityStatus,
   AgentCommandResult,
   AgentCompactConversationPayload,
@@ -38,6 +40,7 @@ import type {
   AgentSkillRef,
 } from '../agent-role'
 import type { AgentSkillSummary } from '../agent-skill'
+import type { AgentCommandSummary } from '../agent-command'
 import type { AgentProfileRef } from '../agent-profile'
 import type { AgentRuntimeBinding } from '../agent-runtime'
 
@@ -110,6 +113,7 @@ export interface AgentConversationContinuity {
 }
 
 export interface AgentSendMessagePayload {
+  toolAccess?: 'none'
   message: string
   /** Thread 绑定的本地 runtime；旧数据缺失时必须按 Claude Code 处理。 */
   runtimeBinding?: AgentRuntimeBinding
@@ -190,6 +194,10 @@ export const agentIpc = {
   >('agent:readMessageImage'),
   sendMessage: defineIpcCall<AgentSendMessageArgs, AgentCommandResult>('agent:sendMessage'),
   abort: defineIpcCall<[conversationId: string, runId: string], AgentAbortResult>('agent:abort'),
+  supplement: defineIpcCall<
+    [conversationId: string, input: AgentSupplementInput],
+    AgentSupplementResult
+  >('agent:supplement'),
   getStatus: defineIpcCall<[conversationId?: string], AgentStatus>('agent:getStatus'),
   getRunStatus: defineIpcCall<
     [conversationId: string, runId: string],
@@ -238,8 +246,14 @@ export const agentIpc = {
     AgentRoleMutationResult
   >('agent:commitImportRole'),
   listSkills: defineIpcCall<[], AgentSkillSummary[]>('agent:listSkills'),
+  listCommands: defineIpcCall<[conversationId?: string], AgentCommandSummary[]>(
+    'agent:listCommands',
+  ),
   closeConversation: defineIpcCall<[conversationId: string], void>('agent:closeConversation'),
   getCapabilities: defineIpcCall<[], AgentCapabilityStatus[]>('agent:getCapabilities'),
+  probeRuntime: defineIpcCall<[], { ok: boolean; error?: string; elapsedMs: number }>(
+    'agent:probeRuntime',
+  ),
   listToolModules: defineIpcCall<[], AgentToolModuleStatus[]>('agent:listToolModules'),
   setToolModuleEnabled: defineIpcCall<[moduleId: string, enabled: boolean], AgentCommandResult>(
     'agent:setToolModuleEnabled',

@@ -1,0 +1,93 @@
+import type { ReactElement } from 'react'
+import type { QueuedAgentMessage } from './conversation-state'
+import './queued-message-list.css'
+
+export interface QueuedMessageListModel {
+  items: Array<
+    Pick<
+      QueuedAgentMessage,
+      'id' | 'content' | 'pendingImages' | 'missingImages' | 'afterCancellation'
+    >
+  >
+  pauseReason?: string | null
+  dispatchId?: string | null
+  canEdit: boolean
+  reply?: { canReply(id: string): boolean; onReply(id: string): void }
+  onEdit(id: string): void
+  onRemove(id: string): void
+  onResume(): void
+  onPause(): void
+}
+
+export function QueuedMessageList({
+  model,
+}: {
+  model: QueuedMessageListModel
+}): ReactElement | null {
+  if (!model.items.length) return null
+  return (
+    <section className="agent-message-queue" aria-label="待发送消息">
+      <div className="agent-message-queue-heading">
+        <span role="status" aria-live="polite">
+          待发送 · {model.items.length} 条{model.pauseReason ? ' · 已暂停' : ''}
+        </span>
+        <button type="button" onClick={model.pauseReason ? model.onResume : model.onPause}>
+          {model.pauseReason ? '继续队列' : '暂停队列'}
+        </button>
+      </div>
+      {model.pauseReason ? <p role="status">{model.pauseReason}</p> : null}
+      <ol>
+        {model.items.map((item, index) => (
+          <li key={item.id}>
+            <span className="agent-message-queue-number">{index + 1}</span>
+            <div className="agent-message-queue-content">
+              <span title={item.content}>{item.content || '图片消息'}</span>
+              {item.afterCancellation ? (
+                <small>
+                  {item.afterCancellation.phase === 'waiting'
+                    ? '停止后执行 · 等待停止确认'
+                    : item.afterCancellation.phase === 'ready'
+                      ? '停止已确认 · 即将执行'
+                      : '切换未执行 · 请检查后继续'}
+                </small>
+              ) : null}
+              {model.dispatchId === item.id ? <small>正在发送</small> : null}
+              {item.pendingImages.length || item.missingImages ? (
+                <small>
+                  {item.missingImages ? '图片需重新添加' : `${item.pendingImages.length} 张图片`}
+                </small>
+              ) : null}
+            </div>
+            {model.reply ? (
+              <button
+                type="button"
+                disabled={model.dispatchId === item.id || !model.reply.canReply(item.id)}
+                onClick={() => model.reply?.onReply(item.id)}
+                title="将这条文字作为当前提问的回复，收到确认后移出队列"
+              >
+                用此消息回复
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={model.dispatchId === item.id || !model.canEdit}
+              onClick={() => model.onEdit(item.id)}
+              title={
+                model.canEdit ? '移回输入框编辑，重新发送后排到队尾' : '请先处理输入框中的草稿'
+              }
+            >
+              编辑
+            </button>
+            <button
+              type="button"
+              disabled={model.dispatchId === item.id}
+              onClick={() => model.onRemove(item.id)}
+            >
+              删除
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}

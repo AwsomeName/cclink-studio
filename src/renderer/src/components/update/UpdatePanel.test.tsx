@@ -32,8 +32,7 @@ const { useEscapeDismiss, useFloatingSurfaceRegistration, updateState } = vi.hoi
     manualInstallerError: null,
     installPreparation: null as import('@shared/update').UpdateInstallPreparation | null,
     installBusy: false,
-    prepareInstall: vi.fn(),
-    confirmInstall: vi.fn(),
+    installAndRestart: vi.fn(),
   },
 }))
 

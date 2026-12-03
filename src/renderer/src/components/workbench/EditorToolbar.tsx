@@ -1,14 +1,26 @@
+import { useEffect, useState } from 'react'
+import { MarkdownOpenAs } from './ContentPresentationBar'
 import { type Editor, useEditorState } from '@tiptap/react'
 import { formatKeyChord, isMacPlatform } from '@shared/keybindings'
 import { IconCheck, IconLink } from '../common/Icons'
 import { useCommandStore } from '../../stores/command-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { effectiveBindingsForCommand } from '../../features/shortcuts/keybinding-resolver'
+import type { EditorPersistenceStatusView } from '../../features/markdown/EditorPersistenceStatus'
 
 interface EditorToolbarProps {
+  tabId?: string
+  /** A slim toolbar for an editor embedded in a page that shows save state itself. */
+  compact?: boolean
+  /** Page-owned status and actions, shown before the file name. */
+  extra?: React.ReactNode
+  /** Page-owned controls at the left of the compact toolbar; replaces the file name at the right. */
+  lead?: React.ReactNode
   editor: Editor | null
   filePath?: string
   dirty: boolean
+  saving?: boolean
+  persistenceStatus?: EditorPersistenceStatusView | null
   diagnosticsCount: number
   onCopyDiagnostics: () => void
   onSave: () => void
@@ -29,28 +41,62 @@ interface ToolbarButton {
 
 export interface EditorSaveControl {
   kind: 'action' | 'status'
-  label: '保存' | '另存为' | '已保存'
+  label: '保存' | '另存为' | '已保存' | '等待自动保存' | '保存中…' | '重试保存' | '存在冲突'
   title: string
 }
 
 export function resolveEditorSaveControl(
   filePath: string | undefined,
   dirty: boolean,
+  persistenceStatus?: EditorPersistenceStatusView | null,
 ): EditorSaveControl {
+  if (persistenceStatus?.kind === 'saving') {
+    return { kind: 'status', label: '保存中…', title: persistenceStatus.title }
+  }
+  if (persistenceStatus?.kind === 'conflict') {
+    return { kind: 'status', label: '存在冲突', title: persistenceStatus.title }
+  }
+  if (filePath && persistenceStatus?.kind === 'error') {
+    return { kind: 'action', label: '重试保存', title: persistenceStatus.title }
+  }
+  if (filePath && persistenceStatus?.kind === 'pending') {
+    return {
+      kind: 'action',
+      label: '等待自动保存',
+      title: `${persistenceStatus.title} · 点击立即保存`,
+    }
+  }
   if (!dirty && filePath) {
     return { kind: 'status', label: '已保存', title: '所有更改均已保存' }
   }
   return {
     kind: 'action',
     label: filePath ? '保存' : '另存为',
-    title: filePath ? '保存' : '另存为',
+    title: persistenceStatus?.title ?? (filePath ? '保存' : '另存为'),
   }
 }
 
+/** The compact toolbar's buttons, with plain-text labels instead of glyphs. */
+const compactLabels: Record<string, string> = {
+  粗体: 'B',
+  斜体: 'I',
+  无序列表: '• 列表',
+  任务列表: '☐ 待办',
+  插入或编辑链接: '链接',
+  插入图片: '图片',
+  插入表格: '表格',
+}
+
 export function EditorToolbar({
+  tabId,
+  compact,
+  extra,
+  lead,
   editor,
   filePath,
   dirty,
+  saving,
+  persistenceStatus,
   diagnosticsCount,
   onCopyDiagnostics,
   onSave,
@@ -180,12 +226,62 @@ export function EditorToolbar({
     : []
   const headingLevel = editor?.getAttributes('heading').level as number | undefined
   const codeLanguage = (editor?.getAttributes('codeBlock').language as string | undefined) ?? ''
-  const inTable = editor?.isActive('table') ?? false
+  // The compact toolbar shows table tools only while the cursor is really in a table.
+  const [focused, setFocused] = useState(() => editor?.isFocused ?? false)
+  useEffect(() => {
+    if (!editor || !compact) return
+    const onFocus = (): void => setFocused(true)
+    const onBlur = ({ event }: { event: FocusEvent }): void => {
+      const next = event.relatedTarget
+      if (next instanceof Element && next.closest('.editor-toolbar')) return
+      setFocused(false)
+    }
+    editor.on('focus', onFocus)
+    editor.on('blur', onBlur)
+    return () => {
+      editor.off('focus', onFocus)
+      editor.off('blur', onBlur)
+    }
+  }, [editor, compact])
+  const inTable = (editor?.isActive('table') ?? false) && (!compact || focused)
   const imageSelected = editor?.isActive('image') ?? false
-  const saveControl = resolveEditorSaveControl(filePath, dirty)
+  const saveControl = resolveEditorSaveControl(filePath, dirty, persistenceStatus)
+  const shown = compact
+    ? buttons
+        .filter((button) => button.title in compactLabels)
+        .map((button) => ({ ...button, label: compactLabels[button.title] }))
+    : buttons
+
+  const saveBlock = (
+    <div
+      className={`toolbar-save-control${persistenceStatus?.kind === 'error' || persistenceStatus?.kind === 'conflict' ? ' error' : ''}`}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {saveControl.kind === 'status' ? (
+        <span className="toolbar-save-state" title={saveControl.title}>
+          {saveControl.label === '已保存' && <IconCheck size={13} />}
+          {saveControl.label}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="toolbar-save-action"
+          title={titleWithShortcut(saveControl.title, 'workbench.save')}
+          onClick={onSave}
+          disabled={saving}
+        >
+          {saving ? '保存中…' : saveControl.label}
+        </button>
+      )}
+    </div>
+  )
 
   return (
-    <div className="editor-toolbar">
+    <div className={compact ? 'editor-toolbar compact' : 'editor-toolbar'}>
+      {compact && lead}
+      {tabId && !compact && <MarkdownOpenAs tabId={tabId} />}
       <div className="toolbar-group">
         <select
           className="toolbar-select heading"
@@ -212,7 +308,7 @@ export function EditorToolbar({
           <option value="5">H5</option>
           <option value="6">H6</option>
         </select>
-        {buttons.map((button) => (
+        {shown.map((button) => (
           <button
             type="button"
             key={button.title}
@@ -324,26 +420,12 @@ export function EditorToolbar({
             {diagnosticsCount} 项提示
           </button>
         )}
-        {saveControl.kind === 'status' ? (
-          <span
-            className="toolbar-save-state"
-            role="status"
-            aria-live="polite"
-            title={saveControl.title}
-          >
-            <IconCheck size={13} />
-            {saveControl.label}
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="toolbar-save-action"
-            title={titleWithShortcut(saveControl.title, 'workbench.save')}
-            onClick={onSave}
-          >
-            {saveControl.label}
-          </button>
+        {compact && saveBlock}
+        {extra}
+        {compact && filePath && !lead && (
+          <span className="toolbar-file-name">{filePath.split('/').pop()}</span>
         )}
+        {!compact && saveBlock}
       </div>
     </div>
   )

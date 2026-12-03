@@ -5,6 +5,7 @@ import type {
 } from '@shared/ipc/workspace-state'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import { workspaceRefKey } from '../../../shared/workspace-ref'
+import { create } from 'zustand'
 
 let activeWorkspaceKey: string | null = null
 let activeOwnerKey: string | null = null
@@ -24,11 +25,35 @@ interface SectionWriteRequest {
 
 interface SectionWriteQueue {
   running: boolean
-  pending: SectionWriteRequest | null
+  pending: SectionWriteRequest[]
   idleWaiters: Array<() => void>
 }
 
 const sectionWriteQueues = new Map<string, SectionWriteQueue>()
+
+interface SectionPersistenceStatus {
+  status: 'saving' | 'saved' | 'error'
+  error: Error | null
+}
+
+/** Projection of acknowledged writes; document content remains in EditorStore/WorkspaceState. */
+export const useWorkspacePersistenceStore = create<{
+  sections: Record<string, SectionPersistenceStatus>
+}>(() => ({ sections: {} }))
+
+export function workspaceSectionPersistenceKey(
+  section: string,
+  workspaceKey = activeWorkspaceKey,
+  ownerKey = activeOwnerKey,
+): string {
+  return JSON.stringify([ownerKey, workspaceKey, section])
+}
+
+function reportSectionPersistence(key: string, status: SectionPersistenceStatus): void {
+  useWorkspacePersistenceStore.setState((state) => ({
+    sections: { ...state.sections, [key]: status },
+  }))
+}
 
 export class WorkspaceStatePersistenceError extends Error {
   constructor(
@@ -119,31 +144,40 @@ export function persistWorkspaceSectionNow(
     }
     const targetWorkspaceKey = workspaceKey === undefined ? activeWorkspaceKey : workspaceKey
     const targetOwnerKey = ownerKey === undefined ? activeOwnerKey : ownerKey
-    const queueKey = JSON.stringify([targetOwnerKey, targetWorkspaceKey, section])
+    const queueKey = workspaceSectionPersistenceKey(section, targetWorkspaceKey, targetOwnerKey)
     const queue = sectionWriteQueues.get(queueKey) ?? {
       running: false,
-      pending: null,
+      pending: [],
       idleWaiters: [],
     }
     sectionWriteQueues.set(queueKey, queue)
+    reportSectionPersistence(queueKey, {
+      status: 'saving',
+      error: useWorkspacePersistenceStore.getState().sections[queueKey]?.error ?? null,
+    })
 
     const completion = new Promise<void>((resolve, reject) => {
-      if (queue.pending) {
-        // WorkspaceState 是快照而非事件流。正在写盘时只需保留最新快照，所有等待者
-        // 在该最新值落盘后一起完成，避免 Agent 流式增量制造无界磁盘写队列。
-        queue.pending.value = value
-        queue.pending.options = options
-        queue.pending.waiters.push({ resolve, reject })
+      const latest = queue.pending.at(-1)
+      if (
+        latest &&
+        !latest.options?.conversationHistoryMutation &&
+        !options?.conversationHistoryMutation
+      ) {
+        // 普通快照仍只保留最新值；显式删除/清空是不可合并的边界，必须单独确认。
+        // 否则自动保存会吞掉用户授权，主进程历史保护又会把已删除内容补回来。
+        latest.value = value
+        latest.options = options
+        latest.waiters.push({ resolve, reject })
         return
       }
-      queue.pending = {
+      queue.pending.push({
         workspaceKey: targetWorkspaceKey,
         ownerKey: targetOwnerKey,
         section,
         value,
         options,
         waiters: [{ resolve, reject }],
-      }
+      })
     })
 
     if (!queue.running) void drainSectionWriteQueue(queueKey, queue)
@@ -156,9 +190,8 @@ export function persistWorkspaceSectionNow(
 async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue): Promise<void> {
   queue.running = true
   try {
-    while (queue.pending) {
-      const request = queue.pending
-      queue.pending = null
+    while (queue.pending.length) {
+      const request = queue.pending.shift()!
       try {
         const normalizedValue = normalizeWorkspaceStateValue(request.value)
         const result = request.options
@@ -181,16 +214,21 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
             result.error || `保存 ${request.section} 失败`,
           )
         }
+        reportSectionPersistence(queueKey, {
+          status: queue.pending.length ? 'saving' : 'saved',
+          error: null,
+        })
         for (const waiter of request.waiters) waiter.resolve()
       } catch (error) {
         const normalizedError =
           error instanceof Error ? error : new Error(`保存 ${request.section} 失败`)
+        reportSectionPersistence(queueKey, { status: 'error', error: normalizedError })
         for (const waiter of request.waiters) waiter.reject(normalizedError)
       }
     }
   } finally {
     queue.running = false
-    if (queue.pending) {
+    if (queue.pending.length) {
       void drainSectionWriteQueue(queueKey, queue)
     } else if (sectionWriteQueues.get(queueKey) === queue) {
       sectionWriteQueues.delete(queueKey)
@@ -210,7 +248,7 @@ export async function flushPendingWorkspaceSectionWrites(
     const queue = sectionWriteQueues.get(queueKey)
     if (!queue) return
     await new Promise<void>((resolve) => {
-      if (!queue.running && !queue.pending) resolve()
+      if (!queue.running && !queue.pending.length) resolve()
       else queue.idleWaiters.push(resolve)
     })
   }
@@ -223,10 +261,15 @@ export async function flushPendingWorkspaceStateWrites(): Promise<void> {
       Array.from(sectionWriteQueues.values()).map(
         (queue) =>
           new Promise<void>((resolve) => {
-            if (!queue.running && !queue.pending) resolve()
+            if (!queue.running && !queue.pending.length) resolve()
             else queue.idleWaiters.push(resolve)
           }),
       ),
     )
   }
+  // An empty queue does not mean the last draft was written successfully.
+  const draftFailure = Object.entries(useWorkspacePersistenceStore.getState().sections).find(
+    ([key, value]) => JSON.parse(key)[2] === 'editorDrafts' && value.error,
+  )
+  if (draftFailure?.[1].error) throw draftFailure[1].error
 }

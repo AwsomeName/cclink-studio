@@ -1,0 +1,159 @@
+/* The report is the page; the run is one line at the bottom (user feedback 2026-11-26). */
+.techdaily-day .diary-day-empty {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.techdaily-runline {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 16px 0 20px;
+  border-top: 1px solid var(--border-color);
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.techdaily-run-status {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.techdaily-run-status.completed {
+  color: var(--success-color, #7fc98f);
+}
+.techdaily-run-status.failed,
+.techdaily-run-status.interrupted {
+  color: var(--error-color, #ef8c83);
+}
+.techdaily-run-status.running {
+  color: var(--accent-color, #6aa7ff);
+}
+.techdaily-runline .techdaily-chips {
+  flex: 0 1 auto;
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.techdaily-runline .techdaily-chips::-webkit-scrollbar {
+  display: none;
+}
+.techdaily-runline .techdaily-chip {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.techdaily-runline .techdaily-chip:hover,
+.techdaily-runline .techdaily-chip[aria-pressed='true'] {
+  border-color: var(--border-color);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.techdaily-runline .techdaily-chip.done > span {
+  color: var(--success-color, #7fc98f);
+}
+.techdaily-runline .techdaily-chip.running > span {
+  color: var(--accent-color, #6aa7ff);
+}
+.techdaily-runline .techdaily-chip.failed,
+.techdaily-runline .techdaily-chip.failed > span {
+  color: var(--error-color, #ef8c83);
+}
+.techdaily-runline .techdaily-chip.pending,
+.techdaily-runline .techdaily-chip.skipped {
+  opacity: 0.6;
+}
+.techdaily-runline-detail {
+  flex: 1 1 0;
+  min-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.techdaily-runline-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 6px;
+}
+.techdaily-runline .techdaily-runline-actions button {
+  padding: 2px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.techdaily-runline .techdaily-runline-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.techdaily-error {
+  margin: 0;
+  padding: 4px 20px;
+  color: var(--error-color, #ef8c83);
+  font-size: 12px;
+}
+.techdaily-empty .diary-day-empty-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.techdaily-empty-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 760px;
+  margin: 28px auto;
+  padding: 0 20px;
+}
+.techdaily-empty-card h3,
+.techdaily-empty-card p {
+  margin: 0;
+}
+.techdaily-empty-card code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.techdaily-empty-card button,
+.techdaily-hint-line button {
+  padding: 7px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.techdaily-empty-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.techdaily-empty-card .techdaily-primary {
+  background: var(--accent-color, #3a7bd5);
+  border-color: transparent;
+  color: #fff;
+}
+.techdaily-hint-line {
+  color: var(--error-color, #ef8c83);
+}
+.techdaily-hint-line button {
+  margin-left: 8px;
+  padding: 3px 10px;
+}

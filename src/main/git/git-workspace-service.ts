@@ -1,5 +1,21 @@
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
+import { workspaceSettingsPath } from '../../shared/workspace-settings'
+import {
+  gitTransferInputSchema,
+  type GitTransferInput,
+  type GitTransferSnapshot,
+} from '../../shared/git'
+import { transferRepository } from './git-transfer'
+import { lstat, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { PROJECT_SYNC_SECTION, parseGitHubHttpsRepository } from '../../shared/git/project-sync'
+import type { SyncScope } from './sync-diary'
+import {
+  isProjectSyncRepository,
+  markProjectSyncRepository,
+  previewProjectFiles,
+} from './project-sync-scope'
+import type { ProjectSyncPreview } from '../../shared/git/project-sync'
 import { createHash } from 'node:crypto'
 import type {
   GitChangeEntry,
@@ -35,9 +51,22 @@ interface GitCommandRunner {
 }
 
 interface GitWorkspaceServiceOptions {
+  decide?: (prompt: string) => Promise<string>
   runner?: GitCommandRunner
   now?: () => Date
   resolveAuthentication?: (remoteUrl: string) => Promise<{ username: string; token: string } | null>
+  /** Company projects: row counts shown in 第一次会上传什么. */
+  companyPreview?: (root: string) => Promise<Array<{ label: string; count: number }> | undefined>
+  /** The GitHub HTTPS address Studio's manual Git backup is bound to for this project, if any. */
+  backupRemote?: (root: string) => Promise<string | null>
+  /** ADR 0026: throws unless the saved GitHub account sees this repository as private. */
+  assertPrivateRepository?: (remoteUrl: string) => Promise<{ fullName: string }>
+  /** Company export/import around a project sync round; undefined for other projects. */
+  projectHooks?: (
+    root: string,
+  ) => Promise<
+    Pick<SyncScope, 'beforeCommit' | 'afterUpdate' | 'describeRecordConflict'> | undefined
+  >
 }
 
 export class GitWorkspaceService {
@@ -46,15 +75,294 @@ export class GitWorkspaceService {
   private readonly resolveAuthentication: NonNullable<
     GitWorkspaceServiceOptions['resolveAuthentication']
   >
+  private readonly transferRunner = new GitExecutor({ isolatedConfig: true })
   private readonly activeOperations = new Set<string>()
 
   constructor(
     private readonly workspaceStateService: WorkspaceStateService,
-    options: GitWorkspaceServiceOptions = {},
+    private readonly options: GitWorkspaceServiceOptions = {},
   ) {
     this.runner = options.runner ?? new GitExecutor()
     this.now = options.now ?? (() => new Date())
     this.resolveAuthentication = options.resolveAuthentication ?? (async () => null)
+  }
+
+  async shareWorkspaceSettings(path: string): Promise<GitOperationResult> {
+    const snapshot = await this.getSnapshot(path)
+    if (snapshot.availability !== 'available' || !snapshot.repositoryRoot)
+      return operationFailure(snapshot, snapshot.error || '请先建立 Git 仓库')
+    const root = snapshot.repositoryRoot
+    if (this.activeOperations.has(root))
+      return operationFailure(snapshot, '仓库已有操作，请稍后重试')
+    this.activeOperations.add(root)
+    try {
+      const config = await readWorkspaceSettings(root)
+      if (config.status !== 'saved') throw Error(config.error || '项目配置尚未保存')
+      await this.runner.run(root, ['add', '-f', '--', workspaceSettingsPath])
+      return {
+        success: true,
+        message: '项目配置已纳入 Git 暂存；请核对变更后提交、推送。',
+        snapshot: await this.getSnapshot(root),
+      }
+    } catch (error) {
+      return operationFailure(snapshot, String(error))
+    } finally {
+      this.activeOperations.delete(root)
+    }
+  }
+
+  async transfer(raw: GitTransferInput): Promise<GitTransferSnapshot> {
+    const input = gitTransferInputSchema.parse(raw)
+    let key = 'clone'
+    if (input.action !== 'clone') {
+      if (!input.workspacePath) throw Error('请先连接原资料')
+      const known = this.workspaceStateService
+        .listLocalWorkspaces()
+        .find((item) => item.workspacePath === input.workspacePath)
+      if (!known?.projectId) throw Error('请先打开并登记来源工作空间')
+      await this.workspaceStateService.verifyLocalIdentity(input.workspacePath, known.projectId)
+      key = await realpath(input.workspacePath)
+    }
+    if (input.action === 'project-sync') return this.syncProject(input, raw.url, key)
+    if (input.action === 'clone' && input.projectSync) return this.downloadProject(input)
+    if (this.activeOperations.has(key)) throw Error('此仓库已有 Git 操作正在执行')
+    this.activeOperations.add(key)
+    try {
+      const diarySection = 'personal-diary-sync'
+      let diary
+      if (input.action === 'diary-sync') {
+        const space = this.workspaceStateService.getFixedSpaces().personal
+        if (space?.workspacePath !== key || !space.diaryRootConfirmed)
+          throw Error('请先确认我的空间目录')
+        const { settings } = await readWorkspaceSettings(key)
+        if (settings.type !== 'diary' || !settings.diary) throw Error('我的空间日记目录未配置')
+        const saved = (await this.workspaceStateService.getSnapshot(key)).sections[diarySection] as
+          | GitTransferSnapshot
+          | undefined
+        if (!input.url && saved?.conflict && !input.feedback) return saved
+        input.url ??= saved?.remoteUrl
+        if (!input.url)
+          return {
+            workspacePath: key,
+            remoteUrl: '',
+            branch: '',
+            head: '',
+            target: '',
+            checkedAt: '',
+            changes: '',
+            localChanges: '',
+            diverged: false,
+          }
+        diary = settings.diary
+      }
+      const authentication = input.token
+        ? { username: input.username || 'git', token: input.token }
+        : // My Space sync uses the GitHub account saved in Studio settings for github.com HTTPS.
+          (diary && input.url && (await this.resolveAuthentication(input.url))) || undefined
+      const authSource: TransferAuthSource = input.token
+        ? 'one-off'
+        : authentication
+          ? 'saved-github'
+          : input.sshKeyPath
+            ? 'ssh-key'
+            : 'none'
+      let result: GitTransferSnapshot
+      try {
+        result = await transferRepository(input, {
+          diary,
+          decide: this.options.decide,
+          onDiaryAddress: raw.url
+            ? async (url) => {
+                await this.workspaceStateService.setSection(key, diarySection, { remoteUrl: url })
+              }
+            : undefined,
+          runner: this.transferRunner,
+          copyRoot: input.destinationParent,
+          authentication,
+        })
+      } catch (error) {
+        throw reportTransferFailure(error, input.action, input.url, authSource)
+      }
+      if (diary) await this.workspaceStateService.setSection(key, diarySection, result)
+      // Register only a newly-created copy. Never initialize or migrate the connected old root.
+      if (result.newCopy) {
+        await this.workspaceStateService.getSnapshot(result.workspacePath)
+        const { settings } = await readWorkspaceSettings(result.workspacePath)
+        if (settings.type === 'diary' && settings.diary) {
+          const { directory, timezone } = settings.diary
+          result.diaryMapping = { directory, timezone }
+        }
+      }
+      return result
+    } finally {
+      this.activeOperations.delete(key)
+    }
+  }
+
+  /** 第一次会上传什么 / 同步范围 for a local project. Read-only for folders not yet synced. */
+  async previewProjectSync(requestedPath: string): Promise<ProjectSyncPreview> {
+    const resolved = await this.workspaceStateService.resolveLocalWorkspace(requestedPath)
+    if (!resolved.valid || !resolved.workspacePath) throw Error(resolved.error ?? '项目不可用')
+    const root = await realpath(resolved.workspacePath)
+    const hasRepository = Boolean(await lstat(join(root, '.git')).catch(() => null))
+    const synced = hasRepository && (await isProjectSyncRepository(root))
+    const run = async (args: string[]) =>
+      (await this.transferRunner.run(root, ['-c', 'core.quotepath=false', ...args])).stdout
+    const preview = await previewProjectFiles(root, run, synced)
+    const company = await this.options.companyPreview?.(root).catch(() => undefined)
+    const backupRemoteUrl =
+      hasRepository && !synced ? await this.adoptableBackupRemote(root) : undefined
+    return {
+      workspacePath: root,
+      gitManaged: hasRepository && !synced,
+      ...(backupRemoteUrl ? { backupRemoteUrl } : {}),
+      ...preview,
+      ...(company ? { company } : {}),
+    }
+  }
+
+  /** The manual backup's GitHub address when this repository may be taken over by project sync. */
+  private async adoptableBackupRemote(root: string): Promise<string | undefined> {
+    const remote = await this.options.backupRemote?.(root).catch(() => null)
+    return (remote && parseGitHubHttpsRepository(remote)?.url) || undefined
+  }
+
+  /** Project sync status as last recorded on this computer, or null when never set up. */
+  async getProjectSyncState(path: string): Promise<GitTransferSnapshot | null> {
+    const saved = (await this.workspaceStateService.getSnapshot(path)).sections[
+      PROJECT_SYNC_SECTION
+    ] as GitTransferSnapshot | undefined
+    return saved?.remoteUrl ? saved : null
+  }
+
+  /**
+   * ADR 0026. One round of whole-project two-way sync with a private GitHub repository.
+   * Only folders that are not Git repositories, or that project sync itself set up, qualify.
+   */
+  private async syncProject(
+    input: GitTransferInput,
+    requestedUrl: string | undefined,
+    key: string,
+  ): Promise<GitTransferSnapshot> {
+    if (this.activeOperations.has(key)) throw Error('这个项目正在同步，请稍候')
+    this.activeOperations.add(key)
+    try {
+      const personal = this.workspaceStateService.getFixedSpaces().personal
+      if (personal?.workspacePath === key) throw Error('我的空间使用自己的同步')
+      const { settings } = await readWorkspaceSettings(key)
+      if (settings.type === 'diary') throw Error('日记项目使用我的空间同步')
+      const saved = await this.getProjectSyncState(key)
+      if (input.stop) {
+        await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, null)
+        return {
+          workspacePath: key,
+          remoteUrl: '',
+          branch: '',
+          head: '',
+          target: '',
+          checkedAt: '',
+          changes: '',
+          localChanges: '',
+          diverged: false,
+        }
+      }
+      let adopting = false
+      const paused =
+        saved?.conflict || saved?.conflictFiles?.length || saved?.pendingDeletions?.length
+      if (!requestedUrl && paused && !input.feedback && !input.resolutions && !input.deletions)
+        return saved!
+      if (!saved) {
+        if (!requestedUrl) throw Error('这个项目还没有设置同步')
+        const isRepository = await lstat(join(key, '.git')).catch(() => null)
+        if (isRepository && !(await isProjectSyncRepository(key))) {
+          // Only a repository Studio's manual backup created may be taken over, and only with
+          // that backup's own address; the user's own repositories keep the Git item.
+          const backup = input.adoptBackup ? await this.adoptableBackupRemote(key) : undefined
+          if (!backup || backup !== parseGitHubHttpsRepository(requestedUrl)?.url)
+            throw Error('这个文件夹本身是 Git 仓库，请用左下角 Git 提交和推送，不提供自动同步。')
+          adopting = true
+        }
+      }
+      const parsed = parseGitHubHttpsRepository(requestedUrl ?? saved!.remoteUrl)
+      if (!parsed) throw Error('项目同步只支持 GitHub 私有仓库地址')
+      const url = parsed.url
+      if (!this.options.assertPrivateRepository) throw Error('GitHub 账号服务未就绪')
+      const { fullName } = await this.options.assertPrivateRepository(url)
+      const authentication = await this.resolveAuthentication(url)
+      if (!authentication) throw Error('请先在 设置 → API Key 与连接 → GitHub 中保存账号和 Token')
+      if (adopting) await markProjectSyncRepository(key)
+      if (requestedUrl && requestedUrl !== saved?.remoteUrl)
+        await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, {
+          ...(saved ?? {}),
+          remoteUrl: url,
+          repository: fullName,
+        })
+      let result: GitTransferSnapshot
+      try {
+        result = await transferRepository(
+          { ...input, url },
+          {
+            runner: this.transferRunner,
+            authentication,
+            decide: this.options.decide,
+            project: (await this.options.projectHooks?.(key)) ?? {},
+          },
+        )
+      } catch (error) {
+        throw reportTransferFailure(error, input.action, url, 'saved-github')
+      }
+      result = { ...result, repository: fullName }
+      await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, result)
+      return result
+    } finally {
+      this.activeOperations.delete(key)
+    }
+  }
+
+  /**
+   * Second computer: download a private project repository into a new folder with the saved
+   * GitHub account, register it, and keep syncing it with the same address.
+   */
+  private async downloadProject(input: GitTransferInput): Promise<GitTransferSnapshot> {
+    const parsed = parseGitHubHttpsRepository(input.url ?? '')
+    if (!parsed) throw Error('只能下载 GitHub 私有仓库')
+    if (!input.destinationParent || !input.destinationName) throw Error('请选择保存位置')
+    if (!this.options.assertPrivateRepository) throw Error('GitHub 账号服务未就绪')
+    const { fullName } = await this.options.assertPrivateRepository(parsed.url)
+    const authentication = await this.resolveAuthentication(parsed.url)
+    if (!authentication) throw Error('请先在 设置 → API Key 与连接 → GitHub 中保存账号和 Token')
+    const parent = await realpath(input.destinationParent)
+    const destination = join(parent, input.destinationName!)
+    const existing = await lstat(destination).catch(() => null)
+    if (existing && (!existing.isDirectory() || (await readdir(destination)).length))
+      throw Error(`${destination} 已存在且不是空文件夹，请换一个名字或位置`)
+    if (!existing) await mkdir(destination)
+    const key = 'download:' + destination
+    if (this.activeOperations.has(key)) throw Error('正在下载这个项目')
+    this.activeOperations.add(key)
+    try {
+      let result: GitTransferSnapshot
+      try {
+        result = await transferRepository(
+          { action: 'clone', url: parsed.url, destination },
+          { runner: this.transferRunner, authentication },
+        )
+      } catch (error) {
+        throw reportTransferFailure(error, 'clone', parsed.url, 'saved-github')
+      }
+      await markProjectSyncRepository(result.workspacePath)
+      // Registers the copy with a fresh project identity (project.json is never synced).
+      await this.workspaceStateService.getSnapshot(result.workspacePath)
+      const synced: GitTransferSnapshot = { ...result, remoteUrl: parsed.url, repository: fullName }
+      await this.workspaceStateService.setSection(
+        result.workspacePath,
+        PROJECT_SYNC_SECTION,
+        synced,
+      )
+      return synced
+    } finally {
+      this.activeOperations.delete(key)
+    }
   }
 
   async getSnapshot(requestedWorkspacePath: string): Promise<GitRepositorySnapshot> {
@@ -122,6 +430,16 @@ export class GitWorkspaceService {
           this.runner.run(workspacePath, ['diff', '--cached', '--numstat', '-z', '--']),
           this.findIgnoredSharedTaskDefinitions(workspacePath),
         ])
+      let workspaceSettingsTracked = false
+      try {
+        workspaceSettingsTracked = Boolean(
+          (
+            await this.runner.run(workspacePath, ['ls-files', '--', workspaceSettingsPath])
+          ).stdout.trim(),
+        )
+      } catch {
+        /* status remains usable if optional sharing inspection fails */
+      }
       const status = parseGitStatusPorcelainV2(statusResult.stdout)
       const workingNumstat = parseGitNumstat(workingNumstatResult.stdout)
       const stagedNumstat = parseGitNumstat(stagedNumstatResult.stdout)
@@ -132,6 +450,7 @@ export class GitWorkspaceService {
         repositoryRoot,
         repositoryName: basename(repositoryRoot),
         branch: status.branch,
+        workspaceSettingsTracked,
         headOid: status.headOid,
         detached: status.detached,
         unborn: status.unborn,
@@ -271,7 +590,7 @@ export class GitWorkspaceService {
       if (sharedTaskSecrets.length > 0) {
         return operationFailure(
           await this.getSnapshot(input.workspacePath),
-          `共享任务定义疑似包含密码、Token 或密钥，已停止提交：${sharedTaskSecrets.join('、')}`,
+          `项目配置或共享任务定义疑似包含密码、Token 或密钥，已停止提交：${sharedTaskSecrets.join('、')}`,
         )
       }
       const invalidSharedTasks = await inspectSharedTaskIndexDefinitions(
@@ -281,7 +600,7 @@ export class GitWorkspaceService {
       if (invalidSharedTasks.length > 0) {
         return operationFailure(
           await this.getSnapshot(input.workspacePath),
-          `共享任务定义不是合法的 v2 普通 JSON 文件，已停止提交：${invalidSharedTasks.join('、')}`,
+          `项目配置或共享任务定义格式不受支持，已停止提交：${invalidSharedTasks.join('、')}`,
         )
       }
       await this.assertGitIdentity(repositoryRoot)
@@ -292,6 +611,97 @@ export class GitWorkspaceService {
       snapshot = await this.getSnapshot(input.workspacePath)
       const failure = normalizeGitFailure(error)
       return operationFailure(snapshot, failure.message, failure.code)
+    } finally {
+      this.activeOperations.delete(repositoryRoot)
+    }
+  }
+
+  /**
+   * Commits exactly the given paths (ADR 0035 short work completion). Other staged or modified
+   * files are left as they were; paths outside the repository are refused.
+   */
+  async commitPaths(input: {
+    workspacePath: string
+    paths: string[]
+    message: string
+  }): Promise<{ success: boolean; message: string; commit: string | null }> {
+    const snapshot = await this.getSnapshot(input.workspacePath)
+    if (snapshot.availability !== 'available' || !snapshot.repositoryRoot) {
+      return {
+        success: false,
+        message: snapshot.error ?? '当前项目还没有开启 Git 历史',
+        commit: null,
+      }
+    }
+    const repositoryRoot = snapshot.repositoryRoot
+    if (this.activeOperations.has(repositoryRoot)) {
+      return { success: false, message: '当前仓库正在执行 Git 操作，请稍候', commit: null }
+    }
+    if (snapshot.detached)
+      return { success: false, message: 'detached HEAD 不支持提交', commit: null }
+    if (snapshot.conflictedCount > 0) {
+      return { success: false, message: '存在冲突文件，请先处理冲突', commit: null }
+    }
+    const canonicalRoot = await realpath(repositoryRoot)
+    const relativePaths: string[] = []
+    for (const path of input.paths) {
+      const resolvedParent = await realpath(dirname(path)).catch(() => dirname(path))
+      const rel = relative(canonicalRoot, join(resolvedParent, basename(path)))
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+        return { success: false, message: `路径不在仓库内：${path}`, commit: null }
+      }
+      relativePaths.push(rel.split(sep).join('/'))
+    }
+    if (relativePaths.length === 0)
+      return { success: false, message: '没有要提交的路径', commit: null }
+    const sensitiveFiles = findSensitiveFiles(relativePaths)
+    if (sensitiveFiles.length > 0) {
+      return {
+        success: false,
+        message: `发现敏感文件，已停止提交：${sensitiveFiles.join('、')}`,
+        commit: null,
+      }
+    }
+    this.activeOperations.add(repositoryRoot)
+    try {
+      await this.runner.run(repositoryRoot, ['add', '-A', '--', ...relativePaths])
+      const changed = await this.runner
+        .run(repositoryRoot, [
+          'diff',
+          '--cached',
+          '--name-only',
+          '-z',
+          'HEAD',
+          '--',
+          ...relativePaths,
+        ])
+        .catch(() =>
+          // A repository without commits has no HEAD yet; everything staged under the paths counts.
+          this.runner.run(repositoryRoot, [
+            'diff',
+            '--cached',
+            '--name-only',
+            '-z',
+            '--',
+            ...relativePaths,
+          ]),
+        )
+      if (!changed.stdout.split('\0').some(Boolean)) {
+        return { success: false, message: '这些文件没有需要提交的改动', commit: null }
+      }
+      await this.assertGitIdentity(repositoryRoot)
+      await this.runner.run(repositoryRoot, [
+        'commit',
+        '--only',
+        '-m',
+        input.message,
+        '--',
+        ...relativePaths,
+      ])
+      const head = await this.runner.run(repositoryRoot, ['rev-parse', 'HEAD'])
+      return { success: true, message: '提交成功', commit: head.stdout.trim() }
+    } catch (error: unknown) {
+      return { success: false, message: normalizeGitFailure(error).message, commit: null }
     } finally {
       this.activeOperations.delete(repositoryRoot)
     }
@@ -366,7 +776,7 @@ export class GitWorkspaceService {
       if (invalidSharedTasks.length > 0 || outgoingSharedTaskContent.invalid.length > 0) {
         return operationFailure(
           snapshot,
-          `当前或待推送历史包含无效共享任务定义，已停止 Push：${Array.from(new Set([...invalidSharedTasks, ...outgoingSharedTaskContent.invalid])).join('、')}`,
+          `当前或待推送历史包含无效项目配置或共享任务定义，已停止 Push：${Array.from(new Set([...invalidSharedTasks, ...outgoingSharedTaskContent.invalid])).join('、')}`,
         )
       }
       if (sharedTaskSecrets.length > 0 || outgoingSharedTaskContent.sensitive.length > 0) {
@@ -400,10 +810,17 @@ export class GitWorkspaceService {
         this.runner.run(repositoryRoot, ['config', '--get', 'user.email']),
       ])
       if (!name.stdout.trim() || !email.stdout.trim()) throw new Error('identity missing')
-    } catch {
+    } catch (error: unknown) {
+      // Only a missing value means "not configured"; any other Git failure is reported as is.
+      // `git config --get` exits with 1 when the key is unset.
+      const missing =
+        (error instanceof Error && error.message === 'identity missing') ||
+        (error instanceof GitBackupError && error.details?.exitCode === 1)
       throw new GitBackupError(
         'GIT_COMMAND_FAILED',
-        'Git identity 未配置，请先设置 user.name 和 user.email',
+        missing
+          ? 'Git identity 未配置，请先设置 user.name 和 user.email'
+          : `读取 Git 身份失败：${normalizeGitFailure(error).message}`,
       )
     }
   }
@@ -533,6 +950,45 @@ function limitDiff(result: GitDiffResult): GitDiffResult {
     binary,
     ...(binary ? { error: '二进制文件不提供文本 Diff' } : {}),
   }
+}
+
+type TransferAuthSource = 'one-off' | 'saved-github' | 'ssh-key' | 'none'
+
+function remoteHost(url: string | undefined): string {
+  if (!url) return '-'
+  try {
+    return new URL(url).hostname || '-'
+  } catch {
+    return /^[^@\s]+@([^:\s]+):/.exec(url)?.[1] ?? '-'
+  }
+}
+
+/**
+ * Logs a sanitized, bounded failure record for the framework diagnostic report and turns an
+ * authentication failure without any credential into an actionable message. The executor already
+ * redacts the token and `user:pass@` from stderr; only the host (never the path) is added here.
+ */
+function reportTransferFailure(
+  error: unknown,
+  action: GitTransferInput['action'],
+  url: string | undefined,
+  authSource: TransferAuthSource,
+): unknown {
+  const code = error instanceof GitBackupError ? error.code : 'GIT_TRANSFER_FAILED'
+  const rawStderr = error instanceof GitBackupError ? error.details?.stderr : undefined
+  const stderr =
+    typeof rawStderr === 'string'
+      ? rawStderr.replace(/\s+/g, ' ').trim().slice(0, 500)
+      : (error instanceof Error ? error.message : String(error)).slice(0, 200)
+  const host = remoteHost(url)
+  console.warn(`[GitSync] ${action} failed ${JSON.stringify({ code, authSource, host, stderr })}`)
+  if (!(error instanceof GitBackupError) || error.code !== 'AUTHENTICATION_FAILED') return error
+  if (authSource !== 'none') return error
+  const message =
+    host === 'github.com'
+      ? 'Git 认证失败：这台电脑的 Studio 尚未保存 GitHub 用户名和 Token。请在 设置 → API Key 与连接 → GitHub 中配置，或在下方填写本次认证。'
+      : 'Git 认证失败：未提供任何凭证。请在下方填写本次认证（HTTPS Token 或 SSH 私钥路径）。'
+  return new GitBackupError(error.code, message, error.details, { cause: error })
 }
 
 function operationFailure(

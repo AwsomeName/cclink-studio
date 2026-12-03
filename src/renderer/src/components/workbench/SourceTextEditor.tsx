@@ -1,8 +1,12 @@
+import { MarkdownOpenAs } from './ContentPresentationBar'
+import { isMarkdownPath } from '../../utils/content-presentation'
+import { useCommandStore } from '../../stores/command-store'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditorStore } from '../../stores/editor-store'
+import { EditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
-import { buildHtmlBrowserTabDraft } from '../../utils/html-files'
+import { isHtmlFilePath } from '../../utils/html-files'
 import { IconGlobe } from '../common/Icons'
 import { useToastStore } from '../common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -15,11 +19,14 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { registerEditorContextSurface } from '../../features/context-actions/editor-context-surface'
 import { copyTextToClipboard } from '../../utils/clipboard'
-import { resolveMountedEditorSaveTarget } from '../../features/editor-save-target'
 
 interface SourceTextEditorProps {
   filePath: string
   tabId: string
+  /** Use the file the embedding editor already loaded instead of reading it again. */
+  reuseLoaded?: boolean
+  /** Shown inside a page (My Space) rather than its own tab, so page shortcuts reach it. */
+  embedded?: boolean
 }
 
 function sourceSelectionRange(
@@ -54,7 +61,12 @@ function findSourceTextMatches(
   }))
 }
 
-export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): React.ReactElement {
+export function SourceTextEditor({
+  filePath,
+  tabId,
+  reuseLoaded,
+  embedded = false,
+}: SourceTextEditorProps): React.ReactElement {
   const fileState = useEditorStore((state) => state.files[filePath])
   const editorFontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
   const editorFontSize = useSettingsStore((state) => state.settings.editorFontSize)
@@ -114,6 +126,10 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
 
   useEffect(() => {
     let disposed = false
+    // Embedded in a page whose rich editor already loaded this file: reloading would put that
+    // editor back into its loading state and unmount this one.
+    const loaded = useEditorStore.getState().files[filePath]
+    if (reuseLoaded && loaded && !loaded.loading) return
     void useEditorStore
       .getState()
       .openFile(filePath)
@@ -123,7 +139,7 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
     return () => {
       disposed = true
     }
-  }, [filePath])
+  }, [filePath, reuseLoaded])
 
   useEffect(() => {
     const directory = filePath.slice(0, filePath.lastIndexOf('/')) || '/'
@@ -164,12 +180,17 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
   }, [filePath, showToast])
 
   const handleOpenPreview = useCallback(async () => {
-    if (useEditorStore.getState().files[filePath]?.dirty && !(await handleSave())) return
-    const title = useTabStore.getState().tabs.find((tab) => tab.id === tabId)?.title
-    useTabStore
-      .getState()
-      .openTab(buildHtmlBrowserTabDraft(filePath, title ?? filePath.split('/').pop() ?? 'HTML'))
-  }, [filePath, handleSave, tabId])
+    const result = await useCommandStore.getState().executeCommand('workbench.openAs.html', {
+      source: 'toolbar',
+      target: {
+        kind: 'tab',
+        tabId,
+        tabType: 'editor',
+        workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+      },
+    })
+    if (!result.ok) showToast(result.message ?? '预览失败', 'error')
+  }, [tabId, showToast])
 
   const handleReload = useCallback(async () => {
     try {
@@ -203,90 +224,87 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
       const content = useEditorStore.getState().files[filePath]?.currentContent ?? ''
       window.cclinkStudio.editor.readResponse(request.id, content)
     })
-    const offSave = window.cclinkStudio.editor.onSaveRequest(async (request) => {
-      const target = resolveMountedEditorSaveTarget(request.filePath, filePath)
-      if (!target.ok) {
-        window.cclinkStudio.editor.saveResult(request.id, false, target.error)
-        return
-      }
-      try {
-        const result = await useEditorStore.getState().saveFile(target.filePath)
-        window.cclinkStudio.editor.saveResult(
-          request.id,
-          result === 'saved',
-          result === 'conflict'
-            ? '文件已被外部修改'
-            : result === 'moved'
-              ? '文件在保存期间已移动，请在新位置重新保存'
-              : undefined,
-        )
-      } catch (error) {
-        window.cclinkStudio.editor.saveResult(
-          request.id,
-          false,
-          error instanceof Error ? error.message : '保存失败',
-        )
-      }
-    })
     return () => {
       offRead()
-      offSave()
     }
   }, [filePath])
 
   useEffect(
     () =>
-      registerEditorContextSurface(tabId, {
-        getSelectionText: () => {
-          const textarea = textareaRef.current
-          return textarea?.value.slice(textarea.selectionStart, textarea.selectionEnd) ?? ''
-        },
-        copy: async () => {
-          const textarea = textareaRef.current
-          if (!textarea) return
-          await copyTextToClipboard(
-            textarea.value.slice(textarea.selectionStart, textarea.selectionEnd),
-          )
-        },
-        cut: async () => {
-          const textarea = textareaRef.current
-          if (!textarea) return
-          const { selectionStart, selectionEnd, value } = textarea
-          await copyTextToClipboard(value.slice(selectionStart, selectionEnd))
-          useEditorStore
-            .getState()
-            .updateContent(filePath, value.slice(0, selectionStart) + value.slice(selectionEnd))
-          requestAnimationFrame(() => {
-            textarea.focus()
-            textarea.setSelectionRange(selectionStart, selectionStart)
-          })
-        },
-        paste: async () => {
-          const textarea = textareaRef.current
-          if (!textarea) return
-          const text = await navigator.clipboard.readText()
-          const { selectionStart, selectionEnd, value } = textarea
-          useEditorStore
-            .getState()
-            .updateContent(
+      registerEditorContextSurface(
+        tabId,
+        {
+          isFocused: () =>
+            Boolean(textareaRef.current) && document.activeElement === textareaRef.current,
+          getSelectionTarget: () => {
+            const textarea = textareaRef.current
+            if (!textarea) return null
+            return {
+              kind: 'editor',
+              workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+              tabId,
               filePath,
-              value.slice(0, selectionStart) + text + value.slice(selectionEnd),
+              editorKind: 'source',
+              range: sourceSelectionRange(
+                textarea.value,
+                textarea.selectionStart,
+                textarea.selectionEnd,
+              ),
+              dirty: useEditorStore.getState().files[filePath]?.dirty ?? false,
+            }
+          },
+          getSelectionText: () => {
+            const textarea = textareaRef.current
+            return textarea?.value.slice(textarea.selectionStart, textarea.selectionEnd) ?? ''
+          },
+          copy: async () => {
+            const textarea = textareaRef.current
+            if (!textarea) return
+            await copyTextToClipboard(
+              textarea.value.slice(textarea.selectionStart, textarea.selectionEnd),
             )
-          requestAnimationFrame(() => {
-            const cursor = selectionStart + text.length
-            textarea.focus()
-            textarea.setSelectionRange(cursor, cursor)
-          })
+          },
+          cut: async () => {
+            const textarea = textareaRef.current
+            if (!textarea) return
+            const { selectionStart, selectionEnd, value } = textarea
+            await copyTextToClipboard(value.slice(selectionStart, selectionEnd))
+            useEditorStore
+              .getState()
+              .updateContent(filePath, value.slice(0, selectionStart) + value.slice(selectionEnd))
+            requestAnimationFrame(() => {
+              textarea.focus()
+              textarea.setSelectionRange(selectionStart, selectionStart)
+            })
+          },
+          paste: async () => {
+            const textarea = textareaRef.current
+            if (!textarea) return
+            const text = await navigator.clipboard.readText()
+            const { selectionStart, selectionEnd, value } = textarea
+            useEditorStore
+              .getState()
+              .updateContent(
+                filePath,
+                value.slice(0, selectionStart) + text + value.slice(selectionEnd),
+              )
+            requestAnimationFrame(() => {
+              const cursor = selectionStart + text.length
+              textarea.focus()
+              textarea.setSelectionRange(cursor, cursor)
+            })
+          },
+          selectAll: () => {
+            textareaRef.current?.select()
+            textareaRef.current?.focus()
+          },
+          openFind,
+          closeFind,
+          save: handleSave,
         },
-        selectAll: () => {
-          textareaRef.current?.select()
-          textareaRef.current?.focus()
-        },
-        openFind,
-        closeFind,
-        save: handleSave,
-      }),
-    [closeFind, filePath, handleSave, openFind, tabId],
+        { embedded },
+      ),
+    [closeFind, embedded, filePath, handleSave, openFind, tabId],
   )
 
   const showEditorContextMenu = (
@@ -328,14 +346,22 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
   return (
     <div className="markdown-editor-wrapper source-text-editor">
       <div className="source-text-toolbar">
-        <span className="source-text-mode">HTML 源码</span>
+        {isMarkdownPath(filePath) ? (
+          <MarkdownOpenAs tabId={tabId} />
+        ) : (
+          <span className="source-text-mode">
+            {isHtmlFilePath(filePath) ? 'HTML 源码' : '文本 / 源码'}
+          </span>
+        )}
         <span className="source-text-path" title={filePath}>
           {filePath}
         </span>
-        <button type="button" onClick={() => void handleOpenPreview()} title="用浏览器预览">
-          <IconGlobe size={14} />
-          <span>预览</span>
-        </button>
+        {isHtmlFilePath(filePath) && (
+          <button type="button" onClick={() => void handleOpenPreview()} title="用浏览器预览">
+            <IconGlobe size={14} />
+            <span>预览</span>
+          </button>
+        )}
         <button
           type="button"
           className={fileState.dirty ? 'dirty' : ''}
@@ -346,6 +372,7 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
         </button>
       </div>
 
+      <EditorPersistenceStatus fileKey={filePath} onSave={() => void handleSave()} />
       {findOpen && (
         <div className="markdown-find-bar" role="search" aria-label="在源码中查找">
           <input
@@ -434,7 +461,7 @@ export function SourceTextEditor({ filePath, tabId }: SourceTextEditorProps): Re
           onChange={(event) =>
             useEditorStore.getState().updateContent(filePath, event.target.value)
           }
-          aria-label="HTML 源码"
+          aria-label={isHtmlFilePath(filePath) ? 'HTML 源码' : '文件源码'}
           spellCheck={false}
           wrap={editorWordWrap ? 'soft' : 'off'}
           onContextMenu={(event) => {

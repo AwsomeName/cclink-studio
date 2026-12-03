@@ -1,4 +1,12 @@
+import { OwnerTabView } from '../../features/owner/owner-panel'
+import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
+import { WorkTaskView } from '../../features/work-task/WorkTaskView'
+import {
+  mountedDesktopTabs,
+  useDesktopKeepAliveStore,
+} from '../../features/remote-desktop/desktop-keep-alive'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
+import { WorkspaceHome } from '../../features/workspace-open/WorkspaceHome'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Terminal as XtermTerminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -28,17 +36,18 @@ import { WebResourceDetailTab } from '../../features/web-resources/WebResourceDe
 import { WebAffairTab } from '../../features/web-affairs/WebAffairTab'
 import { WebAffairDraftTab } from '../../features/web-affairs/WebAffairDraftTab'
 import { ArticlePublishingTab } from '../../features/article-publishing/ArticlePublishingTab'
-import { SettingsPage } from '../settings/SettingsPage'
 import { FilePreview } from './FilePreview'
 import { AndroidDisplay } from './AndroidDisplay'
 import { GerberLayerPreview } from './GerberLayerPreview'
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceTextEditor } from './SourceTextEditor'
 import { ModelViewer } from './ModelViewer'
+import { CadScriptVersionView } from '../../features/cad/CadScriptVersionView'
+import { parseCadScriptVersionPath } from '../../features/cad/cad-script-versions'
 import { WorkbenchAgentConversation } from './WorkbenchAgentConversation'
 import { WeChatPreview } from './wechat/WeChatPreview'
 import type { TerminalOutputLine } from '../../stores/terminal-store'
-import { isHtmlFilePath } from '../../utils/html-files'
+import { isMarkdownPath } from '../../utils/content-presentation'
 import {
   pasteClipboardToTerminal,
   registerTerminalContextSurface,
@@ -52,6 +61,8 @@ import { ScheduledTaskTab } from '../../features/scheduled-tasks/ScheduledTaskTa
 import { AgentRoleDetailTab } from '../../features/agent-roles/AgentRoleDetailTab'
 import { RemoteFileViewer } from '../../features/cclink-remote/RemoteFileViewer'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
+import { PartView } from '../../features/part/PartView'
+import { ProductShapeView, isProductShapeModel } from '../../features/cad/ProductShapeView'
 import { MediaProductionTab } from '../../features/media-production/MediaProductionTab'
 import { CompanyAccountsWorkbench } from '../../features/company-accounts/CompanyAccountsWorkbench'
 import { useToastStore } from '../common/Toast'
@@ -86,6 +97,8 @@ export function WorkbenchContent({
   onCancelBrowserNavigation,
   contentRef,
 }: WorkbenchContentProps): React.ReactElement {
+  const tabs = useTabStore((s) => s.tabs)
+  const parkedDesktops = useDesktopKeepAliveStore((s) => s.parked)
   const conversationTarget = activeTab ? resolveConversationTab(activeTab) : null
   const contextMenuOpen = useContextMenuStore((state) => state.open)
   const browserPreviewDataUrl = useContextMenuStore((state) => state.browserPreviewDataUrl)
@@ -106,6 +119,17 @@ export function WorkbenchContent({
           <PanelErrorFallback error={error} retry={retry} title="Tab 内容" />
         )}
       >
+        {/* One keyed list so a parked desktop keeps its connection when its project returns. */}
+        {mountedDesktopTabs(tabs, parkedDesktops).map((tab) => (
+          <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
+        ))}
+        {(!activeTab || activeTab.type === 'workspace-home') &&
+          activeWorkspaceRef.kind !== 'global' && (
+            <WorkspaceHome
+              key={activeTab?.id}
+              settings={activeTab?.settingsSection === 'workspace'}
+            />
+          )}
         {isBrowserTab && browserPreviewDataUrl && (
           <img
             className="browser-context-preview"
@@ -131,8 +155,8 @@ export function WorkbenchContent({
         )}
         {!isBrowserTab && activeTab && (
           <>
-            {activeTab.type === 'settings' && (
-              <SettingsPage initialSection={activeTab.settingsSection} />
+            {activeTab.type === 'settings' && activeTab.settingsSection === 'workspace' && (
+              <WorkspaceHome settings />
             )}
             {activeTab.type === 'agent-role' && <AgentRoleDetailTab tab={activeTab} />}
             {activeTab.type === 'remote-file' && activeTab.remoteFile && (
@@ -142,7 +166,8 @@ export function WorkbenchContent({
               />
             )}
             {activeTab.type === 'editor' &&
-              (activeTab.filePath && isHtmlFilePath(activeTab.filePath) ? (
+              (activeTab.filePath &&
+              (!isMarkdownPath(activeTab.filePath) || activeTab.editorPresentation === 'source') ? (
                 <SourceTextEditor
                   key={activeTab.filePath}
                   filePath={activeTab.filePath}
@@ -167,9 +192,32 @@ export function WorkbenchContent({
                 workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
               />
             )}
-            {activeTab.type === 'model' && activeTab.filePath && (
-              <ModelViewer key={activeTab.filePath} filePath={activeTab.filePath} />
+            {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
+            {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}
+            {activeTab.type === 'owner' && <OwnerTabView key={activeTab.id} tab={activeTab} />}
+            {activeTab.type === 'part' && (
+              <PartView
+                key={activeTab.id}
+                partDir={activeTab.filePath}
+                tabId={activeTab.id}
+                workspaceRef={activeTab.workspaceRef ?? activeWorkspaceRef}
+              />
             )}
+            {activeTab.type === 'model' &&
+              activeTab.filePath &&
+              (isProductShapeModel(activeTab.filePath) ? (
+                <ProductShapeView key={activeTab.filePath} filePath={activeTab.filePath} />
+              ) : parseCadScriptVersionPath(activeTab.filePath) ? (
+                <CadScriptVersionView
+                  key={activeTab.filePath}
+                  versionRef={parseCadScriptVersionPath(activeTab.filePath)!}
+                  filePath={activeTab.filePath}
+                  tabId={activeTab.id}
+                  workspaceRef={activeTab.workspaceRef ?? activeWorkspaceRef}
+                />
+              ) : (
+                <ModelViewer key={activeTab.filePath} filePath={activeTab.filePath} />
+              ))}
             {conversationTarget?.kind === 'local-agent' && (
               <WorkbenchAgentConversation
                 key={conversationTarget.conversationId}
@@ -267,6 +315,7 @@ function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
           <TerminalMeta label="工作空间" value={workspaceRefLabel(record.runtime.workspaceRef)} />
           <TerminalMeta label="来源" value={workspaceRefSourceLabel(record.runtime.workspaceRef)} />
           <TerminalMeta label="状态" value={record.status} />
+          {record.errorMessage && <TerminalMeta label="失败原因" value={record.errorMessage} />}
           <TerminalMeta label="cwd" value={record.runtime.cwd ?? '未设置'} />
           <TerminalMeta label="进程" value={record.processId ? String(record.processId) : '无'} />
           <TerminalMeta
@@ -397,7 +446,13 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     xtermRef.current = xterm
     fitAddonRef.current = fitAddon
 
-    const replayOutput = [...initialRecordOutput, ...outputLines].map((line) => line.text).join('')
+    const replayOutput = [...initialRecordOutput, ...outputLines]
+      .map((line) =>
+        line.kind === 'system' || line.kind === 'error'
+          ? line.text.replace(/\r?\n/g, '\r\n')
+          : line.text,
+      )
+      .join('')
     const writeInput = (data: string): void => {
       void window.cclinkStudio.terminal
         .writePty({

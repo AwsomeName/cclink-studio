@@ -16,6 +16,135 @@ describe('registerWorkspaceStateIpc', () => {
     mockIpcMain.handlers.clear()
   })
 
+  it('guards relative diary settings and removal of linked tasks before writing', async () => {
+    const id = '11111111-1111-4111-8111-111111111111'
+    const source = {
+      version: 1,
+      workspacePath: '/diary',
+      projectId: 'original',
+      directory: '日记',
+      timezone: 'Asia/Shanghai',
+      taskIds: [id],
+    }
+    const service = {
+      ...createService(),
+      getWorkspaceSettings: vi.fn(async () => ({
+        settings: {
+          version: 1,
+          name: '日记',
+          type: 'diary',
+          diary: {
+            directory: source.directory,
+            timezone: source.timezone,
+            taskIds: source.taskIds,
+          },
+        },
+      })),
+      getLocalProjectId: vi.fn(async () => 'original'),
+      saveWorkspaceSettings: vi.fn(async () => ({})),
+    }
+    const guard = vi.fn(async () => {
+      throw Error('任务仍启用')
+    })
+    registerWorkspaceStateIpc(
+      service as never,
+      createGuard('trusted') as never,
+      undefined,
+      undefined,
+      undefined,
+      guard,
+    )
+    const save = mockIpcMain.handlers.get('workspaceState:saveSettings')!
+    await expect(
+      save(
+        { sender: 'trusted' },
+        {
+          workspacePath: '/diary',
+          revision: null,
+          settings: {
+            version: 1,
+            name: '日记',
+            type: 'diary',
+            diary: { directory: '另一个目录', timezone: source.timezone, taskIds: [id] },
+          },
+        },
+      ),
+    ).rejects.toThrow('任务仍启用')
+    expect(service.saveWorkspaceSettings).not.toHaveBeenCalled()
+    await expect(
+      mockIpcMain.handlers.get('workspaceState:setSection')!(
+        { sender: 'trusted' },
+        '/diary',
+        'personalDiarySource',
+        { ...source, taskIds: [] },
+        null,
+      ),
+    ).resolves.toMatchObject({ success: false })
+    expect(service.setSection).not.toHaveBeenCalled()
+    await save(
+      { sender: 'trusted' },
+      {
+        workspacePath: '/diary',
+        revision: null,
+        settings: {
+          version: 1,
+          name: '新显示名称',
+          type: 'diary',
+          diary: { directory: source.directory, timezone: source.timezone, taskIds: [id] },
+        },
+      },
+    )
+    expect(service.saveWorkspaceSettings).toHaveBeenCalledOnce()
+  })
+
+  it('does not overwrite remembered intent when startup falls back to global', async () => {
+    const service = createService()
+    const settings = { set: vi.fn(), getAll: () => ({ defaultWorkspacePath: '' }) }
+    registerWorkspaceStateIpc(service as never, createGuard('trusted') as never, settings as never)
+    await mockIpcMain.handlers.get('workspaceState:setActiveLocalWorkspace')!(
+      { sender: 'trusted' },
+      null,
+      'restore',
+    )
+    expect(settings.set).not.toHaveBeenCalled()
+  })
+
+  it('keeps an initialized personal space retryable after binding failure without granting a new root', async () => {
+    const service = createService()
+    const sender = { id: 31 }
+    const settings = {
+      getAll: () => ({ defaultWorkspacePath: '' }),
+      set: vi.fn().mockRejectedValueOnce(new Error('disk full')).mockResolvedValue({}),
+    }
+    const files = { registerKnownWorkspaces: vi.fn(), registerPickerSelection: vi.fn() }
+    registerWorkspaceStateIpc(
+      service as never,
+      createGuard(sender) as never,
+      settings as never,
+      files as never,
+    )
+    service.ensurePersonalSpace.mockRejectedValueOnce(new Error('disk full'))
+    const ensure = mockIpcMain.handlers.get('workspaceState:ensureDefaultWorkspace')!
+    await expect(ensure({ sender })).resolves.toMatchObject({
+      success: false,
+      errorCode: 'DEFAULT_WORKSPACE_UNAVAILABLE',
+    })
+    expect(files.registerPickerSelection).not.toHaveBeenCalled()
+    await expect(ensure({ sender })).resolves.toMatchObject({
+      success: true,
+      workspacePath: '/default',
+    })
+    expect(files.registerPickerSelection).toHaveBeenCalledWith(31, ['/default'], 'workspace')
+    expect(() => ensure({ sender: 'other' })).toThrow('untrusted')
+  })
+
+  it('no longer lets the renderer point My Space at another folder', () => {
+    registerWorkspaceStateIpc(createService() as never, createGuard('trusted') as never)
+    expect(mockIpcMain.handlers.has('workspaceState:setDefaultWorkspace')).toBe(false)
+    expect(mockIpcMain.handlers.has('workspaceState:confirmDiaryRoot')).toBe(false)
+    expect(mockIpcMain.handlers.has('workspaceState:relocatePersonalSpace')).toBe(false)
+  })
+
   it('rejects an untrusted sender before reading persistent state', () => {
     const service = createService()
     registerWorkspaceStateIpc(service as never, createGuard('trusted') as never)
@@ -127,7 +256,7 @@ describe('registerWorkspaceStateIpc', () => {
 
   it('commits the main-process active workspace and persists only its canonical path', async () => {
     const service = createService()
-    const settings = { set: vi.fn(async () => ({})) }
+    const settings = { set: vi.fn(async () => ({})), getAll: () => ({ defaultWorkspacePath: '' }) }
     registerWorkspaceStateIpc(service as never, createGuard('trusted') as never, settings as never)
 
     await expect(
@@ -139,7 +268,10 @@ describe('registerWorkspaceStateIpc', () => {
       success: true,
       activeWorkspace: { workspacePath: '/private/tmp/project', generation: 2 },
     })
-    expect(settings.set).toHaveBeenCalledWith({ lastWorkspacePath: '/private/tmp/project' })
+    expect(settings.set).toHaveBeenCalledWith({
+      lastWorkspacePath: '/private/tmp/project',
+      startupWorkspaceTarget: 'resume',
+    })
   })
 
   it('rejects a renderer-invented workspace that has no picker or recent-project capability', async () => {
@@ -251,6 +383,21 @@ describe('registerWorkspaceStateIpc', () => {
 
 function createService() {
   return {
+    getFixedSpaces: vi.fn(() => ({
+      version: 1,
+      personal: { workspacePath: '/default', projectId: 'personal' },
+      company: null,
+      legacyDefaultPath: '',
+    })),
+    ensurePersonalSpace: vi.fn(async () => ({
+      version: 1,
+      personal: { workspacePath: '/default', projectId: 'personal' },
+      company: null,
+      legacyDefaultPath: '',
+    })),
+    setPersonalSpace: vi.fn(async () => ({})),
+    getDefaultWorkspacePath: vi.fn(() => '/default'),
+    ensureDefaultWorkspace: vi.fn(async () => '/default'),
     getSnapshot: vi.fn(async () => ({ sections: {} })),
     setSection: vi.fn(async () => ({ sections: {} })),
     clear: vi.fn(async () => undefined),

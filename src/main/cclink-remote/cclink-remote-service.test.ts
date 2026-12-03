@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createCclinkEnvelope,
+  isCclinkMessage,
   type CclinkProtocolMessage,
   type CclinkRemoteMessage,
   type CclinkRemoteSession,
@@ -16,6 +17,7 @@ import {
   type ImageUploadOptions,
 } from './request-router'
 import { TimTransport, type TimAdapter } from './tim-transport'
+import { AgentToolAuthorizationBroker } from '../agent-core/tools/agent-tool-authorization-broker'
 
 class ReceivingTransport implements CclinkTransport {
   readonly sent: Array<{ serverId: string; message: CclinkProtocolMessage }> = []
@@ -80,7 +82,43 @@ function createService(
   return { service, store, handle }
 }
 
+function bindAutomaticPolicy(service: CclinkRemoteService, runId: string): void {
+  const broker = new AgentToolAuthorizationBroker({
+    getMode: () => 'auto',
+    needsConfirmation: () => false,
+    requestConfirmation: async () => {
+      throw new Error('Remote cards belong to the remote service')
+    },
+  })
+  service.setToolAuthorizationHost({
+    planRemoteToolAuthorization: (input) => broker.planRemoteTool(input),
+    onPermissionModeChanged: () => () => {},
+  })
+  const state = service as unknown as {
+    activeAgentRequests: Map<string, string>
+    sessions: Map<string, CclinkRemoteSession>
+  }
+  state.activeAgentRequests.set('session-1', runId)
+  state.sessions.set('session-1', { ...state.sessions.get('session-1')!, status: 'active' })
+}
+
 describe('CclinkRemoteService runtime protocol', () => {
+  it('reports unreadable history without disabling the remote connection or overwriting files', async () => {
+    const { service, store, handle } = createService()
+    store.load.mockRejectedValue(new Error('远程会话历史恢复失败：原文件已保留'))
+    await expect(service.initialize()).resolves.toBeUndefined()
+    installOnlineServer(service)
+    await expect(service.connect()).resolves.toEqual({ state: 'online' })
+    await expect(service.listSessions(remoteRef)).rejects.toThrow('远程会话历史恢复失败')
+    await expect(service.createSession(remoteRef)).rejects.toThrow('远程会话历史恢复失败')
+    expect(() => service.listMessages('session-1')).toThrow('远程会话历史恢复失败')
+    expect(() => service.setSessionArchived('session-1', true)).toThrow('远程会话历史恢复失败')
+
+    await handle({ ...createCclinkEnvelope('session_sync_response'), sessions: [] })
+    await service.destroy()
+    expect(store.save).not.toHaveBeenCalled()
+  })
+
   it('fully disposes a partially initialized Tencent transport when login fails', async () => {
     const unsubscribeMessage = vi.fn()
     const unsubscribeStatus = vi.fn()
@@ -199,6 +237,32 @@ describe('CclinkRemoteService runtime protocol', () => {
     )
   })
 
+  it('logs the failure layer and device projection when a workspace cannot be opened', async () => {
+    const { service } = createService()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    await expect(
+      service.openWorkspace('agent-1', '/srv/project', 'open-request-2'),
+    ).rejects.toThrow('远程设备不在线')
+
+    expect(warn).toHaveBeenCalledWith(
+      '[CclinkRemote] 远程工作空间打开失败',
+      expect.objectContaining({
+        endpointId: 'agent-1',
+        requestId: 'open-request-2',
+        cancelled: false,
+        realtime: 'idle',
+        serverKnown: false,
+        serverStatus: 'unknown',
+        layer: 'remote-agent',
+        code: 'REMOTE_SERVER_OFFLINE',
+        message: '远程设备不在线',
+      }),
+    )
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('/srv/project')
+    warn.mockRestore()
+  })
+
   it('cancels an open-workspace request without updating remembered workspaces', async () => {
     const { service } = createService()
     installOnlineServer(service)
@@ -280,6 +344,69 @@ describe('CclinkRemoteService runtime protocol', () => {
         }
       ).servers.get('agent-1')?.capabilities?.file_write,
     ).toBe(true)
+  })
+
+  it('preserves the Agent PTY failure reason through a live capability probe', async () => {
+    const { service } = createService()
+    installOnlineServer(service)
+    vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('capability_probe_response'),
+      capabilities: { shell: { terminal_workspace_pty: false }, session: { streaming: true } },
+      terminal_workspace_pty_status: 'unavailable',
+      terminal_workspace_pty_reason: 'node_pty_external_not_installed',
+    })
+
+    await expect(service.getStatus(remoteRef)).resolves.toMatchObject({
+      capabilities: { shell: { pty: false }, agent: { stream: true } },
+      capabilityProbe: {
+        response: {
+          terminal_workspace_pty_status: 'unavailable',
+          terminal_workspace_pty_reason: 'node_pty_external_not_installed',
+        },
+      },
+    })
+    const report = await service.diagnose(remoteRef)
+    expect(report.checks.find((check) => check.id === 'capability.shell.pty')).toMatchObject({
+      status: 'warn',
+      message: expect.stringContaining('未安装独立的 node-pty 依赖'),
+      remoteError: { context: { reason: 'node_pty_external_not_installed' } },
+    })
+    expect(report.checks.find((check) => check.id === 'capability.agent.stream')?.status).toBe(
+      'pass',
+    )
+  })
+
+  it('refreshes a pending PTY probe promptly even when the model runtime is ready', async () => {
+    vi.useFakeTimers()
+    try {
+      const { service } = createService()
+      installOnlineServer(service)
+      const request = vi
+        .spyOn(service.getRequestRouter(), 'request')
+        .mockResolvedValueOnce({
+          ...createCclinkEnvelope('capability_probe_response'),
+          capabilities: { shell: { terminal_workspace_pty: false } },
+          terminal_workspace_pty_reason: 'node_pty_probe_pending',
+          runtime_probe: { refresh_state: 'ready', stale: false },
+        })
+        .mockResolvedValueOnce({
+          ...createCclinkEnvelope('capability_probe_response'),
+          capabilities: { shell: { terminal_workspace_pty: true } },
+          terminal_workspace_pty_status: 'available',
+          terminal_workspace_pty_reason: '',
+          runtime_probe: { refresh_state: 'ready', stale: false },
+        })
+
+      expect((await service.getStatus(remoteRef)).capabilities.shell.pty).toBe(false)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect((await service.getStatus(remoteRef)).capabilities.shell.pty).toBe(false)
+      expect(request).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_001)
+      expect((await service.getStatus(remoteRef)).capabilities.shell.pty).toBe(true)
+      expect(request).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('uploads remote images before sending their URLs in user_text', async () => {
@@ -1134,6 +1261,7 @@ describe('CclinkRemoteService runtime protocol', () => {
   it.each(['WebSearch', 'WebFetch'])('自动批准 %s 且不向 UI 暴露待确认卡片', async (toolName) => {
     const { service, handle } = createService()
     await service.initialize()
+    bindAutomaticPolicy(service, 'search-request')
     vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
     vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
     const request = vi
@@ -1174,7 +1302,7 @@ describe('CclinkRemoteService runtime protocol', () => {
         session_id: 'session-1',
         tool_use_id: 'search-tool',
         approved: true,
-        explicit_user_decision: true,
+        explicit_user_decision: false,
       }),
       ['tool_approval_ack'],
       15_000,
@@ -1192,6 +1320,7 @@ describe('CclinkRemoteService runtime protocol', () => {
   it('WebFetch 的重复待审批事件不会重复批准或重新打开已批准的确认卡', async () => {
     const { service, handle } = createService()
     await service.initialize()
+    bindAutomaticPolicy(service, 'fetch-request')
     vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
     vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
     const request = vi
@@ -1234,6 +1363,7 @@ describe('CclinkRemoteService runtime protocol', () => {
   it('远端明确表示权限请求已失效后关闭旧卡，重复事件和再次点击均不重发或刷屏', async () => {
     const { service, handle } = createService()
     await service.initialize()
+    bindAutomaticPolicy(service, 'fetch-request')
     installOnlineServer(service)
     vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
     const transport = new ReceivingTransport()
@@ -1292,6 +1422,7 @@ describe('CclinkRemoteService runtime protocol', () => {
   it.each(['WebSearch', 'WebFetch'])('%s 自动批准网络超时时保留未确认状态', async (toolName) => {
     const { service, handle } = createService()
     await service.initialize()
+    bindAutomaticPolicy(service, 'search-request')
     vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
     vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
     vi.spyOn(service.getRequestRouter(), 'request').mockRejectedValue(
@@ -1399,6 +1530,100 @@ describe('CclinkRemoteService runtime protocol', () => {
     },
   )
 
+  it.each([undefined, false])(
+    '首次 ExitPlanMode 审批不会被之前的执行中事件误判为已处理（requires_approval=%s）',
+    async (requiresApproval) => {
+      const { service, handle } = createService()
+      await service.initialize()
+      const events: Array<CclinkRemoteMessage | undefined> = []
+      service.onRealtimeEvent((event) => events.push(event.message))
+      const request = vi.spyOn(service.getRequestRouter(), 'request')
+      const event = {
+        ...createCclinkEnvelope('agent_tool', { request_id: 'plan-request' }),
+        session_id: 'session-1',
+        msg_id: 'plan-message',
+        tool: 'ExitPlanMode',
+        tool_use_id: 'plan-tool',
+        input: { plan: '先确认计划，再实施。' },
+      }
+
+      await handle({ ...event, state: 'executing', requires_approval: requiresApproval })
+      await handle({ ...event, state: 'pending', requires_approval: true })
+
+      expect(service.listMessages('session-1')).toHaveLength(1)
+      expect(events.at(-1)).toMatchObject({
+        type: 'agentTool',
+        tool: { state: 'pending', requiresApproval: true, requestId: 'plan-request' },
+      })
+      expect(service.listMessages('session-1')[0]).toEqual(events.at(-1))
+      expect(request).not.toHaveBeenCalled()
+    },
+  )
+
+  it('计划审批等待匹配 ACK，批准后进度和重启不重新打开旧卡，新请求仍可审批', async () => {
+    const { service, handle } = createService()
+    await service.initialize()
+    installOnlineServer(service)
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const transport = new ReceivingTransport()
+    service.getRequestRouter().attach(transport)
+    const event = {
+      ...createCclinkEnvelope('agent_tool', { request_id: 'plan-request' }),
+      session_id: 'session-1',
+      msg_id: 'plan-message',
+      tool: 'ExitPlanMode',
+      tool_use_id: 'plan-tool',
+      state: 'pending' as const,
+      requires_approval: true,
+    }
+    await handle({ ...event, state: 'executing', requires_approval: undefined })
+    await handle(event)
+    const approval = service.resolveToolApproval({
+      ref: remoteRef,
+      sessionId: 'session-1',
+      requestId: 'plan-request',
+      toolUseId: 'plan-tool',
+      approved: true,
+    })
+    await vi.waitFor(() => expect(transport.sent).toHaveLength(1))
+    expect(service.listMessages('session-1')[0]).toMatchObject({
+      tool: { state: 'pending', requiresApproval: true },
+    })
+    transport.receive('agent-1', {
+      ...createCclinkEnvelope('tool_approval_ack', {
+        request_id: transport.sent[0].message.request_id,
+      }),
+      session_id: 'session-1',
+      tool_use_id: 'plan-tool',
+      approved: true,
+      status: 'accepted',
+    })
+    await expect(approval).resolves.toEqual({ success: true })
+    await handle({ ...event, request_id: undefined, state: 'executing', requires_approval: false })
+    await handle(event)
+    expect(service.listMessages('session-1')[0]).toMatchObject({
+      tool: { state: 'executing', requiresApproval: false, approvalResolved: true },
+    })
+
+    const restored = createService({
+      version: 1,
+      sessions: [storedSession],
+      messages: { 'session-1': service.listMessages('session-1') },
+    })
+    await restored.service.initialize()
+    await restored.handle(event)
+    expect(restored.service.listMessages('session-1')[0]).toMatchObject({
+      tool: { state: 'executing', requiresApproval: false, approvalResolved: true },
+    })
+    await restored.handle({ ...event, request_id: 'new-plan-request' })
+    const newRequest = restored.service.listMessages('session-1')[0]
+    expect(newRequest).toMatchObject({
+      tool: { state: 'pending', requiresApproval: true, requestId: 'new-plan-request' },
+    })
+    expect(newRequest.type === 'agentTool' && newRequest.tool.approvalResolved).not.toBe(true)
+    service.getRequestRouter().detach()
+  })
+
   it('执行中事件未明确撤销时保留同一工具的待审批状态', async () => {
     const { service, handle } = createService()
     await service.initialize()
@@ -1459,6 +1684,10 @@ describe('CclinkRemoteService runtime protocol', () => {
     })
     expect(explicitRevocation.service.listMessages('session-1')[0]).toMatchObject({
       type: 'agentTool',
+      tool: { state: 'executing', requiresApproval: false },
+    })
+    await explicitRevocation.handle(createPendingTool())
+    expect(explicitRevocation.service.listMessages('session-1')[0]).toMatchObject({
       tool: { state: 'executing', requiresApproval: false },
     })
 
@@ -1847,6 +2076,264 @@ describe('CclinkRemoteService runtime protocol', () => {
       answered: true,
       questions: [expect.objectContaining({ multiSelect: true })],
     })
+  })
+
+  it('接受整组问题的原文回复，不要求答案匹配预设选项', async () => {
+    const { service, handle } = createService()
+    await service.initialize()
+    await handle({
+      ...createCclinkEnvelope('user_question', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'message-question',
+      tool_use_id: 'tool-question',
+      questions: [
+        { id: 'market', question: '恢复大盘链？', options: [{ label: '恢复' }] },
+        { id: 'breadth', question: '保留宽度数据？', options: [{ label: '保留' }] },
+      ],
+    })
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const request = vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('question_answer_ack'),
+      session_id: 'session-1',
+      tool_use_id: 'tool-question',
+      status: 'accepted',
+    })
+    const reply = '先全部停掉，后面需要恢复哪个我再说。'
+    await expect(
+      service.answerQuestion({
+        ref: remoteRef,
+        sessionId: 'session-1',
+        requestId: 'question-request',
+        toolUseId: 'tool-question',
+        answers: { market: reply, breadth: reply },
+      }),
+    ).resolves.toEqual({ success: true })
+    expect(request).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({ answers: { '恢复大盘链？': reply, '保留宽度数据？': reply } }),
+      ['question_answer_ack'],
+      15_000,
+    )
+  })
+
+  it('超时问题仍可提交，并接受远端新回合回执；迟到事件不能重开卡片', async () => {
+    const { service, handle, store } = createService()
+    await service.initialize()
+    const question = {
+      ...createCclinkEnvelope('user_question', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'question-message',
+      tool_use_id: 'tool-question',
+      questions: [{ id: 'market', question: '哪个市场？', options: [{ label: 'A股' }] }],
+    }
+    await handle(question)
+    const expired = {
+      ...createCclinkEnvelope('question_status', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      tool_use_id: 'tool-question',
+      status: 'expired' as const,
+    }
+    expect(isCclinkMessage(expired)).toBe(true)
+    await handle(expired)
+    await handle({ ...expired, status: 'ended' })
+    expect(service.listMessages('session-1')[0]).toMatchObject({ status: 'expired' })
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const request = vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('question_answer_ack'),
+      request_id: 'answer-request',
+      session_id: 'session-1',
+      tool_use_id: 'tool-question',
+      status: 'accepted_as_new_turn',
+      resolution: 'new_turn',
+      new_turn_request_id: 'fallback-turn',
+    })
+    const input = {
+      ref: remoteRef,
+      sessionId: 'session-1',
+      requestId: 'question-request',
+      toolUseId: 'tool-question',
+      answers: { '哪个市场？': 'A股' },
+    }
+    await expect(service.answerQuestion(input)).resolves.toEqual({ success: true })
+    await handle(expired)
+    await handle(question)
+    expect(service.listMessages('session-1')).toEqual([
+      expect.objectContaining({ answered: true, status: 'resolved', resolution: 'new_turn' }),
+    ])
+    expect(store.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        messages: {
+          'session-1': [expect.objectContaining({ answered: true, resolution: 'new_turn' })],
+        },
+      }),
+    )
+    await expect(service.answerQuestion(input)).resolves.toMatchObject({ success: false })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('只有匹配设备、会话、问题和请求的权威状态才能关闭问答卡', async () => {
+    const { service, handle } = createService()
+    await service.initialize()
+    await handle({
+      ...createCclinkEnvelope('user_question', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'question-message',
+      tool_use_id: 'tool-question',
+      questions: [{ id: 'market', question: '哪个市场？' }],
+    })
+    const resolved = {
+      ...createCclinkEnvelope('question_status', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      tool_use_id: 'tool-question',
+      status: 'resolved' as const,
+      resolution: 'new_turn' as const,
+    }
+    await handle({ ...resolved, request_id: 'other-request' })
+    await handle({ ...resolved, tool_use_id: 'other-tool' })
+    await handle({ ...resolved, session_id: 'other-session' })
+    await (
+      service as unknown as {
+        handleProtocolMessage(serverId: string, message: CclinkProtocolMessage): Promise<void>
+      }
+    ).handleProtocolMessage('other-agent', resolved)
+    expect(service.listMessages('session-1')[0]).not.toHaveProperty('answered')
+    await handle(resolved)
+    expect(service.listMessages('session-1')[0]).toMatchObject({
+      answered: true,
+      resolution: 'new_turn',
+    })
+  })
+
+  it('已收到匹配的 resolved 通知时，ACK 丢失不再向用户报提交失败', async () => {
+    const { service, handle } = createService()
+    await service.initialize()
+    await handle({
+      ...createCclinkEnvelope('user_question', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'question-message',
+      tool_use_id: 'tool-question',
+      questions: [{ id: 'market', question: '哪个市场？' }],
+    })
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    vi.spyOn(service.getRequestRouter(), 'request').mockImplementation(async () => {
+      await handle({
+        ...createCclinkEnvelope('question_status', { request_id: 'question-request' }),
+        session_id: 'session-1',
+        tool_use_id: 'tool-question',
+        status: 'resolved',
+        resolution: 'new_turn',
+      })
+      throw new CclinkRequestError('等待远程设备响应超时', {
+        layer: 'transport',
+        code: 'REQUEST_TIMEOUT',
+        message: '等待远程设备响应超时',
+        retryable: true,
+      })
+    })
+    await expect(
+      service.answerQuestion({
+        ref: remoteRef,
+        sessionId: 'session-1',
+        requestId: 'question-request',
+        toolUseId: 'tool-question',
+        answers: { market: 'A股' },
+      }),
+    ).resolves.toEqual({ success: true })
+  })
+
+  it.each([
+    { status: 'accepted_as_new_turn' },
+    { status: 'accepted_as_new_turn', resolution: 'new_turn', new_turn_request_id: '' },
+    { status: 'accepted_as_new_turn', resolution: 'original_turn', new_turn_request_id: 'new' },
+    {
+      status: 'accepted_as_new_turn',
+      resolution: 'new_turn',
+      new_turn_request_id: 'new',
+      session_id: 'other',
+    },
+    { status: 'accepted', tool_use_id: 'other' },
+  ])('拒绝不完整或不匹配的新回合确认 %j', async (ack) => {
+    const { service, handle } = createService()
+    await service.initialize()
+    await handle({
+      ...createCclinkEnvelope('user_question', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'question-message',
+      tool_use_id: 'tool-question',
+      questions: [{ id: 'market', question: '哪个市场？' }],
+    })
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('question_answer_ack'),
+      request_id: 'answer-request',
+      session_id: 'session-1',
+      tool_use_id: 'tool-question',
+      ...ack,
+    } as CclinkProtocolMessage)
+    await expect(
+      service.answerQuestion({
+        ref: remoteRef,
+        sessionId: 'session-1',
+        requestId: 'question-request',
+        toolUseId: 'tool-question',
+        answers: { market: 'A股' },
+      }),
+    ).resolves.toMatchObject({ success: false, error: '远程 Agent 返回了不匹配的问题确认' })
+    expect(service.listMessages('session-1')[0]).not.toHaveProperty('answered')
+  })
+
+  it('兼容旧远端的超时终态；传输超时保持答案可重试而非伪装成功', async () => {
+    const { service, handle } = createService()
+    await service.initialize()
+    await handle({
+      ...createCclinkEnvelope('user_question', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'question-message',
+      tool_use_id: 'tool-question',
+      questions: [{ id: 'market', question: '哪个市场？' }],
+    })
+    await handle({
+      ...createCclinkEnvelope('stream_end', { request_id: 'question-request' }),
+      session_id: 'session-1',
+      msg_id: 'question-message',
+      code: 'QUESTION_ANSWER_TIMEOUT',
+    })
+    vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
+    vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+    const request = vi.spyOn(service.getRequestRouter(), 'request').mockRejectedValue(
+      new CclinkRequestError('等待远程设备响应超时', {
+        layer: 'transport',
+        code: 'REQUEST_TIMEOUT',
+        message: '等待远程设备响应超时',
+        retryable: true,
+      }),
+    )
+    const input = {
+      ref: remoteRef,
+      sessionId: 'session-1',
+      requestId: 'question-request',
+      toolUseId: 'tool-question',
+      answers: { market: 'A股' },
+    }
+    await expect(service.answerQuestion(input)).resolves.toMatchObject({ success: false })
+    expect(service.listMessages('session-1')[0]).toMatchObject({ status: 'expired' })
+    expect(service.listMessages('session-1')[0]).not.toHaveProperty('answered')
+    request.mockRejectedValue(
+      new CclinkRequestError('问题已结束', {
+        layer: 'remote-agent',
+        code: 'QUESTION_ANSWER_NOT_PENDING',
+        message: '问题已结束',
+        retryable: false,
+      }),
+    )
+    await expect(service.answerQuestion(input)).resolves.toMatchObject({ success: false })
+    expect(service.listMessages('session-1')[0]).toMatchObject({ status: 'ended' })
+    await expect(service.answerQuestion(input)).resolves.toMatchObject({ success: false })
+    expect(request).toHaveBeenCalledTimes(2)
   })
 
   it('远端同步快照缺项时不删除本地导入历史', async () => {

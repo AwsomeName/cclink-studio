@@ -129,6 +129,32 @@ export function normalizeConversationSnapshot(
         ? conversation.mountedResources.map(stripImagePreview)
         : [],
       pendingImages: [],
+      activeImageDraft: undefined,
+      queuedMessageDispatchId: null,
+      queuedMessages: Array.isArray(conversation.queuedMessages)
+        ? conversation.queuedMessages
+            .slice(0, 21)
+            .filter(
+              (item) =>
+                item &&
+                typeof item.id === 'string' &&
+                typeof item.content === 'string' &&
+                typeof item.contextKey === 'string',
+            )
+            .map((item) => ({
+              ...item,
+              afterCancellation: undefined,
+              mountedResources: Array.isArray(item.mountedResources)
+                ? item.mountedResources.map(stripImagePreview)
+                : [],
+              pendingImages: [],
+              queuedMessageDispatchId: null,
+              missingImages: item.missingImages || Boolean(item.pendingImages?.length),
+            }))
+        : [],
+      messageQueuePauseReason: conversation.queuedMessages?.length
+        ? '已恢复待发送消息，请确认内容后继续队列'
+        : null,
       mountedSkills: normalizeMountedSkills(conversation.mountedSkills),
       sessionId: invalidPersistedSession ? null : (conversation.sessionId ?? null),
       sessionCompatibilityFingerprint: invalidPersistedSession ? null : persistedFingerprint,
@@ -158,6 +184,14 @@ export function normalizeConversationSnapshot(
             const derivedRawText = deriveAgentMessageRawText(message.content)
             return {
               ...message,
+              supplement:
+                message.supplement?.status === 'pending'
+                  ? {
+                      ...message.supplement,
+                      status: 'unknown' as const,
+                      error: '应用已恢复，请核对原任务是否接收；不要自动重发',
+                    }
+                  : message.supplement,
               ...(message.resources ? { resources: message.resources.map(stripImagePreview) } : {}),
               rawText:
                 typeof message.rawText === 'string' ? message.rawText : (derivedRawText ?? ''),
@@ -381,6 +415,7 @@ export function isInitialSeedConversation(
     !conversation.sessionId &&
     conversation.lastCost === null &&
     conversation.input === '' &&
+    !conversation.queuedMessages?.length &&
     conversation.mountedResources.length === 0 &&
     conversation.mountedSkills.length === 0 &&
     agentRoleRefsEqual(conversation.configuration.roleRef, DEFAULT_AGENT_ROLE_REF) &&
@@ -409,6 +444,15 @@ export function buildAgentConversationWorkspaceSnapshot(
       streamingMessageId: null,
       input: '',
       pendingImages: [],
+      activeImageDraft: undefined,
+      queuedMessageDispatchId: null,
+      queuedMessages: conversation.queuedMessages?.map((item) => ({
+        ...item,
+        afterCancellation: undefined,
+        pendingImages: [],
+        missingImages: item.missingImages || item.pendingImages.length > 0,
+        mountedResources: item.mountedResources.map(stripImagePreview),
+      })),
       mountedResources: conversation.mountedResources.map(stripImagePreview),
       messages: conversation.messages.map((message) => {
         const { rawText, ...persistedMessage } = message

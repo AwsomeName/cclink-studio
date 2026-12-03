@@ -1,3 +1,4 @@
+import type { NetworkProxyMode } from './network-proxy'
 import { DEFAULT_AGENT_ROLE_REF, type AgentRoleRef } from './agent-role'
 import type { UpdateTrack } from './update/update-track'
 import type { KeybindingOverride } from './keybindings'
@@ -118,10 +119,10 @@ export interface AppSettings {
   claudeCodePath: string
   /** Studio 管理的 Claude Runtime 固定版本；仅在 claudeRuntimeSource=managed 时生效。 */
   claudeManagedVersion: string
-  /** Codex ACP 可执行文件路径；为空时按系统 PATH 探测。 */
-  codexAcpPath: string
   /** 新浏览器 Tab 默认缩放模式 */
   defaultZoomMode: ZoomMode
+  /** 浏览器地址栏默认收起，点击当前浏览器标签或 ⌘L 时显示。 */
+  browserAddressBarAutoHide: boolean
   /** 新浏览器 Tab 默认设备模式 */
   defaultDeviceMode: DeviceMode
 
@@ -135,7 +136,7 @@ export interface AppSettings {
   apiBaseUrl: string
   /** API 密钥 */
   apiKey: string
-  /** Codex ACP 专用 OpenAI API Key；只从本地凭证服务解析。 */
+  /** 已停用的 Codex ACP 旧密钥（ADR 0028）；只用于显示和删除，不再使用。 */
   codexApiKey: string
   /** 模型名称 */
   modelName: string
@@ -166,6 +167,8 @@ export interface AppSettings {
   editorTabSize: number
   /** 是否自动换行 */
   editorWordWrap: boolean
+  /** Automatically save named local Markdown documents after editing pauses. */
+  markdownAutoSave: boolean
   /** 是否显示行号 */
   editorLineNumbers: boolean
 
@@ -173,11 +176,17 @@ export interface AppSettings {
 
   /** 应用缩放级别（Electron webFrame zoom level, 0 = 100%） */
   appZoomLevel: number
+  /** 状态栏时钟和编辑器插入时间戳使用的 IANA 时区，system 表示跟随系统 */
+  clockTimeZone: string
 
   // ─── 工作区 ───
 
   /** 上次打开的工作区路径（空串 = 未选过，启动时自动恢复） */
   lastWorkspacePath: string
+  /** 默认本地空间的实际路径；空串表示尚未登记。 */
+  defaultWorkspacePath: string
+  /** 启动选择与运行中的活跃 Workspace 状态分离。 */
+  startupWorkspaceTarget: 'resume' | 'default' | 'unfiled'
   /** 最近打开的工作区路径列表（产品侧显示为最近项目） */
   recentWorkspacePaths: string[]
 
@@ -190,6 +199,15 @@ export interface AppSettings {
 
   /** 文件树是否显示隐藏文件（. 开头） */
   showHiddenFiles: boolean
+
+  // ─── 网络与代理（只作用于 Studio 自己的流量） ───
+
+  /** system=跟随系统；manual=使用下方代理地址；direct=全部直连 */
+  networkProxyMode: NetworkProxyMode
+  /** 代理地址，例如 http://127.0.0.1:7890；只在 manual 模式生效 */
+  networkProxyUrl: string
+  /** 额外直连名单（逗号或换行分隔）；回环地址始终直连 */
+  networkProxyBypass: string
 
   /** 用户对命令默认快捷键的覆盖；空数组表示全部使用默认值。 */
   keybindingOverrides: KeybindingOverride[]
@@ -212,7 +230,7 @@ export const PROVIDER_PRESETS: Record<Provider, ProviderPreset> = {
     label: 'DeepSeek',
     anthropicBaseUrl: 'https://api.deepseek.com/anthropic',
     openaiBaseUrl: 'https://api.deepseek.com',
-    defaultModel: 'deepseek-chat',
+    defaultModel: 'deepseek-flash',
   },
   glm: {
     label: '智谱 GLM',
@@ -247,6 +265,8 @@ export const PROVIDER_PRESETS: Record<Provider, ProviderPreset> = {
   custom: { label: '自定义', anthropicBaseUrl: '', openaiBaseUrl: '', defaultModel: '' },
 }
 
+export const CLOCK_TIME_ZONES = ['system', 'UTC', ...Intl.supportedValuesOf('timeZone')]
+
 /** 默认设置值（唯一权威来源） */
 export const DEFAULT_SETTINGS: AppSettings = {
   componentSetupPageSeenVersion: 0,
@@ -260,8 +280,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   claudeRuntimeSource: 'system',
   claudeCodePath: '',
   claudeManagedVersion: '',
-  codexAcpPath: '',
   defaultZoomMode: 'fit',
+  browserAddressBarAutoHide: true,
   defaultDeviceMode: 'desktop',
 
   provider: 'anthropic',
@@ -285,13 +305,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorFontSize: 14,
   editorTabSize: 2,
   editorWordWrap: true,
+  markdownAutoSave: true,
   editorLineNumbers: true,
 
   // 外观
   appZoomLevel: 0,
+  clockTimeZone: 'system',
 
   // 工作区
   lastWorkspacePath: '',
+  defaultWorkspacePath: '',
+  startupWorkspaceTarget: 'default',
   recentWorkspacePaths: [],
 
   // 手动 Git 备份
@@ -299,6 +323,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   // 文件浏览
   showHiddenFiles: false,
+  networkProxyMode: 'system',
+  networkProxyUrl: '',
+  networkProxyBypass: '',
 
   // 快捷键
   keybindingOverrides: [],

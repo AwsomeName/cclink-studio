@@ -21,6 +21,8 @@ import {
   workspaceRefSourceLabel,
 } from '../../../../shared/workspace-ref'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
+import { formatCodexDiagnostic } from './codex-diagnostic-report'
+import { canChangeConversationRuntime } from '../agent-conversations/conversation-state'
 
 const MAX_TIMELINE_ITEMS = 100
 const MAX_FIELD_LENGTH = 500
@@ -145,6 +147,13 @@ export function buildAgentDiagnosticMarkdown(input: AgentDiagnosticReportInput):
     `- 主进程 busy：${input.agentRuntime?.busy ?? input.agentRuntime?.connected ?? 'unknown'}`,
     `- 主进程 ready：${input.agentRuntime?.ready ?? 'unknown'}`,
     `- Agent runtime：${formatAgentRuntime(input)}`,
+    `- 允许切换 Agent：${canChangeConversationRuntime(conversation ?? undefined) ? '是（未建立原生 Session）' : '否（已有 Session、正在运行或历史状态不满足切换条件）'}`,
+    ...(input.agentRuntime?.codexDiagnostic
+      ? [
+          '- 当前会话最近 Codex 启动/运行结果：',
+          formatCodexDiagnostic(input.agentRuntime.codexDiagnostic, 'run'),
+        ]
+      : []),
     `- Claude 运行时来源：${input.agentRuntime?.runtimeProvenance?.source ?? 'unknown'}`,
     `- Agent SDK 版本：${input.agentRuntime?.runtimeProvenance?.sdkVersion ?? 'unknown'}`,
     `- Claude Code 版本：${input.agentRuntime?.runtimeProvenance?.claudeCodeVersion ?? 'unknown'}`,
@@ -152,6 +161,9 @@ export function buildAgentDiagnosticMarkdown(input: AgentDiagnosticReportInput):
     `- 主进程当前 runId：${redactText(input.agentRuntime?.runId ?? '无')}`,
     `- 最近运行事件：${conversation?.lastRunEventAt ? formatDateTime(conversation.lastRunEventAt) : '无'}`,
     `- 最近终止原因：${conversation?.lastRunTerminalReason ?? '无'}`,
+    `- 上下文压缩：${conversation?.contextCompaction.status ?? 'unknown'}`,
+    `- 压缩失败分类：${conversation?.contextCompaction.errorCode ?? '-'}`,
+    `- 压缩失败原因：${redactText(conversation?.contextCompaction.error ?? '-')}`,
     `- 后端 Session：${input.agentRuntime?.sessionId ? '已存在' : '无'}`,
     `- Agent 角色：${
       conversation?.configuration
@@ -223,7 +235,9 @@ function formatNativeSchedulingPolicy(status: AgentStatus | null | undefined): s
 
 function formatAgentRuntime(input: AgentDiagnosticReportInput): string {
   const binding = input.agentRuntime?.runtimeBinding ?? input.conversation?.runtimeBinding
-  return binding?.kind === 'acp' ? `acp/${binding.implementationId}` : 'claude-code'
+  return binding?.kind === 'acp'
+    ? `acp/${binding.implementationId}`
+    : (binding?.kind ?? 'claude-code')
 }
 
 function formatSessionCompatibilityFingerprint(value: string | null | undefined): string {

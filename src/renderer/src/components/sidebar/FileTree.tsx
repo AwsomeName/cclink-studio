@@ -1,4 +1,8 @@
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
+import { isWorkTaskPath } from '@shared/work-task/work-task-file'
+import { isLongtermPath } from '@shared/work-task/longterm-task-file'
+import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
+import { FileTreeDisplayName } from '../../features/cad/CadScriptVersionName'
 import { useFsStore, useTabStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import type { ContextTarget } from '../../features/context-actions/context-target'
@@ -22,6 +26,10 @@ import { getFileTreeRefreshDirectory } from './file-tree-watch'
 import { shouldClearFileTreeSelectionOnBlur } from './file-tree-selection'
 import { resolveFileTreeClipboardShortcut } from './file-tree-shortcuts'
 import { findFileTreeNode, resolveFileTreeCreationParent } from '../../utils/workspace-tree'
+import {
+  confirmDiaryPathChange,
+  useDiaryFileBadges,
+} from '../../features/workspace-open/diary-files'
 import { useCommandStore } from '../../stores/command-store'
 
 const FILE_TREE_SCROLL_KEY = 'cclink-studio-file-tree-scroll'
@@ -163,6 +171,41 @@ export function FileTree(): React.ReactElement {
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
   }, [workspacePath])
+  const activeFile = useTabStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId)?.filePath)
+  const highlightedPath = selectedPath ?? activeFile
+  useEffect(() => {
+    treeRef.current?.querySelector('.file-tree-item.selected')?.scrollIntoView({ block: 'nearest' })
+  }, [highlightedPath, tree])
+  // Returning to the tree from an editor locates the open file: expand its collapsed ancestors once
+  // per file and tree load (switching projects reloads the tree). Linked directories still require the user's explicit authorization click.
+  const revealedFileRef = useRef<string | null>(null)
+  const hasTree = tree.length > 0
+  useEffect(() => {
+    if (!hasTree) revealedFileRef.current = null
+    const key = `${workspacePath}\n${activeFile}`
+    if (!activeFile || !workspacePath || !hasTree || revealedFileRef.current === key) return
+    if (!activeFile.startsWith(workspacePath + '/')) return
+    revealedFileRef.current = key
+    let cancelled = false
+    void (async () => {
+      const parts = activeFile
+        .slice(workspacePath.length + 1)
+        .split('/')
+        .slice(0, -1)
+      let dir = workspacePath
+      for (const part of parts) {
+        dir = `${dir}/${part}`
+        const state = useFsStore.getState()
+        if (cancelled || state.workspacePath !== workspacePath) return
+        const node = findFileTreeNode(state.tree, dir)
+        if (!node || node.symbolicLink) return
+        if (!node.expanded) await state.toggleDir(dir)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [activeFile, workspacePath, hasTree])
 
   useEffect(() => {
     if (!workspacePath) return
@@ -227,6 +270,11 @@ export function FileTree(): React.ReactElement {
       }
       if (isHtmlFileExtension(node.extension)) {
         openTab(buildHtmlBrowserTabDraft(node.path, node.name))
+        return
+      }
+      // 短工作文件（ADR 0035）原地识别：打开为短工作 Tab，而不是普通 Markdown。
+      if (isWorkTaskPath(node.name) || isLongtermPath(node.name)) {
+        openWorkTaskTab(node.path)
         return
       }
       openTab({
@@ -301,6 +349,8 @@ export function FileTree(): React.ReactElement {
       event.preventDefault()
       const sourcePath = draggingPath
       resetDragState()
+      const name = sourcePath.split('/').pop()!
+      if (!confirmDiaryPathChange(sourcePath, `${node.path}/${name}`)) return
       void moveEntry(sourcePath, node.path)
     },
     [canDropTo, draggingPath, moveEntry, resetDragState],
@@ -358,6 +408,7 @@ export function FileTree(): React.ReactElement {
       }}
     >
       <div className="file-tree-toolbar">
+        <strong className="file-tree-title">文件</strong>
         <button
           className="file-tree-toolbar-btn"
           onClick={() => void refreshWorkspace()}
@@ -433,6 +484,8 @@ export function FileTree(): React.ReactElement {
           event.preventDefault()
           const sourcePath = draggingPath
           resetDragState()
+          const name = sourcePath.split('/').pop()!
+          if (!confirmDiaryPathChange(sourcePath, `${workspacePath}/${name}`)) return
           void moveEntry(sourcePath, workspacePath)
         }}
       >
@@ -440,6 +493,7 @@ export function FileTree(): React.ReactElement {
           <FileTreeNodeView
             key={node.path}
             node={node}
+            highlightedPath={highlightedPath}
             depth={0}
             draggingPath={draggingPath}
             dropTargetPath={dropTargetPath}
@@ -477,6 +531,7 @@ export function FileTree(): React.ReactElement {
 /** 单个树节点 */
 function FileTreeNodeView({
   node,
+  highlightedPath,
   depth,
   draggingPath,
   dropTargetPath,
@@ -487,6 +542,7 @@ function FileTreeNodeView({
   onDirectoryDragOver,
   onDirectoryDrop,
 }: {
+  highlightedPath?: string | null
   node: FileTreeNode
   depth: number
   draggingPath: string | null
@@ -505,10 +561,10 @@ function FileTreeNodeView({
   const editingPath = useFsStore((s) => s.editingPath)
   const newFolderParent = useFsStore((s) => s.newFolderParent)
   const confirmRename = useFsStore((s) => s.confirmRename)
+  const badge = useDiaryFileBadges((state) => state.badges[node.path])
   const confirmNewFolder = useFsStore((s) => s.confirmNewFolder)
   const confirmNewFile = useFsStore((s) => s.confirmNewFile)
   const cancelEditing = useFsStore((s) => s.cancelEditing)
-  const selectedPath = useFsStore((s) => s.selectedPath)
   const setSelectedPath = useFsStore((s) => s.setSelectedPath)
 
   /** 重命名输入框（在此节点上） */
@@ -527,11 +583,12 @@ function FileTreeNodeView({
     <div className="file-tree-node">
       {/* 节点行 */}
       <div
-        className={`file-tree-item ${isDir ? 'directory' : 'file'} ${isRenaming ? 'renaming' : ''} ${selectedPath === node.path ? 'selected' : ''} ${draggingPath === node.path ? 'dragging' : ''} ${dropTargetPath === node.path ? 'drop-target' : ''}`}
+        className={`file-tree-item ${isDir ? 'directory' : 'file'} ${isRenaming ? 'renaming' : ''} ${highlightedPath === node.path ? 'selected' : ''} ${draggingPath === node.path ? 'dragging' : ''} ${dropTargetPath === node.path ? 'drop-target' : ''}`}
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
         draggable={!isRenaming}
         role="treeitem"
         tabIndex={0}
+        aria-selected={highlightedPath === node.path}
         aria-expanded={isDir ? Boolean(node.expanded) : undefined}
         title={errorText ?? node.symbolicLink?.target ?? node.path}
         onDragStart={(event) => onDragStart(node, event)}
@@ -594,12 +651,24 @@ function FileTreeNodeView({
           <InlineInputBox
             initialValue={node.name}
             onConfirm={async (name) => {
+              const target = node.path.slice(0, node.path.lastIndexOf('/') + 1) + name
+              if (!confirmDiaryPathChange(node.path, target)) {
+                cancelEditing()
+                return
+              }
               await confirmRename(node.path, name)
             }}
             onCancel={cancelEditing}
           />
         ) : (
-          <span className="file-tree-name">{node.name}</span>
+          <>
+            <FileTreeDisplayName path={node.path} name={node.name} isDirectory={isDir} />
+            {badge && (
+              <span className={`diary-file-badge ${badge === 'AI 改' ? 'ai' : 'git'}`}>
+                {badge}
+              </span>
+            )}
+          </>
         )}
       </div>
 
@@ -623,6 +692,7 @@ function FileTreeNodeView({
           {node.children.map((child) => (
             <FileTreeNodeView
               key={child.path}
+              highlightedPath={highlightedPath}
               node={child}
               depth={depth + 1}
               draggingPath={draggingPath}

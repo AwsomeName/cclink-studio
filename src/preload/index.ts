@@ -1,4 +1,11 @@
+import { ownerDirectoryIpc } from '../shared/ipc/owner-directory'
+import { ownerResearchIpc } from '../shared/ipc/owner-research'
+import { ownerSourceIpc } from '../shared/ipc/owner-source'
+import { ownerWebIpc } from '../shared/ipc/owner-web'
+import { ownerPreferencesIpc } from '../shared/ipc/owner-preferences'
 import { contextBridge, ipcRenderer } from 'electron'
+import { desktopApi } from './remote-desktop-api'
+import { localTtsApi } from './local-tts-api'
 import {
   authIpc,
   authIpcEvents,
@@ -36,6 +43,9 @@ import { androidApi } from './android-api'
 import { browserApi, reportWorkbenchBounds } from './browser-api'
 import { dataSourceApi } from './data-source-api'
 import { companyAccountsApi } from './company-accounts-api'
+import { webSearchApi } from './web-search-api'
+import { techDailyApi } from './techdaily-api'
+import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { fsApi } from './fs-api'
 import { gitApi } from './git-api'
@@ -95,6 +105,7 @@ const settingsApi: SettingsApiContract = {
   getSecretStatus: () => invokeIpcContract(settingsIpc.getSecretStatus),
   set: (updates) => invokeIpcContract(settingsIpc.set, updates),
   setSecret: (key, value) => invokeIpcContract(settingsIpc.setSecret, key, value),
+  saveClaudeConnection: (input) => invokeIpcContract(settingsIpc.saveClaudeConnection, input),
   clearSecret: (key) => invokeIpcContract(settingsIpc.clearSecret, key),
   reset: () => invokeIpcContract(settingsIpc.reset),
   resetKey: (key) => invokeIpcContract(settingsIpc.resetKey, key),
@@ -103,7 +114,15 @@ const settingsApi: SettingsApiContract = {
   probeClaudeRuntime: (selection) => invokeIpcContract(settingsIpc.probeClaudeRuntime, selection),
   testClaudeModelConnection: (selection) =>
     invokeIpcContract(settingsIpc.testClaudeModelConnection, selection),
-  probeCodexAcp: (path) => invokeIpcContract(settingsIpc.probeCodexAcp, path),
+  getNetworkProxyStatus: () => invokeIpcContract(settingsIpc.getNetworkProxyStatus),
+  detectLocalProxy: () => invokeIpcContract(settingsIpc.detectLocalProxy),
+  testNetworkProxy: () => invokeIpcContract(settingsIpc.testNetworkProxy),
+  getProxyCoreStatus: () => invokeIpcContract(settingsIpc.getProxyCoreStatus),
+  saveProxyCoreSubscription: (url) => invokeIpcContract(settingsIpc.saveProxyCoreSubscription, url),
+  clearProxyCoreSubscription: () => invokeIpcContract(settingsIpc.clearProxyCoreSubscription),
+  restartProxyCore: () => invokeIpcContract(settingsIpc.restartProxyCore),
+  listProxyCoreNodes: () => invokeIpcContract(settingsIpc.listProxyCoreNodes),
+  selectProxyCoreNode: (name) => invokeIpcContract(settingsIpc.selectProxyCoreNode, name),
 }
 
 const authApi: AuthApiContract = {
@@ -135,6 +154,8 @@ const cclinkApi: CclinkApiContract = {
   listMessages: (sessionId) => invokeIpcContract(cclinkIpc.listMessages, sessionId),
   sendAgentMessage: (input) => invokeIpcContract(cclinkIpc.sendAgentMessage, input),
   cancelAgentImageUpload: (input) => invokeIpcContract(cclinkIpc.cancelAgentImageUpload, input),
+  stopAgentRun: (input) => invokeIpcContract(cclinkIpc.stopAgentRun, input),
+  deleteSession: (input) => invokeIpcContract(cclinkIpc.deleteSession, input),
   stopTrackingAgentRun: (input) => invokeIpcContract(cclinkIpc.stopTrackingAgentRun, input),
   resolveToolApproval: (input) => invokeIpcContract(cclinkIpc.resolveToolApproval, input),
   answerQuestion: (input) => invokeIpcContract(cclinkIpc.answerQuestion, input),
@@ -212,8 +233,11 @@ const runtimeComponentsApi: RuntimeComponentsApiContract = {
 }
 
 const scheduledTasksApi: ScheduledTasksApiContract = {
+  inspect: (workspacePath) => invokeIpcContract(scheduledTasksIpc.inspect, workspacePath),
   list: (workspacePath) => invokeIpcContract(scheduledTasksIpc.list, workspacePath),
   get: (workspacePath, taskId) => invokeIpcContract(scheduledTasksIpc.get, workspacePath, taskId),
+  exportBundle: (path, ids) => invokeIpcContract(scheduledTasksIpc.exportBundle, path, ids),
+  importBundle: (path, bundle) => invokeIpcContract(scheduledTasksIpc.importBundle, path, bundle),
   save: (input) => invokeIpcContract(scheduledTasksIpc.save, input),
   delete: (input) => invokeIpcContract(scheduledTasksIpc.delete, input),
   setEnabled: (input) => invokeIpcContract(scheduledTasksIpc.setEnabled, input),
@@ -221,6 +245,8 @@ const scheduledTasksApi: ScheduledTasksApiContract = {
   cancelRun: (input) => invokeIpcContract(scheduledTasksIpc.cancelRun, input),
   listRuns: (workspacePath, taskId) =>
     invokeIpcContract(scheduledTasksIpc.listRuns, workspacePath, taskId),
+  readDrafts: (workspacePath, paths) =>
+    invokeIpcContract(scheduledTasksIpc.readDrafts, workspacePath, paths),
   getRuntimeStatus: () => invokeIpcContract(scheduledTasksIpc.getRuntimeStatus),
   onChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
@@ -237,6 +263,7 @@ const mediaProjectsApi: MediaProjectsApiContract = {
   get: (workspacePath, projectId) =>
     invokeIpcContract(mediaProjectsIpc.get, workspacePath, projectId),
   create: (input) => invokeIpcContract(mediaProjectsIpc.create, input),
+  moveToWorkspace: (input) => invokeIpcContract(mediaProjectsIpc.moveToWorkspace, input),
   save: (input) => invokeIpcContract(mediaProjectsIpc.save, input),
   proposeStoryboard: (input) => invokeIpcContract(mediaProjectsIpc.proposeStoryboard, input),
   generateNarration: (input) => invokeIpcContract(mediaProjectsIpc.generateNarration, input),
@@ -382,6 +409,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   diagnostics: {
     getMainLogSnapshot: () => invokeIpcContract(diagnosticsIpc.getMainLogSnapshot),
+    probeCodex: () => invokeIpcContract(diagnosticsIpc.probeCodex),
   },
 
   // Agent
@@ -402,6 +430,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   articlePublishing: articlePublishingApi,
 
   gitBackup: gitBackupApi,
+  remoteDesktop: desktopApi,
+  localTts: localTtsApi,
 
   hardware: hardwareApi,
 
@@ -418,6 +448,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   dataSource: dataSourceApi,
 
   companyAccounts: companyAccountsApi,
+  webSearch: webSearchApi,
+  techDaily: techDailyApi,
+  workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,
 
   // Terminal 命令确认、执行事件与受限提交
@@ -435,6 +468,77 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   workbenchWindow: workbenchWindowApi,
 
   scheduledTasks: scheduledTasksApi,
+  ownerDirectories: {
+    list: () => invokeIpcContract(ownerDirectoryIpc.list),
+    save: (a: import('../shared/owner/affair').Affair, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.save, a, revision),
+    confirm: (id: string, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.confirm, id, revision),
+    amend: (id: string, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.amend, id, revision),
+    upgrade: (id: string, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.upgrade, id, revision),
+    retry: (id: string) => invokeIpcContract(ownerDirectoryIpc.retry, id),
+    reveal: (id: string) => invokeIpcContract(ownerDirectoryIpc.reveal, id),
+    preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
+  },
+  ownerPreferences: {
+    get: () => invokeIpcContract(ownerPreferencesIpc.get),
+    register: (purpose: 'reference' | 'output') =>
+      invokeIpcContract(ownerPreferencesIpc.register, purpose),
+    remove: (id: string) => invokeIpcContract(ownerPreferencesIpc.remove, id),
+    setDefaultParent: (id: string | null) =>
+      invokeIpcContract(ownerPreferencesIpc.setDefaultParent, id),
+    update: (change: import('../shared/ipc/owner-preferences').OwnerPreferenceUpdate) =>
+      invokeIpcContract(ownerPreferencesIpc.update, change),
+  },
+  ownerWeb: {
+    status: () => invokeIpcContract(ownerWebIpc.status),
+    search: (id: string, query: string) => invokeIpcContract(ownerWebIpc.search, id, query),
+    fetch: (id: string, url: string, anchor: string) =>
+      invokeIpcContract(ownerWebIpc.fetch, id, url, anchor),
+    more: (id: string, conversationId: string, used: number, limit: number) =>
+      invokeIpcContract(ownerWebIpc.more, id, conversationId, used, limit),
+  },
+  ownerSources: {
+    list: (id: string) => invokeIpcContract(ownerSourceIpc.list, id),
+    prepare: (id: string, rootId: string | null) =>
+      invokeIpcContract(ownerSourceIpc.prepare, id, rootId),
+    confirm: (id: string, token: string) => invokeIpcContract(ownerSourceIpc.confirm, id, token),
+    revoke: (id: string, grantId: string) => invokeIpcContract(ownerSourceIpc.revoke, id, grantId),
+    entries: (id: string, grantId: string, rel: string) =>
+      invokeIpcContract(ownerSourceIpc.entries, id, grantId, rel),
+    read: (id: string, grantId: string, rel: string) =>
+      invokeIpcContract(ownerSourceIpc.read, id, grantId, rel),
+    find: (id: string, grantId: string, terms: string[]) =>
+      invokeIpcContract(ownerSourceIpc.find, id, grantId, terms),
+    excerpt: (id: string, grantId: string, rel: string, anchor: string) =>
+      invokeIpcContract(ownerSourceIpc.excerpt, id, grantId, rel, anchor),
+    requestFile: (id: string, conversationId: string, path: string) =>
+      invokeIpcContract(ownerSourceIpc.requestFile, id, conversationId, path),
+    grantFile: (id: string, path: string) => invokeIpcContract(ownerSourceIpc.grantFile, id, path),
+    fileExcerpt: (id: string, grantId: string, anchor: string) =>
+      invokeIpcContract(ownerSourceIpc.fileExcerpt, id, grantId, anchor),
+  },
+  ownerResearch: {
+    selectAgent: (type?: import('../shared/ipc/owner-preferences').OwnerWorkType) =>
+      invokeIpcContract(ownerResearchIpc.selectAgent, type ?? null),
+    findPaths: (repo: string, terms: string[], ref: string) =>
+      invokeIpcContract(ownerResearchIpc.findPaths, repo, terms, ref),
+    readFile: (repo: string, path: string, anchor: string, ref: string) =>
+      invokeIpcContract(ownerResearchIpc.readFile, repo, path, anchor, ref),
+    readReadme: (repo: string) => invokeIpcContract(ownerResearchIpc.readReadme, repo),
+  },
+  modelUsage: {
+    snapshot: (query) => invokeIpcContract(modelUsageIpc.snapshot, query),
+    calls: (query, offset, exclude) =>
+      invokeIpcContract(modelUsageIpc.calls, query, offset, exclude),
+    setEnabled: (enabled) => invokeIpcContract(modelUsageIpc.setEnabled, enabled),
+    classify: (input) => invokeIpcContract(modelUsageIpc.classify, input),
+    backfill: (select) => invokeIpcContract(modelUsageIpc.backfill, select),
+    importFile: () => invokeIpcContract(modelUsageIpc.importFile),
+    exportFile: (input) => invokeIpcContract(modelUsageIpc.exportFile, input),
+  } satisfies ModelUsageApiContract,
 
   mediaProjects: mediaProjectsApi,
   mediaVideo: mediaVideoApi,
@@ -442,3 +546,4 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   update: updateApi,
 })
+import { modelUsageIpc, type ModelUsageApiContract } from '../shared/ipc/model-usage'

@@ -18,6 +18,7 @@ import {
   parseBrowserContextAgentRequest,
   parseBrowserDownloadChangedPayload,
   parseBrowserFindResultPayload,
+  parseBrowserShortcutHelpInputPayload,
   parseBrowserFindShortcutTriggeredPayload,
   parseBrowserNativeContextMenuOpenedPayload,
   parseBrowserOpenTabRequest,
@@ -142,7 +143,12 @@ describe('preload event payload parsers', () => {
       workspaceKey: null,
       runtimeGeneration: 1,
     }
+    expect(
+      parseBrowserShortcutHelpInputPayload({ ...runtimeIdentity, phase: 'execute' }),
+    ).toBeNull()
+    expect(parseBrowserShortcutHelpInputPayload({ phase: 'start' })).toBeNull()
     const validPayloads = [
+      [parseBrowserShortcutHelpInputPayload, { ...runtimeIdentity, phase: 'start' }],
       [
         parseBrowserFindShortcutTriggeredPayload,
         { ...runtimeIdentity, commandId: 'workbench.find', configVersion: 1, triggerSequence: 1 },
@@ -252,6 +258,13 @@ describe('preload event payload parsers', () => {
         extra: 'x'.repeat(1_000_001),
       }),
     ).toBeNull()
+    const viewState = { tabId: 'tab-1', viewMode: 'desktop', zoomMode: 'fit', zoomFactor: 1 }
+    const withSignals = { ...viewState, loading: true, pagePointerSequence: 2 }
+    expect(parseBrowserViewStateChangedPayload(withSignals)).toBe(withSignals)
+    expect(parseBrowserViewStateChangedPayload({ ...viewState, loading: 'yes' })).toBeNull()
+    expect(
+      parseBrowserViewStateChangedPayload({ ...viewState, pagePointerSequence: -1 }),
+    ).toBeNull()
   })
 
   it('checks the remaining CCLink, Window, Filesystem and workspace change events', () => {
@@ -339,5 +352,30 @@ describe('preload event payload parsers', () => {
     ).toBeNull()
     expect(parseCclinkRealtimeEvent({ ...sessions, sessions: [{}] })).toBeNull()
     expect(parseCclinkRealtimeEvent({ ...sessions, sessions: [1] })).toBeNull()
+  })
+
+  it('bounds the Studio authorization explanation on remote confirmation cards', () => {
+    const tool = {
+      id: 'tool',
+      name: 'Bash',
+      state: 'pending',
+      requiresApproval: true,
+      policyReason: '删除操作需要确认',
+    }
+    const event = {
+      type: 'conversation',
+      serverId: 'server',
+      sessionId: 'session',
+      message: { type: 'agentTool', id: 'message', timestamp: 1, tool },
+    }
+    expect(parseCclinkRealtimeEvent(event)).toBe(event)
+    for (const policyReason of [true, 'x'.repeat(513)]) {
+      expect(
+        parseCclinkRealtimeEvent({
+          ...event,
+          message: { ...event.message, tool: { ...tool, policyReason } },
+        }),
+      ).toBeNull()
+    }
   })
 })

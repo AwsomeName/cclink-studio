@@ -57,6 +57,7 @@ export class PermissionManager {
   private pending: Map<string, PendingConfirmation> = new Map()
   /** 用户选择了"始终允许"的工具集合 */
   private alwaysAllowed: Set<string> = new Set()
+  private readonly modeListeners = new Set<() => void>()
 
   constructor(mainWindow: BrowserWindow) {
     this.mainWindow = mainWindow
@@ -69,6 +70,12 @@ export class PermissionManager {
     console.log(`[PermissionManager] 权限模式切换为: ${mode}`)
     if (!changed) return
     this.invalidatePendingConfirmations('权限模式已切换，等待中的确认已失效并按拒绝处理')
+    for (const listener of this.modeListeners) listener()
+  }
+
+  onModeChanged(listener: () => void): () => void {
+    this.modeListeners.add(listener)
+    return () => this.modeListeners.delete(listener)
   }
 
   /** 撤销等待中的确认：工具不执行、不重复执行；渲染进程收到事件后移除确认卡。 */
@@ -99,9 +106,13 @@ export class PermissionManager {
    * @param annotations - 工具注解（readOnlyHint / destructiveHint）
    * @returns true = 需要确认
    */
-  needsConfirmation(toolName: string, annotations: ToolAnnotations | undefined): boolean {
+  needsConfirmation(
+    toolName: string,
+    annotations: ToolAnnotations | undefined,
+    options?: { useRememberedDecision?: boolean },
+  ): boolean {
     // 已被"始终允许"的工具不需要确认
-    if (this.alwaysAllowed.has(toolName)) {
+    if (options?.useRememberedDecision !== false && this.alwaysAllowed.has(toolName)) {
       return false
     }
 
@@ -134,7 +145,16 @@ export class PermissionManager {
    * 超时 60 秒自动拒绝。
    */
   requestConfirmation(req: PermissionConfirmationInput): Promise<boolean> {
-    return new Promise((resolve) => {
+    return this.requestDecision(req).then((outcome) => outcome === 'approved')
+  }
+
+  /**
+   * Same confirmation, but tells a timeout apart from an explicit refusal, so a caller such as
+   * Owner can skip the step and keep going instead of treating it as a user denial.
+   */
+  requestDecision(req: PermissionConfirmationInput): Promise<'approved' | 'denied' | 'timeout'> {
+    return new Promise((settle) => {
+      const resolve = (approved: boolean) => settle(approved ? 'approved' : 'denied')
       const id = randomUUID()
       const request: ToolConfirmationRequest = {
         id,
@@ -152,7 +172,15 @@ export class PermissionManager {
       const timeout = setTimeout(() => {
         this.pending.delete(id)
         console.log(`[PermissionManager] 确认超时，自动拒绝: ${req.toolName}`)
-        resolve(false)
+        // Remove the card too, so a late click cannot look like it still counts.
+        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+          const event: AgentConfirmationsInvalidatedEvent = {
+            ids: [id],
+            reason: '60 秒无回应，已按拒绝处理',
+          }
+          this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
+        }
+        settle('timeout')
       }, CONFIRMATION_TIMEOUT)
 
       this.pending.set(id, { resolve, timeout, request })
@@ -251,5 +279,6 @@ export class PermissionManager {
     }
     this.pending.clear()
     this.mainWindow = null
+    this.modeListeners.clear()
   }
 }

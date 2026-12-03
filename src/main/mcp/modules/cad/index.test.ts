@@ -44,7 +44,7 @@ const planParams = {
 }
 
 describe('CadToolModule', () => {
-  it('exposes the existing diagnostics and only two editing tools', () => {
+  it('exposes the preview, STEP modifications and product shape tools', () => {
     const { module } = createModule()
 
     expect(module.tools.map((tool) => tool.name)).toEqual([
@@ -56,7 +56,26 @@ describe('CadToolModule', () => {
       'cad_clear_cache',
       'cad_plan_modification',
       'cad_modify_step',
+      'cad_create_shape',
+      'cad_revise_shape',
+      'cad_shell_shape',
+      'cad_run_script',
     ])
+  })
+
+  it('asks before running a modelling script and allows trusting it for the session', async () => {
+    const { module } = createModule()
+    expect(module.getExecutionPolicy('cad_run_script')).toMatchObject({
+      requireConfirmation: true,
+      allowAlways: true,
+    })
+    await expect(
+      module.execute(
+        'cad_run_script',
+        { brief: 'x', partName: 'p', code: 'return makeBaseBox(1, 1, 1)' },
+        { trustedWorkspace: { kind: 'local', rootPath: '/project', workspaceKey: 'k' } } as never,
+      ),
+    ).rejects.toThrow('请先确认本次建模脚本')
   })
 
   it('requires a trusted local workspace for every path operation', async () => {

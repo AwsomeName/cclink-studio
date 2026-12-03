@@ -3,6 +3,7 @@
  *
  * 提供窗口相关的 IPC channel：
  * - window:toggleFullscreen — 切换全屏
+ * - window:setFullscreen    — 设置全屏并返回之前的状态
  * - window:toggleDevtools   — 切换开发者工具
  * - window:reload           — 重新加载窗口
  * - window:focusRenderer    — 从内嵌视图把原生焦点切回工作台
@@ -28,6 +29,19 @@ export function registerWindowIpc(
   }
 
   const interceptNativeCaptureShortcut = (event: Electron.Event, input: Electron.Input): void => {
+    if (
+      input.type === 'keyDown' &&
+      !input.isAutoRepeat &&
+      (input.key === 'Escape' || input.code === 'Escape') &&
+      input.meta &&
+      !input.alt &&
+      !input.control &&
+      !input.shift &&
+      mainWindow.isFullScreen()
+    ) {
+      // Notify the workbench even when the native key equivalent bypasses DOM keydown.
+      mainWindow.webContents.send(windowIpcEvents.fullscreenExit)
+    }
     const session = shortcutCaptureSession
     if (!session || Date.now() >= session.expiresAt || input.type !== 'keyDown') {
       if (session && Date.now() >= session.expiresAt) clearShortcutCapture()
@@ -56,12 +70,55 @@ export function registerWindowIpc(
   mainWindow.on('blur', clearShortcutCapture)
   mainWindow.on('closed', clearShortcutCapture)
 
-  /** 切换全屏 */
+  const foreground = (): boolean =>
+    !mainWindow.isDestroyed() &&
+    mainWindow.isFocused() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isMinimized()
+  const notify = (): void => {
+    if (!mainWindow.isDestroyed())
+      mainWindow.webContents.send(windowIpcEvents.foregroundChanged, foreground())
+  }
+  mainWindow.on('focus', notify)
+  mainWindow.on('blur', notify)
+  mainWindow.on('minimize', notify)
+  mainWindow.on('restore', notify)
+  mainWindow.on('show', notify)
+  mainWindow.on('hide', notify)
+  registerTrustedIpcContract(windowIpc.isForeground, trustedRendererGuard, foreground)
+
+  // macOS updates isFullScreen() asynchronously. If the user reverses direction
+  // during the animation, apply the latest request when the transition completes.
+  let requestedFullscreen: boolean | null = null
+  const setFullscreen = (fullscreen: boolean) => {
+    if (mainWindow.isDestroyed()) return { success: false }
+    const transitioning = requestedFullscreen !== null
+    const previous = requestedFullscreen ?? mainWindow.isFullScreen()
+    if (previous !== fullscreen) {
+      requestedFullscreen = fullscreen
+      if (!transitioning) mainWindow.setFullScreen(fullscreen)
+    }
+    return { success: true, fullscreen, previous }
+  }
+  const finishFullscreenTransition = (actual: boolean): void => {
+    if (requestedFullscreen === null) return
+    if (requestedFullscreen === actual) requestedFullscreen = null
+    else mainWindow.setFullScreen(requestedFullscreen)
+  }
+  mainWindow.on('enter-full-screen', () => finishFullscreenTransition(true))
+  mainWindow.on('leave-full-screen', () => {
+    finishFullscreenTransition(false)
+    if (requestedFullscreen !== true) mainWindow.webContents.send(windowIpcEvents.fullscreenExit)
+  })
+
   registerTrustedIpcContract(windowIpc.toggleFullscreen, trustedRendererGuard, () => {
     if (mainWindow.isDestroyed()) return { success: false }
-    mainWindow.setFullScreen(!mainWindow.isFullScreen())
-    return { success: true, fullscreen: mainWindow.isFullScreen() }
+    return setFullscreen(!(requestedFullscreen ?? mainWindow.isFullScreen()))
   })
+
+  registerTrustedIpcContract(windowIpc.setFullscreen, trustedRendererGuard, (_event, fullscreen) =>
+    setFullscreen(fullscreen),
+  )
 
   /** 切换开发者工具 */
   registerTrustedIpcContract(windowIpc.toggleDevtools, trustedRendererGuard, () => {

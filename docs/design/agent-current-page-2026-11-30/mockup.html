@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 操作你正在看的网页 · 设计图</title>
+<style>
+  :root {
+    --bg: #141414; --panel: #1b1b1b; --line: #333; --border: #3c3c3c;
+    --text: #cccccc; --strong: #f2f2f2; --muted: #a0a0a0; --faint: #808080;
+    --blue: #3d8bfd; --blue-soft: #15283a; --blue-line: #2f5f86;
+    --yellow: #f2d59a; --yellow-bg: #3a3020; --yellow-line: #6b5a33;
+    --green: #9ad8b0; --green-bg: #1d3527; --green-line: #2c5a3c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, 'PingFang SC', system-ui, sans-serif; font-size: 14px; line-height: 1.6; }
+  main { max-width: 1100px; margin: 0 auto; padding: 36px 24px 90px; display: flex; flex-direction: column; gap: 40px; }
+  h1 { margin: 0; font-size: 26px; color: var(--strong); }
+  .lead { color: var(--muted); margin-top: 6px; font-size: 15px; }
+
+  .step { display: flex; flex-direction: column; gap: 12px; }
+  .step-head { display: flex; gap: 12px; align-items: baseline; }
+  .num { width: 30px; height: 30px; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; transform: translateY(4px); }
+  .step-head h2 { margin: 0; font-size: 18px; color: var(--strong); font-weight: 600; }
+  .step-head p { margin: 2px 0 0; color: var(--muted); }
+
+  /* 一个画面 = 左边网页 + 右边 Agent 面板 */
+  .shot { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 330px; }
+  .web { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #1e1e1e; }
+  .tabs { display: flex; height: 34px; background: #2d2d2d; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .tab { display: flex; align-items: center; gap: 6px; padding: 0 14px; color: #8f8f8f; border-right: 1px solid var(--line); white-space: nowrap; }
+  .tab.on { background: #1e1e1e; color: #fff; box-shadow: inset 0 -2px 0 #007acc; }
+  .ico { width: 16px; height: 16px; border-radius: 4px; background: #2f74c0; color: #fff; font-size: 8px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .page { flex: 1; background: #f4f6f9; color: #222; padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; position: relative; }
+  .page .t { font-size: 18px; font-weight: 700; }
+  .page .row { background: #fff; border: 1px solid #e3e6eb; border-radius: 4px; height: 36px; display: flex; align-items: center; padding: 0 12px; gap: 18px; font-size: 12.5px; color: #555; white-space: nowrap; overflow: hidden; }
+  .page .row span:nth-child(2), .page .row span:nth-child(3) { display: none; }
+  @media (min-width: 1000px) { .page .row span:nth-child(2), .page .row span:nth-child(3) { display: inline; } }
+  .page .next { position: absolute; right: 22px; bottom: 20px; width: min(220px, 70%); height: 38px; border-radius: 4px; background: var(--blue); color: #fff; display: flex; align-items: center; justify-content: center; }
+  .page .next.hit { outline: 3px solid #f5b342; outline-offset: 3px; }
+  .page .next.hit::after { content: '🖱'; position: absolute; right: 30px; bottom: -14px; font-size: 20px; }
+  .page.done { background: #eef7f0; }
+  .page .ok { background: #fff; border: 1px solid #bfe3c9; border-radius: 4px; padding: 10px 12px; color: #2a7a45; font-size: 13px; }
+
+  .agent { width: 46%; max-width: 400px; min-width: 280px; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+  .chat { flex: 1; padding: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; overflow: hidden; }
+  .me { align-self: flex-end; background: #2b2d31; border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; }
+  .ai { color: var(--text); }
+  .ask { border: 1px solid var(--yellow-line); background: var(--yellow-bg); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .ask .q { color: var(--yellow); font-weight: 600; }
+  .ask .btns { display: flex; gap: 8px; }
+  .btn { font-size: 12.5px; padding: 3px 14px; border-radius: 5px; border: 1px solid var(--border); background: #2b2b2b; color: var(--text); }
+  .btn.yes { background: #007acc; border-color: #007acc; color: #fff; }
+  .ask .small { font-size: 11.5px; color: var(--faint); }
+
+  .composer { border-top: 1px solid var(--line); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .see { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 3px 10px; border-radius: 14px; border: 1px solid var(--blue-line); background: var(--blue-soft); color: #cfe6f7; font-size: 12px; }
+  .see.go { border-color: var(--green-line); background: var(--green-bg); color: var(--green); }
+  .see .x { color: var(--faint); margin-left: 4px; }
+  .hint { font-size: 11.5px; color: var(--faint); }
+  .hint a { color: #8cc3ea; text-decoration: none; }
+  .input { border: 1px solid #007acc; border-radius: 8px; height: 46px; padding: 6px 10px; color: var(--faint); font-size: 12.5px; }
+
+  .callout { border-left: 3px solid #f5b342; padding: 2px 0 2px 12px; color: var(--strong); font-size: 13.5px; }
+  .rules { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .rule { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; background: #1e1e1e; display: flex; flex-direction: column; gap: 8px; }
+  .rule h3 { margin: 0; font-size: 15px; color: var(--strong); }
+  .rule p { margin: 0; color: var(--muted); font-size: 13px; }
+  .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .vs .rule.bad { border-color: #6b3434; }
+  .vs .rule.good { border-color: var(--green-line); }
+  .vs ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>让 Agent 操作你正在看的网页</h1>
+  <p class="lead">一句话：<b style="color:#f2f2f2">Agent 默认看你眼前这一页；只看不问你，要动手先问你一次。</b></p>
+</header>
+
+<!-- ============ 今天 vs 改完 ============ -->
+<div class="vs">
+  <div class="rule bad">
+    <h3>今天：你说“帮我点下一步”</h3>
+    <ul>
+      <li>Agent 能截图看到嘉立创这一页</li>
+      <li>但点不了，报错让你先去“保存账号”</li>
+      <li>或者它新开一个空白页面，你的登录没了</li>
+      <li>有时它还会去操作另一个你早忘了的旧页面</li>
+    </ul>
+  </div>
+  <div class="rule good">
+    <h3>改完：你说“帮我点下一步”</h3>
+    <ul>
+      <li>Agent 问一句“可以在这页上点吗？”</li>
+      <li>你点“可以”，它就在这一页点下一步</li>
+      <li>不新开页面，登录还在，不用保存账号</li>
+      <li>它只会动你眼前这一页</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ============ 第 1 步 ============ -->
+<section class="step">
+  <div class="step-head"><span class="num">1</span><div><h2>你打开嘉立创，Agent 面板自动显示“Agent 看的是这一页”</h2><p>输入框上方多了一个蓝色小标签，写着页面名字。不想让它看，点 × 去掉。</p></div></div>
+  <div class="shot">
+    <div class="web">
+      <div class="tabs"><div class="tab">需求.md</div><div class="tab on"><span class="ico">JLC</span>SMT贴片下单</div><div class="tab"><span class="ico">JLC</span>嘉立创-下单成功</div></div>
+      <div class="page">
+        <div class="t">SMT在线下单</div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>10CM*10CM</span><span style="color:#3d8bfd">选择此单 ✓</span></div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>3CM*1…</span><span style="color:#d08a2a">嘉立创匹配中…</span></div>
+        <div class="next">下一步</div>
+      </div>
+    </div>
+    <div class="agent">
+      <div class="chat"><div class="ai" style="color:#808080">（新对话）</div></div>
+      <div class="composer">
+        <div class="callout" style="font-size:12px;border-color:#3d8bfd;color:#cfe6f7">👇 新增的就是这个标签</div>
+        <span class="see">👁 Agent 看的是：SMT贴片下单<span class="x">×</span></span>
+        <div class="input">问点什么…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 第 2 步 ============ -->
+<section class="step">
+  <div class="step-head"><span class="num">2</span><div><h2>你问问题，Agent 直接看这一页回答，不打扰你</h2><p>只是“看”，不会改动网页，所以不需要你同意。</p></div></div>
+  <div class="shot">
+    <div class="web">
+      <div class="tabs"><div class="tab">需求.md</div><div class="tab on"><span class="ico">JLC</span>SMT贴片下单</div><div class="tab"><span class="ico">JLC</span>嘉立创-下单成功</div></div>
+      <div class="page">
+        <div class="t">SMT在线下单</div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>10CM*10CM</span><span style="color:#3d8bfd">选择此单 ✓</span></div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>3CM*1…</span><span style="color:#d08a2a">嘉立创匹配中…</span></div>
+        <div class="next">下一步</div>
+      </div>
+    </div>
+    <div class="agent">
+      <div class="chat">
+        <div class="me">现在是匹配中吗？我该点什么？</div>
+        <div class="ai">第一行订单已选中；第二行还在“嘉立创匹配中”。现在可以点右下角的“下一步”。</div>
+      </div>
+      <div class="composer">
+        <span class="see">👁 Agent 看的是：SMT贴片下单<span class="x">×</span></span>
+        <div class="input">问点什么…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 第 3 步 ============ -->
+<section class="step">
+  <div class="step-head"><span class="num">3</span><div><h2>你让它动手，它先问你一句</h2><p>因为这是你登录过的页面，Agent 要点击、输入之前先征得你同意。</p></div></div>
+  <div class="shot">
+    <div class="web">
+      <div class="tabs"><div class="tab">需求.md</div><div class="tab on"><span class="ico">JLC</span>SMT贴片下单</div><div class="tab"><span class="ico">JLC</span>嘉立创-下单成功</div></div>
+      <div class="page">
+        <div class="t">SMT在线下单</div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>10CM*10CM</span><span style="color:#3d8bfd">选择此单 ✓</span></div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>3CM*1…</span><span style="color:#d08a2a">嘉立创匹配中…</span></div>
+        <div class="next">下一步</div>
+      </div>
+    </div>
+    <div class="agent">
+      <div class="chat">
+        <div class="me">帮我点下一步</div>
+        <div class="ask">
+          <div class="q">可以在你登录的「嘉立创」页面上点击「下一步」吗？</div>
+          <div class="btns"><span class="btn yes">可以</span><span class="btn">不行</span></div>
+          <div class="small">同意后，这一轮对话里在嘉立创上的操作不再重复问。付款、验证码这类仍会停下交给你。</div>
+        </div>
+      </div>
+      <div class="composer">
+        <span class="see">👁 Agent 看的是：SMT贴片下单<span class="x">×</span></span>
+        <div class="input">问点什么…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 第 4 步 ============ -->
+<section class="step">
+  <div class="step-head"><span class="num">4</span><div><h2>你点“可以”，它在这一页完成点击</h2><p>还是原来那个页面，登录还在。标签变绿，表示这一轮它可以动手；这一轮结束后自动变回只看。</p></div></div>
+  <div class="shot">
+    <div class="web">
+      <div class="tabs"><div class="tab">需求.md</div><div class="tab on"><span class="ico">JLC</span>SMT贴片下单</div><div class="tab"><span class="ico">JLC</span>嘉立创-下单成功</div></div>
+      <div class="page">
+        <div class="t">SMT在线下单</div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>10CM*10CM</span><span style="color:#3d8bfd">选择此单 ✓</span></div>
+        <div class="row"><span>Y1</span><span>我方已确认</span><span>5片</span><span>3CM*1…</span><span style="color:#d08a2a">嘉立创匹配中…</span></div>
+        <div class="next hit">下一步</div>
+      </div>
+    </div>
+    <div class="agent">
+      <div class="chat">
+        <div class="me">帮我点下一步</div>
+        <div class="ai" style="font-size:12px;color:#808080">✓ 你已同意在嘉立创上操作</div>
+        <div class="ai">已点击“下一步”，页面进入了“确认贴片信息”。需要我继续核对 BOM 吗？</div>
+      </div>
+      <div class="composer">
+        <span class="see go">✋ 这一轮可以操作：SMT贴片下单<span class="x">×</span></span>
+        <div class="input">问点什么…</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 两条保护 ============ -->
+<section class="step">
+  <div class="step-head"><span class="num" style="background:#555">+</span><div><h2>另外两件事，保证它不会动错页面</h2></div></div>
+  <div class="rules">
+    <div class="rule">
+      <h3>你切到别的页面，Agent 不跟着跑</h3>
+      <p>标签下方提示一行，你点了才换：</p>
+      <div style="display:flex;flex-direction:column;gap:6px;background:#1b1b1b;border:1px solid #333;border-radius:8px;padding:10px 12px">
+        <span class="see">👁 Agent 看的是：SMT贴片下单<span class="x">×</span></span>
+        <span class="hint">你现在看的是“嘉立创-下单成功”，<a href="#">让 Agent 改看这一页</a></span>
+      </div>
+    </div>
+    <div class="rule">
+      <h3>页面关了，Agent 不会去动别的页面</h3>
+      <p>标签变灰；Agent 会告诉你“它在看的页面已经关了”，而不是随便找另一个页面继续操作。</p>
+      <div style="background:#1b1b1b;border:1px solid #333;border-radius:8px;padding:10px 12px">
+        <span class="see" style="border-color:#3c3c3c;background:#222;color:#808080"><s>SMT贴片下单</s> · 已关闭<span class="x">×</span></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="step">
+  <div class="step-head"><span class="num" style="background:#555">?</span><div><h2>需要你决定的只有两件事</h2></div></div>
+  <div class="rules">
+    <div class="rule"><h3>A. 打开 Agent 面板时，默认就显示“Agent 看的是这一页”吗？</h3><p>推荐：是。你不想要就点 ×。</p></div>
+    <div class="rule"><h3>B. 同意一次，管多久？</h3><p>推荐：管这一轮对话、这一个网站。下一轮再动手会重新问一次。</p></div>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

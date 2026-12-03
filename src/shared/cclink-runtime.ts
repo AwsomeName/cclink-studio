@@ -35,7 +35,11 @@ export type CclinkRemoteMessage =
         output?: string
         error?: string
         requiresApproval?: boolean
+        /** 当前 requestId 的审批已获匹配回执或被远端明确撤销；缺省不代表已处理。 */
+        approvalResolved?: boolean
         approvalReason?: string
+        /** Studio broker's reason; separate from the remote Runtime's explanation. */
+        policyReason?: string
         expiresAt?: number
         requestId?: string
       }
@@ -54,6 +58,8 @@ export type CclinkRemoteMessage =
         options?: Array<{ label: string; description?: string }>
       }>
       answered?: boolean
+      status?: 'expired' | 'resolved' | 'cancelled' | 'ended'
+      resolution?: 'original_turn' | 'new_turn'
     }
   | { type: 'system'; id: string; content: string; timestamp: number; remoteError?: RemoteError }
 
@@ -119,7 +125,23 @@ export interface CclinkSessionSyncResponseMessage extends CclinkRuntimeEnvelope<
     updated_at?: number
     message_count?: number
     context_usage?: number
+    active_turn?: { request_id: string; status?: string } | null
   }>
+}
+
+export interface CclinkCancelGenerationMessage extends CclinkRuntimeEnvelope<'cancel_generation'> {
+  session_id: string
+  target_request_id: string
+}
+
+export interface CclinkCancelGenerationAckMessage extends CclinkRuntimeEnvelope<'cancel_generation_ack'> {
+  session_id: string
+  target_request_id: string
+  status: string
+}
+
+export interface CclinkSessionDeleteMessage extends CclinkRuntimeEnvelope<'session_delete'> {
+  session_id: string
 }
 
 export interface CclinkUserTextMessage extends CclinkRuntimeEnvelope<'user_text'> {
@@ -179,6 +201,10 @@ export interface CclinkAgentToolMessage extends CclinkRuntimeEnvelope<'agent_too
   requires_approval?: boolean
   approval_reason?: string
   expires_at?: number
+  tool_kind?: string
+  requires_explicit_approval?: boolean
+  risk_level?: string
+  payload_truncated?: boolean
 }
 
 export interface CclinkToolApprovalResponseMessage extends CclinkRuntimeEnvelope<'tool_approval_response'> {
@@ -186,7 +212,7 @@ export interface CclinkToolApprovalResponseMessage extends CclinkRuntimeEnvelope
   session_id: string
   tool_use_id: string
   approved: boolean
-  explicit_user_decision: true
+  explicit_user_decision: boolean
 }
 
 export interface CclinkToolApprovalAckMessage extends CclinkRuntimeEnvelope<'tool_approval_ack'> {
@@ -218,11 +244,23 @@ export interface CclinkQuestionAnswerMessage extends CclinkRuntimeEnvelope<'ques
   answers: Record<string, string>
 }
 
+export interface CclinkQuestionStatusMessage extends CclinkRuntimeEnvelope<'question_status'> {
+  session_id: string
+  request_id: string
+  tool_use_id: string
+  status: 'expired' | 'resolved' | 'cancelled' | 'ended'
+  reason_code?: string
+  resolution?: 'none' | 'original_turn' | 'new_turn'
+  new_turn_request_id?: string
+}
+
 export interface CclinkQuestionAnswerAckMessage extends CclinkRuntimeEnvelope<'question_answer_ack'> {
   request_id: string
   session_id: string
   tool_use_id: string
-  status: 'accepted'
+  status: 'accepted' | 'accepted_as_new_turn'
+  resolution?: 'original_turn' | 'new_turn'
+  new_turn_request_id?: string
 }
 
 export interface CclinkPermissionRequestMessage extends CclinkRuntimeEnvelope<'permission_request'> {
@@ -475,6 +513,9 @@ export type CclinkRuntimeMessage =
   | CclinkSessionResponseMessage
   | CclinkSessionSyncResponseMessage
   | CclinkUserTextMessage
+  | CclinkCancelGenerationMessage
+  | CclinkCancelGenerationAckMessage
+  | CclinkSessionDeleteMessage
   | CclinkStreamStartMessage
   | CclinkStreamChunkMessage
   | CclinkStreamEndMessage
@@ -484,6 +525,7 @@ export type CclinkRuntimeMessage =
   | CclinkToolApprovalResponseMessage
   | CclinkToolApprovalAckMessage
   | CclinkUserQuestionMessage
+  | CclinkQuestionStatusMessage
   | CclinkQuestionAnswerMessage
   | CclinkQuestionAnswerAckMessage
   | CclinkPermissionRequestMessage

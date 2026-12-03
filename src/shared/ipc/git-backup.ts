@@ -7,6 +7,8 @@ export type GitBackupErrorCode =
   | 'AUTHENTICATION_FAILED'
   | 'ENCRYPTION_UNAVAILABLE'
   | 'REMOTE_CONFLICT'
+  | 'INVALID_REPOSITORY'
+  | 'REPOSITORY_NOT_PRIVATE'
   | 'SENSITIVE_FILES'
   | 'NETWORK_ERROR'
   | 'BACKUP_IN_PROGRESS'
@@ -60,6 +62,31 @@ export interface GitBackupRunResult {
   sensitiveFiles?: string[]
 }
 
+export interface GitBackupCreateRepositoryResult {
+  success: boolean
+  cloneUrl?: string
+  fullName?: string
+  error?: string
+  errorCode?: GitBackupErrorCode
+}
+
+/** A private repository under the saved GitHub account (project download list). */
+export interface GitHubPrivateRepositorySummary {
+  fullName: string
+  name: string
+  cloneUrl: string
+  updatedAt: string | null
+  description: string | null
+}
+
+export interface GitBackupListRepositoriesResult {
+  success: boolean
+  repositories?: GitHubPrivateRepositorySummary[]
+  username?: string
+  error?: string
+  errorCode?: GitBackupErrorCode
+}
+
 export interface GitBackupOperationResult {
   success: boolean
   message?: string
@@ -75,6 +102,10 @@ export interface GitBackupApiContract {
   testAccount(input?: GitBackupTestAccountInput): Promise<GitBackupOperationResult>
   getProjectStatus(workspacePath: string): Promise<GitBackupProjectStatus>
   backup(input: GitBackupRunInput): Promise<GitBackupRunResult>
+  /** Creates (or reuses a writable) private GitHub repository with the saved account. */
+  createPrivateRepository(name: string): Promise<GitBackupCreateRepositoryResult>
+  /** Private repositories the saved account can write to, newest first (at most 100). */
+  listPrivateRepositories(): Promise<GitBackupListRepositoriesResult>
 }
 
 export const gitBackupIpc = {
@@ -91,5 +122,11 @@ export const gitBackupIpc = {
     'gitBackup:getProjectStatus',
   ),
   backup: defineIpcCall<[input: GitBackupRunInput], GitBackupRunResult>('gitBackup:backup'),
+  createPrivateRepository: defineIpcCall<[name: string], GitBackupCreateRepositoryResult>(
+    'gitBackup:createPrivateRepository',
+  ),
+  listPrivateRepositories: defineIpcCall<[], GitBackupListRepositoriesResult>(
+    'gitBackup:listPrivateRepositories',
+  ),
 } as const
 import { defineIpcCall } from './contract'

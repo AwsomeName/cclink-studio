@@ -62,6 +62,9 @@ export const CCLINK_PROTOCOL_VERSION = 2
 export const CCLINK_MIN_PROTOCOL_VERSION = 2
 
 export type CclinkMessageType =
+  | 'cancel_generation'
+  | 'cancel_generation_ack'
+  | 'session_delete'
   | 'user_text'
   | 'stream_start'
   | 'stream_chunk'
@@ -72,6 +75,7 @@ export type CclinkMessageType =
   | 'tool_approval_response'
   | 'tool_approval_ack'
   | 'user_question'
+  | 'question_status'
   | 'question_answer'
   | 'question_answer_ack'
   | 'permission_request'
@@ -183,6 +187,8 @@ export interface CclinkCapabilityProbeResponseMessage extends CclinkEnvelope {
   }
   capability_map?: Record<string, boolean>
   capability_list?: string[]
+  terminal_workspace_pty_status?: string
+  terminal_workspace_pty_reason?: string
   runtime?: string
   runtime_probe?: {
     version?: number
@@ -253,6 +259,9 @@ export type CclinkProtocolMessage =
   | CclinkRuntimeMessage
 
 const MESSAGE_TYPES = new Set<CclinkMessageType>([
+  'cancel_generation',
+  'cancel_generation_ack',
+  'session_delete',
   'user_text',
   'stream_start',
   'stream_chunk',
@@ -263,6 +272,7 @@ const MESSAGE_TYPES = new Set<CclinkMessageType>([
   'tool_approval_response',
   'tool_approval_ack',
   'user_question',
+  'question_status',
   'question_answer',
   'question_answer_ack',
   'permission_request',

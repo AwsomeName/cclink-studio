@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   imageMimeTypeForExtension,
   isImageFileExtension,
@@ -21,8 +21,7 @@ import type {
   MediaProjectFailure,
 } from '../../shared/media-production/media-project-types'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
-
-const MEDIA_PROJECT_DIRECTORY = join('.cclink-studio', 'media-projects')
+import { MediaProjectLocator } from './media-project-location'
 const MAX_ASSET_BYTES = 500 * 1024 * 1024
 
 export class MediaAssetService {
@@ -31,7 +30,11 @@ export class MediaAssetService {
   constructor(
     private readonly workspaceStateService: WorkspaceStateService,
     private readonly now: () => number = Date.now,
+    readonly locator: MediaProjectLocator = new MediaProjectLocator(),
   ) {}
+
+  /** The project root an asset directory belongs to, for workspace-relative manifest paths. */
+  private readonly roots = new Map<string, { workspace: string; relative: boolean }>()
 
   async importAsset(input: ImportMediaProjectAssetInput): Promise<MediaProjectAssetImportResult> {
     return this.enqueue(async () => {
@@ -247,15 +250,18 @@ export class MediaAssetService {
       throw new Error('当前工作空间不可写')
     }
     const workspaceRealPath = await realpath(resolved.workspacePath)
-    const projectDirectory = join(workspaceRealPath, MEDIA_PROJECT_DIRECTORY, projectId)
-    const projectFile = await stat(join(projectDirectory, 'project.json')).catch(() => null)
-    if (!projectFile?.isFile()) throw new Error('宣发视频工程不存在')
-    const directory = join(projectDirectory, 'assets')
-    await mkdir(directory, { recursive: true })
-    const directoryRealPath = await realpath(directory)
+    const location =
+      (await this.locator.locate(resolved.workspacePath, projectId)) ??
+      (resolved.workspacePath === workspaceRealPath
+        ? null
+        : await this.locator.locate(workspaceRealPath, projectId))
+    if (!location) throw new Error('视频工程不存在')
+    await mkdir(location.assetsDirectory, { recursive: true })
+    const directoryRealPath = await realpath(location.assetsDirectory)
     if (!isPathWithin(directoryRealPath, workspaceRealPath)) {
       throw new Error('工程素材目录越过工作空间边界，已拒绝写入')
     }
+    this.roots.set(directoryRealPath, { workspace: workspaceRealPath, relative: !location.legacy })
     return directoryRealPath
   }
 
@@ -271,7 +277,13 @@ export class MediaAssetService {
     try {
       const value = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf-8'))
       if (!Array.isArray(value)) throw new Error('素材 manifest 不是数组')
-      return value.map((asset, index) => parseMediaProjectAsset(asset, index))
+      const root = this.roots.get(directory)
+      return value.map((asset, index) => {
+        const parsed = parseMediaProjectAsset(asset, index)
+        return root?.relative && !isAbsolute(parsed.path)
+          ? { ...parsed, path: resolve(root.workspace, ...parsed.path.split('/')) }
+          : parsed
+      })
     } catch (error) {
       if (isMissingFileError(error)) return []
       throw error
@@ -282,7 +294,13 @@ export class MediaAssetService {
     const manifest = await this.readManifest(directory)
     const path = join(directory, 'manifest.json')
     const temporaryPath = `${path}.${process.pid}.tmp`
-    await writeFile(temporaryPath, `${JSON.stringify([...manifest, asset], null, 2)}\n`, 'utf-8')
+    const root = this.roots.get(directory)
+    const stored = [...manifest, asset].map((item) =>
+      root?.relative
+        ? { ...item, path: relative(root.workspace, item.path).split(sep).join('/') }
+        : item,
+    )
+    await writeFile(temporaryPath, `${JSON.stringify(stored, null, 2)}\n`, 'utf-8')
     await rename(temporaryPath, path)
   }
 }

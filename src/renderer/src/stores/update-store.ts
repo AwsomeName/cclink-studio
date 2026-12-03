@@ -22,8 +22,7 @@ interface UpdateState {
   manualInstallerError: string | null
   installPreparation: UpdateInstallPreparation | null
   installBusy: boolean
-  prepareInstall: () => Promise<void>
-  confirmInstall: () => Promise<void>
+  installAndRestart: () => Promise<void>
   setSnapshot: (snapshot: UpdateSnapshot) => void
   openPanel: () => void
   closePanel: () => void
@@ -64,23 +63,38 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
         if (hadConfirmation) void window.cclinkStudio.update.defer().catch(() => undefined)
       }
     },
-    prepareInstall: async () => {
-      if (get().installBusy) return
-      set({ installBusy: true, installPreparation: null, manualInstallerError: null })
+    installAndRestart: async () => {
+      const { snapshot, installBusy, manualInstallerBusy, installPreparation } = get()
+      if (
+        snapshot.phase !== 'readyToInstall' ||
+        !snapshot.canInstallAutomatically ||
+        installBusy ||
+        manualInstallerBusy
+      )
+        return
+      set({
+        panelOpen: true,
+        installBusy: true,
+        installPreparation: null,
+        manualInstallerError: null,
+      })
       try {
-        const preparation = await window.cclinkStudio.update.prepareInstall()
-        set({ snapshot: preparation.snapshot, installPreparation: preparation })
-      } catch {
-        set({ manualInstallerError: '无法确认安装条件，请稍后重试' })
-      } finally {
-        set({ installBusy: false })
-      }
-    },
-    confirmInstall: async () => {
-      const token = get().installPreparation?.confirmationToken
-      if (!token || get().installBusy) return
-      set({ installBusy: true, installPreparation: null, manualInstallerError: null })
-      try {
+        let token =
+          installPreparation?.snapshot.operationId === snapshot.operationId
+            ? installPreparation?.confirmationToken
+            : null
+        if (!token) {
+          const preparation = await window.cclinkStudio.update.prepareInstall()
+          if (!preparation.ok || preparation.impacts.length > 0) {
+            set({ snapshot: preparation.snapshot, installPreparation: preparation })
+            return
+          }
+          token = preparation.confirmationToken
+        }
+        if (!token) {
+          set({ manualInstallerError: '安装检查未获得确认，请重试' })
+          return
+        }
         const result = await window.cclinkStudio.update.installAndRestart({
           confirmationToken: token,
         })

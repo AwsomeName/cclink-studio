@@ -32,6 +32,9 @@ export function PromotionalVideoSidebar({
   const [platform, setPlatform] = useState<MediaProjectPlatform>('douyin')
   const [aspectRatio, setAspectRatio] = useState<MediaAspectRatio>('9:16')
   const [targetDurationSeconds, setTargetDurationSeconds] = useState(30)
+  /** Workspace-relative folder; empty means 稿件旁的 `视频/<标题>/`. */
+  const [folder, setFolder] = useState('')
+  const [moving, setMoving] = useState<string | null>(null)
   const tabs = useTabStore((state) => state.tabs)
   const activeTabId = useTabStore((state) => state.activeTabId)
   const openTab = useTabStore((state) => state.openTab)
@@ -84,6 +87,46 @@ export function PromotionalVideoSidebar({
     return selected.canceled ? null : (selected.filePaths[0] ?? null)
   }
 
+  const root = workspacePath.replace(/\/+$/, '')
+  const chooseFolder = async (): Promise<void> => {
+    const selected = await window.cclinkStudio.dialog.showOpenDialog({
+      title: '选择视频工程的保存位置（项目里的文件夹）',
+      defaultPath: folder ? `${root}/${folder}` : root,
+      selectDirectory: true,
+    })
+    const path = selected.canceled ? null : selected.filePaths[0]
+    if (!path) return
+    if (path !== root && !path.startsWith(`${root}/`)) {
+      showToast('只能选当前项目里的文件夹', 'error')
+      return
+    }
+    setFolder(path.slice(root.length + 1))
+  }
+
+  const moveProject = async (project: MediaProjectSummary): Promise<void> => {
+    if (
+      !window.confirm(
+        `把「${project.title}」移到稿件旁的「视频/${project.title}」文件夹？\n移动后它出现在文件树里、可以进 Git；原隐藏工程保留为 project.json.moved，不会删除。`,
+      )
+    )
+      return
+    setMoving(project.id)
+    try {
+      const result = await window.cclinkStudio.mediaProjects.moveToWorkspace({
+        workspacePath,
+        projectId: project.id,
+      })
+      if (!result.success) {
+        showToast(result.error.message, 'error')
+        return
+      }
+      showToast(`已移到 ${result.location?.relativeDirectory ?? '项目目录'}`, 'success')
+      void refresh()
+    } finally {
+      setMoving(null)
+    }
+  }
+
   const createProject = async (): Promise<void> => {
     const sourcePath = await chooseSource()
     if (!sourcePath) return
@@ -95,6 +138,7 @@ export function PromotionalVideoSidebar({
         platform,
         aspectRatio,
         targetDurationSeconds,
+        ...(folder.trim() ? { folder: folder.trim() } : {}),
       })
       if (!result.success) {
         setError(result.error.message)
@@ -102,8 +146,12 @@ export function PromotionalVideoSidebar({
         return
       }
       setError(null)
+      setFolder('')
       openProject({ id: result.project.id, title: result.project.title })
-      showToast('视频工程已创建，从口播稿开始；后三步暂为页面骨架', 'success')
+      showToast(
+        `视频工程已创建在 ${result.location?.relativeDirectory ?? '项目目录'}，从口播稿开始`,
+        'success',
+      )
     } finally {
       setCreating(false)
     }
@@ -158,6 +206,20 @@ export function PromotionalVideoSidebar({
                 <option value={60}>60 秒</option>
               </select>
             </label>
+            <label className="promotional-video-folder">
+              保存到
+              <span>
+                <input
+                  aria-label="保存到"
+                  value={folder}
+                  placeholder="稿件旁的 视频/<标题>/"
+                  onChange={(event) => setFolder(event.target.value)}
+                />
+                <button type="button" onClick={() => void chooseFolder()}>
+                  选择…
+                </button>
+              </span>
+            </label>
           </div>
           <button
             className="project-panel-quick-action promotional-video-create-button"
@@ -181,23 +243,40 @@ export function PromotionalVideoSidebar({
           ) : (
             <div className="promotional-video-project-list">
               {projects.map((project) => (
-                <button
-                  className="project-panel-row project-panel-row-compact"
-                  type="button"
-                  key={project.id}
-                  onClick={() => openProject(project)}
-                >
-                  <span className="promotional-video-project-icon">🎬</span>
-                  <span className="project-panel-row-main">
-                    <span className="project-panel-row-title">{project.title}</span>
-                    <span className="project-panel-row-meta">
-                      {project.aspectRatio} · {project.targetDurationSeconds}s ·{' '}
-                      {project.narrationSegmentCount === undefined
-                        ? `${project.sceneCount} 个旧版场景`
-                        : `${project.narrationSegmentCount} 段口播`}
+                <div className="promotional-video-project-item" key={project.id}>
+                  <button
+                    className="project-panel-row project-panel-row-compact"
+                    type="button"
+                    title={project.location?.relativeDirectory}
+                    onClick={() => openProject(project)}
+                  >
+                    <span className="promotional-video-project-icon">🎬</span>
+                    <span className="project-panel-row-main">
+                      <span className="project-panel-row-title">{project.title}</span>
+                      <span className="project-panel-row-meta">
+                        {project.aspectRatio} · {project.targetDurationSeconds}s ·{' '}
+                        {project.narrationSegmentCount === undefined
+                          ? `${project.sceneCount} 个旧版场景`
+                          : `${project.narrationSegmentCount} 段口播`}
+                        {project.location && !project.location.legacy
+                          ? ` · ${project.location.relativeDirectory}`
+                          : ''}
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                  {project.location?.legacy && (
+                    <div className="promotional-video-legacy" role="note">
+                      <span>在隐藏目录，不在文件树里，也不进 Git</span>
+                      <button
+                        type="button"
+                        disabled={moving !== null}
+                        onClick={() => void moveProject(project)}
+                      >
+                        {moving === project.id ? '移动中…' : '移到项目目录…'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}

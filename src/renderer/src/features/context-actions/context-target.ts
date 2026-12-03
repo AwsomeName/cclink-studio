@@ -1,4 +1,5 @@
 import type { MarkdownSourceRange } from '../markdown/markdown-codec'
+import type { MarkdownTableTarget } from '../markdown/markdown-table-ops'
 
 export type ContextTarget =
   | {
@@ -20,6 +21,10 @@ export type ContextTarget =
       kind: 'project'
       workspaceKey: string
       path: string
+    }
+  | {
+      kind: 'remote-workspace'
+      workspaceKey: string
     }
   | {
       kind: 'activity'
@@ -58,6 +63,7 @@ export type ContextTarget =
       workspaceKey: string | null
       conversationId: string
       messageId: string
+      codeBlock?: { contentIndex: number; line: number }
     }
   | {
       kind: 'editor'
@@ -69,6 +75,8 @@ export type ContextTarget =
       dirty: boolean
       linkUrl?: string | null
       imageSrc?: string | null
+      /** Set when the menu opened inside a Markdown table (cell, row/column grip or range). */
+      table?: MarkdownTableTarget | null
     }
   | {
       kind: 'terminal'
@@ -150,6 +158,7 @@ export const CONTEXT_TARGET_KINDS = [
   'file',
   'tab',
   'project',
+  'remote-workspace',
   'activity',
   'sidebar',
   'status-item',
@@ -188,7 +197,7 @@ export function targetMatchesWorkspace(
   target: ContextTarget,
   workspaceKey: string | null,
 ): boolean {
-  if (target.kind === 'project') return true
+  if (target.kind === 'project' || target.kind === 'remote-workspace') return true
   if (!('workspaceKey' in target)) return true
   return target.workspaceKey === workspaceKey
 }

@@ -1,3 +1,4 @@
+import { ConversationTitleEditor } from '../../features/agent-conversations/conversation-title-editor'
 import {
   useCallback,
   useEffect,
@@ -17,7 +18,7 @@ import type { AgentMessage } from '../../types'
 import type { AgentContextChip } from '../../features/agent-conversations/view-model'
 import type {
   AgentResourceCandidate,
-  AgentSkillCandidate,
+  AgentSlashCandidate,
 } from '../../features/agent-conversations/view-model'
 import type { AgentMountedResource } from '../../types'
 import type { AgentSkillRef } from '@shared/agent-role'
@@ -25,9 +26,11 @@ import type { AgentSkillSummary } from '@shared/agent-skill'
 import { ConversationMessageRenderer } from '../common/ConversationMessageRenderer'
 import {
   IconCheck,
+  IconChevronDown,
   IconCircle,
   IconClipboard,
   IconError,
+  IconPencil,
   IconPlus,
   IconRobot,
   IconSend,
@@ -38,7 +41,7 @@ import {
 import { AgentContextBar } from '../../features/agent-conversations/agent-context-bar'
 import {
   ResourceCandidateMenu,
-  SkillCandidateMenu,
+  SlashCandidateMenu,
 } from '../../features/agent-conversations/context-candidate-menu'
 import { MountedResourceBar } from '../../features/agent-conversations/mounted-resource-bar'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
@@ -50,6 +53,12 @@ import {
 } from '../../features/agent-composer/AgentComposerToolbar'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
 import { AGENT_IMAGE_ACCEPT } from '../../features/agent-conversations/image-attachments'
+import { AgentPermissionModeMenu } from '../../features/agent-composer/agent-permission-mode-menu'
+import type { PermissionMode } from '../../types'
+import {
+  QueuedMessageList,
+  type QueuedMessageListModel,
+} from '../../features/agent-conversations/queued-message-list'
 
 export type AgentPanelVariant = 'center' | 'side'
 export type AgentPanelRuntime = 'local' | 'remote'
@@ -62,6 +71,7 @@ export interface AgentPanelCapability {
 }
 
 export interface AgentPanelHeaderModel {
+  editTitle?: { id: string; annotation?: string; save: (title: string, note: string) => void }
   title: string
   runtimeLabel: string
   status: {
@@ -80,6 +90,8 @@ export interface AgentPanelNoticeModel {
   tone: 'info' | 'warning' | 'error'
   title: string
   detail?: string
+  diagnostic?: string
+  actions?: AgentPanelActivityAction[]
 }
 
 export interface AgentPanelActivityAction {
@@ -124,8 +136,12 @@ export interface AgentPanelQuestionModel {
   id: string
   title: string
   answered?: boolean
+  status?: 'expired' | 'resolved' | 'cancelled' | 'ended'
+  resolution?: 'original_turn' | 'new_turn'
   submitting?: boolean
   error?: string | null
+  replyText?: string
+  onReplyInComposer?(): void
   questions: Array<{
     id: string
     header?: string
@@ -164,10 +180,10 @@ export interface AgentPanelComposerEnhancements {
   }
   skillCandidates?: {
     open: boolean
-    items: AgentSkillCandidate[]
+    items: AgentSlashCandidate[]
     selectedIndex: number
     onActiveIndexChange(index: number): void
-    onPick(item: AgentSkillCandidate): void
+    onPick(item: AgentSlashCandidate): void
     onRequestClose(): void
   }
   mountedResources?: {
@@ -183,10 +199,17 @@ export interface AgentPanelComposerEnhancements {
   images?: {
     items: AgentImageAttachment[]
     onRemove(id: string): void
+    onApprove?: (image: AgentImageAttachment) => void
+    preparation?: { busy: boolean; error?: string; cancel(): void }
   }
 }
 
 export interface AgentPanelComposerModel {
+  commandTarget?: { conversationId: string; runId: string | null; workspaceKey: string | null }
+  queue?: QueuedMessageListModel
+  allowQueueWhileRunning?: boolean
+  submitLabel?: string
+  hint?: string
   value: string
   placeholder: string
   canSubmit: boolean
@@ -199,6 +222,13 @@ export interface AgentPanelComposerModel {
   onStop?(): void | Promise<void>
   stopLabel?: string
   stopCapability: AgentPanelCapability
+  followUps?: Array<{
+    id: string
+    label: string
+    description: string
+    capability: AgentPanelCapability
+    onExecute(): void | Promise<void>
+  }>
   uploadProgress?: { label: string; percent: number }
   onKeyDownBeforeSubmit?(event: KeyboardEvent<HTMLTextAreaElement>): boolean
   onPaste?: ClipboardEventHandler<HTMLTextAreaElement>
@@ -213,6 +243,8 @@ export interface AgentPanelComposerModel {
     | {
         kind: 'remote'
         runtimeLabel: string
+        permissionMode?: PermissionMode
+        onPermissionModeChange?(mode: PermissionMode): void
         onAddImages?: (files: File[]) => void
         capabilities: {
           addContext: AgentPanelCapability
@@ -292,20 +324,6 @@ const MIN_COMPOSER_HEIGHT = 118
 const MAX_COMPOSER_HEIGHT = 520
 const MIN_MESSAGES_HEIGHT = 180
 
-function composerHeightStorageKey(variant: AgentPanelVariant): string {
-  return `cclink-studio-agent-composer-height-${variant}`
-}
-
-function loadComposerHeight(variant: AgentPanelVariant): number | null {
-  try {
-    const value = Number(localStorage.getItem(composerHeightStorageKey(variant)))
-    if (!Number.isFinite(value) || value < MIN_COMPOSER_HEIGHT) return null
-    return Math.min(value, MAX_COMPOSER_HEIGHT)
-  } catch {
-    return null
-  }
-}
-
 export function AgentPanelView({ model }: { model: AgentPanelViewModel }): ReactElement {
   const mainRef = useRef<HTMLDivElement>(null)
   const timelineRevision = model.timeline
@@ -313,26 +331,32 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
       item.kind === 'message'
         ? agentPanelMessageRevision(item.message)
         : item.kind === 'question'
-          ? `${item.id}:${item.question.title}:${item.question.questions.map((question) => question.question).join(',')}:${item.question.submitting ? 'submitting' : ''}`
+          ? `${item.id}:${item.question.title}:${item.question.questions.map((question) => question.question).join(',')}:${item.question.submitting ? 'submitting' : ''}:${item.question.answered}:${item.question.status}:${item.question.resolution}:${item.question.error ?? ''}`
           : `${item.id}:${item.label}:${item.detail ?? ''}`,
     )
     .concat(model.permissions.map((permission) => permission.id))
     .join('|')
+  const compact = model.variant === 'side' && model.runtime === 'local'
   const conversationScroll = useConversationScroll(model.timelineKey, timelineRevision)
 
   return (
     <div
-      className={`agent-panel agent-panel-${model.variant}`}
+      className={`agent-panel agent-panel-${model.variant}${compact ? ' agent-chat-compact' : ''}`}
       data-agent-panel-runtime={model.runtime}
       data-agent-panel-variant={model.variant}
     >
       <div className="agent-conversation-main" ref={mainRef}>
-        <PanelHeader model={model.header} />
-        <ContextBar chips={model.contextChips} />
+        <PanelHeader
+          key={model.timelineKey}
+          model={model.header}
+          detailsChips={compact ? model.contextChips : undefined}
+        />
+        {!compact && <ContextBar chips={model.contextChips} />}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
         <MessageTimeline
           items={model.timeline}
-          empty={model.empty}
+          empty={compact ? undefined : model.empty}
+          showAuthor={compact}
           activities={model.activities}
           permissions={model.permissions}
           listRef={conversationScroll.listRef}
@@ -343,24 +367,27 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
           onOpenFilePath={model.onOpenFilePath}
         />
         {model.costLabel ? <div className="agent-cost">{model.costLabel}</div> : null}
-        <ComposerFrame model={model.composer} variant={model.variant} mainRef={mainRef} />
+        <ComposerFrame compact={compact} model={model.composer} mainRef={mainRef} />
       </div>
     </div>
   )
 }
 
-export function PanelHeader({ model }: { model: AgentPanelHeaderModel }): ReactElement {
+export function PanelHeader({
+  model,
+  detailsChips,
+}: {
+  model: AgentPanelHeaderModel
+  detailsChips?: AgentContextChip[]
+}): ReactElement {
+  const [expanded, setExpanded] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
   const diagnosticsDisabled = model.diagnostics.state !== 'enabled'
   const diagnosticsTitle = diagnosticsDisabled
     ? model.diagnostics.reason || model.diagnostics.label
     : model.diagnostics.label
-  return (
-    <header className="agent-panel-header" data-agent-landmark="header">
-      <IconRobot size={15} />
-      <div className="agent-panel-heading">
-        <strong>{model.title}</strong>
-        <span>{model.runtimeLabel}</span>
-      </div>
+  const statusAndDiagnostics = (
+    <>
       <div
         className={`agent-panel-status ${model.status.tone}`}
         role="status"
@@ -383,6 +410,66 @@ export function PanelHeader({ model }: { model: AgentPanelHeaderModel }): ReactE
           <IconClipboard size={14} />
         </button>
       ) : null}
+    </>
+  )
+  return (
+    <header className="agent-panel-header" data-agent-landmark="header">
+      {!detailsChips && <IconRobot size={15} />}
+      <div className="agent-panel-heading">
+        {model.editTitle ? (
+          editing === model.editTitle.id ? (
+            <ConversationTitleEditor
+              key={editing}
+              title={model.title}
+              annotation={model.editTitle.annotation}
+              onCancel={() => setEditing(null)}
+              onSave={(title, note) => {
+                model.editTitle?.save(title, note)
+                setEditing(null)
+              }}
+            />
+          ) : (
+            <>
+              <button
+                className="conversation-edit-title"
+                title="编辑标题与标注"
+                onClick={() => setEditing(model.editTitle!.id)}
+              >
+                <strong>{model.title}</strong>{' '}
+                {detailsChips ? <IconPencil size={13} /> : <span aria-hidden="true">✎</span>}
+              </button>
+              {model.editTitle.annotation && (
+                <span className="agent-chat-note">{model.editTitle.annotation}</span>
+              )}
+            </>
+          )
+        ) : (
+          <strong>{model.title}</strong>
+        )}
+        {!detailsChips && <span>{model.runtimeLabel}</span>}
+      </div>
+      {detailsChips ? (
+        <>
+          <button
+            className="agent-chat-info-toggle"
+            aria-label="会话信息"
+            aria-expanded={expanded}
+            title="会话信息与操作目标"
+            onClick={() => setExpanded(!expanded)}
+          >
+            <IconChevronDown size={13} />
+          </button>
+          <div className="agent-chat-details" hidden={!expanded}>
+            <div className="agent-chat-details-line">
+              <span>{model.runtimeLabel}</span>
+              {statusAndDiagnostics}
+            </div>
+            <ContextBar chips={detailsChips} />
+          </div>
+        </>
+      ) : (
+        statusAndDiagnostics
+      )}
     </header>
   )
 }
@@ -415,6 +502,26 @@ export function NoticePermissionArea({
         <div key={notice.id} className={`agent-panel-notice ${notice.tone}`} role="status">
           <strong>{notice.title}</strong>
           {notice.detail ? <span>{notice.detail}</span> : null}
+          {notice.diagnostic ? (
+            <details className="agent-panel-notice-diagnostic">
+              <summary>原始错误</summary>
+              <pre>{notice.diagnostic}</pre>
+            </details>
+          ) : null}
+          {notice.actions?.length ? (
+            <div className="agent-panel-activity-actions">
+              {notice.actions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  disabled={action.disabled}
+                  onClick={action.onInvoke}
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       ))}
       {activities.map((activity) => (
@@ -509,6 +616,7 @@ function PermissionCard({ model }: { model: AgentPanelPermissionModel }): ReactE
 export function MessageTimeline({
   items,
   empty,
+  showAuthor = false,
   activities = [],
   permissions = [],
   listRef,
@@ -519,7 +627,8 @@ export function MessageTimeline({
   onOpenFilePath,
 }: {
   items: AgentPanelTimelineItem[]
-  empty: AgentPanelEmptyModel
+  empty?: AgentPanelEmptyModel
+  showAuthor?: boolean
   activities?: AgentPanelActivityModel[]
   permissions?: AgentPanelPermissionModel[]
   listRef?: Ref<HTMLDivElement>
@@ -540,13 +649,16 @@ export function MessageTimeline({
       onTouchStart={onTouchStart}
     >
       {items.length === 0 ? (
-        <EmptyState model={empty} />
+        empty ? (
+          <EmptyState model={empty} />
+        ) : null
       ) : (
         items.map((item) => {
           if (item.kind === 'message') {
             return (
               <ConversationMessageRenderer
                 key={item.id}
+                showAuthor={showAuthor}
                 message={item.message}
                 conversationId={item.conversationId}
                 workspaceKey={item.workspaceKey}
@@ -596,11 +708,23 @@ export function EmptyState({ model }: { model: AgentPanelEmptyModel }): ReactEle
 
 function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactElement {
   const [answers, setAnswers] = useState<Record<string, string>>({})
-  const complete = model.questions.every((question) => Boolean(answers[question.question]?.trim()))
+  const unanswered = model.questions.filter((question) => !answers[question.question]?.trim())
+  const answered = model.answered || model.status === 'resolved'
+  const ended = model.status === 'cancelled' || model.status === 'ended'
+  const disabled = answered || ended || model.submitting
   return (
     <div className="agent-message assistant agent-question-message">
       <div className="agent-question-card">
         <strong>{model.title}</strong>
+        {model.status === 'expired' && !answered ? (
+          <div className="agent-question-hint" role="status">
+            原问题等待已超时。仍可提交答案；支持续接的 Agent 会在本会话中开启新一轮处理。
+          </div>
+        ) : ended ? (
+          <div className="agent-question-hint" role="status">
+            该问题已{model.status === 'cancelled' ? '取消' : '结束'}，请在下方消息框中继续对话。
+          </div>
+        ) : null}
         {model.questions.map((question) => (
           <div key={question.id} className="agent-question-item">
             <span>{question.header || question.question}</span>
@@ -618,7 +742,7 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
                     <label key={option.label}>
                       <input
                         type="checkbox"
-                        disabled={model.answered || model.submitting}
+                        disabled={disabled}
                         checked={selected.has(option.label)}
                         onChange={(event) => {
                           const next = new Set(selected)
@@ -638,7 +762,8 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
               </span>
             ) : question.options?.length ? (
               <select
-                disabled={model.answered || model.submitting}
+                disabled={disabled}
+                aria-label={question.header || question.question}
                 value={answers[question.question] ?? ''}
                 onChange={(event) =>
                   setAnswers((current) => ({
@@ -657,7 +782,8 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
               </select>
             ) : (
               <input
-                disabled={model.answered || model.submitting}
+                disabled={disabled}
+                aria-label={question.header || question.question}
                 value={answers[question.question] ?? ''}
                 onChange={(event) =>
                   setAnswers((current) => ({
@@ -671,11 +797,35 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
         ))}
         <button
           type="button"
-          disabled={!complete || model.answered || model.submitting}
+          disabled={unanswered.length > 0 || model.questions.length === 0 || disabled}
           onClick={() => model.onSubmit(answers)}
         >
-          {model.answered ? '已回答' : model.submitting ? '等待 Agent 确认…' : '提交回答'}
+          {answered
+            ? model.resolution === 'new_turn'
+              ? '已提交为新一轮消息'
+              : '已回答'
+            : ended
+              ? '问题已结束'
+              : model.submitting
+                ? '等待 Agent 确认…'
+                : model.status === 'expired'
+                  ? '提交答案并继续'
+                  : '提交回答'}
         </button>
+        {!answered && !ended && !model.submitting && unanswered.length > 0 ? (
+          <div className="agent-question-hint" role="status">
+            按选项回答时，请先完成：
+            {unanswered.map((question) => question.header || question.question).join('、')}
+          </div>
+        ) : null}
+        {model.onReplyInComposer && !answered && !ended ? (
+          <button type="button" disabled={model.submitting} onClick={model.onReplyInComposer}>
+            直接用文字回复
+          </button>
+        ) : null}
+        {model.replyText ? (
+          <p className="agent-question-hint">文字回复：{model.replyText}</p>
+        ) : null}
         {model.error ? <div className="agent-question-error">{model.error}</div> : null}
       </div>
     </div>
@@ -683,18 +833,20 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
 }
 
 export function ComposerFrame({
+  compact = false,
   model,
-  variant,
   mainRef,
 }: {
   model: AgentPanelComposerModel
-  variant: AgentPanelVariant
   mainRef: Ref<HTMLDivElement>
+  compact?: boolean
 }): ReactElement {
   const composerRef = useRef<HTMLDivElement>(null)
   const rendererFocusRequestPendingRef = useRef(false)
   const resolvedMainRef = mainRef as React.RefObject<HTMLDivElement | null>
-  const [height, setHeight] = useState<number | null>(() => loadComposerHeight(variant))
+  // Fixed heights are temporary overrides. Each mount starts in content-sized mode,
+  // including installations that used to persist a tall, empty composer.
+  const [height, setHeight] = useState<number | null>(null)
   const focusRenderer = useCallback(() => {
     if (rendererFocusRequestPendingRef.current) return
     rendererFocusRequestPendingRef.current = true
@@ -723,16 +875,6 @@ export function ComposerFrame({
     [resolvedMainRef],
   )
 
-  useEffect(() => {
-    try {
-      const key = composerHeightStorageKey(variant)
-      if (height === null) localStorage.removeItem(key)
-      else localStorage.setItem(key, String(height))
-    } catch {
-      // localStorage 不可用时仍保留当前运行期尺寸。
-    }
-  }, [height, variant])
-
   const startResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return
@@ -756,13 +898,19 @@ export function ComposerFrame({
   )
 
   const submit = useCallback(() => {
-    if (model.disabled || model.submitting || !model.canSubmit) return
+    if (model.disabled || (model.submitting && !model.allowQueueWhileRunning) || !model.canSubmit)
+      return
     void model.onSubmit()
   }, [model])
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      // Modified Enter belongs to the command router, including disabled capabilities.
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        return
+      }
       const handledBeforeSubmit = model.onKeyDownBeforeSubmit?.(event) ?? false
       const decision = resolveAgentComposerKeyDecision({
         key: event.key,
@@ -770,7 +918,10 @@ export function ComposerFrame({
         isComposing: false,
         keyCode: event.nativeEvent.keyCode,
         handledBeforeSubmit,
-        canSubmit: !model.disabled && !model.submitting && model.canSubmit,
+        canSubmit:
+          !model.disabled &&
+          (!model.submitting || Boolean(model.allowQueueWhileRunning)) &&
+          model.canSubmit,
       })
       if (decision !== 'submit' && decision !== 'block-submit') return
       event.preventDefault()
@@ -801,11 +952,15 @@ export function ComposerFrame({
           setHeight(clampHeight(current + (event.key === 'ArrowUp' ? 12 : -12)))
         }}
       />
+      {model.queue ? <QueuedMessageList model={model.queue} /> : null}
       <div
         ref={composerRef}
         className={`agent-composer-wrap ${height === null ? '' : 'resized'}`}
         style={height === null ? undefined : { height }}
         data-agent-landmark="composer"
+        data-agent-command-conversation={model.commandTarget?.conversationId}
+        data-agent-command-run={model.commandTarget?.runId ?? undefined}
+        data-agent-command-workspace={model.commandTarget?.workspaceKey ?? undefined}
       >
         {enhancements?.resourceCandidates?.open ? (
           <ResourceCandidateMenu
@@ -818,7 +973,7 @@ export function ComposerFrame({
           />
         ) : null}
         {enhancements?.skillCandidates?.open ? (
-          <SkillCandidateMenu
+          <SlashCandidateMenu
             candidates={enhancements.skillCandidates.items}
             selectedIndex={enhancements.skillCandidates.selectedIndex}
             onActiveIndexChange={enhancements.skillCandidates.onActiveIndexChange}
@@ -827,7 +982,8 @@ export function ComposerFrame({
             onRequestClose={enhancements.skillCandidates.onRequestClose}
           />
         ) : null}
-        {enhancements?.mountedResources ? (
+        {enhancements?.mountedResources &&
+        (!compact || enhancements.mountedResources.items.length > 0) ? (
           <MountedResourceBar
             resources={enhancements.mountedResources.items}
             onRemove={enhancements.mountedResources.onRemove}
@@ -846,6 +1002,8 @@ export function ComposerFrame({
             <ImageAttachmentStrip
               images={enhancements.images.items}
               onRemove={enhancements.images.onRemove}
+              onApprove={enhancements.images.onApprove}
+              preparation={enhancements.images.preparation}
             />
           ) : null}
           {model.uploadProgress ? (
@@ -875,6 +1033,11 @@ export function ComposerFrame({
           />
           <ActionBar model={model} submit={submit} />
         </div>
+        {model.allowQueueWhileRunning && (model.hint || model.queue?.pauseReason) ? (
+          <p className="agent-composer-queue-hint">
+            {model.hint || '队列已暂停，点击「继续队列」后发送。'}
+          </p>
+        ) : null}
       </div>
     </>
   )
@@ -888,8 +1051,18 @@ export function ActionBar({
   submit(): void
 }): ReactElement {
   const remoteImageInputRef = useRef<HTMLInputElement>(null)
+  const [followUpOpen, setFollowUpOpen] = useState(false)
+  const followUpRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!followUpOpen) return
+    const close = (event: globalThis.PointerEvent): void => {
+      if (!followUpRef.current?.contains(event.target as Node)) setFollowUpOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [followUpOpen])
   const stopLabel = model.stopLabel || '停止'
-  const primaryAction =
+  const stopAction =
     model.submitting && model.stopCapability.state !== 'hidden' ? (
       <span
         className="agent-disabled-action"
@@ -901,7 +1074,7 @@ export function ActionBar({
       >
         <button
           type="button"
-          className="agent-abort-btn"
+          className={`agent-abort-btn ${model.allowQueueWhileRunning ? 'agent-composer-labeled-action' : ''}`}
           data-agent-action="stop"
           onClick={() => void model.onStop?.()}
           disabled={model.stopCapability.state !== 'enabled'}
@@ -912,21 +1085,80 @@ export function ActionBar({
           }
         >
           <IconStop size={15} />
+          {model.allowQueueWhileRunning ? <span>{stopLabel}</span> : null}
         </button>
       </span>
-    ) : (
-      <button
-        type="button"
-        className="agent-send-btn"
-        data-agent-action="send"
-        onClick={submit}
-        disabled={!model.canSubmit || model.submitting || model.disabled}
-        title="发送"
-        aria-label="发送"
-      >
-        <IconSend size={17} />
-      </button>
-    )
+    ) : null
+  const sendAction = (
+    <button
+      type="button"
+      className={`agent-send-btn ${model.allowQueueWhileRunning ? 'agent-composer-labeled-action' : ''}`}
+      data-agent-action="send"
+      onClick={submit}
+      disabled={
+        !model.canSubmit || (model.submitting && !model.allowQueueWhileRunning) || model.disabled
+      }
+      title={model.submitLabel || '发送'}
+      aria-label={model.submitLabel || '发送'}
+    >
+      <IconSend size={17} />
+      {model.allowQueueWhileRunning ? <span>{model.submitLabel || '发送'}</span> : null}
+    </button>
+  )
+  const primaryAction = (
+    <span className="agent-composer-primary-actions">
+      {stopAction}
+      {!stopAction || model.allowQueueWhileRunning ? sendAction : null}
+      {model.submitting && model.followUps ? (
+        <span
+          className="agent-follow-up-anchor"
+          ref={followUpRef}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setFollowUpOpen(false)
+              followUpRef.current
+                ?.querySelector<HTMLButtonElement>('.agent-follow-up-toggle')
+                ?.focus()
+              event.stopPropagation()
+            }
+          }}
+        >
+          <button
+            type="button"
+            className="agent-send-btn agent-follow-up-toggle"
+            aria-label="更多发送方式"
+            aria-expanded={followUpOpen}
+            onClick={() => setFollowUpOpen(!followUpOpen)}
+          >
+            <IconChevronDown size={14} />
+          </button>
+          {followUpOpen ? (
+            <div className="agent-follow-up-menu" role="group" aria-label="后续消息操作">
+              {model.followUps.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  data-agent-action={action.id}
+                  disabled={action.capability.state !== 'enabled'}
+                  onClick={() => {
+                    setFollowUpOpen(false)
+                    void action.onExecute()
+                  }}
+                >
+                  <span>{action.label}</span>
+                  <small>
+                    {action.capability.state === 'enabled'
+                      ? action.description
+                      : action.capability.reason}
+                  </small>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  )
 
   if (model.actionBar.kind === 'local') {
     return (
@@ -989,8 +1221,21 @@ export function ActionBar({
           false,
           () => remoteImageInputRef.current?.click(),
         )}
-        {capabilityButton('role', '角色', <IconRobot size={13} />)}
-        {capabilityButton('permissionMode', '权限', <IconCircle size={8} />)}
+        {capabilityButton(
+          'role',
+          '角色',
+          <IconRobot size={13} />,
+          'agent-mode-btn agent-profile-btn',
+        )}
+        {remote.permissionMode && remote.onPermissionModeChange ? (
+          <AgentPermissionModeMenu
+            mode={remote.permissionMode}
+            onChange={remote.onPermissionModeChange}
+            disabled={remote.capabilities.permissionMode.state !== 'enabled'}
+          />
+        ) : (
+          capabilityButton('permissionMode', '权限', <IconCircle size={8} />)
+        )}
       </div>
       <div className="agent-composer-tools">
         {capabilityButton('contextUsage', '–', <span>–</span>, 'agent-context-usage-btn', false)}
@@ -1000,9 +1245,7 @@ export function ActionBar({
           <IconRobot size={13} />,
           'agent-model-btn',
         )}
-        <span className="agent-composer-send-slot" aria-disabled={!model.canSubmit}>
-          {primaryAction}
-        </span>
+        <span className="agent-composer-send-slot">{primaryAction}</span>
       </div>
     </div>
   )

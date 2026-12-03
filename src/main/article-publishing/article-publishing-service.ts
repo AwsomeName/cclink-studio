@@ -1042,7 +1042,7 @@ export class ArticlePublishingService {
 
       const conversationId = `article-publishing-${input.affair.id}`
       const runId = `run-${attempt.launchOperationId}`
-      const terminalIdentity = agentBridge.getRuntimeIdentity(conversationId)
+      let terminalIdentity = agentBridge.getRuntimeIdentity(conversationId)
       let bound = false
       let boundAffair: WebAffair | null = null
       let launchedRunId: string | null = null
@@ -1106,6 +1106,7 @@ export class ArticlePublishingService {
             ? `${input.prompt}\nmain 已锁定平台草稿：draftUrl=${draftAnchor.url}；任何写入前必须确认当前页仍是该草稿，禁止切换到新稿或其他文章。`
             : input.prompt
         const runPromise = agentBridge.sendMessage(agentPrompt, conversationId, {
+          automaticRuntime: true,
           runId,
           sessionId: null,
           workspaceRef: { kind: 'local', path: input.workspacePath },
@@ -1152,6 +1153,7 @@ export class ArticlePublishingService {
           ],
           onRunPrepared: async (prepared) => {
             if (disposed) throw new Error('文章发布启动已经超时或取消')
+            terminalIdentity = agentBridge.getRuntimeIdentity(conversationId)
             if (prepared.runId !== runId || !prepared.browserTaskRunId) {
               throw new Error('Agent 启动前没有创建绑定账号页的 BrowserTask')
             }
@@ -2005,6 +2007,7 @@ export class ArticlePublishingService {
         preview: previewResult.data,
         existingDraft: parsed.data.existingDraft,
         composer: parsed.data.composer,
+        ...(parsed.data.holdPublish ? { holdPublish: true as const } : {}),
         reviseDraftFromAffairId: parsed.data.reviseDraftFromAffairId,
         accountId: parsed.data.accountId,
         fields: parsed.data.fields,
@@ -3017,7 +3020,21 @@ function isPathWithin(rootPath: string, targetPath: string): boolean {
   )
 }
 
+/** Said before and after the platform prompt so no later line can be read as overriding it. */
+export const PUBLISH_HOLD_PROMPT =
+  '本任务只做到保存草稿（用户未授权公开发布）：保存并复核草稿完成后，到 publish 检查点立即调用 article_publishing_report_checkpoint(stepId=publish,status=waiting-human,error={code:"publish_not_authorized",message:"等待用户授权公开发布"})，然后结束本次运行。禁止点击发布，禁止建议用户发布；主进程也会拒绝任何发布动作。'
+
 export function buildAgentPrompt(
+  affair: import('../../shared/web-affairs/web-affair-types').WebAffair,
+  attemptId: string,
+): string {
+  const body = buildPlatformAgentPrompt(affair, attemptId)
+  return affair.articlePublishing?.publishHold
+    ? `${PUBLISH_HOLD_PROMPT}\n${body}\n${PUBLISH_HOLD_PROMPT}`
+    : body
+}
+
+function buildPlatformAgentPrompt(
   affair: import('../../shared/web-affairs/web-affair-types').WebAffair,
   attemptId: string,
 ): string {

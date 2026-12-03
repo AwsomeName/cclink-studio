@@ -47,6 +47,8 @@ export const agentApi: AgentApiContract = {
   readMessageImage: (conversationId, assetId) =>
     invokeIpcContract(agentIpc.readMessageImage, conversationId, assetId),
   sendMessage,
+  supplement: (conversationId, input) =>
+    invokeIpcContract(agentIpc.supplement, conversationId, input),
   abort: (conversationId, runId) => invokeIpcContract(agentIpc.abort, conversationId, runId),
   getStatus: (conversationId) => invokeIpcContract(agentIpc.getStatus, conversationId),
   getRunStatus: (conversationId, runId) =>
@@ -90,6 +92,8 @@ export const agentApi: AgentApiContract = {
   commitImportRole: (token, decision) =>
     invokeIpcContract(agentIpc.commitImportRole, token, decision),
   listSkills: () => invokeIpcContract(agentIpc.listSkills),
+  listCommands: (conversationId?: string) =>
+    invokeIpcContract(agentIpc.listCommands, conversationId),
   closeConversation: (conversationId) =>
     invokeIpcContract(agentIpc.closeConversation, conversationId),
   onStreamEvent: (callback) => {
@@ -125,6 +129,7 @@ export const agentApi: AgentApiContract = {
     return () => ipcRenderer.removeListener(agentIpcEvents.runStatus, listener)
   },
   getCapabilities: () => invokeIpcContract(agentIpc.getCapabilities),
+  probeRuntime: () => invokeIpcContract(agentIpc.probeRuntime),
   listToolModules: () => invokeIpcContract(agentIpc.listToolModules),
   setToolModuleEnabled: (moduleId, enabled) =>
     invokeIpcContract(agentIpc.setToolModuleEnabled, moduleId, enabled),

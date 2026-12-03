@@ -1,9 +1,20 @@
+import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentStore, useFsStore, useOpenProjectsStore, useWorkspaceStore } from '../../stores'
+import { workspaceStripGroup } from '../../stores/open-projects-store'
+import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { ContextTarget } from '../../features/context-actions/context-target'
 import { localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { getRunningProjectCounts } from '../../features/agent-conversations/project-activity'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import { IconCloud, IconHistory, IconProjects } from '../common/Icons'
+import {
+  IconBookmark,
+  IconBuilding,
+  IconChevronDown,
+  IconCloud,
+  IconHome,
+  IconProjects,
+} from '../common/Icons'
 import { useToastStore } from '../common/Toast'
 import {
   buildKeyboardContextMenuInput,
@@ -12,6 +23,15 @@ import {
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
+
+import { CompanySpaceDialog } from '../../features/workspace-open/CompanySpaceDialog'
+import { PersonalFirstUseOverlay } from '../../features/workspace-open/PersonalFirstUseOverlay'
+import {
+  useFixedSpacesStore,
+  refreshFixedSpaces,
+  openPersonalSpace,
+  openCompanySpaceHome,
+} from '../../features/workspace-open/fixed-spaces-store'
 
 type DropPlacement = 'before' | 'after'
 
@@ -39,10 +59,40 @@ function buildProjectLabels(paths: string[]): Map<string, string> {
   )
 }
 
-export function ProjectStrip(): React.ReactElement {
-  const openProjectPaths = useOpenProjectsStore((state) => state.openProjectPaths)
+function ProjectRunCount({ count = 0 }: { count?: number }): React.ReactElement | null {
+  if (!count) return null
+  return (
+    <span
+      className="project-strip-run-status"
+      title={`${count} 个任务运行中`}
+      aria-label={`${count} 个任务运行中`}
+    >
+      <span className="project-strip-run-dot" />
+      {count}
+    </span>
+  )
+}
+
+export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): React.ReactElement {
+  const spaces = useFixedSpacesStore((state) => state.spaces)
+  const allOpenProjectPaths = useOpenProjectsStore((state) => state.openProjectPaths)
+  const personalPath = spaces?.personal?.workspacePath
+  const companyPath = spaces?.company?.workspacePath
+  const openProjectPaths = useMemo(
+    () => allOpenProjectPaths.filter((path) => path !== personalPath && path !== companyPath),
+    [allOpenProjectPaths, personalPath, companyPath],
+  )
+  useEffect(() => {
+    void refreshFixedSpaces().catch(() => {})
+  }, [])
   const reorderProject = useOpenProjectsStore((state) => state.reorderProject)
   const openRemoteWorkspaceRefs = useOpenProjectsStore((state) => state.openRemoteWorkspaceRefs)
+  const pinnedWorkspaceKeys = useOpenProjectsStore((state) => state.pinnedWorkspaceKeys)
+  const stripEntries = useMemo(() => {
+    const entries = [...openProjectPaths.map(localWorkspaceRef), ...openRemoteWorkspaceRefs]
+    const group = (key: string) => workspaceStripGroup(key, pinnedWorkspaceKeys)
+    return entries.sort((a, b) => group(workspaceRefKey(a)!) - group(workspaceRefKey(b)!))
+  }, [openProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys])
   const recentWorkspaceRefs = useOpenProjectsStore((state) => state.recentWorkspaceRefs)
   const removeRemoteProject = useOpenProjectsStore((state) => state.removeRemoteProject)
   const switchingPath = useFsStore((state) => state.switchingPath)
@@ -75,21 +125,52 @@ export function ProjectStrip(): React.ReactElement {
     historyButtonRef.current?.focus()
   })
 
+  const settingsSnapshot = useWorkspaceStore((state) => state.settingsSnapshot)
   const activePath = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const workspaceBusy = workspaceLoading || workspacePicking || switchingPath !== null
-  const labels = useMemo(() => buildProjectLabels(openProjectPaths), [openProjectPaths])
+  const [projectNames, setProjectNames] = useState<Record<string, string>>({})
+  useEffect(() => {
+    let alive = true
+    void Promise.allSettled(
+      openProjectPaths.map(async (path) => {
+        const value = await window.cclinkStudio.workspaceState.getSettings(path)
+        return [path, value.settings.name] as const
+      }),
+    ).then((results) => {
+      if (alive)
+        setProjectNames(
+          Object.fromEntries(
+            results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
+          ),
+        )
+    })
+    return () => {
+      alive = false
+    }
+  }, [openProjectPaths, settingsSnapshot?.revision])
+  const labels = useMemo(() => {
+    const fallback = buildProjectLabels(openProjectPaths)
+    for (const path of openProjectPaths)
+      if (projectNames[path]) {
+        const name = projectNames[path]
+        const duplicates =
+          openProjectPaths.filter((other) => projectNames[other] === name).length > 1
+        fallback.set(path, duplicates ? `${name} · ${getParentName(path)}` : name)
+      }
+    return fallback
+  }, [openProjectPaths, projectNames])
   const runningProjectCounts = useMemo(
     () => getRunningProjectCounts(conversations),
     [conversations],
   )
   const historyWorkspaceRefs = useMemo(() => {
-    const openLocalPaths = new Set(openProjectPaths)
+    const openLocalPaths = new Set([...openProjectPaths, personalPath, companyPath])
     const openKeys = new Set(openRemoteWorkspaceRefs.map(workspaceRefKey))
     return recentWorkspaceRefs.filter((ref) =>
       ref.kind === 'local' ? !openLocalPaths.has(ref.path) : !openKeys.has(workspaceRefKey(ref)),
     )
-  }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs])
+  }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, personalPath, companyPath])
 
   useEffect(() => {
     if (!activePath) return
@@ -135,9 +216,7 @@ export function ProjectStrip(): React.ReactElement {
     }
   }
 
-  const closeRemoteProject = async (index: number): Promise<void> => {
-    const ref = openRemoteWorkspaceRefs[index]
-    if (!ref) return
+  const closeRemoteProject = async (ref: RemoteWorkspaceRef): Promise<void> => {
     const closingActive = workspaceRefKey(ref) === activeWorkspaceKey
     if (!closingActive) {
       removeRemoteProject(ref)
@@ -154,8 +233,11 @@ export function ProjectStrip(): React.ReactElement {
       if (fallbackLocal) {
         switched = await activateProject(fallbackLocal)
       } else {
-        await closeWorkspace()
-        switched = useWorkspaceStore.getState().activeWorkspaceRef.kind === 'global'
+        await openPersonalSpace().catch((error) => showToast(String(error), 'error'))
+        const active = useWorkspaceStore.getState().activeWorkspaceRef
+        switched =
+          active.kind === 'local' &&
+          active.path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath
         if (!switched) {
           showToast(useFsStore.getState().error || '项目关闭失败，已保留当前项目', 'error')
         }
@@ -189,7 +271,12 @@ export function ProjectStrip(): React.ReactElement {
 
   const handleDragOver = (event: React.DragEvent<HTMLButtonElement>, path: string): void => {
     const sourcePath = draggingPathRef.current
-    if (!sourcePath || sourcePath === path) return
+    if (
+      !sourcePath ||
+      sourcePath === path ||
+      pinnedWorkspaceKeys.includes(sourcePath) !== pinnedWorkspaceKeys.includes(path)
+    )
+      return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
     const rect = event.currentTarget.getBoundingClientRect()
@@ -203,9 +290,64 @@ export function ProjectStrip(): React.ReactElement {
     if (event.clientX > scrollRect.right - 28) scrollElement.scrollLeft += 18
   }
 
+  const projectMenuHandlers = (target: ContextTarget) => ({
+    onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault()
+      setHistoryOpen(false)
+      showContextMenu({
+        target,
+        x: event.clientX,
+        y: event.clientY,
+        focusReturn: event.currentTarget,
+      })
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
+      event.preventDefault()
+      setHistoryOpen(false)
+      showContextMenu(buildKeyboardContextMenuInput(target, event.currentTarget))
+    },
+  })
+
   return (
     <div className="project-strip">
+      <CompanySpaceDialog />
+      <ProjectCloseDialog />
+      <PersonalFirstUseOverlay />
       <div className="project-strip-shell">
+        <div className="project-strip-spaces" role="group" aria-label="固定空间">
+          {(
+            [
+              ['我的空间', personalPath, openPersonalSpace, IconHome],
+              ['我的公司', companyPath, openCompanySpaceHome, IconBuilding],
+            ] as const
+          ).map(([label, path, open, Icon]) => {
+            const active = !!path && path === activePath
+            return (
+              <button
+                key={label}
+                type="button"
+                className={`project-strip-item project-strip-space ${active ? 'active' : ''}`}
+                data-project-path={path}
+                title={path ? `${label} · ${path}` : label}
+                aria-current={active ? 'page' : undefined}
+                disabled={workspaceBusy}
+                ref={(element) => {
+                  if (!path) return
+                  if (element) projectRefs.current.set(path, element)
+                  else projectRefs.current.delete(path)
+                }}
+                {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
+                onClick={() => void open().catch((error) => showToast(String(error), 'error'))}
+              >
+                <Icon size={14} />
+                <span className="sr-only">{label}</span>
+                <ProjectRunCount count={path ? runningProjectCounts.get(path) : undefined} />
+              </button>
+            )
+          })}
+        </div>
+        <span className="project-strip-sep" aria-hidden="true" />
         <div
           ref={scrollRef}
           className="project-strip-scroll"
@@ -216,7 +358,49 @@ export function ProjectStrip(): React.ReactElement {
           }}
         >
           <div className="project-strip-list">
-            {openProjectPaths.map((path) => {
+            {stripEntries.map((ref) => {
+              const key = workspaceRefKey(ref)!
+              const pinned = pinnedWorkspaceKeys.includes(key)
+              const target: ContextTarget =
+                ref.kind === 'local'
+                  ? { kind: 'project', workspaceKey: key, path: ref.path }
+                  : { kind: 'remote-workspace', workspaceKey: key }
+              const menuHandlers = projectMenuHandlers(target)
+              if (ref.kind === 'remote') {
+                const active = key === activeWorkspaceKey
+                return (
+                  <div key={key} className="project-strip-remote-item">
+                    <button
+                      type="button"
+                      className={`project-strip-item ${active ? 'active' : ''}`}
+                      {...menuHandlers}
+                      data-workspace-key={key}
+                      title={`${pinned ? '已固定 · ' : ''}${ref.endpointName || 'CCLink'} · ${ref.path}`}
+                      aria-current={active ? 'page' : undefined}
+                      disabled={workspaceBusy}
+                      onClick={() => void activateRemoteProject(ref)}
+                    >
+                      {pinned ? <IconBookmark size={13} /> : <IconCloud size={13} />}
+                      <span className="project-strip-label">
+                        {ref.label || getProjectName(ref.path)}
+                      </span>
+                    </button>
+                    {!pinned && (
+                      <button
+                        type="button"
+                        className="project-strip-remote-close"
+                        aria-label={`移除远程项目 ${ref.label || getProjectName(ref.path)}`}
+                        title="从项目条移除"
+                        disabled={workspaceBusy}
+                        onClick={() => void closeRemoteProject(ref)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )
+              }
+              const path = ref.path
               const active = path === activePath
               const runningCount = runningProjectCounts.get(path) ?? 0
               const dropClass = dragOver?.path === path ? `drop-${dragOver.placement}` : ''
@@ -230,34 +414,14 @@ export function ProjectStrip(): React.ReactElement {
                   className={`project-strip-item ${active ? 'active' : ''} ${draggingPath === path ? 'dragging' : ''} ${dropClass}`}
                   draggable
                   data-project-path={path}
-                  title={path}
+                  title={pinned ? `已固定 · ${path}` : path}
                   aria-current={active ? 'page' : undefined}
                   disabled={workspaceBusy}
                   onClick={() => {
                     if (suppressClickRef.current) return
                     void activateProject(path)
                   }}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    setHistoryOpen(false)
-                    showContextMenu({
-                      target: { kind: 'project', workspaceKey: path, path },
-                      x: event.clientX,
-                      y: event.clientY,
-                      focusReturn: event.currentTarget,
-                    })
-                  }}
-                  onKeyDown={(event) => {
-                    if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-                    event.preventDefault()
-                    setHistoryOpen(false)
-                    showContextMenu(
-                      buildKeyboardContextMenuInput(
-                        { kind: 'project', workspaceKey: path, path },
-                        event.currentTarget,
-                      ),
-                    )
-                  }}
+                  {...menuHandlers}
                   onDragStart={(event) => {
                     suppressClickRef.current = true
                     draggingPathRef.current = path
@@ -289,111 +453,86 @@ export function ProjectStrip(): React.ReactElement {
                     })
                   }}
                 >
-                  <IconProjects size={13} />
-                  <span className="project-strip-label">{labels.get(path)}</span>
-                  {runningCount > 0 && (
-                    <span
-                      className="project-strip-run-status"
-                      title={`${runningCount} 个任务运行中`}
-                      aria-label={`${runningCount} 个任务运行中`}
-                    >
-                      <span className="project-strip-run-dot" />
-                      {runningCount}
-                    </span>
-                  )}
+                  {pinned && <IconBookmark size={13} />}
+                  <span className="project-strip-label">
+                    {active && settingsSnapshot ? settingsSnapshot.settings.name : labels.get(path)}
+                  </span>
+                  <ProjectRunCount count={runningCount} />
                 </button>
-              )
-            })}
-            {openRemoteWorkspaceRefs.map((ref, index) => {
-              const key = workspaceRefKey(ref)!
-              const active = key === activeWorkspaceKey
-              return (
-                <div key={key} className="project-strip-remote-item">
-                  <button
-                    type="button"
-                    className={`project-strip-item ${active ? 'active' : ''}`}
-                    title={`${ref.endpointName || 'CCLink'} · ${ref.path}`}
-                    aria-current={active ? 'page' : undefined}
-                    disabled={workspaceBusy}
-                    onClick={() => void activateRemoteProject(ref)}
-                  >
-                    <IconCloud size={13} />
-                    <span className="project-strip-label">
-                      {ref.label || getProjectName(ref.path)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="project-strip-remote-close"
-                    aria-label={`移除远程项目 ${ref.label || getProjectName(ref.path)}`}
-                    title="从项目条移除"
-                    disabled={workspaceBusy}
-                    onClick={() => void closeRemoteProject(index)}
-                  >
-                    ×
-                  </button>
-                </div>
               )
             })}
           </div>
         </div>
 
-        <div className="project-strip-history-wrap" ref={historyRef}>
-          <button
-            ref={historyButtonRef}
-            className={`project-strip-history-button ${historyOpen ? 'active' : ''}`}
-            type="button"
-            title="历史项目"
-            onClick={toggleHistory}
-          >
-            <IconHistory size={13} />
-            <span>历史项目</span>
-          </button>
+        <div className="project-strip-actions">
+          {openButton}
+          <div className="project-strip-history-wrap" ref={historyRef}>
+            <button
+              ref={historyButtonRef}
+              className={`project-strip-history-button ${historyOpen ? 'active' : ''}`}
+              type="button"
+              title="历史项目"
+              aria-label="历史项目"
+              aria-expanded={historyOpen}
+              onClick={toggleHistory}
+            >
+              <IconChevronDown size={12} />
+            </button>
 
-          {historyOpen && (
-            <div className="project-history-popover" style={historyPosition}>
-              <div className="project-history-header">历史项目</div>
-              <div className="project-history-list">
-                {historyWorkspaceRefs.length > 0 ? (
-                  historyWorkspaceRefs.map((ref) =>
-                    ref.kind === 'local' ? (
-                      <button
-                        key={ref.path}
-                        type="button"
-                        className="project-history-item"
-                        title={ref.path}
-                        disabled={workspaceBusy}
-                        onClick={() => void openHistoryProject(ref.path)}
-                      >
-                        <IconProjects size={14} />
-                        <span className="project-history-item-main">
-                          <span>{getProjectName(ref.path)}</span>
-                          <span>{ref.path}</span>
-                        </span>
-                      </button>
-                    ) : (
-                      <button
-                        key={workspaceRefKey(ref)!}
-                        type="button"
-                        className="project-history-item"
-                        title={`${ref.endpointName || 'CCLink'} · ${ref.path}`}
-                        disabled={workspaceBusy}
-                        onClick={() => void openHistoryRemoteProject(ref)}
-                      >
-                        <IconCloud size={14} />
-                        <span className="project-history-item-main">
-                          <span>{ref.label || getProjectName(ref.path)}</span>
-                          <span>远程 · {ref.endpointName || 'CCLink'}</span>
-                        </span>
-                      </button>
-                    ),
-                  )
-                ) : (
-                  <div className="project-history-empty">暂无未打开的历史项目</div>
-                )}
+            {historyOpen && (
+              <div className="project-history-popover" style={historyPosition}>
+                <div className="project-history-header">历史项目</div>
+                <div className="project-history-list">
+                  <button
+                    type="button"
+                    className="project-history-item"
+                    onClick={() => {
+                      void closeWorkspace().then(() => setHistoryOpen(false))
+                    }}
+                  >
+                    进入未归档
+                  </button>
+                  {historyWorkspaceRefs.length > 0 ? (
+                    historyWorkspaceRefs.map((ref) =>
+                      ref.kind === 'local' ? (
+                        <button
+                          key={ref.path}
+                          type="button"
+                          className="project-history-item"
+                          title={ref.path}
+                          disabled={workspaceBusy}
+                          onClick={() => void openHistoryProject(ref.path)}
+                        >
+                          <IconProjects size={14} />
+                          <span className="project-history-item-main">
+                            <span>{getProjectName(ref.path)}</span>
+                            <span>{ref.path}</span>
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          key={workspaceRefKey(ref)!}
+                          type="button"
+                          className="project-history-item"
+                          title={`${ref.endpointName || 'CCLink'} · ${ref.path}`}
+                          disabled={workspaceBusy}
+                          onClick={() => void openHistoryRemoteProject(ref)}
+                        >
+                          <IconCloud size={14} />
+                          <span className="project-history-item-main">
+                            <span>{ref.label || getProjectName(ref.path)}</span>
+                            <span>远程 · {ref.endpointName || 'CCLink'}</span>
+                          </span>
+                        </button>
+                      ),
+                    )
+                  ) : (
+                    <div className="project-history-empty">暂无未打开的历史项目</div>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

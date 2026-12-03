@@ -5,6 +5,9 @@ import type { BrowserApiContract, BrowserWorkbenchBounds } from '../shared/ipc/b
 import type { CadApiContract } from '../shared/ipc/cad'
 import type { DataSourceApiContract } from '../shared/ipc/data-source'
 import type { CompanyAccountsApiContract } from '../shared/ipc/company-accounts'
+import type { WebSearchApiContract } from '../shared/ipc/web-search'
+import type { TechDailyApiContract } from '../shared/ipc/techdaily'
+import type { WorkTaskApiContract } from '../shared/ipc/work-task'
 import type { DiagnosticsApiContract } from '../shared/ipc/diagnostics'
 import type { CredentialsApiContract } from '../shared/ipc/credentials'
 import type { DialogApiContract } from '../shared/ipc/dialog'
@@ -40,6 +43,8 @@ import type {
 } from '../shared/ipc/workbench-window'
 
 export interface CCLinkStudioAPI {
+  remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
+  localTts: import('../shared/local-tts').LocalTtsApi
   reportWorkbenchBounds: (bounds: BrowserWorkbenchBounds) => void
 
   window: WindowApiContract
@@ -57,6 +62,9 @@ export interface CCLinkStudioAPI {
   dataSource: DataSourceApiContract
 
   companyAccounts: CompanyAccountsApiContract
+  webSearch: WebSearchApiContract
+  techDaily: TechDailyApiContract
+  workTask: WorkTaskApiContract
   companyWorkspace: CompanyWorkspaceApiContract
 
   diagnostics: DiagnosticsApiContract
@@ -104,6 +112,118 @@ export interface CCLinkStudioAPI {
   workbenchWindow: WorkbenchMainWindowApiContract
 
   scheduledTasks: ScheduledTasksApiContract
+  ownerDirectories: {
+    list: () => Promise<{ items: import('../shared/owner/affair').Affair[]; errors: string[] }>
+    save: (
+      a: import('../shared/owner/affair').Affair,
+      revision: number,
+    ) => Promise<import('../shared/owner/affair').Affair>
+    confirm: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    amend: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    upgrade: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    retry: (id: string) => Promise<import('../shared/owner/affair').Affair>
+    reveal: (id: string) => Promise<void>
+    preview: (id: string, name: string) => Promise<string>
+  }
+  ownerPreferences: {
+    get: () => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
+    register: (
+      purpose: 'reference' | 'output',
+    ) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView | null>
+    remove: (id: string) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
+    setDefaultParent: (
+      id: string | null,
+    ) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
+    update: (
+      change: import('../shared/ipc/owner-preferences').OwnerPreferenceUpdate,
+    ) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
+  }
+  ownerWeb: {
+    status: () => Promise<import('../shared/ipc/owner-web').OwnerWebStatus>
+    search: (
+      id: string,
+      query: string,
+    ) => Promise<import('../shared/ipc/owner-web').OwnerWebSearchResult>
+    fetch: (
+      id: string,
+      url: string,
+      anchor: string,
+    ) => Promise<import('../shared/ipc/owner-web').OwnerWebPage>
+    more: (
+      id: string,
+      conversationId: string,
+      used: number,
+      limit: number,
+    ) => Promise<import('../shared/ipc/owner-web').OwnerWebMoreOutcome>
+  }
+  ownerSources: {
+    list: (id: string) => Promise<import('../shared/ipc/owner-source').OwnerSourceGrant[]>
+    prepare: (
+      id: string,
+      rootId: string | null,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerSourceCandidate | null>
+    confirm: (
+      id: string,
+      token: string,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerSourceGrant[]>
+    revoke: (
+      id: string,
+      grantId: string,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerSourceGrant[]>
+    entries: (
+      id: string,
+      grantId: string,
+      rel: string,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerSourceEntry[]>
+    read: (
+      id: string,
+      grantId: string,
+      rel: string,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerSourceFile>
+    find: (
+      id: string,
+      grantId: string,
+      terms: string[],
+    ) => Promise<import('../shared/ipc/owner-source').OwnerSourcePaths>
+    excerpt: (
+      id: string,
+      grantId: string,
+      rel: string,
+      anchor: string,
+    ) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
+    requestFile: (
+      id: string,
+      conversationId: string,
+      path: string,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerFileRequestResult>
+    grantFile: (
+      id: string,
+      path: string,
+    ) => Promise<import('../shared/ipc/owner-source').OwnerFileGrantResult>
+    fileExcerpt: (
+      id: string,
+      grantId: string,
+      anchor: string,
+    ) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
+  }
+  ownerResearch: {
+    selectAgent: (
+      type?: import('../shared/ipc/owner-preferences').OwnerWorkType,
+    ) => Promise<import('../shared/ipc/owner-research').OwnerAgentChoice>
+    findPaths: (
+      repo: string,
+      terms: string[],
+      ref: string,
+    ) => Promise<{ ok: true; paths: string[]; truncated: boolean } | { ok: false; error: string }>
+    readFile: (
+      repo: string,
+      path: string,
+      anchor: string,
+      ref: string,
+    ) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
+    readReadme: (repo: string) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
+  }
+  modelUsage: ModelUsageApiContract
 
   mediaProjects: MediaProjectsApiContract
 
@@ -122,3 +242,4 @@ declare global {
     cclinkAuxiliary?: WorkbenchWindowApiContract
   }
 }
+import type { ModelUsageApiContract } from '../shared/ipc/model-usage'

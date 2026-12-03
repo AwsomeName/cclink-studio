@@ -1,9 +1,13 @@
 # 公司工作空间实现方案
 
+> 2026-11-13：入口与导航以[双固定入口产品设计](personal-company-spaces-product-design.md)及[真实应用验收](../testing/personal-company-spaces.md)为准。源码已支持“我的空间 / 我的公司”原位关联与新侧栏；旧资料的领域所有者、原目录及独立业务验收保持不变。未打包发布。
+
 > 状态：第一批公司组织、资料及原发布事务关联、财务下钻已实现并通过真实 Electron 自动化验证；真人验收待完成。AI 工作验收、公司内新建发布关联与经营决策属于后续批次。
 > 日期：2026-10-14。
 > 产品事实源：[公司工作空间产品设计](company-workspace-product-design.md)。
 > 首版布局：经营导航。经营收件箱仅保留为设计对比，不进入首版实施。
+
+> 默认工作空间与资料归属的施工见[默认工作空间与数据迁移实施计划](default-workspace-data-development-plan.md)。默认入口与原记录保存恢复已通过[专项真实 App 自动验收](../testing/default-workspace-first-batch.md)；事务目录化、公司库副本身份重绑及跨域备份尚未实现，不计入下述公司经营第一批既有结果。
 
 ## 实现结论
 

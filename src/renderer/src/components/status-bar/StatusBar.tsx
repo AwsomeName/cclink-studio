@@ -1,4 +1,19 @@
+import { useGitStore } from '../../stores/git-store'
+import {
+  DiarySyncStatus,
+  useDiarySyncSchedule,
+} from '../../features/workspace-open/DiarySyncStatus'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
+import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import { RunningWork } from './RunningWork'
+import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
+import {
+  useProjectSync,
+  useProjectSyncSchedule,
+} from '../../features/project-sync/project-sync-view-state'
 import { useEffect } from 'react'
+import { TtsStatusPlayer } from '../../features/local-tts/TtsStatusPlayer'
 import {
   useFsStore,
   useTabStore,
@@ -7,7 +22,13 @@ import {
   useWorkspaceStore,
   useGitBackupStore,
 } from '../../stores'
-import { IconClipboard, IconLink, IconProjects } from '../common/Icons'
+import {
+  IconChevronDown,
+  IconClipboard,
+  IconLink,
+  IconProjects,
+  IconRefresh,
+} from '../common/Icons'
 import { Toast, useToastStore } from '../common/Toast'
 import {
   workspaceRefKey,
@@ -17,16 +38,18 @@ import {
 import { APP_EDITION_LABEL } from '../../app-metadata'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { UpdatePanel } from '../update/UpdatePanel'
-import { IconRefresh } from '../common/Icons'
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { useCommandStore } from '../../stores/command-store'
 import { GitStatusBarItem } from './GitStatusBarItem'
+import { AiStatusBarItem } from './AiStatusBarItem'
+import { StatusBarClock } from './StatusBarClock'
 import { GitOperationDialog } from './GitOperationDialog'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
+import { RemoteDesktopStatusItem } from '../../features/remote-desktop/desktop-controls'
 
 export function StatusBar(): React.ReactElement {
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
@@ -34,10 +57,14 @@ export function StatusBar(): React.ReactElement {
     activeTab?.type === 'browser' ? s.tabs[activeTab.id]?.url : undefined,
   )
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const projectSettings = useWorkspaceStore((s) => s.settingsSnapshot)
   const workspacePath = useFsStore((s) => s.workspacePath)
   const switchingPath = useFsStore((s) => s.switchingPath)
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)
+  const installAndRestart = useUpdateStore((state) => state.installAndRestart)
+  const canInstall =
+    updateSnapshot.phase === 'readyToInstall' && updateSnapshot.canInstallAutomatically
   const showToast = useToastStore((s) => s.show)
   const gitBusy = useGitBackupStore((s) => s.busy)
   const gitError = useGitBackupStore((s) => s.error)
@@ -50,6 +77,24 @@ export function StatusBar(): React.ReactElement {
   const showContextMenu = useContextMenuStore((s) => s.show)
   const executeCommand = useCommandStore((s) => s.executeCommand)
 
+  const personal = useFixedSpacesStore((s) => s.spaces?.personal)
+  const diaryPath =
+    activeWorkspaceRef.kind === 'local' &&
+    personal?.diaryRootConfirmed &&
+    activeWorkspaceRef.path === personal.workspacePath &&
+    projectSettings?.settings.type === 'diary' &&
+    projectSettings.workspacePath === personal.workspacePath
+      ? personal.workspacePath
+      : null
+  useDiarySyncSchedule(diaryPath)
+  const projectSyncPath = useProjectSyncPath()
+  useProjectSyncSchedule(projectSyncPath)
+  const projectSync = useProjectSync(projectSyncPath)
+  // Like My Space, a project that is not a Git repository always shows its sync state
+  // (“未设置同步” included); a folder that is already a Git repository keeps the Git item.
+  const gitAvailability = useGitStore((s) =>
+    s.snapshot && s.snapshot.workspacePath === workspacePath ? s.snapshot.availability : undefined,
+  )
   const workspaceKey = workspaceRefKey(activeWorkspaceRef)
 
   useFloatingSurfaceRegistration(showGitDialog)
@@ -94,70 +139,128 @@ export function StatusBar(): React.ReactElement {
   return (
     <>
       <div className="status-bar">
-        <Toast />
-        <GitStatusBarItem workspacePath={workspacePath} contextProps={statusContextProps('git')} />
+        <div className="status-bar-left">
+          <RunningWork />
+          {switchingPath && (
+            <span
+              className="status-bar-item status-bar-workspace-switch"
+              title={switchingPath}
+              {...statusContextProps('workspace-switch')}
+            >
+              <IconProjects size={12} />
+              <span className="status-bar-text">
+                正在切换到 {switchingPath.split('/').filter(Boolean).at(-1) ?? switchingPath}...
+              </span>
+            </span>
+          )}
 
-        {switchingPath && (
           <span
-            className="status-bar-item"
-            title={switchingPath}
-            {...statusContextProps('workspace-switch')}
+            className="status-bar-item status-bar-workspace"
+            title={workspaceKey ?? '未归档'}
+            {...statusContextProps('workspace')}
           >
-            <IconProjects size={12} />
-            正在切换到 {switchingPath.split('/').filter(Boolean).at(-1) ?? switchingPath}...
+            <span className="status-bar-text">
+              {workspaceRefSourceLabel(activeWorkspaceRef)} ·{' '}
+              {activeWorkspaceRef.kind === 'local' &&
+              activeWorkspaceRef.path === personal?.workspacePath
+                ? '我的空间'
+                : activeWorkspaceRef.kind === 'local' &&
+                    projectSettings?.workspacePath === activeWorkspaceRef.path
+                  ? projectSettings.settings.name
+                  : workspaceRefLabel(activeWorkspaceRef)}
+            </span>
           </span>
-        )}
 
-        <span
-          className="status-bar-item"
-          title={workspaceKey ?? '未归档'}
-          {...statusContextProps('workspace')}
-        >
-          {workspaceRefSourceLabel(activeWorkspaceRef)} · {workspaceRefLabel(activeWorkspaceRef)}
-        </span>
+          {projectSettings?.settings.type === 'diary' && <AiStatusBarItem />}
+          {diaryPath ? (
+            <DiarySyncStatus
+              workspacePath={diaryPath}
+              onOpenGit={() => {
+                useDiaryNavigation.getState().setPage('Git')
+                showWorkspaceHome(activeWorkspaceRef)
+              }}
+            />
+          ) : projectSyncPath &&
+            (projectSync.snapshot?.remoteUrl ||
+              projectSync.busy ||
+              (projectSync.loaded && gitAvailability === 'not-repository')) ? (
+            <ProjectSyncStatus path={projectSyncPath} />
+          ) : (
+            <GitStatusBarItem
+              workspacePath={workspacePath}
+              contextProps={statusContextProps('git')}
+            />
+          )}
+          <TtsStatusPlayer />
 
-        {/* 浏览器 URL（截断显示） */}
-        {activeTab?.type === 'browser' && currentUrl && (
-          <span className="status-bar-item status-bar-url" {...statusContextProps('browser-url')}>
-            <IconLink size={12} />
-            {truncateUrl(currentUrl)}
+          {activeTab?.type === 'remote-desktop' && <RemoteDesktopStatusItem tab={activeTab} />}
+
+          {/* 浏览器 URL（截断显示） */}
+          {activeTab?.type === 'browser' && currentUrl && (
+            <span
+              className="status-bar-item status-bar-url"
+              title={currentUrl}
+              {...statusContextProps('browser-url')}
+            >
+              <IconLink size={12} />
+              <span className="status-bar-text">{truncateUrl(currentUrl)}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="status-bar-center">
+          <StatusBarClock />
+          <Toast />
+        </div>
+
+        <div className="status-bar-right">
+          <button
+            type="button"
+            className="status-bar-item framework-diagnostics-status"
+            onClick={() =>
+              void executeCommand('diagnostics.copyFrameworkLogs', { source: 'toolbar' })
+            }
+            title="复制工作台框架和本机 Codex 启动诊断，不含会话正文"
+            aria-label="框架日志"
+            {...statusContextProps('framework-diagnostics')}
+          >
+            <IconClipboard size={12} />
+            <span className="status-bar-text">框架日志</span>
+          </button>
+
+          <button
+            type="button"
+            className={`status-bar-item update-badge phase-${updateSnapshot.phase}`}
+            onClick={canInstall ? () => void installAndRestart() : openUpdatePanel}
+            {...statusContextProps('update')}
+            title={canInstall ? '安装已下载的更新并重启 Studio' : '检查和下载 CCLink Studio 更新'}
+            aria-label={getUpdateStatusLabel(updateSnapshot)}
+          >
+            <IconRefresh size={12} />
+            <span className="status-bar-text">{getUpdateStatusLabel(updateSnapshot)}</span>
+          </button>
+
+          {canInstall && (
+            <button
+              type="button"
+              className="status-bar-item update-details"
+              title="查看更新详情"
+              aria-label="查看更新详情"
+              onClick={openUpdatePanel}
+            >
+              <IconChevronDown size={12} />
+            </button>
+          )}
+
+          {/* 右侧：版本 */}
+          <span
+            className="status-bar-item status-bar-edition"
+            title={`${APP_EDITION_LABEL} · 本地开源桌面工作台`}
+            {...statusContextProps('edition')}
+          >
+            <span className="status-bar-text">{APP_EDITION_LABEL}</span>
           </span>
-        )}
-
-        <span className="status-bar-spacer" aria-hidden="true" />
-
-        <button
-          type="button"
-          className="status-bar-item framework-diagnostics-status"
-          onClick={() =>
-            void executeCommand('diagnostics.copyFrameworkLogs', { source: 'toolbar' })
-          }
-          title="复制 Agent 以外的工作台框架诊断日志"
-          {...statusContextProps('framework-diagnostics')}
-        >
-          <IconClipboard size={12} />
-          框架日志
-        </button>
-
-        <button
-          type="button"
-          className={`status-bar-item update-badge phase-${updateSnapshot.phase}`}
-          onClick={openUpdatePanel}
-          {...statusContextProps('update')}
-          title="检查和下载 CCLink Studio 更新"
-        >
-          <IconRefresh size={12} />
-          {getUpdateStatusLabel(updateSnapshot)}
-        </button>
-
-        {/* 右侧：版本 */}
-        <span
-          className="status-bar-item"
-          title="本地开源桌面工作台"
-          {...statusContextProps('edition')}
-        >
-          {APP_EDITION_LABEL}
-        </span>
+        </div>
       </div>
 
       <GitOperationDialog />
@@ -214,7 +317,9 @@ function getUpdateStatusLabel(
     case 'verifying':
       return '校验更新中…'
     case 'readyToInstall':
-      return '更新已下载'
+      return snapshot.canInstallAutomatically ? '安装并重启' : '更新已下载'
+    case 'installing':
+      return '正在安装更新…'
     case 'failed':
       return '更新失败'
     default:

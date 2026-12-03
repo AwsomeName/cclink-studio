@@ -33,6 +33,68 @@ function I({ size = 16, className, style }: IconProps, path: React.ReactNode): R
 
 /* ====== Activity Bar 图标 ====== */
 
+export function IconNewConversation(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 7h4M8 5v4"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />,
+  )
+}
+
+export function IconHome(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
+export function IconList(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />,
+  )
+}
+
+export function IconPencil(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
+export function IconPaperclip(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+    />,
+  )
+}
+
 /** 文件浏览器 */
 export function IconFiles(p: IconProps = defaults): React.ReactElement {
   return I(
@@ -69,6 +131,22 @@ export function IconProjects(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 立体模型 / 硬件文件 */
+export function IconCube(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <path
+        d="M8 1.75 13.75 5v6L8 14.25 2.25 11V5z"
+        stroke="currentColor"
+        strokeWidth="1.15"
+        strokeLinejoin="round"
+      />
+      <path d="M2.5 5.1 8 8.25l5.5-3.15M8 8.25v5.8" stroke="currentColor" strokeWidth="1.15" />
+    </>,
+  )
+}
+
 /** 搜索 */
 export function IconSearch(p: IconProps = defaults): React.ReactElement {
   return I(
@@ -93,6 +171,17 @@ export function IconGlobe(p: IconProps = defaults): React.ReactElement {
         strokeWidth="0.8"
         opacity="0.6"
       />
+    </>,
+  )
+}
+
+/** 加密连接（HTTPS） */
+export function IconLock(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.3" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" strokeWidth="1.2" />
     </>,
   )
 }
@@ -493,6 +582,29 @@ export function IconRobot(p: IconProps = defaults): React.ReactElement {
 }
 
 /** 费用/美元 */
+export function IconHeart(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M8 13.5C8 13.5 2 9.7 2 5.8 2 4 3.3 2.7 5 2.7c1.3 0 2.4.8 3 1.9.6-1.1 1.7-1.9 3-1.9 1.7 0 3 1.3 3 3.1 0 3.9-6 7.7-6 7.7Z"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
+/** 心理 page: a half-filled circle (◐). */
+export function IconMind(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor" />
+    </>,
+  )
+}
+
 export function IconDollar(p: IconProps = defaults): React.ReactElement {
   return I(
     p,
@@ -509,6 +621,20 @@ export function IconDollar(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 公司楼宇 */
+export function IconBuilding(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 书签 */
 export function IconBookmark(p: IconProps = defaults): React.ReactElement {
   return I(
@@ -519,6 +645,49 @@ export function IconBookmark(p: IconProps = defaults): React.ReactElement {
       strokeWidth="1.1"
       strokeLinejoin="round"
     />,
+  )
+}
+
+/** 图钉：固定显示 */
+export function IconPin(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M9.5 2.5l4 4-2 1-2.5 2.5-.5 3-6-6 3-.5L8 4l1.5-1.5zM5.5 10.5L2.5 13.5"
+      stroke="currentColor"
+      strokeWidth="1.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
+/** 重新打开已关闭：逆时针箭头 + 时钟指针 */
+export function IconReopen(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <path
+        d="M3.2 6.2A5 5 0 1 1 3 9"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      <path
+        d="M3 3v3.3h3.3"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 5.5V8l1.8 1.2"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </>,
   )
 }
 
@@ -774,5 +943,32 @@ export function IconCrown(p: IconProps = defaults): React.ReactElement {
       strokeLinejoin="round"
       strokeLinecap="round"
     />,
+  )
+}
+
+/** 报纸（科技日报） */
+export function IconNewspaper(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <path
+        d="M2.5 3.5h9v9a1.5 1.5 0 0 0 1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-9Z"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M11.5 6h2v6.5a1.5 1.5 0 0 1-1.5 1.5"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M4.5 6h5M4.5 8.5h5M4.5 11h3"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+    </>,
   )
 }

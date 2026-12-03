@@ -1,3 +1,4 @@
+import { SourceTextEditor } from './SourceTextEditor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
@@ -11,19 +12,23 @@ import { Table } from '@tiptap/extension-table'
 import { TableRow } from '@tiptap/extension-table-row'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
+import { TextSelection, type EditorState } from '@tiptap/pm/state'
+import { CellSelection } from '@tiptap/pm/tables'
+import type { EditorView } from '@tiptap/pm/view'
 import Link from '@tiptap/extension-link'
 import { common, createLowlight } from 'lowlight'
 import { useEditorStore } from '../../stores/editor-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useCommandStore } from '../../stores/command-store'
+import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../common/Toast'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 import { EditorToolbar } from './EditorToolbar'
 import {
-  analyzeMarkdown,
+  analyzeEditableMarkdown,
   hashMarkdownSnapshot,
   mapTopLevelSelectionToSource,
   normalizeMarkdownEditorOutput,
@@ -35,15 +40,25 @@ import {
   MARKDOWN_REVEAL_RANGE_EVENT,
   type MarkdownRevealRange,
 } from '../../features/markdown/markdown-navigation'
-import { MarkdownImage, resolveMarkdownImageSource } from '../../features/markdown/MarkdownImage'
+import {
+  MarkdownImage,
+  MarkdownInlineImage,
+  resolveMarkdownImageSource,
+} from '../../features/markdown/MarkdownImage'
+import { MarkdownTableControls } from '../../features/markdown/MarkdownTableControls'
+import { markdownTableSelectionToTsv } from '../../features/markdown/markdown-table-ops'
 import {
   applyMarkdownLink,
   MarkdownKeyboardShortcuts,
   MarkdownMigratedShortcutBoundary,
+  markdownTableContext,
   runMarkdownEditorAction,
 } from '../../features/markdown/markdown-editor-shortcuts'
 import { createMarkdownDiagnosticReport } from '../../features/markdown/markdown-diagnostic-report'
 import { MarkdownListItem } from '../../features/markdown/markdown-list-item'
+import { MarkdownCode } from '../../features/markdown/markdown-code-mark'
+import { MarkdownCellBreak } from '../../features/markdown/markdown-table-breaks'
+import { MarkdownLiteralBlock } from '../../features/markdown/markdown-literal-block'
 import { parseMarkdownEditorDocument } from '../../features/markdown/markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from '../../features/markdown/markdown-save-guard'
 import {
@@ -53,7 +68,6 @@ import {
   type MarkdownSearchMatch,
 } from '../../features/markdown/markdown-search'
 import { registerEditorSaveGuard, runEditorSaveGuard } from '../../features/editor-save-guard'
-import { resolveMountedEditorSaveTarget } from '../../features/editor-save-target'
 import {
   isMarkdownHydrationPending,
   setMarkdownEditorEditable,
@@ -62,8 +76,18 @@ import {
 import type { FsMarkdownDocumentInspection } from '@shared/ipc/fs'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import { registerEditorContextSurface } from '../../features/context-actions/editor-context-surface'
+import {
+  registerEditorContextSurface,
+  SEND_SELECTION_COMMAND_ID,
+} from '../../features/context-actions/editor-context-surface'
 import { copyTextToClipboard } from '../../utils/clipboard'
+import { copyImageBlobToClipboard } from '../../utils/image-clipboard'
+import {
+  canCopyMarkdownImageBytes,
+  loadMarkdownImageBlob,
+  markdownImageLeafText,
+  selectedMarkdownImageSource,
+} from '../../features/markdown/markdown-image-clipboard'
 import {
   clearMarkdownDiagnosticReport,
   publishMarkdownDiagnosticReport,
@@ -74,13 +98,32 @@ import {
   resolveBrowserLinkClick,
 } from '../../features/browser/browser-link-navigation'
 import { registerMarkdownViewStateFlusher } from '../../features/markdown/markdown-view-state-lifecycle'
+import {
+  applyMarkdownTableColumnWidths,
+  isMarkdownTableWidthOnlyChange,
+  readMarkdownTableColumnWidths,
+} from '../../features/markdown/markdown-table-widths'
 import { getWorkspaceStateKey } from '../../utils/workspace-state'
+import { useEditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
+import { openAs } from './ContentPresentationBar'
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
 
 const lowlight = createLowlight(common)
 
 interface MarkdownEditorProps {
   filePath?: string
   tabId: string
+  /** Slim toolbar for an editor embedded in a page (the My Space today page). */
+  compact?: boolean
+  /** Page-owned status and actions shown at the right of the compact toolbar. */
+  toolbarExtra?: React.ReactNode
+  /** Page-owned controls at the left of the compact toolbar. */
+  toolbarLead?: React.ReactNode
+  /**
+   * Shown inside a page (My Space 今天 / 日记 / 计划) rather than a tab of its own, so page
+   * shortcuts (Markdown actions, ⌘S, ⌘L) reach it. Defaults to `compact`.
+   */
+  embedded?: boolean
 }
 
 interface ImageDraft {
@@ -89,10 +132,22 @@ interface ImageDraft {
   title: string
 }
 
-export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.ReactElement {
+export function MarkdownEditor({
+  filePath,
+  tabId,
+  compact,
+  toolbarExtra,
+  toolbarLead,
+  embedded = compact,
+}: MarkdownEditorProps): React.ReactElement {
   const fileKey = filePath ?? `virtual:${tabId}`
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(null)
+  const attachScrollContainer = useCallback((node: HTMLDivElement | null) => {
+    scrollContainerRef.current = node
+    setScrollContainer(node)
+  }, [])
   const scrollSaveTimerRef = useRef<number | null>(null)
   const latestScrollTopRef = useRef(0)
   const restoringScrollRef = useRef(false)
@@ -106,11 +161,35 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
 
   const fileState = useEditorStore((state) => state.files[fileKey])
   const executeCommand = useCommandStore((state) => state.executeCommand)
+  const sendShortcut = useCommandShortcutLabel(SEND_SELECTION_COMMAND_ID)
   const editorFontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
   const editorFontSize = useSettingsStore((state) => state.settings.editorFontSize)
   const editorTabSize = useSettingsStore((state) => state.settings.editorTabSize)
   const editorWordWrap = useSettingsStore((state) => state.settings.editorWordWrap)
+  const markdownAutoSave = useSettingsStore((state) => state.settings.markdownAutoSave)
+  const persistenceStatus = useEditorPersistenceStatus(
+    fileKey,
+    Boolean(filePath && isMarkdownDocumentPath(filePath) && markdownAutoSave),
+  )
   const showToast = useToastStore((state) => state.show)
+  // A clicked image copies as the picture itself (pastes into chat apps, Feishu, Finder previews).
+  // Network images keep the native copy: the renderer does not fetch other origins.
+  const copySelectedImage = useCallback(
+    (state: EditorState): boolean => {
+      const source = selectedMarkdownImageSource(state, filePathRef.current ?? undefined)
+      if (!source || !canCopyMarkdownImageBytes(source)) return false
+      void copyImageBlobToClipboard(loadMarkdownImageBlob(source)).catch((error: unknown) => {
+        showToast(
+          error instanceof Error ? `复制图片失败：${error.message}` : '复制图片失败',
+          'error',
+        )
+      })
+      return true
+    },
+    [showToast],
+  )
+  const copySelectedImageRef = useRef(copySelectedImage)
+  copySelectedImageRef.current = copySelectedImage
   const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
   const dirty = fileState?.dirty ?? false
   const diagnostics = fileState?.diagnostics ?? []
@@ -119,6 +198,9 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
       ? fileState.error
       : null
   const [selectionRange, setSelectionRange] = useState<MarkdownSourceRange | null>(null)
+  // ProseMirror keeps a selection after the editor loses focus, but nothing shows it any more;
+  // the 添加到会话 bar only belongs to a selection the user can see.
+  const [editorFocused, setEditorFocused] = useState(false)
   const [resourceInspection, setResourceInspection] = useState<FsMarkdownDocumentInspection | null>(
     null,
   )
@@ -169,9 +251,14 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
         listItem: false,
         link: false,
         underline: false,
+        // Replaced by MarkdownCode, which can share text with bold, italic, strike and links.
+        code: false,
       }),
+      MarkdownCode,
+      MarkdownCellBreak,
       Markdown,
       MarkdownListItem,
+      MarkdownLiteralBlock,
       CodeBlockLowlight.configure({
         lowlight,
         defaultLanguage: 'plaintext',
@@ -180,9 +267,12 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
       }),
       Placeholder.configure({ placeholder: '开始输入，或让 AI 帮你写...' }),
       MarkdownImage.configure({ documentPath: filePath, inline: false, allowBase64: true }),
+      MarkdownInlineImage.configure({ documentPath: filePath, inline: true, allowBase64: true }),
       TaskList,
       TaskItem.configure({ nested: true }),
-      Table.configure({ resizable: true }),
+      // Markdown has no column widths: a dragged width is remembered by Studio on this machine
+      // for this document and never written to the file (design D1, revised 2026-11-26).
+      Table.configure({ resizable: true, cellMinWidth: 48 }),
       TableRow,
       TableCell,
       TableHeader,
@@ -199,6 +289,10 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
       extensions,
       editorProps: {
         attributes: { class: 'tiptap' },
+        // A copied cell range pastes into Feishu or Excel as a grid; the HTML flavor is the table.
+        clipboardTextSerializer: (slice, view) =>
+          markdownTableSelectionToTsv(view.state) ??
+          slice.content.textBetween(0, slice.content.size, '\n\n', markdownImageLeafText),
         handlePaste: (_view, event) => {
           const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
             file.type.startsWith('image/'),
@@ -218,6 +312,17 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
           return true
         },
         handleDOMEvents: {
+          copy: (view, event) => {
+            if (!copySelectedImageRef.current(view.state)) return false
+            event.preventDefault()
+            return true
+          },
+          cut: (view, event) => {
+            if (!view.editable || !copySelectedImageRef.current(view.state)) return false
+            event.preventDefault()
+            view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
+            return true
+          },
           click: (_view, event) => {
             const link = resolveBrowserLinkClick(event)
             if (!link) return false
@@ -225,9 +330,10 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
             void openHttpUrlInNewBrowserTab({ ...link, sourceTabId: tabId })
             return true
           },
-          contextmenu: (_view, event) => {
-            const range = currentWysiwygSelection()
+          contextmenu: (view, event) => {
             const element = event.target instanceof Element ? event.target : null
+            placeSelectionInClickedTableCell(view, event, element)
+            const range = currentWysiwygSelection()
             const linkUrl = element?.closest('a')?.getAttribute('href') ?? null
             const imageSrc = element?.closest('img')?.getAttribute('src') ?? null
             event.preventDefault()
@@ -243,6 +349,9 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
                 dirty: useEditorStore.getState().files[fileKeyRef.current]?.dirty ?? false,
                 linkUrl,
                 imageSrc,
+                table: tiptapEditorRef.current
+                  ? markdownTableContext(tiptapEditorRef.current)
+                  : null,
               },
               x: event.clientX,
               y: event.clientY,
@@ -253,16 +362,28 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
         },
       },
       onUpdate: ({ editor: currentEditor, transaction }) => {
+        // A column drag is view state: remember it, but the document text did not change.
+        if (!hydratingRef.current && isMarkdownTableWidthOnlyChange(transaction)) {
+          useEditorStore
+            .getState()
+            .updateMarkdownTableColumnWidths(
+              fileKeyRef.current,
+              readMarkdownTableColumnWidths(currentEditor.state.doc),
+            )
+          return
+        }
         if (!shouldApplyMarkdownDocumentUpdate(hydratingRef.current, transaction.docChanged)) return
         const reference = useEditorStore.getState().files[fileKeyRef.current]?.currentContent
         const markdown = normalizeMarkdownEditorOutput(currentEditor.getMarkdown(), reference)
         useEditorStore.getState().updateContent(fileKeyRef.current, markdown)
-        const analysis = analyzeMarkdown(markdown)
+        const analysis = analyzeEditableMarkdown(markdown)
         useEditorStore.getState().setDiagnostics(fileKeyRef.current, analysis.diagnostics)
       },
       onSelectionUpdate: () => {
         setSelectionRange(currentWysiwygSelection())
       },
+      onFocus: () => setEditorFocused(true),
+      onBlur: () => setEditorFocused(false),
     },
     [extensions],
   )
@@ -396,34 +517,70 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
 
   useEffect(() => {
     if (!editor) return
-    return registerEditorContextSurface(tabId, {
-      getSelectionText: () => {
-        const { from, to } = editor.state.selection
-        return from === to ? '' : editor.state.doc.textBetween(from, to, '\n')
+    return registerEditorContextSurface(
+      tabId,
+      {
+        isFocused: () => editor.isFocused && editor.isEditable,
+        getSelectionTarget: () => ({
+          kind: 'editor',
+          workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+          tabId,
+          filePath: filePathRef.current ?? '',
+          editorKind: 'markdown',
+          range: currentWysiwygSelection(),
+          dirty: useEditorStore.getState().files[fileKeyRef.current]?.dirty ?? false,
+        }),
+        getSelectionText: () => {
+          const { from, to } = editor.state.selection
+          return from === to ? '' : editor.state.doc.textBetween(from, to, '\n')
+        },
+        copy: async () => {
+          if (copySelectedImage(editor.state)) return
+          if (editor.state.selection instanceof CellSelection) {
+            copyMarkdownTableCells(editor, 'copy')
+            return
+          }
+          const { from, to } = editor.state.selection
+          if (from !== to) await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
+        },
+        cut: async () => {
+          if (copySelectedImage(editor.state)) {
+            editor.chain().focus().deleteSelection().run()
+            return
+          }
+          if (editor.state.selection instanceof CellSelection) {
+            copyMarkdownTableCells(editor, 'cut')
+            return
+          }
+          const { from, to } = editor.state.selection
+          if (from === to) return
+          await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
+          editor.chain().focus().deleteSelection().run()
+        },
+        paste: async () => {
+          const text = await navigator.clipboard.readText()
+          editor.chain().focus().insertContent(text).run()
+        },
+        selectAll: () => {
+          editor.chain().focus().selectAll().run()
+        },
+        openFind,
+        closeFind,
+        save: () => saveRef.current(),
+        runMarkdownAction: (action) => runMarkdownEditorAction(editor, action, openLinkEditor),
       },
-      copy: async () => {
-        const { from, to } = editor.state.selection
-        if (from !== to) await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
-      },
-      cut: async () => {
-        const { from, to } = editor.state.selection
-        if (from === to) return
-        await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
-        editor.chain().focus().deleteSelection().run()
-      },
-      paste: async () => {
-        const text = await navigator.clipboard.readText()
-        editor.chain().focus().insertContent(text).run()
-      },
-      selectAll: () => {
-        editor.chain().focus().selectAll().run()
-      },
-      openFind,
-      closeFind,
-      save: () => saveRef.current(),
-      runMarkdownAction: (action) => runMarkdownEditorAction(editor, action, openLinkEditor),
-    })
-  }, [closeFind, editor, openFind, openLinkEditor, tabId])
+      { embedded },
+    )
+  }, [
+    closeFind,
+    copySelectedImage,
+    currentWysiwygSelection,
+    editor,
+    embedded,
+    openFind,
+    openLinkEditor,
+    tabId,
+  ])
 
   const saveClipboardImage = useCallback(
     async (image: File) => {
@@ -496,7 +653,7 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
     setParseBlockedReason(null)
     setProtectedPreviewAvailable(false)
     setMarkdownEditorEditable(editor, false)
-    const analysis = analyzeMarkdown(fileState.currentContent)
+    const analysis = analyzeEditableMarkdown(fileState.currentContent)
     const initialDiagnostics = analysis.diagnostics
     useEditorStore.getState().setDiagnostics(fileKey, initialDiagnostics)
     if (!analysis.safeToEdit) {
@@ -530,6 +687,12 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
       editor.commands.setContent(parseMarkdownEditorDocument(editor, fileState.currentContent), {
         emitUpdate: false,
       })
+      const rememberedWidths =
+        useEditorStore.getState().markdownViewStates[fileKey]?.tableColumnWidths ?? []
+      const widthTransaction = editor.state.tr
+      if (applyMarkdownTableColumnWidths(widthTransaction, rememberedWidths)) {
+        editor.view.dispatch(widthTransaction.setMeta('addToHistory', false))
+      }
       serialized = normalizeMarkdownEditorOutput(editor.getMarkdown(), fileState.currentContent)
     } catch (error) {
       const parserDiagnostics: MarkdownDiagnostic[] = [
@@ -563,7 +726,7 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
     } finally {
       hydratingRef.current = false
     }
-    const roundTrip = analyzeMarkdown(fileState.currentContent, serialized)
+    const roundTrip = analyzeEditableMarkdown(fileState.currentContent, serialized)
     useEditorStore.getState().setDiagnostics(fileKey, roundTrip.diagnostics)
     if (!roundTrip.safeToSave) {
       const reason =
@@ -610,6 +773,18 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
     if (!editor) return
     setMarkdownEditorEditable(editor, !parseBlockedReason)
   }, [editor, parseBlockedReason])
+  // Content the rich editor cannot round-trip opens in source mode instead of
+  // being refused, so the user can still edit the original Markdown (my-space design §8).
+  const switchedToSourceRef = useRef(false)
+  useEffect(() => {
+    if (!parseBlockedReason || switchedToSourceRef.current) return
+    // Scoped to diary projects; other Studio documents keep their protected preview.
+    if (useWorkspaceStore.getState().settingsSnapshot?.settings.type !== 'diary') return
+    const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
+    if (!tab) return
+    switchedToSourceRef.current = true
+    openAs(tab, 'source')
+  }, [parseBlockedReason, tabId])
 
   useEffect(() => {
     if (!filePath) return
@@ -670,34 +845,8 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
         normalizeMarkdownEditorOutput(editor.getMarkdown())
       window.cclinkStudio.editor.readResponse(request.id, content)
     })
-    const offSave = window.cclinkStudio.editor.onSaveRequest(async (request) => {
-      const target = resolveMountedEditorSaveTarget(request.filePath, filePathRef.current)
-      if (!target.ok) {
-        window.cclinkStudio.editor.saveResult(request.id, false, target.error)
-        return
-      }
-      try {
-        const result = await useEditorStore.getState().saveFile(target.filePath)
-        window.cclinkStudio.editor.saveResult(
-          request.id,
-          result === 'saved',
-          result === 'conflict'
-            ? '文件已被外部修改'
-            : result === 'moved'
-              ? '文件在保存期间已移动，请在新位置重新保存'
-              : undefined,
-        )
-      } catch (error) {
-        window.cclinkStudio.editor.saveResult(
-          request.id,
-          false,
-          error instanceof Error ? error.message : '保存失败',
-        )
-      }
-    })
     return () => {
       offRead()
-      offSave()
     }
   }, [editor])
 
@@ -828,10 +977,35 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
     setImageDraft(null)
   }, [editor, filePath, imageDraft, showToast])
 
+  /** Row/column grips open the same editor context menu a right-click in the table opens. */
+  const showTableMenu = useCallback(
+    (x: number, y: number, anchor: HTMLElement) => {
+      if (!editor) return
+      useContextMenuStore.getState().show({
+        target: {
+          kind: 'editor',
+          workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+          tabId,
+          filePath: filePathRef.current ?? '',
+          editorKind: 'markdown',
+          range: currentWysiwygSelection(),
+          dirty: useEditorStore.getState().files[fileKeyRef.current]?.dirty ?? false,
+          linkUrl: null,
+          imageSrc: null,
+          table: markdownTableContext(editor),
+        },
+        x,
+        y,
+        focusReturn: anchor,
+      })
+    },
+    [currentWysiwygSelection, editor, tabId],
+  )
+
   const sendSelectionToConversation = useCallback(
     (range: MarkdownSourceRange) => {
       const workspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
-      void executeCommand('markdown.sendSelectionToConversation', {
+      void executeCommand(SEND_SELECTION_COMMAND_ID, {
         source: 'toolbar',
         target: {
           kind: 'markdown-selection',
@@ -1035,12 +1209,35 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
     )
   }
 
+  // Embedded (My Space) pages have no 打开方式 switch: content the rich editor cannot round-trip,
+  // such as footnotes, is edited as source right here instead of being shown as read-only.
+  if (compact && filePath && parseBlockedReason) {
+    return (
+      <div className="markdown-editor-wrapper compact-source">
+        {toolbarLead || toolbarExtra ? (
+          <div className="editor-toolbar compact">
+            {toolbarLead}
+            <span className="toolbar-file-name muted">源码模式</span>
+            {toolbarExtra}
+          </div>
+        ) : null}
+        <SourceTextEditor filePath={filePath} tabId={tabId} reuseLoaded embedded />
+      </div>
+    )
+  }
+
   return (
     <div className="markdown-editor-wrapper" ref={wrapperRef}>
       <EditorToolbar
+        tabId={tabId}
+        compact={compact}
+        extra={toolbarExtra}
+        lead={toolbarLead}
         editor={parseBlockedReason || hydrationPending ? null : editor}
         filePath={filePath}
         dirty={dirty}
+        saving={fileState.saving}
+        persistenceStatus={persistenceStatus}
         diagnosticsCount={diagnostics.length}
         onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
         onSave={() => void handleSave()}
@@ -1049,7 +1246,6 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
         onInsertTable={handleInsertTable}
         onEditImage={handleEditImage}
       />
-
       {findOpen && (
         <div className="markdown-find-bar" role="search" aria-label="在 Markdown 中查找">
           <input
@@ -1161,7 +1357,7 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
           </div>
         ) : (
           <div
-            ref={scrollContainerRef}
+            ref={attachScrollContainer}
             className={`tiptap-editor${editorWordWrap ? '' : ' no-wrap'}${parseBlockedReason ? ' protected' : ''}`}
             onScroll={handleEditorScroll}
             onWheelCapture={cancelScrollRestoration}
@@ -1176,6 +1372,13 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
             }
           >
             {editor && <EditorContent editor={editor} />}
+            {editor && scrollContainer && !parseBlockedReason && (
+              <MarkdownTableControls
+                editor={editor}
+                container={scrollContainer}
+                onOpenMenu={showTableMenu}
+              />
+            )}
           </div>
         )}
       </div>
@@ -1297,18 +1500,75 @@ export function MarkdownEditor({ filePath, tabId }: MarkdownEditorProps): React.
         </div>
       )}
 
-      {selectionRange && (
-        <div className="markdown-selection-toolbar">
+      {selectionRange && editorFocused && (
+        // Pressing the bar must not blur the editor, or the bar would vanish before its click.
+        <div className="markdown-selection-toolbar" onMouseDown={(event) => event.preventDefault()}>
           <span>
             L{selectionRange.startLine}-L{selectionRange.endLine}
           </span>
-          <button type="button" onClick={() => sendSelectionToConversation(selectionRange)}>
-            发给会话
+          {editor?.state.selection instanceof CellSelection && editor.isEditable && (
+            <>
+              <button type="button" onClick={() => copyMarkdownTableCells(editor, 'copy')}>
+                复制
+              </button>
+              <button type="button" onClick={() => copyMarkdownTableCells(editor, 'cut')}>
+                剪切
+              </button>
+              <button
+                type="button"
+                onClick={() => runMarkdownEditorAction(editor, 'table-clear-cells', () => false)}
+              >
+                清空内容
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            title={sendShortcut ? `添加到会话（${sendShortcut}）` : '添加到会话'}
+            onClick={() => sendSelectionToConversation(selectionRange)}
+          >
+            添加到会话
+            {sendShortcut && <kbd>{sendShortcut}</kbd>}
           </button>
         </div>
       )}
     </div>
   )
+}
+
+/**
+ * Copy or cut a cell range through the editor's own clipboard handler, which writes the HTML
+ * table and (via clipboardTextSerializer) tab-separated text.
+ */
+function copyMarkdownTableCells(editor: Editor, mode: 'copy' | 'cut'): void {
+  editor.view.focus()
+  document.execCommand(mode)
+}
+
+/**
+ * A right-click in a table cell acts on that cell: move the caret there unless the click falls
+ * inside the current selection (a dragged cell selection keeps its rows).
+ */
+function placeSelectionInClickedTableCell(
+  view: EditorView,
+  event: MouseEvent,
+  element: Element | null,
+): void {
+  if (!element?.closest('td, th')) return
+  const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+  if (!hit) return
+  const { selection } = view.state
+  if (selection instanceof CellSelection) {
+    let inside = false
+    selection.forEachCell((_cell, pos) => {
+      const resolved = view.state.doc.resolve(pos)
+      if (hit.pos > pos && hit.pos < pos + (resolved.nodeAfter?.nodeSize ?? 0)) inside = true
+    })
+    if (inside) return
+  } else if (!selection.empty && hit.pos >= selection.from && hit.pos <= selection.to) {
+    return
+  }
+  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(hit.pos))))
 }
 
 function insertImageNode(

@@ -125,6 +125,13 @@ export class AgentRuntime {
     }
   }
 
+  /** 原生 “/” 命令目录；后端不支持时返回空。 */
+  async listNativeCommands(
+    conversationId = DEFAULT_CONVERSATION_ID,
+  ): Promise<import('../../../shared/agent-command').NativeCommandDescriptor[]> {
+    return (await this.ensureConversation(conversationId).backend.listNativeCommands?.()) ?? []
+  }
+
   async getContextUsage(
     conversationId = DEFAULT_CONVERSATION_ID,
   ): Promise<import('../../../shared/agent-protocol').AgentContextUsageSnapshot | null> {

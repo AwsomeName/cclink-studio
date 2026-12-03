@@ -69,11 +69,14 @@ export function SessionSidebarRow({
   preview,
   activity,
   activityTitle,
+  compactStatus,
   meta,
   actions = [],
   onOpen,
   onContextMenu,
   onKeyDown,
+  conversationId,
+  onDragStart,
 }: {
   title: string
   rowTitle?: string
@@ -84,15 +87,21 @@ export function SessionSidebarRow({
   preview: string
   activity?: string
   activityTitle?: string
+  compactStatus?: string
   meta: string
   actions?: SessionSidebarAction[]
   onOpen: () => void
   onContextMenu?: React.MouseEventHandler<HTMLButtonElement>
   onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement>
+  conversationId?: string
+  onDragStart?: React.DragEventHandler<HTMLButtonElement>
 }): React.ReactElement {
   return (
     <button
       className={`session-sidebar-row ${active ? 'active' : ''} ${muted ? 'muted' : ''}`}
+      data-conversation-id={conversationId}
+      draggable={Boolean(onDragStart)}
+      onDragStart={onDragStart}
       onClick={onOpen}
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
@@ -102,6 +111,11 @@ export function SessionSidebarRow({
       <span className="session-sidebar-row-main">
         <span className="session-sidebar-row-head">
           <span className="session-sidebar-row-title">{title}</span>
+          {compactStatus && (
+            <span className="session-sidebar-row-compact-status" title={activityTitle}>
+              {compactStatus}
+            </span>
+          )}
           <span className="session-sidebar-row-time">{time}</span>
         </span>
         <span className="session-sidebar-row-preview">{preview}</span>

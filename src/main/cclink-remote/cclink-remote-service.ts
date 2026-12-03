@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import type {
+  CclinkCancelGenerationAckMessage,
   CclinkFileReadResponseMessage,
+  CclinkAgentToolMessage,
   CclinkCapabilityProbeResponseMessage,
   CclinkFileCreateRequestMessage,
   CclinkFileDeleteRequestMessage,
@@ -15,6 +17,7 @@ import type {
   CclinkMutationResponseMessage,
   CclinkMessageType,
   CclinkProtocolMessage,
+  CclinkQuestionStatusMessage,
   CclinkRemoteMessage,
   CclinkRemoteSession,
   CclinkSessionResponseMessage,
@@ -71,6 +74,24 @@ import {
   RemoteDiagnosticLog,
 } from '../remote/remote-diagnostic-log'
 import { buildRemoteDiagnosticReport } from '../remote/remote-diagnostics'
+import type { McpToolHost } from '../agent-core/tools/tool-host'
+import type { RemoteToolAuthorizationPlan } from '../agent-core/tools/agent-tool-authorization-broker'
+
+type RemoteToolAuthorizationHost = Pick<
+  McpToolHost,
+  'planRemoteToolAuthorization' | 'onPermissionModeChanged'
+>
+interface LiveToolApproval {
+  serverId: string
+  event: CclinkAgentToolMessage
+  workspaceId: string
+  workspacePath: string
+  runId?: string
+  generation: number
+  attempted: boolean
+  decision?: Promise<{ success: boolean; error?: string }>
+  decisionApproved?: boolean
+}
 
 interface PairedAgentResponse {
   agent_id?: string
@@ -105,7 +126,6 @@ const CHUNK_SEND_CONCURRENCY = 8
 const REMOTE_SESSION_DIAGNOSTIC_MESSAGE_LIMIT = 100
 const REMOTE_FILE_READ_PAGE_LINES = 100
 const MAX_REMOTE_FILE_READ_ATTEMPTS = 4096
-const AUTO_APPROVED_REMOTE_AGENT_TOOLS = new Set(['WebSearch', 'WebFetch'])
 const ENDED_TOOL_APPROVAL_CODES = new Set([
   'CONTROL_NOT_PENDING',
   'CONTROL_REQUEST_ENDED',
@@ -118,6 +138,7 @@ export class CclinkRemoteService implements RemoteProvider {
       this.activeAgentRequests.size > 0 ||
       this.requestRouter.hasPendingRequests() ||
       this.submittingAgentSessions.size > 0 ||
+      this.sessionControls.size > 0 ||
       this.imageUploads.size > 0 ||
       this.openWorkspaceOperations.size > 0
     )
@@ -134,15 +155,22 @@ export class CclinkRemoteService implements RemoteProvider {
   private servers = new Map<string, CclinkServer>()
   private sessions = new Map<string, CclinkRemoteSession>()
   private messages = new Map<string, CclinkRemoteMessage[]>()
+  private historyRecoveryError: Error | null = null
   private streams = new Map<string, StreamBuffer>()
   private capabilityProbes = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private capabilityProbeFailures = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private readonly openWorkspaceOperations = new Map<string, { cancelled: boolean }>()
   private readonly activeAgentRequests = new Map<string, string>()
   private readonly submittingAgentSessions = new Set<string>()
+  private readonly pendingSessionSyncs = new Set<string>()
+  private readonly sessionControls = new Set<string>()
+  private readonly deletedSessionIds = new Set<string>()
   private readonly stoppedAgentRequestIds = new Map<string, string[]>()
   private readonly stoppedAgentSessionsWithoutRequest = new Set<string>()
-  private readonly automaticToolApprovals = new Map<string, Promise<boolean>>()
+  private readonly liveToolApprovals = new Map<string, LiveToolApproval>()
+  private authorizationHost: RemoteToolAuthorizationHost | null = null
+  private authorizationUnsubscribe: (() => void) | null = null
+  private approvalGeneration = 0
   private connecting: Promise<CclinkRealtimeStatus> | null = null
   private readonly diagnosticLog = new RemoteDiagnosticLog()
 
@@ -158,9 +186,28 @@ export class CclinkRemoteService implements RemoteProvider {
     })
   }
 
+  setToolAuthorizationHost(host: RemoteToolAuthorizationHost | null): void {
+    this.authorizationUnsubscribe?.()
+    this.authorizationHost = host
+    this.authorizationUnsubscribe =
+      host?.onPermissionModeChanged(() => {
+        for (const pending of this.liveToolApprovals.values()) {
+          pending.attempted = false
+          void this.applyToolAuthorization(pending)
+        }
+      }) ?? null
+  }
+
   async initialize(): Promise<void> {
     if (!this.runtimeStateStore) return
-    const state = await this.runtimeStateStore.load()
+    const state = await this.runtimeStateStore.load().catch((error: unknown) => {
+      this.historyRecoveryError = error instanceof Error ? error : new Error('远程会话历史恢复失败')
+      return null
+    })
+    // Keep file access, capability probing and the connection available. Only history
+    // operations fail until recovery, and shutdown must not persist an empty snapshot.
+    if (!state) return
+    this.historyRecoveryError = null
     this.messages = new Map(Object.entries(state.messages))
     let stateChanged = false
     this.sessions = new Map(
@@ -313,11 +360,15 @@ export class CclinkRemoteService implements RemoteProvider {
     if (this.openWorkspaceOperations.has(requestId)) throw new Error('远程打开请求标识重复')
     const operation = { cancelled: false }
     this.openWorkspaceOperations.set(requestId, operation)
+    const startedAt = Date.now()
     try {
       const result = await this.browseDirectory(serverId, requestedPath, requestId)
       if (operation.cancelled) throw new Error('远程请求已取消')
       if (!result.success || !result.tree || result.tree.type !== 'directory') {
-        throw new Error(result.error || '远程目录无法打开')
+        const message = result.error || '远程目录无法打开'
+        throw result.remoteError
+          ? new CclinkRequestError(message, result.remoteError)
+          : new Error(message)
       }
       if (!result.workspaceId) {
         throw new Error('远程 Agent 未返回规范 workspace_id，无法安全打开该工作空间')
@@ -341,9 +392,37 @@ export class CclinkRemoteService implements RemoteProvider {
         ]
       }
       return workspace
+    } catch (error) {
+      this.recordOpenWorkspaceFailure(serverId, requestId, operation.cancelled, startedAt, error)
+      throw error
     } finally {
       this.openWorkspaceOperations.delete(requestId)
     }
+  }
+
+  /** 远程打开失败只有 toast 可见；这里留下可随框架诊断导出的事实，不记录远程路径。 */
+  private recordOpenWorkspaceFailure(
+    serverId: string,
+    requestId: string,
+    cancelled: boolean,
+    startedAt: number,
+    error: unknown,
+  ): void {
+    this.recordDiagnostic('workspace.open', serverId, error)
+    const server = this.servers.get(serverId)
+    const source = error instanceof CclinkRequestError ? error.remoteError : undefined
+    console.warn('[CclinkRemote] 远程工作空间打开失败', {
+      endpointId: serverId,
+      requestId,
+      cancelled,
+      elapsedMs: Date.now() - startedAt,
+      realtime: this.status.state,
+      serverKnown: Boolean(server),
+      serverStatus: server?.status ?? 'unknown',
+      layer: source?.layer ?? 'unknown',
+      code: source?.code ?? 'REMOTE_OPERATION_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+    })
   }
 
   cancelOpenWorkspace(requestId: string): boolean {
@@ -355,6 +434,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   async listSessions(ref: RemoteWorkspaceRef): Promise<CclinkRemoteSession[]> {
+    this.assertHistoryRecovered(ref.endpointId)
     const status = await this.connect()
     if (status.state === 'online') {
       await this.syncSessions(ref.endpointId).catch((error: unknown) => {
@@ -369,8 +449,14 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   setSessionArchived(sessionId: string, archived: boolean): CclinkRemoteSession {
+    this.assertHistoryRecovered()
     const session = this.sessions.get(sessionId)
     if (!session) throw new Error('远程会话不存在')
+    if (this.sessionControls.has(sessionId) || this.submittingAgentSessions.has(sessionId))
+      throw new Error('会话操作正在提交，请稍后重试')
+    if (archived && (session.status === 'active' || this.activeAgentRequests.has(sessionId)))
+      throw new Error('请先停止任务后再归档会话')
+    if (archived) this.clearToolApprovals(sessionId)
     const next: CclinkRemoteSession = {
       ...session,
       status: archived ? 'archived' : 'idle',
@@ -383,6 +469,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   async createSession(ref: RemoteWorkspaceRef, name?: string): Promise<CclinkRemoteSession> {
+    this.assertHistoryRecovered(ref.endpointId)
     await this.requireOnline()
     await this.requireCapability(ref, 'agent.session')
     const validation = this.validateWorkspace(ref, ref.path)
@@ -432,6 +519,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   listMessages(sessionId: string): CclinkRemoteMessage[] {
+    this.assertHistoryRecovered()
     return [...(this.messages.get(sessionId) ?? [])]
   }
 
@@ -455,6 +543,7 @@ export class CclinkRemoteService implements RemoteProvider {
       }
       if (
         session.status === 'active' ||
+        this.sessionControls.has(sessionId) ||
         this.activeAgentRequests.has(sessionId) ||
         this.submittingAgentSessions.has(sessionId)
       ) {
@@ -604,6 +693,105 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
+  async stopAgentRun(
+    ref: RemoteWorkspaceRef,
+    sessionId: string,
+  ): Promise<{ success: boolean; error?: string }> {
+    let locked = false
+    try {
+      this.assertHistoryRecovered(ref.endpointId)
+      this.assertSessionMatches(ref, sessionId)
+      if (this.sessionControls.has(sessionId) || this.submittingAgentSessions.has(sessionId))
+        throw new Error('会话操作正在提交，请稍后重试')
+      this.sessionControls.add(sessionId)
+      locked = true
+      await this.requireOnline()
+      // Restored sessions can be running on another Studio instance. Resolve the exact turn
+      // from the existing Agent sync protocol instead of cancelling whichever turn is current.
+      if (!this.activeAgentRequests.has(sessionId)) await this.syncSessions(ref.endpointId)
+      const targetRequestId = this.activeAgentRequests.get(sessionId)
+      if (!targetRequestId) throw new Error('远端未提供可停止的任务标识，请刷新会话后重试')
+      const request = {
+        ...createCclinkEnvelope('cancel_generation'),
+        session_id: sessionId,
+        target_request_id: targetRequestId,
+      }
+      this.recordSessionProtocolEvent(ref.endpointId, request, 'outbound')
+      const response = (await this.requestRouter.request(ref.endpointId, request, [
+        'cancel_generation_ack',
+      ])) as CclinkCancelGenerationAckMessage
+      if (
+        response.session_id !== sessionId ||
+        response.target_request_id !== targetRequestId ||
+        !['accepted', 'already_stopping', 'already_terminal'].includes(response.status)
+      )
+        throw new Error('停止回执与当前任务不匹配，尚未确认停止')
+      // An acknowledgement means accepted, not terminated. Only a terminal event or a
+      // subsequent authoritative sync is allowed to make the conversation idle.
+      return { success: true }
+    } catch (error) {
+      this.recordDiagnostic('agent.stop', ref.endpointId, error)
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      if (locked) this.sessionControls.delete(sessionId)
+    }
+  }
+
+  async deleteSession(
+    ref: RemoteWorkspaceRef,
+    sessionId: string,
+  ): Promise<{ success: boolean; error?: string }> {
+    let locked = false
+    try {
+      this.assertHistoryRecovered(ref.endpointId)
+      this.assertSessionMatches(ref, sessionId)
+      if (this.sessionControls.has(sessionId) || this.submittingAgentSessions.has(sessionId))
+        throw new Error('会话操作正在提交，请稍后重试')
+      this.sessionControls.add(sessionId)
+      locked = true
+      await this.requireOnline()
+      const before = await this.syncSessions(ref.endpointId)
+      const remoteSession = before.sessions.find((item) => item.session_id === sessionId)
+      if (remoteSession?.active_turn || this.activeAgentRequests.has(sessionId))
+        throw new Error('请先停止任务，等待远端确认结束后再删除会话')
+      if (remoteSession) {
+        const request = { ...createCclinkEnvelope('session_delete'), session_id: sessionId }
+        this.recordSessionProtocolEvent(ref.endpointId, request, 'outbound')
+        await this.requestRouter.send(ref.endpointId, request)
+        // session_delete has no acknowledgement. A fresh sync must prove removal before
+        // local history is discarded; timeout/rejection keeps the user's history intact.
+        let removed = false
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * 300))
+          const after = await this.syncSessions(ref.endpointId)
+          if (!after.sessions.some((item) => item.session_id === sessionId)) {
+            removed = true
+            break
+          }
+        }
+        if (!removed) throw new Error('远端尚未确认删除，会话历史已保留，请稍后重试')
+      }
+      this.deletedSessionIds.add(sessionId)
+      this.clearToolApprovals(sessionId)
+      this.activeAgentRequests.delete(sessionId)
+      this.stoppedAgentRequestIds.delete(sessionId)
+      this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
+      for (const [key, stream] of this.streams) {
+        if (stream.sessionId === sessionId) this.streams.delete(key)
+      }
+      this.sessions.delete(sessionId)
+      this.messages.delete(sessionId)
+      await this.saveState()
+      this.emitRealtime({ type: 'sessions', serverId: ref.endpointId, sessionId })
+      return { success: true }
+    } catch (error) {
+      this.recordDiagnostic('session.delete', ref.endpointId, error)
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      if (locked) this.sessionControls.delete(sessionId)
+    }
+  }
+
   stopTrackingAgentRun(
     ref: RemoteWorkspaceRef,
     sessionId: string,
@@ -622,6 +810,7 @@ export class CclinkRemoteService implements RemoteProvider {
       this.stoppedAgentSessionsWithoutRequest.add(sessionId)
     }
     this.activeAgentRequests.delete(sessionId)
+    this.clearToolApprovals(sessionId)
     for (const [key, stream] of this.streams) {
       if (stream.sessionId === sessionId && stream.serverId === ref.endpointId)
         this.streams.delete(key)
@@ -646,17 +835,60 @@ export class CclinkRemoteService implements RemoteProvider {
     return { success: true }
   }
 
-  async resolveToolApproval(input: {
-    ref: RemoteWorkspaceRef
-    sessionId: string
-    requestId: string
-    toolUseId: string
-    approved: boolean
-  }): Promise<{ success: boolean; error?: string }> {
+  async resolveToolApproval(
+    input: {
+      ref: RemoteWorkspaceRef
+      sessionId: string
+      requestId: string
+      toolUseId: string
+      approved: boolean
+    },
+    origin: 'user' | 'policy' = 'user',
+  ): Promise<{ success: boolean; error?: string }> {
+    const key = this.toolApprovalKey(input.ref.endpointId, input.sessionId, input.toolUseId)
+    const live = this.liveToolApprovals.get(key)
+    if (!live || live.event.request_id !== input.requestId) {
+      return { success: false, error: '该操作已完成审批或权限请求已失效，请等待新的请求。' }
+    }
+    if (live.decision)
+      return live.decisionApproved === input.approved
+        ? live.decision
+        : { success: false, error: '该操作的审批正在提交，不能同时提交相反决定。' }
+    const decision = this.sendToolApproval(input, origin, live)
+    if (live?.event.request_id === input.requestId) {
+      live.decision = decision
+      live.decisionApproved = input.approved
+      void decision.finally(() => {
+        if (live.decision === decision) live.decision = undefined
+      })
+    }
+    return decision
+  }
+
+  private async sendToolApproval(
+    input: {
+      ref: RemoteWorkspaceRef
+      sessionId: string
+      requestId: string
+      toolUseId: string
+      approved: boolean
+    },
+    origin: 'user' | 'policy',
+    live?: LiveToolApproval,
+  ): Promise<{ success: boolean; error?: string }> {
+    const generation = this.approvalGeneration
     try {
       await this.requireOnline()
       await this.requireCapability(input.ref, 'agent.session')
-      this.assertSessionMatches(input.ref, input.sessionId)
+      const session = this.assertSessionMatches(input.ref, input.sessionId)
+      if (
+        generation !== this.approvalGeneration ||
+        session.status === 'archived' ||
+        session.workspacePath !== input.ref.path ||
+        (live && !this.isLiveToolApproval(live))
+      ) {
+        return { success: false, error: '远程审批上下文已变化，请等待新的权限请求。' }
+      }
       const pending = (this.messages.get(input.sessionId) ?? []).find(
         (message) => message.type === 'agentTool' && message.tool.id === input.toolUseId,
       )
@@ -667,6 +899,20 @@ export class CclinkRemoteService implements RemoteProvider {
         (pending.tool.state !== 'pending' && pending.tool.state !== 'executing')
       ) {
         return { success: false, error: '该操作已完成审批或权限请求已失效，请重新发起任务。' }
+      }
+      if (pending.tool.expiresAt && normalizeTimestamp(pending.tool.expiresAt) <= nowSeconds()) {
+        return { success: false, error: '远程权限请求已过期，请重新发起任务。' }
+      }
+      if (origin === 'policy') {
+        if (!live || !this.canAutomaticallyDecide(live)) {
+          return { success: false, error: '远程运行归属不明确，已保留人工确认。' }
+        }
+        const plan = this.planToolAuthorization(live)
+        if (plan.behavior !== (input.approved ? 'allow' : 'deny')) {
+          return { success: false, error: '权限策略已变化，已保留确认请求。' }
+        }
+      } else if (input.approved && live && this.planToolAuthorization(live).behavior === 'deny') {
+        return { success: false, error: this.planToolAuthorization(live).reason }
       }
       const controlRequestId = randomUUID()
       const response = (await this.requestRouter.request(
@@ -680,7 +926,7 @@ export class CclinkRemoteService implements RemoteProvider {
           session_id: input.sessionId,
           tool_use_id: input.toolUseId,
           approved: input.approved,
-          explicit_user_decision: true,
+          explicit_user_decision: origin === 'user',
         },
         ['tool_approval_ack'],
         15_000,
@@ -700,6 +946,19 @@ export class CclinkRemoteService implements RemoteProvider {
         throw new Error('远程 Agent 返回了不匹配的审批确认')
       }
       this.updateToolApproval(input.sessionId, input.toolUseId, input.requestId, input.approved)
+      this.recordSessionProtocolEvent(
+        input.ref.endpointId,
+        {
+          ...createCclinkEnvelope('tool_approval_response', {
+            request_id: controlRequestId,
+            trace_id: input.requestId,
+          }),
+          session_id: input.sessionId,
+          tool_use_id: input.toolUseId,
+          status: input.approved ? `${origin}_allowed` : `${origin}_denied`,
+        } as CclinkProtocolMessage,
+        'outbound',
+      )
       return { success: true }
     } catch (error) {
       this.recordDiagnostic('agent.approval', input.ref.endpointId, error)
@@ -721,7 +980,13 @@ export class CclinkRemoteService implements RemoteProvider {
         ) {
           const failed: CclinkRemoteMessage = {
             ...pending,
-            tool: { ...pending.tool, state: 'failed', requiresApproval: false, error: reason },
+            tool: {
+              ...pending.tool,
+              state: 'failed',
+              requiresApproval: false,
+              approvalResolved: true,
+              error: reason,
+            },
           }
           this.appendMessage(input.sessionId, failed)
           this.emitRealtime({
@@ -745,11 +1010,12 @@ export class CclinkRemoteService implements RemoteProvider {
     toolUseId: string
     answers: Record<string, string>
   }): Promise<{ success: boolean; error?: string }> {
+    let awaitingAnswerAck = false
     try {
       await this.requireOnline()
       await this.requireCapability(input.ref, 'agent.session')
       this.assertSessionMatches(input.ref, input.sessionId)
-      const question = this.findPendingQuestion(input.sessionId, input.toolUseId)
+      const question = this.findPendingQuestion(input.sessionId, input.toolUseId, input.requestId)
       const normalizedAnswers = Object.fromEntries(
         question.questions.map((item) => {
           const answer = input.answers[item.question] ?? input.answers[item.id]
@@ -758,6 +1024,7 @@ export class CclinkRemoteService implements RemoteProvider {
         }),
       )
       const controlRequestId = randomUUID()
+      awaitingAnswerAck = true
       const response = (await this.requestRouter.request(
         input.ref.endpointId,
         {
@@ -777,18 +1044,67 @@ export class CclinkRemoteService implements RemoteProvider {
         session_id?: string
         tool_use_id?: string
         status?: string
+        resolution?: string
+        new_turn_request_id?: string
       }
+      const acceptedAsNewTurn =
+        response.status === 'accepted_as_new_turn' &&
+        response.resolution === 'new_turn' &&
+        typeof response.new_turn_request_id === 'string' &&
+        response.new_turn_request_id.trim().length > 0
       if (
-        response.status !== 'accepted' ||
+        (!acceptedAsNewTurn && response.status !== 'accepted') ||
         response.session_id !== input.sessionId ||
         response.tool_use_id !== input.toolUseId
       ) {
         throw new Error('远程 Agent 返回了不匹配的问题确认')
       }
-      this.markQuestionAnswered(input.sessionId, input.toolUseId)
+      this.updateQuestionStatus(input.ref.endpointId, {
+        session_id: input.sessionId,
+        request_id: input.requestId,
+        tool_use_id: input.toolUseId,
+        status: 'resolved',
+        resolution: acceptedAsNewTurn ? 'new_turn' : 'original_turn',
+      })
       return { success: true }
     } catch (error) {
       this.recordDiagnostic('agent.question', input.ref.endpointId, error)
+      if (error instanceof CclinkRequestError) {
+        // question_status 可能先于 ACK 到达；传输超时不能推翻匹配问题的接收事实。
+        const current = (this.messages.get(input.sessionId) ?? []).find(
+          (message) =>
+            message.type === 'userQuestion' &&
+            message.toolUseId === input.toolUseId &&
+            message.requestId === input.requestId,
+        )
+        if (
+          awaitingAnswerAck &&
+          error.remoteError.layer === 'transport' &&
+          current?.type === 'userQuestion' &&
+          current.answered &&
+          this.sessions.get(input.sessionId)?.serverId === input.ref.endpointId
+        ) {
+          return { success: true }
+        }
+        const code = error.remoteError.code
+        const status =
+          code === 'QUESTION_ANSWER_EXPIRED' || code === 'QUESTION_ANSWER_TIMEOUT'
+            ? 'expired'
+            : code === 'QUESTION_CANCELLED'
+              ? 'cancelled'
+              : code === 'QUESTION_ANSWER_NOT_PENDING' || code === 'CONTROL_REQUEST_ENDED'
+                ? 'ended'
+                : null
+        if (status) {
+          this.updateQuestionStatus(input.ref.endpointId, {
+            session_id: input.sessionId,
+            request_id: input.requestId,
+            tool_use_id: input.toolUseId,
+            status,
+            reason_code: code,
+          })
+        }
+      }
       return { success: false, error: error instanceof Error ? error.message : '远程问题回答失败' }
     }
   }
@@ -1518,6 +1834,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   async destroy(): Promise<void> {
+    this.setToolAuthorizationHost(null)
     await this.saveState()
     await this.disconnect()
     this.servers.clear()
@@ -1527,11 +1844,16 @@ export class CclinkRemoteService implements RemoteProvider {
     this.sessions.clear()
     this.messages.clear()
     this.streams.clear()
+    this.pendingSessionSyncs.clear()
+    this.sessionControls.clear()
+    this.deletedSessionIds.clear()
     this.capabilityProbes.clear()
     this.capabilityProbeFailures.clear()
   }
 
   async disconnect(): Promise<void> {
+    this.approvalGeneration += 1
+    this.liveToolApprovals.clear()
     for (const controller of this.imageUploads.values()) controller.abort()
     this.imageUploads.clear()
     this.timStatusUnsubscribe?.()
@@ -1681,6 +2003,7 @@ export class CclinkRemoteService implements RemoteProvider {
         server.capabilityList = [...capabilitySignals]
       }
       const transientProbe =
+        response.terminal_workspace_pty_reason === 'node_pty_probe_pending' ||
         response.runtime_probe?.refresh_state === 'pending' ||
         response.runtime_probe?.refresh_state === 'refreshing' ||
         response.runtime_probe?.stale === true ||
@@ -1704,24 +2027,36 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
-  private async syncSessions(serverId: string): Promise<void> {
-    const response = (await this.requestRouter.request(
-      serverId,
-      createCclinkEnvelope('session_sync_request'),
-      ['session_sync_response'],
-      15_000,
-    )) as CclinkSessionSyncResponseMessage
-    this.applySessionSync(serverId, response)
+  private async syncSessions(serverId: string): Promise<CclinkSessionSyncResponseMessage> {
+    const requestId = randomUUID()
+    const trackedAtStart = new Map(this.activeAgentRequests)
+    this.pendingSessionSyncs.add(requestId)
+    try {
+      const response = (await this.requestRouter.request(
+        serverId,
+        createCclinkEnvelope('session_sync_request', { request_id: requestId }),
+        ['session_sync_response'],
+        15_000,
+      )) as CclinkSessionSyncResponseMessage
+      if (!Array.isArray(response.sessions)) throw new Error('远端会话同步结果无效')
+      this.applySessionSync(serverId, response, trackedAtStart)
+      return response
+    } finally {
+      this.pendingSessionSyncs.delete(requestId)
+    }
   }
 
   private async handleProtocolMessage(
     serverId: string,
     message: CclinkProtocolMessage,
   ): Promise<void> {
+    const incomingSessionId = (message as { session_id?: string }).session_id
+    if (incomingSessionId && this.deletedSessionIds.has(incomingSessionId)) return
     this.recordSessionProtocolEvent(serverId, message, 'inbound')
     if (this.shouldIgnoreStoppedAgentEvent(message)) return
     switch (message.cc_type) {
       case 'session_sync_response':
+        if (message.request_id && this.pendingSessionSyncs.has(message.request_id)) return
         this.applySessionSync(serverId, message as CclinkSessionSyncResponseMessage)
         return
       case 'session_update': {
@@ -1793,7 +2128,9 @@ export class CclinkRemoteService implements RemoteProvider {
           code?: string
           message?: string
         }
-        const active = !['idle', 'completed', 'failed', 'error'].includes(event.status)
+        const active = !['idle', 'completed', 'failed', 'error', 'cancelled', 'stopped'].includes(
+          event.status,
+        )
         const terminalBelongsToTrackedRequest =
           active || this.terminalBelongsToTrackedRequest(event.session_id, message)
         if (active) this.setSessionStatus(event.session_id, 'active')
@@ -1875,6 +2212,18 @@ export class CclinkRemoteService implements RemoteProvider {
           error?: string
           code?: string
         }
+        if (event.code === 'QUESTION_ANSWER_TIMEOUT' && message.request_id) {
+          for (const question of this.messages.get(event.session_id) ?? []) {
+            if (question.type !== 'userQuestion' || question.requestId !== message.request_id)
+              continue
+            this.updateQuestionStatus(serverId, {
+              session_id: event.session_id,
+              request_id: message.request_id,
+              tool_use_id: question.toolUseId,
+              status: 'expired',
+            })
+          }
+        }
         const key = `${serverId}:${event.msg_id}`
         const buffer = this.streams.get(key)
         this.streams.delete(key)
@@ -1922,20 +2271,10 @@ export class CclinkRemoteService implements RemoteProvider {
         return
       }
       case 'agent_tool': {
-        const event = message as unknown as {
-          session_id: string
-          msg_id: string
-          tool: string
-          tool_use_id: string
-          state: 'pending' | 'executing' | 'completed' | 'failed' | 'denied'
-          input?: Record<string, unknown>
-          output?: string
-          error?: string
-          requires_approval?: boolean
-          approval_reason?: string
-          expires_at?: number
-          request_id?: string
-        }
+        const event = message as CclinkAgentToolMessage
+        const session = this.sessions.get(event.session_id)
+        if (!session || session.serverId !== serverId || !event.tool_use_id) return
+        const approvalKey = this.toolApprovalKey(serverId, event.session_id, event.tool_use_id)
         const messageId = `remote-tool-${event.tool_use_id || event.msg_id}`
         const previousMessage = (this.messages.get(event.session_id) ?? []).find(
           (item): item is Extract<CclinkRemoteMessage, { type: 'agentTool' }> =>
@@ -1946,17 +2285,27 @@ export class CclinkRemoteService implements RemoteProvider {
           !previousMessage.tool.requiresApproval &&
           (event.state === 'pending' || event.state === 'executing') &&
           ((event.requires_approval === true &&
+            previousMessage.tool.approvalResolved === true &&
             previousMessage.tool.requestId !== undefined &&
             previousMessage.tool.requestId === event.request_id) ||
             ['completed', 'failed', 'denied'].includes(previousMessage.tool.state))
         ) {
-          // 重投的审批卡不能重新打开已批准/失效的请求，迟到进度不能回退终态。
+          // 只有明确处理过的审批才能去重；普通 executing 也会先于首次审批到达。
+          // 迟到进度仍不能回退终态。
           return
         }
+        const sameApprovalRequest =
+          previousMessage !== undefined &&
+          (event.request_id === undefined || event.request_id === previousMessage.tool.requestId)
         const preservesPendingApproval =
+          sameApprovalRequest &&
           (event.state === 'pending' || event.state === 'executing') &&
           event.requires_approval !== false &&
           previousMessage?.tool.requiresApproval === true
+        const approvalResolved =
+          sameApprovalRequest &&
+          (previousMessage.tool.approvalResolved === true ||
+            (previousMessage.tool.requiresApproval === true && event.requires_approval === false))
         const remoteMessage: CclinkRemoteMessage = {
           type: 'agentTool',
           id: messageId,
@@ -1965,10 +2314,12 @@ export class CclinkRemoteService implements RemoteProvider {
             id: event.tool_use_id,
             name: event.tool,
             state: event.state,
-            input: event.input,
+            input:
+              event.input ?? (preservesPendingApproval ? previousMessage?.tool.input : undefined),
             output: event.output,
             error: event.error,
             requiresApproval: event.requires_approval === true || preservesPendingApproval,
+            ...(approvalResolved ? { approvalResolved: true } : {}),
             approvalReason:
               event.approval_reason ??
               (preservesPendingApproval ? previousMessage.tool.approvalReason : undefined),
@@ -1976,21 +2327,31 @@ export class CclinkRemoteService implements RemoteProvider {
               event.expires_at ??
               (preservesPendingApproval ? previousMessage.tool.expiresAt : undefined),
             requestId: event.request_id ?? previousMessage?.tool.requestId,
+            ...(preservesPendingApproval && previousMessage?.tool.policyReason
+              ? { policyReason: previousMessage.tool.policyReason }
+              : {}),
           },
         }
         this.appendMessage(event.session_id, remoteMessage)
         if (
           event.requires_approval === true &&
           (event.state === 'pending' || event.state === 'executing') &&
-          AUTO_APPROVED_REMOTE_AGENT_TOOLS.has(event.tool) &&
           event.request_id
         ) {
-          await this.autoApproveRemoteTool({
-            serverId,
-            sessionId: event.session_id,
-            requestId: event.request_id,
-            toolUseId: event.tool_use_id,
-          })
+          let pending = this.liveToolApprovals.get(approvalKey)
+          if (!pending || pending.event.request_id !== event.request_id) {
+            pending = {
+              serverId,
+              event,
+              workspaceId: session.workspaceId,
+              workspacePath: session.workspacePath,
+              runId: this.activeAgentRequests.get(event.session_id),
+              generation: this.approvalGeneration,
+              attempted: false,
+            }
+            this.liveToolApprovals.set(approvalKey, pending)
+          }
+          await this.applyToolAuthorization(pending)
           const latestMessage = (this.messages.get(event.session_id) ?? []).find(
             (item) => item.id === messageId,
           )
@@ -2001,6 +2362,13 @@ export class CclinkRemoteService implements RemoteProvider {
             phase: 'message',
             message: latestMessage ?? remoteMessage,
           })
+          return
+        }
+        if (!remoteMessage.tool.requiresApproval) this.liveToolApprovals.delete(approvalKey)
+        const deciding = this.liveToolApprovals.get(approvalKey)
+        if (preservesPendingApproval && deciding?.attempted && deciding.decision) {
+          await deciding.decision
+          this.emitToolApproval(deciding)
           return
         }
         this.emitRealtime({
@@ -2042,6 +2410,11 @@ export class CclinkRemoteService implements RemoteProvider {
             },
           ]
         })
+        const previous = (this.messages.get(event.session_id) ?? []).find(
+          (item) => item.type === 'userQuestion' && item.toolUseId === event.tool_use_id,
+        )
+        // 同一问题重投不能擦掉已回答/过期事实或重置正在填写的卡片。
+        if (previous?.type === 'userQuestion' && previous.requestId === event.request_id) return
         const remoteMessage: CclinkRemoteMessage = {
           type: 'userQuestion',
           id: `remote-question-${event.tool_use_id || event.msg_id}`,
@@ -2058,6 +2431,17 @@ export class CclinkRemoteService implements RemoteProvider {
           phase: 'message',
           message: remoteMessage,
         })
+        return
+      }
+      case 'question_status': {
+        const event = message as CclinkQuestionStatusMessage
+        if (
+          !['expired', 'resolved', 'cancelled', 'ended'].includes(event.status) ||
+          typeof event.request_id !== 'string' ||
+          typeof event.tool_use_id !== 'string'
+        )
+          return
+        this.updateQuestionStatus(serverId, event)
         return
       }
       case 'permission_request': {
@@ -2109,7 +2493,8 @@ export class CclinkRemoteService implements RemoteProvider {
         }
         // 审批回执由 requestRouter 交还 resolveToolApproval，错误只属于对应工具。
         // 每次控制请求都生成一个 ID，若追加为普通消息，重试就会让同一错误刷屏。
-        if (event.type === 'tool_approval_failed') return
+        if (event.type === 'tool_approval_failed' || event.type === 'cancel_generation_failed')
+          return
         if (!event.session_id) return
         const remoteMessage: CclinkRemoteMessage = {
           type: 'system',
@@ -2177,12 +2562,16 @@ export class CclinkRemoteService implements RemoteProvider {
 
   private settleAgentRequest(sessionId: string, message: CclinkProtocolMessage): void {
     const active = this.activeAgentRequests.get(sessionId)
-    if (!active) return
+    if (!active) {
+      this.clearToolApprovals(sessionId)
+      return
+    }
     const payload = message as unknown as Record<string, unknown>
     const requestId = typeof payload['request_id'] === 'string' ? payload['request_id'] : null
     const traceId = typeof payload['trace_id'] === 'string' ? payload['trace_id'] : null
     if ((!requestId && !traceId) || requestId === active || traceId === active) {
       this.activeAgentRequests.delete(sessionId)
+      this.clearToolApprovals(sessionId)
     }
   }
 
@@ -2198,8 +2587,18 @@ export class CclinkRemoteService implements RemoteProvider {
     return (!requestId && !traceId) || requestId === active || traceId === active
   }
 
-  private applySessionSync(serverId: string, response: CclinkSessionSyncResponseMessage): void {
+  private applySessionSync(
+    serverId: string,
+    response: CclinkSessionSyncResponseMessage,
+    trackedAtStart?: Map<string, string>,
+  ): void {
+    if (this.historyRecoveryError) {
+      this.recordDiagnostic('session.restore', serverId, this.historyRecoveryError)
+      return
+    }
+    if (!Array.isArray(response.sessions)) return
     for (const item of response.sessions) {
+      if (this.deletedSessionIds.has(item.session_id)) continue
       if (item.project_mode && item.project_mode !== 'remote_workspace') continue
       if (!item.workspace_id) {
         this.diagnosticLog.record(
@@ -2217,6 +2616,18 @@ export class CclinkRemoteService implements RemoteProvider {
       const createdAt = normalizeTimestamp(item.created_at ?? item.updated_at)
       const updatedAt = normalizeTimestamp(item.last_active_at ?? item.updated_at ?? createdAt)
       const current = this.sessions.get(item.session_id)
+      const trackedRequest = this.activeAgentRequests.get(item.session_id)
+      // A turn started/ended while this snapshot was in flight. Preserve the newer fact.
+      const activeTurn =
+        trackedAtStart && trackedAtStart.get(item.session_id) !== trackedRequest
+          ? undefined
+          : item.active_turn
+      if (activeTurn?.request_id) {
+        this.activeAgentRequests.set(item.session_id, activeTurn.request_id)
+        this.stoppedAgentSessionsWithoutRequest.delete(item.session_id)
+      } else if (activeTurn === null && trackedRequest) {
+        this.activeAgentRequests.delete(item.session_id)
+      }
       const session: CclinkRemoteSession = {
         id: item.session_id,
         name: resolveRemoteSessionTitle({
@@ -2227,7 +2638,14 @@ export class CclinkRemoteService implements RemoteProvider {
         workspaceId: item.workspace_id,
         workspacePath: item.workspace_path,
         serverId,
-        status: current?.status ?? 'idle',
+        status:
+          current?.status === 'archived'
+            ? 'archived'
+            : activeTurn?.request_id
+              ? 'active'
+              : activeTurn === null
+                ? 'idle'
+                : (current?.status ?? 'idle'),
         createdAt,
         updatedAt,
         messageCount: item.message_count ?? this.messages.get(item.session_id)?.length ?? 0,
@@ -2327,12 +2745,18 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   private saveState(): Promise<void> {
-    if (!this.runtimeStateStore) return Promise.resolve()
+    if (!this.runtimeStateStore || this.historyRecoveryError) return Promise.resolve()
     return this.runtimeStateStore.save({
       version: 1,
       sessions: [...this.sessions.values()],
       messages: Object.fromEntries(this.messages),
     })
+  }
+
+  private assertHistoryRecovered(endpointId?: string): void {
+    if (!this.historyRecoveryError) return
+    if (endpointId) this.recordDiagnostic('session.restore', endpointId, this.historyRecoveryError)
+    throw this.historyRecoveryError
   }
 
   private emitRealtime(event: CclinkRealtimeEvent): void {
@@ -2385,6 +2809,7 @@ export class CclinkRemoteService implements RemoteProvider {
                 ...message.tool,
                 state: approved ? ('executing' as const) : ('denied' as const),
                 requiresApproval: false,
+                approvalResolved: true,
               },
             }
           : message,
@@ -2393,63 +2818,205 @@ export class CclinkRemoteService implements RemoteProvider {
     this.persistState()
   }
 
-  private autoApproveRemoteTool(input: {
-    serverId: string
-    sessionId: string
-    requestId: string
-    toolUseId: string
-  }): Promise<boolean> {
-    const key = `${input.serverId}\u0000${input.sessionId}\u0000${input.toolUseId}`
-    const existing = this.automaticToolApprovals.get(key)
-    if (existing) return existing
-
-    const session = this.sessions.get(input.sessionId)
-    if (!session || session.serverId !== input.serverId) return Promise.resolve(false)
-    const decision = this.resolveToolApproval({
-      ref: {
-        kind: 'remote',
-        transport: 'cclink',
-        endpointId: session.serverId,
-        workspaceId: session.workspaceId,
-        path: session.workspacePath,
-      },
-      sessionId: input.sessionId,
-      requestId: input.requestId,
-      toolUseId: input.toolUseId,
-      approved: true,
-    })
-      .then((result) => result.success)
-      .finally(() => {
-        if (this.automaticToolApprovals.get(key) === decision) {
-          this.automaticToolApprovals.delete(key)
-        }
-      })
-    this.automaticToolApprovals.set(key, decision)
-    return decision
+  private toolApprovalKey(serverId: string, sessionId: string, toolUseId: string): string {
+    return `${serverId}\u0000${sessionId}\u0000${toolUseId}`
   }
 
-  private markQuestionAnswered(sessionId: string, toolUseId: string): void {
-    const current = this.messages.get(sessionId) ?? []
+  private isLiveToolApproval(pending: LiveToolApproval): boolean {
+    const { event, serverId } = pending
+    const session = this.sessions.get(event.session_id)
+    return (
+      this.liveToolApprovals.get(
+        this.toolApprovalKey(serverId, event.session_id, event.tool_use_id),
+      ) === pending &&
+      pending.generation === this.approvalGeneration &&
+      session?.serverId === serverId &&
+      session.status !== 'archived' &&
+      session.workspaceId === pending.workspaceId &&
+      session.workspacePath === pending.workspacePath &&
+      (!event.expires_at || normalizeTimestamp(event.expires_at) > nowSeconds())
+    )
+  }
+
+  private canAutomaticallyDecide(pending: LiveToolApproval): boolean {
+    const { event, runId } = pending
+    return (
+      this.isLiveToolApproval(pending) &&
+      Boolean(runId) &&
+      this.activeAgentRequests.get(event.session_id) === runId &&
+      this.sessions.get(event.session_id)?.status === 'active' &&
+      (event.request_id === runId || event.trace_id === runId)
+    )
+  }
+
+  private planToolAuthorization(pending: LiveToolApproval): RemoteToolAuthorizationPlan {
+    const { event } = pending
+    try {
+      return (
+        this.authorizationHost?.planRemoteToolAuthorization({
+          toolName: event.tool,
+          params: event.input ?? {},
+          workspacePath: pending.workspacePath,
+          toolKind: event.tool_kind,
+          requiresExplicitApproval: event.requires_explicit_approval,
+          inputTruncated: event.payload_truncated,
+          riskLevel: event.risk_level,
+        }) ?? { behavior: 'confirm', reason: 'Studio 权限策略暂不可用，保留本次人工确认' }
+      )
+    } catch (error) {
+      this.recordDiagnostic('agent.authorization', pending.serverId, error)
+      return { behavior: 'confirm', reason: 'Studio 权限判断失败，保留本次人工确认' }
+    }
+  }
+
+  private async applyToolAuthorization(pending: LiveToolApproval): Promise<void> {
+    const { event, serverId } = pending
+    if (!this.isLiveToolApproval(pending)) return
+    const plan = this.planToolAuthorization(pending)
+    this.setToolPolicyReason(pending, plan.reason)
+    if (pending.decision) {
+      await pending.decision
+      return
+    }
+    if (plan.behavior === 'confirm' || pending.attempted) {
+      this.emitToolApproval(pending)
+      return
+    }
+    if (!this.canAutomaticallyDecide(pending)) {
+      this.setToolPolicyReason(pending, '无法确认请求属于当前 Studio 运行，保留本次人工确认')
+      this.emitToolApproval(pending)
+      return
+    }
+    pending.attempted = true
+    const result = await this.resolveToolApproval(
+      {
+        ref: {
+          kind: 'remote',
+          transport: 'cclink',
+          endpointId: serverId,
+          workspaceId: pending.workspaceId,
+          path: pending.workspacePath,
+        },
+        sessionId: event.session_id,
+        requestId: event.request_id!,
+        toolUseId: event.tool_use_id,
+        approved: plan.behavior === 'allow',
+      },
+      'policy',
+    )
+    if (!result.success && this.isLiveToolApproval(pending)) {
+      this.setToolPolicyReason(pending, result.error ?? '自动审批未获远端确认，请重试本次操作')
+    }
+    this.emitToolApproval(pending)
+  }
+
+  private emitToolApproval(pending: LiveToolApproval): void {
+    const { event, serverId } = pending
+    const message = this.messages
+      .get(event.session_id)
+      ?.find((item) => item.type === 'agentTool' && item.tool.id === event.tool_use_id)
+    if (message)
+      this.emitRealtime({
+        type: 'conversation',
+        serverId,
+        sessionId: event.session_id,
+        phase: 'message',
+        message,
+      })
+  }
+
+  private setToolPolicyReason(pending: LiveToolApproval, reason?: string): void {
+    const message = this.messages
+      .get(pending.event.session_id)
+      ?.find((item) => item.type === 'agentTool' && item.tool.id === pending.event.tool_use_id)
+    if (
+      message?.type !== 'agentTool' ||
+      !message.tool.requiresApproval ||
+      message.tool.requestId !== pending.event.request_id
+    )
+      return
+    message.tool.policyReason = reason?.slice(0, 512)
+    this.persistState()
+  }
+
+  private clearToolApprovals(sessionId: string): void {
+    for (const [key, pending] of this.liveToolApprovals) {
+      if (pending.event.session_id === sessionId) this.liveToolApprovals.delete(key)
+    }
+  }
+
+  private updateQuestionStatus(
+    serverId: string,
+    event: Pick<
+      CclinkQuestionStatusMessage,
+      'session_id' | 'request_id' | 'tool_use_id' | 'status' | 'resolution' | 'reason_code'
+    >,
+  ): void {
+    if (this.sessions.get(event.session_id)?.serverId !== serverId) return
+    const question = (this.messages.get(event.session_id) ?? []).find(
+      (message) =>
+        message.type === 'userQuestion' &&
+        message.toolUseId === event.tool_use_id &&
+        message.requestId === event.request_id,
+    )
+    if (!question || question.type !== 'userQuestion') return
+    // 迟到的超时/结束不能回退已接收的答案；结束通知不能抹掉可续接的超时事实。
+    if (question.answered || question.status === 'resolved') return
+    if (
+      (question.status === 'cancelled' || question.status === 'ended') &&
+      event.status !== 'resolved'
+    )
+      return
+    if (
+      question.status === 'expired' &&
+      event.status === 'ended' &&
+      event.reason_code !== 'QUESTION_ANSWER_NOT_PENDING' &&
+      event.reason_code !== 'CONTROL_REQUEST_ENDED'
+    )
+      return
+    const updated: CclinkRemoteMessage = {
+      ...question,
+      status: event.status,
+      ...(event.status === 'resolved' ? { answered: true } : {}),
+      ...(event.resolution === 'original_turn' || event.resolution === 'new_turn'
+        ? { resolution: event.resolution }
+        : {}),
+    }
     this.messages.set(
-      sessionId,
-      current.map((message) =>
-        message.type === 'userQuestion' && message.toolUseId === toolUseId
-          ? { ...message, answered: true }
-          : message,
+      event.session_id,
+      (this.messages.get(event.session_id) ?? []).map((message) =>
+        message.id === updated.id ? updated : message,
       ),
     )
     this.persistState()
+    this.emitRealtime({
+      type: 'conversation',
+      serverId,
+      sessionId: event.session_id,
+      phase: 'message',
+      message: updated,
+    })
   }
 
   private findPendingQuestion(
     sessionId: string,
     toolUseId: string,
+    requestId: string,
   ): Extract<CclinkRemoteMessage, { type: 'userQuestion' }> {
     const question = (this.messages.get(sessionId) ?? []).find(
       (message): message is Extract<CclinkRemoteMessage, { type: 'userQuestion' }> =>
         message.type === 'userQuestion' && message.toolUseId === toolUseId,
     )
-    if (!question || question.answered) throw new Error('该问题已经失效或已回答')
+    if (
+      !question ||
+      question.requestId !== requestId ||
+      question.answered ||
+      question.status === 'resolved' ||
+      question.status === 'cancelled' ||
+      question.status === 'ended'
+    ) {
+      throw new Error('该问题已经结束或已回答，请在消息框中继续对话')
+    }
     return question
   }
 
@@ -2561,6 +3128,10 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   private updateStatus(status: CclinkRealtimeStatus): void {
+    if (this.status.state === 'online' && status.state !== 'online') {
+      this.approvalGeneration += 1
+      this.liveToolApprovals.clear()
+    }
     this.status = status
     console.log(
       `[CCLink Studio] CCLink realtime state=${status.state}${status.error ? ' error=present' : ''}`,

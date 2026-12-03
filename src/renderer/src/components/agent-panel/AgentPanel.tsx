@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback, useState, useMemo } from 'react'
+import { canChangeConversationRuntime } from '../../features/agent-conversations/conversation-state'
 import {
   useAgentStore,
   useBrowserDownloadStore,
@@ -11,19 +12,19 @@ import {
 } from '../../stores'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
-import {
-  importAgentImageFiles,
-  MAX_AGENT_IMAGES,
-} from '../../features/agent-conversations/image-attachments'
+import { useImageImport } from '../../features/agent-conversations/use-image-import'
 import {
   stripTrailingMentionToken,
   toMountedResource,
   toMountedSkill,
 } from '../../features/agent-conversations/payload'
 import { createConversationRunController } from '../../features/agent-conversations/conversation-run-controller'
+import { createCompactionRecoveryConversation } from '../../features/agent-conversations/compaction-recovery'
+import { agentFailurePresentation } from '../../features/agent-conversations/agent-failure-presentation'
 import {
   buildResourceCandidates,
-  buildSkillCandidates,
+  buildSlashCandidates,
+  type AgentSlashCandidate,
   buildQuickThreadList,
   buildActiveContextChips,
   createConversationRuntimeForWorkspace,
@@ -35,6 +36,11 @@ import type { BrowserActionLog, BrowserDownloadRecord, BrowserTaskRun } from '@s
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
 import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
 import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
+import {
+  AGENT_FOLLOW_UP,
+  followUpUnavailableReason,
+} from '../../features/agent-conversations/follow-up-actions'
+import { useCommandStore } from '../../stores/command-store'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
 import { isAgentConfirmationVisible } from '../../utils/workspace-resource-visibility'
 import {
@@ -42,6 +48,7 @@ import {
   selectDiagnosticBrowserTask,
 } from '../../features/diagnostics/agent-diagnostic-report'
 import { collectUnifiedDiagnosticReport } from '../../features/diagnostics/unified-diagnostic-report'
+import { recordConversationNavigation } from '../../features/diagnostics/conversation-context-diagnostics'
 import { APP_VERSION } from '../../app-metadata'
 import { useToastStore } from '../common/Toast'
 import {
@@ -50,6 +57,13 @@ import {
 } from '../../features/markdown/markdown-navigation'
 import { useAgentRoles } from '../../features/agent-profiles/use-agent-profiles'
 import { useAgentSkills } from '../../features/agent-skills/use-agent-skills'
+import { useAgentNativeCommands } from '../../features/agent-conversations/use-agent-commands'
+import {
+  STUDIO_AGENT_COMMANDS,
+  findStudioCommand,
+  parseLeadingSlashCommand,
+  type StudioAgentCommandId,
+} from '@shared/agent-command'
 import {
   applyAgentRoleToConversation,
   getApplyAgentRoleError,
@@ -64,6 +78,7 @@ import {
 } from './agent-panel-view'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
+import { agentPanelSurfaces } from './agent-panel-surfaces'
 import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
@@ -88,7 +103,19 @@ export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactEl
     )
   }
 
-  return <LocalAgentPanelController variant={variant} />
+  return <ClaimedLocalAgentPanel variant={variant} />
+}
+
+/** The local panel, unless a registered feature claims what the panel shows. */
+function ClaimedLocalAgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactElement {
+  // The registry is filled at module load and never shrinks, so the hook count is stable.
+  let render: ((standard: React.ReactElement) => React.ReactElement) | null = null
+  for (const surface of agentPanelSurfaces()) {
+    const claimed = surface.useClaim()
+    if (!render && claimed) render = claimed
+  }
+  const standard = <LocalAgentPanelController variant={variant} />
+  return render ? render(standard) : standard
 }
 
 function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React.ReactElement {
@@ -148,6 +175,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const focusedTabConversationRef = useRef<string | null>(null)
   const [resourceQuery, setResourceQuery] = useState<string | null>(null)
   const [skillQuery, setSkillQuery] = useState<string | null>(null)
+  /** “/” 出现在输入框开头时才列命令；正文中间的 “/” 只列 Skill。 */
+  const [slashAtStart, setSlashAtStart] = useState(false)
+  const [toolbarMenuRequest, setToolbarMenuRequest] = useState<{
+    menu: 'runtime' | 'permission' | 'context'
+    nonce: number
+  } | null>(null)
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0)
   const [persistedPublishingBinding, setPersistedPublishingBinding] = useState<{
     tabId: string
@@ -362,8 +395,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const handleSend = useCallback(async () => {
     setResourceQuery(null)
     setSkillQuery(null)
-    await runController.send(input)
-  }, [input, runController])
+    const result = await runController.send(input)
+    if (result.status === 'failed') showToast(result.error, 'error')
+  }, [input, runController, showToast])
 
   const handleCompactContext = useCallback(
     async (instructions: string) => {
@@ -377,6 +411,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
     setResourceQuery(match?.[1] === '@' ? match[2] : null)
     setSkillQuery(match?.[1] === '/' ? match[2] : null)
+    setSlashAtStart(match?.[1] === '/' && /^\s*\/[^\s@/]*$/.test(text))
     setMentionSelectedIndex(0)
   }, [])
 
@@ -655,11 +690,18 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     const fallback = allQuickThreads.find((thread) => !conversations[thread.id]?.archivedAt)
     if (fallback) {
       switchConversation(fallback.id)
-      return
+    } else {
+      createConversation({
+        runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
+      })
     }
-    createConversation({
-      runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
-    })
+    recordConversationNavigation(
+      'panel-fallback',
+      activeWorkspaceRef,
+      activeConversationId,
+      active,
+      useAgentStore.getState().activeConversationId,
+    )
   }, [
     activeConversationId,
     activeWorkspaceRef,
@@ -675,7 +717,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     connecting: '连接中...',
     connected: '已就绪',
     streaming: '思考中...',
-    error: '连接错误',
+    error: contextCompaction.status === 'failed' ? '压缩失败' : '运行失败',
   }
 
   const riskLabel: Record<string, string> = {
@@ -821,12 +863,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     : []
   const workspaceName = useMemo(() => workspaceRefLabel(activeWorkspaceRef), [activeWorkspaceRef])
   const activeConversation = conversations[activeConversationId]
-  const canChangeRuntime = Boolean(
-    activeConversation &&
-    !activeConversation.loading &&
-    !activeConversation.sessionId &&
-    !activeConversation.messages.some((message) => message.role === 'user'),
-  )
+  const canChangeRuntime = canChangeConversationRuntime(activeConversation)
   const mountedResources = activeConversation?.mountedResources ?? []
   const pendingImages = activeConversation?.pendingImages ?? []
   const mountedSkills = activeConversation?.mountedSkills ?? []
@@ -834,17 +871,24 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const activeRole = roles.find(
     (role) => role.roleId === activeRoleRef?.roleId && role.version === activeRoleRef.version,
   )
-  const handleAddImages = useCallback(
-    async (files: File[]) => {
-      const result = await importAgentImageFiles(files, MAX_AGENT_IMAGES - pendingImages.length)
-      if (result.attachments.length > 0) {
-        addPendingImages(result.attachments, activeConversationId)
-      }
-      if (result.errors.length > 0) showToast(result.errors.join('\n'), 'error')
-      requestAnimationFrame(() => inputRef.current?.focus())
+  const imageUnavailableReason =
+    activeConversation?.runtimeBinding?.kind === 'acp'
+      ? '当前 ACP 运行时暂不支持图片，请新建 Claude Code 或 Codex 会话'
+      : undefined
+  const imageImport = useImageImport(
+    `local:${activeConversationId}`,
+    pendingImages,
+    () => useAgentStore.getState().conversations[activeConversationId]?.pendingImages ?? [],
+    (images) => {
+      if (useAgentStore.getState().conversations[activeConversationId])
+        addPendingImages(images, activeConversationId)
     },
-    [activeConversationId, addPendingImages, pendingImages.length, showToast],
+    imageUnavailableReason,
   )
+  const handleAddImages = (files: File[]): void => {
+    if (imageUnavailableReason) showToast(imageUnavailableReason, 'error')
+    else imageImport.add(files)
+  }
   const handleRemovePendingImage = useCallback(
     (imageId: string) => removePendingImage(imageId, activeConversationId),
     [activeConversationId, removePendingImage],
@@ -866,10 +910,114 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       }),
     [activeWorkspaceRef, dataSources, editorFiles, resourceQuery, savedQueries, selectedPath, tabs],
   )
-  const skillCandidates = useMemo(
-    () => buildSkillCandidates(availableSkills, skillQuery ?? ''),
-    [availableSkills, skillQuery],
+  const activeRuntimeKind = (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING)
+    .kind
+  const nativeCommands = useAgentNativeCommands(
+    activeConversationId,
+    activeRuntimeKind,
+    skillQuery !== null && slashAtStart,
   )
+  const skillCandidates = useMemo(
+    () =>
+      buildSlashCandidates({
+        studioCommands: STUDIO_AGENT_COMMANDS,
+        nativeCommands,
+        skills: availableSkills,
+        query: skillQuery ?? '',
+        includeCommands: slashAtStart,
+      }),
+    [availableSkills, nativeCommands, skillQuery, slashAtStart],
+  )
+  const canCompactConversation =
+    activeConversation?.runtimeBinding?.kind === 'claude-code' && Boolean(sessionId) && !loading
+
+  const runStudioCommand = useCallback(
+    (id: StudioAgentCommandId, args: string): void => {
+      switch (id) {
+        case 'new': {
+          createConversation({
+            runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
+            ...(activeConversation?.runtimeBinding
+              ? { runtimeBinding: activeConversation.runtimeBinding }
+              : {}),
+          })
+          requestAnimationFrame(() => inputRef.current?.focus())
+          return
+        }
+        case 'compact':
+          if (!canCompactConversation) {
+            showToast(
+              activeConversation?.runtimeBinding?.kind !== 'claude-code'
+                ? '当前运行环境暂不支持压缩上下文'
+                : loading
+                  ? 'Agent 正在响应中，暂时不能压缩上下文'
+                  : '当前对话还没有可压缩的上下文',
+              'error',
+            )
+            return
+          }
+          void handleCompactContext(args)
+          return
+        case 'model':
+        case 'runtime':
+          setToolbarMenuRequest({ menu: 'runtime', nonce: Date.now() })
+          return
+        case 'permission':
+          setToolbarMenuRequest({ menu: 'permission', nonce: Date.now() })
+          return
+        case 'diagnostics':
+          void handleCopyDiagnostics()
+          return
+      }
+    },
+    [
+      activeConversation?.runtimeBinding,
+      activeWorkspaceRef,
+      canCompactConversation,
+      createConversation,
+      handleCompactContext,
+      handleCopyDiagnostics,
+      loading,
+      showToast,
+    ],
+  )
+
+  const handleSlashPick = useCallback(
+    (candidate: AgentSlashCandidate) => {
+      if (candidate.kind === 'skill') {
+        handleMountSkill(candidate.skill)
+        return
+      }
+      setResourceQuery(null)
+      setSkillQuery(null)
+      setMentionSelectedIndex(0)
+      const rest = stripTrailingMentionToken(input).trim()
+      const studio =
+        candidate.command.source === 'studio' ? findStudioCommand(candidate.command.name) : null
+      if (studio && !studio.argumentHint) {
+        setInput(rest, activeConversationId)
+        runStudioCommand(studio.id, '')
+        return
+      }
+      // 带参数的命令只补全命令名，由用户补参数后回车。
+      setInput(`/${candidate.command.name} ${rest}`.trimEnd() + ' ', activeConversationId)
+      requestAnimationFrame(() => inputRef.current?.focus())
+    },
+    [activeConversationId, handleMountSkill, input, runStudioCommand, setInput],
+  )
+
+  const handleSubmit = useCallback(async () => {
+    const parsed = parseLeadingSlashCommand(input)
+    const studio = parsed ? findStudioCommand(parsed.name) : null
+    if (parsed && studio) {
+      setResourceQuery(null)
+      setSkillQuery(null)
+      setInput('', activeConversationId)
+      runStudioCommand(studio.id, parsed.args)
+      return
+    }
+    await handleSend()
+  }, [activeConversationId, handleSend, input, runStudioCommand, setInput])
   const activeMentionKind =
     resourceQuery !== null ? 'resource' : skillQuery !== null ? 'skill' : null
   const activeMentionCount =
@@ -888,14 +1036,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     if (activeMentionKind === 'skill') {
       const candidate = skillCandidates[mentionSelectedIndex]
       if (!candidate) return false
-      handleMountSkill(candidate)
+      handleSlashPick(candidate)
       return true
     }
     return false
   }, [
     activeMentionKind,
     handleMountResource,
-    handleMountSkill,
+    handleSlashPick,
     mentionSelectedIndex,
     resourceCandidates,
     skillCandidates,
@@ -966,30 +1114,32 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     `${roleId}@${version}`
   const timeline: AgentPanelTimelineItem[] = isStartConversation
     ? []
-    : buildAgentConversationTimeline(messages, activeConversation?.configurationEvents ?? []).map(
-        (item) =>
-          item.kind === 'message'
-            ? {
-                kind: 'message' as const,
-                id: item.value.id,
-                message: item.value,
-                conversationId: activeConversationId,
-                workspaceKey: activeConversation?.runtime.workspaceRef
-                  ? workspaceRefKey(activeConversation.runtime.workspaceRef)
-                  : null,
-              }
-            : {
-                kind: 'status' as const,
-                id: item.value.id,
-                label: `角色已从「${labelRole(
-                  item.value.fromRoleRef.roleId,
-                  item.value.fromRoleRef.version,
-                )}」切换为「${labelRole(
-                  item.value.toRoleRef.roleId,
-                  item.value.toRoleRef.version,
-                )}」`,
-                detail: `配置 #${item.value.configurationRevision}`,
-              },
+    : buildAgentConversationTimeline(
+        variant === 'side' ? messages.filter((message) => message.id !== 'welcome') : messages,
+        activeConversation?.configurationEvents ?? [],
+      ).map((item) =>
+        item.kind === 'message'
+          ? {
+              kind: 'message' as const,
+              id: item.value.id,
+              message: item.value,
+              conversationId: activeConversationId,
+              workspaceKey: activeConversation?.runtime.workspaceRef
+                ? workspaceRefKey(activeConversation.runtime.workspaceRef)
+                : null,
+            }
+          : {
+              kind: 'status' as const,
+              id: item.value.id,
+              label: `角色已从「${labelRole(
+                item.value.fromRoleRef.roleId,
+                item.value.fromRoleRef.version,
+              )}」切换为「${labelRole(
+                item.value.toRoleRef.roleId,
+                item.value.toRoleRef.version,
+              )}」`,
+              detail: `配置 #${item.value.configurationRevision}`,
+            },
       )
 
   const permissionModels: AgentPanelPermissionModel[] = pendingConfirmations.map((request) => ({
@@ -1036,10 +1186,10 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     editorFiles,
   })
   const canSubmit =
-    !loading &&
     (Boolean(input.trim()) || pendingImages.length > 0) &&
-    !contextCompacting &&
-    Boolean(activeRole)
+    Boolean(activeRole) &&
+    !imageImport.blocked &&
+    !(pendingImages.length && imageUnavailableReason)
 
   return (
     <AgentPanelView
@@ -1048,7 +1198,13 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         variant,
         timelineKey: `local:${workspaceRefKey(activeWorkspaceRef)}:${activeConversationId}`,
         header: {
-          title: 'Agent',
+          editTitle: {
+            id: activeConversationId,
+            annotation: conversations[activeConversationId]?.annotation,
+            save: (title, note) =>
+              useAgentStore.getState().renameConversation(activeConversationId, title, note),
+          },
+          title: conversations[activeConversationId]?.title ?? 'Agent',
           runtimeLabel: `本地 · ${activeRole?.label ?? activeRoleRef?.roleId ?? '角色加载中'}`,
           status: {
             tone:
@@ -1068,8 +1224,33 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             onInvoke: () => void handleCopyDiagnostics(),
           },
         },
-        contextChips,
+        contextChips: contextChips.filter((chip) => chip.kind !== 'workspace'),
         notices: [
+          ...(contextCompaction.status === 'failed'
+            ? [
+                {
+                  id: 'context-compaction-failed',
+                  tone: 'error' as const,
+                  title: '上下文压缩失败',
+                  detail: `${agentFailurePresentation(contextCompaction.errorCode ?? 'context_compaction_failed').detail} 旧会话和消息已保留。可新建对话，补充简短背景后继续；历史和附件不会自动带入。`,
+                  diagnostic: contextCompaction.error ?? undefined,
+                  actions: [
+                    {
+                      id: 'new-conversation-after-compaction',
+                      label: '保留旧会话，新建对话继续',
+                      disabled: loading || Boolean(activeConversation?.activeRunId),
+                      onInvoke: () => {
+                        const id = createCompactionRecoveryConversation(
+                          activeConversationId,
+                          activeWorkspaceRef,
+                        )
+                        if (id) requestAnimationFrame(() => inputRef.current?.focus())
+                      },
+                    },
+                  ],
+                },
+              ]
+            : []),
           ...(!activeRole
             ? [
                 {
@@ -1080,12 +1261,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                 },
               ]
             : []),
-          ...(backendState === 'error'
+          ...(backendState === 'error' && contextCompaction.status !== 'failed'
             ? [
                 {
                   id: 'backend-error',
                   tone: 'error' as const,
-                  title: '本地 Agent 连接错误',
+                  title: '本地 Agent 运行失败',
                   detail: '可复制诊断日志检查本地 Runtime。',
                 },
               ]
@@ -1101,19 +1282,91 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         },
         costLabel: lastCost === null ? null : `费用 $${lastCost.toFixed(4)}`,
         composer: {
+          commandTarget: {
+            conversationId: activeConversationId,
+            runId: activeConversation.activeRunId ?? null,
+            workspaceKey: workspaceRefKey(
+              activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
+            ),
+          },
+          allowQueueWhileRunning: true,
+          followUps: Object.entries(AGENT_FOLLOW_UP).map(([action, definition]) => {
+            const reason = followUpUnavailableReason(
+              activeConversation,
+              action as keyof typeof AGENT_FOLLOW_UP,
+            )
+            return {
+              ...definition,
+              description:
+                action === 'supplement'
+                  ? '补充当前任务，已有队列保持不变'
+                  : '确认停止后执行这条，原队列暂停',
+              capability: reason
+                ? { state: 'disabled' as const, reason }
+                : { state: 'enabled' as const },
+              onExecute: async () => {
+                const result = await useCommandStore.getState().executeCommand(definition.id, {
+                  source: 'toolbar',
+                  target: {
+                    kind: 'thread',
+                    conversationId: activeConversationId,
+                    activeRunId: activeConversation.activeRunId,
+                    workspaceKey: workspaceRefKey(
+                      activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
+                    ),
+                  },
+                })
+                if (!result.ok) showToast(result.message ?? '操作未执行，请检查当前任务', 'error')
+              },
+            }
+          }),
+          submitLabel:
+            loading ||
+            contextCompacting ||
+            activeConversation.queuedMessages?.length ||
+            activeConversation.messageQueuePauseReason
+              ? '加入队列'
+              : '发送',
+          queue: {
+            items: activeConversation.queuedMessages ?? [],
+            pauseReason: activeConversation.messageQueuePauseReason,
+            dispatchId: activeConversation.queuedMessageDispatchId,
+            canEdit: !input.trim() && !pendingImages.length,
+            onEdit: (id) => {
+              if (useAgentStore.getState().editQueuedMessage(id, activeConversationId))
+                inputRef.current?.focus()
+            },
+            onRemove: (id) =>
+              useAgentStore.getState().removeQueuedMessage(id, activeConversationId),
+            onResume: () =>
+              useAgentStore.getState().setMessageQueuePauseReason(null, activeConversationId),
+            onPause: () =>
+              useAgentStore
+                .getState()
+                .setMessageQueuePauseReason('已手动暂停队列', activeConversationId),
+          },
           textareaRef: inputRef,
           value: input,
           onChange: handleInputChange,
-          onSubmit: handleSend,
+          onSubmit: handleSubmit,
           onStop: handleAbort,
           canSubmit,
           submitting: loading || contextCompacting,
-          stopCapability: loading
-            ? { state: 'enabled' }
-            : contextCompacting
-              ? { state: 'hidden', reason: '上下文压缩期间不能停止 Agent' }
-              : { state: 'hidden' },
-          placeholder: '输入消息，@ 挂资源，/ 挂技能；Shift+Enter 换行',
+          stopLabel: activeConversation.runStatus === 'cancelling' ? '正在停止' : '停止',
+          stopCapability:
+            activeConversation.runStatus === 'cancelling'
+              ? { state: 'disabled', reason: '正在等待 Runtime 确认停止' }
+              : loading
+                ? { state: 'enabled' }
+                : contextCompacting
+                  ? { state: 'hidden', reason: '上下文压缩期间不能停止 Agent' }
+                  : { state: 'hidden' },
+          placeholder:
+            loading || contextCompacting
+              ? '继续输入，Enter 加入队列；Shift+Enter 换行'
+              : variant === 'side'
+                ? '继续提问，或用 @ 引用资源…'
+                : '输入消息，@ 挂资源，/ 挂技能；Shift+Enter 换行',
           onKeyDownBeforeSubmit: handleKeyDownBeforeSubmit,
           onPaste: (event) => {
             const files = Array.from(event.clipboardData.files).filter((file) =>
@@ -1150,7 +1403,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               items: skillCandidates,
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
-              onPick: handleMountSkill,
+              onPick: handleSlashPick,
               onRequestClose: () => setSkillQuery(null),
             },
             mountedResources: {
@@ -1166,11 +1419,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             images: {
               items: pendingImages,
               onRemove: handleRemovePendingImage,
+              onApprove: (image) => addPendingImages([image], activeConversationId),
+              preparation: imageImport,
             },
           },
           actionBar: {
             kind: 'local',
             toolbar: {
+              compact: variant === 'side',
               roleRef: activeRoleRef,
               roles,
               onRoleChange: (role) => void handleRoleChange(role),
@@ -1182,13 +1438,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               loading: loading || contextCompacting,
               contextUsage,
               contextCompaction,
-              canCompact: Boolean(sessionId) && !loading,
+              canCompact: canCompactConversation,
               onCompactContext: handleCompactContext,
               onPermissionModeChange: handlePermissionModeChange,
               onOpenResourceMenu: () => setResourceQuery(''),
               onOpenSkillMenu: () => setSkillQuery(''),
               onAddImages: (files) => void handleAddImages(files),
               onOpenSettings: handleOpenAgentSettings,
+              menuRequest: toolbarMenuRequest,
             },
           },
         },

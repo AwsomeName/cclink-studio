@@ -81,6 +81,10 @@ export type ClaudeEvent =
   | ClaudeResultEvent
 
 export interface ClaudeStreamEventData {
+  /** Actual main-owned binding for this exact run, including automatic task selection. */
+  runtimeBinding?: import('./agent-runtime').AgentRuntimeBinding
+  supplementSupported?: boolean
+  supplementMessageId?: string
   type: string
   conversationId?: string
   runId?: string
@@ -92,6 +96,7 @@ export interface ClaudeStreamEventData {
   status?: 'compacting' | 'requesting' | null
   compact_result?: 'success' | 'failed'
   compact_error?: string
+  compact_failure_code?: import('./agent-failure').ContextCompactionFailureCode
   compact_metadata?: {
     trigger: 'manual' | 'auto'
     pre_tokens: number
@@ -211,6 +216,17 @@ export interface AgentCommandResult {
   configurationReceipt?: import('./agent-role').AgentRunConfigurationReceipt
 }
 
+export interface AgentSupplementInput {
+  runId: string
+  messageId: string
+  content: string
+}
+
+export interface AgentSupplementResult {
+  status: 'received' | 'rejected' | 'unknown'
+  error?: string
+}
+
 export type AgentRuntimeRunStatus = 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled'
 
 /** 主进程持久拥有的单轮运行事实；不包含消息正文、凭证或原生 Session ID。 */
@@ -268,6 +284,7 @@ export interface AgentStatus {
   /** 当前正在执行的运行实例。 */
   runId?: string | null
   sessionId: string | null
+  codexDiagnostic?: import('./codex-runtime').CodexRuntimeDiagnostic
   runtimeBinding?: import('./agent-runtime').AgentRuntimeBinding
   /** Runtime/API/model identity that must match before restoring sessionId. */
   sessionCompatibilityFingerprint?: string | null
@@ -349,6 +366,7 @@ export interface AgentToolModuleStatus {
 }
 
 export interface AgentApiContract {
+  supplement(conversationId: string, input: AgentSupplementInput): Promise<AgentSupplementResult>
   sendMessage: {
     (message: string): Promise<AgentCommandResult>
     (conversationId: string, message: string): Promise<AgentCommandResult>
@@ -373,6 +391,8 @@ export interface AgentApiContract {
   ): Promise<void>
   listRoles(): Promise<import('./agent-role').AgentRoleSummary[]>
   listSkills(): Promise<import('./agent-skill').AgentSkillSummary[]>
+  /** 当前会话可透传的后端原生 “/” 命令（ADR 0032）。 */
+  listCommands(conversationId?: string): Promise<import('./agent-command').AgentCommandSummary[]>
   closeConversation(conversationId: string): Promise<void>
   getContextUsage(conversationId?: string): Promise<AgentContextUsageSnapshot | null>
   compactConversation(
@@ -398,6 +418,8 @@ export interface AgentApiContract {
   onRunStatus(callback: (run: AgentRuntimeRunRecord) => void): () => void
 
   getCapabilities(): Promise<AgentCapabilityStatus[]>
+  /** Short real generation with the local runtime: proves login and quota, not just install. */
+  probeRuntime(): Promise<{ ok: boolean; error?: string; elapsedMs: number }>
   listToolModules(): Promise<AgentToolModuleStatus[]>
   setToolModuleEnabled(moduleId: string, enabled: boolean): Promise<AgentCommandResult>
 

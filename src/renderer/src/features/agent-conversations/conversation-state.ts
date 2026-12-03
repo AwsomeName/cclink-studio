@@ -1,7 +1,12 @@
+import { isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
-import { DEFAULT_AGENT_RUNTIME_BINDING, type AgentRuntimeBinding } from '@shared/agent-runtime'
+import {
+  DEFAULT_AGENT_RUNTIME_BINDING,
+  NEW_LOCAL_AGENT_RUNTIME_BINDING,
+  type AgentRuntimeBinding,
+} from '@shared/agent-runtime'
 import {
   createDefaultAgentConversationConfiguration,
   type AgentConversationConfiguration,
@@ -17,6 +22,7 @@ import type {
   AgentScope,
   ConversationRuntimeRef,
   ConversationSurface,
+  ToolConfirmationRequest,
 } from '../../types'
 
 export type AgentRunStatus =
@@ -43,12 +49,43 @@ export interface AgentContextCompactionState {
   preTokens: number | null
   postTokens: number | null
   error: string | null
+  /** Main-process classification; optional for snapshots written by older versions. */
+  errorCode?: string | null
   updatedAt: number | null
+}
+
+export interface QueuedAgentMessage {
+  id: string
+  content: string
+  createdAt: number
+  contextKey: string
+  mountedResources: AgentMountedResource[]
+  pendingImages: AgentImageAttachment[]
+  /** Image bodies are transient; restored entries require reattachment. */
+  missingImages?: boolean
+  /** A user-requested replacement; only an exact Runtime cancellation can release it. */
+  afterCancellation?: {
+    runId: string
+    phase: 'waiting' | 'ready' | 'paused'
+    deadlineAt: number
+  }
+}
+
+export function conversationQueueContextKey(conversation: AgentConversationState): string {
+  return JSON.stringify([
+    conversation.runtime,
+    conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+    conversation.scope,
+    conversation.configuration,
+    conversation.mountedSkills,
+  ])
 }
 
 export interface AgentConversationState {
   id: string
   title: string
+  annotation?: string
+  viewedCompletionAt?: number
   surface: ConversationSurface
   runtime: ConversationRuntimeRef
   runtimeBinding?: AgentRuntimeBinding
@@ -61,6 +98,11 @@ export interface AgentConversationState {
   backendState: AgentBackendState
   runStatus?: AgentRunStatus
   activeRunId?: string | null
+  supplementSupported?: boolean
+  activeRunSupplementContextKey?: string
+  /** Identity and start time survive terminal events so delayed IPC cannot reopen a run. */
+  lastRunId?: string
+  lastRunStartedAt?: number
   lastRunEventAt?: number | null
   lastRunTerminalReason?: AgentRunTerminalReason | null
   sessionId: string | null
@@ -74,13 +116,64 @@ export interface AgentConversationState {
   mountedResources: AgentMountedResource[]
   /** Full image data is transient and is removed before workspace persistence. */
   pendingImages?: AgentImageAttachment[]
+  /** Transient reference to this Run's original user message, for explicit retry on failure. */
+  activeImageDraft?: {
+    runId: string
+    messageId: string
+    contextKey: string
+    mountedResources: AgentMountedResource[]
+  }
+  queuedMessages?: QueuedAgentMessage[]
+  queuedMessageDispatchId?: string | null
+  messageQueuePauseReason?: string | null
   mountedSkills: AgentMountedSkill[]
   createdAt: number
   updatedAt: number
   archivedAt: number | null
 }
 
+export function conversationBusyStatus(
+  conversation: AgentConversationState,
+  pending: readonly ToolConfirmationRequest[],
+): '待确认' | '运行中' | null {
+  if (pending.some((request) => request.conversationId === conversation.id)) return '待确认'
+  return conversation.loading ||
+    conversation.activeRunId ||
+    ['starting', 'running', 'cancelling'].includes(conversation.runStatus ?? '')
+    ? '运行中'
+    : null
+}
+
 export const DEFAULT_CONVERSATION_ID = 'agent-default'
+
+/** A failed launch without a native Session can be retried with another runtime. */
+export function canChangeConversationRuntime(
+  conversation: AgentConversationState | undefined,
+): boolean {
+  // ADR 0028: a retired Codex ACP conversation may always move to a native runtime when idle.
+  if (
+    conversation &&
+    isRetiredRuntimeBinding(conversation.runtimeBinding) &&
+    !conversation.loading &&
+    !conversation.activeRunId &&
+    !conversation.streamingMessageId &&
+    !conversation.queuedMessageDispatchId
+  )
+    return true
+  if (
+    !conversation ||
+    conversation.loading ||
+    conversation.activeRunId ||
+    conversation.sessionId ||
+    conversation.streamingMessageId ||
+    conversation.queuedMessageDispatchId
+  )
+    return false
+  return (
+    !conversation.messages.some((message) => message.role === 'user') ||
+    conversation.runStatus === 'failed'
+  )
+}
 
 function createWelcomeMessage(): AgentMessage {
   return {
@@ -89,11 +182,11 @@ function createWelcomeMessage(): AgentMessage {
     content: [
       {
         type: 'text',
-        text: '你好！我是 CCLink Studio 的本地 Agent。\n\n你可以用自然语言和我对话，我会帮你完成代码、文档和本地工作区任务。新 Thread 默认使用 Claude Code，也可以在发送第一条消息前选择 Codex ACP。',
+        text: '你好！我是 CCLink Studio 的本地 Agent。\n\n你可以用自然语言和我对话，我会帮你完成代码、文档和本地工作区任务。新建本地会话默认使用 Codex，也可以在发送第一条消息前选择 Claude Code。',
       },
     ],
     rawText:
-      '你好！我是 CCLink Studio 的本地 Agent。\n\n你可以用自然语言和我对话，我会帮你完成代码、文档和本地工作区任务。新 Thread 默认使用 Claude Code，也可以在发送第一条消息前选择 Codex ACP。',
+      '你好！我是 CCLink Studio 的本地 Agent。\n\n你可以用自然语言和我对话，我会帮你完成代码、文档和本地工作区任务。新建本地会话默认使用 Codex，也可以在发送第一条消息前选择 Claude Code。',
     timestamp: Date.now(),
   }
 }
@@ -123,7 +216,11 @@ export function createAgentConversationState(
     title: '新会话',
     surface: options.surface ?? 'assistant-panel',
     runtime,
-    runtimeBinding: options.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+    runtimeBinding:
+      options.runtimeBinding ??
+      (runtime.location === 'local'
+        ? NEW_LOCAL_AGENT_RUNTIME_BINDING
+        : DEFAULT_AGENT_RUNTIME_BINDING),
     configuration: createDefaultAgentConversationConfiguration(now, options.roleRef),
     configurationEvents: [],
     lastRunConfigurationReceipt: null,

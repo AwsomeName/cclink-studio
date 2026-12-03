@@ -16,6 +16,7 @@ export type AgentEventHandler = (type: AgentEventType, data: unknown) => void
 export interface AgentBackendStatus {
   connected: boolean
   sessionId: string | null
+  codexDiagnostic?: import('../../../shared/codex-runtime').CodexRuntimeDiagnostic
   /** 由 AgentRuntime 注入；后端本身无需生成。 */
   runId?: string | null
 }
@@ -47,6 +48,9 @@ export interface IAgentBackend {
 
   /** 发送用户消息 */
   sendMessage(message: string, options?: AgentSendOptions): Promise<void>
+  supplement?(
+    input: import('../../../shared/agent-protocol').AgentSupplementInput,
+  ): Promise<import('../../../shared/agent-protocol').AgentSupplementResult>
 
   /** 在当前 SDK session 上执行手动上下文压缩。 */
   compact?(instructions?: string, options?: AgentSendOptions): Promise<void>
@@ -55,6 +59,9 @@ export interface IAgentBackend {
   getContextUsage?(): Promise<
     import('../../../shared/agent-protocol').AgentContextUsageSnapshot | null
   >
+
+  /** 后端原生 “/” 命令目录（ADR 0032）；不支持的后端不实现。 */
+  listNativeCommands?(): Promise<import('../../../shared/agent-command').NativeCommandDescriptor[]>
 
   /** 中止当前响应 */
   abort(): Promise<void>
@@ -105,6 +112,8 @@ export interface AgentSendOptions {
   /** 随一次 MCP session 固定的文章发布执行身份；只能由 main 注入。 */
   articlePublishingPolicy?: import('../tools/types.js').ToolExecutionContext['articlePublishingPolicy']
   imageResearchPolicy?: import('../tools/types.js').ToolExecutionContext['imageResearchPolicy']
+  /** 短工作写入边界（ADR 0035）；只能由 main 按任务文件注入。 */
+  workTaskPolicy?: import('../tools/types.js').ToolExecutionContext['workTaskPolicy']
   /** 主进程解析后的内置角色；renderer 不得直接提供 system instructions。 */
   agentProfile?: {
     ref: import('../../../shared/agent-role').AgentRoleRef
@@ -117,13 +126,24 @@ export interface AgentSendOptions {
 /** 后端配置 */
 export type BackendConfig =
   | {
+      type: 'local-codex'
+      codex: {
+        getWorkspacePath?: () => string
+        createUsageObserver?: import('../../../shared/model-usage').CreateModelUsageObserver
+        /** Codex home holding rollouts (CODEX_HOME or ~/.codex), used for usage reconcile. */
+        codexHome?: string
+      }
+    }
+  | {
       type: 'local-claude-code'
       /** Claude Code 配置 */
       claudeCode?: {
+        createUsageObserver?: import('../../../shared/model-usage').CreateModelUsageObserver
         /** Claude Code executable 绝对路径；为空时按 PATH 解析。 */
         claudeCodePath?: string
-        /** 注入到子进程的环境变量。第一版默认交给 Claude Code 自身管理模型登录。 */
-        env?: Record<string, string>
+        runtimeError?: string
+        /** Host-owned isolated Claude auth/session directory. */
+        claudeConfigDir?: string
         /** Anthropic-compatible API base URL for the SDK subprocess. */
         apiBaseUrl?: string
         /** Anthropic-compatible API key for the SDK subprocess. */
@@ -137,17 +157,12 @@ export type BackendConfig =
       }
     }
   | {
+      /** Fixed, text-only ACP runtime profile (ADR 0030). */
       type: 'local-acp'
       acp: {
-        implementationId: 'codex-acp'
-        executablePath?: string
-        apiKey?: string
-        codexHome: string
-        expectedVersion?: string
-        getWorkspacePath?: () => string
-        requestPermission: (
-          request: import('./local-acp-backend.js').AcpPermissionDecisionRequest,
-        ) => Promise<boolean>
+        implementationId: import('./local-acp-backend.js').AcpImplementationId
+        /** Parent of the backend's own empty workspace; never a user folder. */
+        workspaceRoot: string
       }
     }
   | {

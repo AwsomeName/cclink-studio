@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>我的空间 · 事务 v3</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #141414; color: #ccc; font: 14px -apple-system, 'PingFang SC', sans-serif; padding: 28px; width: 1400px; }
+      h1 { font-size: 20px; color: #fff; margin: 0 0 4px; }
+      h3 { color: #fff; font-size: 15px; margin: 34px 0 10px; }
+      .note { color: #999; margin: 0 0 18px; line-height: 1.7; }
+      .cap { color: #aaa; font-size: 13px; margin: 10px 0 0; line-height: 1.8; }
+      .cap b { color: #fff; }
+      .n { display: inline-flex; width: 18px; height: 18px; border-radius: 9px; background: #e0a55a; color: #141414; font-size: 11.5px; font-weight: 700; align-items: center; justify-content: center; margin: 0 4px 0 0; vertical-align: 1px; }
+      .win { width: 1340px; display: flex; border: 1px solid #3a3a3a; border-radius: 10px; overflow: hidden; background: #1e1e1e; height: 760px; position: relative; }
+      .side { width: 170px; flex-shrink: 0; background: #252526; border-right: 1px solid #333; padding: 12px 8px; font-size: 14.5px; }
+      .side .label { color: #999; font-size: 12.5px; padding: 0 10px 8px; }
+      .side div.item { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 6px; color: #ddd; }
+      .side div.item.on { background: #2a3a4a; box-shadow: inset 3px 0 0 #0e8ae0; }
+      .side .ico { width: 18px; text-align: center; color: #aaa; }
+      .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .top { padding: 16px 24px 0; border-bottom: 1px solid #2e2e2e; }
+      .top .t { display: flex; align-items: baseline; gap: 12px; }
+      .top .t b { color: #fff; font-size: 16px; }
+      .top .t .m { color: #888; font-size: 12.5px; }
+      .top .t .r { margin-left: auto; color: #8fb8e0; font-size: 12.5px; }
+      .tabs { display: flex; gap: 2px; margin-top: 12px; }
+      .tabs span { padding: 8px 14px; color: #aaa; font-size: 13.5px; border-bottom: 2px solid transparent; }
+      .tabs span em { font-style: normal; color: #777; margin-left: 6px; font-size: 12px; }
+      .tabs span.on { color: #fff; border-color: #0e8ae0; }
+      .tabs span .hot { color: #b9e8c3; }
+      .body { flex: 1; display: flex; min-height: 0; }
+      .list { width: 400px; flex-shrink: 0; border-right: 1px solid #2e2e2e; padding: 10px 10px; overflow: hidden; }
+      .chips { display: flex; gap: 6px; padding: 2px 6px 10px; }
+      .chips span { font-size: 12px; padding: 3px 10px; border-radius: 12px; border: 1px solid #3a3a3a; color: #aaa; }
+      .chips span.on { background: #0e639c; border-color: #0e639c; color: #fff; }
+      .row { padding: 9px 10px; border-radius: 6px; display: grid; grid-template-columns: 14px 1fr auto; column-gap: 8px; row-gap: 3px; align-items: baseline; }
+      .row.on { background: #2a3a4a; box-shadow: inset 3px 0 0 #0e8ae0; }
+      .dot { width: 8px; height: 8px; border-radius: 4px; background: #3987e5; display: inline-block; }
+      .dot.idle { background: transparent; border: 1.5px solid #777; }
+      .row .name { color: #eee; font-size: 14px; }
+      .row .age { color: #888; font-size: 12px; }
+      .row .age.stale { color: #e0a55a; }
+      .row .new { grid-column: 2 / 4; color: #9fcfaa; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .row .new.quiet { color: #777; }
+      .fold { margin: 8px 6px 0; padding: 9px 10px; border-top: 1px dashed #333; color: #888; font-size: 12.5px; }
+      .fold b { color: #bbb; font-weight: normal; }
+      .detail { flex: 1; min-width: 0; padding: 18px 26px; overflow: hidden; }
+      .dh { display: flex; align-items: center; gap: 10px; }
+      .dh b { color: #fff; font-size: 17px; }
+      .chip { font-size: 12px; border-radius: 4px; padding: 2px 8px; color: #8fb8e0; background: rgba(106, 159, 212, 0.16); }
+      .chip.src { color: #aaa; background: rgba(128, 128, 128, 0.14); font-size: 11.5px; padding: 1px 7px; }
+      .chip.you { color: #8fb8e0; background: rgba(106, 159, 212, 0.16); font-size: 11.5px; padding: 1px 7px; }
+      .dm { color: #888; font-size: 12.5px; margin: 6px 0 14px; }
+      .card { border: 1px solid #333; border-radius: 8px; padding: 4px 0; background: #222; }
+      .field { padding: 10px 14px; display: grid; grid-template-columns: 44px 1fr; gap: 10px; position: relative; }
+      .field + .field { border-top: 1px solid #2c2c2c; }
+      .field i { font-style: normal; color: #888; font-size: 12.5px; padding-top: 2px; }
+      .field .v { color: #ddd; line-height: 1.75; }
+      .field .v ins { text-decoration: none; background: rgba(120, 200, 140, 0.18); color: #b9e8c3; border-radius: 3px; padding: 0 2px; }
+      .field.hover { background: rgba(106, 159, 212, 0.07); outline: 1px solid #3a5a7a; border-radius: 6px; }
+      .field .pen { position: absolute; right: 12px; top: 10px; color: #8fb8e0; font-size: 12px; }
+      .cardh { display: flex; justify-content: space-between; color: #999; font-size: 12.5px; margin: 0 0 8px; }
+      textarea { width: 100%; background: #1a1a1a; color: #eee; border: 1px solid #0e8ae0; border-radius: 5px; padding: 8px 10px; font: 14px/1.75 -apple-system, 'PingFang SC', sans-serif; resize: none; }
+      .edit-foot { padding: 4px 14px 12px 68px; }
+      .rowdiff { font: 12px Menlo, monospace; color: #999; background: #1a1a1a; border-radius: 5px; padding: 8px 10px; line-height: 1.7; margin-bottom: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .rowdiff .d { color: #c88; }
+      .rowdiff .a { color: #9fcfaa; }
+      .btn { display: inline-block; padding: 5px 14px; border-radius: 5px; font-size: 13px; margin-right: 8px; border: 1px solid #444; color: #ddd; }
+      .btn.p { background: #0e639c; border-color: #0e639c; color: #fff; }
+      .kbd { color: #777; font-size: 12px; }
+      .tl { margin: 22px 0 0; }
+      .tl h4 { color: #bbb; font-size: 13px; font-weight: normal; margin: 0 0 10px; display: flex; justify-content: space-between; }
+      .tl h4 span { color: #777; font-size: 12px; }
+      .node { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid #262626; font-size: 13px; }
+      .node .w { color: #aaa; }
+      .node .w b { color: #ddd; font-weight: 500; display: block; }
+      .node .c { color: #bbb; line-height: 1.7; }
+      .node .c ins { text-decoration: none; color: #b9e8c3; }
+      .node .c del { color: #a77; }
+      .node .c .muted { color: #777; }
+      .mention { color: #999; font-size: 12.5px; border-left: 2px solid #3a4a5a; padding-left: 8px; margin-top: 4px; }
+      .mention .k { color: #8fb8e0; margin-right: 6px; }
+      .ann { position: absolute; display: inline-flex; width: 22px; height: 22px; border-radius: 11px; background: #e0a55a; color: #141414; font-size: 12.5px; font-weight: 700; align-items: center; justify-content: center; box-shadow: 0 0 0 3px #1e1e1e; }
+      .ok { color: #9fcfaa; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <h1>我的空间 › 事务 · v3 改版</h1>
+    <p class="note">
+      问题：v2 把 32 件事和每件的整段进展、计划同时铺开，绿色高亮落在 22 件事上，看不出重点。v3 的做法：<b style="color:#fff">一次只看一组；列表只放“谁、最近变了什么”；全文、编辑和经过都放到右边，只看选中的那一件</b>。数据仍然只来自日记里的「项目进度与计划」。（图中「光机」「镜腿打样」和经过里的部分内容是示意，不是你日记里的。）
+    </p>
+
+    <h3>① 默认：按组分开看，选一件看全文</h3>
+    <div class="win">
+      <div class="side">
+        <div class="label">我的空间</div>
+        <div class="item"><span class="ico">▦</span>今天</div>
+        <div class="item"><span class="ico">✎</span>日记</div>
+        <div class="item"><span class="ico">≣</span>科技日报</div>
+        <div class="item"><span class="ico">☷</span>计划</div>
+        <div class="item on"><span class="ico">◷</span>事务</div>
+        <div class="item"><span class="ico">◷</span>定时整理</div>
+        <div class="item"><span class="ico">$</span>财务</div>
+        <div class="item"><span class="ico">♡</span>健康</div>
+        <div class="item"><span class="ico">↻</span>同步</div>
+      </div>
+      <div class="main">
+        <div class="top">
+          <div class="t">
+            <b>事务</b><span class="m">今天 11/28 · 32 项 · 本周有进展 22 · 超过 7 天没动 0</span>
+            <span class="r">打开 1128_周六.md ›</span>
+          </div>
+          <div class="tabs">
+            <span class="on">眼镜项目<em>10</em></span>
+            <span>Studio<em>9</em></span>
+            <span>Chatcc<em>6</em></span>
+            <span>芯片与基础研究<em>4</em></span>
+            <span>其他<em>3</em></span>
+          </div>
+        </div>
+        <div class="body">
+          <div class="list">
+            <div class="chips">
+              <span class="on">进行中 8</span><span>本周有进展 7</span><span>超过 7 天没动 0</span>
+            </div>
+            <div class="row on">
+              <span class="dot"></span><span class="name">统一账号</span><span class="age">今天</span>
+              <span class="new">+ 27 日下午再次列为重点，尚缺联调结果。</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">APP 产品-测试台</span><span class="age">今天</span>
+              <span class="new">+ 27 日确认还需打通最后的测试迭代环节，首个功能…</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">硬件-PCB</span><span class="age">今天</span>
+              <span class="new">+ 厂家 A 报价为 50 片内制板 400 元，</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">硬件—喇叭</span><span class="age">今天</span>
+              <span class="new">+ 前一批已到，27 日又记了“喇叭到了”，尚缺对照…</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">外壳</span><span class="age">今天</span>
+              <span class="new">+ 26 日晚已发出几个外观参考，</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">硬件—A7Z 与供电</span><span class="age">1 天前</span>
+              <span class="new">+ 供电方案已基本验证。充电时会开机，1000 mAh…</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">生产制造</span><span class="age">1 天前</span>
+              <span class="new">+ 已发出 Type-C 左右眼光机代码和生产文件…</span>
+            </div>
+            <div class="row">
+              <span class="dot"></span><span class="name">光机</span><span class="age stale">9 天没动</span>
+              <span class="new quiet">左右眼模组已到，等结构确认后再装</span>
+            </div>
+            <div class="fold"><b>▸ 未开始 1</b>　硬件—戒指　　<b>▸ 已移出 1</b>　镜腿打样</div>
+          </div>
+          <div class="detail">
+            <div class="dh"><b>统一账号</b><span class="chip">进行中</span></div>
+            <div class="dm">眼镜项目 · 11/25 首次出现 · 进展变过 3 次 · 今天的日记 1128_周六.md 第 52 行</div>
+            <div class="cardh"><span>今天的进展　<span class="chip src">起草更新</span></span><span class="kbd">点文字直接改，改的是今天日记里这一行</span></div>
+            <div class="card">
+              <div class="field">
+                <i>进展</i>
+                <div class="v">已开始推进云端与登录的统一，<ins>27 日下午再次列为重点，尚缺联调结果。</ins></div>
+              </div>
+              <div class="field hover">
+                <i>计划</i>
+                <div class="v">本周理顺方案，周末核对云端账号识别和登录结果，完成统一账号工作，验证后停旧服务器。</div>
+                <span class="pen">✎ 点击编辑</span>
+              </div>
+            </div>
+            <div class="tl">
+              <h4>经过<span>只列这一行变过的日子，和提到它的打卡</span></h4>
+              <div class="node">
+                <div class="w"><b>11/28 周六</b><span class="chip src">起草更新</span></div>
+                <div class="c">进展 已开始推进云端与登录的统一，<ins>27 日下午再次列为重点，尚缺联调结果。</ins><del>本周推进中。</del></div>
+              </div>
+              <div class="node">
+                <div class="w"><b>11/27 周五</b><span class="chip you">你改的</span></div>
+                <div class="c">计划 本周理顺方案，<ins>周末核对云端账号识别和登录结果，</ins>完成统一账号工作…
+                  <div class="mention"><span class="k">今日打卡</span>【15:20】下午重新梳理统一账号，先把登录跑通。</div>
+                </div>
+              </div>
+              <div class="node">
+                <div class="w"><b>11/26 周四</b></div>
+                <div class="c muted">1 篇日记，这一行没变</div>
+              </div>
+              <div class="node">
+                <div class="w"><b>11/25 周三</b><span class="chip src">首次出现</span></div>
+                <div class="c">进展 已开始推进云端与登录的统一，本周推进中。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="ann" style="left: 340px; top: 82px">1</span>
+      <span class="ann" style="left: 176px; top: 166px">2</span>
+      <span class="ann" style="left: 176px; top: 612px">3</span>
+      <span class="ann" style="left: 1300px; top: 290px">4</span>
+      <span class="ann" style="left: 1300px; top: 460px">5</span>
+    </div>
+    <p class="cap">
+      <span class="n">1</span><b>按组分 Tab</b>，Tab 就是日记里的 <code>###</code> 分组，数字是这组的事项数；记住上次看的组。<br />
+      <span class="n">2</span><b>列表每件事只占两行</b>：名字 + 多久没变，第二行只放<b>最近一次新增的那句话</b>（没有新增就灰显当前进展的开头），整段文字不再出现在列表里。默认只列进行中，按上次变化排序，超过 7 天没动的标橙排在最后。<br />
+      <span class="n">3</span><b>未开始、已移出收起在组底部</b>，点开才列出来。<br />
+      <span class="n">4</span><b>右边只看选中的一件</b>：今天这一行的进展和计划全文。鼠标移上去出现「点击编辑」，点哪格就在原地改哪格，见图 ②。<br />
+      <span class="n">5</span><b>经过</b>默认只列这一行变过的日子，以及提到它的打卡；没变的日子合成一条，和 v2 一样可以展开更早的。
+    </p>
+
+    <h3>② 点击直接编辑：原地改，写入前看这一行改前改后</h3>
+    <div class="win" style="height: 470px">
+      <div class="side">
+        <div class="label">我的空间</div>
+        <div class="item"><span class="ico">▦</span>今天</div>
+        <div class="item"><span class="ico">✎</span>日记</div>
+        <div class="item on"><span class="ico">◷</span>事务</div>
+      </div>
+      <div class="main">
+        <div class="body">
+          <div class="detail" style="padding-top: 22px">
+            <div class="dh"><b>统一账号</b><span class="chip">进行中</span></div>
+            <div class="dm">眼镜项目 · 11/25 首次出现 · 进展变过 3 次 · 今天的日记 1128_周六.md 第 52 行</div>
+            <div class="cardh"><span>今天的进展</span><span class="kbd">⌘↩ 写入　Esc 放弃</span></div>
+            <div class="card">
+              <div class="field">
+                <i>进展</i>
+                <div class="v">已开始推进云端与登录的统一，<ins>27 日下午再次列为重点，尚缺联调结果。</ins></div>
+              </div>
+              <div class="field">
+                <i>计划</i>
+                <textarea rows="2">本周理顺方案，周末核对云端账号识别和登录结果；周日先在测试服切换，验证后停旧服务器。</textarea>
+              </div>
+              <div class="edit-foot">
+                <div class="rowdiff">
+                  <div class="d">- | 统一账号 | 已开始推进云端与登录的统一，27 日下午再次… | 本周理顺方案，周末核对…，完成统一账号工作，验证后停旧服务器。 |</div>
+                  <div class="a">+ | 统一账号 | 已开始推进云端与登录的统一，27 日下午再次… | 本周理顺方案，周末核对…；周日先在测试服切换，验证后停旧服务器。 |</div>
+                </div>
+                <span class="btn p">写入今天日记</span><span class="btn">放弃</span>
+                <span class="kbd">只改 1128_周六.md 第 52 行这一行，其他内容不动</span>
+              </div>
+            </div>
+            <p class="ok" style="margin: 14px 0 0">写入之后：<span style="color:#ddd">✓ 已写入 1128_周六.md 第 52 行</span>　<span class="btn" style="padding: 2px 10px">撤销</span><span class="kbd">　经过里今天这条标「你改的」</span></p>
+          </div>
+        </div>
+      </div>
+      <span class="ann" style="left: 1300px; top: 180px">6</span>
+      <span class="ann" style="left: 1300px; top: 290px">7</span>
+    </div>
+    <p class="cap">
+      <span class="n">6</span><b>点哪格改哪格</b>：进展、计划各自原地变成输入框，不再弹出单独的编辑区。⌘↩ 写入，Esc 放弃；没改动时不显示写入按钮。<br />
+      <span class="n">7</span>写入前给出<b>这一行改前改后</b>，写入后可以撤销。以下沿用 v2：
+      今天日记还没生成时，输入框换成“先生成今天的日记”；编辑器里这篇有没保存的修改时，不写入并提示先保存；今天的表格里没有这一行时，写入会补上这一行。
+    </p>
+  </body>
+</html>

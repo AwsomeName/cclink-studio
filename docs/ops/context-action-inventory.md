@@ -8,7 +8,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 当前维护门禁统计：
 
-- Renderer context-menu owner：19 个组件文件。
+- Renderer context-menu owner：21 个组件文件（含 1 个仅隔离右键冒泡的控件文件）。
 - Browser 原生菜单 owner：1 个主进程文件。
 - ContextMenu Store owner：1 个。
 - 结构化 `ContextTarget`：22 种，全部有 contribution 覆盖。
@@ -20,6 +20,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | 区域          | Target        | Renderer owner     | 结论                                                                                     |
 | ------------- | ------------- | ------------------ | ---------------------------------------------------------------------------------------- |
 | Project Strip | `project`     | `ProjectStrip.tsx` | 切换、路径、Finder、诊断、关闭                                                           |
+| Studio 顶栏设置 | `activity` | `App.tsx` | 设置入口复用统一菜单和键盘触发，执行既有设置命令 |
 | Activity Bar  | `activity`    | `ActivityBar.tsx`  | 打开区域、Sidebar 布局                                                                   |
 | Sidebar 容器  | `sidebar`     | `Sidebar.tsx`      | 创建、刷新、宽度、隐藏                                                                   |
 | 文件树        | `file`        | `FileTree.tsx`     | 文件领域命令；复制/粘贴、重命名、删除等副作用由 FS owner 执行，作用域由 workspace 再校验 |
@@ -27,6 +28,8 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | Status Bar    | `status-item` | `StatusBar.tsx`    | 复制具体状态、工作台诊断                                                                 |
 | 布局分隔条    | `layout`      | `ResizeHandle.tsx` | 重置尺寸、隐藏区域                                                                       |
 | 最近会话      | `thread`      | `ConversationQuickSwitcher.tsx` | 切换、拖入 Workbench、重命名、停止、诊断和关闭；与会话 Sidebar 共用命令          |
+
+远程桌面标签页显示方式控件：`src/renderer/src/features/remote-desktop/desktop-controls.tsx` 的 `onContextMenu` 仅阻止浮层右键事件经 React Portal 冒泡到 `TabBar`，避免误打开标签页菜单。显示方式由既有 `FloatingSurface` 左键菜单承载；该文件不展示右键菜单、不新增 `ContextTarget`、菜单 Host 或 Store，也不注册独立右键命令。
 
 ## 核心内容
 
@@ -55,6 +58,10 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 - `DataSourcesPanel.tsx`、`DataSourceQueryTab.tsx`、`HardwareProductionSection.tsx`、`AndroidDisplay.tsx` 和 `SettingsPage.tsx` 是领域 target adapter。
 - `ConversationMessageRenderer.tsx` 只解析消息 target；业务动作仍由 Agent 领域 command 拥有。
+- 本地 Claude 代码块工具栏通过消息 target 的 `codeBlock` 定位调用
+  `terminal.runConversationCodeBlock`，执行 owner 为 `features/terminal/conversation-terminal-command.ts`，
+  实际权限与进程仍由主进程 Terminal 拥有；命令由既有 Agent bootstrap 注册，
+  不放入菜单 contribution 目录，也不增加独立菜单。
 - `ResizeHandle.tsx` 只解析布局 target；不拥有 Sidebar 或 Agent 状态。
 
 ## 明确不提供菜单
@@ -65,6 +72,11 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 - 发布、发送、付款、下单和不可逆远端提交的最终确认按钮。
 
 ## 维护规则
+
+本地朗读由 `features/local-tts/tts-commands.ts` 贡献 `tts.read`、`tts.readSelection`、
+`tts.settings`。MD 工具栏、消息按钮、统一选区菜单和命令面板复用这些命令；
+网页选区继续由 `browser-context-menu.ts` 的原生适配器绑定当次目标，执行主进程朗读服务。
+不增加右键触发 owner，不建立第二菜单。
 
 1. 新增 target 时先扩展 `ContextTarget` 和本库存，再由领域 `context-actions.ts` 注册。
 2. 不得新增 renderer 原生 `Menu`、第二个 `ContextMenuHost` 或第二个菜单 Store。

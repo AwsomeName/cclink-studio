@@ -1,5 +1,10 @@
 import { useEffect, type RefObject } from 'react'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useTabStore } from '../../stores/tab-store'
+import {
+  slotBrowserTabFor,
+  useBrowserHostSlotStore,
+} from '../../features/browser/browser-host-slot'
 import type { BrowserWorkbenchBounds } from '@shared/ipc/browser'
 
 interface BoundsStabilizerScheduler {
@@ -83,6 +88,10 @@ export function useWorkbenchBounds(
   tabBarRef: RefObject<HTMLDivElement | null>,
 ): void {
   const appZoomLevel = useSettingsStore((state) => state.settings.appZoomLevel)
+  const activeTabId = useTabStore((state) => state.activeTabId)
+  const slot = useBrowserHostSlotStore((state) => state.slot)
+  // While a short work hosts a page, the page goes to the slot's rectangle, not the whole area.
+  const slotElement = slotBrowserTabFor(activeTabId ?? undefined, slot) ? slot!.element : null
 
   useEffect(() => {
     const el = contentRef.current
@@ -91,7 +100,10 @@ export function useWorkbenchBounds(
 
     const reportBounds = (): void => {
       window.cclinkStudio.reportWorkbenchBounds(
-        resolveSafeWorkbenchBounds(el.getBoundingClientRect(), tabBar.getBoundingClientRect()),
+        resolveSafeWorkbenchBounds(
+          (slotElement ?? el).getBoundingClientRect(),
+          tabBar.getBoundingClientRect(),
+        ),
       )
     }
 
@@ -99,6 +111,7 @@ export function useWorkbenchBounds(
     const observer = new ResizeObserver(stabilizer.schedule)
     observer.observe(el)
     observer.observe(tabBar)
+    if (slotElement) observer.observe(slotElement)
     stabilizer.schedule()
     window.addEventListener('resize', stabilizer.schedule)
     window.addEventListener('focus', stabilizer.schedule)
@@ -111,5 +124,5 @@ export function useWorkbenchBounds(
       window.removeEventListener('pageshow', stabilizer.schedule)
       observer.disconnect()
     }
-  }, [appZoomLevel, contentRef, tabBarRef])
+  }, [appZoomLevel, contentRef, tabBarRef, slotElement])
 }

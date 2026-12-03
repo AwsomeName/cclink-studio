@@ -1,4 +1,11 @@
-import { basename, isAbsolute, relative, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { z } from 'zod'
+import {
+  CAD_SCRIPT_FOLDER,
+  cadScriptRevision,
+  cadScriptVersionLabel,
+} from '../../shared/cad/cad-script'
 import type { ToolConfirmationSummaryRow } from '../../shared/agent-protocol'
 
 const PATH_KEYS = new Set([
@@ -20,6 +27,54 @@ export function summarizeToolConfirmation(
   params: Record<string, unknown>,
   workspaceRoot?: string,
 ): ToolConfirmationSummaryRow[] {
+  if (toolName === 'cad_run_script') {
+    const rows: ToolConfirmationSummaryRow[] = []
+    if (typeof params.brief === 'string')
+      rows.push({ label: '本次要求', value: params.brief.slice(0, 380) })
+    if (typeof params.partName === 'string')
+      rows.push({ label: '零件', value: params.partName.slice(0, 60) })
+    rows.push({
+      label: '基于',
+      value:
+        typeof params.sourceId === 'string'
+          ? describeCadScriptSource(params.sourceId, workspaceRoot)
+          : '新零件',
+    })
+    if (typeof params.baseStepPath === 'string')
+      rows.push({
+        label: '基体 STEP',
+        value: summarizePath(params.baseStepPath, workspaceRoot),
+        monospace: true,
+      })
+    if (typeof params.code === 'string')
+      rows.push({
+        label: '建模脚本',
+        value: `${params.code.split('\n').length} 行 JavaScript，在隔离进程中运行`,
+      })
+    return rows
+  }
+  if (['cad_create_shape', 'cad_revise_shape', 'cad_shell_shape'].includes(toolName)) {
+    const rows: ToolConfirmationSummaryRow[] = []
+    const add = (label: string, value: unknown) =>
+      rows.push({ label, value: String(value).slice(0, 380) })
+    if (params.brief) add('本次要求', params.brief)
+    if (params.sourceId) add('源版本', params.sourceId)
+    if (toolName === 'cad_create_shape') {
+      add('逆时针顶点 · mm', JSON.stringify(params.points))
+      add('拉伸高度 · mm', params.heightMm)
+    }
+    if (toolName === 'cad_revise_shape') {
+      add('锁定侧面 · 边号', params.lockedEdge)
+      add('移动顶点', params.targetVertex)
+      add('移至 XY · mm', JSON.stringify(params.newPointMm))
+    }
+    if (toolName === 'cad_shell_shape') {
+      add('开口', '顶面（+Z）')
+      add('壁厚 · mm', params.wallMm)
+      add('底厚 · mm', params.floorMm)
+    }
+    return rows
+  }
   if (toolName === 'cad_modify_step') {
     return summarizeCadModification(params, workspaceRoot)
   }
@@ -151,4 +206,22 @@ function labelForKey(key: string): string {
     y: 'Y',
   }
   return labels[key] ?? key
+}
+
+/** Names the parent version the way the user sees it, e.g. 「底座·第1版」. */
+function describeCadScriptSource(sourceId: string, workspaceRoot?: string): string {
+  const fallback = `已有版本 ${sourceId.slice(0, 8)}`
+  if (!workspaceRoot || !z.uuid().safeParse(sourceId).success) return fallback
+  try {
+    const raw = readFileSync(
+      join(workspaceRoot, CAD_SCRIPT_FOLDER, sourceId, 'revision.json'),
+      'utf8',
+    )
+    const parsed = cadScriptRevision.safeParse(JSON.parse(raw))
+    return parsed.success && parsed.data.id === sourceId
+      ? cadScriptVersionLabel(parsed.data)
+      : fallback
+  } catch {
+    return fallback
+  }
 }

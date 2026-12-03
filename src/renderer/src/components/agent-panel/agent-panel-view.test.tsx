@@ -18,6 +18,66 @@ afterAll(() => {
 })
 
 describe('AgentPanelView product contract', () => {
+  it.each([
+    { status: undefined, expected: '提交回答', hint: '请先完成：市场范围' },
+    { status: 'expired' as const, expected: '提交答案并继续', hint: '原问题等待已超时' },
+    { status: 'resolved' as const, expected: '已提交为新一轮消息', hint: '' },
+    { status: 'cancelled' as const, expected: '问题已结束', hint: '该问题已取消' },
+    { status: 'ended' as const, expected: '问题已结束', hint: '该问题已结束' },
+  ])('解释问答卡的 $status 状态和下一步', ({ status, expected, hint }) => {
+    const viewModel = model('remote', 'messages')
+    viewModel.timeline = [
+      {
+        kind: 'question',
+        id: 'question-1',
+        question: {
+          id: 'question-1',
+          title: 'Agent 需要你的选择',
+          status,
+          resolution: status === 'resolved' ? 'new_turn' : undefined,
+          questions: [
+            {
+              id: 'market',
+              header: '市场范围',
+              question: '哪个市场？',
+              options: [{ label: 'A股' }],
+            },
+          ],
+          onSubmit: vi.fn(),
+        },
+      },
+    ]
+    const html = renderToStaticMarkup(<AgentPanelView model={viewModel} />)
+    expect(html).toContain(expected)
+    expect(html).toContain(hint)
+    expect(html).toContain('aria-label="市场范围"')
+    if (status === 'resolved' || status === 'cancelled' || status === 'ended') {
+      expect(html).toContain('<select disabled=""')
+      expect(html).not.toContain('请先完成')
+    } else {
+      expect(html).not.toContain('<select disabled=""')
+    }
+  })
+
+  it('shows compaction cause, expandable raw error and an explicit recovery action', () => {
+    const viewModel = model('local', 'error')
+    viewModel.notices = [
+      {
+        id: 'compaction',
+        tone: 'error',
+        title: '上下文压缩失败',
+        detail: '模型服务拒绝了压缩请求，旧会话已保留。',
+        diagnostic: 'API Error: [1301] <untrusted>',
+        actions: [{ id: 'recover', label: '保留旧会话，新建对话继续', onInvoke: vi.fn() }],
+      },
+    ]
+    const html = renderToStaticMarkup(<AgentPanelView model={viewModel} />)
+    expect(html).toContain('上下文压缩失败')
+    expect(html).toContain('<summary>原始错误</summary>')
+    expect(html).toContain('[1301] &lt;untrusted&gt;')
+    expect(html).toContain('保留旧会话，新建对话继续</button>')
+  })
+
   it('changes the timeline revision when a tool result changes inside the same message', () => {
     const message = {
       id: 'tool-message',
@@ -103,6 +163,20 @@ describe('AgentPanelView product contract', () => {
     expect(html).toContain('42%')
     expect(html).toContain('value="42"')
     expect(html).toContain('aria-label="取消图片上传"')
+  })
+
+  it('keeps stop available with an empty draft while exposing a separately disabled queue button', () => {
+    const running = model('remote', 'running')
+    running.composer.allowQueueWhileRunning = true
+    running.composer.canSubmit = false
+    running.composer.value = ''
+    running.composer.submitLabel = '加入队列'
+    const html = renderToStaticMarkup(<AgentPanelView model={running} />)
+    expect(html).toContain('aria-label="停止等待"')
+    expect(html).toContain('aria-label="加入队列"')
+    expect(html).not.toContain('class="agent-composer-send-slot" aria-disabled')
+    expect(html.match(/<button[^>]+data-agent-action="stop"[^>]*>/u)?.[0]).not.toContain('disabled')
+    expect(html.match(/<button[^>]+data-agent-action="send"[^>]*>/u)?.[0]).toContain('disabled')
   })
 })
 

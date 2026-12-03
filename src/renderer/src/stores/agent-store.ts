@@ -1,3 +1,8 @@
+import {
+  recoverFailedImageDraft,
+  restoreFailedDraft,
+} from '../features/agent-conversations/image-retry-draft'
+import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
 import type {
   AgentMessage,
@@ -41,11 +46,15 @@ import {
 } from '../utils/workspace-state'
 import {
   createAgentConversationState,
+  canChangeConversationRuntime,
+  conversationBusyStatus,
   DEFAULT_CONVERSATION_ID,
   type AgentContextCompactionState,
   type AgentConversationState,
   type AgentRunStatus,
   type AgentRunTerminalReason,
+  type QueuedAgentMessage,
+  conversationQueueContextKey,
 } from '../features/agent-conversations/conversation-state'
 import {
   buildAgentConversationWorkspaceSnapshot,
@@ -129,14 +138,39 @@ interface AgentState {
   archiveConversation: (id: string) => Promise<void>
   restoreArchivedConversation: (id: string) => Promise<void>
   deleteConversation: (id: string) => Promise<void>
-  renameConversation: (id: string, title: string) => void
+  markCompletionViewed: (id: string) => void
+  renameConversation: (id: string, title: string, annotation?: string) => void
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
   setRuntimeBinding: (binding: AgentRuntimeBinding, conversationId?: string) => boolean
+  applyRunRuntimeBinding: (
+    binding: AgentRuntimeBinding,
+    conversationId: string,
+    runId: string,
+  ) => void
   applyRoleToConversation: (roleRef: AgentRoleRef, conversationId?: string) => Promise<boolean>
   setRunConfigurationReceipt: (receipt: AgentRunConfigurationReceipt) => boolean
 
   // --- 当前/指定会话 Actions ---
   setInput: (text: string, conversationId?: string) => void
+  setSupplementSupported: (supported: boolean, conversationId?: string) => void
+  beginSupplement: (content: string, conversationId: string, runId: string) => string | null
+  finishSupplement: (
+    messageId: string,
+    result: import('@shared/agent-protocol').AgentSupplementResult,
+    conversationId: string,
+  ) => void
+  setQueuedMessageDispatchId: (id: string | null, conversationId: string) => void
+  enqueueMessage: (content: string, conversationId: string) => string | null
+  enqueueReplacement: (content: string, conversationId: string) => string | null
+  removeQueuedMessage: (id: string, conversationId: string) => void
+  restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
+  editQueuedMessage: (id: string, conversationId: string) => boolean
+  setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
+  restoreFailedMessage: (
+    content: string,
+    snapshot: AgentConversationState,
+    conversationId: string,
+  ) => void
   addUserMessage: (
     content: string,
     conversationId?: string,
@@ -144,7 +178,11 @@ interface AgentState {
   ) => void
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
   addSystemMessage: (content: string, conversationId?: string) => void
-  beginRun: (conversationId?: string) => string
+  beginRun: (
+    conversationId?: string,
+    supplementContextKey?: string,
+    imageDraftResources?: AgentMountedResource[],
+  ) => string
   startStreamingMessage: (messageId: string, conversationId?: string, runId?: string) => void
   stopStreamingMessage: (conversationId?: string) => void
   appendStreamDelta: (delta: string, conversationId?: string) => void
@@ -190,7 +228,7 @@ interface AgentState {
   addPendingImages: (images: AgentImageAttachment[], conversationId?: string) => void
   removePendingImage: (imageId: string, conversationId?: string) => void
   rebaseMountedResourcePaths: (oldPrefix: string, newPrefix: string) => void
-  clearTransientResources: (conversationId?: string) => void
+  clearTransientResources: (conversationId?: string, consumedIds?: string[]) => void
   addMountedSkill: (skill: AgentMountedSkill, conversationId?: string) => Promise<boolean>
   removeMountedSkill: (skill: AgentMountedSkill, conversationId?: string) => Promise<boolean>
   hydrateFromWorkspaceState: (
@@ -213,6 +251,21 @@ function resolveRuntimeSession(
   conversation: AgentConversationState,
   status: AgentStatus,
 ): Pick<AgentConversationState, 'sessionId' | 'sessionCompatibilityFingerprint'> {
+  // Before the first send after startup, the main process may still report its
+  // legacy default backend. Its session and fingerprint cannot validate a
+  // different runtime's persisted session.
+  if (
+    status.runtimeBinding &&
+    !agentRuntimeBindingsEqual(
+      conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+      status.runtimeBinding,
+    )
+  ) {
+    return {
+      sessionId: conversation.sessionId,
+      sessionCompatibilityFingerprint: conversation.sessionCompatibilityFingerprint ?? null,
+    }
+  }
   const statusFingerprint = status.sessionCompatibilityFingerprint
   if (status.sessionId) {
     return {
@@ -273,7 +326,51 @@ function updateConversation(
   const current = state.conversations[id]
   if (!current) return {}
 
-  const next = updater(current)
+  let next = updater(current)
+  if (next === current) return {}
+  if (next.activeRunId && next.activeRunId !== next.lastRunId) {
+    next = {
+      ...next,
+      lastRunId: next.activeRunId,
+      lastRunStartedAt: next.lastRunEventAt ?? Date.now(),
+    }
+  } else if (!next.activeRunId && current.activeRunId && !next.lastRunId) {
+    // Legacy snapshot with no recorded start time.
+    next = {
+      ...next,
+      lastRunId: current.activeRunId,
+      lastRunStartedAt: current.lastRunEventAt ?? undefined,
+    }
+  }
+  const replacedRun =
+    current.activeRunId && next.activeRunId && current.activeRunId !== next.activeRunId
+  if (
+    next.contextCompaction.status === 'compacting' &&
+    (next.lastRunTerminalReason ||
+      (replacedRun && next.contextCompaction === current.contextCompaction))
+  ) {
+    const completed =
+      !replacedRun && next.runStatus === 'completed' && next.contextCompaction.trigger === 'manual'
+    next = {
+      ...next,
+      contextCompaction: {
+        ...next.contextCompaction,
+        status: completed ? 'completed' : 'failed',
+        error: completed ? null : '压缩未收到完成结果，可重新压缩或继续发送消息',
+        errorCode: completed ? null : 'context_compaction_failed',
+        updatedAt: next.updatedAt,
+      },
+    }
+  }
+  if (
+    next.queuedMessages?.length &&
+    next.lastRunTerminalReason &&
+    next.lastRunTerminalReason !== 'completed' &&
+    (next.lastRunTerminalReason !== current.lastRunTerminalReason ||
+      (current.loading && !next.loading))
+  ) {
+    next = { ...next, messageQueuePauseReason: '上一轮已失败或中断，请检查后继续队列' }
+  }
   const conversations = {
     ...state.conversations,
     [id]: next,
@@ -285,12 +382,20 @@ function updateConversation(
   }
 }
 
-function removeConversation(state: AgentState, id: string): Partial<AgentState> | AgentState {
+function removeConversation(
+  state: AgentState,
+  id: string,
+  archived?: AgentConversationState,
+): Partial<AgentState> | AgentState {
   const current = state.conversations[id]
   if (!current) return state
 
-  const nextOrder = state.conversationOrder.filter((item) => item !== id)
-  const { [id]: _removed, ...rest } = state.conversations
+  const nextOrder = archived
+    ? state.conversationOrder
+    : state.conversationOrder.filter((item) => item !== id)
+  const rest = { ...state.conversations }
+  if (archived) rest[id] = archived
+  else delete rest[id]
   const fallbackId =
     state.activeConversationId === id
       ? findWorkspaceFallbackConversation(nextOrder, rest, current)
@@ -399,6 +504,7 @@ function saveStoredConversations(state: AgentState): void {
     )
 
     for (const workspaceKey of workspaceKeys) {
+      if (pendingHistoryWrites.has(workspaceKey)) continue
       const payload = buildAgentConversationWorkspaceSnapshot(state, workspaceKey)
       const workspaceConversationCount = state.conversationOrder.filter((id) => {
         const conversation = state.conversations[id]
@@ -439,18 +545,18 @@ async function persistConversationWorkspace(conversationId: string): Promise<voi
   const state = useAgentStore.getState()
   const conversation = state.conversations[conversationId]
   if (!conversation) return
-  const workspaceKey = conversationWorkspaceKey(conversation)
-  await persistWorkspaceSectionNow(
-    'agentConversations',
-    buildAgentConversationWorkspaceSnapshot(state, workspaceKey),
-    workspaceKey,
-  )
+  await persistConversationWorkspaceByKey(conversationWorkspaceKey(conversation))
 }
 
-async function persistConversationWorkspaceByKey(
+// Workspace snapshots share a write queue. While a history edit awaits disk, a
+// snapshot of the still-visible list must not reintroduce the previous history.
+const pendingHistoryWrites = new Map<string | null, Promise<void>>()
+
+export async function persistConversationWorkspaceByKey(
   workspaceKey: string | null,
   options?: WorkspaceStateSetSectionOptions,
 ): Promise<void> {
+  while (pendingHistoryWrites.has(workspaceKey)) await pendingHistoryWrites.get(workspaceKey)
   const state = useAgentStore.getState()
   await persistWorkspaceSectionNow(
     'agentConversations',
@@ -459,6 +565,170 @@ async function persistConversationWorkspaceByKey(
     undefined,
     options,
   )
+}
+
+type HistoryAction = 'archive' | 'restore' | 'delete' | 'clear'
+
+function clearedConversation(current: AgentConversationState): AgentConversationState {
+  const fresh = createConversation(current.id)
+  return {
+    ...current,
+    messages: fresh.messages,
+    sessionId: null,
+    sessionCompatibilityFingerprint: null,
+    streamingMessageId: null,
+    activeImageDraft: undefined,
+    supplementSupported: false,
+    activeRunSupplementContextKey: undefined,
+    backendState: fresh.backendState,
+    runStatus: 'idle',
+    lastRunTerminalReason: null,
+    viewedCompletionAt: undefined,
+    lastCost: null,
+    lastRunConfigurationReceipt: null,
+    contextUsage: null,
+    contextCompaction: fresh.contextCompaction,
+    queuedMessages: current.queuedMessages?.map((item) => ({
+      ...item,
+      afterCancellation: undefined,
+    })),
+    messageQueuePauseReason: current.queuedMessages?.length ? '会话已重置，请确认后继续队列' : null,
+    updatedAt: fresh.updatedAt,
+  }
+}
+
+function archivedConversation(
+  current: AgentConversationState,
+  now: number,
+): AgentConversationState {
+  return {
+    ...current,
+    archivedAt: now,
+    updatedAt: now,
+    queuedMessages: current.queuedMessages?.map((item) => ({
+      ...item,
+      afterCancellation: item.afterCancellation
+        ? { ...item.afterCancellation, phase: 'paused' }
+        : undefined,
+    })),
+    messageQueuePauseReason: current.queuedMessages?.length
+      ? '会话已归档；恢复后请确认并继续队列'
+      : current.messageQueuePauseReason,
+  }
+}
+
+function checkHistoryAction(
+  state: AgentState,
+  id: string,
+  action: HistoryAction,
+): AgentConversationState {
+  const conversation = state.conversations[id]
+  if (!conversation) throw new Error('会话已不存在')
+  if (isWorkspaceStateRestoring()) throw new Error('工作空间正在恢复，请稍后重试')
+  if (action === 'clear' && conversation.archivedAt) throw new Error('请先恢复已归档会话')
+  const busy = conversationBusyStatus(conversation, state.pendingConfirmations)
+  if (action !== 'restore' && busy) throw new Error('会话' + busy + '，请先结束本轮任务')
+  return conversation
+}
+
+async function changeConversationHistory(id: string, action: HistoryAction): Promise<void> {
+  const initial = useAgentStore.getState()
+  const target = checkHistoryAction(initial, id, action)
+  const key = conversationWorkspaceKey(target)
+  while (pendingHistoryWrites.has(key)) await pendingHistoryWrites.get(key)
+  const before = useAgentStore.getState()
+  const current = checkHistoryAction(before, id, action)
+  if (conversationWorkspaceKey(current) !== key) throw new Error('会话工作空间已变更')
+  if ((action === 'archive' && current.archivedAt) || (action === 'restore' && !current.archivedAt))
+    return
+
+  if ((action === 'delete' || action === 'clear') && current !== target)
+    throw new Error('会话内容已更新，请重新确认操作')
+
+  let release!: () => void
+  pendingHistoryWrites.set(
+    key,
+    new Promise<void>((resolve) => {
+      release = resolve
+    }),
+  )
+  let saved = false
+  try {
+    recordRendererDiagnosticLog('info', [
+      '[ConversationPersistence] ' + action + '-requested',
+      { conversationId: id },
+    ])
+    const now = Date.now()
+    const conversations = { ...before.conversations }
+    if (action === 'delete') delete conversations[id]
+    else if (action === 'clear') conversations[id] = clearedConversation(current)
+    else
+      conversations[id] =
+        action === 'archive'
+          ? archivedConversation(current, now)
+          : { ...current, archivedAt: null, updatedAt: now }
+
+    await persistWorkspaceSectionNow(
+      'agentConversations',
+      buildAgentConversationWorkspaceSnapshot({ ...before, conversations }, key),
+      key,
+      undefined,
+      action === 'delete'
+        ? { conversationHistoryMutation: { type: 'delete-conversation', conversationId: id } }
+        : action === 'clear'
+          ? { conversationHistoryMutation: { type: 'clear-messages', conversationId: id } }
+          : undefined,
+    )
+    saved = true
+    useAgentStore.setState((state) => {
+      const latest = checkHistoryAction(state, id, action)
+      if (conversationWorkspaceKey(latest) !== key) throw new Error('会话工作空间已变更')
+      if ((action === 'delete' || action === 'clear') && latest !== current)
+        throw new Error('会话内容已更新，请重新确认操作')
+      if (action === 'delete') return removeConversation(state, id)
+      if (action === 'clear') return updateConversation(state, id, () => conversations[id])
+      if (action === 'archive')
+        return removeConversation(state, id, archivedConversation(latest, now))
+      const restored = { ...latest, archivedAt: null, updatedAt: now }
+      return {
+        conversations: { ...state.conversations, [id]: restored },
+        ...(state.activeConversationId === initial.activeConversationId
+          ? { activeConversationId: id, ...mirrorActive(state, restored) }
+          : {}),
+      }
+    })
+    recordRendererDiagnosticLog('info', [
+      '[ConversationPersistence] ' + action + '-saved',
+      { conversationId: id },
+    ])
+  } catch (error) {
+    if (saved) {
+      // Disk accepted the mutation, but a newer local edit or run vetoed it.
+      // Restore the retained conversation before releasing the workspace write lock.
+      await persistWorkspaceSectionNow(
+        'agentConversations',
+        buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), key),
+        key,
+      )
+    }
+    recordRendererDiagnosticLog('error', [
+      '[ConversationPersistence] ' + action + '-failed',
+      { conversationId: id },
+      error,
+    ])
+    throw error
+  } finally {
+    pendingHistoryWrites.delete(key)
+    release()
+    // Replay edits made while saving and persist the actual selection/fallback.
+    const latest = useAgentStore.getState()
+    if (saved || latest !== before)
+      persistWorkspaceSection(
+        'agentConversations',
+        buildAgentConversationWorkspaceSnapshot(latest, key),
+        key,
+      )
+  }
 }
 
 /** 退出前生成最终会话快照，并等待 renderer 写队列真正排空。 */
@@ -535,96 +805,23 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   closeConversation: (id) => set((state) => removeConversation(state, id)),
 
-  archiveConversation: async (id) => {
-    set((state) => {
-      const current = state.conversations[id]
-      if (!current) return state
+  archiveConversation: (id) => changeConversationHistory(id, 'archive'),
+  restoreArchivedConversation: (id) => changeConversationHistory(id, 'restore'),
+  deleteConversation: (id) => changeConversationHistory(id, 'delete'),
 
-      const now = Date.now()
-      const archived = {
-        ...current,
-        archivedAt: now,
-        updatedAt: now,
-      }
-      const conversations = {
-        ...state.conversations,
-        [id]: archived,
-      }
-
-      if (state.activeConversationId !== id) {
-        return { conversations }
-      }
-
-      const fallbackId = findWorkspaceFallbackConversation(
-        state.conversationOrder,
-        conversations,
-        current,
-      )
-      const fallback = fallbackId ? conversations[fallbackId] : null
-
-      if (fallback) {
-        return {
-          conversations,
-          activeConversationId: fallbackId,
-          ...mirrorActive(state, fallback),
-        }
-      }
-
-      const fresh = createConversation(undefined, {
-        surface: 'assistant-panel',
-        runtime: current.runtime,
-      })
-      return {
-        conversations: {
-          ...conversations,
-          [fresh.id]: fresh,
-        },
-        conversationOrder: [...state.conversationOrder, fresh.id],
-        activeConversationId: fresh.id,
-        ...mirrorActive(state, fresh),
-      }
-    })
-    await persistConversationWorkspace(id)
-  },
-
-  restoreArchivedConversation: async (id) => {
-    set((state) => {
-      const current = state.conversations[id]
-      if (!current) return state
-
-      const restored = {
-        ...current,
-        archivedAt: null,
-        updatedAt: Date.now(),
-      }
-
-      return {
-        conversations: {
-          ...state.conversations,
-          [id]: restored,
-        },
-        activeConversationId: id,
-        ...mirrorActive(state, restored),
-      }
-    })
-    await persistConversationWorkspace(id)
-  },
-
-  deleteConversation: async (id) => {
-    const conversation = get().conversations[id]
-    if (!conversation) return
-    const workspaceKey = conversationWorkspaceKey(conversation)
-    set((state) => removeConversation(state, id))
-    await persistConversationWorkspaceByKey(workspaceKey, {
-      conversationHistoryMutation: { type: 'delete-conversation', conversationId: id },
-    })
-  },
-
-  renameConversation: (id, title) =>
+  markCompletionViewed: (id) =>
+    set((state) =>
+      updateConversation(state, id, (conversation) => ({
+        ...conversation,
+        viewedCompletionAt: conversation.lastRunEventAt ?? undefined,
+      })),
+    ),
+  renameConversation: (id, title, annotation) =>
     set((state) =>
       updateConversation(state, id, (conversation) => ({
         ...conversation,
         title: title.trim() || '新会话',
+        ...(annotation !== undefined ? { annotation: annotation.trim() } : {}),
         updatedAt: Date.now(),
       })),
     ),
@@ -682,15 +879,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
     }),
 
+  applyRunRuntimeBinding: (binding, conversationId, runId) => {
+    const conversation = get().conversations[conversationId]
+    if (
+      !conversation ||
+      conversation.activeRunId !== runId ||
+      conversation.runtime.location !== 'local'
+    )
+      return
+    set((state) =>
+      updateConversation(state, conversationId, (current) => ({
+        ...current,
+        runtimeBinding: binding,
+      })),
+    )
+  },
+
   setRuntimeBinding: (binding, conversationId) => {
     const id = resolveConversationId(get(), conversationId)
     const conversation = get().conversations[id]
     if (!conversation) return false
-    const hasStarted =
-      conversation.loading ||
-      Boolean(conversation.sessionId) ||
-      conversation.messages.some((message) => message.role === 'user')
-    if (hasStarted) return false
+    // ADR 0028/0030: Codex ACP is retired, and agy is only bound by Owner when it creates a session.
+    if (binding.kind === 'acp') return false
+    if (!canChangeConversationRuntime(conversation)) return false
     if (
       agentRuntimeBindingsEqual(
         conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
@@ -705,6 +916,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         sessionId: null,
         sessionCompatibilityFingerprint: null,
         contextUsage: null,
+        // An explicit runtime change resolves a failed launch's empty queue pause.
+        // Existing queued messages keep their original context and require review.
+        messageQueuePauseReason: current.queuedMessages?.length
+          ? '运行环境已变化，请检查待发送消息后继续队列'
+          : null,
         updatedAt: Date.now(),
       })),
     )
@@ -804,6 +1020,228 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
+  setSupplementSupported: (supported, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        supplementSupported: supported,
+      })),
+    ),
+
+  beginSupplement: (content, conversationId, runId) => {
+    const current = get().conversations[conversationId]
+    if (
+      !current ||
+      current.activeRunId !== runId ||
+      current.runStatus === 'cancelling' ||
+      current.messages.some((message) => message.supplement?.status === 'pending')
+    )
+      return null
+    const id = crypto.randomUUID()
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        input: '',
+        messages: [
+          ...conversation.messages,
+          {
+            id,
+            role: 'user',
+            content: [{ type: 'text', text: content }],
+            rawText: content,
+            timestamp: Date.now(),
+            supplement: { runId, status: 'pending' },
+          },
+        ],
+      })),
+    )
+    return id
+  },
+
+  finishSupplement: (messageId, result, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        messages: conversation.messages.map((message) =>
+          message.id === messageId &&
+          message.supplement &&
+          !(message.supplement.status === 'received' && result.status !== 'received')
+            ? { ...message, supplement: { ...message.supplement, ...result, error: result.error } }
+            : message,
+        ),
+      })),
+    ),
+
+  setQueuedMessageDispatchId: (id, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        queuedMessageDispatchId: id,
+      })),
+    ),
+
+  enqueueMessage: (content, conversationId) => {
+    const current = get().conversations[conversationId]
+    if (!current || current.archivedAt || (current.queuedMessages?.length ?? 0) >= 20) return null
+    const id = crypto.randomUUID()
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        queuedMessages: [
+          ...(conversation.queuedMessages ?? []),
+          {
+            id,
+            content,
+            createdAt: Date.now(),
+            contextKey: conversationQueueContextKey(conversation),
+            mountedResources: conversation.mountedResources,
+            pendingImages: conversation.pendingImages ?? [],
+          },
+        ],
+        input: '',
+        pendingImages: [],
+        mountedResources: conversation.mountedResources.filter(
+          (resource) => resource.kind !== 'file-range',
+        ),
+        updatedAt: Date.now(),
+      })),
+    )
+    return id
+  },
+
+  enqueueReplacement: (content, conversationId) => {
+    const current = get().conversations[conversationId]
+    if (
+      !current ||
+      current.archivedAt ||
+      !current.activeRunId ||
+      !current.loading ||
+      current.runStatus === 'starting' ||
+      current.runStatus === 'cancelling' ||
+      current.contextCompaction.status === 'compacting' ||
+      current.runtime.location !== 'local' ||
+      current.runtimeBinding?.kind === 'acp' ||
+      current.queuedMessages?.some((item) => item.afterCancellation) ||
+      (current.queuedMessages?.length ?? 0) >= 20
+    )
+      return null
+    const id = crypto.randomUUID()
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        queuedMessages: [
+          {
+            id,
+            content,
+            createdAt: Date.now(),
+            contextKey: conversationQueueContextKey(conversation),
+            mountedResources: conversation.mountedResources,
+            pendingImages: conversation.pendingImages ?? [],
+            afterCancellation: {
+              runId: current.activeRunId!,
+              phase: 'waiting',
+              deadlineAt: Date.now() + 30_000,
+            },
+          },
+          ...(conversation.queuedMessages ?? []),
+        ],
+        input: '',
+        pendingImages: [],
+        mountedResources: conversation.mountedResources.filter(
+          (resource) => resource.kind !== 'file-range',
+        ),
+        messageQueuePauseReason: '等待当前任务停止确认；原队列保持暂停',
+        updatedAt: Date.now(),
+      })),
+    )
+    return id
+  },
+
+  removeQueuedMessage: (id, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) =>
+        conversation.queuedMessageDispatchId === id
+          ? conversation
+          : {
+              ...conversation,
+              queuedMessages: conversation.queuedMessages?.filter((item) => item.id !== id),
+              updatedAt: Date.now(),
+            },
+      ),
+    ),
+
+  restoreQueuedMessage: (item, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) =>
+        conversation.archivedAt ||
+        conversation.queuedMessages?.some((entry) => entry.id === item.id)
+          ? conversation
+          : {
+              ...conversation,
+              queuedMessages: [item, ...(conversation.queuedMessages ?? [])],
+              updatedAt: Date.now(),
+            },
+      ),
+    ),
+
+  editQueuedMessage: (id, conversationId) => {
+    const current = get().conversations[conversationId]
+    const item = current?.queuedMessages?.find((entry) => entry.id === id)
+    if (
+      !item ||
+      current.queuedMessageDispatchId === id ||
+      current.input.trim() ||
+      current.pendingImages?.length
+    )
+      return false
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        input: item.content,
+        mountedResources: item.mountedResources,
+        pendingImages: item.pendingImages,
+        queuedMessages: conversation.queuedMessages?.filter((entry) => entry.id !== id),
+        messageQueuePauseReason: '正在编辑待发送消息；重新发送后点击继续队列',
+        updatedAt: Date.now(),
+      })),
+    )
+    return true
+  },
+
+  setMessageQueuePauseReason: (reason, conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...conversation,
+        messageQueuePauseReason: reason,
+        queuedMessages: conversation.queuedMessages?.map((item) => ({
+          ...item,
+          afterCancellation: item.afterCancellation
+            ? reason
+              ? { ...item.afterCancellation, phase: 'paused' as const }
+              : undefined
+            : undefined,
+        })),
+        updatedAt: Date.now(),
+      })),
+    ),
+
+  restoreFailedMessage: (content, snapshot, conversationId) => {
+    const current = get().conversations[conversationId]
+    if (!current) return
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => ({
+        ...restoreFailedDraft(
+          conversation,
+          content,
+          snapshot.pendingImages ?? [],
+          snapshot.mountedResources,
+          conversationQueueContextKey(snapshot),
+        ),
+        updatedAt: Date.now(),
+      })),
+    )
+  },
+
   addUserMessage: (content, conversationId, resources) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
@@ -868,7 +1306,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  beginRun: (conversationId) => {
+  beginRun: (conversationId, supplementContextKey, imageDraftResources) => {
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
     set((state) =>
@@ -877,7 +1315,33 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         loading: true,
         backendState: 'connecting' as AgentBackendState,
         runStatus: 'starting',
+        supplementSupported: false,
+        activeRunSupplementContextKey:
+          supplementContextKey ??
+          JSON.stringify([
+            conversationQueueContextKey(conversation),
+            conversation.mountedResources.filter((resource) => resource.kind !== 'file-range'),
+          ]),
+        contextCompaction:
+          conversation.contextCompaction.status === 'failed'
+            ? {
+                ...conversation.contextCompaction,
+                status: 'idle',
+                error: null,
+                errorCode: null,
+              }
+            : conversation.contextCompaction,
         activeRunId: runId,
+        activeImageDraft:
+          conversation.messages.at(-1)?.role === 'user' &&
+          conversation.messages.at(-1)?.resources?.some((resource) => resource.kind === 'image')
+            ? {
+                runId,
+                messageId: conversation.messages.at(-1)!.id,
+                contextKey: conversationQueueContextKey(conversation),
+                mountedResources: imageDraftResources ?? conversation.mountedResources,
+              }
+            : undefined,
         lastRunEventAt: now,
         lastRunTerminalReason: null,
         updatedAt: now,
@@ -976,6 +1440,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           backendState: 'connected' as AgentBackendState,
           runStatus: 'completed',
           activeRunId: null,
+          activeImageDraft: undefined,
           lastRunEventAt: now,
           lastRunTerminalReason: 'completed',
           updatedAt: now,
@@ -1003,11 +1468,21 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   applyRuntimeRunStatus: (record) =>
     set((state) => ({
       ...updateConversation(state, record.conversationId, (conversation) => {
-        const mayAdoptMainOwnedRun =
-          (record.status === 'running' || record.status === 'cancelling') &&
-          conversationWorkspaceKey(conversation) === record.workspaceKey &&
-          (!conversation.activeRunId || record.startedAt >= (conversation.lastRunEventAt ?? 0))
-        if (conversation.activeRunId !== record.runId && !mayAdoptMainOwnedRun) {
+        const active = record.status === 'running' || record.status === 'cancelling'
+        if (conversation.activeRunId !== record.runId) {
+          const previousStart =
+            conversation.lastRunStartedAt ??
+            (conversation.activeRunId || conversation.lastRunTerminalReason
+              ? conversation.lastRunEventAt
+              : null)
+          if (
+            !active ||
+            conversationWorkspaceKey(conversation) !== record.workspaceKey ||
+            record.runId === conversation.lastRunId ||
+            (previousStart != null && record.startedAt < previousStart)
+          )
+            return conversation
+        } else if (record.status === 'running' && conversation.runStatus === 'cancelling') {
           return conversation
         }
         const now = Date.now()
@@ -1018,14 +1493,33 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             backendState: 'streaming' as AgentBackendState,
             runStatus: record.status,
             activeRunId: record.runId,
+            lastRunId: record.runId,
+            lastRunStartedAt: record.startedAt,
             lastRunEventAt: now,
             lastRunTerminalReason: null,
             updatedAt: now,
           }
         }
         const failed = record.status === 'failed'
+        if (failed) conversation = recoverFailedImageDraft(conversation, record.runId)
         return {
           ...conversation,
+          queuedMessages: conversation.queuedMessages?.map((item) =>
+            item.afterCancellation?.runId === record.runId &&
+            item.afterCancellation.phase === 'waiting'
+              ? {
+                  ...item,
+                  afterCancellation: {
+                    ...item.afterCancellation,
+                    phase:
+                      record.status === 'cancelled' &&
+                      Date.now() < item.afterCancellation.deadlineAt
+                        ? 'ready'
+                        : 'paused',
+                  },
+                }
+              : item,
+          ),
           messages: conversation.messages.map((message) =>
             message.isStreaming ? { ...message, isStreaming: false } : message,
           ),
@@ -1039,6 +1533,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
                 ? 'cancelled'
                 : 'failed',
           activeRunId: null,
+          lastRunId: record.runId,
+          lastRunStartedAt: record.startedAt,
+          activeImageDraft: undefined,
           lastRunEventAt: now,
           lastRunTerminalReason:
             record.status === 'succeeded'
@@ -1065,6 +1562,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           return conversation
         }
         const failed = reason === 'error' || reason === 'stream-ended'
+        if (failed)
+          conversation = recoverFailedImageDraft(conversation, runId ?? conversation.activeRunId)
         const now = Date.now()
         return {
           ...conversation,
@@ -1076,6 +1575,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           backendState: failed ? 'error' : ('connected' as AgentBackendState),
           runStatus: failed ? 'failed' : 'cancelled',
           activeRunId: null,
+          activeImageDraft: undefined,
           lastRunEventAt: now,
           lastRunTerminalReason: reason,
           updatedAt: now,
@@ -1163,6 +1663,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         contextCompaction: {
           ...conversation.contextCompaction,
           ...update,
+          ...(update.status && update.status !== 'failed' ? { errorCode: null } : {}),
           updatedAt: update.updatedAt ?? Date.now(),
         },
         updatedAt: Date.now(),
@@ -1186,6 +1687,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             ...conversation.contextCompaction,
             status: success ? 'completed' : 'failed',
             error: error ?? null,
+            ...(success ? { errorCode: null } : {}),
             updatedAt: now,
           },
           updatedAt: now,
@@ -1216,7 +1718,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             ),
             loading: true,
             backendState: 'streaming' as AgentBackendState,
-            runStatus: conversation.runStatus === 'starting' ? 'starting' : 'running',
+            runStatus:
+              conversation.runStatus === 'starting' || conversation.runStatus === 'cancelling'
+                ? conversation.runStatus
+                : 'running',
             activeRunId: status.runId ?? conversation.activeRunId ?? null,
             lastRunEventAt: Date.now(),
             lastRunTerminalReason: null,
@@ -1229,7 +1734,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           conversation.runStatus === 'starting' ||
           conversation.runStatus === 'running' ||
           conversation.runStatus === 'cancelling' ||
-          Boolean(conversation.activeRunId)
+          Boolean(conversation.activeRunId) ||
+          conversation.contextCompaction.status === 'compacting'
         if (!awaitingRuntimeReconciliation) {
           return runtimeSession.sessionId !== conversation.sessionId ||
             runtimeSession.sessionCompatibilityFingerprint !==
@@ -1259,29 +1765,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   setPlaywrightStatus: (playwrightStatus) => set({ playwrightStatus }),
 
-  clearMessages: async (conversationId) => {
-    const id = conversationId ?? get().activeConversationId
-    const conversation = get().conversations[id]
-    if (!conversation) return
-    const workspaceKey = conversationWorkspaceKey(conversation)
-    set((state) =>
-      updateConversation(state, conversationId, (conversation) => {
-        const fresh = createConversation(conversation.id, {
-          surface: conversation.surface,
-          runtime: conversation.runtime,
-          roleRef: conversation.configuration.roleRef,
-        })
-        return {
-          ...fresh,
-          title: conversation.title,
-          scope: conversation.scope,
-        }
-      }),
-    )
-    await persistConversationWorkspaceByKey(workspaceKey, {
-      conversationHistoryMutation: { type: 'clear-messages', conversationId: id },
-    })
-  },
+  clearMessages: (conversationId) =>
+    changeConversationHistory(conversationId ?? get().activeConversationId, 'clear'),
 
   addPendingConfirmation: (req) =>
     set((state) => ({
@@ -1337,7 +1822,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         for (const image of images) {
           const existingIndex = next.findIndex((item) => item.id === image.id)
           if (existingIndex >= 0) next[existingIndex] = image
-          else if (next.length < 5) next.push(image)
+          else if (next.length < MAX_AGENT_IMAGES) next.push(image)
         }
         return {
           ...conversation,
@@ -1392,14 +1877,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     })
   },
 
-  clearTransientResources: (conversationId) =>
+  clearTransientResources: (conversationId, consumedIds) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
         mountedResources: conversation.mountedResources.filter(
-          (resource) => resource.kind !== 'file-range',
+          (resource) =>
+            resource.kind !== 'file-range' ||
+            Boolean(consumedIds && !consumedIds.includes(resource.id)),
         ),
-        pendingImages: [],
+        pendingImages: consumedIds
+          ? conversation.pendingImages?.filter((image) => !consumedIds.includes(image.id))
+          : [],
         updatedAt: Date.now(),
       })),
     ),

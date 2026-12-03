@@ -1,4 +1,14 @@
+import { desktopIpc } from '../../shared/ipc/remote-desktop'
+import { ownerDirectoryIpc } from '../../shared/ipc/owner-directory'
+import { ownerResearchIpc } from '../../shared/ipc/owner-research'
+import { ownerSourceIpc } from '../../shared/ipc/owner-source'
+import { ownerWebIpc } from '../../shared/ipc/owner-web'
+import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
+import { webSearchIpc } from '../../shared/ipc/web-search'
+import { techDailyIpc } from '../../shared/ipc/techdaily'
+import { workTaskIpc } from '../../shared/ipc/work-task'
+import { localTtsIpc } from '../../shared/local-tts'
 import { articlePublishingIpc } from '../../shared/article-publishing/article-publishing'
 import { gitIpc } from '../../shared/git/git-contract'
 import { mediaProjectsIpc } from '../../shared/media-production/media-project-contract'
@@ -97,11 +107,75 @@ function expandInvokeGroup(group: InvokeInventoryGroup): IpcInvokeContractInvent
 /** P0-P4 收敛范围的现行 invoke 库存；不能用下面的 legacy allowlist 替代。 */
 export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] = [
   ...expandInvokeGroup({
+    owner: 'OwnerDirectory',
+    definitionFile: 'src/shared/ipc/owner-directory.ts',
+    definitionName: 'ownerDirectoryIpc',
+    definitions: ownerDirectoryIpc,
+    handlerFiles: ['src/main/owner/directory-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'OwnerPreferences',
+    definitionFile: 'src/shared/ipc/owner-preferences.ts',
+    definitionName: 'ownerPreferencesIpc',
+    definitions: ownerPreferencesIpc,
+    handlerFiles: ['src/main/owner/directory-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'OwnerSource',
+    definitionFile: 'src/shared/ipc/owner-source.ts',
+    definitionName: 'ownerSourceIpc',
+    definitions: ownerSourceIpc,
+    handlerFiles: ['src/main/owner/directory-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'OwnerWeb',
+    definitionFile: 'src/shared/ipc/owner-web.ts',
+    definitionName: 'ownerWebIpc',
+    definitions: ownerWebIpc,
+    handlerFiles: ['src/main/owner/web-evidence.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'OwnerResearch',
+    definitionFile: 'src/shared/ipc/owner-research.ts',
+    definitionName: 'ownerResearchIpc',
+    definitions: ownerResearchIpc,
+    handlerFiles: ['src/main/owner/read-public-readme.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'RemoteDesktop',
+    definitionFile: 'src/shared/ipc/remote-desktop.ts',
+    definitionName: 'desktopIpc',
+    definitions: desktopIpc,
+    handlerFiles: ['src/main/remote-desktop/desktop-runtime.ts'],
+    preloadFiles: ['src/preload/remote-desktop-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'LocalTts',
+    definitionFile: 'src/shared/local-tts.ts',
+    definitionName: 'localTtsIpc',
+    definitions: localTtsIpc,
+    handlerFiles: ['src/main/local-tts/local-tts-runtime.ts'],
+    preloadFiles: ['src/preload/local-tts-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'ModelUsage',
+    definitionFile: 'src/shared/ipc/model-usage.ts',
+    definitionName: 'modelUsageIpc',
+    definitions: modelUsageIpc,
+    handlerFiles: ['src/main/usage/model-usage-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
     owner: 'Settings',
     definitionFile: 'src/shared/ipc/settings.ts',
     definitionName: 'settingsIpc',
     definitions: settingsIpc,
-    handlerFiles: ['src/main/settings/settings-ipc.ts'],
+    handlerFiles: ['src/main/settings/settings-ipc.ts', 'src/main/network/network-proxy-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
@@ -255,6 +329,30 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: companyAccountsIpc,
     handlerFiles: ['src/main/company-accounts/company-accounts-ipc.ts'],
     preloadFiles: ['src/preload/company-accounts-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'WebSearch',
+    definitionFile: 'src/shared/ipc/web-search.ts',
+    definitionName: 'webSearchIpc',
+    definitions: webSearchIpc,
+    handlerFiles: ['src/main/web-search/web-search-ipc.ts'],
+    preloadFiles: ['src/preload/web-search-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'TechDaily',
+    definitionFile: 'src/shared/ipc/techdaily.ts',
+    definitionName: 'techDailyIpc',
+    definitions: techDailyIpc,
+    handlerFiles: ['src/main/techdaily/techdaily-ipc.ts'],
+    preloadFiles: ['src/preload/techdaily-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'WorkTask',
+    definitionFile: 'src/shared/ipc/work-task.ts',
+    definitionName: 'workTaskIpc',
+    definitions: workTaskIpc,
+    handlerFiles: ['src/main/work-task/work-task-ipc.ts'],
+    preloadFiles: ['src/preload/work-task-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'CompanyWorkspace',
@@ -433,3 +531,4 @@ export const legacyIpcNamespaceInventory: readonly LegacyIpcNamespaceInventory[]
 export const legacyIpcEventFlowInventory: readonly LegacyIpcEventFlowInventory[] = []
 
 export const legacyIpcChannels: readonly string[] = []
+import { modelUsageIpc } from '../../shared/ipc/model-usage'

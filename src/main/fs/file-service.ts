@@ -25,6 +25,7 @@ import yauzl, { type Entry, type ZipFile } from 'yauzl'
 import { XMLParser } from 'fast-xml-parser'
 import {
   imageMimeTypeForExtension,
+  isAltiumFileExtension,
   isAppleIWorkFileExtension,
   isArchiveFileExtension,
   isBinaryFileExtension,
@@ -54,6 +55,13 @@ import { isMarkdownDocumentPath, markdownAssetDirectoryName } from '../../shared
 import { MarkdownDocumentService } from './markdown-document-service'
 import { FileRelocationJournal } from './file-relocation-journal'
 import { LinkedDirectoryGrants, type LinkedDirectoryGrant } from './linked-directory-grants'
+import {
+  ALTIUM_MAX_FILE_BYTES,
+  type AltiumRenderOptions,
+  type AltiumProjectPreview,
+} from '../../shared/altium-preview'
+import { renderAltiumPreview } from '../altium/altium-preview'
+import { buildXlsxPreview, isXlsxPreviewEntry } from './xlsx-preview'
 
 const MAX_INLINE_VIDEO_BYTES = 300 * 1024 * 1024
 const MAX_OFFICE_PREVIEW_BLOCKS = 400
@@ -446,7 +454,10 @@ export class FileService {
     )
   }
 
-  private async readAuthorizedFile(filePath: string): Promise<{
+  private async readAuthorizedFile(
+    filePath: string,
+    maxBytes = Infinity,
+  ): Promise<{
     path: string
     buffer: Buffer
     fileStat: Awaited<ReturnType<typeof stat>>
@@ -456,6 +467,9 @@ export class FileService {
     const handle = await open(safe, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
     try {
       const opened = await handle.stat()
+      if (!opened.isFile() || opened.size > maxBytes) {
+        throw new Error('文件不是普通文件，或超过预览大小限制（Altium 最大 32 MB）')
+      }
       if (before.dev !== opened.dev || before.ino !== opened.ino) {
         throw new Error('OUTSIDE_WORKSPACE: 文件在安全检查后被替换')
       }
@@ -464,7 +478,20 @@ export class FileService {
         throw new Error('OUTSIDE_WORKSPACE: 文件路径在打开后发生变化')
       }
       await this.validatePath(safe, 'read')
-      const buffer = await handle.readFile()
+      let buffer: Buffer
+      if (Number.isFinite(maxBytes)) {
+        // Bound the read even if another process grows the file after stat().
+        const data = Buffer.alloc(opened.size + 1)
+        let offset = 0
+        while (offset < data.length) {
+          const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
+          if (!bytesRead) break
+          offset += bytesRead
+        }
+        buffer = data.subarray(0, offset)
+      } else {
+        buffer = await handle.readFile()
+      }
       const [openedAfterRead, pathAfterRead] = await Promise.all([handle.stat(), stat(safe)])
       if (
         openedAfterRead.dev !== opened.dev ||
@@ -828,15 +855,62 @@ export class FileService {
   }
 
   async readTextDocument(filePath: string): Promise<FsTextDocumentSnapshot> {
+    assertNotAltiumText(filePath)
     const { path: safe, buffer, fileStat } = await this.readAuthorizedFile(filePath)
     return textDocumentSnapshot(safe, buffer, Number(fileStat.mtimeMs))
   }
 
   /** 渲染只读文件预览。渲染进程只消费结构化结果，不直接读取本机文件。 */
-  async renderFile(filePath: string): Promise<FsRenderResult> {
+  async renderFile(filePath: string, options?: AltiumRenderOptions): Promise<FsRenderResult> {
     const safe = await this.validatePath(filePath)
     const ext = extname(safe).toLowerCase()
     const parsed = parse(safe)
+
+    if (isAltiumFileExtension(ext)) {
+      const { buffer } = await this.readAuthorizedFile(safe, ALTIUM_MAX_FILE_BYTES)
+      const result = await renderAltiumPreview({
+        bytes: buffer,
+        path: safe,
+        fileName: parsed.base,
+        options,
+      })
+      // Parsing can outlive a workspace switch. Recheck the original access context before returning.
+      await this.validatePath(safe, 'read')
+      if (result.kind !== 'project-references') return result
+      const documents: AltiumProjectPreview['documents'] = []
+      for (const name of result.references) {
+        const normalized = name.replace(/\\/g, '/')
+        if (
+          !normalized ||
+          normalized.includes('\0') ||
+          isAbsolute(normalized) ||
+          /^[a-z]:/i.test(normalized)
+        ) {
+          documents.push({
+            name,
+            status: 'unavailable',
+            reason: '不自动打开绝对路径或无效工程引用',
+          })
+          continue
+        }
+        try {
+          const target = await this.validatePath(resolve(dirname(safe), normalized), 'read')
+          if (!(await stat(target)).isFile()) throw new Error('not a file')
+          if (!['.schdoc', '.pcbdoc'].includes(extname(target).toLowerCase())) {
+            documents.push({ name, status: 'unsupported', reason: '当前只预览原理图和 PCB 图纸' })
+          } else {
+            documents.push({ name, path: target, status: 'ready' })
+          }
+        } catch {
+          documents.push({
+            name,
+            status: 'unavailable',
+            reason: '文件缺失或不在当前工作区授权范围内',
+          })
+        }
+      }
+      return { kind: 'altium-project', fileName: parsed.base, path: safe, documents }
+    }
 
     const mimeType = imageMimeTypeForExtension(ext)
     if (isImageFileExtension(ext) && mimeType) {
@@ -899,11 +973,15 @@ export class FileService {
       return renderPptxPreview(safe, parsed.base)
     }
 
+    if (ext === '.xlsx' || ext === '.xlsm') {
+      return renderXlsxPreview(safe, parsed.base)
+    }
+
     if (isOfficeFileExtension(ext)) {
       return {
         kind: 'unsupported',
         reason:
-          '该 Office/OpenDocument 文件暂不做内置预览。docx/pptx 已支持只读内容预览，完整所见即所得编辑后续单独设计。',
+          '该 Office/OpenDocument 文件暂不做内置预览。docx/pptx/xlsx 已支持只读内容预览，旧版 doc/xls/ppt 请另存为新格式或用系统应用打开。',
         fileName: parsed.base,
         path: safe,
       }
@@ -960,6 +1038,7 @@ export class FileService {
 
   /** 写入文件 */
   async writeFile(filePath: string, content: string): Promise<void> {
+    assertNotAltiumText(filePath)
     await this.writeAuthorizedFile(filePath, content)
   }
 
@@ -974,6 +1053,7 @@ export class FileService {
     expectedHash?: string
     force?: boolean
   }): Promise<FsSaveTextDocumentResult> {
+    assertNotAltiumText(input.filePath)
     const safe = await this.validatePath(input.filePath, 'write')
     const diskPath = await this.authorizedWriteTarget(safe)
     await mkdir(dirname(diskPath), { recursive: true })
@@ -984,9 +1064,12 @@ export class FileService {
       return { status: 'conflict', current }
     }
 
-    const prepared = isMarkdownDocumentPath(safe)
-      ? await this.markdownDocuments.prepareSave(safe, input.content)
-      : null
+    // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
+    // its metadata comment in front of them and create an asset manifest beside the task.
+    const prepared =
+      isMarkdownDocumentPath(safe) && !/\.(?:work|longterm)\.md$/i.test(safe)
+        ? await this.markdownDocuments.prepareSave(safe, input.content)
+        : null
     const content = prepared?.content ?? input.content
     const tempPath = join(dirname(diskPath), `.${basename(safe)}.${randomUUID()}.tmp`)
     try {
@@ -1526,6 +1609,12 @@ async function readTextDocumentIfExists(filePath: string): Promise<FsTextDocumen
   }
 }
 
+function assertNotAltiumText(filePath: string): void {
+  if (isAltiumFileExtension(extname(filePath))) {
+    throw new Error('ALTIUM_READ_ONLY: Altium 文件仅支持只读预览，不能通过文本编辑器读取或保存')
+  }
+}
+
 function textDocumentSnapshot(
   filePath: string,
   buffer: Buffer,
@@ -1848,6 +1937,37 @@ async function renderPptxPreview(filePath: string, fileName: string): Promise<Fs
   }
 }
 
+async function renderXlsxPreview(filePath: string, fileName: string): Promise<FsRenderResult> {
+  const oversized = new Set<string>()
+  let entries: Map<string, string>
+  try {
+    entries = await readZipTextEntries(
+      filePath,
+      isXlsxPreviewEntry,
+      Number.POSITIVE_INFINITY,
+      oversized,
+    )
+  } catch (error) {
+    return unsupportedOfficePreview(
+      filePath,
+      fileName,
+      `xlsx 文件无法读取: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+
+  const preview = buildXlsxPreview(entries, oversized)
+  if (preview.error) return unsupportedOfficePreview(filePath, fileName, preview.error)
+
+  return {
+    kind: 'spreadsheet-preview',
+    sheets: preview.sheets,
+    sheetsTruncated: preview.sheetsTruncated,
+    warning: '只读数据视图：显示单元格的值和公式缓存结果，不还原字体、颜色、图表与条件格式。',
+    fileName,
+    path: filePath,
+  }
+}
+
 function unsupportedOfficePreview(
   filePath: string,
   fileName: string,
@@ -1924,6 +2044,7 @@ async function readZipTextEntries(
   filePath: string,
   shouldRead: (entryName: string) => boolean,
   maxEntries = Number.POSITIVE_INFINITY,
+  oversizedEntries?: Set<string>,
 ): Promise<Map<string, string>> {
   const zipFile = await openZip(filePath)
   return new Promise((resolveEntries, rejectEntries) => {
@@ -1956,13 +2077,22 @@ async function readZipTextEntries(
           results.set(entry.fileName, buffer.toString('utf-8'))
           zipFile.readEntry()
         })
-        .catch(fail)
+        .catch((error: unknown) => {
+          if (oversizedEntries && error instanceof ZipEntryTooLargeError) {
+            oversizedEntries.add(entry.fileName)
+            zipFile.readEntry()
+            return
+          }
+          fail(error instanceof Error ? error : new Error(String(error)))
+        })
     })
     zipFile.on('end', finish)
     zipFile.on('error', fail)
     zipFile.readEntry()
   })
 }
+
+class ZipEntryTooLargeError extends Error {}
 
 function readStreamToBuffer(stream: NodeJS.ReadableStream, maxBytes: number): Promise<Buffer> {
   return new Promise((resolveBuffer, rejectBuffer) => {
@@ -1974,7 +2104,9 @@ function readStreamToBuffer(stream: NodeJS.ReadableStream, maxBytes: number): Pr
       size += buffer.length
       if (size > maxBytes) {
         const destroyable = stream as NodeJS.ReadableStream & { destroy?: (error?: Error) => void }
-        destroyable.destroy?.(new Error(`zip entry 超过预览大小限制: ${maxBytes} bytes`))
+        destroyable.destroy?.(
+          new ZipEntryTooLargeError(`zip entry 超过预览大小限制: ${maxBytes} bytes`),
+        )
         return
       }
       chunks.push(buffer)

@@ -1,3 +1,5 @@
+import { createWorkspaceSchema, saveWorkspaceSettingsSchema } from '../workspace-settings'
+import { diaryDocumentInputSchema } from '../personal-diary-source'
 import path from 'node:path'
 import { z, ZodError } from 'zod'
 import {
@@ -15,6 +17,7 @@ import {
   optionalOwnerKeySchema,
 } from './input-schema'
 import { cadIpc } from './cad'
+import { partName } from '../cad/part'
 import { editorIpc } from './editor'
 import { gitBackupIpc } from './git-backup'
 import { hardwareIpc } from './hardware'
@@ -72,6 +75,12 @@ export const gitBackupTestAccountSchema = z
   })
   .strict()
   .optional()
+export const gitHubRepositoryNameSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9._-]{1,100}$/)
+  .refine((name) => name !== '.' && name !== '..')
+
 export const gitBackupRunSchema = z
   .object({
     workspacePath: absolutePathSchema,
@@ -88,6 +97,7 @@ export const cadConvertRequestSchema = z
   })
   .strict()
 export const cadPreviewRefSchema = boundedIdentifierSchema(128)
+const partVersionIdSchema = z.uuid()
 
 export const hardwareWorkspacePathSchema = absolutePathSchema
 export const hardwarePackagePathSchema = absolutePathSchema
@@ -122,6 +132,9 @@ export const workspaceStateSectionSchema = z.enum([
   'settingsPage',
   'agentConversations',
   'projectStrip',
+  'personalDiarySource',
+  'projectSyncChoice',
+  'recentlyClosedTabs',
 ])
 export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024, '工作空间状态')
 export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
@@ -129,10 +142,60 @@ export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
   'Agent 会话状态',
 )
 
+/** The one-time 同步 choice of an ordinary project on this computer: only 暂不同步 is recorded. */
+const projectSyncChoiceValueSchema = z
+  .object({ choice: z.literal('none'), decidedAt: z.string().datetime() })
+  .strict()
+  .nullable()
+
+/** 按项目保存的“最近关闭 Tab”：最多 20 批、100 个 Tab，只含网址、文件路径和登录环境引用。 */
+const closedTabEntrySchema = z
+  .object({
+    id: z.string().min(1).max(256),
+    tabType: z.enum(['browser', 'editor', 'file-preview', 'model']),
+    title: z.string().max(1_024),
+    icon: z.string().max(64),
+    url: z.string().max(8_192).optional(),
+    filePath: z.string().max(4_096).optional(),
+    browserProfile: z.string().max(256).nullable().optional(),
+    webResourceRef: z
+      .object({ accountId: z.string().min(1).max(256) })
+      .strict()
+      .optional(),
+    webResourceDraftRef: z
+      .object({ draftId: z.string().min(1).max(256) })
+      .strict()
+      .optional(),
+    editorPresentation: z.enum(['markdown', 'source']).optional(),
+    pinned: z.boolean().optional(),
+    index: z.number().int().min(0).max(10_000),
+  })
+  .strict()
+const recentlyClosedTabsValueSchema = z
+  .object({
+    version: z.literal(1),
+    batches: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1).max(128),
+            reason: z.enum(['close', 'close-others', 'close-right']),
+            closedAt: z.number().finite(),
+            activeTabIdBefore: z.string().max(256).nullable(),
+            entries: z.array(closedTabEntrySchema).max(100),
+          })
+          .strict(),
+      )
+      .max(20),
+  })
+  .strict()
+
 export function parseWorkspaceStateSectionValue(
   section: z.infer<typeof workspaceStateSectionSchema>,
   value: unknown,
 ): unknown {
+  if (section === 'projectSyncChoice') return projectSyncChoiceValueSchema.parse(value)
+  if (section === 'recentlyClosedTabs') return recentlyClosedTabsValueSchema.parse(value)
   return section === 'agentConversations'
     ? workspaceStateConversationValueSchema.parse(value)
     : workspaceStateValueSchema.parse(value)
@@ -185,13 +248,82 @@ class WorkspaceStateWriteContractError extends Error {
   }
 }
 
+const diaryImportPreviewSchema = z
+  .object({
+    sourcePath: absolutePathSchema,
+    diaryCount: z.number().int().min(0),
+    latestFile: z.string().max(4096).nullable(),
+    fileCount: z.number().int().min(0),
+    skipCount: z.number().int().min(0),
+    skipped: z.array(z.string().max(4096)).max(20),
+  })
+  .strict()
+
 export const workspaceStateIpcContracts = {
+  getSettings: bindIpcParser(workspaceStateIpc.getSettings, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
+  saveSettings: bindIpcParser(workspaceStateIpc.saveSettings, (args) =>
+    ipcArgs(
+      saveWorkspaceSettingsSchema.extend({ workspacePath: absolutePathSchema }).parse(args[0]),
+    ),
+  ),
+  createWorkspace: bindIpcParser(workspaceStateIpc.createWorkspace, (args) =>
+    ipcArgs(createWorkspaceSchema.extend({ parentPath: absolutePathSchema }).parse(args[0])),
+  ),
+  diaryDocument: bindIpcParser(workspaceStateIpc.diaryDocument, (args) =>
+    ipcArgs(diaryDocumentInputSchema.parse(args[0])),
+  ),
+  verifyLocalIdentity: bindIpcParser(workspaceStateIpc.verifyLocalIdentity, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0]), z.string().min(1).max(128).parse(args[1])),
+  ),
+  getFixedSpaces: bindLegacyNoArgs(workspaceStateIpc.getFixedSpaces),
+  inspectDiaryImport: bindIpcParser(workspaceStateIpc.inspectDiaryImport, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
+  importDiaryHistory: bindIpcParser(workspaceStateIpc.importDiaryHistory, (args) =>
+    ipcArgs(diaryImportPreviewSchema.parse(args[0])),
+  ),
+  describeDefaultPersonalSpace: bindLegacyNoArgs(workspaceStateIpc.describeDefaultPersonalSpace),
+  listDiaryChanges: bindIpcParser(workspaceStateIpc.listDiaryChanges, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
+  undoDiaryChange: bindIpcParser(workspaceStateIpc.undoDiaryChange, (args) =>
+    ipcArgs(z.string().uuid().parse(args[0])),
+  ),
+  initializePersonalSpace: bindLegacyNoArgs(workspaceStateIpc.initializePersonalSpace),
+  ensurePersonalSpace: bindLegacyNoArgs(workspaceStateIpc.ensurePersonalSpace),
+  listCompanySpaces: bindLegacyNoArgs(workspaceStateIpc.listCompanySpaces),
+  inspectCompanySpace: bindIpcParser(workspaceStateIpc.inspectCompanySpace, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
+  connectCompanySpace: bindIpcParser(workspaceStateIpc.connectCompanySpace, (args) =>
+    ipcArgs(
+      z
+        .object({
+          workspacePath: absolutePathSchema.optional(),
+          initializeName: z.string().trim().min(1).max(128).optional(),
+          shortcutOnly: z.boolean().optional(),
+        })
+        .strict()
+        .parse(args[0]),
+    ),
+  ),
+  resolveFixedSpace: bindIpcParser(workspaceStateIpc.resolveFixedSpace, (args) =>
+    ipcArgs(z.enum(['personal', 'company']).parse(args[0])),
+  ),
+  getDefaultWorkspace: bindLegacyNoArgs(workspaceStateIpc.getDefaultWorkspace),
+  ensureDefaultWorkspace: bindLegacyNoArgs(workspaceStateIpc.ensureDefaultWorkspace),
   resolveLocalWorkspace: bindIpcParser(workspaceStateIpc.resolveLocalWorkspace, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
   ),
   setActiveLocalWorkspace: bindIpcParser(
     workspaceStateIpc.setActiveLocalWorkspace,
-    (args) => ipcArgs(args[0] === null ? null : absolutePathSchema.parse(args[0])),
+    (args) =>
+      ipcArgs(
+        args[0] === null ? null : absolutePathSchema.parse(args[0]),
+        z.enum(['selection', 'restore', 'remote']).optional().parse(args[1]),
+      ),
     async (error): Promise<ActiveLocalWorkspaceResult> => ({
       success: false,
       error: error instanceof Error ? error.message : String(error),
@@ -271,6 +403,10 @@ export const gitBackupIpcContracts = {
     ipcArgs(gitBackupWorkspacePathSchema.parse(args[0])),
   ),
   backup: bindIpcParser(gitBackupIpc.backup, (args) => ipcArgs(gitBackupRunSchema.parse(args[0]))),
+  createPrivateRepository: bindIpcParser(gitBackupIpc.createPrivateRepository, (args) =>
+    ipcArgs(gitHubRepositoryNameSchema.parse(args[0])),
+  ),
+  listPrivateRepositories: bindLegacyNoArgs(gitBackupIpc.listPrivateRepositories),
 } as const
 
 export const hardwareIpcContracts = {
@@ -316,6 +452,16 @@ export const cadIpcContracts = {
   readPreview: bindIpcParser(cadIpc.readPreview, (args) =>
     ipcArgs(cadPreviewRefSchema.parse(args[0])),
   ),
+  listParts: bindLegacyNoArgs(cadIpc.listParts),
+  getPart: bindIpcParser(cadIpc.getPart, (args) => ipcArgs(cadPathSchema.parse(args[0]))),
+  setPartCurrentVersion: bindIpcParser(cadIpc.setPartCurrentVersion, (args) =>
+    ipcArgs(cadPathSchema.parse(args[0]), partVersionIdSchema.parse(args[1])),
+  ),
+  createPart: bindIpcParser(cadIpc.createPart, (args) => ipcArgs(partName.parse(args[0]))),
+  listLegacyPartGroups: bindLegacyNoArgs(cadIpc.listLegacyPartGroups),
+  adoptLegacyPartGroup: bindIpcParser(cadIpc.adoptLegacyPartGroup, (args) =>
+    ipcArgs(partVersionIdSchema.parse(args[0]), partName.parse(args[1])),
+  ),
 } as const
 
 export const projectOpsIpcContracts = {
@@ -345,6 +491,15 @@ export const editorIpcContracts = {
       editorOperationIdSchema.parse(args[0]),
       z.boolean().parse(args[1]),
       editorErrorSchema.parse(args[2]),
+    ),
+  ),
+  sessionStateResult: bindIpcParser(editorIpc.sessionStateResult, (args) =>
+    ipcArgs(
+      editorOperationIdSchema.parse(args[0]),
+      z
+        .object({ open: z.boolean(), dirty: z.boolean(), conflict: z.boolean() })
+        .strict()
+        .parse(args[1]),
     ),
   ),
 } as const

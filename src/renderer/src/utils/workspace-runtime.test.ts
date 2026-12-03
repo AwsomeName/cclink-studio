@@ -128,7 +128,12 @@ describe('workspace-runtime', () => {
         sessionId: conversationId,
       },
     })
-    useTabStore.getState().openTab({ type: 'settings', title: '设置', icon: '⚙️' })
+    useTabStore.getState().openTab({
+      type: 'agent-role',
+      title: '角色配置',
+      icon: '◇',
+      agentRole: { roleId: 'fact-checker', version: 1 },
+    })
 
     await persistRuntimeSections('/workspace/a')
 
@@ -172,10 +177,14 @@ describe('workspace-runtime', () => {
       updatedAt: Date.now(),
     })
 
-    expect(useTabStore.getState().tabs.map((tab) => tab.type)).toEqual(['settings', 'browser'])
+    expect(useTabStore.getState().tabs.map((tab) => tab.type)).toEqual([
+      'workspace-home',
+      'agent-role',
+      'browser',
+    ])
     expect(useTabStore.getState().tabs.some((tab) => tab.id === 'browser-b')).toBe(true)
     expect(useTabStore.getState().activeTabId).toBe(
-      useTabStore.getState().tabs.find((tab) => tab.type === 'settings')?.id,
+      useTabStore.getState().tabs.find((tab) => tab.type === 'agent-role')?.id,
     )
   })
 
@@ -268,14 +277,17 @@ describe('workspace-runtime', () => {
       }),
     )
 
-    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['detached-draft-a', 'file-b'])
+    expect(
+      useTabStore.getState().tabs.map((tab) => (tab.type === 'workspace-home' ? tab.type : tab.id)),
+    ).toEqual(['workspace-home', 'detached-draft-a', 'file-b'])
     expect(useTabStore.getState().activeTabId).toBe('file-b')
 
     hydrateRuntimeSections(workspaceSnapshot('/workspace/a', {}))
 
     expect(useTabStore.getState()).toMatchObject({
-      activeTabId: null,
+      activeTabId: useTabStore.getState().tabs[0].id,
       tabs: [
+        { type: 'workspace-home', pinned: true, workspaceRef: workspaceA },
         {
           id: 'detached-draft-a',
           workspaceRef: workspaceA,
@@ -615,6 +627,27 @@ describe('workspace-runtime', () => {
       backendState: 'disconnected',
       runStatus: 'interrupted',
       lastRunTerminalReason: 'runtime-unavailable',
+    })
+  })
+
+  it('过期的 Runtime 查询失败不能中断后来开始的压缩', async () => {
+    hydrateRecoveringConversation()
+    let rejectStatus!: (error: Error) => void
+    const getStatus = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectStatus = reject
+        }),
+    )
+    Object.assign(window.cclinkStudio, { agent: { getStatus } })
+    const pending = reconcileAgentRuntimeStatuses(null)
+    const runId = useAgentStore.getState().beginContextCompaction('recovering')
+    rejectStatus(new Error('old query failed'))
+    await pending
+    expect(useAgentStore.getState().conversations.recovering).toMatchObject({
+      activeRunId: runId,
+      runStatus: 'running',
+      contextCompaction: { status: 'compacting' },
     })
   })
 

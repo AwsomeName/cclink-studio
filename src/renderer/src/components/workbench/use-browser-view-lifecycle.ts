@@ -7,6 +7,10 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
 import { isBrowserNewTabUrl } from '../../features/browser/browser-new-tab'
+import {
+  slotBrowserTabFor,
+  useBrowserHostSlotStore,
+} from '../../features/browser/browser-host-slot'
 
 /** 管理内嵌浏览器 WebContentsView 的创建、激活、隐藏和销毁。 */
 export function useBrowserViewLifecycle(
@@ -17,22 +21,35 @@ export function useBrowserViewLifecycle(
 ): void {
   const ensureBrowserTab = useBrowserStore((s) => s.ensureTab)
   const setBrowserTabReady = useBrowserStore((s) => s.setReady)
-  const activeTabId = activeTab?.id
+  const activeWorkspaceKey = workspaceRefKey(workspaceRef)
+  // A short work may show an existing browser Tab's page inside itself (browser-host-slot).
+  const slot = useBrowserHostSlotStore((state) => state.slot)
+  const slotTabId = slotBrowserTabFor(activeTab?.id, slot)
+  const slotTab = slotTabId
+    ? tabs.find(
+        (tab) =>
+          tab.id === slotTabId &&
+          tab.type === 'browser' &&
+          Boolean(tab.workspaceRef) &&
+          workspaceRefKey(tab.workspaceRef!) === activeWorkspaceKey,
+      )
+    : undefined
+  const projectedTab = activeTab?.type === 'browser' ? activeTab : (slotTab ?? activeTab)
+  const activeTabId = projectedTab?.id
   const activeBrowserUrl = useBrowserStore((state) =>
     activeTabId ? state.tabs[activeTabId]?.url : undefined,
   )
   const activeBrowserNavigation = useBrowserStore((state) =>
     activeTabId ? state.tabs[activeTabId]?.navigation : undefined,
   )
-  const activeWorkspaceKey = workspaceRefKey(workspaceRef)
   const isBrowserTab =
-    activeTab?.type === 'browser' &&
-    Boolean(activeTab.workspaceRef) &&
-    workspaceRefKey(activeTab.workspaceRef!) === activeWorkspaceKey
+    projectedTab?.type === 'browser' &&
+    Boolean(projectedTab.workspaceRef) &&
+    workspaceRefKey(projectedTab.workspaceRef!) === activeWorkspaceKey
   const showNativeBrowserView =
     isBrowserTab &&
     !activeBrowserNavigation &&
-    !isBrowserNewTabUrl(activeBrowserUrl ?? activeTab?.initialUrl)
+    !isBrowserNewTabUrl(activeBrowserUrl ?? projectedTab?.initialUrl)
   const browserViewBindingKey = useMemo(
     () =>
       JSON.stringify(

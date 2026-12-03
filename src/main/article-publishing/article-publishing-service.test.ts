@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ArticlePublishingService, buildAgentPrompt } from './article-publishing-service'
+import {
+  ArticlePublishingService,
+  PUBLISH_HOLD_PROMPT,
+  buildAgentPrompt,
+} from './article-publishing-service'
 import { ArticlePublishingBrowserPolicy } from './article-publishing-browser-policy'
 
 const WORKSPACE_REF = { kind: 'local' as const, path: '/workspace' }
@@ -72,6 +76,35 @@ describe('ArticlePublishingService', () => {
         'attempt',
       )
       expect(prompt.includes('本次只允许读取页面并核验既有发布结果')).toBe(!authorized)
+    },
+  )
+
+  it.each(['zhihu', 'csdn'] as const)(
+    'tells the Agent to stop at the draft when publishing is held: %s',
+    (adapterId) => {
+      const state = {
+        adapterId,
+        assets: [],
+        accountId: 'account',
+        source: { markdownPath: '/article.md' },
+        fields: { title: 'Article' },
+        checkpoints: [],
+        sideEffects: [],
+        execution: { currentAttemptId: 'attempt', currentGeneration: 1, currentStepId: 'publish' },
+        publication: { status: 'not-started' },
+        publishHold: { heldAt: '2026-12-01T00:00:00Z' },
+      }
+      const prompt = buildAgentPrompt(
+        { id: 'affair', articlePublishing: state } as never,
+        'attempt',
+      )
+      expect(prompt.startsWith(PUBLISH_HOLD_PROMPT)).toBe(true)
+      expect(prompt.endsWith(PUBLISH_HOLD_PROMPT)).toBe(true)
+      const free = buildAgentPrompt(
+        { id: 'affair', articlePublishing: { ...state, publishHold: undefined } } as never,
+        'attempt',
+      )
+      expect(free).not.toContain('只做到保存草稿')
     },
   )
 
@@ -253,10 +286,12 @@ describe('ArticlePublishingService', () => {
     }
     const agentBridge = {
       onRuntimeEvent: vi.fn(() => () => undefined),
-      getRuntimeIdentity: vi.fn(() => ({
-        agentRuntimeBindingKey: 'agent-binding-a',
-        agentRuntimeEpoch: 7,
-      })),
+      getRuntimeIdentity: vi
+        .fn(() => ({
+          agentRuntimeBindingKey: 'codex',
+          agentRuntimeEpoch: 7,
+        }))
+        .mockReturnValueOnce({ agentRuntimeBindingKey: 'claude-code', agentRuntimeEpoch: 7 }),
       sendMessage: vi.fn(async (_message, conversationId, context) => {
         await context?.onRunPrepared?.({
           conversationId,
@@ -332,6 +367,7 @@ describe('ArticlePublishingService', () => {
       expect.any(String),
       `article-publishing-${affairId}`,
       expect.objectContaining({
+        automaticRuntime: true,
         disableBuiltinTools: true,
         allowedTools: expect.arrayContaining([
           'mcp__cclink_studio__browser_click',
@@ -367,7 +403,11 @@ describe('ArticlePublishingService', () => {
       1,
       launchOperationId,
       expect.arrayContaining([
-        expect.objectContaining({ kind: 'agent-run', agentRuntimeEpoch: 7 }),
+        expect.objectContaining({
+          kind: 'agent-run',
+          agentRuntimeEpoch: 7,
+          agentRuntimeBindingKey: 'codex',
+        }),
         expect.objectContaining({ kind: 'browser-tab', webContentsId: 20 }),
         expect.objectContaining({ kind: 'browser-task', browserTaskRunId }),
       ]),

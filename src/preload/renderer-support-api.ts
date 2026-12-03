@@ -5,6 +5,7 @@ import {
   editorIpcEvents,
   parseEditorReadRequest,
   parseEditorSaveRequest,
+  parseEditorSessionStateRequest,
   type EditorApiContract,
 } from '../shared/ipc/editor'
 import { identityIpc, type IdentityApiContract } from '../shared/ipc/identity'
@@ -26,9 +27,23 @@ import { invokeIpcContract } from './ipc-contract-client'
 
 export const windowApi: WindowApiContract = {
   toggleFullscreen: () => invokeIpcContract(windowIpc.toggleFullscreen),
+  setFullscreen: (fullscreen) => invokeIpcContract(windowIpc.setFullscreen, fullscreen),
   toggleDevtools: () => invokeIpcContract(windowIpc.toggleDevtools),
   reload: () => invokeIpcContract(windowIpc.reload),
   requestClose: () => invokeIpcContract(windowIpc.requestClose),
+  isForeground: () => invokeIpcContract(windowIpc.isForeground),
+  onFullscreenExit: (callback) => {
+    const handler = (): void => callback()
+    ipcRenderer.on(windowIpcEvents.fullscreenExit, handler)
+    return () => ipcRenderer.removeListener(windowIpcEvents.fullscreenExit, handler)
+  },
+  onForegroundChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, active: unknown): void => {
+      if (typeof active === 'boolean') callback(active)
+    }
+    ipcRenderer.on(windowIpcEvents.foregroundChanged, handler)
+    return () => ipcRenderer.removeListener(windowIpcEvents.foregroundChanged, handler)
+  },
   focusRenderer: () => invokeIpcContract(windowIpc.focusRenderer),
   setShortcutCaptureGuard: (input) => invokeIpcContract(windowIpc.setShortcutCaptureGuard, input),
   onShortcutCaptureInput: (callback) => {
@@ -86,6 +101,14 @@ export const editorApi: EditorApiContract = {
     return registerOwnedEditorListener(editorIpcEvents.saveRequest, handler)
   },
   saveResult: (id, success, error) => invokeIpcContract(editorIpc.saveResult, id, success, error),
+  onSessionStateRequest: (callback) => {
+    const handler: OwnedEditorListener = (_event, data): void => {
+      const request = parseEditorSessionStateRequest(data)
+      if (request) callback(request)
+    }
+    return registerOwnedEditorListener(editorIpcEvents.sessionStateRequest, handler)
+  },
+  sessionStateResult: (id, state) => invokeIpcContract(editorIpc.sessionStateResult, id, state),
 }
 
 export const updateApi: UpdateApiContract = {

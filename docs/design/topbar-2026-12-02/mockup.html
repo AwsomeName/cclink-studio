@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>顶栏改版</title>
+<style>
+  :root {
+    --bg-titlebar: #323233; --bg-hover: #3a3d41; --bg-active: #45464b; --bg-workbench: #1e1e1e;
+    --text-primary: #cccccc; --text-secondary: #969696; --text-active: #fff; --text-accent: #3794ff;
+    --border-color: #3c3c3c; --border-subtle: #2b2b2b; --warn: #e2a03f; --ok: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: #161616; color: var(--text-primary);
+    font: 13px -apple-system, "PingFang SC", sans-serif; }
+  h2 { font-size: 14px; margin: 28px 0 8px; color: #fff; font-weight: 600; }
+  p.note { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.6; max-width: 1100px; }
+  .frame { width: 1280px; border: 1px solid #000; border-radius: 8px; overflow: hidden; }
+  .bar { height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 78px;
+    background: var(--bg-titlebar); border-bottom: 1px solid var(--border-subtle); position: relative; }
+  .lights { position: absolute; left: 14px; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .below { height: 60px; background: var(--bg-workbench); }
+  svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6;
+    stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .ib { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 6px; color: var(--text-secondary); }
+  .ib:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .sep { width: 1px; height: 18px; background: var(--border-color); margin: 0 4px; flex: none; }
+  .spacer { flex: 1; }
+
+  /* 旧版（还原现状） */
+  .old .b { height: 34px; padding: 0 13px; display: inline-flex; align-items: center; gap: 7px;
+    border-radius: 7px; border: 1px solid transparent; color: var(--text-secondary); white-space: nowrap; }
+  .old .b.on { border-color: #1c5f8f; background: #233544; color: var(--text-primary);
+    box-shadow: inset 0 -2px 0 var(--text-accent); }
+
+  /* 新版 A */
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: rgba(0,0,0,.22); }
+  .seg span { height: 26px; padding: 0 9px; display: inline-flex; align-items: center; gap: 6px;
+    border-radius: 6px; color: var(--text-secondary); white-space: nowrap; }
+  .seg span.on { background: var(--bg-active); color: var(--text-active); }
+  .tab { position: relative; height: 30px; padding: 0 11px; display: inline-flex; align-items: center;
+    gap: 7px; border-radius: 6px; color: var(--text-secondary); white-space: nowrap; max-width: 180px; }
+  .tab:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .tab.on { background: var(--bg-active); color: var(--text-active); }
+  .tab.on::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: -7px; height: 2px;
+    border-radius: 2px 2px 0 0; background: var(--text-accent); }
+  .run { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-primary); }
+  .run::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .split { display: inline-flex; border-radius: 6px; }
+  .split .ib { width: 28px; }
+  .split .ib + .ib { width: 18px; margin-left: -2px; }
+  .owner { height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px;
+    border-radius: 14px; color: var(--text-secondary); white-space: nowrap; }
+  .owner.wait { background: color-mix(in srgb, var(--warn) 16%, transparent); color: #f0c37a; }
+  .badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn);
+    color: #1e1e1e; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+  .menu { position: absolute; top: 40px; width: 300px; padding: 6px; background: #2d2d2d;
+    border: 1px solid var(--border-color); border-radius: 8px; box-shadow: 0 14px 38px rgba(0,0,0,.45); z-index: 2; }
+  .menu div { padding: 7px 10px; border-radius: 5px; display: flex; gap: 8px; align-items: center; }
+  .menu div:hover, .menu div.hl { background: var(--bg-hover); }
+  .menu small { color: var(--text-secondary); margin-left: auto; }
+  .menu hr { border: 0; border-top: 1px solid var(--border-color); margin: 5px 4px; }
+  .menu .h { color: var(--text-secondary); font-size: 11px; padding: 6px 10px 2px; }
+
+  /* A 紧凑版 */
+  .dense { gap: 2px; }
+  .dense .seg span { width: 28px; padding: 0; justify-content: center; }
+  .dense .sep { margin: 0 4px; }
+  .dense .tab { height: 28px; padding: 0 8px; gap: 5px; font-size: 12.5px; }
+  .dense .tab svg { width: 13px; height: 13px; }
+  .dense .tab.on::after { left: 8px; right: 8px; bottom: -8px; }
+  .dense .split { margin-left: 2px; }
+  .dense .split .ib { height: 28px; }
+
+  /* 新版 B */
+  .switch { height: 30px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px;
+    border-radius: 6px; background: var(--bg-active); color: var(--text-active); }
+  .switch small { color: var(--text-secondary); }
+  .chip { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px;
+    border-radius: 5px; color: var(--text-secondary); }
+  .chip:hover { background: var(--bg-hover); }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="panel-l" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/></symbol>
+  <symbol id="panel-r" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M10 2.5v11"/></symbol>
+  <symbol id="home" viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5z"/><path d="M6.5 13.5v-3.5h3v3.5"/></symbol>
+  <symbol id="org" viewBox="0 0 16 16"><rect x="3" y="2.5" width="10" height="11" rx="1"/><path d="M6 5.5h1M9 5.5h1M6 8h1M9 8h1M7 13.5v-2.5h2v2.5"/></symbol>
+  <symbol id="grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
+  <symbol id="pin" viewBox="0 0 16 16"><path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"/></symbol>
+  <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="down" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol>
+  <symbol id="hist" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5"/><path d="M8 5v3l2 1.5"/></symbol>
+  <symbol id="gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></symbol>
+  <symbol id="owner" viewBox="0 0 16 16"><path d="M8 1.8 14.2 8 8 14.2 1.8 8z"/><path d="M8 5.2 10.8 8 8 10.8 5.2 8z"/></symbol>
+  <symbol id="chat" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z"/><path d="M8 5.5v3.5M6.25 7.25h3.5"/></symbol>
+  <symbol id="list" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/></symbol>
+</svg>
+
+<h2>现状</h2>
+<div class="frame"><div class="bar old">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <span class="ib"><svg><use href="#panel-l"/></svg></span>
+  <span class="b"><svg><use href="#pin"/></svg>我的空间</span>
+  <span class="b"><svg><use href="#pin"/></svg>我的公司</span>
+  <span class="b on"><svg><use href="#grid"/></svg>air-app <span class="run">1</span></span>
+  <span class="b"><svg><use href="#grid"/></svg>研发日记</span>
+  <span class="b"><svg><use href="#grid"/></svg>桌面机器人</span>
+  <span class="b"><svg><use href="#plus"/></svg>新建／打开</span>
+  <span class="b"><svg><use href="#hist"/></svg>历史项目</span>
+  <span class="spacer"></span>
+  <span class="b"><svg><use href="#gear"/></svg>Studio 设置</span>
+  <span class="b">◈ Owner · 1 等你</span>
+  <span class="sep"></span>
+  <span class="ib"><svg><use href="#chat"/></svg></span><span class="ib"><svg><use href="#list"/></svg></span><span class="ib"><svg><use href="#panel-r"/></svg></span>
+</div><div class="below"></div></div>
+<p class="note">问题：11 个入口同一视觉权重；固定空间与“已固定项目”共用书签图标；“新建／打开”“历史项目”“Studio 设置”三个文字按钮占掉近 1/3 宽度；Owner 用字符 ◈ 且“等你”提醒不醒目；当前项目同时用描边＋底色＋下划线三重强调。</p>
+
+<h2>方案 A（推荐）：三段式——空间 ｜ 项目 Tab ｜ 状态与工具</h2>
+<div class="frame"><div class="bar">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <span class="ib"><svg><use href="#panel-l"/></svg></span>
+  <span class="seg"><span><svg><use href="#home"/></svg>我的空间</span><span><svg><use href="#org"/></svg>我的公司</span></span>
+  <span class="sep"></span>
+  <span class="tab on"><svg><use href="#grid"/></svg>air-app <span class="run">1</span></span>
+  <span class="tab"><svg><use href="#grid"/></svg>研发日记</span>
+  <span class="tab"><svg><use href="#grid"/></svg>桌面机器人</span>
+  <span class="split" style="position:relative">
+    <span class="ib" title="新建或打开项目 ⌘O"><svg><use href="#plus"/></svg></span>
+    <span class="ib" title="历史项目" style="background:var(--bg-hover);color:var(--text-primary)"><svg style="width:12px"><use href="#down"/></svg></span>
+    <div class="menu" style="left:0">
+      <div class="hl"><svg><use href="#plus"/></svg>新建项目…<small>⌘N</small></div>
+      <div><svg><use href="#grid"/></svg>打开文件夹…<small>⌘O</small></div>
+      <div><svg><use href="#org"/></svg>连接远程项目…</div>
+      <hr>
+      <div class="h">历史项目</div>
+      <div><svg><use href="#grid"/></svg>xiaomou-body<small>~/Desktop</small></div>
+      <div><svg><use href="#grid"/></svg>neural-lab<small>~/work</small></div>
+      <div><svg><use href="#hist"/></svg>进入未归档</div>
+    </div>
+  </span>
+  <span class="spacer"></span>
+  <span class="owner wait" title="Owner：1 件事等你处理"><svg><use href="#owner"/></svg>Owner <span class="badge">1</span></span>
+  <span class="ib" title="Studio 设置 ⌘,"><svg><use href="#gear"/></svg></span>
+  <span class="sep"></span>
+  <span class="ib" title="新建会话"><svg><use href="#chat"/></svg></span><span class="ib" title="会话列表"><svg><use href="#list"/></svg></span><span class="ib" title="收起 Agent 面板" style="color:var(--text-primary)"><svg><use href="#panel-r"/></svg></span>
+</div><div class="below" style="height:240px"></div></div>
+<p class="note">
+① 我的空间／我的公司收进一个分段胶囊，换成“家”“公司”专属图标，不再和项目混排；书签图标只留给用户手动固定的项目。<br>
+② 项目 Tab 只用一种强调：底色＋底部 2px 强调线（去掉描边），高度 30px，在 44px 顶栏里留出呼吸感；运行数保留绿点。<br>
+③ “新建／打开”与“历史项目”合并为一个 <b>＋ ▾</b> 拆分按钮：点 ＋ 直接新建／打开，点 ▾ 出菜单（新建、打开、远程、历史项目、进入未归档）。<br>
+④ Studio 设置改为纯齿轮图标（悬停提示＋⌘,）；Owner 换成正式图标，只有“有事等你”时才变琥珀色并显示数字徽标，平时是普通灰色入口。<br>
+⑤ 右侧会话三按钮保持不变，用分隔线与全局入口区分。整体省出约 330px 给项目 Tab。
+</p>
+
+<h2>方案 A · 紧凑版：左中段加密</h2>
+<div class="frame"><div class="bar dense">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <span class="ib"><svg><use href="#panel-l"/></svg></span>
+  <span class="seg"><span title="我的空间"><svg><use href="#home"/></svg></span><span title="我的公司"><svg><use href="#org"/></svg></span></span>
+  <span class="sep"></span>
+  <span class="tab on">air-app <span class="run">1</span></span>
+  <span class="tab">研发日记</span>
+  <span class="tab">桌面机器人</span>
+  <span class="tab"><svg><use href="#pin"/></svg>华秋打板</span>
+  <span class="tab"><svg><use href="#org"/></svg>mac-mini · api</span>
+  <span class="tab">xiaomou-body</span>
+  <span class="split">
+    <span class="ib" title="新建或打开项目 ⌘O"><svg><use href="#plus"/></svg></span>
+    <span class="ib" title="历史项目"><svg style="width:12px"><use href="#down"/></svg></span>
+  </span>
+  <span class="spacer"></span>
+  <span class="owner wait" title="Owner：1 件事等你处理"><svg><use href="#owner"/></svg>Owner <span class="badge">1</span></span>
+  <span class="ib" title="Studio 设置 ⌘,"><svg><use href="#gear"/></svg></span>
+  <span class="sep"></span>
+  <span class="ib"><svg><use href="#chat"/></svg></span><span class="ib"><svg><use href="#list"/></svg></span><span class="ib" style="color:var(--text-primary)"><svg><use href="#panel-r"/></svg></span>
+</div><div class="below"></div></div>
+<p class="note">
+在方案 A 基础上：① 我的空间／我的公司只留图标（悬停显示名称），进入时该格高亮；② 普通本地项目 Tab 不再带图标，只有“已固定”（书签）和“远程”（云）带图标，图标本身就成了区分信息；③ Tab 高 28px、左右内边距 8px、Tab 间距 2px、字号 12.5px；④ 分隔线左右各收 2px。同样宽度从放 3 个项目变成放 6 个，左段从约 230px 缩到约 100px。
+</p>
+
+<h2>方案 B：极简——当前项目切换器</h2>
+<div class="frame"><div class="bar">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <span class="ib"><svg><use href="#panel-l"/></svg></span>
+  <span class="switch"><svg><use href="#grid"/></svg>air-app <span class="run">1</span><small>本地</small><svg style="width:12px"><use href="#down"/></svg></span>
+  <span class="sep"></span>
+  <span class="chip"><svg><use href="#home"/></svg>我的空间</span>
+  <span class="chip"><svg><use href="#grid"/></svg>研发日记</span>
+  <span class="chip"><svg><use href="#grid"/></svg>桌面机器人</span>
+  <span class="spacer"></span>
+  <span class="owner wait"><svg><use href="#owner"/></svg>Owner <span class="badge">1</span></span>
+  <span class="ib"><svg><use href="#gear"/></svg></span>
+  <span class="sep"></span>
+  <span class="ib"><svg><use href="#chat"/></svg></span><span class="ib"><svg><use href="#list"/></svg></span><span class="ib"><svg><use href="#panel-r"/></svg></span>
+</div><div class="below"></div></div>
+<p class="note">当前项目做成一个下拉切换器（含新建、打开、历史、空间），右侧只放最近 3 个快捷切换。更省空间，但多项目来回切换要多一次点击、拖拽排序也要搬进下拉里，改动面更大。</p>
+</body>
+</html>

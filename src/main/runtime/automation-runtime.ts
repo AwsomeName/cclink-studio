@@ -1,3 +1,4 @@
+import { VideoToolModule } from '../mcp/modules/video'
 import { discoverCdpPort } from '../cdp/cdp-port-discovery'
 import { PlaywrightBridge } from '../playwright/playwright-bridge'
 import { McpToolHost } from '../mcp/tool-host'
@@ -6,6 +7,7 @@ import { EditorToolModule } from '../mcp/modules/editor'
 import { registerEditorIpc } from '../ipc/editor-ipc'
 import { MeshyToolModule } from '../mcp/modules/meshy'
 import { ImageGenerationToolModule } from '../mcp/modules/image-generation'
+import { WebSearchToolModule } from '../mcp/modules/web-search'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { CadToolModule } from '../mcp/modules/cad'
 import { AndroidToolModule } from '../mcp/modules/android'
@@ -48,6 +50,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
   try {
     runtime.toolHost = new McpToolHost(runtime.permissionManager)
+    runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null
     runtime.capabilities.failed('mcp', error)
@@ -169,6 +172,27 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     }
   }
 
+  if (runtime.webSearchService) {
+    try {
+      runtime.toolHost.registerModule(new WebSearchToolModule(runtime.webSearchService))
+      console.log('[CCLink Studio] web-search MCP 工具模块已注册')
+    } catch (error) {
+      console.error('[CCLink Studio] web-search MCP 工具模块注册失败:', error)
+    }
+  }
+
+  // AI 视频短工作（W5b）: storyboard edits go through the video project service.
+  if (runtime.toolHost && runtime.mediaProjectService && runtime.mediaAssetService) {
+    try {
+      runtime.toolHost.registerModule(
+        new VideoToolModule(runtime.mediaProjectService, runtime.mediaAssetService),
+      )
+      console.log('[CCLink Studio] video MCP 工具模块已注册')
+    } catch (error) {
+      console.error('[CCLink Studio] video MCP 工具模块注册失败:', error)
+    }
+  }
+
   registerToolModule(
     runtime,
     'scheduled-task',
@@ -257,6 +281,7 @@ export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeStat
   unregisterBrowserCdpRecoverySmoke(runtime)
   await runShutdownStep('EditorModule', () => runtime.editorModule?.destroy())
   await runShutdownStep('AgentDeviceManager', () => runtime.agentDeviceManager?.destroy())
+  runtime.cclinkRemoteService?.setToolAuthorizationHost(null)
   await runShutdownStep('McpToolHost', () => runtime.toolHost?.stop())
   await runShutdownStep('CadModificationService', () => runtime.cadModificationService?.destroy())
   await runShutdownStep('PlaywrightBridge', () => runtime.playwrightBridge?.disconnect())

@@ -15,6 +15,7 @@ export type {
 
 export { PROVIDER_PRESETS, DEFAULT_SETTINGS, getPresetBaseUrl } from '../settings-constants'
 
+import type { NetworkProxyMode } from '../network-proxy'
 import type { AppSettings } from '../settings-constants'
 import type {
   ClaudeRuntimeProbeResult,
@@ -27,6 +28,19 @@ export interface SettingsOperationResult {
   success: boolean
   error?: string
   settings?: AppSettings
+}
+
+/** One explicit save for the Claude connection; secrets never enter AppSettings snapshots. */
+export interface ClaudeConnectionInput {
+  provider: AppSettings['provider']
+  apiBaseUrl: string
+  modelName: string
+  apiKey?: string
+}
+
+export interface ClaudeConnectionSaveResult extends SettingsOperationResult {
+  status?: SettingsSecretStatus
+  runtimeWarning?: string
 }
 
 export type SettingsSecretKey = 'apiKey' | 'codexApiKey' | 'meshyApiKey'
@@ -51,12 +65,6 @@ export interface ClaudeCodeStatus {
   path: string | null
   source: 'bundled' | 'configured' | 'known-path' | 'shell-path' | 'spawn-path' | 'not-found'
   error?: string
-}
-
-export interface CodexAcpProbeOperationResult {
-  success: boolean
-  error?: string
-  result?: { executable: string; version: string }
 }
 
 export interface ClaudeRuntimeStatusResult {
@@ -112,11 +120,74 @@ export interface ClaudeCodeDetectionResult {
   status?: ClaudeCodeStatus
 }
 
+export interface NetworkProxyStatus {
+  mode: NetworkProxyMode
+  proxyUrl: string | null
+  appliedAt: string | null
+  sessionCount: number
+  warning?: string
+  error?: string
+}
+
+export interface LocalProxyDetectionResult {
+  found: boolean
+  url?: string
+  probedPorts: number[]
+}
+
+export interface NetworkProxyTestEntry {
+  label: string
+  url: string
+  ok: boolean
+  status?: number
+  durationMs: number
+  error?: string
+}
+
+export interface NetworkProxyTestResult {
+  status: NetworkProxyStatus
+  entries: NetworkProxyTestEntry[]
+}
+
+export interface ProxyCoreStatus {
+  /** 当前平台是否提供内置内核组件 */
+  available: boolean
+  installedVersion: string | null
+  runningVersion: string | null
+  phase: 'stopped' | 'starting' | 'running' | 'failed'
+  /** 只暴露订阅主机名，不暴露带令牌的完整链接 */
+  subscriptionHost: string | null
+  mixedPort: number | null
+  nodeCount: number
+  selected: string | null
+  restarts: number
+  error?: string
+}
+
+export interface ProxyCoreNode {
+  name: string
+  delayMs?: number
+}
+
+export interface ProxyCoreOperationResult {
+  success: boolean
+  error?: string
+  status: ProxyCoreStatus
+}
+
+export interface ProxyCoreNodesResult {
+  success: boolean
+  error?: string
+  selected: string | null
+  nodes: ProxyCoreNode[]
+}
+
 export interface SettingsApiContract {
   getAll(): Promise<AppSettings>
   getSecretStatus(): Promise<SettingsSecretStatus>
   set(updates: Partial<AppSettings>): Promise<SettingsOperationResult>
   setSecret(key: SettingsSecretKey, value: string): Promise<SettingsSecretOperationResult>
+  saveClaudeConnection(input: ClaudeConnectionInput): Promise<ClaudeConnectionSaveResult>
   clearSecret(key: SettingsSecretKey): Promise<SettingsSecretOperationResult>
   reset(): Promise<SettingsOperationResult>
   resetKey(key: keyof AppSettings): Promise<SettingsOperationResult>
@@ -126,13 +197,24 @@ export interface SettingsApiContract {
   testClaudeModelConnection(
     selection: ClaudeRuntimeSelection,
   ): Promise<ClaudeModelConnectionTestOperationResult>
-  probeCodexAcp(path: string): Promise<CodexAcpProbeOperationResult>
+  getNetworkProxyStatus(): Promise<NetworkProxyStatus>
+  detectLocalProxy(): Promise<LocalProxyDetectionResult>
+  testNetworkProxy(): Promise<NetworkProxyTestResult>
+  getProxyCoreStatus(): Promise<ProxyCoreStatus>
+  saveProxyCoreSubscription(url: string): Promise<ProxyCoreOperationResult>
+  clearProxyCoreSubscription(): Promise<ProxyCoreOperationResult>
+  restartProxyCore(): Promise<ProxyCoreOperationResult>
+  listProxyCoreNodes(): Promise<ProxyCoreNodesResult>
+  selectProxyCoreNode(name: string): Promise<ProxyCoreNodesResult>
 }
 
 export const settingsIpc = {
   getAll: defineIpcCall<[], AppSettings>('settings:getAll'),
   getSecretStatus: defineIpcCall<[], SettingsSecretStatus>('settings:getSecretStatus'),
   set: defineIpcCall<[Partial<AppSettings>], SettingsOperationResult>('settings:set'),
+  saveClaudeConnection: defineIpcCall<[ClaudeConnectionInput], ClaudeConnectionSaveResult>(
+    'settings:saveClaudeConnection',
+  ),
   setSecret: defineIpcCall<[SettingsSecretKey, string], SettingsSecretOperationResult>(
     'settings:setSecret',
   ),
@@ -152,5 +234,19 @@ export const settingsIpc = {
     [ClaudeRuntimeSelection],
     ClaudeModelConnectionTestOperationResult
   >('settings:testClaudeModelConnection'),
-  probeCodexAcp: defineIpcCall<[string], CodexAcpProbeOperationResult>('settings:probeCodexAcp'),
+  getNetworkProxyStatus: defineIpcCall<[], NetworkProxyStatus>('settings:getNetworkProxyStatus'),
+  detectLocalProxy: defineIpcCall<[], LocalProxyDetectionResult>('settings:detectLocalProxy'),
+  testNetworkProxy: defineIpcCall<[], NetworkProxyTestResult>('settings:testNetworkProxy'),
+  getProxyCoreStatus: defineIpcCall<[], ProxyCoreStatus>('settings:getProxyCoreStatus'),
+  saveProxyCoreSubscription: defineIpcCall<[string], ProxyCoreOperationResult>(
+    'settings:saveProxyCoreSubscription',
+  ),
+  clearProxyCoreSubscription: defineIpcCall<[], ProxyCoreOperationResult>(
+    'settings:clearProxyCoreSubscription',
+  ),
+  restartProxyCore: defineIpcCall<[], ProxyCoreOperationResult>('settings:restartProxyCore'),
+  listProxyCoreNodes: defineIpcCall<[], ProxyCoreNodesResult>('settings:listProxyCoreNodes'),
+  selectProxyCoreNode: defineIpcCall<[string], ProxyCoreNodesResult>(
+    'settings:selectProxyCoreNode',
+  ),
 } as const

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,12 @@ import {
   LocalClaudeCodeBackend,
   type BrowserAutomationHost,
   type McpConfigComposer,
+  type ClaudeCodeBackendOptions,
 } from './local-claude-code-backend'
+
+const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-backend-test-'))
+afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
+afterEach(() => vi.unstubAllEnvs())
 
 const queryMock = vi.hoisted(() => vi.fn())
 
@@ -99,6 +104,8 @@ function createTool(name: string): ToolDefinition {
 function createBackendFixture(
   externalMcp?: Record<string, unknown>,
   workspacePath = '/Users/apple/Desktop/project',
+  createUsageObserver?: ClaudeCodeBackendOptions['createUsageObserver'],
+  overrides?: Partial<ClaudeCodeBackendOptions>,
 ): {
   backend: LocalClaudeCodeBackend
   createToolSession: ReturnType<typeof vi.fn>
@@ -125,6 +132,11 @@ function createBackendFixture(
       createTool('browser_new_tab'),
       createTool('editor_write'),
     ],
+    getToolsVisibleTo: () => [
+      createTool('browser_navigate'),
+      createTool('browser_new_tab'),
+      createTool('editor_write'),
+    ],
   } as unknown as McpToolHost
   const composeMcpConfig = vi.fn((internalPort: number, sessionToken?: string) => {
     const url = new URL(`http://127.0.0.1:${internalPort}/mcp`)
@@ -147,6 +159,8 @@ function createBackendFixture(
     undefined as never,
     {
       claudeCodePath: '/usr/local/bin/claude',
+      claudeConfigDir,
+      createUsageObserver,
       apiBaseUrl: 'https://open.bigmodel.cn/api/anthropic',
       apiKey: 'test-api-key',
       modelName: 'glm-4.6',
@@ -156,6 +170,7 @@ function createBackendFixture(
         mcpServerName: 'cclink_studio',
         androidControllerName: 'CCLink Studio',
       },
+      ...overrides,
     },
   )
 
@@ -200,6 +215,262 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     queryMock.mockImplementation(() => createMockQuery())
   })
 
+  it('rejects a missing Studio key before creating any SDK or MCP session', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'external-key')
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'external-subscription')
+    const { backend, createToolSession } = createBackendFixture(undefined, '', undefined, {
+      apiKey: ' ',
+    })
+    const events = vi.fn()
+    backend.onEvent(events)
+    await backend.sendMessage('hello')
+    expect(queryMock).not.toHaveBeenCalled()
+    expect(createToolSession).not.toHaveBeenCalled()
+    expect(events).toHaveBeenCalledWith('error', expect.objectContaining({ code: 'AUTH_REQUIRED' }))
+  })
+
+  it('uses only Studio credentials and configuration for sends and compaction', async () => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '/outside/claude')
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'external-subscription')
+    vi.stubEnv('CLAUDE_CODE_HOST_CREDS_FILE', '/outside/credentials')
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'external-token')
+    const backend = createBackend()
+    await backend.sendMessage('hello')
+    backend.setSessionId('studio-session')
+    await backend.compact()
+    for (const [request] of queryMock.mock.calls) {
+      expect(request.options.settingSources).toEqual([])
+      expect(request.options.env).toMatchObject({
+        CLAUDE_CONFIG_DIR: claudeConfigDir,
+        ANTHROPIC_API_KEY: 'test-api-key',
+        CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
+      })
+      for (const key of [
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'CLAUDE_CODE_HOST_CREDS_FILE',
+        'ANTHROPIC_AUTH_TOKEN',
+      ])
+        expect(request.options.env[key]).toBeUndefined()
+    }
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe('/outside/claude')
+    expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('external-subscription')
+  })
+
+  const supplementInput = {
+    runId: 'supplement-run',
+    messageId: '0b43e1d8-f538-4919-9509-f201bf6c42bc',
+    content: 'Use the corrected direction',
+  }
+  const flushEvents = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+  }
+  async function startSupplementQuery(capabilities = ['msg_lifecycle_v1']) {
+    const deferred = createDeferredQuery()
+    queryMock.mockReturnValueOnce(deferred)
+    const backend = createBackend()
+    await backend.sendMessage('original', { runId: supplementInput.runId })
+    deferred.release({ type: 'system', subtype: 'init', session_id: 'session', capabilities })
+    await flushEvents()
+    const input = (getLastQueryParams().prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]()
+    await input.next()
+    return { backend, deferred, input }
+  }
+
+  it('requires the matching Runtime started receipt, deduplicates input, and accepts another supplement after confirmation', async () => {
+    const { backend, deferred, input } = await startSupplementQuery()
+    try {
+      let received = false
+      const first = backend.supplement(supplementInput).then((result) => {
+        received = true
+        return result
+      })
+      const duplicate = backend.supplement(supplementInput)
+      expect((await input.next()).value).toMatchObject({
+        uuid: supplementInput.messageId,
+        priority: 'next',
+        message: { content: supplementInput.content },
+      })
+      deferred.release({
+        type: 'command_lifecycle',
+        command_uuid: supplementInput.messageId,
+        state: 'queued',
+      })
+      await flushEvents()
+      expect(received).toBe(false)
+      deferred.release({
+        type: 'command_lifecycle',
+        command_uuid: 'different-id',
+        state: 'started',
+      })
+      await flushEvents()
+      expect(received).toBe(false)
+      deferred.release({
+        type: 'command_lifecycle',
+        command_uuid: supplementInput.messageId,
+        state: 'started',
+      })
+      await expect(first).resolves.toEqual({ status: 'received' })
+      await expect(duplicate).resolves.toEqual({ status: 'received' })
+      const secondId = '166e5f31-4bca-4418-af73-a93e661b0cde'
+      const second = backend.supplement({ ...supplementInput, messageId: secondId })
+      expect((await input.next()).value).toMatchObject({ uuid: secondId })
+      await backend.abort()
+      await expect(second).resolves.toMatchObject({ status: 'unknown' })
+      await expect(input.next()).resolves.toMatchObject({ done: true })
+    } finally {
+      await backend.abort()
+    }
+  })
+
+  it('rejects unsupported, stale, and concurrent supplement attempts without enqueuing them', async () => {
+    const { backend, deferred, input } = await startSupplementQuery([])
+    try {
+      await expect(backend.supplement(supplementInput)).resolves.toMatchObject({
+        status: 'rejected',
+      })
+      deferred.release({
+        type: 'system',
+        subtype: 'init',
+        session_id: 'session',
+        capabilities: ['msg_lifecycle_v1'],
+      })
+      await flushEvents()
+      await expect(
+        backend.supplement({ ...supplementInput, runId: 'stale' }),
+      ).resolves.toMatchObject({ status: 'rejected' })
+      const receipt = backend.supplement(supplementInput)
+      expect((await input.next()).value).toMatchObject({ uuid: supplementInput.messageId })
+      await expect(
+        backend.supplement({
+          ...supplementInput,
+          messageId: '166e5f31-4bca-4418-af73-a93e661b0cde',
+        }),
+      ).resolves.toMatchObject({ status: 'rejected' })
+      await backend.abort()
+      await expect(receipt).resolves.toMatchObject({ status: 'unknown' })
+    } finally {
+      await backend.abort()
+    }
+  })
+
+  it('closes the Runtime when the original result wins the race with an unstarted supplement', async () => {
+    const { backend, deferred, input } = await startSupplementQuery()
+    try {
+      const receipt = backend.supplement(supplementInput)
+      await input.next()
+      deferred.release({ type: 'result', is_error: false, result: 'original completed' })
+      await expect(receipt).resolves.toMatchObject({ status: 'unknown' })
+      expect(deferred.close).toHaveBeenCalledTimes(1)
+      await expect(
+        backend.supplement({
+          ...supplementInput,
+          messageId: '166e5f31-4bca-4418-af73-a93e661b0cde',
+        }),
+      ).resolves.toMatchObject({ status: 'rejected' })
+    } finally {
+      await backend.abort()
+    }
+  })
+
+  it('never retries an ambiguous supplement after its receipt deadline', async () => {
+    const { backend, input, deferred } = await startSupplementQuery()
+    const onEvent = vi.fn()
+    backend.onEvent(onEvent)
+    vi.useFakeTimers()
+    try {
+      const receipt = backend.supplement(supplementInput)
+      await input.next()
+      await vi.advanceTimersByTimeAsync(120001)
+      await expect(receipt).resolves.toMatchObject({ status: 'unknown' })
+      await expect(backend.supplement(supplementInput)).resolves.toMatchObject({
+        status: 'unknown',
+      })
+      await expect(
+        backend.supplement({
+          ...supplementInput,
+          messageId: '166e5f31-4bca-4418-af73-a93e661b0cde',
+        }),
+      ).resolves.toMatchObject({ status: 'rejected' })
+      deferred.release({
+        type: 'command_lifecycle',
+        command_uuid: supplementInput.messageId,
+        state: 'started',
+      })
+      await flushEvents()
+      expect(onEvent).toHaveBeenCalledWith(
+        'system',
+        expect.objectContaining({
+          subtype: 'supplement_received',
+          supplementMessageId: supplementInput.messageId,
+        }),
+      )
+    } finally {
+      vi.useRealTimers()
+      await backend.abort()
+    }
+  })
+
+  it('observes raw usage before SDK error projection and includes the bound task identity', async () => {
+    const observe = vi.fn()
+    const finish = vi.fn()
+    const createUsageObserver = vi.fn(() => ({ observe, finish }))
+    const { backend } = createBackendFixture(undefined, '/workspace', createUsageObserver)
+    const result = {
+      type: 'result',
+      is_error: true,
+      usage: { input_tokens: 9, output_tokens: 3 },
+      result: 'failed',
+    }
+    queryMock.mockReturnValueOnce(createMockQuery([result]))
+    await backend.sendMessage('test', {
+      runId: 'usage-run',
+      conversationId: 'conversation',
+      scheduledTaskPolicy: {
+        origin: 'scheduled-task',
+        taskId: 'scheduled',
+        taskRevision: 1,
+        runId: 'scheduler-run',
+        workspaceRoot: '/workspace',
+        readRoots: [],
+        allowedTools: [],
+      },
+    })
+    await vi.waitFor(() => expect(finish).toHaveBeenCalled())
+    expect(observe).toHaveBeenCalledWith(result)
+    expect(createUsageObserver).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: 'usage-run',
+        taskId: 'scheduled',
+        workspace: '/workspace',
+        provider: 'open.bigmodel.cn',
+      }),
+    )
+  })
+
+  it('does not fail a real backend lifecycle when the usage observer throws', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const { backend } = createBackendFixture(undefined, '/workspace', () => ({
+        observe: () => {
+          throw new Error('disk full')
+        },
+        finish: () => {
+          throw new Error('disk full')
+        },
+      }))
+      const complete = vi.fn()
+      backend.onEvent((type) => {
+        if (type === 'complete') complete()
+      })
+      queryMock.mockReturnValueOnce(createMockQuery([{ type: 'result', is_error: false }]))
+      await backend.sendMessage('test')
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce())
+      expect(warning).toHaveBeenCalled()
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
   it('keeps the bounded article-publishing HTTP timeout for CSDN autosave readback', async () => {
     await createBackend().sendMessage('继续原草稿', {
       articlePublishingPolicy: {
@@ -239,7 +510,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(params.options.mcpServers.cclink_studio.timeout).toBe(300_000)
     expect(params.options.env.ANTHROPIC_BASE_URL).toBe('https://open.bigmodel.cn/api/anthropic')
     expect(params.options.env.ANTHROPIC_API_KEY).toBe('test-api-key')
-    expect(params.options.env.CLAUDE_AGENT_SDK_CLIENT_APP).toBe('cclink-studio/0.1.1')
+    expect(params.options.env.CLAUDE_AGENT_SDK_CLIENT_APP).toBe('cclink-studio')
     expect(params.options.tools).toBeUndefined()
     expect(params.options.disallowedTools).toEqual([
       'CronCreate',
@@ -395,13 +666,18 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       cancelToolSession: vi.fn(),
       authorizeSdkTool: vi.fn(async () => ({ behavior: 'allow' as const })),
       getAllTools: () => [],
+      getToolsVisibleTo: () => [],
     } as unknown as McpToolHost
     const backend = new LocalClaudeCodeBackend(
       playwrightBridge,
       toolHost,
       { composeMcpConfig: () => ({ mcpServers: {} }) },
       undefined as never,
-      { getWorkspacePath: () => '/Users/apple/Desktop/project' },
+      {
+        apiKey: 'test-key',
+        claudeConfigDir,
+        getWorkspacePath: () => '/Users/apple/Desktop/project',
+      },
     )
 
     await backend.sendMessage('普通问答')
@@ -902,6 +1178,17 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
   })
 
+  it('exposes neither SDK tools nor MCP servers on a text-only turn', async () => {
+    const { backend } = createBackendFixture()
+    await backend.sendMessage('核对证据', { disableBuiltinTools: true, allowedTools: [] })
+    expect(getLastQueryParams().options).toMatchObject({
+      tools: [],
+      allowedTools: [],
+      strictMcpConfig: true,
+    })
+    expect(Object.keys(getLastQueryParams().options.mcpServers ?? {})).toHaveLength(0)
+  })
+
   it.each([{}, { forceVisibleBrowser: true }, { disableBuiltinTools: true }])(
     'allows WebFetch through both SDK authorization entries with policy %j',
     async (options) => {
@@ -1031,6 +1318,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       },
       agentRunId: null,
       agentGoal: '操作当前会话',
+      agentBackend: 'claude-code',
     })
     expect(composeMcpConfig).toHaveBeenCalledWith(39876, 'mcp-session-1')
     await vi.waitFor(() => expect(releaseToolSession).toHaveBeenCalledWith('mcp-session-1'))
@@ -1116,6 +1404,8 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(prompt).toContain('不要重复执行已完成任务')
     expect(prompt).toContain('当前会话唯一可信的工作区根目录')
     expect(prompt).toContain('不要搜索用户主目录或猜测其他项目名')
+    // Documents go through editor_* so an unsaved draft is never written underneath.
+    expect(prompt).toContain('EDITOR_SESSION_DIRTY')
   })
 
   it('resumes existing Claude sessions via SDK options', async () => {
@@ -1515,6 +1805,130 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       })
     },
   )
+
+  it.each([
+    [
+      'context_compaction_content_rejected',
+      'Prompt is too long · automatic compaction failed: API Error: [1301][输入或生成内容可能包含不安全或敏感内容]',
+    ],
+    [
+      'context_compaction_context_limit',
+      'Prompt is too long · automatic compaction failed: context length exceeded',
+    ],
+    [
+      'context_compaction_authentication_failed',
+      'Prompt is too long · automatic compaction failed: API Error: 401 authentication_error',
+    ],
+    [
+      'context_compaction_rate_limited',
+      'automatic compaction failed: API Error: 429 Too many requests',
+    ],
+    [
+      'context_compaction_network_unavailable',
+      'Prompt is too long · automatic compaction failed: fetch failed ECONNRESET',
+    ],
+    [
+      'context_compaction_failed',
+      'automatic compaction failed: API Error: 400 invalid_request_error',
+    ],
+    ['content_rejected', 'API Error: [1301][输入或生成内容可能包含不安全或敏感内容]'],
+    ['context_limit_exceeded', 'Prompt is too long: invalid_request_error'],
+  ])(
+    'classifies %s before generic invalid requests and preserves the old session',
+    async (code, message) => {
+      const backend = createBackend()
+      backend.setSessionId('old-session')
+      const events: Array<{ type: string; data: any }> = []
+      backend.onEvent((type, data) => events.push({ type, data }))
+      queryMock.mockReturnValueOnce(
+        createMockQuery([{ type: 'result', is_error: true, result: message }]),
+      )
+      await backend.sendMessage('继续')
+      await vi.waitFor(() =>
+        expect(events).toContainEqual({
+          type: 'error',
+          data: expect.objectContaining({ code, message }),
+        }),
+      )
+      expect(backend.getSessionId()).toBe('old-session')
+    },
+  )
+
+  it('classifies an exception during manual compaction and retains its original cause', async () => {
+    const backend = createBackend()
+    backend.setSessionId('old-session')
+    const events: Array<{ type: string; data: any }> = []
+    backend.onEvent((type, data) => events.push({ type, data }))
+    const message = 'API Error: [1301][输入或生成内容可能包含不安全或敏感内容]'
+    queryMock.mockReturnValueOnce({
+      ...createMockQuery(),
+      async *[Symbol.asyncIterator]() {
+        throw new Error(message)
+      },
+    })
+    await backend.compact()
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({
+        type: 'error',
+        data: expect.objectContaining({
+          operation: 'compact',
+          code: 'context_compaction_content_rejected',
+          message,
+        }),
+      }),
+    )
+    expect(backend.getSessionId()).toBe('old-session')
+  })
+
+  it('classifies failure before the manual compaction query starts', async () => {
+    const backend = createBackend()
+    backend.setSessionId('old-session')
+    const events: Array<{ type: string; data: any }> = []
+    backend.onEvent((type, data) => events.push({ type, data }))
+    queryMock.mockImplementationOnce(() => {
+      throw new Error('fetch failed')
+    })
+    await backend.compact()
+    expect(events).toContainEqual({
+      type: 'error',
+      data: expect.objectContaining({
+        operation: 'compact',
+        code: 'context_compaction_network_unavailable',
+        message: 'fetch failed',
+      }),
+    })
+    expect(backend.getSessionId()).toBe('old-session')
+  })
+
+  it('classifies the SDK compaction status event in main', async () => {
+    const backend = createBackend()
+    const events: Array<{ type: string; data: any }> = []
+    backend.onEvent((type, data) => events.push({ type, data }))
+    queryMock.mockReturnValueOnce(
+      createMockQuery([
+        {
+          type: 'system',
+          subtype: 'status',
+          compact_result: 'failed',
+          compact_error: 'API Error: [1301]',
+        },
+        {
+          type: 'result',
+          is_error: true,
+          result: 'automatic compaction failed: API Error: [1301]',
+        },
+      ]),
+    )
+    await backend.sendMessage('继续')
+    await vi.waitFor(() =>
+      expect(events).toContainEqual({
+        type: 'system',
+        data: expect.objectContaining({
+          compact_failure_code: 'context_compaction_content_rejected',
+        }),
+      }),
+    )
+  })
 
   it('does not duplicate an SDK error already delivered as a result event', async () => {
     const backend = createBackend()

@@ -8,8 +8,13 @@ files:
   # 根据 package.json 自动收集，避免把本机缓存、工作空间状态、凭证或设计资料带入 ASAR。
   - out/**
   - package.json
+  # 建模内核只使用单线程 wasm，多线程版本不进安装包
+  - '!node_modules/replicad-opencascadejs/dist/replicad_multi.*'
 asar: true
+afterPack: scripts/verify-packaged-tts.cjs
 asarUnpack:
+  # sherpa native addon and its sibling ONNX libraries must share real paths.
+  - node_modules/sherpa-onnx-*/**
   # node-pty：native .node 需要从真实文件路径加载，不能留在 asar 内
   - node_modules/node-pty/**
   # agent-device：helper APK 需真实文件路径供 adb install；daemon entry + import.meta 解析需出 asar
@@ -18,6 +23,8 @@ asarUnpack:
   - node_modules/yaml/**
   # occt-import-js：OpenCascade wasm 运行时需要随 STEP/STP 转换后端一起可读
   - node_modules/occt-import-js/dist/**
+  # replicad-opencascadejs：自由建模内核 wasm，由建模 worker 以真实路径读取
+  - node_modules/replicad-opencascadejs/dist/replicad_single.wasm
 extraResources:
   - from: resources/scrcpy-server.jar
     to: scrcpy-server.jar

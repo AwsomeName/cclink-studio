@@ -8,6 +8,13 @@ import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-re
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
 import { getMediaProjectDraft } from '../features/media-production/media-project-draft-registry'
+import { captureTabsBeforeClose, recordClosedTabs } from '../features/tab-recovery/tab-recovery'
+import type { TabCloseReason } from '../features/tab-recovery/recently-closed-model'
+
+interface CloseOptions {
+  /** 该 Tab 会记入“最近关闭”：保留未保存登录环境，直到记录被恢复或清空。 */
+  retainDraft?: boolean
+}
 
 function getEditorFileKey(tab: Tab): string {
   return tab.filePath ?? `virtual:${tab.id}`
@@ -276,13 +283,17 @@ async function closeMediaProjectView(tab: Tab): Promise<boolean> {
   return true
 }
 
-async function closeWebResourceDraft(tab: Tab): Promise<boolean> {
+async function closeWebResourceDraft(tab: Tab, options: CloseOptions): Promise<boolean> {
   const draftId = tab.webResourceDraftRef?.draftId
   if (!draftId || tab.workspaceRef?.kind !== 'local') return false
   const sharedDraftTabs = useTabStore
     .getState()
     .tabs.filter((item) => item.id !== tab.id && item.webResourceDraftRef?.draftId === draftId)
   if (sharedDraftTabs.length > 0) {
+    useTabStore.getState().closeTab(tab.id)
+    return true
+  }
+  if (options.retainDraft) {
     useTabStore.getState().closeTab(tab.id)
     return true
   }
@@ -301,9 +312,9 @@ async function closeWebResourceDraft(tab: Tab): Promise<boolean> {
   }
 }
 
-export async function closeTabWithDraftPolicy(tabId: string): Promise<boolean> {
+async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolean> {
   const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-  if (!tab) return false
+  if (!tab || tab.type === 'workspace-home') return false
 
   if (resolveConversationTab(tab)) {
     return closeConversationView(tab)
@@ -322,7 +333,7 @@ export async function closeTabWithDraftPolicy(tabId: string): Promise<boolean> {
   }
 
   if (tab.type === 'browser' && tab.webResourceDraftRef) {
-    return closeWebResourceDraft(tab)
+    return closeWebResourceDraft(tab, options)
   }
 
   if (tab.type === 'remote-file') return closeRemoteFile(tab)
@@ -347,9 +358,33 @@ export async function closeTabWithDraftPolicy(tabId: string): Promise<boolean> {
   return closeNamedEditorFile(tab, fileKey)
 }
 
-export async function closeTabsWithDraftPolicy(tabIds: string[]): Promise<boolean> {
-  for (const tabId of tabIds) {
-    if (!(await closeTabWithDraftPolicy(tabId))) return false
+/** 关闭单个 Tab（⌘W、Tab 上的关闭按钮），可用 ⌘⇧T 或“最近关闭”找回。 */
+export async function closeTabWithDraftPolicy(tabId: string): Promise<boolean> {
+  const capture = captureTabsBeforeClose([tabId], 'close')
+  const closed = await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) })
+  if (closed) recordClosedTabs(capture, 1)
+  return closed
+}
+
+/**
+ * 一次关闭多个 Tab（关闭其他 / 关闭右侧）。整批记入“最近关闭”，并在状态栏给出撤销；
+ * 记录中的网页保留未保存登录环境，恢复后登录状态仍在。遇到用户取消即停止，已关闭的照常记录。
+ */
+export async function closeTabsWithDraftPolicy(
+  tabIds: string[],
+  reason: Exclude<TabCloseReason, 'close'> = 'close-others',
+): Promise<boolean> {
+  const capture = captureTabsBeforeClose(tabIds, reason)
+  let completed = true
+  try {
+    for (const tabId of tabIds) {
+      if (!(await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) }))) {
+        completed = false
+        break
+      }
+    }
+  } finally {
+    recordClosedTabs(capture, tabIds.length)
   }
-  return true
+  return completed
 }

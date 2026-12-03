@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>视频制作 · AI 出片与审片 · 可点击原型</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --ink:#16222d; --muted:#5b6975; --faint:#8a96a0;
+  --title:#121c26; --side:#1c2d3d; --side-2:#24394c; --side-ink:#c9d5de;
+  --bg:#eef2f4; --paper:#fff; --line:#dbe2e7; --line-2:#e9eef1;
+  --accent:#1f5d78; --accent-2:#174a60; --accent-weak:#e2eef4;
+  --ok:#2c7a52; --ok-weak:#e3f1e9; --warn:#9c640f; --warn-weak:#fbf0da;
+  --bad:#b03a35; --bad-weak:#f9e4e2; --mark:#fff0b8;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+button{font:inherit;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+.app{display:grid;grid-template-rows:36px 1fr 24px;height:100vh}
+.titlebar{background:var(--title);color:#e8eef2;display:flex;align-items:center;gap:14px;padding:0 16px;font-size:12px}
+.dots{display:flex;gap:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#56636e;display:block}
+.titlebar b{font-size:13px;letter-spacing:.2px}
+.titlebar .sep{width:1px;height:14px;background:#3a4955}
+.titlebar .right{margin-left:auto;color:#a9b7c2}
+.statusbar{background:var(--side-2);color:#b9c7d1;font-size:11px;display:flex;align-items:center;gap:14px;padding:0 14px}
+.statusbar .right{margin-left:auto}
+.main{display:grid;grid-template-columns:196px 1fr;min-height:0}
+.side{background:var(--side);color:var(--side-ink);padding:14px 10px;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 6px 16px}
+.brand span{width:30px;height:30px;border-radius:7px;background:#dfece6;color:#1c3b2e;display:grid;place-items:center;font-weight:700}
+.brand b{color:#fff;font-size:14px}
+.side .lab{font-size:11px;color:#8ea0ae;padding:4px 8px 6px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:6px;color:var(--side-ink);text-decoration:none;cursor:pointer}
+.nav a:hover{background:#26394b}
+.nav a .ic{width:14px;text-align:center;opacity:.8}
+.nav a.on{background:#2d465b;color:#fff;box-shadow:inset 2px 0 0 #7fb6cf}
+.nav .sub a{padding-left:33px;font-size:12.5px}
+.nav .sub a.on{background:#33506a}
+.content{display:flex;flex-direction:column;min-width:0;min-height:0}
+.crumb{height:40px;flex:none;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 22px;color:var(--muted);font-size:12px}
+.crumb b{color:var(--ink)}
+.crumb .steps{margin-left:auto;display:flex;gap:4px;align-items:center}
+.step{display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:12px;color:var(--faint)}
+.step i{font-style:normal;width:17px;height:17px;border-radius:50%;border:1px solid currentColor;display:grid;place-items:center;font-size:10.5px}
+.step.done{color:var(--ok)}.step.on{color:var(--accent);background:var(--accent-weak);font-weight:600}
+.step-sep{width:14px;height:1px;background:var(--line)}
+.page{flex:1;min-height:0;overflow:auto;padding:22px 26px}
+h1{font-size:21px;margin:0 0 4px;font-weight:650;letter-spacing:.2px}
+.sub-t{color:var(--muted);margin:0}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:6px 12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:#f4f7f9}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--accent-2)}
+.btn.pri:disabled{background:#9fb6c2;border-color:#9fb6c2;cursor:default}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--accent)}
+.btn.ghost:hover{background:var(--accent-weak)}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn.danger{color:var(--bad)}
+kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid #cfd8de;border-bottom-width:2px;border-radius:4px;padding:0 4px;background:#f7f9fa;color:var(--muted)}
+.btn.pri kbd{background:transparent;color:#d8e8ef;border-color:#5f8ea3}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:1px 8px;border-radius:10px;white-space:nowrap;font-weight:600}
+.chip.ok{background:var(--ok-weak);color:var(--ok)}
+.chip.warn{background:var(--warn-weak);color:var(--warn)}
+.chip.bad{background:var(--bad-weak);color:var(--bad)}
+.chip.info{background:var(--accent-weak);color:var(--accent)}
+.chip.mute{background:#edf0f2;color:var(--muted)}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.sp{flex:1}
+.toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:#14222e;color:#fff;padding:9px 16px;border-radius:8px;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.2);z-index:50;display:none}
+.toast.show{display:block}
+
+/* entry */
+.entry-new{display:grid;grid-template-columns:1fr 330px;gap:0;overflow:hidden;margin-top:18px}
+.entry-new .l{padding:20px 22px}
+.entry-new .r{background:#f6f8f9;border-left:1px solid var(--line);padding:16px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-content:center}
+.entry-new .r .th{border-radius:6px;overflow:hidden;border:1px solid var(--line);background:#fff;aspect-ratio:400/260}
+.entry-new .r .th svg{display:block;width:100%;height:100%}
+.folder{font-size:16px;font-weight:650;margin:6px 0 2px}
+.filechips{display:flex;gap:6px;margin:12px 0 16px;flex-wrap:wrap}
+.table{width:100%;border-collapse:collapse}
+.table th{font-weight:500;color:var(--muted);text-align:left;font-size:12px;padding:9px 18px;border-bottom:1px solid var(--line)}
+.table td{padding:11px 18px;border-bottom:1px solid var(--line-2)}
+.table tr:last-child td{border-bottom:0}
+.table tr.click{cursor:pointer}.table tr.click:hover td{background:#f6f9fa}
+
+/* select */
+.sel{display:grid;grid-template-columns:1fr 388px;gap:18px;align-items:start}
+.grp-h{display:flex;align-items:baseline;gap:10px;margin:18px 0 8px}
+.grp-h h3{margin:0;font-size:13.5px}
+.rec{display:grid;grid-template-columns:62px 1fr auto;gap:14px;padding:14px 16px;align-items:start}
+.doc{width:62px;height:76px;border:1px solid var(--line);border-radius:5px;background:#fbfcfd;position:relative;padding:9px 8px}
+.doc i{display:block;height:3px;background:#d6dee4;border-radius:2px;margin:5px 0}
+.doc b{position:absolute;bottom:6px;left:8px;font-size:9.5px;color:var(--accent)}
+.rec h4{margin:0 0 2px;font-size:13.5px}
+.rec ul{margin:8px 0 0;padding-left:16px;color:var(--muted);font-size:12px}
+.rec ul li{margin:2px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mat{overflow:hidden;position:relative;display:flex;flex-direction:column}
+.mat.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.mat.off{opacity:1}
+.mat .pic{aspect-ratio:400/210;background:#eef1f3;position:relative;cursor:pointer}
+.mat .pic svg{display:block;width:100%;height:100%}
+.mat.lock .pic{cursor:not-allowed}
+.cbx{position:absolute;top:8px;left:8px;width:20px;height:20px;border-radius:5px;border:1.5px solid #fff;background:rgba(20,34,46,.35);display:grid;place-items:center;color:#fff;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.mat.on .cbx{background:var(--accent);border-color:var(--accent)}
+.mat.lock .cbx{background:rgba(120,130,138,.75);border-color:#c5cdd3}
+.mat .body{padding:9px 11px 11px;display:flex;flex-direction:column;gap:5px;flex:1}
+.mat .name{font-weight:600;font-size:12.5px}
+.mat .why{font-size:11.5px;color:var(--muted);line-height:1.45}
+.mat .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:2px}
+.brief{position:sticky;top:0;display:flex;flex-direction:column;max-height:calc(100vh - 160px)}
+.brief .bd{padding:16px 18px;overflow:auto}
+.brief h3{margin:0 0 2px;font-size:15px}
+.fld{margin-top:14px}
+.fld>label{display:block;font-weight:600;font-size:12.5px;margin-bottom:6px}
+.fld>label span{font-weight:400;color:var(--faint);margin-left:6px}
+.ta{width:100%;border:1px solid var(--line);border-radius:6px;padding:8px 10px;resize:none;background:#fff;line-height:1.5}
+.ta:focus{outline:2px solid var(--accent-weak);border-color:var(--accent)}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:#fff;border-radius:14px;padding:3px 10px;font-size:12px;color:var(--muted)}
+.pill.on{border-color:var(--accent);background:var(--accent-weak);color:var(--accent);font-weight:600}
+.pill.no{background:#f6f1f0;border-color:#ecd9d6;color:#8a4b45}
+.pts{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.pt{display:flex;align-items:center;gap:9px;padding:7px 10px;border-bottom:1px solid var(--line-2);cursor:pointer;font-size:12.5px}
+.pt:last-child{border-bottom:0}
+.pt .box{width:15px;height:15px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;flex:none}
+.pt.on .box{background:var(--accent);border-color:var(--accent)}
+.pt.dis{cursor:not-allowed;color:var(--faint)}
+.pt .src{margin-left:auto;font-size:11px;color:var(--faint)}
+.brief .ft{border-top:1px solid var(--line);padding:12px 18px;background:#f8fafb;border-radius:0 0 10px 10px}
+.send{font-size:11.5px;color:var(--muted);margin-bottom:9px;line-height:1.5}
+.send b{color:var(--ink)}
+
+/* review */
+.rv-head{display:flex;align-items:center;gap:12px;padding:12px 22px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.rv-head .doc-t{font-weight:650;font-size:15px}
+.save-st{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.save-st i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.save-st.dirty i{background:#d08a1c}
+.checkbar{display:flex;align-items:center;gap:14px;padding:8px 22px;background:#f7f9fa;border-bottom:1px solid var(--line);flex:none;font-size:12.5px}
+.meter{display:flex;height:6px;width:180px;border-radius:3px;overflow:hidden;background:#e3e8ec}
+.meter i{display:block;height:100%}
+.cnt b{font-weight:650}
+.rv{flex:1;min-height:0;display:grid;grid-template-columns:1fr 440px}
+.editor{overflow:auto;padding:26px 0 80px;background:#e9eef1}
+.paper{width:640px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:4px;padding:32px 44px 40px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.paper .tag{font-size:11.5px;color:var(--muted);display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.paper input.title{width:100%;border:0;font-size:22px;font-weight:700;line-height:1.35;padding:2px 0;border-bottom:1px dashed transparent}
+.paper input.title:hover{border-bottom-color:var(--line)}
+.paper input.title:focus{outline:0;border-bottom-color:var(--accent)}
+.paper h2{font-size:16px;margin:24px 0 8px}
+.paper p{font-size:14.5px;line-height:1.9;margin:8px 0;color:#1d2a35}
+.cl{cursor:pointer;border-radius:2px;padding:1px 0;text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:1.5px}
+.cl.pending{text-decoration-style:dotted;text-decoration-color:#8c9aa5}
+.cl.ok{text-decoration-style:solid;text-decoration-color:#8cc3a5}
+.cl.bad{text-decoration-style:wavy;text-decoration-color:var(--bad);text-decoration-thickness:1px}
+.cl:hover{background:#f1f5f7}
+.cl.act{background:#fff3c4;box-shadow:0 0 0 2px #fff3c4}
+.cl sup{font-size:10px;color:var(--accent);margin-left:2px;font-weight:600}
+.cl.bad sup{color:var(--bad)}
+.cl.ok sup{color:var(--ok)}
+figure{margin:16px 0;cursor:pointer;border-radius:6px;padding:6px;border:1px solid transparent}
+figure:hover{border-color:var(--line)}
+figure.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak);background:#fbfdfe}
+figure .im{border-radius:4px;overflow:hidden;width:440px;max-width:100%;margin:0 auto;aspect-ratio:400/220}
+figure .im svg{display:block;width:100%;height:100%}
+figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:7px}
+figcaption .cl{font-size:12.5px}
+.gen{display:flex;flex-direction:column;gap:12px}
+.sk{height:12px;border-radius:6px;background:linear-gradient(90deg,#edf1f4,#f7f9fa,#edf1f4);background-size:200% 100%;animation:sk 1.1s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.insp{background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;border-bottom:1px solid var(--line);padding:0 10px;flex:none}
+.tabs button{border:0;background:none;padding:11px 12px 9px;color:var(--muted);border-bottom:2px solid transparent;font-weight:600}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.tabs button .n{font-weight:500;color:var(--faint);margin-left:3px}
+.ib{flex:1;overflow:auto;padding:14px 18px 24px}
+.ihead{display:flex;align-items:center;gap:6px;margin-bottom:12px;font-size:12px;color:var(--muted)}
+.ih{font-size:12px;font-weight:650;color:var(--muted);margin:16px 0 6px;display:flex;align-items:center;gap:8px}
+.ih a{margin-left:auto;font-weight:500;color:var(--accent);cursor:pointer;text-decoration:none}
+.q{border-left:3px solid #e4c45a;background:#fffbea;padding:9px 12px;border-radius:0 6px 6px 0;font-size:13.5px;line-height:1.7}
+.excerpt{border:1px solid var(--line);border-radius:7px;background:#fafbfc;font-size:12.5px;line-height:1.75}
+.excerpt .eh{padding:7px 12px;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:11.5px;display:flex;gap:8px}
+.excerpt .ebody{padding:9px 12px;color:#2a3843}
+.excerpt mark{background:var(--mark);padding:1px 2px;border-radius:2px;color:inherit;box-shadow:inset 0 -2px 0 #e7c950}
+.verdict{margin-top:12px;border-radius:7px;padding:10px 12px;font-size:12.5px;line-height:1.6;display:flex;gap:9px}
+.verdict .vi{font-weight:700;flex:none}
+.verdict.ok{background:var(--ok-weak);color:#1f5c3d}
+.verdict.bad{background:var(--bad-weak);color:#7d2723}
+.verdict.info{background:#f1f4f6;color:#38464f}
+.verdict small{display:block;color:inherit;opacity:.75;margin-top:2px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.done-note{margin-top:12px;font-size:12px;color:var(--ok);display:flex;gap:8px;align-items:center}
+.clist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ci{display:grid;grid-template-columns:20px 1fr;gap:8px;padding:9px 11px;border-bottom:1px solid var(--line-2);cursor:pointer;font-size:12.5px;line-height:1.5}
+.ci:last-child{border-bottom:0}
+.ci:hover{background:#f7f9fa}
+.dot{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;margin-top:2px}
+.dot.ok{background:var(--ok-weak);color:var(--ok)}
+.dot.pending{background:#eef1f3;color:#7b8892;border:1px dashed #a9b4bc}
+.dot.bad{background:var(--bad-weak);color:var(--bad)}
+.ci .meta{font-size:11px;color:var(--faint)}
+.edit-ta{width:100%;min-height:86px;border:1px solid var(--accent);border-radius:6px;padding:8px 10px;resize:vertical;line-height:1.6}
+.bigimg{border-radius:7px;overflow:hidden;border:1px solid var(--line);aspect-ratio:400/220}
+.bigimg svg{display:block;width:100%;height:100%}
+.cands{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.cand{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff;padding:0;text-align:left}
+.cand:hover{border-color:var(--accent)}
+.cand .t{aspect-ratio:400/260}.cand svg{display:block;width:100%;height:100%}
+.cand span{display:block;font-size:11px;padding:4px 6px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cand.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.ilist{display:flex;flex-direction:column;gap:8px}
+.ii{display:grid;grid-template-columns:86px 1fr 26px;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:7px;cursor:pointer}
+.ii:hover{border-color:#b9c8d2}
+.ii .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260}.ii svg{display:block;width:100%;height:100%}
+.ii .c{font-size:12px;line-height:1.45}
+.ii .c b{display:block;font-size:12px}
+.ord{display:flex;flex-direction:column;gap:2px}
+.ord button{border:1px solid var(--line);background:#fff;border-radius:4px;font-size:10px;line-height:1;padding:3px 0;color:var(--muted)}
+.ord button:disabled{opacity:.35;cursor:default}
+.rec-full{font-size:12.5px;line-height:1.75;color:#2a3843}
+.rec-full h5{font-size:12.5px;margin:14px 0 4px}
+.rec-full mark{background:#fff6d1;border-radius:2px;color:inherit}
+.rec-full mark.hot{background:var(--mark);box-shadow:inset 0 -2px 0 #e7c950}
+.rec-full .internal{color:var(--faint)}
+
+/* drawer */
+.scrim{position:fixed;inset:36px 0 24px 196px;background:rgba(18,28,38,.32);display:none;z-index:20}
+.scrim.show{display:block}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:520px;background:#fff;display:flex;flex-direction:column;box-shadow:-10px 0 30px rgba(0,0,0,.12)}
+.drawer .dh{padding:18px 22px 12px;border-bottom:1px solid var(--line)}
+.drawer .dh h3{margin:0;font-size:16px}
+.drawer .db{flex:1;overflow:auto;padding:14px 22px}
+.drawer .df{border-top:1px solid var(--line);padding:12px 22px;display:flex;gap:8px;justify-content:flex-end;background:#f8fafb}
+.kv{display:grid;grid-template-columns:76px 1fr;gap:6px 12px;font-size:12.5px;margin:10px 0}
+.kv dt{color:var(--muted)}.kv dd{margin:0}
+.figs{display:flex;flex-direction:column;gap:8px}
+.fg{display:grid;grid-template-columns:24px 104px 1fr;gap:10px;align-items:center;font-size:12.5px}
+.fg .n{width:22px;height:22px;border-radius:50%;background:var(--accent-weak);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:11.5px}
+.fg .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260;border:1px solid var(--line)}.fg svg{display:block;width:100%;height:100%}
+.notbox{background:#f6f8f9;border-radius:8px;padding:10px 12px;font-size:12px;color:var(--muted);margin-top:14px;line-height:1.7}
+.notbox b{color:var(--ink)}
+.warnbox{background:var(--warn-weak);border-radius:8px;padding:10px 12px;font-size:12.5px;color:#6d4709;line-height:1.6}
+.badbox{background:var(--bad-weak);border-radius:8px;padding:10px 12px;font-size:12.5px;color:#7d2723;line-height:1.6}
+.badbox ul{margin:6px 0 0;padding-left:18px}
+.secth{font-size:12px;font-weight:650;color:var(--muted);margin:16px 0 8px}
+
+/* received */
+.recv{display:grid;grid-template-columns:1fr 340px;gap:18px;align-items:start;margin-top:16px}
+.recv .card{padding:18px 20px}
+.from{font-size:12px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.recv h2{font-size:19px;margin:10px 0 6px}
+.bodyprev{font-size:13px;line-height:1.85;color:#34424d;max-height:96px;overflow:hidden;position:relative}
+.bodyprev.open{max-height:none}
+.bodyprev:not(.open):after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,#fff)}
+.bodyprev h4{margin:10px 0 2px;font-size:13px}
+.recfigs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:10px}
+.recfigs .t{border-radius:6px;overflow:hidden;border:1px solid var(--line);aspect-ratio:400/260}.recfigs svg{display:block;width:100%;height:100%}
+.recfigs p{margin:6px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
+.nextlist{display:flex;flex-direction:column;gap:0;margin:8px 0 14px}
+.nx{display:grid;grid-template-columns:22px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2);font-size:12.5px}
+.nx:last-child{border-bottom:0}
+.nx i{font-style:normal;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:11px;color:var(--muted)}
+.nx.cur i{border-color:var(--accent);color:var(--accent);font-weight:700}
+.banner{display:flex;align-items:center;gap:10px;background:var(--warn-weak);color:#6d4709;border-radius:8px;padding:9px 14px;font-size:12.5px;margin-top:14px}
+.dsg{position:fixed;right:10px;top:42px;z-index:60;font-size:11px;color:var(--muted);background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+
+/* ---- 视频线：AI 出片、人审片 ---- */
+.vhead{display:flex;align-items:center;gap:12px;padding:12px 22px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.vhead .t{font-weight:650;font-size:15px}
+.pl{font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff}
+.pl.dy{background:#161823}.pl.xhs{background:#ff2442}.pl.sph{background:#07c160}
+.src{font-size:10.5px;font-weight:700;border-radius:4px;padding:0 5px;white-space:nowrap}
+.src.have{background:var(--ok-weak);color:var(--ok)}.src.shoot{background:var(--bad-weak);color:var(--bad)}.src.step{background:#efeaf7;color:#5b3f8a}.src.new{background:var(--accent-weak);color:var(--accent)}
+.shl{display:grid;grid-template-columns:1fr 400px;gap:18px;align-items:start}
+.si{display:grid;grid-template-columns:150px 1fr 190px;gap:14px;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:#fff;margin-bottom:8px;align-items:start}
+.si .th{border-radius:6px;overflow:hidden;aspect-ratio:16/9;border:1px solid var(--line)}
+.si .th svg{display:block;width:100%;height:100%}
+.si h4{margin:0 0 3px;font-size:13.5px;display:flex;gap:8px;align-items:center}
+.si .g{font-size:12px;color:var(--muted);line-height:1.6}
+.si .g b{color:var(--ink);font-weight:600}
+.si .mt{font-size:12px;line-height:1.55}
+.si.done{border-color:#b7dcc6}
+.ok-l{color:var(--ok)}.bad-l{color:var(--bad)}.warn-l{color:var(--warn)}
+.prog{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:9px;background:#fff;overflow:hidden}
+.pg{display:grid;grid-template-columns:26px 1fr auto;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line-2);font-size:13px;align-items:center}
+.pg:last-child{border-bottom:0}
+.pg i{font-style:normal;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;border:1px solid var(--line);color:var(--muted)}
+.pg.done i{background:var(--ok-weak);color:var(--ok);border-color:transparent}
+.pg.run i{border-color:var(--accent);color:var(--accent)}
+.pg small{display:block;color:var(--faint);font-size:11.5px}
+/* review */
+.rvw{flex:1;min-height:0;display:grid;grid-template-columns:1fr 420px}
+.stage{display:flex;flex-direction:column;min-height:0;background:#1b2630}
+.screen{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:28px;padding:18px}
+.vert{height:100%;max-height:520px;aspect-ratio:9/16;position:relative;background:#000;border-radius:10px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.vert svg{position:absolute;inset:0;width:100%;height:100%}
+.vert .sub{position:absolute;left:8%;right:8%;bottom:16%;text-align:center;color:#fff;font-weight:700;font-size:15px;line-height:1.45;text-shadow:0 1px 4px rgba(0,0,0,.8)}
+.vert .badge{position:absolute;left:10px;top:10px;background:#5b3f8a;color:#fff;font-size:10.5px;border-radius:4px;padding:1px 6px}
+.vert .tc{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.5);color:#fff;font:11px ui-monospace,Menlo,monospace;border-radius:4px;padding:1px 6px}
+.vert .redo{position:absolute;inset:0;background:rgba(10,20,30,.7);display:grid;place-items:center;color:#fff;font-size:13px;text-align:center;padding:20px}
+.side-info{color:#c9d5de;font-size:12px;max-width:220px;line-height:1.7}
+.side-info b{color:#fff;display:block;font-size:13px;margin-bottom:4px}
+.transport{display:flex;align-items:center;gap:12px;padding:8px 18px;color:#c9d5de;font-size:12px;border-top:1px solid #2b3a47}
+.transport button{background:#2b3a47;border:0;color:#fff;border-radius:5px;padding:3px 10px}
+.tl{display:flex;gap:2px;padding:10px 18px 14px;background:#16202a}
+.tb{position:relative;border-radius:5px;overflow:hidden;cursor:pointer;height:74px;border:2px solid transparent;background:#000}
+.tb svg{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
+.tb.act{border-color:#7fb6cf}
+.tb .lb{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.8));color:#fff;font-size:10.5px;padding:10px 5px 3px;display:flex;gap:4px;align-items:center}
+.tb .fl{position:absolute;right:4px;top:4px;width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700}
+.fl.look{background:#f5c35a;color:#5a3a00}.fl.redo{background:#7fb6cf;color:#0c2a38}.fl.ok{background:#8cd3a8;color:#0d3a22}
+.vo-track{display:flex;gap:2px;padding:0 18px 12px;background:#16202a}
+.vo-track div{height:16px;border-radius:3px;background:#2f5d74;color:#cfe5ef;font-size:9.5px;line-height:16px;padding:0 4px;overflow:hidden;white-space:nowrap}
+.alts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.alt{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff;padding:0;text-align:left;cursor:pointer}
+.alt .t{aspect-ratio:16/9}.alt svg{display:block;width:100%;height:100%}
+.alt span{display:block;font-size:11px;padding:3px 6px;color:var(--muted)}
+.alt.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.rng{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12.5px}
+.rng dt{color:var(--muted)}.rng dd{margin:0;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.chkl{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.ck{display:grid;grid-template-columns:18px 1fr;gap:8px;font-size:12.5px;line-height:1.55}
+.ck i{font-style:normal;font-weight:700}
+.fb{display:flex;gap:6px;margin-top:8px}
+.fb input{flex:1;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12.5px}
+/* export */
+.ex{display:grid;grid-template-columns:300px 1fr 360px;gap:18px;align-items:start;margin-top:16px}
+.ex .card{padding:16px 18px}
+.poster{aspect-ratio:9/16;border-radius:10px;overflow:hidden;position:relative;background:#000}
+.poster svg{position:absolute;inset:0;width:100%;height:100%}
+.poster .ov{position:absolute;left:14px;right:14px;top:22px;color:#fff;font-weight:800;font-size:24px;line-height:1.3;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+.srcl{width:100%;border-collapse:collapse;font-size:12px}
+.srcl td{padding:6px 4px;border-bottom:1px solid var(--line-2);vertical-align:top}
+.srcl td:first-child{font-family:ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap}
+.dest{display:grid;grid-template-columns:18px 1fr;gap:10px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.dest.on{border-color:var(--accent);background:#f7fbfd}
+.dest.dis{cursor:not-allowed;background:#f7f8f9;color:var(--faint)}
+.dest .box{width:16px;height:16px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.dest.on .box{background:var(--accent);border-color:var(--accent)}
+.dest .nm{display:flex;gap:8px;align-items:center;font-weight:650}
+.dest .ds{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.55}
+
+.cl.auto{text-decoration-style:solid;text-decoration-color:#b9dcc8}
+.cl.look{text-decoration-style:dashed;text-decoration-color:#d39a2c}
+.cl.look sup{color:var(--warn)}
+.cl.auto sup{color:#6aa585}
+.dot.auto{background:#eef6f1;color:#6aa585}
+.dot.look{background:var(--warn-weak);color:var(--warn)}
+.chip.k-实测{background:var(--accent-weak);color:var(--accent)}
+.chip.k-观察{background:#edf0f2;color:#4d5b66}
+.chip.k-设计{background:#efeaf7;color:#5b3f8a}
+.chip.k-计划{background:var(--warn-weak);color:var(--warn)}
+.tgts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tg{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:start;border:1px solid var(--line);border-radius:7px;padding:7px 9px;cursor:pointer;font-size:12.5px;background:#fff}
+.tg.on{border-color:var(--accent);background:#f5fafc}
+.tg .box{width:15px;height:15px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.tg.on .box{background:var(--accent);border-color:var(--accent)}
+.tg b{display:block;font-size:12.5px}
+.tg small{display:block;color:var(--faint);font-size:11px;line-height:1.4}
+.tg.dis{cursor:not-allowed;background:#f6f7f8;color:var(--faint)}
+.tg.dis b{color:var(--faint)}
+.tg .pr{font-size:10px;font-weight:700;border-radius:4px;padding:0 4px;margin-left:4px}
+.pr.p0{background:#1f6feb;color:#fff}.pr.p1{background:#e6f6ef;color:#0f8a5f}
+.fx{display:grid;grid-template-columns:1fr 420px;gap:18px;align-items:start}
+.flist{display:flex;flex-direction:column}
+.fsec{font-size:12px;font-weight:650;color:var(--muted);margin:14px 0 6px}
+.fsec:first-child{margin-top:0}
+.fi{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:6px;cursor:pointer;align-items:start}
+.fi:hover{border-color:#b9c8d2}
+.fi.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak)}
+.fi.off{opacity:.55}
+.fi .t{font-size:13.5px;line-height:1.6}
+.fi .m{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;align-items:center;font-size:11.5px;color:var(--faint)}
+.fi .rule{margin-top:6px;font-size:12px;color:#6d4709;background:var(--warn-weak);border-radius:5px;padding:4px 8px}
+.fi .have{margin-top:6px;font-size:12px;color:#1f5c3d;background:var(--ok-weak);border-radius:5px;padding:4px 8px}
+.fid{font:600 11px ui-monospace,Menlo,monospace;color:var(--accent);margin-top:3px}
+.fbtns{display:flex;gap:6px;align-items:center}
+.fside{position:sticky;top:0}
+.fside .bd{padding:14px 16px;max-height:calc(100vh - 250px);overflow:auto}
+.fside .ft{border-top:1px solid var(--line);padding:12px 16px;background:#f8fafb;border-radius:0 0 10px 10px}
+.fprog{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:12.5px}
+.ptabs{display:flex;gap:2px;padding:0 22px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.ptab{border:0;background:none;padding:10px 14px 9px;border-bottom:2px solid transparent;display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:600}
+.ptab.on{color:var(--ink);border-bottom-color:var(--accent)}
+.ptab .pl{font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff}
+.pl.zh{background:#1772f6}.pl.xhs{background:#ff2442}.pl.dy{background:#161823}
+.ptab .st{font-weight:500;font-size:11.5px}
+.ptab .st.bad{color:var(--bad)}.ptab .st.look{color:var(--warn)}.ptab .st.ok{color:var(--ok)}
+.ptab .v{font-weight:500;font-size:11px;color:var(--faint)}
+.ptabs .sp{flex:1}
+.ptabs .add{align-self:center}
+.xwrap{display:flex;gap:26px;justify-content:center;align-items:flex-start;padding:0 20px}
+.phone{width:330px;background:#fff;border:1px solid #d5dce1;border-radius:26px;padding:10px 0 16px;box-shadow:0 6px 22px rgba(0,0,0,.08);flex:none}
+.ph-top{display:flex;align-items:center;gap:8px;padding:2px 14px 8px;font-size:12px}
+.ph-top .av{width:24px;height:24px;border-radius:50%;background:#dfece6;display:grid;place-items:center;font-size:11px;font-weight:700;color:#1c3b2e}
+.ph-top .fo{margin-left:auto;border:1px solid #ff2442;color:#ff2442;border-radius:12px;padding:0 10px;font-size:11px}
+.ph-img{position:relative;aspect-ratio:3/4;background:#111;overflow:hidden;cursor:pointer}
+.ph-img svg{position:absolute;inset:0;width:100%;height:100%}
+.ph-img .ov{position:absolute;left:14px;right:14px;top:18px;color:#fff;font-weight:800;font-size:26px;line-height:1.25;text-shadow:0 2px 8px rgba(0,0,0,.55);white-space:pre-line}
+.ph-img .ov.act{outline:2px dashed #fff3c4;outline-offset:4px}
+.ph-img .cnt{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.45);color:#fff;font-size:11px;border-radius:10px;padding:0 8px}
+.ph-dots{display:flex;gap:5px;justify-content:center;padding:8px 0 2px}
+.ph-dots i{width:6px;height:6px;border-radius:50%;background:#d3d8dc;cursor:pointer}
+.ph-dots i.on{background:#ff2442}
+.ph-body{padding:6px 16px 0}
+.ph-title{font-weight:700;font-size:15px;margin:4px 0 6px;line-height:1.45}
+.ph-body p{font-size:13.5px;line-height:1.75;margin:0 0 6px;color:#222}
+.ph-tags{color:#13386c;font-size:13px;margin-top:6px;line-height:1.7}
+.xf{width:330px;display:flex;flex-direction:column;gap:14px}
+.xf .card{padding:14px 16px}
+.xf label{display:flex;font-weight:600;font-size:12.5px;margin-bottom:6px;align-items:center}
+.xf label .n{margin-left:auto;font-weight:500;color:var(--faint);font-size:11.5px}
+.xf label .n.over{color:var(--bad);font-weight:700}
+.xf input.in{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:13.5px}
+.lim{font-size:11.5px;color:var(--faint);line-height:1.6}
+.script{width:760px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.script .sh{padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.script .sh h2{margin:6px 0 4px;font-size:17px}
+.script input.title{width:100%;border:0;font-size:17px;font-weight:700;padding:2px 0;border-bottom:1px dashed transparent;background:transparent}
+.script input.title:hover{border-bottom-color:var(--line)}.script input.title:focus{outline:0;border-bottom-color:var(--accent)}
+.sline{display:grid;grid-template-columns:62px 1fr 214px;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line-2);align-items:start}
+.sline:last-child{border-bottom:0}
+.sline.act{background:#fbfdfe;box-shadow:inset 3px 0 0 var(--accent)}
+.sline .tm{font:12px ui-monospace,Menlo,monospace;color:var(--muted);padding-top:2px}
+.sline .vo{font-size:14.5px;line-height:1.75}
+.sline .vis{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+.shot{border-radius:6px;overflow:hidden;border:1px solid var(--line);cursor:pointer}
+.shot .t{aspect-ratio:16/9;position:relative}
+.shot .t svg{display:block;width:100%;height:100%}
+.shot .b{padding:4px 7px;font-size:11px;display:flex;gap:6px;align-items:center}
+.src{font-size:10.5px;font-weight:700;border-radius:4px;padding:0 5px}
+.src.have{background:var(--ok-weak);color:var(--ok)}
+.src.shoot{background:var(--bad-weak);color:var(--bad)}
+.src.step{background:#efeaf7;color:#5b3f8a}
+.need{margin-top:6px;font-size:11.5px;color:#7d2723;background:#fdf1f0;border-radius:5px;padding:4px 7px;line-height:1.45}
+.sumrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.fcard{border:1px solid var(--line);border-radius:7px;padding:8px 11px;background:#fafbfc;margin-bottom:6px;font-size:12.5px;line-height:1.6}
+.fcard .h{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.fcard .rule{color:#6d4709;font-size:12px;margin-top:3px}
+.autolist summary{cursor:pointer;color:var(--muted);font-size:12px;margin:14px 0 6px}
+.verdict.look{background:var(--warn-weak);color:#6d4709}
+.verdict.auto{background:#eef6f1;color:#1f5c3d}
+.hrow{display:grid;grid-template-columns:20px 1fr;gap:10px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.hrow.on{border-color:var(--accent);background:#f7fbfd}
+.hrow.dis{cursor:not-allowed;background:#f7f8f9}
+.hrow .box{width:16px;height:16px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.hrow.on .box{background:var(--accent);border-color:var(--accent)}
+.hrow.dis .box{background:#eef1f3}
+.hrow .nm{display:flex;align-items:center;gap:8px;font-weight:650}
+.hrow .ds{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.55}
+.rcv2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;align-items:start}
+.rcv2 .card{padding:16px 18px}
+.task{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-top:10px}
+.task h4{margin:0 0 4px;font-size:14px;display:flex;align-items:center;gap:8px}
+.task .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.task .mini .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260;border:1px solid var(--line)}
+.task .mini svg{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar"><div class="dots"><i></i><i></i><i></i></div><b>CCLink Studio</b><span class="sep"></span><span>公司工作空间</span><span class="right">● 本地模式 · 未登录 CCLink 也可使用</span></div>
+  <div class="main">
+    <aside class="side">
+      <div class="brand"><span>研</span><b>眼镜研发公司</b></div>
+      <div class="lab">公司项目 · AI 眼镜</div>
+      <nav class="nav" id="nav"></nav>
+    </aside>
+    <section class="content" id="content"></section>
+  </div>
+  <div class="statusbar"><span>■ 公司项目 / AI 眼镜</span><span id="sb-file"></span><span class="right">设计原型 · 示例数据与示意图，非真实样机照片</span></div>
+</div>
+<div class="scrim" id="scrim"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+function svgSide(masked){
+  const g='g'+(++gid);
+  let face='';
+  if(masked){
+    const cols=['#b89a86','#c7a58e','#a98a77','#d1b29b','#bfa08b','#b3937f'];
+    for(let y=92;y<196;y+=13)for(let x=236;x<304;x+=13){face+=`<rect x="${x}" y="${y}" width="13" height="13" fill="${cols[(x*7+y*3)%6]}"/>`}
+  }else{
+    face='<rect x="232" y="88" width="76" height="112" fill="none" stroke="#f5b400" stroke-width="2.5" stroke-dasharray="6 4" rx="6"/><rect x="232" y="70" width="52" height="17" rx="3" fill="#f5b400"/><text x="258" y="83" text-anchor="middle" font-size="11" fill="#222" font-family="sans-serif">人脸</text>';
+  }
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${g}" x1="0" x2="1"><stop offset="0" stop-color="#c3ced4"/><stop offset="1" stop-color="#eef2f3"/></linearGradient></defs>
+  <rect width="400" height="260" fill="url(#${g})"/><rect x="300" y="0" width="100" height="260" fill="#f7f9f9" opacity=".7"/>
+  <path d="M150 260 L152 212 C122 200 106 170 110 130 C113 82 150 46 205 46 C256 46 286 80 289 116 L301 141 C304 147 299 151 293 151 L293 166 C297 171 293 177 289 179 C293 187 287 193 281 193 C277 206 263 213 246 211 L242 260 Z" fill="#d8b49a"/>
+  <path d="M150 132 C138 70 176 37 216 37 C260 37 287 62 291 101 C270 86 240 81 224 93 C212 102 199 112 174 152 Z" fill="#2a2421"/>
+  <ellipse cx="190" cy="136" rx="12" ry="20" fill="#c69c82"/>
+  <rect x="186" y="113" width="96" height="9" rx="4" fill="#1d2023" transform="rotate(-2 230 118)"/>
+  <rect x="226" y="109" width="24" height="15" rx="4" fill="#2b2f33"/>
+  <rect x="268" y="102" width="30" height="34" rx="6" fill="rgba(80,104,124,.45)" stroke="#1d2023" stroke-width="3"/>
+  <circle cx="292" cy="110" r="3" fill="#6b747b"/>
+  ${face}${tagMarkDark}</svg>`;
+}
+function svgHinge(){
+  const g='g'+(++gid);
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5a42"/><stop offset="1" stop-color="#3d2b20"/></linearGradient></defs>
+  <rect width="400" height="260" fill="url(#${g})"/>
+  <g opacity=".18" stroke="#000"><path d="M0 40 C120 52 260 30 400 46"/><path d="M0 200 C140 214 250 190 400 206"/><path d="M0 120 C100 128 300 110 400 124"/></g>
+  <g transform="rotate(-12 200 130)"><rect x="-20" y="108" width="300" height="46" rx="23" fill="#1d2024"/><rect x="0" y="112" width="260" height="6" rx="3" fill="rgba(255,255,255,.12)"/>
+  <rect x="246" y="96" width="78" height="70" rx="14" fill="#2c3035"/><rect x="318" y="104" width="120" height="54" rx="10" fill="#22262a"/>
+  <circle cx="285" cy="131" r="11" fill="#8a9096"/><rect x="278" y="129.5" width="14" height="3" fill="#4b5157"/>
+  <circle cx="120" cy="131" r="3" fill="#3fa6ff" opacity=".9"/></g>${tagMark}</svg>`;
+}
+function svgPads(){
+  const pair=(x,y,s,fill,stroke)=>`<g transform="translate(${x} ${y}) scale(${s})"><path d="M-14 -24 C-28 -6 -26 18 -12 24 C-4 20 -2 0 -6 -22 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M14 -24 C28 -6 26 18 12 24 C4 20 2 0 6 -22 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M-8 -22 L-4 -40 L4 -40 L8 -22" fill="none" stroke="#8d969c" stroke-width="2"/></g>`;
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><rect width="400" height="260" fill="#f3f1ec"/><rect y="196" width="400" height="64" fill="#e7e3da"/>
+  <line x1="150" y1="40" x2="150" y2="230" stroke="#d6d0c4" stroke-dasharray="4 4"/>
+  ${pair(78,130,1.5,'#b8bec3','#99a1a7')}
+  ${pair(205,136,1.05,'rgba(226,232,236,.9)','#8f9aa2')}${pair(268,132,1.25,'rgba(226,232,236,.9)','#8f9aa2')}${pair(340,128,1.45,'rgba(226,232,236,.9)','#8f9aa2')}
+  <g font-family="sans-serif" font-size="14" fill="#55606a" text-anchor="middle"><text x="78" y="224">P1</text><text x="205" y="224">S</text><text x="268" y="224">M</text><text x="340" y="224">L</text><text x="272" y="34" font-size="12" fill="#7b858d">P2</text></g>${tagMarkDark}</svg>`;
+}
+function svgThermal(){
+  const a='g'+(++gid),b='g'+(++gid),c='g'+(++gid),d='g'+(++gid);
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><defs>
+  <radialGradient id="${a}" cx=".45" cy=".5" r=".8"><stop offset="0" stop-color="#3b1366"/><stop offset="1" stop-color="#12082a"/></radialGradient>
+  <linearGradient id="${b}" x1="0" x2="1"><stop offset="0" stop-color="#3a1f8c"/><stop offset=".55" stop-color="#b8326f"/><stop offset="1" stop-color="#f29a2e"/></linearGradient>
+  <radialGradient id="${c}"><stop offset="0" stop-color="#fffbd0"/><stop offset=".35" stop-color="#ffd23f"/><stop offset=".7" stop-color="#f26b1d" stop-opacity=".7"/><stop offset="1" stop-color="#f26b1d" stop-opacity="0"/></radialGradient>
+  <linearGradient id="${d}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#1a0b3d"/><stop offset=".4" stop-color="#8e2a7d"/><stop offset=".75" stop-color="#f07b22"/><stop offset="1" stop-color="#fffbd0"/></linearGradient></defs>
+  <rect width="400" height="260" fill="url(#${a})"/>
+  <g transform="rotate(-12 200 130)"><rect x="-20" y="108" width="300" height="46" rx="23" fill="url(#${b})"/><rect x="246" y="96" width="78" height="70" rx="14" fill="#f2a334"/><rect x="318" y="104" width="120" height="54" rx="10" fill="#d0602a"/></g>
+  <circle cx="270" cy="104" r="58" fill="url(#${c})"/>
+  <g stroke="#fff" stroke-width="1.6"><line x1="270" y1="90" x2="270" y2="118"/><line x1="256" y1="104" x2="284" y2="104"/></g>
+  <text x="282" y="94" font-size="15" fill="#fff" font-family="sans-serif" font-weight="700">41.2°C</text>
+  <rect x="372" y="34" width="10" height="170" fill="url(#${d})"/><g font-family="sans-serif" font-size="10" fill="#e6e0f0"><text x="368" y="30" text-anchor="end">42</text><text x="368" y="212" text-anchor="end">24</text><text x="40" y="44" font-weight="700">FLIR</text></g>${tagMark}</svg>`;
+}
+function svgDebug(masked){
+  const row=(y,k,v,m)=>`<text x="140" y="${y}" font-size="12" fill="#7a868f">${k}</text><text x="262" y="${y}" font-size="12" fill="#1d2a35" text-anchor="end" font-family="ui-monospace,Menlo,monospace">${v}</text>${m?`<rect x="186" y="${y-12}" width="80" height="16" rx="2" fill="#111"/>`:''}<line x1="138" y1="${y+8}" x2="264" y2="${y+8}" stroke="#edf0f2"/>`;
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#dfe5e9"/>
+  <rect x="124" y="8" width="152" height="262" rx="18" fill="#fff" stroke="#c9d2d8"/>
+  <text x="200" y="36" text-anchor="middle" font-size="13" font-weight="700" fill="#1d2a35">设备调试</text>
+  ${row(66,'SN','P2-0317',masked)}${row(94,'MAC','3C:A1:…:7F:19',masked)}${row(122,'固件','0.9.3-rc2',false)}${row(150,'电量','71%',false)}${row(178,'外壳温度','41.0℃',false)}
+  <rect x="140" y="204" width="120" height="26" rx="6" fill="#e9f0f4"/><text x="200" y="221" text-anchor="middle" font-size="11" fill="#1f5d78">导出日志</text>${tagMarkDark}</svg>`;
+}
+const IMG = {
+  side:{name:'IMG_2041.jpg',desc:'试戴侧面',svg:m=>svgSide(m)},
+  hinge:{name:'IMG_2043.jpg',desc:'右镜腿铰链特写',svg:()=>svgHinge()},
+  pads:{name:'IMG_2047.jpg',desc:'P1 / P2 鼻托对比',svg:()=>svgPads()},
+  thermal:{name:'FLIR_0112.jpg',desc:'录像 20 分钟后的铰链热像',svg:()=>svgThermal()},
+  debug:{name:'调试页截图_P2-0317.png',desc:'App 设备调试页',svg:m=>svgDebug(m)},
+};
+function svgStep(label){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#eef1f5"/>
+  <g stroke="#c9d1da" stroke-width="1">${Array.from({length:12},(_,i)=>`<line x1="${i*36}" y1="0" x2="${i*36}" y2="260"/>`).join('')}${Array.from({length:8},(_,i)=>`<line x1="0" y1="${i*36}" x2="400" y2="${i*36}"/>`).join('')}</g>
+  <g transform="rotate(-10 200 130)" fill="#dfe4ea" stroke="#4a5a6b" stroke-width="2"><rect x="-10" y="110" width="270" height="40" rx="20"/><rect x="236" y="98" width="74" height="64" rx="12"/><rect x="304" y="106" width="110" height="48" rx="9"/>
+  <circle cx="273" cy="130" r="10" fill="#fff"/><rect x="250" y="104" width="46" height="9" fill="#f3a54a" stroke="#c0701c"/></g>
+  <text x="300" y="72" font-size="12" fill="#c0701c" font-weight="700">导热片（计划中）</text><line x1="296" y1="76" x2="276" y2="96" stroke="#c0701c" stroke-width="1.5"/>
+  <rect x="10" y="10" width="${label?150:108}" height="20" rx="4" fill="#5b3f8a"/><text x="18" y="24" font-size="11.5" fill="#fff">${label||'设计模型渲染'}</text></svg>`;
+}
+function svgShoot(t){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#fbf4f3"/><rect x="14" y="14" width="372" height="232" rx="12" fill="none" stroke="#e3a7a2" stroke-width="3" stroke-dasharray="10 8"/>
+  <g transform="translate(200 110)" fill="none" stroke="#c0605a" stroke-width="5"><rect x="-38" y="-22" width="76" height="52" rx="8"/><circle r="15" cy="4"/><path d="M-16 -22 L-10 -34 L10 -34 L16 -22"/></g>
+  <text x="200" y="190" text-anchor="middle" font-size="22" fill="#b03a35" font-weight="700">待补拍</text>${t?`<text x="200" y="218" text-anchor="middle" font-size="15" fill="#9a4f4a">${t}</text>`:''}</svg>`;
+}
+
+
+/* ---------- 补拍画面（示意） ---------- */
+function svgScale(){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#e9e4dc"/>
+  <rect x="90" y="120" width="220" height="120" rx="14" fill="#f8f8f6" stroke="#c9c2b6" stroke-width="2"/><rect x="150" y="196" width="100" height="30" rx="5" fill="#1d2a24"/>
+  <text x="200" y="218" text-anchor="middle" font-size="20" fill="#8ff0b0" font-family="ui-monospace,Menlo,monospace">41.5 g</text>
+  <g transform="translate(200 130) rotate(-4)"><rect x="-80" y="-16" width="160" height="12" rx="6" fill="#1d2023"/><rect x="-70" y="-30" width="44" height="26" rx="8" fill="rgba(80,104,124,.5)" stroke="#1d2023" stroke-width="3"/><rect x="26" y="-30" width="44" height="26" rx="8" fill="rgba(80,104,124,.5)" stroke="#1d2023" stroke-width="3"/></g>
+  <text x="392" y="252" text-anchor="end" font-size="11" fill="rgba(0,0,0,.35)">示意</text></svg>`;
+}
+function svgCanteen(masked){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#cdb89b"/><rect y="170" width="400" height="90" fill="#a98f6f"/>
+  <g fill="#e7d8c0"><rect x="20" y="40" width="70" height="40" rx="4"/><rect x="110" y="40" width="70" height="40" rx="4"/><rect x="200" y="40" width="70" height="40" rx="4"/></g>
+  <circle cx="330" cy="110" r="26" fill="#b99678"/><rect x="304" y="136" width="52" height="60" rx="14" fill="#5d6b78"/>
+  ${masked?`<g>${[0,1,2,3].map(i=>[0,1,2,3].map(j=>`<rect x="${306+i*12}" y="${86+j*12}" width="12" height="12" fill="${['#a98a77','#c7a58e','#b89a86','#d1b29b'][(i+j)%4]}"/>`).join('')).join('')}</g>`:''}
+  <path d="M120 260 L124 214 C96 202 84 172 88 136 C92 96 124 66 170 66 C214 66 238 94 240 126 L250 148 C252 154 248 157 242 157 L242 170 C246 175 242 180 238 182 C230 200 214 206 198 204 L194 260 Z" fill="#d8b49a"/>
+  <path d="M120 140 C110 86 140 58 176 58 C214 58 236 80 240 112 C222 98 196 94 182 104 C170 112 160 120 140 156 Z" fill="#2a2421"/>
+  <rect x="150" y="118" width="86" height="8" rx="4" fill="#1d2023"/><rect x="222" y="108" width="26" height="30" rx="6" fill="rgba(80,104,124,.45)" stroke="#1d2023" stroke-width="3"/>
+  <g transform="translate(112 120)" fill="#fff"><rect x="-58" y="-16" width="64" height="26" rx="13" opacity=".9"/><text x="-26" y="2" text-anchor="middle" font-size="12" fill="#333">嘿，小镜</text></g>
+  <text x="392" y="252" text-anchor="end" font-size="11" fill="rgba(0,0,0,.35)">示意</text></svg>`;
+}
+function svgSwapPad(){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><rect width="400" height="260" fill="#f3f1ec"/>
+  <path d="M60 260 C70 200 110 170 160 168 L230 160 C250 158 254 176 236 182 L180 196 Z" fill="#e2b99a"/><path d="M340 260 C330 200 290 170 250 172 L200 176 C182 178 184 196 202 198 L260 204 Z" fill="#d9ad8d"/>
+  <g transform="translate(205 150)"><path d="M-14 -24 C-28 -6 -26 18 -12 24 C-4 20 -2 0 -6 -22 Z" fill="rgba(226,232,236,.95)" stroke="#8f9aa2" stroke-width="2"/><path d="M14 -24 C28 -6 26 18 12 24 C4 20 2 0 6 -22 Z" fill="rgba(226,232,236,.95)" stroke="#8f9aa2" stroke-width="2"/></g>
+  <text x="205" y="110" text-anchor="middle" font-size="16" fill="#55606a" font-family="sans-serif">M</text><text x="392" y="252" text-anchor="end" font-size="11" fill="rgba(0,0,0,.35)" font-family="sans-serif">示意</text></svg>`;
+}
+function svgTurn(){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><defs><radialGradient id="tt"><stop offset="0" stop-color="#3a4654"/><stop offset="1" stop-color="#11161c"/></radialGradient></defs><rect width="400" height="260" fill="url(#tt)"/>
+  <ellipse cx="200" cy="200" rx="130" ry="18" fill="#000" opacity=".4"/>
+  <g fill="#cfd6de" stroke="#7d8a97" stroke-width="2"><rect x="96" y="112" width="84" height="48" rx="14"/><rect x="220" y="112" width="84" height="48" rx="14"/><rect x="178" y="128" width="44" height="8" rx="4"/><path d="M96 124 L50 150 L54 158 L98 136 Z"/><path d="M304 124 L350 150 L346 158 L302 136 Z"/></g>
+  <text x="200" y="60" text-anchor="middle" font-size="22" fill="#fff" font-weight="700">每一批试戴结果，都发出来</text></svg>`;
+}
+
+/* ---------- 作品数据：来自稿件生成交来的「抖音脚本 v2」 ---------- */
+const SH=[
+ {id:'v1',dur:3.0,vo:'录像 20 分钟，这副眼镜的镜腿有多热？',f:'6',vis:'热像推近到铰链',src:'have',file:'FLIR_0112.jpg',fr:()=>svgThermal(),range:'整张图 · 推近 1.3×',why:'脚本指定这张热像；读数 41.2 °C 在画面内，和事实 6 一致'},
+ {id:'v2',dur:5.0,vo:'41.2 度。这是我们第 3 批样机，6 个同事各戴了 2 小时。',f:'6·1',vis:'试戴侧面（打码）',src:'have',file:'IMG_2041（打码副本）.jpg',fr:()=>svgSide(true),range:'整张图 · 左移 8%',why:'唯一一张试戴照片，用打码副本'},
+ {id:'v3',dur:5.0,vo:'先说好的：比上一版轻了 4.5 克。',f:'2',vis:'电子秤读数特写',src:'new',file:'补拍_秤_0129.mov',fr:()=>svgScale(),range:'00:03.2 – 00:08.2',why:'补拍素材里读数最清楚的一段；AI 读到秤上 41.5 g，和事实 2 一致',alts:[['补拍_秤_0129.mov 00:11.0','svgScale'],['补拍_秤_0130.mov 00:01.4','svgScale']]},
+ {id:'v4',dur:6.0,vo:'鼻托三个尺寸能换，鼻梁低的同事换了中号就不滑了。',f:'5·4',vis:'鼻托并排 → 换上 M 号',src:'have',file:'IMG_2047.jpg + 补拍_鼻托_0131.mov',fr:()=>svgSwapPad(),range:'图 2.5 秒 + 视频 00:01.0 – 00:04.5',why:'先给三种尺寸对比，再接手部换鼻托动作'},
+ {id:'v5',dur:7.0,vo:'发热的问题，下一版打算在铰链里加导热片，还没打样。',f:'8',vis:'铰链剖面 · 导热片位置',src:'step',file:'外壳 P2-rev3.step 渲染',fr:()=>svgStep('设计模型渲染 · 计划中'),range:'剖面动画 7.0 秒',why:'没有实物可拍；用设计模型剖面，角标写明“计划中”'},
+ {id:'v6',dur:6.0,vo:'还有，在食堂叫它，20 次只应了 14 次。',f:'9',vis:'食堂唤醒两次',src:'new',file:'补拍_食堂_0132.mov',fr:m=>svgCanteen(m),range:'00:14.6 – 00:20.6',why:'包含一次未响应、一次响应；背景有 1 位路人，已自动打码',alts:[['补拍_食堂_0132.mov 00:02.0','svgCanteen'],['补拍_食堂_0133.mov 00:05.5','svgCanteen']]},
+ {id:'v7',dur:4.4,vo:'每一批试戴结果，我们都会发出来。',f:'',vis:'样机转台 + 结尾字',src:'step',file:'外壳 P2-rev3.step 转台',fr:()=>svgTurn(),range:'转台 4.4 秒',why:'结尾用设计模型转台；角标“设计模型渲染”'},
+];
+const SHOOT=[
+ {id:'v3',t:'8–13 秒',what:'电子秤读数特写',how:'俯拍，P1、P2 先后放上同一台秤，各停 2 秒，读数要看得清',len:'至少 5 秒',warn:'秤上只放眼镜；不要拍到桌上的样机编号贴纸',file:'补拍_秤_0129.mov',got:'可用 8.6 秒 · 读数 46.0 g / 41.5 g 清楚'},
+ {id:'v4',t:'13–19 秒',what:'换鼻托的手部动作',how:'近景，手把 M 号鼻托按上镜架，一次完成',len:'至少 3 秒',warn:'只拍手和眼镜',file:'补拍_鼻托_0131.mov',got:'可用 4.1 秒 · 动作完整'},
+ {id:'v6',t:'26–32 秒',what:'食堂里两次唤醒',how:'同事戴眼镜说唤醒词，一次没反应、一次有反应；收同期声',len:'至少 6 秒',warn:'不拍路人正脸；拍到了会自动打码，但要你看一眼',file:'补拍_食堂_0132.mov',got:'可用 21 秒 · 识别到 1 张路人脸，已打码'},
+];
+const FLAGS={v6:{k:'look',t:'背景路人已自动打码，看一眼有没有漏'},v5:{k:'look',t:'设计模型颜色与样机不同，已加“设计模型渲染 · 计划中”角标'}};
+
+let S;
+function fresh(){ return {screen:'shoot',sideMasked:true,debugMasked:false,imported:false,step:'done',cur:'v1',look:{},redo:{},alt:{},note:'',ver:1,exported:null,dest:{dy:true,xhs:true},handed:false,t:0}; }
+S=fresh();
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
+const total=()=>SH.reduce((a,s)=>a+s.dur,0);
+const fmt=x=>{const m=Math.floor(x/60),s=(x%60).toFixed(1);return `${String(m).padStart(2,'0')}:${s.padStart(4,'0')}`;};
+function startOf(id){ let t=0; for(const s of SH){ if(s.id===id) return t; t+=s.dur;} return t; }
+function frame(s){ if(s.src==='new'&&!S.imported) return svgShoot(); return s.fr(true); }
+function flag(id){ if(S.redo[id]) return 'redo'; const f=FLAGS[id]; if(f&&!S.look[id]) return 'look'; return null; }
+function lookLeft(){ return Object.keys(FLAGS).filter(id=>!S.look[id]).length+Object.keys(S.redo).filter(id=>S.redo[id]).length; }
+
+function renderNav(){
+  $('#nav').innerHTML=`<a><span class="ic">⌂</span>项目首页</a><a><span class="ic">▦</span>业务项目</a><a><span class="ic">↗</span>推广</a>
+  <div class="sub nav"><a href="../../01-publishing/draft-writer-2026-11-28/prototype.html#received">稿件生成</a><a class="on">视频制作</a><a>文章发布</a><a>账号管理</a></div>
+  <a><span class="ic">≡</span>事实表</a><a><span class="ic">◇</span>客户与售后</a><a><span class="ic">¥</span>公司账目</a>`;
+}
+function steps(cur){ const n=['补拍','AI 出片','审片','导出与交付']; return '<div class="steps">'+n.map((x,i)=>`${i?'<span class="step-sep"></span>':''}<span class="step ${i<cur?'done':i===cur?'on':''}"><i>${i<cur?'✓':i+1}</i>${x}</span>`).join('')+'</div>'; }
+function head(cur){ return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 视频制作 / <b>录像 20 分钟，镜腿有多热？</b>${steps(cur)}</div>
+  <div class="vhead"><span class="pl dy">抖音</span><span class="t">录像 20 分钟，镜腿有多热？</span><span class="chip info">来自稿件生成 · 抖音脚本 v2</span><span class="chip mute">竖屏 1080×1920 · ${total().toFixed(1)} 秒 · 7 镜</span><span class="sp"></span><span class="faint small">运营/内容批次/2026-11-28 P2 试戴发现/视频/</span></div>`; }
+
+/* ---------- 1 补拍 ---------- */
+function renderShoot(){
+  const have=SH.filter(s=>s.src==='have'), step=SH.filter(s=>s.src==='step');
+  return head(0)+`<div class="page"><div class="shl"><div>
+    <h1>补拍清单</h1><p class="sub-t">脚本里 7 个镜头：${have.length} 个用已有素材，${step.length} 个从外壳 STEP 渲染，3 段要补拍。补拍完导入，AI 自动认出每段对应哪个镜头。</p>
+    <div class="grp-h"><h3>要补拍的 3 段</h3><span class="faint small">${S.imported?'已导入 3 个文件，全部对上':'用手机或相机拍，竖拍横拍都可以'}</span></div>
+    ${SHOOT.map(x=>{ const s=SH.find(y=>y.id===x.id); return `<div class="si ${S.imported?'done':''}"><div class="th">${S.imported?s.fr(true):svgShoot()}</div>
+      <div><h4>${x.what}<span class="faint small" style="font-weight:500">${x.t}</span></h4><div class="g"><b>怎么拍：</b>${x.how}<br><b>时长：</b>${x.len}<br><b>注意：</b>${x.warn}</div></div>
+      <div class="mt">${S.imported?`<span class="src new">已导入</span><div style="margin-top:6px">${x.file}</div><div class="ok-l" style="margin-top:4px">✓ ${x.got}</div>`:`<span class="src shoot">待补拍</span><div class="faint" style="margin-top:6px">导入后 AI 按画面内容和同期声匹配到这一段</div>`}</div></div>`; }).join('')}
+    <div class="grp-h"><h3>不用拍的</h3></div>
+    ${[...have,...step].map(s=>`<div class="si"><div class="th">${s.fr(true)}</div><div><h4>${esc(s.vis)}<span class="faint small" style="font-weight:500">${fmt(startOf(s.id))}</span></h4><div class="g">${esc(s.file)}</div></div><div class="mt"><span class="src ${s.src}">${s.src==='have'?'已有素材':'STEP 渲染'}</span>${s.src==='step'?'<div class="faint" style="margin-top:6px">本机渲染，约 1 分钟；角标写明“设计模型渲染”</div>':''}</div></div>`).join('')}
+  </div>
+  <div class="card brief"><div class="bd"><h3>开始出片之前</h3>
+    <div class="fld"><label>配音</label><div class="pills"><button class="pill on">本地配音 · 中文女声</button><button class="pill">真人录音…</button></div><div class="faint small" style="margin-top:5px">本地配音不联网、不收费；口播就是字幕。</div></div>
+    <div class="fld"><label>画面规则</label><div class="small" style="line-height:1.75">产品本体只用实拍或 STEP 渲染，不用生成画面。<br>人脸、设备编号自动打码，打过码的镜头会请你看一眼。<br>竖屏默认完整入画，必要时左右移动取景。</div></div>
+    <div class="fld"><label>可以先出片</label><div class="small muted" style="line-height:1.7">不等补拍也能出一版：补拍的 3 段先用“待补拍”占位，导入后只重做这 3 段。</div></div></div>
+    <div class="ft">${S.imported?'':`<button class="btn" id="import" style="width:100%;justify-content:center;margin-bottom:8px" onclick="S.imported=true;render();toast('已导入 3 个文件，AI 匹配到 3 段补拍')">导入补拍素材…</button>`}
+    <button class="btn pri" id="cut" style="width:100%;justify-content:center" onclick="startCut()">${S.imported?'开始出片 →':'先用占位出片 →'}</button></div></div></div></div>`;
+}
+/* ---------- 2 出片 ---------- */
+const STEPS=[['逐镜选片段','7 个镜头的入点、出点与取景'],['STEP 渲染','剖面动画、转台，各带角标'],['打码','1 张路人脸、0 个设备编号'],['本地配音','7 句，共 33.8 秒'],['字幕对齐','按句对齐，产品名按事实表写法'],['渲染低清预览','540×960，约 20 秒']];
+function startCut(){ S.screen='cut'; S.t=0; render(); const tick=()=>{ S.t++; if(S.screen!=='cut') return; if(S.t>STEPS.length){ S.screen='review'; S.cur='v6'; render(); toast('粗剪 v1 出好了：2 处请你看一眼'); return; } render(); setTimeout(tick,380); }; setTimeout(tick,380); }
+function renderCut(){
+  return head(1)+`<div class="page" style="max-width:760px"><h1>AI 出片中</h1><p class="sub-t">按脚本 v2 出粗剪 v1。可以离开这一页，完成后会提示。</p>
+  <div class="prog" style="margin-top:16px">${STEPS.map(([a,b],i)=>`<div class="pg ${i<S.t?'done':i===S.t?'run':''}"><i>${i<S.t?'✓':i+1}</i><div>${a}<small>${b}</small></div><span class="faint small">${i<S.t?'完成':i===S.t?'进行中…':''}</span></div>`).join('')}</div>
+  <div class="notbox">每一步都写进作品记录：选了哪个文件的哪一段、为什么。中途退出 Studio，重开从没完成的那一步继续，不会重复收费（本片全部本地处理，没有调用云端生成）。</div></div>`;
+}
+/* ---------- 3 审片 ---------- */
+function renderReview(){
+  const s=SH.find(x=>x.id===S.cur); const t0=startOf(s.id);
+  const tl=SH.map(x=>{ const f=flag(x.id); return `<div class="tb ${x.id===S.cur?'act':''}" data-shot="${x.id}" style="flex:${x.dur}" onclick="S.cur='${x.id}';render()">${frame(x)}<div class="lb"><span class="src ${x.src==='new'?'new':x.src}">${x.src==='have'?'已有':x.src==='step'?'STEP':'补拍'}</span>${x.dur}s</div>${f?`<span class="fl ${f}">${f==='look'?'?':'↻'}</span>`:S.look[x.id]?'<span class="fl ok">✓</span>':''}</div>`; }).join('');
+  const left=lookLeft();
+  return head(2)+`<div class="checkbar"><b>粗剪 v${S.ver}</b><span class="cnt">${total().toFixed(1)} 秒 · 7 镜 · 配音 33.8 秒 · 字幕 7 句</span><span class="sp"></span>
+    ${left?`<span class="small warn-l">还有 ${left} 处要你看</span><button class="btn sm" onclick="nextFlag()">下一处 <kbd>⏎</kbd></button>`:`<span class="chip ok">审完了</span>`}
+    <button class="btn pri sm" id="to-export" ${left?'disabled':''} onclick="S.screen='export';render()">导出 →</button></div>
+  <div class="rvw"><div class="stage"><div class="screen">
+    <div class="vert">${frame(s)}${s.src==='step'?`<span class="badge">${s.id==='v5'?'设计模型渲染 · 计划中':'设计模型渲染'}</span>`:''}<span class="tc">${fmt(t0)}</span><div class="sub">${esc(s.vo)}</div>${S.redo[s.id]?`<div class="redo">AI 正在重做这一段<br>“${esc(S.redo[s.id])}”<br><small style="opacity:.7">其他镜头不动</small></div>`:''}</div>
+    <div class="side-info"><b>${esc(s.vis)}</b>${esc(s.file)}<br>${esc(s.range)}<br><br>前 3 秒：热像推近 + 问题，先给画面再说话。</div></div>
+    <div class="transport"><button>▶ 播放</button><button>本镜循环</button><span>${fmt(t0)} / ${fmt(total())}</span><span class="sp"></span><span>预览 540×960 · 导出时按同一份剪辑出 1080×1920</span></div>
+    <div class="tl">${tl}</div><div class="vo-track">${SH.map(x=>`<div style="flex:${x.dur}">${esc(x.vo)}</div>`).join('')}</div></div>
+    <div class="insp"><div class="ib" id="ib">${shotPanel(s)}</div></div></div>`;
+}
+function shotPanel(s){
+  const f=flag(s.id); const fl=FLAGS[s.id];
+  const checks=[
+    ['✓','ok-l',`字幕与口播一致${s.f?`，引用事实 ${s.f}，稿件生成里已核对`:'，不含事实'}`],
+    [s.src==='new'||s.src==='have'?'✓':'✓','ok-l',`时长：口播 ${(s.dur-0.6).toFixed(1)} 秒，镜头 ${s.dur} 秒`],
+    ...(fl?[[S.look[s.id]?'✓':'?',S.look[s.id]?'ok-l':'warn-l',fl.t]]:[]),
+    ...(s.id==='v3'?[['✓','ok-l','AI 读到秤上 41.5 g，与事实 2 一致']]:[]),
+  ];
+  return `<div class="ihead">${fmt(startOf(s.id))} · 第 ${SH.indexOf(s)+1} 镜 / 共 7 镜<span class="sp"></span>${f==='look'?'<span class="chip warn">看一眼</span>':f==='redo'?'<span class="chip info">重做中</span>':S.look[s.id]?'<span class="chip ok">已看过</span>':'<span class="chip ok">AI 自查通过</span>'}</div>
+  <div class="ih">口播 / 字幕</div><div class="q">${esc(s.vo)}</div>
+  <div class="ih">用的画面</div><dl class="rng"><dt>来源</dt><dd><span class="src ${s.src}">${s.src==='have'?'已有素材':s.src==='step'?'STEP 渲染':'补拍'}</span> ${esc(s.file)}</dd><dt>片段</dt><dd>${esc(s.range)}</dd><dt>成片位置</dt><dd>${fmt(startOf(s.id))} – ${fmt(startOf(s.id)+s.dur)}</dd></dl>
+  <div class="verdict info"><span class="vi">AI</span><div>${esc(s.why)}</div></div>
+  ${s.alts?`<div class="ih">换一个片段</div><div class="alts">${[[s.file+' '+s.range.split(' ')[0],'cur'],...s.alts].map(([n,k],i)=>`<button class="alt ${(S.alt[s.id]||0)===i?'cur':''}" onclick="S.alt['${s.id}']=${i};toast('已换成 ${n}，只重渲这一镜')"><div class="t">${s.fr(true)}</div><span>${esc(n)}</span></button>`).join('')}</div>`:''}
+  <div class="ih">自查</div><div class="chkl">${checks.map(([i,c,t])=>`<div class="ck"><i class="${c}">${i}</i><span>${esc(t)}</span></div>`).join('')}</div>
+  <div class="acts">${f==='look'?`<button class="btn pri sm" id="look-ok" onclick="lookOk('${s.id}')">看过了，没问题 <kbd>⏎</kbd></button>`:''}</div>
+  <div class="ih">这里不对？用一句话告诉 AI</div><div class="fb"><input id="fbk" placeholder="例如：读数被手挡住了，换一段" value="${esc(S.note)}" oninput="S.note=this.value"><button class="btn sm" onclick="redo('${s.id}')">重做这一段</button></div>
+  <div class="faint small" style="margin-top:8px">只重做这一镜：其他镜头、配音和字幕不动。改口播要回稿件生成改脚本，改完的句子要重新对照事实表。</div>`;
+}
+function lookOk(id){ S.look[id]=true; nextFlag(true); }
+function redo(id){ const n=($('#fbk').value||'').trim(); if(!n){ toast('先写一句哪里不对'); return; } S.redo[id]=n; S.note=''; render(); setTimeout(()=>{ delete S.redo[id]; S.ver++; S.look[id]=true; render(); toast(`已重做第 ${SH.findIndex(x=>x.id===id)+1} 镜，粗剪 v${S.ver}`); },1400); }
+function nextFlag(fromAct){ const ids=SH.map(x=>x.id).filter(id=>flag(id)==='look'); if(ids.length){ S.cur=ids[0]; render(); } else { render(); if(fromAct) toast('都看过了，可以导出'); } }
+/* ---------- 4 导出与交付 ---------- */
+function renderExport(){
+  const e=S.exported;
+  const D=[['dy','抖音','竖屏短视频 · P0','发布适配器待开发：先接抖音创作服务平台网页端，WebAffair 提交并读回公开页'],['xhs','小红书','视频笔记 · 同片再发','复用小红书图文的账号与发布基础，视频上传另接'],['sph','视频号','P1 · 同片','未接入']];
+  return head(3)+`<div class="page"><h1>导出与交付</h1><p class="sub-t">导出冻结粗剪 v${S.ver}：之后再改不会影响这个文件。交给发布的是这个文件，不是工程。</p>
+  <div class="ex"><div><div class="poster">${svgThermal()}<div class="ov">录像 20 分钟<br>镜腿多热？</div></div><div class="faint small" style="margin-top:6px">封面：第 1 镜 00:01.2 帧 + 封面字（封面字也对照事实 6）</div></div>
+  <div class="card"><b>${e?`成片 v${e}`:`准备导出粗剪 v${S.ver}`}</b>
+    <div class="chkl" style="margin-top:10px">${(e?[['✓','H.264 / AAC · 1080×1920 · 30 fps'],['✓',`时长 ${total().toFixed(1)} 秒，与剪辑一致`],['✓','字幕烧录 7 句；另出 SRT'],['✓','全片完整解码一遍，无错误'],['✓','来源清单 7 镜，可逐镜回到原文件']]:[['·','H.264 / AAC · 1080×1920 · 30 fps'],['·','导出后用 ffprobe 检查流与时长，再完整解码一遍'],['·','同时生成 SRT 和来源清单']]).map(([i,t])=>`<div class="ck"><i class="${e?'ok-l':'faint'}">${i}</i><span>${t}</span></div>`).join('')}</div>
+    <div class="ih">来源清单</div><table class="srcl">${SH.map(s=>`<tr><td>${fmt(startOf(s.id))}</td><td><span class="src ${s.src}">${s.src==='have'?'已有':s.src==='step'?'STEP 渲染':'补拍'}</span> ${esc(s.file)}<br><span class="faint">${esc(s.range)}</span></td></tr>`).join('')}</table>
+    ${e?`<div class="notbox">文件：视频/成片 v${e} · 抖音竖屏.mp4（约 18 MB）· 可在访达中打开，用系统播放器从头看到尾。</div>`:`<button class="btn pri" id="do-export" style="margin-top:12px" onclick="S.exported=S.ver;render();toast('已导出成片 v'+S.ver+'，检查全部通过')">导出 MP4</button>`}</div>
+  <div class="card"><b>交给发布</b><div class="muted small">同一个成片可以发到多个平台；标题、简介、话题按平台由 AI 写，标题和简介里的事实一样对照事实表。</div>
+    <div style="margin-top:10px">${D.map(([k,n,d,s])=>{ const dis=k==='sph'; return `<div class="dest ${S.dest[k]?'on':''} ${dis?'dis':''}" onclick="${dis?'':`S.dest.${k}=!S.dest.${k};render()`}"><span class="box">${S.dest[k]?'✓':''}</span><div><div class="nm"><span class="pl ${k}">${n}</span>${d}</div><div class="ds">${s}</div></div></div>`; }).join('')}</div>
+    ${S.handed?`<div class="verdict ok"><span class="vi">✓</span><div>已把成片 v${e} 交给发布：抖音、小红书各一个任务。账号、授权和提交在发布里做。</div></div>`:`<button class="btn pri" id="do-hand" style="width:100%;justify-content:center;margin-top:6px" ${e?'':'disabled'} onclick="S.handed=true;render();toast('已交给发布：2 个任务')">${e?`把成片 v${e} 交给发布`:'先导出'}</button>`}
+    <div class="notbox">交出：MP4、封面图、SRT、按平台写好的标题与简介。<b>不会</b>登录平台或发布；视频平台的发布适配器还没有，这是 P0 里工作量最大的一块。</div></div></div></div>`;
+}
+/* ---------- 总渲染 ---------- */
+function render(){ renderNav(); $('#content').innerHTML={shoot:renderShoot,cut:renderCut,review:renderReview,export:renderExport}[S.screen](); }
+document.addEventListener('keydown',e=>{ if(e.key!=='Enter'||/INPUT|TEXTAREA/.test(document.activeElement.tagName)||S.screen!=='review') return; e.preventDefault(); if(flag(S.cur)==='look') lookOk(S.cur); else nextFlag(); });
+function preset(n){
+  S=fresh();
+  if(n==='shoot'){}
+  if(n==='imported'){ S.imported=true; }
+  if(n==='cutting'){ S.imported=true; S.screen='cut'; S.t=3; }
+  if(n==='review'){ S.imported=true; S.screen='review'; S.cur='v6'; }
+  if(n==='redo'){ S.imported=true; S.screen='review'; S.look.v6=true; S.cur='v3'; S.redo.v3='读数被手挡住了一下，换一段'; }
+  if(n==='export'||n==='handed'){ S.imported=true; S.look={v6:true,v5:true}; S.ver=2; S.screen='export'; S.exported=2; }
+  if(n==='handed') S.handed=true;
+  render();
+}
+const PRE=['shoot','imported','cutting','review','redo','export','handed'];
+const hh=location.hash.replace('#',''); preset(PRE.includes(hh)?hh:'shoot');
+window.addEventListener('hashchange',()=>{const n=location.hash.replace('#','');if(PRE.includes(n))preset(n);});
+</script></body></html>

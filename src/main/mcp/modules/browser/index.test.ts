@@ -1065,7 +1065,11 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       url: 'https://example.com/',
       title: 'Example',
     })
-    expect(browserManager.waitForActiveViewForWorkspace).toHaveBeenCalledWith('/workspace/a')
+    expect(browserManager.waitForActiveViewForWorkspace).toHaveBeenCalledWith(
+      '/workspace/a',
+      undefined,
+      expect.objectContaining({ isExcludedProfile: expect.any(Function) }),
+    )
     expect(browserTaskRuntime.startTask).toHaveBeenCalledWith({
       tabId: 'browser-a',
       goal: '用浏览器打开 Example',
@@ -1105,6 +1109,60 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
   })
 
+  it('opens a fresh ordinary Tab for navigate instead of reusing an unsaved login draft', async () => {
+    const page = { url: () => 'https://www.jlc.com/', isClosed: () => false }
+    const bridge = {
+      getPage: () => page,
+      getPageById: () => page,
+      getActiveTabId: () => null,
+      switchToPage: vi.fn().mockResolvedValue(undefined),
+    }
+    const browserTaskRuntime = {
+      getActiveTaskForConversation: vi.fn().mockReturnValue(null),
+      startTask: vi.fn().mockReturnValue({ id: 'task-a' }),
+      assertCanRunAction: vi.fn().mockReturnValue(null),
+    }
+    const profiles: Record<string, string | null> = {
+      'draft-tab': 'web-draft-a',
+      'fresh-tab': null,
+    }
+    const browserManager = {
+      getViewIdForWorkspace: vi.fn(
+        (_key: string, options?: { isExcludedProfile?: (id: string | null) => boolean }) =>
+          options?.isExcludedProfile?.(profiles['draft-tab']) ? null : 'draft-tab',
+      ),
+      waitForActiveViewForWorkspace: vi.fn().mockResolvedValue('fresh-tab'),
+      isWorkspaceActive: vi.fn().mockReturnValue(true),
+      setActive: vi.fn(),
+      navigate: vi.fn().mockResolvedValue(undefined),
+      getCurrentURL: vi.fn().mockReturnValue('https://www.jlc.com/'),
+      getTitle: vi.fn().mockReturnValue('嘉立创'),
+      getViewProfileId: vi.fn((tabId: string) => profiles[tabId] ?? null),
+      ensurePlaywrightPage: vi.fn().mockResolvedValue(undefined),
+    }
+    const module = new BrowserToolModule(
+      bridge as any,
+      browserTaskRuntime as any,
+      browserManager as any,
+      {
+        isDraftProfile: (id: string | null) => id === 'web-draft-a',
+        resolveAccountIdByProfile: () => null,
+      } as any,
+    )
+
+    await expect(
+      module.execute(
+        'browser_navigate',
+        { url: 'https://www.jlc.com/' },
+        { conversationId: 'conversation-a', workspaceKey: '/workspace/a' },
+      ),
+    ).resolves.toMatchObject({ tabId: 'fresh-tab' })
+    expect(browserManager.navigate).toHaveBeenCalledWith('fresh-tab', 'https://www.jlc.com/')
+    expect(browserTaskRuntime.startTask).toHaveBeenCalledWith(
+      expect.objectContaining({ tabId: 'fresh-tab' }),
+    )
+  })
+
   it('keeps unsaved login drafts and unverifiable isolated profiles fail-closed', async () => {
     const browserTaskRuntime = {
       getActiveTaskForConversation: vi.fn().mockReturnValue(null),
@@ -1123,7 +1181,16 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     )
     await expect(
       draftModule.execute('browser_navigate', { url: 'https://example.com/' }, context),
-    ).rejects.toThrow('尚未保存的登录草稿')
+    ).rejects.toThrow('尚未保存的登录环境')
+    expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
+
+    // 读取用户正在看的草稿页面不改写网站状态：不被草稿边界拒绝，也不建立会放行写动作的 Task。
+    const observationError = await draftModule.execute('browser_screenshot', {}, context).then(
+      () => null,
+      (error: unknown) => error,
+    )
+    expect(String((observationError as Error | null)?.message ?? '')).not.toContain('登录环境')
+    expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
 
     const unavailableModule = new BrowserToolModule(
       mockBridge,

@@ -8,6 +8,8 @@
  */
 
 import type { SettingsService } from './settings-service'
+import type { AppSettings } from './types'
+import type { AgentCredentialMutation } from '../credentials/credentials-ipc'
 import { app } from 'electron'
 import { join } from 'node:path'
 import type { PermissionManager } from '../mcp/permission'
@@ -25,6 +27,7 @@ import {
   type PermissionMode,
 } from './types'
 import { detectClaudeCode } from '../agent/claude-code-detector'
+import { NETWORK_PROXY_SETTING_KEYS } from '../network/network-proxy-keys'
 import type { McpToolHost } from '../mcp/tool-host'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
@@ -34,7 +37,6 @@ import {
   testClaudeModelConnection,
   type ClaudeModelConnectionTestInput,
 } from '../agent/claude-model-connection-test'
-import { probeCodexAcpExecutable } from '../agent-core/backends/local-acp-backend'
 
 /** 合法的 permissionMode 值（唯一声明源：shared/settings-constants） */
 const VALID_PERMISSION_MODES = new Set<string>(PERMISSION_MODES)
@@ -45,7 +47,6 @@ const AGENT_SETTING_KEYS = new Set([
   'claudeRuntimeSource',
   'claudeCodePath',
   'claudeManagedVersion',
-  'codexAcpPath',
   'provider',
   'apiFormat',
   'apiBaseUrl',
@@ -64,7 +65,8 @@ export function registerSettingsIpc(
     input: ClaudeModelConnectionTestInput,
   ) => ReturnType<typeof testClaudeModelConnection> = testClaudeModelConnection,
   applyUpdateTrack: (track: 'stable' | 'beta') => Promise<void> = async () => undefined,
-): void {
+  applyNetworkProxy: (settings: AppSettings) => Promise<unknown> = async () => undefined,
+): AgentCredentialMutation {
   let modelConnectionTestPending = false
 
   /** 获取所有设置 */
@@ -77,11 +79,48 @@ export function registerSettingsIpc(
   })
 
   registerTrustedIpcContract(
+    settingsIpc.saveClaudeConnection,
+    trustedRendererGuard,
+    async (_event, input) => {
+      const release = acquireAgentConfigurationLock(getAgentBridge())
+      if (!release) return runtimeSwitchPendingSettingsResult()
+      try {
+        const settings = await settingsService.saveClaudeConnection(input)
+        let runtimeWarning: string | undefined
+        try {
+          await applyAgentConfiguration(
+            getAgentBridge(),
+            settingsService,
+            getClaudeRuntimeManager(),
+            recoverAgentRuntime,
+            true,
+          )
+        } catch {
+          runtimeWarning = '配置已保存，但运行环境尚未就绪。请检查运行环境后验证连接。'
+        }
+        return {
+          success: true,
+          settings,
+          status: settingsService.getSecretStatus(),
+          runtimeWarning,
+        }
+      } catch (error) {
+        return { success: false, error: settingsIpcError(error) }
+      } finally {
+        release()
+      }
+    },
+  )
+
+  registerTrustedIpcContract(
     settingsIpc.setSecret,
     trustedRendererGuard,
     async (_event, key, value) => {
       let releaseAgentLock: (() => void) | null = null
       try {
+        // ADR 0028: the retired Codex ACP key can only be cleared, never saved again.
+        if (key === 'codexApiKey')
+          return { success: false, error: 'Codex ACP 已停用，不再保存新的 API Key' }
         if (key === 'meshyApiKey') {
           const status = await settingsService.setSecret(key, value)
           return { success: true, status }
@@ -112,16 +151,6 @@ export function registerSettingsIpc(
       if (key === 'meshyApiKey') {
         const status = await settingsService.clearSecret(key)
         return { success: true, status }
-      }
-      if (
-        key === 'apiKey' &&
-        ['bundled', 'managed'].includes(settingsService.getAll().claudeRuntimeSource)
-      ) {
-        return {
-          success: false,
-          error:
-            'AUTH_REQUIRED: 使用 Studio 管理的 Claude Code 时必须保留 API 凭证，请先切换运行时',
-        }
       }
       releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
       if (!releaseAgentLock) return runtimeSwitchPendingSecretResult()
@@ -159,7 +188,9 @@ export function registerSettingsIpc(
       const changesAgentSettings = Object.keys(normalizedPartial).some((key) =>
         AGENT_SETTING_KEYS.has(key),
       )
-      if (changesAgentSettings) {
+      // Native executors capture their permission policy at run start. Serialize
+      // mode changes with runs rather than displaying a policy not yet enforced.
+      if (changesAgentSettings || 'permissionMode' in normalizedPartial) {
         releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }
@@ -173,7 +204,7 @@ export function registerSettingsIpc(
         ? selectionFromSettings({ ...settingsService.getAll(), ...normalizedPartial })
         : null
       if (
-        (runtimeSelection?.source === 'bundled' || runtimeSelection?.source === 'managed') &&
+        runtimeSelection?.source === 'bundled' &&
         !settingsService.getRuntimeSettings().apiKey.trim()
       ) {
         return {
@@ -199,6 +230,10 @@ export function registerSettingsIpc(
 
       if ('appZoomLevel' in normalizedPartial) {
         applyAppZoomLevel(updated.appZoomLevel)
+      }
+
+      if (NETWORK_PROXY_SETTING_KEYS.some((key) => key in normalizedPartial)) {
+        await applyNetworkProxy(updated)
       }
 
       // 权限模式：校验后立即生效
@@ -250,6 +285,7 @@ export function registerSettingsIpc(
       const settings = await settingsService.reset()
       await applyUpdateTrack(settings.updateTrack)
       applyAppZoomLevel(settings.appZoomLevel)
+      await applyNetworkProxy(settings)
       // 重置权限模式为默认值
       permissionManager.setMode(settings.permissionMode)
       applyToolModuleSettings(getToolHost(), settings.disabledAgentToolModules)
@@ -276,7 +312,7 @@ export function registerSettingsIpc(
   registerTrustedIpcContract(settingsIpc.resetKey, trustedRendererGuard, async (_event, key) => {
     let releaseAgentLock: (() => void) | null = null
     try {
-      if (AGENT_SETTING_KEYS.has(key)) {
+      if (AGENT_SETTING_KEYS.has(key) || key === 'permissionMode') {
         releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }
@@ -301,6 +337,10 @@ export function registerSettingsIpc(
 
       if (key === 'appZoomLevel') {
         applyAppZoomLevel(updated.appZoomLevel)
+      }
+
+      if ((NETWORK_PROXY_SETTING_KEYS as readonly string[]).includes(key)) {
+        await applyNetworkProxy(updated)
       }
 
       // 权限模式重置 → 即时生效
@@ -390,6 +430,8 @@ export function registerSettingsIpc(
       if (modelConnectionTestPending) {
         return { success: false, error: '模型连接测试正在进行，请等待当前测试完成' }
       }
+      const release = acquireAgentConfigurationLock(getAgentBridge())
+      if (!release) return runtimeSwitchPendingSettingsResult()
       modelConnectionTestPending = true
       try {
         const runtimeManager = getClaudeRuntimeManager()
@@ -450,6 +492,7 @@ export function registerSettingsIpc(
           success: true,
           result: await runClaudeModelConnectionTest({
             runtime: runtimeProbe.runtime,
+            claudeConfigDir: join(app.getPath('userData'), 'agent-runtime', 'claude-api'),
             apiFormat: settings.apiFormat,
             apiBaseUrl: settings.apiBaseUrl,
             apiKey: settings.apiKey,
@@ -460,29 +503,39 @@ export function registerSettingsIpc(
         return { success: false, error: settingsIpcError(err) }
       } finally {
         modelConnectionTestPending = false
-      }
-    },
-  )
-
-  registerTrustedIpcContract(
-    settingsIpc.probeCodexAcp,
-    trustedRendererGuard,
-    async (_event, path) => {
-      try {
-        return {
-          success: true,
-          result: await probeCodexAcpExecutable({
-            executablePath: path,
-            codexHome: join(app.getPath('userData'), 'codex-acp'),
-          }),
-        }
-      } catch (err) {
-        return { success: false, error: settingsIpcError(err) }
+        release()
       }
     },
   )
 
   console.log('[SettingsIPC] 设置 IPC 已注册')
+  // Advanced credential management must use the same lock and runtime update as
+  // the service form. Reload also applies an empty configuration on damaged files.
+  return async (run) => {
+    const bridge = getAgentBridge()
+    const release = acquireAgentConfigurationLock(bridge)
+    if (!release) return runtimeSwitchPendingSettingsResult()
+    let status: Awaited<ReturnType<typeof run>> | undefined
+    try {
+      status = await run()
+      // With no live backend there is no cached key to invalidate. The next
+      // startup reads CredentialService; deleting a key must not start a runtime.
+      if (bridge) {
+        await applyAgentConfiguration(
+          bridge,
+          settingsService,
+          getClaudeRuntimeManager(),
+          recoverAgentRuntime,
+          true,
+        )
+      }
+      return { success: true, status }
+    } catch (error) {
+      return { success: false, status, error: settingsIpcError(error) }
+    } finally {
+      release()
+    }
+  }
 }
 
 function applyToolModuleSettings(toolHost: McpToolHost | null, disabledModules: string[]): void {
@@ -493,13 +546,45 @@ function applyToolModuleSettings(toolHost: McpToolHost | null, disabledModules: 
   }
 }
 
+/** The component command holds the Agent configuration lock across install and activation. */
+export async function activateInstalledManagedClaude(
+  version: string,
+  settingsService: SettingsService,
+  runtimeManager: ClaudeRuntimeManager | null,
+  agentBridge: AgentBridge | null,
+  recoverAgentRuntime: () => Promise<void>,
+): Promise<void> {
+  if (!runtimeManager) throw new Error('Claude Code 运行时管理器未初始化')
+  const selection: ClaudeRuntimeSelection = { source: 'managed', version }
+  const probe = await runtimeManager.probe(selection)
+  if (!probe.success) throw new Error(`${probe.failure.code}: ${probe.failure.message}`)
+
+  // Runtime installation never needs a Key. Authentication remains enforced by
+  // the isolated backend at send time; only these three non-secret fields change.
+  await settingsService.set({
+    claudeRuntimeSource: 'managed',
+    claudeManagedVersion: version,
+    claudeCodePath: '',
+  })
+  runtimeManager.commit(selection, probe.runtime)
+  try {
+    await applyAgentConfiguration(agentBridge, settingsService, runtimeManager, recoverAgentRuntime)
+  } catch (error) {
+    runtimeManager.reportFailure({
+      code: 'RUNTIME_SWITCH_PENDING',
+      message: 'Studio 版本已保存，但当前 Agent 未能启用。请重试启用。',
+    })
+    throw error
+  }
+}
+
 function reconfigureAgent(
   agentBridge: AgentBridge | null,
   settingsService: SettingsService,
   runtimeManager: ClaudeRuntimeManager | null,
   forceResetSessions = false,
-): void {
-  if (!agentBridge) return
+): boolean {
+  if (!agentBridge) return false
   try {
     const runtimeSettings = settingsService.getRuntimeSettings()
     const activeRuntime = runtimeManager?.getStatus().active ?? null
@@ -507,6 +592,9 @@ function reconfigureAgent(
       {
         ...runtimeSettings,
         claudeCodePath: activeRuntime?.executablePath ?? runtimeSettings.claudeCodePath,
+        claudeRuntimeError: activeRuntime
+          ? undefined
+          : runtimeManager?.getStatus().failure?.message,
         sessionCompatibilityFingerprint: activeRuntime
           ? buildClaudeSessionCompatibilityFingerprint(activeRuntime.fingerprint, runtimeSettings)
           : undefined,
@@ -520,8 +608,10 @@ function reconfigureAgent(
       },
       { forceResetSessions },
     )
+    return true
   } catch (err) {
     console.warn('[SettingsIPC] 后端热重载失败（下次启动生效）:', err)
+    return false
   }
 }
 
@@ -533,7 +623,9 @@ async function applyAgentConfiguration(
   forceResetSessions = false,
 ): Promise<void> {
   if (agentBridge) {
-    reconfigureAgent(agentBridge, settingsService, runtimeManager, forceResetSessions)
+    if (!reconfigureAgent(agentBridge, settingsService, runtimeManager, forceResetSessions)) {
+      throw new Error('配置已保存，但 Agent 未能应用新配置。请重新检查运行环境。')
+    }
     return
   }
   await recoverAgentRuntime()

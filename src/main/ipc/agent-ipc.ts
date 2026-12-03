@@ -76,6 +76,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
       : undefined
   return {
     message: input.message,
+    toolAccess: input.toolAccess,
     runtimeBinding: input.runtimeBinding,
     runId: typeof input.runId === 'string' && input.runId.trim() ? input.runId.trim() : undefined,
     resources: Array.isArray(input.resources) ? input.resources : undefined,
@@ -301,6 +302,20 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         error: '远程工作区不能交给本地 Agent IPC 执行；请从 CCLink 远程会话面板发送。',
       }
     }
+    if (
+      payload.toolAccess === 'none' &&
+      (!payload.runtimeBinding ||
+        (payload.runtimeBinding.kind === 'acp' &&
+          payload.runtimeBinding.implementationId !== 'agy') ||
+        payload.resources?.length ||
+        payload.images?.length ||
+        payload.skills?.length)
+    ) {
+      return {
+        success: false,
+        error: '纯文本回合需要 Claude Code、Codex 或 Antigravity（agy），并且只能携带文本。',
+      }
+    }
     const resolvedConversationId =
       typeof conversationId === 'string' ? conversationId : 'agent-default'
     let trustedWorkspaceRef: WorkspaceRef
@@ -324,6 +339,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       payload.message,
       typeof conversationId === 'string' ? conversationId : undefined,
       {
+        ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
         runId: payload.runId,
         runtimeBinding: payload.runtimeBinding,
         resources: payload.resources,
@@ -345,6 +361,13 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     const agentBridge = requireAgentBridge()
     if (!agentBridge) return { accepted: false, run: null, error: 'Agent 后端未就绪' }
     return agentBridge.abort(conversationId, runId)
+  })
+
+  // 获取 AI 后端状态
+  handle(agentIpc.supplement, async (_event, conversationId, input) => {
+    const bridge = requireAgentBridge()
+    if (!bridge) return { status: 'rejected' as const, error: 'Agent 后端未就绪' }
+    return bridge.supplement(conversationId, input)
   })
 
   // 获取 AI 后端状态
@@ -453,6 +476,13 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     return agentBridge?.listSkills() ?? listBuiltinAgentSkills()
   })
 
+  handle(agentIpc.listCommands, async (_event, ...args) => {
+    const [conversationId] = args
+    const agentBridge = requireAgentBridge()
+    if (!agentBridge) return []
+    return agentBridge.listCommands(conversationId)
+  })
+
   handle(agentIpc.getContextUsage, async (_event, ...args) => {
     const [conversationId] = args
     const agentBridge = requireAgentBridge()
@@ -516,6 +546,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     const [conversationId] = args
     const agentBridge = requireAgentBridge()
     if (!agentBridge) return
+    if (agentBridge.isBusy(conversationId)) throw new Error('请先结束本轮任务')
     agentBridge.resetSession(conversationId)
   })
 
@@ -560,6 +591,28 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   // 获取 Agent 可用能力状态（用于 UI 展示降级原因）
   handle(agentIpc.getCapabilities, () => {
     return deps.getCapabilities?.() ?? []
+  })
+
+  handle(agentIpc.probeRuntime, async () => {
+    const agentBridge = requireAgentBridge()
+    const started = Date.now()
+    if (!agentBridge) return { ok: false, error: 'Agent 后端未就绪', elapsedMs: 0 }
+    try {
+      const text = await agentBridge.requestInternalText({
+        purpose: 'runtime-probe',
+        prompt: '这是连通性测试。只回复两个字：可用',
+        timeoutMs: 90_000,
+      })
+      return text.trim()
+        ? { ok: true, elapsedMs: Date.now() - started }
+        : { ok: false, error: 'AI 没有返回内容', elapsedMs: Date.now() - started }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        elapsedMs: Date.now() - started,
+      }
+    }
   })
 
   handle(agentIpc.listToolModules, () => deps.getToolModules?.() ?? [])

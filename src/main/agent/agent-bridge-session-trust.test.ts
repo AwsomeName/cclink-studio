@@ -1,11 +1,22 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
+import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
+
+const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-bridge-test-'))
+afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
 
 const queryMock = vi.hoisted(() => vi.fn())
+vi.mock('./automatic-agent-selection', () => ({
+  selectAutomaticTaskAgent: vi.fn(async () => ({
+    binding: { kind: 'codex' },
+    reason: 'CODEX_READY',
+  })),
+}))
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: queryMock,
@@ -33,7 +44,10 @@ function createMockQuery(
   }
 }
 
-function createBridge(runtimeStateStore?: AgentRuntimeStateStore): AgentBridge {
+function createBridge(
+  runtimeStateStore?: AgentRuntimeStateStore,
+  apiKey = 'test-key',
+): AgentBridge {
   return new AgentBridge(
     {
       isDestroyed: () => false,
@@ -43,6 +57,7 @@ function createBridge(runtimeStateStore?: AgentRuntimeStateStore): AgentBridge {
     {
       getPort: () => 39876,
       getAllTools: () => [],
+      getToolsVisibleTo: () => [],
       createToolSession: vi.fn(() => 'mcp-session'),
       releaseToolSession: vi.fn(),
       cancelToolSession: vi.fn(),
@@ -56,13 +71,214 @@ function createBridge(runtimeStateStore?: AgentRuntimeStateStore): AgentBridge {
       }),
     } as never,
     null,
-    { sessionCompatibilityFingerprint: 'runtime-fingerprint', runtimeStateStore },
+    {
+      apiKey,
+      claudeConfigDir,
+      sessionCompatibilityFingerprint: 'runtime-fingerprint',
+      runtimeStateStore,
+    },
   )
 }
 
 describe('AgentBridge main-process Claude session trust', () => {
   beforeEach(() => {
     queryMock.mockReset()
+  })
+
+  it('runs scheduled tasks with the new local default without a Claude key and preserves the read-only policy', async () => {
+    const bridge = createBridge(undefined, '')
+    const nativeSend = vi.spyOn(LocalCodexBackend.prototype, 'sendMessage').mockResolvedValue()
+    const input = {
+      message: 'Generate Markdown from the bound file',
+      conversationId: 'scheduled-task:run-1',
+      runId: 'run-1',
+      workspacePath: '/workspace/report',
+      taskId: 'task-1',
+      taskRevision: 25,
+      readRoots: ['/workspace/report/source.md'],
+    }
+    try {
+      const first = bridge.sendScheduledTaskMessage(input)
+      await expect(
+        bridge.sendScheduledTaskMessage({ ...input, runId: 'overlapping-run' }),
+      ).rejects.toThrow('run-1')
+      await first
+      expect(nativeSend).toHaveBeenCalledExactlyOnceWith(input.message, {
+        conversationId: input.conversationId,
+        runId: input.runId,
+        workspacePath: input.workspacePath,
+        allowedTools: ['mcp__cclink_studio__editor_read', 'mcp__cclink_studio__editor_list'],
+        disableBuiltinTools: true,
+        scheduledTaskPolicy: {
+          origin: 'scheduled-task',
+          taskId: input.taskId,
+          taskRevision: input.taskRevision,
+          runId: input.runId,
+          workspaceRoot: input.workspacePath,
+          readRoots: input.readRoots,
+          allowedTools: ['editor_read', 'editor_list'],
+        },
+      })
+      expect(bridge.getStatus(input.conversationId).runtimeBinding).toEqual({ kind: 'codex' })
+      expect(queryMock).not.toHaveBeenCalled()
+    } finally {
+      nativeSend.mockRestore()
+      await bridge.destroy()
+    }
+  })
+
+  it('keeps a selected scheduled runtime fixed if its launch fails after readiness selection', async () => {
+    const bridge = createBridge()
+    const nativeSend = vi
+      .spyOn(LocalCodexBackend.prototype, 'sendMessage')
+      .mockRejectedValue(new Error('Codex 未登录'))
+    try {
+      await expect(
+        bridge.sendScheduledTaskMessage({
+          message: 'Generate Markdown',
+          conversationId: 'scheduled-task:failed-run',
+          runId: 'failed-run',
+          workspacePath: '/workspace/report',
+          taskId: 'task-1',
+          taskRevision: 25,
+          readRoots: ['/workspace/report'],
+        }),
+      ).rejects.toThrow('Codex 未登录')
+      expect(bridge.getRunStatus('scheduled-task:failed-run', 'failed-run')).toMatchObject({
+        status: 'failed',
+        errorMessage: 'Codex 未登录',
+      })
+      expect(queryMock).not.toHaveBeenCalled()
+    } finally {
+      nativeSend.mockRestore()
+      await bridge.destroy()
+    }
+  })
+
+  it.each(['send', 'restore'] as const)(
+    'keeps the requested native Codex backend when a stale ACP %s overlaps startup',
+    async (action) => {
+      const bridge = createBridge()
+      const nativeSend = vi.spyOn(LocalCodexBackend.prototype, 'sendMessage').mockResolvedValue()
+      try {
+        const first = bridge.sendMessage('native request', 'overlapping-start', {
+          runtimeBinding: { kind: 'codex' },
+        })
+        // Attach rejection handling immediately: the regression fails the first request
+        // with the ACP key error despite its explicit native Codex binding.
+        const firstResult = first.then(
+          () => 'accepted',
+          (error: Error) => error.message,
+        )
+        expect(bridge.beginConfigurationChange()).toBe(false)
+        if (action === 'send') {
+          await expect(
+            bridge.sendMessage('stale request', 'overlapping-start', {
+              runtimeBinding: { kind: 'acp', implementationId: 'codex-acp' },
+            }),
+          ).rejects.toThrow(/已有活动任务|正在启动|不能切换/)
+        } else {
+          expect(() =>
+            bridge.restoreConversation(
+              'overlapping-start',
+              null,
+              createDefaultAgentConversationConfiguration(),
+              null,
+              [],
+              { kind: 'acp', implementationId: 'codex-acp' },
+            ),
+          ).toThrow('不能切换')
+        }
+        expect(await firstResult).toBe('accepted')
+        expect(nativeSend).toHaveBeenCalledOnce()
+        expect(bridge.getStatus('overlapping-start').runtimeBinding).toEqual({ kind: 'codex' })
+      } finally {
+        nativeSend.mockRestore()
+        await bridge.destroy()
+      }
+    },
+  )
+
+  it('refuses to run retired Codex ACP and moves a restored ACP conversation to a fresh native session', async () => {
+    const bridge = createBridge()
+    try {
+      await expect(
+        bridge.sendMessage('first', 'retry-runtime', {
+          runtimeBinding: { kind: 'acp', implementationId: 'codex-acp' },
+        }),
+      ).rejects.toThrow('Codex ACP 已停用')
+      bridge.restoreConversation(
+        'old-acp',
+        'acp-session',
+        createDefaultAgentConversationConfiguration(),
+        null,
+        [],
+        { kind: 'acp', implementationId: 'codex-acp' },
+      )
+      expect(bridge.getStatus('old-acp').sessionId).toBeNull()
+      await expect(
+        bridge.sendMessage('again', 'old-acp', {
+          runtimeBinding: { kind: 'acp', implementationId: 'codex-acp' },
+        }),
+      ).rejects.toThrow('Codex ACP 已停用')
+      queryMock.mockImplementationOnce(() => createMockQuery('retry-session'))
+      await bridge.sendMessage('retry', 'old-acp', { runtimeBinding: { kind: 'claude-code' } })
+      expect(bridge.getStatus('old-acp').sessionId).toBe('retry-session')
+      await expect(
+        bridge.sendMessage('switch', 'old-acp', { runtimeBinding: { kind: 'codex' } }),
+      ).rejects.toThrow(/不能切换|已有活动任务/)
+    } finally {
+      await bridge.destroy()
+    }
+  })
+
+  it('keeps Codex session trust when Claude credentials are reconfigured', async () => {
+    const stateStore = new AgentRuntimeStateStore()
+    const bridge = createBridge(stateStore)
+    const configuration = createDefaultAgentConversationConfiguration()
+    const binding = { kind: 'codex' } as const
+    const conversationId = 'codex-conversation'
+    bridge.restoreConversation(conversationId, null, configuration, null, [], binding)
+    const fingerprint = bridge.getStatus(conversationId).sessionCompatibilityFingerprint!
+    await stateStore.rememberSession({
+      conversationId,
+      sessionId: 'native-codex-session',
+      compatibilityFingerprint: fingerprint,
+      workspaceKey: null,
+      runtimeBindingKey: 'codex',
+      updatedAt: Date.now(),
+    })
+    bridge.restoreConversation(
+      conversationId,
+      'native-codex-session',
+      configuration,
+      fingerprint,
+      [],
+      binding,
+    )
+
+    bridge.reconfigure({
+      apiKey: 'changed-claude-key',
+      sessionCompatibilityFingerprint: 'new-claude-fingerprint',
+    })
+
+    expect(stateStore.getSession(conversationId)?.sessionId).toBe('native-codex-session')
+    expect(bridge.getStatus(conversationId)).toMatchObject({
+      sessionId: 'native-codex-session',
+      runtimeBinding: binding,
+      sessionCompatibilityFingerprint: fingerprint,
+    })
+    expect(() =>
+      bridge.restoreConversation(
+        conversationId,
+        'native-codex-session',
+        configuration,
+        fingerprint,
+        [],
+        binding,
+      ),
+    ).not.toThrow()
+    await bridge.destroy()
   })
 
   it('rejects a renderer-paired old session and resumes only a session observed by this runtime', async () => {

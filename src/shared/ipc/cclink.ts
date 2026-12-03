@@ -46,6 +46,14 @@ export interface CclinkApiContract {
     imageUploadId?: string
   }): Promise<{ success: boolean; error?: string }>
   cancelAgentImageUpload(input: { uploadId: string }): Promise<{ success: boolean }>
+  stopAgentRun(input: {
+    ref: RemoteWorkspaceRef
+    sessionId: string
+  }): Promise<{ success: boolean; error?: string }>
+  deleteSession(input: {
+    ref: RemoteWorkspaceRef
+    sessionId: string
+  }): Promise<{ success: boolean; error?: string }>
   stopTrackingAgentRun(input: {
     ref: RemoteWorkspaceRef
     sessionId: string
@@ -286,6 +294,7 @@ function isCclinkRemoteTool(value: unknown): boolean {
   if (!isOptionalEventString(value.output, 1_000_000)) return false
   if (!isOptionalEventString(value.error, 32_768)) return false
   if (!isOptionalEventString(value.approvalReason, 32_768)) return false
+  if (!isOptionalEventString(value.policyReason, 512)) return false
   if (value.requiresApproval !== undefined && typeof value.requiresApproval !== 'boolean')
     return false
   if (value.expiresAt !== undefined && !isNonNegativeNumber(value.expiresAt)) return false
@@ -360,6 +369,14 @@ export const cclinkIpc = {
   cancelAgentImageUpload: defineIpcCall<[input: { uploadId: string }], { success: boolean }>(
     'cclink:cancelAgentImageUpload',
   ),
+  stopAgentRun: defineIpcCall<
+    [input: { ref: RemoteWorkspaceRef; sessionId: string }],
+    { success: boolean; error?: string }
+  >('cclink:stopAgentRun'),
+  deleteSession: defineIpcCall<
+    [input: { ref: RemoteWorkspaceRef; sessionId: string }],
+    { success: boolean; error?: string }
+  >('cclink:deleteSession'),
   stopTrackingAgentRun: defineIpcCall<
     [input: { ref: RemoteWorkspaceRef; sessionId: string }],
     { success: boolean; error?: string }

@@ -1,16 +1,18 @@
+import { isMarkdownPath } from '../../utils/content-presentation'
+import { ContentPresentationBar } from './ContentPresentationBar'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useAgentStore, useBrowserStore, useTabStore, useWorkspaceStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { AndroidToolbar } from './AndroidToolbar'
 import { BrowserToolbar } from './BrowserToolbar'
-import { TabBar } from './TabBar'
+import { TabBar, useFoldedTabStrip } from './TabBar'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { WorkbenchContent } from './WorkbenchContent'
 import { useBrowserEvents } from './use-browser-events'
 import { useWorkbenchBounds } from './use-workbench-bounds'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
-import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
-import { buildTerminalTabDraft } from '../../utils/terminal-tab'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../common/Toast'
 import {
@@ -20,6 +22,7 @@ import {
   readRemoteConversationDragData,
 } from '../../features/agent-conversations/conversation-workbench'
 import {
+  findReusableDraftBinding,
   openDefaultBrowserTab,
   openWebAccountDraftTab,
 } from '../../features/web-resources/open-default-browser-tab'
@@ -32,24 +35,22 @@ import {
   moveBrowserTabToNewWindow,
 } from '../../utils/move-browser-tab-to-window'
 import { isBrowserNewTabUrl } from '../../features/browser/browser-new-tab'
-
-interface WorkbenchProps {
-  tabCreateMenuOpen: boolean
-  onTabCreateMenuOpenChange: (open: boolean) => void
-}
+import { normalizeBrowserAddress } from '../../features/browser/browser-address'
+import { ShortcutHelp, type ShortcutHelpContext } from '../../features/shortcuts/ShortcutHelp'
+import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
+import { useSettingsStore } from '../../stores/settings-store'
 
 export function Workbench({
-  tabCreateMenuOpen,
-  onTabCreateMenuOpenChange,
-}: WorkbenchProps): React.ReactElement {
+  shortcutHelp = null,
+}: {
+  shortcutHelp?: ShortcutHelpContext | null
+}): React.ReactElement {
   const allTabs = useTabStore((s) => s.tabs)
   const placements = useWorkbenchWindowStore((s) => s.placements)
   const tabs = allTabs.filter((tab) => !isDetachedFromMain(placements[tab.id]))
   const activeTabId = useTabStore((s) => s.activeTabId)
   const activateTab = useTabStore((s) => s.activateTab)
   const reorderTabs = useTabStore((s) => s.reorderTabs)
-  const openTab = useTabStore((s) => s.openTab)
-  const createConversation = useAgentStore((s) => s.createConversation)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const executeCommand = useCommandStore((s) => s.executeCommand)
@@ -62,6 +63,13 @@ export function Workbench({
   const clearBrowserNavigation = useBrowserStore((s) => s.clearNavigation)
   const contentRef = useRef<HTMLDivElement>(null)
   const tabBarRef = useRef<HTMLDivElement>(null)
+  const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
+  // My Space with only its home tab: fold the strip; its buttons move to the page toolbar.
+  const foldStrip =
+    tabs.length === 1 &&
+    tabs[0].type === 'workspace-home' &&
+    activeWorkspaceRef.kind === 'local' &&
+    activeWorkspaceRef.path === personalPath
   const [conversationDropActive, setConversationDropActive] = useState(false)
   const [addressFocusRequestTabId, setAddressFocusRequestTabId] = useState<string | null>(null)
 
@@ -73,6 +81,22 @@ export function Workbench({
     isBrowserTab &&
     !activeBrowserState?.navigation &&
     isBrowserNewTabUrl(activeBrowserState?.url ?? activeTab?.initialUrl)
+
+  // 设置项沿用旧键名：开启 = 紧凑工具栏（导航与网站名并入标签行），关闭 = 独立完整地址栏。
+  const compactBrowserToolbar = useSettingsStore((s) => s.settings.browserAddressBarAutoHide)
+  const editingAddressTabId = useBrowserAddressBarStore((s) => s.editingTabId)
+  const stopEditingAddress = useBrowserAddressBarStore((s) => s.stopEditing)
+  const [browserControlsSlot, setBrowserControlsSlot] = useState<HTMLDivElement | null>(null)
+  const showBrowserControlsInStrip = Boolean(isBrowserTab && compactBrowserToolbar)
+  const editingAddressInStrip =
+    showBrowserControlsInStrip &&
+    editingAddressTabId !== null &&
+    editingAddressTabId === activeTabId
+
+  // 切换或切回浏览器标签时结束网址编辑；编辑只对当前这一次查看有效。
+  useEffect(() => {
+    useBrowserAddressBarStore.getState().stopAllEditing()
+  }, [activeTabId])
 
   useWorkbenchBounds(contentRef, tabBarRef)
   useBrowserEvents()
@@ -141,15 +165,36 @@ export function Workbench({
     [executeCommand, showToast],
   )
 
+  /**
+   * 空白新标签页自己的登录环境是空的；同站已有登录现场时改在共享该现场的新 Tab 打开，
+   * 再关掉这个空白页，避免“新开一个 Tab 就掉登录”。返回 true 表示已接管本次打开。
+   */
+  const switchBlankTabToSiteLogin = useCallback(
+    (url: string): boolean => {
+      if (!activeTabId || !showBrowserNewTab || activeTab?.type !== 'browser') return false
+      const ownDraftId = activeTab.webResourceDraftRef?.draftId
+      if (!ownDraftId) return false
+      const reusable = findReusableDraftBinding(activeWorkspaceRef, url, activeTabId)
+      if (!reusable || reusable.draftId === ownDraftId) return false
+      const blankTabId = activeTabId
+      void openDefaultBrowserTab(activeWorkspaceRef, { initialUrl: url, reuseSiteLogin: true })
+        .then(() => closeTabWithDraftPolicy(blankTabId))
+        .catch((error: unknown) =>
+          showToast(error instanceof Error ? error.message : String(error), 'error'),
+        )
+      return true
+    },
+    [activeTab, activeTabId, activeWorkspaceRef, showBrowserNewTab, showToast],
+  )
+
   const handleNavigate = useCallback(
     (value: string): void => {
       if (!activeTabId) return
-      let url = value.trim()
+      const url = normalizeBrowserAddress(value)
       if (!url) return
-      if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        url = 'https://' + url
-      }
+      if (switchBlankTabToSiteLogin(url)) return
       beginBrowserNavigation(activeTabId, url)
+      stopEditingAddress(activeTabId)
       void window.cclinkStudio.browser
         .navigate(activeTabId, url)
         .then(() => completeBrowserNavigation(activeTabId, url))
@@ -165,18 +210,39 @@ export function Workbench({
       completeBrowserNavigation,
       failBrowserNavigation,
       showToast,
+      stopEditingAddress,
+      switchBlankTabToSiteLogin,
     ],
   )
 
-  const openNewDocument = useCallback((): void => {
-    openTab({ type: 'editor', title: '未命名.md', icon: '📄', forceNew: true })
-  }, [openTab])
-
-  const openNewBrowser = useCallback((): void => {
-    void openDefaultBrowserTab(activeWorkspaceRef).then((result) => {
-      setAddressFocusRequestTabId(result.tabId)
+  const createTab = useCallback(
+    async (
+      commandId: 'browser.newTab' | 'workbench.newTab' | 'terminal.newTab' | 'desktop.newTab',
+    ): Promise<void> => {
+      const result = await executeCommand(commandId, { source: 'toolbar' })
+      if (!result.ok) {
+        showToast(result.message ?? '新建失败，请重试', 'error')
+        return
+      }
+      if (commandId === 'browser.newTab') {
+        const active = useTabStore.getState().getActiveTab()
+        if (active?.type === 'browser') setAddressFocusRequestTabId(active.id)
+      }
+    },
+    [executeCommand, showToast],
+  )
+  useEffect(() => {
+    useFoldedTabStrip.setState({
+      folded: foldStrip,
+      handlers: {
+        onNewDocument: () => void createTab('workbench.newTab'),
+        onNewBrowser: () => void createTab('browser.newTab'),
+        onNewDesktop: () => void createTab('desktop.newTab'),
+        onNewTerminal: () => void createTab('terminal.newTab'),
+      },
     })
-  }, [activeWorkspaceRef])
+  }, [foldStrip, createTab])
+  useEffect(() => () => useFoldedTabStrip.setState({ folded: false }), [])
 
   const handleAddressFocusHandled = useCallback((tabId: string): void => {
     setAddressFocusRequestTabId((requestedTabId) =>
@@ -189,40 +255,6 @@ export function Workbench({
       setAddressFocusRequestTabId(null)
     }
   }, [activeTabId, addressFocusRequestTabId])
-
-  const openNewConversation = useCallback((): void => {
-    const conversationId = createConversation({
-      surface: 'workbench-tab',
-      runtime: {
-        location: 'local',
-        transport: 'local',
-        backend: 'cclink-studio-agent',
-        workspaceRef: activeWorkspaceRef,
-      },
-      activate: false,
-    })
-    openTab({
-      type: 'conversation',
-      title: '新工作会话',
-      icon: '🤖',
-      conversation: {
-        surface: 'workbench-tab',
-        runtime: {
-          location: 'local',
-          transport: 'local',
-          backend: 'cclink-studio-agent',
-          workspaceRef: activeWorkspaceRef,
-        },
-        sessionId: conversationId,
-      },
-    })
-  }, [activeWorkspaceRef, createConversation, openTab])
-
-  const openNewTerminal = useCallback((): void => {
-    const draft = buildTerminalTabDraft(activeWorkspaceRef)
-    openTab(draft)
-    void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
-  }, [activeWorkspaceRef, openTab])
 
   const handleCloseTab = useCallback((tabId: string): void => {
     void closeTabWithDraftPolicy(tabId)
@@ -295,12 +327,13 @@ export function Workbench({
       // 新标签页自身已经是统一入口创建的草稿时，直接在该草稿内导航；
       // 已保存账号、降级页或其他 Browser Tab 不得被“最近访问”改造成另一个网站。
       if (activeTabId && activeTab?.type === 'browser' && activeTab.webResourceDraftRef) {
+        if (switchBlankTabToSiteLogin(url)) return
         window.cclinkStudio.browser.navigate(activeTabId, url)
         return
       }
-      void openDefaultBrowserTab(activeWorkspaceRef, { initialUrl: url })
+      void openDefaultBrowserTab(activeWorkspaceRef, { initialUrl: url, reuseSiteLogin: true })
     },
-    [activeTab, activeTabId, activeWorkspaceRef],
+    [activeTab, activeTabId, activeWorkspaceRef, switchBlankTabToSiteLogin],
   )
 
   const openBrowserAccount = useCallback(
@@ -353,18 +386,24 @@ export function Workbench({
         onDetachDragStart={handleDetachDragStart}
         onDetachDragCancel={handleDetachDragCancel}
         onDetach={handleDetachTab}
-        onNewDocument={openNewDocument}
-        onNewBrowser={openNewBrowser}
-        onNewConversation={openNewConversation}
-        onNewTerminal={openNewTerminal}
+        onNewDocument={() => void createTab('workbench.newTab')}
+        onNewBrowser={() => void createTab('browser.newTab')}
+        onNewDesktop={() => void createTab('desktop.newTab')}
+        onNewTerminal={() => void createTab('terminal.newTab')}
         onShowMenu={(tabId, x, y, focusReturn) => void handleShowTabMenu(tabId, x, y, focusReturn)}
-        createMenuOpen={tabCreateMenuOpen}
-        onCreateMenuOpenChange={onTabCreateMenuOpenChange}
         conversationDropActive={conversationDropActive}
+        folded={foldStrip}
+        browserControlsSlotRef={showBrowserControlsInStrip ? setBrowserControlsSlot : undefined}
+        browserControlsEditing={editingAddressInStrip}
       />
+
+      {/* Markdown editors and browser tabs carry their open-as switch in their own toolbar. */}
+      {!(activeTab?.type === 'editor' && isMarkdownPath(activeTab.filePath)) &&
+        activeTab?.type !== 'browser' && <ContentPresentationBar tab={activeTab} />}
 
       {isBrowserTab && activeTabId && (
         <BrowserToolbar
+          key={activeTabId}
           tabId={activeTabId}
           tab={activeTab}
           browserState={activeBrowserState}
@@ -373,7 +412,20 @@ export function Workbench({
           onUrlInputChange={setBrowserUrlInput}
           onNavigate={handleNavigate}
           onOpenUrl={openBrowserUrl}
+          compact={showBrowserControlsInStrip}
+          stripSlot={showBrowserControlsInStrip ? browserControlsSlot : null}
+          editingAddress={editingAddressInStrip}
+          onStartEditingAddress={() =>
+            useBrowserAddressBarStore.getState().startEditing(activeTabId)
+          }
+          onStopEditingAddress={() => stopEditingAddress(activeTabId)}
         />
+      )}
+
+      {isBrowserTab && <ShortcutHelp context={shortcutHelp} inline />}
+
+      {(activeTab?.type === 'company-workspace' || activeTab?.type === 'company-accounts') && (
+        <CompanySidebar />
       )}
 
       {isAndroidTab && <AndroidToolbar />}

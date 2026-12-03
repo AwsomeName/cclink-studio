@@ -190,12 +190,15 @@ try {
   await page.getByRole('button', { name: 'AI 生成口播', exact: false }).click()
   await page.getByRole('dialog', { name: '确认口播生成' }).waitFor()
   await page.getByRole('button', { name: '取消', exact: true }).click()
-  const newFile = join(
-    workspacePath,
-    '.cclink-studio/media-projects',
-    project.project.id,
-    'project.json',
+  // W5a: a new project is a visible folder in the project, next to the article.
+  const projectDir = project.location?.directory
+  assert(
+    projectDir &&
+      !project.location.legacy &&
+      project.location.relativeDirectory.startsWith('视频/'),
+    `project is not in a visible project folder: ${JSON.stringify(project.location)}`,
   )
+  const newFile = join(projectDir, 'video-project.json')
   const narrationSaved = JSON.parse(await readFile(newFile, 'utf8'))
   assert(
     narrationSaved.narration.confirmedRevision === narrationSaved.narration.revision,
@@ -206,17 +209,7 @@ try {
     'new narration mutated legacy scenes',
   )
   assert(
-    (
-      await readFile(
-        join(
-          workspacePath,
-          '.cclink-studio/media-projects',
-          project.project.id,
-          'script/narration.md',
-        ),
-        'utf8',
-      )
-    ).includes('未来的自己'),
+    (await readFile(join(projectDir, 'script/narration.md'), 'utf8')).includes('未来的自己'),
     'readable narration copy missing',
   )
   await page.reload()

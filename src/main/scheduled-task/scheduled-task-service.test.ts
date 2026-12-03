@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +22,7 @@ let workspacePath = ''
 let userDataPath = ''
 
 beforeEach(async () => {
-  tempDir = await mkdtemp(join(tmpdir(), 'cclink-studio-scheduled-task-'))
+  tempDir = await realpath(await mkdtemp(join(tmpdir(), 'cclink-studio-scheduled-task-')))
   workspacePath = join(tempDir, 'workspace')
   userDataPath = join(tempDir, 'user-data')
   await mkdir(join(workspacePath, '.git/info'), { recursive: true })
@@ -33,6 +33,71 @@ afterEach(async () => {
 })
 
 describe('ScheduledTaskService', () => {
+  it('exports original definitions unchanged and imports identities once without enabling or overwriting', async () => {
+    const service = createService()
+    await service.load()
+    const saved = await service.save(createInput(false))
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    const original = join(
+      workspacePath,
+      '.cclink-studio/scheduled-tasks',
+      saved.task!.definition.id + '.json',
+    )
+    const bytes = await readFile(original, 'utf8')
+    const exported = await service.exportBundle(workspacePath, [saved.task!.definition.id])
+    expect(exported.success).toBe(true)
+    expect(await readFile(original, 'utf8')).toBe(bytes)
+    expect(exported.bundle).not.toContain(workspacePath)
+    const same = await service.importBundle(workspacePath, exported.bundle!)
+    expect(same.success).toBe(true)
+    const raw = JSON.parse(exported.bundle!)
+    raw.tasks[0].id = '12345678-1234-4234-8234-123456789abc'
+    const bundle = JSON.stringify(raw)
+    expect((await service.importBundle(workspacePath, bundle)).success).toBe(true)
+    expect((await service.importBundle(workspacePath, bundle)).success).toBe(true)
+    const tasks = await service.list(workspacePath)
+    expect(tasks.tasks).toHaveLength(2)
+    expect(
+      tasks.tasks.find((task) => task.definition.id === raw.tasks[0].id)?.activation.enabled,
+    ).toBe(false)
+    raw.tasks[0].instruction = 'different content'
+    expect((await service.importBundle(workspacePath, JSON.stringify(raw))).success).toBe(false)
+    expect(await readFile(original, 'utf8')).toBe(bytes)
+    expect(
+      (await service.get(workspacePath, raw.tasks[0].id)).task?.definition.instruction,
+    ).not.toBe('different content')
+  })
+
+  it('inspects original tasks without changing definitions or activation and refuses pending migration', async () => {
+    const service = createService()
+    await service.load()
+    const saved = await service.save(createInput(true))
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    const definitionPath = join(
+      workspacePath,
+      '.cclink-studio/scheduled-tasks',
+      saved.task!.definition.id + '.json',
+    )
+    const before = await readFile(definitionPath, 'utf8')
+    const result = await service.inspect(workspacePath)
+    expect(result.success).toBe(true)
+    expect(result.tasks[0].definition.id).toBe(saved.task!.definition.id)
+    expect(result.tasks[0].activation).toEqual(saved.task!.activation)
+    expect(await readFile(definitionPath, 'utf8')).toBe(before)
+    const migrations = join(workspacePath, '.cclink-studio/scheduled-task-migrations')
+    await mkdir(migrations)
+    await writeFile(join(migrations, 'pending.json'), '{}')
+    expect((await service.inspect(workspacePath)).success).toBe(false)
+    expect(await readFile(join(migrations, 'pending.json'), 'utf8')).toBe('{}')
+    expect(await readFile(definitionPath, 'utf8')).toBe(before)
+  })
+
   it('keeps the real fallback file openable on a failed run after reloading', async () => {
     const executor = new ScheduledTaskAgentRunner({
       onRuntimeEvent: () => () => {},
@@ -59,6 +124,7 @@ describe('ScheduledTaskService', () => {
           artifact: { relativePath: expect.any(String) },
         })
       })
+      await service.flush()
       const reloaded = createService()
       await reloaded.load()
       const history = await reloaded.listRuns(workspacePath, taskId)
@@ -312,6 +378,42 @@ describe('ScheduledTaskService', () => {
       })
     })
     expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the written draft so later edits can be told apart, and drops it with its run', async () => {
+    const draft =
+      '# 1129\n\n| 事项 | 进展记录 | 计划 |\n| --- | --- | --- |\n| 喇叭 | 到了 | 试听 |\n'
+    const relativePath = 'docs/周报/weekly-2026-07-29.md'
+    const sha256 = createHash('sha256').update(draft).digest('hex')
+    const run = vi.fn(async () => ({
+      artifact: { relativePath, bytes: Buffer.byteLength(draft), sha256 },
+      draft,
+    }))
+    const service = createService({ run, cancel: vi.fn(async () => {}) })
+    await service.load()
+    const saved = await service.save(createInput(false))
+    await service.startRuntime({} as never)
+    await service.runNow({ workspacePath, taskId: saved.task!.definition.id })
+    await vi.waitFor(async () => {
+      const history = await service.listRuns(workspacePath, saved.task!.definition.id)
+      expect(history.runs[0]?.status).toBe('completed')
+    })
+
+    const result = await service.readDrafts(workspacePath, [relativePath, 'docs/none.md'])
+    expect(result).toMatchObject({ success: true, drafts: [{ relativePath, markdown: draft }] })
+
+    // A snapshot that no longer matches the recorded artifact is not offered as the draft.
+    const file = join(userDataPath, 'scheduled-tasks/drafts', `${result.drafts[0].runId}.md`)
+    await writeFile(file, draft + '改过')
+    expect((await service.readDrafts(workspacePath, [relativePath])).drafts).toEqual([])
+
+    // Drafts of runs that left the ledger are removed on load.
+    const orphan = join(userDataPath, 'scheduled-tasks/drafts/gone.md')
+    await writeFile(orphan, 'x')
+    await service.stopRuntime()
+    await service.load()
+    await expect(readFile(orphan, 'utf8')).rejects.toThrow()
+    await expect(readFile(file, 'utf8')).resolves.toBe(draft + '改过')
   })
 
   it('serves the same task and run facts through the read-only Agent module', async () => {
@@ -596,7 +698,83 @@ describe('ScheduledTaskService', () => {
     await restarted.stopRuntime()
   })
 
-  it('shares only a portable definition and requires device B to confirm each revision', async () => {
+  it('catches up a missed daily diary draft later the same day, but not the next day', async () => {
+    const initialNow = Date.parse('2026-07-29T00:00:00.000Z')
+    const first = createService(undefined, () => initialNow)
+    await first.load()
+    const saved = await first.save({
+      ...createInput(true),
+      schedule: { kind: 'daily', time: '00:01', timezone: 'UTC' },
+      outputPolicy: {
+        directory: '个人计划/{year}/{month}',
+        fileNameTemplate: '{monthDay}_{weekday}.md',
+        mode: 'create-only',
+      },
+    })
+    await first.flush()
+    const run = vi.fn(async () => ({
+      artifact: { relativePath: '个人计划/2026/07/0729_周三.md', bytes: 8, sha256: 'd'.repeat(64) },
+    }))
+    const sameDay = createService(
+      { run, cancel: vi.fn(async () => {}) },
+      () => initialNow + 9 * 3600_000,
+    )
+    await sameDay.load()
+    await sameDay.startRuntime({} as never)
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    expect(
+      (await sameDay.listRuns(workspacePath, saved.task!.definition.id)).runs[0],
+    ).toMatchObject({
+      trigger: 'catch-up',
+      status: 'completed',
+    })
+    await sameDay.stopRuntime()
+    // Just after midnight the latest due draft belongs to yesterday: recorded as missed.
+    const nextDayRun = vi.fn()
+    const nextDay = createService(
+      { run: nextDayRun, cancel: vi.fn(async () => {}) },
+      () => initialNow + 2 * 86_400_000 + 30_000,
+    )
+    await nextDay.load()
+    await nextDay.startRuntime({} as never)
+    await vi.waitFor(async () =>
+      expect(
+        (await nextDay.listRuns(workspacePath, saved.task!.definition.id)).runs[0],
+      ).toMatchObject({
+        status: 'missed',
+      }),
+    )
+    expect(nextDayRun).not.toHaveBeenCalled()
+    await nextDay.stopRuntime()
+  })
+
+  it('drafts today once when the daily diary task is enabled after its time', async () => {
+    const now = Date.parse('2026-07-29T10:00:00.000Z')
+    const run = vi.fn(async () => ({
+      artifact: { relativePath: '个人计划/2026/07/0729_周三.md', bytes: 8, sha256: 'e'.repeat(64) },
+    }))
+    const service = createService({ run, cancel: vi.fn(async () => {}) }, () => now)
+    await service.load()
+    await service.startRuntime({} as never)
+    const saved = await service.save({
+      ...createInput(true),
+      schedule: { kind: 'daily', time: '07:30', timezone: 'UTC' },
+      outputPolicy: {
+        directory: '个人计划/{year}/{month}',
+        fileNameTemplate: '{monthDay}_{weekday}.md',
+        mode: 'create-only',
+      },
+    })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    // Re-enabling the same day does not queue a second draft.
+    await service.setEnabled({ workspacePath, taskId: saved.task!.definition.id, enabled: true })
+    const history = await service.listRuns(workspacePath, saved.task!.definition.id)
+    expect(history.runs).toHaveLength(1)
+    expect(history.runs[0]).toMatchObject({ trigger: 'catch-up' })
+    await service.stopRuntime()
+  })
+
+  it('shares only a portable definition and requires device B to reconfirm only execution changes', async () => {
     const workspaceB = join(tempDir, 'workspace-b')
     const userDataB = join(tempDir, 'user-data-b')
     await mkdir(join(workspaceB, '.git/info'), { recursive: true })
@@ -656,17 +834,32 @@ describe('ScheduledTaskService', () => {
       confirmedExecutionDigest: first.task!.definition.executionDigest,
     })
 
+    // A title-only edit bumps the revision without changing what runs: B stays enabled.
     await serviceA.save({
       ...createInput(true),
       taskId,
       expectedRevision: 2,
+      definitionSource: 'shared',
+      title: '改名后的周报',
+    })
+    await copyFile(sharedA, sharedB)
+    const renamed = await serviceB.list(workspaceB)
+    expect(renamed.tasks[0]).toMatchObject({
+      definition: { revision: 3, title: '改名后的周报' },
+      activation: { enabled: true, suspensionReason: null },
+    })
+
+    await serviceA.save({
+      ...createInput(true),
+      taskId,
+      expectedRevision: 3,
       definitionSource: 'shared',
       instruction: '读取工作空间资料并生成新版 Markdown 周报。',
     })
     await copyFile(sharedA, sharedB)
     const refreshed = await serviceB.list(workspaceB)
     expect(refreshed.tasks[0]).toMatchObject({
-      definition: { revision: 3 },
+      definition: { revision: 4 },
       activation: { enabled: false, suspensionReason: 'definition-changed' },
     })
     await serviceB.stopRuntime()
@@ -826,6 +1019,115 @@ describe('ScheduledTaskService', () => {
   })
 })
 
+describe('ScheduledTaskService built-in daily flows (ADR 0029)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('catches up today 30 s after startup, then fires daily on the shared timer', async () => {
+    vi.useFakeTimers()
+    // 2026-11-28 23:22 in Shanghai; today's 06:10 has passed.
+    let now = Date.parse('2026-11-28T15:22:00.000Z')
+    vi.setSystemTime(now)
+    const trigger = vi.fn(async () => {})
+    const service = createService(undefined, () => now)
+    await service.load()
+    service.registerBuiltInFlow({
+      id: 'techdaily',
+      readSchedule: async () => ({ time: '06:10', timezone: 'Asia/Shanghai', catchUp: true }),
+      trigger,
+    })
+    await service.startRuntime({} as never)
+    try {
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({ trigger: 'catch-up' })
+      now += 29_000
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(trigger).not.toHaveBeenCalled()
+      now += 1_000
+      await vi.advanceTimersByTimeAsync(1_000)
+      await vi.waitFor(() =>
+        expect(trigger).toHaveBeenCalledWith('catch-up', Date.parse('2026-11-27T22:10:00.000Z')),
+      )
+      // Next: tomorrow 06:10 Shanghai, reached through 5-minute wall-clock checks.
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
+        trigger: 'scheduled',
+        dueAt: Date.parse('2026-11-28T22:10:00.000Z'),
+      })
+      const target = Date.parse('2026-11-28T22:10:00.000Z')
+      while (now < target) {
+        const step = Math.min(5 * 60_000, target - now)
+        now += step
+        await vi.advanceTimersByTimeAsync(step)
+      }
+      await vi.waitFor(() => expect(trigger).toHaveBeenCalledTimes(2))
+      expect(trigger).toHaveBeenLastCalledWith('scheduled', target)
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+
+  it('does not catch up when the flow is off, and re-plans after a settings change', async () => {
+    vi.useFakeTimers()
+    let now = Date.parse('2026-11-28T15:22:00.000Z')
+    vi.setSystemTime(now)
+    let schedule: { time: string; timezone: string; catchUp: boolean } | null = null
+    const trigger = vi.fn(async () => {})
+    const service = createService(undefined, () => now)
+    await service.load()
+    service.registerBuiltInFlow({ id: 'techdaily', readSchedule: async () => schedule, trigger })
+    await service.startRuntime({} as never)
+    try {
+      expect(service.getBuiltInFlowPlan('techdaily')).toBeNull()
+      schedule = { time: '23:30', timezone: 'Asia/Shanghai', catchUp: true }
+      await service.refreshBuiltInFlows()
+      // Turned on before today's 23:30: plans it (nothing to catch up yet).
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
+        trigger: 'scheduled',
+        dueAt: Date.parse('2026-11-28T15:30:00.000Z'),
+      })
+      now += 8 * 60_000
+      await vi.advanceTimersByTimeAsync(8 * 60_000)
+      await vi.waitFor(() => expect(trigger).toHaveBeenCalledWith('scheduled', now))
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+
+  it('picks up a flow that turns on later by itself and catches up today', async () => {
+    vi.useFakeTimers()
+    // 17:36 Shanghai: settings arrive by sync (or My Space appears) after the scheduler started.
+    let now = Date.parse('2026-11-30T09:36:00.000Z')
+    vi.setSystemTime(now)
+    let schedule: { time: string; timezone: string; catchUp: boolean } | null = null
+    const trigger = vi.fn(async () => {})
+    const service = createService(undefined, () => now)
+    await service.load()
+    service.registerBuiltInFlow({ id: 'techdaily', readSchedule: async () => schedule, trigger })
+    await service.startRuntime({} as never)
+    try {
+      expect(service.getBuiltInFlowPlan('techdaily')).toBeNull()
+      schedule = { time: '06:10', timezone: 'Asia/Shanghai', catchUp: true }
+      now += 5 * 60_000
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({ trigger: 'catch-up' })
+      now += 30_000
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(() =>
+        expect(trigger).toHaveBeenCalledWith('catch-up', Date.parse('2026-11-29T22:10:00.000Z')),
+      )
+      // Moving the time of a planned flow never starts another catch-up.
+      schedule = { time: '07:00', timezone: 'Asia/Shanghai', catchUp: true }
+      await service.refreshBuiltInFlows()
+      expect(service.getBuiltInFlowPlan('techdaily')).toMatchObject({
+        trigger: 'scheduled',
+        dueAt: Date.parse('2026-11-30T23:00:00.000Z'),
+      })
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+})
+
 function createService(
   runExecutor?: ScheduledTaskRunExecutor,
   now: () => number = () => Date.parse('2026-07-29T00:00:00.000Z'),
@@ -836,6 +1138,8 @@ function createService(
       valid: workspaceProjectIds.has(path),
       workspacePath: workspaceProjectIds.has(path) ? path : null,
     })),
+    listLocalWorkspaces: () =>
+      [...workspaceProjectIds].map(([workspacePath, projectId]) => ({ workspacePath, projectId })),
     getLocalProjectId: vi.fn(async (path: string) => workspaceProjectIds.get(path) ?? null),
   } as unknown as WorkspaceStateService
   return new ScheduledTaskService(workspaceStateService, {

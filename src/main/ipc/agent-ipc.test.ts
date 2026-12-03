@@ -28,6 +28,19 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
   })
 
+  it('refuses a reset if the runtime started before its IPC arrived', () => {
+    const deps = createDeps()
+    registerAgentIpc(deps as never)
+    deps.agentBridge.isBusy.mockReturnValue(true)
+    const reset = () =>
+      mockIpcMain.handlers.get('agent:resetSession')?.({ sender: 'trusted' }, 'chat')
+    expect(reset).toThrow('请先结束本轮任务')
+    expect(deps.agentBridge.resetSession).not.toHaveBeenCalled()
+    deps.agentBridge.isBusy.mockReturnValue(false)
+    reset()
+    expect(deps.agentBridge.resetSession).toHaveBeenCalledWith('chat')
+  })
+
   it('rejects oversized messages before reaching the Agent bridge', async () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)
@@ -39,6 +52,35 @@ describe('registerAgentIpc', () => {
       ),
     ).rejects.toThrow()
     expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('validates and forwards bounded supplements to the exact conversation and Run', async () => {
+    const deps = createDeps()
+    registerAgentIpc(deps as never)
+    const input = {
+      runId: 'run-1',
+      messageId: '0b43e1d8-f538-4919-9509-f201bf6c42bc',
+      content: '  correction  ',
+    }
+    const invoke = (...args: unknown[]) => mockIpcMain.handlers.get('agent:supplement')?.(...args)
+    await expect(invoke({ sender: 'trusted' }, 'conversation-1', input)).resolves.toEqual({
+      status: 'received',
+    })
+    expect(deps.agentBridge.supplement).toHaveBeenCalledWith('conversation-1', {
+      ...input,
+      content: 'correction',
+    })
+    for (const invalid of [
+      { ...input, content: ' ' },
+      { ...input, content: 'x'.repeat(8193) },
+      { ...input, runId: '' },
+      { ...input, messageId: 'bad' },
+      { ...input, attachments: [] },
+    ]) {
+      expect(() => invoke({ sender: 'trusted' }, 'conversation-1', invalid)).toThrow()
+    }
+    expect(() => invoke({ sender: 'other' }, 'conversation-1', input)).toThrow('untrusted')
+    expect(deps.agentBridge.supplement).toHaveBeenCalledTimes(1)
   })
 
   it('forwards exact cancellation and run-status queries with both identifiers', async () => {
@@ -113,6 +155,29 @@ describe('registerAgentIpc', () => {
       'conversation-1',
       expect.objectContaining({ workspaceRef: { kind: 'local', path: '/tmp/project' } }),
     )
+  })
+
+  it('binds text-only sends to the backend tool restrictions and rejects an unsupported runtime', async () => {
+    const deps = createDeps()
+    registerAgentIpc(deps as never)
+    const send = mockIpcMain.handlers.get('agent:sendMessage')!
+    const input = { message: '核对', toolAccess: 'none', workspaceRef: { kind: 'global' } }
+    await send({ sender: 'trusted' }, 'conversation-1', {
+      ...input,
+      runtimeBinding: { kind: 'codex' },
+    })
+    expect(deps.agentBridge.sendMessage).toHaveBeenCalledWith(
+      '核对',
+      'conversation-1',
+      expect.objectContaining({ allowedTools: [], disableBuiltinTools: true }),
+    )
+    await expect(
+      send({ sender: 'trusted' }, 'conversation-1', {
+        ...input,
+        runtimeBinding: { kind: 'acp', implementationId: 'codex-acp' },
+      }),
+    ).resolves.toMatchObject({ success: false })
+    expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
   })
 
   it('rejects a renderer workspace that is not the main-process current workspace', async () => {
@@ -478,6 +543,9 @@ function createDeps() {
   const agentBridge = {
     sendMessage: vi.fn(async () => undefined),
     abort: vi.fn(),
+    isBusy: vi.fn(() => false),
+    resetSession: vi.fn(),
+    supplement: vi.fn().mockResolvedValue({ status: 'received' }),
     getRunStatus: vi.fn(),
     compactConversation: vi.fn(async () => undefined),
     listRoles: vi.fn<() => AgentRoleSummary[]>(() => []),

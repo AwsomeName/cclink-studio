@@ -1,5 +1,6 @@
 import type {
   CreateMediaProjectInput,
+  MoveMediaProjectInput,
   ImportMediaProjectAssetInput,
   GenerateMediaSceneImageInput,
   SearchMediaAssetsInput,
@@ -40,7 +41,7 @@ export function parseCreateMediaProjectInput(value: unknown): CreateMediaProject
   const input = requireRecord(value, '创建宣发视频工程参数无效')
   assertAllowedKeys(
     input,
-    ['workspacePath', 'sourcePath', 'platform', 'aspectRatio', 'targetDurationSeconds'],
+    ['workspacePath', 'sourcePath', 'platform', 'aspectRatio', 'targetDurationSeconds', 'folder'],
     '创建参数包含未知字段',
   )
   return {
@@ -49,6 +50,34 @@ export function parseCreateMediaProjectInput(value: unknown): CreateMediaProject
     platform: parsePlatform(input.platform),
     aspectRatio: parseAspectRatio(input.aspectRatio),
     targetDurationSeconds: parseDuration(input.targetDurationSeconds, 10, 180),
+    ...(input.folder === undefined ? {} : { folder: parseProjectFolder(input.folder) }),
+  }
+}
+
+/** A workspace-relative folder: no absolute path, no `..`, no hidden segment. */
+export function parseProjectFolder(value: unknown): string {
+  const folder = requireString(value, '保存位置无效', 1024)
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.?\/+|\/+$/g, '')
+  const segments = folder.split('/')
+  if (
+    !folder ||
+    folder.startsWith('/') ||
+    /^[A-Za-z]:/.test(folder) ||
+    segments.some((part) => !part || part === '..' || part.startsWith('.'))
+  )
+    throw new Error('保存位置必须是项目里的文件夹（相对路径，不能含 .. 或隐藏目录）')
+  return folder
+}
+
+export function parseMoveMediaProjectInput(value: unknown): MoveMediaProjectInput {
+  const input = requireRecord(value, '移动视频工程参数无效')
+  assertAllowedKeys(input, ['workspacePath', 'projectId', 'folder'], '移动参数包含未知字段')
+  return {
+    workspacePath: parseMediaWorkspacePath(input.workspacePath),
+    projectId: parseMediaProjectId(input.projectId),
+    ...(input.folder === undefined ? {} : { folder: parseProjectFolder(input.folder) }),
   }
 }
 

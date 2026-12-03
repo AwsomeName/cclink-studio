@@ -273,6 +273,11 @@ export interface ArticlePublishingComposer {
 }
 
 export interface ArticlePublishingState {
+  /**
+   * 短工作（ADR 0035）创建的任务只做到保存草稿：持有期间主进程拒绝任何发布动作，
+   * 发布步骤只能报告等待用户授权。
+   */
+  publishHold?: { heldAt: string }
   csdnRetry?: {
     attemptId: string
     executionGeneration: number
@@ -361,6 +366,8 @@ export interface InspectArticlePublishingSourceInput {
 
 export interface CreateArticlePublishingTaskInput extends InspectArticlePublishingSourceInput {
   composer?: ArticlePublishingComposer
+  /** 只做到保存草稿，公开发布需要用户另行授权。 */
+  holdPublish?: true
   existingDraft?: { url: string; platformAccountId: string }
   reviseDraftFromAffairId?: string
   accountId: string

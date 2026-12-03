@@ -1,3 +1,4 @@
+import { networkProxyController } from '../network/network-proxy'
 import {
   BaseWindow,
   BrowserWindow,
@@ -25,6 +26,7 @@ import {
 } from '../../shared/ipc/browser'
 import { browserProfilePartition, normalizeBrowserProfileId } from '../../shared/browser-profile'
 import { assertBrowserUrlAccess, isSupportedBrowserUrl } from './browser-url-access'
+import { browserSpeechScript } from './browser-speech-text'
 import { installBrowserCompatibilityHeaders, normalizeDesktopUserAgent } from './browser-stealth'
 import {
   isAllowedBrowserAuthCookie,
@@ -37,6 +39,7 @@ import {
   type BrowserAuthRequest,
 } from './browser-auth-contract'
 import { BrowserSessionDiagnostics } from './browser-session-diagnostics'
+import { browserHttpAuthCredentialId } from './browser-http-auth-credentials'
 import {
   resolveDraftAdoptionProfileId,
   shouldDestroyBrowserViewDuringReconcile,
@@ -223,12 +226,17 @@ interface ViewEntry {
   manualZoom: number
   /** 当前实际生效的缩放系数 */
   effectiveZoom: number
+  /** 页面是否在加载；只用于地址栏收起时的进度提示，不参与缩放。 */
+  loading: boolean
+  /** 用户在网页内按下鼠标的次数；renderer 据此收起临时展开的地址栏。 */
+  pagePointerSequence: number
   /** 缩放重算代次；用于阻止旧的异步适宽结果覆盖新操作。 */
   zoomRequestGeneration: number
   /** 当前主框架代次内，在 100% 下连续稳定采样后得到的适宽测量。 */
   fitWidthMeasurement: FitWidthMeasurement | null
   /** 当前顶层导航允许响应的 HTTP auth origin；页面稳定后立即清空。 */
   httpAuthNavigationOrigin: string | null
+  httpAuthRequestId?: string
   fitDocumentGeneration: number
   fitRetryCount: number
   fitRetryTimer: ReturnType<typeof setTimeout> | null
@@ -305,6 +313,11 @@ function acceleratorKeyCode(code: string): string | null {
     Equal: '=',
   }
   return named[code] ?? null
+}
+
+/** Agent 选择普通浏览器时的附加过滤；草稿 Profile 由网站账号服务判定，不由 BrowserManager 持有。 */
+export interface BrowserAgentViewOptions {
+  isExcludedProfile?: (profileId: string | null) => boolean
 }
 
 /**
@@ -561,6 +574,48 @@ export class BrowserManager {
     return () => this.mainWorkspaceChangedCallbacks.delete(callback)
   }
 
+  private speechSelectionHandler: ((tabId: string, text: string) => void) | null = null
+
+  setSpeechSelectionHandler(handler: (tabId: string, text: string) => void): () => void {
+    this.speechSelectionHandler = handler
+    return () => {
+      if (this.speechSelectionHandler === handler) this.speechSelectionHandler = null
+    }
+  }
+
+  async readSpeechText(
+    tabId: string,
+    workspaceKey: string | null,
+    selection: boolean,
+  ): Promise<string> {
+    const entry = this.views.get(tabId)
+    if (
+      !entry ||
+      entry.ownerWindowId !== MAIN_BROWSER_HOST_ID ||
+      entry.workspaceKey !== workspaceKey ||
+      this.getHostWorkspaceKey(MAIN_BROWSER_HOST_ID) !== workspaceKey ||
+      this.getActiveViewId() !== tabId ||
+      entry.view.webContents.isDestroyed()
+    )
+      throw new Error('网页已切换，请重新选择朗读内容')
+    const generation = entry.fitDocumentGeneration
+    const result: unknown = await entry.view.webContents.executeJavaScriptInIsolatedWorld(1997, [
+      { code: browserSpeechScript(selection) },
+    ])
+    if (
+      this.views.get(tabId) !== entry ||
+      entry.fitDocumentGeneration !== generation ||
+      this.getActiveViewId() !== tabId ||
+      this.getHostWorkspaceKey(MAIN_BROWSER_HOST_ID) !== workspaceKey
+    )
+      throw new Error('网页已导航或切换，请重新朗读')
+    const value = result as { text?: unknown; tooLarge?: unknown } | null
+    if (value?.tooLarge) throw new Error('网页内容过长，请选中一部分后朗读')
+    if (typeof value?.text !== 'string' || !value.text.trim() || value.text.length > 120_000)
+      throw new Error(selection ? '请先选中网页文字' : '未找到可朗读正文，请选中文字后朗读')
+    return value.text
+  }
+
   private get currentBounds(): BrowserBounds {
     return (
       this.hosts.get(MAIN_BROWSER_HOST_ID)?.currentBounds ?? {
@@ -660,6 +715,16 @@ export class BrowserManager {
     this.browserHttpAuthRequestHandler = handler
   }
 
+  isBrowserHttpAuthCurrent(request: BrowserHttpAuthRequest): boolean {
+    const entry = this.views.get(request.tabId)
+    return Boolean(
+      entry &&
+      entry.runtimeGeneration === request.runtimeGeneration &&
+      entry.httpAuthNavigationOrigin === request.origin &&
+      entry.httpAuthRequestId === request.requestId,
+    )
+  }
+
   /**
    * 把某 view 的 webContents claim 为 Playwright Page，绑定到 tabId。
    * 期望在页面加载完成后调用（URL 匹配更稳）。失败抛错由调用方处理。
@@ -750,6 +815,12 @@ export class BrowserManager {
     },
   ): Promise<void> {
     const requestedProfileId = normalizeBrowserProfileId(opts?.profileId)
+    if (requestedProfileId) {
+      // 独立 Profile 的 Session 首次创建时，先等 Studio 网络代理设置落到该 Session。
+      await networkProxyController.whenSessionReady(
+        session.fromPartition(browserProfilePartition(requestedProfileId)),
+      )
+    }
     const safeInitialUrl = initialUrl
       ? sanitizeBrowserAuthMainUrl(requestedProfileId, initialUrl)
       : undefined
@@ -840,6 +911,8 @@ export class BrowserManager {
       zoomMode: opts?.restore?.zoomMode ?? this.defaultZoomMode,
       manualZoom: opts?.restore?.manualZoom ?? 1,
       effectiveZoom: 1,
+      loading: false,
+      pagePointerSequence: 0,
       zoomRequestGeneration: 0,
       fitWidthMeasurement: null,
       httpAuthNavigationOrigin: null,
@@ -881,6 +954,32 @@ export class BrowserManager {
   /** 普通工作台 View 与网页 popup 共用同一套安全、导航和自动化监听。 */
   private installViewListeners(tabId: string, entry: ViewEntry): void {
     const wc = entry.view.webContents
+    const sendShortcutHelpInput = (phase: 'start' | 'cancel' | 'release'): void => {
+      const host = this.hostForEntry(entry)
+      if (
+        process.platform !== 'darwin' ||
+        this.views.get(tabId) !== entry ||
+        host?.activeViewId !== tabId ||
+        host.workspaceKey !== entry.workspaceKey
+      )
+        return
+      this.sendToOwner(entry, browserIpcEvents.shortcutHelpInput, {
+        phase,
+        tabId,
+        workspaceKey: entry.workspaceKey,
+        runtimeGeneration: entry.runtimeGeneration,
+      })
+    }
+    wc.on('blur', () => sendShortcutHelpInput('release'))
+    wc.on('input-event', (_event, input) => {
+      if (input.type !== 'mouseDown') return
+      sendShortcutHelpInput('cancel')
+      if (this.views.get(tabId) !== entry) return
+      entry.pagePointerSequence += 1
+      this.emitState(tabId)
+    })
+    wc.on('did-start-loading', () => this.setEntryLoading(tabId, entry, true))
+    wc.on('did-stop-loading', () => this.setEntryLoading(tabId, entry, false))
     // Pinch-out below 1 expands Chromium layout viewport independently of the visible pane.
     // Keep shrinking in Electron page zoom; visual zoom only magnifies, and is reset by main.
     void wc
@@ -907,6 +1006,16 @@ export class BrowserManager {
       else if (zoomDirection === 'out') this.zoomOut(tabId)
     })
     wc.on('before-input-event', (event, input) => {
+      const commandKey =
+        input.code === 'MetaLeft' || input.code === 'MetaRight' || input.key === 'Meta'
+      if (commandKey && input.type === 'keyUp') sendShortcutHelpInput('release')
+      else if (input.type === 'keyDown' && !input.isAutoRepeat && (input.meta || commandKey)) {
+        sendShortcutHelpInput(
+          commandKey && !input.isComposing && !input.control && !input.alt && !input.shift
+            ? 'start'
+            : 'cancel',
+        )
+      }
       const ownerHost = this.hostForEntry(entry)
       if (
         input.type !== 'keyDown' ||
@@ -987,6 +1096,12 @@ export class BrowserManager {
       }
 
       event.preventDefault()
+      request.credentialId = browserHttpAuthCredentialId(
+        entry.profileId,
+        request.origin,
+        authInfo.realm,
+      )
+      entry.httpAuthRequestId = request.requestId
       let settled = false
       const complete = (username?: string, password?: string): void => {
         if (settled) return
@@ -995,7 +1110,8 @@ export class BrowserManager {
         if (
           current !== entry ||
           current.runtimeGeneration !== request.runtimeGeneration ||
-          current.httpAuthNavigationOrigin !== request.origin
+          current.httpAuthNavigationOrigin !== request.origin ||
+          current.httpAuthRequestId !== request.requestId
         ) {
           callback()
           return
@@ -1037,12 +1153,13 @@ export class BrowserManager {
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       entry.httpAuthNavigationOrigin = resolveBrowserHttpAuthOrigin(url)
+      entry.httpAuthRequestId = undefined
       this.beginFitNavigation(tabId, entry)
     })
-    wc.on('did-navigate', (_event, url) => {
+    wc.on('did-navigate', (_event, url, httpResponseCode) => {
       const completedOrigin = resolveBrowserHttpAuthOrigin(url)
       entry.httpAuthNavigationOrigin = null
-      this.markHttpAuthAuthenticated(tabId, entry, completedOrigin)
+      this.markHttpAuthAuthenticated(tabId, entry, completedOrigin, httpResponseCode)
       this.onNavigate(tabId, url)
     })
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
@@ -1183,6 +1300,8 @@ export class BrowserManager {
       zoomMode: sourceEntry.zoomMode,
       manualZoom: sourceEntry.manualZoom,
       effectiveZoom: sourceEntry.effectiveZoom,
+      loading: sourceEntry.loading,
+      pagePointerSequence: 0,
       zoomRequestGeneration: 0,
       fitWidthMeasurement: null,
       httpAuthNavigationOrigin: null,
@@ -1310,6 +1429,13 @@ export class BrowserManager {
       requestAgentMount: (request) => {
         if (validate()) win.webContents.send(browserIpcEvents.contextAgentRequest, request)
       },
+      requestReadSelection:
+        entry.ownerWindowId === MAIN_BROWSER_HOST_ID && this.speechSelectionHandler
+          ? () => {
+              if (validate())
+                this.speechSelectionHandler?.(tabId, params.selectionText.slice(0, 120_001))
+            }
+          : undefined,
     })
   }
 
@@ -2082,6 +2208,12 @@ export class BrowserManager {
     })
   }
 
+  private setEntryLoading(tabId: string, entry: ViewEntry, loading: boolean): void {
+    if (this.views.get(tabId) !== entry || entry.loading === loading) return
+    entry.loading = loading
+    this.emitState(tabId)
+  }
+
   /** 获取指定视图状态 */
   getState(tabId: string): BrowserViewState | null {
     const entry = this.views.get(tabId)
@@ -2090,6 +2222,8 @@ export class BrowserManager {
       viewMode: entry.viewMode,
       zoomMode: entry.zoomMode,
       zoomFactor: entry.effectiveZoom,
+      loading: entry.loading,
+      pagePointerSequence: entry.pagePointerSequence,
     }
   }
 
@@ -2256,12 +2390,17 @@ export class BrowserManager {
    * 返回项目内可供未指定网站账号的 Agent 使用的普通浏览器。
    * 普通可保存草稿可以被复用；已登记账号只能由显式账号调用链选择。
    */
-  getViewIdForWorkspace(workspaceKey: string | null): string | null {
+  getViewIdForWorkspace(
+    workspaceKey: string | null,
+    options: BrowserAgentViewOptions = {},
+  ): string | null {
+    const isUsable = (entry: { accountId: string | null; profileId: string | null } | undefined) =>
+      entry?.accountId === null && !options.isExcludedProfile?.(entry.profileId)
     const activeTabId = this.getActiveViewIdForWorkspace(workspaceKey)
-    if (activeTabId && this.views.get(activeTabId)?.accountId === null) return activeTabId
+    if (activeTabId && isUsable(this.views.get(activeTabId))) return activeTabId
     return (
       [...this.views].find(
-        ([, entry]) => entry.workspaceKey === workspaceKey && entry.accountId === null,
+        ([, entry]) => entry.workspaceKey === workspaceKey && isUsable(entry),
       )?.[0] ?? null
     )
   }
@@ -2465,10 +2604,11 @@ export class BrowserManager {
   async waitForActiveViewForWorkspace(
     workspaceKey: string | null,
     timeoutMs = 2500,
+    options: BrowserAgentViewOptions = {},
   ): Promise<string | null> {
     const deadline = Date.now() + timeoutMs
     let lastRequestAt = 0
-    let tabId = this.getViewIdForWorkspace(workspaceKey)
+    let tabId = this.getViewIdForWorkspace(workspaceKey, options)
     const mainHost = this.hosts.get(MAIN_BROWSER_HOST_ID)
     if (!tabId && mainHost?.workspaceKey !== workspaceKey) return null
     while (!tabId && Date.now() < deadline) {
@@ -2476,11 +2616,12 @@ export class BrowserManager {
         this.win()?.webContents.send(browserIpcEvents.requestOpenTab, {
           initialUrl: DEFAULT_URL,
           workspaceKey,
+          ...(options.isExcludedProfile ? { ordinaryOnly: true } : {}),
         })
         lastRequestAt = Date.now()
       }
       await new Promise((resolve) => setTimeout(resolve, 50))
-      tabId = this.getViewIdForWorkspace(workspaceKey)
+      tabId = this.getViewIdForWorkspace(workspaceKey, options)
     }
     return tabId
   }
@@ -2788,13 +2929,16 @@ export class BrowserManager {
     tabId: string,
     entry: ViewEntry,
     completedOrigin: string | null,
+    httpResponseCode: number,
   ): void {
     const diagnostic = this.lastHttpAuthByTab.get(tabId)
     if (
       !diagnostic ||
       diagnostic.outcome !== 'submitted' ||
       diagnostic.runtimeGeneration !== entry.runtimeGeneration ||
-      diagnostic.origin !== completedOrigin
+      diagnostic.origin !== completedOrigin ||
+      !entry.httpAuthRequestId ||
+      !(httpResponseCode >= 200 && httpResponseCode < 400)
     ) {
       return
     }

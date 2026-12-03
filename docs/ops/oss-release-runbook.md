@@ -145,6 +145,28 @@ pnpm verify:update-manifest -- \
   --tag vX.Y.Z
 ```
 
+## 存储与保留策略
+
+- Actions 上传的发布中转安装包和 smoke 失败日志均设置 `retention-days: 14`。
+  该设置只影响新上传的 artifact，不缩短仓库级 CI 检查、工作流运行记录或日志的保留期。
+- 清理既有发布中转副本时，只删除创建时间超过 14 天、对应发布工作流成功，且公开正式
+  Release 的构建记录能确认来自同一工作流运行的 artifact；无法核实或失败的副本保留。
+  清理 artifact 不删除工作流运行记录。
+- 正式 Release 按发布时间保留最近 90 天内的版本及最近 10 个版本，两者取并集；最新正式
+  Release 始终保留。仅当两项保留条件都不满足时，才清理 Release 及其对应的版本 Tag。
+  草稿、预发布版本和没有对应正式 Release 的 Tag 不纳入这项清理。
+- 删除过期正式版本会使其安装包下载链接失效。源码提交历史保持不变；保留版本的 Tag
+  不移动，删除过的版本号不复用。
+- `release-retention.yml` 在 GitHub 云端每天北京时间 04:17 执行上述 Release/Tag 清理，
+  不依赖本机在线。GitHub 调度可能延迟；公开仓库连续 60 天无活动时，定时工作流可能被平台
+  停用，维护者需在 Actions 中重新启用。手动运行默认只预览，勾选 `apply` 才执行删除。
+- 清理会完整分页读取 Release，以 `published_at` 计算 90 天和最新 10 个版本；删除前重新
+  核对保留集合、最新正式 Release 和 Tag SHA，并确认对应源码提交仍可从 `main` 到达。
+  不修改分支或源码提交，也不扫描删除孤立 Tag。
+- 每次先删除对应 Tag，再删除 Release；Release 删除失败时尝试恢复完全相同的 Tag 引用。
+  权限、数据、Tag 指向异常或恢复失败会使工作流失败，维护者据报告处理，不绕过保护规则。
+  已完成的删除不会回滚。Actions Summary 和保留 14 天的 JSON artifact 记录每项结果。
+
 ## 发布后测试
 
 在干净 Apple Silicon Mac 上：
@@ -220,3 +242,28 @@ pnpm release -- --dispatch-only vX.Y.Z
 - 工作流已自动创建公开稳定 Release，公开 API 可见版本与四项资产。
 - 发布后的 Apple Silicon 安装与应用内更新反馈已记录；它们不阻塞公开，但发现问题必须发
   更高版本修复。
+
+## Apple 票据网络中断的有界恢复
+
+2026-11-07 补齐：v0.1.130 曾在 App 和 DMG 的票据阶段遇到 Apple CloudKit
+`NSURLErrorDomain Code=-1005`，即使公证已 Accepted，也会以 staple 错误 68 失败。
+Release runner 现在通过 `release-tools/scripts/release/bin/xcrun` 调用窄范围适配器；
+所有非 `stapler staple/validate` 命令直接委托绝对路径 `/usr/bin/xcrun`。
+
+仅当这两个票据命令同时返回 68 且输出明确包含 -1005 网络中断证据时，才按
+10、30、60 秒退避，最多执行四次；每次票据调用限时 45 秒。超时、未知票据、
+拒绝、签名错误或其他退出码立即失败，不以错误 68 单独推断可重试。
+四次仍失败则保留非零退出码并阻止公开，不重新签名或重复提交公证来掩盖失败。
+
+该适配器只进入隔离的正式发布 runner，不打进 App，也不在用户设备使用。
+App 的 electron-builder 内部 staple、DMG staple/validate 和最终校验均经过同一入口，
+Developer ID、公证提交、Gatekeeper、身份、Manifest 与资产校验全部保留。
+行为回归通过 `pnpm verify:release` 覆盖；最终有效性以真实正式工作流和公开资产为准，
+测试通过不能提前声明已发布。
+
+提交前的隔离工作树完整 `pnpm verify` 通过：69 项发布回归、427 个测试文件、
+3,631 项测试通过、10 项跳过；类型、Lint、格式、构建和工作流 YAML 解析通过。
+这些是工程验证结果；Apple 实际票据服务仍可能持续不可用，重试耗尽时继续阻止发布。
+
+适配器以 Git `100755` 可执行模式入库，runner 的启用步骤不改变工具检出内容。
+补齐该断言后的 70 项发布回归通过；此前等待中的 CI 已主动取消，未创建新版本 Tag。

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
+import { showWorkspaceHome } from '../features/workspace-open/workspace-home-navigation'
 import {
   useAgentStore,
   useBrowserStore,
@@ -24,6 +26,7 @@ import {
   reconcileTerminalRuntimeStatuses,
 } from '../utils/workspace-runtime'
 import { runOpenProjectsBootstrapOnce } from '../stores/open-projects-store'
+import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { restoreCclinkConnectionForOpenProjects } from '../features/cclink-remote/cclink-connection-policy'
 import { recoverPendingFileRelocations } from '../features/file-relocation/file-relocation-transition'
 import { createWorkspaceLayoutRestore } from '../stores/ui-store'
@@ -36,6 +39,8 @@ let workspaceBootstrapPromise: Promise<WorkspaceBootstrapResult> | null = null
 export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
   return {
     getSettings: () => window.cclinkStudio.settings.getAll().catch(() => null),
+    ensureDefaultWorkspace: () => window.cclinkStudio.workspaceState.ensureDefaultWorkspace(),
+    reportWorkspaceError: (error) => useFsStore.setState({ error }),
     resolveWorkspacePath: async (workspacePath) => {
       const result = await window.cclinkStudio.workspaceState.resolveLocalWorkspace(workspacePath)
       return result.valid ? result.workspacePath : null
@@ -48,7 +53,9 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
     hydrateLayout: (value) => useUIStore.getState().hydrateFromWorkspaceState(value),
     createLayoutRestore: createWorkspaceLayoutRestore,
     hydrateBrowserTabs: (value) => useBrowserStore.getState().hydrateFromWorkspaceState(value),
-    hydrateTabs: (value) => useTabStore.getState().hydrateFromWorkspaceState(value),
+    hydrateTabs: (value, workspaceRef) =>
+      useTabStore.getState().hydrateFromWorkspaceState(value, { workspaceRef }),
+    hydrateRecentlyClosedTabs,
     hydrateEditorDrafts: (value) => useEditorStore.getState().hydrateFromWorkspaceState(value),
     hydrateFileTree: (value) => useFsStore.getState().hydrateFromWorkspaceState(value),
     hydrateAgentConversations: (value, options) =>
@@ -92,7 +99,34 @@ export function useWorkspaceBootstrap(): boolean {
     let cancelled = false
 
     async function bootstrap(): Promise<void> {
+      // Initialize role bindings independently of the last active workspace.
+      await window.cclinkStudio.workspaceState
+        .ensurePersonalSpace()
+        .then((spaces) => {
+          useFixedSpacesStore.setState({ spaces })
+        })
+        .catch((error) => {
+          console.warn('[FixedSpaces] 个人空间暂不可用，保留其他入口', error)
+        })
       const result = await runWorkspaceBootstrapOnce()
+      // A new user with nothing to restore starts at first use; nothing exists until confirmed.
+      // So does an install whose old My Space binding pointed at another project's folder.
+      const fixedState = useFixedSpacesStore.getState()
+      if (
+        fixedState.spaces &&
+        !fixedState.spaces.personal &&
+        (!result.workspacePath || fixedState.spaces.importSuggestion)
+      )
+        useFixedSpacesStore.setState({ firstUse: true })
+      if (
+        result.canPersistRuntime &&
+        result.workspacePath === useFixedSpacesStore.getState().spaces?.personal?.workspacePath &&
+        useTabStore
+          .getState()
+          .tabs.every((tab) => tab.type === 'workspace-home' && !tab.settingsSection)
+      ) {
+        showWorkspaceHome({ kind: 'local', path: result.workspacePath! }, 'system')
+      }
       if (result.workspacePath) {
         await recoverPendingFileRelocations(result.workspacePath, () =>
           useFsStore.getState().refreshWorkspace(),

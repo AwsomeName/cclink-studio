@@ -63,6 +63,9 @@ async function main() {
     await updateButton.waitFor({ state: 'visible', timeout: 10_000 })
     const label = await updateButton.innerText()
     assert(label.includes('更新已下载'), `expected restored update status, received: ${label}`)
+    await page.addLocatorHandler(page.getByRole('dialog', { name: '设置我的空间' }), async () => {
+      await page.getByRole('button', { name: '关闭首次使用' }).click()
+    })
     await updateButton.click()
     await page
       .getByText('更新已下载并通过校验', { exact: true })
@@ -80,6 +83,24 @@ async function main() {
       `renderer reload lost update state: ${restoredAfterReload}`,
     )
     console.log('PASS update cache restores into the real Studio UI - readyToInstall')
+
+    // Exercise the signed-build shortcut in the renderer. The development main process
+    // has no installer, so its real readiness check must stop the request.
+    await page.evaluate(async () => {
+      const { useUpdateStore } = await import('/src/stores/update-store.ts')
+      const { snapshot, setSnapshot } = useUpdateStore.getState()
+      if (snapshot.canInstallAutomatically) throw new Error('Expected a manual-only test build')
+      setSnapshot({ ...snapshot, canInstallAutomatically: true })
+    })
+    await page.getByRole('button', { name: '查看更新详情', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'CCLink Studio 更新' })
+    await panel.getByRole('button', { name: '稍后安装', exact: true }).click()
+    await page
+      .locator('.status-bar')
+      .getByRole('button', { name: '安装并重启', exact: true })
+      .click()
+    await panel.getByText('自动安装不可用', { exact: false }).waitFor({ state: 'visible' })
+    console.log('PASS one status-bar click runs the main-process installation check')
   } finally {
     await browser.close()
     runRestart('stop')

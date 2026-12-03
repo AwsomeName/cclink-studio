@@ -1,6 +1,6 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-10-15。
+> 当前事实源。最后更新：2026-11-17。
 
 ## 先读这些
 
@@ -16,6 +16,7 @@
 - `docs/decisions/`：架构原则例外和重大取舍的 ADR。
 - `docs/development.md`：当前开发事实源。
 - `docs/project-memo.md`：尚未进入正式方案或计划的候选想法备忘录，不作为当前实现事实源。
+- `docs/research/geo-studio-2026-11-05/README.md`：桌面 Studio GEO 方向的源码/验收核对、国内平台技术调研与最小实验提案；附问题集和公开入口核查，尚未批准架构、开发或对外发布，不代表 GEO 效果已验证。
 - `docs/features/ai-chip-workbench.md`：独立 AI 芯片产品域的当前设计事实源；定义首版忆阻器模拟闭环、对象模型、核心页面、HTS 导入、AI 边界与阶段路线，尚未实现。
 - `docs/architecture/ai-chip-workbench.md`：芯片工程目录、状态所有者、固定 EDA 适配器、运行证据、IPC、生命周期与失败降级架构，尚未实现。
 - `docs/design/ai-chip-workbench/pages.html`：聚焦规格、设计、真实运行、波形比较和实现阶段门的六页效果示意；全部项目、工具状态和波形均为示意。
@@ -32,29 +33,51 @@
 - `docs/features/desktop-release-and-updates.md`：桌面发布、自动检查、受控下载、确认安装和 U0-U5 开发计划。
 - `docs/features/desktop-update-development-plan.md`：桌面更新 U0-U5 的任务编号、代码落点、工作量、失败矩阵、真人验收和退出证据。
 - `docs/features/runtime-components-and-capability-plugins.md`：已交付的固定 Runtime 管理、已暂停的
-  双版本更新/能力插件边界，以及尚未关闭的 RuntimeComponentManager 启动降级缺口。
+  双版本更新/能力插件边界，以及当前启动降级、同 owner 重试与单向模块依赖。
 - `docs/features/npm-updatable-capability-inventory.md`：当前 npm 只用于固定 Runtime 下载的事实清单、暂停项与必须走完整 App 更新的边界。
 - `docs/features/eyewear-step-ai-editing.md`：眼镜 STEP 外壳 AI 加宽/加长的最小闭环；复用 Claude Code、现有查看器与 FreeCAD，只新增计划与修改两个工具、结果回显和基本核验。
+- `docs/features/work-modes-development-plan.md`：三种工作模式开发计划；W0 任务文件底座、W1 写作短工作闭环，其后板子检查、文章发布、零件修改、AI 视频生成与长期任务。
+- `docs/features/work-modes.md`：三种工作模式（短工作、长任务、长期任务）与任务文件 `.work.md` / `.longterm.md` 的整体方案；侧栏、主栏上下分区与四项待定已确认，字段细节与步骤定义待确认，未实现。
+- `docs/features/work-tab.md`：工作 Tab 整体方案；工作件 + 专用界面 + 绑定的 Agent，模式登记表、管家与进度、`工作.json` 目录约束、会话绑定和统一入口；ADR 0034，尚未实现。
+- `docs/features/part-design-tab.md`：零件设计 Tab 产品定稿；一个目录即一件零件，Tab 负责显示文件、提供界面并连接 Agent，第一版只做零件的外形与结构阶段，尚未实现。
+- `docs/features/part-design-tab-development-plan.md`：零件设计 Tab 第一版开发计划；按认出版本、接着改、出结构和入口三个纵向切片推进，尚未开工。
 - `docs/features/eyewear-step-ai-editing-development-plan.md`：收缩后的眼镜 STEP AI 修改 P0、E0、M1 最小开发计划；其余能力全部后移且不排期。
 - `docs/design/eyewear-step-ai-editing/pages.html`：收缩后的 STEP 查看、参数快照确认和新版结果自动打开三页效果示意；示例数据不代表当前实现状态。
 - `docs/features/company-accounts-product-design.md`：公司账目首版产品事实源，定义一个月份的导入、核对、汇总、导出和备份闭环。
 - `docs/features/company-workspace-product-design.md`：用户已确认的公司经营首版基线；第一批公司组织与原记录下钻已实现，AI 经营闭环尚待后续批次。
+- `docs/features/personal-company-spaces-product-design.md`：已确认“我的空间 / 我的公司”双固定入口方向；定义顶栏与侧栏、默认落点、旧公司原位关联及混合资料兼容；源码及真实 Electron 自动验收已落地，未发布。
+- `docs/features/personal-company-spaces-development-plan.md`：双固定入口 P1–P3 实施顺序、唯一状态所有者、兼容提交、中断回退及未执行验收边界。
+- `docs/testing/personal-company-spaces.md`：双固定入口、旧公司接回、侧栏与真实浏览器验收证据及真人操作路径。
+- `docs/design/personal-company-spaces/preview.html`：个人、公司、专项目录、旧公司接回、首次启用及路径恢复六种可交互效果图；全部内容为示意。
 - `docs/features/company-workspace-development-plan.md`：公司工作空间的状态所有权、存储、IPC、AI 工作绑定、财务与发布复用，以及当前实现状态与四批验收方案。
 - `docs/testing/company-workspace-first-loop.md`：第一批真人操作步骤、真实 Electron 自动化证据及残余验收项。
 - `docs/design/company-workspace/preview.html`：公司工作空间两种布局与可点击业务路径；全部交易、任务和发布结果均为演示。
 - `docs/features/company-accounts-development-plan.md`：公司账目最小开发计划与真实业务退出条件。
 - `docs/testing/company-accounts-v1-acceptance.md`：公司账目代表性桌面样本、自动门禁和仍待真实资料关闭的业务验收。
 - `docs/features/robotics-remote-simulation-workbench.md`：通过 frp 连接远程 Ubuntu Robot Runner，在 Studio 启动仿真、推理和训练并查看画面、日志与运行证据的低优先级讨论稿，尚未实现。
+- `docs/features/remote-mac-workspace-discussion.md`：美国 Mac 的真实桌面内嵌、Claude 浏览器登录、现有 chatcc-agent 验证与简化网络接入讨论；记录 Tailscale 复杂度反馈，网络方案未定，尚未实机验收。
 - `docs/features/component-management-settings.md`：组件管理配置页、首次安装自动打开、清单字段、状态所有权和页面验收标准。
 - `docs/features/runtime-components-and-capability-plugins-development-plan.md`：已暂停的参考计划；只有重启门禁成立并提交新 ADR 后才可恢复。
 - `docs/ops/stabilization-s0-acceptance.md`：S0 自动化证据和必须真人执行的核心流程验收记录。
 - `docs/official-integration-contract.md`：已降级为兼容缝的 official integration 契约及当前边界。
 - `docs/ops/cclink-dev-official-integration-handoff.md`：已被 ADR 0009 取代的旧 overlay 交接说明。
 - `docs/features/workspace-system.md`：当前 Studio 统一的本地与远程工作空间模型。
-- `docs/features/workspace-layout-development-plan.md`：尚未实现的工作空间级三栏布局记忆方案；
-  复用 WorkspaceState 与统一切换事务，覆盖缺失快照、竞态和 Browser 原生 View 回归。
+- `docs/features/default-workspace-data-design.md`：第一批已实现的默认工作空间入口及业务资料归属设计，定义公司、账目、运营、账号和任务的目录及本机边界。
+- `docs/features/default-workspace-data-development-plan.md`：默认入口、旧事务目录化、备份移动与副本恢复的三批施工计划，以及迁移提交点、中断恢复和版本回退规则。
+- `docs/testing/default-workspace-data-acceptance.md`：上述三批的真人操作、迁移故障和权限矩阵；第一批自动验收已通过，真人签收及后续批次待执行，发布步骤与实际提交分别验收。
+- `docs/testing/default-workspace-first-batch.md`：默认入口、公司、账目、运营稿与定时任务的实际实现、真实模型运行、保存切换重启、旧数据保护证据及待真人签收步骤。
+- `docs/features/workspace-layout-development-plan.md`：已实现的工作空间级三栏布局记忆；复用 WorkspaceState
+  与现有切换守卫。2026-10-16 用户初步确认本地可用并要求收尾，未扩张为跨域事务重构。
+- `docs/testing/workspace-layout-memory.md`：布局工程门禁、真实 Electron 回归与用户收尾反馈；本地逐项
+  结果未完整补录，真实在线远程及事故页专项复验仍待完成。
+- `docs/testing/remote-session-controls.md`：远程会话列表紧凑排版、真实停止、确认删除及失败保留的验收边界。
 - `docs/features/recent-session-switcher.md`：本地/远程工作空间统一最近会话切换器、唯一新建入口、标题策略和验收边界。
 - `docs/features/unified-agent-panel.md`：本地/远程 Agent Panel 统一方案；UAP-1 必须原子切换为单一 Panel/Composer 并删除远程重复 UI，不以独立 IME 补丁代替统一；UAP-2 再按契约强化远程事务生命周期。
+- `docs/features/agent-follow-up-actions.md`：Agent 后续消息产品规则与实现边界；本地 Claude Code 已支持入队、补充当前任务和停止后执行。
+- `docs/testing/agent-follow-up-actions.md`：本地真实 Runtime 的补充与停止后执行证据、复验动作及未覆盖范围。
+- `docs/design/agent-follow-up-actions/README.md`：对应交互效果图、浅深色及停止/切换/远程能力边界截图，均为设计示意。
+- `docs/features/local-tts.md`：Kokoro 本地朗读、MD/网页统一底栏入口、消息朗读与 Git 右侧播放器；0.1.149 修复原生引擎漏打包，2026-11-18 用户反馈当前使用可接受。
+- `docs/testing/local-tts.md`：模型实测、应用及安装包验收证据、复验步骤，以及本地朗读会话的实现、自查、故障修复与收口记录。
 - `docs/features/context-action-system.md`：已实现的统一右键、命令与上下文操作系统。
 - `docs/features/configurable-keybinding-system.md`：已实现的统一可配置快捷键系统事实源，定义命令事实源、作用域路由、设置页录制与冲突处理、Browser `WebContentsView` 适配和验收门禁。
 - `docs/features/detachable-workbench-tabs.md`：方案、P0a/P0b 与 ADR 0017 已通过；Browser-only M1
@@ -93,7 +116,8 @@
 - `docs/features/activity-bar-text-navigation-product-design.md`：2026-10-15 用户选定的文字横排导航目标；固定完整名称、稳定入口、状态区分、小窗口宽度取舍及 U1–U8 验收；源码已实现，真实 Electron 自动化通过，真人签收待执行。
 - `docs/features/activity-bar-text-navigation-development-plan.md`：已实施的最小导航方案；包含入口定向修复、完整手势提交、有效栏宽和精简计数夹具；验证见文字横排验收记录。
 - `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、全局单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
-- `docs/features/ai-employees.md`：已确认但暂停的 AI 员工领域边界；角色与员工分离、产品组合、单一 Studio 交付，当前商业范围仅保留 CCLink 托管远程功能。
+- [Owner 0.1（暂定名）](features/ai-employees.md)：一位 Owner 只负责一件事务，按需管理多个执行会话，不管理其他 Owner；开发版可从右侧对话约定调研范围、委派 A 查公开仓库并交付附出处的简报。
+- [Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
 - `docs/features/agent-profiles.md`：v0.1.14 旧角色方案的兼容与迁移说明。
 - `docs/features/ai-web-affairs-agent.md`：AI 网页事务代理人产品事实源；网站与账号按 ADR 0014
   全局管理，事务继续属于项目，Agent 账号执行按 ADR 0016 使用明确任务、显式账号和人工接管。

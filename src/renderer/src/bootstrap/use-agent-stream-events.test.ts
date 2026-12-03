@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { useAgentStore } from '../stores/agent-store'
+import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../stores/agent-store'
 import { useUIStore } from '../stores/ui-store'
 import {
   applyAgentCompleteToStore,
@@ -14,6 +14,58 @@ beforeEach(() => {
 })
 
 describe('applyAgentStreamEventToStore', () => {
+  it('projects the actual Agent chosen by main only for the matching active run', () => {
+    const id = useAgentStore.getState().activeConversationId
+    useAgentStore.getState().setSessionId('old-product-session', id)
+    const runId = useAgentStore.getState().beginRun(id)
+    const event = {
+      type: 'system',
+      subtype: 'runtime-selected',
+      conversationId: id,
+      runId,
+      runtimeBinding: { kind: 'claude-code' as const },
+    }
+    applyAgentStreamEventToStore(event)
+    expect(useAgentStore.getState().conversations[id].sessionId).toBeNull()
+    expect(useAgentStore.getState().conversations[id].runtimeBinding).toEqual({
+      kind: 'claude-code',
+    })
+    applyAgentStreamEventToStore({ ...event, runId: 'stale', runtimeBinding: { kind: 'codex' } })
+    expect(useAgentStore.getState().conversations[id].runtimeBinding).toEqual({
+      kind: 'claude-code',
+    })
+  })
+  it('reconciles a late supplement receipt only for its original Run and never downgrades it', () => {
+    const id = useAgentStore.getState().activeConversationId
+    const runId = useAgentStore.getState().beginRun(id)
+    const messageId = useAgentStore.getState().beginSupplement('correction', id, runId)!
+    useAgentStore
+      .getState()
+      .finishSupplement(messageId, { status: 'unknown', error: 'timeout' }, id)
+    useAgentStore.getState().setInput('later draft', id)
+    const receipt = {
+      type: 'system',
+      subtype: 'supplement_received',
+      conversationId: id,
+      runId,
+      supplementMessageId: messageId,
+    }
+    applyAgentStreamEventToStore({ ...receipt, runId: 'stale' })
+    expect(useAgentStore.getState().conversations[id].messages.at(-1)?.supplement?.status).toBe(
+      'unknown',
+    )
+    applyAgentStreamEventToStore(receipt)
+    useAgentStore
+      .getState()
+      .finishSupplement(messageId, { status: 'unknown', error: 'late IPC response' }, id)
+    expect(useAgentStore.getState().conversations[id].messages.at(-1)?.supplement).toEqual({
+      runId,
+      status: 'received',
+      error: undefined,
+    })
+    expect(useAgentStore.getState().conversations[id].input).toBe('later draft')
+  })
+
   it('adopts a main-owned run before accepting its Agent stream', () => {
     const conversationId = useAgentStore.getState().createConversation({
       id: 'article-publishing-affair-1',
@@ -58,6 +110,37 @@ describe('applyAgentStreamEventToStore', () => {
       runStatus: 'running',
     })
     expect(conversation.messages.at(-1)?.rawText).toBe('正在上传并核验正文图片')
+  })
+
+  it('a delayed running event cannot reverse cancellation or reopen a finished run after hydration', () => {
+    const store = useAgentStore.getState()
+    const conversationId = store.activeConversationId
+    const running = {
+      conversationId,
+      workspaceKey: null,
+      runId: 'first',
+      startedAt: 100,
+      updatedAt: 100,
+      completedAt: null,
+      status: 'running' as const,
+    }
+    applyAgentRunStatusToStore(running)
+    applyAgentRunStatusToStore({ ...running, status: 'cancelling' })
+    applyAgentRunStatusToStore(running)
+    expect(useAgentStore.getState().conversations[conversationId].runStatus).toBe('cancelling')
+    applyAgentRunStatusToStore({
+      ...running,
+      status: 'cancelled',
+      completedAt: 102,
+      updatedAt: 102,
+    })
+    const snapshot = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), null)
+    store.hydrateFromWorkspaceState(snapshot)
+    applyAgentRunStatusToStore(running)
+    expect(useAgentStore.getState().conversations[conversationId].runStatus).toBe('cancelled')
+    applyAgentRunStatusToStore({ ...running, runId: 'second', startedAt: 103, updatedAt: 103 })
+    applyAgentRunStatusToStore(running)
+    expect(useAgentStore.getState().conversations[conversationId].activeRunId).toBe('second')
   })
 
   it('does not adopt a main-owned run from another workspace', () => {
@@ -211,7 +294,70 @@ describe('applyAgentStreamEventToStore', () => {
     expect(useUIStore.getState().agentPanelMode).toBe('hidden')
     expect(conversation.backendState).toBe('error')
     expect(lastMessage.role).toBe('system')
-    expect(lastMessage.rawText).toBe('连接错误: network down')
+    expect(lastMessage.rawText).toBe('Agent 运行失败: network down')
+  })
+
+  it.each(['message', 'compact'] as const)(
+    'shows the classified %s compaction failure without clearing the old session',
+    (operation) => {
+      const conversationId = useAgentStore.getState().activeConversationId
+      const store = useAgentStore.getState()
+      store.setSessionId('preserved-session', conversationId)
+      const runId =
+        operation === 'compact'
+          ? store.beginContextCompaction(conversationId)
+          : store.beginRun(conversationId)
+      applyAgentErrorToStore({
+        conversationId,
+        runId,
+        operation,
+        code: 'context_compaction_content_rejected',
+        message: 'Prompt is too long · automatic compaction failed: API Error: [1301]',
+      })
+      const conversation = useAgentStore.getState().conversations[conversationId]
+      expect(conversation.contextCompaction).toMatchObject({
+        status: 'failed',
+        trigger: operation === 'compact' ? 'manual' : 'auto',
+        errorCode: 'context_compaction_content_rejected',
+        error: expect.stringContaining('[1301]'),
+      })
+      expect(conversation.sessionId).toBe('preserved-session')
+      expect(conversation.activeRunId).toBeNull()
+      expect(conversation.messages.at(-1)?.rawText).toContain('上下文压缩失败: 模型服务以内容安全')
+      expect(conversation.messages.at(-1)?.rawText).not.toContain('连接错误')
+    },
+  )
+
+  it('ignores a late compaction failure after a new run has started', () => {
+    const conversationId = useAgentStore.getState().activeConversationId
+    const runId = useAgentStore.getState().beginRun(conversationId)
+    const newerRunId = useAgentStore.getState().beginRun(conversationId)
+    applyAgentErrorToStore({
+      conversationId,
+      runId,
+      code: 'context_compaction_failed',
+      message: 'late failure',
+    })
+    const conversation = useAgentStore.getState().conversations[conversationId]
+    expect(conversation.activeRunId).toBe(newerRunId)
+    expect(conversation.contextCompaction.status).toBe('idle')
+    expect(conversation.messages.at(-1)?.rawText).not.toContain('late failure')
+  })
+
+  it('records a background compaction cause only in its own conversation', () => {
+    const store = useAgentStore.getState()
+    const backgroundId = store.createConversation({ activate: false })
+    const runId = store.beginRun(backgroundId)
+    applyAgentErrorToStore({
+      conversationId: backgroundId,
+      runId,
+      code: 'context_compaction_network_unavailable',
+      message: 'fetch failed',
+    })
+    expect(useAgentStore.getState().contextCompaction.status).toBe('idle')
+    expect(useAgentStore.getState().conversations[backgroundId].contextCompaction.errorCode).toBe(
+      'context_compaction_network_unavailable',
+    )
   })
 
   it('把浏览器人工接管显示为任务暂停，而不是连接错误', () => {

@@ -1,3 +1,10 @@
+import type {
+  CreateWorkspace,
+  SaveWorkspaceSettings,
+  WorkspaceSettingsSnapshot,
+} from '../workspace-settings'
+import type { DiaryDocument, DiaryDocumentInput } from '../personal-diary-source'
+import type { DiaryChangeReport, DiaryUndoResult } from '../diary-change-report'
 import type { WorkspaceConversationSnapshotSummary } from '../workspace-conversation-diagnostics'
 import { defineIpcCall } from './contract'
 import { installImpactSchema, type UpdateInstallImpact } from '../update/update-contract'
@@ -179,9 +186,86 @@ export interface ActiveLocalWorkspaceResult {
   error?: string
 }
 
+export type WorkspaceActivationIntent = 'selection' | 'restore' | 'remote'
+
+export interface DefaultWorkspaceResult {
+  success: boolean
+  workspacePath: string | null
+  error?: string
+  errorCode?: 'DEFAULT_WORKSPACE_UNAVAILABLE'
+}
+
+export interface FixedSpaceRef {
+  diaryRootConfirmed?: boolean
+  /** Legacy company bindings require their original database; explicit project shortcuts may not. */
+  requireCompanyData?: boolean
+  workspacePath: string
+  projectId: string
+}
+/** Read-only review of a history folder before its files are copied into My Space. */
+export interface DiaryImportPreview {
+  sourcePath: string
+  diaryCount: number
+  latestFile: string | null
+  fileCount: number
+  /** Files My Space already has under the same name; they are kept, not overwritten. */
+  skipCount: number
+  skipped: string[]
+}
+export interface DiaryImportResult {
+  copied: number
+  skipped: number
+}
+
+export interface FixedSpaces {
+  version: 1
+  personal: FixedSpaceRef | null
+  company: FixedSpaceRef | null
+  legacyDefaultPath: string
+  /** Folder an older version had bound as My Space: offered as an import source only. */
+  importSuggestion?: string
+}
+export interface CompanySpaceCandidate {
+  workspacePath: string
+  projectId: string | null
+  state: 'company' | 'empty' | 'unavailable'
+  name?: string
+  enabled?: boolean
+  relatedData?: 'ledger' | 'manuscripts'
+  error?: string
+}
+export interface ConnectCompanySpaceInput {
+  /** Omitted only when explicitly creating a new company in the managed root. */
+  workspacePath?: string
+  initializeName?: string
+  shortcutOnly?: boolean
+}
+
 export interface WorkspaceStateApiContract {
+  getSettings: (workspacePath: string) => Promise<WorkspaceSettingsSnapshot>
+  saveSettings: (input: SaveWorkspaceSettings) => Promise<WorkspaceSettingsSnapshot>
+  createWorkspace: (input: CreateWorkspace) => Promise<WorkspaceSettingsSnapshot>
+  diaryDocument: (input: DiaryDocumentInput) => Promise<DiaryDocument>
+  verifyLocalIdentity: (path: string, projectId: string) => Promise<void>
+  getFixedSpaces: () => Promise<FixedSpaces>
+  inspectDiaryImport: (path: string) => Promise<DiaryImportPreview>
+  importDiaryHistory: (preview: DiaryImportPreview) => Promise<DiaryImportResult>
+  describeDefaultPersonalSpace: () => Promise<{ path: string; exists: boolean }>
+  listDiaryChanges: (workspacePath: string) => Promise<DiaryChangeReport[]>
+  undoDiaryChange: (reportId: string) => Promise<DiaryUndoResult>
+  initializePersonalSpace: () => Promise<FixedSpaces>
+  ensurePersonalSpace: () => Promise<FixedSpaces>
+  listCompanySpaces: () => Promise<CompanySpaceCandidate[]>
+  inspectCompanySpace: (workspacePath: string) => Promise<CompanySpaceCandidate>
+  connectCompanySpace: (input: ConnectCompanySpaceInput) => Promise<FixedSpaces>
+  resolveFixedSpace: (role: 'personal' | 'company') => Promise<DefaultWorkspaceResult>
+  getDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
+  ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   resolveLocalWorkspace: (workspacePath: string) => Promise<WorkspaceStateResolveResult>
-  setActiveLocalWorkspace: (workspacePath: string | null) => Promise<ActiveLocalWorkspaceResult>
+  setActiveLocalWorkspace: (
+    workspacePath: string | null,
+    intent?: WorkspaceActivationIntent,
+  ) => Promise<ActiveLocalWorkspaceResult>
   get: (workspaceKey?: string | null, ownerKey?: string | null) => Promise<WorkspaceStateSnapshot>
   setSection: (
     workspaceKey: string | null | undefined,
@@ -201,11 +285,50 @@ export interface WorkspaceStateApiContract {
 }
 
 export const workspaceStateIpc = {
+  getSettings: defineIpcCall<[string], WorkspaceSettingsSnapshot>('workspaceState:getSettings'),
+  saveSettings: defineIpcCall<[SaveWorkspaceSettings], WorkspaceSettingsSnapshot>(
+    'workspaceState:saveSettings',
+  ),
+  createWorkspace: defineIpcCall<[CreateWorkspace], WorkspaceSettingsSnapshot>(
+    'workspaceState:createWorkspace',
+  ),
+  diaryDocument: defineIpcCall<[DiaryDocumentInput], DiaryDocument>('workspaceState:diaryDocument'),
+  verifyLocalIdentity: defineIpcCall<[string, string], void>('workspaceState:verifyLocalIdentity'),
+  getFixedSpaces: defineIpcCall<[], FixedSpaces>('workspaceState:getFixedSpaces'),
+  inspectDiaryImport: defineIpcCall<[string], DiaryImportPreview>(
+    'workspaceState:inspectDiaryImport',
+  ),
+  importDiaryHistory: defineIpcCall<[DiaryImportPreview], DiaryImportResult>(
+    'workspaceState:importDiaryHistory',
+  ),
+  describeDefaultPersonalSpace: defineIpcCall<[], { path: string; exists: boolean }>(
+    'workspaceState:describeDefaultPersonalSpace',
+  ),
+  listDiaryChanges: defineIpcCall<[string], DiaryChangeReport[]>('workspaceState:listDiaryChanges'),
+  undoDiaryChange: defineIpcCall<[string], DiaryUndoResult>('workspaceState:undoDiaryChange'),
+  initializePersonalSpace: defineIpcCall<[], FixedSpaces>('workspaceState:initializePersonalSpace'),
+  ensurePersonalSpace: defineIpcCall<[], FixedSpaces>('workspaceState:ensurePersonalSpace'),
+  listCompanySpaces: defineIpcCall<[], CompanySpaceCandidate[]>('workspaceState:listCompanySpaces'),
+  inspectCompanySpace: defineIpcCall<[workspacePath: string], CompanySpaceCandidate>(
+    'workspaceState:inspectCompanySpace',
+  ),
+  connectCompanySpace: defineIpcCall<[input: ConnectCompanySpaceInput], FixedSpaces>(
+    'workspaceState:connectCompanySpace',
+  ),
+  resolveFixedSpace: defineIpcCall<[role: 'personal' | 'company'], DefaultWorkspaceResult>(
+    'workspaceState:resolveFixedSpace',
+  ),
+  getDefaultWorkspace: defineIpcCall<[], DefaultWorkspaceResult>(
+    'workspaceState:getDefaultWorkspace',
+  ),
+  ensureDefaultWorkspace: defineIpcCall<[], DefaultWorkspaceResult>(
+    'workspaceState:ensureDefaultWorkspace',
+  ),
   resolveLocalWorkspace: defineIpcCall<[workspacePath: string], WorkspaceStateResolveResult>(
     'workspaceState:resolveLocalWorkspace',
   ),
   setActiveLocalWorkspace: defineIpcCall<
-    [workspacePath: string | null],
+    [workspacePath: string | null, intent: WorkspaceActivationIntent | undefined],
     ActiveLocalWorkspaceResult
   >('workspaceState:setActiveLocalWorkspace'),
   get: defineIpcCall<

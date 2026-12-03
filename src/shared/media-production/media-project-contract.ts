@@ -2,6 +2,7 @@ import { bindIpcParser, defineIpcCall, ipcArgs } from '../ipc/contract'
 import { generateNarrationInputSchema, type GenerateNarrationInput } from './narration-script'
 import {
   parseCreateMediaProjectInput,
+  parseMoveMediaProjectInput,
   parseImportMediaProjectAssetInput,
   parseGenerateMediaSceneImageInput,
   parseSearchMediaAssetsInput,
@@ -13,6 +14,7 @@ import {
 } from './media-project-schema'
 import type {
   CreateMediaProjectInput,
+  MoveMediaProjectInput,
   ImportMediaProjectAssetInput,
   GenerateMediaSceneImageInput,
   SearchMediaAssetsInput,
@@ -38,6 +40,9 @@ export const mediaProjectsIpc = {
     'mediaProjects:create',
   ),
   save: defineIpcCall<[SaveMediaProjectInput], MediaProjectOperationResult>('mediaProjects:save'),
+  moveToWorkspace: defineIpcCall<[MoveMediaProjectInput], MediaProjectOperationResult>(
+    'mediaProjects:moveToWorkspace',
+  ),
   proposeStoryboard: defineIpcCall<[ProposeMediaStoryboardInput], MediaStoryboardProposalResult>(
     'mediaProjects:proposeStoryboard',
   ),
@@ -157,6 +162,14 @@ export const mediaProjectsIpcContracts = {
     (args) => {
       requireArgs(args, 1, mediaProjectsIpc.create.channel)
       return ipcArgs(parseCreateMediaProjectInput(args[0]))
+    },
+    invalidOperation,
+  ),
+  moveToWorkspace: bindIpcParser(
+    mediaProjectsIpc.moveToWorkspace,
+    (args) => {
+      requireArgs(args, 1, mediaProjectsIpc.moveToWorkspace.channel)
+      return ipcArgs(parseMoveMediaProjectInput(args[0]))
     },
     invalidOperation,
   ),

@@ -1,0 +1,335 @@
+import { useEffect } from 'react'
+import { create } from 'zustand'
+import {
+  PROJECT_SYNC_SECTION,
+  type GitTransferInput,
+  type GitTransferSnapshot,
+  type ProjectSyncPreview,
+} from '@shared/git'
+import { useTabStore } from '../../stores/tab-store'
+import { useFsStore } from '../../stores/fs-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+
+/** Renderer view of project sync (ADR 0026). The main process owns the state; this mirrors it. */
+export interface ProjectSyncState {
+  loaded: boolean
+  busy?: boolean
+  error?: string
+  errorCode?: string
+  snapshot?: GitTransferSnapshot | null
+  pending?: boolean
+  preview?: ProjectSyncPreview
+  /** The user chose 暂不同步 on this computer; the one-time choice is not asked again. */
+  deferred?: boolean
+}
+
+/** Renderer-owned record of the one-time 同步 choice; the sync state itself stays in 'project-sync'. */
+export const PROJECT_SYNC_CHOICE_SECTION = 'projectSyncChoice'
+interface ProjectSyncChoiceRecord {
+  choice: 'none'
+  decidedAt: string
+}
+
+const empty: ProjectSyncState = { loaded: false }
+const useStore = create<Record<string, ProjectSyncState>>(() => ({}))
+const patch = (path: string, next: Partial<ProjectSyncState>) =>
+  useStore.setState((all) => ({ [path]: { ...(all[path] ?? empty), ...next } }))
+
+export function useProjectSync(path: string | null): ProjectSyncState {
+  return useStore((all) => (path ? all[path] : undefined) ?? empty)
+}
+
+export function isProjectSyncPaused(state: ProjectSyncState): boolean {
+  const s = state.snapshot
+  return Boolean(
+    state.error || s?.conflict || s?.conflictFiles?.length || s?.pendingDeletions?.length,
+  )
+}
+
+export function projectSyncLabel(state: ProjectSyncState): string {
+  if (state.busy) return '同步中…'
+  if (!state.snapshot?.remoteUrl)
+    return state.error
+      ? '同步没有设置成功 · 查看原因'
+      : state.deferred
+        ? '未设置同步 · 手机和 iPad 上看不到'
+        : '尚未选择同步'
+  if (isProjectSyncPaused(state)) return '同步暂停 · 查看原因'
+  if (state.pending) return '有待同步的改动'
+  return state.snapshot.checkedAt
+    ? '已同步 · ' +
+        new Date(state.snapshot.checkedAt).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+    : '已设置同步'
+}
+
+/** Reads what this computer last recorded; never contacts GitHub. */
+export async function loadProjectSync(path: string): Promise<void> {
+  const sections = await window.cclinkStudio.workspaceState
+    .get(path)
+    .then((v) => v.sections)
+    .catch(() => undefined)
+  const saved = sections?.[PROJECT_SYNC_SECTION] as GitTransferSnapshot | undefined | null
+  const choice = sections?.[PROJECT_SYNC_CHOICE_SECTION] as ProjectSyncChoiceRecord | undefined
+  patch(path, {
+    loaded: true,
+    snapshot: saved?.remoteUrl ? saved : null,
+    deferred: choice?.choice === 'none',
+  })
+}
+
+/**
+ * The project still waits for its one-time 同步 choice: not synced, not deferred, and not a
+ * folder that is already a Git repository (those keep the Git item, ADR 0026).
+ */
+export function needsProjectSyncChoice(state: ProjectSyncState): boolean {
+  return Boolean(
+    state.loaded &&
+    !state.busy &&
+    !state.snapshot?.remoteUrl &&
+    !state.deferred &&
+    state.preview &&
+    // A repository Studio's manual backup created is asked once about 改为自动同步.
+    (!state.preview.gitManaged || state.preview.backupRemoteUrl),
+  )
+}
+
+/** 暂不同步: remembered on this computer so the choice is not asked again. */
+export async function deferProjectSync(path: string): Promise<void> {
+  const value: ProjectSyncChoiceRecord = { choice: 'none', decidedAt: new Date().toISOString() }
+  const result = await window.cclinkStudio.workspaceState.setSection(
+    path,
+    PROJECT_SYNC_CHOICE_SECTION,
+    value,
+  )
+  if (!result.success) throw Error(result.error || '保存同步选择失败')
+  patch(path, { deferred: true, error: undefined, errorCode: undefined })
+}
+
+/**
+ * 改为自动同步（沿用原仓库）: a project that used Studio's manual Git backup keeps that private
+ * repository and its history; from now on it syncs both ways like any other project.
+ */
+export async function adoptBackupSync(path: string): Promise<boolean> {
+  const url = useStore.getState()[path]?.preview?.backupRemoteUrl
+  if (!url) return false
+  const done = await runProjectSync(path, true, { url, adoptBackup: true })
+  await loadProjectSyncPreview(path).catch(() => {})
+  return done
+}
+
+/** A sync choice the user picked before the first round (new project form, home choice). */
+export interface ProjectSyncSetupChoice {
+  mode: 'none' | 'create' | 'url'
+  name: string
+  url: string
+}
+
+/** The choice carried from the home banner into 项目设置 › 同步, so it is not picked twice. */
+export const useProjectSyncDraft = create<{ path: string | null; choice?: ProjectSyncSetupChoice }>(
+  () => ({ path: null }),
+)
+
+/**
+ * Carries out a choice: 暂不同步 is recorded; otherwise the private repository is created (or the
+ * address is checked) and the first round runs. Failures stay on the project's sync state so the
+ * home choice and the status bar show why; the project itself is unaffected.
+ */
+export async function setupProjectSync(
+  path: string,
+  choice: ProjectSyncSetupChoice,
+): Promise<boolean> {
+  if (choice.mode === 'none') {
+    await deferProjectSync(path)
+    return true
+  }
+  let url = choice.url.trim()
+  if (choice.mode === 'create') {
+    patch(path, { busy: true, error: undefined, errorCode: undefined })
+    try {
+      const created = await window.cclinkStudio.gitBackup.createPrivateRepository(
+        choice.name.trim(),
+      )
+      if (!created.success || !created.cloneUrl)
+        throw Error(
+          created.errorCode === 'REMOTE_CONFLICT'
+            ? `GitHub 上已有公开仓库 ${choice.name.trim()}，项目只能同步到私有仓库。请换一个仓库名。`
+            : `仓库没有建成：${(created.error || '连不上 GitHub').replace(/[。.]$/, '')}。可以稍后重试，或先选“暂不同步”，之后在项目设置里开启。`,
+        )
+      url = created.cloneUrl
+    } catch (e) {
+      patch(path, { busy: false, error: e instanceof Error ? e.message : String(e) })
+      return false
+    }
+    patch(path, { busy: false })
+  }
+  return runProjectSync(path, true, { url })
+}
+
+export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncPreview> {
+  const preview = await window.cclinkStudio.git.previewProjectSync(path)
+  patch(path, { preview })
+  return preview
+}
+
+type RoundOptions = Pick<
+  GitTransferInput,
+  'url' | 'feedback' | 'resolutions' | 'deletions' | 'adoptBackup'
+>
+
+/** One round. Automatic rounds stay quiet while a decision is waiting for the user. */
+export async function runProjectSync(
+  path: string,
+  manual = false,
+  options: RoundOptions = {},
+): Promise<boolean> {
+  const old = useStore.getState()[path] ?? empty
+  if (old.busy) return false
+  const s = old.snapshot
+  if (!manual && (s?.conflict || s?.conflictFiles?.length || s?.pendingDeletions?.length))
+    return false
+  if (!options.url && !s?.remoteUrl) return false
+  patch(path, { busy: true, error: undefined, errorCode: undefined })
+  try {
+    if (useTabStore.getState().tabs.some((t) => t.dirty))
+      throw Error('有正在编辑的内容，请保存后继续同步。')
+    const result = await window.cclinkStudio.git.transfer({
+      action: 'project-sync',
+      workspacePath: path,
+      ...options,
+      expectedHead: s?.head || undefined,
+      expectedTarget: s?.target || undefined,
+    })
+    if (!result.success) {
+      const error = Object.assign(Error(result.error.message), { code: result.error.code })
+      throw error
+    }
+    patch(path, { busy: false, snapshot: result.snapshot, pending: false })
+    if (result.snapshot.received) void useFsStore.getState().refreshWorkspace?.()
+    return true
+  } catch (e) {
+    await loadProjectSync(path)
+    patch(path, {
+      busy: false,
+      error: e instanceof Error ? e.message : String(e),
+      errorCode: (e as { code?: string }).code,
+    })
+    return false
+  }
+}
+
+export async function stopProjectSync(path: string): Promise<void> {
+  const result = await window.cclinkStudio.git.transfer({
+    action: 'project-sync',
+    workspacePath: path,
+    stop: true,
+  })
+  if (!result.success) throw Error(result.error.message)
+  patch(path, { snapshot: null, error: undefined, errorCode: undefined, pending: false })
+  // Stopping is a decision not to sync: the one-time choice is not asked again.
+  await deferProjectSync(path).catch(() => {})
+}
+
+/** A newly saved GitHub account lifts account-related pauses. */
+export function resumeProjectSyncAfterAccountChange(): void {
+  for (const [path, state] of Object.entries(useStore.getState()))
+    if (
+      state.error &&
+      !state.busy &&
+      ['AUTHENTICATION_FAILED', 'ACCOUNT_NOT_CONFIGURED'].includes(state.errorCode ?? '')
+    )
+      void runProjectSync(path, true)
+}
+
+/**
+ * Same timing as My Space: sync when the project becomes active or the window returns to the
+ * foreground, then on every hour while in front. Only the active project syncs.
+ */
+export function useProjectSyncSchedule(path: string | null): void {
+  useEffect(() => {
+    if (!path) return
+    let timer: number | undefined
+    let refreshTimer: number | undefined
+    let active = false
+    let disposed = false
+    let received = false
+    const api = window.cclinkStudio.window
+    const cleanup: Array<() => void> = []
+    const round = () => {
+      if (useStore.getState()[path]?.snapshot?.remoteUrl) void runProjectSync(path)
+    }
+    function schedule() {
+      const now = new Date()
+      const next = new Date(now)
+      next.setHours(now.getHours() + 1, 0, 0, 0)
+      timer = window.setTimeout(async () => {
+        if (disposed || !active) return
+        if ((await api.isForeground()) && active && !disposed) {
+          round()
+          schedule()
+        }
+      }, next.getTime() - now.getTime())
+    }
+    function update(foreground: boolean) {
+      if (disposed || active === foreground) return
+      active = foreground
+      window.clearTimeout(timer)
+      if (active) {
+        round()
+        schedule()
+      }
+    }
+    void loadProjectSync(path).then(() => {
+      if (disposed) return
+      const unsubscribe = api.onForegroundChanged((value) => {
+        received = true
+        update(value)
+      })
+      cleanup.push(unsubscribe)
+      void api
+        .isForeground()
+        .then((value) => {
+          if (!received) update(value)
+        })
+        .catch(() => {})
+    })
+    // Local edits only flip the “有待同步的改动” hint; nothing goes online until the next round.
+    const unwatch = window.cclinkStudio.fs
+      .watchDir(path, ({ filePath }) => {
+        const relative = filePath.slice(path.length + 1)
+        if (relative.startsWith('.git/') || relative.startsWith('.cclink-studio/state')) return
+        window.clearTimeout(refreshTimer)
+        refreshTimer = window.setTimeout(async () => {
+          const state = useStore.getState()[path]
+          if (disposed || !state?.snapshot?.remoteUrl || state.busy) return
+          const git = await window.cclinkStudio.git.getSnapshot(path).catch(() => null)
+          if (!git || git.availability !== 'available') return
+          const pending = git.changeCount > 0
+          if (!!state.pending !== pending) patch(path, { pending })
+        }, 400)
+      })
+      .catch(() => () => {})
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      window.clearTimeout(refreshTimer)
+      void unwatch.then((stop) => stop())
+      for (const stop of cleanup) stop()
+    }
+  }, [path])
+}
+
+/**
+ * 同步在项目设置页里（与我的空间一致）。首页卡片和状态栏打开设置页并滚动到“同步”区；
+ * request 每次递增，让已经打开的设置页也会滚动过去。
+ */
+export const useProjectSyncFocus = create<{ request: number }>(() => ({ request: 0 }))
+export function openProjectSyncSettings(path: string): void {
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  if (ref.kind !== 'local' || ref.path !== path) return
+  showWorkspaceHome(ref, 'user', 'workspace')
+  useProjectSyncFocus.setState((s) => ({ request: s.request + 1 }))
+}

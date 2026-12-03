@@ -4,6 +4,8 @@ import { normalizeWorkspaceLayout, UI_DEFAULTS, useUIStore } from './ui-store'
 beforeEach(() => {
   // 重置到默认状态
   useUIStore.setState({
+    ...UI_DEFAULTS,
+    agentDrawerOpen: false,
     activePanel: 'files',
     sidebarVisible: true,
     agentPanelVisible: true,
@@ -16,6 +18,37 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it.each([350, 620])('single page navigation keeps the panel width %i', (width) => {
+    useUIStore.setState({ agentPanelWidth: width })
+    useUIStore.getState().showAgentSessions()
+    expect(useUIStore.getState()).toMatchObject({
+      agentContentMode: 'list',
+      agentPanelWidth: width,
+    })
+    useUIStore.getState().showAgentChat()
+    expect(useUIStore.getState()).toMatchObject({
+      agentContentMode: 'chat',
+      agentPanelWidth: width,
+    })
+  })
+  it('工作空间恢复只恢复偏好，临时抽屉不跨工作空间泄漏', () => {
+    const saved = normalizeWorkspaceLayout({
+      agentPanelMode: 'right',
+      agentPanelWidth: 700,
+      agentListWidth: 250,
+      agentContentMode: 'split',
+    })
+    useUIStore.getState().showAgentSessions()
+    useUIStore.getState().hydrateFromWorkspaceState(saved)
+    expect(useUIStore.getState()).toMatchObject({ ...saved, agentDrawerOpen: false })
+    useUIStore.getState().hydrateFromWorkspaceState({})
+    expect(useUIStore.getState()).toMatchObject({
+      agentContentMode: 'chat',
+      agentListWidth: 200,
+      agentPanelWidth: 350,
+    })
+  })
+
   describe('setActivePanel', () => {
     it('点击同一面板 → 折叠侧栏', () => {
       const { setActivePanel } = useUIStore.getState()
@@ -38,10 +71,16 @@ describe('useUIStore', () => {
       expect(useUIStore.getState().activePanel).toBe('files')
     })
 
-    it('会话是可见 Activity 面板', () => {
+    it('会话入口打开右侧列表并保持左侧文件树', () => {
+      useUIStore.getState().hideSidebar()
       useUIStore.getState().setActivePanel('sessions')
-      expect(useUIStore.getState().activePanel).toBe('sessions')
-      expect(useUIStore.getState().sidebarVisible).toBe(true)
+      expect(useUIStore.getState()).toMatchObject({
+        activePanel: 'files',
+        sidebarVisible: false,
+        agentPanelMode: 'right',
+        agentContentMode: 'list',
+        agentDrawerOpen: false,
+      })
     })
 
     it('网站与账号是可见 Activity 面板', () => {
@@ -299,7 +338,7 @@ describe('useUIStore', () => {
       })
     })
 
-    it('从工作台快照恢复布局状态，并把旧 Activity 入口迁移到文件', () => {
+    it('从工作台快照恢复布局状态，并把未知 Activity 入口迁移到项目导航', () => {
       useUIStore.getState().hydrateFromWorkspaceState({
         activePanel: 'android',
         sidebarVisible: false,
@@ -312,7 +351,7 @@ describe('useUIStore', () => {
       })
 
       const state = useUIStore.getState()
-      expect(state.activePanel).toBe('files')
+      expect(state.activePanel).toBe('workspace-home')
       expect(state.sidebarVisible).toBe(false)
       expect(state.agentPanelVisible).toBe(true)
       expect(state.sidebarWidth).toBe(320)
@@ -322,9 +361,9 @@ describe('useUIStore', () => {
       expect(state.agentPanelModeSource).toBe('user')
     })
 
-    it('非法面板回退到默认 files，避免恢复到不存在的 Activity', () => {
+    it('非法面板回退到项目导航，避免恢复到不存在的 Activity', () => {
       useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'missing' })
-      expect(useUIStore.getState().activePanel).toBe('files')
+      expect(useUIStore.getState().activePanel).toBe('workspace-home')
     })
 
     it('旧项目面板快照迁移到文件侧栏', () => {
@@ -363,5 +402,19 @@ describe('useUIStore', () => {
       useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'production' })
       expect(useUIStore.getState().activePanel).toBe('production')
     })
+  })
+})
+
+describe('per-project tool preferences', () => {
+  it('restores independent tool order, filters invalid entries and resets missing state', () => {
+    useUIStore.getState().hydrateFromWorkspaceState({
+      pinnedTools: ['terminal', 'browser', 'terminal', 'unknown'],
+      toolsExpanded: true,
+    })
+    expect(useUIStore.getState().pinnedTools).toEqual(['terminal', 'browser'])
+    expect(useUIStore.getState().toolsExpanded).toBe(true)
+    useUIStore.getState().hydrateFromWorkspaceState({})
+    expect(useUIStore.getState().pinnedTools).toEqual([])
+    expect(useUIStore.getState().toolsExpanded).toBe(false)
   })
 })

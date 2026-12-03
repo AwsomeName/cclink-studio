@@ -60,6 +60,10 @@ afterEach(async () => {
   await rm(workspace, { recursive: true, force: true })
 })
 
+/** The project's own folder (a visible folder next to the article since W5a). */
+const projectDir = async (): Promise<string> =>
+  (await newService().locate(workspace, project.id))!.directory
+
 describe('narration workflow', () => {
   it('persists independent paragraphs and Markdown without changing original or legacy scenes', async () => {
     const scenes = project.scenes
@@ -72,12 +76,9 @@ describe('narration workflow', () => {
       scenes.map((scene) => ({ ...scene, assetId: scene.assetId ?? null })),
     )
     expect(restored.narration?.revision).toBe(2)
-    expect(
-      await readFile(
-        join(workspace, '.cclink-studio/media-projects', project.id, 'script/narration.md'),
-        'utf8',
-      ),
-    ).toContain('这是我的第一段口播。')
+    expect(await readFile(join(await projectDir(), 'script/narration.md'), 'utf8')).toContain(
+      '这是我的第一段口播。',
+    )
     expect(await readFile(join(workspace, 'article.md'), 'utf8')).not.toContain('第一段口播')
   })
 
@@ -167,7 +168,7 @@ describe('narration workflow', () => {
       finishedAt: null,
       error: null,
     }
-    const file = join(workspace, '.cclink-studio/media-projects', project.id, 'project.json')
+    const file = join(await projectDir(), 'video-project.json')
     await writeFile(file, JSON.stringify(project))
     expect(
       unwrap(await newService().get(workspace, project.id)).narration?.generation?.status,
@@ -187,12 +188,7 @@ describe('narration workflow', () => {
   })
 
   it('returns a visible warning when the readable copy fails while preserving committed JSON', async () => {
-    const path = join(
-      workspace,
-      '.cclink-studio/media-projects',
-      project.id,
-      'script/narration.md.tmp',
-    )
+    const path = join(await projectDir(), 'script/narration.md.tmp')
     await mkdir(path)
     project.narration!.segments[0].text = '正文保存不能丢。'
     const result = await save(project)
@@ -203,12 +199,7 @@ describe('narration workflow', () => {
   })
 
   it('keeps the last valid JSON when committing the next revision fails', async () => {
-    const file = join(
-      workspace,
-      '.cclink-studio/media-projects',
-      project.id,
-      `project.json.${process.pid}.tmp`,
-    )
+    const file = join(await projectDir(), `video-project.json.${process.pid}.tmp`)
     await mkdir(file)
     project.narration!.segments[0].text = '未提交修改'
     expect(await save(project)).toMatchObject({

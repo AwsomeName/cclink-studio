@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkRemoteSession } from '@shared/cclink'
-import type { CclinkImageUploadProgress } from '@shared/ipc/cclink'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteStatus } from '@shared/remote-protocol'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
@@ -18,11 +17,19 @@ import {
   type AgentPanelVariant,
 } from '../../components/agent-panel/agent-panel-view'
 import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/workspace-store'
-import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMessage } from '../../types'
-import { importAgentImageFiles, MAX_AGENT_IMAGES } from '../agent-conversations/image-attachments'
+import { useImageImport } from '../agent-conversations/use-image-import'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { openRemoteFileFromConversation } from './remote-file-navigation'
+import { AGENT_FOCUS_COMPOSER_EVENT } from '../markdown/markdown-navigation'
+import { remoteAgentComposerKey } from './remote-message-queue-state'
+import {
+  findReplyableRemoteQuestion,
+  type RemoteQuestionAnswerSource,
+} from './remote-question-state'
+import { AGENT_FOLLOW_UP } from '../agent-conversations/follow-up-actions'
+import { useSettingsStore } from '../../stores/settings-store'
+import type { PermissionMode } from '../../types'
 
 const EMPTY_REMOTE_AGENT_IMAGES: TransientImageAttachment[] = []
 
@@ -84,18 +91,6 @@ export function resolveRemoteAgentVisualStatus(input: {
   }
 }
 
-export type RemoteDraftSubmissionResult = 'submitted' | 'rejected' | 'stale-target'
-
-export interface RemoteSubmissionLock {
-  current: boolean
-}
-
-export function tryAcquireRemoteSubmissionLock(lock: RemoteSubmissionLock): boolean {
-  if (lock.current) return false
-  lock.current = true
-  return true
-}
-
 export function resolveRemoteStopAvailability(
   sessionStatus: CclinkRemoteSession['status'] | undefined,
 ): { state: 'enabled' } | { state: 'hidden' } {
@@ -103,53 +98,6 @@ export function resolveRemoteStopAvailability(
     return { state: 'enabled' }
   }
   return { state: 'hidden' }
-}
-
-export async function submitRemoteDraft(input: {
-  target: WorkspaceTarget
-  workspaceRef: RemoteWorkspaceRef
-  activeSession: CclinkRemoteSession | null
-  content: string
-  images?: TransientImageAttachment[]
-  imageUploadId?: string
-  isTargetCurrent(target: WorkspaceTarget): boolean
-  createSession(
-    ref: RemoteWorkspaceRef,
-    name: string,
-    options: { select: false },
-  ): Promise<CclinkRemoteSession>
-  selectSession(sessionId: string): void
-  sendAgentMessage(
-    ref: RemoteWorkspaceRef,
-    sessionId: string,
-    content: string,
-    images?: TransientImageAttachment[],
-    imageUploadId?: string,
-  ): Promise<boolean>
-}): Promise<RemoteDraftSubmissionResult> {
-  if (!input.isTargetCurrent(input.target)) return 'stale-target'
-
-  let session = input.activeSession
-  try {
-    if (!session) {
-      session = await input.createSession(input.workspaceRef, '新远程会话', { select: false })
-    }
-    if (!input.isTargetCurrent(input.target)) return 'stale-target'
-
-    input.selectSession(session.id)
-    const sent = input.images?.length
-      ? await input.sendAgentMessage(
-          input.workspaceRef,
-          session.id,
-          input.content,
-          input.images,
-          input.imageUploadId,
-        )
-      : await input.sendAgentMessage(input.workspaceRef, session.id, input.content)
-    return sent ? 'submitted' : 'rejected'
-  } catch {
-    return 'rejected'
-  }
 }
 
 export function RemoteAgentController({
@@ -164,7 +112,6 @@ export function RemoteAgentController({
   /** Workbench Tab 可锁定一个远程会话，不改写右侧 Agent 面板的全局选中态。 */
   sessionId?: string
 }): React.ReactElement {
-  const remoteWorkspaceKey = workspaceRefKey(workspaceRef)!
   const sessions = useCclinkStore((state) => state.sessions)
   const messages = useCclinkStore((state) => state.messages)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
@@ -172,27 +119,30 @@ export function RemoteAgentController({
   const error = useCclinkStore((state) => state.error)
   const realtimeState = useCclinkStore((state) => state.realtime.state)
   const connectRealtime = useCclinkStore((state) => state.connectRealtime)
-  const createSession = useCclinkStore((state) => state.createSession)
   const selectSession = useCclinkStore((state) => state.selectSession)
   const loadMessages = useCclinkStore((state) => state.loadMessages)
-  const sendAgentMessage = useCclinkStore((state) => state.sendAgentMessage)
-  const stopTrackingAgentRun = useCclinkStore((state) => state.stopTrackingAgentRun)
+  const stopAgentRun = useCclinkStore((state) => state.stopAgentRun)
   const pendingPermissions = useCclinkStore((state) => state.pendingPermissions)
   const respondPermission = useCclinkStore((state) => state.respondPermission)
-  const draft = useCclinkStore((state) => state.remoteAgentDrafts[remoteWorkspaceKey] ?? '')
-  const pendingImages = useCclinkStore((state) =>
-    selectRemoteAgentImages(state.remoteAgentImages, remoteWorkspaceKey),
-  )
   const setRemoteAgentDraft = useCclinkStore((state) => state.setRemoteAgentDraft)
-  const clearRemoteAgentDraft = useCclinkStore((state) => state.clearRemoteAgentDraft)
   const addRemoteAgentImages = useCclinkStore((state) => state.addRemoteAgentImages)
   const removeRemoteAgentImage = useCclinkStore((state) => state.removeRemoteAgentImage)
-  const clearRemoteAgentImages = useCclinkStore((state) => state.clearRemoteAgentImages)
   const showToast = useToastStore((state) => state.show)
-  const [sending, setSending] = useState(false)
-  const [imageUploadProgress, setImageUploadProgress] = useState<CclinkImageUploadProgress | null>(
-    null,
-  )
+  const permissionMode = useSettingsStore((state) => state.settings.permissionMode)
+  const settingsLoading = useSettingsStore((state) => state.loading)
+  const updateSettings = useSettingsStore((state) => state.updateSettings)
+  const [savingPermission, setSavingPermission] = useState(false)
+  const changePermissionMode = async (mode: PermissionMode): Promise<void> => {
+    if (savingPermission || mode === permissionMode) return
+    setSavingPermission(true)
+    try {
+      if (!(await updateSettings({ permissionMode: mode }))) {
+        showToast(useSettingsStore.getState().error || '权限模式保存失败，已保持原模式', 'error')
+      }
+    } finally {
+      setSavingPermission(false)
+    }
+  }
   const [stopping, setStopping] = useState(false)
   const [copyingDiagnostics, setCopyingDiagnostics] = useState(false)
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null)
@@ -200,8 +150,13 @@ export function RemoteAgentController({
   const [controlStates, setControlStates] = useState<
     Record<string, { submitting: boolean; error: string | null }>
   >({})
-  const submissionLockRef = useRef(false)
-  const imageUploadIdRef = useRef<string | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (variant !== 'side') return
+    const focus = (): void => inputRef.current?.focus()
+    window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
+    return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
+  }, [variant])
   const workspaceTarget = useMemo<WorkspaceTarget>(
     () => ({ ref: workspaceRef, generation: workspaceGeneration }),
     [workspaceGeneration, workspaceRef],
@@ -223,6 +178,31 @@ export function RemoteAgentController({
       null)
   const activeMessages = activeSession ? (messages[activeSession.id] ?? []) : []
   const activeSessionId = activeSession?.id ?? null
+
+  const remoteWorkspaceKey = remoteAgentComposerKey(workspaceRef, activeSessionId)
+  const draft = useCclinkStore((state) => state.remoteAgentDrafts[remoteWorkspaceKey] ?? '')
+  const pendingImages = useCclinkStore((state) =>
+    selectRemoteAgentImages(state.remoteAgentImages, remoteWorkspaceKey),
+  )
+  const queue = useCclinkStore((state) => state.remoteMessageQueues[remoteWorkspaceKey])
+  const questionControl = useCclinkStore(
+    (state) => state.remoteQuestionControls[remoteWorkspaceKey],
+  )
+  const latestQuestion = findReplyableRemoteQuestion(activeMessages)
+  const pendingQuestion =
+    activeSession?.status === 'active' || latestQuestion?.status === 'expired'
+      ? latestQuestion
+      : null
+  const replying = Boolean(questionControl?.submitting)
+  const sending = Boolean(queue?.dispatchId)
+  const running = activeSession?.status === 'active' || Boolean(queue?.awaitingCompletion)
+  const imageUploadProgress = queue?.uploadProgress ?? null
+  const imageUploadId =
+    queue?.dispatchId &&
+    (queue.directSubmission ?? queue.items.find((item) => item.id === queue.dispatchId))
+      ?.pendingImages.length
+      ? queue.dispatchId
+      : null
 
   useEffect(() => {
     let cancelled = false
@@ -299,13 +279,6 @@ export function RemoteAgentController({
   }, [remoteStatus, workspaceRef.endpointId, workspaceRef.path, workspaceRef.workspaceId])
 
   useEffect(() => {
-    const unsubscribe = window.cclinkStudio.cclink.onImageUploadProgress((progress) => {
-      if (progress.uploadId === imageUploadIdRef.current) setImageUploadProgress(progress)
-    })
-    return unsubscribe
-  }, [])
-
-  useEffect(() => {
     if (!activeSessionId) return
     if (sessionId) {
       void loadMessages(activeSessionId)
@@ -314,94 +287,55 @@ export function RemoteAgentController({
     if (activeSessionId !== selectedSessionId) selectSession(activeSessionId)
   }, [activeSessionId, loadMessages, selectSession, selectedSessionId, sessionId])
 
-  const submit = async (): Promise<void> => {
-    const content = draft.trim()
-    const submittedImages = [...pendingImages]
-    const imageUploadId = submittedImages.length > 0 ? crypto.randomUUID() : undefined
+  const submit = (): void => {
+    if (imageImport.blocked) return
     if (
-      (!content && submittedImages.length === 0) ||
       !agentAvailable ||
-      (submittedImages.length > 0 && !imageInputAvailable) ||
-      !tryAcquireRemoteSubmissionLock(submissionLockRef)
+      !isWorkspaceTargetCurrent(workspaceTarget) ||
+      (pendingImages.length > 0 && !imageInputAvailable)
     )
       return
-    setSending(true)
-    if (imageUploadId) {
-      imageUploadIdRef.current = imageUploadId
-      setImageUploadProgress({
-        uploadId: imageUploadId,
-        imageIndex: 0,
-        imageCount: submittedImages.length,
-        loadedBytes: 0,
-        totalBytes: submittedImages.reduce((sum, image) => sum + image.size, 0),
-        percent: 0,
-        phase: 'preparing',
-      })
+    if (pendingQuestion) {
+      void answerQuestion(pendingQuestion, { kind: 'draft' })
+      return
     }
-    try {
-      const result = await submitRemoteDraft({
-        target: workspaceTarget,
-        workspaceRef,
-        activeSession,
-        content,
-        images: submittedImages,
-        imageUploadId,
-        isTargetCurrent: isWorkspaceTargetCurrent,
-        createSession,
-        selectSession: sessionId ? () => undefined : selectSession,
-        sendAgentMessage,
-      })
-      if (result === 'submitted') {
-        clearRemoteAgentDraft(remoteWorkspaceKey, content)
-        clearRemoteAgentImages(
-          remoteWorkspaceKey,
-          submittedImages.map((image) => image.id),
-        )
-      }
-    } finally {
-      imageUploadIdRef.current = null
-      setImageUploadProgress(null)
-      submissionLockRef.current = false
-      setSending(false)
+    if (!useCclinkStore.getState().submitRemoteAgentDraft(workspaceRef, activeSessionId)) {
+      showToast(useCclinkStore.getState().error || '当前会话无法发送消息', 'error')
     }
   }
 
   const cancelImageUpload = async (): Promise<void> => {
-    const uploadId = imageUploadIdRef.current
-    if (!uploadId || imageUploadProgress?.phase === 'sending') return
-    await window.cclinkStudio.cclink.cancelAgentImageUpload({ uploadId })
+    if (!imageUploadId || imageUploadProgress?.phase === 'sending') return
+    useCclinkStore
+      .getState()
+      .pauseRemoteMessageQueue(remoteWorkspaceKey, '图片上传已取消，请检查后继续队列')
+    await window.cclinkStudio.cclink.cancelAgentImageUpload({ uploadId: imageUploadId })
   }
 
-  const addImages = useCallback(
-    async (files: File[]) => {
-      if (!imageInputAvailable) {
-        showToast('当前远程 Agent 未声明图片输入能力', 'error')
-        return
-      }
-      const result = await importAgentImageFiles(files, MAX_AGENT_IMAGES - pendingImages.length)
-      if (result.attachments.length > 0) {
-        addRemoteAgentImages(remoteWorkspaceKey, result.attachments)
-      }
-      if (result.errors.length > 0) showToast(result.errors.join('\n'), 'error')
+  const imageImport = useImageImport(
+    `remote:${remoteWorkspaceKey}`,
+    pendingImages,
+    () => useCclinkStore.getState().remoteAgentImages[remoteWorkspaceKey] ?? [],
+    (images) => {
+      if (isWorkspaceTargetCurrent(workspaceTarget))
+        addRemoteAgentImages(remoteWorkspaceKey, images)
     },
-    [
-      addRemoteAgentImages,
-      imageInputAvailable,
-      pendingImages.length,
-      remoteWorkspaceKey,
-      showToast,
-    ],
+    imageInputAvailable ? undefined : '当前远程 Agent 未声明图片输入能力',
   )
+  const addImages = (files: File[]): void => {
+    if (!imageInputAvailable) showToast('当前远程 Agent 未声明图片输入能力', 'error')
+    else imageImport.add(files)
+  }
 
-  const stopTracking = async (): Promise<void> => {
+  const stopRemoteRun = async (): Promise<void> => {
     if (!activeSession || activeSession.status !== 'active' || stopping) return
     setStopping(true)
     try {
-      const stopped = await stopTrackingAgentRun(workspaceRef, activeSession.id)
+      const stopped = await stopAgentRun(workspaceRef, activeSession.id)
       showToast(
         stopped
-          ? '已停止在 Studio 中跟踪；这不代表远端已取消'
-          : useCclinkStore.getState().error || '停止跟踪远程任务失败',
+          ? '远端已接受停止请求，等待任务结束'
+          : useCclinkStore.getState().error || '停止远程任务失败',
         stopped ? 'success' : 'error',
       )
     } finally {
@@ -483,26 +417,14 @@ export function RemoteAgentController({
 
   const answerQuestion = async (
     message: Extract<CclinkRemoteMessage, { type: 'userQuestion' }>,
-    answers: Record<string, string>,
+    source: RemoteQuestionAnswerSource,
   ): Promise<void> => {
-    if (!activeSession || controlStates[message.id]?.submitting) return
-    updateControlState(message.id, { submitting: true, error: null })
-    try {
-      const result = await window.cclinkStudio.cclink.answerQuestion({
-        ref: workspaceRef,
-        sessionId: activeSession.id,
-        requestId: message.requestId,
-        toolUseId: message.toolUseId,
-        answers,
-      })
-      if (!result.success) throw new Error(result.error || '远程问题回答失败')
-      await loadMessages(activeSession.id)
-      updateControlState(message.id, { submitting: false, error: null })
-    } catch (failure) {
-      updateControlState(message.id, {
-        submitting: false,
-        error: failure instanceof Error ? failure.message : String(failure),
-      })
+    if (!activeSession || replying) return
+    const accepted = await useCclinkStore
+      .getState()
+      .answerRemoteQuestion(workspaceRef, activeSession.id, message.id, source)
+    if (!accepted) {
+      showToast(useCclinkStore.getState().error || '远程问题回答失败，原内容已保留', 'error')
     }
   }
 
@@ -517,10 +439,17 @@ export function RemoteAgentController({
             id: message.id,
             title: 'Agent 需要你的选择',
             answered: message.answered,
-            submitting: controlStates[message.id]?.submitting,
-            error: controlStates[message.id]?.error,
+            status: message.status,
+            resolution: message.resolution,
+            submitting: replying,
+            error: questionControl?.questionId === message.id ? questionControl.error : null,
+            replyText: questionControl?.replyTexts[message.id],
+            onReplyInComposer:
+              pendingQuestion?.id === message.id && agentAvailable
+                ? () => inputRef.current?.focus()
+                : undefined,
             questions: message.questions,
-            onSubmit: (answers) => void answerQuestion(message, answers),
+            onSubmit: (answers) => void answerQuestion(message, { kind: 'answers', answers }),
           },
         },
       ]
@@ -555,6 +484,9 @@ export function RemoteAgentController({
           { label: '参数', value: JSON.stringify(message.tool.input ?? {}), monospace: true },
           ...(message.tool.approvalReason
             ? [{ label: '原因', value: message.tool.approvalReason }]
+            : []),
+          ...(message.tool.policyReason
+            ? [{ label: 'Studio 策略', value: message.tool.policyReason }]
             : []),
           ...(state?.error ? [{ label: '错误', value: state.error, tone: 'danger' as const }] : []),
         ],
@@ -612,7 +544,7 @@ export function RemoteAgentController({
         variant,
         timelineKey: `remote:${remoteWorkspaceKey}:${activeSession?.id ?? 'pending'}`,
         header: {
-          title: 'Agent',
+          title: activeSession?.name ?? 'Agent',
           runtimeLabel: `远程 · ${workspaceRef.endpointName || workspaceRef.endpointId}`,
           status: agentVisualStatus,
           diagnostics: {
@@ -666,25 +598,97 @@ export function RemoteAgentController({
           suggestions: ['分析当前工作空间', '检查最近修改', '继续已有任务'],
         },
         composer: {
+          allowQueueWhileRunning: true,
+          followUps: [
+            {
+              ...AGENT_FOLLOW_UP.supplement,
+              description: '',
+              capability: { state: 'disabled', reason: '此远程会话暂不支持补充当前任务' },
+              onExecute: () => {},
+            },
+            {
+              ...AGENT_FOLLOW_UP.replace,
+              description: '',
+              capability: { state: 'disabled', reason: '此远程会话无法确认取消，暂不可用' },
+              onExecute: () => {},
+            },
+          ],
+          textareaRef: inputRef,
+          submitLabel: replying
+            ? '等待确认'
+            : pendingQuestion
+              ? '直接回复'
+              : queue?.directSubmission && !draft.trim() && !pendingImages.length
+                ? '发送中…'
+                : sending || running || queue?.items.length
+                  ? '加入队列'
+                  : '发送',
+          hint: replying
+            ? '正在等待 Agent 确认回复，原内容会在确认后移除。'
+            : pendingQuestion
+              ? pendingImages.length
+                ? '当前问题只接收文字回复，请先处理图片附件。'
+                : '可直接用文字回复当前提问，无需逐项选择；这条回复不会进入待发送队列。'
+              : queue?.directSubmission
+                ? '正在发送当前消息…'
+                : undefined,
+          queue: {
+            items: queue?.items ?? [],
+            pauseReason: queue?.items.length ? queue.pauseReason : null,
+            dispatchId: queue?.dispatchId || (replying ? questionControl?.queuedMessageId : null),
+            canEdit: !draft.trim() && !pendingImages.length,
+            reply: pendingQuestion
+              ? {
+                  canReply: (id) => {
+                    const item = queue?.items.find((item) => item.id === id)
+                    return Boolean(
+                      agentAvailable &&
+                      !replying &&
+                      item?.content.trim() &&
+                      item.content.trim().length <= 4096 &&
+                      !item.pendingImages.length &&
+                      queue?.dispatchId !== id,
+                    )
+                  },
+                  onReply: (id) => void answerQuestion(pendingQuestion, { kind: 'queued', id }),
+                }
+              : undefined,
+            onEdit: (id) => {
+              if (useCclinkStore.getState().editRemoteQueuedMessage(remoteWorkspaceKey, id))
+                inputRef.current?.focus()
+            },
+            onRemove: (id) =>
+              useCclinkStore.getState().removeRemoteQueuedMessage(remoteWorkspaceKey, id),
+            onPause: () =>
+              useCclinkStore
+                .getState()
+                .pauseRemoteMessageQueue(remoteWorkspaceKey, '已手动暂停队列'),
+            onResume: () =>
+              useCclinkStore.getState().pauseRemoteMessageQueue(remoteWorkspaceKey, null),
+          },
           value: draft,
-          maxLength: 8192,
+          maxLength: pendingQuestion ? 4096 : 8192,
           disabled: !agentAvailable,
           onChange: (content) => setRemoteAgentDraft(remoteWorkspaceKey, content),
           onSubmit: submit,
-          onStop: imageUploadIdRef.current ? cancelImageUpload : stopTracking,
-          stopLabel: imageUploadIdRef.current ? '取消图片上传' : '停止等待',
+          onStop: imageUploadId ? cancelImageUpload : stopRemoteRun,
+          stopLabel: imageUploadId ? '取消图片上传' : '停止',
           canSubmit:
             (Boolean(draft.trim()) || pendingImages.length > 0) &&
+            !imageImport.blocked &&
             agentAvailable &&
+            !replying &&
             (pendingImages.length === 0 || imageInputAvailable) &&
-            stopAvailability.state === 'hidden',
-          submitting: sending || activeSession?.status === 'active',
-          stopCapability: imageUploadIdRef.current
+            (pendingQuestion
+              ? pendingImages.length === 0 && draft.trim().length <= 4096
+              : (queue?.items.length ?? 0) < 20),
+          submitting: sending || running,
+          stopCapability: imageUploadId
             ? imageUploadProgress?.phase === 'sending'
               ? { state: 'disabled', reason: '图片已上传，正在发送消息' }
               : { state: 'enabled' }
             : stopping && stopAvailability.state === 'enabled'
-              ? { state: 'disabled', reason: '正在停止跟踪' }
+              ? { state: 'disabled', reason: '正在请求远端停止' }
               : stopAvailability,
           uploadProgress: imageUploadProgress
             ? {
@@ -696,9 +700,13 @@ export function RemoteAgentController({
               }
             : undefined,
           placeholder: agentAvailable
-            ? imageInputAvailable
-              ? '输入消息或粘贴图片，Enter 发送，Shift+Enter 换行'
-              : '输入消息，Enter 发送，Shift+Enter 换行'
+            ? pendingQuestion
+              ? '直接输入你的回复，Enter 发送，无需逐项选择'
+              : sending || running
+                ? '继续输入，Enter 加入队列；Shift+Enter 换行'
+                : imageInputAvailable
+                  ? '输入消息或粘贴图片，Enter 发送，Shift+Enter 换行'
+                  : '输入消息，Enter 发送，Shift+Enter 换行'
             : agentVisualStatus.detail,
           onPaste: (event) => {
             const files = Array.from(event.clipboardData.files).filter((file) =>
@@ -724,19 +732,26 @@ export function RemoteAgentController({
           enhancements: {
             images: {
               items: pendingImages,
+              preparation: imageImport,
+              onApprove: (image) => addRemoteAgentImages(remoteWorkspaceKey, [image]),
               onRemove: (imageId) => removeRemoteAgentImage(remoteWorkspaceKey, imageId),
             },
           },
           actionBar: {
             kind: 'remote',
             runtimeLabel: 'CCLink Agent',
+            permissionMode,
+            onPermissionModeChange: (mode) => void changePermissionMode(mode),
             onAddImages: (files) => void addImages(files),
             capabilities: {
               addContext: imageInputAvailable
                 ? { state: 'enabled' }
                 : unsupported('当前远程 Agent 未声明图片输入能力'),
               role: unsupported('远程 Agent 暂不支持切换角色'),
-              permissionMode: unsupported('远程权限由远程 Agent 和当前确认卡管理'),
+              permissionMode:
+                settingsLoading || savingPermission
+                  ? unsupported('正在同步 Studio 权限模式')
+                  : { state: 'enabled' },
               contextUsage: unsupported('远程上下文详情暂不可用'),
               runtime: unsupported('远程 Runtime 由已配对设备管理'),
             },

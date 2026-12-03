@@ -1,6 +1,9 @@
 import { memo, useState } from 'react'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, ContentBlock } from '../../types'
-import { IconCheck, IconClipboard, IconError, IconThinking, IconTool } from './Icons'
+import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool } from './Icons'
 import { openFileRangeResource } from '../../features/markdown/markdown-navigation'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useToastStore } from './Toast'
@@ -11,6 +14,8 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdown'
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
+import { useAgentStore } from '../../stores/agent-store'
+import type { ConversationCodeCommandContext } from '../../features/terminal/conversation-code-run-button'
 
 type ToolContentBlock = Extract<ContentBlock, { type: 'tool_use' | 'tool_result' }>
 type ThinkingContentBlock = Extract<ContentBlock, { type: 'thinking' }>
@@ -22,19 +27,49 @@ type ContentRenderUnit =
 
 export const ConversationMessageRenderer = memo(function ConversationMessageRenderer({
   message,
+  showAuthor = false,
   conversationId,
   workspaceKey,
   onOpenFilePath,
 }: {
   message: AgentMessage
+  showAuthor?: boolean
   conversationId: string
   workspaceKey: string | null
   onOpenFilePath?: (path: string) => void
 }): React.ReactElement {
-  const units = buildContentRenderUnits(message.content)
+  const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
+  const canRunCommands = useAgentStore((state) => {
+    const conversation = state.conversations[conversationId]
+    return (
+      conversation?.runtime.location === 'local' &&
+      conversation.runtime.workspaceRef?.kind === 'local' &&
+      (conversation.runtimeBinding?.kind ?? 'claude-code') === 'claude-code'
+    )
+  })
   const copyText = getMessageCopyText(message)
   const imageResources = (message.resources ?? []).filter((resource) => resource.kind === 'image')
   const chipResources = (message.resources ?? []).filter((resource) => resource.kind !== 'image')
+  const isUserImageMessage = message.role === 'user' && imageResources.length > 0
+  const units = buildContentRenderUnits(
+    isUserImageMessage
+      ? message.content.filter((block) => block.type !== 'text' || block.text.trim().length > 0)
+      : message.content,
+  )
+  const imageList = imageResources.length > 0 && (
+    <div
+      className={`message-image-list${imageResources.length === 1 ? ' single' : ''}`}
+      aria-label="消息图片"
+    >
+      {imageResources.map((resource) => (
+        <MessageImagePreview
+          key={resource.id}
+          resource={resource}
+          conversationId={conversationId}
+        />
+      ))}
+    </div>
+  )
 
   const handleCopyMessage = async (): Promise<void> => {
     try {
@@ -47,7 +82,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
 
   return (
     <div
-      className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}`}
+      className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
       tabIndex={0}
       onContextMenu={(event) => {
         event.preventDefault()
@@ -72,6 +107,18 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           )
       }}
     >
+      {showAuthor && message.role === 'assistant' && (
+        <div className="agent-chat-author">
+          <IconRobot size={14} />
+          助手{' '}
+          <time>
+            {new Date(message.timestamp).toLocaleTimeString('zh-CN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </time>
+        </div>
+      )}
       {copyText && (
         <button
           type="button"
@@ -83,42 +130,79 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           <IconClipboard size={12} />
         </button>
       )}
-      {units.map((unit, index) => (
-        <ContentRenderUnitRenderer
-          key={index}
-          unit={unit}
-          isStreaming={message.isStreaming === true}
-          renderMarkdown={message.role === 'assistant'}
-          onOpenFilePath={onOpenFilePath}
-        />
-      ))}
-      {imageResources.length > 0 && (
-        <div className="message-image-list" aria-label="消息图片">
-          {imageResources.map((resource) => (
-            <MessageImagePreview
-              key={resource.id}
-              resource={resource}
-              conversationId={conversationId}
+      {isUserImageMessage && imageList}
+      {!message.isStreaming &&
+        message.content.some((block) => block.type === 'text' && block.text.trim()) && (
+          <div className="tts-message-action">
+            <TtsButton
+              context={{
+                source: 'toolbar',
+                inputValue: message.content
+                  .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+                  .join('\n\n'),
+                target: {
+                  kind: 'message',
+                  workspaceKey: workspaceKey ?? activeWorkspaceKey,
+                  conversationId,
+                  messageId: message.id,
+                },
+              }}
             />
-          ))}
-        </div>
-      )}
-      {chipResources.length > 0 && (
-        <div className="message-resource-list">
-          {chipResources.map((resource) => (
-            <button
-              key={resource.id}
-              type="button"
-              className="message-resource-chip"
-              onClick={() => openFileRangeResource(resource)}
-              title={resource.detail}
-            >
-              {resource.kind === 'image' ? `图片：${resource.label}` : resource.label}
-            </button>
-          ))}
-        </div>
-      )}
-      {message.isStreaming && <span className="streaming-cursor" />}
+          </div>
+        )}
+      <div className="agent-message-body">
+        {message.supplement ? (
+          <div className="agent-supplement-receipt" role="status">
+            补充当前任务 ·{' '}
+            {
+              {
+                pending: '待接收',
+                received: '已接收',
+                rejected: '发送失败',
+                unknown: '接收状态未确认',
+              }[message.supplement.status]
+            }
+            {message.supplement.error ? <div>{message.supplement.error}</div> : null}
+          </div>
+        ) : null}
+        {units.map((unit, index) => (
+          <ContentRenderUnitRenderer
+            key={index}
+            unit={unit}
+            isStreaming={message.isStreaming === true}
+            renderMarkdown={message.role === 'assistant'}
+            onOpenFilePath={onOpenFilePath}
+            commandContext={
+              canRunCommands && workspaceKey && unit.type === 'block'
+                ? {
+                    conversationId,
+                    messageId: message.id,
+                    workspaceKey,
+                    contentIndex: message.content.indexOf(unit.block),
+                    isStreaming: message.isStreaming === true,
+                  }
+                : undefined
+            }
+          />
+        ))}
+        {!isUserImageMessage && imageList}
+        {chipResources.length > 0 && (
+          <div className="message-resource-list">
+            {chipResources.map((resource) => (
+              <button
+                key={resource.id}
+                type="button"
+                className="message-resource-chip"
+                onClick={() => openFileRangeResource(resource)}
+                title={resource.detail}
+              >
+                {resource.kind === 'image' ? `图片：${resource.label}` : resource.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {message.isStreaming && <span className="streaming-cursor" />}
+      </div>
     </div>
   )
 })
@@ -188,11 +272,13 @@ function ContentRenderUnitRenderer({
   isStreaming,
   renderMarkdown,
   onOpenFilePath,
+  commandContext,
 }: {
   unit: ContentRenderUnit
   isStreaming: boolean
   renderMarkdown: boolean
   onOpenFilePath?: (path: string) => void
+  commandContext?: ConversationCodeCommandContext
 }): React.ReactElement {
   if (unit.type === 'tool_group') {
     return <ToolExecutionGroup blocks={unit.blocks} isStreaming={isStreaming} />
@@ -206,6 +292,7 @@ function ContentRenderUnitRenderer({
       block={unit.block}
       renderMarkdown={renderMarkdown}
       onOpenFilePath={onOpenFilePath}
+      commandContext={commandContext}
     />
   )
 }
@@ -214,15 +301,23 @@ export function ContentBlockRenderer({
   block,
   renderMarkdown = false,
   onOpenFilePath,
+  commandContext,
 }: {
   block: ContentBlock
   renderMarkdown?: boolean
   onOpenFilePath?: (path: string) => void
+  commandContext?: ConversationCodeCommandContext
 }): React.ReactElement {
   switch (block.type) {
     case 'text':
       if (renderMarkdown) {
-        return <ConversationMarkdown source={block.text} onOpenFilePath={onOpenFilePath} />
+        return (
+          <ConversationMarkdown
+            source={block.text}
+            onOpenFilePath={onOpenFilePath}
+            commandContext={commandContext}
+          />
+        )
       }
       return (
         <div className="content-text">
@@ -362,7 +457,9 @@ function ToolExecutionGroup({
         ? productToolLabel(block.name)
         : block.is_error
           ? '工具失败'
-          : (parseCadModificationResult(block.content)?.summary ?? '工具完成'),
+          : (parseCadModificationResult(block.content)?.summary ??
+            parseWebSearchResult(block.content)?.summary ??
+            '工具完成'),
     )
     .join('、')
 
@@ -436,6 +533,7 @@ function ToolExecutionRow({
 
   if (block.type === 'tool_result') {
     const cadResult = parseCadModificationResult(block.content)
+    const webResult = cadResult ? null : parseWebSearchResult(block.content)
     return (
       <details
         className={`tool-group-row tool-group-row-result ${block.is_error ? 'error' : 'success'}`}
@@ -445,12 +543,15 @@ function ToolExecutionRow({
           <span>{block.is_error ? '工具失败' : '工具完成'}</span>
           <em>
             {cadResult?.summary ||
+              webResult?.summary ||
               previewText(block.content, 92) ||
               (block.is_error ? '执行失败' : '执行成功')}
           </em>
         </summary>
         {cadResult ? (
           <CadModificationResultDetails result={cadResult} />
+        ) : webResult ? (
+          <WebSearchResultDetails result={webResult} />
         ) : (
           <div className="tool-result-content">{block.content}</div>
         )}
@@ -459,6 +560,63 @@ function ToolExecutionRow({
   }
 
   return <div className="tool-result-content">未知工具事件</div>
+}
+
+interface WebSearchResultView {
+  summary: string
+  items: Array<{ title: string; url: string; snippet?: string }>
+  note?: string
+}
+
+/** Recognises the Studio web_search / web_fetch result shape; anything else renders as raw text. */
+export function parseWebSearchResult(content: string): WebSearchResultView | null {
+  let value: unknown
+  try {
+    value = JSON.parse(content)
+  } catch {
+    return null
+  }
+  if (!value || typeof value !== 'object') return null
+  const data = value as Record<string, unknown>
+  if (data.provider !== 'DeepSeek' || data.success !== true) return null
+  const text = (input: unknown) => (typeof input === 'string' ? input : '')
+  if (Array.isArray(data.results)) {
+    const items = data.results
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => ({
+        title: text(item.title),
+        url: text(item.url),
+        snippet: text(item.snippet),
+      }))
+    return {
+      summary: `搜索“${text(data.query)}” · ${items.length} 条 · DeepSeek${items.length ? ' · 约 $0.00075' : ' · 无结果不计费'}`,
+      items,
+      note: text(data.note) || undefined,
+    }
+  }
+  if (typeof data.content === 'string' && typeof data.url === 'string') {
+    return {
+      summary: `读取 ${data.url} · ${data.content.length.toLocaleString()} 字 · DeepSeek · 约 $0.00075`,
+      items: [{ title: text(data.title) || data.url, url: data.url }],
+      note: text(data.note) || '正文已作为模型输入',
+    }
+  }
+  return null
+}
+
+function WebSearchResultDetails({ result }: { result: WebSearchResultView }): React.ReactElement {
+  return (
+    <div className="tool-web-search">
+      {result.items.map((item, index) => (
+        <div key={index} className="tool-web-search-item">
+          <strong>{item.title || item.url}</strong>
+          <span>{item.url}</span>
+          {item.snippet && <p>{item.snippet}</p>}
+        </div>
+      ))}
+      <small>只读 · 网址只显示，不会自动打开{result.note ? ` · ${result.note}` : ''}</small>
+    </div>
+  )
 }
 
 interface CadModificationResultView {
@@ -627,6 +785,8 @@ function productToolLabel(name: string): string {
     fs_read_file: '读取文件',
     fs_write_file: '写入文件',
     terminal_run: '运行命令',
+    web_search: '联网搜索',
+    web_fetch: '读取网页',
   }
 
   return labels[normalized] ?? normalized.replace(/_/g, ' ')

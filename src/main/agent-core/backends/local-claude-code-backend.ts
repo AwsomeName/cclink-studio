@@ -1,3 +1,5 @@
+import { spawnClaudeProcess } from '../runtime/claude-process-launch'
+import type { NativeCommandDescriptor } from '../../../shared/agent-command'
 /**
  * LocalClaudeCodeBackend — 本机 Claude Agent SDK 后端
  *
@@ -5,7 +7,14 @@
  * 实现 IAgentBackend 接口。
  */
 
+import { EDITOR_WRITE_GUIDANCE } from './editor-write-guidance'
 import { tmpdir } from 'os'
+import {
+  buildClaudeProcessEnvironment,
+  prepareClaudeConfigDirectory,
+  STUDIO_CLAUDE_AUTH_REQUIRED,
+} from '../runtime/claude-process-environment'
+import type { CreateModelUsageObserver, ModelUsageObserver } from '../../../shared/model-usage'
 import { lstat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'path'
 import {
@@ -17,7 +26,12 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { AgentImageAttachment } from '../../../shared/ipc/agent.js'
-import type { AgentContextUsageSnapshot } from '../../../shared/agent-protocol.js'
+import type {
+  AgentContextUsageSnapshot,
+  AgentSupplementInput,
+  AgentSupplementResult,
+} from '../../../shared/agent-protocol.js'
+import type { ContextCompactionFailureCode } from '../../../shared/agent-failure.js'
 import type { McpToolHost } from '../tools/tool-host.js'
 import type { ToolDefinition, ToolExecutionContext } from '../tools/types.js'
 import type {
@@ -51,6 +65,9 @@ const INTERNAL_MCP_TOOL_TIMEOUT_MS = 300_000
 const ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS = 120_000
 type AgentQueryOperation = 'message' | 'compact'
 
+const NATIVE_COMMAND_PROBE_TIMEOUT_MS = 30_000
+const nativeCommandCache = new Map<string, Promise<NativeCommandDescriptor[]>>()
+
 export interface McpConfigComposer {
   composeMcpConfig(internalPort: number, sessionToken?: string): Record<string, unknown>
 }
@@ -69,10 +86,12 @@ export interface AndroidAdbHost {
 }
 
 export interface ClaudeCodeBackendOptions {
+  createUsageObserver?: CreateModelUsageObserver
   /** Claude Code executable path；产品运行时应传入主进程已探测的绝对路径。 */
   claudeCodePath?: string
-  /** 注入到子进程的环境变量（如 ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY） */
-  env?: Record<string, string>
+  runtimeError?: string
+  /** Host-owned auth/session directory, never the user Claude directory. */
+  claudeConfigDir?: string
   /** Anthropic-compatible API base URL. */
   apiBaseUrl?: string
   /** Anthropic-compatible API key. */
@@ -88,6 +107,15 @@ export interface ClaudeCodeBackendOptions {
 }
 
 export class LocalClaudeCodeBackend implements IAgentBackend {
+  private currentInput: ReturnType<typeof createSdkPrompt> | null = null
+  private supplementSupported = false
+  private unstartedSupplementIds = new Set<string>()
+  private supplementRunId: string | null = null
+  private pendingSupplement: {
+    id: string
+    finish: (result: AgentSupplementResult) => void
+  } | null = null
+  private supplementReceipts = new Map<string, Promise<AgentSupplementResult>>()
   private currentQuery: Query | null = null
   private currentQueryDone: Promise<void> | null = null
   private abortPromise: Promise<void> | null = null
@@ -105,7 +133,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   /** 当前 Claude Code 进程使用的 MCP 会话 token（进程退出时释放） */
   private mcpSessionToken: string | null = null
   private readonly claudeCodePath?: string
-  private readonly extraEnv: Record<string, string>
+  private readonly runtimeError?: string
+  private readonly createUsageObserver?: CreateModelUsageObserver
+  private readonly claudeConfigDir: string
   private readonly apiBaseUrl?: string
   private readonly apiKey?: string
   private readonly modelName?: string
@@ -132,7 +162,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     this.mcpClientMgr = mcpClientMgr
     this.adbBridge = adbBridge
     this.claudeCodePath = options?.claudeCodePath?.trim() || undefined
-    this.extraEnv = options?.env ?? {}
+    this.runtimeError = options?.runtimeError
+    this.createUsageObserver = options?.createUsageObserver
+    this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.apiBaseUrl = options?.apiBaseUrl?.trim() || undefined
     this.apiKey = options?.apiKey?.trim() || undefined
     this.modelName = options?.modelName?.trim() || undefined
@@ -147,6 +179,69 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
 
   onEvent(handler: AgentEventHandler): void {
     this.eventHandler = handler
+  }
+
+  /**
+   * 原生 “/” 命令目录（ADR 0032）。启动参数与真实回合一致（settingSources 为空、无外部 MCP、
+   * loop Skill 关闭），只读取 SDK 初始化返回的命令表后立即中止，不发模型请求。
+   * 同一运行时配置在进程内只探测一次。
+   */
+  async listNativeCommands(): Promise<NativeCommandDescriptor[]> {
+    if (this.runtimeError) return []
+    const cacheKey = JSON.stringify([this.claudeCodePath ?? '', this.claudeConfigDir])
+    let pending = nativeCommandCache.get(cacheKey)
+    if (!pending) {
+      pending = this.probeNativeCommands().catch((error) => {
+        nativeCommandCache.delete(cacheKey)
+        throw error
+      })
+      nativeCommandCache.set(cacheKey, pending)
+    }
+    return pending
+  }
+
+  private async probeNativeCommands(): Promise<NativeCommandDescriptor[]> {
+    const abortController = new AbortController()
+    const idle = (async function* (): AsyncGenerator<never> {
+      await new Promise<void>((resolve) =>
+        abortController.signal.addEventListener('abort', () => resolve(), { once: true }),
+      )
+    })()
+    const probe = query({
+      prompt: idle,
+      options: {
+        abortController,
+        cwd: tmpdir(),
+        env: this.buildProcessEnv(),
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+        settings: { skillOverrides: { loop: 'off' } },
+        spawnClaudeCodeProcess: (options) =>
+          spawnClaudeProcess(options, (data) => this.rememberStderr(data)),
+        ...(this.claudeCodePath ? { pathToClaudeCodeExecutable: this.claudeCodePath } : {}),
+      },
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const commands = await Promise.race([
+        probe.supportedCommands(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('读取 Claude Code 命令目录超时')),
+            NATIVE_COMMAND_PROBE_TIMEOUT_MS,
+          )
+        }),
+      ])
+      return commands.map((command) => ({
+        name: command.name,
+        description: command.description ?? '',
+        argumentHint: command.argumentHint ?? '',
+      }))
+    } finally {
+      if (timer) clearTimeout(timer)
+      abortController.abort()
+    }
   }
 
   /** 设置操作作用域（下次 sendMessage 生效） */
@@ -169,29 +264,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   private buildProcessEnv(): Record<string, string | undefined> {
-    const env = { ...process.env }
-    for (const key of Object.keys(env)) {
-      if (
-        key === 'ANTHROPIC_API_KEY' ||
-        key === 'ANTHROPIC_AUTH_TOKEN' ||
-        key === 'ANTHROPIC_BASE_URL'
-      ) {
-        delete env[key]
-      } else if (key.startsWith('ANTHROPIC_DEFAULT_') || key.startsWith('ANTHROPIC_MODEL')) {
-        delete env[key]
-      } else if (key.startsWith('ANTHROPIC_SMALL_FAST_MODEL')) {
-        delete env[key]
-      } else if (/^CLAUDE_CODE_.*MODEL$/.test(key)) {
-        delete env[key]
-      }
-    }
-    return {
-      ...env,
-      ...this.extraEnv,
-      ...(this.apiBaseUrl ? { ANTHROPIC_BASE_URL: this.apiBaseUrl } : {}),
-      ...(this.apiKey ? { ANTHROPIC_API_KEY: this.apiKey } : {}),
-      CLAUDE_AGENT_SDK_CLIENT_APP: 'cclink-studio/0.1.1',
-    }
+    return buildClaudeProcessEnvironment({
+      configDir: this.claudeConfigDir,
+      apiKey: this.apiKey,
+      apiBaseUrl: this.apiBaseUrl,
+    })
   }
 
   private rememberStderr(chunk: string): void {
@@ -207,9 +284,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const currentUrl = page?.url() ?? 'about:blank'
 
     // 按作用域过滤工具表（all = 全部；其余只列该域）
-    const scopedTools = filterToolsByScope(this.toolHost.getAllTools(), scope).filter(
-      (tool) => !(forceVisibleBrowser && DISALLOWED_TOOL_NAMES.has(tool.name)),
-    )
+    const scopedTools = filterToolsByScope(
+      this.toolHost.getToolsVisibleTo({
+        agentBackend: 'claude-code',
+        ...(forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
+      }),
+      scope,
+    ).filter((tool) => !(forceVisibleBrowser && DISALLOWED_TOOL_NAMES.has(tool.name)))
 
     const toolLines = scopedTools.map((tool: ToolDefinition) => {
       const params = Object.entries(tool.inputSchema.properties ?? {})
@@ -240,6 +321,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         '- 文件任务只能从当前工作区或用户本轮显式挂载的资源中定位目标。来自旧记忆、旧工具参数或其他机器且不在当前工作区内的绝对路径，均视为失效信息，不得使用。',
         '- 用户说“继续”“下一篇”等续接指令时，先结合当前会话连续性快照和当前工作区内已完成结果判断下一步；仍不明确时，只列出当前工作区的相关目录，不要搜索用户主目录或猜测其他项目名。',
         '- 如果工具提示某个外部目录不存在或无权限，立即放弃该外部路径并回到当前工作区，不要扩大到主目录继续搜索。',
+        `- ${EDITOR_WRITE_GUIDANCE}`,
         '',
       )
     }
@@ -374,7 +456,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         '### 编辑器使用',
         '- 用户让你写文档、报告、笔记时，用 editor_write 将 Markdown 写入编辑器',
         '- 逐步构建文档时用 editor_append 追加内容',
-        '- 编辑器支持完整 Markdown：标题、粗体、代码块、表格、列表、任务列表等',
+        '- 编辑器支持常用 Markdown：标题、粗体/斜体/删除线、行内代码、列表、任务列表、引用、代码块、表格、链接、图片',
+        '- 图片需要指定显示宽度时只用 <img src="路径" alt="说明" width="像素">（仅这三个属性）；其他原始 HTML 所在的块按原文编辑；避免 Frontmatter 和脚注',
         '',
       )
     }
@@ -435,6 +518,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       return
     }
 
+    if (!this.apiKey) {
+      this.emit('error', {
+        type: 'error',
+        operation,
+        code: 'AUTH_REQUIRED',
+        message: STUDIO_CLAUDE_AUTH_REQUIRED,
+      })
+      return
+    }
+    await prepareClaudeConfigDirectory(this.claudeConfigDir)
+    if (this.runtimeError) throw new Error(this.runtimeError)
+
     const workspacePath = options?.workspacePath?.trim() || this.getWorkspacePath?.() || ''
     if (workspacePath) {
       try {
@@ -487,34 +582,35 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? { articlePublishingPolicy: options.articlePublishingPolicy }
         : {}),
       ...(options?.imageResearchPolicy ? { imageResearchPolicy: options.imageResearchPolicy } : {}),
+      ...(options?.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
+      agentBackend: 'claude-code',
+      ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
-    this.mcpSessionToken = this.toolHost.createToolSession(toolExecutionContext)
-    const mcpConfig = this.mcpClientMgr.composeMcpConfig(
-      this.toolHost.getPort(),
-      this.mcpSessionToken,
-    )
-    const configuredMcpServers = (
-      mcpConfig as {
-        mcpServers?: Record<string, McpServerConfig>
-      }
-    ).mcpServers
-    const internalMcpServer = configuredMcpServers?.[this.hostContext.mcpServerName]
-    // 外部 MCP 在统一授权 broker 完成前必须 fail closed。即使配置合成器误把外部
-    // server 放进结果，送入 SDK 的配置也只保留 Studio 自己的受控工具宿主。
+    const noTools = options?.disableBuiltinTools === true && options.allowedTools?.length === 0
     const mcpServers: Record<string, McpServerConfig> = Object.create(null)
-    if (internalMcpServer) {
-      // The SDK timeout covers both Studio's confirmation wait and the tool execution. Keep the
-      // server bound above the narrower per-capability limits so a verified result can return.
-      // External MCP servers are excluded above and never inherit this bound.
-      mcpServers[this.hostContext.mcpServerName] =
-        internalMcpServer.type === 'http'
-          ? {
-              ...internalMcpServer,
-              timeout: options?.articlePublishingPolicy
-                ? ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS
-                : INTERNAL_MCP_TOOL_TIMEOUT_MS,
-            }
-          : internalMcpServer
+    if (!noTools) {
+      this.mcpSessionToken = this.toolHost.createToolSession(toolExecutionContext)
+      const config = this.mcpClientMgr.composeMcpConfig(
+        this.toolHost.getPort(),
+        this.mcpSessionToken,
+      )
+      // Only the Studio-owned MCP server participates in the authorization broker.
+      const internalMcpServer = (config as { mcpServers?: Record<string, McpServerConfig> })
+        .mcpServers?.[this.hostContext.mcpServerName]
+      if (internalMcpServer) {
+        // The SDK timeout covers both Studio's confirmation wait and the tool execution. Keep the
+        // server bound above the narrower per-capability limits so a verified result can return.
+        // External MCP servers are excluded above and never inherit this bound.
+        mcpServers[this.hostContext.mcpServerName] =
+          internalMcpServer.type === 'http'
+            ? {
+                ...internalMcpServer,
+                timeout: options?.articlePublishingPolicy
+                  ? ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS
+                  : INTERNAL_MCP_TOOL_TIMEOUT_MS,
+              }
+            : internalMcpServer
+      }
     }
     const allowedTools = options?.allowedTools
       ? [...options.allowedTools]
@@ -528,6 +624,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       cwd: workspacePath || tmpdir(),
       additionalDirectories: workspacePath ? [workspacePath] : [],
       env: this.buildProcessEnv(),
+      settingSources: [],
+      spawnClaudeCodeProcess: (options) =>
+        spawnClaudeProcess(options, (data) => {
+          this.rememberStderr(data)
+          console.error('[ClaudeCodeBackend] stderr:', data)
+        }),
       includePartialMessages: true,
       mcpServers,
       strictMcpConfig: true,
@@ -567,10 +669,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
               toolUseID: permissionOptions.toolUseID,
             }
       },
-      stderr: (data) => {
-        this.rememberStderr(data)
-        console.error('[ClaudeCodeBackend] stderr:', data)
-      },
       systemPrompt: {
         type: 'preset',
         preset: 'claude_code',
@@ -582,11 +680,34 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
     sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS]
     if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
-      sdkOptions.tools = ['WebFetch']
+      sdkOptions.tools = noTools ? [] : ['WebFetch']
       sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
     }
 
     const sdkInput = createSdkPrompt(userMessage, options?.images, abortController.signal)
+    let usage: ModelUsageObserver | undefined
+    try {
+      let provider: string | null = null
+      const baseUrl = sdkOptions.env?.ANTHROPIC_BASE_URL
+      if (baseUrl) {
+        try {
+          provider = new URL(baseUrl).hostname
+        } catch {
+          /* unknown provider */
+        }
+      }
+      usage = this.createUsageObserver?.({
+        workspace: workspacePath || null,
+        runId: options?.runId,
+        conversationId: options?.conversationId,
+        sessionId: this.sessionId,
+        taskId: options?.scheduledTaskPolicy?.taskId ?? options?.articlePublishingPolicy?.affairId,
+        provider,
+        transcriptRoot: join(this.claudeConfigDir, 'projects'),
+      })
+    } catch {
+      console.warn('[ModelUsage] observer unavailable; Agent continues')
+    }
     try {
       if (options?.images?.length) {
         console.info(
@@ -600,19 +721,34 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         options: sdkOptions,
       })
       this.currentQuery = sdkQuery
+      this.currentInput = sdkInput
+      this.supplementRunId = options?.runId ?? null
+      this.supplementSupported = false
+      this.supplementReceipts.clear()
+      this.unstartedSupplementIds.clear()
       this.currentOperation = operation
       this.abortController = abortController
-      const queryDone = this.consumeQuery(sdkQuery, operation, sdkInput.close)
+      const queryDone = this.consumeQuery(sdkQuery, operation, sdkInput.close, usage)
       this.currentQueryDone = queryDone
       void queryDone
     } catch (err) {
+      try {
+        usage?.finish('failed')
+      } catch {
+        console.warn('[ModelUsage] failed to record startup failure')
+      }
       sdkInput.close()
       void this.cleanupMcpConfig()
       this.terminalEventEmitted = true
+      const failure = classifySdkFailure(
+        err instanceof Error ? err.message : String(err),
+        operation,
+      )
       this.emit('error', {
         type: 'error',
         operation,
-        message: `无法启动 Claude Agent SDK: ${String(err)}`,
+        code: failure.code,
+        message: failure.code ? failure.message : `无法启动 Claude Agent SDK: ${failure.message}`,
       })
     }
   }
@@ -690,6 +826,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     sdkQuery: Query,
     operation: AgentQueryOperation,
     closeInput: () => void,
+    usage?: ModelUsageObserver,
   ): Promise<void> {
     try {
       for await (const event of sdkQuery) {
@@ -697,6 +834,32 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         // 这些检查仍要保留，防止传输层在 query 被替换或销毁后转发迟到事件。
         if (this.currentQuery !== sdkQuery) break
         const record = event as Record<string, unknown>
+        if (record.type === 'system' && record.subtype === 'init') {
+          this.supplementSupported =
+            Array.isArray(record.capabilities) && record.capabilities.includes('msg_lifecycle_v1')
+          record.supplementSupported = this.supplementSupported && operation === 'message'
+        }
+        if (
+          record.type === 'command_lifecycle' &&
+          typeof record.command_uuid === 'string' &&
+          record.state === 'started'
+        ) {
+          if (this.unstartedSupplementIds.delete(record.command_uuid)) {
+            // Forward late authoritative receipts through the existing run-scoped event stream.
+            this.emit('system', {
+              type: 'system',
+              subtype: 'supplement_received',
+              supplementMessageId: record.command_uuid,
+            })
+          }
+          if (record.command_uuid === this.pendingSupplement?.id)
+            this.pendingSupplement?.finish({ status: 'received' })
+        }
+        try {
+          usage?.observe(record)
+        } catch {
+          console.warn('[ModelUsage] event recording failed; Agent continues')
+        }
         if (record.type === 'result') {
           // Restoring an interrupted background shell can finish its notification turn
           // before processing our prompt. Its result does not own this Agent Run.
@@ -709,6 +872,14 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
               isError: record.is_error === true,
             })
             continue
+          }
+          if (this.unstartedSupplementIds.size) {
+            this.pendingSupplement?.finish({
+              status: 'unknown',
+              error: '任务已结束，补充接收未确认；请核对历史后再发送',
+            })
+            // Never let a late queued input become an untracked follow-up turn.
+            sdkQuery.close()
           }
           await this.captureContextUsage(sdkQuery, true)
         }
@@ -738,7 +909,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       if (this.currentQuery === sdkQuery && !this.aborted && !this.terminalEventEmitted) {
         this.terminalEventEmitted = true
         const rawMessage = err instanceof Error ? err.message : String(err)
-        const failure = classifySdkFailure(rawMessage)
+        const failure = classifySdkFailure(rawMessage, operation)
         if (failure.invalidatesSession) {
           this.sessionId = null
           this.lastContextUsage = null
@@ -751,9 +922,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         })
       }
     } finally {
+      this.pendingSupplement?.finish({ status: 'unknown', error: 'Runtime 已退出，补充接收未确认' })
+      try {
+        usage?.finish(this.aborted ? 'interrupted' : 'failed')
+      } catch {
+        console.warn('[ModelUsage] final usage recording failed; Agent continues')
+      }
       closeInput()
       if (this.currentQuery === sdkQuery) {
         this.currentQuery = null
+        this.currentInput = null
+        this.supplementSupported = false
+        this.supplementRunId = null
         this.currentOperation = null
         this.abortController = null
         this.currentQueryDone = null
@@ -772,7 +952,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         if (event.subtype === 'init' && event.session_id) {
           this.sessionId = event.session_id as string
         }
-        this.emit('system', payload)
+        this.emit(
+          'system',
+          event.subtype === 'status' && event.compact_result === 'failed'
+            ? {
+                ...payload,
+                compact_failure_code: classifySdkFailure(
+                  typeof event.compact_error === 'string' ? event.compact_error : '',
+                  'compact',
+                ).code,
+              }
+            : payload,
+        )
         break
       }
       case 'stream_event':
@@ -794,7 +985,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
                 ? errors.join('\n')
                 : 'Claude Agent SDK 返回错误结果'
           this.lastSdkErrorMessage = message
-          const failure = classifySdkFailure(message)
+          const failure = classifySdkFailure(message, operation)
           if (failure.invalidatesSession) {
             // 预算中止可能让 transcript 停在尚未配对 tool_result 的 tool_use 尾部；
             // 继续 resume 会被 API 以 invalid_request 拒绝。保留 UI 对话，但丢弃坏 SDK session。
@@ -887,6 +1078,54 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     return trackedAbort
   }
 
+  async supplement(input: AgentSupplementInput): Promise<AgentSupplementResult> {
+    if (
+      input.runId !== this.supplementRunId ||
+      !this.currentQuery ||
+      !this.currentInput ||
+      this.aborted ||
+      this.terminalEventEmitted ||
+      this.currentOperation !== 'message'
+    ) {
+      return { status: 'rejected', error: '原任务已结束或正在停止，补充未发送' }
+    }
+    const previous = this.supplementReceipts.get(input.messageId)
+    if (previous) return previous
+    if (!this.supplementSupported)
+      return { status: 'rejected', error: '当前 Runtime 版本不支持补充接收确认' }
+    if (this.pendingSupplement || this.unstartedSupplementIds.size)
+      return { status: 'rejected', error: '上一条补充仍在等待接收' }
+    if (this.supplementReceipts.size >= 50)
+      return { status: 'rejected', error: '本轮补充次数已达上限，请等待完成' }
+    const receipt = new Promise<AgentSupplementResult>((resolve) => {
+      const timer = setTimeout(
+        () => finish({ status: 'unknown', error: '补充接收等待超时，请核对历史；不要自动重发' }),
+        120_000,
+      )
+      const finish = (result: AgentSupplementResult): void => {
+        clearTimeout(timer)
+        if (this.pendingSupplement?.id === input.messageId) this.pendingSupplement = null
+        resolve(result)
+      }
+      this.pendingSupplement = { id: input.messageId, finish }
+      this.unstartedSupplementIds.add(input.messageId)
+      try {
+        this.currentInput!.push({
+          type: 'user',
+          uuid: input.messageId as `${string}-${string}-${string}-${string}-${string}`,
+          priority: 'next',
+          message: { role: 'user', content: input.content },
+          parent_tool_use_id: null,
+        })
+      } catch {
+        this.unstartedSupplementIds.delete(input.messageId)
+        finish({ status: 'rejected', error: '当前输入通道已关闭，补充未发送' })
+      }
+    })
+    this.supplementReceipts.set(input.messageId, receipt)
+    return receipt
+  }
+
   getStatus(): AgentBackendStatus {
     return {
       connected: this.currentQuery !== null,
@@ -923,12 +1162,21 @@ function createSdkPrompt(
   message: string,
   images: AgentImageAttachment[] | undefined,
   signal: AbortSignal,
-): { prompt: AsyncIterable<SDKUserMessage>; close: () => void } {
+): {
+  prompt: AsyncIterable<SDKUserMessage>
+  close: () => void
+  push: (message: SDKUserMessage) => void
+} {
+  const additional: SDKUserMessage[] = []
+  let wake: (() => void) | undefined
+  let ended = false
   let release!: () => void
   const closed = new Promise<void>((resolve) => {
     release = resolve
   })
   const close = (): void => {
+    ended = true
+    wake?.()
     signal.removeEventListener('abort', close)
     release()
   }
@@ -960,9 +1208,24 @@ function createSdkPrompt(
     // Both a string prompt and an exhausted generator make SDK 0.3.211 close
     // stdin on the FIRST result. Keep the bidirectional permission/hook channel
     // open until our user turn ends, or cancellation/transport failure releases it.
+    while (!ended) {
+      if (additional.length) yield additional.shift()!
+      else
+        await new Promise<void>((resolve) => {
+          wake = resolve
+        })
+    }
     await closed
   })()
-  return { prompt, close }
+  return {
+    prompt,
+    close,
+    push: (message) => {
+      if (ended) throw new Error('当前输入通道已关闭')
+      additional.push(message)
+      wake?.()
+    },
+  }
 }
 
 interface SdkFailureClassification {
@@ -973,6 +1236,9 @@ interface SdkFailureClassification {
     | 'rate_limited'
     | 'network_unavailable'
     | 'proxy_gateway_error'
+    | ContextCompactionFailureCode
+    | 'content_rejected'
+    | 'context_limit_exceeded'
   invalidatesSession: boolean
   message: string
 }
@@ -1126,7 +1392,49 @@ async function resolveWorkspaceToolInput(
   return changed ? { updatedInput } : {}
 }
 
-function classifySdkFailure(message: string): SdkFailureClassification {
+function classifySdkFailure(
+  message: string,
+  operation: AgentQueryOperation = 'message',
+): SdkFailureClassification {
+  // Automatic compaction runs inside a message query. Classify its nested provider error
+  // before generic invalid-request handling so a failed summary never discards the old session.
+  const compactionFailed =
+    operation === 'compact' ||
+    /(?:automatic\s+)?compaction failed|failed to compact|error during compaction|error compacting/i.test(
+      message,
+    )
+  const contentRejected =
+    /\[1301\]|["']?code["']?\s*:\s*["']?1301\b|content[_ -]?(?:filter|policy)|内容.*(?:不安全|敏感|审核)|safety.*(?:reject|block)|content.*(?:unsafe|sensitive)/i.test(
+      message,
+    )
+  const contextExceeded =
+    /prompt is too long|context[_ -]?(?:length|window).*(?:exceed|limit)|too many (?:input )?tokens/i.test(
+      message,
+    )
+  if (compactionFailed) {
+    const nestedCause = message.match(/(?:automatic\s+)?compaction failed:?\s*([\s\S]*)/i)?.[1]
+    const cause = classifySdkFailureCause(nestedCause || message)
+    const code = contentRejected
+      ? 'context_compaction_content_rejected'
+      : cause.code === 'authentication_failed'
+        ? 'context_compaction_authentication_failed'
+        : cause.code === 'rate_limited'
+          ? 'context_compaction_rate_limited'
+          : cause.code === 'network_unavailable'
+            ? 'context_compaction_network_unavailable'
+            : cause.code === 'proxy_gateway_error'
+              ? 'context_compaction_proxy_gateway_error'
+              : contextExceeded
+                ? 'context_compaction_context_limit'
+                : 'context_compaction_failed'
+    return { code, invalidatesSession: false, message }
+  }
+  if (contentRejected) return { code: 'content_rejected', invalidatesSession: false, message }
+  if (contextExceeded) return { code: 'context_limit_exceeded', invalidatesSession: false, message }
+  return classifySdkFailureCause(message)
+}
+
+function classifySdkFailureCause(message: string): SdkFailureClassification {
   if (/reached maximum budget/i.test(message)) {
     return {
       code: 'budget_exceeded',

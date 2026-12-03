@@ -15,11 +15,12 @@ import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import type { WebResourceSnapshot } from '@shared/web-resources/web-resource-types'
 import type { Tab } from '../../types'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useCommandStore } from '../../stores/command-store'
-import { useUIStore } from '../../stores/ui-store'
-import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import {
+  ensurePublishingConversation as ensureSharedPublishingConversation,
+  launchArticlePublishing,
+} from './launch-article-publishing'
 import { resolveAndOpenWebResourceTab } from '../web-resources/web-resource-tab'
 import { notifyWebResourcesChanged } from '../web-resources/web-resource-events'
 import { copyTextToClipboard } from '../../utils/clipboard'
@@ -221,28 +222,16 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
       conversationId: string,
       activate: boolean,
       revealPanel = true,
-    ): Promise<string> => {
-      if (!workspaceRef) return conversationId
-      const agent = useAgentStore.getState()
-      const existing = agent.conversations[conversationId]
-      agent.createConversation({
-        id: conversationId,
-        runtime: createConversationRuntimeForWorkspace(workspaceRef),
-        activate: false,
-      })
-      if (existing?.archivedAt) await agent.restoreArchivedConversation(conversationId)
-      agent.renameConversation(
-        conversationId,
-        `发布文章 · ${targetAffair.title} · ${targetAffair.articlePublishing?.adapterId === 'bilibili' ? 'B站动态' : targetAffair.articlePublishing?.adapterId === 'jike' ? '即刻' : targetAffair.articlePublishing?.adapterId === 'toutiao' ? '头条微头条' : targetAffair.articlePublishing?.adapterId === 'weibo' ? '微博' : targetAffair.articlePublishing?.adapterId === 'xiaohongshu' ? '小红书' : targetAffair.articlePublishing?.adapterId === 'juejin' ? '掘金' : targetAffair.articlePublishing?.adapterId === 'zhihu' ? '知乎' : 'CSDN'}`,
-      )
-      if (activate) {
-        agent.switchConversation(conversationId)
-        useUIStore
-          .getState()
-          .setAgentPanelMode(revealPanel ? 'right' : 'hidden', revealPanel ? 'user' : 'system')
-      }
-      return conversationId
-    },
+    ): Promise<string> =>
+      workspaceRef
+        ? ensureSharedPublishingConversation(
+            workspaceRef,
+            targetAffair,
+            conversationId,
+            activate,
+            revealPanel,
+          )
+        : conversationId,
     [workspaceRef],
   )
 
@@ -318,75 +307,43 @@ export function ArticlePublishingTab({ tab }: { tab: Tab }): React.ReactElement 
   }
 
   const executeTask = async (targetAffair: WebAffair, retry = false): Promise<void> => {
-    const taskId = targetAffair.id
     const publishing = targetAffair.articlePublishing
-    if (!taskId || !publishing) return
-    const nextConversationId = `article-publishing-${taskId}`
-    const agent = useAgentStore.getState()
+    if (!targetAffair.id || !publishing || !workspaceRef) return
     // CSDN's editor overlays intercept controls in the narrow pane left by the Agent
     // panel. Start with the browser visible at full workbench width; the explicit
     // "打开 Agent" action still reveals the conversation when requested.
-    const revealPanel = publishing.adapterId !== 'csdn'
-    await ensurePublishingConversation(targetAffair, nextConversationId, true, revealPanel)
-    agent.addUserMessage(
-      publishing.execution.status === 'interrupted'
-        ? `从已核验的中断位置继续发布：${targetAffair.title}`
-        : `开始执行文章发布：${targetAffair.title}`,
-      nextConversationId,
-    )
-
-    const result = await window.cclinkStudio.articlePublishing.startTask({
-      workspaceRef,
-      affairId: taskId,
-      ...(retry && eligibleCsdnRetryEffect(publishing)
-        ? {
-            csdnRetry: {
-              previousEffectKey: eligibleCsdnRetryEffect(publishing)!.key,
-              observedGeneration: publishing.execution.currentGeneration,
-              acceptPossibleDuplicate: true as const,
-            },
-          }
-        : {}),
-      ...(retry && eligibleBilibiliRetryEffect(publishing)
-        ? {
-            bilibiliRetry: {
-              previousEffectKey: eligibleBilibiliRetryEffect(publishing)!.key,
-              observedGeneration: publishing.execution.currentGeneration,
-              acceptPossibleDuplicate: true as const,
-            },
-          }
-        : {}),
-    })
-    if (!result.success) {
-      agent.addSystemMessage(`发布 Runtime 未启动：${result.error.message}`, nextConversationId)
-      await reload().catch(() => undefined)
-      throw new Error(result.error.message)
-    }
-    await ensurePublishingConversation(
-      result.data.affair,
-      result.data.conversationId,
-      true,
-      revealPanel,
-    )
-    agent.addMountedResource(
-      {
-        id: `browser-${result.data.browserTabId}`,
-        kind: 'browser',
-        label: `${publishing.adapterId === 'bilibili' ? 'B站动态' : publishing.adapterId === 'jike' ? '即刻' : publishing.adapterId === 'toutiao' ? '头条微头条' : publishing.adapterId === 'weibo' ? '微博' : publishing.adapterId === 'xiaohongshu' ? '小红书' : publishing.adapterId === 'juejin' ? '掘金' : publishing.adapterId === 'zhihu' ? '知乎' : 'CSDN'}发布页`,
-        ref: {
-          type: 'browser',
-          tabId: result.data.browserTabId,
-          workspaceKey: workspaceRefKey(workspaceRef),
-        },
+    const launched = await launchArticlePublishing(workspaceRef, targetAffair, {
+      revealPanel: publishing.adapterId !== 'csdn',
+      retry: {
+        ...(retry && eligibleCsdnRetryEffect(publishing)
+          ? {
+              csdnRetry: {
+                previousEffectKey: eligibleCsdnRetryEffect(publishing)!.key,
+                observedGeneration: publishing.execution.currentGeneration,
+                acceptPossibleDuplicate: true as const,
+              },
+            }
+          : {}),
+        ...(retry && eligibleBilibiliRetryEffect(publishing)
+          ? {
+              bilibiliRetry: {
+                previousEffectKey: eligibleBilibiliRetryEffect(publishing)!.key,
+                observedGeneration: publishing.execution.currentGeneration,
+                acceptPossibleDuplicate: true as const,
+              },
+            }
+          : {}),
       },
-      result.data.conversationId,
-    )
+    }).catch(async (reason: unknown) => {
+      await reload().catch(() => undefined)
+      throw reason
+    })
     // startTask returns as soon as main has durably bound the background Runtime. Reload from
     // the persistent owner instead of applying the launch receipt as a later UI truth: a very
     // fast Agent may already have reached a newer terminal state before this Promise resumes.
     await reload()
     setNotice(
-      result.data.resumed
+      launched.resumed
         ? 'main 已恢复原 Attempt，并绑定新一代 Agent/Browser Runtime。'
         : 'main 已创建发布 Attempt，并绑定可见网页与专属 Agent。',
     )

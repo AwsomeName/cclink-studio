@@ -37,6 +37,8 @@ import type { CadConversionService } from '../cad/cad-conversion-service'
 import type { CadModificationService } from '../cad/cad-modification-service'
 import type { DataSourceService } from '../data-source/data-source-service'
 import type { CompanyAccountsService } from '../company-accounts/company-accounts-service'
+import type { WebSearchService } from '../web-search/web-search-service'
+import type { TechDailyService } from '../techdaily/techdaily-service'
 import type { TerminalAuditStore } from '../terminal/terminal-audit-store'
 import type { TerminalConfirmationService } from '../terminal/terminal-confirmation-service'
 import type { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
@@ -51,6 +53,7 @@ import type { TrustedRendererRegistry } from '../ipc/trusted-renderer-guard'
 import type { UpdateService } from '../update/update-service'
 import type { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { RuntimeCapabilityRegistry } from './capability-registry'
+import type { WebServiceName, WebServiceStartupFailure } from '../../shared/web-service-startup'
 import type { ServiceRegistry } from './service-registry'
 import type { RendererWorkspaceStateFlushCoordinator } from '../workspace/renderer-workspace-state-flush'
 import type { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
@@ -65,6 +68,7 @@ import type { WorkbenchTabModel } from '../workbench/workbench-tab-model'
 import type { WorkbenchWindowService } from '../workbench/workbench-window-service'
 import type { BrowserBookmarkModel } from '../workbench/browser-bookmark-model'
 import type { BrowserRecoveryHostRegistry } from '../workbench/browser-recovery-host-registry'
+import type { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import type { DetachableBrowserWindowController } from '../workbench/detachable-browser-window-controller'
 
 export interface CclinkStudioRuntimeState {
@@ -108,6 +112,7 @@ export interface CclinkStudioRuntimeState {
   usageLedgerService: UsageLedgerService | null
   projectOpsService: ProjectOpsService | null
   webResourceService: WebResourceService | null
+  webServiceStartupFailures: Partial<Record<WebServiceName, WebServiceStartupFailure>>
   agentWebResourceLaunchCoordinator: AgentWebResourceLaunchCoordinator | null
   webAffairService: WebAffairService | null
   articlePublishingService: ArticlePublishingService | null
@@ -118,6 +123,8 @@ export interface CclinkStudioRuntimeState {
   dataSourceService: DataSourceService | null
   companyWorkspaceService: CompanyWorkspaceService | null
   companyAccountsService: CompanyAccountsService | null
+  webSearchService: WebSearchService | null
+  techDailyService: TechDailyService | null
   terminalAuditStore: TerminalAuditStore | null
   terminalConfirmationService: TerminalConfirmationService | null
   terminalSessionRegistry: TerminalSessionRegistry | null
@@ -131,11 +138,17 @@ export interface CclinkStudioRuntimeState {
   updateService: UpdateService | null
   updateSnapshotUnsubscribe: (() => void) | null
   scheduledTaskService: ScheduledTaskService | null
+  diaryChangeTracker: DiaryChangeTracker | null
+  workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
+  publishingTaskFollower:
+    | import('../work-task/publishing-task-follower').PublishingTaskFollower
+    | null
   mediaProjectService: MediaProjectService | null
   mediaAssetService: MediaAssetService | null
   videoGenerationService: VideoGenerationService | null
   mediaRenderService: MediaRenderService | null
   mediaProjectIpcUnsubscribe: (() => void) | null
+  diagnosticsIpcCleanup: (() => Promise<void>) | null
   trustedRendererGuard: TrustedRendererRegistry | null
   rendererWorkspaceStateFlush: RendererWorkspaceStateFlushCoordinator | null
   cclinkAuthService: CclinkAuthService | null
@@ -185,6 +198,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     usageLedgerService: null,
     projectOpsService: null,
     webResourceService: null,
+    webServiceStartupFailures: {},
     agentWebResourceLaunchCoordinator: null,
     webAffairService: null,
     articlePublishingService: null,
@@ -195,6 +209,8 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     dataSourceService: null,
     companyWorkspaceService: null,
     companyAccountsService: null,
+    webSearchService: null,
+    techDailyService: null,
     terminalAuditStore: null,
     terminalConfirmationService: null,
     terminalSessionRegistry: null,
@@ -208,11 +224,15 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     updateService: null,
     updateSnapshotUnsubscribe: null,
     scheduledTaskService: null,
+    diaryChangeTracker: null,
+    workTaskAgentBinding: null,
+    publishingTaskFollower: null,
     mediaProjectService: null,
     mediaAssetService: null,
     videoGenerationService: null,
     mediaRenderService: null,
     mediaProjectIpcUnsubscribe: null,
+    diagnosticsIpcCleanup: null,
     trustedRendererGuard: null,
     rendererWorkspaceStateFlush: null,
     cclinkAuthService: null,

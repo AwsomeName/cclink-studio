@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, posix, resolve } from 'node:path'
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, posix, resolve } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import { extract } from 'tar-stream'
+import unbzip2 from 'unbzip2-stream'
 import type {
   ManagedClaudeInstallFailure,
   ManagedClaudeInstallProgress,
@@ -13,7 +14,8 @@ import type {
   RuntimeResourceOperationResult,
   RuntimeResourceStatus,
 } from '../../shared/ipc/runtime-components'
-import { RuntimeComponentInstallError, downloadPackage } from './runtime-component-manager'
+import { RuntimeComponentInstallError } from './runtime-install-error'
+import { downloadPackage } from './runtime-package-download'
 import {
   getRuntimeResourceCatalogEntry,
   listRuntimeResourceCatalogEntries,
@@ -295,14 +297,33 @@ export class RuntimeResourceManager {
           await rm(packagePath, { force: true })
         } else {
           const source = entry.source
-          const target = join(stagingRoot, entry.files[0].installedPath)
+          const target = join(
+            stagingRoot,
+            source.archiveFormat === 'tar.bz2'
+              ? 'model.tar.bz2'
+              : source.archiveFormat === 'gz'
+                ? 'download.gz'
+                : entry.files[0].installedPath,
+          )
           await retryDownload(() =>
             this.downloadDirect(source.url, target, source.size, source.sha256, (progress) => {
               state.progress = progress
             }),
           )
           state.phase = 'verifying'
-          await verifyFile(target, entry.files[0])
+          if (source.archiveFormat === 'tar.bz2') {
+            await extractSelectedFiles(target, stagingRoot, entry)
+            await rm(target, { force: true })
+          } else if (source.archiveFormat === 'gz') {
+            const file = entry.files[0]
+            const output = join(stagingRoot, file.installedPath)
+            await gunzipSingleFile(target, output, file.size)
+            await rm(target, { force: true })
+            await verifyFile(output, file)
+          } else await verifyFile(target, entry.files[0])
+          for (const file of entry.files) {
+            if (file.executable) await chmod(join(stagingRoot, file.installedPath), 0o700)
+          }
         }
 
         state.phase = 'installing'
@@ -479,7 +500,13 @@ async function extractSelectedFiles(
     void (async () => {
       entryCount += 1
       expandedBytes += header.size ?? 0
-      assertSafeArchiveEntry(header.name, header.type, entryCount, expandedBytes)
+      assertSafeArchiveEntry(
+        header.name,
+        header.type,
+        entryCount,
+        expandedBytes,
+        entry.componentId === 'kokoro-tts-model',
+      )
       const file = wanted.get(header.name)
       if (!file) {
         stream.resume()
@@ -495,6 +522,7 @@ async function extractSelectedFiles(
       }
       found.add(header.name)
       const target = join(stagingRoot, file.installedPath)
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 })
       await pipeline(stream, createWriteStream(target, { flags: 'wx', mode: 0o600 }))
       await verifyFile(target, file)
       next()
@@ -504,7 +532,11 @@ async function extractSelectedFiles(
   })
 
   try {
-    await pipeline(createReadStream(packagePath), createGunzip(), archive)
+    const decoder =
+      entry.source.kind === 'direct' && entry.source.archiveFormat === 'tar.bz2'
+        ? unbzip2()
+        : createGunzip()
+    await pipeline(createReadStream(packagePath), decoder, archive)
   } catch (error) {
     if (error instanceof RuntimeComponentInstallError) throw error
     throw new RuntimeComponentInstallError(
@@ -522,11 +554,12 @@ function assertSafeArchiveEntry(
   type: string | null | undefined,
   entryCount: number,
   expandedBytes: number,
+  kokoro = false,
 ): void {
   const normalized = posix.normalize(name)
   if (
-    entryCount > MAX_ARCHIVE_ENTRIES ||
-    expandedBytes > MAX_EXPANDED_BYTES ||
+    entryCount > (kokoro ? 1024 : MAX_ARCHIVE_ENTRIES) ||
+    expandedBytes > (kokoro ? 450 * 1024 * 1024 : MAX_EXPANDED_BYTES) ||
     posix.isAbsolute(name) ||
     normalized === '..' ||
     normalized.startsWith('../') ||
@@ -604,6 +637,41 @@ async function pathExists(path: string): Promise<boolean> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     throw error
+  }
+}
+
+/** 单文件 gzip 解压，超过目录声明的大小立即中止（防 zip bomb）。 */
+async function gunzipSingleFile(
+  source: string,
+  target: string,
+  expectedSize: number,
+): Promise<void> {
+  let written = 0
+  const limit = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      written += chunk.length
+      if (written > expectedSize) {
+        callback(
+          new RuntimeComponentInstallError(
+            'PACKAGE_CONTENT_INVALID',
+            'Runtime 资源解压后超过预期大小',
+          ),
+        )
+        return
+      }
+      callback(null, chunk)
+    },
+  })
+  try {
+    await pipeline(
+      createReadStream(source),
+      createGunzip(),
+      limit,
+      createWriteStream(target, { mode: 0o600 }),
+    )
+  } catch (error) {
+    if (error instanceof RuntimeComponentInstallError) throw error
+    throw new RuntimeComponentInstallError('PACKAGE_CONTENT_INVALID', 'Runtime 资源解压失败')
   }
 }
 

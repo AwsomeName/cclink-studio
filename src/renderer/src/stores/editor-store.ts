@@ -20,8 +20,15 @@ import {
   stripCclinkMarkdownMetadata,
 } from '@shared/markdown-document'
 import type { MarkdownDiagnostic } from '../features/markdown/markdown-codec'
+import type { MarkdownTableColumnWidths } from '../features/markdown/markdown-table-widths'
 import { runEditorSaveGuard } from '../features/editor-save-guard'
-import { isWorkspaceStateRestoring, persistWorkspaceSection } from '../utils/workspace-state'
+import {
+  getWorkspaceStateKey,
+  getWorkspaceStateOwnerKey,
+  isWorkspaceStateRestoring,
+  persistWorkspaceSection,
+  persistWorkspaceSectionNow,
+} from '../utils/workspace-state'
 
 /** 单个文件的编辑器状态 */
 export interface EditorFileState {
@@ -35,6 +42,8 @@ export interface EditorFileState {
   dirty: boolean
   /** 是否正在加载 */
   loading: boolean
+  /** Transient file-write state; never restored from a draft snapshot. */
+  saving?: boolean
   /** Markdown 保真和兼容性诊断 */
   diagnostics?: MarkdownDiagnostic[]
   /** 最近一次读取/保存的磁盘内容指纹 */
@@ -52,6 +61,8 @@ export interface EditorFileState {
 export interface MarkdownViewState {
   /** Markdown 滚动容器相对文档顶部的位置。 */
   scrollTop: number
+  /** 用户拖出的表格列宽；Markdown 存不下，只记在本机，不写入文件。 */
+  tableColumnWidths?: MarkdownTableColumnWidths[]
   /** 用于限制持久化条目数量，避免长期使用后无界增长。 */
   updatedAt: number
 }
@@ -124,6 +135,7 @@ interface EditorState {
 
   /** 记录 Markdown 阅读位置；正文生命周期不拥有该视图状态。 */
   updateMarkdownViewState: (fileKey: string, scrollTop: number) => void
+  updateMarkdownTableColumnWidths: (fileKey: string, tables: MarkdownTableColumnWidths[]) => void
 }
 
 function normalizeMarkdownDiagnostics(diagnostics: MarkdownDiagnostic[]): MarkdownDiagnostic[] {
@@ -204,9 +216,11 @@ function normalizeEditorWorkspaceSnapshot(value: unknown): EditorWorkspaceSnapsh
   for (const [key, viewState] of Object.entries(parsed.markdownViewStates ?? {})) {
     if (!viewState || typeof viewState !== 'object') continue
     if (!Number.isFinite(viewState.scrollTop) || viewState.scrollTop < 0) continue
+    const tableColumnWidths = parseTableColumnWidths(viewState.tableColumnWidths)
     markdownViewStates[key] = {
       scrollTop: viewState.scrollTop,
       updatedAt: Number.isFinite(viewState.updatedAt) ? viewState.updatedAt : 0,
+      ...(tableColumnWidths.length ? { tableColumnWidths } : {}),
     }
   }
   return { files, markdownViewStates }
@@ -218,7 +232,7 @@ function getPersistableEditorFiles(
   const result: Record<string, EditorFileState> = {}
   for (const [key, file] of Object.entries(files)) {
     if (key.startsWith('virtual:') || file.dirty) {
-      const { sessionId: _sessionId, ...persistable } = file
+      const { sessionId: _sessionId, saving: _saving, ...persistable } = file
       result[key] = { ...persistable, loading: false }
     }
   }
@@ -232,6 +246,30 @@ function saveStoredEditorFiles(state: EditorState): void {
     persistWorkspaceSection('editorDrafts', { files, markdownViewStates: state.markdownViewStates })
   } catch {
     // WorkspaceState 镜像失败不应影响当前编辑器状态。
+  }
+}
+
+/** Retry the current draft snapshot and include edits made while the write was in flight. */
+export async function persistEditorDrafts(): Promise<void> {
+  const workspaceKey = getWorkspaceStateKey()
+  const ownerKey = getWorkspaceStateOwnerKey()
+  for (;;) {
+    const state = useEditorStore.getState()
+    await persistWorkspaceSectionNow(
+      'editorDrafts',
+      {
+        files: getPersistableEditorFiles(state.files),
+        markdownViewStates: state.markdownViewStates,
+      },
+      workspaceKey,
+      ownerKey,
+    )
+    const current = useEditorStore.getState()
+    if (current.files === state.files && current.markdownViewStates === state.markdownViewStates)
+      return
+    if (workspaceKey !== getWorkspaceStateKey() || ownerKey !== getWorkspaceStateOwnerKey()) {
+      throw new Error('保存草稿期间工作空间已变化，请重试')
+    }
   }
 }
 
@@ -378,6 +416,38 @@ function rebasePath(
   return path
 }
 
+/** Keep the 200 most recently used documents' view states. */
+function withViewState(
+  states: Record<string, MarkdownViewState>,
+  fileKey: string,
+  next: MarkdownViewState,
+): Record<string, MarkdownViewState> {
+  return Object.fromEntries(
+    Object.entries({ ...states, [fileKey]: next })
+      .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
+      .slice(0, 200),
+  )
+}
+
+function parseTableColumnWidths(value: unknown): MarkdownTableColumnWidths[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter(
+      (entry): entry is MarkdownTableColumnWidths =>
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        Number.isInteger(entry.index) &&
+        typeof entry.header === 'string' &&
+        Array.isArray(entry.widths) &&
+        entry.widths.length <= 64 &&
+        entry.widths.every(
+          (width: unknown) =>
+            width === null || (typeof width === 'number' && width > 0 && width < 10_000),
+        ),
+    )
+    .slice(0, 50)
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   // 编辑器草稿按工作空间恢复，避免全局 localStorage 把其他项目草稿带入当前项目。
   files: {},
@@ -478,20 +548,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const located = findEditorFileSession(get().files, sessionId)
       if (!located) return 'moved'
       const [filePath] = located
-      const guardResult = runEditorSaveGuard(filePath)
-      if (guardResult) await guardResult
-      const guarded = findEditorFileSession(get().files, sessionId)
-      if (!guarded) return 'moved'
-      const [guardedPath, file] = guarded
-      if (guardedPath !== filePath) return 'moved'
-      const blockingDiagnostic = file.diagnostics?.find(
-        (diagnostic) => diagnostic.severity === 'error',
-      )
-      if (blockingDiagnostic) {
-        throw new Error(blockingDiagnostic.message)
-      }
-
+      set((state) => ({
+        files: {
+          ...state.files,
+          [filePath]: { ...state.files[filePath], saving: true, error: undefined },
+        },
+      }))
       try {
+        const guardResult = runEditorSaveGuard(filePath)
+        if (guardResult) await guardResult
+        const guarded = findEditorFileSession(get().files, sessionId)
+        if (!guarded) return 'moved'
+        const [guardedPath, file] = guarded
+        if (guardedPath !== filePath) return 'moved'
+        const blockingDiagnostic = file.diagnostics?.find(
+          (diagnostic) => diagnostic.severity === 'error',
+        )
+        if (blockingDiagnostic) {
+          throw new Error(blockingDiagnostic.message)
+        }
+
         const fsApi = window.cclinkStudio.fs
         if (fsApi.saveTextDocument) {
           const result = await fsApi.saveTextDocument({
@@ -591,6 +667,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           }
         })
         throw err
+      } finally {
+        const current = findEditorFileSession(get().files, sessionId)
+        if (current?.[1].saving) {
+          const [path, file] = current
+          set((state) => ({ files: { ...state.files, [path]: { ...file, saving: false } } }))
+        }
       }
     })
   },
@@ -815,20 +897,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((state) => {
       const previous = state.markdownViewStates[fileKey]
       if (previous && Math.abs(previous.scrollTop - scrollTop) < 1) return state
-      const entries = Object.entries({
-        ...state.markdownViewStates,
-        [fileKey]: { scrollTop, updatedAt: Date.now() },
-      })
-      const markdownViewStates = Object.fromEntries(
-        entries.sort(([, left], [, right]) => right.updatedAt - left.updatedAt).slice(0, 200),
-      )
-      return { markdownViewStates }
+      return {
+        markdownViewStates: withViewState(state.markdownViewStates, fileKey, {
+          ...previous,
+          scrollTop,
+          updatedAt: Date.now(),
+        }),
+      }
+    })
+  },
+
+  updateMarkdownTableColumnWidths: (fileKey, tables) => {
+    set((state) => {
+      const previous = state.markdownViewStates[fileKey]
+      if (JSON.stringify(previous?.tableColumnWidths ?? []) === JSON.stringify(tables)) return state
+      const { tableColumnWidths: _dropped, ...rest } = previous ?? { scrollTop: 0, updatedAt: 0 }
+      return {
+        markdownViewStates: withViewState(state.markdownViewStates, fileKey, {
+          ...rest,
+          ...(tables.length ? { tableColumnWidths: tables } : {}),
+          updatedAt: Date.now(),
+        }),
+      }
     })
   },
 }))
 
-useEditorStore.subscribe((state) => {
-  saveStoredEditorFiles(state)
+useEditorStore.subscribe((state, previous) => {
+  if (state.files !== previous.files || state.markdownViewStates !== previous.markdownViewStates)
+    saveStoredEditorFiles(state)
 })
 
 async function readTextSnapshot(filePath: string): Promise<FsTextDocumentSnapshot> {

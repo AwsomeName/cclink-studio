@@ -1,5 +1,18 @@
 import { Extension, type Editor } from '@tiptap/core'
+import { closeHistory } from '@tiptap/pm/history'
+import { CellSelection } from '@tiptap/pm/tables'
 import type { MarkdownEditorAction } from '../context-actions/editor-context-surface'
+import {
+  clearSelectedMarkdownTableCells,
+  duplicateSelectedMarkdownTableRow,
+  markdownTableTarget,
+  moveMarkdownTableCaretVertically,
+  moveSelectedMarkdownTableColumn,
+  moveSelectedMarkdownTableRow,
+  setMarkdownTableColumnAlign,
+  type MarkdownTableTarget,
+} from './markdown-table-ops'
+import { useSettingsStore } from '../../stores/settings-store'
 
 interface MarkdownKeyboardShortcutOptions {
   openLinkEditor: (editor: Editor) => boolean
@@ -112,6 +125,34 @@ function adjustMarkdownTextBlockIndent(
   })
 }
 
+/** Where the selection sits in a Markdown table, or null outside one. */
+export function markdownTableContext(editor: Editor): MarkdownTableTarget | null {
+  return markdownTableTarget(editor.state)
+}
+
+/**
+ * Backspace/Delete on whole selected body rows deletes those rows, and on whole selected columns
+ * deletes those columns; prosemirror-tables would only clear their cells. A range of cells is
+ * only cleared, as in Feishu.
+ */
+export function deleteSelectedMarkdownTableRows(editor: Editor): boolean {
+  const { selection } = editor.state
+  if (!(selection instanceof CellSelection)) return false
+  const target = markdownTableTarget(editor.state)
+  if (target?.scope === 'row' && !target.headerRow) return editor.chain().focus().deleteRow().run()
+  if (target?.scope === 'column') return editor.chain().focus().deleteColumn().run()
+  return false
+}
+
+/**
+ * Option+Enter in a table cell starts a new line inside the cell, written as `<br>`. A plain hard
+ * break there would be flattened into a space when the one-line table row is written.
+ */
+export function insertMarkdownTableCellBreak(editor: Editor): boolean {
+  if (!editor.schema.nodes.cellBreak || !markdownTableContext(editor)) return false
+  return editor.chain().focus().insertContent({ type: 'cellBreak' }).run()
+}
+
 function handleMarkdownTableTab(editor: Editor, direction: 'indent' | 'outdent'): boolean {
   if (direction === 'outdent') {
     // Keep focus in the first cell even when there is no previous cell.
@@ -148,6 +189,35 @@ export function toggleMarkdownBlockquote(editor: Editor): boolean {
   return chain.unsetBlockquote().run()
 }
 
+/**
+ * The text a timestamp shortcut inserts, on the same wall clock as the status bar: the Studio
+ * time zone setting (`system` = the OS time zone).
+ */
+export function formatInsertedTimestamp(
+  date: Date,
+  action: 'insert-time' | 'insert-date-time',
+  timeZone: string,
+): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone === 'system' ? undefined : timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(date)
+      .map(({ type, value }) => [type, value]),
+  )
+  const time = `${parts.hour}:${parts.minute}`
+  return action === 'insert-time'
+    ? time
+    : `${parts.year}-${parts.month}-${parts.day} ${time}:${parts.second}`
+}
+
 export function runMarkdownEditorAction(
   editor: Editor,
   action: MarkdownEditorAction,
@@ -155,6 +225,32 @@ export function runMarkdownEditorAction(
 ): boolean {
   if (!editor.isEditable) return false
   switch (action) {
+    case 'insert-date-time':
+    case 'insert-time': {
+      const text = formatInsertedTimestamp(
+        new Date(),
+        action,
+        useSettingsStore.getState().settings.clockTimeZone,
+      )
+      const inserted = editor
+        .chain()
+        .focus()
+        .command(({ tr }) => {
+          // Keep a timestamp insertion separate from preceding typing or document hydration.
+          closeHistory(tr)
+          return true
+        })
+        .insertContent({ type: 'text', text })
+        .run()
+      if (inserted) {
+        // A separate transaction also separates subsequent typing from this insertion.
+        editor.commands.command(({ tr }) => {
+          closeHistory(tr)
+          return true
+        })
+      }
+      return inserted
+    }
     case 'undo':
       return editor.chain().focus().undo().run()
     case 'redo':
@@ -183,6 +279,40 @@ export function runMarkdownEditorAction(
       return openLinkEditor(editor)
     case 'paragraph':
       return editor.chain().focus().setParagraph().run()
+    case 'table-add-row-before':
+      return editor.chain().focus().addRowBefore().run()
+    case 'table-add-row-after':
+      return editor.chain().focus().addRowAfter().run()
+    case 'table-delete-row':
+      // GFM tables need their header row; only the whole table can go with it.
+      if (markdownTableContext(editor)?.headerRow !== false) return false
+      return editor.chain().focus().deleteRow().run()
+    case 'table-delete-column':
+      return editor.chain().focus().deleteColumn().run()
+    case 'table-delete':
+      return editor.chain().focus().deleteTable().run()
+    case 'table-add-column-before':
+      return editor.chain().focus().addColumnBefore().run()
+    case 'table-add-column-after':
+      return editor.chain().focus().addColumnAfter().run()
+    case 'table-align-left':
+      return setMarkdownTableColumnAlign(editor, 'left')
+    case 'table-align-center':
+      return setMarkdownTableColumnAlign(editor, 'center')
+    case 'table-align-right':
+      return setMarkdownTableColumnAlign(editor, 'right')
+    case 'table-duplicate-row':
+      return duplicateSelectedMarkdownTableRow(editor)
+    case 'table-move-row-up':
+      return moveSelectedMarkdownTableRow(editor, -1)
+    case 'table-move-row-down':
+      return moveSelectedMarkdownTableRow(editor, 1)
+    case 'table-move-column-left':
+      return moveSelectedMarkdownTableColumn(editor, -1)
+    case 'table-move-column-right':
+      return moveSelectedMarkdownTableColumn(editor, 1)
+    case 'table-clear-cells':
+      return clearSelectedMarkdownTableCells(editor)
     case 'indent-list':
       return adjustMarkdownListIndent(editor, 'indent')
     case 'outdent-list':
@@ -268,6 +398,14 @@ export const MarkdownKeyboardShortcuts = Extension.create<MarkdownKeyboardShortc
       Space: () => applyMarkdownTaskInputShortcut(this.editor),
       Tab: () => handleMarkdownTabKey(this.editor, 'indent', this.options.tabSize),
       'Shift-Tab': () => handleMarkdownTabKey(this.editor, 'outdent', this.options.tabSize),
+      // Like Excel: Option+Enter starts a new line inside the cell (Enter/Shift+Enter move cells).
+      'Alt-Enter': () => insertMarkdownTableCellBreak(this.editor),
+      Backspace: () => deleteSelectedMarkdownTableRows(this.editor),
+      Delete: () => deleteSelectedMarkdownTableRows(this.editor),
+      Enter: () => moveMarkdownTableCaretVertically(this.editor, 1),
+      'Shift-Enter': () => moveMarkdownTableCaretVertically(this.editor, -1),
+      'Alt-ArrowUp': () => moveSelectedMarkdownTableRow(this.editor, -1),
+      'Alt-ArrowDown': () => moveSelectedMarkdownTableRow(this.editor, 1),
     }
   },
 })

@@ -816,3 +816,25 @@
   gap: 8px;
   color: #f48771;
 }
+
+/* 视频工程放在项目目录里（W5a） */
+.promotional-video-folder span {
+  display: flex;
+  gap: 4px;
+}
+.promotional-video-folder input {
+  flex: 1;
+  min-width: 0;
+}
+.promotional-video-legacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 6px 28px;
+  font-size: 11px;
+  color: var(--warning-color, #e0a526);
+}
+.promotional-video-legacy button {
+  margin-left: auto;
+  font-size: 11px;
+}

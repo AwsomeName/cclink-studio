@@ -19,7 +19,12 @@ import {
   setWorkspaceStatePath,
 } from '../../utils/workspace-state'
 import { beginWorkspaceRuntimeTransition } from '../../utils/workspace-transition'
-import { openWorkspaceRef, pickLocalWorkspace } from './workspace-open-controller'
+import { openPersonalSpace, useFixedSpacesStore } from './fixed-spaces-store'
+import {
+  openDefaultWorkspace,
+  openWorkspaceRef,
+  pickLocalWorkspace,
+} from './workspace-open-controller'
 
 function snapshot(
   workspaceKey: string,
@@ -54,6 +59,16 @@ beforeEach(() => {
   vi.stubGlobal('window', {
     cclinkStudio: {
       workspaceState: {
+        ensurePersonalSpace: vi.fn(async () => ({
+          version: 1,
+          personal: { workspacePath: '/workspace/default', projectId: 'personal-id' },
+          company: null,
+          legacyDefaultPath: '',
+        })),
+        ensureDefaultWorkspace: vi.fn(async () => ({
+          success: true,
+          workspacePath: '/workspace/default',
+        })),
         get: vi.fn(async (workspaceKey: string) =>
           snapshot(workspaceKey, {
             tabs: { tabs: [], activeTabId: null },
@@ -97,6 +112,7 @@ beforeEach(() => {
   useTabStore.setState(useTabStore.getInitialState(), true)
   useUIStore.setState(useUIStore.getInitialState(), true)
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
+  useFixedSpacesStore.setState({ spaces: null, setup: null })
   useWorkspaceStore.getState().commitActiveWorkspace(localRef)
   setWorkspaceStateOwnerKey('local:owner')
 })
@@ -108,6 +124,79 @@ afterEach(() => {
 })
 
 describe('workspace-open-controller', () => {
+  it('returns the activated default identity for commands that continue after the transition', async () => {
+    const ref = await openDefaultWorkspace()
+    expect(ref).toEqual(localWorkspaceRef('/workspace/default'))
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(ref)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({ type: 'workspace-home' })
+  })
+
+  it('opens the personal landing page after restoring a centered Agent, preserving existing documents', async () => {
+    const ref = localWorkspaceRef('/workspace/default')
+    const note = {
+      id: 'personal-note',
+      type: 'editor',
+      title: '原笔记.md',
+      icon: '📄',
+      filePath: ref.path + '/原笔记.md',
+      workspaceRef: ref,
+    }
+    vi.mocked(window.cclinkStudio.workspaceState.get).mockResolvedValue(
+      snapshot(ref.path, {
+        layout: { agentPanelMode: 'center', agentPanelModeSource: 'user', activePanel: 'files' },
+        tabs: { tabs: [note], activeTabId: note.id },
+      }),
+    )
+    await openPersonalSpace()
+    expect(useUIStore.getState()).toMatchObject({
+      activePanel: 'workspace-home',
+      agentPanelMode: 'right',
+    })
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      type: 'workspace-home',
+      workspaceRef: ref,
+    })
+    expect(useTabStore.getState().tabs).toContainEqual(expect.objectContaining({ id: note.id }))
+    useTabStore.getState().activateTab(note.id)
+    await openPersonalSpace()
+    expect(useTabStore.getState().getActiveTab()?.type).toBe('workspace-home')
+    expect(useTabStore.getState().tabs.filter((tab) => tab.type === 'workspace-home')).toHaveLength(
+      1,
+    )
+    expect(useTabStore.getState().tabs).toContainEqual(expect.objectContaining({ id: note.id }))
+  })
+
+  it('does not open a personal landing page when a later navigation cancels initialization', async () => {
+    const previousPanel = useUIStore.getState().activePanel
+    vi.mocked(window.cclinkStudio.workspaceState.ensurePersonalSpace).mockImplementation(
+      async () => {
+        beginWorkspaceRuntimeTransition()
+        return {
+          version: 1,
+          personal: { workspacePath: '/workspace/default', projectId: 'personal-id' },
+          company: null,
+          legacyDefaultPath: '',
+        }
+      },
+    )
+    await openPersonalSpace()
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
+    expect(useUIStore.getState().activePanel).toBe(previousPanel)
+    expect(useTabStore.getState().tabs).toHaveLength(0)
+  })
+
+  it('returns no target when a later workspace transition cancels default initialization', async () => {
+    vi.mocked(window.cclinkStudio.workspaceState.ensureDefaultWorkspace).mockImplementation(
+      async () => {
+        beginWorkspaceRuntimeTransition()
+        return { success: true, workspacePath: '/workspace/default' }
+      },
+    )
+    await expect(openDefaultWorkspace()).resolves.toBeNull()
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+  })
+
   it('keeps the latest width when the picker reopens the current workspace during a pending layout write', async () => {
     await flushPendingWorkspaceStateWrites()
     let savedLayout = normalizeWorkspaceLayout({ sidebarWidth: 200, agentPanelModeSource: 'user' })
@@ -197,7 +286,14 @@ describe('workspace-open-controller', () => {
     expect(setSection).toHaveBeenCalledWith(
       '/workspace/picked',
       'layout',
-      { ...layout, agentPanelWidth: 620 },
+      {
+        ...layout,
+        agentPanelWidth: 620,
+        agentContentMode: 'chat',
+        agentListWidth: 200,
+        pinnedTools: [],
+        toolsExpanded: false,
+      },
       'local:owner',
     )
   })
@@ -321,5 +417,48 @@ describe('workspace-open-controller', () => {
     expect(listServers).toHaveBeenCalledOnce()
     expect(openWorkspace).toHaveBeenCalledTimes(2)
     expect(useWorkspaceStore.getState().activeWorkspaceRef).toMatchObject(remoteA)
+  })
+
+  it('logs the failing stage when the refreshed device projection is still not online', async () => {
+    const openWorkspace = window.cclinkStudio.cclink.openWorkspace as ReturnType<typeof vi.fn>
+    const listServers = window.cclinkStudio.cclink.listServers as ReturnType<typeof vi.fn>
+    openWorkspace.mockRejectedValue(new Error('远程设备不在线'))
+    listServers.mockResolvedValue([
+      {
+        id: remoteA.endpointId,
+        name: 'Agent A',
+        hostname: 'agent-a',
+        os: 'linux',
+        status: 'connecting',
+        agentVersion: '1.0.0',
+        lastSeen: Date.now(),
+        workspaces: [],
+      },
+    ])
+    useCclinkStore.setState({
+      initialized: true,
+      service: { configured: true },
+      session: { loggedIn: true, user: null },
+      realtime: { state: 'online' },
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    await expect(openWorkspaceRef(remoteA)).rejects.toThrow('远程设备不在线')
+
+    expect(warn).toHaveBeenCalledWith(
+      '[WorkspaceOpen] 远程项目打开失败',
+      expect.objectContaining({
+        endpointId: remoteA.endpointId,
+        workspaceId: remoteA.workspaceId,
+        stage: 'refresh-retry',
+        realtimeBefore: 'online',
+        realtimeAfter: 'online',
+        serverStatus: 'connecting',
+        message: '远程设备不在线',
+      }),
+    )
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(remoteA.path)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
+    warn.mockRestore()
   })
 })

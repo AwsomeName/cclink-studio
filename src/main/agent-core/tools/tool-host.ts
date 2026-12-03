@@ -21,10 +21,13 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
+import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
 import {
   AgentToolAuthorizationBroker,
   type ToolPermissionController,
   type ToolAuthorizationResult,
+  type RemoteToolAuthorizationInput,
+  type RemoteToolAuthorizationPlan,
 } from './agent-tool-authorization-broker.js'
 
 export type {
@@ -85,8 +88,24 @@ export class McpToolHost {
   /** 已进入本机工具处理链的调用；取消终态必须等这些调用全部结束。 */
   private readonly activeToolCalls = new WeakMap<ToolExecutionContext, Set<Promise<unknown>>>()
 
-  constructor(permissionManager: ToolPermissionController) {
+  constructor(private readonly permissionManager: ToolPermissionController) {
     this.authorizationBroker = new AgentToolAuthorizationBroker(permissionManager)
+  }
+
+  planRemoteToolAuthorization(input: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {
+    return this.authorizationBroker.planRemoteTool(input)
+  }
+
+  onPermissionModeChanged(listener: () => void): () => void {
+    return this.permissionManager.onModeChanged?.(listener) ?? (() => {})
+  }
+
+  /** Native Codex auto-runs trusted reads; disable that executor when Studio requires read confirmation. */
+  allowsUnattendedNativeReads(): boolean {
+    return !this.permissionManager.needsConfirmation('Codex 原生命令', {
+      readOnlyHint: true,
+      destructiveHint: false,
+    })
   }
 
   authorizeSdkTool(input: {
@@ -453,6 +472,13 @@ export class McpToolHost {
       }
     }
 
+    if (module.isVisible && !module.isVisible(context)) {
+      return {
+        content: [{ type: 'text' as const, text: `工具 "${toolName}" 在这个任务中不可用` }],
+        isError: true,
+      }
+    }
+
     try {
       // 权限检查
       const toolDef = module.tools.find((t) => t.name === toolName)
@@ -526,8 +552,19 @@ export class McpToolHost {
     return tracked
   }
 
+  /** Tools a session with this host-signed context may see; modules can hide themselves per session. */
+  getToolsVisibleTo(context: Omit<ToolExecutionContext, 'confirmationGranted'>): ToolDefinition[] {
+    const visible: ToolDefinition[] = []
+    for (const module of this.modules.values()) {
+      if (this.disabledModules.has(module.name)) continue
+      if (module.isVisible && !module.isVisible(context)) continue
+      visible.push(...module.tools)
+    }
+    return visible
+  }
+
   private getToolsForContext(context: McpRequestContext): ToolDefinition[] {
-    const tools = this.getAllTools()
+    const tools = this.getToolsVisibleTo(context)
     const allowedTools = context.scheduledTaskPolicy?.allowedTools
     if (!allowedTools) return tools
     const allowlist = new Set(allowedTools)
@@ -616,6 +653,13 @@ async function validateScheduledTaskToolCall(
     const allowed = await Promise.all(policy.readRoots.map((root) => realpath(root)))
     if (!allowed.some((root) => isPathWithin(root, canonical))) {
       return '定时任务只能读取声明的工作空间资源'
+    }
+    // The 心理 page's record file stays with the user; no scheduled task reads it.
+    if (
+      toolName === 'editor_read' &&
+      canonical === resolve(await realpath(policy.workspaceRoot), MIND_RECORD_FILE)
+    ) {
+      return `${MIND_RECORD_FILE} 只供本人查看，定时任务不读取`
     }
   } catch {
     return '定时任务声明的读取路径不可用'

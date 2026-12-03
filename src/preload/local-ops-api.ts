@@ -29,6 +29,8 @@ export const gitBackupApi: GitBackupApiContract = {
   getProjectStatus: (workspacePath) =>
     invokeIpcContract(gitBackupIpc.getProjectStatus, workspacePath),
   backup: (input) => invokeIpcContract(gitBackupIpc.backup, input),
+  createPrivateRepository: (name) => invokeIpcContract(gitBackupIpc.createPrivateRepository, name),
+  listPrivateRepositories: () => invokeIpcContract(gitBackupIpc.listPrivateRepositories),
 }
 
 export const hardwareApi: HardwareApiContract = {
@@ -53,13 +55,42 @@ export const cadApi: CadApiContract = {
   clearCache: () => invokeIpcContract(cadIpc.clearCache),
   convertModel: (request) => invokeIpcContract(cadIpc.convertModel, request),
   readPreview: (previewRef) => invokeIpcContract(cadIpc.readPreview, previewRef),
+  listParts: () => invokeIpcContract(cadIpc.listParts),
+  getPart: (partDir) => invokeIpcContract(cadIpc.getPart, partDir),
+  setPartCurrentVersion: (partDir, versionId) =>
+    invokeIpcContract(cadIpc.setPartCurrentVersion, partDir, versionId),
+  createPart: (name) => invokeIpcContract(cadIpc.createPart, name),
+  listLegacyPartGroups: () => invokeIpcContract(cadIpc.listLegacyPartGroups),
+  adoptLegacyPartGroup: (rootId, name) =>
+    invokeIpcContract(cadIpc.adoptLegacyPartGroup, rootId, name),
 }
 
 export const workspaceStateApi: WorkspaceStateApiContract = {
+  getSettings: (path) => invokeIpcContract(workspaceStateIpc.getSettings, path),
+  saveSettings: (input) => invokeIpcContract(workspaceStateIpc.saveSettings, input),
+  createWorkspace: (input) => invokeIpcContract(workspaceStateIpc.createWorkspace, input),
+  diaryDocument: (input) => invokeIpcContract(workspaceStateIpc.diaryDocument, input),
+  verifyLocalIdentity: (path, id) =>
+    invokeIpcContract(workspaceStateIpc.verifyLocalIdentity, path, id),
+  getFixedSpaces: () => invokeIpcContract(workspaceStateIpc.getFixedSpaces),
+  inspectDiaryImport: (path) => invokeIpcContract(workspaceStateIpc.inspectDiaryImport, path),
+  importDiaryHistory: (preview) => invokeIpcContract(workspaceStateIpc.importDiaryHistory, preview),
+  listDiaryChanges: (path) => invokeIpcContract(workspaceStateIpc.listDiaryChanges, path),
+  undoDiaryChange: (id) => invokeIpcContract(workspaceStateIpc.undoDiaryChange, id),
+  describeDefaultPersonalSpace: () =>
+    invokeIpcContract(workspaceStateIpc.describeDefaultPersonalSpace),
+  initializePersonalSpace: () => invokeIpcContract(workspaceStateIpc.initializePersonalSpace),
+  ensurePersonalSpace: () => invokeIpcContract(workspaceStateIpc.ensurePersonalSpace),
+  listCompanySpaces: () => invokeIpcContract(workspaceStateIpc.listCompanySpaces),
+  inspectCompanySpace: (path) => invokeIpcContract(workspaceStateIpc.inspectCompanySpace, path),
+  connectCompanySpace: (input) => invokeIpcContract(workspaceStateIpc.connectCompanySpace, input),
+  resolveFixedSpace: (role) => invokeIpcContract(workspaceStateIpc.resolveFixedSpace, role),
+  getDefaultWorkspace: () => invokeIpcContract(workspaceStateIpc.getDefaultWorkspace),
+  ensureDefaultWorkspace: () => invokeIpcContract(workspaceStateIpc.ensureDefaultWorkspace),
   resolveLocalWorkspace: (workspacePath) =>
     invokeIpcContract(workspaceStateIpc.resolveLocalWorkspace, workspacePath),
-  setActiveLocalWorkspace: (workspacePath) =>
-    invokeIpcContract(workspaceStateIpc.setActiveLocalWorkspace, workspacePath),
+  setActiveLocalWorkspace: (workspacePath, intent) =>
+    invokeIpcContract(workspaceStateIpc.setActiveLocalWorkspace, workspacePath, intent),
   get: (workspacePath, ownerKey) =>
     invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey),
   setSection: (workspacePath, section, value, ownerKey, options) =>

@@ -1,6 +1,7 @@
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
+import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { webResourcesIpcEvents } from '../../shared/web-resources/web-resource'
 import { agentIpcEvents } from '../../shared/ipc/agent'
@@ -144,7 +145,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     direction: 'main-to-renderer',
     producerFiles: ['src/main/cclink-remote/cclink-remote-ipc.ts'],
     bridgeFiles: ['src/preload/index.ts'],
-    consumerFiles: ['src/renderer/src/features/cclink-remote/remote-agent-controller.tsx'],
+    consumerFiles: ['src/renderer/src/features/cclink-remote/remote-message-queue.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onImageUploadProgress'],
   }),
@@ -278,6 +279,45 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onFindShortcutTriggered', 'onFindResult'],
   }),
   ...expandEventGroup({
+    keys: ['shortcutHelpInput'],
+    definitions: browserIpcEvents,
+    owner: 'Browser Shortcut Help',
+    definitionFile: 'src/shared/ipc/browser.ts',
+    definitionName: 'browserIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/browser/browser-manager.ts'],
+    bridgeFiles: ['src/preload/browser-api.ts'],
+    consumerFiles: ['src/renderer/src/features/shortcuts/use-shortcut-router.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onShortcutHelpInput'],
+  }),
+  ...expandEventGroup({
+    keys: ['fullscreenExit'],
+    definitions: windowIpcEvents,
+    owner: 'Window',
+    definitionFile: 'src/shared/ipc/window.ts',
+    definitionName: 'windowIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/ipc/window-ipc.ts'],
+    bridgeFiles: ['src/preload/renderer-support-api.ts'],
+    consumerFiles: ['src/renderer/src/features/remote-desktop/RemoteDesktopTab.tsx'],
+    payloadBoundary: 'no-payload',
+    evidenceTerms: ['onFullscreenExit'],
+  }),
+  ...expandEventGroup({
+    keys: ['foregroundChanged'],
+    definitions: windowIpcEvents,
+    owner: 'Window',
+    definitionFile: 'src/shared/ipc/window.ts',
+    definitionName: 'windowIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/ipc/window-ipc.ts'],
+    bridgeFiles: ['src/preload/renderer-support-api.ts'],
+    consumerFiles: ['src/renderer/src/features/workspace-open/DiarySyncStatus.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onForegroundChanged'],
+  }),
+  ...expandEventGroup({
     keys: ['shortcutCaptureInput'],
     definitions: windowIpcEvents,
     owner: 'Window',
@@ -328,6 +368,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/components/workbench/Workbench.tsx'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onTabDetachReleased'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: workTaskIpcEvents,
+    owner: 'WorkTask',
+    definitionFile: 'src/shared/ipc/work-task.ts',
+    definitionName: 'workTaskIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/work-task/work-task-ipc.ts'],
+    bridgeFiles: ['src/preload/work-task-api.ts'],
+    consumerFiles: ['src/renderer/src/features/work-task/ShortWorkSidebar.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],
@@ -494,7 +547,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onMirrorDisconnected'],
   }),
   ...expandEventGroup({
-    keys: ['readRequest', 'saveRequest'],
+    keys: ['readRequest'],
     definitions: editorIpcEvents,
     owner: 'Editor',
     definitionFile: 'src/shared/ipc/editor.ts',
@@ -507,7 +560,20 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
       'src/renderer/src/components/workbench/SourceTextEditor.tsx',
     ],
     payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onReadRequest', 'onSaveRequest'],
+    evidenceTerms: ['onReadRequest'],
+  }),
+  ...expandEventGroup({
+    keys: ['saveRequest', 'sessionStateRequest'],
+    definitions: editorIpcEvents,
+    owner: 'Editor',
+    definitionFile: 'src/shared/ipc/editor.ts',
+    definitionName: 'editorIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/mcp/modules/editor/index.ts'],
+    bridgeFiles: ['src/preload/renderer-support-api.ts'],
+    consumerFiles: ['src/renderer/src/bootstrap/use-editor-agent-requests.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onSaveRequest', 'onSessionStateRequest'],
   }),
   ...expandEventGroup({
     keys: ['flushRequest'],

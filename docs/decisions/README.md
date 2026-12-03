@@ -66,3 +66,21 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0019-freeze-cclink-agent-runtime-unification.md`：冻结把 `cclink-agent` 继续迁移为 Studio 本地
   默认 Runtime/控制面的路线；保留默认关闭实验和验收证据，未来若恢复则优先从“Studio 控制本地
   Agent、cclink-agent 只转发消息”的边界重新评审。
+- `0020-default-workspace-data-boundary.md`：accepted；默认本地入口、工作空间内业务资料与事务分区、全局账号及本机调度授权边界，以及移动和副本恢复的长期取舍；第一批入口已实现，事务目录化与恢复尚未实现。
+
+- `0022-codex-default-local-runtime.md`：新本地会话默认 Codex app-server；保留 Claude Code 与旧 ACP，取消 Claude 的全局启动前置条件，允许 Codex 自己使用本机文件登录，保持单一 run/权限所有者。
+- `0023-automatic-task-agent-selection.md`：Studio 自主任务在执行前检测 Codex，再选择已配置的 Claude 备选；显式聊天、原生 Session 和已开始执行的任务保持绑定，复用既有 run 与权限所有权。
+- `0024-personal-company-space-bindings.md`：accepted；“我的空间 / 我的公司”固定入口引用不同的普通本地工作空间，定义旧公司原位关联、混合目录保护和原记录 scope；用户已授权实施，源码及真实 Electron 自动验收已落地，未发布。
+- `0025-company-decision-records.md`：accepted；公司首页“帮我想清楚一个问题”。决策记录归公司数据库（schema v3），思考由该决策专属的本地 Agent 会话完成，公司只保存会话 ID、派工票据和 runId 引用；资料按用户勾选范围只读随委托发出，采纳只写决策、不改账目、客户或推广。
+- `0026-project-sync.md`：accepted；非 Git 项目与公司数据自动双向同步到 GitHub 私有仓库。与我的空间共用同步引擎；不设同步密码，沿用已保存的 GitHub 凭证，每轮上传前确认仓库私有；公司记录以每条一个 JSON 的同步副本进出，数据库仍是唯一事实源；取代“客户数据只留本机”。
+- `0027-owner-runtime-order-by-work-type.md`：accepted；Owner 新会话按设置里工作类型（统筹、检索取证）的运行时顺序做启动探测，原因写入事务分工；其余自主任务保持 ADR 0023 的 Codex 优先。
+- `0028-retire-codex-acp-runtime.md`：accepted；停用 Codex ACP：移除设置、独立 API Key 保存、探测与后端装配；历史 ACP 会话可读不可发，可切换到 Codex 或 Claude Code 从新会话继续；保留 ACP 协议客户端作为之后固定运行时清单（首个候选 agy）的基础。
+- `0029-techdaily-built-in-daily-flow.md`：accepted；科技日报作为定时整理的内置每日流程：同一计时器到点或启动补生成（30 秒后、只补当天）触发，执行与运行记录仍归 TechDailyService；生成时间与补生成写在 `科技日报/设置.yaml`。
+- `0030-curated-acp-runtimes-agy.md`：accepted；ACP 运行时只来自经本机验证的固定档案，首个为 Antigravity CLI（agy）：只用于 Owner 纯文本步骤，在 Studio 自建的空工作区运行，任何工具调用即停止本轮、权限请求一律拒绝；ADR 0028 的停用只针对 codex-acp。
+- `0031-built-in-proxy-core-mihomo.md`：accepted；设置“网络与代理”新增内置 mihomo 内核模式：内核按固定哈希从官方 Release 按需安装，只监听回环、只代理 Studio 自己；订阅存本地凭证文件；内核故障时 Studio 走代理的请求明确失败，不静默直连；只支持用户自带订阅，不提供节点。
+- `0032-agent-slash-commands-native-passthrough.md`：accepted；Agent 输入框 “/” 分 Studio 命令、后端原生命令、Skill 三组：Claude Code 用 SDK 命令目录原样透传，Codex 只开放本机实测过的方法映射；会改会话、模型、权限、账号的原生命令一律不透传；项目来源命令首次执行需确认。
+- `0033-agent-current-page-target.md`：proposed；每个 Agent 对话只有一个用户可见的“关联页面”，上下文、读取、写入与导航共用主进程单一解析，取消任意同项目 Tab 回退；用户登录环境（草稿或已登记账号）可直接读取，写入需本轮、本站、本 Tab 的页面授权，敏感动作仍转人工；补充 ADR 0016 对“用户指定页面”与“猜测账号”的区分。
+- `0034-work-tab-binds-agent.md`：superseded by 0035；Tab 分普通 Tab 与工作 Tab：工作 Tab = 工作件 + 专用界面 + 绑定的 Agent，激活时接管侧栏、中间和右侧 Agent；工作件历史交给 Git；工作模式由主进程固定登记表定义，每种模式一个管家拥有进度，目录型工作件统一用 `工作.json`，会话按工作编号存本机，Agent 写入只限本工作件，跨模式只读；修订 11-18 定稿“会话不归模式独占”，原“工作模式／工作版面”改称“版面”。
+- `0035-work-modes-and-task-files.md`：accepted；三种工作台级工作模式：短工作与长期任务是项目中的 `.work.md` / `.longterm.md` 文件（YAML 属性 + Markdown，固定 id），任务文件服务是唯一状态所有者，状态只由真实事件推进；历史交给 Git，完成时只提交声明为可写的资源；长期任务触发复用定时任务服务、本机启用不入文件；会话按任务 id 存本机；写入范围由主进程收窄；Owner 不变；三种模式间自动调用暂缓；取代 0034。
+- `0036-global-resource-catalog-and-ai-exposure.md`：accepted；设置“资源”页只读聚合凭证、网站账号、数据源、CCLink 设备和新增的 SSH 主机（HostService），目录只拥有“交给 AI／生产／局域网／归属空间”标注；用户逐条决定是否交给 AI 并看到风险提示，交给 AI 的资源以自动生成的清单（不含凭证值）进入会话，凭证作环境变量注入；Owner 与任务文件只注入声明的资源；私有地址主机默认交给 AI；密码主机经 `sshpass -e` 登录；ADR 0003 范围新增 SSH 登录密码。
+- `0037-script-remote-elevation-confirmation.md`：accepted；修订 ADR 0020：运行脚本、远程执行（生产主机或远程破坏性命令）、提权外发在所有模式下都在对话窗确认；常规构建测试命令不弹；文件脚本可选“本会话内不再询问”（按解释器与真实路径识别，改内容不重问），内联与管道执行每次确认。

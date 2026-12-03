@@ -1,7 +1,24 @@
+import {
+  defaultDiaryDirectory,
+  defaultDiaryTimezone,
+  personalDiarySourceSchema,
+  type DiaryDocumentInput,
+  type DiaryDocument,
+} from '../../shared/personal-diary-source'
+import { readWorkspaceSettings, writeWorkspaceSettings } from './workspace-settings-files'
+import {
+  createWorkspaceSchema,
+  type CreateWorkspace,
+  type SaveWorkspaceSettings,
+  type WorkspaceSettingsSnapshot,
+  type WorkspaceType,
+} from '../../shared/workspace-settings'
+import { accessDiaryDocument } from './personal-diary-files'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import {
   copyFile,
+  lstat,
   mkdir,
   readFile,
   readdir,
@@ -11,9 +28,16 @@ import {
   stat,
   writeFile,
 } from 'fs/promises'
-import { dirname, isAbsolute, join, resolve, sep } from 'path'
+import { constants } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { isDeepStrictEqual } from 'node:util'
 import type {
+  DiaryImportPreview,
+  DiaryImportResult,
+  FixedSpaceRef,
+  FixedSpaces,
+  CompanySpaceCandidate,
+  ConnectCompanySpaceInput,
   WorkspaceRecoveryTraceEntry,
   WorkspaceRecoveryTraceEvent,
   WorkspaceStateDiagnostics,
@@ -22,6 +46,7 @@ import type {
   WorkspaceStateResolveResult,
   WorkspaceStateSnapshot,
 } from '../../shared/ipc/workspace-state'
+import { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 import type {
   WorkspaceConversationHistoryMutation,
   WorkspaceStateSetSectionOptions,
@@ -45,6 +70,7 @@ interface WorkspaceStateIndexEntry extends WorkspaceStateLocalWorkspaceSummary {
 
 interface WorkspaceStateFile {
   version: number
+  fixedSpaces?: FixedSpaces
   /** 全局/非本地状态，以及只读项目的 fallback。 */
   workspaces: Record<string, WorkspaceStateSnapshot>
   /** 本地项目只保留定位索引，不保存项目现场。 */
@@ -288,8 +314,36 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
   }
 
   const file = current as Partial<WorkspaceStateFile>
+  if (file.fixedSpaces !== undefined) {
+    const fixed = file.fixedSpaces
+    const validRef = (ref: FixedSpaceRef | null): boolean =>
+      ref === null ||
+      Boolean(
+        ref &&
+        typeof ref.projectId === 'string' &&
+        ref.projectId.length > 0 &&
+        typeof ref.workspacePath === 'string' &&
+        isAbsolute(ref.workspacePath) &&
+        (ref.requireCompanyData === undefined || typeof ref.requireCompanyData === 'boolean'),
+      )
+    if (
+      fixed.version !== 1 ||
+      !validRef(fixed.personal) ||
+      !validRef(fixed.company) ||
+      typeof fixed.legacyDefaultPath !== 'string'
+    )
+      throw new Error('固定空间关联损坏，保留原关联与资料')
+    if (
+      fixed.personal &&
+      fixed.company &&
+      (fixed.personal.projectId === fixed.company.projectId ||
+        resolve(fixed.personal.workspacePath) === resolve(fixed.company.workspacePath))
+    )
+      throw new Error('固定空间身份重复，保留原关联与资料')
+  }
   return {
     version,
+    ...(file.fixedSpaces ? { fixedSpaces: file.fixedSpaces } : {}),
     workspaces: typeof file.workspaces === 'object' && file.workspaces ? file.workspaces : {},
     localWorkspaces:
       typeof file.localWorkspaces === 'object' && file.localWorkspaces ? file.localWorkspaces : {},
@@ -430,8 +484,11 @@ export class WorkspaceStateService {
   }
   private stateLoadError: Error | null = null
   private saveQueue: Promise<void> = Promise.resolve()
+  private defaultWorkspaceQueue: Promise<unknown> = Promise.resolve()
+  private fixedSpaceQueue: Promise<unknown> = Promise.resolve()
   private readonly workspaceQueues = new Map<string, Promise<unknown>>()
   private readonly pendingOperations = new Set<Promise<unknown>>()
+  private readonly fixedSpacesListeners = new Set<() => void>()
 
   constructor() {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
@@ -512,6 +569,11 @@ export class WorkspaceStateService {
   async resolveLocalWorkspace(workspacePath: string): Promise<WorkspaceStateResolveResult> {
     try {
       const resolvedPath = await this.resolveLocalWorkspacePath(workspacePath)
+      const fixed = this.state.fixedSpaces
+      const bound = [fixed?.personal, fixed?.company].find(
+        (ref) => ref?.workspacePath === workspacePath || ref?.workspacePath === resolvedPath,
+      )
+      if (bound) await this.inspectFixedIdentity(resolvedPath, bound.projectId)
       return { valid: true, workspacePath: resolvedPath }
     } catch (error: unknown) {
       return {
@@ -520,6 +582,547 @@ export class WorkspaceStateService {
         error: error instanceof Error ? error.message : String(error),
       }
     }
+  }
+
+  getDefaultWorkspacePath(configuredPath = ''): string {
+    return configuredPath || join(app.getPath('home'), 'CCLink Studio', '默认工作空间')
+  }
+
+  /** Initialize only a new default root or one already registered by this owner. */
+  async ensureDefaultWorkspace(
+    configuredPath = '',
+    newDirectoryName = '默认工作空间',
+    options: { adoptExisting?: boolean } = {},
+  ): Promise<string> {
+    const operation = this.defaultWorkspaceQueue.then(async () => {
+      this.assertCentralStateAvailable()
+      const home = await realpath(app.getPath('home'))
+      const target = configuredPath
+        ? resolve(configuredPath)
+        : join(home, 'CCLink Studio', newDirectoryName)
+      const within = relative(home, target)
+      if (!within || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+        throw new Error('默认工作空间必须位于受支持的本地主目录内')
+      }
+      let cursor = home
+      const segments = within.split(sep)
+      for (const [index, segment] of segments.entries()) {
+        cursor = join(cursor, segment)
+        let info = await lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        })
+        const last = index === segments.length - 1
+        if (info && (info.isSymbolicLink() || !info.isDirectory())) {
+          throw new Error('默认工作空间路径存在文件或符号链接，请另选目录')
+        }
+        if (last && info) {
+          const known = Object.values(this.state.localWorkspaces).some(
+            (entry) => entry.workspacePath === target && entry.projectId,
+          )
+          // My Space's own fixed folder is taken over in place (its type is checked by the caller).
+          if (!known && !options.adoptExisting)
+            throw new Error('默认目录已被占用，请选择已有工作空间后设置为默认')
+        }
+        if (!info) {
+          if (
+            configuredPath ||
+            (last &&
+              Object.values(this.state.localWorkspaces).some(
+                (entry) => entry.workspacePath === target,
+              ))
+          ) {
+            throw new Error('已登记的默认工作空间不可用，请定位原目录；不会新建空目录替代')
+          }
+          await mkdir(cursor, { mode: 0o700 })
+          info = await lstat(cursor)
+          if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('默认目录创建失败')
+        }
+      }
+      const metadata = await lstat(join(target, PROJECT_METADATA_DIR)).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        },
+      )
+      if (metadata?.isSymbolicLink()) throw new Error('工作空间资料目录不能是符号链接')
+      const known = Object.values(this.state.localWorkspaces).find(
+        (entry) => entry.workspacePath === target && entry.projectId,
+      )
+      if (known) {
+        const manifest = await this.readProjectManifest(
+          join(target, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+        )
+        if (manifest.status !== 'ok' || manifest.value.projectId !== known.projectId) {
+          throw new Error('默认工作空间身份与登记信息不一致，原文件已保留')
+        }
+        if (await this.findExistingProjectIdConflict(manifest.value.projectId, target)) {
+          throw new Error('默认工作空间存在身份冲突，请先定位原空间')
+        }
+      }
+      const context = await this.ensureProjectContext(target)
+      if (!context.projectId || !context.writable) throw new Error('默认工作空间身份无法保存')
+      await this.getSnapshot(target)
+      return target
+    })
+    this.defaultWorkspaceQueue = operation.catch(() => {})
+    return this.trackOperation(operation)
+  }
+
+  getFixedSpaces(): FixedSpaces {
+    this.assertCentralStateAvailable()
+    return structuredClone(
+      this.state.fixedSpaces ?? {
+        version: 1,
+        personal: null,
+        company: null,
+        legacyDefaultPath: '',
+      },
+    )
+  }
+
+  /** Called after My Space / My Company bindings were committed. */
+  onFixedSpacesChanged(listener: () => void): () => void {
+    this.fixedSpacesListeners.add(listener)
+    return () => this.fixedSpacesListeners.delete(listener)
+  }
+
+  private fixedOperation<T>(task: () => Promise<T>): Promise<T> {
+    const operation = this.fixedSpaceQueue.then(task)
+    this.fixedSpaceQueue = operation.catch(() => {})
+    return this.trackOperation(operation)
+  }
+
+  private async commitFixedSpaces(next: FixedSpaces): Promise<FixedSpaces> {
+    this.assertCentralStateAvailable()
+    this.saveQueue = this.saveQueue
+      .catch(() => {})
+      .then(async () => {
+        await this.writeStateFile({ ...this.state, fixedSpaces: next })
+        this.state.fixedSpaces = next
+      })
+    await this.saveQueue
+    for (const listener of this.fixedSpacesListeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[WorkspaceState] 固定空间变更通知失败:', error)
+      }
+    }
+    return this.getFixedSpaces()
+  }
+
+  /** Read the primary identity without the normal repair/fork behavior. */
+  async getWorkspaceSettings(path: string): Promise<WorkspaceSettingsSnapshot> {
+    const root = await this.resolveLocalWorkspacePath(path)
+    return this.enqueueWorkspaceMutation(`settings:${root}`, async () => {
+      let fallback: WorkspaceType = 'general'
+      if (this.getFixedSpaces().personal?.workspacePath === root) fallback = 'diary'
+      const company = fallback === 'general' ? await this.inspectCompanySpace(root) : null
+      if (company?.state === 'company') fallback = 'company'
+      const current = await readWorkspaceSettings(root, fallback)
+      if (current.status !== 'missing') return current
+      try {
+        const name = company?.name?.trim()
+        const settings =
+          name && name.length <= 80 ? { ...current.settings, name } : current.settings
+        return await writeWorkspaceSettings(root, settings, null)
+      } catch (error) {
+        return { ...current, error: `项目设置尚未保存：${String(error)}` }
+      }
+    })
+  }
+
+  async saveWorkspaceSettings(input: SaveWorkspaceSettings): Promise<WorkspaceSettingsSnapshot> {
+    const root = await this.resolveLocalWorkspacePath(input.workspacePath)
+    return this.enqueueWorkspaceMutation(`settings:${root}`, () =>
+      writeWorkspaceSettings(root, input.settings, input.revision),
+    )
+  }
+
+  async createWorkspace(input: CreateWorkspace): Promise<WorkspaceSettingsSnapshot> {
+    const value = createWorkspaceSchema.parse(input)
+    const parent = await this.resolveLocalWorkspacePath(value.parentPath)
+    const root = join(parent, value.directoryName)
+    await mkdir(root) // exclusive: an existing destination is never merged or removed
+    try {
+      const settings = value.settings
+      if (settings.type === 'diary' && !settings.diary) {
+        await mkdir(join(root, defaultDiaryDirectory))
+        settings.diary = {
+          directory: defaultDiaryDirectory,
+          timezone: defaultDiaryTimezone,
+          taskIds: [],
+        }
+      }
+      const saved = await this.saveWorkspaceSettings({
+        workspacePath: root,
+        settings,
+        revision: null,
+      })
+      await this.getSnapshot(root)
+      return saved
+    } catch (error) {
+      throw Error(`创建未完成，已保留目录 ${root}：${String(error)}`)
+    }
+  }
+
+  async diaryDocument(input: DiaryDocumentInput): Promise<DiaryDocument> {
+    // A diary project's files always live in its own folder, under its configured directory.
+    if (!input.workspacePath) throw Error('请先打开日记项目')
+    const config = await this.getWorkspaceSettings(input.workspacePath)
+    if (!config.settings.diary) throw Error('此项目未配置日记目录')
+    const source = personalDiarySourceSchema.parse({
+      version: 1,
+      workspacePath: input.workspacePath,
+      projectId: await this.getLocalProjectId(input.workspacePath),
+      ...config.settings.diary,
+    })
+    await this.verifyLocalIdentity(source.workspacePath, source.projectId)
+    return accessDiaryDocument(source, input)
+  }
+
+  async verifyLocalIdentity(path: string, projectId: string): Promise<void> {
+    if (
+      !this.listLocalWorkspaces().some(
+        (item) => item.workspacePath === path && item.projectId === projectId,
+      )
+    )
+      throw new Error('来源未登记或身份已变化')
+    await this.inspectFixedIdentity(path, projectId)
+  }
+
+  private async inspectFixedIdentity(path: string, expectedId?: string): Promise<FixedSpaceRef> {
+    this.assertCentralStateAvailable()
+    const root = await this.resolveLocalWorkspacePath(path)
+    for (const part of [
+      join(root, PROJECT_METADATA_DIR),
+      join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+    ]) {
+      if ((await lstat(part)).isSymbolicLink()) throw new Error('空间身份路径不能是符号链接')
+    }
+    const result = await this.readProjectManifestFile(
+      join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+    )
+    if (result.status !== 'ok')
+      throw new Error('原工作空间身份不可读取；请定位原目录，未创建空空间替代')
+    const projectId = result.value.projectId
+    const registered = Object.values(this.state.localWorkspaces).find(
+      (entry) => entry.workspacePath === root && entry.projectId,
+    )
+    if (
+      (expectedId && expectedId !== projectId) ||
+      (registered?.projectId && registered.projectId !== projectId)
+    )
+      throw new Error('空间身份与登记信息不一致，原资料已保留')
+    if (await this.findExistingProjectIdConflict(projectId, root))
+      throw new Error('空间身份冲突，请定位原目录；不会改写身份')
+    return { workspacePath: root, projectId }
+  }
+
+  async inspectCompanySpace(path: string): Promise<CompanySpaceCandidate> {
+    try {
+      const ref = await this.inspectFixedIdentity(path)
+      const company = await CompanyWorkspaceService.describeExisting({
+        workspacePath: ref.workspacePath,
+        workspaceId: ref.projectId,
+      })
+      this.assertBoundCompanyDatabase(ref, company)
+      let relatedData: CompanySpaceCandidate['relatedData']
+      if (!company) {
+        for (const [suffix, kind] of [
+          ['.cclink-studio/company-accounts/accounts.sqlite', 'ledger'],
+          ['运营/原稿', 'manuscripts'],
+        ] as const) {
+          const info = await lstat(join(ref.workspacePath, suffix)).catch(
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return null
+              throw error
+            },
+          )
+          if (info) {
+            relatedData = kind
+            break
+          }
+        }
+      }
+      return {
+        ...ref,
+        state: company ? 'company' : 'empty',
+        ...company,
+        ...(relatedData ? { relatedData } : {}),
+      }
+    } catch (error) {
+      return {
+        workspacePath: path,
+        projectId: null,
+        state: 'unavailable',
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
+  async listCompanySpaces(): Promise<CompanySpaceCandidate[]> {
+    this.assertCentralStateAvailable()
+    const paths = new Set(
+      Object.values(this.state.localWorkspaces).map((entry) => entry.workspacePath),
+    )
+    const fixed = this.getFixedSpaces()
+    if (fixed.company) paths.add(fixed.company.workspacePath)
+    if (fixed.legacyDefaultPath) paths.add(fixed.legacyDefaultPath)
+    const result: CompanySpaceCandidate[] = []
+    for (const path of paths) {
+      const candidate = await this.inspectCompanySpace(path)
+      if (candidate.state !== 'empty' || candidate.relatedData) result.push(candidate)
+    }
+    return result
+  }
+
+  private assertIndependent(personal: FixedSpaceRef, company: FixedSpaceRef): void {
+    const contains = (parent: string, child: string): boolean => {
+      const rel = relative(parent, child)
+      return !rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+    }
+    if (
+      personal.projectId === company.projectId ||
+      contains(personal.workspacePath, company.workspacePath) ||
+      contains(company.workspacePath, personal.workspacePath)
+    )
+      throw new Error(
+        '我的空间与我的公司必须使用独立目录；不能是同一身份、目录别名或相互包含的目录',
+      )
+  }
+
+  private assertBoundCompanyDatabase(ref: FixedSpaceRef, description: unknown): void {
+    if (
+      this.state.fixedSpaces?.company?.projectId === ref.projectId &&
+      this.state.fixedSpaces.company.requireCompanyData !== false &&
+      !description
+    )
+      throw new Error('原公司数据库不可用；请恢复原公司资料，不会创建空公司替代')
+  }
+
+  /** My Space always lives in its own fixed folder; it is never another project's folder. */
+  async personalRootPath(): Promise<string> {
+    return join(await realpath(app.getPath('home')), 'CCLink Studio', '我的空间')
+  }
+
+  /**
+   * Returns the bound personal space. A binding to any other folder (older versions let My
+   * Space adopt a project's directory) is dropped without touching that folder; the folder is
+   * only offered as an import source on the next first use.
+   */
+  async ensurePersonalSpace(
+    _legacyDefaultPath = '',
+    options: { createDefault?: boolean } = {},
+  ): Promise<FixedSpaces> {
+    const createDefault = options.createDefault ?? true
+    return this.fixedOperation(async () => {
+      const fixed = this.getFixedSpaces()
+      const root = await this.personalRootPath()
+      if (fixed.personal) {
+        const valid =
+          fixed.personal.workspacePath === root &&
+          fixed.personal.diaryRootConfirmed === true &&
+          (await this.inspectFixedIdentity(root, fixed.personal.projectId).then(
+            () => true,
+            () => false,
+          ))
+        if (valid) return fixed
+        return this.commitFixedSpaces({
+          ...fixed,
+          personal: null,
+          importSuggestion:
+            fixed.personal.workspacePath !== root
+              ? fixed.personal.workspacePath
+              : fixed.importSuggestion,
+        })
+      }
+      if (!createDefault) return fixed
+      return this.commitPersonalRoot(fixed)
+    })
+  }
+
+  async resolveFixedSpace(role: 'personal' | 'company'): Promise<string> {
+    const ref = this.getFixedSpaces()[role]
+    if (!ref)
+      throw new Error(role === 'company' ? '请先选择已有公司或启用新公司' : '我的空间尚未初始化')
+    const verified = await this.inspectFixedIdentity(ref.workspacePath, ref.projectId)
+    if (
+      role === 'company' &&
+      (ref.requireCompanyData !== false ||
+        (await readWorkspaceSettings(verified.workspacePath)).settings.type === 'company') &&
+      !(await CompanyWorkspaceService.describeExisting({
+        workspacePath: verified.workspacePath,
+        workspaceId: verified.projectId,
+      }))
+    )
+      throw new Error('原公司数据库不可用；请定位原公司资料，不会创建空公司替代')
+    return verified.workspacePath
+  }
+
+  /** The fixed personal folder shown on first use; nothing is created here. */
+  async describeDefaultPersonalSpace(): Promise<{ path: string; exists: boolean }> {
+    const path = await this.personalRootPath()
+    const exists = Boolean((await lstat(path).catch(() => null))?.isDirectory())
+    return { path, exists }
+  }
+
+  /** First-use confirmation: creates the fixed folder and its diary settings. */
+  async initializePersonalSpace(): Promise<FixedSpaces> {
+    return this.fixedOperation(async () => {
+      const fixed = this.getFixedSpaces()
+      if (fixed.personal?.diaryRootConfirmed) throw Error('我的空间已设置，请刷新后重试')
+      return this.commitPersonalRoot(fixed)
+    })
+  }
+
+  private async commitPersonalRoot(fixed: FixedSpaces): Promise<FixedSpaces> {
+    const root = await this.ensureDefaultWorkspace('', '我的空间', { adoptExisting: true })
+    const personal = await this.inspectFixedIdentity(root)
+    if (fixed.company) this.assertIndependent(personal, fixed.company)
+    const current = await readWorkspaceSettings(root)
+    if (current.error) throw Error(current.error)
+    if (!['general', 'diary'].includes(current.settings.type))
+      throw Error('我的空间目录里已有其他类型的项目资料，原文件已保留：' + root)
+    const diary = current.settings.diary ?? {
+      directory: defaultDiaryDirectory,
+      timezone: defaultDiaryTimezone,
+      taskIds: [],
+    }
+    await mkdir(join(root, diary.directory), { recursive: true })
+    if (current.settings.type !== 'diary' || !current.settings.diary)
+      await this.saveWorkspaceSettings({
+        workspacePath: root,
+        revision: current.revision,
+        settings: { ...current.settings, name: '我的空间', type: 'diary', diary },
+      })
+    const next: FixedSpaces = { ...fixed, personal: { ...personal, diaryRootConfirmed: true } }
+    delete next.importSuggestion
+    return this.commitFixedSpaces(next)
+  }
+
+  /** Read-only look at a history folder: which diary folder would be copied, and how much. */
+  async inspectDiaryImport(path: string): Promise<DiaryImportPreview> {
+    const picked = await realpath(path)
+    if (!(await lstat(picked)).isDirectory()) throw Error('请选择一个文件夹')
+    const root = await this.personalRootPath()
+    if (picked === root || picked.startsWith(root + sep) || root.startsWith(picked + sep))
+      throw Error('请选择我的空间以外的历史目录')
+    const settings = await readWorkspaceSettings(picked).catch(() => null)
+    let sourcePath = picked
+    for (const name of [
+      settings?.settings.diary?.directory,
+      '000-个人计划',
+      defaultDiaryDirectory,
+    ]) {
+      if (!name) continue
+      const info = await lstat(join(picked, name)).catch(() => null)
+      if (info?.isDirectory() && !info.isSymbolicLink()) {
+        sourcePath = join(picked, name)
+        break
+      }
+    }
+    const scanned = await scanDiaryEntries(sourcePath)
+    if (!scanned.diaryCount)
+      throw Error('这个目录里没有找到日记（应为 年/月/MMDD_周X.md）：' + sourcePath)
+    const files = await listImportFiles(sourcePath)
+    const target = await this.personalDiaryTarget()
+    const skipped: string[] = []
+    for (const rel of files) if (await lstat(join(target, rel)).catch(() => null)) skipped.push(rel)
+    return {
+      sourcePath,
+      diaryCount: scanned.diaryCount,
+      latestFile: scanned.latestFile,
+      fileCount: files.length,
+      skipCount: skipped.length,
+      skipped: skipped.slice(0, 20),
+    }
+  }
+
+  /** Copies a reviewed history folder into My Space. Never overwrites, never touches the source. */
+  async importDiaryHistory(preview: DiaryImportPreview): Promise<DiaryImportResult> {
+    const personal = this.getFixedSpaces().personal
+    if (!personal?.diaryRootConfirmed) throw Error('请先完成我的空间设置')
+    const checked = await this.inspectDiaryImport(preview.sourcePath)
+    if (checked.sourcePath !== preview.sourcePath || checked.fileCount !== preview.fileCount)
+      throw Error('历史目录内容已变化，请重新核对')
+    const target = await this.personalDiaryTarget()
+    let copied = 0
+    let skipped = 0
+    for (const rel of await listImportFiles(checked.sourcePath)) {
+      const destination = join(target, rel)
+      await mkdir(dirname(destination), { recursive: true })
+      try {
+        await copyFile(join(checked.sourcePath, rel), destination, constants.COPYFILE_EXCL)
+        copied++
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        skipped++
+      }
+    }
+    return { copied, skipped }
+  }
+
+  private async personalDiaryTarget(): Promise<string> {
+    const root = await this.personalRootPath()
+    const current = await readWorkspaceSettings(root).catch(() => null)
+    return join(root, current?.settings.diary?.directory ?? defaultDiaryDirectory)
+  }
+
+  async connectCompanySpace(
+    input: ConnectCompanySpaceInput,
+    configure: (
+      target: { workspacePath: string; workspaceId: string },
+      name: string,
+    ) => Promise<void>,
+  ): Promise<FixedSpaces> {
+    return this.fixedOperation(async () => {
+      const fixed = this.getFixedSpaces()
+      if (!input.workspacePath && !input.initializeName) throw new Error('请填写公司名称')
+      // A broken bound company must never be replaced by an automatically created empty root.
+      if (!input.workspacePath && fixed.company)
+        throw new Error('已关联公司，请定位原目录或明确选择另一份已有公司')
+      const path = input.workspacePath ?? (await this.ensureDefaultWorkspace('', '我的公司'))
+      const company = await this.inspectFixedIdentity(path)
+      const description = await CompanyWorkspaceService.describeExisting({
+        workspacePath: company.workspacePath,
+        workspaceId: company.projectId,
+      })
+      this.assertBoundCompanyDatabase(company, description)
+      if (input.shortcutOnly) {
+        if (!input.workspacePath || input.initializeName)
+          throw Error('快捷入口关联必须明确选择已有项目')
+        if (
+          !description &&
+          (await readWorkspaceSettings(company.workspacePath)).settings.type === 'company'
+        )
+          throw Error('请先在公司首页明确启用公司，再关联固定入口')
+        if (fixed.personal) this.assertIndependent(fixed.personal, company)
+        return this.commitFixedSpaces({
+          ...fixed,
+          company: { ...company, requireCompanyData: !!description },
+        })
+      }
+
+      if (!description && !input.initializeName)
+        throw new Error('此目录尚未启用公司，请填写名称并明确启用')
+      const personal = fixed.personal
+      if (
+        personal?.projectId === company.projectId ||
+        personal?.workspacePath === company.workspacePath
+      )
+        throw new Error('这是我的空间的目录，不能用作公司；请选择其他目录')
+      if (personal) this.assertIndependent(personal, company)
+      if (!description)
+        await configure(
+          { workspacePath: company.workspacePath, workspaceId: company.projectId },
+          input.initializeName!,
+        )
+      // Check again after the domain operation; an existing company is never configured here.
+      await this.inspectFixedIdentity(company.workspacePath, company.projectId)
+      return this.commitFixedSpaces({ ...fixed, personal, company })
+    })
   }
 
   getActiveLocalWorkspace(): ActiveLocalWorkspaceSnapshot {
@@ -1234,7 +1837,17 @@ export class WorkspaceStateService {
       try {
         const candidatePath = await realpath(candidate.workspacePath)
         const info = await stat(candidatePath)
-        if (info.isDirectory() && candidatePath !== workspacePath) return candidatePath
+        if (!info.isDirectory() || candidatePath === workspacePath) continue
+        // A folder recreated at the old path without this identity is not a copy.
+        const manifest = await this.readProjectManifestFile(
+          join(candidatePath, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+        )
+        if (
+          manifest.status === 'missing' ||
+          (manifest.status === 'ok' && manifest.value.projectId !== projectId)
+        )
+          continue
+        return candidatePath
       } catch {
         // 原路径不存在时视为项目移动，不视为复制。
       }
@@ -1542,9 +2155,9 @@ export class WorkspaceStateService {
     return migrateWorkspaceStateFile(JSON.parse(await readFile(filePath, 'utf-8')))
   }
 
-  private async writeStateFile(): Promise<void> {
+  private async writeStateFile(state: WorkspaceStateFile = this.state): Promise<void> {
     await mkdir(dirname(this.stateFilePath), { recursive: true })
-    await writeFile(this.tempFilePath, JSON.stringify(this.state, null, 2), 'utf-8')
+    await writeFile(this.tempFilePath, JSON.stringify(state, null, 2), 'utf-8')
     await copyFile(this.stateFilePath, this.backupFilePath).catch((error: unknown) => {
       if (!isMissingFileError(error)) throw error
     })
@@ -1568,4 +2181,45 @@ function removeLegacyBrowserBookmarks(value: unknown): unknown {
   const next = { ...(value as Record<string, unknown>) }
   delete next.bookmarks
   return next
+}
+
+/** Read-only count of dated diary Markdown under YYYY/MM (including merged MM-MM months). */
+async function scanDiaryEntries(
+  base: string,
+): Promise<{ latestFile: string | null; diaryCount: number }> {
+  const subdirs = async (parent: string, pattern: RegExp): Promise<string[]> =>
+    (await readdir(parent, { withFileTypes: true }))
+      .filter((e) => e.isDirectory() && pattern.test(e.name))
+      .map((e) => e.name)
+      .sort()
+      .reverse()
+  let latestFile: string | null = null
+  let diaryCount = 0
+  for (const year of await subdirs(base, /^\d{4}$/)) {
+    for (const month of await subdirs(join(base, year), /^(0[1-9]|1[0-2])(-(0[1-9]|1[0-2]))?$/)) {
+      const names = (await readdir(join(base, year, month), { withFileTypes: true }))
+        .filter((e) => e.isFile() && /^\d{4}[_-].+\.md$/i.test(e.name))
+        .map((e) => e.name)
+        .sort()
+      diaryCount += names.length
+      if (names.length && !latestFile) latestFile = [year, month, names[names.length - 1]].join('/')
+    }
+  }
+  return { latestFile, diaryCount }
+}
+
+/** Regular files under a history folder, relative paths; hidden entries and links are skipped. */
+async function listImportFiles(base: string): Promise<string[]> {
+  const out: string[] = []
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
+      const rel = prefix ? prefix + '/' + entry.name : entry.name
+      if (entry.isDirectory()) await walk(join(dir, entry.name), rel)
+      else if (entry.isFile()) out.push(rel)
+      if (out.length > 20000) throw Error('历史目录文件超过 20000 个，请选择更具体的日记目录')
+    }
+  }
+  await walk(base, '')
+  return out.sort()
 }

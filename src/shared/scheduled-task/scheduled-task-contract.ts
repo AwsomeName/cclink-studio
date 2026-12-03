@@ -7,8 +7,10 @@ import {
   parseRunScheduledTaskInput,
   parseCancelScheduledTaskRunInput,
   parseDeleteScheduledTaskInput,
+  parseArtifactPaths,
 } from './scheduled-task-schema'
 import type {
+  ScheduledTaskBundleResult,
   SaveScheduledTaskInput,
   ScheduledTaskListResult,
   ScheduledTaskOperationResult,
@@ -19,10 +21,18 @@ import type {
   DeleteScheduledTaskInput,
   ScheduledTaskRunResult,
   ScheduledTaskRunListResult,
+  ScheduledTaskDraftListResult,
   ScheduledTaskRuntimeStatus,
 } from './scheduled-task-types'
 
 export const scheduledTasksIpc = {
+  exportBundle: defineIpcCall<[string, string[]], ScheduledTaskBundleResult>(
+    'scheduledTasks:exportBundle',
+  ),
+  importBundle: defineIpcCall<[string, string], ScheduledTaskBundleResult>(
+    'scheduledTasks:importBundle',
+  ),
+  inspect: defineIpcCall<[string], ScheduledTaskListResult>('scheduledTasks:inspect'),
   list: defineIpcCall<[string], ScheduledTaskListResult>('scheduledTasks:list'),
   get: defineIpcCall<[string, string], ScheduledTaskOperationResult>('scheduledTasks:get'),
   save: defineIpcCall<[SaveScheduledTaskInput], ScheduledTaskOperationResult>(
@@ -39,6 +49,9 @@ export const scheduledTasksIpc = {
     'scheduledTasks:cancelRun',
   ),
   listRuns: defineIpcCall<[string, string], ScheduledTaskRunListResult>('scheduledTasks:listRuns'),
+  readDrafts: defineIpcCall<[string, string[]], ScheduledTaskDraftListResult>(
+    'scheduledTasks:readDrafts',
+  ),
   getRuntimeStatus: defineIpcCall<[], ScheduledTaskRuntimeStatus>(
     'scheduledTasks:getRuntimeStatus',
   ),
@@ -94,6 +107,16 @@ const invalidRunList = async (): Promise<ScheduledTaskRunListResult> => ({
   },
 })
 
+const invalidDraftList = async (): Promise<ScheduledTaskDraftListResult> => ({
+  success: false,
+  drafts: [],
+  error: {
+    code: 'SCHEDULED_TASK_INVALID',
+    message: '原稿查询参数无效',
+    recovery: '刷新页面后重试',
+  },
+})
+
 const invalidRuntimeStatus = async (): Promise<ScheduledTaskRuntimeStatus> => ({
   state: 'degraded',
   startedAt: null,
@@ -109,6 +132,33 @@ const invalidRuntimeStatus = async (): Promise<ScheduledTaskRuntimeStatus> => ({
 })
 
 export const scheduledTasksIpcContracts = {
+  exportBundle: bindIpcParser(
+    scheduledTasksIpc.exportBundle,
+    (args) => {
+      requireArgs(args, 2, scheduledTasksIpc.exportBundle.channel)
+      if (!Array.isArray(args[1]) || !args[1].length || args[1].length > 20)
+        throw Error('请选择 1–20 个原任务')
+      return ipcArgs(parseWorkspacePath(args[0]), args[1].map(parseScheduledTaskId))
+    },
+    invalidOperation,
+  ),
+  importBundle: bindIpcParser(
+    scheduledTasksIpc.importBundle,
+    (args) => {
+      requireArgs(args, 2, scheduledTasksIpc.importBundle.channel)
+      if (typeof args[1] !== 'string' || args[1].length > 1000000) throw Error('任务定义文件过大')
+      return ipcArgs(parseWorkspacePath(args[0]), args[1])
+    },
+    invalidOperation,
+  ),
+  inspect: bindIpcParser(
+    scheduledTasksIpc.inspect,
+    (args) => {
+      requireArgs(args, 1, scheduledTasksIpc.inspect.channel)
+      return ipcArgs(parseWorkspacePath(args[0]))
+    },
+    invalidList,
+  ),
   list: bindIpcParser(
     scheduledTasksIpc.list,
     (args) => {
@@ -172,6 +222,14 @@ export const scheduledTasksIpcContracts = {
       return ipcArgs(parseWorkspacePath(args[0]), parseScheduledTaskId(args[1]))
     },
     invalidRunList,
+  ),
+  readDrafts: bindIpcParser(
+    scheduledTasksIpc.readDrafts,
+    (args) => {
+      requireArgs(args, 2, scheduledTasksIpc.readDrafts.channel)
+      return ipcArgs(parseWorkspacePath(args[0]), parseArtifactPaths(args[1]))
+    },
+    invalidDraftList,
   ),
   getRuntimeStatus: bindIpcParser(
     scheduledTasksIpc.getRuntimeStatus,

@@ -6,6 +6,7 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { TerminalCommandConfirmationRequest, TerminalTabRef } from '@shared/terminal'
 import type { AgentSkillRef } from '@shared/agent-role'
+import type { TabIdentityColor } from '../features/tab-identity/tab-identity'
 
 export type { LocalIdentity } from '@shared/ipc/identity'
 
@@ -13,6 +14,7 @@ export type { LocalIdentity } from '@shared/ipc/identity'
 
 /** Activity Bar 面板类型 */
 export type ActivityPanel =
+  | 'workspace-home'
   | 'projects'
   | 'browser'
   | 'files'
@@ -28,17 +30,24 @@ export type ActivityPanel =
   | 'sessions'
   | 'agent-roles'
   | 'scheduled-tasks'
+  | 'short-work'
+  | 'longterm'
+  | 'owner'
   | 'cclink'
 
 /** Workbench Tab 类型 */
 export type TabType =
+  | 'workspace-home'
   | 'browser'
   | 'editor'
   | 'settings'
   | 'preview'
   | 'file-preview'
+  | 'remote-desktop'
   | 'android'
   | 'model'
+  | 'product-shape'
+  | 'part'
   | 'conversation'
   | 'remote-conversation'
   | 'hardware-gerber'
@@ -55,6 +64,8 @@ export type TabType =
   | 'media-production'
   | 'company-accounts'
   | 'company-workspace'
+  | 'work-task'
+  | 'owner'
 
 export type ConversationSurface = 'assistant-panel' | 'workbench-tab'
 
@@ -158,6 +169,15 @@ export interface WebAffairDraftState {
 
 /** Workbench Tab */
 export interface Tab {
+  /** Remote desktop Tabs reference a Studio-local device; host/port are legacy, migrated on open. */
+  desktopTarget?: { deviceId?: string; host?: string; port?: number }
+  /** 远程桌面标签上手动设的简称和颜色；缺省时按设备名和设备 ID 自动算。 */
+  desktopIdentity?: { shortName?: string; color?: TabIdentityColor }
+  /** Remote desktop scaling, persisted per Tab. Fullscreen is session-only and never persisted. */
+  desktopView?: 'fit' | 'original'
+  /** Local presentation preference, persisted by the existing Tab owner. */
+  workbenchLayout?: 'standard' | 'focus'
+  editorPresentation?: 'markdown' | 'source'
   id: string
   type: TabType
   title: string
@@ -166,6 +186,15 @@ export interface Tab {
   pinned?: boolean
   /** Tab 所属工作空间；设置页等全局 Tab 可省略。 */
   workspaceRef?: WorkspaceRef
+  /** 新建短工作表单的初始资源（work-task Tab 尚未写出文件时）。 */
+  workTaskDraft?: {
+    resources: Array<{ path: string; access: 'read' | 'write' }>
+    mode?: import('@shared/work-task/work-task-file').WorkTaskMode
+    /** A new 长期任务 instead of a 短工作. */
+    kind?: 'longterm'
+  }
+  /** Owner 事务 Tab：一件事务一个 Tab；没有 affairId 时是 Owner 首页（新建、列表、设置）。 */
+  ownerAffair?: { affairId?: string; home?: 'list' | 'new' | 'settings' }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */
@@ -214,9 +243,12 @@ export interface Tab {
     entry?: string
   }
   companyWorkspace?: {
-    section: 'overview' | 'projects' | 'operations' | 'knowledge'
+    /** `operations` is the pre-2026-11 name of `promote`, kept so restored tabs still open. */
+    section: 'overview' | 'projects' | 'promote' | 'customers' | 'operations' | 'knowledge'
     businessId: string | null
     month?: string
+    /** Customers & after-sales filter chosen from a home to-do. */
+    caseFilter?: string
   }
   companyAccounts?: { month: string; projectId: string | null }
   /** Terminal 工作现场；M6 先定义模型，不开放真实 shell */
@@ -322,6 +354,11 @@ export type ContentBlock =
 
 /** Agent 消息 — 支持流式和完整两种模式 */
 export interface AgentMessage {
+  supplement?: {
+    runId: string
+    status: 'pending' | 'received' | 'rejected' | 'unknown'
+    error?: string
+  }
   id: string
   role: AgentRole
   /** 结构化内容块 */

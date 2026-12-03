@@ -1,5 +1,11 @@
+import {
+  type PersonalDiarySource,
+  personalDiarySourceSchema,
+  personalDiarySourceSection,
+} from '../../shared/personal-diary-source'
 import { workspaceStateIpcContracts } from '../../shared/ipc/workbench-contract'
 import { WorkspaceStateService } from './workspace-state-service'
+import type { DiaryChangeTracker } from './diary-change-tracker'
 import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
@@ -8,12 +14,17 @@ import type { SettingsService } from '../settings/settings-service'
 import type { FileService } from '../fs/file-service'
 import type { WebContents } from 'electron'
 import { isAbsolute } from 'node:path'
+import type { DefaultWorkspaceResult } from '../../shared/ipc/workspace-state'
+import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 
 export function registerWorkspaceStateIpc(
   workspaceStateService: WorkspaceStateService,
   trustedRendererGuard: TrustedRendererGuard,
   settingsService?: SettingsService,
   fileService?: FileService,
+  getCompanyService?: () => CompanyWorkspaceService | null,
+  assertDiarySourceChange?: (previous: PersonalDiarySource) => Promise<void>,
+  getDiaryChangeTracker?: () => DiaryChangeTracker | null,
 ): void {
   const cleanupBoundSenders = new WeakSet<WebContents>()
   const bindCapabilityCleanup = (sender: WebContents): void => {
@@ -31,6 +42,254 @@ export function registerWorkspaceStateIpc(
       throw new Error('工作空间状态只能访问当前项目或主进程已授权的项目')
     }
   }
+  const previousDiarySource = async (workspaceKey: string | null | undefined): Promise<unknown> => {
+    if (!workspaceKey || !isAbsolute(workspaceKey)) return undefined
+    const config = await workspaceStateService.getWorkspaceSettings(workspaceKey)
+    if (!config.settings.diary) return undefined
+    return {
+      version: 1,
+      workspacePath: workspaceKey,
+      projectId: await workspaceStateService.getLocalProjectId(workspaceKey),
+      ...config.settings.diary,
+    }
+  }
+  const guardDiaryChange = async (previous: unknown, value: unknown): Promise<void> => {
+    if (!assertDiarySourceChange) return
+    const before = personalDiarySourceSchema.safeParse(previous)
+    const after = personalDiarySourceSchema.safeParse(value)
+    if (
+      before.success &&
+      (!after.success ||
+        before.data.workspacePath !== after.data.workspacePath ||
+        before.data.projectId !== after.data.projectId ||
+        before.data.directory !== after.data.directory ||
+        before.data.timezone !== after.data.timezone ||
+        before.data.taskIds.some((id) => !after.data.taskIds.includes(id)))
+    )
+      await assertDiarySourceChange(before.data)
+  }
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.verifyLocalIdentity,
+    trustedRendererGuard,
+    async (event, path, id) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      await workspaceStateService.verifyLocalIdentity(path, id)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.getSettings,
+    trustedRendererGuard,
+    (event, path) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      return workspaceStateService.getWorkspaceSettings(path)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.saveSettings,
+    trustedRendererGuard,
+    async (event, input) => {
+      assertWorkspaceAccess(event.sender.id, input.workspacePath)
+      // Moving or retiming a diary must obey the same task handoff guard.
+      await guardDiaryChange(
+        await previousDiarySource(input.workspacePath),
+        input.settings.diary
+          ? {
+              version: 1,
+              workspacePath: input.workspacePath,
+              projectId: await workspaceStateService.getLocalProjectId(input.workspacePath),
+              ...input.settings.diary,
+            }
+          : null,
+      )
+      return workspaceStateService.saveWorkspaceSettings(input)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.createWorkspace,
+    trustedRendererGuard,
+    async (event, input) => {
+      if (!fileService?.canActivateWorkspace(event.sender.id, input.parentPath))
+        throw Error('请先通过目录选择器选择父目录')
+      const result = await workspaceStateService.createWorkspace(input)
+      grant(event.sender, [result.workspacePath])
+      return result
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.diaryDocument,
+    trustedRendererGuard,
+    (event, input) => {
+      if (input.workspacePath) assertWorkspaceAccess(event.sender.id, input.workspacePath)
+      return workspaceStateService.diaryDocument(input)
+    },
+  )
+  const defaultFailure = (error: unknown): DefaultWorkspaceResult => ({
+    success: false,
+    workspacePath: null,
+    errorCode: 'DEFAULT_WORKSPACE_UNAVAILABLE',
+    error: error instanceof Error ? error.message : '默认工作空间当前不可用',
+  })
+  const grant = (sender: WebContents, paths: string[]): void => {
+    bindCapabilityCleanup(sender)
+    fileService?.registerKnownWorkspaces(sender.id, paths)
+    fileService?.registerPickerSelection(sender.id, paths, 'workspace')
+  }
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.inspectDiaryImport,
+    trustedRendererGuard,
+    (event, path) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      return workspaceStateService.inspectDiaryImport(path)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.importDiaryHistory,
+    trustedRendererGuard,
+    (event, preview) => {
+      assertWorkspaceAccess(event.sender.id, preview.sourcePath)
+      return workspaceStateService.importDiaryHistory(preview)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.listDiaryChanges,
+    trustedRendererGuard,
+    async (event, path) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      return (await getDiaryChangeTracker?.()?.list(path)) ?? []
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.undoDiaryChange,
+    trustedRendererGuard,
+    async (event, id) => {
+      const tracker = getDiaryChangeTracker?.()
+      if (!tracker) throw Error('改动记录当前不可用')
+      const report = (await tracker.listAll()).find((item) => item.id === id)
+      if (!report) throw Error('改动报告不存在')
+      assertWorkspaceAccess(event.sender.id, report.workspacePath)
+      return tracker.undo(id)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.describeDefaultPersonalSpace,
+    trustedRendererGuard,
+    () => workspaceStateService.describeDefaultPersonalSpace(),
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.initializePersonalSpace,
+    trustedRendererGuard,
+    async (event) => {
+      const fixed = await workspaceStateService.initializePersonalSpace()
+      grant(event.sender, [fixed.personal!.workspacePath])
+      return fixed
+    },
+  )
+  registerTrustedIpcContract(workspaceStateIpcContracts.getFixedSpaces, trustedRendererGuard, () =>
+    workspaceStateService.getFixedSpaces(),
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.ensurePersonalSpace,
+    trustedRendererGuard,
+    async (event) => {
+      const fixed = await workspaceStateService.ensurePersonalSpace(
+        settingsService?.getAll().defaultWorkspacePath,
+        { createDefault: false },
+      )
+      if (fixed.personal) grant(event.sender, [fixed.personal.workspacePath])
+      return fixed
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.listCompanySpaces,
+    trustedRendererGuard,
+    async (event) => {
+      const candidates = await workspaceStateService.listCompanySpaces()
+      grant(
+        event.sender,
+        candidates.map((item) => item.workspacePath),
+      )
+      return candidates
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.inspectCompanySpace,
+    trustedRendererGuard,
+    async (event, path) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      return workspaceStateService.inspectCompanySpace(path)
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.connectCompanySpace,
+    trustedRendererGuard,
+    async (event, input) => {
+      if (input.workspacePath) assertWorkspaceAccess(event.sender.id, input.workspacePath)
+      const fixed = await workspaceStateService.connectCompanySpace(input, async (target, name) => {
+        const service = getCompanyService?.()
+        if (!service) throw new Error('公司能力当前不可用，请稍后重试；原资料已保留')
+        await service.configure(target, {
+          workspaceRef: { kind: 'local', path: target.workspacePath },
+          name,
+          enabled: true,
+          month: new Date().toISOString().slice(0, 7),
+        })
+      })
+      grant(
+        event.sender,
+        [fixed.personal?.workspacePath, fixed.company?.workspacePath].filter(
+          (path): path is string => Boolean(path),
+        ),
+      )
+      return fixed
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.resolveFixedSpace,
+    trustedRendererGuard,
+    async (event, role) => {
+      try {
+        const workspacePath = await workspaceStateService.resolveFixedSpace(role)
+        grant(event.sender, [workspacePath])
+        return { success: true, workspacePath }
+      } catch (error) {
+        return defaultFailure(error)
+      }
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.getDefaultWorkspace,
+    trustedRendererGuard,
+    () => ({
+      success: true,
+      workspacePath:
+        workspaceStateService.getFixedSpaces().personal?.workspacePath ??
+        workspaceStateService.getDefaultWorkspacePath(
+          settingsService?.getAll().defaultWorkspacePath,
+        ),
+    }),
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.ensureDefaultWorkspace,
+    trustedRendererGuard,
+    async (event) => {
+      bindCapabilityCleanup(event.sender)
+      try {
+        if (!settingsService) throw new Error('设置服务当前不可用')
+        const fixed = await workspaceStateService.ensurePersonalSpace(
+          settingsService.getAll().defaultWorkspacePath,
+          { createDefault: false },
+        )
+        // Not set up yet: start without a workspace; the renderer shows first use (D2).
+        if (!fixed.personal) return { success: true, workspacePath: null }
+        const workspacePath = fixed.personal.workspacePath
+        fileService?.registerKnownWorkspaces(event.sender.id, [workspacePath])
+        fileService?.registerPickerSelection(event.sender.id, [workspacePath], 'workspace')
+        return { success: true, workspacePath }
+      } catch (error) {
+        return defaultFailure(error)
+      }
+    },
+  )
   registerTrustedIpcContract(
     workspaceStateIpcContracts.resolveLocalWorkspace,
     trustedRendererGuard,
@@ -54,7 +313,7 @@ export function registerWorkspaceStateIpc(
   registerTrustedIpcContract(
     workspaceStateIpcContracts.setActiveLocalWorkspace,
     trustedRendererGuard,
-    async (_event, workspacePath) => {
+    async (_event, workspacePath, intent = 'selection') => {
       bindCapabilityCleanup(_event.sender)
       try {
         if (
@@ -65,8 +324,19 @@ export function registerWorkspaceStateIpc(
           throw new Error('工作空间授权已失效，请重新从项目选择器打开')
         }
         const activeWorkspace = await workspaceStateService.setActiveLocalWorkspace(workspacePath)
-        if (settingsService) {
-          await settingsService.set({ lastWorkspacePath: activeWorkspace.workspacePath ?? '' })
+        if (settingsService && intent !== 'restore') {
+          const path = activeWorkspace.workspacePath
+          await settingsService.set({
+            lastWorkspacePath: path ?? '',
+            startupWorkspaceTarget:
+              intent === 'remote'
+                ? 'resume'
+                : path
+                  ? path === workspaceStateService.getFixedSpaces().personal?.workspacePath
+                    ? 'default'
+                    : 'resume'
+                  : 'unfiled',
+          })
         }
         return { success: true, activeWorkspace }
       } catch (error) {
@@ -90,6 +360,9 @@ export function registerWorkspaceStateIpc(
     async (_event, workspaceKey, section, value: unknown, ownerKey, options) => {
       try {
         assertWorkspaceAccess(_event.sender.id, workspaceKey)
+        if (section === personalDiarySourceSection)
+          throw new Error('日记只能放在项目自己的目录里，不再支持关联外部目录')
+        if (section === 'project-sync') throw new Error('项目同步状态只由 Git 同步服务写入')
         if (section === 'tabs' || section === 'browserTabs' || section === 'browserBookmarks') {
           throw new Error(`${section} 已由主进程 Workbench model 单独拥有，renderer 不得直接写入`)
         }

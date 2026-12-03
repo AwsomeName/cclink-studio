@@ -39,6 +39,16 @@ export type ScheduledTaskSchedule =
       timezone: string
     }
   | {
+      kind: 'monthly'
+      time: string
+      timezone: string
+    }
+  | {
+      kind: 'yearly'
+      time: string
+      timezone: string
+    }
+  | {
       kind: 'weekdays'
       time: string
       timezone: string
@@ -228,6 +238,20 @@ export interface ScheduledTaskRunListResult {
   error?: ScheduledTaskFailure
 }
 
+/** The Markdown a run wrote, as it was right after writing (before anyone edited the file). */
+export interface ScheduledTaskDraft {
+  /** Artifact path relative to the workspace, as in `ScheduledTaskRun.artifact`. */
+  relativePath: string
+  runId: string
+  markdown: string
+}
+
+export interface ScheduledTaskDraftListResult {
+  success: boolean
+  drafts: ScheduledTaskDraft[]
+  error?: ScheduledTaskFailure
+}
+
 export interface ScheduledTaskRuntimeStatus {
   state: 'stopped' | 'ready' | 'degraded' | 'stopping'
   startedAt: number | null
@@ -250,7 +274,16 @@ export interface ScheduledTaskWorkspaceRuntimeStatusResult {
   error?: ScheduledTaskFailure
 }
 
+export interface ScheduledTaskBundleResult {
+  success: boolean
+  bundle?: string
+  taskIds?: string[]
+  error?: ScheduledTaskFailure
+}
 export interface ScheduledTasksApiContract {
+  exportBundle(workspacePath: string, taskIds: string[]): Promise<ScheduledTaskBundleResult>
+  importBundle(workspacePath: string, bundle: string): Promise<ScheduledTaskBundleResult>
+  inspect: (workspacePath: string) => Promise<ScheduledTaskListResult>
   list(workspacePath: string): Promise<ScheduledTaskListResult>
   get(workspacePath: string, taskId: string): Promise<ScheduledTaskOperationResult>
   save(input: SaveScheduledTaskInput): Promise<ScheduledTaskOperationResult>
@@ -259,6 +292,8 @@ export interface ScheduledTasksApiContract {
   runNow(input: RunScheduledTaskInput): Promise<ScheduledTaskRunResult>
   cancelRun(input: CancelScheduledTaskRunInput): Promise<ScheduledTaskRunResult>
   listRuns(workspacePath: string, taskId: string): Promise<ScheduledTaskRunListResult>
+  /** Original drafts of these artifact paths (latest run each); paths without one are left out. */
+  readDrafts(workspacePath: string, relativePaths: string[]): Promise<ScheduledTaskDraftListResult>
   getRuntimeStatus(): Promise<ScheduledTaskRuntimeStatus>
   onChanged(callback: (workspacePath: string) => void): () => void
 }

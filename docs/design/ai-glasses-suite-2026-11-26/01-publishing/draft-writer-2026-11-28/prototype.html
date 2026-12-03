@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>稿件生成 · 内容批次 · 可点击原型</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --ink:#16222d; --muted:#5b6975; --faint:#8a96a0;
+  --title:#121c26; --side:#1c2d3d; --side-2:#24394c; --side-ink:#c9d5de;
+  --bg:#eef2f4; --paper:#fff; --line:#dbe2e7; --line-2:#e9eef1;
+  --accent:#1f5d78; --accent-2:#174a60; --accent-weak:#e2eef4;
+  --ok:#2c7a52; --ok-weak:#e3f1e9; --warn:#9c640f; --warn-weak:#fbf0da;
+  --bad:#b03a35; --bad-weak:#f9e4e2; --mark:#fff0b8;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+button{font:inherit;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+.app{display:grid;grid-template-rows:36px 1fr 24px;height:100vh}
+.titlebar{background:var(--title);color:#e8eef2;display:flex;align-items:center;gap:14px;padding:0 16px;font-size:12px}
+.dots{display:flex;gap:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#56636e;display:block}
+.titlebar b{font-size:13px;letter-spacing:.2px}
+.titlebar .sep{width:1px;height:14px;background:#3a4955}
+.titlebar .right{margin-left:auto;color:#a9b7c2}
+.statusbar{background:var(--side-2);color:#b9c7d1;font-size:11px;display:flex;align-items:center;gap:14px;padding:0 14px}
+.statusbar .right{margin-left:auto}
+.main{display:grid;grid-template-columns:196px 1fr;min-height:0}
+.side{background:var(--side);color:var(--side-ink);padding:14px 10px;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 6px 16px}
+.brand span{width:30px;height:30px;border-radius:7px;background:#dfece6;color:#1c3b2e;display:grid;place-items:center;font-weight:700}
+.brand b{color:#fff;font-size:14px}
+.side .lab{font-size:11px;color:#8ea0ae;padding:4px 8px 6px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:6px;color:var(--side-ink);text-decoration:none;cursor:pointer}
+.nav a:hover{background:#26394b}
+.nav a .ic{width:14px;text-align:center;opacity:.8}
+.nav a.on{background:#2d465b;color:#fff;box-shadow:inset 2px 0 0 #7fb6cf}
+.nav .sub a{padding-left:33px;font-size:12.5px}
+.nav .sub a.on{background:#33506a}
+.content{display:flex;flex-direction:column;min-width:0;min-height:0}
+.crumb{height:40px;flex:none;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 22px;color:var(--muted);font-size:12px}
+.crumb b{color:var(--ink)}
+.crumb .steps{margin-left:auto;display:flex;gap:4px;align-items:center}
+.step{display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:12px;color:var(--faint)}
+.step i{font-style:normal;width:17px;height:17px;border-radius:50%;border:1px solid currentColor;display:grid;place-items:center;font-size:10.5px}
+.step.done{color:var(--ok)}.step.on{color:var(--accent);background:var(--accent-weak);font-weight:600}
+.step-sep{width:14px;height:1px;background:var(--line)}
+.page{flex:1;min-height:0;overflow:auto;padding:22px 26px}
+h1{font-size:21px;margin:0 0 4px;font-weight:650;letter-spacing:.2px}
+.sub-t{color:var(--muted);margin:0}
+.btn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:6px 12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:#f4f7f9}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--accent-2)}
+.btn.pri:disabled{background:#9fb6c2;border-color:#9fb6c2;cursor:default}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--accent)}
+.btn.ghost:hover{background:var(--accent-weak)}
+.btn.sm{padding:3px 9px;font-size:12px}
+.btn.danger{color:var(--bad)}
+kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid #cfd8de;border-bottom-width:2px;border-radius:4px;padding:0 4px;background:#f7f9fa;color:var(--muted)}
+.btn.pri kbd{background:transparent;color:#d8e8ef;border-color:#5f8ea3}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:1px 8px;border-radius:10px;white-space:nowrap;font-weight:600}
+.chip.ok{background:var(--ok-weak);color:var(--ok)}
+.chip.warn{background:var(--warn-weak);color:var(--warn)}
+.chip.bad{background:var(--bad-weak);color:var(--bad)}
+.chip.info{background:var(--accent-weak);color:var(--accent)}
+.chip.mute{background:#edf0f2;color:var(--muted)}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.small{font-size:12px}
+.row{display:flex;align-items:center;gap:10px}
+.sp{flex:1}
+.toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:#14222e;color:#fff;padding:9px 16px;border-radius:8px;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.2);z-index:50;display:none}
+.toast.show{display:block}
+
+/* entry */
+.entry-new{display:grid;grid-template-columns:1fr 330px;gap:0;overflow:hidden;margin-top:18px}
+.entry-new .l{padding:20px 22px}
+.entry-new .r{background:#f6f8f9;border-left:1px solid var(--line);padding:16px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-content:center}
+.entry-new .r .th{border-radius:6px;overflow:hidden;border:1px solid var(--line);background:#fff;aspect-ratio:400/260}
+.entry-new .r .th svg{display:block;width:100%;height:100%}
+.folder{font-size:16px;font-weight:650;margin:6px 0 2px}
+.filechips{display:flex;gap:6px;margin:12px 0 16px;flex-wrap:wrap}
+.table{width:100%;border-collapse:collapse}
+.table th{font-weight:500;color:var(--muted);text-align:left;font-size:12px;padding:9px 18px;border-bottom:1px solid var(--line)}
+.table td{padding:11px 18px;border-bottom:1px solid var(--line-2)}
+.table tr:last-child td{border-bottom:0}
+.table tr.click{cursor:pointer}.table tr.click:hover td{background:#f6f9fa}
+
+/* select */
+.sel{display:grid;grid-template-columns:1fr 388px;gap:18px;align-items:start}
+.grp-h{display:flex;align-items:baseline;gap:10px;margin:18px 0 8px}
+.grp-h h3{margin:0;font-size:13.5px}
+.rec{display:grid;grid-template-columns:62px 1fr auto;gap:14px;padding:14px 16px;align-items:start}
+.doc{width:62px;height:76px;border:1px solid var(--line);border-radius:5px;background:#fbfcfd;position:relative;padding:9px 8px}
+.doc i{display:block;height:3px;background:#d6dee4;border-radius:2px;margin:5px 0}
+.doc b{position:absolute;bottom:6px;left:8px;font-size:9.5px;color:var(--accent)}
+.rec h4{margin:0 0 2px;font-size:13.5px}
+.rec ul{margin:8px 0 0;padding-left:16px;color:var(--muted);font-size:12px}
+.rec ul li{margin:2px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mat{overflow:hidden;position:relative;display:flex;flex-direction:column}
+.mat.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.mat.off{opacity:1}
+.mat .pic{aspect-ratio:400/210;background:#eef1f3;position:relative;cursor:pointer}
+.mat .pic svg{display:block;width:100%;height:100%}
+.mat.lock .pic{cursor:not-allowed}
+.cbx{position:absolute;top:8px;left:8px;width:20px;height:20px;border-radius:5px;border:1.5px solid #fff;background:rgba(20,34,46,.35);display:grid;place-items:center;color:#fff;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.mat.on .cbx{background:var(--accent);border-color:var(--accent)}
+.mat.lock .cbx{background:rgba(120,130,138,.75);border-color:#c5cdd3}
+.mat .body{padding:9px 11px 11px;display:flex;flex-direction:column;gap:5px;flex:1}
+.mat .name{font-weight:600;font-size:12.5px}
+.mat .why{font-size:11.5px;color:var(--muted);line-height:1.45}
+.mat .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:2px}
+.brief{position:sticky;top:0;display:flex;flex-direction:column;max-height:calc(100vh - 160px)}
+.brief .bd{padding:16px 18px;overflow:auto}
+.brief h3{margin:0 0 2px;font-size:15px}
+.fld{margin-top:14px}
+.fld>label{display:block;font-weight:600;font-size:12.5px;margin-bottom:6px}
+.fld>label span{font-weight:400;color:var(--faint);margin-left:6px}
+.ta{width:100%;border:1px solid var(--line);border-radius:6px;padding:8px 10px;resize:none;background:#fff;line-height:1.5}
+.ta:focus{outline:2px solid var(--accent-weak);border-color:var(--accent)}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{border:1px solid var(--line);background:#fff;border-radius:14px;padding:3px 10px;font-size:12px;color:var(--muted)}
+.pill.on{border-color:var(--accent);background:var(--accent-weak);color:var(--accent);font-weight:600}
+.pill.no{background:#f6f1f0;border-color:#ecd9d6;color:#8a4b45}
+.pts{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.pt{display:flex;align-items:center;gap:9px;padding:7px 10px;border-bottom:1px solid var(--line-2);cursor:pointer;font-size:12.5px}
+.pt:last-child{border-bottom:0}
+.pt .box{width:15px;height:15px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;flex:none}
+.pt.on .box{background:var(--accent);border-color:var(--accent)}
+.pt.dis{cursor:not-allowed;color:var(--faint)}
+.pt .src{margin-left:auto;font-size:11px;color:var(--faint)}
+.brief .ft{border-top:1px solid var(--line);padding:12px 18px;background:#f8fafb;border-radius:0 0 10px 10px}
+.send{font-size:11.5px;color:var(--muted);margin-bottom:9px;line-height:1.5}
+.send b{color:var(--ink)}
+
+/* review */
+.rv-head{display:flex;align-items:center;gap:12px;padding:12px 22px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.rv-head .doc-t{font-weight:650;font-size:15px}
+.save-st{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.save-st i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.save-st.dirty i{background:#d08a1c}
+.checkbar{display:flex;align-items:center;gap:14px;padding:8px 22px;background:#f7f9fa;border-bottom:1px solid var(--line);flex:none;font-size:12.5px}
+.meter{display:flex;height:6px;width:180px;border-radius:3px;overflow:hidden;background:#e3e8ec}
+.meter i{display:block;height:100%}
+.cnt b{font-weight:650}
+.rv{flex:1;min-height:0;display:grid;grid-template-columns:1fr 440px}
+.editor{overflow:auto;padding:26px 0 80px;background:#e9eef1}
+.paper{width:640px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:4px;padding:32px 44px 40px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.paper .tag{font-size:11.5px;color:var(--muted);display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.paper input.title{width:100%;border:0;font-size:22px;font-weight:700;line-height:1.35;padding:2px 0;border-bottom:1px dashed transparent}
+.paper input.title:hover{border-bottom-color:var(--line)}
+.paper input.title:focus{outline:0;border-bottom-color:var(--accent)}
+.paper h2{font-size:16px;margin:24px 0 8px}
+.paper p{font-size:14.5px;line-height:1.9;margin:8px 0;color:#1d2a35}
+.cl{cursor:pointer;border-radius:2px;padding:1px 0;text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:1.5px}
+.cl.pending{text-decoration-style:dotted;text-decoration-color:#8c9aa5}
+.cl.ok{text-decoration-style:solid;text-decoration-color:#8cc3a5}
+.cl.bad{text-decoration-style:wavy;text-decoration-color:var(--bad);text-decoration-thickness:1px}
+.cl:hover{background:#f1f5f7}
+.cl.act{background:#fff3c4;box-shadow:0 0 0 2px #fff3c4}
+.cl sup{font-size:10px;color:var(--accent);margin-left:2px;font-weight:600}
+.cl.bad sup{color:var(--bad)}
+.cl.ok sup{color:var(--ok)}
+figure{margin:16px 0;cursor:pointer;border-radius:6px;padding:6px;border:1px solid transparent}
+figure:hover{border-color:var(--line)}
+figure.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak);background:#fbfdfe}
+figure .im{border-radius:4px;overflow:hidden;width:440px;max-width:100%;margin:0 auto;aspect-ratio:400/220}
+figure .im svg{display:block;width:100%;height:100%}
+figcaption{font-size:12.5px;color:var(--muted);text-align:center;margin-top:7px}
+figcaption .cl{font-size:12.5px}
+.gen{display:flex;flex-direction:column;gap:12px}
+.sk{height:12px;border-radius:6px;background:linear-gradient(90deg,#edf1f4,#f7f9fa,#edf1f4);background-size:200% 100%;animation:sk 1.1s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.insp{background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;border-bottom:1px solid var(--line);padding:0 10px;flex:none}
+.tabs button{border:0;background:none;padding:11px 12px 9px;color:var(--muted);border-bottom:2px solid transparent;font-weight:600}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.tabs button .n{font-weight:500;color:var(--faint);margin-left:3px}
+.ib{flex:1;overflow:auto;padding:14px 18px 24px}
+.ihead{display:flex;align-items:center;gap:6px;margin-bottom:12px;font-size:12px;color:var(--muted)}
+.ih{font-size:12px;font-weight:650;color:var(--muted);margin:16px 0 6px;display:flex;align-items:center;gap:8px}
+.ih a{margin-left:auto;font-weight:500;color:var(--accent);cursor:pointer;text-decoration:none}
+.q{border-left:3px solid #e4c45a;background:#fffbea;padding:9px 12px;border-radius:0 6px 6px 0;font-size:13.5px;line-height:1.7}
+.excerpt{border:1px solid var(--line);border-radius:7px;background:#fafbfc;font-size:12.5px;line-height:1.75}
+.excerpt .eh{padding:7px 12px;border-bottom:1px solid var(--line-2);color:var(--muted);font-size:11.5px;display:flex;gap:8px}
+.excerpt .ebody{padding:9px 12px;color:#2a3843}
+.excerpt mark{background:var(--mark);padding:1px 2px;border-radius:2px;color:inherit;box-shadow:inset 0 -2px 0 #e7c950}
+.verdict{margin-top:12px;border-radius:7px;padding:10px 12px;font-size:12.5px;line-height:1.6;display:flex;gap:9px}
+.verdict .vi{font-weight:700;flex:none}
+.verdict.ok{background:var(--ok-weak);color:#1f5c3d}
+.verdict.bad{background:var(--bad-weak);color:#7d2723}
+.verdict.info{background:#f1f4f6;color:#38464f}
+.verdict small{display:block;color:inherit;opacity:.75;margin-top:2px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.done-note{margin-top:12px;font-size:12px;color:var(--ok);display:flex;gap:8px;align-items:center}
+.clist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ci{display:grid;grid-template-columns:20px 1fr;gap:8px;padding:9px 11px;border-bottom:1px solid var(--line-2);cursor:pointer;font-size:12.5px;line-height:1.5}
+.ci:last-child{border-bottom:0}
+.ci:hover{background:#f7f9fa}
+.dot{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;margin-top:2px}
+.dot.ok{background:var(--ok-weak);color:var(--ok)}
+.dot.pending{background:#eef1f3;color:#7b8892;border:1px dashed #a9b4bc}
+.dot.bad{background:var(--bad-weak);color:var(--bad)}
+.ci .meta{font-size:11px;color:var(--faint)}
+.edit-ta{width:100%;min-height:86px;border:1px solid var(--accent);border-radius:6px;padding:8px 10px;resize:vertical;line-height:1.6}
+.bigimg{border-radius:7px;overflow:hidden;border:1px solid var(--line);aspect-ratio:400/220}
+.bigimg svg{display:block;width:100%;height:100%}
+.cands{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.cand{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff;padding:0;text-align:left}
+.cand:hover{border-color:var(--accent)}
+.cand .t{aspect-ratio:400/260}.cand svg{display:block;width:100%;height:100%}
+.cand span{display:block;font-size:11px;padding:4px 6px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cand.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.ilist{display:flex;flex-direction:column;gap:8px}
+.ii{display:grid;grid-template-columns:86px 1fr 26px;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:7px;cursor:pointer}
+.ii:hover{border-color:#b9c8d2}
+.ii .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260}.ii svg{display:block;width:100%;height:100%}
+.ii .c{font-size:12px;line-height:1.45}
+.ii .c b{display:block;font-size:12px}
+.ord{display:flex;flex-direction:column;gap:2px}
+.ord button{border:1px solid var(--line);background:#fff;border-radius:4px;font-size:10px;line-height:1;padding:3px 0;color:var(--muted)}
+.ord button:disabled{opacity:.35;cursor:default}
+.rec-full{font-size:12.5px;line-height:1.75;color:#2a3843}
+.rec-full h5{font-size:12.5px;margin:14px 0 4px}
+.rec-full mark{background:#fff6d1;border-radius:2px;color:inherit}
+.rec-full mark.hot{background:var(--mark);box-shadow:inset 0 -2px 0 #e7c950}
+.rec-full .internal{color:var(--faint)}
+
+/* drawer */
+.scrim{position:fixed;inset:36px 0 24px 196px;background:rgba(18,28,38,.32);display:none;z-index:20}
+.scrim.show{display:block}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:520px;background:#fff;display:flex;flex-direction:column;box-shadow:-10px 0 30px rgba(0,0,0,.12)}
+.drawer .dh{padding:18px 22px 12px;border-bottom:1px solid var(--line)}
+.drawer .dh h3{margin:0;font-size:16px}
+.drawer .db{flex:1;overflow:auto;padding:14px 22px}
+.drawer .df{border-top:1px solid var(--line);padding:12px 22px;display:flex;gap:8px;justify-content:flex-end;background:#f8fafb}
+.kv{display:grid;grid-template-columns:76px 1fr;gap:6px 12px;font-size:12.5px;margin:10px 0}
+.kv dt{color:var(--muted)}.kv dd{margin:0}
+.figs{display:flex;flex-direction:column;gap:8px}
+.fg{display:grid;grid-template-columns:24px 104px 1fr;gap:10px;align-items:center;font-size:12.5px}
+.fg .n{width:22px;height:22px;border-radius:50%;background:var(--accent-weak);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:11.5px}
+.fg .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260;border:1px solid var(--line)}.fg svg{display:block;width:100%;height:100%}
+.notbox{background:#f6f8f9;border-radius:8px;padding:10px 12px;font-size:12px;color:var(--muted);margin-top:14px;line-height:1.7}
+.notbox b{color:var(--ink)}
+.warnbox{background:var(--warn-weak);border-radius:8px;padding:10px 12px;font-size:12.5px;color:#6d4709;line-height:1.6}
+.badbox{background:var(--bad-weak);border-radius:8px;padding:10px 12px;font-size:12.5px;color:#7d2723;line-height:1.6}
+.badbox ul{margin:6px 0 0;padding-left:18px}
+.secth{font-size:12px;font-weight:650;color:var(--muted);margin:16px 0 8px}
+
+/* received */
+.recv{display:grid;grid-template-columns:1fr 340px;gap:18px;align-items:start;margin-top:16px}
+.recv .card{padding:18px 20px}
+.from{font-size:12px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.recv h2{font-size:19px;margin:10px 0 6px}
+.bodyprev{font-size:13px;line-height:1.85;color:#34424d;max-height:96px;overflow:hidden;position:relative}
+.bodyprev.open{max-height:none}
+.bodyprev:not(.open):after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,#fff)}
+.bodyprev h4{margin:10px 0 2px;font-size:13px}
+.recfigs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:10px}
+.recfigs .t{border-radius:6px;overflow:hidden;border:1px solid var(--line);aspect-ratio:400/260}.recfigs svg{display:block;width:100%;height:100%}
+.recfigs p{margin:6px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
+.nextlist{display:flex;flex-direction:column;gap:0;margin:8px 0 14px}
+.nx{display:grid;grid-template-columns:22px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2);font-size:12.5px}
+.nx:last-child{border-bottom:0}
+.nx i{font-style:normal;width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:11px;color:var(--muted)}
+.nx.cur i{border-color:var(--accent);color:var(--accent);font-weight:700}
+.banner{display:flex;align-items:center;gap:10px;background:var(--warn-weak);color:#6d4709;border-radius:8px;padding:9px 14px;font-size:12.5px;margin-top:14px}
+.dsg{position:fixed;right:10px;top:42px;z-index:60;font-size:11px;color:var(--muted);background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+
+/* ---- v2：内容批次 ---- */
+.cl.auto{text-decoration-style:solid;text-decoration-color:#b9dcc8}
+.cl.look{text-decoration-style:dashed;text-decoration-color:#d39a2c}
+.cl.look sup{color:var(--warn)}
+.cl.auto sup{color:#6aa585}
+.dot.auto{background:#eef6f1;color:#6aa585}
+.dot.look{background:var(--warn-weak);color:var(--warn)}
+.chip.k-实测{background:var(--accent-weak);color:var(--accent)}
+.chip.k-观察{background:#edf0f2;color:#4d5b66}
+.chip.k-设计{background:#efeaf7;color:#5b3f8a}
+.chip.k-计划{background:var(--warn-weak);color:var(--warn)}
+.tgts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tg{display:grid;grid-template-columns:16px 1fr;gap:8px;align-items:start;border:1px solid var(--line);border-radius:7px;padding:7px 9px;cursor:pointer;font-size:12.5px;background:#fff}
+.tg.on{border-color:var(--accent);background:#f5fafc}
+.tg .box{width:15px;height:15px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.tg.on .box{background:var(--accent);border-color:var(--accent)}
+.tg b{display:block;font-size:12.5px}
+.tg small{display:block;color:var(--faint);font-size:11px;line-height:1.4}
+.tg.dis{cursor:not-allowed;background:#f6f7f8;color:var(--faint)}
+.tg.dis b{color:var(--faint)}
+.tg .pr{font-size:10px;font-weight:700;border-radius:4px;padding:0 4px;margin-left:4px}
+.pr.p0{background:#1f6feb;color:#fff}.pr.p1{background:#e6f6ef;color:#0f8a5f}
+/* facts */
+.fx{display:grid;grid-template-columns:1fr 420px;gap:18px;align-items:start}
+.flist{display:flex;flex-direction:column}
+.fsec{font-size:12px;font-weight:650;color:var(--muted);margin:14px 0 6px}
+.fsec:first-child{margin-top:0}
+.fi{display:grid;grid-template-columns:22px 1fr auto;gap:10px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:6px;cursor:pointer;align-items:start}
+.fi:hover{border-color:#b9c8d2}
+.fi.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak)}
+.fi.off{opacity:.55}
+.fi .t{font-size:13.5px;line-height:1.6}
+.fi .m{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;align-items:center;font-size:11.5px;color:var(--faint)}
+.fi .rule{margin-top:6px;font-size:12px;color:#6d4709;background:var(--warn-weak);border-radius:5px;padding:4px 8px}
+.fi .have{margin-top:6px;font-size:12px;color:#1f5c3d;background:var(--ok-weak);border-radius:5px;padding:4px 8px}
+.fid{font:600 11px ui-monospace,Menlo,monospace;color:var(--accent);margin-top:3px}
+.fbtns{display:flex;gap:6px;align-items:center}
+.fside{position:sticky;top:0}
+.fside .bd{padding:14px 16px;max-height:calc(100vh - 250px);overflow:auto}
+.fside .ft{border-top:1px solid var(--line);padding:12px 16px;background:#f8fafb;border-radius:0 0 10px 10px}
+.fprog{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:12.5px}
+/* piece tabs */
+.ptabs{display:flex;gap:2px;padding:0 22px;background:#fff;border-bottom:1px solid var(--line);flex:none}
+.ptab{border:0;background:none;padding:10px 14px 9px;border-bottom:2px solid transparent;display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:600}
+.ptab.on{color:var(--ink);border-bottom-color:var(--accent)}
+.ptab .pl{font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff}
+.pl.zh{background:#1772f6}.pl.xhs{background:#ff2442}.pl.dy{background:#161823}
+.ptab .st{font-weight:500;font-size:11.5px}
+.ptab .st.bad{color:var(--bad)}.ptab .st.look{color:var(--warn)}.ptab .st.ok{color:var(--ok)}
+.ptab .v{font-weight:500;font-size:11px;color:var(--faint)}
+.ptabs .sp{flex:1}
+.ptabs .add{align-self:center}
+/* xhs */
+.xwrap{display:flex;gap:26px;justify-content:center;align-items:flex-start;padding:0 20px}
+.phone{width:330px;background:#fff;border:1px solid #d5dce1;border-radius:26px;padding:10px 0 16px;box-shadow:0 6px 22px rgba(0,0,0,.08);flex:none}
+.ph-top{display:flex;align-items:center;gap:8px;padding:2px 14px 8px;font-size:12px}
+.ph-top .av{width:24px;height:24px;border-radius:50%;background:#dfece6;display:grid;place-items:center;font-size:11px;font-weight:700;color:#1c3b2e}
+.ph-top .fo{margin-left:auto;border:1px solid #ff2442;color:#ff2442;border-radius:12px;padding:0 10px;font-size:11px}
+.ph-img{position:relative;aspect-ratio:3/4;background:#111;overflow:hidden;cursor:pointer}
+.ph-img svg{position:absolute;inset:0;width:100%;height:100%}
+.ph-img .ov{position:absolute;left:14px;right:14px;top:18px;color:#fff;font-weight:800;font-size:26px;line-height:1.25;text-shadow:0 2px 8px rgba(0,0,0,.55);white-space:pre-line}
+.ph-img .ov.act{outline:2px dashed #fff3c4;outline-offset:4px}
+.ph-img .cnt{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.45);color:#fff;font-size:11px;border-radius:10px;padding:0 8px}
+.ph-dots{display:flex;gap:5px;justify-content:center;padding:8px 0 2px}
+.ph-dots i{width:6px;height:6px;border-radius:50%;background:#d3d8dc;cursor:pointer}
+.ph-dots i.on{background:#ff2442}
+.ph-body{padding:6px 16px 0}
+.ph-title{font-weight:700;font-size:15px;margin:4px 0 6px;line-height:1.45}
+.ph-body p{font-size:13.5px;line-height:1.75;margin:0 0 6px;color:#222}
+.ph-tags{color:#13386c;font-size:13px;margin-top:6px;line-height:1.7}
+.xf{width:330px;display:flex;flex-direction:column;gap:14px}
+.xf .card{padding:14px 16px}
+.xf label{display:flex;font-weight:600;font-size:12.5px;margin-bottom:6px;align-items:center}
+.xf label .n{margin-left:auto;font-weight:500;color:var(--faint);font-size:11.5px}
+.xf label .n.over{color:var(--bad);font-weight:700}
+.xf input.in{width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:13.5px}
+.lim{font-size:11.5px;color:var(--faint);line-height:1.6}
+/* script */
+.script{width:760px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.script .sh{padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+.script .sh h2{margin:6px 0 4px;font-size:17px}
+.script input.title{width:100%;border:0;font-size:17px;font-weight:700;padding:2px 0;border-bottom:1px dashed transparent;background:transparent}
+.script input.title:hover{border-bottom-color:var(--line)}.script input.title:focus{outline:0;border-bottom-color:var(--accent)}
+.sline{display:grid;grid-template-columns:62px 1fr 214px;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line-2);align-items:start}
+.sline:last-child{border-bottom:0}
+.sline.act{background:#fbfdfe;box-shadow:inset 3px 0 0 var(--accent)}
+.sline .tm{font:12px ui-monospace,Menlo,monospace;color:var(--muted);padding-top:2px}
+.sline .vo{font-size:14.5px;line-height:1.75}
+.sline .vis{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5}
+.shot{border-radius:6px;overflow:hidden;border:1px solid var(--line);cursor:pointer}
+.shot .t{aspect-ratio:16/9;position:relative}
+.shot .t svg{display:block;width:100%;height:100%}
+.shot .b{padding:4px 7px;font-size:11px;display:flex;gap:6px;align-items:center}
+.src{font-size:10.5px;font-weight:700;border-radius:4px;padding:0 5px}
+.src.have{background:var(--ok-weak);color:var(--ok)}
+.src.shoot{background:var(--bad-weak);color:var(--bad)}
+.src.step{background:#efeaf7;color:#5b3f8a}
+.need{margin-top:6px;font-size:11.5px;color:#7d2723;background:#fdf1f0;border-radius:5px;padding:4px 7px;line-height:1.45}
+.sumrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+/* fact card in inspector */
+.fcard{border:1px solid var(--line);border-radius:7px;padding:8px 11px;background:#fafbfc;margin-bottom:6px;font-size:12.5px;line-height:1.6}
+.fcard .h{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.fcard .rule{color:#6d4709;font-size:12px;margin-top:3px}
+.autolist summary{cursor:pointer;color:var(--muted);font-size:12px;margin:14px 0 6px}
+.verdict.look{background:var(--warn-weak);color:#6d4709}
+.verdict.auto{background:#eef6f1;color:#1f5c3d}
+/* handoff */
+.hrow{display:grid;grid-template-columns:20px 1fr;gap:10px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.hrow.on{border-color:var(--accent);background:#f7fbfd}
+.hrow.dis{cursor:not-allowed;background:#f7f8f9}
+.hrow .box{width:16px;height:16px;border-radius:4px;border:1.5px solid #a9b5bd;display:grid;place-items:center;font-size:10px;color:#fff;margin-top:2px}
+.hrow.on .box{background:var(--accent);border-color:var(--accent)}
+.hrow.dis .box{background:#eef1f3}
+.hrow .nm{display:flex;align-items:center;gap:8px;font-weight:650}
+.hrow .ds{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.55}
+/* received */
+.rcv2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px;align-items:start}
+.rcv2 .card{padding:16px 18px}
+.task{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-top:10px}
+.task h4{margin:0 0 4px;font-size:14px;display:flex;align-items:center;gap:8px}
+.task .mini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.task .mini .t{border-radius:4px;overflow:hidden;aspect-ratio:400/260;border:1px solid var(--line)}
+.task .mini svg{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar"><div class="dots"><i></i><i></i><i></i></div><b>CCLink Studio</b><span class="sep"></span><span>公司工作空间</span><span class="right">● 本地模式 · 未登录 CCLink 也可使用</span></div>
+  <div class="main">
+    <aside class="side">
+      <div class="brand"><span>研</span><b>眼镜研发公司</b></div>
+      <div class="lab">公司项目 · AI 眼镜</div>
+      <nav class="nav" id="nav"></nav>
+    </aside>
+    <section class="content" id="content"></section>
+  </div>
+  <div class="statusbar"><span>■ 公司项目 / AI 眼镜</span><span id="sb-file"></span><span class="right">设计原型 · 示例数据与示意图，非真实样机照片</span></div>
+</div>
+<div class="scrim" id="scrim"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------- 示意图（SVG，非实拍） ---------- */
+let gid = 0;
+const tagMark = '<text x="392" y="252" text-anchor="end" font-size="11" fill="rgba(255,255,255,.75)" font-family="sans-serif">示意</text>';
+const tagMarkDark = '<text x="392" y="252" text-anchor="end" font-size="11" fill="rgba(0,0,0,.35)" font-family="sans-serif">示意</text>';
+function svgSide(masked){
+  const g='g'+(++gid);
+  let face='';
+  if(masked){
+    const cols=['#b89a86','#c7a58e','#a98a77','#d1b29b','#bfa08b','#b3937f'];
+    for(let y=92;y<196;y+=13)for(let x=236;x<304;x+=13){face+=`<rect x="${x}" y="${y}" width="13" height="13" fill="${cols[(x*7+y*3)%6]}"/>`}
+  }else{
+    face='<rect x="232" y="88" width="76" height="112" fill="none" stroke="#f5b400" stroke-width="2.5" stroke-dasharray="6 4" rx="6"/><rect x="232" y="70" width="52" height="17" rx="3" fill="#f5b400"/><text x="258" y="83" text-anchor="middle" font-size="11" fill="#222" font-family="sans-serif">人脸</text>';
+  }
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${g}" x1="0" x2="1"><stop offset="0" stop-color="#c3ced4"/><stop offset="1" stop-color="#eef2f3"/></linearGradient></defs>
+  <rect width="400" height="260" fill="url(#${g})"/><rect x="300" y="0" width="100" height="260" fill="#f7f9f9" opacity=".7"/>
+  <path d="M150 260 L152 212 C122 200 106 170 110 130 C113 82 150 46 205 46 C256 46 286 80 289 116 L301 141 C304 147 299 151 293 151 L293 166 C297 171 293 177 289 179 C293 187 287 193 281 193 C277 206 263 213 246 211 L242 260 Z" fill="#d8b49a"/>
+  <path d="M150 132 C138 70 176 37 216 37 C260 37 287 62 291 101 C270 86 240 81 224 93 C212 102 199 112 174 152 Z" fill="#2a2421"/>
+  <ellipse cx="190" cy="136" rx="12" ry="20" fill="#c69c82"/>
+  <rect x="186" y="113" width="96" height="9" rx="4" fill="#1d2023" transform="rotate(-2 230 118)"/>
+  <rect x="226" y="109" width="24" height="15" rx="4" fill="#2b2f33"/>
+  <rect x="268" y="102" width="30" height="34" rx="6" fill="rgba(80,104,124,.45)" stroke="#1d2023" stroke-width="3"/>
+  <circle cx="292" cy="110" r="3" fill="#6b747b"/>
+  ${face}${tagMarkDark}</svg>`;
+}
+function svgHinge(){
+  const g='g'+(++gid);
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a5a42"/><stop offset="1" stop-color="#3d2b20"/></linearGradient></defs>
+  <rect width="400" height="260" fill="url(#${g})"/>
+  <g opacity=".18" stroke="#000"><path d="M0 40 C120 52 260 30 400 46"/><path d="M0 200 C140 214 250 190 400 206"/><path d="M0 120 C100 128 300 110 400 124"/></g>
+  <g transform="rotate(-12 200 130)"><rect x="-20" y="108" width="300" height="46" rx="23" fill="#1d2024"/><rect x="0" y="112" width="260" height="6" rx="3" fill="rgba(255,255,255,.12)"/>
+  <rect x="246" y="96" width="78" height="70" rx="14" fill="#2c3035"/><rect x="318" y="104" width="120" height="54" rx="10" fill="#22262a"/>
+  <circle cx="285" cy="131" r="11" fill="#8a9096"/><rect x="278" y="129.5" width="14" height="3" fill="#4b5157"/>
+  <circle cx="120" cy="131" r="3" fill="#3fa6ff" opacity=".9"/></g>${tagMark}</svg>`;
+}
+function svgPads(){
+  const pair=(x,y,s,fill,stroke)=>`<g transform="translate(${x} ${y}) scale(${s})"><path d="M-14 -24 C-28 -6 -26 18 -12 24 C-4 20 -2 0 -6 -22 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M14 -24 C28 -6 26 18 12 24 C4 20 2 0 6 -22 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M-8 -22 L-4 -40 L4 -40 L8 -22" fill="none" stroke="#8d969c" stroke-width="2"/></g>`;
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><rect width="400" height="260" fill="#f3f1ec"/><rect y="196" width="400" height="64" fill="#e7e3da"/>
+  <line x1="150" y1="40" x2="150" y2="230" stroke="#d6d0c4" stroke-dasharray="4 4"/>
+  ${pair(78,130,1.5,'#b8bec3','#99a1a7')}
+  ${pair(205,136,1.05,'rgba(226,232,236,.9)','#8f9aa2')}${pair(268,132,1.25,'rgba(226,232,236,.9)','#8f9aa2')}${pair(340,128,1.45,'rgba(226,232,236,.9)','#8f9aa2')}
+  <g font-family="sans-serif" font-size="14" fill="#55606a" text-anchor="middle"><text x="78" y="224">P1</text><text x="205" y="224">S</text><text x="268" y="224">M</text><text x="340" y="224">L</text><text x="272" y="34" font-size="12" fill="#7b858d">P2</text></g>${tagMarkDark}</svg>`;
+}
+function svgThermal(){
+  const a='g'+(++gid),b='g'+(++gid),c='g'+(++gid),d='g'+(++gid);
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><defs>
+  <radialGradient id="${a}" cx=".45" cy=".5" r=".8"><stop offset="0" stop-color="#3b1366"/><stop offset="1" stop-color="#12082a"/></radialGradient>
+  <linearGradient id="${b}" x1="0" x2="1"><stop offset="0" stop-color="#3a1f8c"/><stop offset=".55" stop-color="#b8326f"/><stop offset="1" stop-color="#f29a2e"/></linearGradient>
+  <radialGradient id="${c}"><stop offset="0" stop-color="#fffbd0"/><stop offset=".35" stop-color="#ffd23f"/><stop offset=".7" stop-color="#f26b1d" stop-opacity=".7"/><stop offset="1" stop-color="#f26b1d" stop-opacity="0"/></radialGradient>
+  <linearGradient id="${d}" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#1a0b3d"/><stop offset=".4" stop-color="#8e2a7d"/><stop offset=".75" stop-color="#f07b22"/><stop offset="1" stop-color="#fffbd0"/></linearGradient></defs>
+  <rect width="400" height="260" fill="url(#${a})"/>
+  <g transform="rotate(-12 200 130)"><rect x="-20" y="108" width="300" height="46" rx="23" fill="url(#${b})"/><rect x="246" y="96" width="78" height="70" rx="14" fill="#f2a334"/><rect x="318" y="104" width="120" height="54" rx="10" fill="#d0602a"/></g>
+  <circle cx="270" cy="104" r="58" fill="url(#${c})"/>
+  <g stroke="#fff" stroke-width="1.6"><line x1="270" y1="90" x2="270" y2="118"/><line x1="256" y1="104" x2="284" y2="104"/></g>
+  <text x="282" y="94" font-size="15" fill="#fff" font-family="sans-serif" font-weight="700">41.2°C</text>
+  <rect x="372" y="34" width="10" height="170" fill="url(#${d})"/><g font-family="sans-serif" font-size="10" fill="#e6e0f0"><text x="368" y="30" text-anchor="end">42</text><text x="368" y="212" text-anchor="end">24</text><text x="40" y="44" font-weight="700">FLIR</text></g>${tagMark}</svg>`;
+}
+function svgDebug(masked){
+  const row=(y,k,v,m)=>`<text x="140" y="${y}" font-size="12" fill="#7a868f">${k}</text><text x="262" y="${y}" font-size="12" fill="#1d2a35" text-anchor="end" font-family="ui-monospace,Menlo,monospace">${v}</text>${m?`<rect x="186" y="${y-12}" width="80" height="16" rx="2" fill="#111"/>`:''}<line x1="138" y1="${y+8}" x2="264" y2="${y+8}" stroke="#edf0f2"/>`;
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#dfe5e9"/>
+  <rect x="124" y="8" width="152" height="262" rx="18" fill="#fff" stroke="#c9d2d8"/>
+  <text x="200" y="36" text-anchor="middle" font-size="13" font-weight="700" fill="#1d2a35">设备调试</text>
+  ${row(66,'SN','P2-0317',masked)}${row(94,'MAC','3C:A1:…:7F:19',masked)}${row(122,'固件','0.9.3-rc2',false)}${row(150,'电量','71%',false)}${row(178,'外壳温度','41.0℃',false)}
+  <rect x="140" y="204" width="120" height="26" rx="6" fill="#e9f0f4"/><text x="200" y="221" text-anchor="middle" font-size="11" fill="#1f5d78">导出日志</text>${tagMarkDark}</svg>`;
+}
+const IMG = {
+  side:{name:'IMG_2041.jpg',desc:'试戴侧面',svg:m=>svgSide(m)},
+  hinge:{name:'IMG_2043.jpg',desc:'右镜腿铰链特写',svg:()=>svgHinge()},
+  pads:{name:'IMG_2047.jpg',desc:'P1 / P2 鼻托对比',svg:()=>svgPads()},
+  thermal:{name:'FLIR_0112.jpg',desc:'录像 20 分钟后的铰链热像',svg:()=>svgThermal()},
+  debug:{name:'调试页截图_P2-0317.png',desc:'App 设备调试页',svg:m=>svgDebug(m)},
+};
+function pic(id){ if(id==='side') return IMG.side.svg(S.sideMasked); if(id==='debug') return IMG.debug.svg(S.debugMasked); return IMG[id].svg(); }
+function picName(id){ if(id==='side'&&S.sideMasked) return 'IMG_2041（打码副本）.jpg'; if(id==='debug'&&S.debugMasked) return '调试页截图（遮盖副本）.png'; return IMG[id].name; }
+
+/* ---------- 原始试戴记录（研发交付，原件不改） ---------- */
+const REC = {
+  file:'研发交付/P2-第3批试戴/P2 试戴记录 2026-11-20.md',
+  head:'记录人：林舟（研发）· 2026-11-20 · 对外范围：§1–§5 可引用，§6 仅内部',
+  secs:[
+    {id:'s1',t:'§1 试戴安排',html:'<span data-q="q0">第 3 批样机于 11 月 18–20 日试戴，6 位同事各连续佩戴约 2 小时，场景为办公、通勤、食堂午饭。</span>样机 3 台：P2-0317、P2-0318、P2-0322。试戴者：王蕾、陈一帆、赵敏、刘洋、孙可、周航。'},
+    {id:'s2',t:'§2 重量与佩戴',html:'<span data-q="q1">整机 41.5 g，P1 为 46.0 g（同一台电子秤）。</span><span data-q="q2">佩戴满 2 小时，6 人中 5 人鼻梁无明显压痕。</span><span data-q="q3">陈一帆（鼻梁较低）约 60 分钟后感觉镜架下滑，换 M 号鼻托后未再下滑。</span><span data-q="qp">鼻托改为可替换，S / M / L 3 种尺寸。</span>'},
+    {id:'s3',t:'§3 发热',html:'<span data-q="q4">连续录像 20 分钟后，右镜腿铰链附近外壳表面 41.2 °C（FLIR C5 热像仪，室温 24 °C）。</span><span data-q="q5">6 人中 2 人反馈耳前“有点热”。</span><span data-q="q6">下一版计划在铰链内加铝导热片，尚未打样验证。</span>'},
+    {id:'s4',t:'§4 语音唤醒',html:'<span data-q="q7">安静办公室 20 次唤醒 20 次响应；食堂午饭时段 20 次唤醒 14 次响应。</span>'},
+    {id:'s5',t:'§5 电量',html:'<span data-q="q8">连续录像 20 分钟，电量 100% → 71%。未做完整续航测试。</span>'},
+    {id:'s6',t:'§6 内部备注（仅内部）',html:'固件 0.9.3-rc2 下 P2-0318 出现一次蓝牙断连，已提给固件组。',internal:true},
+  ]
+};
+const QSEC = {q0:'s1',q1:'s2',q2:'s2',q3:'s2',qp:'s2',q4:'s3',q5:'s3',q6:'s3',q7:'s4',q8:'s5'};
+function quoteText(q){ const s=REC.secs.find(x=>x.id===QSEC[q]); const m=s.html.match(new RegExp('data-q="'+q+'">([^<]*)<')); return m?m[1]:''; }
+
+function svgStep(label){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#eef1f5"/>
+  <g stroke="#c9d1da" stroke-width="1">${Array.from({length:12},(_,i)=>`<line x1="${i*36}" y1="0" x2="${i*36}" y2="260"/>`).join('')}${Array.from({length:8},(_,i)=>`<line x1="0" y1="${i*36}" x2="400" y2="${i*36}"/>`).join('')}</g>
+  <g transform="rotate(-10 200 130)" fill="#dfe4ea" stroke="#4a5a6b" stroke-width="2"><rect x="-10" y="110" width="270" height="40" rx="20"/><rect x="236" y="98" width="74" height="64" rx="12"/><rect x="304" y="106" width="110" height="48" rx="9"/>
+  <circle cx="273" cy="130" r="10" fill="#fff"/><rect x="250" y="104" width="46" height="9" fill="#f3a54a" stroke="#c0701c"/></g>
+  <text x="300" y="72" font-size="12" fill="#c0701c" font-weight="700">导热片（计划中）</text><line x1="296" y1="76" x2="276" y2="96" stroke="#c0701c" stroke-width="1.5"/>
+  <rect x="10" y="10" width="${label?150:108}" height="20" rx="4" fill="#5b3f8a"/><text x="18" y="24" font-size="11.5" fill="#fff">${label||'设计模型渲染'}</text></svg>`;
+}
+function svgShoot(t){
+  return `<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" font-family="sans-serif"><rect width="400" height="260" fill="#fbf4f3"/><rect x="14" y="14" width="372" height="232" rx="12" fill="none" stroke="#e3a7a2" stroke-width="3" stroke-dasharray="10 8"/>
+  <g transform="translate(200 110)" fill="none" stroke="#c0605a" stroke-width="5"><rect x="-38" y="-22" width="76" height="52" rx="8"/><circle r="15" cy="4"/><path d="M-16 -22 L-10 -34 L10 -34 L16 -22"/></g>
+  <text x="200" y="190" text-anchor="middle" font-size="22" fill="#b03a35" font-weight="700">待补拍</text>${t?`<text x="200" y="218" text-anchor="middle" font-size="15" fill="#9a4f4a">${t}</text>`:''}</svg>`;
+}
+
+/* ---------- 事实表（本批 AI 整理，人认定一次） ---------- */
+const FACTS=[
+ {id:'F1',q:'q0',kind:'观察',text:'第 3 批样机 11 月 18–20 日试戴：6 位同事，每人连续戴约 2 小时，场景为办公、通勤、食堂午饭。'},
+ {id:'F2',q:'q1',kind:'实测',text:'P2 整机 41.5 g；上一版 P1 为 46.0 g（同一台电子秤）。',derived:{'4.5':'46.0 − 41.5'},have:'“P1 整机 46.0 g”已在事实表（11-14 随 P1 拆解稿认定），与这份记录一致。'},
+ {id:'F3',q:'q2',kind:'观察',text:'戴满 2 小时，6 人中 5 人鼻梁无明显压痕。'},
+ {id:'F4',q:'q3',kind:'观察',text:'1 位鼻梁较低的试戴者约 60 分钟后镜架下滑，换 M 号鼻托后未再下滑。',rule:'只有 1 例，不能写成“鼻梁低的人都不滑”。不写试戴者姓名。'},
+ {id:'F5',q:'qp',kind:'设计',text:'鼻托改为可替换，有 S / M / L 3 种尺寸。'},
+ {id:'F6',q:'q4',kind:'实测',text:'连续录像 20 分钟后，右镜腿铰链附近外壳表面 41.2 °C（FLIR C5 热像仪，室温 24 °C）。'},
+ {id:'F7',q:'q5',kind:'观察',text:'6 人中 2 人反馈耳前“有点热”。'},
+ {id:'F8',q:'q6',kind:'计划',text:'下一版计划在铰链内加铝导热片，尚未打样验证。',rule:'这是计划：只能写成“打算 / 计划”，不能写成已经解决。'},
+ {id:'F9',q:'q7',kind:'实测',text:'语音唤醒：安静办公室 20 次响应 20 次；食堂午饭时段 20 次响应 14 次。'},
+ {id:'F10',q:'q8',kind:'实测',text:'连续录像 20 分钟，电量 100% → 71%；未做完整续航测试。',derived:{'29':'100 − 71'},rule:'不能据此推算续航时长。'},
+];
+const FX=Object.fromEntries(FACTS.map(f=>[f.id,f]));
+const SECNAME={s1:'§1 试戴安排',s2:'§2 重量与佩戴',s3:'§3 发热',s4:'§4 语音唤醒',s5:'§5 电量'};
+const fnum=id=>id.slice(1);
+
+/* ---------- 三份稿件 ---------- */
+const PIECES={
+ zh:{name:'知乎 · 长文',short:'知乎长文',tag:'知乎',dest:'文章发布',file:'知乎长文.md'},
+ xhs:{name:'小红书 · 图文笔记',short:'小红书笔记',tag:'小红书',dest:'文章发布',file:'小红书笔记.md'},
+ dy:{name:'抖音 · 竖屏短视频脚本',short:'抖音脚本',tag:'抖音',dest:'视频制作',file:'抖音脚本.md'},
+};
+const PORDER=['zh','xhs','dy'];
+const CL0={
+ c0:{p:'zh',f:['F1'],text:'11 月 18 日到 20 日，我们请 6 位同事试戴了第 3 批 P2 样机，每人连续戴 2 小时左右，场景是办公、通勤和食堂午饭。'},
+ c1:{p:'zh',f:['F2'],text:'P2 整机 41.5 克，比上一版 P1 的 46 克轻了 4.5 克。'},
+ c2:{p:'zh',f:['F3'],text:'6 位试戴者里，有 5 位戴满 2 小时后鼻梁没有明显压痕。'},
+ c3:{p:'zh',f:['F4','F5'],text:'另一位鼻梁较低的同事戴了约 1 小时后觉得镜架往下滑，换成中号鼻托后没再出现。',alias:{'1':'60'}},
+ c4:{p:'zh',f:['F6'],text:'连续录像 20 分钟后，右镜腿铰链附近的外壳表面到了 41.2 °C（室温 24 °C）。'},
+ c5:{p:'zh',f:['F7'],text:'6 个人里有 2 个说耳朵前面“有点热”。'},
+ c6:{p:'zh',f:['F8'],text:'这个问题已经在下一版解决。',fix:'研发计划在下一版的铰链里加一片铝导热片，目前还没有打样验证。'},
+ c7:{p:'zh',f:['F9'],text:'在安静的办公室里，20 次唤醒全部有响应；换到午饭时的食堂，20 次里有 14 次响应。'},
+ c8:{p:'zh',f:['F10'],text:'这次只记录到连续录像 20 分钟耗电 29%，没有做完整的续航测试，所以这篇不写续航时间。'},
+ xc:{p:'xhs',f:['F6'],text:'录像 20 分钟\n镜腿 41.2 °C',cover:true},
+ x0:{p:'xhs',f:['F1'],text:'我们在做一副 AI 眼镜，这周请 6 个同事试戴了第 3 批样机，每人戴 2 小时左右。'},
+ x1:{p:'xhs',f:['F2'],text:'先说好的：比上一版轻了 4.5 克，现在 41.5 克。'},
+ x2:{p:'xhs',f:['F5','F4'],text:'鼻托改成 S / M / L 三个尺寸能换，鼻梁低的同事换了中号就不往下滑了。'},
+ x3:{p:'xhs',f:[],text:'戴一整天都不累。',fix:'戴满 2 小时，6 个人里 5 个鼻梁没有压痕。',fixF:['F3']},
+ x4:{p:'xhs',f:['F6','F7'],text:'不太好的：连续录像 20 分钟，右边镜腿铰链附近到了 41.2 °C，有 2 个同事说耳朵前面有点热。'},
+ x5:{p:'xhs',f:['F8'],text:'下一版打算在铰链里加导热片，还没打样，做出来再来汇报。'},
+ x6:{p:'xhs',f:['F9'],text:'在食堂叫它，20 次只应了 14 次，吵的地方还得改。'},
+ v1:{p:'dy',f:['F6'],text:'录像 20 分钟，这副眼镜的镜腿有多热？'},
+ v2:{p:'dy',f:['F6','F1'],text:'41.2 度。这是我们第 3 批样机，6 个同事各戴了 2 小时。'},
+ v3:{p:'dy',f:['F2'],text:'先说好的：比上一版轻了 4.5 克。'},
+ v4:{p:'dy',f:['F5','F4'],text:'鼻托三个尺寸能换，鼻梁低也不会滑。',fix:'鼻托三个尺寸能换，鼻梁低的同事换了中号就不滑了。',general:true},
+ v5:{p:'dy',f:['F8'],text:'发热的问题，下一版打算在铰链里加导热片，还没打样。'},
+ v6:{p:'dy',f:['F9'],text:'还有，在食堂叫它，20 次只应了 14 次。'},
+ v7:{p:'dy',f:[],text:'每一批试戴结果，我们都会发出来。',plain:true},
+};
+const CORDER={zh:['c0','c1','c2','c3','c4','c5','c6','c7','c8'],xhs:['xc','x0','x1','x2','x3','x4','x5','x6'],dy:['v1','v2','v3','v4','v5','v6','v7']};
+const SHOTS={
+ v1:{t:'0–3 秒',vis:'热像画面从整副眼镜推近到铰链，停在 41.2 °C 读数',src:{k:'have',mat:'thermal'}},
+ v2:{t:'3–8 秒',vis:'同事戴着样机办公的侧面（面部打码）',src:{k:'have',mat:'side'}},
+ v3:{t:'8–13 秒',vis:'P1、P2 先后放上同一台电子秤，读数特写',src:{k:'shoot',need:'俯拍电子秤读数，P1、P2 各 2 秒，读数要看得清'}},
+ v4:{t:'13–19 秒',vis:'三种鼻托并排，再把 M 号换上',src:{k:'have',mat:'pads',need:'另补 3 秒换鼻托的手部动作'}},
+ v5:{t:'19–26 秒',vis:'铰链剖面，标出导热片打算放的位置',src:{k:'step',note:'从外壳 STEP 渲染，画面角标“设计模型渲染 · 计划中”'}},
+ v6:{t:'26–32 秒',vis:'食堂里对眼镜说两次唤醒词，一次没反应、一次有反应',src:{k:'shoot',need:'食堂实拍两次唤醒（含一次未响应），不拍路人正脸'}},
+ v7:{t:'32–36 秒',vis:'P2 样机转台，结尾字幕',src:{k:'step',note:'STEP 转台渲染，角标“设计模型渲染”'}},
+};
+const CAP_F={pads:['F5'],thermal:['F6'],side:[],hinge:[]};
+const SLOT_POS=['开头导语之后','第一节「轻了 4.5 克」之后','第二节「右镜腿会热」之后'];
+const TOPICS=['#AI眼镜','#智能眼镜','#硬件创业','#产品试戴'];
+
+/* ---------- 状态 ---------- */
+const TIMES=['14:20','14:31','14:38','14:44','14:50','14:56','15:02'];
+let S;
+function fresh(){
+  return {
+    screen:'entry',
+    sel:{rec:true,side:false,hinge:true,pads:true,thermal:true,debug:false}, sideMasked:false, debugMasked:false,
+    purpose:'研发进展', brief:'这次试戴发现了什么：哪些地方变好了，哪些问题还在；没测的要写明没测。',
+    tg:{zh:true,xhs:true,dy:true,wb:false,tt:false,bl:false},
+    no:['续航时长','上市时间','价格','和竞品比较'],
+    fst:Object.fromEntries(FACTS.map(f=>[f.id,'pending'])), fact:'F1', fwhen:{},
+    generating:false,
+    title:{zh:'6 个人戴了两小时 P2 样机：轻了，右镜腿会热',xhs:'戴了2小时AI眼镜样机，右耳前面有点热',dy:'录像 20 分钟，镜腿有多热？'},
+    cl:JSON.parse(JSON.stringify(CL0)), manual:{}, mwhen:{},
+    images:[{mat:'side',cap:'试戴中的 P2 样机（面部已打码）'},{mat:'pads',cap:'P1（左）与 P2（右）的鼻托，P2 改成了可替换的 3 种尺寸'},{mat:'hinge',cap:'右镜腿铰链'}],
+    xi:['thermal','pads','side'], xIdx:0,
+    piece:'zh', tab:'check', act:null, editing:null,
+    pv:{zh:{ver:0,dirty:true},xhs:{ver:0,dirty:true},dy:{ver:0,dirty:true}},
+    clock:0, drawer:false, hsel:{}, handed:{}, handedAt:{}
+  };
+}
+S=fresh();
+
+/* ---------- 工具 ---------- */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function nums(t){ return (String(t).match(/(?<![A-Za-z\d.])\d+(?:\.\d+)?/g)||[]).map(n=>n.replace(/\.0$/,'')); }
+function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),2600); }
+function nowT(){ return TIMES[Math.min(S.clock,TIMES.length-1)]; }
+function touch(p){ S.pv[p||S.piece].dirty=true; }
+function quoteOf(fid){ return quoteText(FX[fid].q); }
+
+/* ---------- 对照事实表 ----------
+   程序比对：引用了哪条事实、数字是否都在事实里、计划类事实有没有被写成结果。
+   AI 语义比对（原型里用固定规则模拟）：以偏概全、新说法。
+   被引用的事实带“使用限制”时，一律请人看一眼。 */
+function chkText(id,text,f,o){
+  o=o||{};
+  if(o.plain||!text) return {k:'na'};
+  if(o.general&&text===CL0[id].text) return {k:'bad',type:'以偏概全',msg:'事实 4 只有 1 位试戴者换中号后不再下滑。“鼻梁低也不会滑”把 1 例写成了所有人的结论。'};
+  if(!f.length) return {k:'bad',type:'新说法',msg:'事实表里没有能支撑这句的条目。记录只覆盖每人约 2 小时，没有全天佩戴的数据。'};
+  const fs=f.map(x=>FX[x]);
+  if(fs.some(x=>x.kind==='计划')&&/已经|解决|搞定|彻底/.test(text)) return {k:'bad',type:'与事实冲突',msg:'事实 8 是计划、尚未打样验证；这句写成了已经解决。'};
+  const pool=new Set(); fs.forEach(x=>{nums(x.text).forEach(n=>pool.add(n)); if(x.derived) Object.keys(x.derived).forEach(n=>pool.add(n));});
+  const tn=nums(text);
+  const miss=tn.filter(n=>!pool.has(n)&&!(o.alias&&o.alias[n]&&pool.has(o.alias[n])));
+  if(miss.length) return {k:'bad',type:'数字对不上',msg:`稿中的 ${miss.join('、')} 在引用的事实里找不到。`};
+  const der=[]; fs.forEach(x=>x.derived&&Object.entries(x.derived).forEach(([n,e])=>{ if(tn.includes(n)) der.push(`${n} = ${e}（推算）`)}));
+  const rules=fs.filter(x=>x.rule);
+  if(rules.length) return {k:'look',msg:`引用的事实 ${rules.map(x=>fnum(x.id)).join('、')} 带使用限制，请看一眼这句有没有越界。`,der};
+  return {k:'auto',msg:'程序比对：数字都在引用的事实里。AI 比对：没有超出事实的结论。',der};
+}
+function chk(id){
+  const c=S.cl[id]; const r=chkText(id,c.text,c.f,CL0[id]);
+  if(S.manual[id]&&(r.k==='look')) return {...r,k:'ok'};
+  return r;
+}
+function capChk(im){
+  const f=CAP_F[im.mat]||[]; const n=nums(im.cap);
+  if(!n.length) return {k:'na'};
+  if(!f.length) return {k:'bad',type:'新说法',msg:`图注里有数字 ${n.join('、')}，但这张图没有对应的事实。`};
+  return chkText('cap',im.cap,f,{});
+}
+function items(p){
+  const l=CORDER[p].filter(id=>S.cl[id].text).map(id=>({type:'claim',id,r:chk(id),text:S.cl[id].text.replace('\n',' ')}));
+  if(p==='zh') S.images.forEach((im,i)=>{ const r=capChk(im); if(r.k!=='na') l.push({type:'cap',id:'cap'+i,slot:i,r,text:'图 '+(i+1)+' 图注：'+im.cap}); });
+  return l.filter(x=>x.r.k!=='na');
+}
+function tally(p){ const l=items(p); const n=k=>l.filter(x=>x.r.k===k).length; return {all:l.length,auto:n('auto'),ok:n('ok'),look:n('look'),bad:n('bad'),list:l}; }
+function ready(p){ const t=tally(p); return t.look+t.bad===0; }
+function factsDone(){ return FACTS.every(f=>S.fst[f.id]!=='pending'); }
+
+/* ---------- 保存（逐份版本） ---------- */
+function snap(p){ return {title:S.title[p],cl:Object.fromEntries(CORDER[p].map(id=>[id,{...S.cl[id]}])),images:JSON.parse(JSON.stringify(S.images)),xi:[...S.xi],ver:S.pv[p].ver,at:S.pv[p].saved}; }
+function save(silent){
+  const done=[];
+  PORDER.forEach(p=>{ if(!S.tg[p]) return; const v=S.pv[p]; if(v.dirty){ v.ver++; v.saved=nowT(); v.dirty=false; v.snap=snap(p); done.push(`${PIECES[p].short} v${v.ver}`);} });
+  if(done.length) S.clock++;
+  if(!silent) toast(done.length?`已保存：${done.join('、')} · 运营/内容批次/2026-11-28 P2 试戴发现/`:'没有新的改动');
+}
+
+/* ---------- 导航 ---------- */
+function renderNav(){
+  const pub=S.screen==='received';
+  $('#nav').innerHTML=`
+    <a><span class="ic">⌂</span>项目首页</a><a><span class="ic">▦</span>业务项目</a>
+    <a><span class="ic">↗</span>推广</a>
+    <div class="sub nav"><a class="${!pub?'on':''}" onclick="go('entry')">稿件生成</a><a>视频制作</a><a class="${pub?'on':''}" onclick="Object.keys(S.handed).length&&go('received')">文章发布</a><a>账号管理</a></div>
+    <a><span class="ic">≡</span>事实表</a><a><span class="ic">◇</span>客户与售后</a><a><span class="ic">¥</span>公司账目</a>`;
+}
+function steps(cur){
+  const names=['选材料与目标','认定事实','写稿与核对','交稿'];
+  return '<div class="steps">'+names.map((n,i)=>`${i?'<span class="step-sep"></span>':''}<span class="step ${i<cur?'done':i===cur?'on':''}"><i>${i<cur?'✓':i+1}</i>${n}</span>`).join('')+'</div>';
+}
+function go(s){ S.screen=s; S.drawer=false; render(); }
+
+/* ---------- 入口 ---------- */
+function batchRow(){
+  const any=PORDER.some(p=>S.pv[p].ver);
+  if(!any) return '';
+  const chips=PORDER.filter(p=>S.tg[p]).map(p=>{ const h=S.handed[p]; const v=S.pv[p]; return `<span class="chip ${h?'info':'mute'}">${PIECES[p].short} · ${h?`已交 v${h.ver}`:v.ver?`v${v.ver}`:'未保存'}</span>`; }).join(' ');
+  return `<tr class="click" onclick="go('review')"><td><b>P2 试戴发现</b><div class="faint small">研发进展 · 来自 P2 第 3 批试戴</div></td><td>${chips}</td><td class="muted">今天 ${PORDER.map(p=>S.pv[p].saved).filter(Boolean).pop()||''}</td></tr>`;
+}
+function renderEntry(){
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / <b>稿件生成</b></div>
+  <div class="page">
+    <h1>稿件生成</h1>
+    <p class="sub-t">一批材料写成多个平台的稿件：先认定事实，再一次写出长文、图文笔记和视频脚本。写稿和保存都不需要平台账号。</p>
+    <div class="card entry-new">
+      <div class="l">
+        <div class="row"><span class="chip warn">新交来 · 还没写过稿</span><span class="faint small">来自「AI 眼镜」业务关联的 研发交付/ 文件夹</span></div>
+        <div class="folder">P2 第 3 批试戴</div>
+        <div class="muted small">研发交付/P2-第3批试戴/ · 林舟 11-21 17:40 放入</div>
+        <div class="filechips"><span class="chip mute">试戴记录 1 份</span><span class="chip mute">实拍照片 4 张</span><span class="chip mute">内部截图 1 张</span><span class="chip info">建议目的：研发进展</span></div>
+        <div class="row"><button class="btn pri" id="go-select" onclick="go('select')">用这批材料新建内容批次 →</button><button class="btn">选其他文件…</button></div>
+      </div>
+      <div class="r">${['side','hinge','pads','thermal','debug'].map(id=>`<div class="th">${pic(id)}</div>`).join('')}<div class="th" style="display:grid;place-items:center;background:#fbfcfd"><div class="doc" style="transform:scale(.8)"><i></i><i></i><i></i><i style="width:70%"></i><b>MD</b></div></div></div>
+    </div>
+    <h3 style="margin:26px 0 10px;font-size:14px">内容批次</h3>
+    <div class="card"><table class="table"><thead><tr><th>批次</th><th>稿件</th><th style="width:120px">最近保存</th></tr></thead><tbody>
+      ${batchRow()}
+      <tr><td><b>P1 样机拆解：镜腿为什么换了铰链</b><div class="faint small">研发进展</div></td><td><span class="chip info">知乎长文 · 已交 v3</span> <span class="chip info">头条长文 · 已交 v1</span></td><td class="muted">11-14 16:05</td></tr>
+      <tr><td><b>展会上被问得最多的 5 个问题</b><div class="faint small">售后与常见问题</div></td><td><span class="chip mute">知乎回答 · v2</span></td><td class="muted">11-10 11:42</td></tr>
+    </tbody></table></div>
+    <p class="faint small" style="margin-top:10px">每个批次一个文件夹：运营/内容批次/日期 主题/，每份稿件一个文件，另存公开配图和核对记录。认定过的事实进入公司事实表，下个批次可以直接引用。</p>
+  </div>`;
+}
+
+/* ---------- 选材料与目标 ---------- */
+function matCard(id){
+  const on=S.sel[id]; let chip,why,acts='',lock=false;
+  if(id==='side'){
+    if(S.sideMasked){chip='<span class="chip ok">可公开 · 打码副本</span>';why='原图未改动，另存了一份面部打码的副本，稿件和视频都用副本。';acts='<button class="btn sm ghost" onclick="S.sideMasked=false;S.sel.side=false;render()">撤销打码副本</button>';}
+    else{chip='<span class="chip warn">需处理 · 有可识别的人脸</span>';why='本机识别到 1 张人脸（可能漏报，请看一眼）。记录里没写本人同意对外使用。';acts='<button class="btn sm" id="mask-side" onclick="S.sideMasked=true;S.sel.side=true;render()">用打码副本</button><button class="btn sm ghost">已获本人同意…</button>';lock=true;}
+  }else if(id==='debug'){
+    if(S.debugMasked){chip='<span class="chip ok">可公开 · 遮盖副本</span>';why='设备编号与 MAC 已遮盖。这张图对读者价值不大，默认不选。';}
+    else{chip='<span class="chip bad">仅内部 · 含设备编号</span>';why='画面里有 SN P2-0317 和 MAC 地址，研发标为“内部”。不会发给 AI，也不会进稿。';acts='<button class="btn sm ghost" onclick="S.debugMasked=true;render()">仍要用：生成遮盖副本</button>';lock=true;}
+  }else{ chip='<span class="chip ok">可公开</span>'; why=id==='thermal'?'研发标注可对外。热像仪原图，带温标。':'研发标注可对外。没有识别到人脸或编号。'; }
+  return `<div class="card mat ${on?'on':''} ${lock?'lock':''}" data-mat="${id}">
+    <div class="pic" onclick="${lock?`toast('先处理这张图，才能选它')`:`S.sel.${id}=!S.sel.${id};render()`}">${pic(id)}<span class="cbx">${on?'✓':lock?'–':''}</span></div>
+    <div class="body"><div class="name">${esc(picName(id))}</div><div class="muted small" style="margin-top:-4px">${IMG[id].desc}</div>${chip?`<div>${chip}</div>`:''}<div class="why">${why}</div><div class="acts">${acts}</div></div></div>`;
+}
+const TG=[
+ ['zh','知乎 · 长文','约 800 字，3 张图以内','p0'],
+ ['xhs','小红书 · 图文笔记','封面字 + 3–6 张图 + 短正文 + 话题','p0'],
+ ['dy','抖音 · 竖屏短视频','30–40 秒脚本，交给视频制作出片','p0'],
+ ['wb','微博 · 短动态','几句话 + 一组图；发布侧未闭环','p1'],
+ ['tt','头条 · 长文','可与知乎长文同稿改语气','p1'],
+ ['bl','B站 · 动态','短图文','p1'],
+];
+function renderSelect(){
+  const photos=['side','hinge','pads','thermal'].filter(k=>S.sel[k]).length;
+  const n=PORDER.filter(p=>S.tg[p]).length+['wb','tt','bl'].filter(p=>S.tg[p]).length;
+  const PUR=[['研发进展','试戴记录 · “计划/未验证”照原样写',1],['新品发布与评测','需要规格书',0],['售卖转化','需要量产规格；本批是样机数据',0],['售后与常见问题','需要售后口径',0]];
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>新内容批次</b>${steps(0)}</div>
+  <div class="page"><div class="sel"><div>
+    <h1>选材料</h1>
+    <p class="sub-t">研发交付/P2-第3批试戴 里有 6 个文件。勾选的才会交给 AI；原件不会被改动。</p>
+    <div class="grp-h"><h3>事实依据</h3><span class="faint small">下一步从这份记录里整理事实，你认定一次，所有稿件共用</span></div>
+    <div class="card rec"><div class="doc"><i></i><i></i><i></i><i style="width:60%"></i><i></i><b>MD</b></div>
+      <div><h4>P2 试戴记录 2026-11-20.md</h4><div class="muted small">林舟（研发）· 6 节 · 2,140 字 · 对外范围：§1–§5 可引用，§6 仅内部</div>
+      <ul><li>交给 AI 的是<b>去敏副本</b>：6 位试戴者姓名换成“试戴者 A–F”</li><li>3 个设备编号（P2-0317 等）不出现在副本里</li><li>§6 内部备注（一次蓝牙断连）不交给 AI</li></ul></div>
+      <div style="text-align:right"><span class="chip info">作为依据</span><br><button class="btn sm ghost" style="margin-top:8px">看去敏副本</button></div></div>
+    <div class="grp-h"><h3>照片与截图</h3><span class="faint small">已选 ${photos} 张可公开图片 · 稿件配图和视频画面都只从这里取</span></div>
+    <div class="grid">${['side','hinge','pads','thermal','debug'].map(matCard).join('')}</div>
+    <p class="faint small" style="margin-top:12px">“可公开 / 需处理 / 仅内部”先看研发在文件夹里的标注，再加本机识别（人脸、编号、MAC 等文字）提示。识别可能漏报，以你看过为准。</p>
+  </div>
+  <div class="card brief"><div class="bd">
+    <h3>这批内容要做什么</h3><p class="muted small" style="margin:0">一批材料可以出好几份稿件，每份按平台的写法来。</p>
+    <div class="fld"><label>内容目的 <span>决定能讲哪些事实</span></label><div class="pills">${PUR.map(([k,d,ok])=>`<button class="pill ${S.purpose===k?'on':''}" ${ok?'':'disabled style="opacity:.5;cursor:not-allowed"'} title="${d}">${k}</button>`).join('')}</div>
+      <div class="faint small" style="margin-top:5px">研发进展：允许写“计划”“还没验证”，但要照原样写。售卖转化需要量产规格，这批材料里没有。</div></div>
+    <div class="fld"><label>一句话说清这批</label><textarea class="ta" rows="2" oninput="S.brief=this.value">${esc(S.brief)}</textarea></div>
+    <div class="fld"><label>要出的稿件 <span>来自推广矩阵 · 本目的可用的格子</span></label><div class="tgts">
+      ${TG.map(([k,nm,d,pr])=>`<div class="tg ${S.tg[k]?'on':''}" data-tg="${k}" onclick="S.tg.${k}=!S.tg.${k};render()"><span class="box">${S.tg[k]?'✓':''}</span><div><b>${nm}<span class="pr ${pr}">${pr.toUpperCase()}</span></b><small>${d}</small></div></div>`).join('')}
+      <div class="tg dis" style="grid-column:span 2"><span class="box" style="background:#eef1f3"></span><div><b>淘宝 · 商品图 / 主图视频</b><small>目的“研发进展”不能用于商品页；等有量产规格后，在“售卖转化”里出</small></div></div>
+    </div></div>
+    <div class="fld"><label>不要写 <span>所有稿件都遵守</span></label><div class="pills">${S.no.map(x=>`<span class="pill no">✕ ${x}</span>`).join('')}<button class="pill">＋ 添加</button></div></div>
+  </div>
+  <div class="ft"><div class="send">下一步：本机 Agent（Claude Code）读<b>去敏记录 1 份</b>，整理成事实条目给你认定；写稿时再读 <b>${photos} 张图</b>。未勾选和“仅内部”的文件不会发送。</div>
+  <button class="btn pri" id="to-facts" style="width:100%;justify-content:center" ${n?'':'disabled'} onclick="go('facts')">整理事实 · 之后写 ${n} 份稿件 →</button></div></div>
+  </div></div>`;
+}
+
+/* ---------- 认定事实 ---------- */
+function factRow(f){
+  const st=S.fst[f.id]; const a=S.fact===f.id;
+  const btns = st==='pending' ? `<button class="btn sm pri" onclick="event.stopPropagation();okFact('${f.id}')">认定 ${a?'<kbd>⏎</kbd>':''}</button><button class="btn sm" onclick="event.stopPropagation()">改写</button><button class="btn sm ghost" onclick="event.stopPropagation();S.fst['${f.id}']='off';nextFact()">不公开</button>`
+    : st==='ok' ? `<span class="chip ok">✓ 已认定 ${S.fwhen[f.id]||''}</span><button class="btn sm ghost" onclick="event.stopPropagation();S.fst['${f.id}']='pending';render()">撤销</button>`
+    : `<span class="chip mute">不公开</span><button class="btn sm ghost" onclick="event.stopPropagation();S.fst['${f.id}']='pending';render()">撤销</button>`;
+  return `<div class="fi ${a?'act':''} ${st==='off'?'off':''}" data-f="${f.id}" onclick="S.fact='${f.id}';render()">
+    <div class="fid">${fnum(f.id)}</div>
+    <div><div class="t">${esc(f.text)}</div>
+      <div class="m"><span class="chip k-${f.kind}">${f.kind}</span><span>记录 ${SECNAME[QSEC[f.q]].split(' ')[0]}</span>${f.derived?`<span>· 可推算：${Object.entries(f.derived).map(([n,e])=>`${n} = ${e}`).join('；')}</span>`:''}<span>· 商品页不可用（样机数据）</span></div>
+      ${f.rule?`<div class="rule">使用限制：${esc(f.rule)}</div>`:''}${f.have?`<div class="have">${esc(f.have)}</div>`:''}</div>
+    <div class="fbtns">${btns}</div></div>`;
+}
+function renderFacts(){
+  const ok=FACTS.filter(f=>S.fst[f.id]==='ok').length, off=FACTS.filter(f=>S.fst[f.id]==='off').length;
+  const secs=[...new Set(FACTS.map(f=>QSEC[f.q]))];
+  const f=FX[S.fact]; const n=PORDER.filter(p=>S.tg[p]).length;
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>P2 试戴发现</b>${steps(1)}</div>
+  <div class="page"><div class="fx"><div>
+    <h1>认定事实</h1>
+    <p class="sub-t">AI 从去敏记录里整理出 ${FACTS.length} 条事实。逐条对照右侧原文认定；认定后进入公司事实表，这批的 ${n} 份稿件只能引用它们。</p>
+    <div class="fprog"><div class="meter"><i style="width:${(ok+off)/FACTS.length*100}%;background:var(--ok)"></i></div><span>已处理 <b>${ok+off}/${FACTS.length}</b>${off?` · ${off} 条不公开`:''}</span><span class="sp"></span><span class="faint small">事实表 · AI 眼镜：已有 12 条，本批新增 ${FACTS.length} 条</span></div>
+    <div class="flist">${secs.map(s=>`<div class="fsec">${SECNAME[s]}</div>${FACTS.filter(x=>QSEC[x.q]===s).map(factRow).join('')}`).join('')}</div>
+  </div>
+  <div class="card fside"><div class="bd">
+    <div class="ihead" style="margin-bottom:6px">事实 ${fnum(f.id)} 的原文</div>${excerpt(f.q)}
+    <div class="notbox" style="margin-top:12px">这一步是你在这批内容上花时间最多的地方：<b>每条事实只认一次</b>。之后 3 份稿件里引用它的句子，由程序和 AI 自动比对；只有冲突、新说法和带使用限制的句子需要你再看。</div>
+    <div class="ih">这份记录没有整理成事实的</div>
+    <div class="small muted" style="line-height:1.7">§6 内部备注：仅内部，不进事实表。<br>试戴者姓名、设备编号：已在去敏副本里去掉。</div>
+  </div>
+  <div class="ft"><button class="btn pri" id="to-write" style="width:100%;justify-content:center" ${factsDone()?'':'disabled'} onclick="generate()">${factsDone()?`写 ${n} 份稿件 →`:`还有 ${FACTS.length-ok-off} 条没处理`}</button></div></div>
+  </div></div>`;
+}
+function okFact(id){ S.fst[id]='ok'; S.fwhen[id]=nowT(); nextFact(); }
+function nextFact(){ const nx=FACTS.find(f=>S.fst[f.id]==='pending'); if(nx) S.fact=nx.id; render(); const el=document.querySelector('.fi.act'); if(el) el.scrollIntoView({block:'nearest'}); if(!nx) toast('事实都处理完了，可以写稿'); }
+function generate(){
+  S.screen='review'; S.generating=true; S.piece='zh'; render();
+  setTimeout(()=>{ S.generating=false; if(!S.sideMasked){ S.images=S.images.filter(i=>i.mat!=='side'); S.xi=S.xi.filter(x=>x!=='side'); } render(); },1300);
+}
+
+/* ---------- 写稿与核对：通用 ---------- */
+function stCls(r){ return r.k; }
+function supTxt(r,f){ return (r.k==='bad'?'!':r.k==='look'?'?':r.k==='ok'?'✓':'')+(f&&f.length?f.map(fnum).join('·'):''); }
+function claimSpan(id){
+  const c=S.cl[id]; if(!c.text) return ''; const r=chk(id);
+  if(r.k==='na') return esc(c.text);
+  const a=S.act&&S.act.type==='claim'&&S.act.id===id;
+  return `<span class="cl ${stCls(r)} ${a?'act':''}" data-c="${id}" onclick="event.stopPropagation();pickClaim('${id}')">${esc(c.text)}<sup>${supTxt(r,c.f)}</sup></span>`;
+}
+function pieceStat(p){
+  const t=tally(p);
+  if(t.bad||t.look) return `<span class="st ${t.bad?'bad':'look'}">${t.bad+t.look} 处待处理</span>`;
+  return `<span class="st ok">✓ 可交稿</span>`;
+}
+function saveLine(){
+  const p=S.piece, v=S.pv[p];
+  return v.dirty ? `<span class="save-st dirty"><i></i>${PIECES[p].short}有未保存的改动${v.ver?` · 上次 v${v.ver} ${v.saved}`:' · 还没保存过'}</span>` : `<span class="save-st"><i></i>${PIECES[p].short} 已保存 v${v.ver} · ${v.saved}</span>`;
+}
+function renderReview(){
+  const ps=PORDER.filter(p=>S.tg[p]);
+  const head=`<div class="crumb">公司项目 / AI 眼镜 / 推广 / 稿件生成 / <b>P2 试戴发现</b>${steps(2)}</div>
+  <div class="rv-head"><button class="btn sm ghost" onclick="go('facts')">‹ 事实</button><span class="doc-t">P2 试戴发现</span><span class="chip info">研发进展</span>${S.generating?'':saveLine()}<span class="sp"></span>
+    <span class="faint small">运营/内容批次/2026-11-28 P2 试戴发现/</span>
+    <button class="btn" id="save" onclick="save();render()">保存 <kbd>⌘S</kbd></button>
+    <button class="btn pri" id="handoff" onclick="openHandoff()">交稿 →</button></div>
+  <div class="ptabs">${ps.map(p=>`<button class="ptab ${S.piece===p?'on':''}" data-p="${p}" onclick="pickPiece('${p}')"><span class="pl ${p}">${PIECES[p].tag}</span>${PIECES[p].name.split(' · ')[1]}${S.generating?'':pieceStat(p)}<span class="v">${S.pv[p].ver?'v'+S.pv[p].ver:''}${S.pv[p].dirty&&S.pv[p].ver?'*':''}</span></button>`).join('')}<span class="sp"></span><button class="btn sm ghost add">＋ 加一份稿件</button></div>`;
+  if(S.generating) return head+`<div class="rv"><div class="editor"><div class="paper"><div class="tag">正在按 10 条已认定的事实写 ${ps.length} 份稿件…</div><div class="gen"><div class="sk" style="height:22px;width:80%"></div><div class="sk"></div><div class="sk"></div><div class="sk" style="width:60%"></div><div class="sk" style="height:160px;margin-top:10px"></div><div class="sk"></div><div class="sk" style="width:70%"></div></div></div></div><div class="insp"></div></div>`;
+  const t=tally(S.piece); const all=PORDER.filter(p=>S.tg[p]).map(tally);
+  const sum=k=>all.reduce((a,x)=>a+x[k],0);
+  const pct=x=>t.all?(x/t.all*100)+'%':'0';
+  const bar=`<div class="checkbar"><b>对照事实表</b><div class="meter"><i style="width:${pct(t.auto+t.ok)};background:var(--ok)"></i><i style="width:${pct(t.look)};background:#d39a2c"></i><i style="width:${pct(t.bad)};background:var(--bad)"></i></div>
+    <span class="cnt">这份引用事实 ${t.all} 处 · <b style="color:var(--ok)">${t.auto+t.ok} 通过</b> · <b style="color:var(--warn)">${t.look} 看一眼</b> · <b style="color:var(--bad)">${t.bad} 要改</b></span>
+    <span class="sp"></span><span class="faint small">3 份共 ${sum('all')} 处，需要你处理 ${sum('look')+sum('bad')} 处</span>
+    ${t.look+t.bad?`<button class="btn sm" id="next" onclick="nextItem()">下一处 <kbd>⏎</kbd></button>`:`<span class="chip ok">这份处理完了</span>`}</div>`;
+  const ed={zh:zhEditor,xhs:xhsEditor,dy:dyEditor}[S.piece]();
+  const tab2={zh:'配图',xhs:'图序',dy:'镜头'}[S.piece];
+  return head+bar+`<div class="rv"><div class="editor" id="editor">${ed}</div>
+    <div class="insp"><div class="tabs">
+      <button class="${S.tab==='check'?'on':''}" onclick="S.tab='check';S.act=null;S.editing=null;render()">核对<span class="n">${t.look+t.bad?t.look+t.bad+' 处':'✓'}</span></button>
+      <button class="${S.tab==='media'?'on':''}" id="tab-media" onclick="S.tab='media';S.act=null;render()">${tab2}</button>
+      <button class="${S.tab==='facts'?'on':''}" onclick="S.tab='facts';S.act=null;render()">事实表</button></div>
+      <div class="ib" id="ib">${inspector()}</div></div></div>`;
+}
+
+/* ---------- 知乎长文 ---------- */
+function fig(i){
+  const im=S.images[i]; if(!im) return ''; const r=capChk(im); const a=S.act&&S.act.type==='image'&&S.act.slot===i;
+  const capHtml=r.k==='na'?esc(im.cap):`<span class="cl ${r.k}" onclick="event.stopPropagation();pickImage(${i})">${esc(im.cap)}<sup>${supTxt(r,CAP_F[im.mat])}</sup></span>`;
+  return `<figure class="${a?'act':''}" data-slot="${i}" onclick="pickImage(${i})"><div class="im">${pic(im.mat)}</div><figcaption>图 ${i+1}　${capHtml}</figcaption></figure>`;
+}
+function zhBody(sn){ const g=id=>sn?sn.cl[id].text:S.cl[id].text; return ['c0','c1','c2','c3','c4','c5','c6','c7','c8'].map(g).join('')+'这篇只写这三天看到的；没测的，文末写明。我们没把它当小问题。安静的地方基本没问题，吵的地方还要改。户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。'; }
+function zhCount(sn){ return Math.round((zhBody(sn).replace(/\s/g,'').length+52)/10)*10; }
+function zhEditor(){
+  return `<div class="paper"><div class="tag"><span class="chip info">AI 初稿</span><span>知乎语气：讲经过、讲数据、写明没测的 · 约 ${zhCount()} 字 · 正文可直接修改</span></div>
+    <input class="title" value="${esc(S.title.zh)}" oninput="S.title.zh=this.value;touch('zh');updHead()">
+    <p>${claimSpan('c0')}这篇只写这三天看到的；没测的，文末写明。</p>${fig(0)}
+    <h2>一、轻了 4.5 克，鼻托成了关键</h2><p>${claimSpan('c1')}${claimSpan('c2')}${claimSpan('c3')}</p>${fig(1)}
+    <h2>二、连续录像 20 分钟，右镜腿会热</h2><p>${claimSpan('c4')}${claimSpan('c5')}我们没把它当小问题。${claimSpan('c6')}</p>${fig(2)}
+    <h2>三、食堂里叫它，20 次应了 14 次</h2><p>${claimSpan('c7')}安静的地方基本没问题，吵的地方还要改。</p>
+    <h2>还没测的</h2><p>${claimSpan('c8')}户外强光下能不能看清显示、近视镜片怎么配，这一轮也没有覆盖。</p></div>`;
+}
+
+/* ---------- 小红书笔记 ---------- */
+const clen=s=>[...String(s)].length;
+function xhsText(){ return CORDER.xhs.filter(id=>id!=='xc').map(id=>S.cl[id].text).filter(Boolean).join('\n'); }
+function xhsEditor(){
+  const i=Math.min(S.xIdx,S.xi.length-1); const mat=S.xi[i]; const tl=clen(S.title.xhs); const bl=clen(xhsText());
+  const r=chk('xc'); const ca=S.act&&S.act.id==='xc';
+  return `<div class="xwrap" style="padding-top:4px">
+   <div class="phone"><div class="ph-top"><span class="av">研</span><b>眼镜研发手记</b><span class="fo">关注</span></div>
+    <div class="ph-img" onclick="S.xIdx=(S.xIdx+1)%S.xi.length;render()">${pic(mat)}${i===0?`<div class="ov ${ca?'act':''}" onclick="event.stopPropagation();pickClaim('xc')">${esc(S.cl.xc.text)}</div>`:''}<span class="cnt">${i+1}/${S.xi.length}</span></div>
+    <div class="ph-dots">${S.xi.map((_,k)=>`<i class="${k===i?'on':''}" onclick="S.xIdx=${k};render()"></i>`).join('')}</div>
+    <div class="ph-body"><div class="ph-title">${esc(S.title.xhs)}</div>
+     ${CORDER.xhs.filter(id=>id!=='xc').map(id=>S.cl[id].text?`<p>${claimSpan(id)}</p>`:'').join('')}
+     <div class="ph-tags">${TOPICS.join(' ')}</div></div></div>
+   <div class="xf">
+    <div class="card"><label>标题<span class="n ${tl>20?'over':''}">${tl}/20</span></label><input class="in" value="${esc(S.title.xhs)}" oninput="S.title.xhs=this.value;touch('xhs');this.parentNode.querySelector('.n').textContent=[...this.value].length+'/20'"></div>
+    <div class="card"><label>封面字<span class="n">${r.k==='auto'||r.k==='ok'?'✓ 与事实 6 一致':''}</span></label><textarea class="ta" rows="2" oninput="S.cl.xc.text=this.value;touch('xhs')">${esc(S.cl.xc.text)}</textarea><div class="lim" style="margin-top:6px">封面上的数字也算事实，一样对照事实表。</div></div>
+    <div class="card"><label>正文<span class="n">${bl} 字</span></label><div class="lim">点手机预览里的句子修改。小红书语气：口语、先说结论、好坏都说。</div>
+      <label style="margin-top:12px">话题</label><div class="pills">${TOPICS.map(x=>`<span class="pill on">${x}</span>`).join('')}<button class="pill">＋</button></div></div>
+    <div class="lim">字数、图片数量上限以文章发布实测的平台字段为准；原型里标题按 20 字提示。</div>
+   </div></div>`;
+}
+
+/* ---------- 抖音脚本 ---------- */
+function shotThumb(id){ const s=SHOTS[id].src; return s.k==='have'?pic(s.mat):s.k==='step'?svgStep(id==='v5'?'设计模型渲染 · 计划中':''):svgShoot(); }
+const SRC_T={have:'已有素材',shoot:'需补拍',step:'STEP 渲染'};
+function dyCounts(){ const l=Object.values(SHOTS); return {have:l.filter(s=>s.src.k==='have').length,shoot:l.filter(s=>s.src.k==='shoot').length+l.filter(s=>s.src.k==='have'&&s.src.need).length,step:l.filter(s=>s.src.k==='step').length}; }
+function dyEditor(){
+  const c=dyCounts();
+  return `<div class="script"><div class="sh"><div class="tag" style="display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--muted)"><span class="chip info">AI 脚本</span><span>竖屏 1080×1920 · 约 36 秒 · 7 个镜头 · 配音默认本地中文女声，可换真人录音</span></div>
+    <h2><input class="title" style="font-size:17px" value="${esc(S.title.dy)}" oninput="S.title.dy=this.value;touch('dy')"></h2>
+    <div class="sumrow"><span class="chip ok">已有素材 ${c.have} 镜</span><span class="chip bad">需补拍 ${c.shoot} 段</span><span class="chip k-设计">STEP 渲染 ${c.step} 镜</span><span class="faint small" style="align-self:center">前 3 秒先给画面和问题；口播即字幕</span></div></div>
+    ${CORDER.dy.map(id=>{ const s=SHOTS[id]; const a=S.act&&S.act.type==='shot'&&S.act.id===id||S.act&&S.act.type==='claim'&&S.act.id===id;
+      return `<div class="sline ${a?'act':''}" data-shot="${id}"><div class="tm">${s.t}</div>
+      <div><div class="vo">${claimSpan(id)}</div><div class="vis">画面：${esc(s.vis)}</div></div>
+      <div class="shot" onclick="pickShot('${id}')"><div class="t">${shotThumb(id)}</div><div class="b"><span class="src ${s.src.k}">${SRC_T[s.src.k]}</span>${s.src.k==='have'?esc(picName(s.src.mat)):s.src.k==='step'?'外壳 STEP':'见补拍清单'}</div></div></div>`; }).join('')}
+  </div>`;
+}
+
+/* ---------- 右栏 ---------- */
+function excerpt(q){
+  const sid=QSEC[q]; const s=REC.secs.find(x=>x.id===sid);
+  const html=s.html.replace(/<span data-q="([^"]+)">([^<]*)<\/span>/g,(m,k,t)=>k===q?`<mark>${t}</mark>`:t);
+  return `<div class="excerpt"><div class="eh"><span>P2 试戴记录 2026-11-20.md</span><span>·</span><b>${s.t}</b></div><div class="ebody">${html}</div></div>`;
+}
+function factCard(fid){ const f=FX[fid]; return `<div class="fcard"><div class="h"><b style="color:var(--accent)">事实 ${fnum(fid)}</b><span class="chip k-${f.kind}">${f.kind}</span><span>记录 ${SECNAME[QSEC[f.q]].split(' ')[0]}</span><span class="sp"></span><span class="chip ok">已认定 ${S.fwhen[fid]||''}</span></div>${esc(f.text)}${f.rule?`<div class="rule">使用限制：${esc(f.rule)}</div>`:''}</div>`; }
+function inspector(){
+  if(S.tab==='facts') return factsTab();
+  if(S.tab==='media') return S.piece==='zh'?(S.act&&S.act.type==='image'?imageDetail(S.act.slot):imageList()):S.piece==='xhs'?xhsMedia():(S.act&&S.act.type==='shot'?shotDetail(S.act.id):shotList());
+  if(S.act&&S.act.type==='claim') return claimDetail(S.act.id);
+  if(S.act&&S.act.type==='image') return imageDetail(S.act.slot);
+  const t=tally(S.piece); const need=t.list.filter(x=>x.r.k==='bad'||x.r.k==='look'); const auto=t.list.filter(x=>x.r.k==='auto'||x.r.k==='ok');
+  const row=x=>`<div class="ci" onclick="${x.type==='claim'?`pickClaim('${x.id}')`:`pickImage(${x.slot})`}"><span class="dot ${x.r.k}">${x.r.k==='ok'||x.r.k==='auto'?'✓':x.r.k==='bad'?'!':'?'}</span><div>${esc(x.text)}<div class="meta">${x.r.k==='bad'?x.r.type:x.r.k==='look'?'带使用限制，看一眼':x.r.k==='ok'?'你看过了':'自动通过'}</div></div></div>`;
+  return `<div class="ihead">只列需要你处理的句子。其余句子的数字和说法都能在已认定的事实里找到，自动通过。</div>
+  ${need.length?`<div class="clist">${need.map(row).join('')}</div>`:`<div class="verdict ok"><span class="vi">✓</span><div>这份没有要处理的了。${S.pv[S.piece].dirty?'保存后就能交稿。':''}</div></div>`}
+  <details class="autolist"><summary>自动通过 ${auto.length} 处（展开抽查）</summary><div class="clist">${auto.map(row).join('')}</div></details>
+  <div class="notbox">保存随时可以。<b>交稿前</b>，这份不能再有“要改”和“看一眼”。三份稿件各自交，不用等其他份。</div>`;
+}
+function claimDetail(id){
+  const c=S.cl[id], r=chk(id); const o=CL0[id];
+  const body=S.editing===id?`<div class="ih">改写这句</div><textarea class="edit-ta" id="edit-ta">${esc(c.text)}</textarea><div class="acts"><button class="btn pri sm" onclick="applyEdit('${id}')">用这句</button><button class="btn sm" onclick="S.editing=null;render()">取消</button></div>`
+    :`<div class="ih">${PIECES[o.p].short}里这句</div><div class="q" style="white-space:pre-line">${esc(c.text)}</div>`;
+  const facts=c.f.length?`<div class="ih">引用的事实<a onclick="S.tab='facts';render()">打开事实表</a></div>${c.f.map(factCard).join('')}`:`<div class="ih">引用的事实</div><div class="fcard" style="color:var(--bad)">没有。事实表里找不到能支撑这句的条目。</div>`;
+  const src=c.f.length?`<div class="ih">原始记录</div>${excerpt(FX[c.f[0]].q)}`:'';
+  const vk=r.k==='bad'?'bad':r.k==='look'?'look':r.k==='ok'?'ok':'auto';
+  const vbox=`<div class="verdict ${vk}"><span class="vi">${r.k==='bad'?r.type:r.k==='look'?'看一眼':r.k==='ok'?'已看过':'自动通过'}</span><div>${esc(r.k==='ok'?`你在 ${S.mwhen[id]||''} 看过这句，没有越界。`:r.msg)}${r.der&&r.der.length?`<small>${esc(r.der.join('；'))}</small>`:''}<small>${r.k==='auto'?'程序比对数字 + AI 比对说法；觉得不对可以改':'程序比对数字 + AI 比对说法，仅供参考'}</small></div></div>`;
+  let acts='';
+  if(S.editing!==id){
+    if(r.k==='bad') acts=`<div class="acts">${o.fix?`<button class="btn pri sm" id="fix" onclick="applyFix('${id}')">${r.type==='新说法'?'改成事实表里有的说法':'改成事实的说法'}</button>`:''}<button class="btn sm" onclick="S.editing='${id}';render()">我来改</button><button class="btn sm danger" onclick="delClaim('${id}')">删掉这句</button>${r.type==='新说法'?`<button class="btn sm ghost" onclick="toast('要加新事实，需要一份来源文件，例如全天佩戴的测试记录。这批材料里没有。')">加为新事实…</button>`:''}</div>${o.fix?`<div class="ih">改后会是</div><div class="q" style="background:#f3faf6;border-color:#8cc3a5">${esc(o.fix)}</div>`:''}`;
+    else if(r.k==='look') acts=`<div class="acts"><button class="btn pri sm" id="look-ok" onclick="lookOk('${id}')">看过了，没越界 <kbd>⏎</kbd></button><button class="btn sm" onclick="S.editing='${id}';render()">改写</button></div>`;
+    else if(r.k==='ok') acts=`<div class="acts"><button class="btn sm ghost" onclick="delete S.manual['${id}'];touch('${o.p}');render()">撤销</button><button class="btn sm" onclick="nextItem()">下一处 <kbd>⏎</kbd></button></div>`;
+    else acts=`<div class="acts"><button class="btn sm" onclick="S.editing='${id}';render()">这句不对，我来改</button><button class="btn sm" onclick="nextItem()">下一处 <kbd>⏎</kbd></button></div>`;
+  }
+  const t=tally(o.p); const need=t.list.filter(x=>x.r.k==='bad'||x.r.k==='look');
+  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;S.editing=null;render()">‹ 要处理的句子</button><span class="sp"></span>${need.length?`这份还有 ${need.length} 处`:'这份已处理完'}</div>${body}${vbox}${acts}${facts}${src}`;
+}
+function factsTab(){
+  const used=new Set(CORDER[S.piece].flatMap(id=>S.cl[id].text?S.cl[id].f:[]));
+  return `<div class="ihead">本批认定的 ${FACTS.length} 条事实。这份稿件引用了 ${used.size} 条，浅色的是没用到的。</div>${FACTS.map(f=>`<div style="opacity:${used.has(f.id)?1:.5}">${factCard(f.id)}</div>`).join('')}
+  <div class="notbox">事实在“认定事实”一步修改。改了事实，引用它的句子会重新比对，已交出的稿件不会被自动改。</div>`;
+}
+function imageList(){
+  return `<div class="ihead">配图按文中位置自动编号。上下移动会连同图注一起换位置。</div><div class="ilist">${S.images.map((im,i)=>`<div class="ii" onclick="pickImage(${i})"><div class="t">${pic(im.mat)}</div><div class="c"><b>图 ${i+1} · ${SLOT_POS[i]}</b>${esc(im.cap)}<div class="faint" style="font-size:11px">${esc(picName(im.mat))}</div></div><div class="ord"><button ${i===0?'disabled':''} onclick="event.stopPropagation();moveImg(${i},-1)">▲</button><button ${i===S.images.length-1?'disabled':''} onclick="event.stopPropagation();moveImg(${i},1)">▼</button></div></div>`).join('')}</div>
+  <div class="notbox">只能从“选材料”里已选、可公开的图片中挑。</div>`;
+}
+function pool(){ return ['side','hinge','pads','thermal'].filter(k=>S.sel[k]&&(k!=='side'||S.sideMasked)); }
+function imageDetail(i){
+  const im=S.images[i]; const r=capChk(im);
+  const capBox=r.k==='na'?`<div class="verdict info"><span class="vi">核对</span><div>图注只描述画面，没有数字或结论，不需要核对。</div></div>`
+    :`<div class="verdict ${r.k==='bad'?'bad':r.k==='look'?'look':'auto'}"><span class="vi">${r.k==='bad'?r.type:r.k==='look'?'看一眼':'自动通过'}</span><div>${esc(r.msg)}<small>图注里的数字也对照事实表 · 引用事实 ${(CAP_F[im.mat]||[]).map(fnum).join('、')||'无'}</small></div></div>`;
+  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;S.tab='media';render()">‹ 配图清单</button><span class="sp"></span>图 ${i+1} · ${SLOT_POS[i]}</div>
+  <div class="bigimg" style="aspect-ratio:400/140">${pic(im.mat)}</div><div class="faint small" style="margin-top:6px">${esc(picName(im.mat))} · ${IMG[im.mat].desc}</div>
+  <div class="ih">换一张</div><div class="cands">${pool().map(k=>`<button class="cand ${k===im.mat?'cur':''}" data-cand="${k}" onclick="replaceImg(${i},'${k}')"><div class="t">${pic(k)}</div><span>${k===im.mat?'当前 · ':''}${IMG[k].desc}</span></button>`).join('')}</div>
+  <div class="ih">图注</div><div class="row" style="align-items:flex-start"><span style="padding-top:8px;color:var(--muted);white-space:nowrap">图 ${i+1}</span><textarea class="ta" id="cap-ta" rows="2" oninput="editCap(${i},this.value)">${esc(im.cap)}</textarea></div>
+  <div id="capbox">${capBox}</div>`;
+}
+function xhsMedia(){
+  return `<div class="ihead">第 1 张是封面。点手机预览翻页；这里调整顺序或换图。</div><div class="ilist">${S.xi.map((m,i)=>`<div class="ii" onclick="S.xIdx=${i};render()"><div class="t">${pic(m)}</div><div class="c"><b>${i===0?'封面':'第 '+(i+1)+' 张'}</b>${IMG[m].desc}<div class="faint" style="font-size:11px">${esc(picName(m))}</div></div><div class="ord"><button ${i===0?'disabled':''} onclick="event.stopPropagation();moveX(${i},-1)">▲</button><button ${i===S.xi.length-1?'disabled':''} onclick="event.stopPropagation();moveX(${i},1)">▼</button></div></div>`).join('')}</div>
+  <div class="ih">还可以加</div><div class="cands">${pool().filter(k=>!S.xi.includes(k)).map(k=>`<button class="cand" onclick="S.xi.push('${k}');touch('xhs');render()"><div class="t">${pic(k)}</div><span>＋ ${IMG[k].desc}</span></button>`).join('')||'<span class="faint small">可公开的图都用上了</span>'}</div>
+  <div class="notbox">封面字用模板叠在图上渲染成图片，不重画产品。交稿时会导出带字的封面图和原图各一份。</div>`;
+}
+function shotList(){
+  const sh=Object.entries(SHOTS).filter(([,s])=>s.src.k==='shoot'||s.src.need);
+  return `<div class="ihead">每个镜头的画面从哪来。产品本体只用实拍或 STEP 渲染，不用生成画面。</div>
+  <div class="ih">补拍清单 · ${sh.length} 段</div>${sh.map(([id,s])=>`<div class="fcard" style="cursor:pointer" onclick="pickShot('${id}')"><div class="h"><b>${s.t}</b><span class="src shoot">需补拍</span></div>${esc(s.src.need)}</div>`).join('')}
+  <div class="ih">STEP 渲染 · 2 镜</div>${Object.entries(SHOTS).filter(([,s])=>s.src.k==='step').map(([id,s])=>`<div class="fcard" style="cursor:pointer" onclick="pickShot('${id}')"><div class="h"><b>${s.t}</b><span class="src step">STEP 渲染</span></div>${esc(s.src.note)}</div>`).join('')}
+  <div class="notbox">交稿后，视频制作按这份脚本出片：已有素材和 STEP 渲染先自动剪进去，补拍的段落先占位，补拍导入后再替换。</div>`;
+}
+function shotDetail(id){
+  const s=SHOTS[id];
+  return `<div class="ihead"><button class="btn sm ghost" onclick="S.act=null;render()">‹ 镜头来源</button><span class="sp"></span>${s.t}</div>
+  <div class="bigimg" style="aspect-ratio:16/9">${shotThumb(id)}</div>
+  <div class="ih">口播（也是字幕）</div><div class="q">${esc(S.cl[id].text)}</div>
+  <div class="ih">画面</div><div class="small">${esc(s.vis)}</div>
+  <div class="ih">来源</div><div class="pills">${['have','shoot','step'].map(k=>`<span class="pill ${s.src.k===k?'on':''}">${SRC_T[k]}</span>`).join('')}<span class="pill" style="opacity:.5" title="产品本体不用生成画面">生成画面</span></div>
+  ${s.src.need?`<div class="need">${esc(s.src.need)}</div>`:''}${s.src.note?`<div class="fcard" style="margin-top:8px">${esc(s.src.note)}</div>`:''}`;
+}
+
+/* ---------- 操作 ---------- */
+function pickPiece(p){ S.piece=p; S.act=null; S.editing=null; S.tab='check'; S.resetIb=true; render(); }
+function pickClaim(id){ const p=CL0[id].p; S.piece=p; S.resetIb=true; S.tab='check'; S.act={type:'claim',id}; S.editing=null; render(); scrollAct(); }
+function pickImage(i){ S.resetIb=true; S.tab='media'; S.act={type:'image',slot:i}; S.editing=null; render(); scrollAct(); }
+function pickShot(id){ S.resetIb=true; S.tab='media'; S.act={type:'shot',id}; render(); }
+function scrollAct(){ const el=document.querySelector('.cl.act, figure.act, .sline.act'); if(el) el.scrollIntoView({block:'center'}); }
+function lookOk(id){ S.manual[id]=true; S.mwhen[id]=nowT(); touch(CL0[id].p); nextItem(true); }
+function applyFix(id){ const o=CL0[id]; S.cl[id].text=o.fix; if(o.fixF) S.cl[id].f=[...o.fixF]; S.manual[id]=true; S.mwhen[id]=nowT(); touch(o.p); toast('已改成事实的说法'); nextItem(true); }
+function applyEdit(id){ const t=$('#edit-ta').value.trim(); if(!t) return; S.cl[id].text=t; delete S.manual[id]; S.editing=null; touch(CL0[id].p); render(); }
+function delClaim(id){ S.cl[id].text=''; touch(CL0[id].p); toast('已删掉这句'); nextItem(true); }
+function editCap(i,val){ S.images[i].cap=val; touch('zh'); updHead();
+  const f=document.querySelector(`figure[data-slot="${i}"] figcaption`); if(f){ f.outerHTML=new DOMParser().parseFromString(`<div>${fig(i)}</div>`,'text/html').querySelector('figcaption').outerHTML; }
+  const box=$('#capbox'); if(box){ const tmp=document.createElement('div'); tmp.innerHTML=imageDetail(i); box.innerHTML=tmp.querySelector('#capbox').innerHTML; } }
+function updHead(){ const el=document.querySelector('.save-st'); if(el){ el.outerHTML=saveLine(); } }
+function replaceImg(i,k){ if(S.images[i].mat===k) return; const j=S.images.findIndex(x=>x.mat===k); if(j>=0){ const t=S.images[j].mat; S.images[j].mat=S.images[i].mat; S.images[i].mat=t; } else S.images[i].mat=k; touch('zh'); render(); toast(`图 ${i+1} 已换成${IMG[k].desc}，原图未删除；看一眼图注还对不对`); }
+function moveImg(i,d){ const a=S.images; [a[i],a[i+d]]=[a[i+d],a[i]]; touch('zh'); render(); }
+function moveX(i,d){ const a=S.xi; [a[i],a[i+d]]=[a[i+d],a[i]]; touch('xhs'); render(); }
+function nextItem(fromAct){
+  const ps=PORDER.filter(p=>S.tg[p]); const start=ps.indexOf(S.piece);
+  for(let k=0;k<ps.length;k++){ const p=ps[(start+k)%ps.length]; const l=tally(p).list.filter(x=>x.r.k==='bad'||x.r.k==='look'); if(l.length){
+      if(p!==S.piece&&fromAct) toast(`${PIECES[S.piece].short}处理完了，接着看${PIECES[p].short}`);
+      const x=l[0]; if(x.type==='claim') pickClaim(x.id); else { S.piece=p; pickImage(x.slot); } return; } }
+  S.act=null; render(); if(fromAct) toast('3 份都处理完了。保存后就可以交稿');
+}
+
+/* ---------- 交稿 ---------- */
+function openHandoff(){ S.drawer=true; S.hsel={}; PORDER.forEach(p=>{ if(S.tg[p]&&ready(p)&&!(S.handed[p]&&S.handed[p].ver===S.pv[p].ver&&!S.pv[p].dirty)) S.hsel[p]=true; }); renderDrawer(); }
+function renderDrawer(){
+  const sc=$('#scrim'); if(!S.drawer){ sc.classList.remove('show'); sc.innerHTML=''; return; }
+  const rows=PORDER.filter(p=>S.tg[p]).map(p=>{
+    const t=tally(p), v=S.pv[p], h=S.handed[p]; const ok=ready(p); const same=h&&h.ver===v.ver&&!v.dirty;
+    const nv=v.dirty?v.ver+1:v.ver;
+    let ds;
+    if(!ok) ds=`<span style="color:var(--bad)">还有 ${t.bad?t.bad+' 处要改':''}${t.bad&&t.look?'、':''}${t.look?t.look+' 处看一眼':''}，暂时不能交。</span>其他份可以先交。`;
+    else if(same) ds=`v${v.ver} 已经交过（${S.handedAt[p]}）。没有新改动。`;
+    else ds=`${v.dirty?`有未保存的改动，会先<b>保存为 v${nv}</b>再交出。`:`交出 v${nv}（${v.saved} 保存）。`}<br>交出：${p==='zh'?`标题、正文约 ${zhCount()} 字、${S.images.length} 张配图的顺序和图注`:p==='xhs'?`标题、带字封面、${S.xi.length} 张图的顺序、正文、${TOPICS.length} 个话题`:'标题、7 个镜头的口播与画面说明、镜头来源、补拍清单'}`;
+    const dis=!ok||same;
+    return `<div class="hrow ${S.hsel[p]?'on':''} ${dis?'dis':''}" data-h="${p}" onclick="${dis?'':`S.hsel.${p}=!S.hsel.${p};renderDrawer()`}"><span class="box">${S.hsel[p]?'✓':''}</span><div><div class="nm"><span class="pl ${p}" style="font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff">${PIECES[p].tag}</span>${PIECES[p].name.split(' · ')[1]}<span class="sp"></span><span class="faint small" style="font-weight:500">→ ${PIECES[p].dest}</span></div><div class="ds">${ds}</div></div></div>`;
+  }).join('');
+  const n=Object.values(S.hsel).filter(Boolean).length;
+  sc.innerHTML=`<div class="drawer" onclick="event.stopPropagation()"><div class="dh"><h3>交稿</h3><div class="muted small">P2 试戴发现 · 每份稿件单独交，交出的是某一个保存过的版本</div></div>
+   <div class="db">${rows}
+   <div class="notbox"><b>去哪里：</b>长文和图文笔记交给文章发布，在那里选账号、授权、提交并核验公开结果。视频脚本交给视频制作，由 AI 出片，你审片后再交给发布。<br><b>不随稿交出：</b>原始记录、事实表与核对记录、未选的材料、截图原件、试戴者名单。<br><b>交稿不会</b>登录任何平台，也不会发布。</div></div>
+   <div class="df"><button class="btn" onclick="S.drawer=false;renderDrawer()">再改改</button><button class="btn pri" id="do-handoff" ${n?'':'disabled'} onclick="doHandoff()">交出 ${n} 份</button></div></div>`;
+  sc.classList.add('show'); sc.onclick=()=>{S.drawer=false;renderDrawer();};
+}
+function doHandoff(){
+  const ps=PORDER.filter(p=>S.hsel[p]); if(!ps.length) return;
+  if(ps.some(p=>S.pv[p].dirty)) save(true);
+  S.handedAt=S.handedAt||{}; ps.forEach(p=>{ S.handed[p]=JSON.parse(JSON.stringify(S.pv[p].snap)); S.handedAt[p]=nowT(); });
+  S.drawer=false; renderDrawer(); S.screen='received'; render(); toast(`已交出：${ps.map(p=>PIECES[p].short+' v'+S.handed[p].ver).join('、')}`);
+}
+
+/* ---------- 交稿之后 ---------- */
+function renderReceived(){
+  const art=['zh','xhs'].filter(p=>S.handed[p]); const vid=S.handed.dy;
+  const task=p=>{ const h=S.handed[p]; const newer=S.pv[p].ver>h.ver;
+    const imgs=p==='zh'?h.images.map(im=>im.mat):h.xi;
+    return `<div class="task"><h4><span class="pl ${p}" style="font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff">${PIECES[p].tag}</span>${esc(h.title)}</h4>
+      <div class="from"><span class="chip info">${PIECES[p].short} v${h.ver}</span><span>${h.at} 保存 · ${S.handedAt[p]} 交稿</span></div>
+      <div class="mini">${imgs.slice(0,3).map(m=>`<div class="t">${pic(m)}</div>`).join('')}</div>
+      ${newer?`<div class="banner">稿件生成里有更新的 v${S.pv[p].ver}。这个任务仍用 v${h.ver}。<span class="sp"></span><button class="btn sm">换成 v${S.pv[p].ver}</button></div>`:''}
+      <div class="kv"><dt>平台</dt><dd>${PIECES[p].tag}（按这个平台写的稿）</dd><dt>账号</dt><dd>未选择</dd><dt>公开提交</dt><dd>0 次</dd></div>
+      <button class="btn pri sm">选择账号</button></div>`; };
+  return `<div class="crumb">公司项目 / AI 眼镜 / 推广 / <b>交稿结果</b></div>
+  <div class="page"><h1>已交出 ${Object.keys(S.handed).length} 份</h1><p class="sub-t">稿件生成到这里结束。之后的账号、授权、出片和发布，分别在文章发布和视频制作里做。</p>
+  <div class="rcv2"><div class="card"><b>文章发布 · 新任务 ${art.length} 个</b><div class="muted small">每个任务对应一份稿件的一个版本。发布任务不改原稿，要改回稿件生成。</div>${art.map(task).join('')||'<div class="faint small" style="margin-top:10px">没有交给文章发布的稿件</div>'}</div>
+  <div class="card"><b>视频制作 · 新作品 ${vid?1:0} 个</b><div class="muted small">按脚本出片。已有素材和 STEP 渲染先剪进去，补拍段落先占位。</div>
+   ${vid?`<div class="task"><h4><span class="pl dy" style="font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;color:#fff">抖音</span>${esc(vid.title)}</h4><div class="from"><span class="chip info">抖音脚本 v${vid.ver}</span><span>${vid.at} 保存 · ${S.handedAt.dy} 交稿</span></div>
+     <div class="mini">${['v1','v3','v5'].map(id=>`<div class="t">${shotThumb(id)}</div>`).join('')}</div>
+     <div class="kv"><dt>镜头</dt><dd>7 个：已有 3 · STEP 渲染 2 · 待补拍 2（另有 1 段补动作）</dd><dt>下一步</dt><dd>按补拍清单拍 3 段，导入后 AI 出完整粗剪</dd></div>
+     <a class="btn pri sm" style="text-decoration:none" href="../../02-video/ai-cut-2026-11-29/prototype.html#shoot">打开视频制作 →</a></div>`:'<div class="faint small" style="margin-top:10px">还没交</div>'}
+   </div></div></div>`;
+}
+
+/* ---------- 总渲染 ---------- */
+function render(){
+  renderNav();
+  const m={entry:renderEntry,select:renderSelect,facts:renderFacts,review:renderReview,received:renderReceived}[S.screen];
+  const ed=document.getElementById('editor'); const top=ed?ed.scrollTop:0; const ib=document.getElementById('ib'); const itop=ib?ib.scrollTop:0;
+  const pg=document.querySelector('.page'); const ptop=pg?pg.scrollTop:0;
+  $('#content').innerHTML=m();
+  const ed2=document.getElementById('editor'); if(ed2) ed2.scrollTop=top; const ib2=document.getElementById('ib'); if(ib2) ib2.scrollTop=S.resetIb?0:itop; S.resetIb=false;
+  const pg2=document.querySelector('.page'); if(pg2&&S.screen==='facts') pg2.scrollTop=ptop;
+  $('#sb-file').textContent=S.screen==='review'&&!S.generating?`${PIECES[S.piece].file} · ${S.pv[S.piece].dirty?'未保存':'v'+S.pv[S.piece].ver}`:'';
+  renderDrawer();
+}
+document.addEventListener('keydown',e=>{
+  if((e.metaKey||e.ctrlKey)&&e.key==='s'&&S.screen==='review'){ e.preventDefault(); save(); render(); return; }
+  if(e.key!=='Enter'||S.drawer||/TEXTAREA|INPUT/.test(document.activeElement.tagName)) { if(e.key==='Escape'&&S.drawer){S.drawer=false;renderDrawer();} return; }
+  if(S.screen==='facts'){ e.preventDefault(); if(S.fst[S.fact]==='pending') okFact(S.fact); return; }
+  if(S.screen==='review'){ e.preventDefault(); if(S.act&&S.act.type==='claim'&&chk(S.act.id).k==='look') lookOk(S.act.id); else nextItem(); }
+});
+
+/* ---------- 直达画面 ---------- */
+function preset(name){
+  S=fresh();
+  if(name==='select') S.screen='select';
+  if(name==='facts'){ S.screen='facts'; S.sideMasked=true; S.sel.side=true; ['F1','F2','F3'].forEach((id,i)=>{S.fst[id]='ok';S.fwhen[id]='14:1'+(4+i)}); S.fact='F4'; }
+  const R=['zhihu','xhs','douyin','handoff','received'];
+  if(R.includes(name)){
+    S.screen='review'; S.sideMasked=true; S.sel.side=true; FACTS.forEach((f,i)=>{S.fst[f.id]='ok';S.fwhen[f.id]='14:1'+Math.min(9,4+Math.floor(i/2))});
+    save(true); /* 三份 v1 */
+    S.piece='zh'; S.act={type:'claim',id:'c6'};
+  }
+  if(['xhs','douyin','handoff','received'].includes(name)){
+    S.cl.c6.text=CL0.c6.fix; ['c6','c3','c8'].forEach(id=>{S.manual[id]=true;S.mwhen[id]='14:33'}); S.pv.zh.dirty=true;
+    S.images[2].mat='thermal'; S.images[2].cap='连续录像 20 分钟后，右镜腿铰链附近表面 41.2 °C（室温 24 °C）';
+    S.piece='xhs'; S.act={type:'claim',id:'x3'};
+  }
+  if(['douyin','handoff','received'].includes(name)){
+    S.cl.x3.text=CL0.x3.fix; S.cl.x3.f=['F3']; ['x2','x5'].forEach(id=>{S.manual[id]=true;S.mwhen[id]='14:36'}); S.pv.xhs.dirty=true;
+    save(true); /* 知乎 v2、小红书 v2 */
+    S.piece='dy'; S.act={type:'claim',id:'v4'};
+  }
+  if(['handoff','received'].includes(name)){
+    S.cl.v4.text=CL0.v4.fix; S.manual.v4=true; S.mwhen.v4='14:39'; S.pv.dy.dirty=true; S.act=null; S.tab='check';
+    if(name==='handoff'){ S.piece='dy'; openHandoff(); }
+  }
+  if(name==='received'){ S.manual.v5=true; S.mwhen.v5='14:41'; S.hsel={zh:true,xhs:true,dy:true}; doHandoff(); return; }
+  render(); if(name!=='xhs') setTimeout(scrollAct,0);
+}
+const h=location.hash.replace('#','');
+const PRE=['entry','select','facts','zhihu','xhs','douyin','handoff','received'];
+preset(PRE.includes(h)?h:'entry');
+window.addEventListener('hashchange',()=>{const n=location.hash.replace('#','');if(PRE.includes(n))preset(n);});
+</script>
+</body>
+</html>

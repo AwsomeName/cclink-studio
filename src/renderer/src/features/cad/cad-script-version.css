@@ -1,0 +1,97 @@
+.cad-version-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.cad-version-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 12px;
+  background: var(--bg-toolbar);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+}
+
+.cad-version-chain {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.cad-version-step {
+  display: inline-flex;
+  align-items: center;
+}
+
+.cad-version-arrow {
+  margin: 0 4px;
+  color: var(--text-secondary);
+}
+
+.cad-version-chain button,
+.cad-version-compare {
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cad-version-chain button.active,
+.cad-version-compare.active {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.cad-version-brief {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cad-version-compare {
+  flex-shrink: 0;
+}
+
+.cad-version-panes {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.cad-version-panes.split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.cad-version-panes.split .cad-version-pane + .cad-version-pane {
+  border-left: 1px solid var(--border-color);
+}
+
+.cad-version-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cad-version-pane .model-viewer {
+  flex: 1;
+}
+
+.cad-version-measure {
+  padding: 4px 12px;
+  background: var(--bg-toolbar);
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 11px;
+}

@@ -15,12 +15,15 @@ import {
   normalizeClaudeRuntimeSettingsUpdate,
   type AppSettings,
 } from './types'
-import { PERMISSION_MODES } from '../../shared/settings-constants'
+import { CLOCK_TIME_ZONES, PERMISSION_MODES } from '../../shared/settings-constants'
 import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
+import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
+import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
 import { CredentialService } from '../credentials/credential-service'
 import type { AgentRoleRef } from '../../shared/agent-role'
 import { normalizeKeybindingOverrides } from '../../shared/keybindings'
+import { NETWORK_PROXY_MODES, parseNetworkProxyUrl } from '../../shared/network-proxy'
 
 /** AppSettings 的合法 key 集合，用于过滤 IPC 传入的未知字段 */
 const SETTINGS_KEYS = new Set<string>(Object.keys(DEFAULT_SETTINGS))
@@ -32,6 +35,8 @@ const MESHY_CREDENTIAL_ID = 'extension:meshy:default'
 
 /** 每个 key 的合法值集合（用于校验 IPC 传入的数据；数值/字符串字段不在此列） */
 const VALID_VALUES: Record<string, Set<string>> = {
+  clockTimeZone: new Set(CLOCK_TIME_ZONES),
+  startupWorkspaceTarget: new Set(['resume', 'default', 'unfiled']),
   updateTrack: new Set<string>(['stable', 'beta']),
   backendType: new Set<string>(['claude-code']),
   permissionMode: new Set<string>(PERMISSION_MODES),
@@ -50,6 +55,7 @@ const VALID_VALUES: Record<string, Set<string>> = {
   ]),
   apiFormat: new Set<string>(['anthropic']),
   cadBackend: new Set<string>(['none', 'local-freecad', 'managed-freecad', 'occt-experimental']),
+  networkProxyMode: new Set<string>(NETWORK_PROXY_MODES),
 }
 
 export class SettingsService {
@@ -73,6 +79,7 @@ export class SettingsService {
   async loadState(): Promise<void> {
     let parsed: Record<string, unknown> = {}
     let settingsFileExists = false
+    let settingsReadFailed = false
     try {
       const raw = await readFile(this.storeFilePath, 'utf-8')
       const value: unknown = JSON.parse(raw)
@@ -84,6 +91,7 @@ export class SettingsService {
       const isEnoent =
         err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT'
       if (!isEnoent) {
+        settingsReadFailed = true
         console.warn('[SettingsService] 设置文件读取失败，使用默认值:', err)
       }
     }
@@ -95,6 +103,12 @@ export class SettingsService {
 
     this.store = { ...DEFAULT_SETTINGS }
     this.applyPersistedSettings(parsed)
+    if (parsed.startupWorkspaceTarget === undefined && this.store.lastWorkspacePath) {
+      this.store.startupWorkspaceTarget = 'resume'
+    }
+    if (settingsReadFailed) this.store.startupWorkspaceTarget = 'unfiled'
+    const needsWorkspaceStartupMigration =
+      settingsFileExists && parsed.startupWorkspaceTarget === undefined
     if (needsAgentApiMigration) this.migrateUnsupportedAgentApiConfiguration()
     this.migrateClaudeRuntimeSelection(parsed)
     const needsComponentSetupMigration =
@@ -128,6 +142,7 @@ export class SettingsService {
         (hasLegacySecretFields ||
           needsClaudeRuntimeMigration ||
           needsComponentSetupMigration ||
+          needsWorkspaceStartupMigration ||
           needsAgentApiMigration)
       ) {
         await this.saveState()
@@ -234,10 +249,59 @@ export class SettingsService {
 
   async clearSecret(key: SettingsSecretKey): Promise<SettingsSecretStatus> {
     return this.enqueueMutation(async () => {
-      await this.credentialService.removeCredential(credentialIdFor(key))
       this.migrationBlocked = false
       await this.saveState()
+      // A settings write failure must not leave a removed key cached by the
+      // live Agent: callers only reconfigure after this operation succeeds.
+      await this.credentialService.removeCredential(credentialIdFor(key))
       return this.getSecretStatus()
+    })
+  }
+
+  async saveClaudeConnection(input: ClaudeConnectionInput): Promise<AppSettings> {
+    const { apiKey, ...connection } = parseClaudeConnectionInput(input)
+    return this.enqueueMutation(async () => {
+      const previousKey = this.getResolvedSecrets().apiKey
+      if (!apiKey && !previousKey) throw new Error('请填写 API Key')
+      if (
+        !apiKey &&
+        (connection.provider !== this.store.provider ||
+          connection.apiBaseUrl !== this.store.apiBaseUrl)
+      ) {
+        throw new Error('服务商或 API 地址已变更，请重新填写对应的 API Key')
+      }
+      const nextStore = { ...this.store, ...connection, apiFormat: 'anthropic' as const }
+      if (apiKey) {
+        await this.credentialService.setCredential({
+          id: AGENT_CREDENTIAL_ID,
+          kind: 'api-key',
+          fields: { apiKey },
+        })
+      }
+      try {
+        await this.saveState(nextStore)
+      } catch {
+        if (apiKey) {
+          try {
+            if (previousKey) {
+              await this.credentialService.setCredential({
+                id: AGENT_CREDENTIAL_ID,
+                kind: 'api-key',
+                fields: { apiKey: previousKey },
+              })
+            } else {
+              await this.credentialService.removeCredential(AGENT_CREDENTIAL_ID)
+            }
+          } catch {
+            throw new Error(
+              '连接设置保存失败，密钥恢复也失败。请重新加载本地凭证并核对配置；尚未验证连接。',
+            )
+          }
+        }
+        throw new Error('连接设置保存失败，原配置已保留。请检查设置文件的写入权限。')
+      }
+      this.store = nextStore
+      return this.getAll()
     })
   }
 
@@ -274,7 +338,7 @@ export class SettingsService {
       }
       // 对有枚举约束的字段做值校验；其他数值/字符串字段跳过枚举检查。
       const validSet = VALID_VALUES[key]
-      if (validSet && typeof val === 'string' && !validSet.has(val)) {
+      if (validSet && !validSet.has(val as string)) {
         console.warn(`[SettingsService] 忽略无效值: ${key}=${val}`)
         continue
       }
@@ -283,6 +347,7 @@ export class SettingsService {
     return this.enqueueMutation(async () => {
       const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
       const nextStore = { ...this.store, ...normalized }
+      assertValidNetworkProxy(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
       return this.getAll()
@@ -336,6 +401,13 @@ export class SettingsService {
     for (const key of Object.keys(parsed)) {
       if (!SETTINGS_KEYS.has(key) || SECRET_KEYS.has(key)) continue
       const val = parsed[key]
+      if (key === 'defaultWorkspacePath') {
+        if (typeof val === 'string' && val.length <= 4096 && !val.includes('\0')) {
+          this.store.defaultWorkspacePath = val
+        }
+        continue
+      }
+      if (key === 'startupWorkspaceTarget' && typeof val !== 'string') continue
       if (key === 'disabledAgentToolModules') {
         this.store.disabledAgentToolModules = normalizeModuleIds(val)
         continue
@@ -362,7 +434,7 @@ export class SettingsService {
         continue
       }
       const validSet = VALID_VALUES[key]
-      if (validSet && typeof val === 'string' && !validSet.has(val)) {
+      if (validSet && !validSet.has(val as string)) {
         console.warn(`[SettingsService] 加载配置时忽略无效值: ${key}=${val}`)
         continue
       }
@@ -494,4 +566,11 @@ function normalizeModuleIds(value: unknown): string[] {
       value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0),
     ),
   )
+}
+
+/** 手动代理模式下必须有可用地址，避免保存后静默失效。 */
+function assertValidNetworkProxy(settings: AppSettings): void {
+  if (settings.networkProxyMode !== 'manual') return
+  const parsed = parseNetworkProxyUrl(settings.networkProxyUrl)
+  if (!parsed.ok) throw new Error(parsed.error)
 }

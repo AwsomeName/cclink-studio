@@ -10,8 +10,9 @@ import {
   type BrowserAutomationHost,
   type McpConfigComposer,
 } from './local-claude-code-backend.js'
-import { LocalAcpBackend } from './local-acp-backend.js'
+import { LocalCodexBackend } from './local-codex-backend.js'
 import { CclinkAgentBackend } from './cclink-agent-backend.js'
+import { ACP_PROFILES, LocalAcpBackend } from './local-acp-backend.js'
 
 export interface BackendFactoryDeps {
   playwrightBridge: BrowserAutomationHost
@@ -29,6 +30,11 @@ export interface BackendFactoryDeps {
  */
 export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): IAgentBackend {
   switch (config.type) {
+    case 'local-codex':
+      return new LocalCodexBackend(deps.toolHost, config.codex.getWorkspacePath, {
+        createUsageObserver: config.codex.createUsageObserver,
+        codexHome: config.codex.codexHome,
+      })
     case 'local-claude-code':
       return new LocalClaudeCodeBackend(
         deps.playwrightBridge,
@@ -37,7 +43,9 @@ export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): 
         deps.adbBridge,
         {
           claudeCodePath: config.claudeCode?.claudeCodePath,
-          env: config.claudeCode?.env,
+          runtimeError: config.claudeCode?.runtimeError,
+          createUsageObserver: config.claudeCode?.createUsageObserver,
+          claudeConfigDir: config.claudeCode?.claudeConfigDir,
           apiBaseUrl: config.claudeCode?.apiBaseUrl,
           apiKey: config.claudeCode?.apiKey,
           modelName: config.claudeCode?.modelName,
@@ -49,12 +57,8 @@ export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): 
 
     case 'local-acp':
       return new LocalAcpBackend({
-        executablePath: config.acp.executablePath,
-        apiKey: config.acp.apiKey,
-        codexHome: config.acp.codexHome,
-        expectedVersion: config.acp.expectedVersion,
-        getWorkspacePath: config.acp.getWorkspacePath,
-        requestPermission: config.acp.requestPermission,
+        profile: ACP_PROFILES[config.acp.implementationId],
+        workspaceRoot: config.acp.workspaceRoot,
       })
 
     case 'cclink-agent':

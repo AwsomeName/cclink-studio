@@ -38,6 +38,8 @@ export default defineConfig({
         exclude: [
           // juice 是纯 ESM 包，不可 require()，需由 rollup 内联打包
           'juice',
+          // Altium parser is ESM-only; bundle it into the bounded preview worker.
+          'altiumts',
         ],
       }),
       {
@@ -49,11 +51,21 @@ export default defineConfig({
             resolve(__dirname, 'src/main/playwright/test-page.html'),
             resolve(outDir, 'test-page.html'),
           )
+          copyFileSync(
+            resolve(__dirname, 'src/main/local-tts/tts-worker.cjs'),
+            resolve(outDir, 'tts-worker.cjs'),
+          )
         },
       },
     ],
     build: {
       rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          'model-usage-worker': resolve(__dirname, 'src/main/usage/model-usage-worker.ts'),
+          'altium-preview-worker': resolve(__dirname, 'src/main/altium/altium-preview-worker.ts'),
+          'cad-script-worker': resolve(__dirname, 'src/main/cad/cad-script/cad-script-worker.ts'),
+        },
         external: [
           'playwright-core',
           'playwright',
@@ -92,6 +104,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    // Match electron-vite's Chromium build baseline; noVNC requires top-level await.
+    optimizeDeps: { esbuildOptions: { target: 'chrome142' } },
     server: rendererServer,
     resolve: {
       alias: [

@@ -13,12 +13,13 @@ import type { PermissionMode } from '../../types'
 import type { AgentContextCompactionState } from '../../stores/agent-store'
 import type { AgentRoleRef, AgentRoleSummary } from '@shared/agent-role'
 import type { AgentRuntimeBinding } from '@shared/agent-runtime'
+import { CODEX_DIAGNOSTIC_LABELS, type CodexRuntimeDiagnostic } from '@shared/codex-runtime'
 import {
   IconCheck,
   IconChevronDown,
-  IconCircle,
   IconFile,
   IconPlus,
+  IconPaperclip,
   IconRefresh,
   IconRobot,
   IconSettings,
@@ -29,14 +30,14 @@ import {
   getClaudeCodeSourceLabel,
   getClaudeCodeStatusDetail,
   getClaudeCodeStatusLabel,
-  getPermissionModeOption,
   getRuntimeDetail,
   getRuntimeLabel,
-  PERMISSION_MODE_OPTIONS,
 } from './composer-view-model'
 import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
+import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
 
 export interface AgentComposerToolbarProps {
+  compact?: boolean
   roleRef?: AgentRoleRef
   roles?: AgentRoleSummary[]
   onRoleChange?: (role: AgentRoleSummary) => void
@@ -56,12 +57,15 @@ export interface AgentComposerToolbarProps {
   onOpenSkillMenu: () => void
   onAddImages: (files: File[]) => void
   onOpenSettings: () => void
+  /** “/” 命令请求打开工具栏菜单；nonce 变化即打开一次。 */
+  menuRequest?: { menu: 'runtime' | 'permission' | 'context'; nonce: number } | null
   sendButton: ReactNode
 }
 
 type ComposerMenuName = 'add' | 'role' | 'permission' | 'context' | 'runtime'
 
 export function AgentComposerToolbar({
+  compact = false,
   roleRef,
   roles = [],
   onRoleChange,
@@ -71,7 +75,6 @@ export function AgentComposerToolbar({
   canChangeRuntime,
   onRuntimeChange,
   loading,
-  canSend,
   contextUsage,
   contextCompaction,
   canCompact,
@@ -81,6 +84,7 @@ export function AgentComposerToolbar({
   onOpenSkillMenu,
   onAddImages,
   onOpenSettings,
+  menuRequest,
   sendButton,
 }: AgentComposerToolbarProps): ReactElement {
   const [openMenu, setOpenMenu] = useState<ComposerMenuName | null>(null)
@@ -88,9 +92,11 @@ export function AgentComposerToolbar({
   const [claudeStatus, setClaudeStatus] = useState<ClaudeCodeStatus | null>(null)
   const [detectingClaude, setDetectingClaude] = useState(false)
   const [claudeError, setClaudeError] = useState<string | null>(null)
+  const [codexDiagnostic, setCodexDiagnostic] = useState<CodexRuntimeDiagnostic | null>(null)
+  const [codexDetecting, setCodexDetecting] = useState(false)
+  const [codexDiagnosticError, setCodexDiagnosticError] = useState<string | null>(null)
   const addRef = useRef<HTMLDivElement>(null)
   const roleRefElement = useRef<HTMLDivElement>(null)
-  const permissionRef = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<HTMLDivElement>(null)
   const contextRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
@@ -98,10 +104,22 @@ export function AgentComposerToolbar({
   const selectedRole =
     roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??
     null
-  const selectedPermission = getPermissionModeOption(permissionMode)
-  const runtimeLabel = runtimeBinding.kind === 'acp' ? 'Codex ACP' : getRuntimeLabel(settings)
+  const runtimeLabel =
+    runtimeBinding.kind === 'codex'
+      ? 'Codex'
+      : runtimeBinding.kind === 'acp'
+        ? runtimeBinding.implementationId === 'agy'
+          ? 'Antigravity（agy）'
+          : 'Codex ACP（已停用）'
+        : getRuntimeLabel(settings)
   const runtimeDetail =
-    runtimeBinding.kind === 'acp' ? 'ACP · 本机进程' : getRuntimeDetail(settings)
+    runtimeBinding.kind === 'codex'
+      ? '本机 Codex'
+      : runtimeBinding.kind === 'acp'
+        ? runtimeBinding.implementationId === 'agy'
+          ? 'Owner 纯文本步骤'
+          : '已停用'
+        : getRuntimeDetail(settings)
   const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
   const claudeStatusDetail = getClaudeCodeStatusDetail(claudeStatus)
   const contextPercent = Math.round(contextUsage?.percentage ?? 0)
@@ -141,12 +159,87 @@ export function AgentComposerToolbar({
     void detectClaudeCode()
   }, [runtimeOpen, runtimeBinding.kind, claudeStatus, detectingClaude])
 
+  useEffect(() => {
+    if (menuRequest) setOpenMenu(menuRequest.menu)
+  }, [menuRequest])
+
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
   }
 
+  const roleMenu = onRoleChange && (
+    <div className="agent-composer-menu-wrap" ref={roleRefElement}>
+      <button
+        className="agent-mode-btn agent-profile-btn"
+        data-agent-action="role"
+        onClick={() => toggleMenu('role')}
+        title={
+          roleRef
+            ? `当前角色: ${selectedRole?.label ?? roleRef.roleId}`
+            : '当前角色不可用，请先加载角色列表'
+        }
+        disabled={loading || !roleRef || roles.length === 0}
+      >
+        {selectedRole ? (
+          <AgentRoleIcon icon={selectedRole.icon} size={14} />
+        ) : (
+          <IconRobot size={13} />
+        )}
+        <span>{selectedRole?.label ?? '角色不可用'}</span>
+        <IconChevronDown size={12} />
+      </button>
+      <FloatingSurface
+        anchorRef={roleRefElement}
+        open={openMenu === 'role'}
+        placement="top-start"
+        className="agent-composer-menu agent-profile-menu"
+        onRequestClose={() => setOpenMenu(null)}
+      >
+        <div className="agent-composer-menu-title">选择角色</div>
+        {roles.map((role) => {
+          const selected = role.roleId === roleRef?.roleId && role.version === roleRef?.version
+          return (
+            <button
+              key={`${role.roleId}@${role.version}`}
+              className={selected ? 'selected' : ''}
+              onClick={() => {
+                setOpenMenu(null)
+                if (!selected) onRoleChange(role)
+              }}
+            >
+              <span className="agent-profile-avatar">
+                <AgentRoleIcon icon={role.icon} size={16} />
+              </span>
+              <span>
+                <strong>{role.label}</strong>
+                <em>{role.description}</em>
+                {role.disclaimer && <small>{role.disclaimer}</small>}
+              </span>
+              {selected && <IconCheck size={11} />}
+            </button>
+          )
+        })}
+      </FloatingSurface>
+    </div>
+  )
+  const permissionMenu = (
+    <AgentPermissionModeMenu
+      compact={compact}
+      mode={permissionMode}
+      disabled={loading}
+      onChange={onPermissionModeChange}
+      open={openMenu === 'permission'}
+      onOpenChange={(open) => setOpenMenu(open ? 'permission' : null)}
+    />
+  )
+
   return (
     <div className="agent-composer-toolbar">
+      {!compact && contextUsage && (
+        <span className="agent-conversation-usage">
+          {`上下文已用 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens`}
+        </span>
+      )}
       <div className="agent-composer-tools">
         <div className="agent-composer-menu-wrap" ref={addRef}>
           <input
@@ -168,7 +261,7 @@ export function AgentComposerToolbar({
             onClick={() => toggleMenu('add')}
             disabled={loading}
           >
-            <IconPlus size={16} />
+            {compact ? <IconPaperclip size={14} /> : <IconPlus size={16} />}
           </button>
           <FloatingSurface
             anchorRef={addRef}
@@ -216,109 +309,21 @@ export function AgentComposerToolbar({
           </FloatingSurface>
         </div>
 
-        {onRoleChange && (
-          <div className="agent-composer-menu-wrap" ref={roleRefElement}>
-            <button
-              className="agent-mode-btn agent-profile-btn"
-              data-agent-action="role"
-              onClick={() => toggleMenu('role')}
-              title={
-                roleRef
-                  ? `当前角色: ${selectedRole?.label ?? roleRef.roleId}`
-                  : '当前角色不可用，请先加载角色列表'
-              }
-              disabled={loading || !roleRef || roles.length === 0}
-            >
-              {selectedRole ? (
-                <AgentRoleIcon icon={selectedRole.icon} size={14} />
-              ) : (
-                <IconRobot size={13} />
-              )}
-              <span>{selectedRole?.label ?? '角色不可用'}</span>
-              <IconChevronDown size={12} />
-            </button>
-            <FloatingSurface
-              anchorRef={roleRefElement}
-              open={openMenu === 'role'}
-              placement="top-start"
-              className="agent-composer-menu agent-profile-menu"
-              onRequestClose={() => setOpenMenu(null)}
-            >
-              <div className="agent-composer-menu-title">选择角色</div>
-              {roles.map((role) => {
-                const selected =
-                  role.roleId === roleRef?.roleId && role.version === roleRef?.version
-                return (
-                  <button
-                    key={`${role.roleId}@${role.version}`}
-                    className={selected ? 'selected' : ''}
-                    onClick={() => {
-                      setOpenMenu(null)
-                      if (!selected) onRoleChange(role)
-                    }}
-                  >
-                    <span className="agent-profile-avatar">
-                      <AgentRoleIcon icon={role.icon} size={16} />
-                    </span>
-                    <span>
-                      <strong>{role.label}</strong>
-                      <em>{role.description}</em>
-                      {role.disclaimer && <small>{role.disclaimer}</small>}
-                    </span>
-                    {selected && <IconCheck size={11} />}
-                  </button>
-                )
-              })}
-            </FloatingSurface>
-          </div>
+        {!compact && (
+          <>
+            {roleMenu}
+            {permissionMenu}
+          </>
         )}
-
-        <div className="agent-composer-menu-wrap" ref={permissionRef}>
-          <button
-            className="agent-mode-btn"
-            data-agent-action="permissionMode"
-            onClick={() => toggleMenu('permission')}
-            title={`权限模式: ${selectedPermission.label}`}
-            disabled={loading}
-          >
-            <IconCircle size={8} filled color={selectedPermission.color} />
-            {selectedPermission.label}
-            <IconChevronDown size={12} />
-          </button>
-          <FloatingSurface
-            anchorRef={permissionRef}
-            open={openMenu === 'permission'}
-            placement="top-start"
-            className="agent-composer-menu"
-            onRequestClose={() => setOpenMenu(null)}
-          >
-            <div className="agent-composer-menu-title">权限模式</div>
-            {PERMISSION_MODE_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                className={option.value === permissionMode ? 'selected' : ''}
-                onClick={() => {
-                  setOpenMenu(null)
-                  onPermissionModeChange(option.value)
-                }}
-              >
-                <IconCircle size={8} filled color={option.color} />
-                <span>
-                  <strong>{option.label}</strong>
-                  <em>{option.description}</em>
-                </span>
-                {option.value === permissionMode && <IconCheck size={11} />}
-              </button>
-            ))}
-          </FloatingSurface>
-        </div>
       </div>
 
       <div className="agent-composer-tools">
-        <div className="agent-composer-menu-wrap" ref={contextRef}>
+        <div className={compact ? 'agent-chat-usage' : 'agent-composer-menu-wrap'} ref={contextRef}>
           <button
             type="button"
-            className={`agent-context-usage-btn ${contextTone}`}
+            className={
+              compact ? 'agent-chat-usage-button' : `agent-context-usage-btn ${contextTone}`
+            }
             data-agent-action="contextUsage"
             style={
               {
@@ -333,13 +338,32 @@ export function AgentComposerToolbar({
             aria-label={contextUsage ? `上下文占用 ${contextPercent}%` : '上下文占用未知'}
             onClick={() => toggleMenu('context')}
           >
-            <span>
-              {contextCompaction.status === 'compacting'
-                ? '…'
-                : contextUsage
-                  ? contextPercent
-                  : '–'}
-            </span>
+            {compact ? (
+              <>
+                <span>
+                  {contextUsage && <meter min={0} max={100} value={contextPercent} />}{' '}
+                  {contextCompaction.status === 'compacting'
+                    ? '正在压缩上下文'
+                    : contextUsage
+                      ? '上下文已用 ' + contextPercent + '%'
+                      : '上下文用量待上报'}
+                </span>
+                {contextUsage && (
+                  <small>
+                    {formatTokens(contextUsage.totalTokens)} /{' '}
+                    {formatTokens(contextUsage.maxTokens)} tokens
+                  </small>
+                )}
+              </>
+            ) : (
+              <span>
+                {contextCompaction.status === 'compacting'
+                  ? '…'
+                  : contextUsage
+                    ? contextPercent
+                    : '–'}
+              </span>
+            )}
           </button>
           <FloatingSurface
             anchorRef={contextRef}
@@ -423,7 +447,13 @@ export function AgentComposerToolbar({
                   <strong>
                     {contextCompaction.status === 'compacting' ? '正在压缩' : '压缩上下文'}
                   </strong>
-                  <em>{canCompact ? '保留当前会话并生成摘要' : '会话启动后可用'}</em>
+                  <em>
+                    {canCompact
+                      ? '保留当前会话并生成摘要'
+                      : runtimeBinding.kind === 'claude-code'
+                        ? '会话启动后可用'
+                        : '当前 Agent 暂不支持手动压缩'}
+                  </em>
                 </span>
               </button>
             </div>
@@ -437,8 +467,10 @@ export function AgentComposerToolbar({
             title="运行环境"
             onClick={() => toggleMenu('runtime')}
           >
-            {runtimeLabel}
-            <span>{runtimeDetail}</span>
+            <span className="agent-runtime-label">
+              {compact && runtimeBinding.kind === 'codex' ? runtimeDetail : runtimeLabel}
+            </span>
+            {!compact && <span>{runtimeDetail}</span>}
             <IconChevronDown size={12} />
           </button>
           <FloatingSurface
@@ -449,6 +481,26 @@ export function AgentComposerToolbar({
             onRequestClose={() => setOpenMenu(null)}
           >
             <div className="agent-composer-menu-title">运行环境</div>
+            <div className="agent-runtime-note">
+              {canChangeRuntime
+                ? '可以选择 Agent；首次启动失败且未建立模型会话时，也可重选。'
+                : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
+            </div>
+            <button
+              className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
+              disabled={!canChangeRuntime}
+              onClick={() => {
+                onRuntimeChange({ kind: 'codex' })
+                setOpenMenu(null)
+              }}
+            >
+              <IconRobot size={13} />
+              <span>
+                <strong>Codex（默认）</strong>
+                <em>使用本机 Codex 的 ChatGPT 登录</em>
+              </span>
+              {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
+            </button>
             <button
               className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
               disabled={!canChangeRuntime}
@@ -459,34 +511,23 @@ export function AgentComposerToolbar({
             >
               <IconRobot size={13} />
               <span>
-                <strong>Claude Code（默认）</strong>
-                <em>Studio 直接支持的默认 runtime</em>
+                <strong>Claude Code（备选）</strong>
+                <em>使用 Studio 配置的 API Key</em>
               </span>
               {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
-            </button>
-            <button
-              className={runtimeBinding.kind === 'acp' ? 'selected' : ''}
-              disabled={!canChangeRuntime}
-              onClick={() => {
-                onRuntimeChange({ kind: 'acp', implementationId: 'codex-acp' })
-                setOpenMenu(null)
-              }}
-            >
-              <IconRobot size={13} />
-              <span>
-                <strong>Codex ACP</strong>
-                <em>可选的平级 runtime；首条消息后锁定</em>
-              </span>
-              {runtimeBinding.kind === 'acp' && <IconCheck size={11} />}
             </button>
             <div className="agent-runtime-card">
               <IconRobot size={14} />
               <span>
                 <strong>{runtimeLabel}</strong>
                 <em>
-                  {runtimeBinding.kind === 'acp'
-                    ? '使用设置中独立保存的 Codex API Key'
-                    : '模型、登录和 API Key 由本机 Claude Code 管理'}
+                  {runtimeBinding.kind === 'codex'
+                    ? '使用本机 Codex 的 ChatGPT 文件登录，不回退到 API Key'
+                    : runtimeBinding.kind === 'acp'
+                      ? runtimeBinding.implementationId === 'agy'
+                        ? '由 Owner 派出的纯文本步骤使用，登录由本机 agy 管理'
+                        : 'Codex ACP 已停用；切换到 Codex 或 Claude Code 后从新会话继续，历史保留'
+                      : '仅使用 Studio 配置的 API Key，与本机 Claude 登录隔离'}
                 </em>
               </span>
             </div>
@@ -515,18 +556,26 @@ export function AgentComposerToolbar({
                 <span className="agent-runtime-status-dot" />
                 <span>
                   <strong>按需启动</strong>
-                  <em>{settings.codexAcpPath.trim() || '从系统 PATH 查找 codex-acp'}</em>
+                  <em>
+                    {runtimeBinding.kind === 'codex'
+                      ? '自动查找本机 Codex CLI 或桌面端附带的 CLI'
+                      : runtimeBinding.kind === 'acp' && runtimeBinding.implementationId === 'agy'
+                        ? '在空的独立工作区里启动 agy acp'
+                        : '已停用，请切换到 Codex 或 Claude Code'}
+                  </em>
                 </span>
               </div>
             )}
             <div className="agent-runtime-facts">
               <span>
                 <strong>
-                  {runtimeBinding.kind === 'acp'
-                    ? settings.codexAcpPath.trim()
-                      ? '自定义路径'
-                      : '系统 PATH'
-                    : getClaudeCodeSourceLabel(claudeStatus?.source ?? null)}
+                  {runtimeBinding.kind === 'codex'
+                    ? '本机安装'
+                    : runtimeBinding.kind === 'acp'
+                      ? runtimeBinding.implementationId === 'agy'
+                        ? '本机 agy'
+                        : '已停用'
+                      : getClaudeCodeSourceLabel(claudeStatus?.source ?? null)}
                 </strong>
                 <em>来源</em>
               </span>
@@ -536,6 +585,46 @@ export function AgentComposerToolbar({
               </span>
             </div>
             <button
+              disabled={codexDetecting}
+              onClick={async () => {
+                setCodexDetecting(true)
+                setCodexDiagnosticError(null)
+                try {
+                  setCodexDiagnostic(await window.cclinkStudio.diagnostics.probeCodex())
+                } catch {
+                  setCodexDiagnosticError('Codex 诊断采集失败，请复制诊断日志查看。')
+                } finally {
+                  setCodexDetecting(false)
+                }
+              }}
+            >
+              <IconRefresh size={13} />
+              <span>
+                <strong>{codexDetecting ? '正在检测本机 Codex…' : '检测本机 Codex'}</strong>
+                <em>检查安装、启动和本地登录，不发送模型请求</em>
+              </span>
+            </button>
+            {(codexDiagnostic || codexDiagnosticError) && (
+              <div
+                className={`agent-runtime-status agent-runtime-diagnostic ${codexDiagnostic?.state === 'ready' ? 'ready' : 'warning'}`}
+                role="status"
+              >
+                <span className="agent-runtime-status-dot" />
+                <span>
+                  <strong>
+                    本机 Codex：
+                    {codexDiagnosticError ??
+                      (codexDiagnostic && CODEX_DIAGNOSTIC_LABELS[codexDiagnostic.state])}
+                  </strong>
+                  {codexDiagnostic && !codexDiagnosticError && (
+                    <em>
+                      {codexDiagnostic.code} · {codexDiagnostic.message}
+                    </em>
+                  )}
+                </span>
+              </div>
+            )}
+            <button
               onClick={() => {
                 setOpenMenu(null)
                 onOpenSettings()
@@ -544,14 +633,18 @@ export function AgentComposerToolbar({
               <IconSettings size={13} />
               <span>
                 <strong>打开 Agent 设置</strong>
-                <em>Claude Code、Codex ACP、权限和凭证</em>
+                <em>Codex、Claude Code、权限和凭证</em>
               </span>
             </button>
           </FloatingSurface>
         </div>
-        <span className="agent-composer-send-slot" aria-disabled={!canSend}>
-          {sendButton}
-        </span>
+        {compact && (
+          <>
+            {permissionMenu}
+            {roleMenu}
+          </>
+        )}
+        <span className="agent-composer-send-slot">{sendButton}</span>
       </div>
     </div>
   )

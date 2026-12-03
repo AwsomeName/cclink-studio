@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>推广内容矩阵 · 平台 × 类型</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --mute:#667085; --line:#e4e7ec;
+    --p0:#1f6feb; --p0bg:#e8f0fe; --p1:#0f8a5f; --p1bg:#e6f6ef; --p2:#8a6d0f; --p2bg:#fbf3dc;
+    --wait:#98a2b3; --waitbg:#f2f4f7;
+    --text:#3b5bdb; --img:#c2410c; --vid:#7c3aed;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+  .wrap{width:1360px;margin:0 auto;padding:28px 32px 32px}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--mute);margin:0 0 18px}
+  .top{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .box h3{margin:0 0 8px;font-size:13px;color:var(--mute);font-weight:600}
+  .purposes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .pp{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .pp b{display:block;font-size:13px}
+  .pp span{font-size:12px;color:var(--mute)}
+  .pp.on{border-color:var(--p0);background:var(--p0bg)}
+  .human{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .hm{border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;padding:8px 10px}
+  .hm b{display:block;font-size:13px}
+  .hm span{font-size:12px;color:#7c5a3a}
+  table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  th,td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:0}
+  tr>*:last-child{border-right:0}
+  tbody tr:last-child>*{border-bottom:0}
+  thead th{background:#fafbfc;font-weight:600;font-size:13px;padding:8px 6px;text-align:center}
+  thead tr.line th{font-size:12px;padding:6px;color:#fff}
+  .lt{background:var(--text)!important}.li{background:var(--img)!important}.lv{background:var(--vid)!important}
+  th.pf{width:132px;text-align:left;padding:8px 12px;font-size:13px}
+  th.pf small{display:block;font-weight:400;color:var(--mute);font-size:11px}
+  th.st{width:200px}
+  td.c{height:52px;text-align:center;vertical-align:middle}
+  .tag{display:inline-block;min-width:44px;padding:3px 8px;border-radius:6px;font-weight:700;font-size:12px}
+  .tag small{display:block;font-weight:500;font-size:10px;opacity:.85}
+  .P0{background:var(--p0);color:#fff}
+  .P1{background:var(--p1bg);color:var(--p1);border:1px solid #b7e4cf}
+  .P2{background:var(--p2bg);color:var(--p2);border:1px solid #f0dfa8}
+  .W{background:var(--waitbg);color:var(--wait);border:1px dashed #d0d5dd}
+  td.s{font-size:12px;padding:6px 10px;color:var(--mute);text-align:left}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle}
+  .ok{background:#12b76a}.half{background:#f79009}.no{background:#d0d5dd}.bad{background:#f04438}
+  tr.grp th{background:#f2f4f7;font-size:11px;color:var(--mute);text-align:left;padding:4px 12px;letter-spacing:.05em}
+  tr.ow td,tr.ow th{opacity:.6}
+  .legend{display:flex;gap:18px;align-items:center;margin-top:12px;color:var(--mute);font-size:12px}
+  .legend .tag{min-width:auto}
+  .p0row{margin-top:16px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .lane{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;border-top:4px solid}
+  .lane h4{margin:0 0 4px;font-size:14px}
+  .lane p{margin:0;font-size:12px;color:var(--mute)}
+  .lane .out{margin-top:6px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>推广内容矩阵 · 平台 × 类型 × 目的</h1>
+  <p class="sub">AI 眼镜公司 · 2026-11-28 规划稿 · 格子里是优先级，右列是现有发布能力。P0 = 第一轮用同一批试戴材料跑通三条生产线。</p>
+
+  <div class="top">
+    <div class="box">
+      <h3>内容目的：决定能讲哪些事实、按什么标准核对</h3>
+      <div class="purposes">
+        <div class="pp on"><b>研发进展</b><span>试戴记录；“计划/未验证”照原样写</span></div>
+        <div class="pp"><b>新品发布与评测</b><span>规格书为准</span></div>
+        <div class="pp"><b>售卖转化</b><span>量产参数 + 广告法检查</span></div>
+        <div class="pp"><b>售后与常见问题</b><span>售后口径为准</span></div>
+      </div>
+    </div>
+    <div class="box">
+      <h3>AI 驱动之外，人只做三件事</h3>
+      <div class="human">
+        <div class="hm"><b>提供真实素材</b><span>实拍、录屏、STEP 渲染</span></div>
+        <div class="hm"><b>认定事实一次</b><span>进事实表，之后 AI 自动对照</span></div>
+        <div class="hm"><b>整批授权公开</b><span>一个批次确认一次</span></div>
+      </div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr class="line">
+        <th class="pf" style="background:#fafbfc;color:var(--ink)" rowspan="2">平台</th>
+        <th class="lt" colspan="3">文字线</th>
+        <th class="li" colspan="2">图序线</th>
+        <th class="lv" colspan="3">视频线</th>
+        <th class="st" style="background:#fafbfc;color:var(--ink)" rowspan="2">现有发布能力</th>
+      </tr>
+      <tr>
+        <th>长文</th><th>问答</th><th>短动态</th>
+        <th>图文笔记</th><th>商品图</th>
+        <th>竖屏短视频</th><th>横屏中长视频</th><th>商品视频</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <div class="legend">
+    <span><span class="tag P0">P0</span> 第一轮</span>
+    <span><span class="tag P1">P1</span> 第二轮</span>
+    <span><span class="tag P2">P2</span> 之后</span>
+    <span><span class="tag W">观望</span></span>
+    <span style="margin-left:18px"><span class="dot ok"></span>公开核验通过</span>
+    <span><span class="dot half"></span>能发出 / 结果待完善</span>
+    <span><span class="dot bad"></span>未闭环或未通过</span>
+    <span><span class="dot no"></span>无</span>
+  </div>
+
+  <div class="p0row">
+    <div class="lane" style="border-top-color:var(--text)">
+      <h4>P0 · 文字线 → 知乎长文</h4>
+      <p>同批试戴材料写“这次试戴发现了什么”。发布侧已公开核验，成本最低。</p>
+      <div class="out">交付：标题、正文、配图顺序、图注</div>
+    </div>
+    <div class="lane" style="border-top-color:var(--img)">
+      <h4>P0 · 图序线 → 小红书图文笔记</h4>
+      <p>封面字 + 3–6 张图序 + 口语正文 + 话题。图上文字用模板渲染，不靠生成图。</p>
+      <div class="out">交付：封面、图序、图上文字、正文、话题</div>
+    </div>
+    <div class="lane" style="border-top-color:var(--vid)">
+      <h4>P0 · 视频线 → 抖音竖屏短视频</h4>
+      <p>AI 写脚本 → 列补拍清单 → 自动配镜头、配音、字幕 → 人审片换镜头 → 同片再发小红书视频。</p>
+      <div class="out">交付：1080×1920 MP4、字幕、封面、来源清单</div>
+    </div>
+  </div>
+</div>
+<script>
+const cols = ['长文','问答','短动态','图文笔记','商品图','竖屏短视频','横屏中长视频','商品视频'];
+const groups = [
+  ['国内内容平台', [
+    ['小红书','种草主阵地',{3:'P0',5:'P0|视频笔记'},'half','图文已发出，图片核验待完善；视频无'],
+    ['抖音','短视频主阵地',{3:'P2|图文',5:'P0'},'no','无'],
+    ['视频号','微信生态',{5:'P1|同片'},'no','无'],
+    ['微博','',{0:'P2|头条文章',2:'P1',5:'P1|同片'},'bad','短动态未闭环'],
+    ['B站','',{0:'P2|专栏',2:'P1|动态',5:'P1|同片',6:'P2'},'half','专栏结果未知；视频无'],
+    ['知乎','',{0:'P0',1:'P2',6:'P2'},'ok','文章公开核验通过'],
+    ['公众号','',{0:'P2'},'no','无'],
+    ['头条','',{0:'P1',2:'P2|微头条'},'ok','文章公开核验通过'],
+    ['掘金、CSDN','技术向',{0:'P2'},'half','掘金通过；CSDN 审核未过'],
+    ['即刻','',{2:'P2'},'half','有适配器，未验收'],
+  ]],
+  ['电商（已有店铺）', [
+    ['淘宝','在售后升 P0',{3:'P2|逛逛',4:'P1|素材包',5:'P2|逛逛',7:'P1|主图视频'},'no','无；先出素材包，人上传'],
+  ]],
+  ['海外（观望）', [
+    ['YouTube、X、Reddit','同稿翻译',{0:'W',2:'W',5:'W',6:'W'},'no','无'],
+  ]],
+];
+const rows = document.getElementById('rows');
+for (const [g, list] of groups) {
+  rows.insertAdjacentHTML('beforeend', `<tr class="grp"><th colspan="10">${g}</th></tr>`);
+  for (const [name, note, cells, st, stText] of list) {
+    const ow = g.startsWith('海外') ? ' class="ow"' : '';
+    let h = `<tr${ow}><th class="pf">${name}${note?`<small>${note}</small>`:''}</th>`;
+    cols.forEach((_, i) => {
+      const v = cells[i];
+      if (!v) { h += '<td class="c"></td>'; return; }
+      const [p, sub] = v.split('|');
+      const label = p === 'W' ? '观望' : p;
+      h += `<td class="c"><span class="tag ${p}">${label}${sub?`<small>${sub}</small>`:''}</span></td>`;
+    });
+    h += `<td class="s"><span class="dot ${st}"></span>${stText}</td></tr>`;
+    rows.insertAdjacentHTML('beforeend', h);
+  }
+}
+</script>
+</body>
+</html>

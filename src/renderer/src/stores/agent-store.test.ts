@@ -8,6 +8,11 @@ import type { ContentBlock } from '../types'
 import { localWorkspaceRef } from '../../../shared/workspace-ref'
 import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
 import { useSettingsStore } from './settings-store'
+import {
+  beginWorkspaceStateRestore,
+  endWorkspaceStateRestore,
+  flushPendingWorkspaceStateWrites,
+} from '../utils/workspace-state'
 
 beforeEach(() => {
   resetAgentWorkspaceActiveConversationMemoryForTests()
@@ -47,6 +52,96 @@ describe('useAgentStore', () => {
   })
 
   describe('run lifecycle', () => {
+    it.each([null, 'claude-session'])(
+      '恢复 Codex 会话时忽略临时 Claude 状态（%s）',
+      (sessionId) => {
+        const conversationId = useAgentStore.getState().activeConversationId
+        useAgentStore
+          .getState()
+          .setSessionId('persisted-codex-session', conversationId, 'a'.repeat(64))
+
+        useAgentStore.getState().reconcileRuntimeStatus(
+          {
+            connected: false,
+            ready: true,
+            sessionId,
+            runtimeBinding: { kind: 'claude-code' },
+            sessionCompatibilityFingerprint: 'b'.repeat(64),
+          },
+          conversationId,
+        )
+
+        expect(useAgentStore.getState().conversations[conversationId]).toMatchObject({
+          runtimeBinding: { kind: 'codex' },
+          sessionId: 'persisted-codex-session',
+          sessionCompatibilityFingerprint: 'a'.repeat(64),
+        })
+      },
+    )
+
+    it('同一 Codex 后端指纹变更时仍然使旧会话失效', () => {
+      const conversationId = useAgentStore.getState().activeConversationId
+      useAgentStore
+        .getState()
+        .setSessionId('persisted-codex-session', conversationId, 'a'.repeat(64))
+
+      useAgentStore.getState().reconcileRuntimeStatus(
+        {
+          connected: false,
+          ready: true,
+          sessionId: null,
+          runtimeBinding: { kind: 'codex' },
+          sessionCompatibilityFingerprint: 'b'.repeat(64),
+        },
+        conversationId,
+      )
+
+      expect(useAgentStore.getState().conversations[conversationId]).toMatchObject({
+        sessionId: null,
+        sessionCompatibilityFingerprint: 'b'.repeat(64),
+      })
+    })
+
+    it.each([true, false])('压缩时丢失 Runtime（ready=%s）可以重新发送', (ready) => {
+      const state = useAgentStore.getState()
+      const id = state.activeConversationId
+      const runId = state.beginContextCompaction(id)
+      state.reconcileRuntimeStatus(
+        { connected: true, busy: true, ready: true, runId, sessionId: null },
+        id,
+      )
+      expect(useAgentStore.getState().contextCompaction.status).toBe('compacting')
+      state.reconcileRuntimeStatus({ connected: false, busy: false, ready, sessionId: null }, id)
+      expect(useAgentStore.getState().conversations[id]).toMatchObject({
+        activeRunId: null,
+        runStatus: 'interrupted',
+        contextCompaction: { status: 'failed' },
+      })
+      state.beginRun(id)
+      expect(useAgentStore.getState().contextCompaction.status).toBe('idle')
+    })
+
+    it.each(['succeeded', 'failed', 'cancelled'] as const)(
+      '压缩仅收到 %s 回执也能退出压缩态',
+      (status) => {
+        const state = useAgentStore.getState()
+        const id = state.activeConversationId
+        const runId = state.beginContextCompaction(id)
+        state.applyRuntimeRunStatus({
+          conversationId: id,
+          workspaceKey: null,
+          runId,
+          startedAt: 1,
+          updatedAt: 2,
+          completedAt: 2,
+          status,
+        })
+        expect(useAgentStore.getState().contextCompaction.status).toBe(
+          status === 'succeeded' ? 'completed' : 'failed',
+        )
+      },
+    )
+
     it('发送后立即进入启动中，不等待首个流事件', () => {
       useAgentStore.getState().addUserMessage('开始执行')
       useAgentStore.getState().beginRun()
@@ -291,6 +386,9 @@ describe('useAgentStore', () => {
       useAgentStore.getState().addUserMessage('test')
       useAgentStore.getState().setSessionId('sess-1')
       useAgentStore.getState().setLastCost(0.5)
+      const id = useAgentStore.getState().activeConversationId
+      useAgentStore.getState().renameConversation(id, '工作记录', '保留标注')
+      useAgentStore.getState().setInput('未发送草稿', id)
 
       await useAgentStore.getState().clearMessages()
 
@@ -299,6 +397,11 @@ describe('useAgentStore', () => {
       expect(state.messages[0].id).toBe('welcome')
       expect(state.sessionId).toBeNull()
       expect(state.lastCost).toBeNull()
+      expect(state.conversations[id]).toMatchObject({
+        title: '工作记录',
+        annotation: '保留标注',
+        input: '未发送草稿',
+      })
     })
   })
 
@@ -479,12 +582,12 @@ describe('useAgentStore', () => {
       expect(useAgentStore.getState().conversations[secondId]).toBeUndefined()
     })
 
-    it('归档会话时保留消息并切到其他未归档会话', () => {
+    it('归档会话时保留消息并切到其他未归档会话', async () => {
       const firstId = useAgentStore.getState().activeConversationId
       const secondId = useAgentStore.getState().createConversation()
       useAgentStore.getState().addUserMessage('需要长期保存的工作现场', secondId)
 
-      useAgentStore.getState().archiveConversation(secondId)
+      await useAgentStore.getState().archiveConversation(secondId)
 
       const state = useAgentStore.getState()
       expect(state.activeConversationId).toBe(firstId)
@@ -492,10 +595,10 @@ describe('useAgentStore', () => {
       expect(state.conversations[secondId].messages.at(-1)?.rawText).toBe('需要长期保存的工作现场')
     })
 
-    it('归档最后一个可见会话时创建新的即时会话兜底', () => {
+    it('归档最后一个可见会话时创建新的即时会话兜底', async () => {
       const onlyId = useAgentStore.getState().activeConversationId
 
-      useAgentStore.getState().archiveConversation(onlyId)
+      await useAgentStore.getState().archiveConversation(onlyId)
 
       const state = useAgentStore.getState()
       expect(state.conversations[onlyId].archivedAt).toEqual(expect.any(Number))
@@ -504,7 +607,7 @@ describe('useAgentStore', () => {
       expect(state.conversations[state.activeConversationId].surface).toBe('assistant-panel')
     })
 
-    it('归档项目最后一个会话时不会切到其他项目', () => {
+    it('归档项目最后一个会话时不会切到其他项目', async () => {
       const projectA = useAgentStore.getState().createConversation({
         activate: false,
         runtime: {
@@ -523,7 +626,7 @@ describe('useAgentStore', () => {
         },
       })
 
-      useAgentStore.getState().archiveConversation(projectB)
+      await useAgentStore.getState().archiveConversation(projectB)
 
       const state = useAgentStore.getState()
       const fallback = state.conversations[state.activeConversationId]
@@ -532,11 +635,11 @@ describe('useAgentStore', () => {
       expect(fallback.archivedAt).toBeNull()
     })
 
-    it('恢复已归档会话后切为活跃会话', () => {
+    it('恢复已归档会话后切为活跃会话', async () => {
       const archivedId = useAgentStore.getState().createConversation()
-      useAgentStore.getState().archiveConversation(archivedId)
+      await useAgentStore.getState().archiveConversation(archivedId)
 
-      useAgentStore.getState().restoreArchivedConversation(archivedId)
+      await useAgentStore.getState().restoreArchivedConversation(archivedId)
 
       const state = useAgentStore.getState()
       expect(state.activeConversationId).toBe(archivedId)
@@ -556,12 +659,148 @@ describe('useAgentStore', () => {
     it('删除已归档历史会话时不切走当前活跃会话', async () => {
       const activeId = useAgentStore.getState().activeConversationId
       const archivedId = useAgentStore.getState().createConversation({ activate: false })
-      useAgentStore.getState().archiveConversation(archivedId)
+      await useAgentStore.getState().archiveConversation(archivedId)
 
       await useAgentStore.getState().deleteConversation(archivedId)
 
       expect(useAgentStore.getState().activeConversationId).toBe(activeId)
       expect(useAgentStore.getState().conversations[archivedId]).toBeUndefined()
+    })
+
+    it('删除写盘失败后恢复会话，并把失败传回列表', async () => {
+      const id = useAgentStore.getState().createConversation({ activate: false })
+      await useAgentStore.getState().archiveConversation(id)
+      const conversation = useAgentStore.getState().conversations[id]
+      const activeId = useAgentStore.getState().activeConversationId
+      const setSection = vi.fn().mockResolvedValue({ success: false, error: '磁盘已满' })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      await expect(useAgentStore.getState().deleteConversation(id)).rejects.toThrow('磁盘已满')
+      await flushPendingWorkspaceStateWrites()
+      expect(useAgentStore.getState().conversations[id]).toEqual(conversation)
+      expect(useAgentStore.getState().conversationOrder.filter((item) => item === id)).toHaveLength(
+        1,
+      )
+      expect(useAgentStore.getState().activeConversationId).toBe(activeId)
+    })
+
+    it.each(['运行中', '待确认'])('操作入口拒绝归档和删除%s的会话', async (reason) => {
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      if (reason === '运行中') agent.beginRun(id)
+      else
+        agent.addPendingConfirmation({
+          id: 'confirm',
+          conversationId: id,
+          toolName: 'edit',
+          summary: [],
+          riskLevel: 'write',
+        })
+      await expect(agent.archiveConversation(id)).rejects.toThrow(reason)
+      await expect(agent.deleteConversation(id)).rejects.toThrow(reason)
+      expect(useAgentStore.getState().conversations[id].archivedAt).toBeNull()
+    })
+
+    it.each(['delete', 'archive'] as const)(
+      '%s 写入失败时保留唯一会话、选中项和草稿',
+      async (action) => {
+        const agent = useAgentStore.getState()
+        const id = agent.activeConversationId
+        agent.setInput('未发送草稿', id)
+        const setSection = vi.fn().mockResolvedValue({ success: false, error: '磁盘已满' })
+        vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+        await expect(
+          action === 'delete' ? agent.deleteConversation(id) : agent.archiveConversation(id),
+        ).rejects.toThrow('磁盘已满')
+        expect(useAgentStore.getState()).toMatchObject({
+          conversationOrder: [id],
+          activeConversationId: id,
+          input: '未发送草稿',
+          conversations: { [id]: { archivedAt: null, input: '未发送草稿' } },
+        })
+      },
+    )
+
+    it('删除写盘期间新增图片会撤销删除，并在报错前恢复磁盘会话', async () => {
+      const agent = useAgentStore.getState()
+      const id = agent.createConversation()
+      agent.addUserMessage('原始记录', id)
+      let finish!: (value: { success: boolean }) => void
+      const setSection = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve
+            }),
+        )
+        .mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const deleting = agent.deleteConversation(id)
+      const image = {
+        id: 'draft-image',
+        name: 'draft.png',
+        mediaType: 'image/png' as const,
+        data: 'AA==',
+        size: 1,
+      }
+      agent.addPendingImages([image], id)
+      finish({ success: true })
+      await expect(deleting).rejects.toThrow('会话内容已更新')
+      expect(useAgentStore.getState().conversations[id].pendingImages).toEqual([image])
+      expect(
+        setSection.mock.calls.at(-1)?.[2].conversations[id].messages.at(-1).content[0].text,
+      ).toBe('原始记录')
+    })
+
+    it('删除失败不覆盖等待写盘期间切换的会话或新草稿', async () => {
+      const agent = useAgentStore.getState()
+      const first = agent.activeConversationId
+      const second = agent.createConversation({ input: '原草稿' })
+      let finish!: (result: { success: boolean; error?: string }) => void
+      const setSection = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve
+            }),
+        )
+        .mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const deleting = agent.deleteConversation(second)
+      agent.switchConversation(first)
+      agent.setInput('另一会话的新草稿', first)
+      finish({ success: false, error: '磁盘已满' })
+      await expect(deleting).rejects.toThrow('磁盘已满')
+      await flushPendingWorkspaceStateWrites()
+      expect(useAgentStore.getState()).toMatchObject({
+        activeConversationId: first,
+        input: '另一会话的新草稿',
+        conversations: { [second]: { input: '原草稿' } },
+      })
+    })
+
+    it('恢复写入失败时保留原归档时间及当前会话', async () => {
+      const agent = useAgentStore.getState()
+      const id = agent.createConversation()
+      await agent.archiveConversation(id)
+      const before = useAgentStore.getState()
+      const setSection = vi.fn().mockResolvedValue({ success: false, error: '磁盘已满' })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      await expect(agent.restoreArchivedConversation(id)).rejects.toThrow('磁盘已满')
+      expect(useAgentStore.getState().conversations[id]).toBe(before.conversations[id])
+      expect(useAgentStore.getState().activeConversationId).toBe(before.activeConversationId)
+    })
+
+    it('恢复期间拒绝删除，避免持久化跳过却报告删除成功', async () => {
+      const id = useAgentStore.getState().createConversation({ activate: false })
+      beginWorkspaceStateRestore()
+      try {
+        await expect(useAgentStore.getState().deleteConversation(id)).rejects.toThrow('正在恢复')
+        expect(useAgentStore.getState().conversations[id]).toBeDefined()
+      } finally {
+        endWorkspaceStateRestore()
+      }
     })
 
     it('挂载资源时按会话去重并支持移除', () => {
@@ -1297,16 +1536,15 @@ describe('useAgentStore', () => {
           settled = true
         })
 
-      expect(useAgentStore.getState().conversations[conversationId].archivedAt).not.toBeNull()
+      expect(useAgentStore.getState().conversations[conversationId].archivedAt).toBeNull()
       expect(setSection).toHaveBeenCalledTimes(1)
       expect(settled).toBe(false)
 
       completions[0]({ success: true })
-      await vi.waitFor(() => expect(setSection).toHaveBeenCalledTimes(2))
-      expect(settled).toBe(false)
-
-      completions[1]({ success: true })
       await archive
+      expect(useAgentStore.getState().conversations[conversationId].archivedAt).not.toBeNull()
+      completions[1]({ success: true })
+      await flushPendingWorkspaceStateWrites()
       expect(settled).toBe(true)
     })
   })

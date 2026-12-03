@@ -85,7 +85,9 @@ export class CredentialService {
         configured: Object.values(record.fields).some((value) => value.length > 0),
         fieldNames: Object.keys(record.fields).sort(),
         updatedAt: record.updatedAt,
-        consumers: consumersFor(id),
+        consumers: id.startsWith('browser-http-auth:')
+          ? ['浏览器 HTTP Basic 认证', record.fields.origin ?? '']
+          : consumersFor(id),
       }))
       .sort((left, right) => left.id.localeCompare(right.id))
   }
@@ -253,13 +255,17 @@ function cloneRecords(
 
 function consumersFor(id: string): string[] {
   if (id.startsWith('agent:')) return ['Agent']
+  if (id === 'git:github') return ['Git 备份', 'Owner 调研']
   if (id.startsWith('git:')) return ['Git 备份']
   if (id.startsWith('data-source:')) return ['数据源']
   if (id.startsWith('extension:webdav:')) return ['云同步']
   if (id.startsWith('extension:meshy:')) return ['Meshy']
   if (id.startsWith('extension:jimeng:')) return ['即梦图片生成']
   if (id.startsWith('extension:pexels:')) return ['宣发视频素材搜索']
+  if (id.startsWith('extension:deepseek-search:')) return ['联网搜索']
+  if (id.startsWith('extension:searxng:')) return ['科技日报']
   if (id.startsWith('mcp:')) return ['外部 MCP']
+  if (id.startsWith('remote-desktop:')) return ['远程桌面']
   if (id.startsWith('extension:')) return ['扩展']
   return []
 }

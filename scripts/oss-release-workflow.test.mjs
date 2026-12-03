@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, chmodSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
@@ -144,4 +145,29 @@ test('U0 failure injection stops manifest aggregation before public release', ()
   assert.ok(injectIndex > 0)
   assert.ok(injectIndex < manifestIndex)
   assert.ok(manifestIndex < publishIndex)
+})
+
+test('release runner routes both App and DMG ticket checks through the bounded adapter', () => {
+  const adapterIndex = workflow.indexOf('Enable bounded Apple ticket network retries')
+  assert.ok(adapterIndex > workflow.indexOf('  package:'))
+  assert.ok(adapterIndex < workflow.indexOf('Package signed and notarized application'))
+  assert.ok(adapterIndex < workflow.indexOf('Notarize and staple disk image'))
+  assert.ok(adapterIndex < workflow.indexOf('Verify signed artifacts'))
+  assert.match(workflow, /release-tools\/scripts\/release\/bin/)
+  assert.match(workflow, /chmod \+x "\$adapter_dir\/xcrun"/)
+  assert.match(workflow, /echo "\$adapter_dir" >> "\$GITHUB_PATH"/)
+  const shim = readFileSync(resolve('scripts/release/bin/xcrun'), 'utf8')
+  assert.match(shim, /exec node/)
+  assert.match(shim, /retry-xcrun\.mjs" "\$@"/)
+})
+
+test('release adapter is executable in Git and runner chmod does not change it', () => {
+  const adapter = 'scripts/release/bin/xcrun'
+  const indexed = execFileSync('git', ['ls-files', '--stage', '--', adapter], { encoding: 'utf8' })
+  assert.match(indexed, /^100755 /)
+  chmodSync(adapter, 0o755)
+  assert.equal(
+    execFileSync('git', ['diff', '--name-only', '--', adapter], { encoding: 'utf8' }),
+    '',
+  )
 })

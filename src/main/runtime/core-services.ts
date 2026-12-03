@@ -1,5 +1,18 @@
-import { app, shell, type Event } from 'electron'
+import {
+  applyNetworkRouting,
+  getProxyCoreService,
+  installProxyCoreService,
+} from '../network/network-routing'
+import { createProxyCoreService } from '../network/proxy-core-factory'
+import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
+import { app, dialog, shell, type Event } from 'electron'
 import { join, resolve } from 'node:path'
+import {
+  companySyncHooks,
+  countCompanyRows,
+  describeRecordConflict,
+} from '../company-sync/company-sync'
+import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { LocalIdentityService } from '../identity/local-identity-service'
 import { registerIdentityIpc } from '../identity/identity-ipc'
 import { FileService } from '../fs/file-service'
@@ -10,13 +23,14 @@ import { WebResourceService } from '../web-resources/web-resource-service'
 import { registerWebResourceIpc } from '../web-resources/web-resource-ipc'
 import { WebAffairService } from '../web-affairs/web-affair-service'
 import { registerWebAffairIpc } from '../web-affairs/web-affair-ipc'
+import { createWebServiceStartupFailure } from '../diagnostics/web-service-startup-error'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { ArticlePublishingService } from '../article-publishing/article-publishing-service'
 import { ImageResearchService } from '../image-research/image-research-service'
 import { registerArticlePublishingIpc } from '../article-publishing/article-publishing-ipc'
 import { registerWechatIPC } from '../ipc/wechat-ipc'
 import { SettingsService } from '../settings/settings-service'
-import { registerSettingsIpc } from '../settings/settings-ipc'
+import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
 import { CredentialService } from '../credentials/credential-service'
 import { registerCredentialsIpc } from '../credentials/credentials-ipc'
 import { PermissionManager } from '../mcp/permission'
@@ -39,11 +53,25 @@ import { bootstrapOptionalMainServices } from './optional-main-services'
 import { runShutdownStep } from './shutdown'
 import { registerDiagnosticsIpc } from '../ipc/diagnostics-ipc'
 import { UsageLedgerService } from '../usage/usage-ledger-service'
+import { testClaudeModelConnection } from '../agent/claude-model-connection-test'
 import { GitHubReleaseProvider } from '../update/github-release-provider'
 import { NoopUpdateProvider } from '../update/noop-update-provider'
 import { UpdateService } from '../update/update-service'
 import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
+import { AffairDirectoryService } from '../owner/affair-directory'
+import {
+  registerOwnerDirectories,
+  registerOwnerPreferences,
+  registerOwnerSources,
+} from '../owner/directory-ipc'
+import { OwnerPreferences, ownerRuntimeReason } from '../owner/owner-preferences'
+import { registerOwnerWeb } from '../owner/web-evidence'
+import { OWNER_WEB_EXTRA } from '../../shared/ipc/owner-web'
+import { OwnerSourceDirectories } from '../owner/source-directories'
+import { OwnerSourceFiles } from '../owner/source-files'
+import { registerOwnerReadme } from '../owner/read-public-readme'
+import { registerModelUsageIpc } from '../usage/model-usage-ipc'
 import { MacDmgVerifier } from '../update/mac-dmg-verifier'
 import { MacUpdateInstaller } from '../update/mac-update-installer'
 import { createUpdateInstallLifecycle } from '../update/update-install-lifecycle'
@@ -73,7 +101,24 @@ import { WorkbenchTabModel } from '../workbench/workbench-tab-model'
 import { registerWorkbenchTabModelIpc } from '../workbench/workbench-tab-model-ipc'
 import { BrowserBookmarkModel } from '../workbench/browser-bookmark-model'
 import { CompanyAccountsService } from '../company-accounts/company-accounts-service'
+import { GitExecutor } from '../git-backup/git-executor'
+import { remoteDiaryNames } from '../git/git-fast-forward'
+import { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import { registerCompanyAccountsIpc } from '../company-accounts/company-accounts-ipc'
+import { WebSearchService } from '../web-search/web-search-service'
+import { registerWebSearchIpc } from '../web-search/web-search-ipc'
+import { TechDailyService } from '../techdaily/techdaily-service'
+import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
+import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
+import { LongtermTaskService } from '../work-task/longterm-task-service'
+import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
+import { WorkTaskService } from '../work-task/work-task-service'
+import { WorkTaskAgentBinding } from '../work-task/work-task-agent-binding'
+import { SEARXNG_CREDENTIAL_ID } from '../../shared/techdaily/techdaily-types'
+import { defaultDiaryTimezone } from '../../shared/personal-diary-source'
+import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
+
+const TECHDAILY_FLOW_ID = 'techdaily'
 
 export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
   runtime.agentRuntimeStateStore ??= new AgentRuntimeStateStore(
@@ -128,6 +173,13 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     console.error('[CCLink Studio] Runtime 组件管理器初始化失败，工作台将继续降级启动:', error)
   }
 
+  installProxyCoreService(
+    createProxyCoreService(runtime.runtimeComponentManager, runtime.credentialService),
+  )
+  // 必须早于浏览器、Agent、Terminal 启动，保证它们第一次联网就走所选路线。
+  // 内置内核在后台启动：内核失败只影响 Studio 走代理的请求，不阻塞工作台。
+  await applyNetworkRouting(runtime.settingsService.getAll(), { waitForCore: false })
+
   runtime.workspaceStateService = new WorkspaceStateService()
   await runtime.workspaceStateService.loadState()
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
@@ -143,7 +195,26 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   }
   console.log('[CCLink Studio] 工作台状态服务已初始化')
 
-  runtime.scheduledTaskService = new ScheduledTaskService(runtime.workspaceStateService)
+  runtime.diaryChangeTracker = new DiaryChangeTracker(
+    join(app.getPath('userData'), 'diary-change-reports.json'),
+  )
+  const draftSyncRunner = new GitExecutor({ isolatedConfig: true, timeoutMs: 20_000 })
+  runtime.scheduledTaskService = new ScheduledTaskService(runtime.workspaceStateService, {
+    beforeDiaryDraft: async (root, folder) => {
+      const snapshot = await runtime.workspaceStateService!.getSnapshot(root)
+      const saved = snapshot.sections['personal-diary-sync'] as { remoteUrl?: string } | undefined
+      return remoteDiaryNames(draftSyncRunner, root, folder, saved?.remoteUrl)
+    },
+    // The editor module is created later with the window; look it up at call time.
+    editorSessionState: async (filePath) =>
+      runtime.editorModule
+        ? runtime.editorModule.querySessionState(filePath)
+        : { open: false, dirty: false, conflict: false },
+    getLocalOwnerKey: async () => {
+      const identity = await runtime.localIdentityService?.ensureIdentity()
+      return identity ? `local:${identity.localId}` : null
+    },
+  })
   await runtime.scheduledTaskService.load()
   console.log('[CCLink Studio] 定时任务定义与本机启用状态已初始化（尚未启动调度）')
 
@@ -156,6 +227,7 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   console.log('[CCLink Studio] 宣发视频工程服务已初始化')
 
   runtime.usageLedgerService = new UsageLedgerService()
+  void runtime.usageLedgerService.modelUsage.initialize().catch(() => undefined)
   runtime.videoGenerationService = new VideoGenerationService(
     runtime.mediaProjectService,
     runtime.mediaAssetService,
@@ -179,6 +251,9 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
 export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
   runtime.mediaProjectIpcUnsubscribe?.()
   runtime.mediaProjectIpcUnsubscribe = null
+  await runShutdownStep('ProxyCoreService', async () => {
+    await getProxyCoreService()?.stop()
+  })
   await runShutdownStep('ScheduledTaskService', () => runtime.scheduledTaskService?.flush())
   await runShutdownStep('MediaProjectService', () => runtime.mediaProjectService?.flush())
   await runShutdownStep('MediaAssetService', () => runtime.mediaAssetService?.flush())
@@ -228,6 +303,21 @@ export async function bootstrapMainProcessServices(
     runtime.trustedRendererGuard,
     runtime.settingsService,
     runtime.fileService,
+    () => runtime.companyWorkspaceService,
+    async (source) => {
+      const result = await runtime.scheduledTaskService?.inspect(source.workspacePath)
+      if (!result?.success) throw Error('原任务状态不可用，保持原关联')
+      if (
+        result.tasks.some(
+          (task) =>
+            source.taskIds.includes(task.definition.id) &&
+            (task.activation.enabled ||
+              ['queued', 'running'].includes(task.latestRun?.status ?? '')),
+        )
+      )
+        throw Error('原关联仍有启用或运行的任务，请先在原任务中暂停并核对输出位置')
+    },
+    () => runtime.diaryChangeTracker,
   )
   registerWorkbenchTabModelIpc(
     runtime.workbenchTabModel!,
@@ -237,6 +327,7 @@ export async function bootstrapMainProcessServices(
   runtime.rendererWorkspaceStateFlush = new RendererWorkspaceStateFlushCoordinator(
     runtime.mainWindow,
     runtime.trustedRendererGuard,
+    { isDev: runtime.isDev },
   )
   console.log('[CCLink Studio] 工作台状态 IPC 已注册')
 
@@ -259,12 +350,221 @@ export async function bootstrapMainProcessServices(
     console.error('[CCLink Studio] 公司账目能力初始化失败，其他本地能力继续启动:', error)
   }
 
+  try {
+    const readKey = (id: string): string | null => {
+      try {
+        return runtime.credentialService?.resolveCredential(id)?.apiKey?.trim() || null
+      } catch {
+        return null
+      }
+    }
+    runtime.webSearchService = new WebSearchService({
+      statePath: join(app.getPath('userData'), 'web-search', 'state.json'),
+      resolveAgentKey: () =>
+        runtime.settingsService?.getAll().provider === 'deepseek' ? readKey('agent:default') : null,
+      resolveOwnKey: () => readKey(WEB_SEARCH_OWN_CREDENTIAL_ID),
+    })
+    await runtime.webSearchService.load()
+    registerWebSearchIpc(() => runtime.webSearchService, runtime.trustedRendererGuard)
+    console.log('[CCLink Studio] 联网搜索 IPC 已注册')
+  } catch (error) {
+    runtime.webSearchService = null
+    console.error('[CCLink Studio] 联网搜索初始化失败，其他本地能力继续启动:', error)
+  }
+
+  try {
+    const credentials = (): NonNullable<typeof runtime.credentialService> => {
+      if (!runtime.credentialService) throw new Error('凭证存储不可用')
+      return runtime.credentialService
+    }
+    runtime.techDailyService = new TechDailyService({
+      dataDirectory: join(app.getPath('userData'), 'techdaily'),
+      personalRoot: () => {
+        try {
+          return runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath ?? null
+        } catch {
+          return null
+        }
+      },
+      deepSeek: {
+        search: (input, options) => {
+          if (!runtime.webSearchService) throw new Error('联网搜索当前不可用')
+          return runtime.webSearchService.search(input, options)
+        },
+        unavailableReason: () => {
+          const status = runtime.webSearchService?.getStatus()
+          if (!status) return '联网搜索当前不可用'
+          return status.state === 'ready' ? null : (status.reason ?? '联网搜索不可用')
+        },
+      },
+      credentials: {
+        resolve: (id) => {
+          try {
+            return runtime.credentialService?.resolveCredential(id) ?? null
+          } catch {
+            return null
+          }
+        },
+        set: async (id, fields) => {
+          await credentials().setCredential({ id, kind: 'basic', fields })
+        },
+        remove: async (id) => {
+          if (credentials().resolveCredential(id)) await credentials().removeCredential(id)
+        },
+      },
+      credentialId: SEARXNG_CREDENTIAL_ID,
+      // Text-only, no tools: the AI only reads candidate text and returns JSON.
+      ai: async (purpose, prompt, timeoutMs) => {
+        if (!runtime.agentBridge) throw new Error('本机 AI 未就绪')
+        return runtime.agentBridge.requestInternalText({ purpose, prompt, timeoutMs })
+      },
+      fetchPage: async (url) => {
+        if (!runtime.webSearchService) throw new Error('联网搜索当前不可用')
+        return (await runtime.webSearchService.fetchPage({ url }, { source: 'techdaily' })).content
+      },
+      timezone: async (root) =>
+        (await readWorkspaceSettings(root, 'diary')).settings.diary?.timezone ??
+        defaultDiaryTimezone,
+      onScheduleChanged: () => runtime.scheduledTaskService?.refreshBuiltInFlows(),
+      nextAuto: () => {
+        const plan = runtime.scheduledTaskService?.getBuiltInFlowPlan(TECHDAILY_FLOW_ID)
+        return plan ? { at: plan.dueAt, trigger: plan.trigger } : null
+      },
+    })
+    const techDaily = runtime.techDailyService
+    // ADR 0029: the scheduled task service decides when; TechDailyService decides whether.
+    runtime.scheduledTaskService?.registerBuiltInFlow({
+      id: TECHDAILY_FLOW_ID,
+      readSchedule: () => techDaily.readAutoSchedule(),
+      trigger: async (trigger) => {
+        const skipped = await techDaily.autoGenerate(trigger)
+        console.log(
+          `[CCLink Studio] 科技日报自动生成（${trigger}）：${skipped ? `跳过，${skipped}` : '已开始'}`,
+        )
+      },
+    })
+    // My Space bound after the scheduler started: plan (and catch up) without waiting 5 minutes.
+    runtime.workspaceStateService?.onFixedSpacesChanged(() => {
+      void runtime.scheduledTaskService?.refreshBuiltInFlows()
+    })
+    registerTechDailyIpc(() => runtime.techDailyService, runtime.trustedRendererGuard)
+    console.log('[CCLink Studio] 科技日报 IPC 已注册')
+  } catch (error) {
+    runtime.techDailyService = null
+    console.error('[CCLink Studio] 科技日报初始化失败，其他本地能力继续启动:', error)
+  }
+
   registerScheduledTaskIpc(
     runtime.scheduledTaskService!,
     runtime.trustedRendererGuard,
     runtime.mainWindow,
   )
   console.log('[CCLink Studio] 定时任务 IPC 已注册')
+  registerOwnerReadme(
+    runtime.trustedRendererGuard,
+    async (type) => {
+      const bridge = runtime.agentBridge
+      if (!bridge) return { ok: false, error: 'Agent 服务未就绪' }
+      try {
+        const order = type ? await ownerPreferences.runtimeOrder(type) : undefined
+        const selected = await bridge.selectAgentForNewSession(order)
+        const binding = selected.binding
+        const kind =
+          binding.kind === 'acp'
+            ? binding.implementationId === 'agy'
+              ? ('agy' as const)
+              : null
+            : binding.kind
+        if (!kind) return { ok: false, error: '不支持的 Agent：' + binding.kind }
+        console.info('[Owner] 新会话选用 Agent', { type, order, kind, reason: selected.reason })
+        return {
+          ok: true,
+          kind,
+          reason: type && order ? ownerRuntimeReason(type, order, kind) : selected.reason,
+        }
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      }
+    },
+    () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
+  )
+  const ownerRegistry = join(app.getPath('userData'), 'owner-directories')
+  const personalSpace = async () => {
+    const spaces = await runtime.workspaceStateService!.ensurePersonalSpace(
+      runtime.settingsService?.getAll().defaultWorkspacePath,
+      { createDefault: false },
+    )
+    if (!spaces.personal) throw Error('请先设置个人空间目录')
+    return spaces.personal.workspacePath
+  }
+  const pickDirectory = async (title: string, buttonLabel: string) => {
+    const window = runtime.mainWindow
+    const options = {
+      title,
+      buttonLabel,
+      properties: ['openDirectory' as const, 'createDirectory' as const],
+    }
+    const result =
+      window && !window.isDestroyed()
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options)
+    return result.canceled ? undefined : result.filePaths[0]
+  }
+  // Sources and preferences reference each other lazily: grants count for settings,
+  // registered directories as grant candidates.
+  let ownerSources: OwnerSourceDirectories | null = null
+  const ownerPreferences = new OwnerPreferences(
+    ownerRegistry,
+    personalSpace,
+    (purpose) =>
+      purpose === 'output'
+        ? pickDirectory('选择新事务的保存位置', '设为保存位置')
+        : pickDirectory('登记常用参考目录', '登记此目录'),
+    (dev, ino) => ownerSources?.grantedAffairs(dev, ino) ?? Promise.resolve(0),
+  )
+  const ownerAffairs = new AffairDirectoryService(ownerRegistry, personalSpace, () =>
+    ownerPreferences.affairParent(),
+  )
+  ownerSources = new OwnerSourceDirectories(
+    ownerRegistry,
+    ownerAffairs,
+    () => pickDirectory('选择本事务的只读参考目录', '选择此目录'),
+    (rootId) => ownerPreferences.reference(rootId),
+  )
+  registerOwnerDirectories(runtime.trustedRendererGuard, ownerAffairs)
+  const ownerFiles = new OwnerSourceFiles(ownerRegistry, ownerAffairs, ownerSources)
+  registerOwnerSources(runtime.trustedRendererGuard, ownerSources, ownerFiles, async (req) => {
+    const permissions = runtime.permissionManager
+    if (!permissions) return 'denied'
+    // Owner's prompt goes through the shared mechanism; the path comes from a note, so it is
+    // always asked, shown in full and never remembered as "always allow".
+    return permissions.requestDecision({
+      conversationId: req.conversationId,
+      toolName: 'owner_read_local_file',
+      params: { path: req.path },
+      riskLevel: 'read',
+      allowAlways: false,
+      reason: 'Owner 想读取一个不在本事务参考目录中的文件',
+    })
+  })
+  registerOwnerWeb(
+    runtime.trustedRendererGuard,
+    () => runtime.webSearchService,
+    async (req) => {
+      const permissions = runtime.permissionManager
+      if (!permissions) return 'denied'
+      return permissions.requestDecision({
+        conversationId: req.conversationId,
+        toolName: 'owner_web_more',
+        params: { used: req.used, limit: req.limit, extra: OWNER_WEB_EXTRA },
+        riskLevel: 'read',
+        allowAlways: false,
+        reason: '本事务的联网次数已用完，Owner 想追加 ' + OWNER_WEB_EXTRA + ' 次',
+      })
+    },
+  )
+  registerOwnerPreferences(runtime.trustedRendererGuard, ownerPreferences)
+  registerModelUsageIpc(runtime.usageLedgerService!.modelUsage, runtime.trustedRendererGuard)
 
   runtime.mediaProjectIpcUnsubscribe?.()
   runtime.mediaProjectIpcUnsubscribe = registerMediaProjectIpc(
@@ -297,11 +597,8 @@ export async function bootstrapMainProcessServices(
   registerMediaRenderIpc(runtime.mediaRenderService!, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 宣发视频本地渲染 IPC 已注册')
 
-  registerDiagnosticsIpc(runtime.trustedRendererGuard)
+  runtime.diagnosticsIpcCleanup = registerDiagnosticsIpc(runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 诊断日志 IPC 已注册')
-
-  registerCredentialsIpc(runtime.credentialService, runtime.trustedRendererGuard)
-  console.log('[CCLink Studio] 本地凭证 IPC 已注册')
 
   registerRuntimeComponentsIpc(runtime.runtimeComponentManager!, runtime.trustedRendererGuard, {
     beginManagedClaudeMutation: () => {
@@ -312,6 +609,17 @@ export async function bootstrapMainProcessServices(
     },
     isManagedClaudeSelected: () =>
       runtime.settingsService?.getRuntimeSettings().claudeRuntimeSource === 'managed',
+    activateManagedClaude: (version) =>
+      activateInstalledManagedClaude(
+        version,
+        runtime.settingsService!,
+        runtime.claudeRuntimeManager,
+        runtime.agentBridge,
+        async () => {
+          const { bootstrapAgentRuntime } = await import('./agent-runtime')
+          await bootstrapAgentRuntime(runtime)
+        },
+      ),
   })
   console.log('[CCLink Studio] Runtime 组件管理 IPC 已注册')
 
@@ -379,9 +687,49 @@ export async function bootstrapMainProcessServices(
 
   registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
+  // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
+  // the commit on completion, not the task files themselves.
+  const workTaskService = new WorkTaskService(runtime.fileService)
+  runtime.workTaskAgentBinding = new WorkTaskAgentBinding({
+    storePath: join(app.getPath('userData'), 'work-task-sessions.json'),
+    service: workTaskService,
+    files: runtime.fileService,
+  })
+  runtime.publishingTaskFollower = new PublishingTaskFollower({
+    service: workTaskService,
+    binding: runtime.workTaskAgentBinding,
+    getAffair: (affairId) => {
+      const snapshot = runtime.webAffairService?.getSnapshot()
+      return snapshot?.success
+        ? (snapshot.data.affairs.find((affair) => affair.id === affairId) ?? null)
+        : null
+    },
+  })
+  const longtermTaskService = new LongtermTaskService(
+    runtime.fileService,
+    () => runtime.scheduledTaskService ?? null,
+  )
+  longtermTaskService.start()
+  registerWorkTaskIpc({
+    longterm: longtermTaskService,
+    service: workTaskService,
+    fileService: runtime.fileService,
+    git: () => runtime.gitWorkspaceService ?? null,
+    binding: runtime.workTaskAgentBinding,
+    getMainWindow: () => runtime.mainWindow ?? null,
+    guard: runtime.trustedRendererGuard,
+  })
 
   try {
     runtime.gitWorkspaceService = new GitWorkspaceService(runtime.workspaceStateService!, {
+      decide: async (prompt) => {
+        if (!runtime.agentBridge) throw Error('AI 未就绪，请稍后继续同步')
+        return runtime.agentBridge.requestInternalText({
+          purpose: 'diary-sync',
+          prompt,
+          timeoutMs: 90000,
+        })
+      },
       resolveAuthentication: async (remoteUrl) => {
         try {
           const parsed = new URL(remoteUrl)
@@ -395,8 +743,59 @@ export async function bootstrapMainProcessServices(
           return null
         }
       },
+      companyPreview: async (root) => {
+        const { settings } = await readWorkspaceSettings(root)
+        if (settings.type !== 'company') return undefined
+        const ledger = join(root, '.cclink-studio', 'company-accounts')
+        return countCompanyRows({
+          company: {
+            path: join(root, '.cclink-studio', 'company-workspace', 'company.sqlite'),
+            create: async () => {},
+          },
+          accounts: {
+            path: join(ledger, 'accounts.sqlite'),
+            documents: '',
+            create: async () => {},
+          },
+        })
+      },
+      projectHooks: async (root) => {
+        const { settings } = await readWorkspaceSettings(root)
+        if (settings.type !== 'company') return undefined
+        const workspaceId = await runtime.workspaceStateService?.getLocalProjectId(root)
+        if (!workspaceId) return undefined
+        const target = { workspacePath: root, workspaceId }
+        const ledger = join(root, '.cclink-studio', 'company-accounts')
+        const hooks = companySyncHooks(root, {
+          company: {
+            path: join(root, '.cclink-studio', 'company-workspace', 'company.sqlite'),
+            create: async () => {
+              if (!runtime.companyWorkspaceService) throw Error('公司服务未就绪')
+              await runtime.companyWorkspaceService.ensureDatabaseForSync(target)
+            },
+          },
+          accounts: {
+            path: join(ledger, 'accounts.sqlite'),
+            documents: join(ledger, 'documents'),
+            create: async () => {
+              if (!runtime.companyAccountsService) throw Error('公司账目服务未就绪')
+              runtime.companyAccountsService.initializeForWorkspace(root)
+            },
+          },
+          changed: () => void runtime.companyWorkspaceService?.notifySynced(target).catch(() => {}),
+        })
+        return { ...hooks, describeRecordConflict }
+      },
+      backupRemote: async (root) => {
+        const status = await runtime.gitBackupService?.getProjectStatus(root)
+        return status?.bound && !status.error ? status.remoteUrl : null
+      },
+      assertPrivateRepository: async (remoteUrl) => {
+        if (!runtime.gitBackupService) throw Error('GitHub 账号服务未就绪')
+        return runtime.gitBackupService.assertPrivateRepository(remoteUrl)
+      },
     })
-    registerGitIpc(runtime.gitWorkspaceService, runtime.trustedRendererGuard)
+    registerGitIpc(runtime.gitWorkspaceService, runtime.trustedRendererGuard, runtime.fileService)
     console.log('[CCLink Studio] Git 工作空间状态服务已初始化')
   } catch (error) {
     runtime.gitWorkspaceService = null
@@ -421,12 +820,17 @@ export async function bootstrapMainProcessServices(
   registerProjectOpsIpc(runtime.projectOpsService, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 项目运营 IPC 已注册')
 
+  runtime.webServiceStartupFailures = {}
   try {
     runtime.webResourceService = new WebResourceService()
     await runtime.webResourceService.load()
     console.log('[CCLink Studio] 网站与账号服务已初始化')
   } catch (error) {
     runtime.webResourceService = null
+    runtime.webServiceStartupFailures['web-resources'] = createWebServiceStartupFailure(
+      'web-resources',
+      error,
+    )
     console.error('[CCLink Studio] 网站与账号服务初始化失败，其他本地能力继续启动:', error)
   }
   registerWebResourceIpc(
@@ -435,6 +839,7 @@ export async function bootstrapMainProcessServices(
     () => runtime.workspaceStateService,
     runtime.trustedRendererGuard,
     () => runtime.browserManager,
+    () => runtime.webServiceStartupFailures['web-resources'],
   )
   console.log('[CCLink Studio] 网站与账号 IPC 已注册')
 
@@ -447,6 +852,8 @@ export async function bootstrapMainProcessServices(
       undefined,
       undefined,
       (affairId, revision) => {
+        // 文章发布短工作只跟随网页事务的真实执行事实（ADR 0035）。
+        void runtime.publishingTaskFollower?.affairChanged(affairId)
         if (!runtime.mainWindow?.isDestroyed()) {
           runtime.mainWindow?.webContents.send(webAffairsIpcEvents.changed, {
             affairId,
@@ -464,6 +871,10 @@ export async function bootstrapMainProcessServices(
     console.log('[CCLink Studio] 事务服务已初始化')
   } catch (error) {
     runtime.webAffairService = null
+    runtime.webServiceStartupFailures['web-affairs'] = createWebServiceStartupFailure(
+      'web-affairs',
+      error,
+    )
     console.error('[CCLink Studio] 事务服务初始化失败，其他本地能力继续启动:', error)
   }
   registerWebAffairIpc(
@@ -472,6 +883,7 @@ export async function bootstrapMainProcessServices(
     () => runtime.browserTaskRuntime,
     () => runtime.workspaceStateService,
     () => runtime.imageResearchService,
+    () => runtime.webServiceStartupFailures['web-affairs'],
   )
   console.log('[CCLink Studio] 事务 IPC 已注册')
 
@@ -539,7 +951,7 @@ export async function bootstrapMainProcessServices(
     },
   })
 
-  registerSettingsIpc(
+  const mutateAgentCredentials = registerSettingsIpc(
     runtime.settingsService,
     runtime.trustedRendererGuard,
     runtime.permissionManager,
@@ -551,12 +963,24 @@ export async function bootstrapMainProcessServices(
       await bootstrapAgentRuntime(runtime)
     },
     (level) => applyWindowZoomLevel(runtime, level),
-    undefined,
+    (input) =>
+      testClaudeModelConnection({
+        ...input,
+        createUsageObserver: runtime.usageLedgerService?.startModelRun,
+      }),
     async (track) => {
       await runtime.updateService?.setTrack(track)
     },
+    (settings) => applyNetworkRouting(settings),
   )
+  registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')
+  registerCredentialsIpc(
+    runtime.credentialService,
+    runtime.trustedRendererGuard,
+    mutateAgentCredentials,
+  )
+  console.log('[CCLink Studio] 本地凭证 IPC 已注册')
 
   const architecture = process.arch === 'arm64' ? 'arm64' : null
   const provider =
@@ -630,6 +1054,8 @@ export async function bootstrapMainProcessServices(
 export async function shutdownMainProcessServices(
   runtime: CclinkStudioRuntimeState,
 ): Promise<void> {
+  await runShutdownStep('CodexDiagnostics', () => runtime.diagnosticsIpcCleanup?.())
+  runtime.diagnosticsIpcCleanup = null
   await runShutdownStep('RendererWorkspaceStateFlush', async () => {
     const outcome = await runtime.rendererWorkspaceStateFlush?.requestFlush()
     if (outcome) console.log(`[WorkspaceStateService] renderer 退出快照: ${outcome}`)
@@ -674,6 +1100,7 @@ export async function shutdownMainProcessServices(
   runtime.projectOpsService = null
   runtime.webResourceService = null
   runtime.webAffairService = null
+  runtime.webServiceStartupFailures = {}
   runtime.articlePublishingService = null
   runtime.imageResearchService = null
   runtime.permissionManager = null
@@ -684,6 +1111,9 @@ export async function shutdownMainProcessServices(
   runtime.hardwareService = null
   runtime.dataSourceService = null
   runtime.companyAccountsService = null
+  runtime.webSearchService = null
+  runtime.techDailyService?.close()
+  runtime.techDailyService = null
   runtime.meshyService = null
   runtime.imageGenerationService = null
   runtime.markdownIllustrationService = null

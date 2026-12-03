@@ -51,6 +51,36 @@ afterEach(() => {
 })
 
 describe('openRequestedBrowserTab', () => {
+  it('opens an ordinary Tab without a login draft when the Agent requires one', async () => {
+    useTabStore.setState({
+      tabs: [
+        {
+          id: 'login-draft',
+          type: 'browser',
+          title: '嘉立创',
+          icon: 'B',
+          workspaceRef,
+          browserProfile: 'web-draft-a',
+          webResourceDraftRef: { draftId: 'draft-a' },
+        },
+      ],
+      activeTabId: 'login-draft',
+    })
+
+    await openRequestedBrowserTab({
+      initialUrl: 'about:blank',
+      workspaceKey: '/workspace/a',
+      ordinaryOnly: true,
+    })
+
+    const state = useTabStore.getState()
+    const opened = state.tabs.find((tab) => tab.id === state.activeTabId)
+    expect(opened?.id).not.toBe('login-draft')
+    expect(opened).toMatchObject({ type: 'browser', browserProfile: null })
+    expect(opened?.webResourceDraftRef).toBeUndefined()
+    expect(window.cclinkStudio.webResources.beginDraft).not.toHaveBeenCalled()
+  })
+
   it.each(['publishing-control', 'account-home'])(
     'restores the bound account Tab even while %s is active',
     async (activeTabId) => {

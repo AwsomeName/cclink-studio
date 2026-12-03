@@ -1,3 +1,10 @@
+import { useBrowserStore } from '../../../stores/browser-store'
+import { useCommandStore } from '../../../stores/command-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useEditorStore } from '../../../stores/editor-store'
+import { contentPresentation } from '../../../utils/content-presentation'
+import { runEditorSaveGuard } from '../../editor-save-guard'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useFsStore } from '../../../stores/fs-store'
@@ -10,6 +17,12 @@ import {
   isHtmlFilePath,
 } from '../../../utils/html-files'
 import type { CommandContext } from '../context-target'
+import {
+  desktopIdentity,
+  identityColorFor,
+  nextIdentityColor,
+  normalizeTabShortName,
+} from '../../tab-identity/tab-identity'
 import type { MenuContribution } from '../menu-contribution-registry'
 
 function tabIdFromContext(context?: CommandContext): string | null {
@@ -43,6 +56,23 @@ export async function renameWorkbenchTab(
   return true
 }
 
+function desktopTabFromContext(context?: CommandContext) {
+  const tabId = tabIdFromContext(context)
+  const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
+  return tab?.type === 'remote-desktop' ? tab : null
+}
+
+function currentDesktopIdentity(context?: CommandContext) {
+  const tab = desktopTabFromContext(context)
+  if (!tab) return null
+  return desktopIdentity({
+    tabId: tab.id,
+    title: tab.title,
+    target: tab.desktopTarget,
+    override: tab.desktopIdentity,
+  })
+}
+
 function renameTabLabel(context?: CommandContext): string {
   const tabId = tabIdFromContext(context)
   const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
@@ -53,6 +83,76 @@ function renameTabLabel(context?: CommandContext): string {
 
 export function createTabContextCommands(): Command[] {
   return [
+    ...(['markdown', 'source', 'html'] as const).map(
+      (mode): Command => ({
+        id: `workbench.openAs.${mode}`,
+        label: { markdown: '以 Markdown 正文打开', source: '以源码打开', html: '用浏览器预览' }[
+          mode
+        ],
+        category: '打开方式',
+        enabled: (context) => {
+          const tab = useTabStore
+            .getState()
+            .tabs.find(
+              (item) =>
+                item.id === (tabIdFromContext(context) ?? useTabStore.getState().activeTabId),
+            )
+          return Boolean(
+            tab?.filePath && contentPresentation(tab)?.options.some((option) => option.id === mode),
+          )
+        },
+        action: async (context) => {
+          const tab = useTabStore
+            .getState()
+            .tabs.find(
+              (item) =>
+                item.id === (tabIdFromContext(context) ?? useTabStore.getState().activeTabId),
+            )
+          if (
+            !tab?.filePath ||
+            !contentPresentation(tab)?.options.some((option) => option.id === mode)
+          )
+            throw new Error('当前内容不支持此打开方式')
+          // Inspect the live rich document before unmounting; retain the same EditorStore buffer.
+          if (tab.type === 'editor') await runEditorSaveGuard(tab.filePath)
+          const stillCurrent = (): boolean =>
+            useTabStore.getState().tabs.some((item) => item.id === tab.id) &&
+            (!tab.workspaceRef ||
+              workspaceRefKey(tab.workspaceRef) ===
+                workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef))
+          if (!stillCurrent()) throw new Error('文件所属项目已切换')
+          if (isHtmlFilePath(tab.filePath)) {
+            if (mode === 'html' && useEditorStore.getState().files[tab.filePath]?.dirty) {
+              const result = await useEditorStore.getState().saveFile(tab.filePath)
+              if (result !== 'saved' || useEditorStore.getState().files[tab.filePath]?.dirty)
+                throw new Error('请先处理未保存内容或文件冲突，再预览网页')
+            }
+            if (!stillCurrent()) throw new Error('文件所属项目已切换')
+            const preview =
+              mode === 'html'
+                ? useTabStore
+                    .getState()
+                    .tabs.find(
+                      (item) =>
+                        item.type === 'browser' &&
+                        item.filePath === tab.filePath &&
+                        item.workspaceRef &&
+                        tab.workspaceRef &&
+                        workspaceRefKey(item.workspaceRef) === workspaceRefKey(tab.workspaceRef),
+                    )
+                : undefined
+            useTabStore.getState().openTab({
+              ...(mode === 'html'
+                ? buildHtmlBrowserTabDraft(tab.filePath, tab.title)
+                : buildHtmlTextTabDraft(tab.filePath, tab.title)),
+              workspaceRef: tab.workspaceRef,
+            })
+            if (preview && useBrowserStore.getState().tabs[preview.id])
+              await window.cclinkStudio.browser.reload(preview.id)
+          } else if (mode !== 'html') useTabStore.getState().setEditorPresentation(tab.id, mode)
+        },
+      }),
+    ),
     {
       id: 'workbench.toggleTabPinned',
       label: '固定标签',
@@ -65,7 +165,9 @@ export function createTabContextCommands(): Command[] {
       },
       enabled: (context) => {
         const tabId = tabIdFromContext(context) ?? useTabStore.getState().activeTabId
-        return useTabStore.getState().tabs.some((tab) => tab.id === tabId)
+        return useTabStore
+          .getState()
+          .tabs.some((tab) => tab.id === tabId && tab.type !== 'workspace-home')
       },
       action: (context) => {
         const state = useTabStore.getState()
@@ -96,6 +198,52 @@ export function createTabContextCommands(): Command[] {
       },
     },
     {
+      id: 'workbench.setDesktopShortName',
+      label: '改简称',
+      contextOnly: true,
+      category: 'Tab',
+      risk: 'local-write',
+      visible: (context) => Boolean(desktopTabFromContext(context)),
+      action: (context) => {
+        const tab = desktopTabFromContext(context)
+        if (!tab) throw new Error('远程桌面标签已不存在')
+        const shortName = normalizeTabShortName(context?.inputValue ?? '')
+        if (!shortName) throw new Error('简称不能为空')
+        useTabStore.getState().setDesktopIdentity(tab.id, { ...tab.desktopIdentity, shortName })
+      },
+    },
+    {
+      id: 'workbench.cycleDesktopColor',
+      label: '换一个颜色',
+      contextOnly: true,
+      category: 'Tab',
+      risk: 'local-write',
+      visible: (context) => Boolean(desktopTabFromContext(context)),
+      action: (context) => {
+        const tab = desktopTabFromContext(context)
+        if (!tab) throw new Error('远程桌面标签已不存在')
+        const current =
+          currentDesktopIdentity(context)?.color ??
+          identityColorFor(tab.desktopTarget?.deviceId ?? tab.desktopTarget?.host ?? tab.id)
+        useTabStore
+          .getState()
+          .setDesktopIdentity(tab.id, { ...tab.desktopIdentity, color: nextIdentityColor(current) })
+      },
+    },
+    {
+      id: 'workbench.resetDesktopIdentity',
+      label: '恢复默认简称和颜色',
+      contextOnly: true,
+      category: 'Tab',
+      risk: 'local-write',
+      visible: (context) => Boolean(desktopTabFromContext(context)?.desktopIdentity),
+      action: (context) => {
+        const tab = desktopTabFromContext(context)
+        if (!tab) throw new Error('远程桌面标签已不存在')
+        useTabStore.getState().setDesktopIdentity(tab.id, null)
+      },
+    },
+    {
       id: 'workbench.openHtmlAlternative',
       label: '切换 HTML 打开方式',
       contextOnly: true,
@@ -110,17 +258,18 @@ export function createTabContextCommands(): Command[] {
         const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
         return Boolean(tab && isHtmlFilePath(tab.filePath))
       },
-      action: (context) => {
-        const tabId = tabIdFromContext(context)
-        const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-        if (!tab?.filePath) throw new Error('HTML 标签页已不存在')
-        useTabStore
+      action: async (context) => {
+        const tab = useTabStore
           .getState()
-          .openTab(
-            tab.type === 'browser'
-              ? buildHtmlTextTabDraft(tab.filePath, tab.title)
-              : buildHtmlBrowserTabDraft(tab.filePath, tab.title),
+          .tabs.find((item) => item.id === tabIdFromContext(context))
+        if (!tab?.filePath) throw new Error('HTML 标签页已不存在')
+        const result = await useCommandStore
+          .getState()
+          .executeCommand(
+            `workbench.openAs.${tab.type === 'browser' ? 'source' : 'html'}`,
+            context ?? { source: 'palette' },
           )
+        if (!result.ok) throw new Error(result.message ?? '打开方式切换失败')
       },
     },
     {
@@ -150,6 +299,13 @@ export function createTabContextCommands(): Command[] {
       label: '关闭其他 Tab',
       contextOnly: true,
       category: 'Tab',
+      contextLabel: (context) => {
+        const tabId = tabIdFromContext(context)
+        const count = useTabStore
+          .getState()
+          .tabs.filter((tab) => tab.id !== tabId && !tab.pinned).length
+        return count > 0 ? `关闭其他 Tab（${count} 个）` : '关闭其他 Tab'
+      },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
         const tabs = useTabStore.getState().tabs
@@ -178,6 +334,13 @@ export function createTabContextCommands(): Command[] {
       label: '关闭右侧 Tab',
       contextOnly: true,
       category: 'Tab',
+      contextLabel: (context) => {
+        const tabId = tabIdFromContext(context)
+        const tabs = useTabStore.getState().tabs
+        const index = tabs.findIndex((tab) => tab.id === tabId)
+        const count = index < 0 ? 0 : tabs.slice(index + 1).filter((tab) => !tab.pinned).length
+        return count > 0 ? `关闭右侧 Tab（${count} 个）` : '关闭右侧 Tab'
+      },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
         const tabs = useTabStore.getState().tabs
@@ -198,6 +361,7 @@ export function createTabContextCommands(): Command[] {
             .filter((tab) => !tab.pinned)
             .map((tab) => tab.id)
             .reverse(),
+          'close-right',
         )
       },
     },
@@ -205,6 +369,36 @@ export function createTabContextCommands(): Command[] {
 }
 
 export const tabMenuContributions: MenuContribution[] = [
+  // Compatibility owner for the legacy command; the unified open-as entries supersede its menu.
+  {
+    id: 'tab.html-alternative',
+    targetKinds: ['tab'],
+    group: '30-open',
+    order: 10,
+    commandId: 'workbench.openHtmlAlternative',
+    when: () => false,
+  },
+  ...(['markdown', 'source', 'html'] as const).map(
+    (mode): MenuContribution => ({
+      id: `tab.open-as-${mode}`,
+      targetKinds: ['tab'],
+      group: '30-open',
+      order: 11,
+      commandId: `workbench.openAs.${mode}`,
+      when: (context) => {
+        const tab = useTabStore
+          .getState()
+          .tabs.find((item) => item.id === tabIdFromContext(context))
+        const view = tab && contentPresentation(tab)
+        return Boolean(
+          view &&
+          view.options.length > 1 &&
+          view.selected !== mode &&
+          view.options.some((option) => option.id === mode),
+        )
+      },
+    }),
+  ),
   {
     id: 'tab.pin',
     targetKinds: ['tab'],
@@ -229,12 +423,35 @@ export const tabMenuContributions: MenuContribution[] = [
     },
   },
   {
-    id: 'tab.html-alternative',
+    id: 'tab.desktop-short-name',
     targetKinds: ['tab'],
-    group: '30-open',
-    order: 10,
-    commandId: 'workbench.openHtmlAlternative',
-    icon: '</>',
+    group: '20-edit',
+    order: 30,
+    commandId: 'workbench.setDesktopShortName',
+    icon: '✎',
+    when: (context) => Boolean(desktopTabFromContext(context)),
+    inlineInput: {
+      ariaLabel: '远程桌面简称（最多 2 个字）',
+      initialValue: (context) => currentDesktopIdentity(context)?.text ?? '',
+    },
+  },
+  {
+    id: 'tab.desktop-color',
+    targetKinds: ['tab'],
+    group: '20-edit',
+    order: 31,
+    commandId: 'workbench.cycleDesktopColor',
+    icon: '◐',
+    when: (context) => Boolean(desktopTabFromContext(context)),
+  },
+  {
+    id: 'tab.desktop-identity-reset',
+    targetKinds: ['tab'],
+    group: '20-edit',
+    order: 32,
+    commandId: 'workbench.resetDesktopIdentity',
+    icon: '↺',
+    when: (context) => Boolean(desktopTabFromContext(context)?.desktopIdentity),
   },
   {
     id: 'tab.duplicate',
@@ -297,5 +514,13 @@ export const tabMenuContributions: MenuContribution[] = [
     order: 30,
     commandId: 'workbench.closeTabsToRight',
     icon: '→',
+  },
+  {
+    id: 'tab.reopen-closed',
+    targetKinds: ['tab'],
+    group: '95-recover',
+    order: 10,
+    commandId: 'workbench.reopenClosedTab',
+    icon: '↺',
   },
 ]

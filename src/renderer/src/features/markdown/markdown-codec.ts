@@ -1,5 +1,8 @@
 import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
+import { replaceMarkdownSizedImages } from '@shared/markdown-sized-image'
+import { protectMarkdownHtml } from './markdown-html-blocks'
 import MarkdownIt from 'markdown-it'
+import { withoutTableCellBreaks } from './markdown-table-breaks'
 import { marked } from 'marked'
 
 export type MarkdownBlockKind =
@@ -59,8 +62,10 @@ export type MarkdownCriticalStructureName =
   | 'orderedStarts'
   | 'taskItems'
   | 'images'
+  | 'imageWidths'
   | 'links'
   | 'mathExpressions'
+  | 'inlineMarks'
   | 'textContent'
 
 export interface MarkdownRoundTripDifference {
@@ -94,7 +99,7 @@ const TABLE_DELIMITER = /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/
 const BLOCKQUOTE = /^ {0,3}>/
 const BLOCK_HTML = /^\s*<(?:!--|\/?[A-Za-z][A-Za-z0-9:-]*(?:\s|>|\/))/
 const AUTOLINK_START = /^\s*<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^ <>\n]*>/
-const RAW_HTML = /(?<!\\)(?:<!--[\s\S]*?-->|<\/?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*?)?\s*\/?>)/m
+const RAW_HTML = /(?<!\\)(?:<!--[\s\S]*?-->|<(\/?[A-Za-z][A-Za-z0-9:-]*)(?:\s[^<>]*?)?\s*\/?>)/m
 const MDX_IMPORT_EXPORT = /^\s*(?:import|export)\s+.+(?:from\s+)?['"][^'"]+['"]/m
 const MDX_COMPONENT = /^\s*<[A-Z][A-Za-z0-9.]*(?:\s|\/?>)/m
 const FOOTNOTE = /^\s*\[\^[^\]]+\]:/m
@@ -104,6 +109,17 @@ const markdownStructureParser = new MarkdownIt({
   linkify: true,
   typographer: false,
 })
+
+/**
+ * Tiptap joins the blocks of one table cell (text, an image, more text) with U+001F when it writes
+ * the row, and nothing reads that character back: it lands on disk as an invisible letter and the
+ * next load puts the image block inside a paragraph, which breaks every later edit of that cell.
+ * Markdown table cells are one line, so the separator is a space, on the way out and when reading
+ * a file an earlier version already wrote that way.
+ */
+export function replaceTableCellLineSeparators(source: string): string {
+  return source.includes('\u001f') ? source.replace(/\u001f/g, ' ') : source
+}
 
 export function normalizeMarkdownSource(source: string): string {
   return source.replace(/\r\n?/g, '\n')
@@ -203,7 +219,11 @@ export function analyzeMarkdown(source: string, serialized?: string): MarkdownAn
   const normalized = normalizeMarkdownSource(stripCclinkMarkdownMetadata(source))
   const blocks = scanMarkdownBlocks(normalized)
   const diagnostics: MarkdownDiagnostic[] = []
-  const proseSource = maskInlineCode(maskFencedBlocks(normalized, blocks))
+  // The strict `<img src alt width>` form is a supported image, not raw HTML. Only the syntax
+  // checks see it rewritten; the round-trip comparison below keeps the widths.
+  const proseSource = replaceMarkdownSizedImages(
+    maskInlineCode(maskFencedBlocks(normalized, blocks)),
+  ).source
 
   const frontmatter = blocks.find((block) => block.kind === 'frontmatter')
   if (frontmatter) {
@@ -215,13 +235,18 @@ export function analyzeMarkdown(source: string, serialized?: string): MarkdownAn
       endLine: frontmatter.endLine,
     })
   }
-  const htmlMatch = RAW_HTML.exec(proseSource)
+  const htmlMatch = RAW_HTML.exec(withoutTableCellBreaks(proseSource))
   if (htmlMatch) {
     const htmlLine = proseSource.slice(0, htmlMatch.index).split('\n').length
+    // Only report the tag name. Attributes and comment bodies can contain private diary text.
+    const tag = htmlMatch[1]
+    const syntax = tag
+      ? `HTML 标签 <${tag.length > 64 ? tag.slice(0, 64) + '…' : tag}>`
+      : 'HTML 注释'
     diagnostics.push({
       code: 'unsupported-html',
       severity: 'error',
-      message: '当前版本不支持编辑包含原始 HTML 的 Markdown 文件。',
+      message: `正文第 ${htmlLine} 行含有${syntax}，富文本编辑器暂不支持此语法。`,
       startLine: htmlLine,
       endLine: htmlLine + htmlMatch[0].split('\n').length - 1,
     })
@@ -277,6 +302,21 @@ export function analyzeMarkdown(source: string, serialized?: string): MarkdownAn
   return { blocks, diagnostics, safeToEdit, safeToSave: safeToEdit }
 }
 
+/** The full editor can isolate HTML-bearing blocks before giving Markdown to Tiptap. */
+export function analyzeEditableMarkdown(source: string, serialized?: string): MarkdownAnalysis {
+  if (!source.includes('<') && !serialized?.includes('<'))
+    return analyzeMarkdown(source, serialized)
+  const literal = protectMarkdownHtml(source, serialized)
+  const original = analyzeMarkdown(source, serialized)
+  if (!literal.blocks.length) return original
+  // Other unsupported syntax keeps its original protection and source line numbers.
+  if (original.diagnostics.some((d) => d.severity === 'error' && d.code !== 'unsupported-html')) {
+    return original
+  }
+  const checked = analyzeMarkdown(literal.source, literal.reference)
+  return { ...checked, blocks: original.blocks }
+}
+
 function maskFencedBlocks(source: string, blocks: MarkdownSourceBlock[]): string {
   const lines = source.split('\n')
   for (const block of blocks) {
@@ -318,13 +358,18 @@ interface MarkdownCriticalStructureSignature {
   orderedStarts: number[]
   taskItems: string[]
   images: Array<{ source: string; alt: string; title: string }>
+  imageWidths: number[]
   links: Array<{ destination: string; title: string }>
   mathExpressions: Array<{ display: boolean; content: string }>
+  inlineMarks: string[]
   textContent: string[]
 }
 
 function criticalStructureSignature(source: string): MarkdownCriticalStructureSignature {
-  const normalized = normalizeMarkdownSource(stripCclinkMarkdownMetadata(source))
+  const sized = replaceMarkdownSizedImages(
+    replaceTableCellLineSeparators(normalizeMarkdownSource(stripCclinkMarkdownMetadata(source))),
+  )
+  const normalized = sized.source
   const tokens = markdownStructureParser.parse(normalized, {})
   const lines = normalized.split('\n')
   const headings: number[] = []
@@ -337,6 +382,7 @@ function criticalStructureSignature(source: string): MarkdownCriticalStructureSi
   const images: Array<{ source: string; alt: string; title: string }> = []
   const links = extractMarkdownLinks(normalized)
   const textContent: string[] = []
+  const inlineMarks: string[] = []
   let activeTableRows: number | null = null
   let activeTableAlignments: string[] | null = null
   let blockquotes = 0
@@ -400,6 +446,7 @@ function criticalStructureSignature(source: string): MarkdownCriticalStructureSi
       // an otherwise lossless document read-only, while whitespace inside real
       // content remains part of the critical signature.
       if (visibleText.trim().length > 0) textContent.push(visibleText)
+      inlineMarks.push(...markdownInlineMarks(token.children ?? []))
     }
 
     for (const child of token.children ?? []) {
@@ -427,10 +474,12 @@ function criticalStructureSignature(source: string): MarkdownCriticalStructureSi
       .map(markdownTaskItemState)
       .filter((value): value is string => value !== undefined),
     images,
+    imageWidths: sized.widths,
     links,
     mathExpressions: extractMathExpressions(
       maskInlineCode(maskFencedBlocks(normalized, scanMarkdownBlocks(normalized))),
     ),
+    inlineMarks,
     textContent,
   }
 }
@@ -468,6 +517,46 @@ function markdownInlineText(tokens: Array<{ type: string; content: string }>): s
       return ''
     })
     .join('')
+}
+
+const INLINE_MARKS: Record<string, string> = {
+  strong_open: 'strong',
+  strong_close: 'strong',
+  em_open: 'em',
+  em_close: 'em',
+  s_open: 'strike',
+  s_close: 'strike',
+}
+
+/**
+ * Bold, italic, strikethrough and inline code with the text each one covers, nesting included
+ * (`strong>em:x`). Equivalent spellings (`**x**` / `__x__`) give the same entry; losing or moving
+ * a mark does not. Runs of text under the same marks are merged so tokenizer splits do not count.
+ */
+function markdownInlineMarks(tokens: Array<{ type: string; content: string }>): string[] {
+  const runs: Array<[string, string]> = []
+  const stack: string[] = []
+  for (const token of tokens) {
+    const mark = INLINE_MARKS[token.type]
+    if (mark && token.type.endsWith('_open')) stack.push(mark)
+    else if (mark) {
+      const index = stack.lastIndexOf(mark)
+      if (index >= 0) stack.splice(index, 1)
+    } else if (token.type === 'code_inline') {
+      runs.push(['code', token.content])
+    } else if (stack.length > 0) {
+      const text = token.type === 'text' ? token.content : token.type.endsWith('break') ? ' ' : ''
+      if (!text) continue
+      const key = stack.join('>')
+      const last = runs.at(-1)
+      if (last && last[0] === key) last[1] += text
+      else runs.push([key, text])
+    }
+  }
+  return runs
+    .map(([key, text]) => [key, text.replace(/\s+/g, ' ').trim()] as const)
+    .filter(([, text]) => text.length > 0)
+    .map(([key, text]) => `${key}:${text}`)
 }
 
 function stripTaskMarkerFromInlineText(value: string): string {
@@ -523,8 +612,10 @@ export function inspectMarkdownRoundTrip(
     orderedStarts: '有序列表起始序号',
     taskItems: '任务列表',
     images: '图片',
+    imageWidths: '图片宽度',
     links: '链接',
     mathExpressions: '数学公式',
+    inlineMarks: '行内格式',
     textContent: '正文内容',
   }
   const keys = Object.keys(labels) as MarkdownCriticalStructureName[]
@@ -617,7 +708,9 @@ const MATH_MARKDOWN_PUNCTUATION = new Set([...`!"#%&'()*+,-./:;<=>?@[]^_\`{|}~`]
 export function prepareMarkdownEditorInput(source: string): string {
   const normalized = normalizeEmptyTaskListItems(
     expandSameLineListHeadings(
-      normalizeMarkdownTaskListIndentation(normalizeMarkdownSource(source)),
+      normalizeMarkdownTaskListIndentation(
+        replaceTableCellLineSeparators(normalizeMarkdownSource(source)),
+      ),
     ),
   )
   const masked = maskInlineCode(maskFencedBlocks(normalized, scanMarkdownBlocks(normalized)))
@@ -793,7 +886,31 @@ function expandSameLineListHeadings(source: string): string {
 }
 
 export function normalizeMarkdownEditorOutput(source: string, referenceSource?: string): string {
-  const normalized = normalizeMarkdownSource(source)
+  if (source.includes('<') || referenceSource?.includes('<')) {
+    const literal = protectMarkdownHtml(source, referenceSource)
+    if (literal.blocks.length) {
+      return literal.restore(normalizeEditorOutput(literal.source, literal.reference))
+    }
+  }
+  return normalizeEditorOutput(source, referenceSource)
+}
+
+function normalizeEditorOutput(source: string, referenceSource?: string): string {
+  const body = normalizeEditorOutputBody(source, referenceSource)
+  const output =
+    referenceSource === undefined ? body : restoreUntouchedMarkdownBlocks(body, referenceSource)
+  // The serializer never ends with a newline; a file that had one keeps it, so saving an edit
+  // does not also rewrite the last line.
+  return referenceSource?.endsWith('\n') && output !== '' && !output.endsWith('\n')
+    ? `${output}\n`
+    : output
+}
+
+function normalizeEditorOutputBody(source: string, referenceSource?: string): string {
+  const normalized = restoreUntouchedMarkdownTables(
+    collapseSerializerBlankLines(replaceTableCellLineSeparators(normalizeMarkdownSource(source))),
+    referenceSource === undefined ? undefined : normalizeMarkdownSource(referenceSource),
+  )
   // This pass only restores math and escapes literal dollars. Most documents need neither.
   if (!normalized.includes('$')) return normalized
   const masked = maskInlineCode(maskFencedBlocks(normalized, scanMarkdownBlocks(normalized)))
@@ -844,6 +961,181 @@ export function normalizeMarkdownEditorOutput(source: string, referenceSource?: 
   }
   restored += restorePlainMarkdownDollars(normalized, masked, cursor, normalized.length)
   return restored
+}
+
+/**
+ * Top-level block line ranges as the Markdown parser itself sees them (a list with lazy
+ * continuation lines is one block), 1-based and inclusive, trailing blank lines excluded.
+ */
+function topLevelMarkdownBlocks(source: string): Array<{ startLine: number; endLine: number }> {
+  const lines = source.split('\n')
+  const blocks: Array<{ startLine: number; endLine: number }> = []
+  for (const token of markdownStructureParser.parse(source, {})) {
+    if (token.level !== 0 || !token.map || token.nesting === -1) continue
+    let end = token.map[1]
+    while (end > token.map[0] && (lines[end - 1] ?? '').trim() === '') end -= 1
+    if (end > token.map[0]) blocks.push({ startLine: token.map[0] + 1, endLine: end })
+  }
+  return blocks
+}
+
+const blockRenderCache = new Map<string, string>()
+const BLOCK_RENDER_CACHE_LIMIT = 4000
+
+/** Compare rendered markup without discarding edits to whitespace (memoized on every edit). */
+function renderedBlockKey(text: string): string {
+  const cached = blockRenderCache.get(text)
+  if (cached !== undefined) return cached
+  const html = markdownStructureParser.render(text)
+  // Markdown ignores up to three leading spaces in a paragraph, but Tab edits them in Studio.
+  const indent = html.startsWith('<p>') ? (text.match(/^[ \t]+/)?.[0] ?? '') : ''
+  const key = indent + html
+  if (blockRenderCache.size >= BLOCK_RENDER_CACHE_LIMIT) blockRenderCache.clear()
+  blockRenderCache.set(text, key)
+  return key
+}
+
+/**
+ * The serializer writes its own spelling for everything it touches: `__x__` becomes `**x**`,
+ * `*` bullets become `-`, Setext headings become `#`. A top-level block that renders exactly as
+ * a block of the document on disk keeps that block's original text, in document order, so saving
+ * one edit leaves every block the user did not change byte-for-byte as it was.
+ */
+export function restoreUntouchedMarkdownBlocks(markdown: string, reference: string): string {
+  const referenceSource = normalizeMarkdownSource(stripCclinkMarkdownMetadata(reference))
+  const referenceLines = referenceSource.split('\n')
+  const referenceBlocks = topLevelMarkdownBlocks(referenceSource).map((block) => {
+    const text = referenceLines.slice(block.startLine - 1, block.endLine).join('\n')
+    return { text, key: renderedBlockKey(text) }
+  })
+  if (referenceBlocks.length === 0) return markdown
+  const lines = markdown.split('\n')
+  const replacements: Array<{ start: number; end: number; text: string }> = []
+  let cursor = 0
+  for (const block of topLevelMarkdownBlocks(markdown)) {
+    const text = lines.slice(block.startLine - 1, block.endLine).join('\n')
+    const key = renderedBlockKey(text)
+    if (!key) continue
+    const match = referenceBlocks.findIndex(
+      (candidate, index) => index >= cursor && candidate.key === key,
+    )
+    if (match < 0) continue
+    cursor = match + 1
+    if (referenceBlocks[match].text !== text) {
+      replacements.push({
+        start: block.startLine - 1,
+        end: block.endLine,
+        text: referenceBlocks[match].text,
+      })
+    }
+  }
+  for (const { start, end, text } of replacements.reverse()) {
+    lines.splice(start, end - start, ...text.split('\n'))
+  }
+  return lines.join('\n')
+}
+
+const FENCE_PATTERN = /^\s{0,3}(`{3,}|~{3,})/
+
+/**
+ * The Tiptap serializer pads blocks such as tables with an extra blank line on each side. Markdown
+ * treats any run of blank lines as one break and the editor cannot keep extra ones anyway, so
+ * outside fenced code a run collapses to a single blank line.
+ */
+export function collapseSerializerBlankLines(markdown: string): string {
+  const out: string[] = []
+  let fence: string | null = null
+  for (const line of markdown.split('\n')) {
+    const marker = FENCE_PATTERN.exec(line)?.[1]
+    if (marker && (fence === null || (marker[0] === fence[0] && marker.length >= fence.length))) {
+      fence = fence === null ? marker : null
+    }
+    // A document that starts with a table is serialized with a leading blank line.
+    if (fence === null && line.trim() === '' && out.length === 0) continue
+    if (fence === null && line.trim() === '' && out.length > 0 && out[out.length - 1].trim() === '')
+      continue
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
+interface MarkdownTableBlock {
+  start: number
+  end: number
+  key: string
+}
+
+function splitTableCells(line: string): string[] {
+  const body = line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
+  return body.split(/(?<!\\)\|/).map((cell) => cell.trim())
+}
+
+function tableAlignment(cell: string): string {
+  const left = cell.startsWith(':')
+  const right = cell.endsWith(':')
+  return left && right ? 'center' : left ? 'left' : right ? 'right' : 'none'
+}
+
+/** Contiguous `|` tables outside fenced code, keyed by their cell text and column alignment. */
+function findMarkdownTables(lines: string[]): MarkdownTableBlock[] {
+  const tables: MarkdownTableBlock[] = []
+  let fence: string | null = null
+  let index = 0
+  while (index < lines.length) {
+    const marker = FENCE_PATTERN.exec(lines[index])?.[1]
+    if (marker && (fence === null || (marker[0] === fence[0] && marker.length >= fence.length))) {
+      fence = fence === null ? marker : null
+      index += 1
+      continue
+    }
+    const isRow = (line: string | undefined): boolean =>
+      line !== undefined && line.trim().startsWith('|')
+    const delimiter = lines[index + 1]
+    if (
+      fence === null &&
+      isRow(lines[index]) &&
+      delimiter !== undefined &&
+      /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(delimiter)
+    ) {
+      let end = index + 2
+      while (isRow(lines[end])) end += 1
+      const rows = lines.slice(index, end).map(splitTableCells)
+      const key = JSON.stringify([rows[0], rows[1].map(tableAlignment), ...rows.slice(2)])
+      tables.push({ start: index, end, key })
+      index = end
+      continue
+    }
+    index += 1
+  }
+  return tables
+}
+
+/**
+ * The serializer re-pads every table and rewrites `:-:` as `:---:`. A table whose cells and
+ * alignment are unchanged from the document on disk keeps its original text, so saving one edit
+ * elsewhere does not rewrite tables the user never touched.
+ */
+export function restoreUntouchedMarkdownTables(markdown: string, reference?: string): string {
+  if (!reference || !markdown.includes('|')) return markdown
+  const referenceLines = reference.split('\n')
+  const available = findMarkdownTables(referenceLines)
+  if (available.length === 0) return markdown
+  const lines = markdown.split('\n')
+  const tables = findMarkdownTables(lines)
+  for (const table of [...tables].reverse()) {
+    const matchIndex = available.findIndex((candidate) => candidate.key === table.key)
+    if (matchIndex < 0) continue
+    const [match] = available.splice(matchIndex, 1)
+    lines.splice(
+      table.start,
+      table.end - table.start,
+      ...referenceLines.slice(match.start, match.end),
+    )
+  }
+  return lines.join('\n')
 }
 
 function hasEquivalentMathExpressionContent(

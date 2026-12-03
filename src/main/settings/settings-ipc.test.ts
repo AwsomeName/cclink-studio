@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from './types'
-import { registerSettingsIpc } from './settings-ipc'
+import { activateInstalledManagedClaude, registerSettingsIpc } from './settings-ipc'
+import { registerCredentialsIpc } from '../credentials/credentials-ipc'
 
 const mockIpcMain = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(),
@@ -11,6 +12,7 @@ const mockIpcMain = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
+  app: { getPath: () => '/test-user-data' },
 }))
 
 describe('registerSettingsIpc', () => {
@@ -18,6 +20,86 @@ describe('registerSettingsIpc', () => {
     mockIpcMain.handlers.clear()
     mockIpcMain.handle.mockClear()
   })
+
+  it('blocks advanced Agent credential mutations while a run owns the configuration', async () => {
+    const bridge = createAgentBridge(false)
+    const mutate = registerSettingsIpc(
+      createSettingsService() as never,
+      createGuard('trusted') as never,
+      createPermissionManager() as never,
+      () => bridge as never,
+    )
+    const credentials = {
+      setCredential: vi.fn(),
+      removeCredential: vi.fn(),
+      clearAll: vi.fn(),
+      reload: vi.fn(),
+    }
+    registerCredentialsIpc(credentials as never, createGuard('trusted') as never, mutate)
+    for (const [channel, ...args] of [
+      ['credentials:remove', 'agent:default'],
+      ['credentials:remove', 'agent:acp:codex'],
+      [
+        'credentials:set',
+        { id: 'agent:default', kind: 'api-key', fields: { apiKey: 'replacement' } },
+      ],
+      ['credentials:clearAll'],
+      ['credentials:reload'],
+    ]) {
+      await expect(
+        mockIpcMain.handlers.get(channel as string)!({ sender: 'trusted' }, ...args),
+      ).resolves.toMatchObject({
+        success: false,
+        error: expect.stringContaining('RUNTIME_SWITCH_PENDING'),
+      })
+    }
+    for (const mutation of Object.values(credentials)) expect(mutation).not.toHaveBeenCalled()
+    await mockIpcMain.handlers.get('credentials:remove')!(
+      { sender: 'trusted' },
+      'extension:meshy:default',
+    )
+    expect(credentials.removeCredential).toHaveBeenCalledWith('extension:meshy:default')
+  })
+
+  it.each(['credentials:remove', 'credentials:clearAll', 'credentials:reload'])(
+    'invalidates the live backend after %s, including a damaged reload',
+    async (channel) => {
+      let key = 'previous-key'
+      const service = createSettingsService()
+      service.getRuntimeSettings.mockImplementation(() => ({ ...DEFAULT_SETTINGS, apiKey: key }))
+      const bridge = createAgentBridge()
+      const mutate = registerSettingsIpc(
+        service as never,
+        createGuard('trusted') as never,
+        createPermissionManager() as never,
+        () => bridge as never,
+      )
+      const change = vi.fn(async () => {
+        key = ''
+        return {
+          status: channel === 'credentials:reload' ? 'degraded' : 'ready',
+          configuredCount: 0,
+          filePath: '/test/credentials.json',
+          legacyEncryptedFiles: [],
+          message: 'damaged file',
+        }
+      })
+      registerCredentialsIpc(
+        { removeCredential: change, clearAll: change, reload: change } as never,
+        createGuard('trusted') as never,
+        mutate,
+      )
+      const result = await mockIpcMain.handlers.get(channel)!(
+        { sender: 'trusted' },
+        ...(channel === 'credentials:remove' ? ['agent:default'] : []),
+      )
+      expect(result.success).toBe(channel !== 'credentials:reload')
+      expect(bridge.reconfigure).toHaveBeenCalledWith(expect.objectContaining({ apiKey: '' }), {
+        forceResetSessions: true,
+      })
+      expect(bridge.endConfigurationChange).toHaveBeenCalledOnce()
+    },
+  )
 
   it('rejects an untrusted sender before settings are read', () => {
     const settingsService = createSettingsService()
@@ -31,6 +113,103 @@ describe('registerSettingsIpc', () => {
     const handler = mockIpcMain.handlers.get('settings:getAll')
     expect(() => handler?.({ sender: 'other' })).toThrow('untrusted')
     expect(settingsService.getAll).not.toHaveBeenCalled()
+  })
+
+  it('bounds connection saves and rejects a busy Agent before changing credentials', async () => {
+    const service = {
+      ...createSettingsService(),
+      saveClaudeConnection: vi.fn(async () => DEFAULT_SETTINGS),
+    }
+    const bridge = createAgentBridge(false)
+    registerSettingsIpc(
+      service as never,
+      createGuard('trusted') as never,
+      createPermissionManager() as never,
+      () => bridge as never,
+    )
+    const handler = mockIpcMain.handlers.get('settings:saveClaudeConnection')!
+    const input = {
+      provider: 'custom',
+      apiBaseUrl: 'https://models.example',
+      modelName: 'test',
+      apiKey: 'secret',
+    }
+    await expect(
+      handler({ sender: 'trusted' }, { ...input, permissionMode: 'auto' }),
+    ).resolves.toMatchObject({ success: false })
+    await expect(
+      handler({ sender: 'trusted' }, { ...input, apiBaseUrl: 'file:///tmp/key' }),
+    ).resolves.toMatchObject({ success: false })
+    await expect(handler({ sender: 'trusted' }, input)).resolves.toMatchObject({
+      success: false,
+      error: expect.stringContaining('RUNTIME_SWITCH_PENDING'),
+    })
+    expect(service.saveClaudeConnection).not.toHaveBeenCalled()
+  })
+
+  it('reports a saved connection separately from runtime activation failure', async () => {
+    const service = {
+      ...createSettingsService(),
+      saveClaudeConnection: vi.fn(async () => ({ ...DEFAULT_SETTINGS, modelName: 'test' })),
+    }
+    registerSettingsIpc(
+      service as never,
+      createGuard('trusted') as never,
+      createPermissionManager() as never,
+      () => null,
+      () => null,
+      () => null,
+      async () => {
+        throw new Error('runtime missing')
+      },
+    )
+    const handler = mockIpcMain.handlers.get('settings:saveClaudeConnection')!
+    await expect(
+      handler(
+        { sender: 'trusted' },
+        {
+          provider: 'custom',
+          apiBaseUrl: 'https://models.example',
+          modelName: 'test',
+          apiKey: 'secret',
+        },
+      ),
+    ).resolves.toMatchObject({
+      success: true,
+      runtimeWarning: expect.stringContaining('运行环境尚未就绪'),
+    })
+  })
+
+  it('does not hide a live backend reconfiguration failure behind a successful save', async () => {
+    const service = {
+      ...createSettingsService(),
+      saveClaudeConnection: vi.fn(async () => DEFAULT_SETTINGS),
+    }
+    const bridge = createAgentBridge()
+    bridge.reconfigure.mockImplementation(() => {
+      throw new Error('backend unavailable')
+    })
+    registerSettingsIpc(
+      service as never,
+      createGuard('trusted') as never,
+      createPermissionManager() as never,
+      () => bridge as never,
+    )
+    await expect(
+      mockIpcMain.handlers.get('settings:saveClaudeConnection')?.(
+        { sender: 'trusted' },
+        {
+          provider: 'custom',
+          apiBaseUrl: 'https://models.example',
+          modelName: 'test',
+          apiKey: 'secret',
+        },
+      ),
+    ).resolves.toMatchObject({
+      success: true,
+      runtimeWarning: expect.stringContaining('运行环境尚未就绪'),
+    })
+    expect(bridge.endConfigurationChange).toHaveBeenCalledOnce()
   })
 
   it('rejects invalid settings before persistence', async () => {
@@ -84,6 +263,32 @@ describe('registerSettingsIpc', () => {
       permissionMode: 'strict',
       editorTabSize: 4,
     })
+  })
+
+  it('does not change or reset permission mode while a native run still owns its policy', async () => {
+    const settingsService = createSettingsService()
+    const permissionManager = createPermissionManager()
+    const bridge = createAgentBridge(false)
+    registerSettingsIpc(
+      settingsService as never,
+      createGuard('trusted') as never,
+      permissionManager as never,
+      () => bridge as never,
+    )
+    for (const [channel, payload] of [
+      ['settings:set', { permissionMode: 'strict' }],
+      ['settings:resetKey', 'permissionMode'],
+    ] as const) {
+      await expect(
+        mockIpcMain.handlers.get(channel)?.({ sender: 'trusted' }, payload),
+      ).resolves.toMatchObject({
+        success: false,
+        error: expect.stringContaining('RUNTIME_SWITCH_PENDING'),
+      })
+    }
+    expect(settingsService.set).not.toHaveBeenCalled()
+    expect(settingsService.resetKey).not.toHaveBeenCalled()
+    expect(permissionManager.setMode).not.toHaveBeenCalled()
   })
 
   it('applies persisted app zoom changes for set and reset paths', async () => {
@@ -331,6 +536,7 @@ describe('registerSettingsIpc', () => {
     expect(runtimeManager.probe).toHaveBeenCalledWith({ source: 'bundled' })
     expect(runConnectionTest).toHaveBeenCalledWith({
       runtime: resolvedRuntime,
+      claudeConfigDir: expect.stringContaining('claude-api'),
       apiFormat: 'anthropic',
       apiBaseUrl: 'https://example.com/anthropic',
       apiKey: 'encrypted-key',
@@ -426,6 +632,97 @@ describe('registerSettingsIpc', () => {
     })
     finishTest?.()
     await expect(firstTest).resolves.toMatchObject({ success: true })
+  })
+})
+
+describe('activateInstalledManagedClaude', () => {
+  function fixture() {
+    let settings = {
+      ...DEFAULT_SETTINGS,
+      claudeRuntimeSource: 'custom' as const,
+      claudeCodePath: '/missing/claude',
+    } as typeof DEFAULT_SETTINGS
+    const service = {
+      getRuntimeSettings: () => settings,
+      set: vi.fn(async (partial) => {
+        settings = { ...settings, ...partial }
+        return settings
+      }),
+    }
+    const runtime = {
+      source: 'managed',
+      executablePath: '/studio/claude',
+      claudeCodeVersion: '2.1.211',
+      sdkVersion: '0.3.211',
+      fingerprint: 'a'.repeat(64),
+      integrity: 'catalog-sha256',
+      probedAt: 1,
+    }
+    const manager = {
+      probe: vi.fn(async () => ({ success: true, runtime })),
+      commit: vi.fn(),
+      getStatus: vi.fn(() => ({ active: runtime })),
+      reportFailure: vi.fn(),
+    }
+    const bridge = createAgentBridge()
+    const recover = vi.fn(async () => undefined)
+    const activate = () =>
+      activateInstalledManagedClaude(
+        '2.1.211',
+        service as never,
+        manager as never,
+        bridge as never,
+        recover,
+      )
+    return { service, manager, bridge, recover, activate }
+  }
+
+  it('enables the verified managed binary without a Key, clearing only the obsolete path', async () => {
+    const f = fixture()
+    await f.activate()
+    expect(f.manager.probe).toHaveBeenCalledWith({ source: 'managed', version: '2.1.211' })
+    expect(f.service.set).toHaveBeenCalledWith({
+      claudeRuntimeSource: 'managed',
+      claudeManagedVersion: '2.1.211',
+      claudeCodePath: '',
+    })
+    expect(f.bridge.reconfigure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claudeCodePath: '/studio/claude',
+        apiKey: '',
+        runtimeProvenance: expect.objectContaining({ source: 'managed' }),
+      }),
+      { forceResetSessions: false },
+    )
+    expect(f.recover).not.toHaveBeenCalled()
+  })
+
+  it('does not replace the selected runtime when probing or persistence fails', async () => {
+    const f = fixture()
+    f.manager.probe.mockResolvedValueOnce({
+      success: false,
+      failure: { code: 'MANAGED_RUNTIME_INTEGRITY_FAILED', message: 'damaged' },
+    } as never)
+    await expect(f.activate()).rejects.toThrow('damaged')
+    expect(f.service.set).not.toHaveBeenCalled()
+    expect(f.manager.commit).not.toHaveBeenCalled()
+    f.service.set.mockRejectedValueOnce(new Error('disk full'))
+    await expect(f.activate()).rejects.toThrow('disk full')
+    expect(f.manager.commit).not.toHaveBeenCalled()
+    expect(f.bridge.reconfigure).not.toHaveBeenCalled()
+  })
+
+  it('reports a backend application failure and allows activation to be retried', async () => {
+    const f = fixture()
+    f.bridge.reconfigure.mockImplementationOnce(() => {
+      throw new Error('backend failed')
+    })
+    await expect(f.activate()).rejects.toThrow('未能应用新配置')
+    expect(f.manager.reportFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'RUNTIME_SWITCH_PENDING' }),
+    )
+    await expect(f.activate()).resolves.toBeUndefined()
+    expect(f.bridge.reconfigure).toHaveBeenCalledTimes(2)
   })
 })
 

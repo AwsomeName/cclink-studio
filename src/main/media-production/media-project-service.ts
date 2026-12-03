@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve, sep } from 'node:path'
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   parseMediaProject,
   parseMediaProjectId,
@@ -8,6 +17,7 @@ import {
 import type {
   CreateMediaProjectInput,
   MediaProject,
+  MoveMediaProjectInput,
   MediaProjectErrorCode,
   MediaProjectFailure,
   MediaProjectListResult,
@@ -19,13 +29,21 @@ import type {
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { MediaAssetService } from './media-asset-service'
 import {
+  MediaProjectLocator,
+  VIDEO_OUTPUT_FOLDER,
+  fromStored,
+  locationInfo,
+  toStored,
+  visibleLocation,
+  type MediaProjectLocation,
+} from './media-project-location'
+import {
   initialNarration,
   narrationInputKey,
   narrationScriptSchema,
   type GenerateNarrationInput,
 } from '../../shared/media-production/narration-script'
 
-const MEDIA_PROJECT_DIRECTORY = join('.cclink-studio', 'media-projects')
 const MAX_SOURCE_BYTES = 1_000_000
 const DEFAULT_SUBTITLE_MAX_CHARACTERS = 32
 
@@ -53,8 +71,16 @@ export class MediaProjectService {
     private readonly workspaceStateService: WorkspaceStateService,
     private readonly now: () => number = Date.now,
     mediaAssetService?: MediaAssetService,
+    readonly locator: MediaProjectLocator = mediaAssetService?.locator ?? new MediaProjectLocator(),
   ) {
-    this.mediaAssetService = mediaAssetService ?? new MediaAssetService(workspaceStateService, now)
+    this.mediaAssetService =
+      mediaAssetService ?? new MediaAssetService(workspaceStateService, now, locator)
+  }
+
+  /** Where a project lives, for the renderer and other services; null when it is not found. */
+  async locate(workspacePath: string, projectId: string): Promise<MediaProjectLocation | null> {
+    const workspace = await this.resolveWorkspace(workspacePath, false)
+    return this.locator.locate(workspace, projectId)
   }
 
   onChanged(listener: (workspacePath: string) => void): () => void {
@@ -65,26 +91,19 @@ export class MediaProjectService {
   async list(workspacePath: string): Promise<MediaProjectListResult> {
     try {
       const workspace = await this.resolveWorkspace(workspacePath, false)
-      const directory = projectsDirectory(workspace)
-      let entries
-      try {
-        entries = await readdir(directory, { withFileTypes: true })
-      } catch (error) {
-        if (isMissingFileError(error)) return { success: true, projects: [] }
-        throw error
-      }
-
       const projects: MediaProjectSummary[] = []
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue
+      for (const [id, location] of await this.locator.scan(workspace)) {
         try {
-          const id = parseMediaProjectId(entry.name)
-          projects.push(toSummary(await this.readProject(workspace, id)))
+          parseMediaProjectId(id)
+          projects.push({
+            ...toSummary(await this.readProject(workspace, id)),
+            location: locationInfo(workspace, location),
+          })
         } catch {
           throw new MediaProjectServiceError(
             'MEDIA_PROJECT_STORE_INVALID',
-            `宣发视频工程 ${entry.name} 无法读取`,
-            '修复或移走 .cclink-studio/media-projects 中损坏的工程后重试',
+            `视频工程 ${locationInfo(workspace, location).relativeDirectory} 无法读取`,
+            '修复或移走损坏的工程文件夹后重试',
           )
         }
       }
@@ -114,7 +133,7 @@ export class MediaProjectService {
           project.updatedAt = this.now()
           await this.writeProject(workspace, project)
         }
-        return { success: true, project }
+        return { success: true, project, location: await this.locationOf(workspace, projectId) }
       } catch (error) {
         return { success: false, error: toFailure(error) }
       }
@@ -144,6 +163,9 @@ export class MediaProjectService {
         }
         const timestamp = this.now()
         const title = extractTitle(snapshot, sourcePath)
+        const location = visibleLocation(
+          await this.chooseFolder(workspacePath, input.folder, sourcePath, title),
+        )
         const project: MediaProject = {
           schemaVersion: 1,
           id: randomUUID(),
@@ -169,9 +191,75 @@ export class MediaProjectService {
           createdAt: timestamp,
           updatedAt: timestamp,
         }
-        const warnings = await this.writeProject(workspacePath, project)
+        await mkdir(join(location.directory, VIDEO_OUTPUT_FOLDER), { recursive: true })
+        const warnings = await this.writeProject(workspacePath, project, location)
         this.notifyChanged(workspacePath)
-        return { success: true, project, warnings }
+        return {
+          success: true,
+          project,
+          warnings,
+          location: locationInfo(workspacePath, location),
+        }
+      } catch (error) {
+        return { success: false, error: toFailure(error) }
+      }
+    })
+  }
+
+  /**
+   * Moves a project made before W5a into a visible folder of the project: assets are copied into
+   * `素材/`, the project file is written there, then the hidden one is renamed `project.json.moved`
+   * (kept, never deleted). Task ledgers stay hidden; they are device-local.
+   */
+  async moveToWorkspace(input: MoveMediaProjectInput): Promise<MediaProjectOperationResult> {
+    return this.enqueue(async () => {
+      try {
+        const workspace = await this.resolveWorkspace(input.workspacePath, true)
+        const from = await this.locator.locate(workspace, input.projectId)
+        if (!from) throw new MediaProjectServiceError('MEDIA_PROJECT_NOT_FOUND', '视频工程不存在')
+        if (!from.legacy)
+          throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '这个工程已经在项目目录里')
+        const current = await this.readProject(workspace, input.projectId)
+        const to = visibleLocation(
+          await this.chooseFolder(workspace, input.folder, current.source.path, current.title),
+        )
+        await mkdir(to.assetsDirectory, { recursive: true })
+        await mkdir(join(to.directory, VIDEO_OUTPUT_FOLDER), { recursive: true })
+        const assets = []
+        for (const asset of current.assets ?? []) {
+          const target = join(to.assetsDirectory, basename(asset.path))
+          await copyFile(asset.path, target)
+          assets.push({ ...asset, path: target })
+        }
+        const manifest = join(from.assetsDirectory, 'manifest.json')
+        if ((await stat(manifest).catch(() => null))?.isFile())
+          await writeFile(
+            join(to.assetsDirectory, 'manifest.json'),
+            `${JSON.stringify(
+              (JSON.parse(await readFile(manifest, 'utf-8')) as Array<{ path: string }>).map(
+                (asset) => ({
+                  ...asset,
+                  path: toPosix(
+                    relative(workspace, join(to.assetsDirectory, basename(asset.path))),
+                  ),
+                }),
+              ),
+              null,
+              2,
+            )}\n`,
+            'utf-8',
+          )
+        const project = parseMediaProject({
+          ...current,
+          assets,
+          revision: current.revision + 1,
+          updatedAt: this.now(),
+        })
+        const warnings = await this.writeProject(workspace, project, to)
+        await rename(from.file, `${from.file}.moved`)
+        this.locator.remember(workspace, project.id, to)
+        this.notifyChanged(workspace)
+        return { success: true, project, warnings, location: locationInfo(workspace, to) }
       } catch (error) {
         return { success: false, error: toFailure(error) }
       }
@@ -239,7 +327,12 @@ export class MediaProjectService {
         await this.mediaAssetService.validateProjectAssets(workspacePath, project)
         const warnings = await this.writeProject(workspacePath, project)
         this.notifyChanged(workspacePath)
-        return { success: true, project, warnings }
+        return {
+          success: true,
+          project,
+          warnings,
+          location: await this.locationOf(workspacePath, project.id),
+        }
       } catch (error) {
         return { success: false, error: toFailure(error) }
       }
@@ -416,9 +509,21 @@ export class MediaProjectService {
 
   private async readProject(workspacePath: string, projectId: string): Promise<MediaProject> {
     parseMediaProjectId(projectId)
+    const location = await this.locator.locate(workspacePath, projectId)
+    if (!location)
+      throw new MediaProjectServiceError(
+        'MEDIA_PROJECT_NOT_FOUND',
+        '视频工程不存在',
+        '刷新视频侧栏后重试；工程文件夹可能已被移走或删除',
+      )
     try {
       const project = parseMediaProject(
-        JSON.parse(await readFile(projectFilePath(workspacePath, projectId), 'utf-8')),
+        fromStored(
+          JSON.parse(await readFile(location.file, 'utf-8')),
+          workspacePath,
+          await realpath(workspacePath),
+          location,
+        ),
       )
       if (project.id !== projectId || project.workspaceRef.path !== workspacePath) {
         throw new Error('工程身份或工作空间不匹配')
@@ -441,14 +546,80 @@ export class MediaProjectService {
     }
   }
 
-  private async writeProject(workspacePath: string, project: MediaProject): Promise<string[]> {
-    const directory = join(projectsDirectory(workspacePath), project.id)
-    const filePath = projectFilePath(workspacePath, project.id)
+  private async locationOf(workspace: string, projectId: string) {
+    const location = await this.locator.locate(workspace, projectId)
+    return location ? locationInfo(workspace, location) : undefined
+  }
+
+  /**
+   * The folder a new (or moved) project goes to: the one you chose, or 稿件旁的 `视频/<标题>`
+   * (numbered when taken). It must be inside the project and empty or new.
+   */
+  private async chooseFolder(
+    workspace: string,
+    folder: string | undefined,
+    sourcePath: string,
+    title: string,
+  ): Promise<string> {
+    const workspaceReal = await realpath(workspace)
+    const inside = (path: string) => {
+      const rel = relative(workspaceReal, path)
+      return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
+    }
+    const isFree = async (path: string) => {
+      const entries = await readdir(path).catch((error: unknown) => {
+        if (isMissingFileError(error)) return [] as string[]
+        throw error
+      })
+      return entries.filter((name) => !name.startsWith('.')).length === 0
+    }
+    if (folder) {
+      const target = resolve(workspaceReal, ...folder.split('/'))
+      if (!inside(target))
+        throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '保存位置必须在当前项目里')
+      if (!(await isFree(target)))
+        throw new MediaProjectServiceError(
+          'MEDIA_PROJECT_INVALID',
+          `「${folder}」里已经有文件，请选一个空文件夹或新文件夹`,
+        )
+      return join(workspace, relative(workspaceReal, target))
+    }
+    const sourceDir = await realpath(dirname(sourcePath)).catch(() => workspaceReal)
+    const base = inside(sourceDir) || sourceDir === workspaceReal ? sourceDir : workspaceReal
+    const name = safeFolderName(title)
+    for (let index = 1; index < 100; index++) {
+      const target = join(base, '视频', index === 1 ? name : `${name} ${index}`)
+      if (await isFree(target)) return join(workspace, relative(workspaceReal, target))
+    }
+    throw new MediaProjectServiceError(
+      'MEDIA_PROJECT_INVALID',
+      '找不到可用的视频文件夹名，请手动选择',
+    )
+  }
+
+  private async writeProject(
+    workspacePath: string,
+    project: MediaProject,
+    known?: MediaProjectLocation,
+  ): Promise<string[]> {
+    const location = known ?? (await this.locator.locate(workspacePath, project.id))
+    if (!location) throw new MediaProjectServiceError('MEDIA_PROJECT_NOT_FOUND', '视频工程不存在')
+    const directory = location.directory
+    const filePath = location.file
     const tempPath = `${filePath}.${process.pid}.tmp`
     try {
       await mkdir(directory, { recursive: true })
-      await writeFile(tempPath, `${JSON.stringify(project, null, 2)}\n`, 'utf-8')
+      await writeFile(
+        tempPath,
+        `${JSON.stringify(
+          toStored(project, [workspacePath, await realpath(workspacePath)], location),
+          null,
+          2,
+        )}\n`,
+        'utf-8',
+      )
       await rename(tempPath, filePath)
+      this.locator.remember(workspacePath, project.id, location)
       // Readable projection only; the atomic JSON above is the sole authority.
       if (project.narration) {
         try {
@@ -482,12 +653,20 @@ export class MediaProjectService {
   }
 }
 
-function projectsDirectory(workspacePath: string): string {
-  return join(workspacePath, MEDIA_PROJECT_DIRECTORY)
+function toPosix(path: string): string {
+  return path.split(sep).join('/')
 }
 
-function projectFilePath(workspacePath: string, projectId: string): string {
-  return join(projectsDirectory(workspacePath), projectId, 'project.json')
+/** A folder name from the title: no separators, control characters or leading dots. */
+function safeFolderName(title: string): string {
+  const name = title
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, 60)
+    .trim()
+  return name || '未命名视频'
 }
 
 function toSummary(project: MediaProject): MediaProjectSummary {

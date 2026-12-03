@@ -13,6 +13,7 @@ import { createWorkbenchCommands } from './workbench-commands'
 import { createMarkdownCommands } from './markdown-commands'
 import { createWorkspaceCommands } from './workspace-commands'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useCommandStore } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -85,7 +86,7 @@ describe('bootstrap command modules', () => {
   it('新建 Agent 会话绑定当前工作空间并打开右侧输入框', async () => {
     const workspaceRef = localWorkspaceRef('/workspace/current')
     const createConversation = vi.fn(() => 'conversation-new')
-    const setAgentPanelMode = vi.fn()
+    const showAgentChat = vi.fn()
     const resetSession = vi.fn()
     const dispatchEvent = vi.fn()
 
@@ -95,7 +96,7 @@ describe('bootstrap command modules', () => {
     vi.spyOn(useAgentStore, 'getState').mockReturnValue({
       createConversation,
     } as unknown as ReturnType<typeof useAgentStore.getState>)
-    vi.spyOn(useUIStore, 'getState').mockReturnValue({ setAgentPanelMode } as unknown as ReturnType<
+    vi.spyOn(useUIStore, 'getState').mockReturnValue({ showAgentChat } as unknown as ReturnType<
       typeof useUIStore.getState
     >)
     vi.stubGlobal('window', {
@@ -121,7 +122,7 @@ describe('bootstrap command modules', () => {
         },
         activate: true,
       })
-      expect(setAgentPanelMode).toHaveBeenCalledWith('right', 'user')
+      expect(showAgentChat).toHaveBeenCalledOnce()
       expect(resetSession).toHaveBeenCalledWith('conversation-new')
       expect(dispatchEvent).toHaveBeenCalledOnce()
     } finally {
@@ -138,15 +139,23 @@ describe('bootstrap command modules', () => {
       label: 'project',
     })
     const createSession = vi.fn(async () => ({ id: 'remote-session' }))
-    const setAgentPanelMode = vi.fn()
+    const showAgentChat = vi.fn()
+    const dispatchEvent = vi.fn()
+    let nextFrame: FrameRequestCallback | undefined
+    vi.stubGlobal('window', { dispatchEvent })
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      nextFrame = callback
+      return 1
+    })
 
     vi.spyOn(useWorkspaceStore, 'getState').mockReturnValue({
       activeWorkspaceRef: workspaceRef,
     } as ReturnType<typeof useWorkspaceStore.getState>)
     vi.spyOn(useCclinkStore, 'getState').mockReturnValue({
       createSession,
+      selectedSessionId: 'remote-session',
     } as unknown as ReturnType<typeof useCclinkStore.getState>)
-    vi.spyOn(useUIStore, 'getState').mockReturnValue({ setAgentPanelMode } as unknown as ReturnType<
+    vi.spyOn(useUIStore, 'getState').mockReturnValue({ showAgentChat } as unknown as ReturnType<
       typeof useUIStore.getState
     >)
 
@@ -156,9 +165,44 @@ describe('bootstrap command modules', () => {
         ?.action({ source: 'toolbar' })
 
       expect(createSession).toHaveBeenCalledWith(workspaceRef, '会话 · project')
-      expect(setAgentPanelMode).toHaveBeenCalledWith('right', 'user')
+      expect(showAgentChat).toHaveBeenCalledOnce()
+      expect(dispatchEvent).not.toHaveBeenCalled()
+      expect(nextFrame).toBeDefined()
+      nextFrame!(0)
+      expect(dispatchEvent).toHaveBeenCalledOnce()
     } finally {
       vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('远程工作空间执行重置命令时保护本地会话和 Runtime', async () => {
+    const workspace = useWorkspaceStore.getState()
+    const initial = useAgentStore.getState()
+    const id = initial.createConversation()
+    initial.addUserMessage('本地记录', id)
+    initial.renameConversation(id, '本地会话', '保留标注')
+    const before = useAgentStore.getState().conversations[id]
+    const resetSession = vi.fn()
+    vi.stubGlobal('window', { cclinkStudio: { agent: { resetSession } } })
+    try {
+      useWorkspaceStore.setState({
+        activeWorkspaceRef: remoteWorkspaceRef({
+          endpointId: 'server',
+          workspaceId: 'a',
+          path: '/a',
+        }),
+      })
+      useCommandStore.getState().registerCommands(createAgentCommands())
+      await expect(
+        useCommandStore.getState().executeCommand('agent.resetSession', { source: 'palette' }),
+      ).resolves.toMatchObject({ ok: false, reason: 'disabled' })
+      expect(resetSession).not.toHaveBeenCalled()
+      expect(useAgentStore.getState().conversations[id]).toBe(before)
+    } finally {
+      useAgentStore.setState(initial, true)
+      useWorkspaceStore.setState(workspace, true)
+      vi.unstubAllGlobals()
     }
   })
 
