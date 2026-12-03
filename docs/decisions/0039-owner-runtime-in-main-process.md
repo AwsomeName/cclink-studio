@@ -1,6 +1,6 @@
 # ADR 0039：Owner 编排迁入主进程——OwnerRuntime、事务写租约与“先暂停”
 
-- 状态：proposed（2026-12-03 起草，待用户审阅）
+- 状态：accepted（2026-12-03 用户审阅并按稿接受，含正文中按推荐写入的各项）
 - 同组：[ADR 0038](./0038-owner-as-long-lived-responsible.md)、[ADR 0040](./0040-owner-memory.md)、[ADR 0041](./0041-owner-permissions-orca-aligned.md)
 - 保留：[ADR 0027](./0027-owner-runtime-order-by-work-type.md)，按工作类型选择运行时的顺序不变。
 
@@ -52,7 +52,7 @@ Codex 和 agy 的独立方案都把“先迁主进程”列为前置条件。Cla
 
 ### 4. 第一刀包含本迁移
 
-按讨论中的推荐（待用户审阅确认），第一刀先抽出主进程骨架，再切换长事务的推进链路，然后在这个骨架上叠加 Owner 档案和记忆（ADR 0040）。不在 renderer 循环上叠加新能力。
+按讨论推荐、经用户接受，第一刀先抽出主进程骨架，再切换长事务的推进链路，然后在这个骨架上叠加 Owner 档案和记忆（ADR 0040）。不在 renderer 循环上叠加新能力。
 
 ## 不变量
 

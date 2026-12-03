@@ -1,6 +1,7 @@
 # ADR 0037：运行脚本、远程执行与提权外发在对话窗确认
 
 - 状态：accepted（2026-12-01 用户确认常规命令不弹、本会话内同一脚本不再询问，并审阅通过本 ADR）
+- 修订：[ADR 0041](./0041-owner-permissions-orca-aligned.md) 对 Owner 会话按权限级别处理本 ADR 三类（完全访问不再确认，代批档交 Owner 判断）；普通会话、短工作、定时任务不变。
 - 讨论记录：[`docs/features/global-resources-discussion.md`](../features/global-resources-discussion.md) 第 5 节
 - 修订：[ADR 0020 除删除/终止外自动允许](./0020-auto-except-destructive-permission-mode.md) 第 4 节“脚本文件执行按普通命令放行”及备选方案“对脚本文件执行也 fail-closed 被否决”。
 - 关联：[ADR 0036 全局资源目录与“交给 AI”](./0036-global-resource-catalog-and-ai-exposure.md)

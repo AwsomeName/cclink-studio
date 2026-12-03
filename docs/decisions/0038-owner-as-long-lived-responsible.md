@@ -1,10 +1,10 @@
 # ADR 0038：Owner 作为长期负责人——领域模型、事务绑定与事务分类
 
-- 状态：proposed（2026-12-03 起草，待用户审阅）
+- 状态：accepted（2026-12-03 用户审阅并按稿接受，含正文中按推荐写入的各项）
 - 讨论记录：[`docs/research/owner-0.1/orca.md`](../research/owner-0.1/orca.md)，以及 2026-12-03 与用户的多轮讨论。三套独立方案（Claude、Codex、agy）的共识写入本组 ADR。
 - 修订：
   - [ADR 0035](./0035-work-modes-and-task-files.md) 第 1、2 条：“三种工作模式”改为“三类事务”；“Owner 不变”作废。
-  - [`docs/architecture.md`](../architecture.md)「暂停的 AI 员工范围」：按本组 ADR 解除暂停，员工在单一 Studio 内以 Owner 的形式重启。
+  - [`docs/architecture.md`](../architecture.md)「暂停的 AI 员工范围」（现改名为「AI 员工（Owner）范围」）：按本组 ADR 解除暂停，员工在单一 Studio 内以 Owner 的形式重启。
   - [`docs/features/ai-employees.md`](../features/ai-employees.md) 第一、六节：“一件事务对应一个 Owner”“不做员工档案”作废。
 - 同组：[ADR 0039 编排迁入主进程](./0039-owner-runtime-in-main-process.md)、[ADR 0040 Owner 记忆](./0040-owner-memory.md)、[ADR 0041 Owner 权限](./0041-owner-permissions-orca-aligned.md)。
 

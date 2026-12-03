@@ -1,6 +1,7 @@
 # ADR 0035：三种工作模式与任务文件（.work.md / .longterm.md）
 
 - 状态：accepted（2026-11-30 用户确认方案方向、侧栏、主栏上下分区与四项待定结论，并审阅通过本 ADR）
+- 修订：[ADR 0038](./0038-owner-as-long-lived-responsible.md) 将第 1、2 条改为“三类事务（工作模式 / 长事务 / 长期重复性事务）”，Owner 成为长期负责人，长事务与长期重复性事务必须有主负责 Owner。
 - 产品方案：[`docs/features/work-modes.md`](../features/work-modes.md)
 - 效果图：[`docs/design/work-modes-2026-11-30/`](../design/work-modes-2026-11-30/README.md)
 - 取代：[ADR 0034 工作 Tab](./0034-work-tab-binds-agent.md)（proposed，未实施）。

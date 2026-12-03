@@ -23,7 +23,7 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 
 不存在额外拆分出的云端或 Agent 独立项目。
 
-## 暂停的 AI 员工范围
+## AI 员工（Owner）范围
 
 角色与 AI 员工采用以下统一结论：
 
@@ -48,11 +48,14 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
   可丢弃投影并发送受校验命令。
 - 角色定义继续由 `AgentRoleRegistry` 拥有；未来员工只固定引用角色版本，不复制 Manifest、
   `SOUL.md` 或 Skill 定义。
-- 具体运营模板、平台适配器、团队协作、AI 员工与商业模板当前全部暂停：本阶段不增加员工
-  UI、持久化、IPC、服务或排期，也不进入桌面合并。
+- AI 员工已按 ADR 0038–0041（2026-12-03 accepted）在单一 Studio 内以 **Owner** 重启：Owner 是
+  产品名，bot 是实现用语；Owner 随时新建、数量不限，没有系统默认 Owner，设定固定角色即称员工。
+  Owner 档案由主进程 `OwnerRegistry` 唯一写入，事务推进由主进程 `OwnerRuntime` 唯一负责，记忆由
+  `OwnerMemory` 唯一写入；事务的主负责关系只记在事务上。权限级别与硬底线见 ADR 0041。
+- 具体运营模板、平台适配器、团队协作与商业模板仍暂停。
 
-若未来重启，必须在单一 Studio 内通过稳定 contract 和 contribution 接入，不得恢复长期复制 Main、Preload 或 Renderer 整文件的商业分叉。
-完整的冻结领域边界见 `docs/features/ai-employees.md`。
+接入必须通过稳定 contract 和 contribution，不得恢复长期复制 Main、Preload 或 Renderer 整文件的商业分叉。
+产品定义见 `docs/features/ai-employees.md`。
 
 ## 架构宪法
 

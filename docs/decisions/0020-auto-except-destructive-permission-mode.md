@@ -1,6 +1,7 @@
 # ADR 0020：除删除/终止外自动允许的权限模式
 
 - 状态：accepted
+- 修订：[ADR 0041](./0041-owner-permissions-orca-aligned.md) 对 Owner 会话按权限级别处理删除/终止（完全访问下事务写入范围内自动放行，代批档交 Owner 判断）；普通会话不变。
 - 日期：2026-09-19
 - 负责人：CCLink Studio
 
