@@ -56,6 +56,33 @@
 4. **失败降级。** 没装 Blender 时，镜头仍可走纯文字或图生视频；没配方舟密钥时，灰模仍可作为预演片段导出；任一镜失败都不影响其他镜头和整片导出。
 5. **实测再定论。** 实现前用 2–3 个真实镜头测三件事：机位保持度、眼镜轮廓是否变形、单镜费用与耗时。
 
+## 5　C0 实测记录（2026-12-04）
+
+按 [机位稿第一版开发计划](../../../features/camera-layout-development-plan.md) 的 C0 执行。探针脚本和产物在 [camera-layout/c0](./camera-layout/c0/)，不是产品代码。
+
+**第 1 问：Blender 能否后台出片、多快？通过。**
+
+- 环境：Apple M1，macOS 26.5.1，Blender 5.3.0（Homebrew cask，来自 download.blender.org）。
+- 脚本 [orbit_probe.py](./camera-layout/c0/orbit_probe.py)：程序化胶囊人前行、眼镜替身、街边方块，相机从正面 10° 环绕到侧面 85°，距离 6 m 推到 1 m，缓入缓出；Workbench 引擎。
+- 5 秒、24 fps、120 帧：横版 1280×720 渲染 3.5 秒、整个进程约 5 秒；竖版 720×1280 相同。首次冷启动约 11 秒。峰值内存约 650 MB。
+- 产物：H.264 yuv420p MP4（约 240 KB）、首帧 PNG、逐帧相机 JSON（约 24 KB）。分辨率、帧率和编码都在方舟参考视频的要求范围内。
+- 发现一个模板问题：路边方块离人物 4 m 时，环绕到 45° 左右镜头会贴到墙上。模板必须让场景道具留在最大环绕半径之外，C1 的参数校验要包含这一条。
+
+![横版探针：0、1.7、3.3、4.9 秒](./camera-layout/c0/probe-16x9.png)
+
+![竖版探针](./camera-layout/c0/probe-9x16.png)
+
+**第 2 问：参考视频怎么传？文档层面未通过，留一条待实测的路。**
+
+依据火山方舟官方文档的 [创建视频生成任务](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh)、[上传文件](https://docs.volcengine.com/docs/ark/upload-files-api?lang=zh) 和 [真人人像素材](https://ark.volcengine.com/docs/upload-real-person-portrait-assets)：
+
+- 参考视频写作 `video_url` 加角色 `reference_video`，地址只能是公网 URL 或素材库 `asset://` ID。图片和音频可以用 Base64，视频不行。
+- 素材库面向真人人像，只能在控制台扫码、实名、做人脸校验后入库，没有上传本机视频的接口。
+- 待实测：Files API（`POST /api/v3/files`，`purpose=user_data`）上传后返回 24 小时有效、最多下载 100 次的 `download_url`。若它能填进 `video_url`，就不需要自建对象存储。文档没有写明是否允许。
+- 其他限制：参考视频 mp4/mov，2–30 秒，480p–4K，24–60 fps，单个小于 200 MB，请求体不超过 64 MB；Seedance 2.5 与 2.0 不接受含真人人脸的参考图或视频；结果视频地址只保留 24 小时；任务编号保留 7 天；开通需账户余额不低于 200 元；单价未查到。
+
+**第 3 问：真实提交一次。** 待用户对账号、镜头和费用单独授权。
+
 ## 来源
 
 - [Claude for Creative Work — Anthropic](https://www.anthropic.com/news/claude-for-creative-work) · [9to5Mac 报道](https://9to5mac.com/2026/04/28/anthropic-releases-9-new-claude-connectors-for-creative-tools-including-blender-and-adobe/)
