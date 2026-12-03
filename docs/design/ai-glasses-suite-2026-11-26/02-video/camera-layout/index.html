@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>机位稿：先定机位，再选渲染方式｜CCLink Studio 方案示意</title>
+<style>
+:root{color-scheme:dark;--paper:#171a1d;--panel:#212529;--panel2:#1b1f23;--line:#394047;--muted:#aeb6c0;--type:#eff2f5;--warm:#f3ba82;--blue:#9bcffc;--good:#90d2b3;--bad:#f09a94}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--type);font:15px/1.52 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+header{height:41px;padding:0 24px;font-size:13px;background:#22262a;border-bottom:1px solid var(--line);color:#c9d0d7;display:flex;align-items:center;justify-content:space-between}
+header em{color:#68717a;margin:0 10px;font-style:normal}
+.lamp{display:inline-block;vertical-align:-1px;width:12px;height:12px;border:3px solid var(--blue);margin-right:9px;border-radius:3px}
+h1,h2,h3,p{margin:0}h1{font-size:28px;line-height:1.2;letter-spacing:-.02em}h2{font-size:19px}h3{font-size:15px}
+small,.sub{font-size:13px;color:var(--muted)}
+button,input,select,textarea{font:inherit}
+button{color:var(--type);background:#30363b;border:1px solid #48515a;border-radius:5px;padding:7px 13px;cursor:pointer}
+button:hover{border-color:#8496a4}button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.primary{background:#a9d5f4;border-color:#a9d5f4;color:#102332;font-weight:650}
+.ghost{background:transparent}
+.muted{color:var(--muted)}.good{color:var(--good)}.warm{color:var(--warm)}.blue{color:var(--blue)}.bad{color:var(--bad)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+.over{font-size:12px;font-weight:650;letter-spacing:.08em;color:var(--warm);margin-bottom:6px}
+.tag{font-size:12px;border:1px solid #53616d;border-radius:4px;padding:1px 6px;color:#b4d8ef;white-space:nowrap}
+.tag.warm{border-color:#695540;color:var(--warm)}.tag.good{border-color:#446855;color:var(--good)}.tag.bad{border-color:#6e4442;color:var(--bad)}.tag.gray{border-color:#4a525a;color:var(--muted)}
+.shell{display:grid;grid-template-columns:212px minmax(0,1fr);min-height:calc(100vh - 68px)}
+aside{background:#202428;border-right:1px solid var(--line);padding:20px 12px}
+.asideTitle{padding:0 8px 15px;font-size:16px;font-weight:700;border-bottom:1px solid var(--line)}
+.asidenote{margin:16px 8px 6px;font-size:12px;color:var(--muted)}
+.navbtn{display:flex;gap:9px;align-items:center;background:transparent;width:100%;border:0;border-radius:3px;text-align:left;padding:8px 10px;margin:2px 0;font-size:14px}
+.navbtn.active{background:#32404a;box-shadow:inset 3px 0 var(--blue)}
+.navbtn span{color:#92a4b4;font:12px Menlo,monospace}
+.sidebottom{border-top:1px solid var(--line);margin-top:16px;padding:12px 6px}.sidebottom button{font-size:12px}
+.main{padding:20px 26px 24px;min-width:0;max-width:1560px}
+.titlebar{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:16px}
+.titlebar h1{font-size:25px;margin-top:2px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.pad{padding:15px 17px}
+.panel h3{margin-bottom:8px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cols{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:14px}
+.cols3{display:grid;grid-template-columns:250px minmax(0,1.5fr) minmax(280px,1fr);gap:14px}
+.vstack{display:grid;gap:12px;align-content:start}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:13px}
+.right{margin-left:auto}
+.field{display:block;margin:9px 0}.field>span{display:flex;justify-content:space-between;font-size:13px;color:#c4cbd3;margin-bottom:3px}
+input[type=text],select,textarea{display:block;width:100%;background:#191d21;color:var(--type);border:1px solid #4a525a;border-radius:4px;padding:7px 9px}
+textarea{resize:vertical;min-height:62px;line-height:1.5}
+input[type=range]{width:100%;accent-color:#9bcffc}
+input[type=radio],input[type=checkbox]{accent-color:#97c9eb;width:15px;height:15px;vertical-align:-2px;margin:0 8px 0 0}
+.callout{background:#283038;border-left:3px solid #739ab6;padding:10px 13px;color:#dbe4eb;font-size:13px}
+.callout.warm{border-left-color:#b98a5c;background:#30291f}
+#status{min-height:27px;padding:4px 22px;background:#284150;color:#dae8f1;font-size:12px}
+dialog{width:min(500px,94vw);background:#252b30;color:var(--type);border:1px solid #627381;border-radius:7px;padding:20px}
+dialog::backdrop{background:#06090caa}dialog p{margin:9px 0}dialog footer{display:flex;gap:9px;justify-content:flex-end;margin-top:16px}
+.footerhint{font-size:12px;color:#a7b0b9;margin-top:14px}
+/* overview */
+.map{max-width:1400px;margin:auto;padding:28px 4vw 26px}
+.hero{border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:22px 26px;display:grid;grid-template-columns:1.2fr 1fr;gap:26px;align-items:center}
+.hero p{margin-top:10px;color:#cbd3dc}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-top:20px}
+.stepcard{position:relative;background:var(--panel);padding:14px 14px 12px;border:1px solid var(--line);border-top:3px solid #718395;border-radius:5px}
+.stepcard.free{border-top-color:var(--good)}.stepcard.paid{border-top-color:var(--warm)}
+.stepcard:not(:last-child):after{content:"→";position:absolute;right:-15px;top:42%;color:#acb8c2}
+.stepcard b{display:block;font-size:16px;margin:4px 0}.stepcard p{font-size:13px;color:#c8d0d9}
+.stepcard label{display:block;font-size:12px;margin-top:10px;color:var(--blue);border-top:1px solid var(--line);padding-top:7px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:500;background:#2a3035}
+/* board */
+.boardrow{display:grid;grid-template-columns:44px 132px minmax(0,1fr) 210px 60px;gap:12px;align-items:center;padding:10px 13px;border-bottom:1px solid var(--line)}
+.boardrow:last-child{border:0}.boardrow.head{background:#2a3035;color:var(--muted);font-size:12px;padding:7px 13px}
+.boardrow.sel{background:#26323b}
+.thumb{height:44px;border-radius:3px;overflow:hidden;background:#2c3237;border:1px solid #444c53}
+.thumb svg{display:block;width:100%;height:100%}
+/* layout editor */
+.tpl{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:9px 11px;margin-bottom:8px}
+.tpl.active{border-color:var(--blue);background:#24323c}
+.tpl b{display:block;font-size:14px}.tpl small{display:block}
+.frame{aspect-ratio:16/9;background:#2a2e32;border-radius:4px;overflow:hidden;position:relative}
+.frame svg,.frame img{position:absolute;inset:0;width:100%;height:100%}
+.frame .stamp{position:absolute;left:8px;bottom:8px;font:11px Menlo,monospace;background:#111920ca;color:#fff;padding:2px 7px;border-radius:3px}
+.frame .badge{position:absolute;left:8px;top:8px;font-size:11px;background:#1d2429dd;color:#dfe7ee;padding:2px 7px;border-radius:3px}
+.plan{background:#1a1e22;border:1px solid var(--line);border-radius:4px}
+.plan svg{display:block;width:100%}
+.versions{display:flex;gap:6px;flex-wrap:wrap}
+.vchip{font:12px Menlo,monospace;border:1px solid #4a525a;border-radius:4px;padding:2px 7px;color:var(--muted)}
+.vchip.cur{border-color:var(--blue);color:var(--blue)}
+.diff{background:#1d2a33;border:1px solid #3e5868;border-radius:5px;padding:10px 12px;font-size:13px;margin-top:8px}
+.diff li{margin:2px 0}
+.progress{height:6px;background:#30373d;border-radius:3px;overflow:hidden;margin-top:8px}.progress i{display:block;height:100%;background:var(--blue);transition:width .2s}
+/* renderers */
+.rend{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:6px 10px;padding:11px 13px;border-bottom:1px solid var(--line);align-items:start;cursor:pointer}
+.rend:last-child{border:0}.rend.off{opacity:.55;cursor:default}.rend.on{background:#24323c}
+.rend b{font-size:14px}.rend .caps{grid-column:2/4;display:flex;gap:6px;flex-wrap:wrap}
+.outline{font-size:13px;padding:7px 0;border-bottom:1px solid var(--line)}.outline:last-child{border:0}
+/* compare */
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cands{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.cand{font-size:13px;padding:6px 10px;text-align:left}.cand.active{border-color:var(--blue);background:#24323c}
+.cand small{display:block}
+.hist{font-size:13px;padding:7px 0;border-bottom:1px solid var(--line);color:#c8d6df}.hist:last-child{border:0}
+@media(max-width:1100px){.cols3{grid-template-columns:1fr 1fr}.cols3>.tplcol{grid-column:1/3}}
+@media(max-width:900px){.shell{grid-template-columns:1fr}aside{padding:6px;border-right:0;border-bottom:1px solid var(--line)}.asideTitle,.asidenote,.sidebottom{display:none}aside nav{display:flex;overflow:auto}.navbtn{width:auto;flex:none;font-size:12px}.cols,.cols3,.grid2,.hero,.pair{grid-template-columns:1fr}.cols3>.tplcol{grid-column:auto}.flow{grid-template-columns:1fr 1fr}.stepcard:after{display:none}.boardrow{grid-template-columns:36px 96px minmax(0,1fr)}.boardrow>:nth-child(4),.boardrow>:nth-child(5){grid-column:3}}
+</style>
+</head>
+<body>
+<header><span><i class="lamp"></i>CCLink Studio <em>/</em> 视频制作 <em>/</em> 机位稿</span><span>方案示意 · 本地交互，未连接 Blender 或任何模型</span></header>
+<div id="app"></div>
+<div id="status" role="status"></div>
+<dialog id="confirm"><form method="dialog"><h2 id="modalTitle"></h2><div id="modalBody"></div><footer><button value="cancel">返回</button><button class="primary" value="ok" id="yes"></button></footer></form></dialog>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY="cclink-camera-layout-design-v1";
+const pages=["分镜","机位稿","渲染方式","候选对照"];
+const shots=[
+ {t:"通勤走近",sec:5,src:"layout",line:"每天出门，它都在。"},
+ {t:"镜框亮相",sec:7,src:"real",line:"这就是折光 One。",note:"桌面实拍.mov　02–09 秒"},
+ {t:"结构拆解",sec:6,src:"layout-blender",line:"摄像头、电池、扬声器，都在这副镜框里。",note:"机位稿 · Blender 直接渲染（第二期）"},
+ {t:"第一视角拍照",sec:6,src:"real",line:"看到的，就是拍到的。",note:"真机录屏.mov　00–06 秒"},
+ {t:"咖啡馆摘镜",sec:5,src:"text",line:"",note:"文字生成，无机位稿"},
+ {t:"配色定版",sec:3,src:"layout-blender",line:"折光 One",note:"机位稿 · Blender 直接渲染（第二期）"}
+];
+const templates=[
+ {id:"orbit",name:"环绕推近",desc:"人物走近，镜头绕到侧面并推近",v:"模板 v1"},
+ {id:"follow",name:"跟拍前行",desc:"镜头在人物身后或侧前方同步移动",v:"模板 v1"},
+ {id:"push",name:"固定机位缓推",desc:"机位不动，只推近焦段",v:"模板 v1"}
+];
+const easeNames={linear:"匀速",inout:"缓入缓出",fastslow:"先快后慢"};
+const defaults={tpl:"orbit",a0:10,a1:85,d0:6,d1:1,dur:5,ease:"inout",walk:true,glasses:"proxy"};
+const renderers=[
+ {id:"seed",name:"Seedance 2.5 · 火山方舟",kind:"云端 · 参考生视频",caps:[["接收预演视频","good"],["机位控制：强","good"],["按账号计费","warm"]],ok:true},
+ {id:"wan",name:"万相 3.0 · 阿里云百炼",kind:"云端 · 首帧图生视频",caps:[["只用预演首帧","warm"],["机位控制：弱","warm"],["按账号计费","warm"]],ok:true,warn:"它不接收视频，只能拿预演第一帧当首帧，后面的运镜要靠文字描述，不保证和机位稿一致。"},
+ {id:"vace",name:"本机 Wan VACE",kind:"本机 · 深度/轮廓控制",caps:[["接收深度与轮廓通道","good"],["机位控制：强","good"],["不外发","good"]],ok:false,why:"本机未检测到可用的独立 GPU。"},
+ {id:"blender",name:"Blender 直接渲染",kind:"本机 · 材质成片",caps:[["产品外形准确","good"],["不外发","good"],["人物只有灰模替身","bad"]],ok:true,warn:"本镜主角是人，Blender 只能渲染灰模替身，适合产品镜头。"},
+ {id:"pack",name:"导出机位稿包",kind:"交给拍摄团队或外部工具",caps:[["预演 MP4","gray"],["深度/轮廓通道","gray"],["相机参数 JSON","gray"]],ok:true,warn:"不生成画面，导出到你选的目录，可作为实拍分镜参考或交给外部软件。"}
+];
+const fresh=()=>({page:-1,sel:0,draft:{...defaults},versions:[],renderer:"seed",prompt:"清晨的城市街道，逆光，浅景深。年轻男性穿深色外套，戴黑色细框眼镜，从远处走近，最后停在侧脸。",outDepth:false,cands:[],cur:null,adopted:null,overlay:false,t:0,agent:null});
+let S;try{S=JSON.parse(localStorage.getItem(KEY))||fresh();}catch{S=fresh();}
+let timer=null,anim=null,modalOk=null;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));}catch{}};
+const status=m=>{el("status").textContent=m;};
+const latest=()=>S.versions[S.versions.length-1]||null;
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const draftDirty=()=>!latest()||!same(latest().p,S.draft);
+const lerp=(a,b,t)=>a+(b-a)*t;
+function ease(t,k){if(k==="linear")return t;if(k==="fastslow")return 1-Math.pow(1-t,2.4);return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
+function cam(p,t){const e=ease(t,p.ease);let a0=p.a0,a1=p.a1,d0=p.d0,d1=p.d1;if(p.tpl==="push"){a1=a0;}if(p.tpl==="follow"){a0=a1=Math.max(140,p.a0+150);d1=d0*.75;}return{a:lerp(a0,a1,e),d:lerp(d0,d1,e)};}
+
+/* ---- clay frame: what the grey-box render would look like at time t ---- */
+function clay(p,t,opts={}){
+ const c=cam(p,t),rad=c.a*Math.PI/180;
+ const s=Math.min(3.2,Math.max(.55,2.6/c.d));
+ const ay=140+120*s, shift=-Math.sin(rad)*60;
+ const gw=Math.max(4,30*Math.abs(Math.cos(rad))+5), gx=Math.sin(rad)*17;
+ const back=Math.abs(c.a)>120;
+ const blocks=[[-420,60,150,210],[-200,20,120,250],[140,40,170,230],[360,0,140,270],[560,70,170,200]].map(([x,y,w,h])=>{const px=x-c.a*3.2;return `<rect x="${px+320}" y="${y}" width="${w}" height="${h}" fill="#4a4f55" stroke="#5b6168"/>`;}).join("");
+ const glasses=p.glasses==="product"?"#2b4c66":"#1f2326";
+ const face=back?"":`<rect x="${gx-gw/2}" y="-128" width="${gw}" height="9" rx="3" fill="${glasses}"/><rect x="${gx>0?gx+gw/2-2:gx-gw/2-14}" y="-126" width="16" height="3" fill="${glasses}" opacity="${Math.abs(Math.sin(rad))}"/>`;
+ return `<svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg"${opts.op!=null?` style="opacity:${opts.op}"`:""}>
+ <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5c6166"/><stop offset="1" stop-color="#3b3f44"/></linearGradient></defs>
+ <rect width="640" height="360" fill="url(#sky)"/>${blocks}
+ <rect y="270" width="640" height="90" fill="#33373b"/><line x1="0" y1="270" x2="640" y2="270" stroke="#62676d"/>
+ <g transform="translate(${320+shift} ${ay}) scale(${s})">
+  <ellipse cx="0" cy="12" rx="44" ry="7" fill="#2a2d30" opacity=".6"/>
+  <rect x="-15" y="-40" width="12" height="52" rx="5" fill="#9a9fa5"/><rect x="3" y="-40" width="12" height="52" rx="5" fill="#9a9fa5"/>
+  <rect x="-34" y="-102" width="68" height="70" rx="16" fill="#b3b8bd"/>
+  <rect x="-8" y="-112" width="16" height="12" fill="#a8adb2"/>
+  <ellipse cx="0" cy="-128" rx="19" ry="22" fill="#c2c6ca"/>
+  ${face}
+ </g>
+ ${opts.guides?`<g stroke="#9bcffc" stroke-width="1" opacity=".55" fill="none"><line x1="213" y1="0" x2="213" y2="360"/><line x1="427" y1="0" x2="427" y2="360"/><line x1="0" y1="120" x2="640" y2="120"/><line x1="0" y1="240" x2="640" y2="240"/></g>`:""}
+ </svg>`;
+}
+/* ---- top-down plan: person path and camera path ---- */
+function plan(p,t){
+ const P={x:190,y:118},k=17;
+ const pts=[];for(let i=0;i<=24;i++){const c=cam(p,i/24),r=c.a*Math.PI/180;pts.push([P.x+Math.sin(r)*c.d*k,P.y+Math.cos(r)*c.d*k]);}
+ const c=cam(p,t),r=c.a*Math.PI/180,cx=P.x+Math.sin(r)*c.d*k,cy=P.y+Math.cos(r)*c.d*k;
+ const ang=Math.atan2(P.y-cy,P.x-cx)*180/Math.PI;
+ const walk=p.walk?`<line x1="${P.x}" y1="18" x2="${P.x}" y2="${P.y-8}" stroke="#90d2b3" stroke-dasharray="4 4"/><text x="${P.x+8}" y="30" fill="#90d2b3" font-size="11">人物走近</text>`:"";
+ return `<svg viewBox="0 0 380 240" xmlns="http://www.w3.org/2000/svg">
+ <defs><pattern id="g" width="17" height="17" patternUnits="userSpaceOnUse"><path d="M17 0H0V17" fill="none" stroke="#262b30"/></pattern></defs>
+ <rect width="380" height="240" fill="url(#g)"/>${walk}
+ <polyline points="${pts.map(q=>q.join(",")).join(" ")}" fill="none" stroke="#9bcffc" stroke-width="2" opacity=".75"/>
+ <circle cx="${pts[0][0]}" cy="${pts[0][1]}" r="3" fill="#9bcffc"/><text x="${pts[0][0]+6}" y="${pts[0][1]+4}" fill="#9bcffc" font-size="11">起</text>
+ <circle cx="${pts[24][0]}" cy="${pts[24][1]}" r="3" fill="#9bcffc"/><text x="${pts[24][0]+6}" y="${pts[24][1]-4}" fill="#9bcffc" font-size="11">止</text>
+ <circle cx="${P.x}" cy="${P.y}" r="8" fill="#b3b8bd"/><text x="${P.x-36}" y="${P.y-12}" fill="#c8d0d9" font-size="11">人物</text>
+ <g transform="translate(${cx} ${cy}) rotate(${ang})"><rect x="-9" y="-6" width="14" height="12" rx="2" fill="#f3ba82"/><path d="M5 -5 L15 -9 L15 9 L5 5Z" fill="#f3ba82"/></g>
+ <text x="10" y="232" fill="#7f8a94" font-size="10">俯视 · 1 格 = 1 米</text>
+ </svg>`;
+}
+function thumb(i){const s=shots[i];if(s.src==="real")return `<svg viewBox="0 0 64 36" preserveAspectRatio="xMidYMid slice"><rect width="64" height="36" fill="#3d4a52"/><rect x="18" y="15" width="28" height="6" rx="3" fill="#1c2226"/><text x="3" y="33" font-size="6" fill="#cfe">实拍</text></svg>`;if(s.src==="text")return `<svg viewBox="0 0 64 36" preserveAspectRatio="xMidYMid slice"><rect width="64" height="36" fill="#4a3c30"/><circle cx="46" cy="10" r="6" fill="#f3ba82" opacity=".7"/><text x="3" y="33" font-size="6" fill="#fed">文字生成</text></svg>`;if(s.src==="layout-blender")return `<svg viewBox="0 0 64 36" preserveAspectRatio="xMidYMid slice"><rect width="64" height="36" fill="#2e3338"/><rect x="16" y="14" width="32" height="7" rx="3" fill="#7e868e"/><line x1="20" y1="10" x2="20" y2="25" stroke="#9bcffc" stroke-dasharray="2 2"/><text x="3" y="33" font-size="6" fill="#cde">Blender</text></svg>`;
+ if(S.adopted){return `<img src="../generative-launch/side-profile.png" alt="" style="width:100%;height:100%;object-fit:cover">`;}
+ return clay(latest()?latest().p:S.draft,.85).replace("<svg ","<svg preserveAspectRatio=\"xMidYMid slice\" ");}
+function srcLabel(i){const s=shots[i];if(s.src==="layout"){const v=latest();if(S.adopted){const c=S.cands.find(x=>x.id===S.adopted);return `<span class="tag good">机位稿 v${c.v} · ${esc(rn(c.r).name.split(" · ")[0])} 候选 ${c.n}</span>`;}return v?`<span class="tag warm">机位稿 v${v.v} · 未采用画面</span>`:`<span class="tag gray">机位稿 · 未开始</span>`;}return `<span class="sub">${esc(s.note)}</span>`;}
+const rn=id=>renderers.find(r=>r.id===id);
+
+/* ---- pages ---- */
+function overview(){
+ return `<div class="map">
+ <div class="hero"><div><div class="over">方案 2 · 产品设计</div><h1>先在本机免费定好机位，再选用什么把它变成画面</h1>
+ <p>镜头的构图和运镜做成一份<b>机位稿</b>：Blender 按固定模板渲染的灰模预演，加上相机参数。它属于作品，不属于任何模型。云端模型、本机模型、Blender 直接渲染、交给拍摄团队，都只是读取同一份机位稿的<b>渲染方式</b>。模型升级或换供应商时，机位不用重做。</p>
+ <div class="actions"><button class="primary" data-go="0">进入示例作品</button><button class="ghost" data-act="reset">重置示例</button></div></div>
+ <div class="frame">${clay(S.draft,.55,{guides:true})}<span class="badge">灰模预演 · 示意</span></div></div>
+ <div class="flow">
+  <div class="stepcard"><small>分镜</small><b>1　给镜头选「机位稿」</b><p>在已有分镜里选中「通勤走近」，来源选机位稿，和实拍、文字生成并列。</p><label>其余镜头不受影响</label></div>
+  <div class="stepcard free"><small>机位稿 · 本机免费</small><b>2　调机位、看预演</b><p>选模板，拖参数或用一句话让 Agent 改；Blender 在本机渲染灰模预演，每次存为新版本。</p><label class="good">不联网、不收费</label></div>
+  <div class="stepcard paid"><small>渲染方式 · 可替换</small><b>3　选渲染方式并核对</b><p>只列出能读取机位稿的方式，并标明机位控制强弱。确认要发送的文件和计费口径后提交。</p><label class="warm">云端方式逐次确认</label></div>
+  <div class="stepcard"><small>候选对照</small><b>4　对照机位，采用或重做</b><p>候选与预演同步播放、可叠加比对。机位偏了就改机位稿或换方式，用同一版机位稿重做。</p><label>采用后进入成片</label></div>
+ </div>
+ <div class="grid2">
+  <div class="panel pad"><h3>机位稿里有什么</h3><table><tr><th>内容</th><th>谁产生</th><th>用途</th></tr>
+  <tr><td>模板与参数（版本化）</td><td>用户或 Agent 提议、用户应用</td><td>重渲预演、复现、对比</td></tr>
+  <tr><td>灰模预演 MP4</td><td>本机 Blender，固定模板脚本</td><td>人看机位；作为参考视频</td></tr>
+  <tr><td>深度 / 轮廓通道</td><td>同一次 Blender 渲染</td><td>给支持控制通道的模型</td></tr>
+  <tr><td>相机参数 JSON</td><td>同上</td><td>交给拍摄团队或外部软件</td></tr></table></div>
+  <div class="panel pad"><h3>为什么不绑定某个模型</h3><table><tr><th>变化</th><th>受影响的</th><th>不受影响的</th></tr>
+  <tr><td>模型升级</td><td>新增一次候选</td><td>机位稿、已采用的画面</td></tr>
+  <tr><td>换供应商</td><td>新增一个渲染方式</td><td>机位稿、分镜、其他镜头</td></tr>
+  <tr><td>没有任何云端账号</td><td>不能生成写实画面</td><td>预演可放进初剪，也可导出给拍摄</td></tr>
+  <tr><td>没装 Blender</td><td>不能新建机位稿</td><td>已有预演、候选和成片照常可用</td></tr></table></div>
+ </div></div>`;
+}
+function sidebar(){return `<aside><div class="asideTitle">折光 One · 宣发片</div><div class="asidenote">本镜：通勤走近</div><nav>${pages.map((n,i)=>`<button class="navbtn ${S.page===i?"active":""}" data-go="${i}"><span>0${i+1}</span>${n}</button>`).join("")}</nav><div class="sidebottom"><button class="ghost" data-go="-1">← 方案总览</button></div></aside>`;}
+function title(sub,h){return `<div class="titlebar"><div><div class="over">${sub}</div><h1>${h}</h1></div><div class="row"><span class="sub">作品 32 秒 · 横版 16:9</span></div></div>`;}
+function board(){
+ return title("分镜","六个镜头，各自选来源")+`<div class="panel"><div class="boardrow head"><span>#</span><span>画面</span><span>镜头 / 口播</span><span>来源</span><span>时长</span></div>${shots.map((s,i)=>`<div class="boardrow ${i===0?"sel":""}"><span class="mono">${i+1}</span><div class="thumb">${thumb(i)}</div><div><b>${esc(s.t)}</b><div class="sub">${esc(s.line||"（无口播）")}</div></div><div>${srcLabel(i)}</div><span class="mono">${s.sec} 秒</span></div>`).join("")}</div>
+ <div class="actions"><button class="primary" data-go="1">${latest()?"打开第 1 镜的机位稿":"给第 1 镜新建机位稿"}</button><span class="sub" style="align-self:center">来源选项：实拍 · 素材库 · 文字生成 · <b class="blue">机位稿</b></span></div>
+ <div class="callout" style="margin-top:14px">第 3、6 镜也标为机位稿，但渲染方式是 Blender 直接渲染产品模型，属于第二期。同一个对象，换一种渲染方式。</div>`;
+}
+function rangeField(k,label,min,max,step,unit){return `<label class="field"><span>${label}<b class="mono blue">${S.draft[k]}${unit}</b></span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${S.draft[k]}"></label>`;}
+function layoutPage(){
+ const v=latest(),dirty=draftDirty(),p=S.draft,rendering=anim!==null;
+ const verChips=S.versions.length?S.versions.map(x=>`<span class="vchip ${v&&x.v===v.v?"cur":""}">v${x.v}</span>`).join(""):`<span class="sub">还没有版本</span>`;
+ const agent=S.agent?`<div class="diff"><b>Agent 提议的修改</b><ul>${S.agent.map(d=>`<li>${esc(d[0])}：<span class="muted">${esc(String(d[1]))}</span> → <b>${esc(String(d[2]))}</b></li>`).join("")}</ul><div class="row"><button class="primary" data-act="agentApply">应用到草稿</button><button class="ghost" data-act="agentDrop">放弃</button><span class="sub">只能改模板已有的参数</span></div></div>`:"";
+ const preview=v&&!dirty?`<span class="badge">机位稿 v${v.v} · 灰模预演</span>`:`<span class="badge" style="background:#3a2e22dd">草稿 · ${v?"与 v"+v.v+" 不同，":""}预演未渲染</span>`;
+ return title("机位稿 · 本机免费","第 1 镜：通勤走近")+`<div class="cols3">
+ <div class="vstack tplcol"><div class="panel pad"><h3>模板</h3>${templates.map(t=>`<button class="tpl ${p.tpl===t.id?"active":""}" data-tpl="${t.id}"><b>${t.name}</b><small class="muted">${t.desc}</small></button>`).join("")}<small class="muted">第一版只做「环绕推近」，另两个为后续示意。</small></div>
+ <div class="panel pad"><h3>眼镜</h3><label class="field"><input type="radio" name="gl" value="proxy" ${p.glasses==="proxy"?"checked":""}>通用眼镜替身</label><label class="field"><input type="radio" name="gl" value="product" ${p.glasses==="product"?"checked":""}>本作品的产品模型</label><small class="${p.glasses==="product"?"warm":"muted"}">${p.glasses==="product"?"预演里会出现真实轮廓。发给云端前需单独勾选授权。":"眼镜在本镜里很小，替身足够，也不会外发产品轮廓。"}</small></div></div>
+ <div class="vstack"><div class="panel"><div class="frame" id="pv">${clay(p,S.t,{guides:true})}${preview}<span class="stamp" id="pvt">${(S.t*p.dur).toFixed(1)} / ${p.dur}.0 秒</span></div>
+ <div class="pad"><input type="range" id="scrub" min="0" max="1" step="0.01" value="${S.t}" aria-label="拖动预演时间">
+ <div class="row" style="margin-top:6px"><button data-act="play">▶ 播放预演</button><span class="sub">版本</span><div class="versions">${verChips}</div>
+ <button class="primary right" data-act="render" ${!dirty||rendering?"disabled":""}>${rendering?"Blender 渲染中…":!dirty?`预演已是 v${v.v}`:v?`渲染预演，存为 v${v.v+1}`:"渲染预演，存为 v1"}</button></div>
+ ${rendering?`<div class="progress"><i id="bar" style="width:0%"></i></div><small class="muted mono" id="rlog">Blender 4.5.3 · 环绕推近 模板 v1 · 准备场景</small>`:""}
+ ${!dirty&&v?`<div class="callout" style="margin-top:10px">v${v.v} 已渲染：${p.dur*24} 帧灰模预演、深度和轮廓通道、相机参数。<button class="primary" data-go="2" style="margin-left:8px">选渲染方式 →</button></div>`:""}
+ </div></div>
+ <div class="panel pad"><h3>用一句话改机位</h3><div class="row" style="flex-wrap:nowrap"><input type="text" id="ask" value="最后停在侧脸，推得再慢一点"><button data-act="agent">让 Agent 提议</button></div>${agent}</div></div>
+ <div class="vstack"><div class="panel pad"><h3>俯视机位</h3><div class="plan" id="pl">${plan(p,S.t)}</div></div>
+ <div class="panel pad"><h3>参数</h3>${rangeField("a0","起始角度（0 = 正面）",-40,60,5,"°")}${rangeField("a1","结束角度（90 = 正侧面）",30,120,5,"°")}${rangeField("d0","起始距离",3,10,.5," 米")}${rangeField("d1","结束距离",.6,3,.1," 米")}${rangeField("dur","时长",3,10,1," 秒")}
+ <label class="field"><span>速度曲线</span><select data-k="ease">${Object.entries(easeNames).map(([k,n])=>`<option value="${k}" ${p.ease===k?"selected":""}>${n}</option>`).join("")}</select></label>
+ <label class="field"><input type="checkbox" data-k="walk" ${p.walk?"checked":""}>人物同时走近</label></div></div>
+ </div>`;
+}
+function rendererPage(){
+ const v=latest();
+ if(!v)return title("渲染方式","还没有可用的机位稿")+`<div class="callout warm">先在「机位稿」页渲染一次预演，才能选择渲染方式。<button class="primary" data-go="1" style="margin-left:8px">去机位稿</button></div>`;
+ const r=rn(S.renderer),stale=draftDirty();
+ const out=[["灰模预演 MP4（"+v.p.dur+" 秒）",S.renderer==="seed"],["预演第一帧 PNG",S.renderer==="wan"],["深度与轮廓通道",S.renderer==="vace"],["画面描述文字",S.renderer==="seed"||S.renderer==="wan"]];
+ return title("渲染方式 · 可替换",`用什么把机位稿 v${v.v} 变成画面`)+(stale?`<div class="callout warm" style="margin-bottom:12px">机位稿草稿有未渲染的修改，这里使用的仍是 v${v.v}。</div>`:"")+`<div class="cols">
+ <div class="panel">${renderers.map(x=>`<div class="rend ${x.ok?"":"off"} ${S.renderer===x.id?"on":""}" data-r="${x.ok?x.id:""}"><input type="radio" name="r" ${S.renderer===x.id?"checked":""} ${x.ok?"":"disabled"} aria-label="${x.name}"><div><b>${x.name}</b><div class="sub">${x.kind}${x.ok?"":" · <span class=bad>"+x.why+"</span>"}</div></div><span></span><div class="caps">${x.caps.map(c=>`<span class="tag ${c[1]}">${c[0]}</span>`).join("")}</div></div>`).join("")}
+ <div class="pad" style="border-top:1px solid var(--line)"><small class="muted">列表来自已配置的连接和各渠道的能力声明。渠道名只是举例；新增或升级渠道只会多出一行，不改机位稿。</small></div></div>
+ <div class="vstack"><div class="panel pad"><h3>${esc(r.name)}</h3>${r.warn?`<div class="callout warm" style="margin-bottom:10px">${r.warn}</div>`:""}
+ ${S.renderer==="seed"||S.renderer==="wan"?`<label class="field"><span>画面描述（光线、场景、人物着装）</span><textarea id="prompt">${esc(S.prompt)}</textarea></label>
+ <h3 style="margin-top:12px">将要发送</h3>${out.filter(o=>o[1]).map(o=>`<div class="outline">↑ ${o[0]}</div>`).join("")}<div class="outline muted">✕ 产品模型、其他镜头、实拍原片、口播录音</div>
+ ${v.p.glasses==="product"?`<label class="field warm"><input type="checkbox" id="auth">预演里有产品真实轮廓，我确认可以发送给该渠道</label>`:""}
+ <div class="actions"><button class="primary" data-act="submit">核对并生成 1 条</button><span class="sub" style="align-self:center">按该渠道账号计费</span></div>`
+ :S.renderer==="pack"?`<p class="sub">导出 v${v.v} 的预演 MP4、深度/轮廓通道、相机参数 JSON 和一页说明。</p><div class="actions"><button class="primary" data-act="pack">选择目录并导出</button></div>`
+ :`<p class="sub">选择后会用本机 Blender 渲染材质成片，不外发。第二期实现。</p><div class="actions"><button disabled>第二期</button></div>`}
+ </div><div class="panel"><div class="frame">${clay(v.p,.6)}<span class="badge">机位稿 v${v.v} · 将作为参考</span></div></div></div></div>`;
+}
+function candFrame(c,t,overlay){
+ const e=ease(t,"inout"),drift=c.drift;
+ const sc=drift?lerp(1.05,1.18,e):lerp(1.0,1.55,e), tx=drift?lerp(0,-4,e):lerp(6,-14,e), ty=drift?0:lerp(4,-8,e);
+ const img=`<img src="../generative-launch/side-profile.png" alt="生成候选示意帧" style="object-fit:cover;transform:scale(${sc}) translate(${tx}%,${ty}%);transform-origin:60% 40%">`;
+ return `<div class="frame">${img}${overlay?clay(S.versions.find(x=>x.v===c.v).p,t,{op:.45}):""}<span class="badge">${esc(rn(c.r).name.split(" · ")[0])} · 候选 ${c.n}${overlay?" · 叠加机位稿":""}</span><span class="stamp">${(t*5).toFixed(1)} 秒</span></div>`;
+}
+function comparePage(){
+ if(!S.cands.length)return title("候选对照","还没有候选")+`<div class="callout warm">在「渲染方式」页提交一次生成后，候选会出现在这里。<button class="primary" data-go="2" style="margin-left:8px">去渲染方式</button></div>`;
+ const c=S.cands.find(x=>x.id===S.cur)||S.cands[S.cands.length-1];S.cur=c.id;
+ const lv=latest(),old=lv&&c.v!==lv.v;
+ const pv=S.versions.find(x=>x.v===c.v);
+ return title("候选对照",`第 1 镜：候选 ${c.n} 对照机位稿 v${c.v}`)+`<div class="cands">${S.cands.map(x=>`<button class="cand ${x.id===c.id?"active":""}" data-c="${x.id}">候选 ${x.n} ${x.status==="wait"?"⏳":""}${S.adopted===x.id?" ✓":""}<small class="muted">机位稿 v${x.v} · ${esc(rn(x.r).name.split(" · ")[0])}</small></button>`).join("")}</div>
+ ${old?`<div class="callout warm" style="margin-bottom:12px">这条候选按机位稿 v${c.v} 生成，当前最新是 v${lv.v}。可以照常采用，也可以用 v${lv.v} 重做。</div>`:""}
+ ${c.status==="wait"?`<div class="panel pad"><h3>生成中</h3><p class="sub">任务已提交，上游编号 <span class="mono">${c.task}</span>。关闭 Studio 后重开会继续查询这条任务，不会重复提交。</p><div class="progress"><i style="width:45%"></i></div></div>`:
+ `<div class="pair"><div class="panel"><div class="frame" id="lp">${clay(pv.p,S.t)}<span class="badge">机位稿 v${c.v} · 灰模预演</span></div></div><div class="panel" id="rp">${candFrame(c,S.t,S.overlay)}</div></div>
+ <div class="panel pad" style="margin-top:12px"><input type="range" id="scrub2" min="0" max="1" step="0.01" value="${S.t}" aria-label="同步拖动两边">
+ <div class="row" style="margin-top:6px"><button data-act="play2">▶ 同步播放</button><label class="sub"><input type="checkbox" id="ov" ${S.overlay?"checked":""}>在候选上叠加机位稿</label>
+ <span class="right sub">机位是否一致由人判断，Studio 只记录结论</span></div>
+ <div class="row" style="margin-top:10px"><span class="sub">这条的机位：</span><button class="${c.verdict==="ok"?"primary":""}" data-v="ok">一致</button>${["终点角度不对","推近不足","运动方向不对","人物或眼镜变形"].map(x=>`<button class="${(c.verdict||[]).includes?.(x)?"primary":""}" data-v="${x}">${x}</button>`).join("")}</div>
+ <div class="actions">${S.adopted===c.id?`<span class="tag good">已采用，已进入成片</span><button data-go="0">回到分镜</button>`:`<button class="primary" data-act="adopt">采用这条</button>`}
+ <button data-act="redo">用同一机位稿重做</button><button data-act="other">换渲染方式</button><button class="ghost" data-go="1">改机位稿</button></div></div>`}
+ <div class="panel pad" style="margin-top:12px"><h3>本镜记录</h3>${S.cands.slice().reverse().map(x=>`<div class="hist"><span class="mono">候选 ${x.n}</span> · 机位稿 v${x.v} · ${esc(rn(x.r).name)} · ${x.status==="wait"?"生成中":verdictText(x)}${S.adopted===x.id?" · <b class=good>已采用</b>":""}</div>`).join("")}${S.versions.slice().reverse().map(x=>`<div class="hist muted">机位稿 v${x.v} · ${esc(templates.find(t=>t.id===x.p.tpl).name)} · ${x.p.a0}°→${x.p.a1}° · ${x.p.d0}→${x.p.d1} 米 · ${x.p.dur} 秒</div>`).join("")}</div>`;
+}
+function verdictText(c){if(!c.verdict)return "未标记机位";if(c.verdict==="ok")return "机位一致";return "机位偏了："+c.verdict.join("、");}
+function render(){
+ let html;
+ if(S.page===-1)html=overview();
+ else{const body=[board,layoutPage,rendererPage,comparePage][S.page]();html=`<div class="shell">${sidebar()}<main class="main">${body}<p class="footerhint">设计原型 · 灰模为浏览器绘制的示意；候选画面借用既有设计稿的生成示意图。渲染、生成、计费和文件写入以实施版为准。</p></main></div>`;}
+ el("app").innerHTML=html;save();
+ status(S.page===-1?"方案总览 · 本地设计原型":`${pages[S.page]} · 本地设计原型，未连接 Blender 或任何模型`);
+}
+function go(p){stopPlay();S.page=p;render();window.scrollTo(0,0);}
+function stopPlay(){if(timer)clearInterval(timer);timer=null;}
+function setT(t){S.t=t;if(S.page===1){const p=S.draft;el("pv").firstElementChild.outerHTML=clay(p,t,{guides:true});el("pl").innerHTML=plan(p,t);el("pvt").textContent=(t*p.dur).toFixed(1)+" / "+p.dur+".0 秒";const sc=el("scrub");if(sc)sc.value=t;}
+ if(S.page===3){const c=S.cands.find(x=>x.id===S.cur);if(!c||c.status==="wait")return;const pv=S.versions.find(x=>x.v===c.v);el("lp").firstElementChild.outerHTML=clay(pv.p,t);el("rp").innerHTML=candFrame(c,t,S.overlay);const sc=el("scrub2");if(sc)sc.value=t;}}
+/* Update the render button and preview badge in place so a slider drag is not interrupted. */
+function syncDirty(){const btn=document.querySelector('[data-act="render"]');if(!btn||anim)return;const v=latest(),dirty=draftDirty();btn.disabled=!dirty;const badge=document.querySelector("#pv .badge");if(badge&&dirty){badge.textContent="草稿 · "+(v?"与 v"+v.v+" 不同，":"")+"预演未渲染";badge.style.background="#3a2e22dd";}const note=document.querySelector(".vstack .callout");if(note&&dirty&&note.textContent.includes("已渲染"))note.remove();}
+function play(){stopPlay();let t=0;timer=setInterval(()=>{t+=.02;if(t>1){stopPlay();t=1;}setT(t);},50);}
+function ask(title,body,yes,fn){el("modalTitle").textContent=title;el("modalBody").innerHTML=body;el("yes").textContent=yes;modalOk=fn;el("confirm").showModal();}
+el("confirm").addEventListener("close",()=>{if(el("confirm").returnValue==="ok"&&modalOk)modalOk();modalOk=null;});
+function doRender(){let k=0;const steps=["准备场景","放置人物替身与眼镜","设置相机路径","渲染灰模帧","渲染深度与轮廓通道","写入版本并回读校验"];anim=setInterval(()=>{k+=1;const pct=Math.min(100,k*9);const b=el("bar"),l=el("rlog");if(b)b.style.width=pct+"%";if(l)l.textContent="Blender 4.5.3 · 环绕推近 模板 v1 · "+steps[Math.min(steps.length-1,Math.floor(k/2))];if(pct>=100){clearInterval(anim);anim=null;const v=(latest()?.v||0)+1;S.versions.push({v,p:{...S.draft}});status(`机位稿 v${v} 已保存 · 用时约 ${S.draft.dur*3} 秒（示意）`);render();}},180);render();}
+function submit(renderer,drift){const v=latest();const n=S.cands.length+1;const id="c"+Date.now();S.cands.push({id,n,v:v.v,r:renderer,status:"wait",drift,task:"cgt-"+String(Math.floor(Math.random()*9e8)).padStart(9,"0")});S.cur=id;S.t=0;go(3);setTimeout(()=>{const c=S.cands.find(x=>x.id===id);if(c){c.status="done";if(S.page===3)render();else save();status(`候选 ${n} 已下载到作品素材，等待对照`);}},2600);}
+document.addEventListener("click",e=>{
+ const g=e.target.closest("[data-go]");if(g){go(+g.dataset.go);return;}
+ const tp=e.target.closest("[data-tpl]");if(tp){if(tp.dataset.tpl!=="orbit"){status("第一版只做「环绕推近」；该模板为后续示意");}S.draft.tpl=tp.dataset.tpl;render();return;}
+ const r=e.target.closest("[data-r]");if(r&&r.dataset.r){S.renderer=r.dataset.r;render();return;}
+ const vb=e.target.closest("[data-v]");if(vb){const c=S.cands.find(x=>x.id===S.cur);const v=vb.dataset.v;if(v==="ok")c.verdict="ok";else{let arr=Array.isArray(c.verdict)?c.verdict:[];arr=arr.includes(v)?arr.filter(x=>x!==v):[...arr,v];c.verdict=arr.length?arr:null;}render();status("已记录这条候选的机位结论，重做时会带上");return;}
+ const c=e.target.closest("[data-c]");if(c){S.cur=c.dataset.c;S.t=0;render();return;}
+ const a=e.target.closest("[data-act]");if(!a)return;const act=a.dataset.act;
+ if(act==="reset"){localStorage.removeItem(KEY);S=fresh();render();}
+ if(act==="play")play();
+ if(act==="play2")play();
+ if(act==="render")doRender();
+ if(act==="agent"){const q=el("ask").value.trim();if(!q)return;const d=[];if(S.draft.a1!==90)d.push(["结束角度",S.draft.a1+"°","90°"]);d.push(["速度曲线",easeNames[S.draft.ease],"先快后慢"]);d.push(["时长",S.draft.dur+" 秒",Math.min(10,S.draft.dur+1)+" 秒"]);S.agent=d;render();status("Agent 只返回参数修改提议，没有运行任何 Blender 脚本");}
+ if(act==="agentApply"){S.draft.a1=90;S.draft.ease="fastslow";S.draft.dur=Math.min(10,S.draft.dur+1);S.agent=null;render();status("已应用到草稿，渲染后才会成为新版本");}
+ if(act==="agentDrop"){S.agent=null;render();}
+ if(act==="submit"){const v=latest(),r=rn(S.renderer);const p=el("prompt");if(p)S.prompt=p.value;if(v.p.glasses==="product"&&!(el("auth")&&el("auth").checked)){status("预演含产品真实轮廓，需先勾选发送授权");return;}
+  ask("核对后生成 1 条",`<p><b>${esc(r.name)}</b> · 机位稿 v${v.v} · ${v.p.dur} 秒 · 16:9</p><p class="sub">发送：${S.renderer==="seed"?"灰模预演 MP4、画面描述":"预演第一帧 PNG、画面描述"}<br>不发送：产品模型、其他镜头、实拍、录音</p><p class="warm">按该渠道账号计费，以渠道返回为准。提交后即使关闭 Studio 也会继续查询这条任务。</p>`,"提交生成",()=>submit(S.renderer,S.cands.length===0||S.renderer==="wan"));}
+ if(act==="pack"){status(`已导出机位稿 v${latest().v} 包（示意）：预演 MP4、深度/轮廓通道、相机参数 JSON、说明`);}
+ if(act==="adopt"){S.adopted=S.cur;render();status("已采用，第 1 镜进入成片；其他镜头和已导出的版本不变");}
+ if(act==="redo"){const c=S.cands.find(x=>x.id===S.cur);ask("用同一机位稿重做",`<p>机位稿 v${c.v} · ${esc(rn(c.r).name)}</p><p class="sub">机位稿和画面描述与上次相同，只重新生成；上一条候选保留。${Array.isArray(c.verdict)?"上次标记的问题（"+c.verdict.join("、")+"）会附在画面描述后。":""}</p><p class="warm">按该渠道账号计费。</p>`,"再生成 1 条",()=>submit(c.r,false));}
+ if(act==="other")go(2);
+});
+document.addEventListener("input",e=>{
+ const t=e.target;
+ if(t.id==="scrub"||t.id==="scrub2"){stopPlay();setT(+t.value);return;}
+ if(t.id==="prompt"){S.prompt=t.value;save();return;}
+ if(t.dataset.k){const k=t.dataset.k;S.draft[k]=t.type==="checkbox"?t.checked:t.tagName==="SELECT"?t.value:+t.value;
+  if(t.type==="range"){t.previousElementSibling.querySelector("b").textContent=t.value+(k==="a0"||k==="a1"?"°":k==="dur"?" 秒":" 米");setT(S.t);save();syncDirty();}else render();}
+});
+document.addEventListener("change",e=>{const t=e.target;if(t.name==="gl"){S.draft.glasses=t.value;render();}if(t.id==="ov"){S.overlay=t.checked;render();}});
+if(S.cands.some(c=>c.status==="wait"))S.cands.forEach(c=>{if(c.status==="wait")c.status="done";});
+render();
+</script>
+</body>
+</html>

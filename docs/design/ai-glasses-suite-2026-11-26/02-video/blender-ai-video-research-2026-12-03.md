@@ -65,3 +65,5 @@
 - [火山方舟 Seedance 2.5 教程](https://docs.volcengine.com/docs/ark/seedance-2-5?lang=zh) · [创建视频生成任务 API](https://ark.volcengine.com/region:cn-beijing/docs/create-video-generation-task-api)
 - [Blender 深度引导脚本](https://dev.to/neeraj_sharma_757fbb49aa7/make-ai-video-follow-your-camera-a-tested-blender-script-for-depth-guided-video-models-5890) · [Blender 到 ComfyUI](https://www.runcomfy.com/comfyui-workflows/blender-to-comfyui-ai-renderer-2-0-workflow-cinematic-video-output) · [fal Blender 扩展](https://github.com/fal-ai/fal-blender-extension)
 - [Cutscene Agent (arXiv 2604.25318)](https://arxiv.org/html/2604.25318v1) · [SceneCraft (arXiv 2403.01248)](https://arxiv.org/abs/2403.01248) · [SimWorlds (arXiv 2607.01766)](https://arxiv.org/pdf/2607.01766)
+
+**后续产品设计**：方案 2 的产品方案见 [机位稿：先在本机定机位，再选渲染方式](./camera-layout/README.md)。设计不绑定具体模型，渠道按能力声明接入。
