@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
+import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
   cadScriptRevision,
   cadScriptVersionLabel,
@@ -10,6 +9,12 @@ import {
 import type { WorkTaskStatus } from '@shared/work-task/work-task-file'
 import { useAgentStore } from '../../stores'
 import { useToastStore } from '../../components/common/Toast'
+import {
+  base64ToArrayBuffer,
+  createThreeStage,
+  disposeObject,
+  parseStl,
+} from '../../components/workbench/three-stage'
 import { showWorkTaskConversation } from './work-task-actions'
 
 /**
@@ -32,13 +37,6 @@ export interface PartEditState {
   error: string | null
 }
 
-function toArrayBuffer(base64: string): ArrayBuffer {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes.buffer
-}
-
 function parseRevision(text: string | null | undefined): CadScriptRevision | null {
   if (!text) return null
   try {
@@ -55,7 +53,7 @@ async function readShape(dir: string): Promise<PartShape> {
     window.cclinkStudio.fs.readFile(`${dir}/revision.json`).catch(() => null),
   ])
   return {
-    stl: stl && stl.encoding !== 'utf-8' ? toArrayBuffer(stl.content) : null,
+    stl: stl && stl.encoding !== 'utf-8' ? base64ToArrayBuffer(stl.content) : null,
     revision: revision ? parseRevision(revision.content) : null,
   }
 }
@@ -87,7 +85,7 @@ export function usePartEdit(
         const before =
           baseline.success && baseline.data
             ? {
-                stl: baseline.data.stlBase64 ? toArrayBuffer(baseline.data.stlBase64) : null,
+                stl: baseline.data.stlBase64 ? base64ToArrayBuffer(baseline.data.stlBase64) : null,
                 revision: parseRevision(baseline.data.revisionJson),
               }
             : null
@@ -265,9 +263,7 @@ export function PartEditTop({
 }
 
 function meshFrom(buffer: ArrayBuffer, material: THREE.Material): THREE.Mesh {
-  const geometry = new STLLoader().parse(buffer)
-  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals()
-  return new THREE.Mesh(geometry, material)
+  return new THREE.Mesh(parseStl(buffer), material)
 }
 
 /**
@@ -302,15 +298,8 @@ function PartViewer({
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0x1e1e1e)
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100_000)
-    const renderer = new THREE.WebGLRenderer({ antialias: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    container.appendChild(renderer.domElement)
-    const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = true
+    const stage = createThreeStage(container, { fov: 40, near: 0.1, far: 100_000 })
+    const { scene, camera, renderer, controls } = stage
     scene.add(new THREE.AmbientLight(0xffffff, 1.6))
     const key = new THREE.DirectionalLight(0xffffff, 2.2)
     key.position.set(4, 6, 5)
@@ -327,17 +316,6 @@ function PartViewer({
     marker.visible = false
     part.add(marker)
     sceneRef.current = { scene, part, camera, controls, marker, fitted: false }
-
-    const resize = (): void => {
-      const { clientWidth: width, clientHeight: height } = container
-      if (width <= 0 || height <= 0) return
-      camera.aspect = width / height
-      camera.updateProjectionMatrix()
-      renderer.setSize(width, height, false)
-    }
-    const observer = new ResizeObserver(resize)
-    observer.observe(container)
-    resize()
 
     // A click (not a drag) picks the surface point of 改后 (or 改前 when only it is shown).
     let down: { x: number; y: number } | null = null
@@ -367,27 +345,10 @@ function PartViewer({
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
 
-    let frame = 0
-    const tick = (): void => {
-      frame = requestAnimationFrame(tick)
-      controls.update()
-      renderer.render(scene, camera)
-    }
-    tick()
     return () => {
-      cancelAnimationFrame(frame)
-      observer.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointerup', onUp)
-      controls.dispose()
-      scene.traverse((object) => {
-        const mesh = object as THREE.Mesh
-        if (!mesh.isMesh && !(object as THREE.LineSegments).isLineSegments) return
-        mesh.geometry.dispose()
-        for (const material of [mesh.material].flat()) material.dispose()
-      })
-      renderer.dispose()
-      renderer.domElement.remove()
+      stage.dispose()
       sceneRef.current = null
     }
   }, [])
@@ -399,9 +360,7 @@ function PartViewer({
     for (const child of [...part.children])
       if (child !== marker) {
         part.remove(child)
-        const mesh = child as THREE.Mesh | THREE.LineSegments
-        mesh.geometry?.dispose()
-        for (const material of [mesh.material].flat()) material?.dispose()
+        disposeObject(child)
       }
     const solid = current ?? solidBefore
     if (solid) {
