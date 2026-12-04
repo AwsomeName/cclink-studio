@@ -1337,9 +1337,7 @@ export function MarkdownEditor({
             title="无法打开文档"
             error={loadError}
             retryLabel="重试"
-            onRetry={
-              filePath ? () => void useEditorStore.getState().openFile(filePath) : undefined
-            }
+            onRetry={filePath ? () => void useEditorStore.getState().openFile(filePath) : undefined}
           />
         ) : hydrationPending ? (
           <div className="editor-loading">正在渲染 Markdown...</div>

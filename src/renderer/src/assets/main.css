@@ -5879,7 +5879,8 @@ body.is-resizing-panels .main-area > div {
   display: none;
 }
 .tab-browser-controls-slot.editing {
-  flex: 0 1 min(680px, 62%);
+  /* Reserve room for the bookmark and download buttons while editing the URL. */
+  flex: 0 1 min(736px, calc(62% + 56px));
 }
 
 .tab.pinned .tab-dirty-dot {

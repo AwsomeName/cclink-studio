@@ -844,7 +844,11 @@ export const useFsStore = create<FsState>((set, get) => ({
       if (get().workspacePath !== workspacePath) return
       before = findFileTreeNode(get().tree, dirPath)
     }
-    if (before?.expanded && before.symbolicLink && before.loadError === LINK_AUTH_REQUIRED_TREE_MESSAGE) {
+    if (
+      before?.expanded &&
+      before.symbolicLink &&
+      before.loadError === LINK_AUTH_REQUIRED_TREE_MESSAGE
+    ) {
       // 恢复展开状态时授权已失效：点击应重新授权，而不是把节点折叠掉
       await get().authorizeLinkedDirectory(dirPath)
       return
