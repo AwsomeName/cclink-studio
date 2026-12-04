@@ -95,7 +95,7 @@ export function createAgentCommands(): Command[] {
     ),
     {
       id: 'agent.showConversations',
-      label: '打开右侧会话列表',
+      label: '打开会话列表',
       category: 'Agent',
       action: () => useUIStore.getState().showAgentSessions(),
     },

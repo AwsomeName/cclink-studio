@@ -27,6 +27,9 @@ import {
 } from '../utils/agent-navigation-layout'
 
 export type AgentPanelMode = 'center' | 'right' | 'hidden'
+
+/** 右侧“其他会话动态”摘要里的三种状态，点它会在左侧「会话」里只看这一类。 */
+export type SessionActivityFilter = '待确认' | '运行中' | '新完成'
 type VisibleAgentPanelMode = Exclude<AgentPanelMode, 'hidden'>
 export type AgentPanelModeSource = 'system' | 'user'
 export type WorkContext =
@@ -85,10 +88,13 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelWidth: (width: number) => void
   setAgentListWidth: (width: number) => void
   setAgentContentMode: (mode: AgentContentMode) => void
-  showAgentSessions: () => void
+  /** 会话列表只在左侧（2026-12-04）：打开左侧「会话」侧栏，可带一个状态筛选。 */
+  showAgentSessions: (filter?: SessionActivityFilter | null) => void
   hideAgentSessions: (displayedPanelWidth?: number) => void
-  hideAgentChat: () => void
   showAgentChat: () => void
+  /** 左侧「会话」侧栏的临时状态筛选（来自右侧“其他会话动态”摘要），不持久化。 */
+  sessionActivityFilter: SessionActivityFilter | null
+  setSessionActivityFilter: (filter: SessionActivityFilter | null) => void
   /** 从主进程 WorkspaceState 恢复布局状态 */
   hydrateFromWorkspaceState: (value: unknown) => void
 }
@@ -205,8 +211,7 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
     hiddenWorkModes: Array.isArray(parsed.hiddenWorkModes)
       ? [...new Set(parsed.hiddenWorkModes.filter((id) => HIDEABLE_WORK_MODES.has(id)))]
       : [],
-    activePanel:
-      parsed.activePanel === 'sessions' ? 'files' : normalizeActivityPanel(parsed.activePanel),
+    activePanel: normalizeActivityPanel(parsed.activePanel),
     sidebarVisible:
       typeof parsed.sidebarVisible === 'boolean'
         ? parsed.sidebarVisible
@@ -224,8 +229,8 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
       MAX_AGENT_PANEL_WIDTH,
       UI_DEFAULTS.agentPanelWidth,
     ),
-    agentContentMode:
-      parsed.agentContentMode === 'list' ? parsed.agentContentMode : UI_DEFAULTS.agentContentMode,
+    // 右栏不再有会话列表页（2026-12-04），旧快照里的 'list' 一律回到聊天。
+    agentContentMode: UI_DEFAULTS.agentContentMode,
     agentListWidth: normalizeWidth(
       parsed.agentListWidth,
       MIN_AGENT_LIST_WIDTH,
@@ -344,26 +349,25 @@ export function createWorkspaceLayoutRestore(): {
 export const useUIStore = create<UIState>((set) => ({
   ...UI_DEFAULTS,
   agentDrawerOpen: false,
+  sessionActivityFilter: null,
 
   setActivePanel: (panel) =>
-    panel === 'sessions'
-      ? useUIStore.getState().showAgentSessions()
-      : set((state) => {
-          const nextPanel = normalizeActivityPanel(panel)
-          return {
-            activePanel: nextPanel,
-            // 点击已激活的面板 → 折叠侧栏；点击其他面板 → 展开侧栏
-            sidebarVisible: state.activePanel === nextPanel ? !state.sidebarVisible : true,
-          }
-        }),
+    set((state) => {
+      const nextPanel = normalizeActivityPanel(panel)
+      return {
+        activePanel: nextPanel,
+        // 点击已激活的面板 → 折叠侧栏；点击其他面板 → 展开侧栏
+        sidebarVisible: state.activePanel === nextPanel ? !state.sidebarVisible : true,
+        sessionActivityFilter: null,
+      }
+    }),
 
   showPanel: (panel) =>
-    panel === 'sessions'
-      ? useUIStore.getState().showAgentSessions()
-      : set({
-          activePanel: normalizeActivityPanel(panel),
-          sidebarVisible: true,
-        }),
+    set({
+      activePanel: normalizeActivityPanel(panel),
+      sidebarVisible: true,
+      sessionActivityFilter: null,
+    }),
 
   toggleSidebar: () => set((state) => ({ sidebarVisible: !state.sidebarVisible })),
   hideSidebar: () => set({ sidebarVisible: false }),
@@ -456,17 +460,16 @@ export const useUIStore = create<UIState>((set) => ({
     }),
   setAgentContentMode: (agentContentMode) => set({ agentContentMode, agentDrawerOpen: false }),
   setAgentDrawerOpen: (agentDrawerOpen) => set({ agentDrawerOpen }),
-  showAgentSessions: () =>
+  showAgentSessions: (filter = null) =>
     set({
-      agentPanelMode: 'right',
-      agentPanelLastVisibleMode: 'right',
-      agentPanelVisible: true,
-      agentPanelModeSource: 'user',
-      agentContentMode: 'list',
+      activePanel: 'sessions',
+      sidebarVisible: true,
+      agentContentMode: 'chat',
       agentDrawerOpen: false,
+      sessionActivityFilter: filter,
     }),
   hideAgentSessions: () => set({ agentContentMode: 'chat', agentDrawerOpen: false }),
-  hideAgentChat: () => set({ agentContentMode: 'list', agentDrawerOpen: false }),
+  setSessionActivityFilter: (sessionActivityFilter) => set({ sessionActivityFilter }),
   showAgentChat: () =>
     set({
       agentPanelMode: 'right',

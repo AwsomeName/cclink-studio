@@ -217,7 +217,8 @@ try {
     useUIStore.getState().setAgentListWidth(200)
     await useCclinkStore.getState().loadSessions(ref)
   }, ref)
-  const list = page.locator('.agent-navigation-list')
+  // 会话列表只在左侧（2026-12-04）：远程会话列表也在左侧「会话」侧栏。
+  const list = page.locator('.sidebar')
   const running = list.locator('[data-session-id="running"]')
   await running.getByRole('button', { name: '停止', exact: true }).waitFor()
   assert(await running.getByRole('button', { name: '删除', exact: true }).isDisabled())
@@ -245,13 +246,13 @@ try {
   await page.screenshot({ path: join(dir, 'sessions-before.png') })
   for (const width of [250, 350]) {
     await page.evaluate(
-      (width) => window.controlsSmoke.useUIStore.getState().setAgentPanelWidth(width),
+      (width) => window.controlsSmoke.useUIStore.getState().setSidebarWidth(width),
       width,
     )
     await page.waitForFunction(
       (width) =>
-        document.querySelector('.agent-navigation-list')?.getBoundingClientRect().width ===
-        width - 1,
+        Math.abs((document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0) - width) <
+        1,
       width,
     )
     assert(
@@ -263,7 +264,7 @@ try {
       ),
     )
   }
-  await page.evaluate(() => window.controlsSmoke.useUIStore.getState().setAgentListWidth(200))
+  await page.evaluate(() => window.controlsSmoke.useUIStore.getState().setSidebarWidth(250))
   const navigation = await runSessionNavigationParitySmoke({ page, app, ref, localPath, dir })
   await running.getByRole('button', { name: '停止', exact: true }).click()
   await page.getByText('远端已接受停止请求，等待任务结束', { exact: true }).waitFor()

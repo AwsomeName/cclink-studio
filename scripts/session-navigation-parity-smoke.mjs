@@ -8,6 +8,19 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
       BrowserWindow.getAllWindows()[0].setSize(width, 1000)
     }, width)
   const presentation = (mode) => page.locator(`[data-agent-navigation="${mode}"]`).waitFor()
+  // 会话列表只在左侧（2026-12-04）：列表在左侧「会话」侧栏，右栏始终是聊天。
+  const list = page.locator('.sidebar-sessions')
+  const openList = async () => {
+    if (
+      !(await list
+        .locator('[data-conversation-id]')
+        .first()
+        .isVisible()
+        .catch(() => false))
+    )
+      await page.locator('button.activity-bar-icon[aria-label="会话"]').click()
+    await list.locator('[data-conversation-id]').first().waitFor()
+  }
   const measure = () =>
     page.evaluate(() => {
       const rect = (selector) => {
@@ -16,7 +29,7 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
       }
       return {
         chat: rect('.agent-workspace-chat'),
-        list: rect('.agent-navigation-list'),
+        list: rect('.sidebar'),
         workbench: rect('.workbench'),
       }
     })
@@ -49,14 +62,15 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
       },
       { kind, ref, localPath },
     )
-    await presentation('list')
+    await openList()
+    await presentation('chat')
     const before = await measure()
-    const row = page.locator(`.agent-navigation-list [data-conversation-id="${sessionId}"]`)
+    const row = list.locator(`[data-conversation-id="${sessionId}"]`)
     await row.click()
     await presentation('chat')
     const collapsed = await measure()
-    assert.equal(collapsed.chat.width, before.list.width, kind)
-    assert.equal(collapsed.workbench.width, before.workbench.width, kind)
+    // 在左侧选会话不改变右栏和中间区的宽度。
+    assert.deepEqual(collapsed, before, kind)
 
     const input = page.locator('.agent-workspace-chat .agent-input')
     const height = () => input.evaluate((el) => el.getBoundingClientRect().height)
@@ -73,9 +87,8 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
 
     await resize(860)
     await presentation('chat')
-    await page.getByRole('button', { name: '会话列表', exact: true }).click()
-    await presentation('list')
-    assert(await page.locator('.agent-workspace-chat').evaluate((el) => el.inert), kind)
+    await openList()
+    assert(!(await page.locator('.agent-workspace-chat').evaluate((el) => el.inert)), kind)
     await row.click()
     await presentation('chat')
     assert.equal(await input.inputValue(), '布局对照草稿', kind)
@@ -87,7 +100,9 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
     await page.screenshot({ path: join(dir, `${kind}-navigation-parity.png`) })
     results[kind] = { before, collapsed, emptyHeight, growingHeight, maxHeight: 240 }
   }
-  await page.getByRole('button', { name: '会话列表', exact: true }).click()
-  assert.deepEqual(results.remote, results.local)
+  assert.deepEqual(
+    { ...results.remote, before: undefined, collapsed: undefined },
+    { ...results.local, before: undefined, collapsed: undefined },
+  )
   return results
 }

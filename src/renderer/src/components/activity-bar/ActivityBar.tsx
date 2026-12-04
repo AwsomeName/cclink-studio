@@ -137,8 +137,6 @@ export function ActivityBar(): React.ReactElement {
   const activePanel = useUIStore((s) => s.activePanel)
   const sidebarVisible = useUIStore((s) => s.sidebarVisible)
   const agentPanelMode = useUIStore((s) => s.agentPanelMode)
-  const agentContentMode = useUIStore((s) => s.agentContentMode)
-  const sessionsActive = agentPanelMode === 'right' && agentContentMode !== 'chat'
   const setActivePanel = useUIStore((s) => s.setActivePanel)
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const showContextMenu = useContextMenuStore((s) => s.show)
@@ -204,14 +202,6 @@ export function ActivityBar(): React.ReactElement {
       void useCommandStore.getState().executeCommand('workspace.home', { source: 'toolbar' })
       return
     }
-    if (id === 'sessions') {
-      void useCommandStore
-        .getState()
-        .executeCommand(sessionsActive ? 'workbench.toggleAgentPanel' : 'agent.showConversations', {
-          source: 'toolbar',
-        })
-      return
-    }
     // Diary spaces show the file tree inline below the navigation, so clicking 文件 again
     // folds only the tree and keeps the left column (instead of collapsing the whole sidebar).
     if (id === 'files' && workspaceType === 'diary' && activePanel === 'files' && sidebarVisible) {
@@ -233,9 +223,7 @@ export function ActivityBar(): React.ReactElement {
     ? null
     : activePanel === 'company-workspace' && activeTab?.type === 'company-accounts'
       ? 'company-accounts'
-      : sessionsActive && activePanel !== 'company-workspace'
-        ? 'sessions'
-        : activePanel
+      : activePanel
   // 网站与账号 is a tool everywhere except company spaces, whose 推广 section already holds it.
   const isTypeEntry = (id: ActivityPanel): boolean =>
     ['company-workspace', 'company-accounts', 'cclink', 'agent-roles'].includes(id) ||

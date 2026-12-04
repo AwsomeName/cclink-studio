@@ -13,7 +13,6 @@ import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHan
 import { useToastStore } from './components/common/Toast'
 import {
   IconNewConversation,
-  IconList,
   IconPlus,
   IconSettings,
   IconPanelLeft,
@@ -129,7 +128,6 @@ function MainLayout(): React.ReactElement {
   const agentInCenter = agentPanelMode === 'center'
   const agentInRight = agentPanelMode === 'right'
   const agentPanelVisible = agentPanelMode !== 'hidden'
-  const listVisible = agentInRight && agentContentMode === 'list'
   function revealChatLayout(): void {
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
@@ -377,19 +375,6 @@ function MainLayout(): React.ReactElement {
               }}
             >
               <IconNewConversation size={16} />
-            </button>
-            <button
-              type="button"
-              className="app-topbar-icon app-topbar-conversation-list"
-              aria-pressed={listVisible}
-              title={listVisible ? '返回会话' : '会话列表'}
-              onClick={() => {
-                revealChatLayout()
-                if (listVisible) useUIStore.getState().showAgentChat()
-                else useUIStore.getState().showAgentSessions()
-              }}
-            >
-              <IconList size={16} />
             </button>
             <button
               className={`app-topbar-icon ${agentPanelVisible ? 'active' : ''}`}

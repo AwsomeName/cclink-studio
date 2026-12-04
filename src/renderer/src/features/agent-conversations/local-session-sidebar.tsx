@@ -68,6 +68,27 @@ export function getWorkspaceConversationGroups(
   }
 }
 
+/** 右侧摘要与左侧筛选共用的三种状态，顺序即显示顺序。 */
+export const SESSION_ACTIVITY_LABELS = ['待确认', '运行中', '新完成'] as const
+
+/** 按状态把当前项目的其他会话分组；当前正在看的会话不计入。 */
+export function conversationsByActivity(
+  current: AgentConversationState[],
+  activeConversationId: string,
+  pending: ReturnType<typeof useAgentStore.getState>['pendingConfirmations'],
+): Record<(typeof SESSION_ACTIVITY_LABELS)[number], AgentConversationState[]> {
+  const byStatus: Record<(typeof SESSION_ACTIVITY_LABELS)[number], AgentConversationState[]> = {
+    待确认: [],
+    运行中: [],
+    新完成: [],
+  }
+  for (const item of current) {
+    const status = conversationActivityBadge(item, pending)
+    if (item.id !== activeConversationId && status) byStatus[status].push(item)
+  }
+  return byStatus
+}
+
 export function LocalSessionsList({
   workspaceRef,
   sessionGroups,

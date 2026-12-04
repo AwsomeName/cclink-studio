@@ -76,19 +76,11 @@ describe('shell context commands', () => {
     } finally {
       useFsStore.setState({ openRecentWorkspace: originalOpen })
     }
-    expect(useUIStore.getState()).toMatchObject(
-      activityId === 'sessions'
-        ? {
-            activePanel: 'workspace-home',
-            sidebarVisible: true,
-            agentPanelMode: 'right',
-            agentContentMode: 'list',
-          }
-        : {
-            activePanel: isCompanyActivity ? 'company-workspace' : activityId,
-            sidebarVisible: true,
-          },
-    )
+    // 会话列表只在左侧（2026-12-04）：「会话」和其他入口一样打开左侧侧栏。
+    expect(useUIStore.getState()).toMatchObject({
+      activePanel: isCompanyActivity ? 'company-workspace' : activityId,
+      sidebarVisible: true,
+    })
     if (isCompanyActivity) {
       expect(useTabStore.getState().getActiveTab()).toMatchObject({
         type: activityId,

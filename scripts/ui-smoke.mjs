@@ -1741,7 +1741,7 @@ async function main() {
     }
     await clickByTitle(page, '会话')
     const threadRow = page
-      .locator('.agent-navigation-list .session-sidebar-row[data-conversation-id]')
+      .locator('.sidebar-sessions .session-sidebar-row[data-conversation-id]')
       .first()
     await threadRow.waitFor({ state: 'visible', timeout: 10_000 })
     const conversationId = await threadRow.getAttribute('data-conversation-id')
@@ -1762,9 +1762,12 @@ async function main() {
       const { activePanel, sidebarVisible, sidebarWidth } = useUIStore.getState()
       return { activePanel, sidebarVisible, sidebarWidth }
     })
+    // 会话列表只在左侧（2026-12-04）：「会话」打开左侧侧栏，宽度沿用原值。
     assert(
-      JSON.stringify(currentLeftLayout) === JSON.stringify(previousLeftLayout),
-      'right navigation changed the left sidebar layout',
+      currentLeftLayout.activePanel === 'sessions' &&
+        currentLeftLayout.sidebarVisible &&
+        currentLeftLayout.sidebarWidth === previousLeftLayout.sidebarWidth,
+      'sessions entry did not open the left sidebar: ' + JSON.stringify(currentLeftLayout),
     )
     assert(await page.locator('.agent-workspace-chat').isVisible(), 'conversation chat is hidden')
     assert(
@@ -1773,8 +1776,6 @@ async function main() {
         .evaluate((element) => getComputedStyle(element).webkitAppRegion)) !== 'drag',
       'conversation controls are part of the window drag region',
     )
-    const expandList = page.getByRole('button', { name: '会话列表', exact: true })
-    if (await expandList.count()) await expandList.click()
     await threadRow.click({ button: 'right' })
     const contextMenu = page.locator('.unified-context-menu')
     await contextMenu.waitFor({ state: 'visible', timeout: 10_000 })

@@ -23,6 +23,7 @@ import {
   workspaceRefLabel,
 } from '../../../../shared/workspace-ref'
 import {
+  conversationsByActivity,
   getWorkspaceConversationGroups,
   LocalSessionsList,
 } from '../../features/agent-conversations/local-session-sidebar'
@@ -452,19 +453,21 @@ function ProjectSidebarContent({
       )}
 
       {activePanel === 'sessions' && (
-        <SessionsSidebarView
-          workspaceRef={activeWorkspaceRef}
-          sessionGroups={sessionGroups}
-          activeConversationId={activeConversationId}
-          switchConversation={switchConversation}
-          archiveConversation={archiveConversation}
-          restoreArchivedConversation={restoreArchivedConversation}
-          deleteConversation={deleteConversation}
-          renameConversation={renameConversation}
-          tabs={tabs}
-          closeTab={closeTab}
-          revealConversation={() => setAgentPanelMode('right', 'user')}
-        />
+        <nav className="sidebar-sessions" aria-label="会话列表">
+          <SessionsSidebarView
+            workspaceRef={activeWorkspaceRef}
+            sessionGroups={sessionGroups}
+            activeConversationId={activeConversationId}
+            switchConversation={switchConversation}
+            archiveConversation={archiveConversation}
+            restoreArchivedConversation={restoreArchivedConversation}
+            deleteConversation={deleteConversation}
+            renameConversation={renameConversation}
+            tabs={tabs}
+            closeTab={closeTab}
+            revealConversation={() => setAgentPanelMode('right', 'user')}
+          />
+        </nav>
       )}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>
@@ -1244,8 +1247,45 @@ function SessionsSidebarView({
   closeTab: ReturnType<typeof useTabStore.getState>['closeTab']
   revealConversation: () => void
 }): React.ReactElement {
+  // 会话列表只在左侧（2026-12-04）。右侧“其他会话动态”摘要点进来时，只看那一类会话。
+  const activityFilter = useUIStore((s) => s.sessionActivityFilter)
+  const pending = useAgentStore((s) => s.pendingConfirmations)
   if (workspaceRef.kind === 'remote') {
     return <RemoteSessionsSidebar workspaceRef={workspaceRef} />
+  }
+  if (activityFilter) {
+    const matching = conversationsByActivity(sessionGroups.current, activeConversationId, pending)[
+      activityFilter
+    ]
+    return (
+      <>
+        <div className="session-filter-heading" role="group" aria-label="会话筛选">
+          <span>
+            {activityFilter} · {matching.length}
+          </span>
+          <button
+            type="button"
+            onClick={() => useUIStore.getState().setSessionActivityFilter(null)}
+          >
+            查看全部
+          </button>
+        </div>
+        <LocalSessionsList
+          workspaceRef={workspaceRef}
+          sessionGroups={{ current: matching, closed: [] }}
+          activityFilter={activityFilter}
+          activeConversationId={activeConversationId}
+          switchConversation={switchConversation}
+          archiveConversation={archiveConversation}
+          restoreArchivedConversation={restoreArchivedConversation}
+          deleteConversation={deleteConversation}
+          renameConversation={renameConversation}
+          tabs={tabs}
+          closeTab={closeTab}
+          revealConversation={revealConversation}
+        />
+      </>
+    )
   }
   return (
     <LocalSessionsList

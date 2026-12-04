@@ -18,11 +18,14 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
-  it.each([350, 620])('single page navigation keeps the panel width %i', (width) => {
+  it.each([350, 620])('opening the session list keeps the right panel width %i', (width) => {
     useUIStore.setState({ agentPanelWidth: width })
     useUIStore.getState().showAgentSessions()
+    // 会话列表只在左侧（2026-12-04）：右栏仍是聊天，宽度不变。
     expect(useUIStore.getState()).toMatchObject({
-      agentContentMode: 'list',
+      activePanel: 'sessions',
+      sidebarVisible: true,
+      agentContentMode: 'chat',
       agentPanelWidth: width,
     })
     useUIStore.getState().showAgentChat()
@@ -71,15 +74,33 @@ describe('useUIStore', () => {
       expect(useUIStore.getState().activePanel).toBe('files')
     })
 
-    it('会话入口打开右侧列表并保持左侧文件树', () => {
+    it('会话入口打开左侧会话侧栏，右栏保持聊天', () => {
       useUIStore.getState().hideSidebar()
       useUIStore.getState().setActivePanel('sessions')
       expect(useUIStore.getState()).toMatchObject({
-        activePanel: 'files',
-        sidebarVisible: false,
-        agentPanelMode: 'right',
-        agentContentMode: 'list',
-        agentDrawerOpen: false,
+        activePanel: 'sessions',
+        sidebarVisible: true,
+        agentContentMode: 'chat',
+      })
+    })
+
+    it('右侧摘要带来的状态筛选只在左侧会话里生效，换面板即清除', () => {
+      useUIStore.getState().showAgentSessions('待确认')
+      expect(useUIStore.getState()).toMatchObject({
+        activePanel: 'sessions',
+        sessionActivityFilter: '待确认',
+      })
+      useUIStore.getState().setActivePanel('files')
+      expect(useUIStore.getState().sessionActivityFilter).toBeNull()
+    })
+
+    it('旧快照里右栏的列表页回到聊天', () => {
+      useUIStore
+        .getState()
+        .hydrateFromWorkspaceState({ activePanel: 'sessions', agentContentMode: 'list' })
+      expect(useUIStore.getState()).toMatchObject({
+        activePanel: 'sessions',
+        agentContentMode: 'chat',
       })
     })
 
