@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
-import { appendFile, mkdir, open, rename, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   memoryEntry,
@@ -12,7 +12,12 @@ import {
   type MemoryProposal,
 } from '../../shared/owner/memory'
 
-const fileSchema = z.object({ version: z.literal(1), entries: z.array(memoryEntry).max(2000) })
+const fileSchema = z.object({
+  version: z.literal(1),
+  entries: z.array(memoryEntry).max(2000),
+  /** Hash of the last 记忆.md Studio wrote; a different file on disk means the user edited it. */
+  mirrorHash: z.string().optional(),
+})
 type MemoryFile = z.infer<typeof fileSchema>
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT'
 /** Injection budget in characters (about 1.5K + 2K tokens of Chinese text, ADR 0040 §4). */
@@ -56,7 +61,7 @@ export class OwnerMemoryService {
       throw Error('记忆文件无法读取，已保留原文件：' + this.file(ownerId))
     }
   }
-  private async store(ownerId: string, data: MemoryFile, audit: Record<string, unknown>) {
+  private async writeAtomic(ownerId: string, data: MemoryFile) {
     const dir = join(this.dir, ownerId)
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const tmp = join(dir, '.memory-' + randomUUID() + '.tmp')
@@ -66,15 +71,25 @@ export class OwnerMemoryService {
     } finally {
       await unlink(tmp).catch(() => {})
     }
+  }
+  private async store(ownerId: string, next: MemoryFile, audit: Record<string, unknown>) {
+    // Callers rebuild the entry list; keep the hash of the last 记忆.md Studio wrote.
+    const data = { ...next, mirrorHash: next.mirrorHash ?? (await this.load(ownerId)).mirrorHash }
+    await this.writeAtomic(ownerId, data)
     await appendFile(
-      join(dir, 'memory-audit.jsonl'),
+      join(this.dir, ownerId, 'memory-audit.jsonl'),
       JSON.stringify({ at: this.now(), ...audit }) + '\n',
       { mode: 0o600 },
     )
-    await this.mirror(ownerId, data).catch((e) => console.warn('[OwnerMemory] 记忆.md 未更新', e))
+    const mirrored = await this.mirror(ownerId, data).catch((e) => {
+      console.warn('[OwnerMemory] 记忆.md 未更新', e)
+      return null
+    })
+    if (mirrored && mirrored !== data.mirrorHash)
+      await this.writeAtomic(ownerId, { ...data, mirrorHash: mirrored })
   }
   /** The readable copy; the user reads it, Studio's records stay in userData. */
-  private async mirror(ownerId: string, data: MemoryFile) {
+  private async mirror(ownerId: string, data: MemoryFile): Promise<string | null> {
     const active = data.entries.filter((e) => e.status === 'active')
     const line = (e: MemoryEntry) =>
       '- ' + e.text + '（' + e.id + '，' + new Date(e.createdAt).toISOString().slice(0, 10) + '）'
@@ -92,7 +107,16 @@ export class OwnerMemoryService {
       ...active.filter((e) => e.kind === 'fact').map(line),
       '',
     ].join('\n')
-    await writeFile(join(await this.folder(ownerId), '记忆.md'), body)
+    const path = join(await this.folder(ownerId), '记忆.md')
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+    const onDisk = await readFile(path, 'utf8').catch(() => null)
+    // A copy you edited is kept; Studio's records stay authoritative and the page says so.
+    if (onDisk !== null && data.mirrorHash && hash(onDisk) !== data.mirrorHash) {
+      console.warn('[OwnerMemory] 记忆.md 被手动修改过，未覆盖：' + path)
+      return null
+    }
+    await writeFile(path, body)
+    return hash(body)
   }
 
   list(ownerId: string): Promise<MemoryEntry[]> {

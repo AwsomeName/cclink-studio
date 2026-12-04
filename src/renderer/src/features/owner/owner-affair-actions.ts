@@ -2,6 +2,7 @@ import { acceptDirectory, loadDirectories, useOwners } from './owner-store'
 import { research } from './research-work'
 import { useOwnerProfiles } from './owner-profiles-store'
 import type { Affair } from './affair'
+import { useAgentStore } from '../../stores/agent-store'
 
 // Commands on an affair's responsibility (ADR 0038, 0039). The main process applies them to the
 // affair record; these helpers only order the steps and mirror the saved result.
@@ -34,11 +35,12 @@ export async function resumeAffair(a: Affair): Promise<Affair> {
  */
 export async function reassignAffair(a: Affair, ownerId: string): Promise<Affair> {
   if (!a.directory) throw Error('这件事务没有事务目录，不能改派')
-  const userPaused = a.paused?.reason === PAUSED_BY_USER
+  const userPaused = !!a.paused?.reason.startsWith(PAUSED_BY_USER)
   const paused = a.paused ? a : await pauseAffair(a, '正在改派')
   const assigned = acceptDirectory(
     await window.cclinkStudio.ownerDirectories.assign(a.id, ownerId, paused.directory!.revision),
   )
+  await freshCoordination(a.id)
   return userPaused ? assigned : resumeAffair(assigned)
 }
 
@@ -48,4 +50,28 @@ export async function disableOwner(ownerId: string): Promise<void> {
   for (const a of useOwners.getState().items)
     if (a.ownerId === ownerId && a.directory && !a.paused && a.research?.phase !== 'done')
       await pauseAffair(a, PAUSED_OWNER_DISABLED).catch(() => {})
+}
+
+/**
+ * ADR 0040 §6: a new Owner must not continue a native session that carried the previous Owner's
+ * memory. The visible conversations stay; their runtime sessions start over on the next turn.
+ */
+export async function freshCoordination(affairId: string): Promise<void> {
+  const agent = useAgentStore.getState()
+  for (const mode of ['main', 'chat']) {
+    const id = 'owner-' + affairId + '-' + mode
+    if (!agent.conversations[id]) continue
+    agent.setSessionId(null, id)
+    await window.cclinkStudio.agent.resetSession(id).catch(() => {})
+  }
+}
+
+/**
+ * ADR 0040 §3: after a rule is withdrawn, no coordination session that may hold it is resumed;
+ * each of the Owner's affairs starts a fresh runtime session on its next turn.
+ */
+export async function forgetRule(ownerId: string, entryId: string): Promise<void> {
+  await window.cclinkStudio.ownerMemory.remove(ownerId, entryId)
+  for (const a of useOwners.getState().items)
+    if (a.ownerId === ownerId) await freshCoordination(a.id)
 }

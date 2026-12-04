@@ -19,6 +19,7 @@ import type { Affair } from './affair'
 import {
   PAUSED_BY_USER,
   disableOwner,
+  forgetRule,
   pauseAffair,
   reassignAffair,
   resumeAffair,
@@ -340,11 +341,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             ) : (
               <small className="own-side-note">此刻没有在推进的事务。</small>
             ))}
-          {tab === 'audit' && (
-            <small className="own-side-note">
-              代批和自动放行记录在第二刀启用权限级别后出现在这里。
-            </small>
-          )}
+          {tab === 'audit' && <LevelPane p={p} setError={setError} />}
           {tab === 'memory' && <MemoryList ownerId={p.id} />}
           {tab === 'description' && (
             <>
@@ -538,9 +535,60 @@ function MemoryList({ ownerId }: { ownerId: string }) {
           <small>
             {e.id} v{e.version} · {e.source.note}
           </small>
-          <button onClick={() => void remove(ownerId, e.id)}>撤销</button>
+          <button
+            onClick={() =>
+              void (e.kind === 'rule'
+                ? forgetRule(ownerId, e.id).then(() => useOwnerMemory.getState().load(ownerId))
+                : remove(ownerId, e.id))
+            }
+          >
+            撤销
+          </button>
         </div>
       ))}
+    </div>
+  )
+}
+
+/**
+ * 代批与放行: the Owner's permission level, which only you change (ADR 0041). Slice 1 stores it;
+ * it takes effect in slice 2, and the records of automatic approvals appear here then.
+ */
+function LevelPane({ p, setError }: { p: OwnerProfile; setError: (e: string) => void }) {
+  const update = useOwnerProfiles((s) => s.update)
+  const setLevel = (level: OwnerLevel) =>
+    void update(p.id, {
+      name: p.name,
+      avatar: p.avatar,
+      roleRef: p.roleRef,
+      duty: p.duty,
+      level,
+    }).catch((e) => setError(String(e)))
+  return (
+    <div className="own-level-pane">
+      <div className="own-people-desc-bar">
+        <span>
+          权限级别 <span className="own-tag">第二刀启用</span>
+        </span>
+        <select
+          aria-label="权限级别"
+          value={p.level}
+          onChange={(e) => setLevel(e.target.value as OwnerLevel)}
+        >
+          {OWNER_LEVELS.map((l) => (
+            <option key={l} value={l}>
+              {OWNER_LEVEL_LABELS[l]}
+            </option>
+          ))}
+        </select>
+        <button disabled={p.level === 'ask'} onClick={() => setLevel('ask')}>
+          一键降到逐项确认
+        </button>
+      </div>
+      <small className="own-side-note">
+        {LEVEL_NOTES[p.level]} 在第二刀启用前，Owner
+        的会话仍按现有权限规则运行；代批和自动放行的记录届时出现在这里。
+      </small>
     </div>
   )
 }

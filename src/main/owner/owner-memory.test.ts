@@ -89,3 +89,18 @@ it('removing drops the text and keeps only an audit line without it', async () =
   expect(audit).not.toContain('一条要删掉的事实')
   expect(await readdir(join(dir, 'owners', owner))).toContain('memory-audit.jsonl')
 })
+
+it('keeps a 记忆.md the user edited and accepts facts that merely mention a licence', async () => {
+  const { folder, memory } = await setup()
+  await memory.propose(owner, {
+    kind: 'fact',
+    text: 'Ibex 采用 Apache 授权',
+    trust: 'user',
+    source,
+  })
+  const { writeFile } = await import('node:fs/promises')
+  await writeFile(join(folder, '记忆.md'), '# 我自己改过')
+  await memory.propose(owner, { kind: 'fact', text: '另一条事实', trust: 'user', source })
+  expect(await readFile(join(folder, '记忆.md'), 'utf8')).toBe('# 我自己改过')
+  expect((await memory.list(owner)).map((e) => e.text)).toContain('另一条事实')
+})

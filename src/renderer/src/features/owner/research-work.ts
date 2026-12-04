@@ -384,7 +384,9 @@ export async function converse(id: string, text: string, retryId?: string) {
         })),
       })
     const out = await chatRun(a, task)
-    const remembered = a.ownerId ? await rememberFrom(a, out.remember) : ''
+    // ADR 0040 §3: a turn that saw evidence from repos, folders or the web counts as outside content.
+    const sawOutside = !!(r.docs.length || r.report || r.web?.used)
+    const remembered = a.ownerId ? await rememberFrom(a, out.remember, sawOutside) : ''
     const reply = clip(4500).parse(out.reply) + remembered
     // An unusable draft never costs the user the answer; it is named under the reply instead.
     let plan: Plan | null = null,
@@ -469,7 +471,7 @@ const rememberSchema = z
   .array(z.object({ kind: z.enum(['rule', 'fact']), text: z.string().trim().min(1).max(300) }))
   .max(4)
 /** Sends the Owner's proposals to OwnerMemory; returns a line for the reply saying what happened. */
-async function rememberFrom(a: Affair, raw: unknown): Promise<string> {
+async function rememberFrom(a: Affair, raw: unknown, sawOutside: boolean): Promise<string> {
   const items = rememberSchema.safeParse(raw)
   if (!items.success || !items.data.length || !a.ownerId) return ''
   const notes: string[] = []
@@ -477,7 +479,7 @@ async function rememberFrom(a: Affair, raw: unknown): Promise<string> {
     try {
       const entry = await window.cclinkStudio.ownerMemory.propose(a.ownerId, {
         ...item,
-        trust: 'user',
+        trust: sawOutside ? 'external' : 'user',
         source: { affairId: a.id, note: '你在“' + a.title.slice(0, 40) + '”里的话' },
       })
       notes.push(
