@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BrowserTabState } from '../../stores/browser-store'
 import type { Tab } from '../../types'
@@ -7,10 +7,12 @@ import { notifyWebResourcesChanged } from '../../features/web-resources/web-reso
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   IconArrowLeft,
+  IconBookmark,
   IconChevronDown,
   IconClose,
   IconError,
   IconGlobe,
+  IconHistory,
   IconLock,
   IconUser,
   IconArrowRight,
@@ -19,10 +21,20 @@ import {
   IconMonitor,
   IconPin,
   IconRefresh,
+  IconSearch,
   IconZoomIn,
   IconZoomOut,
 } from '../common/Icons'
 import { BrowserHistoryMenu } from './BrowserHistoryMenu'
+import { BrowserDownloadsMenu } from './BrowserDownloadsMenu'
+import { FloatingSurface } from '../common/FloatingSurface'
+import { useBrowserStore } from '../../stores/browser-store'
+import {
+  buildBrowserAddressSuggestions,
+  type BrowserAddressSuggestion,
+  type BrowserAddressSuggestionSource,
+} from '../../features/browser/browser-address-suggestions'
+import { observeBrowserHistoryChanged } from '../../features/browser/browser-history-events'
 import { BrowserOpenAs } from './ContentPresentationBar'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
 import { useToastStore } from '../common/Toast'
@@ -159,6 +171,15 @@ export function BrowserToolbar({
   const compactSetting = useSettingsStore((state) => state.settings.browserAddressBarAutoHide)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
   const pageLoading = useBrowserAddressBarStore((state) => Boolean(state.pages[tabId]?.loading))
+  const searchEngine = useSettingsStore((state) => state.settings.browserSearchEngine) ?? 'bing'
+  const bookmarks = useBrowserStore((state) => state.bookmarks)
+  const addBookmark = useBrowserStore((state) => state.addBookmark)
+  const removeBookmark = useBrowserStore((state) => state.removeBookmark)
+  const addressFieldRef = useRef<HTMLDivElement>(null)
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false)
+  const [highlightedSuggestion, setHighlightedSuggestion] = useState(0)
+  const [historySources, setHistorySources] = useState<BrowserAddressSuggestionSource[]>([])
+  const historyLoadedRef = useRef(false)
   const environmentLabel = getBrowserEnvironmentLabel(tab, accountLabel)
 
   const closePanel = (): void => {
@@ -506,8 +527,83 @@ export function BrowserToolbar({
     </div>
   ) : null
 
+  const loadHistorySources = (): void => {
+    void window.cclinkStudio.browser
+      .listHistory(500)
+      .then((entries) => {
+        historyLoadedRef.current = true
+        setHistorySources(
+          entries.map((entry) => ({ url: entry.url, title: entry.title, at: entry.visitedAt })),
+        )
+      })
+      .catch(() => undefined)
+  }
+  useEffect(
+    () =>
+      observeBrowserHistoryChanged(() => {
+        if (historyLoadedRef.current) loadHistorySources()
+      }),
+    [],
+  )
+  const suggestions = useMemo<BrowserAddressSuggestion[]>(
+    () =>
+      suggestionsOpen
+        ? buildBrowserAddressSuggestions({
+            query: browserState?.urlInput ?? '',
+            engine: searchEngine,
+            currentUrl: browserState?.url,
+            bookmarks: bookmarks.map((bookmark) => ({
+              url: bookmark.url,
+              title: bookmark.title,
+              at: bookmark.createdAt,
+            })),
+            history: historySources,
+          })
+        : [],
+    [
+      bookmarks,
+      browserState?.url,
+      browserState?.urlInput,
+      historySources,
+      searchEngine,
+      suggestionsOpen,
+    ],
+  )
+  const closeSuggestions = (): void => {
+    setSuggestionsOpen(false)
+    setHighlightedSuggestion(0)
+  }
+  const chooseSuggestion = (suggestion: BrowserAddressSuggestion): void => {
+    closeSuggestions()
+    onUrlInputChange(tabId, suggestion.url)
+    onNavigate(suggestion.url)
+  }
+  useEffect(() => {
+    closeSuggestions()
+  }, [tabId])
+
+  const currentPageUrl = browserState?.url ?? ''
+  const bookmarkable = /^https?:\/\//i.test(currentPageUrl)
+  const currentBookmark = bookmarkable
+    ? bookmarks.find((bookmark) => bookmark.url === currentPageUrl)
+    : undefined
+  const toggleBookmark = (): void => {
+    if (!bookmarkable) return
+    if (currentBookmark) {
+      removeBookmark(currentBookmark.id)
+      showToast('已取消收藏', 'info')
+      return
+    }
+    addBookmark({
+      url: currentPageUrl,
+      title: browserState?.title || getBrowserSiteLabel(currentPageUrl) || currentPageUrl,
+      faviconUrl: browserState?.faviconUrl ?? null,
+    })
+    showToast('已收藏到当前项目', 'success')
+  }
+
   const addressField = (
-    <div className="browser-address-field">
+    <div className="browser-address-field" ref={addressFieldRef}>
       <IconGlobe size={15} />
       {addressProtocol && (
         <span
@@ -521,7 +617,12 @@ export function BrowserToolbar({
         ref={urlInputRef}
         className="url-input"
         value={browserState?.urlInput ?? ''}
-        onChange={(event) => onUrlInputChange(tabId, event.target.value)}
+        onChange={(event) => {
+          onUrlInputChange(tabId, event.target.value)
+          if (!historyLoadedRef.current) loadHistorySources()
+          setHighlightedSuggestion(0)
+          setSuggestionsOpen(Boolean(event.target.value.trim()))
+        }}
         onCompositionStart={() => {
           urlCompositionActiveRef.current = true
           navigateAfterCompositionRef.current = false
@@ -536,6 +637,7 @@ export function BrowserToolbar({
           void window.cclinkStudio.window.focusRenderer()
         }}
         onBlur={(event) => {
+          closeSuggestions()
           // 紧凑模式：焦点离开输入框（点网页、点别处、切走应用）即回到网站名。
           if (!compact) return
           const next = event.relatedTarget
@@ -554,6 +656,20 @@ export function BrowserToolbar({
             })
           ) {
             navigateAfterCompositionRef.current = true
+            return
+          }
+
+          if (
+            suggestionsOpen &&
+            suggestions.length > 0 &&
+            (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+            !event.nativeEvent.isComposing
+          ) {
+            event.preventDefault()
+            const step = event.key === 'ArrowDown' ? 1 : -1
+            setHighlightedSuggestion(
+              (current) => (current + step + suggestions.length) % suggestions.length,
+            )
             return
           }
 
@@ -585,6 +701,12 @@ export function BrowserToolbar({
             })
           ) {
             event.preventDefault()
+            const highlighted = suggestionsOpen ? suggestions[highlightedSuggestion] : undefined
+            closeSuggestions()
+            if (highlighted && highlightedSuggestion > 0) {
+              chooseSuggestion(highlighted)
+              return
+            }
             onNavigate(event.currentTarget.value)
             return
           }
@@ -603,7 +725,52 @@ export function BrowserToolbar({
         }}
         placeholder="搜索或输入网址"
         aria-label="浏览器地址"
+        aria-autocomplete="list"
+        aria-expanded={suggestionsOpen && suggestions.length > 0}
+        aria-controls={`browser-address-suggestions-${tabId}`}
       />
+      <FloatingSurface
+        anchorRef={addressFieldRef}
+        open={suggestionsOpen && suggestions.length > 0}
+        placement="bottom-start"
+        gap={4}
+        matchAnchorWidth
+        role="listbox"
+        className="browser-address-suggestions"
+        style={{ maxHeight: 'min(360px, calc(100vh - 16px))' }}
+        onRequestClose={closeSuggestions}
+      >
+        <div id={`browser-address-suggestions-${tabId}`}>
+          {suggestions.map((suggestion, index) => (
+            <button
+              key={suggestion.id}
+              type="button"
+              role="option"
+              aria-selected={index === highlightedSuggestion}
+              className={`browser-address-suggestion kind-${suggestion.kind}${
+                index === highlightedSuggestion ? ' highlighted' : ''
+              }`}
+              // 保持输入框焦点，避免紧凑模式失焦收起地址栏。
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => setHighlightedSuggestion(index)}
+              onClick={() => chooseSuggestion(suggestion)}
+              title={suggestion.url}
+            >
+              {suggestion.kind === 'search' ? (
+                <IconSearch size={13} />
+              ) : suggestion.kind === 'bookmark' ? (
+                <IconBookmark size={13} />
+              ) : suggestion.kind === 'history' ? (
+                <IconHistory size={13} />
+              ) : (
+                <IconGlobe size={13} />
+              )}
+              <span className="browser-address-suggestion-title">{suggestion.title}</span>
+              <span className="browser-address-suggestion-detail">{suggestion.detail}</span>
+            </button>
+          ))}
+        </div>
+      </FloatingSurface>
     </div>
   )
 
@@ -637,6 +804,19 @@ export function BrowserToolbar({
 
   const trailingButtons = (
     <>
+      {bookmarkable && (
+        <button
+          type="button"
+          className={`browser-bookmark-button${currentBookmark ? ' active' : ''}`}
+          title={currentBookmark ? '取消收藏' : '收藏到当前项目'}
+          aria-label={currentBookmark ? '取消收藏' : '收藏到当前项目'}
+          aria-pressed={Boolean(currentBookmark)}
+          onClick={toggleBookmark}
+        >
+          <IconBookmark size={15} />
+        </button>
+      )}
+      <BrowserDownloadsMenu />
       <BrowserOpenAs tab={tab} />
       <button
         type="button"

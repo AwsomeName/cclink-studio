@@ -252,7 +252,11 @@ describe('PlaywrightBridge diagnostics', () => {
       }),
       completeDownload: vi.fn(),
       failDownload: vi.fn(),
+      attachCancelHandle: vi.fn(),
+      updateProgress: vi.fn(),
     }
+    const releaseCancel = vi.fn()
+    downloadStore.attachCancelHandle.mockReturnValue(releaseCancel)
     const taskRuntime = {
       getActiveTaskForTab: vi.fn().mockReturnValue({ id: 'task-a' }),
       addDownload: vi.fn(),
@@ -281,8 +285,19 @@ describe('PlaywrightBridge diagnostics', () => {
       getURL: () => 'https://example.com/file.txt',
       setSavePath: vi.fn(),
       once: vi.fn(),
+      on: vi.fn(),
+      cancel: vi.fn(),
+      getReceivedBytes: () => 512,
+      getTotalBytes: () => 1024,
     }
     handler({}, item, webContents)
+
+    const cancel = downloadStore.attachCancelHandle.mock.calls[0]?.[1]
+    cancel()
+    expect(item.cancel).toHaveBeenCalledTimes(1)
+    const updated = item.on.mock.calls.find(([event]) => event === 'updated')?.[1]
+    updated()
+    expect(downloadStore.updateProgress).toHaveBeenCalledWith(expect.any(String), 512, 1024)
 
     expect(downloadStore.startDownloadNow).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -296,6 +311,7 @@ describe('PlaywrightBridge diagnostics', () => {
     expect(item.setSavePath).toHaveBeenCalledWith('/tmp/agent-downloads/file.txt')
     const done = item.once.mock.calls.find(([event]) => event === 'done')?.[1]
     done({}, 'completed')
+    expect(releaseCancel).toHaveBeenCalledTimes(1)
     expect(downloadStore.completeDownload).toHaveBeenCalledWith(
       expect.any(String),
       '/tmp/agent-downloads/file.txt',

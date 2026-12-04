@@ -176,6 +176,7 @@ export const browserApi: BrowserApiContract = {
   discardDownload: (downloadId) => invokeIpcContract(browserDownloadIpc.discard, downloadId),
   openDownload: (downloadId) => invokeIpcContract(browserDownloadIpc.open, downloadId),
   revealDownload: (downloadId) => invokeIpcContract(browserDownloadIpc.reveal, downloadId),
+  cancelDownload: (downloadId) => invokeIpcContract(browserDownloadIpc.cancel, downloadId),
   onDownloadChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
       const payload = parseBrowserDownloadChangedPayload(value)

@@ -323,6 +323,11 @@ export function registerBrowserIpc(
     if (!downloadStore) throw new Error('浏览器下载存储未初始化')
     downloadStore.revealDownload(downloadId)
   })
+
+  handle(browserDownloadIpcContracts.cancel, (_event, downloadId) => {
+    if (!downloadStore) throw new Error('浏览器下载存储未初始化')
+    return downloadStore.cancelDownload(downloadId)
+  })
 }
 
 function resolveBindingStatus(input: {

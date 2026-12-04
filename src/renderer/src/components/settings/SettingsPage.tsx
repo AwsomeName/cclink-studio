@@ -12,9 +12,11 @@ import type { SettingsSecretStatus } from '@shared/ipc/settings'
 import {
   APP_ZOOM_LEVEL_MAX,
   APP_ZOOM_LEVEL_MIN,
+  BROWSER_SEARCH_ENGINES,
   CLOCK_TIME_ZONES,
   MANAGED_CLAUDE_RUNTIME_VERSION,
 } from '@shared/settings-constants'
+import { BROWSER_SEARCH_ENGINE_LABELS } from '../../features/browser/browser-address'
 import type {
   ClaudeRuntimeSelection,
   ClaudeRuntimeSource,
@@ -1296,6 +1298,33 @@ export function SettingsPage({
                     checked={settings.browserAddressBarAutoHide}
                     onChange={(checked) => update({ browserAddressBarAutoHide: checked })}
                   />
+                </div>
+              </SettingsRow>
+
+              <SettingsRow settingKey="browserSearchEngine" settings={settings} onReset={resetOne}>
+                <div className="settings-label">
+                  <span>地址栏搜索引擎</span>
+                  <span className="settings-description">
+                    地址栏输入的不是网址时，用它搜索；开头加 ? 可强制搜索。
+                  </span>
+                </div>
+                <div className="settings-control">
+                  <select
+                    className="settings-select"
+                    value={settings.browserSearchEngine}
+                    onChange={(event) =>
+                      update({
+                        browserSearchEngine: event.target
+                          .value as AppSettings['browserSearchEngine'],
+                      })
+                    }
+                  >
+                    {BROWSER_SEARCH_ENGINES.map((engine) => (
+                      <option key={engine} value={engine}>
+                        {BROWSER_SEARCH_ENGINE_LABELS[engine]}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </SettingsRow>
 

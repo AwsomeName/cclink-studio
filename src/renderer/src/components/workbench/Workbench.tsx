@@ -190,7 +190,10 @@ export function Workbench({
   const handleNavigate = useCallback(
     (value: string): void => {
       if (!activeTabId) return
-      const url = normalizeBrowserAddress(value)
+      const url = normalizeBrowserAddress(
+        value,
+        useSettingsStore.getState().settings.browserSearchEngine ?? 'bing',
+      )
       if (!url) return
       if (switchBlankTabToSiteLogin(url)) return
       beginBrowserNavigation(activeTabId, url)
