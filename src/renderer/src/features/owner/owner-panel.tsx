@@ -1,7 +1,8 @@
 import { ResearchView } from './research-view'
 import { OwnerHome, type HomeView } from './owner-home'
 import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
-import { useOwnerProfiles } from './owner-profiles-store'
+import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
+import { refreshAffair } from './owner-store'
 import { useOwnerPrefs, waitsForMe } from './owner-status'
 import { activeWork, subscribeWork } from './research-work'
 import { useEffect, useState, useSyncExternalStore } from 'react'
@@ -351,7 +352,15 @@ export function OwnerBackground() {
     void loadDirectories()
     void useOwnerProfiles.getState().load()
     // The main process paused an affair (for example before a conversation edits it).
-    return window.cclinkStudio.ownerDirectories.onChanged(() => void loadDirectories())
+    // The main process saved an affair (the Owner runtime advancing it, or a pause).
+    return window.cclinkStudio.ownerDirectories.onChanged(
+      (id) =>
+        void refreshAffair(id).then(() => {
+          // A reply may have proposed a memory; its card shows on the affair and the board.
+          const ownerId = useOwners.getState().items.find((a) => a.id === id)?.ownerId
+          if (ownerId) void useOwnerMemory.getState().load(ownerId)
+        }),
+    )
   }, [])
   useEffect(() => {
     if (!items.some((a) => a.attempt)) return

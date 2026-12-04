@@ -6,6 +6,7 @@ import { ownerWebIpc } from '../../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
 import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
 import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
+import { ownerRuntimeIpc } from '../../shared/ipc/owner-runtime'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
@@ -138,6 +139,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionName: 'ownerMemoryIpc',
     definitions: ownerMemoryIpc,
     handlerFiles: ['src/main/owner/owner-profile-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'OwnerRuntime',
+    definitionFile: 'src/shared/ipc/owner-runtime.ts',
+    definitionName: 'ownerRuntimeIpc',
+    definitions: ownerRuntimeIpc,
+    handlerFiles: ['src/main/owner/owner-runtime.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

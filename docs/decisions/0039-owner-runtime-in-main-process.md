@@ -80,6 +80,13 @@ Codex 和 agy 的独立方案都把“先迁主进程”列为前置条件。Cla
 
 ## 实施状态（2026-12-04，第一刀）
 
-- **已落地：** 主进程负责暂停 / 恢复（`owner-directory:set-paused`，暂停时停掉在跑的执行）；会话写入守卫在 `AgentToolAuthorizationBroker` 里先提示暂停；改派一律先暂停；主进程发起运行能在会话里看到（`agent:externalRun`）。
-- **未落地：** 推进循环（派工、轮询、核对、撤回窗口）仍在界面层的应用级后台组件里，没有迁入 `OwnerRuntime`。关掉 Tab 不影响推进，但定时、事件、手机唤起都还做不到。迁移推迟到第二刀开始前完成，在那之前本 ADR 不算实施完毕。
-- **替代做法：** 没有单独实现“绑定代次”。改派前必须先暂停，暂停会停掉在跑的执行，旧回执因此不会推进状态。迁入主进程时再按本 ADR 实现代次。
+- **已落地：**
+  - 推进循环（派工、回执核对、撤回窗口、恢复）抽成与运行环境无关的共享核心 `src/shared/owner/research-work-core.ts`，通过 `OwnerWorkPort` 访问外部；主进程的 `OwnerRuntime`（`src/main/owner/owner-runtime.ts`）是唯一运行它的地方。界面层的 `research-work.ts` 只发 `owner-runtime:*` 命令、订阅 `owner-runtime:state` 快照。
+  - 会话由 `AgentBridge.startStudioRun` 发起，回执取自运行完成事件；会话所用的运行时记在 `userData/owners/sessions.json`；重启后优先续用 AgentBridge 已验证过的原生会话。
+  - 主进程负责暂停 / 恢复；会话写入守卫在 `AgentToolAuthorizationBroker` 里先提示暂停；改派一律先暂停。
+  - 真实验证：`scripts/owner-runtime-research-smoke.mjs` 在关掉事务 Tab 后，由主进程派出执行会话 A、核对 16 条引文并交付。
+- **替代做法与限制：**
+  - 没有单独实现“绑定代次”。改派前必须先暂停，暂停会停掉在跑的执行，旧回执因此不会推进状态。
+  - 回执只能取自本进程启动后发起的运行。重启前就在跑的执行，重启后按“未取得匹配回复”处理，转为需要你决定，不会重复派工。
+  - 唤起队列目前只有用户命令；定时、事件、手机唤起在第二、三刀接入。旧的“资料摘录”事务仍由界面层处理。
+  - `research-work-local.ts` 把同一核心绑到界面层环境，只供原有行为测试使用。

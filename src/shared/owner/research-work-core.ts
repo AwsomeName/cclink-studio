@@ -74,6 +74,14 @@ export function unfinishedWorker(r: Research) {
 }
 
 export type OwnerWork = ReturnType<typeof createOwnerWork>
+export interface OwnerWorkSnapshot {
+  /** Affairs the loop is advancing. */
+  busy: string[]
+  /** Owner-added steps still in their withdraw window. */
+  holds: string[]
+  /** Questions being answered, per affair. */
+  answering: Record<string, { questionId: string; queued?: boolean }>
+}
 
 export function createOwnerWork(port: OwnerWorkPort) {
   let busy: ReadonlySet<string> = new Set()
@@ -1783,7 +1791,16 @@ export function createOwnerWork(port: OwnerWorkPort) {
     }
   }
 
+  /** What the loop is doing right now, for anyone showing it in another process. */
+  function snapshot(): OwnerWorkSnapshot {
+    return {
+      busy: [...busy],
+      holds: [...holds.keys()],
+      answering: Object.fromEntries(answering),
+    }
+  }
   return {
+    snapshot,
     interrupted,
     converse,
     confirmResearch,

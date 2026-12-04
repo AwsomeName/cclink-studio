@@ -14,33 +14,42 @@ import {
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
 import type { AffairDirectoryService } from './affair-directory'
+import type { Affair } from '../../shared/owner/affair'
 export function registerOwnerDirectories(
   guard: TrustedRendererGuard,
   service: AffairDirectoryService,
   /** Stops the affair's runs in flight when the user pauses its Owner. */
   stopRuns: (affairId: string) => Promise<void> = async () => {},
+  /** Every affair record a command saved, so the Owner runtime's cache stays current. */
+  saved: (a: Affair) => void = () => {},
 ) {
+  const keep = async (job: Promise<Affair>) => {
+    const a = await job
+    saved(a)
+    return a
+  }
   registerTrustedIpcContract(ownerDirectoryIpc.setPaused, guard, async (_e, id, reason) => {
-    const saved = await service.setPaused(id, reason)
+    const result = await keep(service.setPaused(id, reason))
     if (reason !== null) await stopRuns(id).catch(() => {})
-    return saved
+    return result
   })
   registerTrustedIpcContract(ownerDirectoryIpc.list, guard, () => service.list())
+  registerTrustedIpcContract(ownerDirectoryIpc.get, guard, (_e, id) => service.read(id))
   registerTrustedIpcContract(ownerDirectoryIpc.save, guard, (_e, a, revision) =>
-    service.save(a, revision),
+    keep(service.save(a, revision)),
   )
   registerTrustedIpcContract(ownerDirectoryIpc.confirm, guard, (_e, id, revision) =>
-    service.confirm(id, revision),
+    keep(service.confirm(id, revision)),
   )
   registerTrustedIpcContract(ownerDirectoryIpc.amend, guard, (_e, id, revision) =>
-    service.amend(id, revision),
+    keep(service.amend(id, revision)),
   )
   registerTrustedIpcContract(ownerDirectoryIpc.upgrade, guard, (_e, id, revision) =>
-    service.upgrade(id, revision),
+    keep(service.upgrade(id, revision)),
   )
-  registerTrustedIpcContract(ownerDirectoryIpc.retry, guard, (_e, id) => service.retry(id))
+  registerTrustedIpcContract(ownerDirectoryIpc.retry, guard, (_e, id) => keep(service.retry(id)))
   registerTrustedIpcContract(ownerDirectoryIpc.assign, guard, (_e, id, ownerId, revision) =>
-    service.assign(id, ownerId, revision),
+    keep(service.assign(id, ownerId, revision)),
   )
   registerTrustedIpcContract(ownerDirectoryIpc.preview, guard, (_e, id, name) =>
     service.preview(id, name),

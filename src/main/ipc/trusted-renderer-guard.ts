@@ -192,11 +192,32 @@ export function registerTrustedIpcHandler<Args extends unknown[], Result>(
   else ipcMain.handle(channel, guardedHandler)
 }
 
+/**
+ * Handlers of trusted contracts, callable from inside the main process. The Owner runtime uses
+ * them to run the same Owner services the renderer reaches through preload (ADR 0039). Nothing
+ * here is exposed to any renderer.
+ */
+const localHandlers = new Map<string, (...args: unknown[]) => unknown>()
+const LOCAL_EVENT = Object.freeze({ sender: null }) as unknown as IpcMainInvokeEvent
+
+/** Calls a registered trusted contract in process, with the same argument parsing. */
+export async function invokeTrustedLocally<Args extends unknown[], Result>(
+  contract: IpcInvokeContract<Args, Result>,
+  ...args: Args
+): Promise<Result> {
+  const handler = localHandlers.get(contract.channel)
+  if (!handler) throw new Error(`${contract.channel} 尚未登记`)
+  return (await handler(...args)) as Result
+}
+
 export function registerTrustedIpcContract<Args extends unknown[], Result>(
   contract: IpcInvokeContract<Args, Result>,
   guard: TrustedRendererGuard,
   handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
 ): void {
+  localHandlers.set(contract.channel, (...args) =>
+    handler(LOCAL_EVENT, ...contract.parseArgs(args)),
+  )
   registerTrustedIpcHandler<unknown[], Result | Promise<Result>>(
     contract.channel,
     guard,

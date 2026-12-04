@@ -449,6 +449,13 @@ export class AffairDirectoryService {
       )
       .map((a) => ({ id: a.id, title: a.title, ownerId: a.ownerId!, path: a.directory!.path }))
   }
+  /** One affair as saved, without touching any other affair's directory. */
+  read(id: string) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      return this.view(path, await this.load(path, id))
+    })
+  }
   retry(id: string) {
     return this.serial(async () => {
       const intent = await this.intent(id)

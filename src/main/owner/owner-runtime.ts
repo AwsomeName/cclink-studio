@@ -1,0 +1,312 @@
+import { constants } from 'node:fs'
+import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { BrowserWindow } from 'electron'
+import {
+  createOwnerWork,
+  sessionTitle,
+  type OwnerWork,
+} from '../../shared/owner/research-work-core'
+import type { OwnerAgentKind, OwnerWorkPort } from '../../shared/owner/research-work-port'
+import type { Affair } from '../../shared/owner/affair'
+import { ownerDirectoryIpc, ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
+import { ownerSourceIpc } from '../../shared/ipc/owner-source'
+import { ownerResearchIpc } from '../../shared/ipc/owner-research'
+import { ownerWebIpc } from '../../shared/ipc/owner-web'
+import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
+import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
+import { ownerRuntimeIpc, ownerRuntimeIpcEvents } from '../../shared/ipc/owner-runtime'
+import {
+  invokeTrustedLocally as call,
+  registerTrustedIpcContract,
+  type TrustedRendererGuard,
+} from '../ipc/trusted-renderer-guard'
+import type { AgentBridge } from '../agent/agent-bridge'
+import type { AgentRuntimeEvent } from '../agent-core/runtime/agent-runtime'
+import type { AffairDirectoryService } from './affair-directory'
+import type { OwnerProfileService } from './owner-profiles'
+
+const kindSchema = z.enum(['codex', 'claude-code', 'agy'])
+const sessionsSchema = z.object({ version: z.literal(1), kinds: z.record(z.string(), kindSchema) })
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'interrupted'])
+
+export interface OwnerRuntimeDeps {
+  affairs: AffairDirectoryService
+  profiles: OwnerProfileService
+  bridge: () => AgentBridge | null
+  window: () => BrowserWindow | null
+  /** Where the runtime records which Agent each Owner session uses. */
+  sessionsFile: string
+}
+
+/**
+ * The Owner runtime (ADR 0039): the only thing that advances Owner affairs. It runs the shared
+ * research loop in the main process, so affairs keep moving whatever the windows show. Affair
+ * records stay owned by AffairDirectoryService, conversations and runs by AgentBridge; the runtime
+ * only keeps a cache of the affairs, the runtime chosen for each session, and the replies of the
+ * runs it started. The renderer shows affairs and sends commands.
+ */
+export class OwnerRuntime {
+  private readonly cache = new Map<string, Affair>()
+  private readonly disabled = new Set<string>()
+  private kinds: Record<string, OwnerAgentKind> = {}
+  private readonly replies = new Map<string, string>()
+  private readonly watched = new Set<string>()
+  private unsubscribe: (() => void) | null = null
+  private loaded: Promise<void> | null = null
+  readonly work: OwnerWork
+
+  constructor(private readonly deps: OwnerRuntimeDeps) {
+    this.work = createOwnerWork(this.port())
+    this.work.subscribeWork(() => this.broadcastState())
+  }
+
+  /** Reads affairs, Owner states and session runtimes once; safe to call repeatedly. */
+  ready(): Promise<void> {
+    this.loaded ??= Promise.all([this.reload(), this.refreshOwners(), this.loadKinds()]).then(
+      () => {},
+      (e) => {
+        this.loaded = null
+        throw e
+      },
+    )
+    return this.loaded
+  }
+  async reload(): Promise<void> {
+    const { items } = await this.deps.affairs.list()
+    this.cache.clear()
+    for (const a of items) this.cache.set(a.id, a)
+  }
+  async refreshOwners(): Promise<void> {
+    const { items } = await this.deps.profiles.list()
+    this.disabled.clear()
+    for (const p of items) if (p.status === 'disabled') this.disabled.add(p.id)
+  }
+  /** An affair saved through any path (the renderer's commands included) becomes the latest. */
+  saved(a: Affair): void {
+    this.cache.set(a.id, a)
+  }
+  dispose(): void {
+    this.unsubscribe?.()
+    this.unsubscribe = null
+  }
+
+  private async loadKinds() {
+    try {
+      const handle = await open(this.deps.sessionsFile, constants.O_RDONLY | constants.O_NOFOLLOW)
+      try {
+        this.kinds = sessionsSchema.parse(JSON.parse(await handle.readFile('utf8'))).kinds
+      } finally {
+        await handle.close()
+      }
+    } catch {
+      this.kinds = {}
+    }
+  }
+  private async storeKinds() {
+    const file = this.deps.sessionsFile
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const tmp = join(dirname(file), '.owner-sessions-' + randomUUID() + '.tmp')
+    await writeFile(tmp, JSON.stringify({ version: 1, kinds: this.kinds }), {
+      flag: 'wx',
+      mode: 0o600,
+    })
+    try {
+      await rename(tmp, file)
+    } finally {
+      await unlink(tmp).catch(() => {})
+    }
+  }
+  /** The runtime a session already used: recorded here, or (older affairs) on the affair. */
+  private knownKind(a: Affair, mode: string, id: string): OwnerAgentKind | undefined {
+    if (this.kinds[id]) return this.kinds[id]
+    const r = a.research
+    const kind = mode === 'main' ? r?.owner?.agent : r?.workers?.find((w) => w.key === mode)?.agent
+    return kindSchema.safeParse(kind).data
+  }
+
+  private notifyAffair(id: string) {
+    const window = this.deps.window()
+    if (window && !window.isDestroyed())
+      window.webContents.send(ownerDirectoryIpcEvents.changed, id)
+  }
+  private broadcastState() {
+    const window = this.deps.window()
+    if (window && !window.isDestroyed())
+      window.webContents.send(ownerRuntimeIpcEvents.state, this.work.snapshot())
+  }
+  /** Keeps the final reply of every run the runtime started, for its receipt check. */
+  private watch(bridge: AgentBridge) {
+    if (this.unsubscribe) return
+    this.unsubscribe = bridge.onRuntimeEvent((event: AgentRuntimeEvent) => {
+      if (event.type !== 'complete' || !event.runId) return
+      const key = event.conversationId + '\0' + event.runId
+      if (!this.watched.has(key)) return
+      const result =
+        event.data && typeof event.data === 'object'
+          ? (event.data as { result?: unknown }).result
+          : null
+      this.replies.set(key, typeof result === 'string' ? result : '')
+    })
+  }
+
+  private port(): OwnerWorkPort {
+    const bridge = () => {
+      const b = this.deps.bridge()
+      if (!b) throw Error('Agent 服务未就绪')
+      this.watch(b)
+      return b
+    }
+    return {
+      affair: (id) => this.cache.get(id),
+      accept: (a) => {
+        this.cache.set(a.id, a)
+        this.notifyAffair(a.id)
+        return a
+      },
+      unacknowledged: (_candidate, cause) => {
+        console.warn('[OwnerRuntime] 事务保存未确认', String(cause))
+        void this.reload().catch(() => {})
+      },
+      // Records without a directory predate Owner directories and are never advanced here.
+      saveLocal: () => false,
+      reload: () => this.reload(),
+      ownerActive: (ownerId) => !this.disabled.has(ownerId),
+      memoryChanged: () => {},
+      ownerDirectories: {
+        save: (a, revision) => call(ownerDirectoryIpc.save, a, revision),
+        confirm: (id, revision) => call(ownerDirectoryIpc.confirm, id, revision),
+        amend: (id, revision) => call(ownerDirectoryIpc.amend, id, revision),
+      },
+      ownerSources: {
+        list: (...a) => call(ownerSourceIpc.list, ...a),
+        find: (...a) => call(ownerSourceIpc.find, ...a),
+        excerpt: (...a) => call(ownerSourceIpc.excerpt, ...a),
+        fileExcerpt: (...a) => call(ownerSourceIpc.fileExcerpt, ...a),
+        requestFile: (...a) => call(ownerSourceIpc.requestFile, ...a),
+        grantFile: (...a) => call(ownerSourceIpc.grantFile, ...a),
+      },
+      ownerResearch: {
+        findPaths: (...a) => call(ownerResearchIpc.findPaths, ...a),
+        readFile: (...a) => call(ownerResearchIpc.readFile, ...a),
+      },
+      ownerWeb: {
+        status: (...a) => call(ownerWebIpc.status, ...a),
+        search: (...a) => call(ownerWebIpc.search, ...a),
+        fetch: (...a) => call(ownerWebIpc.fetch, ...a),
+        more: (...a) => call(ownerWebIpc.more, ...a),
+      },
+      ownerPreferences: { get: () => call(ownerPreferencesIpc.get) },
+      ownerMemory: {
+        inject: (...a) => call(ownerMemoryIpc.inject, ...a),
+        propose: (...a) => call(ownerMemoryIpc.propose, ...a),
+      },
+      agent: {
+        conversation: (a, mode) => 'owner-' + a.id + '-' + mode,
+        prepare: async (a, mode) => {
+          const id = 'owner-' + a.id + '-' + mode
+          if (this.knownKind(a, mode, id)) return { id }
+          const choice = await call(
+            ownerResearchIpc.selectAgent,
+            mode === 'main' || mode === 'chat' ? 'coordinate' : 'research',
+          )
+          if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
+          this.kinds[id] = choice.kind
+          await this.storeKinds()
+          return { id, created: choice.kind, why: choice.reason }
+        },
+        busy: (id) => {
+          const b = this.deps.bridge()
+          return !!b && b.isBusy(id)
+        },
+        send: async (id, text, title) => {
+          const b = bridge()
+          if (b.isBusy(id)) return { status: 'ignored', reason: 'busy' }
+          const kind = this.kinds[id] ?? 'codex'
+          const runId = 'run-' + randomUUID()
+          this.watched.add(id + '\0' + runId)
+          try {
+            await b.startStudioRun({
+              conversationId: id,
+              title,
+              text,
+              origin: 'owner',
+              context: {
+                runId,
+                runtimeBinding:
+                  kind === 'agy' ? { kind: 'acp', implementationId: 'agy' } : { kind },
+                allowedTools: [],
+                disableBuiltinTools: true,
+              },
+            })
+            return { status: 'accepted', runId }
+          } catch (e) {
+            this.watched.delete(id + '\0' + runId)
+            return { status: 'failed', error: e instanceof Error ? e.message : String(e) }
+          }
+        },
+        getStatus: async (id) => ({ busy: bridge().isBusy(id) }),
+        getRunStatus: async (id, runId) => bridge().getRunStatus(id, runId),
+        replies: (id, runId) => {
+          const key = id + '\0' + runId
+          const reply = this.replies.get(key)
+          if (reply !== undefined) return [reply]
+          const run = this.deps.bridge()?.getRunStatus(id, runId)
+          // A run from before a restart left no reply here; the loop treats that as unmatched.
+          return run && TERMINAL.has(run.status) && !this.watched.has(key) ? [] : null
+        },
+      },
+    }
+  }
+
+  /** Renderer commands. Each waits for the runtime's caches before it acts. */
+  register(guard: TrustedRendererGuard): void {
+    const w = this.work
+    const r = <T>(fn: () => Promise<T>) => this.ready().then(fn)
+    registerTrustedIpcContract(ownerRuntimeIpc.snapshot, guard, async () => w.snapshot())
+    registerTrustedIpcContract(ownerRuntimeIpc.converse, guard, (_e, id, text, retryId) =>
+      r(() => w.converse(id, text, retryId ?? undefined)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.research, guard, (_e, id, reassign, partial) =>
+      r(() => w.research(id, reassign, partial)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.confirmResearch, guard, (_e, id) =>
+      r(async () => {
+        const a = this.cache.get(id)
+        if (!a) throw Error('事务不存在')
+        await w.confirmResearch(a)
+      }),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.grantSkip, guard, (_e, id, skip) =>
+      r(() => w.grantSkip(id, skip)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.declineSkip, guard, (_e, id, skip) =>
+      r(() => w.declineSkip(id, skip)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.proposeSources, guard, (_e, id) =>
+      r(() => w.proposeSources(id)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.withdrawProposal, guard, (_e, id) =>
+      r(() => w.withdrawProposal(id)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.confirmAmendment, guard, (_e, id) =>
+      r(() => w.confirmAmendment(id)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.deliverPartial, guard, (_e, id) =>
+      r(() => w.deliverPartial(id)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.continueSameSources, guard, (_e, id) =>
+      r(() => w.continueSameSources(id)),
+    )
+    registerTrustedIpcContract(ownerRuntimeIpc.withdrawStep, guard, async (_e, decision) => {
+      w.withdrawStep(decision)
+    })
+    registerTrustedIpcContract(ownerRuntimeIpc.dispatchNow, guard, async (_e, decision) => {
+      w.dispatchNow(decision)
+    })
+  }
+}
+
+export { sessionTitle }

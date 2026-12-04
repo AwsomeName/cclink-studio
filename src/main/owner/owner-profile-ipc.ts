@@ -8,15 +8,22 @@ import type { OwnerProfileService } from './owner-profiles'
 import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
 import type { OwnerMemoryService } from './owner-memory'
 
-export function registerOwnerProfiles(guard: TrustedRendererGuard, service: OwnerProfileService) {
+export function registerOwnerProfiles(
+  guard: TrustedRendererGuard,
+  service: OwnerProfileService,
+  /** An Owner was enabled or disabled; the Owner runtime re-reads which ones are active. */
+  statusChanged: () => void = () => {},
+) {
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
   registerTrustedIpcContract(ownerProfileIpc.create, guard, (_e, input) => service.create(input))
   registerTrustedIpcContract(ownerProfileIpc.update, guard, (_e, id, input) =>
     service.update(id, input),
   )
-  registerTrustedIpcContract(ownerProfileIpc.setStatus, guard, (_e, id, status) =>
-    service.setStatus(id, status),
-  )
+  registerTrustedIpcContract(ownerProfileIpc.setStatus, guard, async (_e, id, status) => {
+    const p = await service.setStatus(id, status)
+    statusChanged()
+    return p
+  })
   registerTrustedIpcContract(ownerProfileIpc.description, guard, (_e, id) =>
     service.description(id),
   )

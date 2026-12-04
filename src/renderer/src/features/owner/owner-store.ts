@@ -108,3 +108,13 @@ export async function loadDirectories() {
     useOwners.setState({ loaded: true })
   }
 }
+
+/** Takes the saved version of one affair the main process changed; falls back to a full read. */
+export async function refreshAffair(id: string) {
+  if (unacknowledged.has(id)) return
+  try {
+    acceptDirectory(await window.cclinkStudio.ownerDirectories.get(id))
+  } catch {
+    await loadDirectories()
+  }
+}

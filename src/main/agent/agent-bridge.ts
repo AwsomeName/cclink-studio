@@ -347,9 +347,32 @@ export class AgentBridge {
       this.mainWindow.webContents.send(agentIpcEvents.externalRun, event)
     }
     announce()
+    // After a restart the runtime holds no session for this conversation; resume the one this
+    // process last verified for it instead of silently starting a fresh one.
+    const live = this.runtime.getStatus(input.conversationId).sessionId
+    const stored =
+      input.context?.sessionId === undefined && !live && !input.context?.workspaceRef
+        ? this.runtimeStateStore.getSession(input.conversationId)
+        : null
+    const trusted =
+      stored &&
+      this.resolveRestorableSessionId(
+        input.conversationId,
+        stored.sessionId,
+        stored.compatibilityFingerprint,
+        null,
+      )
+        ? stored
+        : null
     try {
       const receipt = await this.sendMessage(input.text, input.conversationId, {
         ...input.context,
+        ...(trusted
+          ? {
+              sessionId: trusted.sessionId,
+              sessionCompatibilityFingerprint: trusted.compatibilityFingerprint,
+            }
+          : {}),
         runId,
       })
       return { runId, receipt }

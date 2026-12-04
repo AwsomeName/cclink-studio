@@ -18,6 +18,14 @@ pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-
 node scripts/owner-external-run-smoke.mjs
 ```
 
+主进程推进循环的端到端（需要本机 Codex 和公开 GitHub 访问，约 10 分钟）：
+
+```bash
+node scripts/owner-runtime-research-smoke.mjs
+```
+
+它交办一件只读 README 的小调研，确认约定后关掉事务 Tab，要求主进程独立派出执行会话 A、核对回执并交付。
+
 旧的 `scripts/owner-workbench-smoke.mjs`（`pnpm smoke:owner-workbench-real`）已改成新入口，需要本机有可用的 Owner 运行时。
 
 ## 真人验收（打包后的应用）
@@ -35,7 +43,7 @@ node scripts/owner-external-run-smoke.mjs
 
 ## 已知限制（本版如实说明）
 
-- **推进循环仍在界面层。** 它挂在应用级的后台组件上，关掉 Tab 照样推进，但不是 ADR 0039 要求的主进程 `OwnerRuntime`，所以第一刀的这一项没有完成。迁入主进程推迟到第二刀开始前，因为定时唤起需要它。
+- **重启前就在跑的执行**，重启后取不到回执，会转为需要你决定，不会重复派工（ADR 0039 实施状态）。
 - **“代次”没有单独实现。** 改派前一定先暂停，暂停会停掉在跑的执行，所以旧负责人的迟到回执不会推进状态。
 - **会话写入守卫只识别按路径写文件的工具**（Write、Edit、MultiEdit、NotebookEdit、编辑器写入、Codex 文件修改）。命令行写文件识别不了，它不是安全边界。
 - **总台目前是普通对话**，还没有带上 Owner 的身份和记忆。记忆注入只发生在事务里 Owner 的回合。

@@ -9,6 +9,11 @@ import { ownerWebIpc } from '../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../shared/ipc/owner-preferences'
 import { ownerProfileIpc } from '../shared/ipc/owner-profile'
 import { ownerMemoryIpc } from '../shared/ipc/owner-memory'
+import {
+  ownerRuntimeIpc,
+  ownerRuntimeIpcEvents,
+  parseOwnerRuntimeState,
+} from '../shared/ipc/owner-runtime'
 import { contextBridge, ipcRenderer } from 'electron'
 import { desktopApi } from './remote-desktop-api'
 import { localTtsApi } from './local-tts-api'
@@ -476,6 +481,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   scheduledTasks: scheduledTasksApi,
   ownerDirectories: {
     list: () => invokeIpcContract(ownerDirectoryIpc.list),
+    get: (id: string) => invokeIpcContract(ownerDirectoryIpc.get, id),
     save: (a: import('../shared/owner/affair').Affair, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.save, a, revision),
     confirm: (id: string, revision: number) =>
@@ -510,6 +516,36 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerProfileIpc.setStatus, id, status),
     reveal: (id: string) => invokeIpcContract(ownerProfileIpc.reveal, id),
     description: (id: string) => invokeIpcContract(ownerProfileIpc.description, id),
+  },
+  ownerRuntime: {
+    snapshot: () => invokeIpcContract(ownerRuntimeIpc.snapshot),
+    converse: (id: string, text: string, retryId: string | null) =>
+      invokeIpcContract(ownerRuntimeIpc.converse, id, text, retryId),
+    research: (id: string, reassign: boolean, partial: boolean) =>
+      invokeIpcContract(ownerRuntimeIpc.research, id, reassign, partial),
+    confirmResearch: (id: string) => invokeIpcContract(ownerRuntimeIpc.confirmResearch, id),
+    grantSkip: (id: string, skipId: string) =>
+      invokeIpcContract(ownerRuntimeIpc.grantSkip, id, skipId),
+    declineSkip: (id: string, skipId: string) =>
+      invokeIpcContract(ownerRuntimeIpc.declineSkip, id, skipId),
+    proposeSources: (id: string) => invokeIpcContract(ownerRuntimeIpc.proposeSources, id),
+    withdrawProposal: (id: string) => invokeIpcContract(ownerRuntimeIpc.withdrawProposal, id),
+    confirmAmendment: (id: string) => invokeIpcContract(ownerRuntimeIpc.confirmAmendment, id),
+    deliverPartial: (id: string) => invokeIpcContract(ownerRuntimeIpc.deliverPartial, id),
+    continueSameSources: (id: string) => invokeIpcContract(ownerRuntimeIpc.continueSameSources, id),
+    withdrawStep: (decisionId: string) =>
+      invokeIpcContract(ownerRuntimeIpc.withdrawStep, decisionId),
+    dispatchNow: (decisionId: string) => invokeIpcContract(ownerRuntimeIpc.dispatchNow, decisionId),
+    onState: (
+      callback: (state: import('../shared/owner/research-work-core').OwnerWorkSnapshot) => void,
+    ) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const state = parseOwnerRuntimeState(value)
+        if (state) callback(state)
+      }
+      ipcRenderer.on(ownerRuntimeIpcEvents.state, handler)
+      return () => ipcRenderer.removeListener(ownerRuntimeIpcEvents.state, handler)
+    },
   },
   ownerMemory: {
     list: (ownerId: string) => invokeIpcContract(ownerMemoryIpc.list, ownerId),

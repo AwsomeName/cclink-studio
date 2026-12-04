@@ -114,6 +114,7 @@ export interface CCLinkStudioAPI {
   scheduledTasks: ScheduledTasksApiContract
   ownerDirectories: {
     list: () => Promise<{ items: import('../shared/owner/affair').Affair[]; errors: string[] }>
+    get: (id: string) => Promise<import('../shared/owner/affair').Affair>
     save: (
       a: import('../shared/owner/affair').Affair,
       revision: number,
@@ -150,6 +151,24 @@ export interface CCLinkStudioAPI {
     ) => Promise<import('../shared/owner/profile').OwnerProfile>
     reveal: (id: string) => Promise<void>
     description: (id: string) => Promise<string>
+  }
+  ownerRuntime: {
+    snapshot: () => Promise<import('../shared/owner/research-work-core').OwnerWorkSnapshot>
+    converse: (id: string, text: string, retryId: string | null) => Promise<void>
+    research: (id: string, reassign: boolean, partial: boolean) => Promise<void>
+    confirmResearch: (id: string) => Promise<void>
+    grantSkip: (id: string, skipId: string) => Promise<void>
+    declineSkip: (id: string, skipId: string) => Promise<void>
+    proposeSources: (id: string) => Promise<void>
+    withdrawProposal: (id: string) => Promise<void>
+    confirmAmendment: (id: string) => Promise<void>
+    deliverPartial: (id: string) => Promise<void>
+    continueSameSources: (id: string) => Promise<void>
+    withdrawStep: (decisionId: string) => Promise<void>
+    dispatchNow: (decisionId: string) => Promise<void>
+    onState: (
+      callback: (state: import('../shared/owner/research-work-core').OwnerWorkSnapshot) => void,
+    ) => () => void
   }
   ownerMemory: {
     list: (ownerId: string) => Promise<import('../shared/owner/memory').MemoryEntry[]>

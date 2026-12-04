@@ -61,6 +61,7 @@ import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
 import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-guard'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
+import { OwnerRuntime } from '../owner/owner-runtime'
 import { OwnerProfileService } from '../owner/owner-profiles'
 import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { OwnerMemoryService } from '../owner/owner-memory'
@@ -531,7 +532,11 @@ export async function bootstrapMainProcessServices(
     join(app.getPath('userData'), 'owners'),
     personalSpace,
   )
-  registerOwnerProfiles(runtime.trustedRendererGuard, ownerProfiles)
+  // ADR 0039: the Owner runtime advances affairs in this process; set once the affairs exist.
+  let ownerRuntime: OwnerRuntime | null = null
+  registerOwnerProfiles(runtime.trustedRendererGuard, ownerProfiles, () => {
+    void ownerRuntime?.refreshOwners().catch(() => {})
+  })
   registerOwnerMemory(
     runtime.trustedRendererGuard,
     new OwnerMemoryService(join(app.getPath('userData'), 'owners'), (id) =>
@@ -563,7 +568,22 @@ export async function bootstrapMainProcessServices(
       }),
     )
   }
-  registerOwnerDirectories(runtime.trustedRendererGuard, ownerAffairs, stopOwnerAffairRuns)
+  ownerRuntime = new OwnerRuntime({
+    affairs: ownerAffairs,
+    profiles: ownerProfiles,
+    bridge: () => runtime.agentBridge ?? null,
+    window: () => runtime.mainWindow ?? null,
+    sessionsFile: join(app.getPath('userData'), 'owners', 'sessions.json'),
+  })
+  ownerRuntime.register(runtime.trustedRendererGuard)
+  void ownerRuntime.ready().catch((e) => console.warn('[OwnerRuntime] 初始化读取失败', e))
+  const keepOwnerCache = (a: import('../../shared/owner/affair').Affair) => ownerRuntime?.saved(a)
+  registerOwnerDirectories(
+    runtime.trustedRendererGuard,
+    ownerAffairs,
+    stopOwnerAffairRuns,
+    keepOwnerCache,
+  )
   setOwnerAffairWriteHost({
     engaged: async () => {
       const [affairs, { items: owners }] = await Promise.all([
@@ -576,7 +596,7 @@ export async function bootstrapMainProcessServices(
       }))
     },
     pause: async (affairId) => {
-      await ownerAffairs.setPaused(affairId, '你暂停了（会话要修改这件事务）')
+      keepOwnerCache(await ownerAffairs.setPaused(affairId, '你暂停了（会话要修改这件事务）'))
       await stopOwnerAffairRuns(affairId)
       const window = runtime.mainWindow
       if (window && !window.isDestroyed())

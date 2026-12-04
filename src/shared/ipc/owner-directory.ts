@@ -4,6 +4,10 @@ import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 const id = z.string().uuid()
 export const ownerDirectoryIpc = {
   list: defineNoArgsIpc<{ items: Affair[]; errors: string[] }>('owner-directory:list'),
+  /** One affair as saved; the renderer fetches it when the main process changed it. */
+  get: defineIpcInvoke<[string], Affair>('owner-directory:get', (args) =>
+    z.tuple([id]).parse(args),
+  ),
   save: defineIpcInvoke<[Affair, number], Affair>('owner-directory:save', (args) =>
     z.tuple([affair, z.number().int().nonnegative()]).parse(args),
   ),
