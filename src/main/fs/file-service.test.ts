@@ -113,6 +113,34 @@ describe('linked directories in the local file tree', () => {
     expect((await stat(grants)).mode & 0o777).toBe(0o600)
   })
 
+  it('names the first unauthorized link so the UI can re-authorize instead of failing silently', async () => {
+    const { workspace, outside, link, service, ui } = await fixture()
+    await mkdir(join(outside, 'deep'))
+    const file = join(link, 'deep', 'note.md')
+    await writeFile(join(outside, 'deep', 'note.md'), '# Deep')
+    await expect(ui(() => service.readDir(link))).rejects.toThrow(
+      `OUTSIDE_WORKSPACE: LINK_AUTH_REQUIRED: 链接目录需要重新授权: ${link}`,
+    )
+    await expect(ui(() => service.readTextDocument(file))).rejects.toThrow(
+      `LINK_AUTH_REQUIRED: 链接目录需要重新授权: ${link}`,
+    )
+    // Agent / 非交互访问不提示授权，保持普通越界错误
+    await expect(
+      service.withAccess(
+        { rendererId: 7, trustedWorkspace: { kind: 'local', rootPath: workspace } },
+        () => service.readDir(link),
+      ),
+    ).rejects.toThrow(/^OUTSIDE_WORKSPACE: 路径的真实目标/)
+
+    await ui(() => service.authorizeLinkedDirectory(link, async () => true))
+    const secrets = join(tempDir, 'secrets')
+    await mkdir(secrets)
+    await symlink(secrets, join(outside, 'nested'))
+    await expect(ui(() => service.readDir(join(link, 'nested')))).rejects.toThrow(
+      `LINK_AUTH_REQUIRED: 链接目录需要重新授权: ${join(link, 'nested')}`,
+    )
+  })
+
   it('does not extend grants to Agent runs, direct external paths or another workspace', async () => {
     const { workspace, outside, link, grants, service, ui } = await fixture()
     await ui(() => service.authorizeLinkedDirectory(link, async () => true))

@@ -3,7 +3,7 @@ import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import { useAgentStore } from './agent-store'
 import { useBrowserStore } from './browser-store'
 import { useEditorStore } from './editor-store'
-import { useFsStore } from './fs-store'
+import { LINK_AUTH_REQUIRED_TREE_MESSAGE, useFsStore } from './fs-store'
 import { useOpenProjectsStore } from './open-projects-store'
 import { useTabStore } from './tab-store'
 import { useWorkspaceStore } from './workspace-store'
@@ -201,6 +201,80 @@ describe('fs-store workspace switching', () => {
       expect.objectContaining({ name: 'note.md' }),
     ])
     expect(useFsStore.getState().tree[0]?.loadError).toBeUndefined()
+  })
+
+  it('turns a restored link whose grant expired into a re-authorization prompt instead of a raw IPC error', async () => {
+    const workspacePath = '/Users/apple/project'
+    const path = `${workspacePath}/研发日记`
+    const child = `${path}/机器人`
+    useFsStore.setState({
+      workspacePath,
+      tree: [
+        {
+          name: '研发日记',
+          path,
+          type: 'directory',
+          symbolicLink: { target: '/outside' },
+          expanded: true,
+        },
+      ],
+      expandedPaths: [path, child],
+    })
+    const readDir = window.cclinkStudio.fs.readDir as ReturnType<typeof vi.fn>
+    readDir.mockImplementation((dir: string) =>
+      Promise.resolve(
+        dir === path
+          ? [{ name: '机器人', path: child, type: 'directory', size: 0, modifiedAt: 1 }]
+          : [],
+      ),
+    )
+    // 恢复路径（refreshDir）失败：提示挂在链接节点上，而不是暴露原始 IPC 错误
+    readDir.mockRejectedValueOnce(
+      new Error(
+        `Error invoking remote method 'fs:readDir': Error: OUTSIDE_WORKSPACE: LINK_AUTH_REQUIRED: 链接目录需要重新授权: ${path}`,
+      ),
+    )
+    await useFsStore.getState().refreshDir(path)
+    expect(useFsStore.getState().tree[0].loadError).toBe(LINK_AUTH_REQUIRED_TREE_MESSAGE)
+    expect(useFsStore.getState().tree[0].expanded).toBe(true)
+
+    // 点击已展开的失效链接：发起授权而不是折叠，授权后恢复子目录展开状态
+    await useFsStore.getState().toggleDir(path)
+    expect(window.cclinkStudio.fs.authorizeLinkedDirectory).toHaveBeenCalledWith(path)
+    const node = useFsStore.getState().tree[0]
+    expect(node.expanded).toBe(true)
+    expect(node.loadError).toBeUndefined()
+    expect(node.children).toEqual([expect.objectContaining({ path: child, expanded: true })])
+    expect(readDir).toHaveBeenCalledWith(child)
+    expect(useFsStore.getState().linkGrantVersion).toBe(1)
+  })
+
+  it('keeps the expired-link prompt when the user cancels re-authorization', async () => {
+    const workspacePath = '/Users/apple/project'
+    const path = `${workspacePath}/研发日记`
+    useFsStore.setState({
+      workspacePath,
+      tree: [
+        {
+          name: '研发日记',
+          path,
+          type: 'directory',
+          symbolicLink: { target: '/outside' },
+          expanded: true,
+          loadError: LINK_AUTH_REQUIRED_TREE_MESSAGE,
+        },
+      ],
+      expandedPaths: [path],
+    })
+    vi.mocked(window.cclinkStudio.fs.authorizeLinkedDirectory).mockResolvedValueOnce(false)
+    await useFsStore.getState().toggleDir(path)
+    expect(useFsStore.getState().tree[0]).toMatchObject({
+      expanded: true,
+      loadError: LINK_AUTH_REQUIRED_TREE_MESSAGE,
+    })
+    expect(useFsStore.getState().expandedPaths).toEqual([path])
+    expect(window.cclinkStudio.fs.readDir).not.toHaveBeenCalled()
+    expect(useFsStore.getState().linkGrantVersion).toBe(0)
   })
 
   it('does not expand a stale directory after switching during approval', async () => {

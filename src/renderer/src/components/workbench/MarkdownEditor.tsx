@@ -18,6 +18,8 @@ import type { EditorView } from '@tiptap/pm/view'
 import Link from '@tiptap/extension-link'
 import { common, createLowlight } from 'lowlight'
 import { useEditorStore } from '../../stores/editor-store'
+import { useFsStore } from '../../stores/fs-store'
+import { EditorLoadErrorBody } from './linked-directory-load-error'
 import { useTabStore } from '../../stores/tab-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useCommandStore } from '../../stores/command-store'
@@ -197,6 +199,7 @@ export function MarkdownEditor({
     fileState?.error && !fileState.savedContent && !fileState.currentContent
       ? fileState.error
       : null
+  const linkGrantVersion = useFsStore((state) => state.linkGrantVersion)
   const [selectionRange, setSelectionRange] = useState<MarkdownSourceRange | null>(null)
   // ProseMirror keeps a selection after the editor loses focus, but nothing shows it any more;
   // the 添加到会话 bar only belongs to a selection the user can see.
@@ -800,11 +803,15 @@ export function MarkdownEditor({
         if (disposed) unsubscribe()
         else stop = unsubscribe
       })
+      .catch((error: unknown) => {
+        // 目录不可访问（如链接目录授权失效）时不监听外部变更；授权后 linkGrantVersion 变化会重建
+        console.warn('[MarkdownEditor] 外部变更监听启动失败:', directory, error)
+      })
     return () => {
       disposed = true
       stop?.()
     }
-  }, [filePath])
+  }, [filePath, linkGrantVersion])
 
   useEffect(() => {
     const reveal = (event: Event): void => {
@@ -1326,18 +1333,14 @@ export function MarkdownEditor({
 
       <div className="markdown-editor-body">
         {loadError ? (
-          <div className="markdown-parse-blocked">
-            <strong>无法打开文档</strong>
-            <span>{loadError}</span>
-            {filePath && (
-              <button
-                type="button"
-                onClick={() => void useEditorStore.getState().openFile(filePath)}
-              >
-                重试
-              </button>
-            )}
-          </div>
+          <EditorLoadErrorBody
+            title="无法打开文档"
+            error={loadError}
+            retryLabel="重试"
+            onRetry={
+              filePath ? () => void useEditorStore.getState().openFile(filePath) : undefined
+            }
+          />
         ) : hydrationPending ? (
           <div className="editor-loading">正在渲染 Markdown...</div>
         ) : parseBlockedReason && !protectedPreviewAvailable ? (

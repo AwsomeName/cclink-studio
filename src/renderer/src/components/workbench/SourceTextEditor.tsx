@@ -3,6 +3,8 @@ import { isMarkdownPath } from '../../utils/content-presentation'
 import { useCommandStore } from '../../stores/command-store'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditorStore } from '../../stores/editor-store'
+import { useFsStore } from '../../stores/fs-store'
+import { EditorLoadErrorBody } from './linked-directory-load-error'
 import { EditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -141,6 +143,7 @@ export function SourceTextEditor({
     }
   }, [filePath, reuseLoaded])
 
+  const linkGrantVersion = useFsStore((state) => state.linkGrantVersion)
   useEffect(() => {
     const directory = filePath.slice(0, filePath.lastIndexOf('/')) || '/'
     let stop: (() => void) | undefined
@@ -154,11 +157,15 @@ export function SourceTextEditor({
         if (disposed) unsubscribe()
         else stop = unsubscribe
       })
+      .catch((error: unknown) => {
+        // 目录不可访问（如链接目录授权失效）时不监听外部变更；授权后 linkGrantVersion 变化会重建
+        console.warn('[SourceTextEditor] 外部变更监听启动失败:', directory, error)
+      })
     return () => {
       disposed = true
       stop?.()
     }
-  }, [filePath])
+  }, [filePath, linkGrantVersion])
 
   const handleSave = useCallback(async () => {
     try {
@@ -446,13 +453,12 @@ export function SourceTextEditor({
       )}
 
       {loadError ? (
-        <div className="markdown-parse-blocked">
-          <strong>无法打开文件</strong>
-          <span>{loadError}</span>
-          <button type="button" onClick={() => void handleReload()}>
-            重试
-          </button>
-        </div>
+        <EditorLoadErrorBody
+          title="无法打开文件"
+          error={loadError}
+          retryLabel="重试"
+          onRetry={() => void handleReload()}
+        />
       ) : (
         <textarea
           ref={textareaRef}

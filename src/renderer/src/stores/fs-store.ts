@@ -36,10 +36,15 @@ import {
 import { useOpenProjectsStore } from './open-projects-store'
 import { useWorkspaceStore } from './workspace-store'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { parseLinkAuthRequired } from '@shared/linked-directory-access'
 import {
   executeFileRelocationTransition,
   type FileRelocationMove,
 } from '../features/file-relocation/file-relocation-transition'
+
+/** 链接目录授权缺失或失效时文件树节点显示的文案；toggleDir 据此改为发起重新授权而不是折叠。 */
+export const LINK_AUTH_REQUIRED_TREE_MESSAGE =
+  '链接目录的访问授权已失效或尚未授予，点击文件夹重新允许访问'
 
 /** setWorkspace 的最新请求序号（模块级，用于丢弃过期的并发结果，避免竞态） */
 let setWorkspaceSeq = 0
@@ -359,6 +364,8 @@ interface FsState {
   clipboardEntry: FileClipboardEntry | null
   /** 最近打开的工作空间路径（工程侧仍是 workspace） */
   recentWorkspacePaths: string[]
+  /** 链接目录授权成功的次数；依赖链接目录的监听与读取据此重试 */
+  linkGrantVersion: number
 
   // --- Actions ---
   /** 设置工作区路径并加载根目录；返回是否成功（失败时回滚到原工作区，silent 不报错） */
@@ -388,6 +395,8 @@ interface FsState {
   refreshWorkspace: () => Promise<void>
   /** 展开/折叠目录 */
   toggleDir: (dirPath: string) => Promise<void>
+  /** 由主进程弹窗确认后授权工作区内的链接目录；成功后重新加载该目录及其已展开子目录 */
+  authorizeLinkedDirectory: (linkPath: string) => Promise<boolean>
   /** 设置当前选中路径 */
   setSelectedPath: (path: string | null) => void
   /** 搜索文件 */
@@ -465,6 +474,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   selectedPath: initialFsPanelState.selectedPath,
   clipboardEntry: null,
   recentWorkspacePaths: [],
+  linkGrantVersion: 0,
 
   setWorkspace: async (path, options) => {
     const seq = ++setWorkspaceSeq
@@ -787,7 +797,17 @@ export const useFsStore = create<FsState>((set, get) => ({
       return true
     } catch (err) {
       if (get().workspacePath === workspacePath) {
-        set((state) => ({ tree: updateDirectoryError(state.tree, dirPath, describeError(err)) }))
+        const linkPath = parseLinkAuthRequired(err)
+        // 授权失效时把提示挂在链接节点本身：子目录随之收起，点击链接节点即可重新授权
+        const errorPath =
+          linkPath && findFileTreeNode(get().tree, linkPath)?.symbolicLink ? linkPath : dirPath
+        set((state) => ({
+          tree: updateDirectoryError(
+            state.tree,
+            errorPath,
+            linkPath ? LINK_AUTH_REQUIRED_TREE_MESSAGE : describeError(err),
+          ),
+        }))
       }
       console.warn('[fs-store] refreshDir 失败:', dirPath, err)
       return false
@@ -824,11 +844,17 @@ export const useFsStore = create<FsState>((set, get) => ({
       if (get().workspacePath !== workspacePath) return
       before = findFileTreeNode(get().tree, dirPath)
     }
+    if (before?.expanded && before.symbolicLink && before.loadError === LINK_AUTH_REQUIRED_TREE_MESSAGE) {
+      // 恢复展开状态时授权已失效：点击应重新授权，而不是把节点折叠掉
+      await get().authorizeLinkedDirectory(dirPath)
+      return
+    }
     if (!before?.expanded && before?.symbolicLink) {
       try {
         if (before.symbolicLink.error) throw new Error(before.symbolicLink.error)
         if (!(await window.cclinkStudio.fs.authorizeLinkedDirectory(dirPath))) return
         if (get().workspacePath !== workspacePath) return
+        set((state) => ({ linkGrantVersion: state.linkGrantVersion + 1 }))
       } catch (error) {
         if (get().workspacePath === workspacePath) {
           set((state) => ({
@@ -871,6 +897,30 @@ export const useFsStore = create<FsState>((set, get) => ({
     if (node?.expanded && (node.children === undefined || node.loadError || node.symbolicLink)) {
       await get().refreshDir(dirPath)
     }
+  },
+
+  authorizeLinkedDirectory: async (linkPath) => {
+    const workspacePath = get().workspacePath
+    if (!workspacePath) return false
+    try {
+      if (!(await window.cclinkStudio.fs.authorizeLinkedDirectory(linkPath))) return false
+    } catch (error) {
+      if (get().workspacePath === workspacePath && findFileTreeNode(get().tree, linkPath)) {
+        set((state) => ({
+          tree: updateDirectoryError(state.tree, linkPath, describeError(error)),
+        }))
+      }
+      return false
+    }
+    if (get().workspacePath !== workspacePath) return false
+    set((state) => ({ linkGrantVersion: state.linkGrantVersion + 1 }))
+    const node = findFileTreeNode(get().tree, linkPath)
+    if (node?.expanded && (await get().refreshDir(linkPath))) {
+      if (get().workspacePath === workspacePath) {
+        await restoreExpandedDirs(workspacePath, get, set)
+      }
+    }
+    return true
   },
 
   setSelectedPath: (path) => {

@@ -55,6 +55,7 @@ import { isMarkdownDocumentPath, markdownAssetDirectoryName } from '../../shared
 import { MarkdownDocumentService } from './markdown-document-service'
 import { FileRelocationJournal } from './file-relocation-journal'
 import { LinkedDirectoryGrants, type LinkedDirectoryGrant } from './linked-directory-grants'
+import { linkAuthRequiredMessage } from '../../shared/linked-directory-access'
 import {
   ALTIUM_MAX_FILE_BYTES,
   type AltiumRenderOptions,
@@ -273,6 +274,10 @@ export class FileService {
         !isPathWithin(canonicalRoot, canonical) &&
         !(await this.hasLinkedDirectoryAccess(trustedRoot, resolved, canonical))
       ) {
+        const link = this.isInteractiveFileAccess()
+          ? await this.findUnauthorizedLink(trustedRoot, resolved)
+          : null
+        if (link) throw new Error(linkAuthRequiredMessage(link))
         throw new Error(`OUTSIDE_WORKSPACE: 路径的真实目标不属于可信工作空间: ${resolved}`)
       }
     } else if (pickerCapability) {
@@ -287,6 +292,27 @@ export class FileService {
     }
     if (pickerCapability) pickerCapability.remainingUses -= 1
     return canonicalResult ? canonical : resolved
+  }
+
+  /**
+   * 找到路径上第一个没有有效授权的符号链接，用于把「链接目录授权缺失或失效」与普通越界区分开。
+   * 只返回诊断信息，不授予任何访问：授权仍需走 authorizeLinkedDirectory 的主进程确认。
+   */
+  private async findUnauthorizedLink(root: string, path: string): Promise<string | null> {
+    if (!isPathWithin(root, path) || path === root) return null
+    let current = root
+    for (const part of relative(root, path).split(sep).filter(Boolean)) {
+      current = join(current, part)
+      try {
+        if (!(await lstat(current)).isSymbolicLink()) continue
+        const target = await realpath(current)
+        if (isPathWithin(await realpath(root), target)) continue
+        if (!(await this.hasLinkedDirectoryAccess(root, current, target))) return current
+      } catch {
+        return null
+      }
+    }
+    return null
   }
 
   private isInteractiveFileAccess(): boolean {
