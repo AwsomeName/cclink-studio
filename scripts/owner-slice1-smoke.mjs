@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// Owner slice 1 · P1 (docs/features/owner-slice-1-development-plan.md) in a real Electron window:
-// the left "会话与 Owner" tree, a new Owner with its board and 描述.md, an affair handed to it, and
-// a legacy affair claimed from 待指派. Isolated home and profile.
-//   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-p1-smoke.mjs
+// Owner slice 1 (docs/features/owner-slice-1-development-plan.md) in a real Electron window:
+// the left "会话与 Owner" tree, a new Owner with its board and 描述.md, an affair handed to it, a
+// legacy affair claimed from 待指派, pause/resume, memory confirmation and injection, reassigning,
+// disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
+// the Owner's memory proposal is sent through the same IPC the Owner flow uses.
+//   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
-const root = await makeRoot('.cclink-owner-p1-')
-const s = await makeHome(root, 'p1')
+const root = await makeRoot('.cclink-owner-slice1-')
+const s = await makeHome(root, 'slice1')
 const assert = (value, message) => {
   if (!value) throw new Error(message)
 }
@@ -17,6 +19,7 @@ const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
 
 try {
   const page = await s.launch()
+  page.on('dialog', (d) => void d.accept())
   const space = await firstUse(s)
   step('我的空间首次设置完成')
 
@@ -111,7 +114,88 @@ try {
   assert(!(await page.locator('.own-agent-sessions').count()), '右侧还有“这件事务的会话”切换条')
   step('6 右侧没有会话或执行者列表')
 
-  // 7. Restart: Owners, ownership and the tree come back.
+  // 7. Pause and resume from the affair's responsibility bar.
+  await tree.locator(`[data-owner-row="${legacyId}"] .own-tree-row`).first().click()
+  const bar = page.locator(`[data-affair-owner-bar="${legacyId}"]`)
+  await bar.waitFor()
+  await bar.getByRole('button', { name: '暂停' }).click()
+  await bar.getByText('你暂停了').waitFor()
+  await tree.locator(`[data-owner-row="${legacyId}"]`).getByText('你暂停了').waitFor()
+  await shot('7-paused')
+  await bar.getByRole('button', { name: '恢复 研究员' }).click()
+  await page.waitForFunction(
+    (id) =>
+      !document.querySelector(`[data-affair-owner-bar="${id}"]`)?.classList.contains('paused'),
+    legacyId,
+  )
+  step('7 负责人栏“暂停”：事务显示“你暂停了”，左侧同步；“恢复”后继续')
+
+  // 8. Memory: a rule the Owner proposes waits for you; confirmed, it is injected and in 记忆.md.
+  await page.evaluate(
+    ({ owner, affair }) =>
+      window.cclinkStudio.ownerMemory.propose(owner, {
+        kind: 'rule',
+        text: '简报首段先列三条结论',
+        trust: 'user',
+        source: { affairId: affair, note: '你在对话里的话' },
+      }),
+    { owner: ownerId, affair: legacyId },
+  )
+  await tree.locator(`[data-owner-profile="${ownerId}"] .own-tree-owner`).click()
+  const card = board.locator('[data-memory-card]').first()
+  await card.waitFor()
+  await shot('8-memory-card')
+  await card.getByRole('button', { name: '记住' }).click()
+  await board.getByRole('tab', { name: '记忆' }).click()
+  await board.locator('[data-memory]').getByText('简报首段先列三条结论').waitFor()
+  const injected = await page.evaluate(
+    (owner) => window.cclinkStudio.ownerMemory.inject(owner, '简报'),
+    ownerId,
+  )
+  assert(injected.used.length === 1 && injected.text.includes('三条结论'), '确认后的规则没有注入')
+  const memoryFile = await readFile(join(space, 'Owner', '研究员', '记忆.md'), 'utf8')
+  assert(memoryFile.includes('简报首段先列三条结论'), '记忆.md 没有更新')
+  await shot('9-memory-tab')
+  step('8 规则类记忆先出确认卡；点“记住”后进入记忆页、写入记忆.md，下一轮会注入')
+
+  // 9. A second Owner; reassign the affair to it; then disable it: the affair waits for reassigning.
+  const helperId = await page.evaluate(
+    async () =>
+      (
+        await window.cclinkStudio.ownerProfiles.create({
+          name: '助理',
+          avatar: { glyph: '助', color: 'green' },
+          roleRef: null,
+          duty: '打杂和查询',
+          level: 'delegate',
+        })
+      ).id,
+  )
+  await tree.getByRole('button', { name: '刷新 Owner' }).click()
+  await tree.locator(`[data-owner-profile="${helperId}"]`).waitFor()
+  await tree.locator(`[data-owner-row="${legacyId}"] .own-tree-row`).first().click()
+  await bar.getByLabel('改派给').selectOption(helperId)
+  await page.waitForFunction(
+    ({ owner, id }) =>
+      !!document.querySelector(`[data-owner-profile="${owner}"] [data-owner-row="${id}"]`),
+    { owner: helperId, id: legacyId },
+    { timeout: 15000 },
+  )
+  await bar.getByText('助理').first().waitFor()
+  await shot('10-reassigned')
+  await tree.locator(`[data-owner-profile="${helperId}"] .own-tree-owner`).click()
+  await page
+    .locator(`[data-owner-board="${helperId}"]`)
+    .getByRole('button', { name: '停用' })
+    .click()
+  await tree
+    .locator(`[data-owner-row="${legacyId}"]`)
+    .getByText('负责人已停用，待改派')
+    .waitFor({ timeout: 15000 })
+  await shot('11-disabled')
+  step('9 改派给助理后事务挂到助理下；停用助理后，这件事务暂停并显示“待改派”')
+
+  // 10. Restart: Owners, ownership and the tree come back.
   await s.close()
   const again = await s.launch()
   // The sidebar comes back as it was; open the tree only if it is not showing.
@@ -122,9 +206,10 @@ try {
       .catch(() => false))
   )
     await again.getByRole('button', { name: '会话与 Owner', exact: true }).click()
-  await again.locator(`[data-owner-profile="${ownerId}"] [data-owner-row="${legacyId}"]`).waitFor()
-  await again.screenshot({ path: join(root, '7-after-restart.png') })
-  step('7 重启后 Owner、归属和树都在')
+  await again.locator(`[data-owner-profile="${helperId}"] [data-owner-row="${legacyId}"]`).waitFor()
+  await again.locator(`[data-owner-row="${legacyId}"]`).getByText('负责人已停用，待改派').waitFor()
+  await again.screenshot({ path: join(root, '12-after-restart.png') })
+  step('10 重启后 Owner、归属、暂停状态和树都在')
   await s.close()
 } catch (e) {
   await s.fail(e)

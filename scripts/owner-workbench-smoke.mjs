@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Real Electron acceptance for Owner in the Studio workbench
-// (docs/design/owner-in-workbench-2026-12-01): isolated home and profile, real main process.
+// (docs/design/owner-in-workbench-2026-12-01, updated for the left 会话与 Owner tree of
+// Owner slice 1): isolated home and profile, real main process.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-workbench-smoke.mjs
 // Drafting and replying require an available Owner runtime.
 import { writeFile } from 'node:fs/promises'
@@ -24,29 +25,41 @@ try {
   await firstUse(s)
   step('我的空间首次设置完成')
 
-  // 1. Owner opens in My Space: Studio's sidebar shows the tree; no full-page overlay.
-  await page.getByRole('button', { name: 'Owner 事务', exact: true }).click()
-  await page.locator('.owner-host-side').waitFor()
+  // 1. Owner lives in the left "会话与 Owner" tree (2026-12-04); no full-page overlay.
+  await page.getByRole('button', { name: '会话与 Owner', exact: true }).click()
+  const tree = page.locator('.own-exec-tree')
+  await tree.waitFor()
   assert(!(await page.locator('#owner-board').count()), '仍有整页 Owner 面板')
   assert(await page.locator('.main-area').isVisible(), '工作台被隐藏了')
-  await page.getByLabel('交办一件新事务').waitFor()
-  assert(
-    !(await page.locator('.owner-host-tab .own-side').count()),
-    'Owner Tab 里还有自己的左栏',
+  // Every affair needs a primary Owner (ADR 0038); there is no default one, so make one.
+  const ownerId = await page.evaluate(
+    async () =>
+      (
+        await window.cclinkStudio.ownerProfiles.create({
+          name: '研究员',
+          avatar: { glyph: '研', color: 'blue' },
+          roleRef: null,
+          duty: '调研开源芯片',
+          level: 'full',
+        })
+      ).id,
   )
+  await tree.getByRole('button', { name: '刷新 Owner' }).click()
+  await tree.locator(`[data-owner-profile="${ownerId}"]`).waitFor()
   await shot('1-owner-sidebar-home')
-  step('1 点 Owner 事务：侧栏出现事务树，中间是 Owner Tab，没有整页覆盖和第二个左栏')
+  step('1 左侧“会话与 Owner”树出现，中间是工作台，没有整页覆盖')
 
-  // 2. Hand over two affairs from the home Tab.
+  // 2. Hand over two affairs to that Owner.
   for (const goal of ['帮我调研开源芯片项目，重点看流片记录', '梳理桌面机器人竞品的交互方式']) {
-    await page.getByRole('button', { name: '交办新事务' }).first().click()
+    await tree.getByRole('button', { name: '新建事务' }).click()
     await page.getByLabel('交办一件新事务').fill(goal)
-    await page.getByRole('button', { name: '交给 Owner' }).click()
+    await page.getByLabel('主负责 Owner').selectOption(ownerId)
+    await page.getByRole('button', { name: /^交给/ }).click()
     await page.locator('.owner-host-tab [data-owner-id]').waitFor({ timeout: 20000 })
   }
-  const rows = page.locator('[data-owner-row]')
+  const rows = tree.locator('[data-owner-row]')
   await page.waitForFunction(() => document.querySelectorAll('[data-owner-row]').length >= 2)
-  step('2 交办两件事务，侧栏列出 ' + (await rows.count()) + ' 件')
+  step('2 交给研究员两件事务，树里列出 ' + (await rows.count()) + ' 件')
 
   // 3. Switching in the sidebar moves the Tab and the Agent panel together.
   const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-owner-row')))
@@ -55,7 +68,10 @@ try {
     await page.locator(`.owner-host-tab [data-owner-id="${id}"]`).waitFor()
     await page.locator(`.owner-host-agent[data-owner-agent="${id}"]`).waitFor()
   }
-  const ownerTabs = await page.locator('.tab-item, [role="tab"]').filter({ hasText: /芯片|机器人/ }).count()
+  const ownerTabs = await page
+    .locator('.tab-item, [role="tab"]')
+    .filter({ hasText: /芯片|机器人/ })
+    .count()
   await shot('3-switch-affair')
   step('3 侧栏切换事务：中间 Tab 和右侧 Agent 面板一起换', { ownerTabs })
 
@@ -74,7 +90,10 @@ try {
 
   // 5. "改" in the center fills the Agent panel input (shared draft).
   // Owner drafts the agreement first; its sections get a “改” button once the draft exists.
-  const edit = page.locator('.owner-host-tab').getByRole('button', { name: '改', exact: true }).first()
+  const edit = page
+    .locator('.owner-host-tab')
+    .getByRole('button', { name: '改', exact: true })
+    .first()
   await edit.waitFor({ timeout: 180000 })
   await edit.click()
   await page.waitForTimeout(300)
@@ -89,22 +108,37 @@ try {
 
   // 6. Files panel in the activity bar: center and right stay.
   const currentId = ids[1]
-  await page.getByRole('button', { name: /项目导航/ }).first().click()
+  await page
+    .getByRole('button', { name: /项目导航/ })
+    .first()
+    .click()
   await page.getByRole('button', { name: '文件', exact: true }).first().click()
   await page.waitForTimeout(400)
-  assert(await page.locator(`.owner-host-tab [data-owner-id="${currentId}"]`).isVisible(), '切到文件后中间变了')
-  assert(await page.locator(`.owner-host-agent[data-owner-agent="${currentId}"]`).isVisible(), '切到文件后右侧变了')
+  assert(
+    await page.locator(`.owner-host-tab [data-owner-id="${currentId}"]`).isVisible(),
+    '切到文件后中间变了',
+  )
+  assert(
+    await page.locator(`.owner-host-agent[data-owner-agent="${currentId}"]`).isVisible(),
+    '切到文件后右侧变了',
+  )
   await shot('6-files-panel')
   // Back through the top bar's Owner button (in My Space the nav sits behind 收起文件).
-  await page.locator('.app-topbar').getByRole('button', { name: /^Owner/ }).click()
-  await page.locator('.owner-host-side').waitFor()
+  await page
+    .locator('.app-topbar')
+    .getByRole('button', { name: /^Owner/ })
+    .click()
+  await page.locator('.own-exec-tree').waitFor()
   step('6 图标条切到文件再回来：中间和右侧不变')
 
   // 7. Collapse the Agent panel: the Owner Tab still works.
   await page.getByRole('button', { name: '收起 Agent 面板' }).click()
   await page.waitForTimeout(400)
   assert(!(await page.locator('.owner-host-agent').count()), 'Agent 面板没有收起')
-  assert(await page.locator('.owner-host-tab [data-owner-id]').isVisible(), '收起后 Owner Tab 不可用')
+  assert(
+    await page.locator('.owner-host-tab [data-owner-id]').isVisible(),
+    '收起后 Owner Tab 不可用',
+  )
   await shot('7-agent-collapsed')
   await page.getByRole('button', { name: '展开 Agent 面板' }).click()
   step('7 收起 Agent 面板后 Owner Tab 照常可用')
@@ -122,7 +156,8 @@ try {
   const question = '范围先只看 OpenTitan 一个项目'
   await officer.getByLabel('和 Owner 沟通').fill(question)
   await officer.getByRole('button', { name: '发送给 Owner' }).click()
-  const answer = officer.locator('.own-thread > div')
+  const answer = officer
+    .locator('.own-thread > div')
     .filter({ has: again.getByText(question, { exact: true }) })
     .locator('.own-answer')
     .last()
@@ -136,7 +171,10 @@ try {
   console.log(JSON.stringify({ ok: true, root }))
   await s.close()
 } catch (error) {
-  await writeFile(join(root, 'result.json'), JSON.stringify({ ok: false, error: String(error), observed }, null, 2))
+  await writeFile(
+    join(root, 'result.json'),
+    JSON.stringify({ ok: false, error: String(error), observed }, null, 2),
+  )
   await s.fail(error).catch(() => {})
   console.error(JSON.stringify({ ok: false, error: String(error), root }))
   process.exitCode = 1
