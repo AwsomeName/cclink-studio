@@ -129,3 +129,33 @@ it('pauses and resumes an affair, and a stale save cannot lift the pause', async
   expect(stale.paused?.reason).toBe('你暂停了')
   expect((await store.setPaused(affair.id, null)).paused ?? null).toBeNull()
 })
+
+it('notes a signed change in the affair record without touching anything else', async () => {
+  const { dir, profiles } = await setup()
+  const owner = await profiles.create(input)
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => true,
+  )
+  const affair: AffairRecord = {
+    id: randomUUID(),
+    title: 'Ibex',
+    goal: '寄存器入门卡',
+    sources: [],
+    confirmed: false,
+    updated: 1,
+    attempt: null,
+    run: null,
+    issue: '',
+    result: null,
+    method: null,
+    ownerId: owner.id,
+    research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
+  }
+  await store.save(affair, 0)
+  const noted = await store.note(affair.id, '你通过会话（c1）修改了 简报.md')
+  expect(noted.research?.log.at(-1)).toBe('你通过会话（c1）修改了 简报.md')
+  expect(noted.goal).toBe('寄存器入门卡')
+})

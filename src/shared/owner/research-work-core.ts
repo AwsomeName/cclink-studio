@@ -74,9 +74,13 @@ export function unfinishedWorker(r: Research) {
 }
 
 export type OwnerWork = ReturnType<typeof createOwnerWork>
+/** How many affairs advance at the same time (ADR 0039, first version). */
+export const OWNER_MAX_ACTIVE = 2
 export interface OwnerWorkSnapshot {
   /** Affairs the loop is advancing. */
   busy: string[]
+  /** Affairs waiting for a free slot (at most OWNER_MAX_ACTIVE advance at once). */
+  queued: string[]
   /** Owner-added steps still in their withdraw window. */
   holds: string[]
   /** Questions being answered, per affair. */
@@ -133,19 +137,22 @@ export function createOwnerWork(port: OwnerWorkPort) {
     r.chat = [...r.chat, { who, text: text.slice(0, 6000) }].slice(-100)
   }
   // Execution sessions work independently; Owner's decisions take turns on its main session.
+  // ADR 0039: one Owner decides one thing at a time, even when it is responsible for several
+  // affairs, so its coordination turns queue per Owner (per affair for records without one).
   const ownerTurns = new Map<string, Promise<void>>()
   function run(a: Affair, mode: string, task: string, question = false) {
     if (mode !== 'main') return sendRun(a, mode, task, false)
-    const turn = (ownerTurns.get(a.id) ?? Promise.resolve()).then(() =>
+    const key = a.ownerId ? 'owner:' + a.ownerId : 'affair:' + a.id
+    const turn = (ownerTurns.get(key) ?? Promise.resolve()).then(() =>
       sendRun(a, mode, task, question),
     )
     const tail = turn.then(
       () => {},
       () => {},
     )
-    ownerTurns.set(a.id, tail)
+    ownerTurns.set(key, tail)
     void tail.then(() => {
-      if (ownerTurns.get(a.id) === tail) ownerTurns.delete(a.id)
+      if (ownerTurns.get(key) === tail) ownerTurns.delete(key)
     })
     return turn
   }
@@ -263,8 +270,17 @@ export function createOwnerWork(port: OwnerWorkPort) {
     }
     throw Error('等待运行回执超时；未重复派工。')
   }
+  // ADR 0039: at most this many affairs advance at once; the rest wait their turn.
+  const queued = new Set<string>()
+  const waiting: Array<() => void> = []
   async function work(id: string, fn: () => Promise<void>) {
-    if (busy.has(id)) return
+    if (busy.has(id) || queued.has(id)) return
+    if (busy.size >= OWNER_MAX_ACTIVE) {
+      queued.add(id)
+      notify()
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      queued.delete(id)
+    }
     busy = new Set([...busy, id])
     notify()
     try {
@@ -285,10 +301,11 @@ export function createOwnerWork(port: OwnerWorkPort) {
       remaining.delete(id)
       busy = remaining
       notify()
+      waiting.shift()?.()
     }
   }
   function interrupted(id: string) {
-    return !busy.has(id)
+    return !busy.has(id) && !queued.has(id)
   }
 
   const holds = new Map<string, (go: boolean) => void>()
@@ -1795,6 +1812,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
   function snapshot(): OwnerWorkSnapshot {
     return {
       busy: [...busy],
+      queued: [...queued],
       holds: [...holds.keys()],
       answering: Object.fromEntries(answering),
     }

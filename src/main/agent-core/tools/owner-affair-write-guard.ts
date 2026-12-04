@@ -18,7 +18,8 @@ export interface EngagedOwnerAffair {
 }
 export interface OwnerAffairWriteHost {
   engaged(): Promise<EngagedOwnerAffair[]>
-  pause(affairId: string): Promise<void>
+  /** Pauses the affair's Owner and records who is about to change which files (ADR 0038 §6). */
+  pause(affairId: string, change: { conversationId: string; paths: string[] }): Promise<void>
 }
 
 const PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath', 'path']
@@ -68,7 +69,7 @@ export async function ownerAffairConflict(
   context: ToolExecutionContext,
   toolName: string,
   params: Record<string, unknown>,
-): Promise<EngagedOwnerAffair | null> {
+): Promise<(EngagedOwnerAffair & { paths: string[] }) | null> {
   if (!host) return null
   const paths = targetPaths(toolName, params)
   if (!paths.length) return null
@@ -82,12 +83,16 @@ export async function ownerAffairConflict(
   const conversation = context.conversationId ?? ''
   for (const affair of affairs) {
     if (conversation.startsWith('owner-' + affair.id + '-')) continue
-    if (absolute.some((p) => p && inside(affair.path, p))) return affair
+    const hit = absolute.filter((p): p is string => !!p && inside(affair.path, p))
+    if (hit.length) return { ...affair, paths: hit.map((p) => relative(affair.path, p) || '.') }
   }
   return null
 }
 
-export async function pauseOwnerAffair(affairId: string): Promise<void> {
+export async function pauseOwnerAffair(
+  affairId: string,
+  change: { conversationId: string; paths: string[] },
+): Promise<void> {
   cache = null
-  await host?.pause(affairId)
+  await host?.pause(affairId, change)
 }

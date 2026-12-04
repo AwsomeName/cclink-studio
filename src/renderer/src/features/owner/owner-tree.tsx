@@ -2,7 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useOwners, loadDirectories, acceptDirectory } from './owner-store'
-import { activeWork, subscribeWork } from './research-work'
+import { activeWork, queuedWork, subscribeWork } from './research-work'
+import { OWNER_MAX_ACTIVE } from '@shared/owner/research-work-core'
 import { groupOf, legacyState, waitsForMe } from './owner-status'
 import { next, type Affair } from './affair'
 import { OwnerAffairChildren } from './owner-sidebar'
@@ -92,7 +93,11 @@ function AffairRow({
 }) {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const running = active.has(a.id)
-  const [state] = a.paused ? [a.paused.reason] : next(a, running)
+  const [state] = a.paused
+    ? [a.paused.reason]
+    : queuedWork(a.id)
+      ? ['排队中 · 同时最多推进 ' + OWNER_MAX_ACTIVE + ' 件']
+      : next(a, running)
   return (
     <div role="treeitem" aria-expanded={expanded} data-owner-row={a.id}>
       <div

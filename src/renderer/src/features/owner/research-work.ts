@@ -12,7 +12,7 @@ export {
   unfinishedWorker,
 } from '@shared/owner/research-work-core'
 
-let state: OwnerWorkSnapshot = { busy: [], holds: [], answering: {} }
+let state: OwnerWorkSnapshot = { busy: [], queued: [], holds: [], answering: {} }
 let busy: ReadonlySet<string> = new Set()
 const listeners = new Set<() => void>()
 let attached = false
@@ -44,23 +44,40 @@ export const subscribeWork = (listener: () => void) => {
     listeners.delete(listener)
   }
 }
-export const interrupted = (id: string) => !busy.has(id)
+export const interrupted = (id: string) => !busy.has(id) && !state.queued.includes(id)
+/** Waiting for a free slot: at most OWNER_MAX_ACTIVE affairs advance at once. */
+export const queuedWork = (id: string) => state.queued.includes(id)
 export const holding = (decisionId?: string) => !!decisionId && state.holds.includes(decisionId)
 export const activeQuestion = (id: string) => state.answering[id]?.questionId
 export const questionQueued = (id: string) => !!state.answering[id]?.queued
 
+/** IPC rejections carry Electron's wrapper; show the runtime's own message. */
+const plain = async <T>(job: Promise<T>): Promise<T> => {
+  try {
+    return await job
+  } catch (e) {
+    const message = (e instanceof Error ? e.message : String(e)).replace(
+      /^Error invoking remote method '[^']+':\s*(Error:\s*)?/i,
+      '',
+    )
+    throw new Error(message)
+  }
+}
+// preload's objects are frozen, so each call is wrapped here rather than proxied.
 const api = () => window.cclinkStudio.ownerRuntime
 export const converse = (id: string, text: string, retryId?: string) =>
-  api().converse(id, text, retryId ?? null)
-export const confirmResearch = (a: Affair) => api().confirmResearch(a.id)
+  plain(api().converse(id, text, retryId ?? null))
+export const confirmResearch = (a: Affair) => plain(api().confirmResearch(a.id))
 export const research = (id: string, reassign = false, partial = false) =>
-  api().research(id, reassign, partial)
-export const grantSkip = (id: string, skipId: string) => api().grantSkip(id, skipId)
-export const declineSkip = (id: string, skipId: string) => api().declineSkip(id, skipId)
-export const proposeSources = (id: string) => api().proposeSources(id)
-export const withdrawProposal = (id: string) => api().withdrawProposal(id)
-export const confirmAmendment = (id: string) => api().confirmAmendment(id)
-export const deliverPartial = (id: string) => api().deliverPartial(id)
-export const continueSameSources = (id: string) => api().continueSameSources(id)
-export const withdrawStep = (decisionId: string) => void api().withdrawStep(decisionId)
-export const dispatchNow = (decisionId: string) => void api().dispatchNow(decisionId)
+  plain(api().research(id, reassign, partial))
+export const grantSkip = (id: string, skipId: string) => plain(api().grantSkip(id, skipId))
+export const declineSkip = (id: string, skipId: string) => plain(api().declineSkip(id, skipId))
+export const proposeSources = (id: string) => plain(api().proposeSources(id))
+export const withdrawProposal = (id: string) => plain(api().withdrawProposal(id))
+export const confirmAmendment = (id: string) => plain(api().confirmAmendment(id))
+export const deliverPartial = (id: string) => plain(api().deliverPartial(id))
+export const continueSameSources = (id: string) => plain(api().continueSameSources(id))
+export const withdrawStep = (decisionId: string) =>
+  void plain(api().withdrawStep(decisionId)).catch(() => {})
+export const dispatchNow = (decisionId: string) =>
+  void plain(api().dispatchNow(decisionId)).catch(() => {})

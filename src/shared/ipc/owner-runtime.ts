@@ -42,6 +42,7 @@ export function parseOwnerRuntimeState(value: unknown): OwnerWorkSnapshot | null
   const parsed = z
     .object({
       busy: z.array(z.string().max(64)).max(500),
+      queued: z.array(z.string().max(64)).max(500),
       holds: z.array(z.string().max(200)).max(500),
       answering: z.record(
         z.string().max(64),

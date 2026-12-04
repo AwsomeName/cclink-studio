@@ -449,6 +449,18 @@ export class AffairDirectoryService {
       )
       .map((a) => ({ id: a.id, title: a.title, ownerId: a.ownerId!, path: a.directory!.path }))
   }
+  /** Adds a line to the affair's record without changing anything else (for example who edited it). */
+  note(id: string, text: string) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (j.pending || (await this.intent(id)) || !j.record.research) return this.view(path, j)
+      const record = structuredClone(j.record)
+      record.research!.log = [...record.research!.log, text.slice(0, 300)].slice(-60)
+      record.updated = Date.now()
+      return this.stage(path, { revision: j.revision, record, action: 'update' })
+    })
+  }
   /** One affair as saved, without touching any other affair's directory. */
   read(id: string) {
     return this.serial(async () => {

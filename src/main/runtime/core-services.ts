@@ -595,8 +595,20 @@ export async function bootstrapMainProcessServices(
         ownerName: owners.find((p) => p.id === a.ownerId)?.name ?? 'Owner',
       }))
     },
-    pause: async (affairId) => {
+    pause: async (affairId, change) => {
       keepOwnerCache(await ownerAffairs.setPaused(affairId, '你暂停了（会话要修改这件事务）'))
+      // ADR 0038 §6: the change is signed in the affair's record; the Owner checks it on resume.
+      const conversation = change.conversationId || '会话'
+      keepOwnerCache(
+        await ownerAffairs.note(
+          affairId,
+          '你通过会话（' +
+            conversation +
+            '）修改了 ' +
+            change.paths.join('、') +
+            '；Owner 已暂停，恢复后按约定核对这处改动',
+        ),
+      )
       await stopOwnerAffairRuns(affairId)
       const window = runtime.mainWindow
       if (window && !window.isDestroyed())

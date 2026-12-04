@@ -85,6 +85,8 @@ Codex 和 agy 的独立方案都把“先迁主进程”列为前置条件。Cla
   - 会话由 `AgentBridge.startStudioRun` 发起，回执取自运行完成事件；会话所用的运行时记在 `userData/owners/sessions.json`；重启后优先续用 AgentBridge 已验证过的原生会话。
   - 主进程负责暂停 / 恢复；会话写入守卫在 `AgentToolAuthorizationBroker` 里先提示暂停；改派一律先暂停。
   - 真实验证：`scripts/owner-runtime-research-smoke.mjs` 在关掉事务 Tab 后，由主进程派出执行会话 A、核对 16 条引文并交付。
+  - 同一个 Owner 的协调回合按 Owner 串行；同时最多推进 2 件事务（`OWNER_MAX_ACTIVE`），其余在左侧树里显示“排队中”。
+  - 写入守卫放行会话修改后，事务记录里写一行“你通过会话（…）修改了 …；Owner 已暂停，恢复后按约定核对这处改动”，Owner 恢复后的决策会读到它。
 - **替代做法与限制：**
   - 没有单独实现“绑定代次”。改派前必须先暂停，暂停会停掉在跑的执行，旧回执因此不会推进状态。
   - 回执只能取自本进程启动后发起的运行。重启前就在跑的执行，重启后按“未取得匹配回复”处理，转为需要你决定，不会重复派工。

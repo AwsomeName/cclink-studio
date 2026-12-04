@@ -40,7 +40,10 @@ describe('先提示暂停 (ADR 0039)', () => {
         reason: expect.stringContaining('研究员 正在处理「Ibex 源码入门」'),
       }),
     )
-    expect(pause).toHaveBeenCalledWith('aff-1')
+    expect(pause).toHaveBeenCalledWith('aff-1', {
+      conversationId: 'plain-chat',
+      paths: ['简报.md'],
+    })
   })
 
   it('refuses the write and leaves the Owner running when the user says no', async () => {

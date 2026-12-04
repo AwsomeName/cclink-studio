@@ -376,7 +376,10 @@ export class AgentToolAuthorizationBroker {
         behavior: 'deny',
         reason: `${affair.ownerName} 正在处理「${affair.title}」，没有暂停，所以没有修改。可以在事务页先暂停它。`,
       }
-    await pauseOwnerAffair(affair.id)
+    await pauseOwnerAffair(affair.id, {
+      conversationId: context.conversationId ?? '',
+      paths: affair.paths,
+    })
     return null
   }
 
