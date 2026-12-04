@@ -648,6 +648,20 @@ export function IconBookmark(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 下载：向下箭头 + 托盘 */
+export function IconDownload(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M8 2v8M4.8 7L8 10.2 11.2 7M2.5 12.5v1h11v-1"
+      stroke="currentColor"
+      strokeWidth="1.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 图钉：固定显示 */
 export function IconPin(p: IconProps = defaults): React.ReactElement {
   return I(

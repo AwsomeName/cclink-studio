@@ -64,6 +64,8 @@ import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledT
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
 import { OwnerTreeSection } from '../../features/owner/owner-tree'
+import { OwnerContactsSection } from '../../features/owner/owner-contacts'
+import { isOwnerConversationId } from '@shared/owner/profile'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
@@ -119,7 +121,9 @@ function getSidebarTitle(
     case 'article-publishing':
       return '文章发布'
     case 'sessions':
-      return '会话与 Owner'
+      return '通讯录'
+    case 'handoffs':
+      return '交办'
     case 'agent-roles':
       return '角色'
     case 'scheduled-tasks':
@@ -335,8 +339,8 @@ export function Sidebar(): React.ReactElement {
             className="sidebar-header-action"
             type="button"
             onClick={() => void openNewConversation()}
-            title="新建会话"
-            aria-label="新建会话"
+            title="随手问：新建一段临时对话"
+            aria-label="新建临时对话"
           >
             <IconPlus size={14} />
           </button>
@@ -446,11 +450,16 @@ function ProjectSidebarContent({
         <ArticlePublishingSidebar workspaceRef={activeWorkspaceRef} />
       )}
 
+      {activePanel === 'sessions' && <OwnerContactsSection />}
       {activePanel === 'sessions' && (
-        <nav className="sidebar-sessions" aria-label="会话列表">
+        <nav className="sidebar-sessions" aria-label="临时对话">
+          <div className="own-contacts-temp-head">临时对话</div>
           <SessionsSidebarView
             workspaceRef={activeWorkspaceRef}
-            sessionGroups={sessionGroups}
+            sessionGroups={{
+              current: sessionGroups.current.filter((c) => !isOwnerConversationId(c.id)),
+              closed: sessionGroups.closed.filter((c) => !isOwnerConversationId(c.id)),
+            }}
             activeConversationId={activeConversationId}
             switchConversation={switchConversation}
             archiveConversation={archiveConversation}
@@ -463,7 +472,7 @@ function ProjectSidebarContent({
           />
         </nav>
       )}
-      {activePanel === 'sessions' && <OwnerTreeSection />}
+      {activePanel === 'handoffs' && <OwnerTreeSection />}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>
   )

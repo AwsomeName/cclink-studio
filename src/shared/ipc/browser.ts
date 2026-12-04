@@ -203,6 +203,12 @@ export interface BrowserDownloadRecord {
   createdAt: number
   completedAt?: number
   errorMessage?: string
+  /** Electron DownloadItem 上报的已接收字节；仅下载进行中有意义。 */
+  receivedBytes?: number
+  /** 服务器声明的总字节；未知时为 0 或缺省。 */
+  totalBytes?: number
+  /** 仅当主进程仍持有可取消的 DownloadItem 时为 true。 */
+  cancellable?: boolean
 }
 
 export interface BrowserDownloadChangedPayload {
@@ -826,6 +832,7 @@ export interface BrowserApiContract {
   discardDownload: (downloadId: string) => Promise<BrowserDownloadRecord>
   openDownload: (downloadId: string) => Promise<void>
   revealDownload: (downloadId: string) => Promise<void>
+  cancelDownload: (downloadId: string) => Promise<BrowserDownloadRecord>
   onDownloadChanged: (callback: (payload: BrowserDownloadChangedPayload) => void) => () => void
 }
 
@@ -906,6 +913,7 @@ export const browserDownloadIpc = {
   discard: defineIpcCall<[string], BrowserDownloadRecord>('browserDownload:discard'),
   open: defineIpcCall<[string], void>('browserDownload:open'),
   reveal: defineIpcCall<[string], void>('browserDownload:reveal'),
+  cancel: defineIpcCall<[string], BrowserDownloadRecord>('browserDownload:cancel'),
 } as const
 
 export const browserIpcEvents = {

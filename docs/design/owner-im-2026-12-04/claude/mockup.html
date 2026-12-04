@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI 员工 · 即时通讯效果图（Claude 版）</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg-title:#2b2b2c;--bg-act:#2c2c2c;--bg-side:#252526;--bg-main:#1e1e1e;--bg-right:#252526;--bg-status:#2b6fd8;--bg-tab:#2d2d2d;--bg-input:#3c3c3c;--hover:#2a2d2e;--sel:#37373d;--border:#3c3c3c;--fg:#cccccc;--fg2:#969696;--accent:#0078d4;--green:#89d185;--amber:#e2c08d;--red:#f48771;--redbg:#3d2422;--amberbg:#3a3220;--greenbg:#1e3324;--bluebg:#1d3448;--gray:#8a8a8a}
+html,body{height:100%}
+body{margin:0;background:var(--bg-main);color:var(--fg);font:13px/1.5 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;background:#3a3d41;border:1px solid transparent;border-radius:3px;padding:3px 10px;font-size:12px}
+button:hover{background:#45494e}
+button.pri{background:var(--accent);color:#fff}
+button.pri:hover{background:#1285de}
+button.link{background:none;padding:0 2px;color:#4fc1ff}
+.app{display:grid;grid-template-rows:30px 1fr 22px 40px;height:100vh}
+.title{background:var(--bg-title);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--fg2);border-bottom:1px solid #1a1a1a}
+.body{display:grid;grid-template-columns:48px 240px 1fr 340px;min-height:0}
+.act{background:var(--bg-act);display:flex;flex-direction:column;align-items:center;padding-top:6px;gap:4px}
+.act .ic{position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--fg2);cursor:pointer;border-left:2px solid transparent}
+.act .ic.on{color:#fff;border-left-color:#fff}
+.act .ic .badge{position:absolute;top:4px;right:4px;background:#e5534b;color:#fff;border-radius:8px;font-size:10px;line-height:14px;min-width:14px;padding:0 3px;text-align:center}
+.side{background:var(--bg-side);overflow:auto;border-right:1px solid var(--border)}
+.side h3{margin:0;padding:8px 12px;font-size:11px;font-weight:600;letter-spacing:.5px;color:var(--fg2);display:flex;justify-content:space-between;align-items:center}
+.row{display:flex;align-items:center;gap:8px;padding:5px 12px;cursor:pointer}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--sel)}
+.avatar{width:28px;height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;flex:none}
+.row .who{flex:1;min-width:0}
+.row .who b{font-weight:500;display:block}
+.row .who small{color:var(--fg2);font-size:11px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.dot.red{background:#e5534b}.dot.gray{background:#6b6b6b}
+.cnt{background:#e5534b;color:#fff;border-radius:8px;font-size:10px;padding:0 5px;line-height:15px}
+.addbtn{color:var(--fg2);padding:4px 12px;font-size:12px;cursor:pointer}
+.addbtn:hover{color:#fff}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;background:var(--bg-side);height:35px;flex:none;overflow:hidden}
+.tab{padding:0 14px;display:flex;align-items:center;gap:6px;background:var(--bg-tab);color:var(--fg2);border-right:1px solid #1a1a1a;cursor:pointer;font-size:12px}
+.tab.on{background:var(--bg-main);color:#fff;border-top:1px solid var(--accent)}
+.content{flex:1;overflow:auto;padding:16px 20px}
+.content h2{margin:0 0 4px;font-size:16px;font-weight:600}
+.sub{color:var(--fg2);font-size:12px;margin-bottom:12px}
+.filters{display:flex;gap:6px;margin-bottom:12px}
+.filters span{padding:2px 10px;border-radius:10px;background:#333;font-size:12px;color:var(--fg2)}
+.filters span.on{background:var(--bluebg);color:#9cdcfe}
+.card{border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:10px;cursor:pointer;background:#232325}
+.card:hover{border-color:#5a5a5a}
+.card.on{border-color:var(--accent)}
+.card .top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.card .top b{font-weight:600;flex:1}
+.st{font-size:11px;padding:1px 8px;border-radius:9px}
+.st.wait{background:var(--redbg);color:var(--red)}
+.st.run{background:var(--bluebg);color:#9cdcfe}
+.st.done{background:var(--greenbg);color:var(--green)}
+.st.pause{background:var(--amberbg);color:var(--amber)}
+.line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--fg2);margin-top:4px}
+.tag{display:inline-flex;align-items:center;gap:4px;background:#333;border-radius:3px;padding:0 6px;color:var(--fg);font-size:12px}
+.tag .x{color:var(--fg2);cursor:pointer;padding:0 2px}
+.tag .x:hover{color:var(--red)}
+.tag.lock{background:#2f2a1e;color:var(--amber)}
+.file{color:#4fc1ff;cursor:pointer}
+.file:hover{text-decoration:underline}
+.bar{height:4px;background:#333;border-radius:2px;width:90px;overflow:hidden;display:inline-block;vertical-align:middle}
+.bar i{display:block;height:100%;background:var(--accent)}
+.section{margin-top:16px}
+.section h4{margin:0 0 6px;font-size:12px;color:var(--fg2);font-weight:600}
+.log div{padding:3px 0;font-size:12px;border-bottom:1px dashed #333}
+.editor{font-family:Menlo,monospace;font-size:12.5px;line-height:1.7;color:#d4d4d4;white-space:pre-wrap}
+.right{background:var(--bg-right);border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.chead{padding:8px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex:none;min-height:46px}
+.chead .t{flex:1;min-width:0}
+.chead .t b{display:block}
+.chead .t small{color:var(--fg2);font-size:11px}
+.msgs{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:92%}
+.msg .from{font-size:11px;color:var(--fg2);margin-bottom:2px}
+.msg .bub{background:#2f3136;border-radius:6px;padding:7px 10px}
+.msg.me{align-self:flex-end}
+.msg.me .bub{background:#264f78}
+.msg .about{font-size:11px;color:#9cdcfe;cursor:pointer;margin-bottom:3px;display:inline-block}
+.msg .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.msg.urgent .bub{border-left:3px solid #e5534b}
+.msg.quiet .bub{border-left:3px solid #6b6b6b}
+.sys{align-self:center;font-size:11px;color:var(--fg2);background:#2a2a2a;padding:2px 10px;border-radius:10px}
+.brief{background:#202a33;border:1px solid #2c4a63;border-radius:6px;padding:8px 10px;font-size:12px}
+.brief div{margin:2px 0}
+.brief select{background:var(--bg-input);color:var(--fg);border:1px solid var(--border);font-size:12px}
+.composer{border-top:1px solid var(--border);padding:8px;flex:none}
+.composer div{background:var(--bg-input);border-radius:4px;padding:7px 10px;color:var(--fg2)}
+.status{background:var(--bg-status);color:#fff;font-size:12px;display:flex;align-items:center;padding:0 10px;gap:16px}
+.scenes{background:#111;border-top:1px solid #333;display:flex;align-items:center;gap:6px;padding:0 10px;overflow-x:auto}
+.scenes span{color:var(--fg2);font-size:12px;margin-right:4px;white-space:nowrap}
+.scenes button{white-space:nowrap}
+.scenes button.on{background:var(--accent);color:#fff}
+.note{position:fixed;left:58px;bottom:70px;width:380px;background:#fff6c9;color:#3a3200;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.5);font-size:12.5px;line-height:1.6;z-index:9}
+.note .nh{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;font-weight:600;border-bottom:1px solid #e6d98f}
+.note .nh button{background:none;color:#3a3200;padding:0 6px;font-size:14px}
+.note .nb{padding:8px 12px}
+.note .nb p{margin:0 0 6px}
+.note .nb .q{color:#8a2d00}
+.note.min .nb{display:none}
+.toast{position:fixed;top:40px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:6px 14px;border-radius:4px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
+.toast.show{opacity:1}
+.empty{color:var(--fg2);padding:12px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="title">CCLink Studio — 项目A</div>
+  <div class="body">
+    <div class="act" id="act"></div>
+    <div class="side" id="side"></div>
+    <div class="main"><div class="tabs" id="tabs"></div><div class="content" id="content"></div></div>
+    <div class="right" id="right"></div>
+  </div>
+  <div class="status"><span>⎇ main</span><span id="stRed"></span><span style="margin-left:auto">中间：看板和正在干的活 · 右边：对话</span></div>
+  <div class="scenes" id="scenes"></div>
+</div>
+<div class="note" id="note"><div class="nh"><span id="noteT"></span><button onclick="note.classList.toggle('min')">–</button></div><div class="nb" id="noteB"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+const COLORS={r:'#8957e5',z:'#2f81f7',y:'#d29922'}
+const people=[
+ {id:'r',name:'研究员',role:'调研、写简报'},
+ {id:'z',name:'助理',role:'周报、整理资料'},
+ {id:'y',name:'运营',role:'写文章、发布'},
+]
+let S
+function init(){
+ S={view:'people',person:'r',middle:{kind:'board',id:'r'},chat:{kind:'main',id:'r'},openTabs:[],
+  affairs:[
+   {id:'a1',owner:'r',title:'芯片 A 对比',state:'wait',stateText:'等你定',projects:['项目A','项目B'],locked:false,files:['对比表.md'],log:['研究员接下这件事','在项目A、项目B里找到相关资料（未限定范围，自行判断）','给出两套方案，等你选']},
+   {id:'a2',owner:'r',title:'Ibex 源码入门',state:'run',stateText:'进行中',progress:60,projects:['项目A'],locked:true,files:['草稿.md'],log:['研究员接下这件事','按约定只在项目A里做','已读完 3 个模块']},
+   {id:'a3',owner:'z',title:'本周周报',state:'done',stateText:'已交付',projects:[],locked:false,files:['周报.md'],log:['助理汇总了本周提交','交付周报.md']},
+   {id:'a4',owner:'y',title:'发版公众号文章',state:'wait',stateText:'等你放行',projects:['官网'],locked:true,files:['发版稿.md'],log:['运营接下这件事','约定只在“官网”里做','想用“博客”仓库里的旧配图，越出了约定范围，停下来等你放行']},
+  ],
+  temps:[{id:'t1',title:'翻译一段报错'},{id:'t2',title:'整理竞品反馈'}],
+  msgs:{
+   'main:r':[
+    {who:'me',text:'帮我对比一下芯片 A 的两种方案，再把 Ibex 源码读一遍，只看项目A。'},
+    {who:'r',about:'a2',quiet:1,text:'Ibex 已读完 3 个模块，进度 60%。'},
+    {who:'r',about:'a1',urgent:1,text:'芯片 A 对比给出了两套方案，需要你选一个。',acts:[['去拍板','open:a1']]},
+    {who:'r',quiet:1,memo:1,text:'想记住一条规则：“简报首段先列三条结论”。',acts:[['记住','memo:ok'],['不用','memo:no']]},
+   ],
+   'main:z':[{who:'z',about:'a3',quiet:1,text:'本周周报做好了。',acts:[['查看','file:周报.md']]}],
+   'main:y':[{who:'y',about:'a4',urgent:1,text:'发版文章想用“博客”仓库里的旧配图，这超出了约定的“只在官网里做”。可以放行吗？',acts:[['这次放行','allow:a4'],['不行，换图','deny:a4']]}],
+   'affair:a1':[
+    {sys:'这是「芯片 A 对比」的专属对话'},
+    {who:'r',text:'我在项目A和项目B里都找了资料（你没限定范围，所以我自己判断了）。'},
+    {who:'r',urgent:1,text:'方案一：成本低、性能一般；方案二：性能好、要改板子。你选哪个？',acts:[['选方案一','pick:1'],['选方案二','pick:2'],['只在项目A里重做','narrow:a1']]},
+   ],
+   'affair:a2':[{sys:'这是「Ibex 源码入门」的专属对话'},{who:'r',text:'按约定只在项目A里读，目前读完 3 个模块。'}],
+   'affair:a3':[{sys:'这是「本周周报」的专属对话'},{who:'z',text:'周报已交付，在 周报.md。'}],
+   'affair:a4':[{sys:'这是「发版公众号文章」的专属对话'},{who:'y',urgent:1,text:'配图想用“博客”仓库的旧图，越出了约定范围。',acts:[['这次放行','allow:a4'],['不行，换图','deny:a4']]}],
+   'temp:t1':[{who:'me',text:'这段报错什么意思：EADDRINUSE'},{who:'ai',text:'端口已经被别的程序占用了。可以换个端口，或者先关掉占用它的程序。'}],
+   'temp:t2':[{who:'me',text:'帮我把这几条竞品反馈归归类'},{who:'ai',text:'分成三类：价格、稳定性、上手难度。'},{who:'me',text:'这个以后每周都要跟，挺费事的'},{who:'ai',text:'听起来要长期跟进，可以转交给一位员工。',acts:[['转交给员工…','handoff']]}],
+  },
+  memo:null,handoff:null,
+ }
+}
+const P=id=>people.find(p=>p.id===id)
+const A=id=>S.affairs.find(a=>a.id===id)
+const urgentOf=pid=>S.affairs.filter(a=>a.owner===pid&&a.state==='wait').length
+const quietOf=pid=>(S.msgs['main:'+pid]||[]).some(m=>m.quiet&&!m.done)
+const totalRed=()=>people.reduce((n,p)=>n+urgentOf(p.id),0)
+function av(p,size){return `<div class="avatar" style="background:${COLORS[p.id]};${size?'width:'+size+'px;height:'+size+'px':''}">${p.name[0]}</div>`}
+function render(){renderAct();renderSide();renderMain();renderRight();document.getElementById('stRed').textContent=totalRed()?('● '+totalRed()+' 件卡住等你'):'没有卡住的事'}
+function renderAct(){
+ const items=[['people','👥',totalRed()],['files','📄'],['web','🌐'],['data','🗄']]
+ act.innerHTML=items.map(([v,i,b])=>`<div class="ic ${S.view===v?'on':''}" title="${{people:'员工',files:'文件',web:'网页',data:'数据源'}[v]}" onclick="go('view','${v}')">${i}${b?`<span class="badge">${b}</span>`:''}</div>`).join('')
+}
+function renderSide(){
+ if(S.view==='people'){
+  const sorted=[...people].sort((a,b)=>urgentOf(b.id)-urgentOf(a.id))
+  side.innerHTML=`<h3>AI 员工</h3>`+sorted.map(p=>{
+   const u=urgentOf(p.id),q=quietOf(p.id)
+   const wait=S.affairs.find(a=>a.owner===p.id&&a.state==='wait'),run=S.affairs.find(a=>a.owner===p.id&&a.state==='run')
+   const sub=wait?('等你：'+wait.title):run?('在做：'+run.title):'空闲'
+   const on=S.chat.kind!=='temp'&&(S.chat.id===p.id||(S.chat.kind==='affair'&&A(S.chat.id).owner===p.id))
+   return `<div class="row ${on?'on':''}" onclick="go('person','${p.id}')">${av(p)}<div class="who"><b>${p.name}</b><small>${sub}</small></div>${u?`<span class="cnt">${u}</span>`:q?'<span class="dot gray"></span>':''}</div>`
+  }).join('')+`<div class="addbtn" onclick="toast('新建员工：只填名字就行，其他以后补')">＋ 新建员工</div>`+
+  `<h3>临时对话</h3>`+S.temps.map(t=>`<div class="row ${S.chat.kind==='temp'&&S.chat.id===t.id?'on':''}" onclick="go('temp','${t.id}')"><div class="avatar" style="background:#444">💬</div><div class="who"><b>${t.title}</b><small>一次性聊天</small></div></div>`).join('')+
+  `<div class="addbtn" onclick="toast('新开一段临时对话')">＋ 随手问</div>`
+ }else if(S.view==='files'){
+  side.innerHTML=`<h3>项目A</h3>`+['README.md','发版稿.md','src/','docs/'].map(f=>`<div class="row" onclick="go('file','${f}')"><span>📄</span><div class="who"><b>${f}</b></div></div>`).join('')+`<div class="empty" style="font-size:11px">在看文件时，最左边“员工”图标上的红点仍然显示。</div>`
+ }else side.innerHTML=`<div class="empty">${S.view==='web'?'网页':'数据源'}（略）<br><br>员工图标上的红点仍然显示。</div>`
+}
+function tabFor(m){return m.kind==='board'?P(m.id).name+' 的看板':m.kind==='affair'?A(m.id).title:m.id}
+function renderMain(){
+ const m=S.middle
+ const key=m.kind+':'+m.id
+ if(!S.openTabs.find(t=>t.key===key))S.openTabs.push({key,m:{...m}})
+ tabs.innerHTML=S.openTabs.map(t=>`<div class="tab ${t.key===key?'on':''}" onclick='S.middle=${JSON.stringify(t.m)};render()'>${t.m.kind==='board'?'👥':t.m.kind==='affair'?'◈':'📄'} ${tabFor(t.m)}</div>`).join('')
+ if(m.kind==='board'){
+  const p=P(m.id),list=S.affairs.filter(a=>a.owner===p.id)
+  content.innerHTML=`<h2>${p.name} · 手上的事</h2><div class="sub">${p.role} · 不属于任何项目，每件事自己决定范围</div>
+  <div class="filters"><span class="on">全部 ${list.length}</span><span>等你定 ${list.filter(a=>a.state==='wait').length}</span><span>进行中 ${list.filter(a=>a.state==='run').length}</span><span>已交付 ${list.filter(a=>a.state==='done').length}</span></div>`+
+  (list.length?list.map(card).join(''):'<div class="empty">现在手上没有事。</div>')+
+  `<div class="section"><h4>记住的规则</h4><div class="log">${S.memo==='ok'?'<div>简报首段先列三条结论 <button class="link" onclick="S.memo=null;render()">撤销</button></div>':'<div style="color:var(--fg2)">还没有</div>'}</div></div>`
+ }else if(m.kind==='affair'){
+  const a=A(m.id)
+  content.innerHTML=`<h2>◈ ${a.title}</h2><div class="sub">负责人：${P(a.owner).name} · <span class="st ${a.state}">${a.stateText}</span></div>`+
+  `<div class="section"><h4>涉及项目</h4><div class="line">${projTags(a)}</div></div>`+
+  `<div class="section"><h4>产出文件</h4><div class="line">${a.files.map(f=>`<span class="file" onclick="event.stopPropagation();go('file','${f}')">📄 ${f}</span>`).join(' ')}</div></div>`+
+  `<div class="section"><h4>记录</h4><div class="log">${a.log.map(l=>`<div>${l}</div>`).join('')}</div></div>`+
+  `<div class="section"><button onclick="toast('改派：弹窗写明后果后，转到另一位员工名下')">改派给…</button> <button onclick="toast('暂停：停掉在跑的工作，等你恢复')">暂停</button></div>`
+ }else{
+  content.innerHTML=`<div class="editor"># ${m.id}\n\n这是你正在编辑的文件。\n\n你在这里写东西时，点左边的员工只会换右边的聊天，\n这个文件不会被换掉。右边顶上有“看他看板”。\n\n|</div>`
+ }
+}
+function projTags(a){
+ if(!a.projects.length)return '<span style="color:var(--fg2)">没有涉及项目</span>'
+ if(a.locked)return a.projects.map(p=>`<span class="tag lock">限定：${p}</span>`).join('')
+ return a.projects.map(p=>`<span class="tag">${p}${a.projects.length>1?`<span class="x" title="不让它碰这个项目" onclick="event.stopPropagation();narrow('${a.id}','${p}')">×</span>`:''}</span>`).join('')+' <span style="font-size:11px">（员工自己判断的，点 × 收窄）</span>'
+}
+function card(a){
+ return `<div class="card ${S.middle.kind==='affair'&&S.middle.id===a.id?'on':''}" onclick="go('affair','${a.id}')"><div class="top">${a.state==='wait'?'<span class="dot red"></span>':''}<b>${a.title}</b><span class="st ${a.state}">${a.stateText}</span></div>
+ <div class="line">范围：${projTags(a)}</div>
+ <div class="line">产出：${a.files.map(f=>`<span class="file" onclick="event.stopPropagation();go('file','${f}')">${f}</span>`).join(' ')}${a.progress?` · <span class="bar"><i style="width:${a.progress}%"></i></span> ${a.progress}%`:''}</div></div>`
+}
+function renderRight(){
+ const c=S.chat,key=c.kind+':'+c.id,list=S.msgs[key]||[]
+ let head
+ if(c.kind==='main'){const p=P(c.id);head=`${av(p)}<div class="t"><b>${p.name}</b><small>主聊天 · 派活、问近况、收汇报</small></div>`+(S.middle.kind!=='board'||S.middle.id!==p.id?`<button onclick="go('board','${p.id}')">看他看板</button>`:'')}
+ else if(c.kind==='affair'){const a=A(c.id),p=P(a.owner);head=`${av(p)}<div class="t"><b>${p.name} · ${a.title}</b><small>这件事的专属对话</small></div><button onclick="go('person','${p.id}')">← 回主聊天</button>`}
+ else{const t=S.temps.find(x=>x.id===c.id);head=`<div class="avatar" style="background:#444">💬</div><div class="t"><b>${t.title}</b><small>临时对话 · 一次性，不会被记住</small></div>`}
+ let body=list.map(msg).join('')
+ if(S.handoff&&c.kind==='temp'&&c.id===S.handoff.from)body+=handoffCard()
+ right.innerHTML=`<div class="chead">${head}</div><div class="msgs">${body}</div><div class="composer"><div>${c.kind==='temp'?'随便问点什么…':'给'+P(c.kind==='main'?c.id:A(c.id).owner).name+'发消息…'}</div></div>`
+ const ms=right.querySelector('.msgs');ms.scrollTop=ms.scrollHeight
+}
+function msg(m){
+ if(m.sys)return `<div class="sys">${m.sys}</div>`
+ const from=m.who==='me'?'你':m.who==='ai'?'AI':P(m.who).name
+ const about=m.about?`<span class="about" onclick="go('affair','${m.about}')">◈ ${A(m.about).title} ›</span><br>`:''
+ const acts=m.acts&&!m.done?`<div class="acts">${m.acts.map(([l,a],i)=>`<button class="${i===0?'pri':''}" onclick="act_('${a}')">${l}</button>`).join('')}</div>`:''
+ return `<div class="msg ${m.who==='me'?'me':''} ${m.urgent&&!m.done?'urgent':m.quiet&&!m.done?'quiet':''}"><div class="from">${from}${m.urgent&&!m.done?' · 🔴 卡住等你':m.quiet&&!m.done?' · 有空再看':''}</div><div class="bub">${about}${m.text}${m.result?`<div style="color:var(--green);font-size:12px;margin-top:4px">✓ ${m.result}</div>`:''}${acts}</div></div>`
+}
+function handoffCard(){
+ const h=S.handoff
+ return `<div class="msg"><div class="from">整理好的交代（确认后员工才接手）</div><div class="brief">
+ <div><b>目标：</b>每周跟进竞品反馈，按价格、稳定性、上手难度归类，周五给我一份汇总</div>
+ <div><b>背景：</b>本段对话里已分出三类；以后每周都有新反馈</div>
+ <div><b>相关文件：</b>竞品反馈.md</div>
+ <div><b>范围：</b>没限定（员工自己找相关项目，会写明涉及哪些）</div>
+ <div><b>交给：</b><select id="hTo">${people.map(p=>`<option value="${p.id}" ${p.id==='z'?'selected':''}>${p.name}</option>`).join('')}</select></div>
+ <div class="acts" style="margin-top:6px"><button class="pri" onclick="act_('handoff:ok')">确认交给它</button><button onclick="S.handoff=null;render()">算了</button></div>
+ <div style="color:var(--fg2);font-size:11px;margin-top:4px">不会把整段聊天原样搬过去，只带上面这几条。</div></div></div>`
+}
+function findMsg(pred){for(const k in S.msgs)for(const m of S.msgs[k])if(pred(m))return m}
+function act_(a){
+ const [k,v]=a.split(':')
+ if(k==='open')return go('affair',v)
+ if(k==='file')return go('file',v)
+ if(k==='memo'){S.memo=v;const m=findMsg(x=>x.memo);m.done=1;m.result=v==='ok'?'已记住，以后每件事都会用上（看板里可以撤销）':'不记';toast(v==='ok'?'已记住这条规则':'没有记住');return render()}
+ if(k==='pick'||k==='narrow'){const a1=A('a1');a1.state='run';a1.stateText='进行中';a1.progress=20;if(k==='narrow'){a1.projects=['项目A']}
+  for(const key of ['main:r','affair:a1'])S.msgs[key].forEach(m=>{if(m.urgent&&!m.done){m.done=1;m.result=k==='pick'?'你选了方案'+(v==='1'?'一':'二'):'你让它只在项目A里重做'}})
+  a1.log.push(k==='pick'?'你选了方案'+(v==='1'?'一':'二')+'，继续推进':'你把范围收窄到项目A，重做');toast('红点消失了，研究员继续干活');return render()}
+ if(k==='allow'||k==='deny'){const a4=A('a4');a4.state='run';a4.stateText='进行中';a4.progress=70
+  for(const key of ['main:y','affair:a4'])S.msgs[key].forEach(m=>{if(m.urgent&&!m.done){m.done=1;m.result=k==='allow'?'你放行了这一次（只这一次，范围仍是“官网”）':'你没放行，运营会换一张图'}})
+  a4.log.push(k==='allow'?'你放行：这次可以用“博客”的旧配图':'你没放行，换图');toast(k==='allow'?'已放行这一次':'没放行');return render()}
+ if(k==='handoff'){if(v==='ok')return doHandoff();S.handoff={from:S.chat.id};return render()}
+}
+function doHandoff(){
+ const to=document.getElementById('hTo').value
+ const id='a'+(S.affairs.length+1)
+ S.affairs.push({id,owner:to,title:'每周竞品反馈跟进',state:'run',stateText:'进行中',progress:5,projects:[],locked:false,files:['竞品反馈.md'],log:['从临时对话「整理竞品反馈」转交过来','你确认了交代：目标、背景、相关文件']})
+ S.msgs['main:'+to]=(S.msgs['main:'+to]||[]).concat([{who:to,about:id,quiet:1,text:'接到了，每周五给你汇总。'}])
+ S.msgs['affair:'+id]=[{sys:'这是「每周竞品反馈跟进」的专属对话'},{who:to,text:'按你确认的交代开始做。'}]
+ S.msgs['temp:t2'].push({sys:'已转交给 '+P(to).name})
+ S.handoff=null;S.middle={kind:'affair',id};S.chat={kind:'affair',id};toast('已转交给 '+P(to).name);render()
+}
+function narrow(id,p){const a=A(id);a.projects=a.projects.filter(x=>x!==p);a.log.push('你收窄了范围：不再碰'+p);toast('已收窄：'+a.title+' 不再碰 '+p);render()}
+function go(k,v){
+ if(k==='view'){S.view=v}
+ else if(k==='person'){S.chat={kind:'main',id:v};if(S.middle.kind==='board')S.middle={kind:'board',id:v}}
+ else if(k==='board'){S.middle={kind:'board',id:v}}
+ else if(k==='affair'){S.middle={kind:'affair',id:v};S.chat={kind:'affair',id:v}}
+ else if(k==='temp'){S.chat={kind:'temp',id:v}}
+ else if(k==='file'){S.middle={kind:'file',id:v}}
+ render()
+}
+let tt;function toast(t){toastEl.textContent=t;toastEl.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>toastEl.classList.remove('show'),1800)}
+const toastEl=document.getElementById('toast'),note=document.getElementById('note')
+const scenes=[
+ ['早上打开',()=>{},'早上打开 Studio',['左边员工图标上的红点是“卡住等你”的总数。研究员和运营各有一件事卡住，自动排在最上面；助理只有灰点（做完了，有空再看）。','中间是研究员的看板：每张卡片直接写状态、涉及项目、产出文件。','右边是研究员的主聊天：红边消息要你拍板，灰边消息有空再看。'],['员工找你时 Studio 不在前台：只有红点才弹系统通知，可以吗？']],
+ ['点一件事',()=>{go('affair','a1')},'点看板上的一件事',['中间打开这件事的详情；右边切到这件事的专属对话，顶上有“← 回主聊天”。','“芯片 A 对比”没限定范围，研究员自己找到了项目A和项目B，写在“涉及项目”里。点项目B的 × 就收窄范围。','在这里选方案后，主聊天和这里的红点都会消失。'],[]],
+ ['改文件时点员工',()=>{go('file','发版稿.md');go('person','y')},'正在改文件时点员工',['你在中间改“发版稿.md”，点了左边的运营：右边换成跟运营的聊天，中间的文件不动。','右边顶上有“看他看板”，想看再点。'],[]],
+ ['越界放行',()=>{go('person','y');go('board','y')},'员工想越界，等你放行',['“发版公众号文章”约定只在“官网”里做，所以显示“限定：官网”，不能点掉。','运营想用“博客”仓库的图，越出了约定，于是停下来发红点消息等你放行。放行只算这一次。'],['放行时要不要提供“以后都可以”？目前只做“这一次”。']],
+ ['临时对话转交',()=>{go('temp','t2');act_('handoff')},'临时对话转交给员工',['临时对话在左边单独一组，点它只换右边，中间不动。','聊出一件要长期跟的事，点“转交给员工…”：先整理成目标、背景、相关文件，选好交给谁，你确认后员工才接手。不会把整段聊天搬过去。'],['交代卡里要不要让你直接改文字？']],
+ ['员工之间转交',()=>{S.msgs['main:r'].push({who:'r',about:'a2',quiet:1,text:'Ibex 入门简报写完了。要交给运营整理成文章吗？',acts:[['转给运营','xfer'],['先不用','xferno']]});go('person','r')},'两个员工配合：先不做群聊',['研究员写完后在主聊天里问你要不要交给运营。你点了才转，这件事和全部材料都转到运营名下，记录保留。','（这一屏的“转给运营”按钮只演示提示。）'],['以后要不要做“群聊”？建议等单人负责跑顺了再说。']],
+]
+function act_x(a){}
+const _act=act_;act_=function(a){if(a==='xfer'||a==='xferno'){const m=S.msgs['main:r'].find(x=>x.acts&&x.acts[0][1]==='xfer');m.done=1;m.result=a==='xfer'?'已转给运营，研究员的看板不再列出它':'先不转';if(a==='xfer'){const a2=A('a2');a2.owner='y';a2.log.push('研究员 → 运营：你同意转交')}toast(a==='xfer'?'已转给运营':'先不转');return render()}return _act(a)}
+function scene(i){init();scenes[i][1]();const [n,,t,lines,qs]=scenes[i];noteT.textContent='① 产品逻辑：'+t;noteB.innerHTML=lines.map(l=>`<p>${l}</p>`).join('')+(qs.length?qs.map(q=>`<p class="q">待你决定：${q}</p>`).join(''):'');document.querySelectorAll('.scenes button').forEach((b,j)=>b.classList.toggle('on',i===j));render()}
+const noteT=document.getElementById('noteT'),noteB=document.getElementById('noteB')
+document.getElementById('scenes').innerHTML='<span>演示场景</span>'+scenes.map((s,i)=>`<button onclick="scene(${i})">${i+1}. ${s[0]}</button>`).join('')+'<button onclick="scene(0)" style="margin-left:auto">重置</button>'
+scene(0)
+</script>
+</body>
+</html>

@@ -533,8 +533,9 @@ async function main() {
       'visible group headings missing',
     )
     const labels = [
+      '通讯录',
+      '交办',
       '文件',
-      '会话与 Owner',
       '写作',
       '文章发布',
       '视频创作',
@@ -1738,7 +1739,7 @@ async function main() {
     if ((await panelToggle.getAttribute('title')) === '收起 Agent 面板') {
       await panelToggle.click()
     }
-    await ensureActivityPanel(page, 'sessions', '会话与 Owner')
+    await ensureActivityPanel(page, 'sessions', '通讯录')
     const threadRow = page
       .locator('.sidebar-sessions .session-sidebar-row[data-conversation-id]')
       .first()

@@ -1197,13 +1197,25 @@ export class PlaywrightBridge {
       pending.push({ id: downloadId, url, filename })
       this.pendingElectronDownloads.set(ownerTabId, pending)
       item.setSavePath(targetPath)
+      const releaseCancel = this.browserDownloadStore!.attachCancelHandle(downloadId, () =>
+        item.cancel(),
+      )
+      item.on('updated', () => {
+        this.browserDownloadStore?.updateProgress(
+          downloadId,
+          item.getReceivedBytes(),
+          item.getTotalBytes(),
+        )
+      })
       item.once('done', (_doneEvent, state) => {
+        releaseCancel()
         if (state === 'completed') {
           this.browserDownloadStore?.completeDownload(downloadId, targetPath)
         } else {
           this.browserDownloadStore?.failDownload(
             downloadId,
             new Error(`Electron 下载${state === 'cancelled' ? '已取消' : '已中断'}`),
+            state === 'cancelled' ? 'cancelled' : 'failed',
           )
         }
       })

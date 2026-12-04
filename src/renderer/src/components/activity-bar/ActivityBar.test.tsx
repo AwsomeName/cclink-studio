@@ -33,7 +33,8 @@ describe('ActivityBar', () => {
     expect(markup).toContain('aria-label="工具"')
     for (const label of [
       '文件',
-      '会话与 Owner',
+      '通讯录',
+      '交办',
       '浏览器',
       'Terminal',
       '网页事务',

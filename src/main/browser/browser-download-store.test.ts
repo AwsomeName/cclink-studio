@@ -102,6 +102,48 @@ describe('BrowserDownloadStore', () => {
     )
   })
 
+  it('exposes cancel only while a live handle exists and records progress without persisting it', async () => {
+    const { store, send } = createStore()
+    await store.load()
+    store.startDownloadNow({
+      id: 'download-cancel',
+      trigger: 'user',
+      tabId: 'browser',
+      workspaceKey: null,
+      sourceUrl: 'https://example.test/big.zip',
+      suggestedFilename: 'big.zip',
+    })
+    expect(store.getDownload('download-cancel')?.cancellable).toBe(false)
+    expect(() => store.cancelDownload('download-cancel')).toThrow('无法取消')
+
+    const cancel = vi.fn()
+    const release = store.attachCancelHandle('download-cancel', cancel)
+    store.updateProgress('download-cancel', 50, 200)
+    expect(store.getDownload('download-cancel')).toMatchObject({
+      cancellable: true,
+      receivedBytes: 50,
+      totalBytes: 200,
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'browserDownload:changed',
+      expect.objectContaining({
+        download: expect.objectContaining({ receivedBytes: 50, totalBytes: 200 }),
+      }),
+    )
+
+    store.cancelDownload('download-cancel')
+    expect(cancel).toHaveBeenCalledTimes(1)
+    // 状态以 DownloadItem 的 done 事件为准，取消请求本身不改写状态。
+    expect(store.getDownload('download-cancel')?.status).toBe('downloading')
+
+    release()
+    store.failDownload('download-cancel', new Error('已取消'), 'cancelled')
+    expect(store.getDownload('download-cancel')).toMatchObject({
+      status: 'cancelled',
+      cancellable: false,
+    })
+  })
+
   it('stores manual downloads in the system downloads directory', async () => {
     const { store } = createStore()
     await store.load()

@@ -123,6 +123,8 @@ export interface AppSettings {
   defaultZoomMode: ZoomMode
   /** 浏览器地址栏默认收起，点击当前浏览器标签或 ⌘L 时显示。 */
   browserAddressBarAutoHide: boolean
+  /** 地址栏输入非网址时使用的搜索引擎。 */
+  browserSearchEngine: BrowserSearchEngine
   /** 新浏览器 Tab 默认设备模式 */
   defaultDeviceMode: DeviceMode
 
@@ -267,6 +269,9 @@ export const PROVIDER_PRESETS: Record<Provider, ProviderPreset> = {
 
 export const CLOCK_TIME_ZONES = ['system', 'UTC', ...Intl.supportedValuesOf('timeZone')]
 
+export const BROWSER_SEARCH_ENGINES = ['bing', 'google', 'baidu', 'duckduckgo'] as const
+export type BrowserSearchEngine = (typeof BROWSER_SEARCH_ENGINES)[number]
+
 /** 默认设置值（唯一权威来源） */
 export const DEFAULT_SETTINGS: AppSettings = {
   componentSetupPageSeenVersion: 0,
@@ -282,6 +287,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   claudeManagedVersion: '',
   defaultZoomMode: 'fit',
   browserAddressBarAutoHide: true,
+  browserSearchEngine: 'bing',
   defaultDeviceMode: 'desktop',
 
   provider: 'anthropic',

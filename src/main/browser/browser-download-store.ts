@@ -24,6 +24,9 @@ export class BrowserDownloadStore {
   private readonly downloads = new Map<string, BrowserDownloadRecord>()
   private loaded = false
   private pendingSave: Promise<void> = Promise.resolve()
+  /** 仍在进行的 Electron DownloadItem 的取消句柄；不持久化，进程重启后自然失效。 */
+  private readonly cancelHandles = new Map<string, () => void>()
+  private readonly progressEmitAt = new Map<string, number>()
 
   constructor(
     private readonly mainWindow: BrowserWindow,
@@ -91,6 +94,41 @@ export class BrowserDownloadStore {
     return { record: { ...record }, targetPath }
   }
 
+  /** 由真实下载源（Electron DownloadItem）登记取消能力；下载结束时调用返回的释放函数。 */
+  attachCancelHandle(id: string, cancel: () => void): () => void {
+    this.cancelHandles.set(id, cancel)
+    return () => {
+      if (this.cancelHandles.get(id) === cancel) this.cancelHandles.delete(id)
+      this.progressEmitAt.delete(id)
+    }
+  }
+
+  /** 进度只推给界面，不落盘；按 250ms 节流，避免大文件刷屏 IPC。 */
+  updateProgress(id: string, receivedBytes: number, totalBytes: number): void {
+    const record = this.downloads.get(id)
+    if (!record || record.status !== 'downloading') return
+    record.receivedBytes = Math.max(0, receivedBytes)
+    record.totalBytes = Math.max(0, totalBytes)
+    const now = Date.now()
+    if (now - (this.progressEmitAt.get(id) ?? 0) < 250) return
+    this.progressEmitAt.set(id, now)
+    this.emitDownloadChanged(record)
+  }
+
+  /**
+   * 取消进行中的下载。状态仍以 DownloadItem 的 done 事件为准（failDownload 标记为
+   * cancelled），这里只下发取消请求，不提前改写状态。
+   */
+  cancelDownload(id: string): BrowserDownloadRecord {
+    const record = this.requireDownload(id)
+    const cancel = this.cancelHandles.get(id)
+    if (record.status !== 'downloading' || !cancel) {
+      throw new Error('该下载已结束或无法取消')
+    }
+    cancel()
+    return this.serializeRecord(record)
+  }
+
   completeDownload(id: string, path: string): BrowserDownloadRecord {
     const record = this.requireDownload(id)
     record.status = 'completed'
@@ -116,9 +154,13 @@ export class BrowserDownloadStore {
     return { ...record }
   }
 
-  failDownload(id: string, error: unknown): BrowserDownloadRecord {
+  failDownload(
+    id: string,
+    error: unknown,
+    status: 'failed' | 'cancelled' = 'failed',
+  ): BrowserDownloadRecord {
     const record = this.requireDownload(id)
-    record.status = 'failed'
+    record.status = status
     record.errorMessage = error instanceof Error ? error.message : String(error)
     this.emitDownloadChanged(record)
     this.persistSoon()
@@ -243,7 +285,8 @@ export class BrowserDownloadStore {
     const path = this.resolveReadablePath(record)
     return {
       ...record,
-      fileMissing: Boolean(path && !existsSync(path)),
+      fileMissing: Boolean(path && record.status !== 'downloading' && !existsSync(path)),
+      cancellable: record.status === 'downloading' && this.cancelHandles.has(record.id),
     }
   }
 

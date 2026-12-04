@@ -3,6 +3,7 @@ import type { AppSettings } from '../settings-constants'
 import {
   APP_ZOOM_LEVEL_MAX,
   APP_ZOOM_LEVEL_MIN,
+  BROWSER_SEARCH_ENGINES,
   CLOCK_TIME_ZONES,
   PERMISSION_MODES,
   SUPPORTED_AGENT_PROVIDERS,
@@ -39,6 +40,7 @@ const settingsUpdateSchema = z
       .regex(/^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/),
     defaultZoomMode: z.enum(['fit', 'manual']),
     browserAddressBarAutoHide: z.boolean(),
+    browserSearchEngine: z.enum(BROWSER_SEARCH_ENGINES),
     defaultDeviceMode: z.enum(['desktop', 'mobile']),
     provider: z.enum(SUPPORTED_AGENT_PROVIDERS),
     apiFormat: z.literal('anthropic'),

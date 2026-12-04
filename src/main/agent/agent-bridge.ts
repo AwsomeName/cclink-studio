@@ -320,6 +320,15 @@ export class AgentBridge {
     this.workTaskHook = hook
   }
 
+  /** An employee's main chat carries its identity and confirmed memory (owner-desk-<id>). */
+  private ownerDeskHook: {
+    contextFor(conversationId: string, message: string): Promise<string | null>
+  } | null = null
+
+  setOwnerDeskHook(hook: AgentBridge['ownerDeskHook']): void {
+    this.ownerDeskHook = hook
+  }
+
   /**
    * Starts a run that Studio itself initiates (ADR 0039: Owner dispatch from the main process).
    * The renderer is told first so it can create the conversation record and show the request;
@@ -466,6 +475,15 @@ export class AgentBridge {
           context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
       })
       if (workTask) workTaskRunId = runId
+      // Never blocks the turn: without it the chat works as an ordinary conversation.
+      const deskContext =
+        workTask || !this.ownerDeskHook
+          ? null
+          : await this.ownerDeskHook.contextFor(conversationId, message).catch((error) => {
+              console.warn('[AgentBridge] 员工身份与记忆未带上:', error)
+              return null
+            })
+      const studioContext = workTask?.contextText ?? deskContext ?? null
       const sendPlan = this.resolveSendPlan(conversationId, context)
       const noTools = context?.disableBuiltinTools && context.allowedTools?.length === 0
       if (sendPlan.options.forceVisibleBrowser && noTools)
@@ -499,7 +517,7 @@ export class AgentBridge {
       })
       this.finishRunPreparation(conversationId, preparation, true)
       await this.runtime.sendMessage(
-        buildAgentMessageWithContext(workTask ? `${workTask.contextText}\n${message}` : message, {
+        buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
           resources: context?.resources,
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,

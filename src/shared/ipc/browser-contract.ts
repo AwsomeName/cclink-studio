@@ -150,4 +150,5 @@ export const browserDownloadIpcContracts = {
   discard: bindIdentifier(browserDownloadIpc.discard),
   open: bindIdentifier(browserDownloadIpc.open),
   reveal: bindIdentifier(browserDownloadIpc.reveal),
+  cancel: bindIdentifier(browserDownloadIpc.cancel),
 } as const

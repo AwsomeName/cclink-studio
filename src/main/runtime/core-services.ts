@@ -63,6 +63,7 @@ import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { OwnerRuntime } from '../owner/owner-runtime'
 import { OwnerProfileService } from '../owner/owner-profiles'
+import { OwnerDeskContext } from '../owner/owner-desk-context'
 import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { OwnerMemoryService } from '../owner/owner-memory'
 import { AffairDirectoryService } from '../owner/affair-directory'
@@ -537,12 +538,16 @@ export async function bootstrapMainProcessServices(
   registerOwnerProfiles(runtime.trustedRendererGuard, ownerProfiles, () => {
     void ownerRuntime?.refreshOwners().catch(() => {})
   })
-  registerOwnerMemory(
-    runtime.trustedRendererGuard,
-    new OwnerMemoryService(join(app.getPath('userData'), 'owners'), (id) =>
-      ownerProfiles.location(id),
-    ),
+  const ownerMemory = new OwnerMemoryService(join(app.getPath('userData'), 'owners'), (id) =>
+    ownerProfiles.location(id),
   )
+  registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
+  runtime.ownerDeskContext = new OwnerDeskContext({
+    profile: (id) => ownerProfiles.get(id),
+    description: (id) => ownerProfiles.description(id),
+    memory: (id, query) => ownerMemory.inject(id, query),
+  })
+  runtime.agentBridge?.setOwnerDeskHook(runtime.ownerDeskContext)
   const ownerAffairs = new AffairDirectoryService(
     ownerRegistry,
     personalSpace,

@@ -15,7 +15,11 @@ import {
   normalizeClaudeRuntimeSettingsUpdate,
   type AppSettings,
 } from './types'
-import { CLOCK_TIME_ZONES, PERMISSION_MODES } from '../../shared/settings-constants'
+import {
+  BROWSER_SEARCH_ENGINES,
+  CLOCK_TIME_ZONES,
+  PERMISSION_MODES,
+} from '../../shared/settings-constants'
 import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
 import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
@@ -42,6 +46,7 @@ const VALID_VALUES: Record<string, Set<string>> = {
   permissionMode: new Set<string>(PERMISSION_MODES),
   defaultZoomMode: new Set<string>(['fit', 'manual']),
   defaultDeviceMode: new Set<string>(['desktop', 'mobile']),
+  browserSearchEngine: new Set<string>(BROWSER_SEARCH_ENGINES),
   agentEngine: new Set<string>(['local-claude-code']),
   claudeRuntimeSource: new Set<string>(['bundled', 'managed', 'system', 'custom']),
   provider: new Set<string>([

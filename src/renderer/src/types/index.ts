@@ -28,6 +28,7 @@ export type ActivityPanel =
   | 'affairs'
   | 'article-publishing'
   | 'sessions'
+  | 'handoffs'
   | 'agent-roles'
   | 'scheduled-tasks'
   | 'short-work'

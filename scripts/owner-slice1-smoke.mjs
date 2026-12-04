@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Owner slice 1 (docs/features/owner-slice-1-development-plan.md) in a real Electron window:
-// the left "会话与 Owner" tree, a new Owner with its board and 描述.md, an affair handed to it, a
+// Owner slice 1 (docs/features/owner-slice-1-development-plan.md) in a real Electron window, in
+// the instant-messaging layout (docs/design/owner-im-2026-12-04): the left 通讯录 (people only) and
+// 交办 list (things handed to employees), a new Owner with its board and 描述.md, an affair handed to it, a
 // legacy affair claimed from 待指派, pause/resume, memory confirmation and injection, reassigning,
 // disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
@@ -16,6 +17,13 @@ const assert = (value, message) => {
 }
 const step = (name) => console.log('✓ ' + name)
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
+// An open panel replaces the navigation column; go back to it first.
+const openPanel = async (page, name) => {
+  const back = page.locator('button.sidebar-back', { hasText: '项目导航' })
+  if (await back.isVisible().catch(() => false)) await back.click()
+  await page.getByRole('button', { name, exact: true }).click()
+  await page.locator(name === '通讯录' ? '.own-contacts' : '.own-exec-tree').waitFor()
+}
 
 try {
   const page = await s.launch()
@@ -23,40 +31,59 @@ try {
   const space = await firstUse(s)
   step('我的空间首次设置完成')
 
-  // 1. One entry for conversations and Owners; no separate Owner icon, no right-side list.
+  // 1. 通讯录 lists people only; 交办 is its own entry; no separate Owner icon, no right-side list.
   assert(
     !(await page.getByRole('button', { name: 'Owner 事务', exact: true }).count()),
     '还有单独的 Owner 事务图标',
   )
-  await page.getByRole('button', { name: '会话与 Owner', exact: true }).click()
-  const tree = page.locator('.own-exec-tree')
-  await tree.waitFor()
-  await tree.getByText('还没有 Owner').waitFor()
-  await shot('1-empty-tree')
-  step('1 左侧“会话与 Owner”：上面是会话，下面是 Owner，还没有 Owner，也没有默认 Owner')
+  await openPanel(page, '通讯录')
+  const contacts = page.locator('.own-contacts')
+  await contacts.getByText('还没有员工').waitFor()
+  assert(!(await contacts.locator('[data-owner-row]').count()), '通讯录里出现了事务')
+  await shot('1-empty-contacts')
+  step('1 左侧“通讯录”：只有人，还没有员工，也没有默认员工；“交办”是单独的入口')
 
-  // 2. New Owner in a center Tab; its board opens after creation.
-  await tree.getByRole('button', { name: '新建 Owner' }).click()
+  // 2. New Owner in a center Tab; its board opens after creation. Permission levels are hidden
+  // until slice 2 makes them act.
+  await contacts.getByRole('button', { name: '新建员工' }).click()
   await page.getByLabel('Owner 名字').fill('研究员')
   await page.getByLabel('一句话职责').fill('调研开源芯片，交付带出处的简报')
-  assert(await page.getByText('第二刀启用').first().isVisible(), '权限级别没有写明第二刀启用')
+  assert(!(await page.getByText('第二刀启用').count()), '还没生效的权限级别仍然显示')
   await shot('2-new-owner-form')
   await page.getByRole('button', { name: '创建并打开看板' }).click()
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
   const ownerId = await board.getAttribute('data-owner-board')
-  await tree.locator(`[data-owner-profile="${ownerId}"]`).waitFor()
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).waitFor()
+  assert(
+    !(await board.getByRole('tab', { name: '代批与放行' }).count()),
+    '看板还有“代批与放行”页签',
+  )
   const description = await readFile(join(space, 'Owner', '研究员', '描述.md'), 'utf8')
   assert(description.includes('调研开源芯片'), '描述.md 没有写入职责')
   await board.getByRole('tab', { name: '描述' }).click()
   await board.getByText('调研开源芯片').first().waitFor()
   await shot('3-owner-board')
-  step('2 新建 Owner「研究员」：看板打开，左侧出现它，我的空间/Owner/研究员/描述.md 已写入')
+  step('2 新建员工「研究员」：看板打开，通讯录出现它，我的空间/Owner/研究员/描述.md 已写入')
 
-  // 3. 总台 under the Owner opens a conversation on the right.
-  await tree.locator(`[data-owner-desk="${ownerId}"]`).click()
+  // 3. Clicking the employee opens its main chat on the right; the board in the middle stays.
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
   await page.waitForFunction(() => document.body.innerText.includes('研究员 · 总台'))
-  step('3 点“总台”：右侧打开和研究员的总台对话')
+  await board.waitFor()
+  step('3 点通讯录里的研究员：右侧打开和它的主聊天，中间仍是它的看板')
+  // Something else in the middle (the project home): clicking the employee leaves it there.
+  await page.locator('[data-home-tab]').first().click()
+  await board.waitFor({ state: 'hidden' })
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
+  await page.waitForTimeout(500)
+  assert(!(await board.isVisible()), '中间在看别的页面时，点员工把中间换成了看板')
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
+  await contacts
+    .locator(`[data-owner-contact="${ownerId}"]`)
+    .getByRole('button', { name: '看研究员的看板' })
+    .click()
+  await board.waitFor()
+  step('3b 中间在看别的页面时点员工，只换右侧聊天，中间不动；“看板”按钮再打开看板')
 
   // 4. Hand it an affair from the board: the form preselects 研究员.
   await board.getByRole('button', { name: '交给它一件新事' }).click()
@@ -65,13 +92,15 @@ try {
   assert((await select.inputValue()) === ownerId, '从看板发起时没有预选研究员')
   await page.getByLabel('交办一件新事务').fill('调研 Ibex 的取指级')
   await page.getByRole('button', { name: '交给研究员' }).click()
-  await page.waitForFunction(
-    (id) => !!document.querySelector(`[data-owner-profile="${id}"] [data-owner-row]`),
-    ownerId,
-    { timeout: 20000 },
-  )
-  await shot('4-affair-under-owner')
-  step('4 从看板“交给它一件新事”：表单预选研究员，新事务挂在研究员下面')
+  await openPanel(page, '交办')
+  const tree = page.locator('.own-exec-tree')
+  await tree
+    .locator('[data-owner-row]')
+    .getByText(/研究员 ·/)
+    .first()
+    .waitFor({ timeout: 20000 })
+  await shot('4-affair-in-handoffs')
+  step('4 从看板“交给它一件新事”：表单预选研究员，新事务出现在“交办”里，写明研究员负责')
 
   // 5. A legacy affair (no Owner) waits in 待指派 and is claimed.
   const legacyId = await page.evaluate(async () => {
@@ -95,20 +124,24 @@ try {
     )
     return id
   })
-  await tree.getByRole('button', { name: '刷新 Owner' }).click()
-  const legacy = tree.locator(`[data-owner-row="${legacyId}"]`)
+  await tree.getByRole('button', { name: '刷新交办' }).click()
+  const legacy = tree.locator(`[data-handoff-group="assign"] [data-owner-row="${legacyId}"]`)
   await legacy.waitFor()
-  assert(await tree.getByText(/待指派/).isVisible(), '没有“待指派”组')
+  await openPanel(page, '通讯录')
+  assert(!(await page.getByText(/待指派/).count()), '待指派出现在通讯录里')
+  await openPanel(page, '交办')
   await shot('5-legacy-assign')
   await legacy.getByLabel('认领 芯片资料引用范围').selectOption(ownerId)
-  await page.waitForFunction(
-    ({ owner, id }) =>
-      !!document.querySelector(`[data-owner-profile="${owner}"] [data-owner-row="${id}"]`),
-    { owner: ownerId, id: legacyId },
-    { timeout: 15000 },
+  await tree
+    .locator(`[data-owner-row="${legacyId}"]`)
+    .getByText(/研究员 ·/)
+    .waitFor({ timeout: 15000 })
+  assert(
+    !(await tree.locator(`[data-handoff-group="assign"] [data-owner-row="${legacyId}"]`).count()),
+    '认领后仍在待指派',
   )
   await shot('6-legacy-claimed')
-  step('5 旧事务出现在“待指派”，认领给研究员后挂到研究员下面')
+  step('5 旧事务在“交办 → 待指派”（不在通讯录），认领给研究员后写明研究员负责')
 
   // 6. The right panel has no affair-session strip any more.
   assert(!(await page.locator('.own-agent-sessions').count()), '右侧还有“这件事务的会话”切换条')
@@ -141,7 +174,12 @@ try {
       }),
     { owner: ownerId, affair: legacyId },
   )
-  await tree.locator(`[data-owner-profile="${ownerId}"] .own-tree-owner`).click()
+  await openPanel(page, '通讯录')
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
+  await contacts
+    .locator(`[data-owner-contact="${ownerId}"]`)
+    .getByRole('button', { name: '看研究员的看板' })
+    .click()
   const card = board.locator('[data-memory-card]').first()
   await card.waitFor()
   await shot('8-memory-card')
@@ -171,45 +209,52 @@ try {
         })
       ).id,
   )
-  await tree.getByRole('button', { name: '刷新 Owner' }).click()
-  await tree.locator(`[data-owner-profile="${helperId}"]`).waitFor()
+  await openPanel(page, '交办')
+  await tree.getByRole('button', { name: '刷新交办' }).click()
   await tree.locator(`[data-owner-row="${legacyId}"] .own-tree-row`).first().click()
   await bar.getByLabel('改派给').selectOption(helperId)
-  await page.waitForFunction(
-    ({ owner, id }) =>
-      !!document.querySelector(`[data-owner-profile="${owner}"] [data-owner-row="${id}"]`),
-    { owner: helperId, id: legacyId },
-    { timeout: 15000 },
-  )
+  await tree
+    .locator(`[data-owner-row="${legacyId}"]`)
+    .getByText(/助理 ·/)
+    .waitFor({ timeout: 15000 })
   await bar.getByText('助理').first().waitFor()
   await shot('10-reassigned')
-  await tree.locator(`[data-owner-profile="${helperId}"] .own-tree-owner`).click()
+  await openPanel(page, '通讯录')
+  await contacts.locator(`[data-owner-contact="${helperId}"]`).hover()
+  await contacts
+    .locator(`[data-owner-contact="${helperId}"]`)
+    .getByRole('button', { name: '看助理的看板' })
+    .click()
   await page
     .locator(`[data-owner-board="${helperId}"]`)
     .getByRole('button', { name: '停用' })
     .click()
+  await openPanel(page, '交办')
   await tree
     .locator(`[data-owner-row="${legacyId}"]`)
     .getByText('负责人已停用，待改派')
     .waitFor({ timeout: 15000 })
   await shot('11-disabled')
-  step('9 改派给助理后事务挂到助理下；停用助理后，这件事务暂停并显示“待改派”')
+  step('9 改派给助理后“交办”写明助理负责；停用助理后，这件事务暂停并显示“待改派”')
 
   // 10. Restart: Owners, ownership and the tree come back.
   await s.close()
   const again = await s.launch()
-  // The sidebar comes back as it was; open the tree only if it is not showing.
+  // The sidebar comes back as it was; open 交办 only if it is not showing.
   if (
     !(await again
       .locator('.own-exec-tree')
       .isVisible()
       .catch(() => false))
   )
-    await again.getByRole('button', { name: '会话与 Owner', exact: true }).click()
-  await again.locator(`[data-owner-profile="${helperId}"] [data-owner-row="${legacyId}"]`).waitFor()
+    await openPanel(again, '交办')
+  await again
+    .locator(`[data-owner-row="${legacyId}"]`)
+    .getByText(/助理 ·/)
+    .waitFor()
   await again.locator(`[data-owner-row="${legacyId}"]`).getByText('负责人已停用，待改派').waitFor()
   await again.screenshot({ path: join(root, '12-after-restart.png') })
-  step('10 重启后 Owner、归属、暂停状态和树都在')
+  step('10 重启后员工、归属、暂停状态和交办列表都在')
   await s.close()
 } catch (e) {
   await s.fail(e)
