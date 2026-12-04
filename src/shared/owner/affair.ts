@@ -24,6 +24,14 @@ export const affair = z.object({
    * affairs is derived from this. Legacy affairs have none until the user assigns one.
    */
   ownerId: z.string().uuid().nullable().optional(),
+  /**
+   * Set when the user paused the Owner on this affair (ADR 0039): no new work is dispatched until
+   * the user resumes. Pausing also stops runs in flight.
+   */
+  paused: z
+    .object({ at: z.number(), reason: z.string().max(200) })
+    .nullable()
+    .optional(),
 })
 export const directoryInfo = z.object({
   path: z.string(),

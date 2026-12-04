@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import { prepareSession, session } from './owner-agent'
+import { useOwnerProfiles } from './owner-profiles-store'
 import { acceptDirectory, keepUnacknowledged, loadDirectories, useOwners } from './owner-store'
 import {
   checkReport,
@@ -1000,8 +1001,11 @@ async function finishCollection(id: string) {
 export async function research(id: string, reassign = false, partial = false) {
   const initial = current(id)
   if (!initial?.confirmed || !initial.research || initial.directory?.error) return
-  // ADR 0038 §7: an affair without a primary Owner waits to be assigned before it advances.
-  if (!initial.ownerId) return
+  // ADR 0038 §7: an affair without a primary Owner waits to be assigned before it advances;
+  // a paused affair or one whose Owner is disabled does not get new work either (ADR 0039).
+  if (!initial.ownerId || initial.paused) return
+  const owner = useOwnerProfiles.getState().items.find((p) => p.id === initial.ownerId)
+  if (owner?.status === 'disabled') return
   await work(id, async () => {
     const prior = unfinishedWorker(initial.research!)
     if (prior) {

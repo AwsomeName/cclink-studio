@@ -17,7 +17,14 @@ import type { AffairDirectoryService } from './affair-directory'
 export function registerOwnerDirectories(
   guard: TrustedRendererGuard,
   service: AffairDirectoryService,
+  /** Stops the affair's runs in flight when the user pauses its Owner. */
+  stopRuns: (affairId: string) => Promise<void> = async () => {},
 ) {
+  registerTrustedIpcContract(ownerDirectoryIpc.setPaused, guard, async (_e, id, reason) => {
+    const saved = await service.setPaused(id, reason)
+    if (reason !== null) await stopRuns(id).catch(() => {})
+    return saved
+  })
   registerTrustedIpcContract(ownerDirectoryIpc.list, guard, () => service.list())
   registerTrustedIpcContract(ownerDirectoryIpc.save, guard, (_e, a, revision) =>
     service.save(a, revision),

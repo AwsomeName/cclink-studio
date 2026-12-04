@@ -14,6 +14,14 @@ import { groupOf, waitsForMe } from './owner-status'
 import { next } from './affair'
 import { affairTitle, newAffairFor, openOwnerAffair, openOwnerBoard } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
+import type { Affair } from './affair'
+import {
+  PAUSED_BY_USER,
+  disableOwner,
+  pauseAffair,
+  reassignAffair,
+  resumeAffair,
+} from './owner-affair-actions'
 
 // Owner as a long-lived responsible party (ADR 0038; design: docs/design/owner-first-slice-2026-12-03,
 // plan: docs/features/owner-slice-1-development-plan.md). Profiles are written only by the main
@@ -227,8 +235,8 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           </button>
           <button
             onClick={() =>
-              void setStatus(p.id, p.status === 'active' ? 'disabled' : 'active').catch((e) =>
-                setError(String(e)),
+              void (p.status === 'active' ? disableOwner(p.id) : setStatus(p.id, 'active')).catch(
+                (e) => setError(String(e)),
               )
             }
           >
@@ -360,4 +368,96 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
 export function finishNewOwner(tabId: string, ownerId: string): void {
   openOwnerBoard(ownerId)
   useTabStore.getState().closeTab(tabId)
+}
+
+/**
+ * The responsibility bar on top of an affair Tab: who is responsible, pause or resume, and
+ * reassign. Pausing stops new work and the runs in flight (ADR 0039).
+ */
+export function AffairOwnerBar({ a }: { a: Affair }) {
+  const profiles = useOwnerProfiles((s) => s.items)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (!a.ownerId || !a.directory) return null
+  const owner = profiles.find((p) => p.id === a.ownerId)
+  const others = profiles.filter((p) => p.status === 'active' && p.id !== a.ownerId)
+  const disabled = owner?.status === 'disabled'
+  const done = a.research?.phase === 'done'
+  const run = (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setError('')
+    void fn()
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div
+      className={'own-owner-bar' + (a.paused ? ' paused' : '')}
+      role="group"
+      aria-label="负责人"
+      data-affair-owner-bar={a.id}
+    >
+      {owner && <OwnerAvatar p={owner} />}
+      <span>
+        负责人 <b>{owner?.name ?? '未知 Owner'}</b>
+        {disabled && ' · 已停用'}
+      </span>
+      {a.paused ? (
+        <span className="own-owner-bar-state">
+          ⏸ {a.paused.reason}。Owner 不会派新工作，正在跑的执行已停下。
+        </span>
+      ) : done ? (
+        <span className="own-owner-bar-state">已交付</span>
+      ) : (
+        <span className="own-owner-bar-state">由 {owner?.name ?? 'Owner'} 推进</span>
+      )}
+      <span className="own-flex" />
+      {a.paused && !disabled && (
+        <button disabled={busy} onClick={() => run(() => resumeAffair(a))}>
+          恢复 {owner?.name ?? 'Owner'}
+        </button>
+      )}
+      {!a.paused && !done && (
+        <button disabled={busy} onClick={() => run(() => pauseAffair(a, PAUSED_BY_USER))}>
+          暂停
+        </button>
+      )}
+      {!!others.length && (
+        <select
+          aria-label="改派给"
+          value=""
+          disabled={busy}
+          onChange={(e) => {
+            const target = others.find((p) => p.id === e.target.value)
+            if (!target) return
+            const higher =
+              OWNER_LEVELS.indexOf(target.level) < OWNER_LEVELS.indexOf(owner?.level ?? 'ask')
+            const consequence = higher
+              ? `改派给${target.name}，以后按“${OWNER_LEVEL_LABELS[target.level]}”运行（第二刀启用）？`
+              : `改派给${target.name}？`
+            if (
+              !window.confirm(
+                consequence +
+                  '\n记录和产物都保留；正在跑的执行先停下；新 Owner 不会拿到原 Owner 的私人记忆。',
+              )
+            )
+              return
+            run(() => reassignAffair(a, target.id))
+          }}
+        >
+          <option value="">改派给…</option>
+          {others.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {error && (
+        <small role="alert" className="own-owner-bar-error">
+          {error}
+        </small>
+      )}
+    </div>
+  )
 }

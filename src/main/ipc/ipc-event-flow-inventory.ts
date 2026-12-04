@@ -2,6 +2,7 @@ import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/compan
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
+import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
 import { webResourcesIpcEvents } from '../../shared/web-resources/web-resource'
 import { agentIpcEvents } from '../../shared/ipc/agent'
@@ -368,6 +369,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/components/workbench/Workbench.tsx'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onTabDetachReleased'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: ownerDirectoryIpcEvents,
+    owner: 'OwnerDirectory',
+    definitionFile: 'src/shared/ipc/owner-directory.ts',
+    definitionName: 'ownerDirectoryIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

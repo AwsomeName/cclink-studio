@@ -59,6 +59,8 @@ import { NoopUpdateProvider } from '../update/noop-update-provider'
 import { UpdateService } from '../update/update-service'
 import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
+import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-guard'
+import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { OwnerProfileService } from '../owner/owner-profiles'
 import { registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { AffairDirectoryService } from '../owner/affair-directory'
@@ -541,7 +543,39 @@ export async function bootstrapMainProcessServices(
     () => pickDirectory('选择本事务的只读参考目录', '选择此目录'),
     (rootId) => ownerPreferences.reference(rootId),
   )
-  registerOwnerDirectories(runtime.trustedRendererGuard, ownerAffairs)
+  const stopOwnerAffairRuns = async (affairId: string) => {
+    const bridge = runtime.agentBridge
+    if (!bridge) return
+    // Owner sessions are owner-<affair>-main / -chat / -<letter> (execution sessions).
+    const modes = ['main', 'chat', ...'abcdefghijklmnopqrstuvwxyz']
+    await Promise.all(
+      modes.map(async (mode) => {
+        const conversationId = 'owner-' + affairId + '-' + mode
+        const { busy, runId } = bridge.getStatus(conversationId)
+        if (busy && runId) await bridge.abort(conversationId, runId).catch(() => null)
+      }),
+    )
+  }
+  registerOwnerDirectories(runtime.trustedRendererGuard, ownerAffairs, stopOwnerAffairRuns)
+  setOwnerAffairWriteHost({
+    engaged: async () => {
+      const [affairs, { items: owners }] = await Promise.all([
+        ownerAffairs.engaged(),
+        ownerProfiles.list(),
+      ])
+      return affairs.map((a) => ({
+        ...a,
+        ownerName: owners.find((p) => p.id === a.ownerId)?.name ?? 'Owner',
+      }))
+    },
+    pause: async (affairId) => {
+      await ownerAffairs.setPaused(affairId, '你暂停了（会话要修改这件事务）')
+      await stopOwnerAffairRuns(affairId)
+      const window = runtime.mainWindow
+      if (window && !window.isDestroyed())
+        window.webContents.send(ownerDirectoryIpcEvents.changed, affairId)
+    },
+  })
   const ownerFiles = new OwnerSourceFiles(ownerRegistry, ownerAffairs, ownerSources)
   registerOwnerSources(runtime.trustedRendererGuard, ownerSources, ownerFiles, async (req) => {
     const permissions = runtime.permissionManager

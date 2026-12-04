@@ -122,6 +122,11 @@ export interface CCLinkStudioAPI {
     amend: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     upgrade: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     retry: (id: string) => Promise<import('../shared/owner/affair').Affair>
+    onChanged: (callback: (affairId: string) => void) => () => void
+    setPaused: (
+      id: string,
+      reason: string | null,
+    ) => Promise<import('../shared/owner/affair').Affair>
     assign: (
       id: string,
       ownerId: string,

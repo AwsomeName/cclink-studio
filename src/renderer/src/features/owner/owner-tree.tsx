@@ -87,7 +87,7 @@ function AffairRow({
 }) {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const running = active.has(a.id)
-  const [state] = next(a, running)
+  const [state] = a.paused ? [a.paused.reason] : next(a, running)
   return (
     <div role="treeitem" aria-expanded={expanded} data-owner-row={a.id}>
       <div

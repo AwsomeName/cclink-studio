@@ -1,6 +1,6 @@
 import { ResearchView } from './research-view'
 import { OwnerHome, type HomeView } from './owner-home'
-import { NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
+import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { useOwnerPrefs, waitsForMe } from './owner-status'
 import { activeWork, subscribeWork } from './research-work'
@@ -350,6 +350,8 @@ export function OwnerBackground() {
   useEffect(() => {
     void loadDirectories()
     void useOwnerProfiles.getState().load()
+    // The main process paused an affair (for example before a conversation edits it).
+    return window.cclinkStudio.ownerDirectories.onChanged(() => void loadDirectories())
   }, [])
   useEffect(() => {
     if (!items.some((a) => a.attempt)) return
@@ -410,6 +412,7 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
         a ? (
           a.research ? (
             <div className="own-detail own-work own-tab-work">
+              <AffairOwnerBar a={a} />
               <ResearchView a={a} key={a.id} part="center" />
             </div>
           ) : (

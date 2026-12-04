@@ -94,3 +94,38 @@ it('binds an affair to an active Owner only through assign, never through a plai
   const fresh = { ...affair, id: randomUUID(), ownerId: owner.id }
   await expect(store.save(fresh, 0)).rejects.toThrow('不存在或已停用')
 })
+
+it('pauses and resumes an affair, and a stale save cannot lift the pause', async () => {
+  const { dir, profiles } = await setup()
+  const owner = await profiles.create(input)
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async (id) => (await profiles.get(id))?.status === 'active',
+  )
+  const affair: AffairRecord = {
+    id: randomUUID(),
+    title: 'Ibex',
+    goal: '寄存器入门卡',
+    sources: [],
+    confirmed: false,
+    updated: 1,
+    attempt: null,
+    run: null,
+    issue: '',
+    result: null,
+    method: null,
+    ownerId: owner.id,
+    research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
+  }
+  const saved = await store.save(affair, 0)
+  const paused = await store.setPaused(affair.id, '你暂停了')
+  expect(paused.paused?.reason).toBe('你暂停了')
+  const stale = await store.save(
+    { ...saved, paused: null, goal: '寄存器入门卡' },
+    paused.directory!.revision,
+  )
+  expect(stale.paused?.reason).toBe('你暂停了')
+  expect((await store.setPaused(affair.id, null)).paused ?? null).toBeNull()
+})

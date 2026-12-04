@@ -6,6 +6,7 @@ import type {
 } from './types.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor } from './work-task-write-policy.js'
+import { ownerAffairConflict, pauseOwnerAffair } from './owner-affair-write-guard.js'
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
@@ -199,6 +200,8 @@ export class AgentToolAuthorizationBroker {
       request.annotations,
     )
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
+    const ownerGate = await this.ownerAffairGate(request.context, request.toolName, request.params)
+    if (ownerGate) return ownerGate
 
     if (request.context.scheduledTaskPolicy) {
       return request.annotations.readOnlyHint && !request.annotations.destructiveHint
@@ -293,6 +296,8 @@ export class AgentToolAuthorizationBroker {
 
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
+    const ownerGate = await this.ownerAffairGate(request.context, request.toolName, request.params)
+    if (ownerGate) return ownerGate
 
     if (request.toolName.startsWith('mcp__cclink_studio__')) {
       // Studio 内部 MCP 在 loopback ToolHost 执行前再次经过 authorizeInternalTool。
@@ -343,6 +348,36 @@ export class AgentToolAuthorizationBroker {
     return approved
       ? { behavior: 'allow', confirmationGranted: true }
       : { behavior: 'deny', reason: `用户拒绝了操作: ${request.toolName}` }
+  }
+
+  /**
+   * 先提示暂停（ADR 0039）：普通会话要改 Owner 正在推进的事务里的文件时，先问用户是否暂停该
+   * Owner。同意则暂停（停掉在跑的执行）后继续走常规授权；拒绝则本次写入被拒。
+   */
+  private async ownerAffairGate(
+    context: ToolExecutionContext,
+    toolName: string,
+    params: Record<string, unknown>,
+  ): Promise<ToolAuthorizationResult | null> {
+    const affair = await ownerAffairConflict(context, toolName, params)
+    if (!affair) return null
+    const approved = await this.permissionController.requestConfirmation({
+      conversationId: context.conversationId,
+      runId: context.agentRunId ?? undefined,
+      toolName,
+      params,
+      riskLevel: 'write',
+      reason: `${affair.ownerName} 正在处理「${affair.title}」。暂停它，再让这段会话修改？`,
+      guard: `Owner 正在处理：${affair.title}`,
+      allowAlways: false,
+    })
+    if (!approved)
+      return {
+        behavior: 'deny',
+        reason: `${affair.ownerName} 正在处理「${affair.title}」，没有暂停，所以没有修改。可以在事务页先暂停它。`,
+      }
+    await pauseOwnerAffair(affair.id)
+    return null
   }
 
   /**

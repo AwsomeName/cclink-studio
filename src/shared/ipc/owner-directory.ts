@@ -19,6 +19,11 @@ export const ownerDirectoryIpc = {
   assign: defineIpcInvoke<[string, string, number], Affair>('owner-directory:assign', (args) =>
     z.tuple([id, id, z.number().int().positive()]).parse(args),
   ),
+  /** reason: pause the Owner on this affair; null: resume. Pausing stops runs in flight. */
+  setPaused: defineIpcInvoke<[string, string | null], Affair>(
+    'owner-directory:set-paused',
+    (args) => z.tuple([id, z.string().trim().min(1).max(200).nullable()]).parse(args),
+  ),
   retry: defineIpcInvoke<[string], Affair>('owner-directory:retry', (args) =>
     z.tuple([id]).parse(args),
   ),
@@ -28,4 +33,13 @@ export const ownerDirectoryIpc = {
   preview: defineIpcInvoke<[string, string], string>('owner-directory:preview', (args) =>
     z.tuple([id, z.string().min(1).max(240)]).parse(args),
   ),
+}
+
+/** Main → renderer: an affair record changed outside the renderer (for example paused by a guard). */
+export const ownerDirectoryIpcEvents = {
+  changed: 'owner-directory:changed',
+} as const
+
+export function parseOwnerDirectoryChangedEvent(value: unknown): string | null {
+  return typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value) ? value : null
 }

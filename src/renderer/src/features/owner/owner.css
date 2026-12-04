@@ -2290,3 +2290,25 @@
     monospace;
   margin: 0;
 }
+.own-owner-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-color, #3c3c3c);
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+.own-owner-bar.paused {
+  background: rgba(122, 77, 42, 0.25);
+}
+.own-owner-bar-state {
+  color: var(--text-secondary);
+}
+.own-owner-bar select {
+  font-size: 12px;
+}
+.own-owner-bar-error {
+  flex-basis: 100%;
+  color: #f48771;
+}

@@ -1,4 +1,8 @@
-import { ownerDirectoryIpc } from '../shared/ipc/owner-directory'
+import {
+  ownerDirectoryIpc,
+  ownerDirectoryIpcEvents,
+  parseOwnerDirectoryChangedEvent,
+} from '../shared/ipc/owner-directory'
 import { ownerResearchIpc } from '../shared/ipc/owner-research'
 import { ownerSourceIpc } from '../shared/ipc/owner-source'
 import { ownerWebIpc } from '../shared/ipc/owner-web'
@@ -480,6 +484,16 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     upgrade: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.upgrade, id, revision),
     retry: (id: string) => invokeIpcContract(ownerDirectoryIpc.retry, id),
+    onChanged: (callback: (affairId: string) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const id = parseOwnerDirectoryChangedEvent(value)
+        if (id) callback(id)
+      }
+      ipcRenderer.on(ownerDirectoryIpcEvents.changed, handler)
+      return () => ipcRenderer.removeListener(ownerDirectoryIpcEvents.changed, handler)
+    },
+    setPaused: (id: string, reason: string | null) =>
+      invokeIpcContract(ownerDirectoryIpc.setPaused, id, reason),
     assign: (id: string, ownerId: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
     reveal: (id: string) => invokeIpcContract(ownerDirectoryIpc.reveal, id),

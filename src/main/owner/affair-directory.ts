@@ -353,6 +353,8 @@ export class AffairDirectoryService {
       if (old) validateUpdate(record, old.record)
       if (old && (record.ownerId ?? null) !== (old.record.ownerId ?? null))
         throw Error('主负责 Owner 只能通过认领或改派修改')
+      // Pausing belongs to the user; a stale writer must not lift or set it.
+      if (old) record.paused = old.record.paused ?? null
       return this.stage(path, { record, revision, action: 'update' })
     })
   }
@@ -415,6 +417,37 @@ export class AffairDirectoryService {
       const record = { ...structuredClone(j.record), ownerId, updated: Date.now() }
       return this.stage(path, { revision, record, action: 'update' })
     })
+  }
+  /**
+   * Pauses (reason given) or resumes (null) the Owner on this affair. A user action, so it applies
+   * to the latest saved version instead of failing on a version race.
+   */
+  setPaused(id: string, reason: string | null) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
+      const paused = reason === null ? null : { at: Date.now(), reason: reason.slice(0, 200) }
+      if (!paused && !j.record.paused) return this.view(path, j)
+      const record = { ...structuredClone(j.record), paused, updated: Date.now() }
+      return this.stage(path, { revision: j.revision, record, action: 'update' })
+    })
+  }
+  /** Affair folders an Owner is responsible for and actively advancing (not paused, not done). */
+  async engaged(): Promise<Array<{ id: string; title: string; ownerId: string; path: string }>> {
+    const { items } = await this.list()
+    return items
+      .filter(
+        (a) =>
+          a.ownerId &&
+          !a.paused &&
+          a.confirmed &&
+          a.research &&
+          a.research.phase !== 'done' &&
+          a.directory &&
+          !a.directory.error,
+      )
+      .map((a) => ({ id: a.id, title: a.title, ownerId: a.ownerId!, path: a.directory!.path }))
   }
   retry(id: string) {
     return this.serial(async () => {
