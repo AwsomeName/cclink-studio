@@ -1,0 +1,261 @@
+import {
+  CodexHostClient,
+  CodexHostError,
+  record,
+  text,
+  type CodexHostManifest,
+  type CodexHostRequestOptions,
+} from './codexhost-client'
+
+/**
+ * Read-only observation of one CodexHost computer: which agents it has and what each logged-in
+ * account reports about its own quota. Output is a host-neutral shape so the compute board can
+ * treat CodexHost as one source among others (local, CCLink). Quotas are observations with a
+ * timestamp, never authorization facts; missing values stay `null`, never 0 % or 100 %.
+ */
+export type CodexHostRuntimeStatus = 'ready' | 'not-installed' | 'unavailable' | 'error'
+
+export interface CodexHostRuntime {
+  harnessId: string
+  name: string
+  status: CodexHostRuntimeStatus
+  detail?: string
+}
+
+export interface CodexHostQuotaWindow {
+  label: string
+  scope?: string
+  periodType: 'five_hour' | 'weekly' | 'seven_day' | 'monthly' | 'unknown'
+  /** 0–100, or null when the account did not report it. */
+  usedPercent: number | null
+  /** ISO time, or null when unknown (including CodexHost's 1970 placeholder). */
+  resetsAt: string | null
+}
+
+export interface CodexHostAccount {
+  harnessId: string
+  harnessName: string
+  email?: string
+  label?: string
+  plan?: string
+  windows: CodexHostQuotaWindow[]
+  balance?: { amount: number; currency: string; label?: string }
+}
+
+export interface CodexHostProbeError {
+  step: 'manifest' | 'runtimes' | 'accounts'
+  code: string
+  message: string
+}
+
+export interface CodexHostProbeSnapshot {
+  observedAt: number
+  machine: CodexHostManifest | null
+  runtimes: CodexHostRuntime[]
+  accounts: CodexHostAccount[]
+  /** Partial failures; an empty list means every step answered. */
+  errors: CodexHostProbeError[]
+}
+
+const INSPECT_CONCURRENCY = 4
+const PERIODS = new Set(['five_hour', 'weekly', 'seven_day', 'monthly'])
+
+export interface ProbeCodexHostOptions {
+  signal?: AbortSignal
+  now?: () => number
+}
+
+export async function probeCodexHost(
+  client: CodexHostClient,
+  options: ProbeCodexHostOptions = {},
+): Promise<CodexHostProbeSnapshot> {
+  const now = options.now ?? Date.now
+  const request = { signal: options.signal }
+  const errors: CodexHostProbeError[] = []
+  const machine = await client.manifest(request).catch((error: unknown) => {
+    errors.push(toProbeError('manifest', error))
+    return null
+  })
+  // Authentication or reachability failures will repeat for every call; stop early.
+  if (!machine && errors.some((error) => isFatal(error.code))) {
+    return { observedAt: now(), machine: null, runtimes: [], accounts: [], errors }
+  }
+  const [runtimes, accounts] = await Promise.all([
+    readRuntimes(client, request).catch((error: unknown) => {
+      errors.push(toProbeError('runtimes', error))
+      return []
+    }),
+    readAccounts(client, request).catch((error: unknown) => {
+      errors.push(toProbeError('accounts', error))
+      return []
+    }),
+  ])
+  return { observedAt: now(), machine, runtimes, accounts, errors }
+}
+
+async function readRuntimes(
+  client: CodexHostClient,
+  request: CodexHostRequestOptions,
+): Promise<CodexHostRuntime[]> {
+  const plugins = arrayOf(
+    record(await client.call('codexhost/harness/plugins/list', {}, request))['plugins'],
+  )
+    .map(record)
+    // `kind: "usage"` entries (e.g. codex-usage) are meters, not agents that can run work.
+    .filter((plugin) => text(plugin['id']) && plugin['kind'] !== 'usage')
+    .map((plugin) => ({
+      id: text(plugin['id'])!,
+      name: text(plugin['name']) ?? text(plugin['id'])!,
+    }))
+  const runtimes: CodexHostRuntime[] = new Array(plugins.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < plugins.length) {
+      if (request.signal?.aborted) throw new CodexHostError('cancelled', '已取消')
+      const index = next++
+      runtimes[index] = await inspectRuntime(client, plugins[index], request)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(INSPECT_CONCURRENCY, plugins.length) }, worker))
+  return runtimes
+}
+
+async function inspectRuntime(
+  client: CodexHostClient,
+  plugin: { id: string; name: string },
+  request: CodexHostRequestOptions,
+): Promise<CodexHostRuntime> {
+  const harnessId = plugin.id
+  const name = plugin.name
+  try {
+    const result = record(await client.call('codexhost/harness/inspect', { harnessId }, request))
+    const status = result['status']
+    const detail = text(record(result['error'])['message'])
+    if (status === 'ready') return { harnessId, name, status: 'ready' }
+    if (status === 'notInstalled') return { harnessId, name, status: 'not-installed' }
+    if (status === 'unavailable') {
+      return { harnessId, name, status: 'unavailable', ...(detail ? { detail } : {}) }
+    }
+    return { harnessId, name, status: 'error', ...(detail ? { detail } : {}) }
+  } catch (error) {
+    if (error instanceof CodexHostError && error.code === 'cancelled') throw error
+    return { harnessId, name, status: 'error', detail: messageOf(error) }
+  }
+}
+
+async function readAccounts(
+  client: CodexHostClient,
+  request: CodexHostRequestOptions,
+): Promise<CodexHostAccount[]> {
+  const result = record(await client.call('codexhost/harness/accounts/list', {}, request))
+  return arrayOf(result['accounts']).flatMap((value) => {
+    const account = normalizeAccount(record(value))
+    return account ? [account] : []
+  })
+}
+
+export function normalizeAccount(value: Record<string, unknown>): CodexHostAccount | null {
+  const harnessId = text(value['harnessId'])
+  if (!harnessId) return null
+  const credits = record(value['credits'])
+  const windows: CodexHostQuotaWindow[] = []
+  if (Object.keys(credits).length > 0) {
+    windows.push(
+      window(
+        text(credits['label']) ?? '额度',
+        credits['scope'],
+        credits['periodType'],
+        credits['usedPercent'],
+        credits['resetsAt'],
+      ),
+    )
+    for (const product of arrayOf(credits['productUsage']).map(record)) {
+      windows.push(
+        window(
+          text(product['product']) ?? '额度',
+          product['scope'],
+          product['periodType'],
+          // Product rows name the field `usagePercent`, the primary row `usedPercent`.
+          product['usagePercent'],
+          product['resetsAt'],
+        ),
+      )
+    }
+  }
+  const balance = record(value['balance'])
+  const amount = balance['amount']
+  const currency = text(balance['currency'])
+  return {
+    harnessId,
+    harnessName: text(value['harnessName']) ?? harnessId,
+    ...(text(value['email']) ? { email: text(value['email']) } : {}),
+    ...(text(value['label']) ? { label: text(value['label']) } : {}),
+    ...(text(value['plan']) ? { plan: text(value['plan']) } : {}),
+    windows,
+    ...(typeof amount === 'number' && Number.isFinite(amount) && currency
+      ? {
+          balance: {
+            amount,
+            currency,
+            ...(text(balance['label']) ? { label: text(balance['label']) } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
+function window(
+  label: string,
+  scope: unknown,
+  period: unknown,
+  percent: unknown,
+  resetsAt: unknown,
+): CodexHostQuotaWindow {
+  const scopeLabel = text(record(scope)['label'])
+  return {
+    label,
+    ...(scopeLabel ? { scope: scopeLabel } : {}),
+    periodType:
+      typeof period === 'string' && PERIODS.has(period)
+        ? (period as CodexHostQuotaWindow['periodType'])
+        : 'unknown',
+    usedPercent:
+      typeof percent === 'number' && Number.isFinite(percent) && percent >= 0 && percent <= 100
+        ? percent
+        : null,
+    resetsAt: validResetTime(resetsAt),
+  }
+}
+
+/** CodexHost reports `1970-01-01T00:00:00Z` for windows that have not started; treat as unknown. */
+function validResetTime(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const time = Date.parse(value)
+  return Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null
+}
+
+function isFatal(code: string): boolean {
+  return (
+    code === 'auth' ||
+    code === 'unreachable' ||
+    code === 'timeout' ||
+    code === 'incompatible' ||
+    code === 'cancelled'
+  )
+}
+
+function toProbeError(step: CodexHostProbeError['step'], error: unknown): CodexHostProbeError {
+  return {
+    step,
+    code: error instanceof CodexHostError ? error.code : 'unknown',
+    message: messageOf(error),
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function arrayOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}

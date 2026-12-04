@@ -1,0 +1,1297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>算力位看板（第一版，只读 · 多来源修订版）· 设计效果图</title>
+<style>
+  :root {
+    --bg: #161616; --bg-panel: #252526; --bg-workbench: #1e1e1e; --bg-input: #2d2d2d;
+    --bg-hover: #2a2d2e; --bg-active: #37373d; --border: #3c3c3c; --border-subtle: #2b2b2b;
+    --text: #cccccc; --text-2: #969696; --text-3: #6e6e6e; --text-hi: #ffffff; --accent: #3794ff;
+    --ok: #3fb950; --warn: #e2a03f; --err: #f14c4c; --ch: #a371f7; --info: #6cb6ff; --cc: #2dd4bf; --ssh: #f0883e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px 22px 48px; background: var(--bg); color: var(--text);
+    font: 13px/1.5 -apple-system, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  code {
+    font: 11px Menlo, Monaco, monospace; background: #1a1a1a; border: 1px solid var(--border-subtle);
+    padding: 1px 4px; border-radius: 4px; color: #ce9178;
+  }
+  svg.i {
+    width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7;
+    stroke-linecap: round; stroke-linejoin: round; flex: none;
+  }
+  .page { max-width: 1320px; margin: 0 auto; }
+  .top-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .top-head h1 { font-size: 18px; color: var(--text-hi); margin: 0 0 4px; font-weight: 600; }
+  .top-head p { margin: 0; color: var(--text-2); font-size: 12.5px; }
+  .switcher { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sw-btn {
+    height: 29px; padding: 0 11px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-panel); color: var(--text-2); font: inherit; font-size: 12px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: .12s;
+  }
+  .sw-btn:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .sw-btn.on { background: #0e639c; border-color: #1f7cc0; color: #fff; font-weight: 500; }
+
+  /* Studio 设置窗口 */
+  .window {
+    position: relative; background: var(--bg-workbench); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden; box-shadow: 0 18px 46px rgba(0,0,0,.45);
+  }
+  .win-hd {
+    height: 44px; padding: 0 16px; background: var(--bg-panel); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .win-hd b { color: var(--text-hi); font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px; }
+  .win-hd .sub { color: var(--text-3); font-size: 12px; }
+  .win-hd .back { margin-left: auto; }
+  .win-body { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: 700px; }
+
+  /* 左侧设置导航 */
+  .nav { background: var(--bg-panel); border-right: 1px solid var(--border-subtle); padding: 10px 8px; }
+  .nav-grp { font-size: 11px; color: var(--text-3); padding: 10px 10px 4px; font-weight: 500; }
+  .nav-grp:first-child { padding-top: 2px; }
+  .nav-it {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 5px;
+    color: var(--text-2); font-size: 12.5px; cursor: default;
+  }
+  .nav-it.on { background: var(--bg-active); color: var(--text-hi); font-weight: 500; }
+
+  /* 右侧主区 */
+  .main { padding: 18px 22px 26px; min-width: 0; }
+  .sec-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .sec-hd h2 { margin: 0; font-size: 17px; color: var(--text-hi); font-weight: 600; }
+  .sec-hd .acts { margin-left: auto; display: flex; gap: 8px; }
+  .btn {
+    height: 28px; padding: 0 11px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--bg-input); color: var(--text); font: inherit; font-size: 12px;
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { background: var(--bg-active); color: var(--text-hi); }
+  .btn.sm { height: 24px; padding: 0 8px; font-size: 11.5px; }
+  .btn.pri { background: #0e639c; border-color: #1177bb; color: #fff; }
+  .btn.pri:hover { background: #1177bb; }
+  .btn.warn { background: rgba(226,160,63,.16); border-color: rgba(226,160,63,.45); color: #f6ca7b; }
+  .btn.warn:hover { background: rgba(226,160,63,.26); color: #fff; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn.ghost:hover { background: var(--bg-hover); color: var(--text-hi); }
+
+  .notice {
+    display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 6px;
+    background: #1d2630; border: 1px solid #2b3c4d; color: #9cc8f5; font-size: 12px; margin-bottom: 12px;
+  }
+
+  /* 顶部 KPI、来源筛选胶囊与来源状态条 */
+  .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
+  .kpi { background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: 7px; padding: 9px 11px; }
+  .kpi .k { font-size: 11.5px; color: var(--text-2); }
+  .kpi .v { font-size: 17px; color: var(--text-hi); font-weight: 600; margin-top: 2px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+  .kpi .v small { font-size: 11.5px; font-weight: 400; color: var(--text-2); }
+
+  .filter-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill {
+    height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--border);
+    background: var(--bg-panel); color: var(--text-2); font: inherit; font-size: 11.5px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: .12s;
+  }
+  .pill:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .pill.on { background: #1d3550; border-color: #3794ff; color: #dbeeff; font-weight: 500; }
+  .pill .cnt { font-size: 10.5px; opacity: .8; }
+  .unmerge-tip { font-size: 11px; color: var(--text-3); display: inline-flex; align-items: center; gap: 5px; }
+
+  .src-strip {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 11px;
+    border-radius: 7px; background: var(--bg-panel); border: 1px solid var(--border-subtle);
+    margin-bottom: 14px; font-size: 11.5px;
+  }
+  .src-strip.has-warn { background: #29231b; border-color: #4d3d26; }
+  .src-strip.has-info { background: #1d252e; border-color: #2d4257; }
+  .src-st { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+  .src-sep { width: 1px; height: 13px; background: var(--border); }
+  .src-banner {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 7px; color: #f3c474; font-weight: 500;
+  }
+  .src-banner.info { color: #9bc8f5; }
+
+  /* 徽章与来源/作用域标签 */
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); } .dot.off { background: var(--text-3); }
+  .dot.info { background: var(--info); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 1px 7px;
+    border-radius: 99px; border: 1px solid var(--border); background: #2c2c2d; color: var(--text-2); white-space: nowrap;
+  }
+  .badge.ok { background: rgba(63,185,80,.13); border-color: rgba(63,185,80,.35); color: #6ee280; }
+  .badge.warn { background: rgba(226,160,63,.14); border-color: rgba(226,160,63,.4); color: #f0be6a; }
+  .badge.err { background: rgba(241,76,76,.14); border-color: rgba(241,76,76,.4); color: #ff9494; }
+  .badge.info { background: rgba(55,148,255,.13); border-color: rgba(55,148,255,.35); color: #8dc5ff; }
+  .badge.off { background: rgba(110,110,110,.15); border-color: rgba(110,110,110,.35); color: var(--text-2); }
+
+  .src-b {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid transparent; white-space: nowrap;
+  }
+  .src-b.local { background: rgba(55,148,255,.16); border-color: rgba(55,148,255,.38); color: #8ec7ff; }
+  .src-b.cclink { background: rgba(45,212,191,.14); border-color: rgba(45,212,191,.36); color: #67e8d8; }
+  .src-b.codexhost { background: rgba(163,113,247,.16); border-color: rgba(163,113,247,.4); color: #d1b3ff; }
+  .src-b.ssh { background: rgba(240,136,62,.16); border-color: rgba(240,136,62,.4); color: #ffba82; }
+
+  .scope-b {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; border: 1px solid;
+  }
+  .scope-b.direct { background: rgba(63,185,80,.1); border-color: rgba(63,185,80,.32); color: #7ee38d; }
+  .scope-b.mediated { background: rgba(150,150,150,.1); border-color: #46464a; color: #b5b5bc; }
+
+  .tag {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: #323234;
+    border: 1px solid #444; color: var(--text-2); white-space: nowrap;
+  }
+  .tag.memo { background: rgba(163,113,247,.14); border-color: rgba(163,113,247,.32); color: #d3b8ff; }
+
+  /* 同机并排分组与节点卡片 */
+  .pair-grp { margin-bottom: 14px; }
+  .pair-cap {
+    font-size: 11px; color: var(--text-3); margin: 0 0 6px 2px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .pair-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .pair-grid.single { grid-template-columns: 1fr; }
+
+  .machine {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; min-width: 0;
+  }
+  .machine.standalone { margin-bottom: 14px; }
+  .machine.is-off { border-color: #363638; }
+  .machine.is-err { border-color: #5b3232; }
+  .m-hd {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 7px; padding: 9px 12px;
+    background: #282829; border-bottom: 1px solid var(--border-subtle);
+  }
+  .m-name { font-size: 13px; color: var(--text-hi); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .m-sub { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); margin-top: 1px; }
+  .m-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .m-time { font-size: 11px; color: var(--text-2); display: inline-flex; align-items: center; gap: 4px; }
+
+  .m-alert {
+    padding: 8px 12px; background: #2d2522; border-bottom: 1px solid #44312a;
+    color: #f3ba94; font-size: 11.5px;
+  }
+  .m-alert.err { background: #311d1f; border-bottom-color: #572e32; color: #ffb4b4; }
+  .m-alert .row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .m-alert .det { margin-top: 5px; color: var(--text-2); font-size: 11px; line-height: 1.55; }
+
+  /* 宽卡表格式与并排紧凑式 */
+  .slot-head, .slot-row {
+    display: grid; grid-template-columns: 185px 235px minmax(0, 1fr); gap: 10px; align-items: start; padding: 9px 12px;
+  }
+  .slot-head {
+    padding-top: 6px; padding-bottom: 6px; font-size: 11px; color: var(--text-3);
+    border-bottom: 1px solid var(--border-subtle); background: #222223;
+  }
+  .slot-row { border-bottom: 1px solid var(--border-subtle); }
+  .slot-row:last-child { border-bottom: none; }
+  .machine.compact .slot-head { display: none; }
+  .machine.compact .slot-row { grid-template-columns: 1fr; gap: 7px; padding: 9px 12px; }
+  .machine.is-off .slots-wrap { opacity: .52; }
+
+  .rt-cell { display: flex; align-items: flex-start; gap: 8px; }
+  .machine.compact .rt-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .ic {
+    width: 21px; height: 21px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; color: #fff; flex: none; margin-top: 1px;
+  }
+  .rt-name { color: var(--text-hi); font-weight: 500; font-size: 12.5px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .rt-ver { font-size: 11px; color: var(--text-3); margin-top: 2px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .acc-main { color: var(--text); font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .acc-sub { color: var(--text-3); font-size: 11px; margin-top: 2px; line-height: 1.48; }
+  .iso-box {
+    margin-top: 5px; padding: 5px 8px; border-radius: 5px; background: #1e2630;
+    border: 1px solid #2b3a4b; color: #9cc8f5; font-size: 11px; line-height: 1.45; display: flex; gap: 6px; align-items: flex-start;
+  }
+
+  /* 额度与进度条（统一「已用 X%」） */
+  .q-list { display: flex; flex-direction: column; gap: 5px; }
+  .q-group { display: flex; flex-direction: column; gap: 4px; }
+  .q-grp-t { font-size: 11px; color: var(--text-2); font-weight: 500; }
+  .q-item { display: grid; grid-template-columns: 74px minmax(60px, 1fr) 62px; gap: 2px 8px; align-items: center; font-size: 11.5px; }
+  .q-item .q-rst { grid-column: 2 / -1; }
+  .q-lbl { color: var(--text-2); white-space: nowrap; }
+  .bar-bg { height: 6px; border-radius: 99px; background: #343436; overflow: hidden; }
+  .bar-fg { height: 100%; border-radius: 99px; background: var(--ok); }
+  .bar-fg.warn { background: var(--warn); }
+  .bar-fg.err { background: var(--err); }
+  .bar-fg.off { background: var(--text-3); }
+  .q-pct { color: var(--text-hi); font-variant-numeric: tabular-nums; text-align: right; font-weight: 500; white-space: nowrap; }
+  .q-pct.warn { color: #f0be6a; }
+  .q-pct.err { color: #ff9494; }
+  .q-rst { color: var(--text-3); font-size: 11px; }
+  .q-note { font-size: 11.5px; color: var(--text-2); line-height: 1.5; }
+  .q-note.warn { color: #f0be6a; }
+  .q-note.err { color: #ff9d9d; }
+  .link { color: var(--accent); text-decoration: none; font-size: 11.5px; display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+
+  /* CodexHost 未安装折叠区 */
+  .fold-uninst {
+    border-top: 1px solid var(--border-subtle); background: #212122; font-size: 11.5px; color: var(--text-2);
+  }
+  .fold-uninst summary {
+    padding: 7px 12px; cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; user-select: none;
+  }
+  .fold-uninst summary::-webkit-details-marker { display: none; }
+  .fold-uninst summary:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .fold-uninst[open] summary svg { transform: rotate(180deg); }
+  .uninst-grid {
+    padding: 0 12px 10px; display: flex; flex-wrap: wrap; gap: 5px;
+  }
+  .uninst-chip {
+    font-size: 11px; padding: 2px 7px; border-radius: 4px; background: #2a2a2c;
+    border: 1px solid var(--border-subtle); color: var(--text-3);
+  }
+
+  /* 脱敏探测诊断抽屉 */
+  .diag {
+    background: #1b1c1e; border-top: 1px solid var(--border); padding: 10px 12px; font-size: 11.5px;
+  }
+  .diag-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: var(--text-hi); font-weight: 500; }
+  .diag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 8px; }
+  .machine:not(.compact) .diag-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .diag-cell { background: #232427; border: 1px solid var(--border-subtle); border-radius: 5px; padding: 6px 8px; }
+  .diag-cell .k { color: var(--text-3); font-size: 10.5px; }
+  .diag-cell .v { color: var(--text); font-family: Menlo, monospace; font-size: 11px; margin-top: 2px; word-break: break-all; }
+  .diag-foot { color: var(--text-3); font-size: 11px; display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; }
+
+  /* 下方只读联动入口小样 */
+  .samples { margin-top: 20px; }
+  .samples h3 { font-size: 13.5px; color: var(--text-hi); margin: 0 0 4px; font-weight: 600; }
+  .samples .sub { font-size: 12px; color: var(--text-2); margin: 0 0 11px; }
+  .sample-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .sample-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 13px; display: flex; flex-direction: column; }
+  .sample-cap { font-size: 11.5px; color: var(--text-2); margin-bottom: 9px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .composer-box, .owner-box { background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 7px; padding: 10px; flex: 1; }
+  .menu-pop {
+    background: #2d2d2d; border: 1px solid var(--border); border-radius: 7px; padding: 5px;
+    box-shadow: 0 8px 22px rgba(0,0,0,.35); margin-bottom: 8px;
+  }
+  .menu-grp { font-size: 10.5px; color: var(--text-3); padding: 4px 7px 2px; }
+  .menu-it { display: flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 5px; font-size: 11.5px; }
+  .menu-it.sel { background: #04395e; color: #fff; }
+  .menu-it .d { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+  .menu-it.sel .d { color: #b7dcff; }
+  .menu-sep { height: 1px; background: var(--border); margin: 4px; }
+  .menu-link {
+    display: flex; align-items: center; justify-content: space-between; padding: 5px 7px;
+    border-radius: 5px; font-size: 11.5px; color: #8dc5ff; background: rgba(55,148,255,.09); cursor: pointer;
+  }
+  .comp-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .chip { height: 22px; padding: 0 7px; border-radius: 5px; background: var(--bg-active); color: var(--text-hi); font-size: 11px; display: inline-flex; align-items: center; gap: 4px; }
+  .owner-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 6px; }
+  .owner-ref {
+    padding: 6px 8px; border-radius: 5px; background: #232830; border: 1px solid #303a47;
+    font-size: 11px; color: #b9d7f5; margin-bottom: 8px; display: flex; align-items: flex-start; gap: 6px; line-height: 1.45;
+  }
+  .owner-row {
+    display: flex; align-items: center; justify-content: space-between; padding: 6px 8px;
+    border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-panel);
+    margin-bottom: 6px; font-size: 11.5px; gap: 6px;
+  }
+  .owner-row:last-child { margin-bottom: 0; }
+
+  /* 统一「添加机器」弹窗 + 同屏标签页小样 */
+  .modal-mask {
+    position: fixed; inset: 0; background: rgba(10,10,12,.76);
+    display: flex; align-items: center; justify-content: center; padding: 18px; z-index: 20; overflow: auto;
+  }
+  .modal-stage {
+    width: 1000px; max-width: 100%; display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
+    gap: 14px; align-items: start; margin: auto;
+  }
+  .modal {
+    background: var(--bg-panel); border: 1px solid #48484c;
+    border-radius: 10px; box-shadow: 0 22px 60px rgba(0,0,0,.65); overflow: hidden;
+  }
+  .modal-hd {
+    padding: 12px 15px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .modal-hd b { font-size: 14px; color: var(--text-hi); }
+  .m-tabs {
+    display: grid; grid-template-columns: repeat(3, 1fr); background: #1f1f21;
+    border-bottom: 1px solid var(--border-subtle); padding: 4px; gap: 4px;
+  }
+  .m-tab {
+    height: 30px; border-radius: 6px; border: 1px solid transparent; background: transparent;
+    color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .m-tab:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .m-tab.on { background: var(--bg-panel); border-color: var(--border); color: var(--text-hi); font-weight: 600; }
+  .modal-bd { padding: 13px 15px; display: flex; flex-direction: column; gap: 11px; }
+  .field-lbl { font-size: 11.5px; color: var(--text-2); margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .input {
+    width: 100%; height: 30px; border-radius: 5px; border: 1px solid var(--border);
+    background: var(--bg-input); color: var(--text-hi); padding: 0 9px; font: inherit; font-size: 12px;
+  }
+  .input.mono { font-family: Menlo, Monaco, monospace; font-size: 11.5px; }
+  .sec-tip {
+    padding: 7px 10px; border-radius: 6px; background: #1e2630; border: 1px solid #2d4257;
+    color: #a6cff7; font-size: 11.5px; line-height: 1.5; display: flex; gap: 7px; align-items: flex-start;
+  }
+  .steps {
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 6px;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .st-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+  .st-row .r { margin-left: auto; font-size: 11px; color: var(--text-3); font-family: Menlo, monospace; }
+  .ok-box {
+    background: rgba(63,185,80,.1); border: 1px solid rgba(63,185,80,.35); border-radius: 6px;
+    padding: 9px 11px; color: #9be9a8; font-size: 11.5px; line-height: 1.55;
+  }
+  .modal-ft {
+    padding: 10px 15px; border-top: 1px solid var(--border-subtle); background: #212122;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .modal-ft .sp { margin-left: auto; }
+
+  /* 同屏另两标签页小样 */
+  .side-previews { display: flex; flex-direction: column; gap: 12px; }
+  .pv-card {
+    background: #222224; border: 1px solid #44444a; border-radius: 9px; overflow: hidden;
+    box-shadow: 0 14px 36px rgba(0,0,0,.5);
+  }
+  .pv-hd {
+    padding: 8px 12px; background: #29292c; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--text-hi); font-weight: 600;
+  }
+  .pv-bd { padding: 11px 12px; display: flex; flex-direction: column; gap: 9px; font-size: 11.5px; }
+  .seg {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #1a1a1c;
+    padding: 3px; border-radius: 6px; border: 1px solid var(--border-subtle);
+  }
+  .seg-it {
+    text-align: center; padding: 4px 6px; border-radius: 4px; font-size: 11px; color: var(--text-2); cursor: pointer;
+  }
+  .seg-it.on { background: #303136; color: var(--text-hi); font-weight: 500; }
+  .mini-box {
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 7px 9px;
+  }
+  .mini-host {
+    display: flex; align-items: center; justify-content: space-between; padding: 4px 0;
+    border-bottom: 1px solid var(--border-subtle); font-size: 11px;
+  }
+  .mini-host:last-child { border-bottom: none; }
+  .form-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 7px; }
+
+  .empty-box {
+    padding: 26px; text-align: center; border: 1px dashed var(--border); border-radius: 8px;
+    color: var(--text-2); font-size: 12px; margin-bottom: 14px;
+  }
+  .toast {
+    position: fixed; right: 20px; bottom: 18px; background: #1e2a36; border: 1px solid #355270;
+    color: #cde4fc; padding: 8px 12px; border-radius: 6px; font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: .18s; z-index: 30;
+  }
+  .toast.show { opacity: 1; }
+  @media (max-width: 1080px) {
+    .pair-grid, .sample-grid, .modal-stage { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 900px) {
+    .win-body { grid-template-columns: 1fr; }
+    .nav { display: none; }
+    .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .slot-head { display: none; }
+    .slot-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H7a5 5 0 0 1-.5-9.98A6 6 0 0 1 18.2 10 4 4 0 0 1 17.5 19z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+</svg>
+
+<div class="page">
+  <div class="top-head">
+    <div>
+      <h1>算力位看板（第一版，只读 · 多来源修订版）· 效果图</h1>
+      <p>位于 Studio 设置 → AI 与服务 → 算力位；统一「已用 %」口径，平等接入本机、CCLink、CodexHost、SSH/frp 四个来源，同机多来源并排展示不合并，按需只读不派工。</p>
+    </div>
+    <div class="switcher" id="switcher" role="tablist" aria-label="状态切换"></div>
+  </div>
+
+  <div class="window" id="app"></div>
+  <div id="samples"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const SCREENS = [
+  { id: 'normal',  label: 'normal · 正常' },
+  { id: 'offline', label: 'offline · 离线' },
+  { id: 'nologin', label: 'nologin · 未登录' },
+  { id: 'unknown', label: 'unknown · 额度未知' },
+  { id: 'add',     label: 'add · 添加机器' },
+];
+
+const NAV_GROUPS = [
+  { g: '资源管理', items: ['网站与账号', '角色', '数据源连接', '远程设备'] },
+  { g: 'AI 与服务', items: ['API Key 与连接', '算力位', 'Agent 行为与工具', '模型用量', '组件管理'] },
+  { g: '应用', items: ['运行状态与诊断', '关于'] },
+];
+
+const SRC_LABEL = { local: '本机', cclink: 'CCLink', codexhost: 'CodexHost', ssh: 'SSH' };
+const UNINST_LIST = [
+  'aider', 'amp', 'augment', 'cline', 'continue', 'cursor-agent', 'droid',
+  'gemini-cli', 'goose', 'junie', 'kilo-code', 'kiro', 'mistral-vibe',
+  'opencode', 'pi', 'qwen-code', 'roo-code', 'trae-cli', 'windsurf-cli'
+];
+
+let activeFilter = 'all';
+let addModalTab = 'codexhost';
+let sshModalMode = 'config';
+
+const ic = (name, cls = '') => `<svg class="i ${cls}"><use href="#i-${name}"/></svg>`;
+const rtBadge = (id) => {
+  if (id === 'agy') return `<span class="ic" style="background:#3b82f6">A</span>`;
+  if (id === 'codex') return `<span class="ic" style="background:#10a37f">C</span>`;
+  return `<span class="ic" style="background:#d97757">CC</span>`;
+};
+const srcBadge = (s) => `<span class="src-b ${s}">${SRC_LABEL[s]}</span>`;
+const scopeBadge = (sc) => sc === 'direct'
+  ? `<span class="scope-b direct">Studio 直用</span>`
+  : `<span class="scope-b mediated">仅经宿主/远端</span>`;
+
+/* 统一「已用 X%」进度条：>=100 红耗尽，>=90 琥珀紧张，否则绿；禁止画 1970 */
+const qBar = (lbl, usedPct, rst, opts = {}) => {
+  const cls = opts.off ? 'off' : usedPct >= 100 ? 'err' : usedPct >= 90 ? 'warn' : '';
+  const pctCls = opts.off ? '' : usedPct >= 100 ? 'err' : usedPct >= 90 ? 'warn' : '';
+  return `<div class="q-item">
+    <span class="q-lbl">${lbl}</span>
+    <span class="bar-bg"><span class="bar-fg ${cls}" style="width:${Math.min(100, Math.max(0, usedPct))}%"></span></span>
+    <span class="q-pct ${pctCls}">已用 ${usedPct}%</span>
+    <span class="q-rst">${rst}</span>
+  </div>`;
+};
+
+function makeLocalNode(screen) {
+  const probed = (screen === 'offline' || screen === 'unknown') ? '刚刚' : screen === 'nologin' ? '1 分钟前' : '2 分钟前';
+  return {
+    id: 'local', group: 'pair-local', source: 'local', scope: 'direct',
+    name: '本机', endpoint: 'MacBook-Pro.local · macOS 15', icon: 'laptop',
+    state: ['ok', '在线'], probed,
+    slots: [
+      {
+        id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['ok', '就绪'],
+        acc: '已登录（未提供账号名）', memo: '本机主号',
+        accSub: 'agy 无身份子命令，已用只读备注区分',
+        quotaHtml: `<div class="q-list">
+          <div class="q-group"><div class="q-grp-t">Gemini</div>
+            ${qBar('5 小时窗口', 5, '2 小时 18 分后重置')}
+            ${qBar('周窗口', 8, '4 天后重置')}
+          </div>
+          <div class="q-group"><div class="q-grp-t">Claude & GPT</div>
+            ${qBar('5 小时窗口', 0, '重置时间未知（未开始计时）')}
+            ${qBar('周窗口', 0, '重置时间未知（未开始计时）')}
+          </div>
+        </div>`
+      },
+      {
+        id: 'codex', name: 'Codex', ver: 'v0.42.1', status: ['ok', '就绪'],
+        acc: 'ChatGPT Plus · l***@gmail.com',
+        accSub: '本机 codex app-server 只读握手',
+        quotaHtml: `<div class="q-list">
+          ${qBar('5 小时窗口', 22, '3 小时 05 分后重置')}
+          ${qBar('周窗口', 36, '5 天后重置')}
+        </div>`
+      },
+      screen === 'nologin' ? {
+        id: 'claude', name: 'Claude Code', ver: 'v2.1.8', status: ['warn', '未配置 API Key'],
+        acc: '未配置 Studio API Key',
+        accAction: `<button class="btn sm" onclick="toast('跳转：Studio 设置 → API Key 与连接')">去配置 ${ic('ext')}</button>`,
+        iso: 'Studio 直用 · 与本机 Claude 订阅隔离：仅用 Studio API Key，不读取本机 ~/.claude 或系统钥匙串。',
+        quotaHtml: `<div class="q-note">按量计费（无订阅窗口）</div>`
+      } : {
+        id: 'claude', name: 'Claude Code', ver: 'v2.1.8', status: ['info', '按量计费'],
+        acc: 'API Key（Anthropic）',
+        accSub: '凭证存本机 userData，明文不出主进程',
+        iso: 'Studio 直用 · 与本机 Claude 订阅隔离：仅用 Studio API Key，不读取本机 ~/.claude 或系统钥匙串。',
+        quotaHtml: `<div class="q-note">按量计费（无订阅窗口）</div>
+          <div style="margin-top:3px"><span class="link" onclick="toast('跳转：Studio 设置 → 模型用量')">查看历史用量 ${ic('ext')}</span></div>`
+      }
+    ]
+  };
+}
+
+function makeLocalCodexHost(screen) {
+  const probed = (screen === 'offline' || screen === 'unknown') ? '刚刚' : screen === 'nologin' ? '1 分钟前' : '2 分钟前';
+  return {
+    id: 'local-ch', group: 'pair-local', source: 'codexhost', scope: 'mediated',
+    name: '本机 · CodexHost', endpoint: '127.0.0.1:4410 · v0.34.0', icon: 'layers',
+    state: ['ok', '在线'], probed,
+    uninstalled: UNINST_LIST,
+    slots: [
+      {
+        id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['ok', '就绪'],
+        acc: 'l***@gmail.com · Pro',
+        accSub: '经 CodexHost accounts/list 只读采集',
+        quotaHtml: `<div class="q-list">
+          <div class="q-group"><div class="q-grp-t">Gemini</div>
+            ${qBar('5 小时窗口', 8, '2 小时 18 分后重置')}
+            ${qBar('周窗口', 9, '4 天后重置')}
+          </div>
+          <div class="q-group"><div class="q-grp-t">Claude & GPT</div>
+            ${qBar('5 小时窗口', 0, '重置时间未知')}
+          </div>
+        </div>`
+      },
+      {
+        id: 'claude', name: 'Claude Code', ver: 'v2.1.8', status: ['ok', '就绪'],
+        acc: 'l***@gmail.com · Max 订阅',
+        accSub: '仅经本机 CodexHost 可用，Studio 本地对话不直连此订阅',
+        quotaHtml: `<div class="q-list">
+          ${qBar('5 小时窗口', 18, '3 小时 40 分后重置')}
+          ${qBar('周窗口', 27, '5 天后重置')}
+        </div>`
+      }
+    ]
+  };
+}
+
+function makeMacBCodexHost(screen) {
+  const baseUninst = UNINST_LIST.slice(0, 18);
+  if (screen === 'offline') {
+    return {
+      id: 'mac-b-ch', group: 'pair-macb', source: 'codexhost', scope: 'mediated',
+      name: 'Mac-B · CodexHost', endpoint: 'mac-b.tail.net:4410 · v0.34.0', icon: 'layers',
+      state: ['off', '不可达（CodexHost 未运行）'], probed: '观测于 38 分钟前 · 刚刚探测',
+      isOff: true, uninstalled: baseUninst,
+      alert: {
+        kind: 'warn',
+        title: '不可达（CodexHost 未运行）· 错误码 CODEXHOST_NOT_RUNNING',
+        detail: 'TCP 连接被拒绝（182 ms）。请在 Mac-B 确认 codexhost web 已启动；下方保留 38 分钟前灰态快照。'
+      },
+      slots: [
+        {
+          id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['off', '节点不可达 · 旧快照'],
+          acc: 'b***@gmail.com · Pro',
+          quotaHtml: `<div class="q-list">
+            ${qBar('Gemini 5h', 86, '上次观测于 38 分钟前', { off: true })}
+            ${qBar('Gemini 周', 59, '上次观测于 38 分钟前', { off: true })}
+          </div>`
+        },
+        {
+          id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['off', '节点不可达 · 旧快照'],
+          acc: 'ChatGPT Pro · w***@company.com',
+          quotaHtml: `<div class="q-list">${qBar('5 小时窗口', 14, '上次观测于 38 分钟前', { off: true })}</div>`
+        },
+        {
+          id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['off', '节点不可达 · 旧快照'],
+          acc: 'w***@company.com · Pro 订阅',
+          quotaHtml: `<div class="q-list">${qBar('5 小时窗口', 31, '上次观测于 38 分钟前', { off: true })}</div>`
+        }
+      ]
+    };
+  }
+  if (screen === 'nologin') {
+    return {
+      id: 'mac-b-ch', group: 'pair-macb', source: 'codexhost', scope: 'mediated',
+      name: 'Mac-B · CodexHost', endpoint: 'mac-b.tail.net:4410 · v0.34.0', icon: 'layers',
+      state: ['err', '令牌失效 (401)'], probed: '1 分钟前探测失败',
+      isOff: true, isErr: true,
+      alert: {
+        kind: 'err',
+        title: '访问令牌失效（HTTP 401 · AUTH_FAILED）',
+        detail: 'CodexHost 已拒绝当前 Web 令牌，需重新粘贴有效令牌（明文仅存主进程 0600 文件，不写诊断与日志）。',
+        action: `<button class="btn sm warn" onclick="toast('打开「更新令牌」弹窗：Mac-B · CodexHost（原地替换，无需删除重加）')">${ic('key')} 更新令牌</button>`
+      },
+      slots: [
+        {
+          id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['off', '认证失效 · 旧快照'],
+          acc: 'b***@gmail.com · Pro',
+          quotaHtml: `<div class="q-note">更新访问令牌后重新探测</div>`
+        },
+        {
+          id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['off', '认证失效 · 旧快照'],
+          acc: 'ChatGPT Pro · w***@company.com',
+          quotaHtml: `<div class="q-note">更新访问令牌后重新探测</div>`
+        }
+      ]
+    };
+  }
+  return {
+    id: 'mac-b-ch', group: 'pair-macb', source: 'codexhost', scope: 'mediated',
+    name: 'Mac-B · CodexHost', endpoint: 'mac-b.tail.net:4410 · v0.34.0', icon: 'layers',
+    state: ['ok', '在线'], probed: screen === 'unknown' ? '刚刚' : '2 分钟前',
+    uninstalled: baseUninst,
+    slots: [
+      {
+        id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['warn', '就绪 · 紧张'],
+        acc: 'b***@gmail.com · Pro', memo: '备用号 B',
+        quotaHtml: `<div class="q-list">
+          <div class="q-group"><div class="q-grp-t">Gemini</div>
+            ${qBar('5 小时窗口', 92, '紧张 · 42 分钟后重置')}
+            ${qBar('周窗口', 59, '3 天后重置')}
+          </div>
+          <div class="q-group"><div class="q-grp-t">Claude & GPT</div>
+            ${qBar('5 小时窗口', 0, '重置时间未知')}
+          </div>
+        </div>`
+      },
+      {
+        id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['ok', '就绪'],
+        acc: 'ChatGPT Pro · w***@company.com',
+        quotaHtml: `<div class="q-list">
+          ${qBar('5 小时窗口', 14, '4 小时 10 分后重置')}
+          ${qBar('周窗口', 26, '5 天后重置')}
+        </div>`
+      },
+      {
+        id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['ok', '就绪'],
+        acc: 'w***@company.com · Pro 订阅',
+        quotaHtml: `<div class="q-list">
+          ${qBar('5 小时窗口', 31, '2 小时 50 分后重置')}
+          ${qBar('周窗口', 44, '4 天后重置')}
+        </div>`
+      }
+    ]
+  };
+}
+
+function makeMacBSsh(screen) {
+  if (screen === 'offline') {
+    return {
+      id: 'mac-b-ssh', group: 'pair-macb', source: 'ssh', scope: 'mediated',
+      name: 'Mac-B · SSH', endpoint: 'dev@frp.example.com:60022 (frp)', icon: 'server',
+      state: ['off', '隧道断开（frp）'], probed: '观测于 38 分钟前 · 刚刚探测',
+      isOff: true,
+      alert: {
+        kind: 'warn',
+        title: '隧道断开（frp）· 错误码 TUNNEL_DISCONNECTED',
+        detail: 'frps 端口 60022 立即重置连接（310 ms）。请检查 Mac-B 上 frpc 客户端与服务端映射；下方保留 38 分钟前灰态快照。'
+      },
+      slots: [
+        {
+          id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['off', '隧道断开 · 旧快照'],
+          acc: '已登录（未提供账号名）', memo: '备用号 B',
+          quotaHtml: `<div class="q-list">
+            ${qBar('Gemini 5h', 86, '上次观测于 38 分钟前', { off: true })}
+            ${qBar('Gemini 周', 59, '上次观测于 38 分钟前', { off: true })}
+          </div>`
+        },
+        {
+          id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['off', '隧道断开 · 旧快照'],
+          acc: 'ChatGPT Pro · w***@company.com',
+          quotaHtml: `<div class="q-list">${qBar('5 小时窗口', 14, '上次观测于 38 分钟前', { off: true })}</div>`
+        },
+        {
+          id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['off', '隧道断开'],
+          acc: '已安装 · 登录态未知',
+          quotaHtml: `<div class="q-note">隧道断开，当前无法探测</div>`
+        }
+      ]
+    };
+  }
+  if (screen === 'nologin') {
+    return {
+      id: 'mac-b-ssh', group: 'pair-macb', source: 'ssh', scope: 'mediated',
+      name: 'Mac-B · SSH', endpoint: 'dev@frp.example.com:60022 (frp)', icon: 'server',
+      state: ['ok', '在线'], probed: '1 分钟前',
+      slots: [
+        {
+          id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['warn', '未登录'],
+          acc: '未检测到有效登录',
+          accSub: '错误码 CLI_NOT_LOGGED_IN · 不影响同机其他运行时',
+          quotaHtml: `<div class="q-note warn">请在 Mac-B 终端执行 <code>agy</code> 完成登录后点击刷新。</div>`
+        },
+        {
+          id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['ok', '就绪'],
+          acc: 'ChatGPT Pro · w***@company.com',
+          quotaHtml: `<div class="q-list">
+            ${qBar('5 小时窗口', 14, '4 小时 10 分后重置')}
+            ${qBar('周窗口', 26, '5 天后重置')}
+          </div>`
+        },
+        {
+          id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['off', '额度未知'],
+          acc: '已安装 · 登录态未知（SSH 钥匙串锁定）',
+          quotaHtml: `<div class="q-note">未知（无公开订阅额度接口）</div>`
+        }
+      ]
+    };
+  }
+  if (screen === 'unknown') {
+    return {
+      id: 'mac-b-ssh', group: 'pair-macb', source: 'ssh', scope: 'mediated',
+      name: 'Mac-B · SSH', endpoint: 'dev@frp.example.com:60022 (frp)', icon: 'server',
+      state: ['warn', '在线 · 部分异常'], probed: '刚刚', diagOpen: true,
+      diag: {
+        time: '2026-12-04 21:14:08 CST',
+        stage: '3/3 读取账号与额度快照（agy usage）',
+        code: 'PROBE_PARSE_FAILED',
+        elapsed: '1420 ms',
+      },
+      slots: [
+        {
+          id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['err', '探测失败'],
+          acc: '已登录（未提供账号名）', memo: '备用号 B',
+          quotaHtml: `<div class="q-note err">额度未知：输出无法解析（<code>PROBE_PARSE_FAILED</code>）</div>
+            <div class="acc-sub">可能因远端 <code>.zshrc</code> / MOTD 输出混入或格式变更，拒绝推测或补 0%。</div>`
+        },
+        {
+          id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['info', '额度未知'],
+          acc: 'ChatGPT Pro · w***@company.com',
+          accSub: '经 SSH stdio 已读取账号，额度接口尚未实测',
+          quotaHtml: `<div class="q-note warn">未知（<code>account/rateLimits/read</code> 接口未实测，不补 0%）</div>`
+        },
+        {
+          id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['off', '登录态与额度未知'],
+          acc: '已安装 · 登录态未知',
+          accSub: '远端 macOS 非交互 SSH 钥匙串锁定，无法确认登录态',
+          quotaHtml: `<div class="q-note">未知（无公开订阅额度接口，不显示虚假 0% 或 100%）</div>`
+        }
+      ]
+    };
+  }
+  return {
+    id: 'mac-b-ssh', group: 'pair-macb', source: 'ssh', scope: 'mediated',
+    name: 'Mac-B · SSH', endpoint: 'dev@frp.example.com:60022 (frp)', icon: 'server',
+    state: ['ok', '在线'], probed: '2 分钟前',
+    slots: [
+      {
+        id: 'agy', name: 'Antigravity (agy)', ver: 'v1.6.2', status: ['warn', '就绪 · 紧张'],
+        acc: '已登录（未提供账号名）', memo: '备用号 B',
+        quotaHtml: `<div class="q-list">
+          <div class="q-group"><div class="q-grp-t">Gemini</div>
+            ${qBar('5 小时窗口', 92, '紧张 · 42 分钟后重置')}
+            ${qBar('周窗口', 59, '3 天后重置')}
+          </div>
+          <div class="q-group"><div class="q-grp-t">Claude & GPT</div>
+            ${qBar('5 小时窗口', 0, '重置时间未知')}
+          </div>
+        </div>`
+      },
+      {
+        id: 'codex', name: 'Codex', ver: 'v0.42.0', status: ['ok', '就绪'],
+        acc: 'ChatGPT Pro · w***@company.com',
+        quotaHtml: `<div class="q-list">
+          ${qBar('5 小时窗口', 14, '4 小时 10 分后重置')}
+          ${qBar('周窗口', 26, '5 天后重置')}
+        </div>`
+      },
+      {
+        id: 'claude', name: 'Claude Code', ver: 'v2.1.6', status: ['off', '额度未知'],
+        acc: '已安装 · 登录态未知（SSH 钥匙串锁定）',
+        accSub: '仅探测可执行版本，不触碰远端钥匙串',
+        quotaHtml: `<div class="q-note">未知（无公开订阅额度接口）</div>`
+      }
+    ]
+  };
+}
+
+function makeUsMacCclink(screen) {
+  if (screen === 'nologin') return null;
+  const isTransportOff = screen === 'offline';
+  return {
+    id: 'us-mac-cc', group: 'solo-cclink', source: 'cclink', scope: 'mediated',
+    name: '美国 Mac · CCLink', endpoint: 'CCLink 配对设备 · chatcc-agent@0.8.50', icon: 'cloud',
+    state: isTransportOff ? ['ok', '在线 · 缓存态'] : ['ok', '在线'],
+    probed: isTransportOff ? '同步于 12 分钟前' : screen === 'unknown' ? '刚刚' : '2 分钟前',
+    cclinkManage: true,
+    slots: [
+      {
+        id: 'codex', name: 'Codex（当前上报单运行时）', ver: 'runtime_probe: 1 项',
+        status: ['info', '额度未知'],
+        acc: '未知（当前 Agent 暂不上报）',
+        accSub: '其余运行时清单未知；不改动 chat-cc/Agent，后续升级透明承接',
+        quotaHtml: `<div class="q-note">未知（当前 Agent 暂不上报）</div>`
+      }
+    ]
+  };
+}
+
+function getSourceStrip(screen, nodes) {
+  const cnt = (s) => nodes.filter(n => n.source === s).length;
+  if (screen === 'offline') {
+    return `<div class="src-strip has-warn">
+      <span class="src-st"><span class="dot ok"></span>本机 正常 (${cnt('local')})</span><span class="src-sep"></span>
+      <span class="src-st"><span class="dot warn"></span>CCLink 实时通道离线 (${cnt('cclink')})</span><span class="src-sep"></span>
+      <span class="src-st"><span class="dot warn"></span>CodexHost 1/2 不可达</span><span class="src-sep"></span>
+      <span class="src-st"><span class="dot warn"></span>SSH 1/1 隧道断开</span>
+      <span class="src-banner">${ic('alert')} CCLink 实时通道离线，设备状态可能不是最新 · 其余来源不受影响</span>
+    </div>`;
+  }
+  if (screen === 'nologin') {
+    return `<div class="src-strip has-info">
+      <span class="src-st"><span class="dot ok"></span>本机 正常 (${cnt('local')})</span><span class="src-sep"></span>
+      <span class="src-st"><span class="dot off"></span>CCLink 未登录 (0)</span><span class="src-sep"></span>
+      <span class="src-st"><span class="dot err"></span>CodexHost 1 台令牌失效</span><span class="src-sep"></span>
+      <span class="src-st"><span class="dot ok"></span>SSH 1 台在线</span>
+      <span class="src-banner info">${ic('info')} 未登录 CCLink，已配对设备将在登录后自动显示（不弹登录墙）
+        <span class="link" onclick="toast('跳转：Studio 设置 → 资源管理 → 远程设备（CCLink 登录）')">去登录 ${ic('ext')}</span>
+      </span>
+    </div>`;
+  }
+  return `<div class="src-strip">
+    <span class="src-st"><span class="dot ok"></span>本机 就绪 (${cnt('local')})</span><span class="src-sep"></span>
+    <span class="src-st"><span class="dot ok"></span>CCLink 已登录 (${cnt('cclink')})</span><span class="src-sep"></span>
+    <span class="src-st"><span class="dot ok"></span>CodexHost 就绪 (${cnt('codexhost')})</span><span class="src-sep"></span>
+    <span class="src-st"><span class="dot ${screen === 'unknown' ? 'warn' : 'ok'}"></span>SSH ${screen === 'unknown' ? '部分异常' : '就绪'} (${cnt('ssh')})</span>
+    <span style="margin-left:auto;color:var(--text-3)">四来源地位平等 · 故障互不阻断</span>
+  </div>`;
+}
+
+function getModel(screen) {
+  const allNodes = [
+    makeLocalNode(screen),
+    makeLocalCodexHost(screen),
+    makeMacBCodexHost(screen),
+    makeMacBSsh(screen),
+    makeUsMacCclink(screen),
+  ].filter(Boolean);
+
+  const kpis = {
+    normal:  [['节点总数', '5', '5 在线 · 4 来源'], ['就绪运行时', '10', '不含折叠未安装项'], ['紧张 / 耗尽', '2', 'Mac-B · agy (已用 92%)'], ['上次全量刷新', '2 分钟前', '按需探测 · 0 轮询']],
+    offline: [['节点总数', '5', '3 在线 · 2 不可达'], ['就绪运行时', '5', '其余保留 38 分钟前灰态'], ['通道异常', '3', 'CCLink 离线 · 2 节点断连'], ['上次全量刷新', '刚刚', '本机与在线节点不受影响']],
+    nologin: [['节点总数', '4', '3 在线 · 1 认证失效'], ['就绪运行时', '5', 'CCLink 未登录已跳过'], ['需处理认证', '3', '401 令牌 / CLI 未登录 / Key'], ['上次全量刷新', '1 分钟前', '无登录墙拦截']],
+    unknown: [['节点总数', '5', '4 正常 · 1 部分异常'], ['就绪运行时', '8', '缺值不补 0%'], ['未知 / 解析失败', '4', '含 PROBE_PARSE_FAILED'], ['上次全量刷新', '刚刚', '已展开脱敏诊断']],
+    add:     [['节点总数', '5', '5 在线 · 4 来源'], ['就绪运行时', '10', '不含折叠未安装项'], ['紧张 / 耗尽', '2', 'Mac-B · agy (已用 92%)'], ['上次全量刷新', '2 分钟前', '按需探测 · 0 轮询']],
+  }[screen];
+
+  return { kpis, nodes: allNodes };
+}
+
+function renderNode(m, compact) {
+  const alertHtml = m.alert ? `<div class="m-alert ${m.alert.kind === 'err' ? 'err' : ''}">
+    <div class="row">
+      ${ic('alert')} <b>${m.alert.title}</b>
+      ${m.alert.action ? `<span style="margin-left:auto">${m.alert.action}</span>` : ''}
+    </div>
+    <div class="det">${m.alert.detail}</div>
+  </div>` : '';
+
+  const foldHtml = m.uninstalled ? `<details class="fold-uninst">
+    <summary>${ic('chev')} <span>其余 ${m.uninstalled.length} 个未安装运行时（展开）</span><span style="margin-left:auto;color:var(--text-3)">notInstalled · 默认折叠</span></summary>
+    <div class="uninst-grid">${m.uninstalled.map(u => `<span class="uninst-chip">${u} · 未安装</span>`).join('')}</div>
+  </details>` : '';
+
+  const diagHtml = m.diag ? `<div class="diag" id="diag-${m.id}" style="${m.diagOpen ? '' : 'display:none'}">
+    <div class="diag-hd">
+      <span>脱敏探测诊断 · ${m.name}</span>
+      <button class="btn sm ghost" onclick="toggleDiag('${m.id}')">收起</button>
+    </div>
+    <div class="diag-grid">
+      <div class="diag-cell"><div class="k">探测时间</div><div class="v">${m.diag.time}</div></div>
+      <div class="diag-cell"><div class="k">执行阶段</div><div class="v">${m.diag.stage}</div></div>
+      <div class="diag-cell"><div class="k">结构化错误码</div><div class="v" style="color:#ff9494">${m.diag.code}</div></div>
+      <div class="diag-cell"><div class="k">耗时</div><div class="v">${m.diag.elapsed}</div></div>
+    </div>
+    <div class="diag-foot">${ic('shield')} <span>脱敏保障：仅保留时间、阶段、错误码与耗时；<b>无 stdout/stderr 正文、无邮箱原文、无访问令牌或私钥</b>。</span></div>
+  </div>` : '';
+
+  const actionBtn = m.cclinkManage
+    ? `<button class="btn sm ghost" onclick="toast('跳转：Studio 设置 → 资源管理 → 远程设备')">远程设备管理 ${ic('ext')}</button>`
+    : m.diag
+      ? `<button class="btn sm" onclick="toggleDiag('${m.id}')">${ic('term')} 诊断</button>`
+      : `<button class="btn sm ghost" onclick="toast('「${m.name}」：查看脱敏诊断 / 重命名${m.source === 'local' ? '' : ' / 删除'}')">${m.source === 'local' ? '重命名' : '管理'}</button>`;
+
+  return `<section class="machine ${compact ? 'compact' : 'standalone'} ${m.isOff ? 'is-off' : ''} ${m.isErr ? 'is-err' : ''}">
+    <div class="m-hd">
+      <span class="m-name">${ic(m.icon)} ${m.name}</span>
+      ${srcBadge(m.source)}
+      ${scopeBadge(m.scope)}
+      <span class="badge ${m.state[0]}"><span class="dot ${m.state[0]}"></span>${m.state[1]}</span>
+      <div class="m-right">
+        <button class="btn sm" onclick="toast('已按需触发「${m.name}」单节点只读探测')">${ic('refresh')} 刷新</button>
+        ${actionBtn}
+      </div>
+      <div class="m-sub">
+        <span>${m.endpoint}</span>
+        <span style="margin-left:auto" class="m-time">${ic('clock')} ${m.probed}</span>
+      </div>
+    </div>
+    ${alertHtml}
+    <div class="slots-wrap">
+      <div class="slot-head"><span>运行时与状态</span><span>账号 / 凭证口径</span><span>额度与重置时间（统一已用 %）</span></div>
+      ${m.slots.map(s => compact ? `<div class="slot-row">
+        <div class="rt-top">
+          <div class="rt-cell">
+            ${rtBadge(s.id)}
+            <div>
+              <div class="rt-name">${s.name}</div>
+              <div class="rt-ver">${s.ver} · <span class="badge ${s.status[0]}"><span class="dot ${s.status[0]}"></span>${s.status[1]}</span></div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="acc-main">${s.acc}${s.memo ? `<span class="tag memo">${s.memo}</span>` : ''}${s.accAction || ''}</div>
+          ${s.accSub ? `<div class="acc-sub">${s.accSub}</div>` : ''}
+          ${s.iso ? `<div class="iso-box">${ic('shield')}<span>${s.iso}</span></div>` : ''}
+        </div>
+        <div>${s.quotaHtml}</div>
+      </div>` : `<div class="slot-row">
+        <div class="rt-cell">
+          ${rtBadge(s.id)}
+          <div>
+            <div class="rt-name">${s.name}</div>
+            <div class="rt-ver">${s.ver} · <span class="badge ${s.status[0]}"><span class="dot ${s.status[0]}"></span>${s.status[1]}</span></div>
+          </div>
+        </div>
+        <div>
+          <div class="acc-main">${s.acc}${s.memo ? `<span class="tag memo">${s.memo}</span>` : ''}${s.accAction || ''}</div>
+          ${s.accSub ? `<div class="acc-sub">${s.accSub}</div>` : ''}
+          ${s.iso ? `<div class="iso-box">${ic('shield')}<span>${s.iso}</span></div>` : ''}
+        </div>
+        <div>${s.quotaHtml}</div>
+      </div>`).join('')}
+    </div>
+    ${foldHtml}
+    ${diagHtml}
+  </section>`;
+}
+
+function renderNodesArea(nodes) {
+  const filtered = activeFilter === 'all' ? nodes : nodes.filter(n => n.source === activeFilter);
+  if (!filtered.length) {
+    return `<div class="empty-box">当前来源下暂无节点（${activeFilter === 'cclink' ? '登录 CCLink 后已配对设备将自动显示' : '可点击右上角「添加机器」登记'}）。</div>`;
+  }
+  const byGrp = (g) => filtered.filter(n => n.group === g);
+  const localPair = byGrp('pair-local');
+  const macbPair = byGrp('pair-macb');
+  const cclinkSolo = byGrp('solo-cclink');
+  let html = '';
+
+  if (localPair.length) {
+    const isTwo = localPair.length > 1;
+    html += `<div class="pair-grp">
+      ${isTwo ? `<div class="pair-cap">${ic('layers')} 同机多来源并排展示（不合并）：本机直连与本机 CodexHost 各自独立观测</div>` : ''}
+      <div class="pair-grid ${isTwo ? '' : 'single'}">${localPair.map(n => renderNode(n, isTwo)).join('')}</div>
+    </div>`;
+  }
+  if (macbPair.length) {
+    const isTwo = macbPair.length > 1;
+    html += `<div class="pair-grp">
+      ${isTwo ? `<div class="pair-cap">${ic('layers')} 同机多来源并排展示（不合并）：Mac-B · CodexHost 与 Mac-B · SSH 通道与状态相互独立</div>` : ''}
+      <div class="pair-grid ${isTwo ? '' : 'single'}">${macbPair.map(n => renderNode(n, isTwo)).join('')}</div>
+    </div>`;
+  }
+  if (cclinkSolo.length) {
+    html += cclinkSolo.map(n => renderNode(n, false)).join('');
+  }
+  return html;
+}
+
+function renderAddModal() {
+  const codexHostBody = `
+    <div style="font-size:12px;color:var(--text-2);line-height:1.5">
+      直连远端或本机 CodexHost 服务，仅调用 5 个只读方法白名单，获取 Harness 与多窗口「已用 %」。
+    </div>
+    <div>
+      <div class="field-lbl"><span>1. 显示名（1–40 字符）</span></div>
+      <input class="input" value="实验室 Mac Studio" readonly aria-label="显示名" />
+    </div>
+    <div>
+      <div class="field-lbl"><span>2. CodexHost 地址（Origin）</span><span class="badge ok">HTTPS 校验通过</span></div>
+      <input class="input mono" value="https://lab-mac.example.com:4410" readonly aria-label="CodexHost 地址" />
+    </div>
+    <div class="sec-tip">
+      ${ic('shield')}
+      <span><b>地址安全提示：</b>仅本机（<code>127.0.0.1</code>）、局域网或 Tailscale 允许 <code>http://</code>；<b>公网地址必须使用 https://</b>，并自动拒绝 URL 内嵌 <code>?token=</code>。</span>
+    </div>
+    <div>
+      <div class="field-lbl"><span>3. Web 访问令牌（掩码输入）</span><span style="font-size:11px;color:var(--text-3)">仅存 userData 0600 文件 · 不写系统钥匙串</span></div>
+      <input class="input mono" type="password" value="ch_web_tok_9821739a4f" readonly aria-label="访问令牌" />
+    </div>
+    <div>
+      <div class="field-lbl"><span>4. 只读连通测试结果</span><span style="color:var(--ok);font-size:11px">全部通过 · 318 ms</span></div>
+      <div class="steps">
+        <div class="st-row"><span class="dot ok"></span><span>1/3 Manifest 握手（<code>GET /api/peer/v1/manifest</code>）</span><span class="r">v0.34.0 · 68 ms</span></div>
+        <div class="st-row"><span class="dot ok"></span><span>2/3 运行时发现（<code>plugins/list + inspect</code>）</span><span class="r">3 已装 / 18 未装 · 124 ms</span></div>
+        <div class="st-row"><span class="dot ok"></span><span>3/3 账号与额度读取（<code>accounts/list</code>，0 Token）</span><span class="r">2 账号 · 126 ms</span></div>
+      </div>
+    </div>
+    <div class="ok-box">
+      <b>测试通过：</b>已识别主机 <code>lab-mac.local</code>（CodexHost v0.34.0），包含 <b>Antigravity (agy)</b>、<b>Codex</b>、<b>Claude Code</b>，其余 18 个未安装运行时将默认折叠。
+    </div>`;
+
+  const sshTabBody = `
+    <div class="seg">
+      <div class="seg-it ${sshModalMode === 'config' ? 'on' : ''}" onclick="setSshMode('config')">模式一：从 ~/.ssh/config 选择</div>
+      <div class="seg-it ${sshModalMode === 'direct' ? 'on' : ''}" onclick="setSshMode('direct')">模式二：手填 frps 地址:端口 + 用户名</div>
+    </div>
+    ${sshModalMode === 'config' ? `
+      <div class="mini-box">
+        <div class="mini-host"><span><b>mac-b</b> · <code>dev@192.168.1.24:22</code></span><span class="tag">已添加</span></div>
+        <div class="mini-host"><span><b>mac-studio-lab</b> · <code>build@10.0.4.18:22</code></span><span class="badge info">已选定</span></div>
+        <div class="mini-host"><span><b>gpu-frp-stcp</b> · <code>ProxyCommand frpc stcp</code></span><span class="tag">可选</span></div>
+      </div>
+    ` : `
+      <div class="form-2">
+        <div><div class="field-lbl"><span>frps 地址 : 端口</span></div><input class="input mono" value="frp.example.com:60022" readonly /></div>
+        <div><div class="field-lbl"><span>SSH 用户名</span></div><input class="input mono" value="dev" readonly /></div>
+      </div>
+      <div><div class="field-lbl"><span>可选本机私钥路径（仅存路径，不复制私钥）</span></div><input class="input mono" value="~/.ssh/id_ed25519" readonly /></div>
+    `}
+    <div class="sec-tip">
+      ${ic('shield')}
+      <span>严格 <code>BatchMode=yes</code>、<code>StrictHostKeyChecking=yes</code>、<code>UseKeychain=no</code>；<b>零密码、禁手填 ProxyCommand</b>（需要 ProxyCommand 请走 ~/.ssh/config）。</span>
+    </div>`;
+
+  const cclinkTabBody = `
+    <div class="ok-box">
+      <b>当前已登录 CCLink</b> · 已自动同步 <b>1 台</b>已配对在线设备（美国 Mac · <code>chatcc-agent@0.8.50</code>）。
+    </div>
+    <div style="font-size:12px;color:var(--text-2);line-height:1.6">
+      CCLink 远程设备随手机号登录自动发现，看板仅做只读投影，不在此弹窗手工添加或删除。未登录时不会弹出登录墙，仅在来源状态条给出提示。
+    </div>
+    <div>
+      <button class="btn" onclick="toast('跳转：Studio 设置 → 资源管理 → 远程设备')">前往远程设备登录 / 配对 ${ic('ext')}</button>
+    </div>`;
+
+  const activeBody = addModalTab === 'codexhost' ? codexHostBody : addModalTab === 'ssh' ? sshTabBody : cclinkTabBody;
+  const footerAct = addModalTab === 'cclink'
+    ? `<button class="btn pri" onclick="setScreen('normal')">知道了</button>`
+    : `<button class="btn" onclick="toast('重新执行只读探测测试…')">${ic('refresh')} 重新测试</button>
+       <button class="btn pri" onclick="toast('已添加只读观测节点，不修改远端配置');setScreen('normal')">确认添加</button>`;
+
+  return `<div class="modal-mask" role="dialog" aria-modal="true" aria-label="添加机器">
+    <div class="modal-stage">
+      <div class="modal">
+        <div class="modal-hd">
+          <b>添加机器（只读观测）</b>
+          <button class="btn sm ghost" onclick="setScreen('normal')" aria-label="关闭">${ic('x')}</button>
+        </div>
+        <div class="m-tabs" role="tablist">
+          <button class="m-tab ${addModalTab === 'cclink' ? 'on' : ''}" onclick="setAddTab('cclink')">${srcBadge('cclink')} CCLink</button>
+          <button class="m-tab ${addModalTab === 'codexhost' ? 'on' : ''}" onclick="setAddTab('codexhost')">${srcBadge('codexhost')} CodexHost</button>
+          <button class="m-tab ${addModalTab === 'ssh' ? 'on' : ''}" onclick="setAddTab('ssh')">${srcBadge('ssh')} SSH · frp</button>
+        </div>
+        <div class="modal-bd">${activeBody}</div>
+        <div class="modal-ft">
+          <button class="btn" onclick="setScreen('normal')">取消</button>
+          <span class="sp"></span>
+          ${footerAct}
+        </div>
+      </div>
+
+      <div class="side-previews">
+        <div class="pv-card">
+          <div class="pv-hd"><span>同屏小样：SSH · frp 标签页（两种等权模式）</span>${srcBadge('ssh')}</div>
+          <div class="pv-bd">
+            <div class="seg">
+              <div class="seg-it on">① 从 ~/.ssh/config 选</div>
+              <div class="seg-it on">② 手填 frps 地址:端口</div>
+            </div>
+            <div class="mini-box">
+              <div style="font-size:10.5px;color:var(--text-3);margin-bottom:4px">模式 ①：只读扫描 ~/.ssh/config（天然支持 ProxyJump / stcp）</div>
+              <div class="mini-host"><span><code>mac-b</code> · dev@192.168.1.24:22</span><span class="tag">已添加</span></div>
+              <div class="mini-host"><span><code>mac-studio-lab</code> · build@10.0.4.18:22</span><span class="badge info">可选</span></div>
+            </div>
+            <div class="mini-box">
+              <div style="font-size:10.5px;color:var(--text-3);margin-bottom:5px">模式 ②：手填直连或 frps 穿透端口（零密码 · 禁手填 ProxyCommand）</div>
+              <div class="form-2">
+                <div><div style="font-size:10.5px;color:var(--text-3)">frps 地址:端口</div><code>frp.example.com:60022</code></div>
+                <div><div style="font-size:10.5px;color:var(--text-3)">用户名</div><code>dev</code></div>
+              </div>
+              <div style="margin-top:5px;color:var(--text-3);font-size:10.5px">3 阶段探测：1/3 SSH 连通 → 2/3 CLI 探测 → 3/3 账号与额度</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pv-card">
+          <div class="pv-hd"><span>同屏小样：CCLink 标签页（只读引导）</span>${srcBadge('cclink')}</div>
+          <div class="pv-bd">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="badge ok"><span class="dot ok"></span>已登录 · 自动同步 1 台设备</span>
+              <span class="tag">不在此手工增删</span>
+            </div>
+            <div style="color:var(--text-2);line-height:1.55">
+              CCLink 配对设备随账号登录自动出现；未登录时不弹登录墙，仅在来源状态条提示。当前 Agent 暂不上报账号与额度明细，看板如实标「未知」。
+            </div>
+            <div>
+              <span class="link" onclick="toast('跳转：Studio 设置 → 资源管理 → 远程设备')">前往「资源管理 → 远程设备」登录或配对 ${ic('ext')}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderSamples() {
+  return `<section class="samples">
+    <h3>只读联动入口小样（第一版仅跳转算力位，严禁派工或切机运行）</h3>
+    <p class="sub">分别位于普通对话底部 Runtime 菜单、Owner 运行时分工与「资源管理 → 远程设备」页；统一复用内存缓存与「已用 %」口径。</p>
+    <div class="sample-grid">
+      <div class="sample-card">
+        <div class="sample-cap"><b>联动 1：对话运行时菜单</b><span class="tag">不含远端切换 / 不含 agy</span></div>
+        <div class="composer-box">
+          <div class="menu-pop">
+            <div class="menu-grp">本机运行时（Studio 直用）</div>
+            <div class="menu-it sel">${rtBadge('codex')}<span>Codex</span><span class="d">5h 已用 22%</span></div>
+            <div class="menu-it">${rtBadge('claude')}<span>Claude Code</span><span class="d">API Key · 按量</span></div>
+            <div class="menu-sep"></div>
+            <div class="menu-link" onclick="toast('跳转：Studio 设置 → AI 与服务 → 算力位')">
+              <span style="display:inline-flex;align-items:center;gap:5px">${ic('cpu')} 查看算力位与额度</span>
+              ${ic('ext')}
+            </div>
+          </div>
+          <div class="comp-bar">
+            <span class="chip">${rtBadge('codex')} Codex ${ic('chev')}</span>
+            <span class="tag">角色</span>
+            <span class="tag">上下文 14%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sample-card">
+        <div class="sample-cap"><b>联动 2：Owner 运行时分工</b><span class="tag">纯只读，不派工远端</span></div>
+        <div class="owner-box">
+          <div class="owner-hd">
+            <b style="color:var(--text-hi);font-size:12.5px">运行时分工</b>
+            <span class="link" onclick="toast('跳转：Studio 设置 → AI 与服务 → 算力位')">查看多机算力位 ${ic('ext')}</span>
+          </div>
+          <div class="owner-ref">
+            ${ic('info')}
+            <span>本机缓存参考：Codex 5h 已用 22% · agy Gemini 周已用 8% · Claude 已配 API Key</span>
+          </div>
+          <div class="owner-row"><span>代码实现与调试</span><span class="tag">本机 Codex → 本机 Claude</span></div>
+          <div class="owner-row"><span>资料整理与写作</span><span class="tag">本机 agy → 本机 Claude</span></div>
+        </div>
+      </div>
+
+      <div class="sample-card">
+        <div class="sample-cap"><b>联动 3：远程设备页互链</b><span class="tag">不混入 CodexHost/SSH</span></div>
+        <div class="owner-box">
+          <div class="owner-hd">
+            <b style="color:var(--text-hi);font-size:12.5px">远程设备（CCLink）</b>
+            <span class="badge ok"><span class="dot ok"></span>已登录</span>
+          </div>
+          <div class="owner-row">
+            <span>${ic('cloud')} 美国 Mac · <code>0.8.50</code></span>
+            <span class="badge ok">在线</span>
+          </div>
+          <div class="owner-ref" style="margin-top:8px;margin-bottom:0;justify-content:space-between">
+            <span>想同屏对比本机 / CodexHost / SSH 额度？</span>
+            <span class="link" onclick="toast('跳转：Studio 设置 → AI 与服务 → 算力位')">在算力位看板查看全部来源 ${ic('ext')}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function render(screen) {
+  const { kpis, nodes } = getModel(screen);
+  document.getElementById('switcher').innerHTML = SCREENS.map(s =>
+    `<button class="sw-btn ${s.id === screen ? 'on' : ''}" onclick="setScreen('${s.id}')">${s.label}</button>`
+  ).join('');
+
+  const filterDefs = [
+    ['all', '全部', nodes.length],
+    ['local', '本机', nodes.filter(n => n.source === 'local').length],
+    ['cclink', 'CCLink', nodes.filter(n => n.source === 'cclink').length],
+    ['codexhost', 'CodexHost', nodes.filter(n => n.source === 'codexhost').length],
+    ['ssh', 'SSH', nodes.filter(n => n.source === 'ssh').length],
+  ];
+
+  document.getElementById('app').innerHTML = `
+    <div class="win-hd">
+      <b>${ic('gear')} Studio 设置</b>
+      <span class="sub">全局设置，对所有项目生效</span>
+      <button class="btn sm back" onclick="toast('返回本地工作台')">返回工作台</button>
+    </div>
+    <div class="win-body">
+      <aside class="nav">
+        ${NAV_GROUPS.map(g => `<div class="nav-grp">${g.g}</div>${g.items.map(it =>
+          `<div class="nav-it ${it === '算力位' ? 'on' : ''}">${it === '算力位' ? ic('cpu') : ''}${it}</div>`
+        ).join('')}`).join('')}
+      </aside>
+      <main class="main">
+        <div class="sec-hd">
+          <h2>算力位</h2>
+          <span class="tag">第一版 · 多来源只读快照</span>
+          <div class="acts">
+            <button class="btn" onclick="toast('已按来源并发刷新（单来源并发上限 4，不轮询）')">${ic('refresh')} 全部刷新</button>
+            <button class="btn pri" onclick="setScreen('add')">${ic('plus')} 添加机器</button>
+          </div>
+        </div>
+        <div class="notice">
+          ${ic('info')}
+          <span>仅展示按需只读观测快照，统一「已用 %」口径，不作授权或计费依据；v1 只看不派，不触碰系统钥匙串。</span>
+        </div>
+        <div class="summary">
+          ${kpis.map(([k, v, s]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}<small>${s}</small></div></div>`).join('')}
+        </div>
+        <div class="filter-bar">
+          <div class="pills" role="group" aria-label="来源筛选">
+            ${filterDefs.map(([id, lbl, c]) =>
+              `<button class="pill ${activeFilter === id ? 'on' : ''}" onclick="setFilter('${id}')">${lbl}<span class="cnt">${c}</span></button>`
+            ).join('')}
+          </div>
+          <span class="unmerge-tip">${ic('layers')} 同机多来源并排独立展示，不自动合并</span>
+        </div>
+        ${getSourceStrip(screen, nodes)}
+        ${renderNodesArea(nodes)}
+      </main>
+    </div>
+    ${screen === 'add' ? renderAddModal() : ''}
+  `;
+
+  document.getElementById('samples').innerHTML = screen === 'normal' ? renderSamples() : '';
+}
+
+function getScreen() {
+  const s = new URLSearchParams(location.search).get('screen');
+  return SCREENS.some(x => x.id === s) ? s : 'normal';
+}
+function setScreen(id) {
+  activeFilter = 'all';
+  if (id === 'add') addModalTab = 'codexhost';
+  const url = new URL(location.href);
+  url.searchParams.set('screen', id);
+  history.replaceState(null, '', url);
+  render(id);
+}
+function setFilter(f) { activeFilter = f; render(getScreen()); }
+function setAddTab(t) { addModalTab = t; render('add'); }
+function setSshMode(m) { sshModalMode = m; render('add'); }
+function toggleDiag(id) {
+  const el = document.getElementById('diag-' + id);
+  if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+}
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
+}
+
+render(getScreen());
+</script>
+</body>
+</html>
