@@ -151,6 +151,23 @@ export interface CCLinkStudioAPI {
     reveal: (id: string) => Promise<void>
     description: (id: string) => Promise<string>
   }
+  ownerMemory: {
+    list: (ownerId: string) => Promise<import('../shared/owner/memory').MemoryEntry[]>
+    propose: (
+      ownerId: string,
+      proposal: import('../shared/owner/memory').MemoryProposal,
+    ) => Promise<import('../shared/owner/memory').MemoryEntry>
+    confirm: (
+      ownerId: string,
+      id: string,
+      text: string | null,
+    ) => Promise<import('../shared/owner/memory').MemoryEntry>
+    remove: (ownerId: string, id: string) => Promise<void>
+    inject: (
+      ownerId: string,
+      query: string,
+    ) => Promise<import('../shared/owner/memory').MemoryInjection>
+  }
   ownerPreferences: {
     get: () => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
     register: (

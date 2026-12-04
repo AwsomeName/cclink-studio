@@ -8,6 +8,7 @@ import { ownerSourceIpc } from '../shared/ipc/owner-source'
 import { ownerWebIpc } from '../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../shared/ipc/owner-preferences'
 import { ownerProfileIpc } from '../shared/ipc/owner-profile'
+import { ownerMemoryIpc } from '../shared/ipc/owner-memory'
 import { contextBridge, ipcRenderer } from 'electron'
 import { desktopApi } from './remote-desktop-api'
 import { localTtsApi } from './local-tts-api'
@@ -509,6 +510,16 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerProfileIpc.setStatus, id, status),
     reveal: (id: string) => invokeIpcContract(ownerProfileIpc.reveal, id),
     description: (id: string) => invokeIpcContract(ownerProfileIpc.description, id),
+  },
+  ownerMemory: {
+    list: (ownerId: string) => invokeIpcContract(ownerMemoryIpc.list, ownerId),
+    propose: (ownerId: string, proposal: import('../shared/owner/memory').MemoryProposal) =>
+      invokeIpcContract(ownerMemoryIpc.propose, ownerId, proposal),
+    confirm: (ownerId: string, id: string, text: string | null) =>
+      invokeIpcContract(ownerMemoryIpc.confirm, ownerId, id, text),
+    remove: (ownerId: string, id: string) => invokeIpcContract(ownerMemoryIpc.remove, ownerId, id),
+    inject: (ownerId: string, query: string) =>
+      invokeIpcContract(ownerMemoryIpc.inject, ownerId, query),
   },
   ownerPreferences: {
     get: () => invokeIpcContract(ownerPreferencesIpc.get),

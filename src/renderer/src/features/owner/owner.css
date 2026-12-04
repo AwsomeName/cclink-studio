@@ -2312,3 +2312,42 @@
   flex-basis: 100%;
   color: #f48771;
 }
+.own-memory-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 10px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: #35294d;
+  border: 1px solid #5a4688;
+  font-size: 12.5px;
+  flex-basis: 100%;
+}
+.own-memory-card small {
+  color: #c9bfe0;
+}
+.own-memory-card b {
+  color: #fff;
+  font-weight: 500;
+}
+.own-memory-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 3px;
+}
+.own-memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.own-memory-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12.5px;
+}
+.own-memory-row small {
+  color: var(--text-secondary);
+  margin-left: auto;
+}

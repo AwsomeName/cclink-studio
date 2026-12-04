@@ -55,3 +55,35 @@ export const useOwnerProfiles = create<State>((set, get) => ({
 export const activeOwners = (items: OwnerProfile[]) => items.filter((p) => p.status === 'active')
 export const ownerById = (items: OwnerProfile[], id: string | null | undefined) =>
   id ? items.find((p) => p.id === id) : undefined
+
+type MemoryState = {
+  entries: Record<string, import('@shared/owner/memory').MemoryEntry[]>
+  error: string
+  load: (ownerId: string) => Promise<void>
+  confirm: (ownerId: string, id: string, text?: string) => Promise<void>
+  remove: (ownerId: string, id: string) => Promise<void>
+}
+
+/** Mirror of one Owner's memory; OwnerMemoryService in the main process is the only writer. */
+export const useOwnerMemory = create<MemoryState>((set, get) => ({
+  entries: {},
+  error: '',
+  load: async (ownerId) => {
+    try {
+      const list = await window.cclinkStudio.ownerMemory.list(ownerId)
+      set({ entries: { ...get().entries, [ownerId]: list }, error: '' })
+    } catch (e) {
+      set({ error: '记忆读取失败：' + String(e) })
+    }
+  },
+  confirm: async (ownerId, id, text) => {
+    await window.cclinkStudio.ownerMemory.confirm(ownerId, id, text ?? null)
+    await get().load(ownerId)
+  },
+  remove: async (ownerId, id) => {
+    await window.cclinkStudio.ownerMemory.remove(ownerId, id)
+    await get().load(ownerId)
+  },
+}))
+export const pendingMemory = (entries: import('@shared/owner/memory').MemoryEntry[] | undefined) =>
+  (entries ?? []).filter((e) => e.status === 'pending')

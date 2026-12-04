@@ -5,6 +5,8 @@ import {
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
 import type { OwnerProfileService } from './owner-profiles'
+import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
+import type { OwnerMemoryService } from './owner-memory'
 
 export function registerOwnerProfiles(guard: TrustedRendererGuard, service: OwnerProfileService) {
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
@@ -22,4 +24,20 @@ export function registerOwnerProfiles(guard: TrustedRendererGuard, service: Owne
     const error = await shell.openPath(await service.location(id))
     if (error) throw Error(error)
   })
+}
+
+export function registerOwnerMemory(guard: TrustedRendererGuard, memory: OwnerMemoryService) {
+  registerTrustedIpcContract(ownerMemoryIpc.list, guard, (_e, ownerId) => memory.list(ownerId))
+  registerTrustedIpcContract(ownerMemoryIpc.propose, guard, (_e, ownerId, proposal) =>
+    memory.propose(ownerId, proposal),
+  )
+  registerTrustedIpcContract(ownerMemoryIpc.confirm, guard, (_e, ownerId, id, text) =>
+    memory.confirm(ownerId, id, text ?? undefined),
+  )
+  registerTrustedIpcContract(ownerMemoryIpc.remove, guard, (_e, ownerId, id) =>
+    memory.remove(ownerId, id),
+  )
+  registerTrustedIpcContract(ownerMemoryIpc.inject, guard, (_e, ownerId, query) =>
+    memory.inject(ownerId, query),
+  )
 }

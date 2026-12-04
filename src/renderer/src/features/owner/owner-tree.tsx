@@ -17,7 +17,12 @@ import {
   showOwnerConversation,
 } from './owner-workbench'
 import { useOwnerShared } from './owner-view-store'
-import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
+import {
+  activeOwners,
+  pendingMemory,
+  useOwnerMemory,
+  useOwnerProfiles,
+} from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
 import { workerLabel } from './research-model'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
@@ -202,6 +207,10 @@ export function OwnerTreeSection() {
   const profileError = useOwnerProfiles((s) => s.error)
   const loadProfiles = useOwnerProfiles((s) => s.load)
   const currentConversation = useAgentStore((s) => s.activeConversationId)
+  const memory = useOwnerMemory((s) => s.entries)
+  useEffect(() => {
+    for (const p of profiles) void useOwnerMemory.getState().load(p.id)
+  }, [profiles])
   const [openOwners, setOpenOwners] = useState<Record<string, boolean>>({})
   const [openAffairs, setOpenAffairs] = useState<Record<string, boolean>>({})
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -271,9 +280,9 @@ export function OwnerTreeSection() {
           const mine = items
             .filter((a) => a.ownerId === p.id && groupOf(a, active.has(a.id)) !== 'done')
             .sort((x, y) => y.updated - x.updated)
-          const waiting = items.filter(
-            (a) => a.ownerId === p.id && waitsForMe(a, active.has(a.id)),
-          ).length
+          const waiting =
+            items.filter((a) => a.ownerId === p.id && waitsForMe(a, active.has(a.id))).length +
+            pendingMemory(memory[p.id]).length
           const isOpen = openOwners[p.id] ?? true
           return (
             <div key={p.id} role="treeitem" aria-expanded={isOpen} data-owner-profile={p.id}>

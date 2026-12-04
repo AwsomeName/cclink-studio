@@ -8,7 +8,8 @@ import {
 } from '@shared/owner/profile'
 import type { AgentRoleSummary } from '@shared/agent-role'
 import { useOwners } from './owner-store'
-import { useOwnerProfiles } from './owner-profiles-store'
+import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
+import type { MemoryEntry } from '@shared/owner/memory'
 import { activeWork, subscribeWork } from './research-work'
 import { groupOf, waitsForMe } from './owner-status'
 import { next } from './affair'
@@ -197,6 +198,11 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const p = profiles.find((x) => x.id === ownerId)
   const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === ownerId)
   const [tab, setTab] = useState<BoardTab>('now')
+  const memory = useOwnerMemory((s) => s.entries[ownerId])
+  const pendingRules = pendingMemory(memory)
+  useEffect(() => {
+    void useOwnerMemory.getState().load(ownerId)
+  }, [ownerId])
   const [description, setDescription] = useState<string | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -245,21 +251,24 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
         </header>
         {error && <p role="alert">{error}</p>}
         <section className="own-people-sec" aria-label="等你处理">
-          <h2>等你处理 · {waiting.length}</h2>
-          {waiting.length ? (
-            waiting.map((a) => (
-              <button
-                key={a.id}
-                className="own-people-row-btn"
-                onClick={() => openOwnerAffair(a.id)}
-              >
-                <span className="own-tree-dot wait" aria-hidden />
-                {affairTitle(a)} · {next(a, active.has(a.id))[0]} ›
-              </button>
-            ))
-          ) : (
-            <small className="own-side-note">现在没有要你处理的事。</small>
-          )}
+          <h2>等你处理 · {waiting.length + pendingRules.length}</h2>
+          {pendingRules.map((e) => (
+            <MemoryCard key={e.id} ownerId={p.id} e={e} />
+          ))}
+          {waiting.length
+            ? waiting.map((a) => (
+                <button
+                  key={a.id}
+                  className="own-people-row-btn"
+                  onClick={() => openOwnerAffair(a.id)}
+                >
+                  <span className="own-tree-dot wait" aria-hidden />
+                  {affairTitle(a)} · {next(a, active.has(a.id))[0]} ›
+                </button>
+              ))
+            : !pendingRules.length && (
+                <small className="own-side-note">现在没有要你处理的事。</small>
+              )}
         </section>
         <section className="own-people-sec" aria-label="名下事务">
           <h2>名下事务 · {open.length}</h2>
@@ -336,11 +345,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
               代批和自动放行记录在第二刀启用权限级别后出现在这里。
             </small>
           )}
-          {tab === 'memory' && (
-            <small className="own-side-note">
-              记忆在第一刀 P4 加入：你确认过的规则会列在这里。
-            </small>
-          )}
+          {tab === 'memory' && <MemoryList ownerId={p.id} />}
           {tab === 'description' && (
             <>
               <div className="own-people-desc-bar">
@@ -378,6 +383,11 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
   const profiles = useOwnerProfiles((s) => s.items)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const memory = useOwnerMemory((s) => (a.ownerId ? s.entries[a.ownerId] : undefined))
+  useEffect(() => {
+    if (a.ownerId) void useOwnerMemory.getState().load(a.ownerId)
+  }, [a.ownerId])
+  const fromHere = pendingMemory(memory).filter((e) => e.source.affairId === a.id)
   if (!a.ownerId || !a.directory) return null
   const owner = profiles.find((p) => p.id === a.ownerId)
   const others = profiles.filter((p) => p.status === 'active' && p.id !== a.ownerId)
@@ -458,6 +468,79 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
           {error}
         </small>
       )}
+      {fromHere.map((e) => (
+        <MemoryCard key={e.id} ownerId={a.ownerId!} e={e} />
+      ))}
+    </div>
+  )
+}
+
+/** A memory waiting for the user: remember as is, reword, or drop (ADR 0040 §3). */
+export function MemoryCard({ ownerId, e }: { ownerId: string; e: MemoryEntry }) {
+  const { confirm, remove } = useOwnerMemory.getState()
+  const [error, setError] = useState('')
+  const act = (fn: () => Promise<unknown>) =>
+    void fn().catch((err) => setError(err instanceof Error ? err.message : String(err)))
+  return (
+    <div className="own-memory-card" data-memory-card={e.id}>
+      <small>
+        ◆ 记住这条{e.kind === 'rule' ? '规则' : '事实'}？
+        {e.kind === 'rule' ? '会改变以后的做法' : ''}
+        {e.trust === 'external' ? ' · 来自外部资料，请核对' : ''}
+      </small>
+      <b>“{e.text}”</b>
+      <small>
+        {e.id} · 来源：{e.source.note || '对话'}
+      </small>
+      <div className="own-memory-actions">
+        <button className="own-primary" onClick={() => act(() => confirm(ownerId, e.id))}>
+          记住
+        </button>
+        <button
+          onClick={() => {
+            const text = window.prompt('改成：', e.text)
+            if (text && text.trim()) act(() => confirm(ownerId, e.id, text))
+          }}
+        >
+          改一下
+        </button>
+        <button onClick={() => act(() => remove(ownerId, e.id))}>不记</button>
+      </div>
+      {error && <small role="alert">{error}</small>}
+    </div>
+  )
+}
+
+/** The board's 记忆 tab: pending first, then what the Owner remembers, each removable. */
+function MemoryList({ ownerId }: { ownerId: string }) {
+  const entries = useOwnerMemory((s) => s.entries[ownerId])
+  const error = useOwnerMemory((s) => s.error)
+  const remove = useOwnerMemory((s) => s.remove)
+  if (!entries) return <small className="own-side-note">读取中…</small>
+  const active = entries.filter((e) => e.status === 'active')
+  return (
+    <div className="own-memory-list">
+      {error && <small role="alert">{error}</small>}
+      {pendingMemory(entries).map((e) => (
+        <MemoryCard key={e.id} ownerId={ownerId} e={e} />
+      ))}
+      {!active.length && !pendingMemory(entries).length && (
+        <small className="own-side-note">
+          还没有记忆。你在对话里说“以后都…”这类要求时，Owner 会提议记住，规则要你确认。
+        </small>
+      )}
+      {active.map((e) => (
+        <div key={e.id} className="own-memory-row" data-memory={e.id}>
+          <span className={'own-tag ' + (e.kind === 'rule' ? 'own-tag-role' : '')}>
+            {e.kind === 'rule' ? '规则' : '事实'}
+          </span>
+          <span>{e.text}</span>
+          <small>
+            {e.id} v{e.version} · {e.source.note}
+          </small>
+          <button onClick={() => void remove(ownerId, e.id)}>撤销</button>
+        </div>
+      ))}
     </div>
   )
 }

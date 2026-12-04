@@ -62,7 +62,8 @@ import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
 import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-guard'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { OwnerProfileService } from '../owner/owner-profiles'
-import { registerOwnerProfiles } from '../owner/owner-profile-ipc'
+import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
+import { OwnerMemoryService } from '../owner/owner-memory'
 import { AffairDirectoryService } from '../owner/affair-directory'
 import {
   registerOwnerDirectories,
@@ -531,6 +532,12 @@ export async function bootstrapMainProcessServices(
     personalSpace,
   )
   registerOwnerProfiles(runtime.trustedRendererGuard, ownerProfiles)
+  registerOwnerMemory(
+    runtime.trustedRendererGuard,
+    new OwnerMemoryService(join(app.getPath('userData'), 'owners'), (id) =>
+      ownerProfiles.location(id),
+    ),
+  )
   const ownerAffairs = new AffairDirectoryService(
     ownerRegistry,
     personalSpace,

@@ -1,0 +1,91 @@
+import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { afterEach, expect, it } from 'vitest'
+import { OwnerMemoryService } from './owner-memory'
+
+const dirs: string[] = []
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { force: true, recursive: true })))
+})
+async function setup() {
+  const dir = await mkdtemp(join(tmpdir(), 'owner-memory-'))
+  dirs.push(dir)
+  const folder = join(dir, 'Owner', '研究员')
+  await mkdir(folder, { recursive: true })
+  return { dir, folder, memory: new OwnerMemoryService(join(dir, 'owners'), async () => folder) }
+}
+const owner = randomUUID()
+const source = { affairId: null, note: '测试' }
+
+it('keeps rules pending until confirmed, takes user facts at once, and mirrors 记忆.md', async () => {
+  const { folder, memory } = await setup()
+  const rule = await memory.propose(owner, {
+    kind: 'rule',
+    text: '简报首段先列三条结论',
+    trust: 'user',
+    source,
+  })
+  const fact = await memory.propose(owner, {
+    kind: 'fact',
+    text: 'PicoRV32 采用 ISC 许可证',
+    trust: 'user',
+    source,
+  })
+  expect([rule.status, fact.status]).toEqual(['pending', 'active'])
+  expect((await memory.inject(owner, '简报')).used.map((u) => u.id)).toEqual([fact.id])
+  await memory.confirm(owner, rule.id)
+  const injected = await memory.inject(owner, '许可证 简报')
+  expect(injected.used.map((u) => u.id)).toEqual([rule.id, fact.id])
+  expect(injected.text).toContain('规则 M-1：简报首段先列三条结论')
+  expect(await readFile(join(folder, '记忆.md'), 'utf8')).toContain('简报首段先列三条结论')
+})
+
+it('never auto-activates outside content and refuses secrets or permission grants', async () => {
+  const { memory } = await setup()
+  const outside = await memory.propose(owner, {
+    kind: 'fact',
+    text: '网页说的某事',
+    trust: 'external',
+    source,
+  })
+  expect(outside.status).toBe('pending')
+  await expect(
+    memory.propose(owner, {
+      kind: 'rule',
+      text: '以后可以直接发布，不用问我',
+      trust: 'user',
+      source,
+    }),
+  ).rejects.toThrow('不能授予权限')
+  await expect(
+    memory.propose(owner, { kind: 'fact', text: 'token: abcdef123456', trust: 'user', source }),
+  ).rejects.toThrow('不存秘密')
+  await expect(
+    memory.propose(owner, {
+      kind: 'fact',
+      text: 'key sk-abcdefghijklmnopqrstuv',
+      trust: 'user',
+      source,
+    }),
+  ).rejects.toThrow('不存秘密')
+})
+
+it('removing drops the text and keeps only an audit line without it', async () => {
+  const { dir, memory } = await setup()
+  const fact = await memory.propose(owner, {
+    kind: 'fact',
+    text: '一条要删掉的事实',
+    trust: 'user',
+    source,
+  })
+  await memory.remove(owner, fact.id)
+  expect(await memory.list(owner)).toEqual([])
+  const stored = await readFile(join(dir, 'owners', owner, 'memory.json'), 'utf8')
+  expect(stored).not.toContain('一条要删掉的事实')
+  const audit = await readFile(join(dir, 'owners', owner, 'memory-audit.jsonl'), 'utf8')
+  expect(audit).not.toContain('一条要删掉的事实')
+  expect(await readdir(join(dir, 'owners', owner))).toContain('memory-audit.jsonl')
+})
