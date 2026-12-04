@@ -416,6 +416,8 @@ export interface AgentApiContract {
     }) => void,
   ): () => void
   onRunStatus(callback: (run: AgentRuntimeRunRecord) => void): () => void
+  /** Runs Studio's main process starts itself, announced before they begin. */
+  onExternalRun(callback: (event: import('./ipc/agent').AgentExternalRunEvent) => void): () => void
 
   getCapabilities(): Promise<AgentCapabilityStatus[]>
   /** Short real generation with the local runtime: proves login and quota, not just install. */

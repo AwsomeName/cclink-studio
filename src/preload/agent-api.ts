@@ -8,6 +8,7 @@ import {
   parseAgentConfirmationsInvalidated,
   parseAgentErrorEvent,
   parseAgentRunStatusEvent,
+  parseAgentExternalRunEvent,
   parseAgentStreamEvent,
   type AgentApiContract,
   type AgentCommandResult,
@@ -127,6 +128,14 @@ export const agentApi: AgentApiContract = {
     }
     ipcRenderer.on(agentIpcEvents.runStatus, listener)
     return () => ipcRenderer.removeListener(agentIpcEvents.runStatus, listener)
+  },
+  onExternalRun: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      const data = parseAgentExternalRunEvent(value)
+      if (data) callback(data)
+    }
+    ipcRenderer.on(agentIpcEvents.externalRun, listener)
+    return () => ipcRenderer.removeListener(agentIpcEvents.externalRun, listener)
   },
   getCapabilities: () => invokeIpcContract(agentIpc.getCapabilities),
   probeRuntime: () => invokeIpcContract(agentIpc.probeRuntime),

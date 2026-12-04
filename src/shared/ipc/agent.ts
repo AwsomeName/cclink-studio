@@ -284,6 +284,7 @@ export const agentIpcEvents = {
   runStatus: 'agent:runStatus',
   requestConfirmation: 'agent:requestConfirmation',
   confirmationsInvalidated: 'agent:confirmationsInvalidated',
+  externalRun: 'agent:externalRun',
 } as const
 
 export interface AgentIpcEventPayloads {
@@ -293,6 +294,34 @@ export interface AgentIpcEventPayloads {
   [agentIpcEvents.runStatus]: AgentRuntimeRunRecord
   [agentIpcEvents.requestConfirmation]: ToolConfirmationRequest
   [agentIpcEvents.confirmationsInvalidated]: AgentConfirmationsInvalidatedEvent
+  [agentIpcEvents.externalRun]: AgentExternalRunEvent
+}
+
+/**
+ * A run Studio's main process starts on its own (for example Owner dispatching work). Sent before
+ * the run begins so the renderer can create the conversation record and show what was sent; the
+ * renderer remains the only owner of conversation records. `failed` reports a start that never
+ * began, so the shown request is not left looking like it is still running.
+ */
+export interface AgentExternalRunEvent {
+  conversationId: string
+  runId: string
+  origin: 'owner'
+  title: string
+  text: string
+  failed?: string
+}
+
+export function parseAgentExternalRunEvent(value: unknown): AgentExternalRunEvent | null {
+  if (!isAgentEventObject(value)) return null
+  return isBoundedIpcEventString(value['conversationId'], 512) &&
+    isBoundedIpcEventString(value['runId'], 512) &&
+    value['origin'] === 'owner' &&
+    isBoundedIpcEventString(value['title'], 200) &&
+    isBoundedIpcEventString(value['text'], 200_000) &&
+    (value['failed'] === undefined || isBoundedIpcEventString(value['failed'], 4_000))
+    ? (value as unknown as AgentExternalRunEvent)
+    : null
 }
 
 /** 权限模式切换等原因撤销等待中确认时，通知渲染进程移除对应确认卡。 */

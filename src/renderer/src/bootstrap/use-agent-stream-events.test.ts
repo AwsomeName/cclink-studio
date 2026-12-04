@@ -4,6 +4,7 @@ import { useUIStore } from '../stores/ui-store'
 import {
   applyAgentCompleteToStore,
   applyAgentErrorToStore,
+  applyAgentExternalRunToStore,
   applyAgentRunStatusToStore,
   applyAgentStreamEventToStore,
 } from './use-agent-stream-events'
@@ -667,5 +668,44 @@ describe('applyAgentStreamEventToStore', () => {
     expect(
       useAgentStore.getState().conversations[conversationId].messages.at(-1)?.rawText,
     ).toContain('未自动创建新会话')
+  })
+})
+
+describe('applyAgentExternalRunToStore', () => {
+  const announced = {
+    conversationId: 'owner-desk-run',
+    runId: 'run-owner-1',
+    origin: 'owner' as const,
+    title: '研究员 · 总台',
+    text: '比较三款开源核',
+  }
+
+  it('creates the record for a main-started run, then adopts it through run status', () => {
+    const before = useAgentStore.getState().activeConversationId
+    applyAgentExternalRunToStore(announced)
+    const created = useAgentStore.getState().conversations['owner-desk-run']
+    expect(created.title).toBe('研究员 · 总台')
+    expect(created.messages.at(-1)?.rawText).toBe('〔Owner 派工〕\n比较三款开源核')
+    expect(useAgentStore.getState().activeConversationId).toBe(before)
+    applyAgentRunStatusToStore({
+      conversationId: 'owner-desk-run',
+      runId: 'run-owner-1',
+      status: 'running',
+      workspaceKey: null,
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+      completedAt: null,
+    })
+    expect(useAgentStore.getState().conversations['owner-desk-run']).toMatchObject({
+      activeRunId: 'run-owner-1',
+      runStatus: 'running',
+    })
+  })
+
+  it('reports a start that never began instead of leaving the request looking active', () => {
+    applyAgentExternalRunToStore({ ...announced, failed: 'Agent 当前 Thread 已有活动任务' })
+    const conversation = useAgentStore.getState().conversations['owner-desk-run']
+    expect(conversation.messages.at(-1)?.rawText).toContain('Owner 发起的运行没有开始')
+    expect(conversation.activeRunId).toBeNull()
   })
 })

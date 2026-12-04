@@ -150,7 +150,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onImageUploadProgress'],
   }),
   ...expandEventGroup({
-    keys: ['stream', 'complete', 'error', 'runStatus'],
+    keys: ['stream', 'complete', 'error', 'runStatus', 'externalRun'],
     definitions: agentIpcEvents,
     owner: 'Agent',
     definitionFile: 'src/shared/ipc/agent.ts',

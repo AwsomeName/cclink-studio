@@ -43,7 +43,7 @@ import type {
   AgentContextUsageSnapshot,
   AgentRuntimeRunRecord,
 } from '../../shared/agent-protocol'
-import { agentIpcEvents } from '../../shared/ipc/agent'
+import { agentIpcEvents, type AgentExternalRunEvent } from '../../shared/ipc/agent'
 import { SessionDiagnosticReferenceStore } from './session-diagnostic-reference-store'
 import type { ClaudeRuntimeProvenance } from '../../shared/claude-runtime'
 import {
@@ -318,6 +318,45 @@ export class AgentBridge {
 
   setWorkTaskHook(hook: AgentBridge['workTaskHook']): void {
     this.workTaskHook = hook
+  }
+
+  /**
+   * Starts a run that Studio itself initiates (ADR 0039: Owner dispatch from the main process).
+   * The renderer is told first so it can create the conversation record and show the request;
+   * it then adopts the run through the normal run-status and stream events. Conversation records
+   * stay renderer-owned: nothing here stores message content.
+   */
+  async startStudioRun(input: {
+    conversationId: string
+    title: string
+    text: string
+    origin: 'owner'
+    context?: AgentSendMessageContext
+  }): Promise<{ runId: string; receipt: AgentRunConfigurationReceipt }> {
+    const runId = input.context?.runId?.trim() || `run-${randomUUID()}`
+    const announce = (failed?: string): void => {
+      if (!this.mainWindow || this.mainWindow.isDestroyed()) return
+      const event: AgentExternalRunEvent = {
+        conversationId: input.conversationId,
+        runId,
+        origin: input.origin,
+        title: input.title,
+        text: input.text,
+        ...(failed ? { failed } : {}),
+      }
+      this.mainWindow.webContents.send(agentIpcEvents.externalRun, event)
+    }
+    announce()
+    try {
+      const receipt = await this.sendMessage(input.text, input.conversationId, {
+        ...input.context,
+        runId,
+      })
+      return { runId, receipt }
+    } catch (error) {
+      announce(error instanceof Error ? error.message : String(error))
+      throw error
+    }
   }
 
   async sendMessage(

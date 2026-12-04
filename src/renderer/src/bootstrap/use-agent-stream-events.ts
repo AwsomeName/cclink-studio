@@ -6,6 +6,8 @@ import type { AgentContextUsageSnapshot, AgentRuntimeRunRecord } from '@shared/a
 import { handleCadModificationStreamEvent } from '../features/cad/cad-modification-auto-open'
 import { isContextCompactionFailure } from '@shared/agent-failure'
 import { agentFailurePresentation } from '../features/agent-conversations/agent-failure-presentation'
+import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
+import type { AgentExternalRunEvent } from '@shared/ipc/agent'
 
 type AgentStoreSnapshot = ReturnType<typeof useAgentStore.getState>
 
@@ -422,6 +424,30 @@ export function applyAgentErrorToStore(
   )
 }
 
+/**
+ * A run started by Studio's main process (ADR 0039). Creates the conversation record if needed
+ * and shows what was sent; the run itself is then adopted through the normal run-status and
+ * stream events, so nothing here marks it running.
+ */
+export function applyAgentExternalRunToStore(
+  event: AgentExternalRunEvent,
+  store: AgentStoreSnapshot = useAgentStore.getState(),
+): void {
+  if (!store.conversations[event.conversationId]) {
+    store.createConversation({
+      id: event.conversationId,
+      activate: false,
+      runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
+    })
+    store.renameConversation(event.conversationId, event.title)
+  }
+  if (event.failed) {
+    store.addSystemMessage('Owner 发起的运行没有开始：' + event.failed, event.conversationId)
+    return
+  }
+  store.addUserMessage('〔Owner 派工〕\n' + event.text, event.conversationId)
+}
+
 export function applyAgentRunStatusToStore(
   record: AgentRuntimeRunRecord,
   store: AgentStoreSnapshot = useAgentStore.getState(),
@@ -458,6 +484,10 @@ export function useAgentStreamEvents(): void {
       applyAgentRunStatusToStore(record)
     })
 
+    const offExternalRun = window.cclinkStudio.agent.onExternalRun((event) => {
+      applyAgentExternalRunToStore(event)
+    })
+
     const offConfirmation = window.cclinkStudio.agent.onRequestConfirmation(
       (request: ToolConfirmationRequest) => {
         useAgentStore.getState().addPendingConfirmation(request)
@@ -488,6 +518,7 @@ export function useAgentStreamEvents(): void {
       offComplete()
       offError()
       offRunStatus()
+      offExternalRun()
       offConfirmation()
       offInvalidated()
       offSettings()

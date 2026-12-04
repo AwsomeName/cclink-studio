@@ -213,6 +213,11 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         },
       )
       if (runtime.diaryChangeTracker) runtime.agentBridge.setRunObserver(runtime.diaryChangeTracker)
+      // Development smoke tests only: lets a real Electron run drive Studio-initiated runs.
+      if (process.env.CCLINK_STUDIO_SMOKE_HOOKS === '1' && !app.isPackaged)
+        (globalThis as { __cclinkSmoke?: unknown }).__cclinkSmoke = {
+          agentBridge: runtime.agentBridge,
+        }
       if (runtime.workTaskAgentBinding) {
         runtime.agentBridge.setWorkTaskHook(runtime.workTaskAgentBinding)
         runtime.workTaskAgentBinding.setRunCanceller(

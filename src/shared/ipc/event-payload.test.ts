@@ -4,6 +4,7 @@ import {
   parseAgentConfirmationRequest,
   parseAgentConfirmationsInvalidated,
   parseAgentErrorEvent,
+  parseAgentExternalRunEvent,
   parseAgentRunStatusEvent,
   parseAgentStreamEvent,
 } from './agent'
@@ -377,5 +378,15 @@ describe('preload event payload parsers', () => {
         }),
       ).toBeNull()
     }
+  })
+})
+
+describe('parseAgentExternalRunEvent', () => {
+  const event = { conversationId: 'c', runId: 'r', origin: 'owner', title: 't', text: 'x' }
+  it('accepts an Owner announcement and rejects other origins or oversized text', () => {
+    expect(parseAgentExternalRunEvent(event)).toBe(event)
+    expect(parseAgentExternalRunEvent({ ...event, origin: 'web' })).toBeNull()
+    expect(parseAgentExternalRunEvent({ ...event, text: 'x'.repeat(200_001) })).toBeNull()
+    expect(parseAgentExternalRunEvent({ ...event, failed: 3 })).toBeNull()
   })
 })
