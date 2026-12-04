@@ -296,7 +296,7 @@ async function clickByTitle(page, title) {
     await openResourceSettings(page, title)
     return
   }
-  const panels = { 文件: 'files', 会话: 'sessions', Terminal: 'terminal', 网页事务: 'affairs' }
+  const panels = { 文件: 'files', Terminal: 'terminal', 网页事务: 'affairs' }
   if (panels[title]) {
     await ensureActivityPanel(page, panels[title], title)
     return
@@ -534,14 +534,13 @@ async function main() {
     )
     const labels = [
       '文件',
-      '会话',
+      '会话与 Owner',
       '写作',
       '文章发布',
       '视频创作',
       '产品造型',
       '硬件生产',
       '周期值守',
-      'Owner 事务',
       '工具',
       '浏览器',
       '终端',
@@ -1716,7 +1715,7 @@ async function main() {
     return service.configured ? 'remote-only login surface' : 'unconfigured degradation surface'
   })
 
-  await runCheck('right navigation switches conversations and reopens Agent', async () => {
+  await runCheck('left sidebar switches conversations and reopens Agent', async () => {
     await showProjectNavigation(page)
     const previousLeftLayout = await page.evaluate(async () => {
       const { useUIStore } = await import('/src/stores/ui-store.ts')
@@ -1739,7 +1738,7 @@ async function main() {
     if ((await panelToggle.getAttribute('title')) === '收起 Agent 面板') {
       await panelToggle.click()
     }
-    await clickByTitle(page, '会话')
+    await ensureActivityPanel(page, 'sessions', '会话与 Owner')
     const threadRow = page
       .locator('.sidebar-sessions .session-sidebar-row[data-conversation-id]')
       .first()
@@ -1762,7 +1761,6 @@ async function main() {
       const { activePanel, sidebarVisible, sidebarWidth } = useUIStore.getState()
       return { activePanel, sidebarVisible, sidebarWidth }
     })
-    // 会话列表只在左侧（2026-12-04）：「会话」打开左侧侧栏，宽度沿用原值。
     assert(
       currentLeftLayout.activePanel === 'sessions' &&
         currentLeftLayout.sidebarVisible &&
@@ -1875,7 +1873,7 @@ async function main() {
     )
     const collapseList = page.getByRole('button', { name: '返回会话', exact: true })
     if (await collapseList.count()) await collapseList.click()
-    return 'right navigation, unchanged left sidebar, thread menu, drag-open, and Tab deduplication verified'
+    return 'left conversation list, preserved sidebar width, thread menu, drag-open, and Tab deduplication verified'
   })
 
   await runCheck('activity bar switches local panels', async () => {
