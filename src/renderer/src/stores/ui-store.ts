@@ -163,6 +163,8 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
   if (panel === 'projects') return 'files'
+  // Owner 并入左侧“会话与 Owner”树（2026-12-04）；旧快照里的 Owner 侧栏落到这里。
+  if (panel === 'owner') return 'sessions'
   // 「短工作」入口已按做法拆进工作模式；旧快照落到「写作」。
   if (panel === 'short-work') return 'writing'
   return typeof panel === 'string' && VISIBLE_ACTIVITY_PANELS.has(panel as ActivityPanel)

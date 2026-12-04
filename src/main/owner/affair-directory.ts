@@ -117,7 +117,14 @@ export class AffairDirectoryService {
     private readonly personal: () => Promise<string>,
     /** Owner settings may choose another parent; when absent, 我的空间/Owner 事务 is used. */
     private readonly parent?: () => Promise<{ path: string }>,
+    /** Whether an Owner exists and is active (ADR 0038); without it, owners cannot be bound. */
+    private readonly activeOwner?: (id: string) => Promise<boolean>,
   ) {}
+  private async checkOwner(ownerId: string | null | undefined) {
+    if (!ownerId) return
+    if (!this.activeOwner || !(await this.activeOwner(ownerId)))
+      throw Error('指定的 Owner 不存在或已停用')
+  }
   private serial<T>(fn: () => Promise<T>) {
     const job = this.tail.then(fn, fn)
     this.tail = job.catch(() => {})
@@ -329,6 +336,7 @@ export class AffairDirectoryService {
         )
           throw Error('事务已建档，请重新打开')
         validateUpdate(record)
+        await this.checkOwner(record.ownerId)
         const j = this.journal(record)
         if (Buffer.byteLength(JSON.stringify(j)) > 12 * 1024 * 1024)
           throw Error('事务记录已达到保存上限')
@@ -343,6 +351,8 @@ export class AffairDirectoryService {
       if (old && (old.pending || old.revision !== revision))
         throw Error('事务版本已变化，请恢复或重新打开')
       if (old) validateUpdate(record, old.record)
+      if (old && (record.ownerId ?? null) !== (old.record.ownerId ?? null))
+        throw Error('主负责 Owner 只能通过认领或改派修改')
       return this.stage(path, { record, revision, action: 'update' })
     })
   }
@@ -391,6 +401,19 @@ export class AffairDirectoryService {
       applyAmendment(record.research, record.updated)
       record.issue = ''
       return this.stage(path, { revision, record, action: 'amend' })
+    })
+  }
+  /** Sets the primary responsible Owner: claiming a legacy affair, or (slice 1 P3) reassigning. */
+  assign(id: string, ownerId: string, revision: number) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (j.revision !== revision || j.pending || (await this.intent(id)))
+        throw Error('事务版本已变化，请重新查看')
+      await this.checkOwner(ownerId)
+      if (j.record.ownerId === ownerId) return this.view(path, j)
+      const record = { ...structuredClone(j.record), ownerId, updated: Date.now() }
+      return this.stage(path, { revision, record, action: 'update' })
     })
   }
   retry(id: string) {

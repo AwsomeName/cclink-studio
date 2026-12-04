@@ -1987,3 +1987,306 @@
 .owner-host-agent-body .own-officer-head {
   justify-content: flex-end;
 }
+
+/* Long-lived Owners (ADR 0038): avatars, the Owner half of the left tree, the board and form. */
+.own-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 600;
+  line-height: 1;
+  border: 0;
+  padding: 0;
+}
+.own-avatar-blue {
+  background: #3d6fb6;
+}
+.own-avatar-amber {
+  background: #9a6a2c;
+}
+.own-avatar-green {
+  background: #3f8a5a;
+}
+.own-avatar-purple {
+  background: #7a5aa8;
+}
+.own-avatar-gray {
+  background: #5a5d63;
+}
+.own-avatar.chosen {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+.own-exec-tree {
+  flex: none;
+  border-top: 1px solid var(--border-color, #3c3c3c);
+  overflow: visible;
+}
+.own-exec-tree .own-tree-list {
+  overflow: visible;
+}
+.own-tree-group-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 6px 0 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.own-tree-group-head span {
+  flex: 1;
+}
+.own-tree-group-head.sub {
+  height: 24px;
+  margin-top: 4px;
+  font-weight: 500;
+}
+.owner-dialog .own-tree-group-head button {
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.owner-dialog .own-tree-group-head button:hover {
+  color: var(--text-primary);
+}
+.own-tree-owner .own-tree-name {
+  font-weight: 500;
+}
+.own-tree-row.disabled {
+  opacity: 0.55;
+}
+.own-tree-kind,
+.own-tree-session-icon {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.own-tree-session {
+  padding-left: 26px;
+  font-size: 12.5px;
+}
+.own-tree-badge {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.own-tree-badge.wait {
+  color: #d7a12a;
+}
+.own-tag-role {
+  background: #35294d;
+  color: #cdb8ff;
+}
+.owner-dialog .own-tree-claim {
+  flex: none;
+  max-width: 96px;
+  font-size: 11px;
+  background: var(--bg-secondary, #2b2d31);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color, #3c3c3c);
+  border-radius: 3px;
+}
+.own-agent-strip-session {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.own-people-form {
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.own-people-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+.own-people-form input,
+.own-people-form select {
+  background: var(--input-background, #3c3c3c);
+  color: var(--text-primary);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 5px 8px;
+  font: inherit;
+}
+.own-people-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.own-people-row .own-avatar {
+  width: 22px;
+  height: 22px;
+  cursor: pointer;
+}
+.own-people-form .own-people-glyph {
+  width: 44px;
+  text-align: center;
+}
+.own-people-levels {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.own-people-levels legend {
+  font-size: 12.5px;
+  margin-bottom: 4px;
+}
+.own-people-levels label {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 2px 6px;
+  border: 1px solid var(--border-color, #3c3c3c);
+  border-radius: 4px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.own-people-levels label.chosen {
+  border-color: #a8703e;
+  background: rgba(168, 112, 62, 0.12);
+}
+.own-people-levels small {
+  grid-column: 2;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.own-people-floor {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.own-people-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.own-people-board {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.own-people-top {
+  flex: 1;
+  overflow: auto;
+  padding: 14px 24px;
+}
+.own-people-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.own-people-head h1 {
+  margin: 0;
+  font-size: 17px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.own-people-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+.own-people-sec {
+  margin-top: 14px;
+  border: 1px solid var(--border-color, #3c3c3c);
+  border-radius: 5px;
+  padding: 6px 0;
+}
+.own-people-sec h2 {
+  margin: 0 10px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.own-people-sec .own-side-note {
+  padding: 2px 10px;
+}
+.owner-dialog .own-people-row-btn {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.owner-dialog .own-people-row-btn:hover {
+  background: var(--list-hover-background, rgba(128, 128, 128, 0.12));
+}
+.own-people-row-btn small {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.own-people-kind {
+  color: var(--text-secondary);
+}
+.own-people-bottom {
+  flex: none;
+  height: 220px;
+  border-top: 1px solid var(--border-color, #3c3c3c);
+  display: flex;
+  flex-direction: column;
+}
+.own-people-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 8px;
+  height: 30px;
+  align-items: center;
+}
+.owner-dialog .own-people-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  padding: 6px 10px;
+  border-bottom: 1px solid transparent;
+}
+.owner-dialog .own-people-tabs button.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
+}
+.own-people-pane {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 14px 10px;
+  font-size: 12.5px;
+}
+.own-people-desc-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.own-people-desc {
+  white-space: pre-wrap;
+  font:
+    12px/1.6 ui-monospace,
+    Menlo,
+    monospace;
+  margin: 0;
+}

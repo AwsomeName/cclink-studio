@@ -1,5 +1,7 @@
 import { ResearchView } from './research-view'
 import { OwnerHome, type HomeView } from './owner-home'
+import { NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
+import { useOwnerProfiles } from './owner-profiles-store'
 import { useOwnerPrefs, waitsForMe } from './owner-status'
 import { activeWork, subscribeWork } from './research-work'
 import { useEffect, useState, useSyncExternalStore } from 'react'
@@ -347,6 +349,7 @@ export function OwnerBackground() {
   const items = useOwners((s) => s.items)
   useEffect(() => {
     void loadDirectories()
+    void useOwnerProfiles.getState().load()
   }, [])
   useEffect(() => {
     if (!items.some((a) => a.attempt)) return
@@ -388,6 +391,18 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     if (affairId) showOwnerConversation(affairId, 'main', { reveal: false })
   }, [affairId, mainExists])
   const setSel = (id: string) => openOwnerAffair(id)
+  if (tab.ownerAffair?.ownerId)
+    return (
+      <section className="owner-dialog owner-host-tab" aria-label="Owner 看板">
+        <OwnerBoard ownerId={tab.ownerAffair.ownerId} />
+      </section>
+    )
+  if (tab.ownerAffair?.home === 'new-owner')
+    return (
+      <section className="owner-dialog owner-host-tab" aria-label="新建 Owner">
+        <NewOwnerForm done={(id) => finishNewOwner(tab.id, id)} />
+      </section>
+    )
   return (
     <section className="owner-dialog owner-host-tab" aria-label="Owner 事务">
       {error && <p role="alert">{error}</p>}

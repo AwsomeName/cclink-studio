@@ -962,6 +962,7 @@ async function restoreSourceLines(a: Affair) {
 }
 export async function confirmResearch(a: Affair) {
   if (a.confirmed || a.research?.phase !== 'ready') return
+  if (!a.ownerId) throw Error('这件事务还没有负责的 Owner，请先在左侧“待指派”里认领')
   if (a.directory) {
     let saved: Affair
     try {
@@ -999,6 +1000,8 @@ async function finishCollection(id: string) {
 export async function research(id: string, reassign = false, partial = false) {
   const initial = current(id)
   if (!initial?.confirmed || !initial.research || initial.directory?.error) return
+  // ADR 0038 §7: an affair without a primary Owner waits to be assigned before it advances.
+  if (!initial.ownerId) return
   await work(id, async () => {
     const prior = unfinishedWorker(initial.research!)
     if (prior) {

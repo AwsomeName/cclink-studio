@@ -122,8 +122,29 @@ export interface CCLinkStudioAPI {
     amend: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     upgrade: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     retry: (id: string) => Promise<import('../shared/owner/affair').Affair>
+    assign: (
+      id: string,
+      ownerId: string,
+      revision: number,
+    ) => Promise<import('../shared/owner/affair').Affair>
     reveal: (id: string) => Promise<void>
     preview: (id: string, name: string) => Promise<string>
+  }
+  ownerProfiles: {
+    list: () => Promise<import('../shared/owner/profile').OwnerProfileList>
+    create: (
+      input: import('../shared/owner/profile').OwnerProfileInput,
+    ) => Promise<import('../shared/owner/profile').OwnerProfile>
+    update: (
+      id: string,
+      input: import('../shared/owner/profile').OwnerProfileInput,
+    ) => Promise<import('../shared/owner/profile').OwnerProfile>
+    setStatus: (
+      id: string,
+      status: 'active' | 'disabled',
+    ) => Promise<import('../shared/owner/profile').OwnerProfile>
+    reveal: (id: string) => Promise<void>
+    description: (id: string) => Promise<string>
   }
   ownerPreferences: {
     get: () => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>

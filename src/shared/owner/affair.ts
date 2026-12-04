@@ -19,6 +19,11 @@ export const affair = z.object({
   issue: z.string().max(16000),
   result: z.array(receipt).nullable(),
   method: z.enum(['agent', 'local']).nullable(),
+  /**
+   * The affair's primary responsible Owner (ADR 0038). Kept only on the affair; an Owner's list of
+   * affairs is derived from this. Legacy affairs have none until the user assigns one.
+   */
+  ownerId: z.string().uuid().nullable().optional(),
 })
 export const directoryInfo = z.object({
   path: z.string(),

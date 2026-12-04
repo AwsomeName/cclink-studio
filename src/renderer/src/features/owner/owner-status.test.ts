@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { Affair } from './affair'
 import { freshResearch } from './research-model'
-import { groupOf, rowMeta, sessionStatus, statusChips, waitsForMe } from './owner-status'
+import {
+  groupOf,
+  legacyState,
+  rowMeta,
+  sessionStatus,
+  statusChips,
+  waitsForMe,
+} from './owner-status'
 
 const base = (patch: Partial<Affair> = {}, research = {}): Affair => ({
   id: '11111111-1111-4111-8111-111111111111',
@@ -135,5 +142,15 @@ describe('Owner list groups and status chips', () => {
       expect(missed.text).toBe('Owner 核对未通过 · 待补查')
       expect(met.text + missed.text).not.toContain('验收')
     })
+  })
+})
+
+describe('affairs from before long-lived Owners (ADR 0038 §7)', () => {
+  it('lists unfinished ones for assignment and archives delivered ones read-only', () => {
+    expect(legacyState(base({}, { plan, phase: 'ready' }), false)).toBe('assign')
+    expect(legacyState(base({ confirmed: true }, { plan, phase: 'done' }), false)).toBe('archived')
+    expect(legacyState(base({ research: undefined }), false)).toBe('archived')
+    const owned = base({ ownerId: '22222222-2222-4222-8222-222222222222' }, { plan })
+    expect(legacyState(owned, false)).toBeNull()
   })
 })

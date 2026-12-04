@@ -26,6 +26,13 @@ export const groupOf = (a: Affair, active: boolean): GroupKey => {
   const state = next(a, active)[0]
   return GROUPS.find((g) => (g.states as readonly string[]).includes(state))?.key ?? 'active'
 }
+/**
+ * Affairs from before long-lived Owners (ADR 0038 §7) have no primary Owner. Unfinished ones wait
+ * to be assigned and do not advance until then; delivered ones are archived read-only and only
+ * need an Owner if the user reopens them.
+ */
+export const legacyState = (a: Affair, active: boolean): 'assign' | 'archived' | null =>
+  a.ownerId ? null : !a.research || groupOf(a, active) === 'done' ? 'archived' : 'assign'
 export const waitsForMe = (a: Affair, active: boolean) =>
   GROUPS.find((g) => g.key === groupOf(a, active))!.waits
 

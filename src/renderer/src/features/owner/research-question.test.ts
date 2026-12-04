@@ -48,6 +48,7 @@ function setup() {
     run: 'worker-run',
     attempt: null,
     method: null,
+    ownerId: '00000000-0000-4000-8000-000000000001',
     result: null,
     research: {
       ...freshResearch(),

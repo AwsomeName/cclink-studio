@@ -11,6 +11,7 @@ import {
   useWorkspaceStore,
 } from '../../stores'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
+import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import { useImageImport } from '../../features/agent-conversations/use-image-import'
 import {
@@ -683,7 +684,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     if (
       active &&
       !active.archivedAt &&
-      allQuickThreads.some((thread) => thread.id === activeConversationId)
+      (allQuickThreads.some((thread) => thread.id === activeConversationId) ||
+        // Owner conversations are global and live in the left tree; keep them in any workspace.
+        isOwnerConversationId(activeConversationId))
     ) {
       return
     }

@@ -45,7 +45,6 @@ import {
   ActivityWebAccountsIcon,
 } from './activity-bar-icons'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
-import { openOwner } from '../../features/owner/owner-workbench'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import {
@@ -74,7 +73,7 @@ const MAIN_ICON_GROUPS: Array<{ id: string; label: string; items: ActivityBarIte
     items: [
       { id: 'workspace-home', Icon: ActivityProjectsIcon, label: '项目首页' },
       { id: 'files', Icon: ActivityFilesIcon, label: '文件' },
-      { id: 'sessions', Icon: ActivitySessionsIcon, label: '会话' },
+      { id: 'sessions', Icon: ActivitySessionsIcon, label: '会话与 Owner' },
       { id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' },
       { id: 'terminal', Icon: ActivityTerminalIcon, label: 'Terminal', displayLabel: '终端' },
     ],
@@ -493,19 +492,6 @@ export function ActivityBar(): React.ReactElement {
               <IconClock size={18} />
               <span className="activity-bar-label" aria-hidden="true">
                 周期值守
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`activity-bar-icon ${selectedItem === 'owner' ? 'active' : ''}`}
-              aria-label="Owner 事务"
-              aria-pressed={selectedItem === 'owner'}
-              title="Owner 事务：长任务，事务保存在我的空间"
-              onClick={() => void openOwner()}
-            >
-              <IconUser size={18} />
-              <span className="activity-bar-label" aria-hidden="true">
-                Owner 事务
               </span>
             </button>
             {moreModes.length > 0 && (

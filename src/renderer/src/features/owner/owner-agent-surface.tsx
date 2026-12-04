@@ -10,7 +10,8 @@ import type { Affair } from './affair'
 import './owner.css'
 
 // An affair's conversations inside Studio's Agent panel. The panel keeps its frame; this strip
-// names the affair, lets you switch between its Owner and execution conversations, and shows the
+// names the affair and the session shown (switching sessions happens in the left tree, since the
+// right side shows only the current conversation), and shows the
 // Owner conversation as the affair chat by default. The Owner conversation itself carries Studio's
 // JSON protocol, so its raw form is only shown on request.
 
@@ -61,16 +62,6 @@ function SessionStrip({
   view: 'tidy' | 'raw'
   hasConversation: boolean
 }) {
-  const prefix = 'owner-' + a.id + '-'
-  const workers = useAgentStore((s) =>
-    s.conversationOrder
-      .filter((id) => id.startsWith(prefix) && id !== prefix + 'main')
-      .map((id) => id.slice(prefix.length))
-      .filter((m) => /^[a-z]$/.test(m))
-      .sort()
-      .join(','),
-  )
-  const sessions = ['main', ...(workers ? workers.split(',') : [])]
   const setView = (v: 'tidy' | 'raw') => {
     useOwnerShared.getState().setAgentView(a.id, v)
     showOwnerConversation(a.id, 'main')
@@ -80,19 +71,7 @@ function SessionStrip({
       <div className="own-agent-strip-title" title={a.title}>
         ◈ {affairTitle(a)}
       </div>
-      <div className="own-agent-sessions" role="tablist" aria-label="这件事务的会话">
-        {sessions.map((m) => (
-          <button
-            key={m}
-            role="tab"
-            aria-selected={m === mode}
-            className={m === mode ? 'active' : ''}
-            onClick={() => showOwnerConversation(a.id, m)}
-          >
-            {m === 'main' ? 'Owner' : '执行 ' + workerLabel(m)}
-          </button>
-        ))}
-      </div>
+      {mode !== 'main' && <div className="own-agent-strip-session">执行 {workerLabel(mode)}</div>}
       {mode === 'main' ? (
         <div className="own-agent-view" role="group" aria-label="Owner 会话显示方式">
           <button className={view === 'tidy' ? 'active' : ''} onClick={() => setView('tidy')}>

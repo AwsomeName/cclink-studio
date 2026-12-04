@@ -3,6 +3,7 @@ import { ownerResearchIpc } from '../shared/ipc/owner-research'
 import { ownerSourceIpc } from '../shared/ipc/owner-source'
 import { ownerWebIpc } from '../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../shared/ipc/owner-preferences'
+import { ownerProfileIpc } from '../shared/ipc/owner-profile'
 import { contextBridge, ipcRenderer } from 'electron'
 import { desktopApi } from './remote-desktop-api'
 import { localTtsApi } from './local-tts-api'
@@ -479,8 +480,21 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     upgrade: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.upgrade, id, revision),
     retry: (id: string) => invokeIpcContract(ownerDirectoryIpc.retry, id),
+    assign: (id: string, ownerId: string, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
     reveal: (id: string) => invokeIpcContract(ownerDirectoryIpc.reveal, id),
     preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
+  },
+  ownerProfiles: {
+    list: () => invokeIpcContract(ownerProfileIpc.list),
+    create: (input: import('../shared/owner/profile').OwnerProfileInput) =>
+      invokeIpcContract(ownerProfileIpc.create, input),
+    update: (id: string, input: import('../shared/owner/profile').OwnerProfileInput) =>
+      invokeIpcContract(ownerProfileIpc.update, id, input),
+    setStatus: (id: string, status: 'active' | 'disabled') =>
+      invokeIpcContract(ownerProfileIpc.setStatus, id, status),
+    reveal: (id: string) => invokeIpcContract(ownerProfileIpc.reveal, id),
+    description: (id: string) => invokeIpcContract(ownerProfileIpc.description, id),
   },
   ownerPreferences: {
     get: () => invokeIpcContract(ownerPreferencesIpc.get),

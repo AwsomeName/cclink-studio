@@ -198,7 +198,12 @@ export interface Tab {
     kind?: 'longterm'
   }
   /** Owner 事务 Tab：一件事务一个 Tab；没有 affairId 时是 Owner 首页（新建、列表、设置）。 */
-  ownerAffair?: { affairId?: string; home?: 'list' | 'new' | 'settings' }
+  /** Owner workbench Tab: one affair, one Owner's board (ownerId), or Owner's home views. */
+  ownerAffair?: {
+    affairId?: string
+    ownerId?: string
+    home?: 'list' | 'new' | 'settings' | 'new-owner'
+  }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */

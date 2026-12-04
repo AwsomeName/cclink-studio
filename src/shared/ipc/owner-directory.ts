@@ -16,6 +16,9 @@ export const ownerDirectoryIpc = {
   upgrade: defineIpcInvoke<[string, number], Affair>('owner-directory:upgrade', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),
+  assign: defineIpcInvoke<[string, string, number], Affair>('owner-directory:assign', (args) =>
+    z.tuple([id, id, z.number().int().positive()]).parse(args),
+  ),
   retry: defineIpcInvoke<[string], Affair>('owner-directory:retry', (args) =>
     z.tuple([id]).parse(args),
   ),

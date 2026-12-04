@@ -59,6 +59,8 @@ import { NoopUpdateProvider } from '../update/noop-update-provider'
 import { UpdateService } from '../update/update-service'
 import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
+import { OwnerProfileService } from '../owner/owner-profiles'
+import { registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { AffairDirectoryService } from '../owner/affair-directory'
 import {
   registerOwnerDirectories,
@@ -522,8 +524,16 @@ export async function bootstrapMainProcessServices(
         : pickDirectory('登记常用参考目录', '登记此目录'),
     (dev, ino) => ownerSources?.grantedAffairs(dev, ino) ?? Promise.resolve(0),
   )
-  const ownerAffairs = new AffairDirectoryService(ownerRegistry, personalSpace, () =>
-    ownerPreferences.affairParent(),
+  const ownerProfiles = new OwnerProfileService(
+    join(app.getPath('userData'), 'owners'),
+    personalSpace,
+  )
+  registerOwnerProfiles(runtime.trustedRendererGuard, ownerProfiles)
+  const ownerAffairs = new AffairDirectoryService(
+    ownerRegistry,
+    personalSpace,
+    () => ownerPreferences.affairParent(),
+    async (id) => (await ownerProfiles.get(id))?.status === 'active',
   )
   ownerSources = new OwnerSourceDirectories(
     ownerRegistry,

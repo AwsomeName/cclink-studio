@@ -1,0 +1,363 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  OWNER_COLORS,
+  OWNER_LEVEL_LABELS,
+  OWNER_LEVELS,
+  type OwnerLevel,
+  type OwnerProfile,
+} from '@shared/owner/profile'
+import type { AgentRoleSummary } from '@shared/agent-role'
+import { useOwners } from './owner-store'
+import { useOwnerProfiles } from './owner-profiles-store'
+import { activeWork, subscribeWork } from './research-work'
+import { groupOf, waitsForMe } from './owner-status'
+import { next } from './affair'
+import { affairTitle, newAffairFor, openOwnerAffair, openOwnerBoard } from './owner-workbench'
+import { useTabStore } from '../../stores/tab-store'
+
+// Owner as a long-lived responsible party (ADR 0038; design: docs/design/owner-first-slice-2026-12-03,
+// plan: docs/features/owner-slice-1-development-plan.md). Profiles are written only by the main
+// process; these views mirror them and send commands.
+
+export function OwnerAvatar({ p, size = 18 }: { p: Pick<OwnerProfile, 'avatar'>; size?: number }) {
+  return (
+    <span
+      className={'own-avatar own-avatar-' + p.avatar.color}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.58) }}
+      aria-hidden
+    >
+      {p.avatar.glyph}
+    </span>
+  )
+}
+
+const LEVEL_NOTES: Record<OwnerLevel, string> = {
+  full: '可以直接运行脚本、远程执行、删除事务目录里的文件，不再逐个问你；每一次都留记录，可以一键降级。',
+  delegate: '本来要问你的，先由 Owner 判断并写理由；你同时看到同一张卡，你先答就以你为准。',
+  edits: '改事务里的文件不问你，运行命令要问。',
+  ask: '每个需要权限的动作都问你。',
+}
+
+/** 新建 Owner: a center Tab, so the conversation on the right is not interrupted. */
+export function NewOwnerForm({ done }: { done: (id: string) => void }) {
+  const create = useOwnerProfiles((s) => s.create)
+  const [name, setName] = useState('')
+  const [glyph, setGlyph] = useState('')
+  const [color, setColor] = useState<(typeof OWNER_COLORS)[number]>('blue')
+  const [roles, setRoles] = useState<AgentRoleSummary[]>([])
+  const [role, setRole] = useState('')
+  const [duty, setDuty] = useState('')
+  const [level, setLevel] = useState<OwnerLevel>('full')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    void window.cclinkStudio.agent
+      .listRoles()
+      .then((list) => setRoles(list.filter((r) => !r.archived && r.isLatest)))
+      .catch(() => setRoles([]))
+  }, [])
+  const shownGlyph = glyph.trim() || name.trim().slice(0, 1) || '◉'
+  async function submit() {
+    if (!name.trim() || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      const chosen = roles.find((r) => r.roleId === role)
+      const p = await create({
+        name: name.trim(),
+        avatar: { glyph: shownGlyph, color },
+        roleRef: chosen ? { roleId: chosen.roleId, version: chosen.version } : null,
+        duty: duty.trim(),
+        level,
+      })
+      done(p.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="own-detail own-home own-home-embedded">
+      <main className="own-home-main own-people-form">
+        <h1>新建 Owner</h1>
+        <p className="own-lead">
+          Owner 像员工一样长期负责事务：可以同时负责多件事，记得你的要求，只在需要你决定时找你。
+          设了固定角色，它就是“员工”。
+        </p>
+        <label>
+          名字
+          <input
+            autoFocus
+            aria-label="Owner 名字"
+            value={name}
+            maxLength={40}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="例如：研究员"
+          />
+        </label>
+        <div className="own-people-row">
+          <span>头像</span>
+          <OwnerAvatar p={{ avatar: { glyph: shownGlyph, color } }} size={28} />
+          <input
+            aria-label="头像文字"
+            className="own-people-glyph"
+            value={glyph}
+            maxLength={2}
+            onChange={(e) => setGlyph(e.target.value)}
+            placeholder={name.trim().slice(0, 1) || '字'}
+          />
+          {OWNER_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={'颜色 ' + c}
+              aria-pressed={color === c}
+              className={'own-avatar own-avatar-' + c + (color === c ? ' chosen' : '')}
+              onClick={() => setColor(c)}
+            />
+          ))}
+        </div>
+        <label>
+          固定角色（可选，设了就是“员工”）
+          <select aria-label="固定角色" value={role} onChange={(e) => setRole(e.target.value)}>
+            <option value="">不设角色</option>
+            {roles.map((r) => (
+              <option key={r.roleId} value={r.roleId}>
+                {r.label} · v{r.version}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          一句话职责
+          <input
+            aria-label="一句话职责"
+            value={duty}
+            maxLength={300}
+            onChange={(e) => setDuty(e.target.value)}
+            placeholder="例如：调研开源芯片，交付带出处的简报"
+          />
+        </label>
+        <fieldset className="own-people-levels">
+          <legend>
+            权限级别 · 只有你能改 <span className="own-tag">第二刀启用</span>
+          </legend>
+          {OWNER_LEVELS.map((l) => (
+            <label key={l} className={level === l ? 'chosen' : ''}>
+              <input
+                type="radio"
+                name="owner-level"
+                checked={level === l}
+                onChange={() => setLevel(l)}
+              />
+              <b>
+                {OWNER_LEVEL_LABELS[l]}
+                {l === 'full' ? ' · 默认' : ''}
+              </b>
+              <small>{LEVEL_NOTES[l]}</small>
+            </label>
+          ))}
+          <small className="own-people-floor">
+            级别先保存下来，第二刀才生效；在此之前，Owner 的会话仍按现有权限规则运行。
+            任何级别都会停下来问你：付款、验证码 / 扫码 /
+            签名、账号与权限变更、没在约定里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
+          </small>
+        </fieldset>
+        {error && <p role="alert">{error}</p>}
+        <div className="own-people-actions">
+          <button className="own-primary" disabled={!name.trim() || saving} onClick={submit}>
+            {saving ? '正在创建…' : '创建并打开看板'}
+          </button>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+type BoardTab = 'now' | 'audit' | 'memory' | 'description'
+
+/**
+ * An Owner's board: overview above (what waits for you, its affairs, recent deliveries), the
+ * execution side below in tabs. Affair facts are read from the affairs; nothing is copied here.
+ */
+export function OwnerBoard({ ownerId }: { ownerId: string }) {
+  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const profiles = useOwnerProfiles((s) => s.items)
+  const loaded = useOwnerProfiles((s) => s.loaded)
+  const setStatus = useOwnerProfiles((s) => s.setStatus)
+  const p = profiles.find((x) => x.id === ownerId)
+  const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === ownerId)
+  const [tab, setTab] = useState<BoardTab>('now')
+  const [description, setDescription] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (tab !== 'description' || !p) return
+    void window.cclinkStudio.ownerProfiles
+      .description(p.id)
+      .then(setDescription)
+      .catch((e) => setDescription('读取失败：' + String(e)))
+  }, [tab, p])
+  if (!p) return <p className="own-tab-empty">{loaded ? '这个 Owner 已不存在。' : '读取中…'}</p>
+  const waiting = affairs.filter((a) => waitsForMe(a, active.has(a.id)))
+  const open = affairs.filter((a) => groupOf(a, active.has(a.id)) !== 'done')
+  const delivered = affairs.filter((a) => groupOf(a, active.has(a.id)) === 'done').slice(0, 5)
+  const role = p.roleRef ? '角色 · v' + p.roleRef.version : null
+  return (
+    <div className="own-detail own-people-board" data-owner-board={p.id}>
+      <div className="own-people-top">
+        <header className="own-people-head">
+          <OwnerAvatar p={p} size={40} />
+          <div>
+            <h1>
+              {p.name}
+              {p.status === 'disabled' && <span className="own-tag">已停用</span>}
+            </h1>
+            <div className="own-people-meta">
+              {role && <span className="own-tag own-tag-role">员工 · {role}</span>}
+              <span className="own-tag" title="第二刀启用">
+                {OWNER_LEVEL_LABELS[p.level]}
+              </span>
+              <span>{p.duty || '还没写职责'}</span>
+            </div>
+          </div>
+          <div className="own-flex" />
+          <button className="own-primary" onClick={() => newAffairFor(p.id)}>
+            交给它一件新事
+          </button>
+          <button
+            onClick={() =>
+              void setStatus(p.id, p.status === 'active' ? 'disabled' : 'active').catch((e) =>
+                setError(String(e)),
+              )
+            }
+          >
+            {p.status === 'active' ? '停用' : '恢复'}
+          </button>
+        </header>
+        {error && <p role="alert">{error}</p>}
+        <section className="own-people-sec" aria-label="等你处理">
+          <h2>等你处理 · {waiting.length}</h2>
+          {waiting.length ? (
+            waiting.map((a) => (
+              <button
+                key={a.id}
+                className="own-people-row-btn"
+                onClick={() => openOwnerAffair(a.id)}
+              >
+                <span className="own-tree-dot wait" aria-hidden />
+                {affairTitle(a)} · {next(a, active.has(a.id))[0]} ›
+              </button>
+            ))
+          ) : (
+            <small className="own-side-note">现在没有要你处理的事。</small>
+          )}
+        </section>
+        <section className="own-people-sec" aria-label="名下事务">
+          <h2>名下事务 · {open.length}</h2>
+          {open.length ? (
+            open.map((a) => (
+              <button
+                key={a.id}
+                className="own-people-row-btn"
+                onClick={() => openOwnerAffair(a.id)}
+              >
+                <span className="own-people-kind">◈</span>
+                {affairTitle(a)}
+                <small>{next(a, active.has(a.id))[0]}</small>
+              </button>
+            ))
+          ) : (
+            <small className="own-side-note">还没有进行中的事务。</small>
+          )}
+        </section>
+        <section className="own-people-sec" aria-label="最近交付">
+          <h2>最近交付</h2>
+          {delivered.length ? (
+            delivered.map((a) => (
+              <button
+                key={a.id}
+                className="own-people-row-btn"
+                onClick={() => openOwnerAffair(a.id)}
+              >
+                ✓ {affairTitle(a)}
+                <small>{a.directory?.reportFile ?? ''}</small>
+              </button>
+            ))
+          ) : (
+            <small className="own-side-note">还没有交付。</small>
+          )}
+        </section>
+      </div>
+      <div className="own-people-bottom">
+        <div className="own-people-tabs" role="tablist" aria-label="执行状态">
+          {(
+            [
+              ['now', '此刻'],
+              ['audit', '代批与放行'],
+              ['memory', '记忆'],
+              ['description', '描述'],
+            ] as Array<[BoardTab, string]>
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={tab === k}
+              className={tab === k ? 'active' : ''}
+              onClick={() => setTab(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="own-people-pane">
+          {tab === 'now' &&
+            (affairs.some((a) => active.has(a.id)) ? (
+              affairs
+                .filter((a) => active.has(a.id))
+                .map((a) => (
+                  <div key={a.id}>
+                    ● {affairTitle(a)} · {next(a, true)[0]}
+                  </div>
+                ))
+            ) : (
+              <small className="own-side-note">此刻没有在推进的事务。</small>
+            ))}
+          {tab === 'audit' && (
+            <small className="own-side-note">
+              代批和自动放行记录在第二刀启用权限级别后出现在这里。
+            </small>
+          )}
+          {tab === 'memory' && (
+            <small className="own-side-note">
+              记忆在第一刀 P4 加入：你确认过的规则会列在这里。
+            </small>
+          )}
+          {tab === 'description' && (
+            <>
+              <div className="own-people-desc-bar">
+                <small>描述.md 由你维护，可以直接在访达里改；Owner 只能提议修改。</small>
+                <button
+                  onClick={() =>
+                    void window.cclinkStudio.ownerProfiles
+                      .reveal(p.id)
+                      .catch((e) => setError(String(e)))
+                  }
+                >
+                  在访达中显示
+                </button>
+              </div>
+              <pre className="own-people-desc">{description ?? '读取中…'}</pre>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Closes the new-Owner Tab and opens the created Owner's board. */
+export function finishNewOwner(tabId: string, ownerId: string): void {
+  openOwnerBoard(ownerId)
+  useTabStore.getState().closeTab(tabId)
+}

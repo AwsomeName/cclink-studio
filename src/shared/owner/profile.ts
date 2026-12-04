@@ -1,0 +1,70 @@
+import { z } from 'zod'
+
+/**
+ * Owner profiles (ADR 0038). An Owner is a long-lived responsible party: created at any time, any
+ * number of them, no built-in default. A fixed role makes it an "employee"; the role itself stays
+ * in the role registry and is only referenced by version here.
+ */
+/**
+ * A role reference (same shape as AgentRoleRef). Defined here rather than imported from the agent
+ * IPC schema because that module pulls in Node path helpers, which the sandboxed preload cannot load.
+ */
+const roleRef = z
+  .object({
+    roleId: z.string().trim().min(1).max(256),
+    version: z.number().int().positive().max(1_000_000),
+  })
+  .strict()
+export const OWNER_LEVELS = ['full', 'delegate', 'edits', 'ask'] as const
+export const ownerLevel = z.enum(OWNER_LEVELS)
+export type OwnerLevel = z.infer<typeof ownerLevel>
+/** ADR 0041 levels. Slice 1 stores and shows them; they take effect in slice 2. */
+export const OWNER_LEVEL_LABELS: Record<OwnerLevel, string> = {
+  full: '完全访问',
+  delegate: 'Owner 代批',
+  edits: '自动接受编辑',
+  ask: '逐项确认',
+}
+export const OWNER_COLORS = ['blue', 'amber', 'green', 'purple', 'gray'] as const
+export const ownerAvatar = z.object({
+  glyph: z.string().trim().min(1).max(2),
+  color: z.enum(OWNER_COLORS),
+})
+const name = z
+  .string()
+  .trim()
+  .min(1, '请填写名字')
+  .max(40)
+  .refine((v) => !/[/\\:*?"<>|\0]/.test(v) && v !== '.' && v !== '..', '名字不能包含路径字符')
+export const ownerProfileInput = z.object({
+  name,
+  avatar: ownerAvatar,
+  roleRef: roleRef.nullable(),
+  duty: z.string().trim().max(300),
+  level: ownerLevel,
+})
+export type OwnerProfileInput = z.infer<typeof ownerProfileInput>
+export const ownerProfile = ownerProfileInput.extend({
+  id: z.string().uuid(),
+  status: z.enum(['active', 'disabled']),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  /** Folder name under 我的空间/Owner holding 描述.md (and later 记忆.md). */
+  folder: z.string().min(1).max(80),
+})
+export type OwnerProfile = z.infer<typeof ownerProfile>
+export const ownerProfileList = z.object({
+  items: z.array(ownerProfile).max(200),
+  /** Present when the profiles file exists but cannot be read; nothing is overwritten then. */
+  error: z.string().optional(),
+})
+export type OwnerProfileList = z.infer<typeof ownerProfileList>
+
+/** The "总台" conversation of an Owner: talk to it directly, not about one affair. */
+export const ownerDeskConversation = (ownerId: string) => 'owner-desk-' + ownerId
+
+/**
+ * Owner conversations (总台, an affair's coordination and execution sessions) are global and are
+ * listed in the left "会话与 Owner" tree, so the Agent panel shows them in any workspace.
+ */
+export const isOwnerConversationId = (id: string | null | undefined) => !!id?.startsWith('owner-')

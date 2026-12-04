@@ -12,6 +12,8 @@ import {
   type GroupKey,
 } from './owner-status'
 import { OwnerSettings } from './owner-settings'
+import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
+import { openOwnerHome } from './owner-workbench'
 
 export type HomeView =
   | { kind: 'list'; filter: GroupKey | 'all' }
@@ -96,9 +98,18 @@ function Compose({
   const creating = useRef(false)
   const prefs = useOwnerPrefs((s) => s.prefs)
   const location = prefs?.saveLocation
+  const owners = activeOwners(useOwnerProfiles((s) => s.items))
+  const preselect = useOwnerProfiles((s) => s.preselect)
+  const [ownerId, setOwnerId] = useState<string>(preselect ?? '')
+  useEffect(() => {
+    // Only an affair started from an Owner preselects it; otherwise you choose (ADR 0038).
+    if (!preselect) return
+    setOwnerId(preselect)
+    useOwnerProfiles.getState().setPreselect(null)
+  }, [preselect])
   async function start() {
     const t = text.trim()
-    if (!t || creating.current) return
+    if (!t || !ownerId || creating.current) return
     creating.current = true
     setSaving(true)
     setError('')
@@ -119,6 +130,7 @@ function Compose({
             method: null,
             result: null,
             research: freshResearch(),
+            ownerId,
           },
           0,
         ),
@@ -161,10 +173,40 @@ function Compose({
             更改
           </button>
           <span className="own-flex" />
-          <button className="own-primary" disabled={!text.trim() || saving} onClick={start}>
-            {saving ? '正在建档…' : '交给 Owner'}
+          <select
+            aria-label="主负责 Owner"
+            value={ownerId}
+            onChange={(e) =>
+              e.target.value === '__new' ? openOwnerHome('new-owner') : setOwnerId(e.target.value)
+            }
+          >
+            <option value="">选择主负责 Owner…</option>
+            {owners.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+            <option value="__new">＋ 新建 Owner</option>
+          </select>
+          <button
+            className="own-primary"
+            disabled={!text.trim() || !ownerId || saving}
+            onClick={start}
+          >
+            {saving
+              ? '正在建档…'
+              : '交给' + (owners.find((p) => p.id === ownerId)?.name ?? ' Owner')}
           </button>
         </div>
+        {!owners.length && (
+          <p className="own-side-note">
+            还没有 Owner。每件事务都要有一个主负责 Owner，
+            <button className="own-link" onClick={() => openOwnerHome('new-owner')}>
+              先新建一个
+            </button>
+            。
+          </p>
+        )}
         {location?.error && (
           <p role="alert">
             保存位置不可用：{location.error}{' '}

@@ -8,6 +8,9 @@ import {
   useFixedSpacesStore,
 } from '../workspace-open/fixed-spaces-store'
 import { useOwners } from './owner-store'
+import { useOwnerProfiles } from './owner-profiles-store'
+import { ownerDeskConversation } from '@shared/owner/profile'
+import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { OWNER_FOCUS_COMPOSER, useOwnerShared } from './owner-view-store'
 import type { Affair } from './affair'
 import type { OwnerSessionMode } from './owner-agent'
@@ -16,7 +19,7 @@ import type { OwnerSessionMode } from './owner-agent'
 // the affair tree in Studio's sidebar, one workbench Tab per affair, and the affair's
 // conversations in Studio's Agent panel. Owner's affairs are kept under My Space.
 
-export type OwnerHomeView = 'list' | 'new' | 'settings'
+export type OwnerHomeView = 'list' | 'new' | 'settings' | 'new-owner'
 
 /** Short title for Tabs and labels: the first clause of a title copied from the goal. */
 export function affairTitle(a: Pick<Affair, 'title' | 'goal'>): string {
@@ -46,7 +49,8 @@ export async function openOwner(): Promise<void> {
     // My Space may still need its first-use setup; its wizard is showing then.
     if (!isPersonalSpaceActive()) return
   }
-  useUIStore.getState().showPanel('owner')
+  // Owners and their affairs live in the left "会话与 Owner" tree (2026-12-04).
+  useUIStore.getState().showPanel('sessions')
   if (!useTabStore.getState().tabs.some((tab) => tab.type === 'owner'))
     openOwnerHome(useOwners.getState().items.length ? 'list' : 'new')
 }
@@ -54,7 +58,14 @@ export async function openOwner(): Promise<void> {
 export function openOwnerHome(view: OwnerHomeView): void {
   useTabStore.getState().openTab({
     type: 'owner',
-    title: view === 'settings' ? 'Owner 设置' : view === 'new' ? '新建事务' : '我的事务',
+    title:
+      view === 'settings'
+        ? 'Owner 设置'
+        : view === 'new'
+          ? '新建事务'
+          : view === 'new-owner'
+            ? '新建 Owner'
+            : '我的事务',
     icon: '◈',
     ownerAffair: { home: view },
   })
@@ -108,4 +119,43 @@ export function focusOwnerComposer(affairId: string): void {
   requestAnimationFrame(() =>
     window.dispatchEvent(new CustomEvent(OWNER_FOCUS_COMPOSER, { detail: affairId })),
   )
+}
+
+/** Opens an Owner's board (ADR 0038): its affairs, what waits for you, and its description. */
+export function openOwnerBoard(ownerId: string): void {
+  const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
+  useTabStore.getState().openTab({
+    type: 'owner',
+    title: p ? p.name : 'Owner',
+    icon: '◉',
+    ownerAffair: { ownerId },
+  })
+}
+
+/** Starts the new-affair form with this Owner preselected. */
+export function newAffairFor(ownerId: string | null): void {
+  useOwnerProfiles.getState().setPreselect(ownerId)
+  openOwnerHome('new')
+}
+
+/**
+ * Shows an Owner's 总台 conversation: talking to the Owner directly, not about one affair. It is a
+ * global conversation created on first use; slice 1 P4 adds the Owner's identity and memory.
+ */
+export function openOwnerDesk(ownerId: string): void {
+  const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
+  const agent = useAgentStore.getState()
+  const id = ownerDeskConversation(ownerId)
+  if (!agent.conversations[id]) {
+    agent.createConversation({
+      id,
+      activate: false,
+      runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
+    })
+    agent.renameConversation(id, (p?.name ?? 'Owner') + ' · 总台')
+  }
+  useAgentStore.getState().switchConversation(id)
+  const ui = useUIStore.getState()
+  ui.setAgentContentMode('chat')
+  if (ui.agentPanelMode === 'hidden') ui.setAgentPanelMode('right', 'user')
 }

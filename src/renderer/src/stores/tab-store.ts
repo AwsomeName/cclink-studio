@@ -482,11 +482,16 @@ export const useTabStore = create<TabState>((set, get) => ({
               activeTabId: existing.id,
             }
         }
-        // One Tab per Owner affair, and one Owner home Tab whose view follows the latest request.
+        // One Tab per Owner affair, one per Owner board, and one Owner home Tab whose view follows
+        // the latest request.
         if (type === 'owner') {
           const affairId = ownerAffair?.affairId
+          const ownerId = ownerAffair?.ownerId
           const existing = state.tabs.find(
-            (tab) => tab.type === 'owner' && tab.ownerAffair?.affairId === affairId,
+            (tab) =>
+              tab.type === 'owner' &&
+              tab.ownerAffair?.affairId === affairId &&
+              tab.ownerAffair?.ownerId === ownerId,
           )
           if (existing)
             return {

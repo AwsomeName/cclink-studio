@@ -69,7 +69,7 @@ async function launch() {
   page.setDefaultTimeout(15000)
   await page.waitForSelector('.main-window')
   if (!(await page.locator('.session-sidebar-row').first().isVisible())) {
-    await page.getByRole('button', { name: '会话', exact: true }).click()
+    await page.getByRole('button', { name: '会话与 Owner', exact: true }).click()
   }
   await page.locator('.session-sidebar-row').first().waitFor()
   return { app, page }

@@ -1,0 +1,57 @@
+import { create } from 'zustand'
+import type { OwnerProfile, OwnerProfileInput } from '@shared/owner/profile'
+
+/**
+ * Renderer projection of Owner profiles (ADR 0038). The main process's OwnerProfileService is the
+ * only writer; this store only mirrors what it returns.
+ */
+type State = {
+  items: OwnerProfile[]
+  loaded: boolean
+  error: string
+  /** Owner to preselect in the next "new affair" form (set when starting from an Owner). */
+  preselect: string | null
+  load: () => Promise<void>
+  create: (input: OwnerProfileInput) => Promise<OwnerProfile>
+  update: (id: string, input: OwnerProfileInput) => Promise<OwnerProfile>
+  setStatus: (id: string, status: OwnerProfile['status']) => Promise<OwnerProfile>
+  setPreselect: (id: string | null) => void
+}
+
+const put = (items: OwnerProfile[], p: OwnerProfile) =>
+  items.some((x) => x.id === p.id) ? items.map((x) => (x.id === p.id ? p : x)) : [...items, p]
+
+export const useOwnerProfiles = create<State>((set, get) => ({
+  items: [],
+  loaded: false,
+  error: '',
+  preselect: null,
+  load: async () => {
+    try {
+      const { items, error } = await window.cclinkStudio.ownerProfiles.list()
+      set({ items, error: error ?? '', loaded: true })
+    } catch (e) {
+      set({ error: 'Owner 档案读取失败：' + String(e), loaded: true })
+    }
+  },
+  create: async (input) => {
+    const p = await window.cclinkStudio.ownerProfiles.create(input)
+    set({ items: put(get().items, p) })
+    return p
+  },
+  update: async (id, input) => {
+    const p = await window.cclinkStudio.ownerProfiles.update(id, input)
+    set({ items: put(get().items, p) })
+    return p
+  },
+  setStatus: async (id, status) => {
+    const p = await window.cclinkStudio.ownerProfiles.setStatus(id, status)
+    set({ items: put(get().items, p) })
+    return p
+  },
+  setPreselect: (preselect) => set({ preselect }),
+}))
+
+export const activeOwners = (items: OwnerProfile[]) => items.filter((p) => p.status === 'active')
+export const ownerById = (items: OwnerProfile[], id: string | null | undefined) =>
+  id ? items.find((p) => p.id === id) : undefined

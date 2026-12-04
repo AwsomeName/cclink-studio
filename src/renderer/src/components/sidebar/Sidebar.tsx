@@ -63,7 +63,7 @@ import {
 import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledTasksSidebar'
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
-import { OwnerTreeSidebar } from '../../features/owner/owner-tree'
+import { OwnerTreeSection } from '../../features/owner/owner-tree'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
@@ -119,7 +119,7 @@ function getSidebarTitle(
     case 'article-publishing':
       return '文章发布'
     case 'sessions':
-      return '会话'
+      return '会话与 Owner'
     case 'agent-roles':
       return '角色'
     case 'scheduled-tasks':
@@ -250,12 +250,6 @@ export function Sidebar(): React.ReactElement {
             </div>
           </section>
         )}
-      </div>
-    )
-  if (activePanel === 'owner')
-    return (
-      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
-        <OwnerTreeSidebar />
       </div>
     )
   if (activePanel === 'longterm')
@@ -469,6 +463,7 @@ function ProjectSidebarContent({
           />
         </nav>
       )}
+      {activePanel === 'sessions' && <OwnerTreeSection />}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>
   )

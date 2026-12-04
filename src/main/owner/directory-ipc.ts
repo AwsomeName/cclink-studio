@@ -32,6 +32,9 @@ export function registerOwnerDirectories(
     service.upgrade(id, revision),
   )
   registerTrustedIpcContract(ownerDirectoryIpc.retry, guard, (_e, id) => service.retry(id))
+  registerTrustedIpcContract(ownerDirectoryIpc.assign, guard, (_e, id, ownerId, revision) =>
+    service.assign(id, ownerId, revision),
+  )
   registerTrustedIpcContract(ownerDirectoryIpc.preview, guard, (_e, id, name) =>
     service.preview(id, name),
   )

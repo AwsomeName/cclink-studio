@@ -4,6 +4,7 @@ import { ownerResearchIpc } from '../../shared/ipc/owner-research'
 import { ownerSourceIpc } from '../../shared/ipc/owner-source'
 import { ownerWebIpc } from '../../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
+import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
@@ -120,6 +121,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionName: 'ownerPreferencesIpc',
     definitions: ownerPreferencesIpc,
     handlerFiles: ['src/main/owner/directory-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'OwnerProfile',
+    definitionFile: 'src/shared/ipc/owner-profile.ts',
+    definitionName: 'ownerProfileIpc',
+    definitions: ownerProfileIpc,
+    handlerFiles: ['src/main/owner/owner-profile-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
