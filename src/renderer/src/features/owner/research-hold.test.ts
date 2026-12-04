@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { OWNER_HOLD_MS, dispatchNow, holding, research, withdrawStep } from './research-work'
+import { OWNER_HOLD_MS, dispatchNow, holding, research, withdrawStep } from './research-work-local'
 import { freshResearch } from './research-model'
 import type { Affair } from './affair'
 

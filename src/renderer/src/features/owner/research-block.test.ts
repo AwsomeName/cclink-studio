@@ -5,7 +5,7 @@ import {
   deliverPartial,
   proposeSources,
   research,
-} from './research-work'
+} from './research-work-local'
 import { freshResearch } from './research-model'
 import { next, type Affair } from './affair'
 import { groupOf } from './owner-status'

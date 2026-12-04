@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { grantSkip, research } from './research-work'
+import { grantSkip, research } from './research-work-local'
 import { folderKey, freshResearch, localSourceUrl } from './research-model'
 import type { Affair } from './affair'
 

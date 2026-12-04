@@ -6,7 +6,7 @@ import {
   pendingDirectives,
   withdrawProposal,
   withdrawStep,
-} from './research-work'
+} from './research-work-local'
 import { freshResearch } from './research-model'
 import { next, type Affair } from './affair'
 

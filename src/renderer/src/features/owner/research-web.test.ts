@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { research } from './research-work'
+import { research } from './research-work-local'
 import { freshResearch } from './research-model'
 import type { Affair } from './affair'
 
