@@ -10,22 +10,14 @@ import {
   affairTitle,
   newAffairFor,
   openOwnerAffair,
-  openOwnerBoard,
-  openOwnerDesk,
   openOwnerHome,
   parseOwnerConversation,
   showOwnerConversation,
 } from './owner-workbench'
 import { useOwnerShared } from './owner-view-store'
-import {
-  activeOwners,
-  pendingMemory,
-  useOwnerMemory,
-  useOwnerProfiles,
-} from './owner-profiles-store'
-import { OwnerAvatar } from './owner-people'
+import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { workerLabel } from './research-model'
-import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
+import type { OwnerProfile } from '@shared/owner/profile'
 import './owner.css'
 
 /** Status dot tone from the affair's group, like the 短工作 tree. */
@@ -80,6 +72,7 @@ function AffairRow({
   currentConversation,
   notify,
   action,
+  meta,
 }: {
   a: Affair
   depth: number
@@ -89,6 +82,8 @@ function AffairRow({
   currentConversation: string | null
   notify: (m: string) => void
   action?: React.ReactNode
+  /** Second line: the responsible employee and the agreed scope. */
+  meta?: string
 }) {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const running = active.has(a.id)
@@ -126,6 +121,7 @@ function AffairRow({
         style={{ paddingLeft: 30 + depth * 12 }}
       >
         {state}
+        {meta ? ' · ' + meta : ''}
       </small>
       {expanded && (
         <div style={{ paddingLeft: depth * 12 }}>
@@ -194,26 +190,51 @@ function Claim({
   )
 }
 
+type HandoffGroup = 'wait' | 'active' | 'assign' | 'stopped' | 'done' | 'archived'
+const HANDOFF_GROUPS: Array<{ key: HandoffGroup; label: string; hint?: string; folded?: boolean }> =
+  [
+    { key: 'wait', label: '等你处理', hint: '卡住了' },
+    { key: 'active', label: '进行中' },
+    { key: 'assign', label: '待指派', hint: '还没有负责人' },
+    { key: 'stopped', label: '暂停 / 负责人已停用' },
+    { key: 'done', label: '已交付', folded: true },
+    { key: 'archived', label: '已归档（旧版）', folded: true },
+  ]
+
+/** Which 交办 group an affair belongs to. */
+export function handoffGroup(
+  a: Affair,
+  running: boolean,
+  owner: OwnerProfile | undefined,
+): HandoffGroup {
+  const legacy = legacyState(a, running)
+  if (legacy) return legacy
+  if (a.paused || owner?.status === 'disabled') return 'stopped'
+  if (waitsForMe(a, running)) return 'wait'
+  return groupOf(a, running) === 'done' ? 'done' : 'active'
+}
+
+/** What the confirmed agreement lets the employee touch: local folders and repositories. */
+export function affairScope(a: Affair): string[] {
+  const plan = a.research?.plan
+  if (!plan) return []
+  return [...(plan.folders ?? []).map((f) => f.label), ...plan.repos]
+}
+
 /**
- * The Owner half of the left "会话与 Owner" tree (2026-12-04: the conversation list lives only on
- * the left). Each Owner shows its 总台 and its affairs; each affair shows its conversations and
- * documents. Affairs from before long-lived Owners wait to be assigned or are archived.
+ * 交办 (docs/design/owner-im-2026-12-04 §9): only things an AI employee is responsible for, plus
+ * legacy affairs waiting to be assigned. Grouped by what they need, each row naming its employee
+ * and its agreed scope. Expanding a row shows its conversations and documents.
  */
 export function OwnerTreeSection() {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const items = useOwners((s) => s.items)
   const error = useOwners((s) => s.error)
   const profiles = useOwnerProfiles((s) => s.items)
-  const profileError = useOwnerProfiles((s) => s.error)
   const loadProfiles = useOwnerProfiles((s) => s.load)
   const currentConversation = useAgentStore((s) => s.activeConversationId)
-  const memory = useOwnerMemory((s) => s.entries)
-  useEffect(() => {
-    for (const p of profiles) void useOwnerMemory.getState().load(p.id)
-  }, [profiles])
-  const [openOwners, setOpenOwners] = useState<Record<string, boolean>>({})
   const [openAffairs, setOpenAffairs] = useState<Record<string, boolean>>({})
-  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [notice, setNotice] = useState('')
   useEffect(() => {
     void loadProfiles()
@@ -225,31 +246,23 @@ export function OwnerTreeSection() {
   const currentAffair =
     current?.affairId ?? parseOwnerConversation(currentConversation)?.affairId ?? null
   const usable = activeOwners(profiles)
-  const assign = items.filter((a) => legacyState(a, active.has(a.id)) === 'assign')
-  const archived = items.filter((a) => legacyState(a, active.has(a.id)) === 'archived')
   const toggleAffair = (id: string) => setOpenAffairs((v) => ({ ...v, [id]: !v[id] }))
-  const ordered = [...profiles].sort(
-    (x, y) =>
-      Number(x.status === 'disabled') - Number(y.status === 'disabled') ||
-      x.createdAt - y.createdAt,
-  )
+  const grouped = new Map<HandoffGroup, Affair[]>()
+  for (const a of [...items].sort((x, y) => y.updated - x.updated)) {
+    const owner = profiles.find((p) => p.id === a.ownerId)
+    const key = handoffGroup(a, active.has(a.id), owner)
+    grouped.set(key, [...(grouped.get(key) ?? []), a])
+  }
   return (
-    <div className="owner-dialog own-exec-tree" aria-label="Owner">
+    <div className="owner-dialog own-exec-tree" aria-label="交办">
       <div className="own-tree-group-head">
-        <span>OWNER</span>
-        <button
-          title="新建 Owner"
-          aria-label="新建 Owner"
-          onClick={() => openOwnerHome('new-owner')}
-        >
-          ＋◉
-        </button>
-        <button title="新建事务" aria-label="新建事务" onClick={() => newAffairFor(null)}>
-          ＋▤
+        <span>交给员工的事</span>
+        <button title="交办一件新事" aria-label="交办一件新事" onClick={() => newAffairFor(null)}>
+          ＋
         </button>
         <button
           title="刷新"
-          aria-label="刷新 Owner"
+          aria-label="刷新交办"
           onClick={() =>
             void Promise.all([loadDirectories(), loadProfiles()]).then(() => setNotice(''))
           }
@@ -257,9 +270,9 @@ export function OwnerTreeSection() {
           ↻
         </button>
       </div>
-      {(error || profileError) && (
+      {error && (
         <small className="own-side-note" role="alert">
-          {profileError || error}
+          {error}
         </small>
       )}
       {notice && (
@@ -267,137 +280,64 @@ export function OwnerTreeSection() {
           {notice}
         </small>
       )}
-      <div className="own-tree-list" role="tree" aria-label="Owner 与事务">
-        {!ordered.length && (
+      <div className="own-tree-list" role="tree" aria-label="交办">
+        {!items.length && (
           <small className="own-side-note">
-            还没有 Owner。
-            <button className="own-link" onClick={() => openOwnerHome('new-owner')}>
-              新建一个
+            还没有交给员工的事。
+            <button className="own-link" onClick={() => newAffairFor(null)}>
+              交办一件
             </button>
           </small>
         )}
-        {ordered.map((p) => {
-          const mine = items
-            .filter((a) => a.ownerId === p.id && groupOf(a, active.has(a.id)) !== 'done')
-            .sort((x, y) => y.updated - x.updated)
-          const waiting =
-            items.filter((a) => a.ownerId === p.id && waitsForMe(a, active.has(a.id))).length +
-            pendingMemory(memory[p.id]).length
-          const isOpen = openOwners[p.id] ?? true
+        {HANDOFF_GROUPS.map((g) => {
+          const list = grouped.get(g.key) ?? []
+          if (!list.length) return null
+          const open = openGroups[g.key] ?? !g.folded
           return (
-            <div key={p.id} role="treeitem" aria-expanded={isOpen} data-owner-profile={p.id}>
-              <div
-                className={
-                  'own-tree-row own-tree-owner' +
-                  (current?.ownerId === p.id ? ' current' : '') +
-                  (p.status === 'disabled' ? ' disabled' : '')
-                }
-                onClick={() => openOwnerBoard(p.id)}
-                title={p.duty || p.name}
+            <div key={g.key} role="group" aria-label={g.label} data-handoff-group={g.key}>
+              <button
+                className="own-tree-group-head sub own-tree-archive-toggle"
+                aria-expanded={open}
+                onClick={() => setOpenGroups((v) => ({ ...v, [g.key]: !open }))}
               >
-                <button
-                  className="own-tree-twisty"
-                  aria-label={isOpen ? '折叠' : '展开'}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setOpenOwners((v) => ({ ...v, [p.id]: !isOpen }))
-                  }}
-                >
-                  {isOpen ? '▾' : '▸'}
-                </button>
-                <OwnerAvatar p={p} />
-                <span className="own-tree-name">{p.name}</span>
-                {p.roleRef && <span className="own-tag own-tag-role">员工</span>}
-                {p.status === 'disabled' ? (
-                  <small className="own-tree-badge">已停用</small>
-                ) : waiting ? (
-                  <small className="own-tree-badge wait">{waiting} 等你</small>
-                ) : null}
-              </div>
-              {isOpen && (
-                <div role="group">
-                  <div
-                    role="treeitem"
-                    className={
-                      'own-tree-row own-tree-session' +
-                      (currentConversation === ownerDeskConversation(p.id) ? ' current' : '')
-                    }
-                    style={{ paddingLeft: 18 }}
-                    onClick={() => openOwnerDesk(p.id)}
-                    data-owner-desk={p.id}
-                  >
-                    <span className="own-tree-session-icon" aria-hidden>
-                      ☰
-                    </span>
-                    <span className="own-tree-name">总台</span>
-                  </div>
-                  {mine.map((a) => (
+                <span>
+                  {open ? '▾' : '▸'} {g.label} · {list.length}
+                </span>
+                {g.hint && <small className="own-handoff-hint">{g.hint}</small>}
+              </button>
+              {open &&
+                list.map((a) => {
+                  const owner = profiles.find((p) => p.id === a.ownerId)
+                  const scope = affairScope(a)
+                  return (
                     <AffairRow
                       key={a.id}
                       a={a}
-                      depth={1}
+                      depth={0}
                       expanded={!!openAffairs[a.id]}
                       toggle={() => toggleAffair(a.id)}
                       currentAffair={currentAffair}
                       currentConversation={currentConversation}
                       notify={setNotice}
+                      meta={
+                        (owner ? owner.name : '待指派') +
+                        ' · ' +
+                        (scope.length ? '涉及 ' + scope.join('、') : '未涉及项目')
+                      }
+                      action={
+                        g.key === 'assign' || g.key === 'archived' ? (
+                          <Claim a={a} owners={usable} notify={setNotice} />
+                        ) : undefined
+                      }
                     />
-                  ))}
-                </div>
-              )}
+                  )
+                })}
             </div>
           )
         })}
-        {!!assign.length && (
-          <>
-            <div className="own-tree-group-head sub">
-              <span>待指派 · {assign.length}</span>
-            </div>
-            {assign.map((a) => (
-              <AffairRow
-                key={a.id}
-                a={a}
-                depth={0}
-                expanded={!!openAffairs[a.id]}
-                toggle={() => toggleAffair(a.id)}
-                currentAffair={currentAffair}
-                currentConversation={currentConversation}
-                notify={setNotice}
-                action={<Claim a={a} owners={usable} notify={setNotice} />}
-              />
-            ))}
-          </>
-        )}
-        {!!archived.length && (
-          <>
-            <button
-              className="own-tree-group-head sub own-tree-archive-toggle"
-              aria-expanded={archiveOpen}
-              onClick={() => setArchiveOpen((v) => !v)}
-            >
-              <span>
-                {archiveOpen ? '▾' : '▸'} 已归档 · {archived.length}
-              </span>
-            </button>
-            {archiveOpen &&
-              archived.map((a) => (
-                <AffairRow
-                  key={a.id}
-                  a={a}
-                  depth={0}
-                  expanded={!!openAffairs[a.id]}
-                  toggle={() => toggleAffair(a.id)}
-                  currentAffair={currentAffair}
-                  currentConversation={currentConversation}
-                  notify={setNotice}
-                  action={<Claim a={a} owners={usable} notify={setNotice} />}
-                />
-              ))}
-          </>
-        )}
       </div>
       <div className="own-tree-foot">
-        <button onClick={() => openOwnerHome('settings')}>⚙ Owner 设置</button>
+        <button onClick={() => openOwnerHome('settings')}>⚙ 员工设置</button>
       </div>
     </div>
   )

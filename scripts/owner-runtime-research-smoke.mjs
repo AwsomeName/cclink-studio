@@ -49,10 +49,10 @@ try {
         })
       ).id,
   )
-  await page.getByRole('button', { name: '会话与 Owner', exact: true }).click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
   const tree = page.locator('.own-exec-tree')
-  await tree.getByRole('button', { name: '刷新 Owner' }).click()
-  await tree.getByRole('button', { name: '新建事务' }).click()
+  await tree.getByRole('button', { name: '刷新交办' }).click()
+  await tree.getByRole('button', { name: '交办一件新事' }).click()
   await page
     .getByLabel('交办一件新事务')
     .fill(

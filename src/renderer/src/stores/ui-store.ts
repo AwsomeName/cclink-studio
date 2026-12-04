@@ -142,6 +142,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'company-workspace',
   'company-accounts',
   'sessions',
+  'handoffs',
   'agent-roles',
   'browser',
   'files',

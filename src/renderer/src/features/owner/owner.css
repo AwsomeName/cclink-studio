@@ -2351,3 +2351,98 @@
   color: var(--text-secondary);
   margin-left: auto;
 }
+
+/* 通讯录（docs/design/owner-im-2026-12-04）：只放人；红点只给卡住等你的事。 */
+.own-contact-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0 4px 4px;
+}
+.own-contact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  min-width: 0;
+}
+.own-contact:hover {
+  background: var(--bg-hover);
+}
+.own-contact.current {
+  background: var(--bg-active, var(--bg-hover));
+}
+.own-contact.disabled {
+  opacity: 0.6;
+}
+.own-contact-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.own-contact-name {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.own-contact-preview {
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.own-contact-preview.urgent {
+  color: var(--status-error, #f48771);
+}
+.own-contact-red {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--status-error, #e5534b);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  flex: none;
+}
+.own-contact-gray {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted, #6b6b6b);
+  flex: none;
+}
+.owner-dialog .own-contact-board {
+  display: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 1px 4px;
+  flex: none;
+}
+.own-contact:hover .own-contact-board,
+.own-contact:focus-within .own-contact-board {
+  display: inline-block;
+}
+.owner-dialog .own-contact-board:hover {
+  color: var(--text-primary);
+}
+.own-contacts-temp-head {
+  padding: 8px 14px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+.own-handoff-hint {
+  color: var(--text-muted, var(--text-secondary));
+  font-size: 10px;
+  font-weight: normal;
+}
+.activity-bar-badge.activity-bar-badge-urgent {
+  background: var(--status-error, #e5534b);
+}

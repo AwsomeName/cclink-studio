@@ -59,6 +59,7 @@ import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
+import { useEmployeeRedTotal } from '../../features/owner/owner-contacts'
 
 interface ActivityBarItem {
   id: ActivityPanel
@@ -73,7 +74,8 @@ const MAIN_ICON_GROUPS: Array<{ id: string; label: string; items: ActivityBarIte
     items: [
       { id: 'workspace-home', Icon: ActivityProjectsIcon, label: '项目首页' },
       { id: 'files', Icon: ActivityFilesIcon, label: '文件' },
-      { id: 'sessions', Icon: ActivitySessionsIcon, label: '会话与 Owner' },
+      { id: 'sessions', Icon: ActivitySessionsIcon, label: '通讯录' },
+      { id: 'handoffs', Icon: ActivityAffairsIcon, label: '交办' },
       { id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' },
       { id: 'terminal', Icon: ActivityTerminalIcon, label: 'Terminal', displayLabel: '终端' },
     ],
@@ -140,6 +142,7 @@ export function ActivityBar(): React.ReactElement {
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
+  const employeeRed = useEmployeeRedTotal()
   const [workCounts, setWorkCounts] = useState<Record<WorkTaskMode, WorkModeCount> | null>(null)
 
   // 每个做法未完成 / 等你确认的件数；任务文件经 Studio 变化时刷新。
@@ -338,6 +341,15 @@ export function ActivityBar(): React.ReactElement {
               ›
             </span>
           )}
+          {id === 'sessions' && employeeRed > 0 && (
+            <span
+              className="activity-bar-badge activity-bar-badge-urgent"
+              role="status"
+              aria-label={`${employeeRed} 件事卡住，等你处理`}
+            >
+              {employeeRed > 99 ? '99+' : employeeRed}
+            </span>
+          )}
           {id === 'scheduled-tasks' && scheduledRunCount > 0 && (
             <span
               className="activity-bar-badge"
@@ -471,8 +483,9 @@ export function ActivityBar(): React.ReactElement {
         {renderGroup({
           id: 'common',
           label: '工作',
-          items: MAIN_ICON_GROUPS[0].items.filter(
-            (item) => item.id === 'files' || item.id === 'sessions',
+          // 通讯录 first, then 交办, then 文件 (docs/design/owner-im-2026-12-04).
+          items: (['sessions', 'handoffs', 'files'] as const).flatMap((id) =>
+            MAIN_ICON_GROUPS[0].items.filter((item) => item.id === id),
           ),
         })}
         {activeRef.kind === 'local' && (
@@ -532,7 +545,9 @@ export function ActivityBar(): React.ReactElement {
               (item) =>
                 !pinnedTools.includes(item.id) &&
                 !isTypeEntry(item.id) &&
-                !['workspace-home', 'files', 'sessions', 'agent-roles'].includes(item.id),
+                !['workspace-home', 'files', 'sessions', 'handoffs', 'agent-roles'].includes(
+                  item.id,
+                ),
             ),
           })}
         </details>

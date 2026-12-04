@@ -41,6 +41,12 @@ export function OwnerAvatar({ p, size = 18 }: { p: Pick<OwnerProfile, 'avatar'>;
   )
 }
 
+/**
+ * Permission levels take effect in slice 2 (ADR 0041). Until then they are not shown at all, so no
+ * one reads a visible safety control that does not yet act (docs/design/owner-im-2026-12-04 Q5).
+ */
+const LEVELS_VISIBLE = false
+
 const LEVEL_NOTES: Record<OwnerLevel, string> = {
   full: '可以直接运行脚本、远程执行、删除事务目录里的文件，不再逐个问你；每一次都留记录，可以一键降级。',
   delegate: '本来要问你的，先由 Owner 判断并写理由；你同时看到同一张卡，你先答就以你为准。',
@@ -149,31 +155,33 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
             placeholder="例如：调研开源芯片，交付带出处的简报"
           />
         </label>
-        <fieldset className="own-people-levels">
-          <legend>
-            权限级别 · 只有你能改 <span className="own-tag">第二刀启用</span>
-          </legend>
-          {OWNER_LEVELS.map((l) => (
-            <label key={l} className={level === l ? 'chosen' : ''}>
-              <input
-                type="radio"
-                name="owner-level"
-                checked={level === l}
-                onChange={() => setLevel(l)}
-              />
-              <b>
-                {OWNER_LEVEL_LABELS[l]}
-                {l === 'full' ? ' · 默认' : ''}
-              </b>
-              <small>{LEVEL_NOTES[l]}</small>
-            </label>
-          ))}
-          <small className="own-people-floor">
-            级别先保存下来，第二刀才生效；在此之前，Owner 的会话仍按现有权限规则运行。
-            任何级别都会停下来问你：付款、验证码 / 扫码 /
-            签名、账号与权限变更、没在约定里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
-          </small>
-        </fieldset>
+        {LEVELS_VISIBLE && (
+          <fieldset className="own-people-levels">
+            <legend>
+              权限级别 · 只有你能改 <span className="own-tag">第二刀启用</span>
+            </legend>
+            {OWNER_LEVELS.map((l) => (
+              <label key={l} className={level === l ? 'chosen' : ''}>
+                <input
+                  type="radio"
+                  name="owner-level"
+                  checked={level === l}
+                  onChange={() => setLevel(l)}
+                />
+                <b>
+                  {OWNER_LEVEL_LABELS[l]}
+                  {l === 'full' ? ' · 默认' : ''}
+                </b>
+                <small>{LEVEL_NOTES[l]}</small>
+              </label>
+            ))}
+            <small className="own-people-floor">
+              级别先保存下来，第二刀才生效；在此之前，Owner 的会话仍按现有权限规则运行。
+              任何级别都会停下来问你：付款、验证码 / 扫码 /
+              签名、账号与权限变更、没在约定里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
+            </small>
+          </fieldset>
+        )}
         {error && <p role="alert">{error}</p>}
         <div className="own-people-actions">
           <button className="own-primary" disabled={!name.trim() || saving} onClick={submit}>
@@ -230,9 +238,11 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             </h1>
             <div className="own-people-meta">
               {role && <span className="own-tag own-tag-role">员工 · {role}</span>}
-              <span className="own-tag" title="第二刀启用">
-                {OWNER_LEVEL_LABELS[p.level]}
-              </span>
+              {LEVELS_VISIBLE && (
+                <span className="own-tag" title="第二刀启用">
+                  {OWNER_LEVEL_LABELS[p.level]}
+                </span>
+              )}
               <span>{p.duty || '还没写职责'}</span>
             </div>
           </div>
@@ -312,7 +322,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           {(
             [
               ['now', '此刻'],
-              ['audit', '代批与放行'],
+              ...(LEVELS_VISIBLE ? ([['audit', '代批与放行']] as Array<[BoardTab, string]>) : []),
               ['memory', '记忆'],
               ['description', '描述'],
             ] as Array<[BoardTab, string]>
@@ -438,6 +448,7 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
             const target = others.find((p) => p.id === e.target.value)
             if (!target) return
             const higher =
+              LEVELS_VISIBLE &&
               OWNER_LEVELS.indexOf(target.level) < OWNER_LEVELS.indexOf(owner?.level ?? 'ask')
             const consequence = higher
               ? `改派给${target.name}，以后按“${OWNER_LEVEL_LABELS[target.level]}”运行（第二刀启用）？`

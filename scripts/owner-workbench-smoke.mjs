@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron acceptance for Owner in the Studio workbench
-// (docs/design/owner-in-workbench-2026-12-01, updated for the left 会话与 Owner tree of
+// (docs/design/owner-in-workbench-2026-12-01, updated for the left 交办 list of
 // Owner slice 1): isolated home and profile, real main process.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-workbench-smoke.mjs
 // Drafting and replying require an available Owner runtime.
@@ -25,8 +25,8 @@ try {
   await firstUse(s)
   step('我的空间首次设置完成')
 
-  // 1. Owner lives in the left "会话与 Owner" tree (2026-12-04); no full-page overlay.
-  await page.getByRole('button', { name: '会话与 Owner', exact: true }).click()
+  // 1. Owner affairs live in the left 交办 list (docs/design/owner-im-2026-12-04); no overlay.
+  await page.getByRole('button', { name: '交办', exact: true }).click()
   const tree = page.locator('.own-exec-tree')
   await tree.waitFor()
   assert(!(await page.locator('#owner-board').count()), '仍有整页 Owner 面板')
@@ -44,14 +44,13 @@ try {
         })
       ).id,
   )
-  await tree.getByRole('button', { name: '刷新 Owner' }).click()
-  await tree.locator(`[data-owner-profile="${ownerId}"]`).waitFor()
+  await tree.getByRole('button', { name: '刷新交办' }).click()
   await shot('1-owner-sidebar-home')
-  step('1 左侧“会话与 Owner”树出现，中间是工作台，没有整页覆盖')
+  step('1 左侧“交办”出现，中间是工作台，没有整页覆盖')
 
   // 2. Hand over two affairs to that Owner.
   for (const goal of ['帮我调研开源芯片项目，重点看流片记录', '梳理桌面机器人竞品的交互方式']) {
-    await tree.getByRole('button', { name: '新建事务' }).click()
+    await tree.getByRole('button', { name: '交办一件新事' }).click()
     await page.getByLabel('交办一件新事务').fill(goal)
     await page.getByLabel('主负责 Owner').selectOption(ownerId)
     await page.getByRole('button', { name: /^交给/ }).click()
