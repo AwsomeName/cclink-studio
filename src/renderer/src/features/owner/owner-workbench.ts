@@ -153,9 +153,11 @@ export function openOwnerDesk(ownerId: string): void {
       activate: false,
       runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
     })
-    agent.renameConversation(id, (p?.name ?? 'Owner') + ' · 总台')
+    agent.renameConversation(id, (p?.name ?? 'Owner') + ' · 主聊天')
   }
   useAgentStore.getState().switchConversation(id)
+  // An affair shown over the previous conversation (no Owner chat yet) must not cover the desk.
+  useOwnerShared.getState().setFocus(null)
   const ui = useUIStore.getState()
   ui.setAgentContentMode('chat')
   if (ui.agentPanelMode === 'hidden') ui.setAgentPanelMode('right', 'user')

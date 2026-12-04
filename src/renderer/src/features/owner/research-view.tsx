@@ -57,6 +57,8 @@ import {
   useOwnerView,
 } from './owner-view-store'
 import { affairTitle, focusOwnerComposer } from './owner-workbench'
+import { useOwnerProfiles } from './owner-profiles-store'
+import { openReport } from './owner-quick-actions'
 import { session } from './owner-agent'
 import { next, type Affair } from './affair'
 export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
@@ -184,6 +186,8 @@ function DirectiveState({ r, from }: { r: NonNullable<Affair['research']>; from:
  */
 export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer' }) {
   const center = part === 'center'
+  const ownerName =
+    useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId)?.name) ?? 'Owner'
   const draft = useOwnerShared((s) => s.drafts[a.id])
   const notice = useOwnerShared((s) => s.notices[a.id] ?? '')
   const text = draft?.text ?? ''
@@ -665,20 +669,30 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
       <div className="own-thread">
         {r.chat.map((m, i) => (
           <div key={m.questionId ?? i}>
-            <b>{m.who}</b>
+            <b>{m.who === 'Owner' ? ownerName : m.who}</b>
             <p>
               {m.who === 'Owner' && m.text === r.report?.conclusion
                 ? a.directory?.error
                   ? '引文已核对。原报告待保存，重试时会直接写入这份报告。'
-                  : '调研简报已放在中间看板。已核对 ' +
+                  : '调研简报写好了，已核对 ' +
                     r.report.items.length +
                     ' 条引文，可展开之前的判断回看补查原因。'
                 : m.text}
             </p>
+            {m.who === 'Owner' &&
+              m.text === r.report?.conclusion &&
+              !a.directory?.error &&
+              reportFile && (
+                <div className="own-quick">
+                  <button className="own-primary" onClick={() => openReport(a)}>
+                    📄 打开 {reportFile}
+                  </button>
+                </div>
+              )}
             {m.questionId &&
               (m.answer ? (
                 <div className="own-answer">
-                  <b>Owner</b>
+                  <b>{ownerName}</b>
                   <ConversationMarkdown source={m.answer} />
                   <DirectiveState r={r} from={m.questionId} />
                 </div>

@@ -49,6 +49,10 @@ try {
   await page.getByLabel('Owner 名字').fill('研究员')
   await page.getByLabel('一句话职责').fill('调研开源芯片，交付带出处的简报')
   assert(!(await page.getByText('第二刀启用').count()), '还没生效的权限级别仍然显示')
+  const swatch = await page
+    .getByRole('button', { name: '颜色 green' })
+    .evaluate((el) => getComputedStyle(el).backgroundColor)
+  assert(!/rgba\(0, 0, 0, 0\)|transparent/.test(swatch), '头像颜色色块没有颜色：' + swatch)
   await shot('2-new-owner-form')
   await page.getByRole('button', { name: '创建并打开看板' }).click()
   const board = page.locator('[data-owner-board]')
@@ -68,7 +72,7 @@ try {
 
   // 3. Clicking the employee opens its main chat on the right; the board in the middle stays.
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
-  await page.waitForFunction(() => document.body.innerText.includes('研究员 · 总台'))
+  await page.waitForFunction(() => document.body.innerText.includes('研究员 · 主聊天'))
   await board.waitFor()
   step('3 点通讯录里的研究员：右侧打开和它的主聊天，中间仍是它的看板')
   // Something else in the middle (the project home): clicking the employee leaves it there.
@@ -86,7 +90,7 @@ try {
   step('3b 中间在看别的页面时点员工，只换右侧聊天，中间不动；“看板”按钮再打开看板')
 
   // 4. Hand it an affair from the board: the form preselects 研究员.
-  await board.getByRole('button', { name: '交给它一件新事' }).click()
+  await board.getByRole('button', { name: /给研究员派活/ }).click()
   const select = page.getByLabel('主负责 Owner')
   await select.waitFor()
   assert((await select.inputValue()) === ownerId, '从看板发起时没有预选研究员')
@@ -100,7 +104,7 @@ try {
     .first()
     .waitFor({ timeout: 20000 })
   await shot('4-affair-in-handoffs')
-  step('4 从看板“交给它一件新事”：表单预选研究员，新事务出现在“交办”里，写明研究员负责')
+  step('4 从看板“给研究员派活”：表单预选研究员，新事务出现在“交办”里，写明研究员负责')
 
   // 5. A legacy affair (no Owner) waits in 待指派 and is claimed.
   const legacyId = await page.evaluate(async () => {
@@ -162,6 +166,34 @@ try {
     legacyId,
   )
   step('7 负责人栏“暂停”：事务显示“你暂停了”，左侧同步；“恢复”后继续')
+
+  // 7b. The board shows one card per affair; a card opens the affair and its own chat, which leads
+  // back to the employee's main chat. "暂停他" pauses everything the employee holds.
+  await openPanel(page, '通讯录')
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
+  await contacts
+    .locator(`[data-owner-contact="${ownerId}"]`)
+    .getByRole('button', { name: '看研究员的看板' })
+    .click()
+  const affairCard = board.locator(`[data-affair-card="${legacyId}"]`)
+  await affairCard.waitFor()
+  await affairCard.getByText('涉及').waitFor()
+  await page.locator('[data-employee-status]').waitFor()
+  await shot('7b-board-cards')
+  await board.getByRole('button', { name: '❚❚ 暂停他' }).click()
+  await affairCard.getByText('你暂停了').waitFor()
+  await board.getByRole('button', { name: '▶ 恢复他' }).click()
+  await affairCard.getByText('你暂停了').waitFor({ state: 'hidden' })
+  await affairCard.click()
+  const back = page.locator(`[data-back-to-desk="${ownerId}"]`)
+  await back.waitFor()
+  await shot('7c-affair-chat')
+  await back.click()
+  await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
+  await shot('7d-desk')
+  step(
+    '7b 看板是一件事一张卡（状态、涉及、产出）；“暂停他/恢复他”管住他手上的事；点卡片进专属对话，“← 回主聊天”回到员工主聊天；状态栏有红点/灰点计数',
+  )
 
   // 8. Memory: a rule the Owner proposes waits for you; confirmed, it is injected and in 记忆.md.
   await page.evaluate(

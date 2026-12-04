@@ -2016,6 +2016,26 @@
 .own-avatar-gray {
   background: #5a5d63;
 }
+.owner-dialog button.own-avatar {
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+}
+.owner-dialog button.own-avatar-blue {
+  background: #3d6fb6;
+}
+.owner-dialog button.own-avatar-amber {
+  background: #9a6a2c;
+}
+.owner-dialog button.own-avatar-green {
+  background: #3f8a5a;
+}
+.owner-dialog button.own-avatar-purple {
+  background: #7a5aa8;
+}
+.owner-dialog button.own-avatar-gray {
+  background: #5a5d63;
+}
 .own-avatar.chosen {
   outline: 2px solid var(--text-primary);
   outline-offset: 1px;
@@ -2209,18 +2229,15 @@
   flex-wrap: wrap;
 }
 .own-people-sec {
-  margin-top: 14px;
-  border: 1px solid var(--border-color, #3c3c3c);
-  border-radius: 5px;
-  padding: 6px 0;
+  margin-top: 16px;
 }
 .own-people-sec h2 {
-  margin: 0 10px 4px;
+  margin: 0 0 8px;
   font-size: 12.5px;
   font-weight: 600;
 }
 .own-people-sec .own-side-note {
-  padding: 2px 10px;
+  padding: 2px 0;
 }
 .owner-dialog .own-people-row-btn {
   display: flex;
@@ -2445,4 +2462,300 @@
 }
 .activity-bar-badge.activity-bar-badge-urgent {
   background: var(--status-error, #e5534b);
+}
+
+/* Employee board as cards (docs/design/owner-im-2026-12-04 §5). */
+.own-people-head-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.owner-dialog .own-people-head-actions button {
+  margin-left: 0;
+  white-space: nowrap;
+}
+.owner-dialog .own-quiet {
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+.own-habits {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color, #3c3c3c);
+  border-radius: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.own-habit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 12px;
+  background: #2b2e33;
+  border: 1px solid #3a3e45;
+  font-size: 12px;
+}
+.owner-dialog .own-habit button {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  border-radius: 9px;
+}
+.own-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+}
+.own-card-affair {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #3a3e45;
+  border-radius: 8px;
+  background: #232428;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.own-card-affair:hover {
+  border-color: #56606d;
+}
+.own-card-affair.red {
+  border-color: #7a3b37;
+}
+.own-card-affair-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.own-card-affair-head b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+.own-card-affair-kind {
+  color: var(--text-secondary);
+}
+.own-badge {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid #3a3e45;
+  background: #2b2e33;
+}
+.own-badge.red {
+  color: #f2a39c;
+  background: #3a2221;
+  border-color: #7a3b37;
+}
+.own-badge.blue {
+  color: #7cbcf2;
+  background: #1f2e3e;
+  border-color: #2f5476;
+}
+.own-badge.green {
+  color: #7cc8a0;
+  background: #1f3329;
+  border-color: #2e5a45;
+}
+.own-badge.gray {
+  color: var(--text-secondary);
+}
+.own-card-affair-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #2e1f1e;
+  border: 1px solid #5e302c;
+}
+.own-card-affair-ask.gray {
+  background: #26282c;
+  border-color: #3a3e45;
+}
+.own-card-affair-ask small {
+  color: var(--text-secondary);
+}
+.own-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}
+.owner-dialog .own-quick button {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.own-quick-error {
+  flex-basis: 100%;
+  color: var(--status-error, #f48771);
+}
+.own-card-affair-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.own-card-affair-row > small {
+  color: var(--text-secondary);
+  margin-right: 2px;
+}
+.own-card-affair-row .own-chip {
+  padding: 1px 8px;
+}
+.own-chip.muted {
+  color: var(--text-secondary);
+}
+.owner-dialog .own-file-chip {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: #7cbcf2;
+  border-color: #2f5476;
+  background: #1f2e3e;
+}
+.own-card-affair-foot {
+  display: flex;
+  align-items: center;
+  color: var(--text-secondary);
+}
+.own-card-affair-go {
+  color: #7cbcf2;
+  opacity: 0;
+}
+.own-card-affair:hover .own-card-affair-go {
+  opacity: 1;
+}
+.own-back-red {
+  margin-left: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--status-error, #e5534b);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  display: inline-block;
+}
+.status-bar-employees {
+  flex: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.status-bar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  margin-left: 4px;
+}
+.status-bar-dot.red {
+  background: #ff6b5f;
+}
+.status-bar-dot.gray {
+  background: rgba(255, 255, 255, 0.35);
+}
+/* Employee main chat and affair chats in the Agent panel. */
+.own-desk-head {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.own-desk-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.own-desk-who small {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.owner-dialog .own-desk-head button {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.own-desk-asks {
+  border-bottom: 1px solid #72849a44;
+  max-height: 45vh;
+  overflow: auto;
+}
+.owner-dialog .own-desk-asks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.own-desk-asks-head small {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.own-desk-asks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+.own-desk-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid #3a3e45;
+  background: #232428;
+  font-size: 12.5px;
+}
+.own-desk-ask.red {
+  border-color: #7a3b37;
+  background: #2e1f1e;
+}
+.own-desk-ask small {
+  color: var(--text-secondary);
+}
+.owner-dialog .own-desk-ask-title {
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: #7cbcf2;
+  font-size: 12px;
+}
+.own-desk-habits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.own-agent-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.owner-dialog .own-agent-back button {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+.own-agent-back small {
+  color: var(--text-secondary);
 }

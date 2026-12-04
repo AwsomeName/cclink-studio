@@ -49,6 +49,8 @@ import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-res
 import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onboarding'
 import { OwnerBackground, OwnerEntry } from './features/owner/owner-panel'
 import './features/owner/owner-agent-surface'
+import './features/owner/owner-desk-surface'
+import { EmployeeRedBadge } from './features/owner/owner-contacts'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -450,6 +452,7 @@ function MainLayout(): React.ReactElement {
                   onClick={() => useUIStore.getState().showPanel('workspace-home')}
                 >
                   ‹　项目导航
+                  <EmployeeRedBadge />
                 </button>
                 <Sidebar />
               </>

@@ -9,6 +9,7 @@ import { affairTitle, openOwnerBoard, openOwnerDesk, openOwnerHome } from './own
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
+import { PAUSED_BY_USER } from './owner-affair-actions'
 import './owner.css'
 
 // Contacts (docs/design/owner-im-2026-12-04): the left side lists people only. Things handed to an
@@ -97,6 +98,9 @@ export function OwnerContactsSection() {
         )}
         {rows.map(({ p, s }) => {
           const current = currentConversation === ownerDeskConversation(p.id)
+          const paused = affairs.filter(
+            (a) => a.ownerId === p.id && a.paused?.reason.startsWith(PAUSED_BY_USER),
+          ).length
           const preview =
             p.status === 'disabled'
               ? '已停用'
@@ -104,7 +108,9 @@ export function OwnerContactsSection() {
                 ? '等你：' + affairTitle(s.waiting)
                 : s.working
                   ? '在做：' + affairTitle(s.working)
-                  : p.duty || '空闲'
+                  : paused
+                    ? '你暂停了 ' + paused + ' 件 · 在看板里恢复'
+                    : p.duty || '空闲'
           return (
             <div
               key={p.id}
@@ -148,5 +154,58 @@ export function OwnerContactsSection() {
         })}
       </div>
     </div>
+  )
+}
+
+/** Gray total: memories waiting for confirmation, across active employees. */
+export function useEmployeeGrayTotal(): number {
+  const profiles = useOwnerProfiles((s) => s.items)
+  const memory = useOwnerMemory((s) => s.entries)
+  useEffect(() => {
+    for (const p of profiles) if (!memory[p.id]) void useOwnerMemory.getState().load(p.id)
+  }, [profiles, memory])
+  return profiles
+    .filter((p) => p.status === 'active')
+    .reduce((n, p) => n + pendingMemory(memory[p.id]).length, 0)
+}
+
+/**
+ * Status bar (docs/design/owner-im-2026-12-04 §4): what is blocked on you and what can wait, so
+ * neither is missed while the 通讯录 icon is folded away. Shown only once there are employees.
+ */
+export function EmployeeStatusItem({ open }: { open: () => void }) {
+  const red = useEmployeeRedTotal()
+  const gray = useEmployeeGrayTotal()
+  const any = useOwnerProfiles((s) => s.items.some((p) => p.status === 'active'))
+  if (!any) return null
+  return (
+    <button
+      type="button"
+      className="status-bar-item status-bar-employees"
+      onClick={open}
+      title="打开通讯录"
+      data-employee-status={red + ':' + gray}
+    >
+      <span className={'status-bar-dot' + (red ? ' red' : '')} aria-hidden />
+      <span>卡住等处理：{red}</span>
+      <span className="status-bar-dot gray" aria-hidden />
+      <span>有空再看：{gray}</span>
+    </button>
+  )
+}
+
+/** The red count, kept visible where the activity bar folds away (‹ 项目导航). */
+export function EmployeeRedBadge() {
+  const red = useEmployeeRedTotal()
+  if (!red) return null
+  return (
+    <span
+      className="activity-bar-badge-urgent own-back-red"
+      role="status"
+      aria-label={red + ' 件事卡住，等你处理'}
+      title={red + ' 件事卡住，等你处理（在通讯录里）'}
+    >
+      {red > 99 ? '99+' : red}
+    </span>
   )
 }

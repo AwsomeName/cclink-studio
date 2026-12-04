@@ -5,7 +5,14 @@ import { useOwners } from './owner-store'
 import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { workerLabel } from './research-model'
-import { affairTitle, parseOwnerConversation, showOwnerConversation } from './owner-workbench'
+import {
+  affairTitle,
+  openOwnerDesk,
+  parseOwnerConversation,
+  showOwnerConversation,
+} from './owner-workbench'
+import { useOwnerProfiles } from './owner-profiles-store'
+import { OwnerAvatar } from './owner-people'
 import type { Affair } from './affair'
 import './owner.css'
 
@@ -66,8 +73,22 @@ function SessionStrip({
     useOwnerShared.getState().setAgentView(a.id, v)
     showOwnerConversation(a.id, 'main')
   }
+  const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
   return (
     <div className="own-agent-strip">
+      {owner && (
+        <div className="own-agent-back">
+          <button
+            onClick={() => openOwnerDesk(owner.id)}
+            title={'回到和' + owner.name + '的主聊天'}
+            data-back-to-desk={owner.id}
+          >
+            ← 回主聊天
+          </button>
+          <OwnerAvatar p={owner} size={16} />
+          <small>{owner.name} · 这件事的专属对话</small>
+        </div>
+      )}
       <div className="own-agent-strip-title" title={a.title}>
         ◈ {affairTitle(a)}
       </div>

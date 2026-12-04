@@ -12,8 +12,8 @@ import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profile
 import type { MemoryEntry } from '@shared/owner/memory'
 import { activeWork, subscribeWork } from './research-work'
 import { groupOf, waitsForMe } from './owner-status'
-import { next } from './affair'
-import { affairTitle, newAffairFor, openOwnerAffair, openOwnerBoard } from './owner-workbench'
+import { AffairCard } from './owner-affair-card'
+import { newAffairFor, openOwnerBoard } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
 import type { Affair } from './affair'
 import {
@@ -193,11 +193,23 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
   )
 }
 
-type BoardTab = 'now' | 'audit' | 'memory' | 'description'
+type BoardTab = 'audit' | 'memory' | 'description'
+
+/** Pauses every unfinished affair the employee holds; new ones handed over still start. */
+async function pauseEmployee(ownerId: string) {
+  for (const a of useOwners.getState().items)
+    if (a.ownerId === ownerId && a.directory && !a.paused && a.research?.phase !== 'done')
+      await pauseAffair(a, PAUSED_BY_USER)
+}
+async function resumeEmployee(ownerId: string) {
+  for (const a of useOwners.getState().items)
+    if (a.ownerId === ownerId && a.paused?.reason.startsWith(PAUSED_BY_USER)) await resumeAffair(a)
+}
 
 /**
- * An Owner's board: overview above (what waits for you, its affairs, recent deliveries), the
- * execution side below in tabs. Affair facts are read from the affairs; nothing is copied here.
+ * An employee's board (docs/design/owner-im-2026-12-04 §5): one card per affair, grouped by what
+ * it needs, so its state, blocker, sources and files show without opening it. Memory and the
+ * description sit below. Affair facts are read from the affairs; nothing is copied here.
  */
 export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const active = useSyncExternalStore(subscribeWork, activeWork)
@@ -206,7 +218,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const setStatus = useOwnerProfiles((s) => s.setStatus)
   const p = profiles.find((x) => x.id === ownerId)
   const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === ownerId)
-  const [tab, setTab] = useState<BoardTab>('now')
+  const [tab, setTab] = useState<BoardTab>('memory')
   const memory = useOwnerMemory((s) => s.entries[ownerId])
   const pendingRules = pendingMemory(memory)
   useEffect(() => {
@@ -214,6 +226,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   }, [ownerId])
   const [description, setDescription] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (tab !== 'description' || !p) return
     void window.cclinkStudio.ownerProfiles
@@ -222,108 +235,111 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       .catch((e) => setDescription('读取失败：' + String(e)))
   }, [tab, p])
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Owner 已不存在。' : '读取中…'}</p>
-  const waiting = affairs.filter((a) => waitsForMe(a, active.has(a.id)))
-  const open = affairs.filter((a) => groupOf(a, active.has(a.id)) !== 'done')
-  const delivered = affairs.filter((a) => groupOf(a, active.has(a.id)) === 'done').slice(0, 5)
+  const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
+  const waiting = byUpdate.filter((a) => !a.paused && waitsForMe(a, active.has(a.id)))
+  const open = byUpdate.filter(
+    (a) => !waiting.includes(a) && groupOf(a, active.has(a.id)) !== 'done',
+  )
+  const delivered = byUpdate
+    .filter((a) => !waiting.includes(a) && groupOf(a, active.has(a.id)) === 'done')
+    .slice(0, 6)
+  const pausable = affairs.some((a) => a.directory && !a.paused && a.research?.phase !== 'done')
+  const paused = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
   const role = p.roleRef ? '角色 · v' + p.roleRef.version : null
+  const run = (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setError('')
+    void fn()
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false))
+  }
+  const section = (label: string, list: Affair[], empty: string, key: string) => (
+    <section className="own-people-sec" aria-label={label} data-board-section={key}>
+      <h2>
+        {label} · {list.length}
+      </h2>
+      {list.length ? (
+        <div className="own-card-grid">
+          {list.map((a) => (
+            <AffairCard key={a.id} a={a} owner={p} />
+          ))}
+        </div>
+      ) : (
+        <small className="own-side-note">{empty}</small>
+      )}
+    </section>
+  )
   return (
     <div className="own-detail own-people-board" data-owner-board={p.id}>
       <div className="own-people-top">
         <header className="own-people-head">
-          <OwnerAvatar p={p} size={40} />
+          <OwnerAvatar p={p} size={44} />
           <div>
             <h1>
-              {p.name}
+              {p.name} 的看板
+              {role && <span className="own-tag own-tag-role">{role}</span>}
               {p.status === 'disabled' && <span className="own-tag">已停用</span>}
-            </h1>
-            <div className="own-people-meta">
-              {role && <span className="own-tag own-tag-role">员工 · {role}</span>}
               {LEVELS_VISIBLE && (
                 <span className="own-tag" title="第二刀启用">
                   {OWNER_LEVEL_LABELS[p.level]}
                 </span>
               )}
+            </h1>
+            <div className="own-people-meta">
               <span>{p.duty || '还没写职责'}</span>
+              <span>· 员工不属于单个项目，范围按每件事单独定。</span>
             </div>
           </div>
           <div className="own-flex" />
-          <button className="own-primary" onClick={() => newAffairFor(p.id)}>
-            交给它一件新事
-          </button>
-          <button
-            onClick={() =>
-              void (p.status === 'active' ? disableOwner(p.id) : setStatus(p.id, 'active')).catch(
-                (e) => setError(String(e)),
-              )
-            }
-          >
-            {p.status === 'active' ? '停用' : '恢复'}
-          </button>
+          <div className="own-people-head-actions">
+            {p.status === 'active' && (
+              <button className="own-primary" onClick={() => newAffairFor(p.id)}>
+                ＋ 给{p.name}派活
+              </button>
+            )}
+            {p.status === 'active' && (pausable || paused) && (
+              <button
+                disabled={busy}
+                title={
+                  pausable
+                    ? '暂停他手上所有没做完的事：不派新工作，正在跑的也停下。新交给他的事照常开始。'
+                    : '恢复你暂停的事，他会先核对，不重做已做完的部分。'
+                }
+                onClick={() => run(() => (pausable ? pauseEmployee(p.id) : resumeEmployee(p.id)))}
+              >
+                {pausable ? '❚❚ 暂停他' : '▶ 恢复他'}
+              </button>
+            )}
+            <button
+              className="own-quiet"
+              disabled={busy}
+              onClick={() =>
+                run(() => (p.status === 'active' ? disableOwner(p.id) : setStatus(p.id, 'active')))
+              }
+            >
+              {p.status === 'active' ? '停用' : '恢复启用'}
+            </button>
+          </div>
         </header>
         {error && <p role="alert">{error}</p>}
-        <section className="own-people-sec" aria-label="等你处理">
-          <h2>等你处理 · {waiting.length + pendingRules.length}</h2>
-          {pendingRules.map((e) => (
-            <MemoryCard key={e.id} ownerId={p.id} e={e} />
-          ))}
-          {waiting.length
-            ? waiting.map((a) => (
-                <button
-                  key={a.id}
-                  className="own-people-row-btn"
-                  onClick={() => openOwnerAffair(a.id)}
-                >
-                  <span className="own-tree-dot wait" aria-hidden />
-                  {affairTitle(a)} · {next(a, active.has(a.id))[0]} ›
-                </button>
-              ))
-            : !pendingRules.length && (
-                <small className="own-side-note">现在没有要你处理的事。</small>
-              )}
-        </section>
-        <section className="own-people-sec" aria-label="名下事务">
-          <h2>名下事务 · {open.length}</h2>
-          {open.length ? (
-            open.map((a) => (
-              <button
-                key={a.id}
-                className="own-people-row-btn"
-                onClick={() => openOwnerAffair(a.id)}
-              >
-                <span className="own-people-kind">◈</span>
-                {affairTitle(a)}
-                <small>{next(a, active.has(a.id))[0]}</small>
-              </button>
-            ))
-          ) : (
-            <small className="own-side-note">还没有进行中的事务。</small>
-          )}
-        </section>
-        <section className="own-people-sec" aria-label="最近交付">
-          <h2>最近交付</h2>
-          {delivered.length ? (
-            delivered.map((a) => (
-              <button
-                key={a.id}
-                className="own-people-row-btn"
-                onClick={() => openOwnerAffair(a.id)}
-              >
-                ✓ {affairTitle(a)}
-                <small>{a.directory?.reportFile ?? ''}</small>
-              </button>
-            ))
-          ) : (
-            <small className="own-side-note">还没有交付。</small>
-          )}
-        </section>
+        {!!pendingRules.length && (
+          <section className="own-habits" aria-label="他记得的习惯（需你确认）">
+            <small>🧠 他想记住的习惯（需你确认）：</small>
+            {pendingRules.map((e) => (
+              <HabitChip key={e.id} ownerId={p.id} e={e} />
+            ))}
+          </section>
+        )}
+        {section('等你定', waiting, '现在没有卡住等你的事。', 'wait')}
+        {section('进行中', open, '没有进行中的事。', 'open')}
+        {!!delivered.length && section('最近交付', delivered, '', 'done')}
       </div>
       <div className="own-people-bottom">
-        <div className="own-people-tabs" role="tablist" aria-label="执行状态">
+        <div className="own-people-tabs" role="tablist" aria-label="记忆与描述">
           {(
             [
-              ['now', '此刻'],
-              ...(LEVELS_VISIBLE ? ([['audit', '代批与放行']] as Array<[BoardTab, string]>) : []),
               ['memory', '记忆'],
+              ...(LEVELS_VISIBLE ? ([['audit', '代批与放行']] as Array<[BoardTab, string]>) : []),
               ['description', '描述'],
             ] as Array<[BoardTab, string]>
           ).map(([k, label]) => (
@@ -339,18 +355,6 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           ))}
         </div>
         <div className="own-people-pane">
-          {tab === 'now' &&
-            (affairs.some((a) => active.has(a.id)) ? (
-              affairs
-                .filter((a) => active.has(a.id))
-                .map((a) => (
-                  <div key={a.id}>
-                    ● {affairTitle(a)} · {next(a, true)[0]}
-                  </div>
-                ))
-            ) : (
-              <small className="own-side-note">此刻没有在推进的事务。</small>
-            ))}
           {tab === 'audit' && <LevelPane p={p} setError={setError} />}
           {tab === 'memory' && <MemoryList ownerId={p.id} />}
           {tab === 'description' && (
@@ -373,6 +377,35 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
         </div>
       </div>
     </div>
+  )
+}
+
+/** A habit the employee wants to remember, answered in place: remember it or drop it. */
+export function HabitChip({ ownerId, e }: { ownerId: string; e: MemoryEntry }) {
+  const { confirm, remove } = useOwnerMemory.getState()
+  const [error, setError] = useState('')
+  const act = (fn: () => Promise<unknown>) =>
+    void fn().catch((err) => setError(err instanceof Error ? err.message : String(err)))
+  return (
+    <span
+      className="own-habit"
+      data-memory-card={e.id}
+      title={
+        (e.trust === 'external' ? '来自外部资料，请核对 · ' : '') +
+        '来源：' +
+        (e.source.note || '对话')
+      }
+    >
+      {e.trust === 'external' && '⚠ '}
+      {e.text}
+      <button aria-label={'记住：' + e.text} onClick={() => act(() => confirm(ownerId, e.id))}>
+        记住
+      </button>
+      <button aria-label={'不记：' + e.text} onClick={() => act(() => remove(ownerId, e.id))}>
+        ×
+      </button>
+      {error && <small role="alert">{error}</small>}
+    </span>
   )
 }
 
