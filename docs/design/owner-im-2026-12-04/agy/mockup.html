@@ -1,0 +1,4050 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · AI 员工界面效果图（2026-12-04）</title>
+<style>
+  :root {
+    --bg-title: #181818;
+    --bg-activity: #181818;
+    --bg-sidebar: #1f1f1f;
+    --bg-editor: #1e1e1e;
+    --bg-chat: #1b1c1e;
+    --bg-card: #252527;
+    --bg-card-hover: #2c2d30;
+    --bg-input: #2b2c2f;
+    --bg-pill: #2e3035;
+    --border: #2e2f33;
+    --border-strong: #3e4046;
+    --text-main: #e6e7ea;
+    --text-sub: #a3a7b0;
+    --text-muted: #767b85;
+    --accent: #3794ff;
+    --accent-bg: rgba(55, 148, 255, 0.14);
+    --accent-border: rgba(55, 148, 255, 0.42);
+    --red: #f14c4c;
+    --red-bg: rgba(241, 76, 76, 0.14);
+    --red-border: rgba(241, 76, 76, 0.45);
+    --green: #3fb950;
+    --green-bg: rgba(63, 185, 80, 0.14);
+    --green-border: rgba(63, 185, 80, 0.4);
+    --amber: #e2a93b;
+    --amber-bg: rgba(226, 169, 59, 0.15);
+    --amber-border: rgba(226, 169, 59, 0.45);
+    --gray-dot: #8c929d;
+    --note-bg: #fff8db;
+    --note-border: #eab308;
+    --note-text: #422006;
+    --note-sub: #713f12;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    background: var(--bg-editor);
+    color: var(--text-main);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, textarea, select {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+  button {
+    cursor: pointer;
+    border: none;
+    background: none;
+    padding: 0;
+  }
+
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); }
+
+  /* 整体壳子 */
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* 顶栏 */
+  .titlebar {
+    height: 38px;
+    background: var(--bg-title);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .traffic-lights {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+  }
+  .tl {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+  }
+  .tl-r { background: #ff5f56; }
+  .tl-y { background: #ffbd2e; }
+  .tl-g { background: #27c93f; }
+
+  .brand {
+    font-weight: 600;
+    color: var(--text-main);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .brand-pill {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-sub);
+    background: #27282c;
+    border: 1px solid var(--border-strong);
+    padding: 1px 7px;
+    border-radius: 10px;
+  }
+
+  .titlebar-center {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #232428;
+    border: 1px solid var(--border);
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-sub);
+  }
+  .titlebar-center strong { color: var(--text-main); font-weight: 500; }
+
+  .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .top-btn {
+    padding: 4px 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    border: 1px solid var(--border-strong);
+    background: #25262b;
+    color: var(--text-main);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background .15s, border-color .15s;
+  }
+  .top-btn:hover { background: #303239; }
+  .top-btn.active {
+    background: rgba(234, 179, 8, 0.18);
+    border-color: var(--note-border);
+    color: #fde047;
+  }
+  .top-btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 500;
+  }
+  .top-btn.primary:hover { filter: brightness(1.08); }
+
+  /* 主工作区域 */
+  .main-area {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* 最左竖条 */
+  .activity-bar {
+    width: 52px;
+    background: var(--bg-activity);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 0;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .activity-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+  .act-item {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--text-muted);
+    position: relative;
+    transition: color .15s, background .15s;
+  }
+  .act-item:hover { color: var(--text-main); background: rgba(255,255,255,0.05); }
+  .act-item.active {
+    color: #fff;
+    background: rgba(55, 148, 255, 0.14);
+  }
+  .act-item.active::before {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+  }
+  .act-label {
+    font-size: 10px;
+    line-height: 1;
+  }
+  .act-badge-red {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: var(--red);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 0 2px var(--bg-activity);
+  }
+
+  /* 左侧栏 */
+  .sidebar {
+    width: 266px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+  }
+  .sidebar-header {
+    padding: 11px 12px 9px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sidebar-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-main);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .icon-btn {
+    padding: 3px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: var(--text-sub);
+    background: #28292e;
+    border: 1px solid var(--border-strong);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .icon-btn:hover { color: #fff; background: #33353c; }
+  .icon-btn.active { color: #fff; background: #2b4a6b; border-color: #3d6c9a; }
+
+  .sidebar-search {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sidebar-search input {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-size: 12px;
+    outline: none;
+  }
+  .sidebar-search input:focus { border-color: var(--accent); }
+
+  .sidebar-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 8px 90px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 6px 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.3px;
+  }
+  .section-hint {
+    font-weight: 400;
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+
+  /* 通讯录条目 */
+  .contact-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    margin-bottom: 3px;
+    border: 1px solid transparent;
+    transition: background .12s, border-color .12s;
+    position: relative;
+  }
+  .contact-item:hover { background: rgba(255,255,255,0.05); }
+  .contact-item.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+  }
+  .contact-item.has-red:not(.active) {
+    background: rgba(241, 76, 76, 0.06);
+  }
+  .avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    color: #fff;
+    flex-shrink: 0;
+    position: relative;
+  }
+  .avatar.sm { width: 26px; height: 26px; font-size: 11px; border-radius: 7px; }
+  .avatar-status {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid var(--bg-sidebar);
+  }
+  .st-active { background: var(--green); }
+  .st-paused { background: var(--amber); }
+  .st-disabled { background: #6b7280; }
+
+  .contact-meta {
+    flex: 1;
+    min-width: 0;
+  }
+  .contact-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .contact-name {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .contact-role {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 400;
+    margin-left: 4px;
+  }
+  .contact-preview {
+    font-size: 11.5px;
+    color: var(--text-sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+  .contact-preview.urgent { color: #ff8e8e; }
+
+  .badges {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .dot-red {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--red);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dot-gray {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--gray-dot);
+    display: inline-block;
+  }
+  .tag-mini {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-pill);
+    color: var(--text-sub);
+  }
+  .tag-mini.amber { background: var(--amber-bg); color: #f6c967; }
+
+  /* 临时对话条目 */
+  .temp-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    margin-bottom: 3px;
+    border: 1px solid transparent;
+  }
+  .temp-item:hover { background: rgba(255,255,255,0.05); }
+  .temp-item.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+  }
+  .temp-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: #2c2d33;
+    color: var(--text-sub);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  .other-proj-btn {
+    width: 100%;
+    text-align: left;
+    padding: 6px 8px;
+    margin-top: 2px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .other-proj-btn:hover { background: rgba(255,255,255,0.04); color: var(--text-sub); }
+
+  /* 文件树与其它资源 */
+  .tree-folder {
+    padding: 5px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-sub);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .tree-file {
+    padding: 6px 8px 6px 22px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--text-main);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .tree-file:hover { background: rgba(255,255,255,0.06); }
+  .tree-file.active { background: var(--accent-bg); color: #fff; }
+  .file-ext { font-size: 11px; color: var(--text-muted); }
+
+  /* 中间工作区 */
+  .workbench {
+    flex: 1;
+    min-width: 340px;
+    background: var(--bg-editor);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+  }
+  .tabs-bar {
+    height: 36px;
+    background: #1a1a1c;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: stretch;
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+  .tab-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--text-sub);
+    border-right: 1px solid var(--border);
+    cursor: pointer;
+    flex-shrink: 0;
+    max-width: 220px;
+    position: relative;
+    background: #1a1a1c;
+  }
+  .tab-item:hover { background: #222326; color: var(--text-main); }
+  .tab-item.active {
+    background: var(--bg-editor);
+    color: #fff;
+  }
+  .tab-item.active::top { display: block; }
+  .tab-item.active::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .tab-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-dirty {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--amber);
+    flex-shrink: 0;
+  }
+  .tab-close {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .tab-close:hover { background: rgba(255,255,255,0.12); color: #fff; }
+
+  .workbench-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px 80px;
+  }
+
+  /* 看板与详情组件 */
+  .board-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .board-identity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .board-title {
+    font-size: 17px;
+    font-weight: 700;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .board-sub {
+    font-size: 12.5px;
+    color: var(--text-sub);
+    margin-top: 3px;
+  }
+  .board-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+    border: 1px solid var(--border-strong);
+    background: #2a2b30;
+    color: var(--text-main);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background .12s, border-color .12s;
+  }
+  .btn:hover { background: #35373e; }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger {
+    background: var(--red-bg);
+    border-color: var(--red-border);
+    color: #ff9494;
+  }
+  .btn.danger:hover { background: rgba(241, 76, 76, 0.24); }
+  .btn.success {
+    background: var(--green-bg);
+    border-color: var(--green-border);
+    color: #7ee787;
+  }
+  .btn.success:hover { background: rgba(63, 185, 80, 0.24); }
+  .btn.amber {
+    background: var(--amber-bg);
+    border-color: var(--amber-border);
+    color: #f6c967;
+  }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .btn.xs { padding: 3px 8px; font-size: 11.5px; }
+
+  /* 记忆条 */
+  .memory-strip {
+    background: #222429;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .memory-tags {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-sub);
+  }
+  .mem-chip {
+    background: #2b2e36;
+    border: 1px solid #3a3f4b;
+    color: var(--text-main);
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11.5px;
+  }
+  .mem-chip.pending {
+    background: var(--amber-bg);
+    border-color: var(--amber-border);
+    color: #f6c967;
+  }
+
+  /* 看板卡片网格 */
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 12px;
+  }
+  .task-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    cursor: pointer;
+    transition: border-color .15s, background .15s, transform .1s;
+    position: relative;
+  }
+  .task-card:hover {
+    background: var(--bg-card-hover);
+    border-color: #464952;
+  }
+  .task-card.urgent {
+    border-color: var(--red-border);
+    box-shadow: inset 3px 0 0 var(--red);
+  }
+  .task-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .task-card-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+    line-height: 1.35;
+  }
+
+  /* 状态徽章 */
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .sp-red { background: var(--red-bg); color: #ff8e8e; border: 1px solid var(--red-border); }
+  .sp-blue { background: var(--accent-bg); color: #7cc0ff; border: 1px solid var(--accent-border); }
+  .sp-green { background: var(--green-bg); color: #7ee787; border: 1px solid var(--green-border); }
+  .sp-amber { background: var(--amber-bg); color: #f6c967; border: 1px solid var(--amber-border); }
+  .sp-gray { background: #2d2f36; color: var(--text-sub); border: 1px solid #40434d; }
+
+  .card-block-alert {
+    background: var(--red-bg);
+    border: 1px solid var(--red-border);
+    border-radius: 7px;
+    padding: 7px 10px;
+    font-size: 12px;
+    color: #ffc2c2;
+    line-height: 1.45;
+  }
+  .card-row-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  /* 项目范围标签 */
+  .proj-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .proj-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+    background: #2f333d;
+    border: 1px solid #434857;
+    color: #dce2ee;
+  }
+  .proj-tag.locked {
+    background: #272930;
+    border-color: #3d404a;
+    color: #c5cad6;
+  }
+  .proj-x {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    line-height: 1;
+    color: var(--text-sub);
+    background: rgba(255,255,255,0.06);
+  }
+  .proj-x:hover {
+    background: var(--red);
+    color: #fff;
+  }
+
+  /* 产出文件药丸 */
+  .output-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .output-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: #202833;
+    border: 1px solid #30445c;
+    color: #8cc8ff;
+    transition: background .12s;
+  }
+  .output-pill:hover {
+    background: #273547;
+    color: #c2e2ff;
+  }
+
+  .card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  /* 事情详情页 */
+  .detail-box {
+    max-width: 780px;
+  }
+  .detail-section {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+  .detail-section h4 {
+    margin: 0 0 8px;
+    font-size: 12.5px;
+    color: var(--text-sub);
+    font-weight: 600;
+  }
+  .action-banner {
+    background: rgba(241, 76, 76, 0.11);
+    border: 1px solid var(--red-border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+  }
+  .action-banner-title {
+    font-weight: 700;
+    color: #ff9c9c;
+    font-size: 13.5px;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .action-banner-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 11px;
+  }
+
+  .timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tl-row {
+    display: flex;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .tl-time {
+    width: 68px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .tl-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #525763;
+    margin-top: 6px;
+    flex-shrink: 0;
+  }
+  .tl-dot.red { background: var(--red); }
+  .tl-dot.green { background: var(--green); }
+  .tl-dot.blue { background: var(--accent); }
+
+  /* 文件编辑器 */
+  .editor-wrap {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 440px;
+  }
+  .editor-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .editor-textarea {
+    flex: 1;
+    width: 100%;
+    min-height: 360px;
+    background: #191a1c;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    color: #e9ecf1;
+    font-size: 13.5px;
+    line-height: 1.75;
+    resize: none;
+    outline: none;
+  }
+  .editor-textarea:focus { border-color: var(--accent); }
+
+  /* 右侧对话面板 */
+  .chat-panel {
+    width: 392px;
+    background: var(--bg-chat);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+  }
+  .chat-header {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: #1e1f22;
+    min-height: 52px;
+  }
+  .chat-header-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .chat-title-wrap {
+    min-width: 0;
+  }
+  .chat-title {
+    font-weight: 700;
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .chat-sub {
+    font-size: 11.5px;
+    color: var(--text-sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .back-main-btn {
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: #2b2d34;
+    border: 1px solid var(--border-strong);
+    color: #dbeafe;
+    font-size: 12px;
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+  .back-main-btn:hover { background: #363944; }
+
+  .chat-context-bar {
+    padding: 7px 14px;
+    background: #22242a;
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-sub);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .msg-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .msg-row.user { align-items: flex-end; }
+  .msg-row.bot { align-items: flex-start; }
+  .msg-row.sys { align-items: center; }
+
+  .msg-sys {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    background: rgba(255,255,255,0.04);
+    padding: 4px 10px;
+    border-radius: 12px;
+    text-align: center;
+    max-width: 92%;
+  }
+
+  .msg-bubble {
+    max-width: 92%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    border: 1px solid var(--border);
+    background: #25262a;
+    color: var(--text-main);
+  }
+  .msg-row.user .msg-bubble {
+    background: #1d3c63;
+    border-color: #2b5487;
+    color: #f3f7ff;
+  }
+  .msg-bubble.urgent {
+    border-color: var(--red-border);
+    background: #2a2123;
+  }
+  .msg-bubble.handled {
+    opacity: 0.78;
+    border-color: var(--border);
+    background: #232428;
+  }
+
+  .msg-task-ref {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    background: rgba(255,255,255,0.06);
+    color: #93c5fd;
+    font-size: 11.5px;
+    font-weight: 500;
+    margin-bottom: 6px;
+    cursor: pointer;
+  }
+  .msg-task-ref:hover { background: rgba(55,148,255,0.2); }
+
+  .msg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 9px;
+  }
+  .msg-time {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    padding: 0 2px;
+  }
+
+  /* 临时对话转交确认单 */
+  .handoff-card {
+    margin: 10px 12px 0;
+    background: #242730;
+    border: 1px solid var(--accent-border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    max-height: 68%;
+    overflow-y: auto;
+  }
+  .handoff-title {
+    font-weight: 700;
+    font-size: 13px;
+    color: #93c5fd;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .form-field label {
+    font-size: 11.5px;
+    color: var(--text-sub);
+  }
+  .form-field input, .form-field textarea, .form-field select {
+    background: #1b1d22;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    outline: none;
+  }
+  .form-field input:focus, .form-field textarea:focus, .form-field select:focus {
+    border-color: var(--accent);
+  }
+
+  .chat-composer {
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    background: #1e1f22;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .composer-row {
+    display: flex;
+    gap: 7px;
+  }
+  .composer-input {
+    flex: 1;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .composer-input:focus { border-color: var(--accent); }
+
+  /* 演示场景条 */
+  .demo-bar {
+    background: #15171c;
+    border-top: 1px solid #2d3240;
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+    overflow-x: auto;
+  }
+  .demo-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .demo-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #93c5fd;
+    white-space: nowrap;
+    margin-right: 4px;
+  }
+  .scene-btn {
+    padding: 4px 9px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    background: #23262f;
+    border: 1px solid #353947;
+    color: #cbd5e1;
+    white-space: nowrap;
+    transition: all .12s;
+  }
+  .scene-btn:hover { background: #2e3340; color: #fff; }
+  .scene-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* 底部状态栏 */
+  .statusbar {
+    height: 24px;
+    background: #007acc;
+    color: #fff;
+    font-size: 11.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .status-group {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* 左下角可收起的黄色浮层 */
+  .sticky-note {
+    position: fixed;
+    left: 60px;
+    bottom: 70px;
+    width: 348px;
+    max-height: 62vh;
+    background: var(--note-bg);
+    color: var(--note-text);
+    border: 2px solid var(--note-border);
+    border-radius: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.48);
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sticky-note.collapsed {
+    width: auto;
+    max-height: none;
+  }
+  .note-header {
+    background: #fde047;
+    padding: 7px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid #eab308;
+    font-weight: 700;
+    font-size: 12.5px;
+    color: #422006;
+  }
+  .note-toggle {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: rgba(66,32,6,0.12);
+    color: #422006;
+    font-weight: 800;
+    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .note-toggle:hover { background: rgba(66,32,6,0.22); }
+  .note-tabs {
+    display: flex;
+    background: #fef08a;
+    border-bottom: 1px solid #eab308;
+  }
+  .note-tab {
+    flex: 1;
+    padding: 6px 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #713f12;
+    border-bottom: 2px solid transparent;
+  }
+  .note-tab.active {
+    color: #422006;
+    background: var(--note-bg);
+    border-bottom-color: #ca8a04;
+  }
+  .note-body {
+    padding: 10px 12px 12px;
+    overflow-y: auto;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .note-body p { margin: 0 0 8px; }
+  .note-body ul { margin: 0 0 8px; padding-left: 16px; }
+  .note-body li { margin-bottom: 5px; }
+  .note-badge {
+    display: inline-block;
+    background: #facc15;
+    color: #422006;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-right: 4px;
+  }
+  .decision-item {
+    background: rgba(250, 204, 21, 0.22);
+    border: 1px solid rgba(202, 138, 4, 0.35);
+    border-radius: 7px;
+    padding: 7px 8px;
+    margin-bottom: 7px;
+  }
+  .decision-q { font-weight: 700; margin-bottom: 3px; }
+  .decision-rec { font-size: 11.5px; color: var(--note-sub); margin-bottom: 6px; }
+  .decision-btns { display: flex; gap: 6px; }
+  .dec-btn {
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    border: 1px solid #ca8a04;
+    background: #fffbeb;
+    color: #713f12;
+  }
+  .dec-btn.picked {
+    background: #422006;
+    color: #fef08a;
+    border-color: #422006;
+    font-weight: 600;
+  }
+
+  /* 设计师补充高亮模式 */
+  .diff-mark {
+    position: relative;
+  }
+  .diff-tag {
+    display: none;
+    font-size: 10px;
+    font-weight: 700;
+    background: #facc15;
+    color: #422006;
+    padding: 1px 5px;
+    border-radius: 4px;
+    margin-left: 4px;
+    vertical-align: middle;
+  }
+  body.show-diffs .diff-tag { display: inline-block; }
+  body.show-diffs .diff-mark {
+    outline: 1.5px dashed #facc15;
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* 轻量提示条 */
+  .toast {
+    position: fixed;
+    top: 48px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #272b35;
+    color: #fff;
+    border: 1px solid #475066;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .toast-undo {
+    color: #fde047;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+
+  /* 轻量弹窗 */
+  .modal-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.58);
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-card {
+    width: 420px;
+    max-width: 92vw;
+    background: #24262b;
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
+    padding: 16px 18px;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.55);
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .empty-tip {
+    text-align: center;
+    padding: 36px 20px;
+    color: var(--text-muted);
+    border: 1px dashed var(--border-strong);
+    border-radius: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 顶栏 -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="traffic-lights">
+        <span class="tl tl-r"></span>
+        <span class="tl tl-y"></span>
+        <span class="tl tl-g"></span>
+      </div>
+      <div class="brand">
+        CCLink Studio
+        <span class="brand-pill">AI 员工 · 即时通讯版</span>
+      </div>
+    </div>
+
+    <div class="titlebar-center" title="员工不属于任何单个项目；这里决定“文件”和“临时对话”默认看哪个项目">
+      <span>当前打开项目：</span>
+      <strong>春季发布</strong>
+      <span style="color:var(--text-muted)">（员工跨项目通用）</span>
+    </div>
+
+    <div class="titlebar-right">
+      <button id="btnToggleDiff" class="top-btn" title="高亮标出本效果图在设计稿留白处做的取舍与补充">
+        ✦ 标出我的补充
+      </button>
+      <button id="btnNewTaskTop" class="top-btn primary">+ 派一件新活</button>
+    </div>
+  </header>
+
+  <!-- 主三栏 + 最左竖条 -->
+  <div class="main-area">
+    <!-- 最左小图标竖条 -->
+    <nav class="activity-bar" id="activityBar"></nav>
+
+    <!-- 左侧栏：只放资源 -->
+    <aside class="sidebar" id="sidebar"></aside>
+
+    <!-- 中间工作区：看板、事情详情、正在改的文件 -->
+    <main class="workbench">
+      <div class="tabs-bar" id="tabsBar"></div>
+      <div class="workbench-body" id="workbenchBody"></div>
+    </main>
+
+    <!-- 右侧对话面板：所有对话都在这里 -->
+    <section class="chat-panel" id="chatPanel"></section>
+  </div>
+
+  <!-- 演示场景条 -->
+  <div class="demo-bar" id="demoBar"></div>
+
+  <!-- 底部状态栏 -->
+  <footer class="statusbar" id="statusBar"></footer>
+</div>
+
+<!-- 左下角黄色产品逻辑浮层 -->
+<div class="sticky-note" id="stickyNote"></div>
+
+<!-- 轻量提示 -->
+<div id="toastSlot"></div>
+
+<!-- 弹窗容器 -->
+<div id="modalSlot"></div>
+
+<script>
+(function() {
+  /* ---------------- 初始演示数据 ---------------- */
+  function createInitialState() {
+    return {
+      activeActivity: 'staff', // staff | files | web | data
+      currentProject: '春季发布',
+      searchQuery: '',
+      showOtherProjectTemps: false,
+      highlightDiffs: false,
+      noteCollapsed: false,
+      noteTab: 'logic', // logic | diff | decisions
+      activeScenario: 'morning',
+      notifyRedOnly: true,
+      decisions: {
+        q1: 'rec',
+        q2: 'rec',
+        q3: 'rec',
+        q4: 'rec',
+        q5: 'pending'
+      },
+      undoAction: null,
+      toast: null,
+      modal: null, // null | { type: 'new_staff' | 'new_task' | 'settings' | 'reassign', payload? }
+
+      staff: [
+        {
+          id: 'yan',
+          name: '小研',
+          role: '行业研究员',
+          initials: '研',
+          color: '#2563eb',
+          status: 'active',
+          bio: '负责竞品调研、价格对比和资料整理，做事前先核对来源。',
+          memories: [
+            { id: 'm1', text: '调研结论先给一页总结，再附明细表', confirmed: true },
+            { id: 'm2', text: '涉及竞品价格必须标明抓取日期', confirmed: true }
+          ],
+          mainMessages: [
+            {
+              id: 'ym1',
+              sender: 'bot',
+              time: '08:42',
+              taskId: 't-pricing',
+              urgency: 'red',
+              handled: false,
+              text: '我在做「春季发布会竞品定价对比」，这件事目前只在「春季发布」里。但我在「旧版方案」里看到一份去年定价复盘表，想读一下做对照，系统拦住了。要放行吗？',
+              actions: [
+                { id: 'allow_once', label: '只放行这一次', style: 'primary', action: 'boundary_allow_once' },
+                { id: 'add_proj', label: '把「旧版方案」加进范围', style: 'default', action: 'boundary_add_project' },
+                { id: 'deny', label: '不让看，只用现有材料', style: 'danger', action: 'boundary_deny' }
+              ]
+            },
+            {
+              id: 'ym2',
+              sender: 'bot',
+              time: '昨天 18:10',
+              taskId: 't-research-done',
+              urgency: 'gray',
+              handled: false,
+              text: '「春季卖点与用户痛点调研」已经写完，产出文档放好了。接下来要连同全部材料一起交给小运去写推文吗？',
+              actions: [
+                { id: 'handoff_yun', label: '转给小运', style: 'success', action: 'handoff_to_yun' },
+                { id: 'open_doc', label: '打开调研报告', style: 'default', action: 'open_file', fileId: 'f-research' }
+              ]
+            }
+          ]
+        },
+        {
+          id: 'yun',
+          name: '小运',
+          role: '内容运营',
+          initials: '运',
+          color: '#7c3aed',
+          status: 'active',
+          bio: '负责公众号文章、发布排期和对外文案，风格偏克制大白话。',
+          memories: [
+            { id: 'm3', text: '对外文章不要堆砌专业黑话，尽量说人话', confirmed: true },
+            { id: 'm4', text: '推文和周报里尽量不写英文缩写', confirmed: false }
+          ],
+          mainMessages: [
+            {
+              id: 'um1',
+              sender: 'bot',
+              time: '09:05',
+              taskId: 't-cover',
+              urgency: 'red',
+              handled: false,
+              text: '「公众号首图与正文定稿」卡在首图方向了，正文已经排好，等你拍板选哪一版再往下出终稿：',
+              actions: [
+                { id: 'pick_a', label: '选方案 A：极简白底', style: 'primary', action: 'decide_cover_a' },
+                { id: 'pick_b', label: '选方案 B：深色工作台截图', style: 'default', action: 'decide_cover_b' },
+                { id: 'go_detail', label: '去拍板（看对比）', style: 'default', action: 'open_task' }
+              ]
+            },
+            {
+              id: 'um2',
+              sender: 'bot',
+              time: '昨天 17:30',
+              taskId: null,
+              urgency: 'gray',
+              handled: false,
+              memoryId: 'm4',
+              text: '我看你连着改了两次稿子，把英文缩写都换成了中文。要我把这条当成长期习惯记住吗？——「推文和周报里尽量不写英文缩写」',
+              actions: [
+                { id: 'mem_ok', label: '记住这条', style: 'success', action: 'confirm_memory' },
+                { id: 'mem_no', label: '先不记', style: 'default', action: 'reject_memory' }
+              ]
+            }
+          ]
+        },
+        {
+          id: 'ce',
+          name: '小测',
+          role: '质量把关',
+          initials: '测',
+          color: '#0d9488',
+          status: 'active',
+          bio: '负责发版前逐项核对、异常复现和验收清单整理。',
+          memories: [
+            { id: 'm5', text: '发现问题先写清“用户怎么点会触发”，再给录屏路径', confirmed: true }
+          ],
+          mainMessages: [
+            {
+              id: 'cm1',
+              sender: 'bot',
+              time: '08:15',
+              taskId: 't-check',
+              urgency: 'gray',
+              handled: false,
+              text: '「发版前核对清单」已经全部跑完并整理好了，没有发现挡路的严重问题，有空可以看一下报告。',
+              actions: [
+                { id: 'open_chk', label: '打开核对清单', style: 'default', action: 'open_file', fileId: 'f-checklist' },
+                { id: 'ack', label: '知道了', style: 'default', action: 'mark_read' }
+              ]
+            }
+          ]
+        },
+        {
+          id: 'zhu',
+          name: '小助',
+          role: '周报整理',
+          initials: '助',
+          color: '#b45309',
+          status: 'paused',
+          bio: '每周五汇总各项目进展，整理成一页周报草稿。',
+          memories: [
+            { id: 'm6', text: '周报先写“用户能用到什么”，再写幕后准备', confirmed: true }
+          ],
+          mainMessages: [
+            {
+              id: 'zm1',
+              sender: 'sys',
+              time: '昨天 14:00',
+              text: '你暂停了小助。恢复前他不会主动跑任务，也不会动任何文件。'
+            }
+          ]
+        }
+      ],
+
+      tasks: [
+        {
+          id: 't-pricing',
+          title: '春季发布会竞品定价对比',
+          ownerId: 'yan',
+          status: 'boundary_blocked', // need_decision | boundary_blocked | in_progress | delivered | paused | unassigned
+          scopeLocked: false,
+          projects: ['春季发布', '官网改版'],
+          goal: '整理 3 家同类产品今年的定价梯度、免费额度与主打卖点，给出我们的建议口径。',
+          background: '下周要定春季发布页文案，需要客观对比数据，避免自说自话。',
+          outputs: [
+            { name: '竞品定价初稿.md', fileId: 'f-pricing' }
+          ],
+          blockInfo: {
+            type: 'boundary',
+            title: '想越界，等你放行',
+            summary: '小研想读取「旧版方案」里的《去年定价复盘.md》，但这件事当前涉及项目只有「春季发布」「官网改版」，系统已自动拦住。',
+            requestedProject: '旧版方案'
+          },
+          history: [
+            { time: '昨天 16:00', actor: '你', text: '交办给小研，未限定项目范围（由小研自行判断涉及项目并标出）', tone: 'blue' },
+            { time: '昨天 16:04', actor: '小研', text: '已判断涉及「春季发布」「官网改版」，开始整理公开价格表', tone: 'blue' },
+            { time: '今天 08:42', actor: '系统拦截', text: '小研尝试读取「旧版方案/去年定价复盘.md」，超出范围已暂停等待放行', tone: 'red' }
+          ],
+          messages: [
+            { id: 'tm-p1', sender: 'bot', time: '昨天 16:05', text: '我先把「春季发布」和「官网改版」纳入这件事的范围了。如果你不想我碰官网改版，随时在卡片上点掉它的“×”。' },
+            { id: 'tm-p2', sender: 'bot', time: '今天 08:42', text: '做到历史涨价幅度这一栏时，发现「旧版方案」里有去年的复盘表。系统拦住了，我没强行读，等你定怎么处理。' }
+          ]
+        },
+        {
+          id: 't-research-done',
+          title: '春季卖点与用户痛点调研',
+          ownerId: 'yan',
+          status: 'delivered',
+          scopeLocked: true,
+          projects: ['春季发布'],
+          goal: '访谈 12 位老用户并整理 3 个最打动人的春季发布核心卖点。',
+          background: '这件事交代时明确说过只在「春季发布」里整理，不涉及其他项目。',
+          outputs: [
+            { name: '用户痛点调研报告.md', fileId: 'f-research' }
+          ],
+          blockInfo: null,
+          history: [
+            { time: '周二 10:15', actor: '你', text: '交办给小研，并限定只在「春季发布」内进行', tone: 'blue' },
+            { time: '昨天 18:08', actor: '小研', text: '完成调研并产出《用户痛点调研报告.md》，状态更新为已交付', tone: 'green' }
+          ],
+          messages: [
+            { id: 'tm-r1', sender: 'bot', time: '昨天 18:09', text: '调研报告已经写好了，核心 3 条卖点放在第一页。如果需要小运接着写公众号文章，可以在主聊天或这里直接点“转给小运”。' }
+          ]
+        },
+        {
+          id: 't-cover',
+          title: '公众号首图与正文定稿',
+          ownerId: 'yun',
+          status: 'need_decision',
+          scopeLocked: false,
+          projects: ['春季发布', '官网改版'],
+          goal: '完成春季发布首篇公众号推文的正文润色与封面图定稿。',
+          background: '本周五前要发，需与官网改版的视觉调性保持一致。',
+          outputs: [
+            { name: '首图方向对比.md', fileId: 'f-cover' },
+            { name: '春季发布文案.md', fileId: 'f-copy' }
+          ],
+          blockInfo: {
+            type: 'decision',
+            title: '卡住了，等你拍板',
+            summary: '正文已经排完，首图准备了两套方向：方案 A（极简白底大字，手机列表更醒目）或 方案 B（深色工作台真实界面，产品感更强）。选定后小运立刻出终稿。'
+          },
+          history: [
+            { time: '昨天 11:20', actor: '你', text: '交办给小运', tone: 'blue' },
+            { time: '昨天 15:40', actor: '小运', text: '完成正文初稿《春季发布文案.md》', tone: 'blue' },
+            { time: '今天 09:05', actor: '小运', text: '首图需要你二选一，暂停等待拍板', tone: 'red' }
+          ],
+          messages: [
+            { id: 'tm-c1', sender: 'bot', time: '今天 09:05', text: '正文我按你的习惯把英文词全换成大白话了。现在就差封面图方向，你更偏向方案 A（极简白底）还是方案 B（深色工作台截图）？' }
+          ]
+        },
+        {
+          id: 't-schedule',
+          title: '四月内容发布排期表',
+          ownerId: 'yun',
+          status: 'in_progress',
+          scopeLocked: true,
+          projects: ['春季发布'],
+          goal: '排好四月 4 篇主题文章的发布日期与配合素材。',
+          background: '限定只在「春季发布」目录里维护排期表。',
+          outputs: [
+            { name: '发布时间表.md', fileId: 'f-schedule' }
+          ],
+          blockInfo: null,
+          history: [
+            { time: '昨天 10:00', actor: '小运', text: '已创建排期初稿，正在补充后两周主题', tone: 'blue' }
+          ],
+          messages: [
+            { id: 'tm-s1', sender: 'bot', time: '昨天 10:12', text: '前两周的排期已经填进《发布时间表.md》，后两周等你调研结论过来再补。' }
+          ]
+        },
+        {
+          id: 't-check',
+          title: '发版前核对清单',
+          ownerId: 'ce',
+          status: 'delivered',
+          scopeLocked: true,
+          projects: ['春季发布'],
+          goal: '把安装、免登录本地功能、文件编辑和网页浏览逐项过一遍。',
+          background: '发版前必做动作，限定在「春季发布」内。',
+          outputs: [
+            { name: '发版前核对清单.md', fileId: 'f-checklist' }
+          ],
+          blockInfo: null,
+          history: [
+            { time: '今天 08:15', actor: '小测', text: '18 项检查全部通过，已交付清单', tone: 'green' }
+          ],
+          messages: [
+            { id: 'tm-k1', sender: 'bot', time: '今天 08:15', text: '清单已整理完毕，点上面的产出文件就能直接看逐项结果。' }
+          ]
+        },
+        {
+          id: 't-weekly',
+          title: '本周团队进展汇总',
+          ownerId: 'zhu',
+          status: 'paused',
+          scopeLocked: false,
+          projects: ['春季发布', '官网改版'],
+          goal: '把这周大家做完的事汇总成一页周报。',
+          background: '因为这周重点冲发布，你昨天先暂停了周报整理。',
+          outputs: [],
+          blockInfo: null,
+          history: [
+            { time: '昨天 14:00', actor: '你', text: '暂停了小助，相关任务自动挂起', tone: 'blue' }
+          ],
+          messages: [
+            { id: 'tm-w1', sender: 'sys', time: '昨天 14:00', text: '这件事目前处于“你暂停了”状态，恢复后小助会接着往下整理。' }
+          ]
+        },
+        {
+          id: 't-legacy-faq',
+          title: '整理老客户常见问题清单',
+          ownerId: null,
+          status: 'unassigned',
+          scopeLocked: false,
+          projects: ['春季发布'],
+          goal: '把客服群里反复问到的 15 个问题写成直白的问答页。',
+          background: '从旧版本迁移过来的遗留事项，还没有指派负责人。',
+          outputs: [],
+          blockInfo: null,
+          history: [
+            { time: '旧版本留存', actor: '系统', text: '升级界面后放入“待指派”，等你认领给某位员工', tone: 'blue' }
+          ],
+          messages: []
+        }
+      ],
+
+      tempChats: [
+        {
+          id: 'temp-1',
+          title: '随便聊聊春季发布卖点怎么讲更接地气',
+          project: '春季发布',
+          time: '今天 08:50',
+          handedOffTaskId: null,
+          messages: [
+            { id: 'tc1', sender: 'user', time: '08:50', text: '我总觉得现在的发布页写得太像技术说明书了，普通用户三秒就想关掉。' },
+            { id: 'tc2', sender: 'bot', time: '08:51', text: '确实，可以把开场改成“像在微信里给下属派活一样用 AI”：左边找人、中间看活、右边聊天。再配 3 个真实使用瞬间（早起看红点、干活不被打断、随时收窄权限）。' },
+            { id: 'tc3', sender: 'user', time: '08:53', text: '这个方向不错！看来这事不是聊两句就完的，得连着改好几天，顺便把官网首页和发布文案一起对齐。' },
+            { id: 'tc4', sender: 'bot', time: '08:53', text: '既然要连着跟进几天，建议点右上角的「转交给员工…」。我会先把咱们聊出来的目标、背景和相关文件整理成一张清楚的交代单，你看过确认后再交给合适的人。' }
+          ],
+          handoffDraft: {
+            title: '重写春季发布首页与大白话卖点',
+            ownerId: 'yun',
+            newStaffName: '',
+            goal: '把发布页和首篇推文的开场全部改成大白话，围绕“左边找人、中间看活、右边聊天”讲清 3 个真实场景。',
+            background: '来自今天早上的临时讨论：现稿偏技术说明书，需要连着打磨几天，并让发布文案与官网首页口径一致。',
+            files: ['春季发布文案.md', '用户痛点调研报告.md'],
+            scopeMode: 'auto', // auto | locked
+            lockedProject: '春季发布'
+          }
+        },
+        {
+          id: 'temp-2',
+          title: '帮我润色一封给合作方的回复邮件',
+          project: '春季发布',
+          time: '昨天 20:14',
+          handedOffTaskId: null,
+          messages: [
+            { id: 'tc21', sender: 'user', time: '20:14', text: '帮我把这句“这周排期满，下周再看”写得客气一点。' },
+            { id: 'tc22', sender: 'bot', time: '20:14', text: '可以这样写：“您好，这周我们正在集中收尾春季发布，预计下周二下午就能腾出整块时间跟您细聊方案，您看方便吗？”' }
+          ],
+          handoffDraft: {
+            title: '跟进合作方下周对接事宜',
+            ownerId: 'zhu',
+            newStaffName: '',
+            goal: '下周二前准备好合作方所需的简介材料并提醒回复。',
+            background: '来自临时邮件润色对话。',
+            files: ['发布时间表.md'],
+            scopeMode: 'locked',
+            lockedProject: '春季发布'
+          }
+        },
+        {
+          id: 'temp-3',
+          title: '首页导航栏字号对比随手问',
+          project: '官网改版',
+          time: '周三',
+          handedOffTaskId: null,
+          messages: [
+            { id: 'tc31', sender: 'user', time: '周三', text: '官网顶部导航用 14 号还是 15 号字舒服？' },
+            { id: 'tc32', sender: 'bot', time: '周三', text: '中文正文 16 号时，顶部导航 14 号加中等字重最利落。' }
+          ],
+          handoffDraft: {
+            title: '官网顶部导航字体规范确认',
+            ownerId: 'yun',
+            newStaffName: '',
+            goal: '敲定官网顶部导航字号与间距并更新到设计稿。',
+            background: '来自官网改版项目的临时讨论。',
+            files: [],
+            scopeMode: 'locked',
+            lockedProject: '官网改版'
+          }
+        },
+        {
+          id: 'temp-4',
+          title: '去年活动复盘数据口算',
+          project: '旧版方案',
+          time: '上周',
+          handedOffTaskId: null,
+          messages: [
+            { id: 'tc41', sender: 'user', time: '上周', text: '帮我算下 3200 点击里 480 人下载是多少转化率？' },
+            { id: 'tc42', sender: 'bot', time: '上周', text: '正好是 15%。' }
+          ],
+          handoffDraft: {
+            title: '整理去年活动转化明细',
+            ownerId: 'yan',
+            newStaffName: '',
+            goal: '核对去年活动各渠道点击和下载转化。',
+            background: '来自旧版方案项目的临时算账。',
+            files: [],
+            scopeMode: 'locked',
+            lockedProject: '旧版方案'
+          }
+        }
+      ],
+
+      files: {
+        'f-copy': {
+          id: 'f-copy',
+          name: '春季发布文案.md',
+          project: '春季发布',
+          dirty: false,
+          content: '# 春季发布：像在微信里跟下属打交道一样用 AI\n\n很多人不是不会写提示词，而是受够了每天开十几个聊天窗口、干到一半就忘、谁负责什么全靠自己记。\n\n这一次，我们在 CCLink Studio 里换了一种更顺手的方式：\n\n1. 左边找人：谁卡住了亮红点，谁交活了亮灰点，一眼分清轻重。\n2. 中间看活：每件事涉及哪些项目、写出了哪些文件，清清楚楚摆在看板上。\n3. 右边聊天：派新活在主聊天，细聊某件事切进专属对话，绝不串台。\n\n（你可以直接在这里打字修改，再点左侧任意员工试试：中间这份文档不会被打断！）'
+        },
+        'f-research': {
+          id: 'f-research',
+          name: '用户痛点调研报告.md',
+          project: '春季发布',
+          dirty: false,
+          content: '# 春季卖点与用户痛点调研（小研整理）\n\n## 一页结论\n访谈了 12 位高频用户，最集中的 3 个吐槽：\n1. 「文件树一展开，我就看不见哪个 AI 在等我回复了」\n2. 「我正改着文档，点一下 AI 看消息，把我正在改的页面顶掉了」\n3. 「AI 动了我别的文件夹我都不知道，想拦也没地方一键收窄」\n\n## 建议主推卖点\n- 员工跨项目存在，但每件事的范围看得见、点一下 × 就能收窄。\n- 红点只给真的卡住等你拍板的事，不再动不动小红点焦虑。'
+        },
+        'f-pricing': {
+          id: 'f-pricing',
+          name: '竞品定价初稿.md',
+          project: '春季发布',
+          dirty: false,
+          content: '# 竞品定价对比（整理中 · 小研）\n\n| 对比项 | 产品甲（2026-12-03 核对） | 产品乙（2026-12-03 核对） |\n| --- | --- | --- |\n| 本地基础功能 | 部分收费 | 免费 |\n| 多人协作/长期跟进 | 按月订阅 | 仅企业版 |\n\n【待补】去年我们旧版定价对比：正等待你放行读取「旧版方案/去年定价复盘.md」。'
+        },
+        'f-cover': {
+          id: 'f-cover',
+          name: '首图方向对比.md',
+          project: '春季发布',
+          dirty: false,
+          content: '# 公众号首图方向二选一（小运）\n\n## 方案 A：极简白底大字\n- 主标题：「左边找人，中间看活，右边聊天」\n- 优点：在微信订阅号列表里一眼就能看清字，点击率稳。\n\n## 方案 B：深色工作台真实界面\n- 主画面：红点员工置顶 + 看板卡片实拍\n- 优点：老用户和效率工具爱好者更有信任感。\n\n👉 请在右侧对话或事情详情页直接拍板选择。'
+        },
+        'f-schedule': {
+          id: 'f-schedule',
+          name: '发布时间表.md',
+          project: '春季发布',
+          dirty: false,
+          content: '# 四月内容发布排期表\n\n- 第 1 周（周五）：春季发布主推文《AI 员工按即时通讯来做》\n- 第 2 周（周三）：实操案例《临时聊天怎么一键转交给员工长期跟进》\n- 第 3 周：待调研结论补充\n- 第 4 周：用户真实反馈合集'
+        },
+        'f-checklist': {
+          id: 'f-checklist',
+          name: '发版前核对清单.md',
+          project: '春季发布',
+          dirty: false,
+          content: '# 发版前核对清单（小测 · 全部通过）\n\n- [x] 不登录直接打开软件，本地文档、网页和对话全部可用\n- [x] 切到文件栏看代码/文案时，最左侧员工图标红点总数仍然显示\n- [x] 正在改文案时点击员工，中间文档保持不动\n- [x] 点掉卡片上的项目标签 ×，范围立刻收窄'
+        }
+      },
+
+      webPages: [
+        { id: 'w-1', title: '公众号后台草稿箱', url: 'https://mp.weixin.qq.com（内嵌预览）', desc: '用于核对推文排版与首图实际显示效果。' },
+        { id: 'w-2', title: '春季发布官网预览', url: 'https://preview.cclink.local/spring', desc: '查看官网改版文案与图片适配情况。' }
+      ],
+
+      dataSources: [
+        { id: 'd-1', title: '本地调研反馈表（只读）', info: '共 12 条访谈记录 · 仅保存在本机', desc: '无需登录即可查询，员工需在对应事情范围内才可读取。' },
+        { id: 'd-2', title: '历史发布阅读统计（只读）', info: '最近 6 篇文章打开与分享数据', desc: '帮助运营判断首图和标题风格。' }
+      ],
+
+      tabs: [
+        { id: 'tab-board-yan', kind: 'board', targetId: 'yan', title: '小研 · 看板' }
+      ],
+      activeTabId: 'tab-board-yan',
+
+      rightPanel: {
+        mode: 'staff_main', // staff_main | task_chat | temp_chat
+        targetId: 'yan',
+        showHandoffForm: false
+      }
+    };
+  }
+
+  let state = createInitialState();
+
+  /* ---------------- 派生计算（红点/灰点/排序） ---------------- */
+  function getStaffRedCount(staffId) {
+    return state.tasks.filter(t =>
+      t.ownerId === staffId &&
+      (t.status === 'need_decision' || t.status === 'boundary_blocked')
+    ).length;
+  }
+
+  function getStaffGrayCount(staffId) {
+    const s = state.staff.find(x => x.id === staffId);
+    if (!s) return 0;
+    return s.mainMessages.filter(m => m.urgency === 'gray' && !m.handled).length;
+  }
+
+  function getTotalRedCount() {
+    return state.staff.reduce((sum, s) => sum + getStaffRedCount(s.id), 0);
+  }
+
+  function getTotalGrayCount() {
+    return state.staff.reduce((sum, s) => sum + getStaffGrayCount(s.id), 0);
+  }
+
+  function getSortedStaff() {
+    return [...state.staff].sort((a, b) => {
+      const ra = getStaffRedCount(a.id);
+      const rb = getStaffRedCount(b.id);
+      if (ra !== rb) return rb - ra; // 红点永远排最上面
+      const ga = getStaffGrayCount(a.id);
+      const gb = getStaffGrayCount(b.id);
+      if (ga !== gb) return gb - ga;
+      if (a.status !== b.status) {
+        if (a.status === 'active') return -1;
+        if (b.status === 'active') return 1;
+      }
+      return 0;
+    });
+  }
+
+  function getActiveTab() {
+    return state.tabs.find(t => t.id === state.activeTabId) || state.tabs[0] || null;
+  }
+
+  function statusMeta(status) {
+    switch (status) {
+      case 'need_decision': return { label: '等你拍板', cls: 'sp-red', dot: '●' };
+      case 'boundary_blocked': return { label: '越界等放行', cls: 'sp-red', dot: '!' };
+      case 'in_progress': return { label: '进行中', cls: 'sp-blue', dot: '●' };
+      case 'delivered': return { label: '已交付', cls: 'sp-green', dot: '✓' };
+      case 'paused': return { label: '你暂停了', cls: 'sp-amber', dot: '❚❚' };
+      case 'owner_disabled': return { label: '负责人已停用', cls: 'sp-gray', dot: '×' };
+      case 'unassigned': return { label: '待指派', cls: 'sp-amber', dot: '?' };
+      default: return { label: status, cls: 'sp-gray', dot: '•' };
+    }
+  }
+
+  function showToast(text, undoFn) {
+    state.toast = { text, hasUndo: !!undoFn };
+    state.undoAction = undoFn || null;
+    renderToast();
+    clearTimeout(window.__toastTimer);
+    window.__toastTimer = setTimeout(() => {
+      state.toast = null;
+      state.undoAction = null;
+      renderToast();
+    }, 5200);
+  }
+
+  /* ---------------- 核心交互动作（严格遵守第 7 节规则） ---------------- */
+  function openOrActivateTab(tabDef) {
+    const existing = state.tabs.find(t => t.kind === tabDef.kind && t.targetId === tabDef.targetId);
+    if (existing) {
+      existing.title = tabDef.title;
+      state.activeTabId = existing.id;
+      return;
+    }
+    const id = 'tab-' + tabDef.kind + '-' + tabDef.targetId + '-' + Math.random().toString(36).slice(2, 6);
+    state.tabs.push({ id, ...tabDef });
+    state.activeTabId = id;
+  }
+
+  function openStaffBoard(staffId, replaceCurrentBoard) {
+    const s = state.staff.find(x => x.id === staffId);
+    if (!s) return;
+    const existing = state.tabs.find(t => t.kind === 'board' && t.targetId === staffId);
+    if (existing) {
+      state.activeTabId = existing.id;
+      return;
+    }
+    const cur = getActiveTab();
+    if (replaceCurrentBoard && cur && cur.kind === 'board') {
+      cur.targetId = staffId;
+      cur.title = s.name + ' · 看板';
+      return;
+    }
+    openOrActivateTab({ kind: 'board', targetId: staffId, title: s.name + ' · 看板' });
+  }
+
+  // 规则 7.1：点一个员工
+  function selectStaff(staffId) {
+    const cur = getActiveTab();
+    state.rightPanel = { mode: 'staff_main', targetId: staffId, showHandoffForm: false };
+    // 本来在看看板，就切到他的看板；本来在改文件（或做别的事），就中间不动，右边顶上出现“看他看板”
+    if (!cur || cur.kind === 'board') {
+      openStaffBoard(staffId, true);
+    }
+    renderAll();
+  }
+
+  // 规则 7.2：点看板上的一件事
+  function selectTask(taskId) {
+    const task = state.tasks.find(t => t.id === taskId);
+    if (!task) return;
+    openOrActivateTab({ kind: 'task', targetId: taskId, title: '事情：' + task.title });
+    if (task.ownerId) {
+      state.rightPanel = { mode: 'task_chat', targetId: taskId, showHandoffForm: false };
+    }
+    renderAll();
+  }
+
+  // 规则 7.3：点一条临时对话（中间不动）
+  function selectTempChat(tempId) {
+    state.rightPanel = { mode: 'temp_chat', targetId: tempId, showHandoffForm: false };
+    renderAll();
+  }
+
+  // 打开文件（产出文件或左侧文件树）
+  function openFile(fileId) {
+    const f = state.files[fileId];
+    if (!f) return;
+    openOrActivateTab({ kind: 'file', targetId: fileId, title: f.name });
+    renderAll();
+  }
+
+  // 点项目标签上的 × 收窄范围
+  function removeProjectFromTask(taskId, projName) {
+    const task = state.tasks.find(t => t.id === taskId);
+    if (!task || task.scopeLocked) return;
+    if (task.projects.length <= 1) {
+      showToast('这件事至少要保留 1 个项目；如果完全不想做，可以暂停这件事。');
+      return;
+    }
+    const prevProjects = [...task.projects];
+    task.projects = task.projects.filter(p => p !== projName);
+    task.history.push({
+      time: '刚刚',
+      actor: '你',
+      text: '收窄了范围：去掉了项目「' + projName + '」',
+      tone: 'blue'
+    });
+    const owner = state.staff.find(s => s.id === task.ownerId);
+    if (owner) {
+      owner.mainMessages.push({
+        id: 'sys-' + Date.now(),
+        sender: 'sys',
+        time: '刚刚',
+        text: '你把「' + task.title + '」的范围收窄了，去掉了「' + projName + '」'
+      });
+    }
+    showToast('已去掉「' + projName + '」，' + (owner ? owner.name : '员工') + '不能再碰这个项目里的东西。', () => {
+      task.projects = prevProjects;
+      task.history.push({ time: '刚刚', actor: '你', text: '撤回了范围收窄，恢复「' + projName + '」', tone: 'blue' });
+      renderAll();
+    });
+    renderAll();
+  }
+
+  // 处理越界放行 / 拍板 / 记忆确认 / 员工转交
+  function handleMessageAction(staffId, msgId, actionObj) {
+    const staff = state.staff.find(s => s.id === staffId);
+    const msg = staff ? staff.mainMessages.find(m => m.id === msgId) : null;
+    const task = msg && msg.taskId ? state.tasks.find(t => t.id === msg.taskId) : null;
+
+    if (actionObj.action === 'open_file') {
+      openFile(actionObj.fileId);
+      return;
+    }
+    if (actionObj.action === 'open_task' && task) {
+      selectTask(task.id);
+      return;
+    }
+    if (actionObj.action === 'mark_read' && msg) {
+      msg.handled = true;
+      showToast('已标记为看过，灰点已消掉。');
+      renderAll();
+      return;
+    }
+    if (actionObj.action === 'confirm_memory' && staff && msg) {
+      const mem = staff.memories.find(m => m.id === msg.memoryId);
+      if (mem) mem.confirmed = true;
+      msg.handled = true;
+      staff.mainMessages.push({
+        id: 'm-' + Date.now(),
+        sender: 'bot',
+        time: '刚刚',
+        urgency: 'none',
+        text: '记下了！以后写推文和周报我都会直接用大白话，不夹英文缩写。'
+      });
+      showToast(staff.name + '已记住这条习惯。');
+      renderAll();
+      return;
+    }
+    if (actionObj.action === 'reject_memory' && staff && msg) {
+      staff.memories = staff.memories.filter(m => m.id !== msg.memoryId);
+      msg.handled = true;
+      showToast('已告诉' + staff.name + '这次先不记成长期习惯。');
+      renderAll();
+      return;
+    }
+
+    // 越界放行三档处理
+    if (actionObj.action === 'boundary_allow_once' && task) {
+      resolveBoundary(task, 'once');
+      return;
+    }
+    if (actionObj.action === 'boundary_add_project' && task) {
+      resolveBoundary(task, 'add_project');
+      return;
+    }
+    if (actionObj.action === 'boundary_deny' && task) {
+      resolveBoundary(task, 'deny');
+      return;
+    }
+
+    // 首图拍板
+    if (actionObj.action === 'decide_cover_a' && task) {
+      resolveDecision(task, '方案 A：极简白底大字');
+      return;
+    }
+    if (actionObj.action === 'decide_cover_b' && task) {
+      resolveDecision(task, '方案 B：深色工作台截图');
+      return;
+    }
+
+    // 员工转交给另一员工（小研 -> 小运）
+    if (actionObj.action === 'handoff_to_yun' && task) {
+      handoffTaskBetweenStaff(task.id, 'yun');
+      return;
+    }
+  }
+
+  function resolveBoundary(task, mode) {
+    const reqProj = (task.blockInfo && task.blockInfo.requestedProject) || '旧版方案';
+    const owner = state.staff.find(s => s.id === task.ownerId);
+    task.status = 'in_progress';
+    task.blockInfo = null;
+
+    let reply = '';
+    if (mode === 'once') {
+      task.history.push({ time: '刚刚', actor: '你', text: '仅本次放行读取「' + reqProj + '/去年定价复盘.md」，项目范围未扩大', tone: 'green' });
+      reply = '收到，我只读了《去年定价复盘.md》这一份文件，没有动「' + reqProj + '」里的其他内容，现在继续把对比表补完。';
+      showToast('已单次放行，红点消除，小研继续推进。');
+    } else if (mode === 'add_project') {
+      if (!task.projects.includes(reqProj)) task.projects.push(reqProj);
+      task.history.push({ time: '刚刚', actor: '你', text: '将「' + reqProj + '」加入这件事的涉及项目（随时可点 × 收窄）', tone: 'green' });
+      reply = '明白，已把「' + reqProj + '」标在这件事的范围里，我接着核对去年的定价数据。';
+      showToast('已把「' + reqProj + '」加进涉及项目，随时可点 × 去掉。');
+    } else {
+      task.history.push({ time: '刚刚', actor: '你', text: '拒绝越界读取「' + reqProj + '」，要求只用现有材料完成', tone: 'blue' });
+      reply = '好的，不碰「' + reqProj + '」，我只按现有公开价格把对比初稿收尾。';
+      showToast('已拦截越界，小研改用现有材料继续做。');
+    }
+
+    task.messages.push({ id: 'tm-' + Date.now(), sender: 'bot', time: '刚刚', text: reply });
+    if (owner) {
+      owner.mainMessages.forEach(m => {
+        if (m.taskId === task.id && m.urgency === 'red') m.handled = true;
+      });
+      owner.mainMessages.push({
+        id: 'mm-' + Date.now(),
+        sender: 'bot',
+        time: '刚刚',
+        taskId: task.id,
+        urgency: 'none',
+        text: reply
+      });
+    }
+    renderAll();
+  }
+
+  function resolveDecision(task, choiceText) {
+    const owner = state.staff.find(s => s.id === task.ownerId);
+    task.status = 'in_progress';
+    task.blockInfo = null;
+    task.history.push({ time: '刚刚', actor: '你', text: '拍板选定：' + choiceText, tone: 'green' });
+    const reply = '太好了，就按「' + choiceText + '」出终稿！预计 15 分钟内做好放进产出文件里。';
+    task.messages.push({ id: 'tm-' + Date.now(), sender: 'bot', time: '刚刚', text: reply });
+    if (owner) {
+      owner.mainMessages.forEach(m => {
+        if (m.taskId === task.id && m.urgency === 'red') m.handled = true;
+      });
+      owner.mainMessages.push({
+        id: 'mm-' + Date.now(),
+        sender: 'bot',
+        time: '刚刚',
+        taskId: task.id,
+        urgency: 'none',
+        text: reply
+      });
+    }
+    showToast('已拍板「' + choiceText + '」，红点消除！');
+    renderAll();
+  }
+
+  function handoffTaskBetweenStaff(taskId, toStaffId) {
+    const task = state.tasks.find(t => t.id === taskId);
+    const toStaff = state.staff.find(s => s.id === toStaffId);
+    if (!task || !toStaff) return;
+    const fromStaff = state.staff.find(s => s.id === task.ownerId);
+    const fromName = fromStaff ? fromStaff.name : '待指派';
+
+    task.handoffFrom = fromName;
+    task.ownerId = toStaffId;
+    if (task.status === 'delivered' || task.status === 'unassigned') {
+      task.status = 'in_progress';
+    }
+    task.history.push({
+      time: '刚刚',
+      actor: '你',
+      text: '将这件事连同全部材料与历史记录，从「' + fromName + '」转交给「' + toStaff.name + '」',
+      tone: 'green'
+    });
+    task.messages.push({
+      id: 'tm-' + Date.now(),
+      sender: 'sys',
+      time: '刚刚',
+      text: '已由 ' + fromName + ' 转交给 ' + toStaff.name + '（以前的全部记录和产出文件均已保留）'
+    });
+    task.messages.push({
+      id: 'tm-b-' + Date.now(),
+      sender: 'bot',
+      time: '刚刚',
+      text: '我是' + toStaff.name + '，已经接手这件事了！我看过' + fromName + '留下的全部材料，这就顺着往下做。'
+    });
+
+    if (fromStaff) {
+      fromStaff.mainMessages.forEach(m => {
+        if (m.taskId === task.id) m.handled = true;
+      });
+      fromStaff.mainMessages.push({
+        id: 'sys-h-' + Date.now(),
+        sender: 'sys',
+        time: '刚刚',
+        text: '你已把「' + task.title + '」及全部材料转交给' + toStaff.name
+      });
+    }
+
+    toStaff.mainMessages.push({
+      id: 'mm-h-' + Date.now(),
+      sender: 'bot',
+      time: '刚刚',
+      taskId: task.id,
+      urgency: 'gray',
+      handled: false,
+      text: '我已接手从' + fromName + '转过来的「' + task.title + '」，之前的调研报告和记录我都看到了，正在基于它往下推进。',
+      actions: [
+        { id: 'view_t', label: '查看这件事', style: 'primary', action: 'open_task' }
+      ]
+    });
+
+    // 打开这件事详情，并切到新负责人的专属对话，展示平滑交接
+    openOrActivateTab({ kind: 'task', targetId: task.id, title: '事情：' + task.title });
+    state.rightPanel = { mode: 'task_chat', targetId: task.id, showHandoffForm: false };
+    showToast('已将「' + task.title + '」转交给' + toStaff.name + '，原有记录全部保留。');
+    renderAll();
+  }
+
+  // 确认临时对话转交给员工（第 8 节 + 第 7 节）
+  function confirmTempHandoff(tempId) {
+    const temp = state.tempChats.find(t => t.id === tempId);
+    if (!temp) return;
+    const d = temp.handoffDraft;
+    let ownerId = d.ownerId;
+
+    // 支持顺手填个名字当场新建员工（未定问题 2 推荐方案）
+    if (ownerId === '__new__') {
+      const name = (d.newStaffName || '').trim();
+      if (!name) {
+        showToast('请先给这位新员工起个名字。');
+        return;
+      }
+      const newId = 'staff-' + Date.now();
+      state.staff.push({
+        id: newId,
+        name,
+        role: '新同事',
+        initials: name.slice(0, 1),
+        color: '#0284c7',
+        status: 'active',
+        bio: '刚入职，其他信息随时可以以后补。',
+        memories: [],
+        mainMessages: [
+          { id: 'nm-' + Date.now(), sender: 'bot', time: '刚刚', urgency: 'none', text: '你好，我是' + name + '！随时可以给我派活。' }
+        ]
+      });
+      ownerId = newId;
+    }
+
+    const owner = state.staff.find(s => s.id === ownerId);
+    const newTaskId = 'task-' + Date.now();
+    const matchedOutputs = d.files.map(fname => {
+      const found = Object.values(state.files).find(f => f.name === fname);
+      return found ? { name: found.name, fileId: found.id } : null;
+    }).filter(Boolean);
+
+    const newTask = {
+      id: newTaskId,
+      title: d.title.trim() || temp.title,
+      ownerId: owner.id,
+      status: 'in_progress',
+      scopeLocked: d.scopeMode === 'locked',
+      projects: d.scopeMode === 'locked' ? [d.lockedProject] : [temp.project, '官网改版'],
+      goal: d.goal,
+      background: d.background,
+      outputs: matchedOutputs,
+      blockInfo: null,
+      handoffFrom: '临时对话整理转交',
+      history: [
+        { time: '刚刚', actor: '你', text: '从临时对话整理出交代单，确认后交给「' + owner.name + '」', tone: 'green' },
+        { time: '刚刚', actor: owner.name, text: '已接手，按整理好的目标和相关文件开始推进', tone: 'blue' }
+      ],
+      messages: [
+        { id: 'ntm-1', sender: 'sys', time: '刚刚', text: '已按你确认的目标、背景和相关文件建立这件事（未把整段闲聊直接塞进来）' },
+        { id: 'ntm-2', sender: 'bot', time: '刚刚', text: '收到！目标很清楚：「' + d.goal + '」。我已经拿到相关文件，先按这个方向出第一版，有需要你拍板的我会亮红点叫你。' }
+      ]
+    };
+
+    state.tasks.unshift(newTask);
+    temp.handedOffTaskId = newTaskId;
+    temp.messages.push({
+      id: 'tcs-' + Date.now(),
+      sender: 'sys',
+      time: '刚刚',
+      text: '已整理成交代单转交给「' + owner.name + '」跟进：' + newTask.title
+    });
+
+    owner.mainMessages.push({
+      id: 'omm-' + Date.now(),
+      sender: 'bot',
+      time: '刚刚',
+      taskId: newTaskId,
+      urgency: 'none',
+      text: '我接手了你从临时对话转过来的「' + newTask.title + '」，已经开始做了。',
+      actions: [
+        { id: 'go_new', label: '查看详情', style: 'default', action: 'open_task' }
+      ]
+    });
+
+    // 第 7 节规则：确认后中间打开新事务的详情，右边切到新事务专属对话
+    openOrActivateTab({ kind: 'task', targetId: newTaskId, title: '事情：' + newTask.title });
+    state.rightPanel = { mode: 'task_chat', targetId: newTaskId, showHandoffForm: false };
+    showToast('已确认交代，' + owner.name + '正式接手！中间已打开新事情详情。');
+    renderAll();
+  }
+
+  function toggleStaffPause(staffId) {
+    const s = state.staff.find(x => x.id === staffId);
+    if (!s) return;
+    if (s.status === 'paused') {
+      s.status = 'active';
+      state.tasks.forEach(t => { if (t.ownerId === staffId && t.status === 'paused') t.status = 'in_progress'; });
+      s.mainMessages.push({ id: 'p-' + Date.now(), sender: 'sys', time: '刚刚', text: '你恢复了' + s.name + '，挂起的事情已恢复推进。' });
+      showToast('已恢复' + s.name + '。');
+    } else {
+      s.status = 'paused';
+      state.tasks.forEach(t => { if (t.ownerId === staffId && t.status === 'in_progress') t.status = 'paused'; });
+      s.mainMessages.push({ id: 'p-' + Date.now(), sender: 'sys', time: '刚刚', text: '你暂停了' + s.name + '。恢复前他不会再动任何文件。' });
+      showToast('已暂停' + s.name + '，随时可以恢复。');
+    }
+    renderAll();
+  }
+
+  function sendChatMessage(text) {
+    const content = text.trim();
+    if (!content) return;
+    const rp = state.rightPanel;
+
+    if (rp.mode === 'staff_main') {
+      const s = state.staff.find(x => x.id === rp.targetId);
+      if (!s) return;
+      s.mainMessages.push({ id: 'u-' + Date.now(), sender: 'user', time: '刚刚', text: content });
+      const memHint = s.memories.find(m => m.confirmed);
+      const reply = s.status === 'paused'
+        ? '我现在处于“你暂停了”的状态，等你点“恢复他”以后我就照办。'
+        : '收到！我是' + s.name + '，明白了你的意思：' + (memHint ? '我会照着你确认过的习惯（' + memHint.text + '）来做。' : '') + '需要的话点顶部“+ 派一件新活”建一张正式卡片，我就能长期跟进。';
+      s.mainMessages.push({ id: 'b-' + Date.now(), sender: 'bot', time: '刚刚', urgency: 'none', text: reply });
+    } else if (rp.mode === 'task_chat') {
+      const t = state.tasks.find(x => x.id === rp.targetId);
+      if (!t) return;
+      const owner = state.staff.find(x => x.id === t.ownerId);
+      t.messages.push({ id: 'tu-' + Date.now(), sender: 'user', time: '刚刚', text: content });
+      t.messages.push({
+        id: 'tb-' + Date.now(),
+        sender: 'bot',
+        time: '刚刚',
+        text: '收到（只针对「' + t.title + '」）：我会按你刚说的调整，不会影响到我手里别的事情。'
+      });
+      t.history.push({ time: '刚刚', actor: owner ? owner.name : '员工', text: '收到你在专属对话里的补充要求', tone: 'blue' });
+    } else if (rp.mode === 'temp_chat') {
+      const tc = state.tempChats.find(x => x.id === rp.targetId);
+      if (!tc) return;
+      tc.messages.push({ id: 'tcu-' + Date.now(), sender: 'user', time: '刚刚', text: content });
+      tc.messages.push({
+        id: 'tcb-' + Date.now(),
+        sender: 'bot',
+        time: '刚刚',
+        text: '明白！这是一段临时对话，聊完就走、不会占你的红点。如果聊着聊着觉得要连着跟进好几天，点右上角「转交给员工…」就行。'
+      });
+    }
+    renderChatPanel();
+    const box = document.getElementById('chatMessagesScroll');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  /* ---------------- 演示场景一键切换 ---------------- */
+  const SCENARIOS = [
+    { id: 'morning', label: '① 早上打开有红点' },
+    { id: 'task_chat', label: '② 点一件事进专属对话' },
+    { id: 'no_interrupt', label: '③ 改文件时点员工不动中间' },
+    { id: 'temp_handoff', label: '④ 临时对话转交给员工' },
+    { id: 'staff_handoff', label: '⑤ 员工转交给另一员工' },
+    { id: 'boundary', label: '⑥ 越界放行与收窄范围' },
+    { id: 'diffs', label: '⑦ 标出我的取舍与补充' }
+  ];
+
+  function applyScenario(id) {
+    state = createInitialState();
+    state.activeScenario = id;
+
+    if (id === 'morning') {
+      state.activeActivity = 'staff';
+      state.tabs = [{ id: 'tab-board-yan', kind: 'board', targetId: 'yan', title: '小研 · 看板' }];
+      state.activeTabId = 'tab-board-yan';
+      state.rightPanel = { mode: 'staff_main', targetId: 'yan', showHandoffForm: false };
+      state.noteTab = 'logic';
+    } else if (id === 'task_chat') {
+      state.activeActivity = 'staff';
+      state.tabs = [
+        { id: 'tab-board-yun', kind: 'board', targetId: 'yun', title: '小运 · 看板' },
+        { id: 'tab-task-cover', kind: 'task', targetId: 't-cover', title: '事情：公众号首图与正文定稿' }
+      ];
+      state.activeTabId = 'tab-task-cover';
+      state.rightPanel = { mode: 'task_chat', targetId: 't-cover', showHandoffForm: false };
+      state.noteTab = 'logic';
+    } else if (id === 'no_interrupt') {
+      // 先打开文档在中间改，切文件栏也能看到左竖条红点 2；点小研后，中间文档不动，右边切小研主聊天并亮出“看他看板”
+      state.activeActivity = 'files';
+      state.files['f-copy'].dirty = true;
+      state.tabs = [
+        { id: 'tab-file-copy', kind: 'file', targetId: 'f-copy', title: '春季发布文案.md' }
+      ];
+      state.activeTabId = 'tab-file-copy';
+      state.rightPanel = { mode: 'staff_main', targetId: 'yan', showHandoffForm: false };
+      state.noteTab = 'logic';
+    } else if (id === 'temp_handoff') {
+      state.activeActivity = 'staff';
+      state.tabs = [
+        { id: 'tab-file-copy', kind: 'file', targetId: 'f-copy', title: '春季发布文案.md' }
+      ];
+      state.activeTabId = 'tab-file-copy';
+      state.rightPanel = { mode: 'temp_chat', targetId: 'temp-1', showHandoffForm: true };
+      state.noteTab = 'logic';
+    } else if (id === 'staff_handoff') {
+      state.activeActivity = 'staff';
+      state.tabs = [
+        { id: 'tab-board-yan', kind: 'board', targetId: 'yan', title: '小研 · 看板' },
+        { id: 'tab-task-rd', kind: 'task', targetId: 't-research-done', title: '事情：春季卖点与用户痛点调研' }
+      ];
+      state.activeTabId = 'tab-board-yan';
+      state.rightPanel = { mode: 'staff_main', targetId: 'yan', showHandoffForm: false };
+      state.noteTab = 'logic';
+    } else if (id === 'boundary') {
+      state.activeActivity = 'staff';
+      state.tabs = [
+        { id: 'tab-board-yan', kind: 'board', targetId: 'yan', title: '小研 · 看板' },
+        { id: 'tab-task-pr', kind: 'task', targetId: 't-pricing', title: '事情：春季发布会竞品定价对比' }
+      ];
+      state.activeTabId = 'tab-task-pr';
+      state.rightPanel = { mode: 'staff_main', targetId: 'yan', showHandoffForm: false };
+      state.noteTab = 'logic';
+    } else if (id === 'diffs') {
+      state.highlightDiffs = true;
+      state.noteCollapsed = false;
+      state.noteTab = 'diff';
+      state.activeActivity = 'staff';
+      state.tabs = [{ id: 'tab-board-yan', kind: 'board', targetId: 'yan', title: '小研 · 看板' }];
+      state.activeTabId = 'tab-board-yan';
+      state.rightPanel = { mode: 'staff_main', targetId: 'yan', showHandoffForm: false };
+    }
+
+    renderAll();
+  }
+
+  /* ---------------- 渲染函数 ---------------- */
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderActivityBar() {
+    const totalRed = getTotalRedCount();
+    const items = [
+      {
+        id: 'staff',
+        label: '员工',
+        badge: totalRed,
+        svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+      },
+      {
+        id: 'tasks',
+        label: '交办',
+        badge: 0,
+        svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>'
+      },
+      {
+        id: 'files',
+        label: '文件',
+        badge: 0,
+        svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+      },
+      {
+        id: 'web',
+        label: '网页',
+        badge: 0,
+        svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>'
+      },
+      {
+        id: 'data',
+        label: '数据源',
+        badge: 0,
+        svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>'
+      }
+    ];
+
+    const el = document.getElementById('activityBar');
+    el.innerHTML = `
+      <div class="activity-group">
+        ${items.map(it => `
+          <button class="act-item ${state.activeActivity === it.id ? 'active' : ''}" data-act="${it.id}" title="${it.label}">
+            ${it.svg}
+            <span class="act-label">${it.label}</span>
+            ${it.badge > 0 ? `<span class="act-badge-red" title="有 ${it.badge} 件急事卡住等你处理">${it.badge}</span>` : ''}
+          </button>
+        `).join('')}
+      </div>
+      <div class="activity-group">
+        <button class="act-item diff-mark" id="btnOpenSettings" title="提醒与设置（含未定问题 1 与 5 演示）">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="act-label">设置</span>
+        </button>
+      </div>
+    `;
+
+    el.querySelectorAll('[data-act]').forEach(btn => {
+      btn.onclick = () => {
+        state.activeActivity = btn.dataset.act;
+        renderAll();
+      };
+    });
+    document.getElementById('btnOpenSettings').onclick = () => {
+      state.modal = { type: 'settings' };
+      renderModal();
+    };
+  }
+
+  function renderSidebar() {
+    const el = document.getElementById('sidebar');
+
+    if (state.activeActivity === 'staff') {
+      const q = state.searchQuery.trim().toLowerCase();
+      const sortedStaff = getSortedStaff().filter(s => !q || (s.name + s.role).toLowerCase().includes(q));
+      const curTemps = state.tempChats.filter(t => t.project === state.currentProject && (!q || t.title.toLowerCase().includes(q)));
+      const otherTemps = state.tempChats.filter(t => t.project !== state.currentProject && (!q || t.title.toLowerCase().includes(q)));
+      const unassigned = state.tasks.filter(t => t.ownerId === null);
+
+      el.innerHTML = `
+        <div class="sidebar-header">
+          <div class="sidebar-title">通讯录</div>
+          <button class="icon-btn diff-mark" id="btnAddStaff" title="只填名字就能新建员工">+ 新建员工<span class="diff-tag">补</span></button>
+        </div>
+        <div class="sidebar-search">
+          <input id="sidebarSearchInput" type="text" placeholder="找员工或临时对话…" value="${esc(state.searchQuery)}" />
+        </div>
+        <div class="sidebar-body">
+          <div class="section-head">
+            <span>AI 员工（${sortedStaff.length}）</span>
+            <span class="section-hint">红点自动置顶</span>
+          </div>
+          ${sortedStaff.map(s => {
+            const red = getStaffRedCount(s.id);
+            const gray = getStaffGrayCount(s.id);
+            const isSelected = (state.rightPanel.mode === 'staff_main' && state.rightPanel.targetId === s.id)
+              || (state.rightPanel.mode === 'task_chat' && (state.tasks.find(t => t.id === state.rightPanel.targetId)?.ownerId === s.id));
+            const lastRedMsg = s.mainMessages.find(m => m.urgency === 'red' && !m.handled);
+            const lastMsg = lastRedMsg || s.mainMessages[s.mainMessages.length - 1];
+            const preview = s.status === 'paused'
+              ? '你暂停了 · 点击可查看或恢复'
+              : (lastMsg ? lastMsg.text : s.role);
+            return `
+              <div class="contact-item ${isSelected ? 'active' : ''} ${red > 0 ? 'has-red' : ''}" data-staff="${s.id}">
+                <div class="avatar" style="background:${s.color}">
+                  ${esc(s.initials)}
+                  <span class="avatar-status ${s.status === 'active' ? 'st-active' : 'st-paused'}"></span>
+                </div>
+                <div class="contact-meta">
+                  <div class="contact-top">
+                    <div class="contact-name">${esc(s.name)}<span class="contact-role">${esc(s.role)}</span></div>
+                    <div class="badges">
+                      ${red > 0 ? `<span class="dot-red" title="有 ${red} 件事卡住，等你拍板或放行">${red}</span>` : ''}
+                      ${gray > 0 ? `<span class="dot-gray" title="有 ${gray} 条完工汇报或习惯待确认，有空再看"></span>` : ''}
+                      ${s.status === 'paused' ? `<span class="tag-mini amber">已暂停</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="contact-preview ${red > 0 ? 'urgent' : ''}">${esc(preview)}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+
+          <div class="section-head" style="margin-top:12px">
+            <span>临时对话 · ${esc(state.currentProject)}</span>
+            <button class="icon-btn" id="btnNewTemp" style="padding:1px 6px;font-size:11px">+ 新聊</button>
+          </div>
+          ${curTemps.map(tc => {
+            const active = state.rightPanel.mode === 'temp_chat' && state.rightPanel.targetId === tc.id;
+            return `
+              <div class="temp-item ${active ? 'active' : ''}" data-temp="${tc.id}">
+                <div class="temp-icon">💬</div>
+                <div class="contact-meta">
+                  <div class="contact-top">
+                    <div class="contact-name" style="font-weight:500;font-size:12.5px">${esc(tc.title)}</div>
+                  </div>
+                  <div class="contact-preview">
+                    ${tc.handedOffTaskId ? '✓ 已转交给员工跟进' : '一次性聊天 · 不长期跟进'}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+
+          ${otherTemps.length > 0 ? `
+            <div class="diff-mark">
+              <button class="other-proj-btn" id="btnToggleOtherTemps">
+                <span>其他项目还有 ${otherTemps.length} 段 <span class="diff-tag">补</span></span>
+                <span>${state.showOtherProjectTemps ? '收起 ▲' : '展开 ▼'}</span>
+              </button>
+              ${state.showOtherProjectTemps ? otherTemps.map(tc => {
+                const active = state.rightPanel.mode === 'temp_chat' && state.rightPanel.targetId === tc.id;
+                return `
+                  <div class="temp-item ${active ? 'active' : ''}" data-temp="${tc.id}" style="padding-left:14px">
+                    <div class="temp-icon">💬</div>
+                    <div class="contact-meta">
+                      <div class="contact-name" style="font-weight:500;font-size:12px">${esc(tc.title)}</div>
+                      <div class="contact-preview">来自项目：${esc(tc.project)}</div>
+                    </div>
+                  </div>
+                `;
+              }).join('') : ''}
+            </div>
+          ` : ''}
+
+          <div style="font-size:11px;color:var(--text-muted);padding:10px 6px 0">通讯录只放人。交给员工的事（含${unassigned.length ? ' ' + unassigned.length + ' 件' : ''}待指派）在左边「交办」列表里。</div>
+        </div>
+      `;
+
+      document.getElementById('sidebarSearchInput').oninput = (e) => {
+        state.searchQuery = e.target.value;
+        renderSidebar();
+      };
+      document.getElementById('btnAddStaff').onclick = () => {
+        state.modal = { type: 'new_staff' };
+        renderModal();
+      };
+      document.getElementById('btnNewTemp').onclick = () => {
+        const nid = 'temp-' + Date.now();
+        state.tempChats.unshift({
+          id: nid,
+          title: '新临时对话（' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + '）',
+          project: state.currentProject,
+          time: '刚刚',
+          handedOffTaskId: null,
+          messages: [
+            { id: 'nt-' + Date.now(), sender: 'bot', time: '刚刚', text: '随时问我。这是一段一次性临时对话，不会变成长期员工；如果聊出想连着跟进的事，点右上角「转交给员工…」就行。' }
+          ],
+          handoffDraft: {
+            title: '由临时对话整理的新事情',
+            ownerId: state.staff[0].id,
+            newStaffName: '',
+            goal: '整理这段讨论达成的目标并持续推进。',
+            background: '来自刚刚的临时对话。',
+            files: [],
+            scopeMode: 'auto',
+            lockedProject: state.currentProject
+          }
+        });
+        selectTempChat(nid);
+      };
+
+      el.querySelectorAll('[data-staff]').forEach(node => {
+        node.onclick = () => selectStaff(node.dataset.staff);
+      });
+      el.querySelectorAll('[data-temp]').forEach(node => {
+        node.onclick = () => selectTempChat(node.dataset.temp);
+      });
+      const otherBtn = document.getElementById('btnToggleOtherTemps');
+      if (otherBtn) {
+        otherBtn.onclick = () => {
+          state.showOtherProjectTemps = !state.showOtherProjectTemps;
+          renderSidebar();
+        };
+      }
+      return;
+    }
+
+    if (state.activeActivity === 'tasks') {
+      const groups = [
+        { label: '等你处理', hint: '卡住了', match: s => s === 'need_decision' || s === 'boundary_blocked' },
+        { label: '进行中', match: s => s === 'in_progress' },
+        { label: '待指派', hint: '还没有负责人', match: s => s === 'unassigned' },
+        { label: '暂停 / 负责人已停用', match: s => s === 'paused' || s === 'owner_disabled' },
+        { label: '已交付', match: s => s === 'delivered' }
+      ];
+      const scopeAll = state.taskScopeAll === true;
+      const visible = state.tasks.filter(t => scopeAll || (t.projects || []).includes(state.currentProject) || !(t.projects || []).length);
+      const hidden = state.tasks.length - visible.length;
+      const curTab = getActiveTab();
+      const row = t => {
+        const meta = statusMeta(t.status);
+        const owner = t.ownerId ? state.staff.find(s => s.id === t.ownerId) : null;
+        const active = curTab && curTab.kind === 'task' && curTab.targetId === t.id;
+        return `
+          <div class="temp-item ${active ? 'active' : ''}" data-task="${t.id}">
+            <div class="temp-icon" style="${owner ? 'background:' + owner.color + ';color:#fff' : 'background:var(--amber-bg);color:#f6c967'}">${owner ? esc(owner.initials) : '?'}</div>
+            <div class="contact-meta">
+              <div class="contact-top">
+                <div class="contact-name" style="font-weight:500;font-size:12.5px">${esc(t.title)}</div>
+                <span class="status-pill ${meta.cls}" style="font-size:10.5px">${meta.label}</span>
+              </div>
+              <div class="contact-preview">${owner ? esc(owner.name) : '待指派'} · ${(t.projects || []).length ? esc(t.projects.join('、')) : '未涉及项目'}${t.scopeLocked ? '（限定）' : ''}</div>
+            </div>
+          </div>`;
+      };
+      el.innerHTML = `
+        <div class="sidebar-header">
+          <div class="sidebar-title">交办 · 交给员工的事</div>
+          <button class="icon-btn" id="btnNewTaskSide" title="新交办一件事给某位员工">+ 交办</button>
+        </div>
+        <div class="sidebar-body">
+          <div style="display:flex;gap:6px;padding:2px 6px 8px">
+            <button class="icon-btn ${scopeAll ? '' : 'active'}" id="btnTaskScopeCur" style="font-size:11px">涉及 ${esc(state.currentProject)}</button>
+            <button class="icon-btn ${scopeAll ? 'active' : ''}" id="btnTaskScopeAll" style="font-size:11px">全部</button>
+          </div>
+          ${groups.map(g => {
+            const list = visible.filter(t => g.match(t.status));
+            if (!list.length) return '';
+            return `<div class="section-head" style="margin-top:6px"><span>${g.label}（${list.length}）</span>${g.hint ? `<span class="section-hint">${g.hint}</span>` : ''}</div>${list.map(row).join('')}`;
+          }).join('')}
+          ${!scopeAll && hidden > 0 ? `<button class="other-proj-btn" id="btnTaskShowAll"><span>其他项目还有 ${hidden} 件</span><span>展开 ▼</span></button>` : ''}
+          <div style="font-size:11px;color:var(--text-muted);padding:10px 6px 0">这里只放有员工负责的事；你自己做的仍在“工作模式”里。同一件事两处看到的是同一份。点一件事，中间打开详情，右边切到它的专属对话；待指派的点开后在中间认领。</div>
+        </div>
+      `;
+      el.querySelectorAll('[data-task]').forEach(n => {
+        n.onclick = () => {
+          const t = state.tasks.find(x => x.id === n.dataset.task);
+          if (t && !t.ownerId) {
+            openOrActivateTab({ kind: 'unassigned', targetId: 'all', title: '待指派的事情' });
+            renderAll();
+          } else selectTask(n.dataset.task);
+        };
+      });
+      const setScope = v => { state.taskScopeAll = v; renderSidebar(); };
+      document.getElementById('btnTaskScopeCur').onclick = () => setScope(false);
+      document.getElementById('btnTaskScopeAll').onclick = () => setScope(true);
+      const showAll = document.getElementById('btnTaskShowAll');
+      if (showAll) showAll.onclick = () => setScope(true);
+      document.getElementById('btnNewTaskSide').onclick = () => {
+        state.modal = { type: 'new_task' };
+        renderModal();
+      };
+      return;
+    }
+
+    if (state.activeActivity === 'files') {
+      const curTab = getActiveTab();
+      const filesArr = Object.values(state.files);
+      el.innerHTML = `
+        <div class="sidebar-header">
+          <div class="sidebar-title">文件 · ${esc(state.currentProject)}</div>
+          <span class="tag-mini">本地免费</span>
+        </div>
+        <div class="sidebar-body">
+          <div style="font-size:11.5px;color:var(--text-muted);padding:4px 6px 8px">
+            看文件时，最左边“员工”图标上的红点总数一直都在，不会被文件树挤走。
+          </div>
+          <div class="tree-folder">▾ 春季发布/</div>
+          ${filesArr.map(f => `
+            <div class="tree-file ${curTab && curTab.kind === 'file' && curTab.targetId === f.id ? 'active' : ''}" data-file="${f.id}">
+              <span>📄 ${esc(f.name)}</span>
+              ${f.dirty ? '<span style="color:var(--amber);font-size:11px">未保存</span>' : ''}
+            </div>
+          `).join('')}
+          <div class="tree-folder" style="margin-top:10px;opacity:0.75">▸ 官网改版/</div>
+          <div class="tree-folder" style="opacity:0.75">▸ 旧版方案/ <span class="tag-mini" style="margin-left:auto">受范围保护</span></div>
+        </div>
+      `;
+      el.querySelectorAll('[data-file]').forEach(n => {
+        n.onclick = () => openFile(n.dataset.file);
+      });
+      return;
+    }
+
+    if (state.activeActivity === 'web') {
+      el.innerHTML = `
+        <div class="sidebar-header"><div class="sidebar-title">内嵌网页</div></div>
+        <div class="sidebar-body">
+          ${state.webPages.map(w => `
+            <div class="temp-item" data-web="${w.id}">
+              <div class="temp-icon">🌐</div>
+              <div class="contact-meta">
+                <div class="contact-name" style="font-size:12.5px">${esc(w.title)}</div>
+                <div class="contact-preview">${esc(w.url)}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      el.querySelectorAll('[data-web]').forEach(n => {
+        n.onclick = () => {
+          const w = state.webPages.find(x => x.id === n.dataset.web);
+          openOrActivateTab({ kind: 'web', targetId: w.id, title: '网页：' + w.title });
+          renderAll();
+        };
+      });
+      return;
+    }
+
+    if (state.activeActivity === 'data') {
+      el.innerHTML = `
+        <div class="sidebar-header"><div class="sidebar-title">本地数据源（只读）</div></div>
+        <div class="sidebar-body">
+          ${state.dataSources.map(d => `
+            <div class="temp-item" data-ds="${d.id}">
+              <div class="temp-icon">🗄️</div>
+              <div class="contact-meta">
+                <div class="contact-name" style="font-size:12.5px">${esc(d.title)}</div>
+                <div class="contact-preview">${esc(d.info)}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      el.querySelectorAll('[data-ds]').forEach(n => {
+        n.onclick = () => {
+          const d = state.dataSources.find(x => x.id === n.dataset.ds);
+          openOrActivateTab({ kind: 'data', targetId: d.id, title: '数据：' + d.title });
+          renderAll();
+        };
+      });
+    }
+  }
+
+  function renderTabs() {
+    const el = document.getElementById('tabsBar');
+    el.innerHTML = state.tabs.map(t => {
+      const active = t.id === state.activeTabId;
+      const dirty = t.kind === 'file' && state.files[t.targetId] && state.files[t.targetId].dirty;
+      const icon = t.kind === 'board' ? '📋' : t.kind === 'task' ? '📌' : t.kind === 'file' ? '📄' : t.kind === 'unassigned' ? '📥' : t.kind === 'web' ? '🌐' : '🗄️';
+      return `
+        <div class="tab-item ${active ? 'active' : ''}" data-tab="${t.id}">
+          <span>${icon}</span>
+          <span class="tab-title">${esc(t.title)}</span>
+          ${dirty ? '<span class="tab-dirty" title="有未保存的改动"></span>' : ''}
+          ${state.tabs.length > 1 ? `<button class="tab-close" data-close-tab="${t.id}" title="关闭标签">×</button>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    el.querySelectorAll('[data-tab]').forEach(node => {
+      node.onclick = (e) => {
+        if (e.target.dataset.closeTab) return;
+        state.activeTabId = node.dataset.tab;
+        renderAll();
+      };
+    });
+    el.querySelectorAll('[data-close-tab]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const cid = btn.dataset.closeTab;
+        const idx = state.tabs.findIndex(t => t.id === cid);
+        state.tabs.splice(idx, 1);
+        if (state.activeTabId === cid) {
+          state.activeTabId = (state.tabs[Math.max(0, idx - 1)] || {}).id;
+        }
+        renderAll();
+      };
+    });
+  }
+
+  function renderProjectTagsHtml(task) {
+    if (task.scopeLocked) {
+      return `
+        <div class="proj-tags">
+          <span class="proj-tag locked" title="这件事交代时就限定了范围，不能点掉">
+            🔒 限定：${esc(task.projects.join('、'))}
+          </span>
+        </div>
+      `;
+    }
+    return `
+      <div class="proj-tags diff-mark">
+        ${task.projects.map(p => `
+          <span class="proj-tag">
+            ${esc(p)}
+            <button class="proj-x" data-rm-task="${task.id}" data-rm-proj="${esc(p)}" title="点掉即可收窄范围，不让员工再碰「${esc(p)}」">×</button>
+          </span>
+        `).join('')}
+        <span style="font-size:11px;color:var(--text-muted)">点 × 收窄范围</span>
+        <span class="diff-tag">可撤回</span>
+      </div>
+    `;
+  }
+
+  function renderWorkbench() {
+    const el = document.getElementById('workbenchBody');
+    const tab = getActiveTab();
+    if (!tab) {
+      el.innerHTML = `<div class="empty-tip">点左边任意员工看看板，或打开一个文件开始干活。</div>`;
+      return;
+    }
+
+    // 1. 员工看板
+    if (tab.kind === 'board') {
+      const staff = state.staff.find(s => s.id === tab.targetId);
+      if (!staff) return;
+      const tasks = state.tasks.filter(t => t.ownerId === staff.id);
+      const confirmedMems = staff.memories.filter(m => m.confirmed);
+      const pendingMems = staff.memories.filter(m => !m.confirmed);
+
+      el.innerHTML = `
+        <div class="board-head">
+          <div class="board-identity">
+            <div class="avatar" style="width:44px;height:44px;font-size:17px;background:${staff.color}">${esc(staff.initials)}</div>
+            <div>
+              <h2 class="board-title">
+                ${esc(staff.name)} 的看板
+                <span class="tag-mini">${esc(staff.role)}</span>
+                ${staff.status === 'paused' ? '<span class="status-pill sp-amber">你暂停了</span>' : ''}
+              </h2>
+              <div class="board-sub">${esc(staff.bio)} · 员工不属于单个项目，范围按每件事单独定。</div>
+            </div>
+          </div>
+          <div class="board-actions">
+            <button class="btn primary sm" id="btnBoardNewTask">+ 给${esc(staff.name)}派活</button>
+            <button class="btn sm ${staff.status === 'paused' ? 'success' : 'amber'}" id="btnBoardPause">
+              ${staff.status === 'paused' ? '▶ 恢复他' : '❚❚ 暂停他'}
+            </button>
+          </div>
+        </div>
+
+        <div class="memory-strip">
+          <div class="memory-tags">
+            <span>🧠 他记得的习惯（需你确认）：</span>
+            ${confirmedMems.length === 0 ? '<span style="color:var(--text-muted)">暂无</span>' : confirmedMems.map(m => `<span class="mem-chip">${esc(m.text)}</span>`).join('')}
+            ${pendingMems.map(m => `<span class="mem-chip pending">待你确认：${esc(m.text)}</span>`).join('')}
+          </div>
+        </div>
+
+        ${tasks.length === 0 ? `<div class="empty-tip">${esc(staff.name)}手头还没有事情，点右上角给他派一件新活。</div>` : `
+          <div class="cards-grid">
+            ${tasks.map(t => {
+              const sm = statusMeta(t.status);
+              const isUrgent = t.status === 'need_decision' || t.status === 'boundary_blocked';
+              return `
+                <div class="task-card ${isUrgent ? 'urgent' : ''}" data-open-task="${t.id}">
+                  <div class="task-card-top">
+                    <div class="task-card-title">${esc(t.title)}</div>
+                    <span class="status-pill ${sm.cls}">${sm.dot} ${sm.label}</span>
+                  </div>
+
+                  ${t.blockInfo ? `<div class="card-block-alert">${esc(t.blockInfo.summary)}</div>` : ''}
+
+                  <div>
+                    <div class="card-row-label">涉及项目</div>
+                    ${renderProjectTagsHtml(t)}
+                  </div>
+
+                  <div>
+                    <div class="card-row-label">产出文件（点一下直接打开）</div>
+                    ${t.outputs.length > 0 ? `
+                      <div class="output-list">
+                        ${t.outputs.map(o => `<button class="output-pill" data-open-file="${o.fileId}">📄 ${esc(o.name)}</button>`).join('')}
+                      </div>
+                    ` : '<span style="font-size:12px;color:var(--text-muted)">还没有产出文件</span>'}
+                  </div>
+
+                  <div class="card-footer">
+                    <span>${t.handoffFrom ? '↪ 转交自：' + esc(t.handoffFrom) : '共 ' + t.history.length + ' 条办事经过'}</span>
+                    <span style="color:#93c5fd">点卡片进专属对话 →</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      `;
+
+      document.getElementById('btnBoardNewTask').onclick = () => {
+        state.modal = { type: 'new_task', payload: { ownerId: staff.id } };
+        renderModal();
+      };
+      document.getElementById('btnBoardPause').onclick = () => toggleStaffPause(staff.id);
+
+      el.querySelectorAll('[data-open-task]').forEach(card => {
+        card.onclick = (e) => {
+          if (e.target.closest('[data-rm-task]') || e.target.closest('[data-open-file]')) return;
+          selectTask(card.dataset.openTask);
+        };
+      });
+      bindProjectRemoveAndFileOpen(el);
+      return;
+    }
+
+    // 2. 事情详情
+    if (tab.kind === 'task') {
+      const task = state.tasks.find(t => t.id === tab.targetId);
+      if (!task) return;
+      const owner = state.staff.find(s => s.id === task.ownerId);
+      const sm = statusMeta(task.status);
+
+      el.innerHTML = `
+        <div class="detail-box">
+          <div class="board-head">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+                ${owner ? `<button class="btn xs" id="btnBackBoard">← 回到 ${esc(owner.name)} 的看板</button>` : ''}
+                <span class="status-pill ${sm.cls}">${sm.dot} ${sm.label}</span>
+                ${task.handoffFrom ? `<span class="tag-mini">由 ${esc(task.handoffFrom)} 转交（记录完整保留）</span>` : ''}
+              </div>
+              <h2 class="board-title">${esc(task.title)}</h2>
+              <div class="board-sub">负责人：${owner ? esc(owner.name + '（' + owner.role + '）') : '待指派'}</div>
+            </div>
+            <div class="board-actions">
+              <button class="btn sm" id="btnReassignTask">↪ 转交给其他员工…</button>
+            </div>
+          </div>
+
+          ${task.blockInfo ? `
+            <div class="action-banner diff-mark">
+              <div class="action-banner-title">🔴 ${esc(task.blockInfo.title)} <span class="diff-tag">与右侧同步</span></div>
+              <div style="font-size:12.5px;color:#ffe4e6">${esc(task.blockInfo.summary)}</div>
+              <div class="action-banner-btns">
+                ${task.blockInfo.type === 'boundary' ? `
+                  <button class="btn primary sm" id="detAllowOnce">只放行这一次</button>
+                  <button class="btn sm" id="detAddProj">把「${esc(task.blockInfo.requestedProject)}」加进涉及项目</button>
+                  <button class="btn danger sm" id="detDeny">不让看，改用现有材料</button>
+                ` : `
+                  <button class="btn primary sm" id="detPickA">拍板：选方案 A（极简白底）</button>
+                  <button class="btn sm" id="detPickB">拍板：选方案 B（深色工作台截图）</button>
+                  <button class="btn sm" data-open-file="f-cover">先打开《首图方向对比.md》</button>
+                `}
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="detail-section">
+            <h4>涉及项目范围</h4>
+            ${renderProjectTagsHtml(task)}
+          </div>
+
+          <div class="detail-section">
+            <h4>目标与交代</h4>
+            <p style="margin:0 0 6px;color:#fff">${esc(task.goal)}</p>
+            <p style="margin:0;font-size:12px;color:var(--text-sub)">背景：${esc(task.background)}</p>
+          </div>
+
+          <div class="detail-section">
+            <h4>产出文件（点一下直接在中间打开）</h4>
+            ${task.outputs.length > 0 ? `
+              <div class="output-list">
+                ${task.outputs.map(o => `<button class="output-pill" data-open-file="${o.fileId}">📄 ${esc(o.name)}</button>`).join('')}
+              </div>
+            ` : '<span style="font-size:12px;color:var(--text-muted)">暂未生成产出文件</span>'}
+          </div>
+
+          <div class="detail-section">
+            <h4>办事经过（原来左侧树里的执行过程挪到这里）</h4>
+            <div class="timeline">
+              ${task.history.map(h => `
+                <div class="tl-row">
+                  <div class="tl-time">${esc(h.time)}</div>
+                  <div class="tl-dot ${h.tone || ''}"></div>
+                  <div><strong>${esc(h.actor)}</strong>：${esc(h.text)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const bb = document.getElementById('btnBackBoard');
+      if (bb && owner) bb.onclick = () => { openStaffBoard(owner.id, false); renderAll(); };
+      document.getElementById('btnReassignTask').onclick = () => {
+        state.modal = { type: 'reassign', payload: { taskId: task.id } };
+        renderModal();
+      };
+      const ao = document.getElementById('detAllowOnce');
+      if (ao) ao.onclick = () => resolveBoundary(task, 'once');
+      const ap = document.getElementById('detAddProj');
+      if (ap) ap.onclick = () => resolveBoundary(task, 'add_project');
+      const dn = document.getElementById('detDeny');
+      if (dn) dn.onclick = () => resolveBoundary(task, 'deny');
+      const pa = document.getElementById('detPickA');
+      if (pa) pa.onclick = () => resolveDecision(task, '方案 A：极简白底大字');
+      const pb = document.getElementById('detPickB');
+      if (pb) pb.onclick = () => resolveDecision(task, '方案 B：深色工作台截图');
+
+      bindProjectRemoveAndFileOpen(el);
+      return;
+    }
+
+    // 3. 文件编辑
+    if (tab.kind === 'file') {
+      const f = state.files[tab.targetId];
+      if (!f) return;
+      el.innerHTML = `
+        <div class="editor-wrap">
+          <div class="editor-toolbar">
+            <div>
+              <strong>📄 ${esc(f.name)}</strong>
+              <span class="tag-mini" style="margin-left:6px">所属项目：${esc(f.project)}</span>
+              ${f.dirty ? '<span class="tag-mini amber" style="margin-left:6px">你正在修改（未保存）</span>' : '<span class="tag-mini" style="margin-left:6px">已保存</span>'}
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span style="font-size:11.5px;color:var(--text-muted)">试试此时点左侧任何员工，这里不会被打断</span>
+              <button class="btn primary sm" id="btnSaveFile">保存修改</button>
+            </div>
+          </div>
+          <textarea class="editor-textarea" id="fileEditorArea">${esc(f.content)}</textarea>
+        </div>
+      `;
+      document.getElementById('fileEditorArea').oninput = (e) => {
+        f.content = e.target.value;
+        if (!f.dirty) {
+          f.dirty = true;
+          renderTabs();
+        }
+      };
+      document.getElementById('btnSaveFile').onclick = () => {
+        f.dirty = false;
+        showToast('已保存《' + f.name + '》。');
+        renderAll();
+      };
+      return;
+    }
+
+    // 4. 待指派认领页（未定问题 3 推荐方案）
+    if (tab.kind === 'unassigned') {
+      const list = state.tasks.filter(t => t.ownerId === null);
+      el.innerHTML = `
+        <div class="detail-box">
+          <div class="board-head">
+            <div>
+              <h2 class="board-title">📥 待指派的事情 <span class="diff-tag" style="display:inline-block">已定：从左边「交办」列表进入</span></h2>
+              <div class="board-sub">旧版本留下的、还没有负责人的事集中放这里，认领后立刻转入对应员工名下。</div>
+            </div>
+          </div>
+          ${list.length === 0 ? '<div class="empty-tip">太清净了，已经没有待指派的遗留事项。</div>' : list.map(t => `
+            <div class="detail-section" style="display:flex;justify-content:space-between;align-items:center;gap:14px">
+              <div>
+                <div style="font-weight:700;font-size:14px;margin-bottom:4px">${esc(t.title)}</div>
+                <div style="font-size:12px;color:var(--text-sub);margin-bottom:6px">${esc(t.goal)}</div>
+                <span class="tag-mini">涉及：${esc(t.projects.join('、'))}</span>
+              </div>
+              <button class="btn primary sm" data-claim-task="${t.id}">认领给员工…</button>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      el.querySelectorAll('[data-claim-task]').forEach(btn => {
+        btn.onclick = () => {
+          state.modal = { type: 'reassign', payload: { taskId: btn.dataset.claimTask } };
+          renderModal();
+        };
+      });
+      return;
+    }
+
+    // 5. 网页/数据源占位页
+    if (tab.kind === 'web') {
+      const w = state.webPages.find(x => x.id === tab.targetId);
+      el.innerHTML = `
+        <div class="detail-section">
+          <h4>🌐 内嵌网页预览</h4>
+          <p style="font-weight:600;margin:0 0 6px">${esc(w.title)}</p>
+          <p style="color:#93c5fd;font-family:var(--font-mono);font-size:12px;margin:0 0 10px">${esc(w.url)}</p>
+          <p style="color:var(--text-sub);margin:0">${esc(w.desc)} 浏览网页时，右边依然可以随时和员工聊天，不会顶掉这个页面。</p>
+        </div>
+      `;
+      return;
+    }
+    if (tab.kind === 'data') {
+      const d = state.dataSources.find(x => x.id === tab.targetId);
+      el.innerHTML = `
+        <div class="detail-section">
+          <h4>🗄️ 本地只读数据源</h4>
+          <p style="font-weight:600;margin:0 0 6px">${esc(d.title)}</p>
+          <p style="color:var(--text-sub);margin:0 0 8px">${esc(d.info)}</p>
+          <p style="color:var(--text-sub);margin:0">${esc(d.desc)}</p>
+        </div>
+      `;
+    }
+  }
+
+  function bindProjectRemoveAndFileOpen(container) {
+    container.querySelectorAll('[data-rm-task]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        removeProjectFromTask(btn.dataset.rmTask, btn.dataset.rmProj);
+      };
+    });
+    container.querySelectorAll('[data-open-file]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openFile(btn.dataset.openFile);
+      };
+    });
+  }
+
+  function renderChatPanel() {
+    const el = document.getElementById('chatPanel');
+    const rp = state.rightPanel;
+    const curTab = getActiveTab();
+
+    // 模式 A：员工主聊天
+    if (rp.mode === 'staff_main') {
+      const s = state.staff.find(x => x.id === rp.targetId);
+      if (!s) return;
+      const isViewingHisBoard = curTab && curTab.kind === 'board' && curTab.targetId === s.id;
+      const confirmedCount = s.memories.filter(m => m.confirmed).length;
+
+      el.innerHTML = `
+        <div class="chat-header">
+          <div class="chat-header-left">
+            <div class="avatar sm" style="background:${s.color}">${esc(s.initials)}</div>
+            <div class="chat-title-wrap">
+              <div class="chat-title">
+                ${esc(s.name)} · 主聊天
+                <span class="tag-mini diff-mark">记得 ${confirmedCount} 条习惯<span class="diff-tag">补</span></span>
+              </div>
+              <div class="chat-sub">派新活、问近况、收汇报 · 认得自己是谁</div>
+            </div>
+          </div>
+          ${!isViewingHisBoard ? `
+            <button class="btn primary xs" id="btnSeeBoard" title="不打断你刚才看的文件，点这里才在中间打开他的看板">看他看板</button>
+          ` : ''}
+        </div>
+
+        ${!isViewingHisBoard && curTab && curTab.kind === 'file' ? `
+          <div class="chat-context-bar">
+            <span>✓ 中间保留着你正在改的《${esc(curTab.title)}》，没打断你</span>
+          </div>
+        ` : ''}
+
+        <div class="chat-messages" id="chatMessagesScroll">
+          ${s.mainMessages.map(m => {
+            if (m.sender === 'sys') {
+              return `<div class="msg-row sys"><div class="msg-sys">${esc(m.text)}</div></div>`;
+            }
+            const refTask = m.taskId ? state.tasks.find(t => t.id === m.taskId) : null;
+            const isUrgent = m.urgency === 'red' && !m.handled;
+            return `
+              <div class="msg-row ${m.sender}">
+                <div class="msg-bubble ${isUrgent ? 'urgent' : ''} ${m.handled ? 'handled' : ''}">
+                  ${refTask ? `<div class="msg-task-ref" data-jump-task="${refTask.id}">📌 ${esc(refTask.title)} →</div>` : ''}
+                  <div>${esc(m.text)}</div>
+                  ${m.actions && !m.handled ? `
+                    <div class="msg-actions">
+                      ${m.actions.map((a, idx) => `
+                        <button class="btn xs ${a.style || ''}" data-msg-id="${m.id}" data-act-idx="${idx}">${esc(a.label)}</button>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                  ${m.handled && m.actions ? `<div style="margin-top:6px;font-size:11px;color:var(--green)">✓ 已处理</div>` : ''}
+                </div>
+                <div class="msg-time">${esc(m.time)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="chat-composer">
+          <div class="composer-row">
+            <input class="composer-input" id="chatInput" placeholder="给${esc(s.name)}派新活，或问问近况…" />
+            <button class="btn primary sm" id="btnSendMsg">发送</button>
+          </div>
+        </div>
+      `;
+
+      const seeBtn = document.getElementById('btnSeeBoard');
+      if (seeBtn) seeBtn.onclick = () => { openStaffBoard(s.id, false); renderAll(); };
+      el.querySelectorAll('[data-jump-task]').forEach(node => {
+        node.onclick = () => selectTask(node.dataset.jumpTask);
+      });
+      el.querySelectorAll('[data-msg-id]').forEach(btn => {
+        btn.onclick = () => {
+          const msg = s.mainMessages.find(x => x.id === btn.dataset.msgId);
+          const act = msg && msg.actions[Number(btn.dataset.actIdx)];
+          if (act) handleMessageAction(s.id, msg.id, act);
+        };
+      });
+      bindComposer();
+      return;
+    }
+
+    // 模式 B：某件事的专属对话
+    if (rp.mode === 'task_chat') {
+      const task = state.tasks.find(t => t.id === rp.targetId);
+      if (!task) return;
+      const owner = state.staff.find(s => s.id === task.ownerId);
+      const sm = statusMeta(task.status);
+
+      el.innerHTML = `
+        <div class="chat-header">
+          <div class="chat-header-left">
+            <button class="back-main-btn" id="btnBackToMain">← 回主聊天</button>
+            <div class="chat-title-wrap">
+              <div class="chat-title">${esc(task.title)}</div>
+              <div class="chat-sub">这件事的专属对话 · 负责人：${owner ? esc(owner.name) : '未指派'}</div>
+            </div>
+          </div>
+          <span class="status-pill ${sm.cls}">${sm.label}</span>
+        </div>
+
+        <div class="chat-context-bar">
+          <span>这里只聊这一件事，不会和${owner ? esc(owner.name) : '员工'}别的活混在一起</span>
+        </div>
+
+        <div class="chat-messages" id="chatMessagesScroll">
+          ${task.messages.map(m => {
+            if (m.sender === 'sys') {
+              return `<div class="msg-row sys"><div class="msg-sys">${esc(m.text)}</div></div>`;
+            }
+            return `
+              <div class="msg-row ${m.sender}">
+                <div class="msg-bubble">${esc(m.text)}</div>
+                <div class="msg-time">${esc(m.time)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="chat-composer">
+          <div class="composer-row">
+            <input class="composer-input" id="chatInput" placeholder="只针对「${esc(task.title)}」继续沟通…" />
+            <button class="btn primary sm" id="btnSendMsg">发送</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('btnBackToMain').onclick = () => {
+        if (owner) {
+          state.rightPanel = { mode: 'staff_main', targetId: owner.id, showHandoffForm: false };
+          renderAll();
+        }
+      };
+      bindComposer();
+      return;
+    }
+
+    // 模式 C：临时对话
+    if (rp.mode === 'temp_chat') {
+      const tc = state.tempChats.find(x => x.id === rp.targetId);
+      if (!tc) return;
+      const d = tc.handoffDraft;
+
+      el.innerHTML = `
+        <div class="chat-header">
+          <div class="chat-header-left">
+            <div class="temp-icon" style="width:28px;height:28px">💬</div>
+            <div class="chat-title-wrap">
+              <div class="chat-title">${esc(tc.title)}</div>
+              <div class="chat-sub">临时对话（${esc(tc.project)}）· 不会长期跟进</div>
+            </div>
+          </div>
+          ${tc.handedOffTaskId
+            ? `<button class="btn success xs" id="btnJumpHandedTask">看已转交的事 →</button>`
+            : `<button class="btn primary xs" id="btnToggleHandoff">${rp.showHandoffForm ? '收起交代单' : '转交给员工…'}</button>`
+          }
+        </div>
+
+        <div class="chat-context-bar">
+          <span>点临时对话不会动中间工作区；要长期做再点右上角转交</span>
+        </div>
+
+        ${rp.showHandoffForm && !tc.handedOffTaskId ? `
+          <div class="handoff-card diff-mark">
+            <div class="handoff-title">
+              <span>📋 整理好的交代（确认后员工才接手）<span class="diff-tag">右侧内联不遮文档</span></span>
+              <button class="icon-btn" id="btnCancelHandoff" style="padding:1px 6px">取消</button>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-sub)">不会把整段闲聊直接搬过去，你可以改完再确认：</div>
+
+            <div class="form-field">
+              <label>交给谁（支持当场用名字新建员工）</label>
+              <select id="hoOwner">
+                ${state.staff.map(s => `<option value="${s.id}" ${d.ownerId === s.id ? 'selected' : ''}>${esc(s.name)}（${esc(s.role)}）</option>`).join('')}
+                <option value="__new__" ${d.ownerId === '__new__' ? 'selected' : ''}>+ 顺手新建一位员工…</option>
+              </select>
+            </div>
+            ${d.ownerId === '__new__' ? `
+              <div class="form-field">
+                <label>新员工名字（只填名字就行，其他以后补）</label>
+                <input id="hoNewName" type="text" placeholder="比如：小文、老陈" value="${esc(d.newStaffName || '')}" />
+              </div>
+            ` : ''}
+
+            <div class="form-field">
+              <label>事情标题</label>
+              <input id="hoTitle" type="text" value="${esc(d.title)}" />
+            </div>
+            <div class="form-field">
+              <label>目标</label>
+              <textarea id="hoGoal" rows="2">${esc(d.goal)}</textarea>
+            </div>
+            <div class="form-field">
+              <label>背景</label>
+              <textarea id="hoBg" rows="2">${esc(d.background)}</textarea>
+            </div>
+            <div class="form-field">
+              <label>相关文件</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px">
+                ${d.files.length ? d.files.map(fn => `<span class="proj-tag">📄 ${esc(fn)}</span>`).join('') : '<span style="font-size:11.5px;color:var(--text-muted)">无附带文件</span>'}
+              </div>
+            </div>
+            <div class="form-field">
+              <label>项目范围怎么定</label>
+              <select id="hoScope">
+                <option value="auto" ${d.scopeMode === 'auto' ? 'selected' : ''}>让员工自己判断并标明（我随时可点 × 收窄）</option>
+                <option value="locked" ${d.scopeMode === 'locked' ? 'selected' : ''}>限定只在「${esc(d.lockedProject)}」里做</option>
+              </select>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+              <button class="btn primary sm" id="btnConfirmHandoff">确认交给他，打开详情 →</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="chat-messages" id="chatMessagesScroll">
+          ${tc.messages.map(m => {
+            if (m.sender === 'sys') {
+              return `<div class="msg-row sys"><div class="msg-sys">${esc(m.text)}</div></div>`;
+            }
+            return `
+              <div class="msg-row ${m.sender}">
+                <div class="msg-bubble">${esc(m.text)}</div>
+                <div class="msg-time">${esc(m.time)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="chat-composer">
+          <div class="composer-row">
+            <input class="composer-input" id="chatInput" placeholder="随便聊聊，聊完就走…" />
+            <button class="btn primary sm" id="btnSendMsg">发送</button>
+          </div>
+        </div>
+      `;
+
+      const tog = document.getElementById('btnToggleHandoff');
+      if (tog) tog.onclick = () => { rp.showHandoffForm = !rp.showHandoffForm; renderChatPanel(); };
+      const jht = document.getElementById('btnJumpHandedTask');
+      if (jht) jht.onclick = () => selectTask(tc.handedOffTaskId);
+
+      const can = document.getElementById('btnCancelHandoff');
+      if (can) can.onclick = () => { rp.showHandoffForm = false; renderChatPanel(); };
+
+      const hoOwner = document.getElementById('hoOwner');
+      if (hoOwner) {
+        hoOwner.onchange = (e) => { d.ownerId = e.target.value; renderChatPanel(); };
+      }
+      const hoNew = document.getElementById('hoNewName');
+      if (hoNew) hoNew.oninput = (e) => { d.newStaffName = e.target.value; };
+      const hoTitle = document.getElementById('hoTitle');
+      if (hoTitle) hoTitle.oninput = (e) => { d.title = e.target.value; };
+      const hoGoal = document.getElementById('hoGoal');
+      if (hoGoal) hoGoal.oninput = (e) => { d.goal = e.target.value; };
+      const hoBg = document.getElementById('hoBg');
+      if (hoBg) hoBg.oninput = (e) => { d.background = e.target.value; };
+      const hoScope = document.getElementById('hoScope');
+      if (hoScope) hoScope.onchange = (e) => { d.scopeMode = e.target.value; };
+
+      const cfm = document.getElementById('btnConfirmHandoff');
+      if (cfm) cfm.onclick = () => confirmTempHandoff(tc.id);
+
+      bindComposer();
+    }
+  }
+
+  function bindComposer() {
+    const input = document.getElementById('chatInput');
+    const btn = document.getElementById('btnSendMsg');
+    if (!input || !btn) return;
+    const go = () => {
+      if (!input.value.trim()) return;
+      const v = input.value;
+      input.value = '';
+      sendChatMessage(v);
+    };
+    btn.onclick = go;
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        go();
+      }
+    };
+  }
+
+  function renderDemoBar() {
+    const el = document.getElementById('demoBar');
+    el.innerHTML = `
+      <div class="demo-left">
+        <span class="demo-label">演示场景：</span>
+        ${SCENARIOS.map(sc => `
+          <button class="scene-btn ${state.activeScenario === sc.id ? 'active' : ''}" data-scene="${sc.id}">${sc.label}</button>
+        `).join('')}
+      </div>
+      <button class="scene-btn" id="btnResetAll" title="恢复到最开始的演示数据">↺ 重置数据</button>
+    `;
+    el.querySelectorAll('[data-scene]').forEach(btn => {
+      btn.onclick = () => applyScenario(btn.dataset.scene);
+    });
+    document.getElementById('btnResetAll').onclick = () => {
+      applyScenario(state.activeScenario || 'morning');
+      showToast('演示数据已重置。');
+    };
+  }
+
+  function renderStatusBar() {
+    const red = getTotalRedCount();
+    const gray = getTotalGrayCount();
+    document.getElementById('statusBar').innerHTML = `
+      <div class="status-group">
+        <span>📁 当前项目：${esc(state.currentProject)}</span>
+        <span>🔴 卡住等处理：${red}</span>
+        <span>⚪ 有空再看：${gray}</span>
+      </div>
+      <div class="status-group">
+        <span>本机运行 · 免登录可用</span>
+        <span>系统弹窗：${state.notifyRedOnly ? '仅红点急事弹通知' : '红灰都弹'}</span>
+      </div>
+    `;
+  }
+
+  /* ---------------- 左下角黄色产品逻辑浮层 ---------------- */
+  function getCurrentScreenLogic() {
+    const curTab = getActiveTab();
+    const rp = state.rightPanel;
+
+    if (state.activeScenario === 'no_interrupt' || (curTab && curTab.kind === 'file' && rp.mode === 'staff_main')) {
+      return {
+        title: '这一屏：改文件时点员工，中间不动',
+        points: [
+          '最左边“员工”图标始终挂着红点总数，哪怕你切到“文件”栏看文档，也不会漏掉急事。',
+          '因为中间正在改《' + (curTab ? curTab.title : '文档') + '》，你点员工时，右边切到他的主聊天，中间文档稳丝不动。',
+          '真想看他的看板时，点右边顶上的「看他看板」就行，主动权一直在你手里。'
+        ]
+      };
+    }
+    if (rp.mode === 'temp_chat') {
+      return {
+        title: '这一屏：临时对话，可整理后转交给员工',
+        points: [
+          '临时对话不是员工，只做一次性聊天，不占红点，也不假装记得你的长期习惯。',
+          '点临时对话时，中间工作区完全不动。',
+          '点右上角「转交给员工…」后，系统先整理成“目标、背景、相关文件”给你核对；确认后才交给员工，并在中间打开新事情详情。'
+        ]
+      };
+    }
+    if (rp.mode === 'task_chat') {
+      return {
+        title: '这一屏：某件事的专属对话',
+        points: [
+          '从看板点进一件事：中间打开事情详情与办事经过，右边切到这件事的专属对话。',
+          '顶部固定放「← 回主聊天」，几件事的讨论彻底分开，不再串台。',
+          '事情详情里的“拍板/放行”按钮与主聊天实时同步，点哪边都会立刻消红点。'
+        ]
+      };
+    }
+    if (state.activeScenario === 'staff_handoff') {
+      return {
+        title: '这一屏：两个员工交接，先不做群聊',
+        points: [
+          '小研做完调研后，在主聊天问你「转给小运吗？」，点一下「转给小运」即可移交。',
+          '这件事、产出文件和以前的全部办事经过会一起转到小运名下，原记录保留，不推诿、不刷屏。'
+        ]
+      };
+    }
+    if (state.activeScenario === 'boundary') {
+      return {
+        title: '这一屏：越界拦截与随时收窄范围',
+        points: [
+          '员工不属于任何项目，每件事自己管范围。小研想读范围外的「旧版方案」，被系统拦住并亮红点。',
+          '你可以选“只放行这一次”“把旧版方案加进范围”或“不让看”。',
+          '在卡片或详情里，点项目标签上的「×」就能立刻收窄范围；带锁的“限定项目”不能点掉。'
+        ]
+      };
+    }
+    return {
+      title: '这一屏：早上打开，一眼看清急事',
+      points: [
+        '三栏分工：左边找人（员工+临时对话），中间看活（看板/详情/文件），右边聊天。',
+        '红点只给“卡住了等你拍板”和“想越界等你放行”，有红点的员工自动排最上面。',
+        '灰点给“做完了 / 想记一条习惯 / 过程汇报”，有空再看，不制造焦虑。'
+      ]
+    };
+  }
+
+  function renderStickyNote() {
+    const el = document.getElementById('stickyNote');
+    el.className = 'sticky-note' + (state.noteCollapsed ? ' collapsed' : '');
+
+    if (state.noteCollapsed) {
+      el.innerHTML = `
+        <div class="note-header" style="border-bottom:none;cursor:pointer" id="btnExpandNote">
+          <span>📝 产品逻辑与待定问题</span>
+          <button class="note-toggle" title="展开">+</button>
+        </div>
+      `;
+      document.getElementById('btnExpandNote').onclick = () => {
+        state.noteCollapsed = false;
+        renderStickyNote();
+      };
+      return;
+    }
+
+    const logic = getCurrentScreenLogic();
+    const pendingQuestions = [
+      { id: 'q1', q: '1. 软件不在前台时怎么提醒？', rec: '推荐：只有红点急事才弹系统通知，灰点不弹。（点左下设置图标可体验）' },
+      { id: 'q2', q: '2. 新建员工至少要填什么？', rec: '推荐：只填名字就行，交办/转交时也能顺手填个名字新建。（点通讯录右上“+ 新建员工”可试）' },
+      { id: 'q3', q: '3. 旧版留下的无负责人事情放哪？', rec: '已定（用户 2026-12-04）：不放通讯录。左边单独一个「交办」列表，“待指派”是其中一组，点开后在中间认领。' },
+      { id: 'q4', q: '4. 临时对话按不按项目分开？', rec: '推荐：默认显示当前项目的，底部放一行“其他项目还有 n 段”。' },
+      { id: 'q5', q: '5. 还没生效的权限设置先藏起来吗？', rec: '争议项：藏起来避免“看得见却管不住”伤信任；但这会推翻第一刀“先显示出来”的旧约定，需你拍板。' }
+    ];
+
+    let bodyHtml = '';
+    if (state.noteTab === 'logic') {
+      bodyHtml = `
+        <p style="font-weight:700;margin-bottom:6px">${esc(logic.title)}</p>
+        <ul>
+          ${logic.points.map(p => `<li>${esc(p)}</li>`).join('')}
+        </ul>
+        <p style="font-size:11.5px;color:var(--note-sub);margin-bottom:0">
+          💡 提示：界面上几乎所有东西都能真点——试试点消息按钮、点项目上的 ×、点产出文件、或在输入框发一句消息。
+        </p>
+      `;
+    } else if (state.noteTab === 'diff') {
+      bodyHtml = `
+        <p style="margin-bottom:7px">以下是我在设计稿留白处做的<strong>取舍与补充</strong>（点顶栏「✦ 标出我的补充」可在界面上画黄框对照）：</p>
+        <ul>
+          <li><span class="note-badge">补充</span><strong>越界放行拆成三档</strong>：加了“只放行这一次”和“把项目加进范围”两档，避免一放行就永久放开范围。</li>
+          <li><span class="note-badge">补充</span><strong>点 × 收窄范围支持 5 秒撤回</strong>，且不让删到 0 个项目，防止手滑把员工彻底锁死。</li>
+          <li><span class="note-badge">取舍</span><strong>临时对话转交用右侧内联卡片</strong>，没用遮挡中间的大弹窗，方便一边核对交代单、一边看中间的文件。</li>
+          <li><span class="note-badge">细化</span><strong>主聊天顶栏标出“记得 N 条习惯”</strong>，把“认得自己是谁、记得规则”可视化，一眼区别于临时对话。</li>
+          <li><span class="note-badge">落地</span><strong>把 5 个待定问题的推荐方案全做成了可点界面</strong>（通讯录“+ 新建员工”、底部“其他项目还有 2 段”、左边单独的「交办」列表（含“待指派”）、设置里的通知与未生效权限说明）。</li>
+        </ul>
+      `;
+    } else {
+      bodyHtml = `
+        <p style="margin-bottom:7px">设计稿里 <strong>5 个还没定的问题</strong>，可以在这里直接试标结论：</p>
+        ${pendingQuestions.map(item => `
+          <div class="decision-item">
+            <div class="decision-q">${esc(item.q)}</div>
+            <div class="decision-rec">${esc(item.rec)}</div>
+            <div class="decision-btns">
+              <button class="dec-btn ${state.decisions[item.id] === 'rec' ? 'picked' : ''}" data-dec-q="${item.id}" data-dec-v="rec">同意推荐</button>
+              <button class="dec-btn ${state.decisions[item.id] === 'other' ? 'picked' : ''}" data-dec-q="${item.id}" data-dec-v="other">我想换个做法</button>
+            </div>
+          </div>
+        `).join('')}
+      `;
+    }
+
+    el.innerHTML = `
+      <div class="note-header">
+        <span>📝 这一屏的产品说明</span>
+        <button class="note-toggle" id="btnCollapseNote" title="收起">–</button>
+      </div>
+      <div class="note-tabs">
+        <button class="note-tab ${state.noteTab === 'logic' ? 'active' : ''}" data-nt="logic">产品逻辑</button>
+        <button class="note-tab ${state.noteTab === 'diff' ? 'active' : ''}" data-nt="diff">我的补充(5)</button>
+        <button class="note-tab ${state.noteTab === 'decisions' ? 'active' : ''}" data-nt="decisions">待拍板(5)</button>
+      </div>
+      <div class="note-body">${bodyHtml}</div>
+    `;
+
+    document.getElementById('btnCollapseNote').onclick = () => {
+      state.noteCollapsed = true;
+      renderStickyNote();
+    };
+    el.querySelectorAll('[data-nt]').forEach(btn => {
+      btn.onclick = () => {
+        state.noteTab = btn.dataset.nt;
+        renderStickyNote();
+      };
+    });
+    el.querySelectorAll('[data-dec-q]').forEach(btn => {
+      btn.onclick = () => {
+        state.decisions[btn.dataset.decQ] = btn.dataset.decV;
+        renderStickyNote();
+      };
+    });
+  }
+
+  function renderToast() {
+    const slot = document.getElementById('toastSlot');
+    if (!state.toast) {
+      slot.innerHTML = '';
+      return;
+    }
+    slot.innerHTML = `
+      <div class="toast">
+        <span>${esc(state.toast.text)}</span>
+        ${state.toast.hasUndo ? '<button class="toast-undo" id="btnToastUndo">撤回</button>' : ''}
+      </div>
+    `;
+    const u = document.getElementById('btnToastUndo');
+    if (u) {
+      u.onclick = () => {
+        const fn = state.undoAction;
+        state.toast = null;
+        state.undoAction = null;
+        renderToast();
+        if (fn) fn();
+      };
+    }
+  }
+
+  /* ---------------- 轻量弹窗（新建员工 / 派新活 / 转交 / 设置） ---------------- */
+  function renderModal() {
+    const slot = document.getElementById('modalSlot');
+    if (!state.modal) {
+      slot.innerHTML = '';
+      return;
+    }
+    const m = state.modal;
+
+    if (m.type === 'new_staff') {
+      slot.innerHTML = `
+        <div class="modal-mask" id="modalMask">
+          <div class="modal-card">
+            <div class="modal-head">
+              <span>新建 AI 员工（只填名字就能用）</span>
+              <button class="icon-btn" id="btnCloseModal">×</button>
+            </div>
+            <div class="form-field" style="margin-bottom:10px">
+              <label>名字（必填）</label>
+              <input id="nsName" type="text" placeholder="比如：小文、老陈、法务助手" autofocus />
+            </div>
+            <div class="form-field">
+              <label>分工说明（选填，随时可以以后再补）</label>
+              <input id="nsRole" type="text" placeholder="不填也没关系，先建出来就能聊" />
+            </div>
+            <div class="modal-foot">
+              <button class="btn sm" id="btnCancelModal">取消</button>
+              <button class="btn primary sm" id="btnSubmitNewStaff">立刻创建</button>
+            </div>
+          </div>
+        </div>
+      `;
+      bindModalClose();
+      document.getElementById('btnSubmitNewStaff').onclick = () => {
+        const name = document.getElementById('nsName').value.trim();
+        const role = document.getElementById('nsRole').value.trim() || '自由分工';
+        if (!name) { showToast('至少填一个名字哦。'); return; }
+        const id = 'staff-' + Date.now();
+        const colors = ['#0284c7', '#9333ea', '#059669', '#d97706', '#db2777'];
+        state.staff.push({
+          id,
+          name,
+          role,
+          initials: name.slice(0, 1),
+          color: colors[state.staff.length % colors.length],
+          status: 'active',
+          bio: role === '自由分工' ? '刚新建的员工，其他信息随时可以以后补。' : role,
+          memories: [],
+          mainMessages: [
+            { id: 'wm-' + Date.now(), sender: 'bot', time: '刚刚', urgency: 'none', text: '你好，我是' + name + '！有什么事直接交代给我就行。' }
+          ]
+        });
+        state.modal = null;
+        selectStaff(id);
+        showToast('已新建员工「' + name + '」，不用填冗长入职表！');
+      };
+      return;
+    }
+
+    if (m.type === 'new_task') {
+      const defOwner = (m.payload && m.payload.ownerId) || state.staff[0].id;
+      slot.innerHTML = `
+        <div class="modal-mask" id="modalMask">
+          <div class="modal-card">
+            <div class="modal-head">
+              <span>派一件新活</span>
+              <button class="icon-btn" id="btnCloseModal">×</button>
+            </div>
+            <div class="form-field" style="margin-bottom:9px">
+              <label>交给哪位员工</label>
+              <select id="ntOwner">
+                ${state.staff.map(s => `<option value="${s.id}" ${s.id === defOwner ? 'selected' : ''}>${esc(s.name)}（${esc(s.role)}）</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-field" style="margin-bottom:9px">
+              <label>要做什么事</label>
+              <input id="ntTitle" type="text" placeholder="比如：整理下周客户演示稿" />
+            </div>
+            <div class="form-field" style="margin-bottom:9px">
+              <label>目标说明</label>
+              <textarea id="ntGoal" rows="2" placeholder="一两句话讲清做成什么样"></textarea>
+            </div>
+            <div class="form-field">
+              <label>项目范围</label>
+              <select id="ntScope">
+                <option value="auto">不预先限定（员工自己判断并标明，我随时可点 × 收窄）</option>
+                <option value="locked">限定只在「春季发布」里做（越界直接拦住）</option>
+              </select>
+            </div>
+            <div class="modal-foot">
+              <button class="btn sm" id="btnCancelModal">取消</button>
+              <button class="btn primary sm" id="btnSubmitNewTask">交办给他</button>
+            </div>
+          </div>
+        </div>
+      `;
+      bindModalClose();
+      document.getElementById('btnSubmitNewTask').onclick = () => {
+        const ownerId = document.getElementById('ntOwner').value;
+        const title = document.getElementById('ntTitle').value.trim();
+        const goal = document.getElementById('ntGoal').value.trim() || '按交代要求推进并汇报进展。';
+        const scope = document.getElementById('ntScope').value;
+        if (!title) { showToast('请先写一下要做什么事。'); return; }
+        const owner = state.staff.find(s => s.id === ownerId);
+        const tid = 'task-' + Date.now();
+        state.tasks.unshift({
+          id: tid,
+          title,
+          ownerId,
+          status: 'in_progress',
+          scopeLocked: scope === 'locked',
+          projects: scope === 'locked' ? ['春季发布'] : ['春季发布', '官网改版'],
+          goal,
+          background: '由你刚派发的新任务。',
+          outputs: [],
+          blockInfo: null,
+          history: [
+            { time: '刚刚', actor: '你', text: '交办给' + owner.name + (scope === 'locked' ? '（限定在春季发布）' : '（由员工判断涉及项目并标明）'), tone: 'blue' }
+          ],
+          messages: [
+            { id: 'tm-' + Date.now(), sender: 'bot', time: '刚刚', text: '收到！我已经开始处理「' + title + '」。' }
+          ]
+        });
+        owner.mainMessages.push({
+          id: 'mm-' + Date.now(),
+          sender: 'bot',
+          time: '刚刚',
+          taskId: tid,
+          urgency: 'none',
+          text: '已接下新活「' + title + '」，卡住的时候我会亮红点找你。',
+          actions: [{ id: 'open', label: '查看详情', style: 'default', action: 'open_task' }]
+        });
+        state.modal = null;
+        selectTask(tid);
+        showToast('已把「' + title + '」交给' + owner.name + '。');
+      };
+      return;
+    }
+
+    if (m.type === 'reassign') {
+      const task = state.tasks.find(t => t.id === m.payload.taskId);
+      slot.innerHTML = `
+        <div class="modal-mask" id="modalMask">
+          <div class="modal-card">
+            <div class="modal-head">
+              <span>转交 / 指派给哪位员工？</span>
+              <button class="icon-btn" id="btnCloseModal">×</button>
+            </div>
+            <p style="font-size:12.5px;color:var(--text-sub);margin:0 0 10px">
+              「${esc(task.title)}」的全部产出文件和历史记录会一起带过去，以前干过的不会丢。
+            </p>
+            <div class="form-field">
+              <label>选择接手员工</label>
+              <select id="raSelect">
+                ${state.staff.filter(s => s.id !== task.ownerId).map(s => `<option value="${s.id}">${esc(s.name)}（${esc(s.role)}）</option>`).join('')}
+              </select>
+            </div>
+            <div class="modal-foot">
+              <button class="btn sm" id="btnCancelModal">取消</button>
+              <button class="btn primary sm" id="btnConfirmReassign">确认转交</button>
+            </div>
+          </div>
+        </div>
+      `;
+      bindModalClose();
+      document.getElementById('btnConfirmReassign').onclick = () => {
+        const toId = document.getElementById('raSelect').value;
+        state.modal = null;
+        handoffTaskBetweenStaff(task.id, toId);
+      };
+      return;
+    }
+
+    if (m.type === 'settings') {
+      slot.innerHTML = `
+        <div class="modal-mask" id="modalMask">
+          <div class="modal-card">
+            <div class="modal-head">
+              <span>提醒与安全设置（待定问题 1 &amp; 5 预览）</span>
+              <button class="icon-btn" id="btnCloseModal">×</button>
+            </div>
+            <div class="detail-section" style="margin-bottom:10px">
+              <h4>桌面通知（未定问题 1）</h4>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px">
+                <input type="checkbox" id="chkRedOnly" ${state.notifyRedOnly ? 'checked' : ''} />
+                <span>软件不在前台时，<strong>只有红点急事</strong>才弹系统通知（灰点不打扰）</span>
+              </label>
+            </div>
+            <div class="detail-section" style="margin-bottom:0;border-color:var(--amber-border)">
+              <h4 style="color:#f6c967">还没生效的权限开关（未定问题 5）</h4>
+              <p style="margin:0;font-size:12px;color:var(--text-sub)">
+                按建议：<strong>尚未真正拦得住的高级权限选项，这里先不展示</strong>，免得“看得见却管不住”伤信任。当前已经真正生效的是每件事卡片上的“涉及项目范围”和“越界拦住放行”。
+              </p>
+            </div>
+            <div class="modal-foot">
+              <button class="btn primary sm" id="btnCloseSettingsOk">知道了</button>
+            </div>
+          </div>
+        </div>
+      `;
+      bindModalClose();
+      document.getElementById('chkRedOnly').onchange = (e) => {
+        state.notifyRedOnly = e.target.checked;
+        renderStatusBar();
+      };
+      document.getElementById('btnCloseSettingsOk').onclick = () => { state.modal = null; renderModal(); };
+    }
+  }
+
+  function bindModalClose() {
+    const close = () => { state.modal = null; renderModal(); };
+    const cm = document.getElementById('btnCloseModal');
+    const cc = document.getElementById('btnCancelModal');
+    const mk = document.getElementById('modalMask');
+    if (cm) cm.onclick = close;
+    if (cc) cc.onclick = close;
+    if (mk) mk.onclick = (e) => { if (e.target === mk) close(); };
+  }
+
+  function renderAll() {
+    document.body.classList.toggle('show-diffs', state.highlightDiffs);
+    const diffBtn = document.getElementById('btnToggleDiff');
+    diffBtn.classList.toggle('active', state.highlightDiffs);
+    diffBtn.textContent = state.highlightDiffs ? '✦ 已标出我的补充' : '✦ 标出我的补充';
+
+    renderActivityBar();
+    renderSidebar();
+    renderTabs();
+    renderWorkbench();
+    renderChatPanel();
+    renderDemoBar();
+    renderStatusBar();
+    renderStickyNote();
+    renderToast();
+    renderModal();
+  }
+
+  /* ---------------- 顶栏全局按钮 ---------------- */
+  document.getElementById('btnToggleDiff').onclick = () => {
+    state.highlightDiffs = !state.highlightDiffs;
+    if (state.highlightDiffs) {
+      state.noteCollapsed = false;
+      state.noteTab = 'diff';
+    }
+    renderAll();
+  };
+  document.getElementById('btnNewTaskTop').onclick = () => {
+    state.modal = { type: 'new_task' };
+    renderModal();
+  };
+
+  /* ---------------- 启动渲染 ---------------- */
+  renderAll();
+})();
+</script>
+</body>
+</html>
