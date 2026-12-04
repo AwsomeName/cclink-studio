@@ -18,9 +18,9 @@ import { parseCodexHostOrigin, type CodexHostOriginKind } from './codexhost-orig
 /**
  * Sole owner of CodexHost connection settings (address + access token).
  *
- * Tokens live only in this 0600 file inside a 0700 directory; never the system keychain
- * (NO_SYSTEM_KEYCHAIN), never renderer state, logs or diagnostics. Callers outside the main
- * process only ever see {@link CodexHostConnectionSummary}.
+ * Tokens are persisted in a 0600 file inside a 0700 directory (NO_SYSTEM_KEYCHAIN).
+ * Callers outside the main process only receive {@link CodexHostConnectionSummary}.
+ * Keep tokens out of renderer state, logs and diagnostics.
  */
 const MAX_CONNECTIONS = 32
 
