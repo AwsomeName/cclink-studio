@@ -360,44 +360,116 @@ const bedHour = (time: ClockMention): number =>
 const morningHour = (time: ClockMention): number =>
   (time.fixed ?? (time.hour === 12 ? 12 : time.hour)) + time.minutes
 
-export interface SleepNight {
-  /** Clock hours 0–24. */
-  bed: number
-  wake: number
+/** One stretch asleep. Hours run on one timeline for the whole record, so they can pass 24. */
+export interface SleepSpan {
+  from: number
+  to: number
   /** Got up later than waking (醒了又躺着); null when the text does not say. */
   up: number | null
-  /** Hours asleep, bed to wake. */
+  /** The text says 约/左右/大概… about one of its times. */
+  fuzzy: boolean
+}
+/** A single time the text gives without its other end: woke at 7 but no bedtime, or the reverse. */
+export interface SleepMark {
+  at: number
+  kind: 'bed' | 'wake'
+  fuzzy: boolean
+}
+export interface SleepDay {
+  spans: SleepSpan[]
+  marks: SleepMark[]
+  /** Hours asleep over all spans. */
   hours: number
 }
 
+const fuzzyWords = /左右|约|大概|大约|差不多|估计|前后|多|记不清/
+const napWords = /午睡|午觉|小睡|打盹|补觉|眯/
+const sleepKeyword = /睡醒|醒|起|睡|躺|上床|入眠|眯/
+/** Longest a single stretch asleep may be before it is taken as a misreading. */
+const LONGEST_SLEEP = 16
+
 /**
- * The night in a 睡眠 value: the first time is going to sleep, a time followed by 醒 is waking and
- * one followed by 起 is getting up (起 alone means woke and got up). Fewer than two times, or a
- * night shorter than 2 or longer than 14 hours, cannot be drawn and returns null.
+ * Every sleep in a 睡眠 value, night and day alike. Each time is read from the word after it: 醒
+ * wakes, 起 gets up (起 alone means woke and got up), 睡/躺/上床 goes to sleep, and 睡到 7 点 wakes;
+ * a time without a word goes to sleep when nothing is open and wakes otherwise. After the first
+ * time, each time is the next one on the clock, so 7 点醒…10:50 入睡 is a nap that morning. A time
+ * without its other end is kept as a mark; 约/左右/大概 make a time fuzzy. Returns null when the
+ * text gives no time at all.
  */
-export function parseSleep(value: string): SleepNight | null {
+export function parseSleep(value: string): SleepDay | null {
   const times = clockMentions(value)
-  if (times.length < 2) return null
-  const after = (index: number): string =>
-    value.slice(times[index].end, times[index + 1]?.start ?? value.length)
-  const wakeIndex = times.findIndex((_, i) => i > 0 && after(i).includes('醒'))
-  const upIndex = times.findIndex(
-    (_, i) => i > 0 && i !== wakeIndex && /起/.test(after(i)) && !after(i).includes('醒'),
-  )
-  const bed = bedHour(times[0])
-  let wake: number
-  let up: number | null = null
-  if (wakeIndex > 0) {
-    wake = morningHour(times[wakeIndex])
-    if (upIndex > wakeIndex) up = morningHour(times[upIndex])
-  } else {
-    wake = morningHour(times[upIndex > 0 ? upIndex : 1])
+  const spans: SleepSpan[] = []
+  const marks: SleepMark[] = []
+  let open: { at: number; fuzzy: boolean } | null = null
+  let last: SleepSpan | null = null
+  let cursor: number | null = null
+  for (const [i, time] of times.entries()) {
+    const before = value.slice(times[i - 1]?.end ?? 0, time.start)
+    const after = value.slice(time.end, times[i + 1]?.start ?? value.length)
+    const word = sleepKeyword.exec(after)?.[0]
+    const kind: 'bed' | 'wake' | 'up' | null =
+      /(睡|躺)[^，,。；;]*[到至]\s*$/.test(before) || word === '睡醒' || word === '醒'
+        ? 'wake'
+        : word === '起'
+          ? 'up'
+          : word
+            ? 'bed'
+            : null
+    const fuzzy =
+      fuzzyWords.test(before.slice(-3)) || fuzzyWords.test(after.slice(0, 4).split(/[，,。；;]/)[0])
+    const nap = napWords.test(before.slice(-4) + after.slice(0, 6))
+    let at: number
+    if (cursor === null) {
+      const asBed = kind === 'bed' || kind === null
+      at =
+        nap && time.fixed === null && time.hour < 7
+          ? time.hour + 12 + time.minutes
+          : asBed
+            ? bedHour(time)
+            : morningHour(time)
+    } else {
+      const faces =
+        time.fixed !== null
+          ? [time.fixed + time.minutes]
+          : [(time.hour % 12) + time.minutes, (time.hour % 12) + 12 + time.minutes]
+      const from = cursor
+      at = Math.min(...faces.map((face) => face + 24 * Math.max(0, Math.ceil((from - face) / 24))))
+    }
+    const closes = kind === 'wake' || kind === 'up' || (kind === null && open)
+    if (!closes) {
+      if (!open) open = { at, fuzzy }
+      last = null
+    } else if (open) {
+      const length = at - open.at
+      if (length > 0 && length <= LONGEST_SLEEP) {
+        last = { from: open.at, to: at, up: null, fuzzy: open.fuzzy || fuzzy }
+        spans.push(last)
+      }
+      open = null
+    } else if (kind === 'up' && last && last.up === null && at > last.to && at - last.to <= 6) {
+      last.up = at
+    } else {
+      marks.push({ at, kind: 'wake', fuzzy })
+      last = null
+    }
+    cursor = at
   }
-  const span = (from: number, to: number): number => (to - from + 24) % 24
-  const hours = Math.round(span(bed, wake) * 100) / 100
-  if (hours < 2 || hours > 14) return null
-  if (up !== null && (span(bed, up) <= hours || span(bed, up) > 16)) up = null
-  return { bed, wake, up, hours }
+  if (open) marks.push({ at: open.at, kind: 'bed', fuzzy: open.fuzzy })
+  // 午睡半小时: a nap with a length but no clock time, placed at the next one o'clock as an estimate.
+  const end = Math.max(0, ...spans.map((span) => span.to))
+  const napAt = 13 + 24 * Math.max(0, Math.ceil((end - 13) / 24))
+  for (const sentence of value.split(/[，,。；;\n]/)) {
+    if (clockMentions(sentence).length || !/午睡|午觉/.test(sentence)) continue
+    const duration = durationPattern.exec(sentence)
+    if (!duration) continue
+    const minutes =
+      (duration[1] === '半' ? 0.5 : Number(duration[1])) * (/分|min/i.test(duration[3]) ? 1 : 60)
+    if (minutes > 0 && minutes <= 240)
+      spans.push({ from: napAt, to: napAt + minutes / 60, up: null, fuzzy: true })
+  }
+  if (!spans.length && !marks.length) return null
+  const hours = Math.round(spans.reduce((sum, span) => sum + span.to - span.from, 0) * 100) / 100
+  return { spans, marks, hours }
 }
 
 export interface ExerciseSession {

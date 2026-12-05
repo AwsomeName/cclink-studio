@@ -1336,6 +1336,7 @@
 }
 .diary-ledger-tip span {
   color: var(--text-secondary);
+  white-space: pre-line;
 }
 .diary-ledger-table {
   width: 100%;
@@ -1400,6 +1401,22 @@
 .diary-ledger-chart .key i.estimate {
   opacity: 0.45;
   outline: 1px dashed var(--ledger-series-1);
+}
+/* 睡眠：时间是大概的，或只记了一头（缺的一头不画边） */
+.diary-ledger-chart rect.series-1.vague,
+.diary-ledger-chart path.series-1.vague {
+  fill: var(--ledger-series-1);
+  fill-opacity: 0.15;
+  stroke: var(--ledger-series-1);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+.diary-ledger-chart .key i.vague {
+  background: transparent;
+  border: 1.5px dashed var(--ledger-series-1);
+}
+.diary-ledger-chart .key i.narrow {
+  width: 4px;
 }
 .diary-ledger-chart .key i.round {
   border-radius: 50%;

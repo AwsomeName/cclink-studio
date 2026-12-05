@@ -93,6 +93,23 @@ export type ContextTarget =
       filePath: string
     }
   | {
+      /** A read-only Altium drawing; `component` is the PCB part under the pointer, if any. */
+      kind: 'altium-drawing'
+      workspaceKey: string | null
+      tabId: string
+      filePath: string
+      fileName: string
+      documentKind: 'schematic' | 'pcb'
+      /** Layer shown when the menu opened; empty means all layers. */
+      layer: string
+      component?: {
+        designator: string
+        comment?: string
+        footprint?: string
+        side: 'top' | 'bottom' | 'unknown'
+      }
+    }
+  | {
       kind: 'data-source'
       workspaceKey: string | null
       sourceId: string
@@ -169,6 +186,7 @@ export const CONTEXT_TARGET_KINDS = [
   'editor',
   'terminal',
   'image-preview',
+  'altium-drawing',
   'data-source',
   'data-collection',
   'saved-query',

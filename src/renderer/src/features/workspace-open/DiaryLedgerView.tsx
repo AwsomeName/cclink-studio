@@ -353,6 +353,10 @@ interface ClockBar {
   from: number
   to: number
   className: string
+  /** That end is not in the record: drawn without an edge there. */
+  open?: 'from' | 'to'
+  /** Drawn a third as wide (lying awake after waking). */
+  narrow?: boolean
 }
 interface ClockDay {
   date: string
@@ -380,6 +384,7 @@ function ClockChart({
   tickLabel,
   lane,
   empty,
+  plotHeight = 200,
 }: {
   label: string
   caption: string
@@ -392,10 +397,12 @@ function ClockChart({
   /** Label of the bottom lane for days with no time; omitted when the chart has none. */
   lane?: string
   empty: string
+  /** Height of the chart without the bottom lane. */
+  plotHeight?: number
 }): React.ReactElement {
   const [ref, width] = useWidth()
   const [hover, setHover] = useState<number | null>(null)
-  const height = lane ? 260 : 200
+  const height = plotHeight + (lane ? 60 : 0)
   const plotBottom = height - PAD.bottom - (lane ? 26 : 0)
   const laneY = plotBottom + 16
   const plotWidth = Math.max(0, width - PAD.left - PAD.right)
@@ -460,17 +467,34 @@ function ClockChart({
                         rx={3}
                       />
                     )}
-                    {day.bars.map((bar, index) => (
-                      <rect
-                        key={index}
-                        className={bar.className}
-                        x={center - barWidth / 2}
-                        y={y(bar.from)}
-                        width={barWidth}
-                        height={Math.max(3, y(bar.to) - y(bar.from))}
-                        rx={2}
-                      />
-                    ))}
+                    {day.bars.map((bar, index) => {
+                      const w = bar.narrow ? Math.max(3, barWidth / 3) : barWidth
+                      const x = center - w / 2
+                      const top = y(bar.from)
+                      const bottom = top + Math.max(3, y(bar.to) - top)
+                      if (bar.open) {
+                        // Three sides: the side with no time in the record stays open.
+                        const [edge, far] = bar.open === 'from' ? [bottom, top] : [top, bottom]
+                        return (
+                          <path
+                            key={index}
+                            className={bar.className}
+                            d={`M${x},${far} L${x},${edge} L${x + w},${edge} L${x + w},${far}`}
+                          />
+                        )
+                      }
+                      return (
+                        <rect
+                          key={index}
+                          className={bar.className}
+                          x={x}
+                          y={top}
+                          width={w}
+                          height={bottom - top}
+                          rx={2}
+                        />
+                      )
+                    })}
                     {day.dot && lane && (
                       <circle className="series-1 dot" cx={center} cy={laneY} r={4} />
                     )}
@@ -514,8 +538,14 @@ function ClockChart({
   )
 }
 
-/** Noon-based hours, so a night reads 12 (noon) … 24 (midnight) … 36 (next noon) without a jump. */
-const fromNoon = (hours: number): number => ((hours - 12 + 24) % 24) + 12
+/**
+ * Each day's column runs from 20:00 the evening before to 20:00 that day, so a night sits at the
+ * top and naps fall below it. Spans keep their order from the record: everything moves with the
+ * first time written.
+ */
+const SLEEP_PIVOT = 20
+/** How far an open-ended mark reaches when only one of its times is written. */
+const MARK_HOURS = 1.5
 
 function SleepChart({
   rows,
@@ -525,43 +555,76 @@ function SleepChart({
   today: string
 }): React.ReactElement {
   const written = byDay(rows, '睡眠')
+  const about = (fuzzy: boolean, hours: number): string => `${fuzzy ? '约 ' : ''}${clock(hours)}`
   const days: ClockDay[] = lastDays(today, CLOCK_DAYS).map((date) => {
     const row = written.get(date)?.[0]
     const text = row?.cells['睡眠'] ?? ''
-    const night = text ? parseSleep(text) : null
+    const sleep = text ? parseSleep(text) : null
     const bars: ClockBar[] = []
-    if (night) {
-      const bed = fromNoon(night.bed)
-      const wake = bed + night.hours
-      bars.push({ from: bed, to: wake, className: 'series-1' })
-      if (night.up !== null)
-        bars.push({
-          from: wake,
-          to: wake + ((night.up - night.wake + 24) % 24),
-          className: 'series-1 estimate',
-        })
+    const parts: string[] = []
+    if (sleep) {
+      const first = Math.min(
+        ...sleep.spans.map((span) => span.from),
+        ...sleep.marks.map((mark) => mark.at),
+      )
+      const clockOfFirst = ((first % 24) + 24) % 24
+      const shift = (clockOfFirst >= SLEEP_PIVOT ? clockOfFirst : clockOfFirst + 24) - first
+      const events = [
+        ...sleep.spans.map((span) => ({ at: span.from, span, mark: null })),
+        ...sleep.marks.map((mark) => ({ at: mark.at, span: null, mark })),
+      ].sort((a, b) => a.at - b.at)
+      for (const { span, mark } of events) {
+        if (span) {
+          const kind = span.fuzzy ? 'series-1 vague' : 'series-1'
+          bars.push({ from: span.from + shift, to: span.to + shift, className: kind })
+          if (span.up !== null)
+            bars.push({
+              from: span.to + shift,
+              to: span.up + shift,
+              className: 'series-1 estimate',
+              narrow: true,
+            })
+          parts.push(
+            `${about(span.fuzzy, span.from)} 睡 → ${about(span.fuzzy, span.to)} 醒（${length(span.to - span.from)}）${span.up !== null ? `，${clock(span.up)} 起` : ''}`,
+          )
+        } else if (mark) {
+          const at = mark.at + shift
+          bars.push(
+            mark.kind === 'wake'
+              ? { from: at - MARK_HOURS, to: at, className: 'series-1 vague', open: 'from' }
+              : { from: at, to: at + MARK_HOURS, className: 'series-1 vague', open: 'to' },
+          )
+          parts.push(
+            mark.kind === 'wake'
+              ? `${about(mark.fuzzy, mark.at)} 醒，几点睡没写`
+              : `${about(mark.fuzzy, mark.at)} 睡，几点醒没写`,
+          )
+        }
+      }
     }
     return {
       date,
       bars,
       dot: false,
-      unknown: Boolean(text) && !night,
-      title: night
-        ? `${dayLabel(date)} · ${clock(night.bed)} 睡 → ${clock(night.wake)} 醒，睡了 ${length(night.hours)}${night.up !== null ? `，${clock(night.up)} 起` : ''}`
+      unknown: Boolean(text) && !sleep,
+      title: sleep
+        ? `${dayLabel(date)} · ${sleep.hours ? `睡了 ${length(sleep.hours)}` : '睡了多久没法算'}`
         : `${dayLabel(date)} · 没认出几点睡、几点醒`,
-      detail: row ? `${sourceLabel(row)}「${text}」` : '',
+      detail: [...parts, row ? `${sourceLabel(row)}「${text}」` : ''].filter(Boolean).join('\n'),
     }
   })
-  // 22:00–10:00 unless a night reaches further.
+  // 22:00–10:00 unless the records reach further; a long day is labelled every 4 hours.
   const reach = days.flatMap((day) => day.bars.flatMap((bar) => [bar.from, bar.to]))
-  const lo = Math.floor(Math.min(...reach, 22) / 2) * 2
-  const hi = Math.ceil(Math.max(...reach, 34) / 2) * 2
+  const wide = Math.max(...reach, 34) - Math.min(...reach, 22) > 16
+  const step = wide ? 4 : 2
+  const lo = Math.floor(Math.min(...reach, 22) / step) * step
+  const hi = Math.ceil(Math.max(...reach, 34) / step) * step
   const ticks: number[] = []
-  for (let v = lo; v <= hi; v += 2) ticks.push(v)
+  for (let v = lo; v <= hi; v += step) ticks.push(v)
   return (
     <ClockChart
-      label={`睡眠，近 ${CLOCK_DAYS} 晚`}
-      caption={`近 ${CLOCK_DAYS} 晚 · 几点睡到几点醒`}
+      label={`睡眠，近 ${CLOCK_DAYS} 天`}
+      caption={`近 ${CLOCK_DAYS} 天 · 夜里和白天几点睡、几点醒`}
       keys={
         <>
           <span className="key">
@@ -569,7 +632,11 @@ function SleepChart({
             睡着
           </span>
           <span className="key">
-            <i className="series-1 estimate" />
+            <i className="series-1 vague" />
+            时间是大概的 / 只记了一头
+          </span>
+          <span className="key">
+            <i className="series-1 estimate narrow" />
             醒了还没起
           </span>
           <span>？= 写了但没认出时间</span>
@@ -580,7 +647,8 @@ function SleepChart({
       hi={hi}
       ticks={ticks}
       tickLabel={(v) => clock(v)}
-      empty={`近 ${CLOCK_DAYS} 晚还没有睡眠记录。`}
+      empty={`近 ${CLOCK_DAYS} 天还没有睡眠记录。`}
+      plotHeight={wide ? 260 : 200}
     />
   )
 }

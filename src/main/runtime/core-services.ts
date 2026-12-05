@@ -114,6 +114,11 @@ import { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import { registerCompanyAccountsIpc } from '../company-accounts/company-accounts-ipc'
 import { WebSearchService } from '../web-search/web-search-service'
 import { registerWebSearchIpc } from '../web-search/web-search-ipc'
+import { CodexHostConnectionStore } from '../codexhost/codexhost-connection-store'
+import { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
+import { ComputeSlotService } from '../compute-slots/compute-slot-service'
+import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
+import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
 import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
@@ -377,6 +382,27 @@ export async function bootstrapMainProcessServices(
   } catch (error) {
     runtime.webSearchService = null
     console.error('[CCLink Studio] 联网搜索初始化失败，其他本地能力继续启动:', error)
+  }
+
+  try {
+    // Read-only compute-slot board. Construction only reads local config: no probe at startup.
+    const codexHostAdapter = new CodexHostSlotAdapter(
+      new CodexHostConnectionStore(app.getPath('userData')),
+    )
+    runtime.computeSlotService = new ComputeSlotService(
+      [
+        new LocalSlotAdapter(() => ({
+          apiKeyConfigured: runtime.settingsService?.getSecretStatus().apiKeyConfigured ?? false,
+          provider: runtime.settingsService?.getAll().provider ?? 'anthropic',
+        })),
+        codexHostAdapter,
+      ],
+      codexHostAdapter,
+    )
+    registerComputeSlotsIpc(() => runtime.computeSlotService, runtime.trustedRendererGuard)
+  } catch (error) {
+    runtime.computeSlotService = null
+    console.error('[CCLink Studio] 算力位看板初始化失败，其他本地能力继续启动:', error)
   }
 
   try {
@@ -1200,6 +1226,9 @@ export async function shutdownMainProcessServices(
   runtime.dataSourceService = null
   runtime.companyAccountsService = null
   runtime.webSearchService = null
+  // Aborts in-flight probes (HTTP requests and local CLI child processes).
+  void runtime.computeSlotService?.dispose()
+  runtime.computeSlotService = null
   runtime.techDailyService?.close()
   runtime.techDailyService = null
   runtime.meshyService = null
