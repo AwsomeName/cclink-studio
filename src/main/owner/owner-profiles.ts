@@ -102,7 +102,7 @@ export class OwnerProfileService {
       await writeFile(join(root, folder, DESCRIPTION_FILE), descriptionTemplate(p), { flag: 'wx' })
       return folder
     }
-    throw Error('同名的 Owner 目录过多')
+    throw Error('“我的空间/Owner”下同名的文件夹过多')
   }
 
   list(): Promise<OwnerProfileList> {

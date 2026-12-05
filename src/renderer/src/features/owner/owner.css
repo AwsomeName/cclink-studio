@@ -2350,7 +2350,13 @@
 .own-home-bar > small {
   color: var(--text-secondary);
 }
-.own-home-bar select {
+.own-home-bar select,
+.own-home-select-compact {
+  padding: 2px 4px;
+  border: 1px solid var(--border-color, #3c3c3c);
+  border-radius: 4px;
+  background: var(--bg-secondary, #252526);
+  color: var(--text-primary);
   font-size: 12px;
 }
 .own-home-bar.missing {
@@ -2410,6 +2416,20 @@
 }
 .own-home-row small {
   color: var(--text-secondary);
+}
+.own-home-row-lost {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 10px;
+}
+.own-home-row-lost > .own-home-row {
+  flex: 1;
+  min-width: 0;
+}
+.own-home-select-compact {
+  flex: none;
+  width: 72px;
 }
 .own-memory-card {
   display: flex;

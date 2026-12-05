@@ -43,15 +43,14 @@ it('stores a chosen folder by real path and project id; My Space and the company
   await expect(homes.normalize({ kind: 'company', projectId: 'co-b' })).rejects.toThrow('当前绑定')
 })
 
-it('locates homes: My Space and the bound company are here; others are looked up by id', async () => {
+it('locates homes: My Space and every company are here; projects are looked up by id', async () => {
   expect(await homes.locate({ kind: 'personal' })).toEqual({ status: 'here', path: '/u/我的空间' })
   expect(await homes.locate({ kind: 'company', projectId: 'co-a' })).toEqual({
     status: 'here',
     path: '/u/公司A',
   })
-  expect(await homes.locate({ kind: 'company', projectId: 'co-old' })).toEqual({
-    status: 'missing',
-  })
+  // A company bound before keeps its affairs under its own name: replaced, not lost.
+  expect(await homes.locate({ kind: 'company', projectId: 'co-old' })).toEqual({ status: 'here' })
   expect(await homes.locate({ kind: 'local', path: '/u/old', projectId: 'id:/u/moved' })).toEqual({
     status: 'moved',
     path: '/u/new',

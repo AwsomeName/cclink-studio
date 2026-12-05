@@ -52,17 +52,17 @@ Thread
    └─ optional workbench tab view
 ```
 
-Thread 是同一个东西，可以在右侧继续聊，可以在左侧管理，也可以在 Workbench 打开为任务 Tab。
+Thread 是同一个东西，可以在右侧继续聊，可以在右栏的会话列表里管理，也可以在 Workbench 打开为任务 Tab。
 
 不要把“右侧即时助手会话”和“中间工作会话”做成两种用户概念。工程上可以保留迁移字段，但产品表现必须收敛为同一个 Thread。
 
 ## 右侧会话导航
 
-顶栏 Owner 右侧提供新建会话、切换列表、收起或展开面板三个按钮。聊天与列表在右栏原位切换，左侧“会话”也可打开同一列表。交互和验收见 [右侧会话导航与 Agent 执行关系](right-agent-conversation-navigation.md)。
+顶栏右端在「设置」之后提供会话列表、新建会话、收起或展开面板三个按钮。聊天与列表在右栏原位切换，命令面板「打开会话列表」打开同一列表。交互和验收见 [右侧会话导航与 Agent 执行关系](right-agent-conversation-navigation.md)。
 
 ### 会话列表 / 新建
 
-通过左侧 Activity Bar 的“会话”图标或右侧 Agent 标题栏进入。宽度足够时列表和聊天并排，窄窗口中按需打开抽屉；内部两列与整个 Agent 区分别收放。
+通过顶栏「会话列表」进入，列表在 Agent 所在位置原位替换对话，再点一次回到原对话。
 
 ```text
 [ 会话                                      + ]
@@ -160,9 +160,9 @@ Composer 是下一条消息的上下文区，已挂载资源必须靠近输入�
 - Skill 的安装与长期管理，以及模型、Provider、API Key、默认模式等长期配置只放设置页；
   角色配置页可以展示建议 Skill 并显式挂载到当前会话，但不复制 Skill 定义或自动安装。
 
-## 左侧与 Workbench 分工
+## 会话列表与 Workbench 分工
 
-左侧“会话”视图是 Thread Center：
+右栏的会话列表是 Thread Center：
 
 - 完整历史。
 - 搜索和过滤。
@@ -170,7 +170,7 @@ Composer 是下一条消息的上下文区，已挂载资源必须靠近输入�
 - 批量或长期管理。
 - 打开到 Workbench 的入口。
 
-右侧 Agent Panel 不承担 Thread Center，只显示当前 Thread 的 Messages 和 Composer。
+列表和对话一次只显示一页：显示对话时只有当前 Thread 的 Messages 和 Composer。
 
 Workbench 是 Thread 的深度工作视图：
 
@@ -179,6 +179,8 @@ Workbench 是 Thread 的深度工作视图：
 - 关闭 Tab 只是关闭视图，不关闭 Thread。
 
 ## 推进里程碑
+
+以下里程碑记录当时的交付。其中“左侧会话工作区”“左侧 Thread Center”已按 ADR 0042 改为右栏的会话列表，能力不变，入口见文首说明。
 
 | 里程碑                                  | 当前状态                                         |
 | --------------------------------------- | ------------------------------------------------ |

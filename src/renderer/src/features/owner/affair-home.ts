@@ -114,7 +114,7 @@ export function homeOptions(
 
 /** What the user sees for a home, given where the main process found it. */
 export function homeTitle(home: WorkspaceHome, at?: HomeLocation): string {
-  if (at?.status === 'missing') return '原项目找不到了 · ' + homeLabel(home)
+  if (at?.status === 'missing') return '原项目找不到了：' + homeLabel(home)
   if (at?.status === 'moved' && at.path) return folderName(at.path)
   return homeLabel(home)
 }

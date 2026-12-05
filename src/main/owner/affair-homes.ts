@@ -10,7 +10,7 @@ import type { HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
 export interface AffairHomes {
   /** The home as stored: a real path with its project id. Throws when it cannot be a home. */
   normalize(home: WorkspaceHome): Promise<WorkspaceHome>
-  /** Where the home is now. My Space is always here. */
+  /** Where the home is now. My Space is always here, and so is a company bound before. */
   locate(home: WorkspaceHome): Promise<HomeLocation>
 }
 
@@ -56,8 +56,11 @@ export function affairHomes(host: AffairHomeHost): AffairHomes {
       if (home.kind === 'company') {
         if (spaces.company?.projectId === home.projectId)
           return { status: 'here', path: spaces.company.workspacePath }
-        // Rebound to another company: the old one keeps its affairs wherever it is now.
-        return host.find(null, home.projectId)
+        // Rebound to another company: the old one keeps its affairs under its own name (ADR 0042
+        // §2). It was replaced, not lost, so it is never 「原项目找不到了」; when its folder is still
+        // known by id, that is where it is.
+        const found = await host.find(null, home.projectId)
+        return found.status === 'missing' ? { status: 'here' } : found
       }
       return host.find(home.path, home.projectId ?? null)
     },

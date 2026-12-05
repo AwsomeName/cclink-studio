@@ -318,7 +318,9 @@ try {
     .locator(`[data-all-affair="${elsewhereId}"]`)
     .waitFor()
   const lost = all.locator(`[data-home-group="missing:local:${doomed}"]`)
-  await lost.getByText('原项目找不到了 · 会被删的项目').waitFor()
+  await lost.locator('.own-home-group-head', { hasText: '原项目找不到了：会被删的项目' }).waitFor()
+  // The lost row offers 改归属 right there, as well as in the detail.
+  await lost.locator(`[data-home-lost="${doomedId}"]`).getByLabel('改归属').waitFor()
   await shot('7e-all-affairs')
   await lost.locator(`[data-all-affair="${doomedId}"]`).click()
   const homeBar = page.locator(`[data-affair-home-bar="${doomedId}"]`)

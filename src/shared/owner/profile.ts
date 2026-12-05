@@ -65,6 +65,6 @@ export const ownerDeskConversation = (ownerId: string) => 'owner-desk-' + ownerI
 
 /**
  * Owner conversations (总台, an affair's coordination and execution sessions) are global and are
- * listed in the left "会话与 Owner" tree, so the Agent panel shows them in any workspace.
+ * listed in the Bot list, not the conversation list, so the Agent panel shows them in any workspace.
  */
 export const isOwnerConversationId = (id: string | null | undefined) => !!id?.startsWith('owner-')

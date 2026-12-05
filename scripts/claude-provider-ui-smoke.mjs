@@ -57,7 +57,6 @@ async function openSettings() {
   await page.locator('.settings-nav').getByRole('button', { name: 'Agent', exact: true }).click()
 }
 async function newConversation(runtime = 'Codex') {
-  await page.locator('.activity-bar-icon[title="会话"]').click()
   await page
     .locator('.app-topbar-agent-actions')
     .getByRole('button', { name: '新建会话', exact: true })

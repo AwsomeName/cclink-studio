@@ -76,7 +76,7 @@ describe('affair home (ADR 0042)', () => {
     expect(homeMatches(site, local('/work/site'), spaces, moved)).toBe(false)
     expect(homeMatches(site, local('/work/site'), spaces, { status: 'missing' })).toBe(false)
     expect(homeTitle(site, moved)).toBe('site-2')
-    expect(homeTitle(site, { status: 'missing' })).toBe('原项目找不到了 · site')
+    expect(homeTitle(site, { status: 'missing' })).toBe('原项目找不到了：site')
   })
 
   it('groups every affair once by home: My Space, company, projects, then missing ones', () => {
@@ -92,7 +92,7 @@ describe('affair home (ADR 0042)', () => {
       ['我的空间', ['b']],
       ['我的公司 · acme', ['d']],
       ['乙', ['a', 'e']],
-      ['原项目找不到了 · gone', ['c']],
+      ['原项目找不到了：gone', ['c']],
     ])
     expect(groups.at(-1)!.missing).toBe(true)
   })

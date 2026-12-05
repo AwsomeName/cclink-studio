@@ -21,13 +21,14 @@ import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { PAUSED_BY_USER } from './owner-affair-actions'
 import { homeGroups } from './affair-home'
 import { recheckHomes, useHomeLocations } from './home-locations'
+import { HomeSelect } from './affair-home-bar'
 import { affairBadge } from './owner-affair-card'
 import { openAffair } from './owner-quick-actions'
 import './owner.css'
 
 // The Bot list (ADR 0042; docs/design/owner-topbar-nav-2026-12-05): the top bar's「Bot」shows it in
-// the left column. It lists Bots only; affairs live in each project's 交办 and temporary
-// conversations in the conversation list on the right.
+// the left column. 我的 Bot lists the Bots; 全部交办 is a summary of every affair by home. Each
+// affair still lives in one project's 交办, and temporary conversations in the list on the right.
 
 /** Red: an affair blocked on the user. Gray: news to read when free (a memory to confirm). */
 export function employeeSignals(
@@ -225,6 +226,7 @@ export function BotListPanel() {
  * projects that cannot be found, and old affairs (My Space). A summary, not a second home.
  */
 function AllAffairs() {
+  const [error, setError] = useState('')
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const affairs = useOwners((s) => s.items)
   const profiles = useOwnerProfiles((s) => s.items)
@@ -232,6 +234,11 @@ function AllAffairs() {
   if (!affairs.length) return <small className="own-side-note">还没有交办。</small>
   return (
     <div className="own-contact-list own-all-affairs" role="list" aria-label="全部交办">
+      {error && (
+        <small className="own-side-note" role="alert">
+          {error}
+        </small>
+      )}
       {groups.map((g) => (
         <div key={g.key} role="listitem" data-home-group={g.key}>
           <div className={'own-home-group-head' + (g.missing ? ' missing' : '')}>
@@ -241,18 +248,27 @@ function AllAffairs() {
           {g.items.map((a) => {
             const owner = profiles.find((p) => p.id === a.ownerId)
             const badge = affairBadge(a, active.has(a.id), owner)
-            return (
+            const row = (
               <button
                 key={a.id}
                 type="button"
                 className="own-home-row"
                 data-all-affair={a.id}
                 onClick={openAffair(a)}
-                title={g.missing ? '原项目找不到了：打开后可以改归属' : affairTitle(a)}
+                title={affairTitle(a)}
               >
                 <span>{affairTitle(a)}</span>
                 <small className={'own-badge ' + badge.tone}>{badge.text}</small>
               </button>
+            )
+            // A project that cannot be found: 改归属 right on the row (ADR 0042 §2.7).
+            return g.missing ? (
+              <div key={a.id} className="own-home-row-lost" data-home-lost={a.id}>
+                {row}
+                <HomeSelect a={a} onError={setError} compact />
+              </div>
+            ) : (
+              row
             )
           })}
         </div>
