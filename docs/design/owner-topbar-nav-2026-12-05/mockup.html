@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>CCLink Studio · 顶栏左侧固定「员工 / 交办」效果图（2026-12-05）</title>
+<title>CCLink Studio · Bot 放顶栏、交办归项目 · 效果图（2026-12-05 第二版）</title>
 <style>
   :root {
     --bg-top: #2a2a2c; --bg-side: #1f1f1f; --bg-edit: #1e1e1e; --bg-chat: #1b1c1e;
@@ -97,6 +97,25 @@
   .note b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--note-border); margin-right: 4px; font-size: 11px; }
   .ring { position: absolute; border: 2px dashed var(--note-border); border-radius: 8px; z-index: 4; pointer-events: none; }
 </style>
+<style>
+  .li .cnt { margin-left: auto; background: var(--red); color: #fff; border-radius: 8px; font-size: 10.5px; padding: 0 5px; }
+  .home { font-size: 11px; color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; font-size: 11.5px; }
+  .seg span { padding: 1px 8px; color: var(--sub); } .seg span.on { background: var(--accent-bg); color: #cfe4ff; }
+  .lost { color: var(--note-border); }
+  .mini { border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 6px; font-size: 11px; color: var(--sub); margin-left: auto; }
+  .card { margin: 10px 12px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--bg-card); padding: 10px 12px; }
+  .card h4 { margin: 0 0 6px; font-size: 13px; }
+  .kv { display: flex; gap: 8px; margin: 4px 0; color: var(--sub); font-size: 12px; align-items: center; }
+  .kv > small { width: 34px; color: var(--muted); flex: none; }
+  .pick { position: relative; border: 1px solid var(--accent-border); border-radius: 5px; padding: 0 8px; color: #cfe4ff; }
+  .menu { position: absolute; left: 0; top: 24px; width: 190px; background: #2b2c30; border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 0; z-index: 3; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  .menu div { padding: 3px 10px; color: var(--sub); } .menu div.on { color: var(--text); background: var(--bg-hover); }
+  .menu hr { border: 0; border-top: 1px solid var(--border); margin: 3px 0; }
+  .btns { display: flex; gap: 6px; margin-top: 8px; } .btns span { border: 1px solid var(--border-strong); border-radius: 5px; padding: 2px 10px; font-size: 12px; }
+  .btns span.p { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .detail { padding: 14px 18px; } .detail h3 { margin: 0 0 4px; font-size: 15px; } .detail p { color: var(--sub); margin: 0 0 10px; }
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -113,290 +132,118 @@
   <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v4M6 7h4" stroke="currentColor" stroke-width="1.2"/></symbol>
 </svg>
 
-<h1>顶栏左侧固定「员工 / 交办」· 效果图</h1>
-<p class="lead">按你倾向的放法画的：两个按钮常驻在顶栏最左边，紧挨“收起左栏”，不跟着项目条滚动。项目条只管切项目，这两个按钮只管左栏显示什么。黄色圆点是说明。</p>
 
-<!-- ============ 1 平时 ============ -->
-<section class="frame" id="f1">
-  <h2>① 平时：在项目里写代码，左栏是项目导航</h2>
-  <p>员工有 1 件卡住的事，红点一直挂在顶栏的「员工」上；有待确认的记忆时，「员工」上是灰点（这里只示意红点）。右上角不再有 Owner 按钮。</p>
-  <div class="row">
-  <div class="win">
-    <div class="top">
-      <span class="ico on"><svg><use href="#i-panel"/></svg></span>
-      <div class="views">
-        <span class="vbtn"><svg><use href="#i-people"/></svg><span class="t">员工</span><span class="n">1</span></span>
-        <span class="vbtn"><svg><use href="#i-hand"/></svg><span class="t">交办</span></span>
-      </div>
-      <span class="sep"></span>
-      <div class="strip">
-        <span class="ptab icon"><svg><use href="#i-home"/></svg></span>
-        <span class="ptab icon"><svg><use href="#i-co"/></svg></span>
-        <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>竞品资料</span>
-        <span class="ico"><svg><use href="#i-plus"/></svg></span>
-        <span class="ico"><svg><use href="#i-down"/></svg></span>
-      </div>
-      <div class="right">
-        <span class="ico"><svg><use href="#i-gear"/></svg></span>
-        <span class="ico"><svg><use href="#i-chat"/></svg></span>
-        <span class="ico on"><svg><use href="#i-panel-r"/></svg></span>
-      </div>
+<h1>Bot 放顶栏、交办归项目 · 效果图（第二版）</h1>
+<p class="lead">按 2026-12-05 定下的原则重画：Bot 超越项目，顶栏左侧只放一个「Bot」按钮；交办属于项目，放进项目左栏。界面上的 Owner 改叫 Bot。黄色圆点是说明。</p>
+<div id="frames"></div>
+<script>
+const I = (id) => `<svg><use href="#i-${id}"/></svg>`
+function topbar({ bot = false, cur = 'p1', collapsed = false } = {}) {
+  const t = (key, html, extra = '') => `<span class="ptab ${extra} ${cur === key ? 'cur' : ''}">${html}</span>`
+  return `<div class="top">
+    <span class="ico ${collapsed ? '' : 'on'}">${I('panel')}</span>
+    <div class="views"><span class="vbtn ${bot ? 'on' : ''}">${I('people')}<span class="t">Bot</span><span class="n">1</span></span></div>
+    <span class="sep"></span>
+    <div class="strip">
+      ${t('home', I('home'), 'icon')}${t('co', I('co'), 'icon')}
+      ${t('p1', I('folder') + 'cclink-studio')}${t('p2', I('folder') + '官网改版')}${t('p3', I('folder') + '竞品资料')}
+      <span class="ico">${I('plus')}</span><span class="ico">${I('down')}</span>
     </div>
-    <div class="body">
-      <div class="left">
-        <div class="lhead">cclink-studio</div>
-        <div class="li">文件</div>
-        <div class="li">浏览器</div>
-        <div class="li">终端</div>
-        <div class="lsec">工作模式</div>
-        <div class="li">周期值守</div>
-        <div class="lsec">文件</div>
-        <div class="file dir">docs</div>
-        <div class="file dir">scripts</div>
-        <div class="file dir">src</div>
-        <div class="file">package.json</div>
-      </div>
-      <div class="mid">
-        <div class="tabs"><span class="etab">App.tsx</span></div>
-        <div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt; …</div>
-      </div>
-      <div class="agent">
-        <div class="ahead">临时对话 · 新会话</div>
-        <div class="msg">帮我看看顶栏的布局代码</div>
-        <div class="input">继续提问…</div>
-      </div>
-    </div>
-    <div class="status"><span>本地 · cclink-studio</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>
-    <span class="ring" style="left:42px;top:5px;width:160px;height:30px"></span>
-    <span class="pin" style="left:194px;top:-4px">1</span>
-    <span class="ring" style="left:212px;top:2px;width:396px;height:36px"></span>
-    <span class="pin" style="left:598px;top:-4px">2</span>
-    <span class="pin" style="left:1200px;top:-4px">3</span>
-  </div>
-  <div class="notes">
-    <div class="note"><b>1</b>「员工」「交办」是一组切换按钮，外面有框、按下时整块填色。它们决定<u>左栏显示什么</u>。</div>
-    <div class="note"><b>2</b>项目标签仍是“标签页”样式，亮的那个用顶部蓝线表示<u>你在哪个项目里</u>。两种样式不同，同时亮起时意思不打架。</div>
-    <div class="note"><b>3</b>右上角的 Owner 按钮取消。员工设置挪进「员工」页；“新建会话”只建当前项目的临时对话。</div>
-  </div>
-  </div>
-</section>
+    <div class="right"><span class="ico">${I('gear')}</span><span class="ico">${I('chat')}</span><span class="ico on">${I('panel-r')}</span></div>
+  </div>`
+}
+const status = `<div class="status"><span>本地 · cclink-studio</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>`
+const code = `<div class="mid"><div class="tabs"><span class="etab">App.tsx</span></div><div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt; …</div></div>`
+const chat = `<div class="agent"><div class="ahead">对话 · 新会话</div><div class="msg">帮我看看顶栏的布局代码</div><div class="input">继续提问…</div></div>`
+const projectNav = (sel = '') => `<div class="left">
+  <div class="lhead">cclink-studio</div>
+  <div class="lsec">工作</div>
+  <div class="li ${sel === 'aff' ? 'sel' : ''}">交办<span class="cnt">1</span></div>
+  <div class="li">对话</div>
+  <div class="li">文件</div>
+  <div class="lsec">工作模式</div><div class="li">周期值守</div>
+  <div class="lsec">常用工具</div><div class="li">浏览器</div><div class="li">终端</div>
+</div>`
+const notes = (arr) => `<div class="notes">${arr.map(([k, t]) => `<div class="note"><b>${k}</b>${t}</div>`).join('')}</div>`
+const pins = (arr) => arr.map(([k, x, y]) => `<span class="pin" style="left:${x}px;top:${y}px">${k}</span>`).join('')
+const rings = (arr) => arr.map(([x, y, w, h]) => `<span class="ring" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"></span>`).join('')
+const frame = (id, h2, p, win, side, height) => `<section class="frame" id="${id}"><h2>${h2}</h2><p>${p}</p><div class="row">
+  <div class="win" style="${height ? 'height:' + height + 'px' : ''}">${win}</div>${side}</div></section>`
 
-<!-- ============ 2 点员工 ============ -->
-<section class="frame" id="f2">
-  <h2>② 点「员工」：只换左栏，中间和右边不动</h2>
-  <p>左栏变成通讯录：AI 员工在上，当前项目的临时对话在下。中间还是 App.tsx，右边还是刚才的对话。点某个员工，右边才切到跟它的主聊天。</p>
-  <div class="row">
-  <div class="win">
-    <div class="top">
-      <span class="ico on"><svg><use href="#i-panel"/></svg></span>
-      <div class="views">
-        <span class="vbtn on"><svg><use href="#i-people"/></svg><span class="t">员工</span><span class="n">1</span></span>
-        <span class="vbtn"><svg><use href="#i-hand"/></svg><span class="t">交办</span></span>
-      </div>
-      <span class="sep"></span>
-      <div class="strip">
-        <span class="ptab icon"><svg><use href="#i-home"/></svg></span>
-        <span class="ptab icon"><svg><use href="#i-co"/></svg></span>
-        <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>竞品资料</span>
-        <span class="ico"><svg><use href="#i-plus"/></svg></span>
-        <span class="ico"><svg><use href="#i-down"/></svg></span>
-      </div>
-      <div class="right">
-        <span class="ico"><svg><use href="#i-gear"/></svg></span>
-        <span class="ico"><svg><use href="#i-chat"/></svg></span>
-        <span class="ico on"><svg><use href="#i-panel-r"/></svg></span>
-      </div>
-    </div>
-    <div class="body">
-      <div class="left">
-        <div class="lhead">员工<span class="back">‹ 回项目导航</span></div>
-        <div class="lsec">AI 员工<span class="plus">＋ 新员工</span></div>
-        <div class="li sel"><span class="av b">研</span><span>小研<small class="red">等你：春季发布会竞品…</small></span><span class="n">1</span></div>
-        <div class="li"><span class="av p">文</span><span>文档助手<small>空闲</small></span></div>
-        <div class="lsec">临时对话 · cclink-studio<span class="plus">＋</span></div>
-        <div class="li">新会话 <span style="margin-left:auto;color:var(--muted);font-size:11px">刚刚</span></div>
-        <div class="li">顶栏布局排查 <span style="margin-left:auto;color:var(--muted);font-size:11px">昨天</span></div>
-        <div style="margin-top:auto;padding:8px 12px;color:var(--muted);border-top:1px solid var(--border)">⚙ 员工设置</div>
-      </div>
-      <div class="mid">
-        <div class="tabs"><span class="etab">App.tsx</span></div>
-        <div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt; …</div>
-      </div>
-      <div class="agent">
-        <div class="ahead">临时对话 · 新会话</div>
-        <div class="msg">帮我看看顶栏的布局代码</div>
-        <div class="input">继续提问…</div>
-      </div>
-    </div>
-    <div class="status"><span>本地 · cclink-studio</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>
-    <span class="pin" style="left:62px;top:-4px">1</span>
-    <span class="ring" style="left:6px;top:44px;width:240px;height:34px"></span>
-    <span class="pin" style="left:236px;top:36px">2</span>
-    <span class="pin" style="left:370px;top:-4px">3</span>
-  </div>
-  <div class="notes">
-    <div class="note"><b>1</b>再点一次已按下的「员工」，左栏回到项目导航。像开关一样，按一下进、再按一下出。</div>
-    <div class="note"><b>2</b>左栏顶上也有“‹ 回项目导航”，不认识开关的人也有路回去。</div>
-    <div class="note"><b>3</b>点任意一个项目标签（包括已亮的 cclink-studio），左栏都回到那个项目的导航。项目条的意思始终是“去这个项目”。</div>
-  </div>
-  </div>
-</section>
+const F = []
+F.push(frame('f1', '① 平时：顶栏只有一个「Bot」，交办和对话在项目左栏里',
+  '「Bot」上的红点是所有项目卡住的事；项目左栏「交办」上的红点只算本项目。右上角不再有 Owner 按钮。',
+  topbar() + `<div class="body">${projectNav()}${code}${chat}</div>` + status +
+    rings([[42, 5, 92, 30], [6, 76, 240, 54]]) + pins([['1', 126, -4], ['2', 236, 68], ['3', 1200, -4]]),
+  notes([['1', '「Bot」不属于任何项目，所以在顶栏，紧挨收起左栏。窄窗口时只剩图标和数字。'],
+         ['2', '项目左栏的「交办」只放归属本项目的事，红点只算本项目；「对话」是本项目的临时对话（原来在通讯录里）。'],
+         ['3', '右上角的 Owner 按钮取消；“新建会话”只建本项目的临时对话。']])))
 
-<!-- ============ 3 点交办 ============ -->
-<section class="frame" id="f3">
-  <h2>③ 点「交办」：交给员工的事，平铺，默认只看当前项目</h2>
-  <p>每行一件事：谁负责、什么状态。点一行，中间打开这件事，右边切到它的专属对话。子会话不在左栏展开，放进事情详情里。</p>
-  <div class="row">
-  <div class="win">
-    <div class="top">
-      <span class="ico on"><svg><use href="#i-panel"/></svg></span>
-      <div class="views">
-        <span class="vbtn"><svg><use href="#i-people"/></svg><span class="t">员工</span><span class="n">1</span></span>
-        <span class="vbtn on"><svg><use href="#i-hand"/></svg><span class="t">交办</span></span>
-      </div>
-      <span class="sep"></span>
-      <div class="strip">
-        <span class="ptab icon"><svg><use href="#i-home"/></svg></span>
-        <span class="ptab icon"><svg><use href="#i-co"/></svg></span>
-        <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>竞品资料</span>
-        <span class="ico"><svg><use href="#i-plus"/></svg></span>
-        <span class="ico"><svg><use href="#i-down"/></svg></span>
-      </div>
-      <div class="right">
-        <span class="ico"><svg><use href="#i-gear"/></svg></span>
-        <span class="ico"><svg><use href="#i-chat"/></svg></span>
-        <span class="ico on"><svg><use href="#i-panel-r"/></svg></span>
-      </div>
-    </div>
-    <div class="body">
-      <div class="left">
-        <div class="lhead">交办<span class="back">‹ 回项目导航</span></div>
-        <div style="padding:8px 12px 2px;display:flex;gap:6px"><span class="chip" style="border-color:var(--accent-border);color:#cfe4ff">涉及 cclink-studio ▾</span><span class="chip">全部</span></div>
-        <div class="lsec">等你处理 · 1</div>
-        <div class="li sel"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">上次中断了</small></span></div>
-        <div class="lsec">进行中 · 1</div>
-        <div class="li"><span class="av b">研</span><span>顶栏交互竞品调研<small>小研 · 读取第 3 个来源</small></span></div>
-        <div class="lsec">已交付 · 1</div>
-        <div class="li"><span class="av p">文</span><span>v0.2.55 更新说明<small>✓ 昨天交付</small></span></div>
-        <div style="margin-top:auto;padding:8px 12px;color:var(--muted);font-size:11.5px;border-top:1px solid var(--border)">目前只显示调研类事务</div>
-      </div>
-      <div class="mid">
-        <div class="tabs"><span class="etab">App.tsx</span></div>
-        <div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt; …</div>
-      </div>
-      <div class="agent">
-        <div class="ahead">临时对话 · 新会话</div>
-        <div class="msg">帮我看看顶栏的布局代码</div>
-        <div class="input">继续提问…</div>
-      </div>
-    </div>
-    <div class="status"><span>本地 · cclink-studio</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>
-    <span class="ring" style="left:6px;top:80px;width:240px;height:30px"></span>
-    <span class="pin" style="left:236px;top:72px">1</span>
-  </div>
-  <div class="notes">
-    <div class="note"><b>1</b>默认只看涉及当前项目的事，点“全部”看所有项目。在「我的空间」里默认就是全部。</div>
-    <div class="note"><b>?</b>在「交办」页切到别的项目时，按 ② 的规则左栏会回到那个项目的导航；想继续看交办，再点一下「交办」。这一点和 agy 的建议不同，见 README。</div>
-  </div>
-  </div>
-</section>
+F.push(frame('f2', '② 点「Bot」：左栏换成 Bot 列表，中间和右边不动',
+  '列表里只有长期存在的 Bot，不再混着临时对话。点某个 Bot，右边切到跟它的主聊天。',
+  topbar({ bot: true }) + `<div class="body"><div class="left">
+    <div class="lhead">Bot<span class="back">‹ 回项目导航</span></div>
+    <div class="lsec">我的 Bot<span class="plus">＋ 新建</span></div>
+    <div class="li sel"><span class="av b">研</span><span>小研<small class="red">等你：春季发布会竞品…</small></span><span class="n">1</span></div>
+    <div class="li"><span class="av p">文</span><span>文档助手<small>空闲</small></span></div>
+    <div style="margin-top:auto;padding:8px 12px;color:var(--muted);border-top:1px solid var(--border)">⚙ Bot 设置</div>
+  </div>${code}${chat}</div>` + status + rings([[6, 44, 240, 34]]) + pins([['1', 236, 36], ['2', 236, 380]]),
+  notes([['1', '再点一下「Bot」、点“‹ 回项目导航”、或点任意项目标签，左栏都回到项目导航。'],
+         ['2', 'Bot 设置（原来在右上角 Owner 按钮里）挪到这里。']])))
 
-<!-- ============ 4 左栏收起 ============ -->
-<section class="frame" id="f4">
-  <h2>④ 左栏收起时：红点照样看得见</h2>
-  <p>这是放顶栏的最大好处。左栏收起、全屏写代码时，「员工」上的红点还在。点「员工」直接展开左栏并显示员工。</p>
-  <div class="row">
-  <div class="win" style="height:300px">
-    <div class="top">
-      <span class="ico"><svg><use href="#i-panel"/></svg></span>
-      <div class="views">
-        <span class="vbtn"><svg><use href="#i-people"/></svg><span class="t">员工</span><span class="n">1</span></span>
-        <span class="vbtn"><svg><use href="#i-hand"/></svg><span class="t">交办</span></span>
-      </div>
-      <span class="sep"></span>
-      <div class="strip">
-        <span class="ptab icon"><svg><use href="#i-home"/></svg></span>
-        <span class="ptab icon"><svg><use href="#i-co"/></svg></span>
-        <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>竞品资料</span>
-        <span class="ico"><svg><use href="#i-plus"/></svg></span>
-        <span class="ico"><svg><use href="#i-down"/></svg></span>
-      </div>
-      <div class="right">
-        <span class="ico"><svg><use href="#i-gear"/></svg></span>
-        <span class="ico"><svg><use href="#i-chat"/></svg></span>
-        <span class="ico on"><svg><use href="#i-panel-r"/></svg></span>
-      </div>
-    </div>
-    <div class="body">
-      <div class="mid">
-        <div class="tabs"><span class="etab">App.tsx</span></div>
-        <div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt; …</div>
-      </div>
-      <div class="agent">
-        <div class="ahead">临时对话 · 新会话</div>
-        <div class="msg">帮我看看顶栏的布局代码</div>
-        <div class="input">继续提问…</div>
-      </div>
-    </div>
-    <div class="status"><span>本地 · cclink-studio</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>
-    <span class="ring" style="left:42px;top:5px;width:160px;height:30px"></span>
-    <span class="pin" style="left:194px;top:-4px">1</span>
-  </div>
-  <div class="notes">
-    <div class="note"><b>1</b>左栏收起时点「员工」或「交办」：展开左栏并切到对应页。左栏展开且已在该页时点它：回项目导航（不收起左栏，收起只归最左边那个按钮管）。</div>
-  </div>
-  </div>
-</section>
+F.push(frame('f3', '③ 项目左栏点「交办」：只看归属本项目的事',
+  '平铺分组，每行写明谁负责、卡在哪。点一行，中间打开这件事，右边切到它的专属对话。',
+  topbar() + `<div class="body"><div class="left">
+    <div class="lhead">交办 · cclink-studio<span class="back">‹ 项目导航</span></div>
+    <div class="lsec">等你处理 · 1</div>
+    <div class="li sel"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
+    <div class="lsec">进行中 · 1</div>
+    <div class="li"><span class="av b">研</span><span>顶栏交互竞品调研<small>小研 · 读取第 3 个来源</small></span></div>
+    <div class="lsec">已交付 · 1</div>
+    <div class="li"><span class="av p">文</span><span>v0.2.55 更新说明<small>文档助手 · ✓ 昨天交付</small></span></div>
+    <div style="margin-top:auto;padding:8px 12px;color:var(--muted);font-size:11.5px;border-top:1px solid var(--border)">目前只显示调研类事务</div>
+  </div><div class="mid"><div class="tabs"><span class="etab">春季发布会竞品定价对比</span></div><div class="detail"><h3>春季发布会竞品定价对比</h3><p>负责：小研 · 归属：cclink-studio · 涉及：本地 docs、网页</p><p>上次中断了。继续时会先核对已做的部分，不重做。</p></div></div>
+  <div class="agent"><div class="ahead"><span class="av b">研</span>小研 · 这件事的专属对话</div><div class="msg">上次在核对第 2 个来源时中断了。</div><div class="input">继续提问…</div></div></div>` + status +
+    rings([[6, 44, 240, 34]]) + pins([['1', 236, 36]]),
+  notes([['1', '这里只放归属 cclink-studio 的事。别的项目的事不出现在这里，但照样计入顶栏「Bot」的红点。'],
+         ['·', '一件事读了多个项目的资料，也只归一处，只在一个项目里出现。']])))
 
-<!-- ============ 5 窄窗口 ============ -->
-<section class="frame" id="f5">
-  <h2>⑤ 窗口变窄：两个按钮只留图标和数字，挤的是项目条</h2>
-  <p>「员工」「交办」永远不被挤掉；项目条在右边渐隐、可横向滚动，最右边的 ⌄ 能看全部项目。</p>
-  <div class="row">
-  <div class="win narrow">
-    <div class="top">
-      <span class="ico on"><svg><use href="#i-panel"/></svg></span>
-      <div class="views">
-        <span class="vbtn" title="员工"><svg><use href="#i-people"/></svg><span class="t">员工</span><span class="n">1</span></span>
-        <span class="vbtn" title="交办"><svg><use href="#i-hand"/></svg><span class="t">交办</span></span>
-      </div>
-      <span class="sep"></span>
-      <div class="strip fade">
-        <span class="ptab icon"><svg><use href="#i-home"/></svg></span>
-        <span class="ptab icon"><svg><use href="#i-co"/></svg></span>
-        <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>竞品资料</span>
-        <span class="ptab"><svg><use href="#i-folder"/></svg>家庭账本</span>
-      </div>
-      <span class="ico"><svg><use href="#i-down"/></svg></span>
-      <div class="right">
-        <span class="ico"><svg><use href="#i-gear"/></svg></span>
-        <span class="ico"><svg><use href="#i-chat"/></svg></span>
-        <span class="ico on"><svg><use href="#i-panel-r"/></svg></span>
-      </div>
-    </div>
-    <div class="body">
-      <div class="left" style="width:200px">
-        <div class="lhead">cclink-studio</div>
-        <div class="li">文件</div><div class="li">浏览器</div><div class="li">终端</div>
-      </div>
-      <div class="mid"><div class="tabs"><span class="etab">App.tsx</span></div><div class="code"><b>export function</b> <i>App</i>() { … }</div></div>
-    </div>
-    <div class="status"><span class="rd">卡住等处理：1</span></div>
-  </div>
-  <div class="notes">
-    <div class="note">窄到放不下文字时，按钮只剩图标和红点数字，鼠标悬停显示“员工”“交办”。</div>
-  </div>
-  </div>
-</section>
+F.push(frame('f4', '④ 我的空间的交办：可以切到“全部”',
+  '我的空间自己的事默认在这里。切到“全部”能看到所有项目的交办，按归属分组；找不到原项目的事也在这里，带“改归属”按钮。',
+  topbar({ cur: 'home' }) + `<div class="body"><div class="left" style="width:290px">
+    <div class="lhead">交办 · 我的空间<span class="back">‹ 项目导航</span></div>
+    <div style="padding:8px 12px 2px"><span class="seg"><span>只看我的空间</span><span class="on">全部</span></span></div>
+    <div class="lsec">cclink-studio · 1</div>
+    <div class="li"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
+    <div class="lsec">我的空间 · 1</div>
+    <div class="li"><span class="av b">研</span><span>旧版：读书笔记整理<small>老交办 · 先归到这里</small></span><span class="mini">改归属</span></div>
+    <div class="lsec lost">原项目找不到了：旧官网 · 1</div>
+    <div class="li"><span class="av p">文</span><span>首页文案调研<small>✓ 上周交付</small></span><span class="mini">改归属</span></div>
+  </div>${code}${chat}</div>` + status + rings([[6, 80, 280, 30], [6, 322, 280, 66]]) + pins([['1', 276, 72], ['2', 276, 314]]),
+  notes([['1', '只有“我的空间”有这个切换。“全部”按归属分组，方便把老交办逐件改到对应项目。'],
+         ['2', '项目目录被移走或删掉时，事情不丢，出现在这里，可以改归属。只是从顶栏关掉项目不算找不到。']])))
+
+F.push(frame('f5', '⑤ 约定卡片上的归属：默认当前项目，确认前可改',
+  '不管是你在主聊天里派活，还是 Bot 自己提出新事，约定卡片都写明归属。改归属只换它在哪个项目里出现，不改 Bot 能读什么。',
+  topbar() + `<div class="body">${projectNav('aff')}<div class="mid"><div class="tabs"><span class="etab">小研 的看板</span></div><div class="detail"><h3>小研 的看板</h3><p>等你定 · 1　进行中 · 1　最近交付 · 1</p><p>卡片上写“归属 cclink-studio”，看板不分项目，列出小研手上所有的事。</p></div></div>
+  <div class="agent" style="width:360px"><div class="ahead"><span class="av b">研</span>小研 · 主聊天</div>
+    <div class="msg">帮我调研一下竞品的定价页</div>
+    <div class="card"><h4>约定写好了，等你确认</h4>
+      <div class="kv"><small>目标</small>对比 5 家竞品定价页的结构和价位</div>
+      <div class="kv"><small>涉及</small><span class="chip">网页</span><span class="chip">本地 docs</span></div>
+      <div class="kv"><small>归属</small><span class="pick">cclink-studio ▾
+        <span class="menu"><div>我的空间</div><div>我的公司</div><hr><div class="on">✓ cclink-studio</div><div>官网改版</div><div>竞品资料</div></span></span></div>
+      <div class="btns" style="margin-top:150px"><span class="p">确认约定，开始</span><span>改一下</span></div>
+    </div></div></div>` + status + rings([[928, 230, 166, 28]]) + pins([['1', 1086, 222]]),
+  notes([['1', '默认是顶栏当前亮着的项目。远程项目不在列表里，因为 Bot 读不到远程文件。确认后也能在事情详情里随时改。'],
+         ['·', '“归属”决定在哪个项目里出现；“涉及”决定 Bot 能读什么。两者分开写，互不影响。']]), 500))
+
+F.push(frame('f6', '⑥ 左栏收起时：「Bot」的红点照样看得见',
+  '点「Bot」直接展开左栏并显示 Bot 列表。',
+  topbar({ collapsed: true }) + `<div class="body">${code}${chat}</div>` + status + rings([[42, 5, 92, 30]]) + pins([['1', 126, -4]]),
+  notes([['1', '收起左栏只归最左边的按钮管；「Bot」按钮只决定左栏显示什么。']]), 300))
+
+document.getElementById('frames').innerHTML = F.join('')
+</script>
 </body>
 </html>
