@@ -1,0 +1,1780 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CCLink Studio · 运行时额度查看入口 · 设计效果图</title>
+<style>
+  :root {
+    --bg: #141416;
+    --bg-workbench: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-card: #222326;
+    --bg-elevated: #2a2b2f;
+    --bg-input: #2d2d30;
+    --bg-hover: #323338;
+    --bg-active: #37373d;
+    --border: #3c3c40;
+    --border-subtle: #2c2c30;
+    --text: #d4d4d8;
+    --text-2: #9a9aa4;
+    --text-3: #6e6e78;
+    --text-hi: #ffffff;
+    --accent: #3794ff;
+    --accent-bg: #0e639c;
+    --ok: #3fb950;
+    --info: #58a6ff;
+    --warn: #e2a03f;
+    --bad: #f15858;
+    --ch: #a371f7;
+    --cc: #2dd4bf;
+    --ssh: #f0883e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px 20px 44px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  code {
+    font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    background: #18181b;
+    border: 1px solid var(--border-subtle);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #e2b887;
+  }
+  svg.ic {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+  .page { max-width: 1360px; margin: 0 auto; }
+
+  /* 顶部设计说明与状态切换器 */
+  .top-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .top-head h1 {
+    margin: 0 0 3px;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--text-hi);
+  }
+  .top-head p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .switcher { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sw-btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .sw-btn:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .sw-btn.on { background: var(--accent-bg); border-color: #1f7cc0; color: #fff; font-weight: 500; }
+
+  .screen-desc {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    background: #1b222c;
+    border: 1px solid #2a3a4d;
+    color: #a9cff7;
+    font-size: 12px;
+  }
+  .screen-desc strong { color: #e2f0ff; }
+
+  /* 通用按钮、徽章、进度条 */
+  .btn {
+    height: 27px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-active); color: var(--text-hi); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.sm { height: 23px; padding: 0 8px; font-size: 11.5px; }
+  .btn.pri { background: var(--accent-bg); border-color: #1a7dc2; color: #fff; }
+  .btn.pri:hover:not(:disabled) { background: #1177bb; }
+  .btn.warn { background: rgba(226,160,63,.16); border-color: rgba(226,160,63,.45); color: #f6ca7b; }
+  .btn.warn:hover:not(:disabled) { background: rgba(226,160,63,.26); color: #fff; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn.ghost:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--info);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .link-btn:hover { text-decoration: underline; }
+
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.info { background: var(--info); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  .dot.muted { background: var(--text-3); }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 7px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: #2c2c30;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .badge.ok { background: rgba(63,185,80,.13); border-color: rgba(63,185,80,.36); color: #71e482; }
+  .badge.info { background: rgba(88,166,255,.13); border-color: rgba(88,166,255,.36); color: #8dc5ff; }
+  .badge.warn { background: rgba(226,160,63,.15); border-color: rgba(226,160,63,.42); color: #f2c272; }
+  .badge.bad { background: rgba(241,88,88,.15); border-color: rgba(241,88,88,.42); color: #ff9a9a; }
+  .badge.muted { background: rgba(110,110,120,.14); border-color: rgba(110,110,120,.34); color: var(--text-2); }
+
+  .src-b {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .src-b.local { background: rgba(55,148,255,.16); border-color: rgba(55,148,255,.38); color: #8ec7ff; }
+  .src-b.codexhost { background: rgba(163,113,247,.16); border-color: rgba(163,113,247,.4); color: #d1b3ff; }
+  .src-b.cclink { background: rgba(45,212,191,.14); border-color: rgba(45,212,191,.36); color: #67e8d8; }
+  .src-b.ssh { background: rgba(240,136,62,.16); border-color: rgba(240,136,62,.4); color: #ffba82; }
+
+  .scope-b {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid;
+    white-space: nowrap;
+  }
+  .scope-b.direct { background: rgba(63,185,80,.1); border-color: rgba(63,185,80,.32); color: #7ee38d; }
+  .scope-b.mediated { background: rgba(163,113,247,.1); border-color: rgba(163,113,247,.34); color: #cfb5ff; }
+  .tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #2f2f34;
+    border: 1px solid #43434a;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .tag.credit { background: rgba(88,166,255,.12); border-color: rgba(88,166,255,.3); color: #9bcaff; }
+
+  .bar {
+    height: 6px;
+    border-radius: 99px;
+    background: #17171a;
+    border: 1px solid #2f2f35;
+    overflow: hidden;
+  }
+  .bar > span {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    transition: width .2s;
+  }
+  .fill-ok { background: var(--ok); }
+  .fill-info { background: var(--info); }
+  .fill-warn { background: var(--warn); }
+  .fill-bad { background: var(--bad); }
+  .fill-muted { background: #55555e; }
+  .t-ok { color: #71e482; }
+  .t-info { color: #8dc5ff; }
+  .t-warn { color: #f2c272; }
+  .t-bad { color: #ff9a9a; }
+  .t-muted { color: var(--text-2); }
+
+  /* 窗口外壳 */
+  .window {
+    position: relative;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0,0,0,.48);
+  }
+
+  /* 顶部栏（工作台 / 设置共享风格） */
+  .app-topbar {
+    height: 40px;
+    padding: 0 12px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .tb-btn {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .tb-btn.active { background: var(--bg-active); color: var(--text-hi); border-color: var(--border); }
+  .proj-pill {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: #1d1e21;
+    border: 1px solid var(--border-subtle);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .proj-pill.cur { border-color: #3a516c; background: #1d2733; color: #e2f0ff; }
+  .tb-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .seg {
+    display: inline-flex;
+    background: #1a1a1d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 2px;
+  }
+  .seg span { padding: 2px 9px; border-radius: 4px; font-size: 11.5px; color: var(--text-2); }
+  .seg span.on { background: var(--bg-active); color: var(--text-hi); }
+
+  /* 底部状态栏（真实对齐 StatusBar.tsx） */
+  .status-bar {
+    height: 26px;
+    padding: 0 10px;
+    background: #18181b;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-2);
+    position: relative;
+    z-index: 20;
+  }
+  .sb-left, .sb-right { display: flex; align-items: center; gap: 6px; }
+  .sb-item {
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-2);
+    border: 1px solid transparent;
+    background: transparent;
+    font: inherit;
+    cursor: default;
+  }
+  .sb-quota {
+    cursor: pointer;
+    color: var(--text);
+    background: rgba(255,255,255,.04);
+    border-color: rgba(255,255,255,.09);
+  }
+  .sb-quota:hover, .sb-quota.open {
+    background: #233347;
+    border-color: #3794ff;
+    color: #fff;
+  }
+  .sb-quota.warn {
+    background: rgba(226,160,63,.16);
+    border-color: rgba(226,160,63,.45);
+    color: #f6ca7b;
+  }
+  .sb-quota.bad {
+    background: rgba(241,88,88,.18);
+    border-color: rgba(241,88,88,.48);
+    color: #ff9c9c;
+  }
+
+  /* ================== 模式 A：工作台 + 全局 Popover + Agent 运行环境 ================== */
+  .wb-grid {
+    display: grid;
+    grid-template-columns: 164px minmax(0, 1fr) 340px;
+    height: 620px;
+    position: relative;
+  }
+  .wb-sidebar {
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 8px;
+    font-size: 12px;
+  }
+  .wb-side-title { font-size: 11px; color: var(--text-3); padding: 4px 8px; }
+  .wb-side-it {
+    padding: 5px 8px;
+    border-radius: 5px;
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .wb-side-it.on { background: var(--bg-active); color: var(--text-hi); }
+
+  .wb-center {
+    background: var(--bg-workbench);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .wb-tabs {
+    height: 34px;
+    background: #202022;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .wb-tab {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 5px 5px 0 0;
+    font-size: 12px;
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wb-tab.on { background: var(--bg-workbench); color: var(--text-hi); border: 1px solid var(--border-subtle); border-bottom-color: var(--bg-workbench); }
+  .wb-editor {
+    padding: 16px 20px;
+    color: var(--text-2);
+    font-size: 12.5px;
+    line-height: 1.75;
+    overflow: hidden;
+  }
+  .wb-editor h3 { margin: 0 0 8px; color: var(--text-hi); font-size: 15px; }
+  .wb-code {
+    background: #18181b;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 10px 12px;
+    font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #b7c4d6;
+    margin-top: 10px;
+  }
+  .callout-pin {
+    margin-top: 14px;
+    padding: 9px 12px;
+    border-radius: 7px;
+    border: 1px dashed #37618f;
+    background: rgba(55,148,255,.07);
+    color: #a9cff7;
+    font-size: 12px;
+  }
+
+  /* 右侧 Agent 面板 + 运行环境浮层 */
+  .wb-agent {
+    background: #202023;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .ag-hd {
+    height: 34px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-hi);
+  }
+  .ag-body {
+    flex: 1;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .ag-msg {
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: #28292d;
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text);
+  }
+  .ag-msg.user { background: #1e2c3d; border-color: #2d445f; align-self: flex-end; max-width: 85%; }
+  .ag-composer {
+    border-top: 1px solid var(--border-subtle);
+    padding: 9px 10px;
+    background: #1c1c1f;
+    position: relative;
+  }
+  .ag-input {
+    height: 36px;
+    border-radius: 6px;
+    background: #26262a;
+    border: 1px solid var(--border-subtle);
+    padding: 7px 9px;
+    font-size: 12px;
+    color: var(--text-3);
+    margin-bottom: 7px;
+  }
+  .ag-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .ag-rt-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: #243448;
+    border: 1px solid #3794ff;
+    color: #e6f2ff;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  /* 运行环境浮层（对齐 AgentComposerToolbar） */
+  .rt-menu {
+    position: absolute;
+    right: 10px;
+    bottom: 84px;
+    width: 316px;
+    background: #25262a;
+    border: 1px solid #45464e;
+    border-radius: 8px;
+    padding: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.55);
+    z-index: 15;
+  }
+  .rt-menu-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-hi);
+    margin-bottom: 6px;
+  }
+  .rt-opt {
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 7px 9px;
+    margin-bottom: 6px;
+    background: #1f2024;
+  }
+  .rt-opt.sel { border-color: #3794ff; background: rgba(55,148,255,.1); }
+  .rt-opt-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+  .rt-opt-top strong { color: var(--text-hi); }
+  .rt-opt-sub { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+  .rt-quota-inline {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px solid rgba(255,255,255,.07);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .rt-mini-bar { width: 72px; height: 5px; border-radius: 99px; background: #141417; overflow: hidden; flex: none; }
+  .rt-mini-bar > span { display: block; height: 100%; }
+
+  /* 状态栏 Popover（372px 宽，浮在状态栏上方） */
+  .quota-popover {
+    position: absolute;
+    right: 146px;
+    bottom: 34px;
+    width: 376px;
+    max-height: 556px;
+    overflow-y: auto;
+    background: #232428;
+    border: 1px solid #484a54;
+    border-radius: 10px;
+    box-shadow: 0 20px 52px rgba(0,0,0,.65);
+    z-index: 30;
+    padding: 12px;
+  }
+  .pop-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 9px;
+  }
+  .pop-hd h4 { margin: 0; font-size: 13.5px; color: var(--text-hi); display: flex; align-items: center; gap: 6px; }
+  .pop-hd .ts { font-size: 11px; color: var(--text-3); font-weight: 400; }
+  .pop-sec-cap {
+    font-size: 11px;
+    color: var(--text-3);
+    margin: 9px 0 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .pop-row {
+    background: #1c1d20;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    padding: 8px 9px;
+    margin-bottom: 6px;
+  }
+  .pop-row-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .pop-row-hd strong { font-size: 12.5px; color: var(--text-hi); }
+  .pop-win { margin-top: 5px; }
+  .pop-win-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    margin-bottom: 3px;
+  }
+  .pop-ft {
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-3);
+  }
+
+  /* 本机 CodexHost 发现条 */
+  .discover-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: rgba(163,113,247,.12);
+    border: 1px solid rgba(163,113,247,.38);
+    margin-bottom: 9px;
+    font-size: 12px;
+  }
+  .discover-bar strong { color: #e2d0ff; }
+  .discover-bar .sub { font-size: 11px; color: #b9a4dc; display: block; }
+
+  /* ================== 模式 B：完整设置页看板 ================== */
+  .set-hd {
+    height: 42px;
+    padding: 0 16px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .set-hd b { color: var(--text-hi); font-size: 13.5px; }
+  .set-hd .sub { color: var(--text-3); font-size: 12px; }
+  .set-hd .back { margin-left: auto; }
+  .set-body {
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    min-height: 610px;
+  }
+  .set-nav {
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 8px;
+  }
+  .nav-grp { font-size: 11px; color: var(--text-3); padding: 9px 10px 4px; font-weight: 500; }
+  .nav-grp:first-child { padding-top: 2px; }
+  .nav-it {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border-radius: 5px;
+    color: var(--text-2);
+    font-size: 12.5px;
+  }
+  .nav-it.on { background: var(--bg-active); color: var(--text-hi); font-weight: 500; }
+  .nav-it .new-pill {
+    margin-left: auto;
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgba(55,148,255,.18);
+    color: #93c8ff;
+  }
+
+  .set-main { padding: 18px 22px 24px; min-width: 0; }
+  .sec-hd { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+  .sec-hd h2 { margin: 0 0 2px; font-size: 17px; color: var(--text-hi); }
+  .sec-hd .sub { margin: 0; font-size: 12px; color: var(--text-2); }
+  .sec-hd .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 7px; }
+
+  .summary-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 9px;
+    margin-bottom: 11px;
+  }
+  .kpi {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    padding: 8px 11px;
+  }
+  .kpi .k { font-size: 11px; color: var(--text-2); }
+  .kpi .v { font-size: 16px; font-weight: 600; color: var(--text-hi); margin-top: 2px; }
+  .kpi .v small { font-size: 11px; font-weight: 400; color: var(--text-2); margin-left: 4px; }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill {
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .pill.on { background: #1d3550; border-color: var(--accent); color: #dbeeff; font-weight: 500; }
+
+  /* 节点卡片与四级明细 */
+  .node-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .node-card.offline { border-color: rgba(241,88,88,.35); }
+  .node-hd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 10px;
+  }
+  .node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .node-title strong { font-size: 14px; color: var(--text-hi); }
+  .node-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .meta-txt { font-size: 11.5px; color: var(--text-2); }
+
+  .alert-box {
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    margin-bottom: 9px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .alert-box.bad { background: rgba(241,88,88,.11); border: 1px solid rgba(241,88,88,.34); color: #ffb2b2; }
+  .alert-box.warn { background: rgba(226,160,63,.11); border: 1px solid rgba(226,160,63,.35); color: #f6d18d; }
+  .alert-box.info { background: rgba(88,166,255,.1); border: 1px solid rgba(88,166,255,.32); color: #a8d2ff; }
+
+  .rt-row {
+    padding: 9px 10px;
+    border-radius: 7px;
+    background: #1b1c1f;
+    border: 1px solid var(--border-subtle);
+    margin-bottom: 8px;
+  }
+  .rt-row:last-child { margin-bottom: 0; }
+  .rt-row.stale { opacity: .64; }
+  .rt-row-hd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 5px;
+  }
+  .rt-row-hd strong { font-size: 13px; color: var(--text-hi); }
+  .rt-note { font-size: 11.5px; color: var(--text-2); margin: 3px 0 6px; }
+  .acc-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text);
+    margin-bottom: 7px;
+  }
+  .win-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+  }
+  .win-box {
+    background: #232429;
+    border: 1px solid #303138;
+    border-radius: 6px;
+    padding: 7px 9px;
+  }
+  .win-label { font-size: 11.5px; color: var(--text); margin-bottom: 5px; display: flex; justify-content: space-between; gap: 6px; }
+  .win-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-top: 5px; font-size: 11px; }
+
+  .diag-panel {
+    margin: 0 0 10px;
+    padding: 9px 11px;
+    border-radius: 6px;
+    background: #17171a;
+    border: 1px solid #303038;
+    font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #b7b7c2;
+  }
+  .diag-panel .diag-hd {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    color: var(--text-2);
+  }
+
+  /* 权限确认弹窗（演示本机 CodexHost 一键接入确认点） */
+  .modal-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,.62);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    padding: 20px;
+  }
+  .modal-mask.open { display: flex; }
+  .modal {
+    width: 460px;
+    max-width: 100%;
+    background: #242529;
+    border: 1px solid #4c4e58;
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.7);
+  }
+  .modal h3 { margin: 0 0 8px; font-size: 15px; color: var(--text-hi); }
+  .modal p { margin: 6px 0; font-size: 12.5px; color: var(--text-2); }
+  .modal ul { margin: 8px 0 12px; padding-left: 18px; font-size: 12px; color: var(--text); }
+  .modal li { margin: 4px 0; }
+  .modal-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+  .toast-mini {
+    position: fixed;
+    right: 24px;
+    bottom: 20px;
+    background: #1f3326;
+    border: 1px solid #3a7d4f;
+    color: #b6f0c5;
+    padding: 8px 13px;
+    border-radius: 7px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    display: none;
+    z-index: 80;
+  }
+  .toast-mini.show { display: block; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top-head">
+    <div>
+      <h1>CCLink Studio · 运行时额度查看入口（页面 + 逻辑）· 交互效果图</h1>
+      <p>2026-12-06 设计稿（agy）· 数据均为虚构 · 支持顶部按钮或 <code>?screen=</code> 切换 5 个状态，弹窗与诊断支持真实点击体验</p>
+    </div>
+    <nav class="switcher" aria-label="状态切换">
+      <button class="sw-btn" data-screen="global-popover">1. 全局入口展开态</button>
+      <button class="sw-btn" data-screen="normal">2. 正常（完整看板）</button>
+      <button class="sw-btn" data-screen="tight">3. 额度紧张 / 耗尽</button>
+      <button class="sw-btn" data-screen="claude-unavailable">4. Claude 订阅拿不到</button>
+      <button class="sw-btn" data-screen="codexhost-stopped">5. CodexHost 未运行</button>
+    </nav>
+  </header>
+
+  <div id="screen-desc" class="screen-desc"></div>
+
+  <div class="window" id="stage"></div>
+</div>
+
+<div id="toast" class="toast-mini"></div>
+
+<script>
+const SCREENS = {
+  'global-popover': {
+    title: '全局入口展开态（日常工作台 + 状态栏 Popover + Agent 运行环境提示）',
+    desc: '用户无需翻进设置第三层：底部状态栏常驻紧凑水位，点击弹出 376px 浮层；Agent 面板「运行环境」直接读缓存显示额度；检测到本机 CodexHost 时给显式确认入口（点击“一键接入”可体验完整确认弹窗）。'
+  },
+  'normal': {
+    title: '正常态 · 完整看板（设置 → AI 与服务 → 运行时额度）',
+    desc: '原「算力位」更名为「运行时额度」，顶部与「模型用量」互链；本机与本机 CodexHost 并排展示不合并，本机 Claude Code 附锚点指向本机 CodexHost 观测到的 Pro/Max 订阅额度。'
+  },
+  'tight': {
+    title: '某运行时额度紧张 / 耗尽（告警联动）',
+    desc: 'Codex 7 天 94%（琥珀色紧张），本机 CodexHost 观测到的 Claude Code 5h 窗口 100%（红色耗尽），agy 5h 窗口已过重置时间标「待刷新」（绝不自动归零为 0%），底部状态栏同步标红。'
+  },
+  'claude-unavailable': {
+    title: 'Claude 订阅拿不到 / 未登录（3 种真实退化态对照）',
+    desc: '严格遵守 NO_SYSTEM_KEYCHAIN 与隔离边界：不造假、不报错红叉，分场景诚实说明原因（未接入本机 CodexHost / 仅装 Claude Desktop 缺独立 CLI / 非 OAuth 订阅模式）。'
+  },
+  'codexhost-stopped': {
+    title: 'CodexHost 未运行 / 离线降级与排查指引',
+    desc: '本机 CodexHost 停机后，卡片降级为「不可达（未运行）」并灰显保留上次观测值和双时间戳；本机 local 运行时完全不受影响；远端局域网附 macOS 本地网络权限排查指引与脱敏诊断展开。'
+  }
+};
+
+let state = {
+  screen: 'global-popover',
+  popoverLocalChAdded: false,
+  popoverRepeatOpen: false,
+  confirmModalOpen: false,
+  hiddenExpanded: false,
+  diagOpen: { localCh: true, lanCh: false }
+};
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function barHtml(pct, tone) {
+  const w = pct === null ? 0 : Math.min(100, Math.max(0, pct));
+  return `<div class="bar"><span class="fill-${tone}" style="width:${w}%"></span></div>`;
+}
+
+function renderStatusBar(mode) {
+  let cls = 'sb-item sb-quota';
+  let dot = 'ok';
+  let label = '额度 · 正常 (最高 52%)';
+  if (mode === 'global-popover') {
+    cls += ' open';
+    dot = 'info';
+    label = '额度 · Codex 86%';
+  } else if (mode === 'tight') {
+    cls += ' bad';
+    dot = 'bad';
+    label = '额度耗尽 · Claude 5h';
+  } else if (mode === 'claude-unavailable') {
+    dot = 'ok';
+    label = '额度 · Codex 46%';
+  } else if (mode === 'codexhost-stopped') {
+    dot = 'warn';
+    label = '额度 · Codex 46% · 1 离线';
+  }
+  return `
+    <footer class="status-bar">
+      <div class="sb-left">
+        <span class="sb-item">本地 · cclink-studio</span>
+        <span class="sb-item">git · main</span>
+      </div>
+      <div class="sb-right">
+        <button type="button" class="${cls}" onclick="setScreen('global-popover')" title="点击查看各运行时实时额度（按需刷新）">
+          <span class="dot ${dot}"></span>
+          <span>${label}</span>
+        </button>
+        <span class="sb-item">框架日志</span>
+        <span class="sb-item">检查更新</span>
+        <span class="sb-item">CCLink Studio</span>
+      </div>
+    </footer>
+  `;
+}
+
+function renderGlobalPopoverScreen() {
+  const chAdded = state.popoverLocalChAdded;
+  return `
+    <div class="app-topbar">
+      <span class="tb-btn">☰ 项目导览</span>
+      <span class="tb-btn">Bot</span>
+      <span class="proj-pill cur">● cclink-studio</span>
+      <span class="proj-pill">我的空间</span>
+      <span class="tb-btn">＋</span>
+      <div class="tb-right">
+        <div class="seg"><span class="on">会话</span><span>Bot</span></div>
+        <button class="btn sm" onclick="setScreen('normal')">⚙ 设置</button>
+      </div>
+    </div>
+
+    <div class="wb-grid">
+      <aside class="wb-sidebar">
+        <div class="wb-side-title">项目功能</div>
+        <div class="wb-side-it">项目首页</div>
+        <div class="wb-side-it">进度</div>
+        <div class="wb-side-title">工作</div>
+        <div class="wb-side-it">交办</div>
+        <div class="wb-side-it on">文件</div>
+        <div class="wb-side-title">工作模式</div>
+        <div class="wb-side-it">写作</div>
+        <div class="wb-side-it">发布</div>
+        <div class="wb-side-it">周期值守</div>
+      </aside>
+
+      <section class="wb-center">
+        <div class="wb-tabs">
+          <span class="wb-tab on">README.md</span>
+          <span class="wb-tab">compute-slot-service.ts</span>
+        </div>
+        <div class="wb-editor">
+          <h3>工作区保持原样，不打断当前工作</h3>
+          <p>在日常写代码、看文档或使用内嵌浏览器时，底部状态栏右侧常驻紧凑额度指示器。点开 Popover 时自动注册 <code>FloatingSurface</code> 避让原生浏览器视图。</p>
+          <div class="wb-code">
+// 单一状态源：ComputeSlotService（主进程内存快照）<br/>
+// 启动零探测 → 首次点击状态栏或打开看板才按需刷新<br/>
+// 本机 Agent Run 结束 → 单节点节流 3 分钟自动更新状态栏
+          </div>
+          <div class="callout-pin">
+            <strong>设计要点提示：</strong><br/>
+            1. 左侧点击 Popover 中紫色条的 <strong>「一键接入」</strong>，可体验本机 CodexHost 的安全确认弹窗与接入后展示 Claude 订阅的效果。<br/>
+            2. 右侧 Agent 面板已展开 <strong>「运行环境」</strong> 菜单：仅读取内存缓存展示额度，不触发额外子进程探测。
+          </div>
+        </div>
+      </section>
+
+      <aside class="wb-agent">
+        <div class="ag-hd">
+          <span>本地会话 · 需求评审</span>
+          <span class="meta-txt">Codex</span>
+        </div>
+        <div class="ag-body">
+          <div class="ag-msg user">帮我检查一下今天的变更，准备切分支</div>
+          <div class="ag-msg">好的，我先检查当前工作区状态和未提交文件……</div>
+        </div>
+
+        <!-- L2 情境入口：Agent 面板「运行环境」选择器浮层 -->
+        <div class="rt-menu">
+          <div class="rt-menu-title">
+            <span>运行环境</span>
+            <button class="link-btn" onclick="setScreen('normal')">全部额度 ↗</button>
+          </div>
+          <div class="rt-opt sel">
+            <div class="rt-opt-top">
+              <strong>Codex（默认）</strong>
+              <span class="badge info">偏高 86%</span>
+            </div>
+            <div class="rt-opt-sub">本机 ChatGPT 登录 · zh****an@example.com（ProLite）</div>
+            <div class="rt-quota-inline">
+              <span class="t-info">7 天已用 86% · 4d 后重置</span>
+              <span class="rt-mini-bar"><span class="fill-info" style="width:86%"></span></span>
+            </div>
+          </div>
+          <div class="rt-opt">
+            <div class="rt-opt-top">
+              <strong>Claude Code（备选）</strong>
+              <span class="badge muted">按量计费</span>
+            </div>
+            <div class="rt-opt-sub">仅用 Studio API Key，与本机 Claude 订阅隔离</div>
+            <div class="rt-quota-inline">
+              <span class="t-muted">${chAdded ? '本机 Max 订阅 5h 34%（仅宿主可用）' : '无订阅窗口 · 历史消耗见模型用量'}</span>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+            <span style="font-size:10.5px;color:var(--text-3)">仅读缓存 · 观测于刚刚</span>
+            <button class="link-btn" onclick="toast('已按需触发本机单节点刷新（共享主进程快照）')">↻ 刷新</button>
+          </div>
+        </div>
+
+        <div class="ag-composer">
+          <div class="ag-input">输入消息，/ 调出命令…</div>
+          <div class="ag-bar">
+            <span class="meta-txt">权限：默认</span>
+            <span class="ag-rt-btn">Codex · 本机 ▾</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- L1 全局入口：状态栏展开的 376px Popover -->
+      <div class="quota-popover" role="dialog" aria-label="运行时额度浮层">
+        <div class="pop-hd">
+          <h4>运行时额度 <span class="ts">更新于刚刚</span></h4>
+          <div style="display:flex;gap:5px;">
+            <button class="btn sm" onclick="toast('已发起本机 + loopback 快速刷新')">↻ 刷新</button>
+            <button class="btn sm pri" onclick="setScreen('normal')">完整看板 ↗</button>
+          </div>
+        </div>
+
+        ${!chAdded ? `
+          <div class="discover-bar">
+            <div>
+              <strong>检测到本机 CodexHost</strong>
+              <span class="sub">127.0.0.1:4400 · v0.35.1 · 可观测本机 Claude 订阅</span>
+            </div>
+            <div style="display:flex;gap:5px;">
+              <button class="btn sm pri" onclick="openConfirmModal()">一键接入</button>
+              <button class="btn sm ghost" onclick="toast('已记录暂不提示（仍可在添加机器里找到）')">×</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="pop-sec-cap">
+          <span>本机直用（Studio Direct）</span>
+          <span>这台电脑</span>
+        </div>
+
+        <div class="pop-row">
+          <div class="pop-row-hd">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <strong>Codex</strong>
+              <span class="tag">ProLite</span>
+              <span class="tag credit">含 2 次重置券</span>
+            </div>
+            <span class="meta-txt">zh****an@example.com</span>
+          </div>
+          <div class="pop-win">
+            <div class="pop-win-top">
+              <span class="t-muted">7 天窗口</span>
+              <strong class="t-info">已用 86%</strong>
+            </div>
+            ${barHtml(86, 'info')}
+            <div style="font-size:10.5px;color:var(--text-3);margin-top:3px;">4d6h 后重置（12/10 16:01）</div>
+          </div>
+        </div>
+
+        <div class="pop-row">
+          <div class="pop-row-hd">
+            <strong>Antigravity（agy）</strong>
+            <span class="meta-txt">已登录（未提供账号名）</span>
+          </div>
+          <div class="pop-win">
+            <div class="pop-win-top"><span class="t-muted">Gemini · 5 小时</span><strong class="t-ok">已用 9%</strong></div>
+            ${barHtml(9, 'ok')}
+          </div>
+          <div class="pop-win">
+            <div class="pop-win-top"><span class="t-muted">Gemini · 每周</span><strong class="t-ok">已用 25%</strong></div>
+            ${barHtml(25, 'ok')}
+          </div>
+        </div>
+
+        <div class="pop-row">
+          <div class="pop-row-hd">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <strong>Claude Code</strong>
+              <span class="badge muted">API Key · 按量计费</span>
+            </div>
+            <button class="link-btn" onclick="toast('已跳转：设置 → 模型用量')">模型用量 ↗</button>
+          </div>
+          <div style="font-size:11px;color:var(--text-2);">
+            ${chAdded
+              ? 'Studio 仅用 API Key，与本机订阅隔离；本机订阅已由下方 CodexHost 观测 ↓'
+              : 'Studio 仅用 API Key，不读取本机 Claude 订阅凭证；接入本机 CodexHost 后可观测订阅额度。'}
+          </div>
+        </div>
+
+        ${chAdded ? `
+          <div class="pop-sec-cap">
+            <span>本机 CodexHost（仅经宿主观测）</span>
+            <span>127.0.0.1:4400 · v0.35.1</span>
+          </div>
+          <div class="pop-row" style="border-color:rgba(163,113,247,.38);">
+            <div class="pop-row-hd">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <strong>Claude Code（本机订阅）</strong>
+                <span class="tag">Max</span>
+              </div>
+              <span class="meta-txt">zh****an@example.com</span>
+            </div>
+            <div class="pop-win">
+              <div class="pop-win-top"><span class="t-muted">5 小时窗口</span><strong class="t-ok">已用 34%</strong></div>
+              ${barHtml(34, 'ok')}
+            </div>
+            <div class="pop-win">
+              <div class="pop-win-top"><span class="t-muted">7 天总计 · Opus 52% / Sonnet 19%</span><strong class="t-ok">已用 41%</strong></div>
+              ${barHtml(41, 'ok')}
+            </div>
+          </div>
+          <button class="link-btn" style="font-size:11.5px;margin:2px 0 4px;" onclick="togglePopoverRepeat()">
+            ${state.popoverRepeatOpen ? '▾ 收起同机重复运行时（Codex、agy）' : '▸ 另有 2 个同机重复运行时（Codex、agy，完整看板并排展示）'}
+          </button>
+          ${state.popoverRepeatOpen ? `
+            <div class="pop-row" style="opacity:.8;">
+              <div class="pop-row-hd"><strong>Codex（经 CodexHost）</strong><span class="t-info">7 天已用 86%</span></div>
+              <div class="pop-row-hd" style="margin:0;"><strong>Antigravity（经 CodexHost）</strong><span class="t-ok">Gemini 5h 9%</span></div>
+            </div>
+          ` : ''}
+        ` : ''}
+
+        <div class="pop-ft">
+          <button class="link-btn" onclick="toast('已跳转：设置 → AI 与服务 → 模型用量')">查看历史 Token 用量 ↗</button>
+          <span>仅观测快照 · 非计费依据</span>
+        </div>
+      </div>
+
+      <!-- 本机 CodexHost 显式权限确认框 -->
+      <div class="modal-mask ${state.confirmModalOpen ? 'open' : ''}" id="confirm-modal">
+        <div class="modal" role="dialog" aria-modal="true" aria-label="确认接入本机 CodexHost">
+          <h3>确认接入本机 CodexHost？</h3>
+          <p>将从本机文件 <code>~/.codexhost/web-service-ready.json</code> 读取地址 <code>http://127.0.0.1:4400</code> 的访问令牌并接入额度看板。</p>
+          <ul>
+            <li><strong>权限边界</strong>：CodexHost Web 令牌在该机拥有完整控制权；Studio 主进程强制只读 RPC 白名单，仅查询运行时、账号与额度，绝不派发任务。</li>
+            <li><strong>存储边界</strong>：令牌仅保存于 Studio 本机 <code>0600</code> 权限文件，<strong>不碰系统钥匙串</strong>、不传往渲染进程、不写日志、不发往外部地址。</li>
+            <li><strong>随时可移除</strong>：移除仅删除 Studio 侧连接记录，不影响本机 CodexHost 运行。</li>
+          </ul>
+          <div class="modal-acts">
+            <button class="btn" onclick="closeConfirmModal()">取消</button>
+            <button class="btn pri" onclick="confirmLocalCodexHost()">确认读取并接入</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    ${renderStatusBar('global-popover')}
+  `;
+}
+
+function renderSettingsShell(bodyHtml, statusMode) {
+  return `
+    <div class="set-hd">
+      <b>⚙ Studio 设置</b>
+      <span class="sub">全局设置，对所有项目生效</span>
+      <button class="btn sm back" onclick="setScreen('global-popover')">返回工作台（看状态栏浮层）</button>
+    </div>
+    <div class="set-body">
+      <aside class="set-nav">
+        <div class="nav-grp">资源管理</div>
+        <div class="nav-it">网站与账号</div>
+        <div class="nav-it">角色</div>
+        <div class="nav-it">数据源连接</div>
+        <div class="nav-it">远程设备</div>
+        <div class="nav-grp">AI 与服务</div>
+        <div class="nav-it">API Key 与连接</div>
+        <div class="nav-it">Agent 行为与工具</div>
+        <div class="nav-it on">运行时额度 <span class="new-pill">原算力位</span></div>
+        <div class="nav-it">模型用量</div>
+        <div class="nav-it">组件管理</div>
+        <div class="nav-grp">工作台</div>
+        <div class="nav-it">浏览器</div>
+        <div class="nav-it">网络与代理</div>
+      </aside>
+      <main class="set-main">${bodyHtml}</main>
+    </div>
+    ${renderStatusBar(statusMode)}
+  `;
+}
+
+function renderBoardHeader(opts) {
+  return `
+    <div class="sec-hd">
+      <div>
+        <h2>运行时额度</h2>
+        <p class="sub">本机与多机算力位 · 按需只读观测快照，不派活、不作授权或计费依据；启动时不自动探测。</p>
+      </div>
+      <div class="acts">
+        <button class="btn" onclick="toast('已跳转：设置 → AI 与服务 → 模型用量')">查看历史 Token 用量 ↗</button>
+        <button class="btn" onclick="toast('打开“添加机器”弹窗（CodexHost / CCLink / SSH）')">＋ 添加机器</button>
+        <button class="btn pri" onclick="toast('正在并发刷新全部节点（上限 4，单飞去重）')">全部刷新</button>
+      </div>
+    </div>
+    <div class="summary-row">
+      <div class="kpi"><div class="k">节点在线</div><div class="v">${opts.online}<small>/ ${opts.total} 台</small></div></div>
+      <div class="kpi"><div class="k">已观测可用运行时</div><div class="v">${opts.ready}<small>个</small></div></div>
+      <div class="kpi"><div class="k">紧张 / 耗尽</div><div class="v ${opts.tight > 0 ? 't-bad' : 't-ok'}">${opts.tight}<small>${opts.tight > 0 ? '需关注' : '全部正常'}</small></div></div>
+      <div class="kpi"><div class="k">上次全部刷新</div><div class="v" style="font-size:14px;">${opts.refreshed}</div></div>
+    </div>
+    <div class="toolbar">
+      <div class="pills">
+        <button class="pill on">全部 (${opts.total})</button>
+        <button class="pill">本机 (1)</button>
+        <button class="pill">CodexHost (${opts.chCount})</button>
+        <button class="pill" disabled title="规划中">CCLink (0)</button>
+        <button class="pill" disabled title="规划中">SSH (0)</button>
+      </div>
+      <span class="meta-txt">同机多来源并排展示、不合并；邮箱均在主进程脱敏</span>
+    </div>
+  `;
+}
+
+function renderNormalScreen() {
+  const hiddenBtn = state.hiddenExpanded
+    ? `<button class="link-btn" style="margin-top:8px;" onclick="toggleHidden()">▾ 收起 18 个未安装的 Agent</button>
+       <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;">
+         <span class="tag">Cursor CLI · 未安装</span><span class="tag">Kimi Code · 未安装</span><span class="tag">OpenCode · 未安装</span><span class="tag">Copilot · 未安装</span><span class="tag">Qwen Code · 未安装</span><span class="tag">另有 13 项…</span>
+       </div>`
+    : `<button class="link-btn" style="margin-top:8px;" onclick="toggleHidden()">▸ 另有 18 个未安装的 Agent（默认折叠）</button>`;
+
+  return renderSettingsShell(`
+    ${renderBoardHeader({ online: 3, total: 3, ready: 6, tight: 0, refreshed: '刚刚（12/06 01:28）', chCount: 2 })}
+
+    <!-- 节点 1：本机 local -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b local">本机</span>
+          <strong>这台电脑</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="meta-txt">studio-macbook.local · darwin</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于刚刚</span>
+          <button class="btn sm" onclick="toast('已刷新本机节点')">刷新</button>
+        </div>
+      </div>
+
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Codex</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b direct">Studio 直用</span>
+          <span class="meta-txt">codex-cli 0.174.0</span>
+        </div>
+        <div class="acc-head">
+          <span>zh****an@example.com</span>
+          <span class="tag">Plus</span>
+          <span class="tag credit">含 2 次免费重置券</span>
+        </div>
+        <div class="win-grid">
+          <div class="win-box">
+            <div class="win-label"><span>5 小时窗口</span></div>
+            ${barHtml(28, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 28%</strong><span class="t-muted">3h42m 后重置</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>每周窗口</span></div>
+            ${barHtml(46, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 46%</strong><span class="t-muted">4d6h 后重置</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Antigravity（agy）</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b direct">Studio 直用</span>
+          <span class="meta-txt">1.5.25</span>
+        </div>
+        <div class="acc-head"><span>已登录（未提供账号名）</span></div>
+        <div class="win-grid">
+          <div class="win-box">
+            <div class="win-label"><span>Gemini · 5 小时</span></div>
+            ${barHtml(12, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 12%</strong><span class="t-muted">3h15m 后重置</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>Gemini · 每周</span></div>
+            ${barHtml(24, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 24%</strong><span class="t-muted">4d14h 后重置</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>Claude &amp; GPT · 5 小时</span></div>
+            ${barHtml(0, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 0%</strong><span class="t-muted">重置时间未知</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Claude Code</strong>
+          <span class="badge info">按量计费</span>
+          <span class="scope-b direct">Studio 直用</span>
+          <button class="link-btn" style="margin-left:auto;" onclick="toast('已平滑滚动到下方本机 CodexHost 的 Claude 订阅行')">本机订阅额度见下方本机 CodexHost ↓</button>
+        </div>
+        <div class="rt-note">只用 Studio 设置里的 API Key，与本机 Claude 订阅隔离；无订阅窗口。<button class="link-btn" onclick="toast('已跳转：模型用量')">查看 Studio 历史 Token 消耗 ↗</button></div>
+        <div class="acc-head"><span>API Key（Anthropic）</span><span class="tag">按量计费</span></div>
+      </div>
+    </section>
+
+    <!-- 节点 2：本机 CodexHost -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>本机 CodexHost</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="meta-txt">127.0.0.1:4400 · studio-macbook.local · v0.35.1</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于刚刚</span>
+          <button class="btn sm" onclick="toast('已刷新本机 CodexHost')">刷新</button>
+          <button class="btn sm">重命名</button>
+          <button class="btn sm">移除</button>
+        </div>
+      </div>
+
+      <div class="rt-row" style="border-color:rgba(163,113,247,.35);">
+        <div class="rt-row-hd">
+          <strong>Claude Code（本机订阅）</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+          <span class="meta-txt">经 CodexHost 只读观测，Studio 不直用本机订阅凭证</span>
+        </div>
+        <div class="acc-head">
+          <span>zh****an@example.com</span>
+          <span class="tag">Claude Max</span>
+        </div>
+        <div class="win-grid">
+          <div class="win-box">
+            <div class="win-label"><span>5 小时窗口</span></div>
+            ${barHtml(34, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 34%</strong><span class="t-muted">2h48m 后重置</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>7 天总计</span></div>
+            ${barHtml(41, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 41%</strong><span class="t-muted">5d2h 后重置</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>Opus · 7 天</span></div>
+            ${barHtml(52, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 52%</strong><span class="t-muted">5d2h 后重置</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>Sonnet · 7 天</span></div>
+            ${barHtml(19, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 19%</strong><span class="t-muted">5d2h 后重置</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Codex</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+          <span class="meta-txt">同机另一观测来源（不合并）</span>
+        </div>
+        <div class="acc-head"><span>zh****an@example.com</span><span class="tag">Plus</span></div>
+        <div class="win-grid">
+          <div class="win-box"><div class="win-label"><span>5 小时</span></div>${barHtml(28, 'ok')}<div class="win-meta"><strong class="t-ok">已用 28%</strong><span class="t-muted">3h42m 后重置</span></div></div>
+          <div class="win-box"><div class="win-label"><span>每周</span></div>${barHtml(46, 'ok')}<div class="win-meta"><strong class="t-ok">已用 46%</strong><span class="t-muted">4d6h 后重置</span></div></div>
+        </div>
+      </div>
+
+      ${hiddenBtn}
+    </section>
+
+    <!-- 节点 3：远端 CodexHost -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>书房 Mac Studio</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="meta-txt">192.168.31.186:4400 · v0.35.1</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于 1 分钟前</span>
+          <button class="btn sm">刷新</button>
+          <button class="btn sm">移除</button>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Antigravity（agy）</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="acc-head"><span>已登录（未提供账号名）</span><span class="meta-txt">若多机共用同一账号，额度不叠加</span></div>
+        <div class="win-grid">
+          <div class="win-box"><div class="win-label"><span>Gemini · 5 小时</span></div>${barHtml(12, 'ok')}<div class="win-meta"><strong class="t-ok">已用 12%</strong><span class="t-muted">3h15m 后重置</span></div></div>
+          <div class="win-box"><div class="win-label"><span>Gemini · 每周</span></div>${barHtml(24, 'ok')}<div class="win-meta"><strong class="t-ok">已用 24%</strong><span class="t-muted">4d14h 后重置</span></div></div>
+        </div>
+      </div>
+    </section>
+  `, 'normal');
+}
+
+function renderTightScreen() {
+  return renderSettingsShell(`
+    ${renderBoardHeader({ online: 2, total: 2, ready: 3, tight: 2, refreshed: '2 分钟前', chCount: 1 })}
+
+    <div class="alert-box bad">
+      <span><strong>高水位提醒</strong>：本机 CodexHost · Claude Code 5 小时窗口已耗尽（2h18m 后重置）；本机 Codex 7 天窗口已用 94%（紧张）。仅提示，不中断进行中的任务。</span>
+      <button class="btn sm warn" onclick="toast('已刷新全部节点核实最新周期')">立即复核</button>
+    </div>
+
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b local">本机</span>
+          <strong>这台电脑</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于 2 分钟前</span>
+          <button class="btn sm">刷新</button>
+        </div>
+      </div>
+
+      <div class="rt-row" style="border-color:rgba(226,160,63,.45);">
+        <div class="rt-row-hd">
+          <strong>Codex</strong>
+          <span class="badge warn">额度紧张</span>
+          <span class="scope-b direct">Studio 直用</span>
+        </div>
+        <div class="acc-head">
+          <span>zh****an@example.com</span>
+          <span class="tag">ProLite</span>
+          <span class="tag credit">含 2 次免费重置券</span>
+        </div>
+        <div class="win-grid">
+          <div class="win-box" style="border-color:rgba(226,160,63,.45);">
+            <div class="win-label"><span>7 天窗口</span><span class="badge warn">紧张</span></div>
+            ${barHtml(94, 'warn')}
+            <div class="win-meta"><strong class="t-warn">已用 94%</strong><span class="t-muted">1d4h 后重置（12/07 05:30）</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Antigravity（agy）</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b direct">Studio 直用</span>
+        </div>
+        <div class="acc-head"><span>已登录（未提供账号名）</span></div>
+        <div class="win-grid">
+          <div class="win-box" style="border-style:dashed;">
+            <div class="win-label"><span>Gemini · 5 小时</span><span class="badge muted">已过重置点</span></div>
+            ${barHtml(78, 'muted')}
+            <div class="win-meta"><strong class="t-muted">上次已用 78%</strong><span class="t-info">待刷新（不自动归零）</span></div>
+          </div>
+          <div class="win-box">
+            <div class="win-label"><span>Gemini · 每周</span></div>
+            ${barHtml(62, 'ok')}
+            <div class="win-meta"><strong class="t-ok">已用 62%</strong><span class="t-muted">3d9h 后重置</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>本机 CodexHost</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="meta-txt">127.0.0.1:4400 · v0.35.1</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于 2 分钟前</span>
+          <button class="btn sm">刷新</button>
+        </div>
+      </div>
+
+      <div class="rt-row" style="border-color:rgba(241,88,88,.48);">
+        <div class="rt-row-hd">
+          <strong>Claude Code（本机订阅）</strong>
+          <span class="badge bad">已耗尽</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="acc-head"><span>zh****an@example.com</span><span class="tag">Claude Pro</span></div>
+        <div class="win-grid">
+          <div class="win-box" style="border-color:rgba(241,88,88,.48);">
+            <div class="win-label"><span>5 小时窗口</span><span class="badge bad">耗尽</span></div>
+            ${barHtml(100, 'bad')}
+            <div class="win-meta"><strong class="t-bad">已用 100%</strong><span class="t-bad">2h18m 后重置（03:45）</span></div>
+          </div>
+          <div class="win-box" style="border-color:rgba(226,160,63,.45);">
+            <div class="win-label"><span>7 天总计</span><span class="badge warn">紧张</span></div>
+            ${barHtml(91, 'warn')}
+            <div class="win-meta"><strong class="t-warn">已用 91%</strong><span class="t-muted">2d11h 后重置</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  `, 'tight');
+}
+
+function renderClaudeUnavailableScreen() {
+  return renderSettingsShell(`
+    ${renderBoardHeader({ online: 3, total: 3, ready: 3, tight: 0, refreshed: '刚刚', chCount: 2 })}
+
+    <div class="alert-box info">
+      <span><strong>为什么这里展示 3 种不同提示？</strong>Studio 严守 <code>NO_SYSTEM_KEYCHAIN</code> 与沙箱隔离，不直接读取本机 Claude OAuth 凭证；拿不到订阅额度时必须按真实根因诚实归因，绝不补 0% 也不误报系统故障。</span>
+    </div>
+
+    <!-- 场景 A：本机 local（Studio API Key 隔离） -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b local">本机</span>
+          <strong>场景 A · Studio 本机视图（未接入 CodexHost 或仅配 API Key）</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Claude Code</strong>
+          <span class="badge info">按量计费</span>
+          <span class="scope-b direct">Studio 直用</span>
+        </div>
+        <div class="rt-note">
+          Studio 仅使用设置里的 API Key，出于安全隔离（NO_SYSTEM_KEYCHAIN）不读取本机 Claude 订阅凭证。<br/>
+          如需观测本机 Claude Pro/Max 订阅的 5 小时 / 7 天额度，请启动并接入本机 CodexHost。
+        </div>
+        <div class="acc-head">
+          <span>API Key（Anthropic）</span>
+          <span class="tag">无订阅窗口</span>
+          <button class="link-btn" onclick="setScreen('global-popover')">去接入本机 CodexHost →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 场景 B：本机 CodexHost 已连上，但本机只装了 Claude Desktop 内置版 -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>场景 B · 本机 CodexHost 未找到独立 claude CLI（已实测真坑）</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="meta-txt">127.0.0.1:4400 · v0.35.1</span>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Claude Code</strong>
+          <span class="badge muted">未安装 CLI</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="alert-box warn" style="margin:6px 0 0;">
+          <span>CodexHost 返回 <code>notInstalled</code>：未在系统 <code>PATH</code> 找到独立 <code>claude</code> 可执行文件。若你仅安装了 Claude Desktop（内置私有目录二进制），需额外安装独立 Claude Code CLI 或在 CodexHost 配置可执行路径后点刷新。</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 场景 C：已装 CLI，但未登录 Claude.ai OAuth 或使用了中转/API Key -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>场景 C · 已装 CLI 但未登录订阅 / 当前为第三方中转模式</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="meta-txt">192.168.31.186:4400 · v0.35.1</span>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Claude Code</strong>
+          <span class="badge warn">无订阅额度窗口</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="rt-note">
+          探测返回 <code>rate_limits_available: false</code>：该机 Claude Code 未登录 Claude.ai 订阅（或 Shell 环境变量设置了 <code>ANTHROPIC_AUTH_TOKEN</code> / 第三方中转），因此没有 5 小时 / 7 天套餐窗口。请在对应机器终端确认 <code>claude auth status</code> 后重试。
+        </div>
+      </div>
+    </section>
+  `, 'claude-unavailable');
+}
+
+function renderCodexhostStoppedScreen() {
+  return renderSettingsShell(`
+    ${renderBoardHeader({ online: 1, total: 3, ready: 2, tight: 0, refreshed: '刚刚（2 台失败）', chCount: 2 })}
+
+    <!-- 本机 local 保持完全可用 -->
+    <section class="node-card">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b local">本机</span>
+          <strong>这台电脑</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线（不受 CodexHost 离线影响）</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于刚刚</span>
+          <button class="btn sm">刷新</button>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Codex</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b direct">Studio 直用</span>
+          <span class="meta-txt">zh****an@example.com · Plus · 7 天已用 46%</span>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Antigravity（agy）</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b direct">Studio 直用</span>
+          <span class="meta-txt">Gemini 5h 已用 12% · 周已用 24%</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 本机 CodexHost 未运行：保留上次快照 + 双时间戳 + 脱敏诊断 -->
+    <section class="node-card offline">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>本机 CodexHost</strong>
+          <span class="badge bad"><span class="dot bad"></span>不可达（未运行）</span>
+          <span class="meta-txt">127.0.0.1:4400 · 上次版本 v0.35.1</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt" style="color:#f2c272;">观测于 18 分钟前 · 刚刚探测失败</span>
+          <button class="btn sm pri" onclick="toast('重试连接 127.0.0.1:4400…')">刷新</button>
+          <button class="btn sm">移除</button>
+        </div>
+      </div>
+
+      <div class="alert-box bad">
+        <span>本机 CodexHost 未运行（<code>UNREACHABLE</code>）。请在终端执行 <code>codexhost web</code> 启动后点击「刷新」；下方保留 18 分钟前的上次观测快照。</span>
+        <button class="link-btn" style="color:#ffd0d0;" onclick="toggleDiag('localCh')">${state.diagOpen.localCh ? '收起诊断' : '查看诊断'}</button>
+      </div>
+
+      ${state.diagOpen.localCh ? `
+        <div class="diag-panel">
+          <div class="diag-hd">
+            <span>脱敏探测诊断（不含令牌与明文邮箱）</span>
+            <button class="btn sm" onclick="toast('已复制脱敏诊断摘要到剪贴板')">复制脱敏诊断</button>
+          </div>
+          <div>step=manifest · code=UNREACHABLE · detail=ECONNREFUSED 127.0.0.1:4400 · durationMs=11</div>
+          <div>policy=loopback-only · cachedSnapshotPreserved=true · observedAt=2026-12-06T01:10:00Z</div>
+        </div>
+      ` : ''}
+
+      <div class="rt-row stale">
+        <div class="rt-row-hd">
+          <strong>Claude Code（本机订阅）</strong>
+          <span class="badge muted">机器离线（历史快照）</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="acc-head"><span>zh****an@example.com</span><span class="tag">Claude Max</span><span class="meta-txt">上次观测：5h 已用 34% · 7d 已用 41%</span></div>
+      </div>
+    </section>
+
+    <!-- 远端局域网 CodexHost：演示 AUTH_FAILED 与 macOS 本地网络权限提示 -->
+    <section class="node-card offline">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>书房 Mac Studio</strong>
+          <span class="badge bad"><span class="dot bad"></span>不可达</span>
+          <span class="meta-txt">192.168.31.186:4400</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">刚刚探测失败</span>
+          <button class="btn sm">刷新</button>
+          <button class="btn sm warn" onclick="toast('若本机 loopback 报 401，将提供“重新读取本机令牌”；远端提供“更新令牌”')">更新令牌</button>
+        </div>
+      </div>
+      <div class="alert-box warn">
+        <span>无法连接局域网主机 <code>192.168.31.186:4400</code>。在 macOS 上请确认已开启「系统设置 → 隐私与安全性 → 本地网络 → CCLink Studio」权限，并确认对端已运行 <code>codexhost web</code>。</span>
+      </div>
+    </section>
+  `, 'codexhost-stopped');
+}
+
+function render() {
+  const info = SCREENS[state.screen] || SCREENS['global-popover'];
+  document.getElementById('screen-desc').innerHTML = `
+    <span><strong>${info.title}</strong>：${info.desc}</span>
+    <span><code>?screen=${state.screen}</code></span>
+  `;
+  document.querySelectorAll('.sw-btn').forEach((btn) => {
+    btn.classList.toggle('on', btn.dataset.screen === state.screen);
+  });
+  const stage = document.getElementById('stage');
+  if (state.screen === 'global-popover') stage.innerHTML = renderGlobalPopoverScreen();
+  else if (state.screen === 'normal') stage.innerHTML = renderNormalScreen();
+  else if (state.screen === 'tight') stage.innerHTML = renderTightScreen();
+  else if (state.screen === 'claude-unavailable') stage.innerHTML = renderClaudeUnavailableScreen();
+  else stage.innerHTML = renderCodexhostStoppedScreen();
+}
+
+function setScreen(name) {
+  if (!SCREENS[name]) return;
+  state.screen = name;
+  state.confirmModalOpen = false;
+  try {
+    const url = new URL(location.href);
+    url.searchParams.set('screen', name);
+    history.replaceState(null, '', url);
+  } catch {}
+  render();
+}
+function openConfirmModal() { state.confirmModalOpen = true; render(); }
+function closeConfirmModal() { state.confirmModalOpen = false; render(); }
+function confirmLocalCodexHost() {
+  state.confirmModalOpen = false;
+  state.popoverLocalChAdded = true;
+  render();
+  toast('已验证并写入 0600 连接文件，完成首次只读探测（已观测到本机 Claude Max 订阅）');
+}
+function togglePopoverRepeat() { state.popoverRepeatOpen = !state.popoverRepeatOpen; render(); }
+function toggleHidden() { state.hiddenExpanded = !state.hiddenExpanded; render(); }
+function toggleDiag(key) { state.diagOpen[key] = !state.diagOpen[key]; render(); }
+
+document.querySelectorAll('.sw-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setScreen(btn.dataset.screen));
+});
+
+const initial = new URLSearchParams(location.search).get('screen');
+if (initial && SCREENS[initial]) state.screen = initial;
+render();
+</script>
+</body>
+</html>
