@@ -80,7 +80,8 @@ describe('useUIStore', () => {
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
     })
 
-    it('会话列表按钮在原位切换列表和原对话，摘要筛选回到对话即清除', () => {
+    it('右栏显示列表时再点「列表」收起右栏，摘要筛选随之清除', () => {
+      useUIStore.setState({ agentPanelMode: 'right', agentPanelVisible: true })
       useUIStore.getState().showAgentSessions('待确认')
       expect(useUIStore.getState()).toMatchObject({
         agentContentMode: 'list',
@@ -88,11 +89,54 @@ describe('useUIStore', () => {
       })
       useUIStore.getState().toggleAgentSessions()
       expect(useUIStore.getState()).toMatchObject({
-        agentContentMode: 'chat',
+        agentPanelMode: 'hidden',
+        agentPanelVisible: false,
+        agentPanelLastVisibleMode: 'right',
         sessionActivityFilter: null,
       })
       useUIStore.getState().toggleAgentSessions()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'right',
+        agentContentMode: 'list',
+      })
+    })
+
+    it('「当前会话」：显示列表时切回对话，显示对话时收起，收起时展开对话', () => {
+      useUIStore.setState({ agentPanelMode: 'right', agentPanelVisible: true })
+      useUIStore.getState().showAgentSessions('待确认')
+      useUIStore.getState().toggleAgentChat()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'right',
+        agentContentMode: 'chat',
+        sessionActivityFilter: null,
+      })
+      useUIStore.getState().toggleAgentChat()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'hidden',
+        agentPanelVisible: false,
+      })
+      useUIStore.getState().toggleAgentChat()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'right',
+        agentPanelVisible: true,
+        agentContentMode: 'chat',
+      })
+    })
+
+    it('Agent 在中间时，「列表」「当前会话」只换内容、不收成空白工作台', () => {
+      useUIStore.setState({ agentPanelMode: 'center', agentPanelVisible: true })
+      useUIStore.getState().toggleAgentSessions()
       expect(useUIStore.getState().agentContentMode).toBe('list')
+      useUIStore.getState().toggleAgentSessions()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'center',
+        agentContentMode: 'chat',
+      })
+      useUIStore.getState().toggleAgentChat()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'center',
+        agentContentMode: 'chat',
+      })
     })
 
     it('Agent 在中间时，会话列表在中间原位显示', () => {

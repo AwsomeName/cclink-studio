@@ -796,12 +796,14 @@ input:focus {
   color: var(--text-primary);
 }
 
-.app-topbar-conversation-list[aria-pressed='true'] {
+.app-topbar-conversation-list[aria-pressed='true'],
+.app-topbar-conversation-current[aria-pressed='true'] {
   background: var(--accent);
   color: white;
 }
 
-.app-topbar-conversation-list[aria-pressed='true']:hover {
+.app-topbar-conversation-list[aria-pressed='true']:hover,
+.app-topbar-conversation-current[aria-pressed='true']:hover {
   background: var(--accent-hover);
 }
 

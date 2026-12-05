@@ -103,8 +103,10 @@ interface UIState extends WorkspaceLayoutSnapshot {
    * 可带一个状态筛选。Agent 在中间时就在中间显示。
    */
   showAgentSessions: (filter?: SessionActivityFilter | null) => void
-  /** 顶栏「会话列表」：列表已显示时回到原对话，否则打开列表。 */
+  /** 顶栏「会话列表」：显示列表时再点收起右栏（中间入口时回到对话）；否则展开并显示列表。 */
   toggleAgentSessions: () => void
+  /** 顶栏「当前会话」：显示对话时再点收起右栏（中间入口时不收）；否则展开并显示当前会话。 */
+  toggleAgentChat: () => void
   hideAgentSessions: (displayedPanelWidth?: number) => void
   showAgentChat: () => void
   /** 会话列表的临时状态筛选（来自“其他会话动态”摘要），不持久化。 */
@@ -366,6 +368,18 @@ export function createWorkspaceLayoutRestore(): {
   }
 }
 
+/** 顶栏开关键收起右栏：保留当前内容页，下次 Cmd+J 原样展开。 */
+function collapseRightAgentPanel(): Partial<UIState> {
+  return {
+    agentPanelMode: 'hidden',
+    agentPanelLastVisibleMode: 'right',
+    agentPanelVisible: false,
+    agentPanelModeSource: 'user',
+    agentDrawerOpen: false,
+    sessionActivityFilter: null,
+  }
+}
+
 export const useUIStore = create<UIState>((set) => ({
   ...UI_DEFAULTS,
   agentDrawerOpen: false,
@@ -507,9 +521,17 @@ export const useUIStore = create<UIState>((set) => ({
     })),
   toggleAgentSessions: () => {
     const state = useUIStore.getState()
-    if (state.agentPanelMode !== 'hidden' && state.agentContentMode === 'list')
-      state.hideAgentSessions()
-    else state.showAgentSessions()
+    if (state.agentPanelMode === 'hidden' || state.agentContentMode !== 'list')
+      state.showAgentSessions()
+    // 中间入口没有可让位的主区，再点只回到对话，不收成空白工作台。
+    else if (state.agentPanelMode === 'center') state.hideAgentSessions()
+    else set(collapseRightAgentPanel)
+  },
+  toggleAgentChat: () => {
+    const state = useUIStore.getState()
+    if (state.agentPanelMode === 'hidden' || state.agentContentMode !== 'chat')
+      state.showAgentChat()
+    else if (state.agentPanelMode === 'right') set(collapseRightAgentPanel)
   },
   hideAgentSessions: () =>
     set({ agentContentMode: 'chat', agentDrawerOpen: false, sessionActivityFilter: null }),

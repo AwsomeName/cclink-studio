@@ -1190,10 +1190,9 @@ async function main() {
   })
 
   await runCheck('local and remote use one Agent Panel and IME-safe Composer', async () => {
-    const panelToggle = page.locator('.app-topbar-agent-actions button[title$="Agent 面板"]')
-    if ((await panelToggle.getAttribute('title')) === '展开 Agent 面板') {
-      await panelToggle.click()
-    }
+    // 顶栏「当前会话」：未显示对话时展开当前会话。
+    const chatToggle = page.locator('.app-topbar-conversation-current')
+    if ((await chatToggle.getAttribute('aria-pressed')) !== 'true') await chatToggle.click()
 
     const originalWorkspace = await page.evaluate(async () => {
       const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
@@ -1731,13 +1730,12 @@ async function main() {
       'legacy conversation switcher is still rendered in the status bar',
     )
     assert(
-      (await page.locator('.app-topbar-agent-actions button[title$="Agent 面板"]').count()) === 1,
-      'Agent panel toggle is missing',
+      (await page.locator('.app-topbar-agent-actions .app-topbar-conversation-current').count()) ===
+        1,
+      'current conversation toggle is missing',
     )
-    const panelToggle = page.locator('.app-topbar-agent-actions button[title$="Agent 面板"]')
-    if ((await panelToggle.getAttribute('title')) === '收起 Agent 面板') {
-      await panelToggle.click()
-    }
+    const chatToggle = page.locator('.app-topbar-conversation-current')
+    if ((await chatToggle.getAttribute('title')) === '收起会话') await chatToggle.click()
     // 会话列表回到右栏（ADR 0042）：顶栏「会话列表」在右栏原位显示列表。
     await clickByTitle(page, '会话列表')
     const threadRow = page
@@ -1872,8 +1870,10 @@ async function main() {
         previousActiveTabId: beforeDrop.previousActiveTabId,
       },
     )
-    const collapseList = page.getByRole('button', { name: '返回会话', exact: true })
-    if (await collapseList.count()) await collapseList.click()
+    if (
+      (await page.locator('.app-topbar-conversation-list').getAttribute('aria-pressed')) === 'true'
+    )
+      await page.locator('.app-topbar-conversation-current').click()
     return 'left conversation list, preserved sidebar width, thread menu, drag-open, and Tab deduplication verified'
   })
 
@@ -1987,10 +1987,8 @@ async function main() {
     if ((await mountSkillButton.count()) > 0) {
       await mountSkillButton.click()
     }
-    const expandAgent = page.locator('[title="展开 Agent 面板"]')
-    if (await expandAgent.count()) await expandAgent.click()
-    const returnToConversation = page.getByRole('button', { name: '返回会话', exact: true })
-    if (await returnToConversation.count()) await returnToConversation.click()
+    const chatToggle = page.locator('.app-topbar-conversation-current')
+    if ((await chatToggle.getAttribute('aria-pressed')) !== 'true') await chatToggle.click()
     await page.locator('.agent-skill-chip', { hasText: '方案拷问' }).waitFor({
       state: 'visible',
       timeout: 10_000,

@@ -72,7 +72,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     const swap = async (to) => {
       await page
         .locator('.app-topbar-agent-actions')
-        .getByRole('button', { name: to === 'list' ? '会话列表' : '返回会话', exact: true })
+        .getByRole('button', { name: to === 'list' ? '会话列表' : '当前会话', exact: true })
         .click()
       await presentation(to)
     }

@@ -11,12 +11,12 @@ import { StatusBar } from './components/status-bar/StatusBar'
 import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHandle'
 import { useToastStore } from './components/common/Toast'
 import {
+  IconConversation,
   IconList,
   IconNewConversation,
   IconPlus,
   IconSettings,
   IconPanelLeft,
-  IconPanelRight,
 } from './components/common/Icons'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
 import { PanelErrorFallback } from './components/common/ErrorFallback'
@@ -134,11 +134,18 @@ function MainLayout(): React.ReactElement {
   const agentInRight = agentPanelMode === 'right'
   const agentPanelVisible = agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
+  const chatVisible = agentPanelVisible && agentContentMode === 'chat'
   const otherConversationsWaiting = useOtherConversationsWaiting()
   function revealChatLayout(): void {
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
       setTabLayout(activeTabId, 'standard')
+  }
+  /** 顶栏开关键收起右栏后，当前 Tab 记为专注布局，切回该 Tab 时不被 TabBar 重新展开。 */
+  function syncCollapsedTabLayout(): void {
+    const { activeTabId, setTabLayout } = useTabStore.getState()
+    if (activeTabId && useUIStore.getState().agentPanelMode === 'hidden')
+      setTabLayout(activeTabId, 'focus')
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const projectSettingsActive =
@@ -366,10 +373,11 @@ function MainLayout(): React.ReactElement {
               type="button"
               className="app-topbar-icon app-topbar-conversation-list"
               aria-pressed={listVisible}
-              title={listVisible ? '返回会话' : '会话列表'}
+              title={listVisible ? (agentInCenter ? '返回会话' : '收起会话列表') : '会话列表'}
               onClick={() => {
                 revealChatLayout()
                 useUIStore.getState().toggleAgentSessions()
+                syncCollapsedTabLayout()
               }}
             >
               <IconList size={16} />
@@ -399,14 +407,18 @@ function MainLayout(): React.ReactElement {
               <IconNewConversation size={16} />
             </button>
             <button
-              className={`app-topbar-icon ${agentPanelVisible ? 'active' : ''}`}
-              aria-pressed={agentPanelVisible}
-              onClick={() =>
-                void executeCommand('workbench.toggleAgentPanel', { source: 'toolbar' })
-              }
-              title={agentPanelVisible ? '收起 Agent 面板' : '展开 Agent 面板'}
+              type="button"
+              className="app-topbar-icon app-topbar-conversation-current"
+              aria-pressed={chatVisible}
+              title={chatVisible && !agentInCenter ? '收起会话' : '当前会话'}
+              aria-label={chatVisible && !agentInCenter ? '收起会话' : '当前会话'}
+              onClick={() => {
+                revealChatLayout()
+                useUIStore.getState().toggleAgentChat()
+                syncCollapsedTabLayout()
+              }}
             >
-              <IconPanelRight size={15} />
+              <IconConversation size={16} />
             </button>
           </div>
         </div>

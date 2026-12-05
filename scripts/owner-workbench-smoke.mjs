@@ -131,12 +131,12 @@ try {
   step('6 图标条切到文件再回来：中间和右侧不变')
 
   // 7. Collapse the Agent panel: the Owner Tab still works.
-  await page.getByRole('button', { name: '收起 Agent 面板' }).click()
+  await page.getByRole('button', { name: '收起会话', exact: true }).click()
   await page.waitForTimeout(400)
   assert(!(await page.locator('.owner-host-agent').count()), 'Agent 面板没有收起')
   assert(await page.locator('.owner-host-tab [data-owner-id]').isVisible(), '收起后 Bot Tab 不可用')
   await shot('7-agent-collapsed')
-  await page.getByRole('button', { name: '展开 Agent 面板' }).click()
+  await page.getByRole('button', { name: '当前会话', exact: true }).click()
   step('7 收起 Agent 面板后 Bot Tab 照常可用')
 
   // 8. Restart: the affair Tab comes back.

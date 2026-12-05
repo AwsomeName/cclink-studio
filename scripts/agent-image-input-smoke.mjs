@@ -75,8 +75,18 @@ try {
   app = await electron.launch({ args: [resolve('.')], env })
   page = await app.firstWindow()
   await page.waitForSelector('.main-window', { timeout: 30_000 })
-  const toggle = page.locator('.app-topbar-right .app-topbar-icon')
-  if ((await toggle.getAttribute('title')) === '展开 Agent 面板') await toggle.click()
+  // A fresh profile opens the “我的空间” first-run dialog over Studio 设置; dismiss both.
+  const firstRun = page.getByText('设置「我的空间」')
+  if (await firstRun.isVisible().catch(() => false)) {
+    await page.keyboard.press('Escape')
+    if (await firstRun.isVisible().catch(() => false))
+      await page.locator('button', { hasText: /^×$/ }).first().click()
+    await firstRun.waitFor({ state: 'hidden' })
+  }
+  const backToWorkbench = page.getByRole('button', { name: '返回工作台', exact: true })
+  if (await backToWorkbench.isVisible().catch(() => false)) await backToWorkbench.click()
+  const toggle = page.locator('.app-topbar-conversation-current')
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
   const panel = page.locator('[data-agent-panel-runtime="local"]')
   await panel.waitFor({ state: 'visible' })
   const input = panel.locator('textarea.agent-input, textarea.agent-start-input')

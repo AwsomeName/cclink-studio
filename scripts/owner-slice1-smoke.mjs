@@ -435,9 +435,9 @@ try {
     '会话列表里出现了 Bot 的对话',
   )
   await shot('11b-conversation-list')
-  await page.getByRole('button', { name: '返回会话', exact: true }).click()
+  await page.getByRole('button', { name: '当前会话', exact: true }).click()
   await list.waitFor({ state: 'hidden' })
-  step('9b 顶栏右侧「会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；再点回到原对话')
+  step('9b 顶栏右侧「会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；点「当前会话」回到原对话')
 
   // 10. Restart: Owners, ownership and the tree come back.
   await s.close()
