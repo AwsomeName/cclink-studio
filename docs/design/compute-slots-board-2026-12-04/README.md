@@ -8,6 +8,22 @@
 
 效果图：[mockup.html](./mockup.html)，用 `?screen=normal|offline|nologin|unknown|add` 或页面顶部按钮切换 5 个状态。数据是虚构的。
 
+## 用户决定（2026-12-04）
+
+**全部拍板项都按推荐执行**，具体如下：
+
+| 拍板项                         | 决定                                                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| 额度口径（agy 1）              | 统一显示“已用 X%”                                                                                            |
+| CodexHost 跨机方式（agy 2）    | Studio 直连每台 Host，地址和 Web 令牌存在 0600 文件里                                                        |
+| SSH/frp 登记范围（agy 3）      | 两种方式都支持：从 `~/.ssh/config` 选择，或手填 frps 地址、端口和用户名；不存密码，不允许手填 `ProxyCommand` |
+| 未安装的 Harness（agy 4）      | 默认折叠                                                                                                     |
+| 起点（agy 5）                  | 先做切片 1（看板骨架 + 本机 + CodexHost），同时实测一次本机 Codex 的 `account/rateLimits/read`               |
+| 1970 窗口（Claude A）          | 只把重置时间显示为“未知”，已用百分比照常显示                                                                 |
+| CodexHost 薄适配层（Claude B） | 由 CodexHost 会话在 `src/main/codexhost/` 里写，前提是先建好 `src/shared/compute-slots.ts`                   |
+
+仍未定：**看板服务和界面由谁实现**（Claude C）。这一项没有推荐，需要另外指派。
+
 ## 核心设计（摘要）
 
 - **位置**：设置 → AI 与服务 → 算力位。

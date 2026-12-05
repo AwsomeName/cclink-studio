@@ -45,6 +45,7 @@ import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
 import { ComponentManagementSettings } from './ComponentManagementSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { ModelUsageSettings } from './model-usage/ModelUsageSettings'
+import { ComputeSlotsSettings } from './compute-slots/ComputeSlotsSettings'
 import { ApiConnectionsSettings, connectionServiceFromSection } from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
 import './api-connections-settings.css'
@@ -65,6 +66,7 @@ type SettingsSectionId =
   | 'components'
   | 'connections'
   | 'agent-capabilities'
+  | 'compute-slots'
   | 'model-usage'
   | 'browser'
   | 'network'
@@ -90,6 +92,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
   { id: 'connections', label: 'API Key 与连接', group: 'AI 与服务', icon: IconLink },
   { id: 'agent-capabilities', label: 'Agent 行为与工具', group: 'AI 与服务', icon: IconRobot },
+  { id: 'compute-slots', label: '算力位', group: 'AI 与服务', icon: IconMonitor },
   { id: 'model-usage', label: '模型用量', group: 'AI 与服务', icon: IconDatabase },
   { id: 'components', label: '组件管理', group: 'AI 与服务', icon: IconTool },
   { id: 'browser', label: '浏览器', group: '工作台', icon: IconGlobe },
@@ -113,6 +116,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
     label: '网络与代理',
     description: '让内嵌浏览器、Agent、终端和 git 走指定代理或直连。',
     keywords: ['proxy', 'clash', 'network', 'vpn', '代理', '网络', '翻墙', '直连'],
+  },
+  {
+    sectionId: 'compute-slots',
+    label: '算力位',
+    description: '查看每台电脑上有哪些 AI、什么账号、额度用了多少（本机与 CodexHost）。',
+    keywords: ['quota', 'codexhost', 'agy', 'codex', '额度', '算力', '账号', '多机', '远程'],
   },
   {
     sectionId: 'model-usage',
@@ -730,6 +739,7 @@ export function SettingsPage({
           'diagnostics',
           'components',
           'model-usage',
+          'compute-slots',
           'connections',
           'data-connections',
           'remote-devices',
@@ -894,6 +904,7 @@ export function SettingsPage({
         )}
 
         {activeSection === 'components' && <ComponentManagementSettings />}
+        {activeSection === 'compute-slots' && <ComputeSlotsSettings />}
         {activeSection === 'model-usage' && (
           <>
             <ModelUsageSettings />

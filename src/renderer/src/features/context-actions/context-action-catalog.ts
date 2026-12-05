@@ -50,6 +50,10 @@ import {
   createImagePreviewContextCommands,
   imagePreviewMenuContributions,
 } from './domains/image-preview-context-actions'
+import {
+  createAltiumContextCommands,
+  altiumMenuContributions,
+} from './domains/altium-context-actions'
 
 export const contextActionCommands = [
   ...createTtsCommands(),
@@ -68,6 +72,7 @@ export const contextActionCommands = [
   ...createAndroidContextCommands(),
   ...createSettingsContextCommands(),
   ...createImagePreviewContextCommands(),
+  ...createAltiumContextCommands(),
 ]
 
 export const contextActionContributions = [
@@ -87,6 +92,7 @@ export const contextActionContributions = [
   ...androidMenuContributions,
   ...settingsMenuContributions,
   ...imagePreviewMenuContributions,
+  ...altiumMenuContributions,
 ]
 
 export const contextActionExternalCommandIds = new Set([

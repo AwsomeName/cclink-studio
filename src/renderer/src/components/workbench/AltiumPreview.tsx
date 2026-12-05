@@ -4,6 +4,12 @@ import type {
   AltiumPreview as AltiumPreviewResult,
 } from '@shared/altium-preview'
 import { useTabStore } from '../../stores/tab-store'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import type { ContextTarget } from '../../features/context-actions/context-target'
+import {
+  buildKeyboardContextMenuInput,
+  isContextMenuKeyboardEvent,
+} from '../../features/context-actions/context-menu-trigger'
 import { AudioGuidePanel, AudioOverlay } from './AltiumAudioGuide'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import './altium-preview.css'
@@ -22,9 +28,11 @@ interface Props {
   result: AltiumPreviewResult
   onOpenExternal: () => void
   board?: AltiumBoardSelection
+  /** Present in a workbench tab: enables picking parts and the context menu (send to 会话). */
+  menu?: { tabId: string; workspaceKey: string | null }
 }
 
-export function AltiumPreview({ result, onOpenExternal, board }: Props): React.ReactElement {
+export function AltiumPreview({ result, onOpenExternal, board, menu }: Props): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   if (result.kind === 'altium-project') {
     return (
@@ -74,6 +82,7 @@ export function AltiumPreview({ result, onOpenExternal, board }: Props): React.R
       initial={result}
       onOpenExternal={onOpenExternal}
       board={board}
+      menu={menu}
     />
   )
 }
@@ -82,11 +91,15 @@ function AltiumDrawing({
   initial,
   onOpenExternal,
   board,
+  menu,
 }: {
   initial: AltiumDrawingPreview
   onOpenExternal: () => void
   board?: AltiumBoardSelection
+  menu?: { tabId: string; workspaceKey: string | null }
 }): React.ReactElement {
+  const showContextMenu = useContextMenuStore((state) => state.show)
+  const [picked, setPicked] = useState<string | null>(null)
   const [drawing, setDrawing] = useState(initial)
   const [selectedLayer, setSelectedLayer] = useState(initial.selectedLayer ?? '')
   const [showHidden, setShowHidden] = useState(initial.showHidden)
@@ -196,7 +209,39 @@ function AltiumDrawing({
   const fit = (): void => setView({ scale: 1, x: 0, y: 0 })
 
   const geometry = drawing.board
-  const picking = board && geometry ? board : null
+  // 板子检查 drives its own selection; a plain preview tab keeps a local, disposable one.
+  const picking: AltiumBoardSelection | null = !geometry
+    ? null
+    : board
+      ? board
+      : menu
+        ? { selected: picked, highlighted: [], focusKey: 0, onSelect: setPicked }
+        : null
+  const menuTarget = (designator: string | null): ContextTarget | null => {
+    if (!menu) return null
+    const component = designator
+      ? geometry?.components.find((item) => item.designator === designator)
+      : undefined
+    return {
+      kind: 'altium-drawing',
+      workspaceKey: menu.workspaceKey,
+      tabId: menu.tabId,
+      filePath: initial.path,
+      fileName: initial.fileName,
+      documentKind: drawing.documentKind,
+      layer: selectedLayer,
+      ...(component
+        ? {
+            component: {
+              designator: component.designator,
+              ...(component.comment ? { comment: component.comment } : {}),
+              ...(component.footprint ? { footprint: component.footprint } : {}),
+              side: component.side,
+            },
+          }
+        : {}),
+    }
+  }
   // Center the selected component when asked (e.g. you clicked a problem below).
   useEffect(() => {
     if (!picking?.selected || !geometry || !picking.focusKey) return
@@ -315,7 +360,28 @@ function AltiumDrawing({
         onLostPointerCapture={() => {
           drag.current = null
         }}
+        onContextMenu={(event) => {
+          const target = menuTarget(null)
+          if (!target) return
+          event.preventDefault()
+          event.currentTarget.focus({ preventScroll: true })
+          showContextMenu({
+            target,
+            x: event.clientX,
+            y: event.clientY,
+            focusReturn: event.currentTarget,
+          })
+        }}
         onKeyDown={(event) => {
+          if (menu && isContextMenuKeyboardEvent(event.nativeEvent)) {
+            const target = menuTarget(picking?.selected ?? null)
+            if (target) {
+              event.preventDefault()
+              showContextMenu(buildKeyboardContextMenuInput(target, event.currentTarget))
+            }
+            return
+          }
+          if (event.key === 'Escape' && !board && picked) setPicked(null)
           if (
             ['+', '=', '-', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(
               event.key,
@@ -369,7 +435,7 @@ function AltiumDrawing({
             )}
             {picking && geometry && (
               <svg
-                className="altium-board-markers"
+                className={`altium-board-markers${board ? '' : ' subtle'}`}
                 viewBox={`0 0 ${geometry.width} ${geometry.height}`}
                 preserveAspectRatio="xMidYMid meet"
                 style={{ transform }}
@@ -393,9 +459,28 @@ function AltiumDrawing({
                       onPointerDown={(event) => {
                         // Picking a component is not the start of a pan.
                         event.stopPropagation()
+                        if (event.button === 0) picking.onSelect(item.designator)
+                      }}
+                      onContextMenu={(event) => {
+                        const target = menuTarget(item.designator)
+                        if (!target) return
+                        event.preventDefault()
+                        event.stopPropagation()
                         picking.onSelect(item.designator)
+                        stage.current?.focus({ preventScroll: true })
+                        showContextMenu({
+                          target,
+                          x: event.clientX,
+                          y: event.clientY,
+                          focusReturn: stage.current ?? undefined,
+                        })
                       }}
                     >
+                      <title>
+                        {[item.designator, item.comment, item.footprint]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </title>
                       <circle cx={item.x} cy={item.y} r={r} />
                       {state !== 'normal' && (
                         <text x={item.x + r * 1.3} y={item.y - r * 1.3} fontSize={r * 2.4}>
@@ -433,7 +518,9 @@ function AltiumDrawing({
         </details>
       )}
       <div className="altium-footer">
-        滚轮缩放 · 拖动平移 · 0 适合窗口 · 只读预览，不执行电气规则或制造检查
+        滚轮缩放 · 拖动平移 · 0 适合窗口
+        {picking && !board ? ' · 点器件选中，右键发送到会话' : ''} ·
+        只读预览，不执行电气规则或制造检查
       </div>
     </div>
   )

@@ -55,6 +55,7 @@ import { browserApi, reportWorkbenchBounds } from './browser-api'
 import { dataSourceApi } from './data-source-api'
 import { companyAccountsApi } from './company-accounts-api'
 import { webSearchApi } from './web-search-api'
+import { computeSlotsApi } from './compute-slots-api'
 import { techDailyApi } from './techdaily-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
@@ -460,6 +461,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   companyAccounts: companyAccountsApi,
   webSearch: webSearchApi,
+  computeSlots: computeSlotsApi,
   techDaily: techDailyApi,
   workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,

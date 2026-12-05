@@ -9,6 +9,7 @@ import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
 import { ownerRuntimeIpc } from '../../shared/ipc/owner-runtime'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
+import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
@@ -364,6 +365,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: webSearchIpc,
     handlerFiles: ['src/main/web-search/web-search-ipc.ts'],
     preloadFiles: ['src/preload/web-search-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'ComputeSlots',
+    definitionFile: 'src/shared/ipc/compute-slots.ts',
+    definitionName: 'computeSlotsIpc',
+    definitions: computeSlotsIpc,
+    handlerFiles: ['src/main/compute-slots/compute-slots-ipc.ts'],
+    preloadFiles: ['src/preload/compute-slots-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'TechDaily',

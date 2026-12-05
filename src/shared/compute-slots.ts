@@ -1,0 +1,166 @@
+/**
+ * Host-neutral model for the compute-slot board (设置 → AI 与服务 → 算力位).
+ *
+ * Machine → runtime → account → quota window. Every source (local, CCLink, CodexHost, SSH) maps
+ * its own protocol into these types inside its adapter; nothing here may name a host protocol.
+ * Quotas are timestamped observations, never authorization or billing facts: a value that was not
+ * reported stays `null` and is shown as “未知”, never filled with 0 % or 100 %.
+ * See docs/design/compute-slots-board-2026-12-04/README.md §5–§6.
+ */
+export type ComputeSlotSource = 'local' | 'cclink' | 'codexhost' | 'ssh'
+
+export type ComputeSlotErrorCode =
+  | 'UNREACHABLE'
+  | 'TIMEOUT'
+  | 'NOT_READY'
+  | 'AUTH_FAILED'
+  | 'HOST_KEY_FAILED'
+  | 'TUNNEL_DISCONNECTED'
+  | 'INCOMPATIBLE'
+  | 'CLI_NOT_FOUND'
+  | 'CLI_NOT_LOGGED_IN'
+  | 'PROBE_PARSE_FAILED'
+  | 'PARTIAL_FAILURE'
+  | 'CANCELLED'
+  | 'UNKNOWN'
+
+export type ComputeSlotNodeStatus =
+  /** Registered but not probed since Studio started (startup never probes). */
+  | 'not-probed'
+  | 'online'
+  | 'probing'
+  | 'offline'
+  | 'unreachable'
+  | 'timeout'
+  | 'not-ready'
+  | 'auth-failed'
+  | 'host-key-failed'
+  | 'incompatible'
+  | 'degraded'
+
+export type ComputeSlotRuntimeStatus =
+  | 'ready'
+  | 'quota-unknown'
+  | 'cooldown'
+  | 'exhausted'
+  | 'not-logged-in'
+  | 'not-installed'
+  | 'incompatible'
+  | 'unavailable'
+  | 'node-offline'
+  | 'probe-failed'
+  /** The host reported an account for an agent it did not list; never shown as ready. */
+  | 'unknown'
+
+export type ComputeSlotPeriodType = 'five_hour' | 'weekly' | 'seven_day' | 'monthly' | 'unknown'
+
+export interface ComputeSlotQuotaWindow {
+  windowId: string
+  label: string
+  scope: string | null
+  periodType: ComputeSlotPeriodType
+  /** 0–100 used; null when not reported. */
+  usedPercent: number | null
+  /** ISO time; null when missing or a 1970 placeholder. */
+  resetsAt: string | null
+  observedAt: number | null
+}
+
+export interface ComputeSlotAccount {
+  accountId: string
+  authState: 'authenticated' | 'api-key' | 'unauthenticated' | 'unknown'
+  /** Already masked (e.g. `zh****@gmail.com`) or a neutral label; never a credential. */
+  displayLabel: string
+  plan: string | null
+  windows: ComputeSlotQuotaWindow[]
+  balance: { amount: number; currency: string; label?: string } | null
+  observedAt: number | null
+}
+
+export interface ComputeSlotRuntime {
+  runtimeId: string
+  name: string
+  status: ComputeSlotRuntimeStatus
+  version: string | null
+  /** Whether Studio itself can run this agent, or only the host/remote machine can. */
+  executionScope: 'studio-direct' | 'host-mediated'
+  isolationNote: string | null
+  accounts: ComputeSlotAccount[]
+  observedAt: number | null
+  errorCode: ComputeSlotErrorCode | null
+  detail: string | null
+}
+
+export interface ComputeSlotNodeCapabilities {
+  canRename: boolean
+  canRemove: boolean
+  canUpdateAuth: boolean
+  reportsAccounts: boolean
+  reportsQuotas: boolean
+}
+
+export interface ComputeSlotDiagnosticEntry {
+  step: string
+  errorCode: ComputeSlotErrorCode | null
+  detail: string | null
+}
+
+export interface ComputeSlotNode {
+  source: ComputeSlotSource
+  nodeId: string
+  name: string
+  online: boolean
+  status: ComputeSlotNodeStatus
+  /** Last time the node's content was successfully observed; kept across later failures. */
+  observedAt: number | null
+  /** Last time a probe attempt finished. */
+  probedAt: number | null
+  /** Masked address summary, never a token or password. */
+  endpointSummary: string
+  platform: string | null
+  sourceVersion: string | null
+  capabilities: ComputeSlotNodeCapabilities
+  runtimes: ComputeSlotRuntime[]
+  errorCode: ComputeSlotErrorCode | null
+  detail: string | null
+  diagnostics: ComputeSlotDiagnosticEntry[]
+}
+
+export interface ComputeSlotSourceStatus {
+  source: ComputeSlotSource
+  state: 'ready' | 'unconfigured' | 'not-logged-in' | 'transport-offline' | 'error'
+  nodeCount: number
+  detail?: string
+}
+
+export interface ComputeSlotBoard {
+  nodes: ComputeSlotNode[]
+  sources: ComputeSlotSourceStatus[]
+  /** Last completed full refresh, or null if never refreshed in this app session. */
+  refreshedAt: number | null
+}
+
+export type ComputeSlotResult<T> =
+  | { success: true; value: T }
+  | { success: false; error: { code: string; message: string } }
+
+export interface AddCodexHostNodeInput {
+  name: string
+  origin: string
+  token: string
+}
+
+/** Node status that means the node answered; partial failures still count as reachable. */
+export function isComputeSlotNodeOnline(status: ComputeSlotNodeStatus): boolean {
+  return status === 'online' || status === 'degraded'
+}
+
+/** Masks an e-mail local part: `zhangsan@gmail.com` → `zh****an@gmail.com`. */
+export function maskComputeSlotEmail(value: string): string {
+  const at = value.lastIndexOf('@')
+  if (at <= 0) return value
+  const local = value.slice(0, at)
+  const domain = value.slice(at)
+  if (local.length <= 4) return `${local[0]}****${local.length > 1 ? local.at(-1) : ''}${domain}`
+  return `${local.slice(0, 2)}****${local.slice(-2)}${domain}`
+}

@@ -250,3 +250,12 @@
 .altium-board-marker.selected text {
   fill: #87e8de;
 }
+/* Plain preview: parts stay quiet until hovered or picked. */
+.altium-board-markers.subtle .altium-board-marker.normal circle {
+  stroke: rgba(255, 255, 255, 0.22);
+  fill: transparent;
+}
+.altium-board-markers.subtle .altium-board-marker.normal:hover circle {
+  stroke: #fff;
+  fill: rgba(255, 255, 255, 0.25);
+}
