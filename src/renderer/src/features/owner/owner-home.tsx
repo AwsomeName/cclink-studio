@@ -91,12 +91,10 @@ function Compose({
   begin,
   intro,
   openSettings,
-  legacy,
 }: {
   begin: (id: string) => void
   intro: boolean
   openSettings: () => void
-  legacy: () => void
 }) {
   const [text, set] = useState('')
   const [saving, setSaving] = useState(false)
@@ -292,12 +290,6 @@ function Compose({
           </div>
         </div>
       )}
-      <p className="own-legacy-link">
-        已有现成材料？
-        <button className="own-link" onClick={legacy}>
-          从已有材料做摘录
-        </button>
-      </p>
     </div>
   )
 }
@@ -373,7 +365,6 @@ export function OwnerHome({
   view,
   setView,
   open,
-  legacy,
   embedded = false,
 }: {
   items: Affair[]
@@ -381,7 +372,6 @@ export function OwnerHome({
   view: HomeView
   setView: (v: HomeView) => void
   open: (id: string) => void
-  legacy: () => void
   /** In a workbench Tab, Studio's sidebar holds the affair list, so the home has no nav. */
   embedded?: boolean
 }) {
@@ -401,7 +391,6 @@ export function OwnerHome({
             begin={open}
             intro={!items.length}
             openSettings={() => setView({ kind: 'settings' })}
-            legacy={legacy}
           />
         ) : (
           <List

@@ -5,7 +5,7 @@
 // read-only folders; Bot 设置 sits at the foot of 交办. Isolated home and profile.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-panel-smoke.mjs [mode]
 // Modes:
-//   (none)            legacy 摘录: create → partially supply → restart → finish → export
+//   (none)            earlier 摘录 record: confirm → partially supply → restart → finish → export
 //   --agent           … then the same with execution session A and the affair's main chat
 //   --v2              compose → Bot 设置 → hand over at a chosen location → agreement →
 //                     diagnostics → grant → 等你处理 → save conflict
@@ -43,6 +43,12 @@ const botButton = () => page.locator('.app-topbar').getByRole('button', { name: 
 // The agreement in the middle and the conversation on the right both offer 确认约定，开始;
 // the smoke confirms on the agreement itself.
 const confirmAgreement = () => page.locator('.owner-host-tab [data-owner-confirm-doc]')
+/** Back to the affair's agreement, the fixed first tab in the middle. */
+const showAgreement = () =>
+  page
+    .locator('.owner-host-tab .own-tabs')
+    .getByRole('tab', { name: /^§ 约定/ })
+    .click()
 const officer = () => page.locator('.owner-host-agent aside[data-owner-officer]')
 const state = () =>
   page.evaluate(async () => (await window.cclinkStudio.ownerDirectories.list()).items[0])
@@ -113,16 +119,38 @@ async function handOver(goal) {
   await page.getByRole('button', { name: /^交给/ }).click()
   await page.locator('.owner-host-tab [data-owner-id]').waitFor({ timeout: 20000 })
 }
-/** The legacy 摘录 path, from the compose form's link. */
+/**
+ * 摘录 affairs can no longer be created (2026-12-05); records saved by earlier versions stay
+ * readable. Seeds one as an earlier version saved it, restarts, and confirms it from 交办.
+ */
 async function start(title, ai) {
-  const tree = await handoffs()
-  await tree.getByRole('button', { name: '交办一件新事' }).click()
-  await click('从已有材料做摘录')
-  await page.getByLabel('事务名称').fill(title)
-  await page.getByLabel('交办目标').fill('为同事整理两份芯片说明中的架构原文')
-  await page.getByPlaceholder('Ibex 流水线说明', { exact: false }).fill('处理器说明\n系统说明')
-  await click('创建交办草案')
+  const id = await page.evaluate((title) => {
+    const key = 'studio.owner.affairs.v1'
+    const id = crypto.randomUUID()
+    const items = JSON.parse(localStorage.getItem(key) ?? '[]')
+    const affair = {
+      id,
+      title,
+      goal: '为同事整理两份芯片说明中的架构原文',
+      sources: [
+        { name: '处理器说明', text: '' },
+        { name: '系统说明', text: '' },
+      ],
+      confirmed: false,
+      attempt: null,
+      run: null,
+      issue: '',
+      result: null,
+      method: null,
+      updated: Date.now(),
+    }
+    localStorage.setItem(key, JSON.stringify([affair, ...items]))
+    return id
+  }, title)
+  await relaunch()
+  await openAffair(id)
   await click(ai ? '确认交办 · 由 A 选摘' : '仅在本机汇编摘录')
+  return id
 }
 const a = '处理器采用两级流水线。',
   b = '系统芯片集成存储器和外设。'
@@ -261,6 +289,8 @@ try {
         '| 验收:',
         d.verdict ? (d.verdict.met ? '满足' : '未满足 ' + d.verdict.note.slice(0, 40)) : '-',
       )
+    // The delivery opens the report; the sessions card is on the agreement.
+    await showAgreement()
     await page.locator('[data-owner-sessions]').scrollIntoViewIfNeeded()
     await snap('v2-13-sessions')
     const schedule = await readFile(join(a.directory.path, '调度.md'), 'utf8')
@@ -579,6 +609,7 @@ try {
       .getByText(/尚未派工/)
       .first()
       .waitFor()
+    await showAgreement()
     await confirm.waitFor()
     assert.equal((await state()).research.docs.length, 0)
     await snap('adaptive-01-plan')
@@ -615,6 +646,8 @@ try {
     await page.waitForFunction(() => !!document.querySelector('[data-owner-worker-run]'), null, {
       timeout: 150000,
     })
+    // Confirming happened on the agreement; the dispatch shows in the 调度.md tab still open.
+    await page.locator('.owner-host-tab .own-tabs').getByRole('tab', { name: '调度.md' }).click()
     await schedulePreview
       .getByText(/新开执行会话|委派会话/)
       .first()
@@ -730,7 +763,10 @@ try {
     assert.ok(raw.some((content) => content.includes('rtl/') && content.includes('always_ff')))
     for (const link of report.matchAll(/\[本地证据\]\(\.\.\/(.*?)\)/g))
       assert.ok(await readFile(join(folder, decodeURI(link[1].split('#')[0])), 'utf8'))
-    await click('打开交付物')
+    // The delivery is announced in the conversation with a button that opens the report.
+    const openReport = () =>
+      officer().getByRole('button', { name: '📄 打开 ' + done.directory.reportFile, exact: true })
+    await openReport().click()
     await page.getByRole('heading', { name: done.directory.reportFile, exact: true }).waitFor()
     const refs = [...report.matchAll(/\[本地证据\]\(\.\.\/(.*?)(?:#L(\d+))?\)/g)]
     const isRtl = (link) => link[2] && /\.sv\.md$/.test(decodeURI(link[1]))
@@ -762,7 +798,7 @@ try {
     await click('关闭 ' + done.directory.reportFile.split('/').pop())
     await click('关闭 ' + sourceFile.split('/').pop())
     await page.locator('[data-owner-phase]').waitFor()
-    await page.locator('[data-owner-delivery]').waitFor()
+    await openReport().waitFor()
     await snap('06-delivered-board')
 
     // Read-only source directory for this affair only: pick, browse, preview, persist, revoke.
@@ -799,7 +835,7 @@ try {
     await snap('adaptive-03-delivery')
     await relaunch()
     const restoredSide = (await openAffair(id)).locator('.own-side')
-    await page.locator('[data-owner-delivery]').waitFor()
+    await openReport().waitFor()
     assert.equal((await state()).research.report.items.length, count)
     await restoredSide.getByRole('button', { name: /^[▸▾] ibex-notes$/ }).waitFor()
     await page.getByRole('button', { name: /撤销本事务对「ibex-notes」/ }).click()
@@ -812,14 +848,14 @@ try {
       'PASS single Studio window → goal → evidence review → same A follows up → sourced delivery → restored',
     )
   } else {
-    await start('芯片调研 · 入门资料', false)
+    // No compose form offers 从已有材料做摘录 any more.
+    const tree = await handoffs()
+    await tree.getByRole('button', { name: '交办一件新事' }).click()
+    await page.getByRole('heading', { name: '交给 Bot 一件事' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: '从已有材料做摘录' }).count(), 0)
+    const id = await start('芯片调研 · 入门资料', false)
     await page.getByRole('textbox', { name: '处理器说明', exact: true }).fill(a)
     await click('保存材料并继续')
-    // 摘录 affairs are kept by the renderer, not in the affair folders: take the id from 交办.
-    const tree = await handoffs()
-    for (const g of await tree.locator('.own-tree-archive-toggle[aria-expanded="false"]').all())
-      await g.click()
-    const id = await tree.locator('[data-owner-row]').first().getAttribute('data-owner-row')
     // The affair's Tab says what is missing; 交办 says it waits for material.
     await page.locator('.own-call').getByText('缺：系统说明').waitFor()
     assert.match(await (await rowOf(id)).innerText(), /等我提供资料/)
@@ -841,7 +877,9 @@ try {
     await page.getByText('已保存：' + dest, { exact: true }).waitFor()
     assert.match(await readFile(dest, 'utf8'), /两级流水线/)
 
-    console.log('PASS create → confirm → partially supply → restart → finish → export Markdown')
+    console.log(
+      'PASS earlier 摘录 record → confirm → partially supply → restart → finish → export Markdown',
+    )
     if (process.argv.includes('--agent')) {
       await start('芯片资料 · Agent 摘录', true)
       await page.getByRole('textbox', { name: '处理器说明', exact: true }).fill(a)

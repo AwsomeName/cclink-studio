@@ -184,9 +184,6 @@
   max-height: 220px;
   overflow: auto;
 }
-.own-legacy {
-  overflow: auto;
-}
 .own-decision {
   padding: 10px 14px;
   margin: 8px 0;
@@ -508,11 +505,6 @@
   color: #7cbcf2;
   font-size: 12px;
   margin-right: 8px;
-}
-.own-legacy-link {
-  margin-top: 26px;
-  font-size: 12px;
-  opacity: 0.7;
 }
 .own-home-list,
 .own-settings {

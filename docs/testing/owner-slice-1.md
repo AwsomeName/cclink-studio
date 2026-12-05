@@ -54,4 +54,4 @@ node scripts/owner-runtime-research-smoke.mjs
   - 约定里的“来自记忆”：目前是 Owner 按提示在文字里注明（来自记忆 M-编号），没有单独的界面标签；记录里的“本轮参考的记忆”是可靠依据。
   - 记忆的主题细节目录 `记忆/` 和只读检索工具 `owner_memory_search`（ADR 0040 §2、§4）没有做；本版是按预算全量挑选后注入。
   - 顶栏“Owner · n 等你”的数字不含待确认的记忆；左侧树和看板里含。
-- `scripts/owner-panel-smoke.mjs` 原先针对 12 月 1 日之前的整页 Owner 布局。2026-12-05 已按 ADR 0042 的结构改写：从项目左栏“交办”进入，事务在中间标签页打开，对话在右栏。默认模式（旧版摘录）、`--agent`、`--v2`、`--interruption` 已在真实窗口跑通；`--chat`、`--sessions`、`--worker-recovery`、`--research` 只改了导航，需要真模型长时间运行，尚未重跑。
+- `scripts/owner-panel-smoke.mjs` 原先针对 12 月 1 日之前的整页 Owner 布局。2026-12-05 已按 ADR 0042 的结构改写：从项目左栏“交办”进入，事务在中间标签页打开，对话在右栏。八种模式均已在真实窗口跑通（默认、`--agent`、`--v2`、`--interruption`、`--chat`、`--sessions`、`--worker-recovery`、`--research`）。旧摘录已不能新建，默认模式改为写入一条早期版本保存的摘录记录再验收。`--research` 依赖真模型对来源是否充分的判断，偶尔会停在“待你决定”而不交付，此时重跑即可，不算回归。

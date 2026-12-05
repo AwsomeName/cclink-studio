@@ -347,14 +347,9 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
   const affairId = tab.ownerAffair?.affairId
   const items = useOwners((s) => s.items),
     loaded = useOwners((s) => s.loaded),
-    error = useOwners((s) => s.error),
-    save = useOwners((s) => s.save)
+    error = useOwners((s) => s.error)
   const a = affairId ? items.find((x) => x.id === affairId) : undefined
   const [view, setView] = useState<HomeView>(() => homeView(tab.ownerAffair?.home))
-  const [create, setCreate] = useState(false),
-    [title, setTitle] = useState(''),
-    [goal, setGoal] = useState(''),
-    [names, setNames] = useState('')
   useEffect(() => setView(homeView(tab.ownerAffair?.home)), [tab.ownerAffair?.home])
   // Like 短工作: whenever an affair's Tab is shown (also after a restart, and once its Owner
   // conversation is restored), the Agent panel follows it. A panel you closed stays closed.
@@ -398,97 +393,6 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
             {loaded ? '这件事务已不在 Owner 事务目录里。' : '读取中…'}
           </p>
         )
-      ) : create ? (
-        <div className="own-legacy">
-          <article className="own-index">
-            <small>OWNER　 /　 资料摘录</small>
-            <h1>新建事务</h1>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const sourceNames = names
-                  .split('\n')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-                if (
-                  !sourceNames.length ||
-                  sourceNames.length > 6 ||
-                  new Set(sourceNames).size !== sourceNames.length ||
-                  sourceNames.some((n) => n.length > 120)
-                ) {
-                  const field = e.currentTarget.elements.namedItem('sources') as HTMLTextAreaElement
-                  field.setCustomValidity('请填写 1 到 6 个不同的材料名，每个不超过 120 字。')
-                  field.reportValidity()
-                  return
-                }
-                const id = crypto.randomUUID()
-                if (
-                  save({
-                    id,
-                    title: title.trim(),
-                    goal: goal.trim(),
-                    sources: sourceNames.map((name) => ({ name, text: '' })),
-                    confirmed: false,
-                    attempt: null,
-                    run: null,
-                    issue: '',
-                    result: null,
-                    method: null,
-                    updated: Date.now(),
-                  })
-                ) {
-                  setSel(id)
-                  setCreate(false)
-                  setTitle('')
-                  setGoal('')
-                  setNames('')
-                }
-              }}
-            >
-              <label>
-                事务名称
-                <input
-                  required
-                  maxLength={120}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="例如：开源芯片资料摘录"
-                />
-              </label>
-              <label>
-                交办目标
-                <textarea
-                  required
-                  maxLength={1500}
-                  value={goal}
-                  onChange={(e) => setGoal(e.target.value)}
-                  placeholder="这份简报给谁看，需要摘出什么？"
-                />
-              </label>
-              <label>
-                所需材料 · 每行一份，最多六份，名称不能重复
-                <textarea
-                  required
-                  name="sources"
-                  onInput={(e) => e.currentTarget.setCustomValidity('')}
-                  maxLength={726}
-                  value={names}
-                  onChange={(e) => setNames(e.target.value)}
-                  placeholder={'Ibex 流水线说明\nEarl Grey 系统框图说明'}
-                />
-              </label>
-              <button
-                className="own-primary"
-                disabled={!title.trim() || !goal.trim() || !names.trim()}
-              >
-                创建交办草案
-              </button>
-              <button type="button" onClick={() => setCreate(false)}>
-                返回列表
-              </button>
-            </form>
-          </article>
-        </div>
       ) : (
         <OwnerHome
           items={items}
@@ -496,7 +400,6 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
           view={view}
           setView={setView}
           open={setSel}
-          legacy={() => setCreate(true)}
           embedded
         />
       )}
