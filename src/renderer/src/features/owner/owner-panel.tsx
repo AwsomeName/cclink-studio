@@ -13,6 +13,7 @@ import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import type { Tab } from '../../types'
 import {
+  finishNewAffair,
   openOwnerAffair,
   openOwnerHome,
   showOwnerConversation,
@@ -349,8 +350,16 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     loaded = useOwners((s) => s.loaded),
     error = useOwners((s) => s.error)
   const a = affairId ? items.find((x) => x.id === affairId) : undefined
-  const [view, setView] = useState<HomeView>(() => homeView(tab.ownerAffair?.home))
-  useEffect(() => setView(homeView(tab.ownerAffair?.home)), [tab.ownerAffair?.home])
+  const home = tab.ownerAffair?.home
+  const [view, setView] = useState<HomeView>(() => homeView(home))
+  useEffect(() => setView(homeView(home)), [home])
+  // 新建事务, 我的事务 and Bot 设置 are separate Tabs: moving to another one opens its Tab, so a
+  // draft in this one is kept and the Tab's title always says what it shows.
+  const go = (next: HomeView) => {
+    const target = next.kind === 'list' ? 'list' : next.kind
+    if (target === (home ?? 'list')) setView(next)
+    else openOwnerHome(target)
+  }
   // Like 短工作: whenever an affair's Tab is shown (also after a restart, and once its Owner
   // conversation is restored), the Agent panel follows it. A panel you closed stays closed.
   const mainExists = useAgentStore((s) =>
@@ -398,8 +407,9 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
           items={items}
           active={active}
           view={view}
-          setView={setView}
+          setView={go}
           open={setSel}
+          begin={(id) => finishNewAffair(tab.id, id)}
           embedded
         />
       )}

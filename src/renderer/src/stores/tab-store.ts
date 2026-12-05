@@ -340,6 +340,11 @@ interface TabState {
   updateTabScheduledTask: (id: string, scheduledTask: NonNullable<Tab['scheduledTask']>) => void
   /** 新事务草稿和持久事务共用同一 Tab；创建成功后原地绑定事务。 */
   updateTabWebAffair: (id: string, webAffair: NonNullable<Tab['webAffair']>) => void
+  /**
+   * 新建事务 Tab 提交成功后原地转成这件事务的 Tab（位置不变）。该事务已有 Tab 时关闭表单并切过去。
+   * 表单 Tab 已不在（提交期间被关闭）时返回 false，由调用方另开。
+   */
+  promoteOwnerDraftTab: (id: string, affairId: string, title: string) => boolean
   /** 新建文章发布页保存后原地绑定唯一持久事务。 */
   updateTabArticlePublishing: (
     id: string,
@@ -366,6 +371,13 @@ interface TabState {
     value: unknown,
     options?: { preserveTabIds?: string[]; workspaceRef?: WorkspaceRef },
   ) => void
+}
+
+/** Identity of an Owner workbench Tab: an affair, a Bot board, or one of the home views. */
+function ownerTabKey(ref: Tab['ownerAffair']): string {
+  if (ref?.affairId) return 'affair:' + ref.affairId
+  if (ref?.ownerId) return 'owner:' + ref.ownerId
+  return 'home:' + (ref?.home ?? 'list')
 }
 
 export const useTabStore = create<TabState>((set, get) => ({
@@ -482,16 +494,12 @@ export const useTabStore = create<TabState>((set, get) => ({
               activeTabId: existing.id,
             }
         }
-        // One Tab per Owner affair, one per Owner board, and one Owner home Tab whose view follows
-        // the latest request.
+        // One Tab per Owner affair, one per Owner board, and one per Owner home view: 新建事务,
+        // 我的事务 and Bot 设置 are separate Tabs, so opening one never replaces a draft in another.
         if (type === 'owner') {
-          const affairId = ownerAffair?.affairId
-          const ownerId = ownerAffair?.ownerId
+          const key = ownerTabKey(ownerAffair)
           const existing = state.tabs.find(
-            (tab) =>
-              tab.type === 'owner' &&
-              tab.ownerAffair?.affairId === affairId &&
-              tab.ownerAffair?.ownerId === ownerId,
+            (tab) => tab.type === 'owner' && ownerTabKey(tab.ownerAffair) === key,
           )
           if (existing)
             return {
@@ -947,6 +955,27 @@ export const useTabStore = create<TabState>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, webAffair } : tab)),
     })),
+
+  promoteOwnerDraftTab: (id, affairId, title) => {
+    const state = get()
+    const draft = state.tabs.find((tab) => tab.id === id)
+    if (draft?.type !== 'owner' || draft.ownerAffair?.home !== 'new') return false
+    const existing = state.tabs.find(
+      (tab) => tab.id !== id && tab.type === 'owner' && tab.ownerAffair?.affairId === affairId,
+    )
+    if (existing) {
+      set({ tabs: state.tabs.filter((tab) => tab.id !== id), activeTabId: existing.id })
+      return true
+    }
+    set({
+      // Replaced whole: a leftover home: 'new' would bring the form back after a restart.
+      tabs: state.tabs.map((tab) =>
+        tab.id === id ? { ...tab, title, ownerAffair: { affairId }, dirty: false } : tab,
+      ),
+      activeTabId: id,
+    })
+    return true
+  },
 
   updateTabArticlePublishing: (id, articlePublishing) =>
     set((state) => ({

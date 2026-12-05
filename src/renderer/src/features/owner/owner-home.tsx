@@ -365,6 +365,7 @@ export function OwnerHome({
   view,
   setView,
   open,
+  begin = open,
   embedded = false,
 }: {
   items: Affair[]
@@ -372,6 +373,8 @@ export function OwnerHome({
   view: HomeView
   setView: (v: HomeView) => void
   open: (id: string) => void
+  /** Called with the affair just created from the new-affair form; defaults to open. */
+  begin?: (id: string) => void
   /** In a workbench Tab, Studio's sidebar holds the affair list, so the home has no nav. */
   embedded?: boolean
 }) {
@@ -388,7 +391,7 @@ export function OwnerHome({
           <OwnerSettings />
         ) : shown.kind === 'new' ? (
           <Compose
-            begin={open}
+            begin={begin}
             intro={!items.length}
             openSettings={() => setView({ kind: 'settings' })}
           />

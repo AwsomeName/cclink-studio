@@ -63,6 +63,21 @@ export function openOwnerAffair(affairId: string): void {
 }
 
 /**
+ * After 新建事务 is submitted, its Tab becomes the new affair's Tab in place, and the affair's Owner
+ * conversation is shown — also when the Agent panel was hidden. If the form's Tab was closed while
+ * saving, the affair opens in a Tab of its own.
+ */
+export function finishNewAffair(draftTabId: string, affairId: string): void {
+  const a = useOwners.getState().items.find((item) => item.id === affairId)
+  const title = a ? affairTitle(a) : '交办'
+  if (!useTabStore.getState().promoteOwnerDraftTab(draftTabId, affairId, title)) {
+    openOwnerAffair(affairId)
+    return
+  }
+  showOwnerConversation(affairId, 'main')
+}
+
+/**
  * Puts one of the affair's conversations in the Agent panel. The Owner conversation is created by
  * Owner on first use with the Agent it selects, so until then the panel shows the affair's chat
  * without switching conversations.
