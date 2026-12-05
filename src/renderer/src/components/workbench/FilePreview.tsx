@@ -124,7 +124,14 @@ export function FilePreview({
   const { result } = state
 
   if (result.kind === 'altium-drawing' || result.kind === 'altium-project') {
-    return <AltiumPreview key={filePath} result={result} onOpenExternal={openExternal} />
+    return (
+      <AltiumPreview
+        key={filePath}
+        result={result}
+        onOpenExternal={openExternal}
+        menu={{ tabId, workspaceKey }}
+      />
+    )
   }
 
   if (result.kind === 'spreadsheet-preview') {
