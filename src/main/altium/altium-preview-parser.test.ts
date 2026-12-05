@@ -31,6 +31,36 @@ describe('local read-only Altium conversion', () => {
     expect(svg).toContain('&lt;script&gt;')
   })
 
+  it('outlines schematic symbols in the same coordinates as the sheet image', () => {
+    const withPart =
+      schematic +
+      '\n|RECORD=1|LIBREFERENCE=LM358|CURRENTPARTID=1|LOCATION.X=300|LOCATION.Y=400' +
+      '\n|RECORD=14|OWNERINDEX=3|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=400|CORNER.X=340|CORNER.Y=450' +
+      '\n|RECORD=14|OWNERINDEX=3|OWNERPARTID=2|LOCATION.X=900|LOCATION.Y=900|CORNER.X=950|CORNER.Y=950' +
+      '\n|RECORD=34|OWNERINDEX=3|OWNERPARTID=-1|NAME=Designator|TEXT=U1|LOCATION.X=300|LOCATION.Y=460' +
+      '\n|RECORD=41|OWNERINDEX=3|OWNERPARTID=-1|NAME=Comment|TEXT=LM358|LOCATION.X=10|LOCATION.Y=10'
+    const result = parseAltiumPreview({
+      bytes: serializeAltiumSchDocToBinary(withPart),
+      fileName: 'amp.SchDoc',
+      path: '/workspace/amp.SchDoc',
+    })
+    if (result.kind !== 'altium-drawing') throw new Error('expected drawing')
+    const svg = Buffer.from(result.content, 'base64').toString()
+    const paper = svg.match(
+      /altium-sheet-paper"><rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/,
+    )!
+    const [x, y, height] = paper.slice(1).map(Number)
+    // Only the current part's graphics outline the symbol; the far-away comment does not.
+    expect(result.board?.components).toEqual([
+      expect.objectContaining({
+        designator: 'U1',
+        comment: 'LM358',
+        side: 'unknown',
+        box: { x: x + 297, y: y + height - 453, width: 46, height: 56 },
+      }),
+    ])
+  })
+
   it('places PCB components in the same coordinates as the board image', () => {
     const withComponent =
       pcb +
