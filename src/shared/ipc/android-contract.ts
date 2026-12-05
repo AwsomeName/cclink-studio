@@ -58,6 +58,7 @@ export const scrcpyTouchSchema = z
 export const androidIpcContracts = {
   reconnect: bindLegacyNoArgs(androidIpc.reconnect),
   listPhysicalDevices: bindLegacyNoArgs(androidIpc.listPhysicalDevices),
+  getDiagnostics: bindLegacyNoArgs(androidIpc.getDiagnostics),
   connectPhysical: bindAsyncParser(androidIpc.connectPhysical, (args) =>
     ipcArgs(androidDeviceIdSchema.parse(args[0])),
   ),

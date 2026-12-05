@@ -157,6 +157,17 @@ export function registerAndroidIpc(
     },
   )
 
+  /** 框架诊断：adb 链路 + 当前活跃设备，不执行任何设备操作 */
+  registerTrustedIpcContract(
+    androidIpcContracts.getDiagnostics,
+    trustedRendererGuard,
+    async () => ({
+      ...(await adbBridge.getDiagnostics()),
+      activeSerial: activeDeviceManager.getSerial(),
+      activeSource: activeDeviceManager.getSource(),
+    }),
+  )
+
   /**
    * 连接物理真机。
    * 连接后 activeDeviceManager 切到 physical，AgentDeviceManager / scrcpy 联动。

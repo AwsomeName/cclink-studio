@@ -401,13 +401,13 @@ function AltiumDrawing({
         onPointerUp={(event) => {
           const origin = drag.current
           drag.current = null
-          // A click picks the part under it; dragging from a part still pans the drawing.
-          if (
-            origin?.pick &&
-            picking &&
-            Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4
-          )
-            picking.onSelect(origin.pick)
+          // A click picks the part under it, a click on blank paper clears the pick; dragging
+          // (from a part or not) only pans the drawing.
+          if (!origin || !picking) return
+          if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= 4) return
+          if (origin.pick) picking.onSelect(origin.pick)
+          // 板子检查 owns its selection; only a plain preview tab clears its own.
+          else if (!board) setPicked(null)
         }}
         onPointerCancel={() => {
           drag.current = null
