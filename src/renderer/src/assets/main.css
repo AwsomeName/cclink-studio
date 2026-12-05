@@ -12340,6 +12340,7 @@ button.file-tree-item {
   flex: 1;
   padding: 24px 32px;
   overflow-y: auto;
+  container: settings-content / inline-size;
 }
 
 .settings-section h2 {

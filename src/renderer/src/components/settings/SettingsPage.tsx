@@ -734,7 +734,7 @@ export function SettingsPage({
         )}
       </aside>
 
-      <main className="settings-content">
+      <main className="settings-content" data-section={activeSection}>
         {![
           'diagnostics',
           'components',

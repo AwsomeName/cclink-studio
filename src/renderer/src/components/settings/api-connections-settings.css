@@ -13,6 +13,22 @@
 .settings-page .settings-content {
   min-width: 0;
 }
+/* One centred reading column for every settings section. Forms stay at a
+   readable width; data-heavy sections get a wider column. Sections must not
+   set their own max-width, and responsive rules query this container rather
+   than the window, because the nav and Agent panel take an unknown share. */
+.settings-page .settings-content > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--settings-column-width, 960px);
+  margin-inline: auto;
+}
+.settings-page .settings-content[data-section='model-usage'],
+.settings-page .settings-content[data-section='compute-slots'],
+.settings-page .settings-content[data-section='diagnostics'],
+.settings-page .settings-content[data-section='components'] {
+  --settings-column-width: 1280px;
+}
 .settings-page .settings-nav-item {
   border: 0;
   background: transparent;
@@ -53,7 +69,6 @@
   color: var(--text-secondary);
 }
 .api-connections {
-  max-width: 980px;
   width: 100%;
   font-size: 13px;
   color: var(--text-primary);
@@ -330,9 +345,6 @@
 .connections-storage-note svg {
   flex-shrink: 0;
 }
-.settings-content:has(.api-connections) {
-  container-type: inline-size;
-}
 @container (max-width: 560px) {
   .connections-layout {
     display: block;
@@ -491,7 +503,7 @@
 .web-search-facts dd {
   margin: 0;
 }
-@media (max-width: 760px) {
+@container settings-content (max-width: 520px) {
   .deepseek-model-choice,
   .web-search-row,
   .web-search-facts {
@@ -532,7 +544,7 @@
 .web-search-access-grid small {
   color: var(--text-secondary);
 }
-@media (max-width: 900px) {
+@container settings-content (max-width: 640px) {
   .web-search-access-grid {
     grid-template-columns: minmax(0, 1fr);
   }

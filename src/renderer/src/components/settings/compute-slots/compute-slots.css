@@ -4,7 +4,6 @@
   --cs-bad: #d0524a;
   --cs-info: #4387f5;
   --cs-muted: var(--text-secondary);
-  max-width: 1120px;
   min-width: 0;
   color: var(--text-primary);
   font-size: 13px;
