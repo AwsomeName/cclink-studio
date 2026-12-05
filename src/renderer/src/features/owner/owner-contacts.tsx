@@ -21,16 +21,11 @@ import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profile
 import { OwnerAvatar } from './owner-people'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { PAUSED_BY_USER } from './owner-affair-actions'
-import { homeGroups } from './affair-home'
-import { recheckHomes, useHomeLocations } from './home-locations'
-import { HomeSelect } from './affair-home-bar'
-import { affairBadge } from './owner-affair-card'
-import { openAffair } from './owner-quick-actions'
 import './owner.css'
 
 // The Bot list (ADR 0042; docs/design/owner-topbar-nav-2026-12-05): the top bar's「Bot」shows it in
-// the left column. 我的 Bot lists the Bots; 全部交办 is a summary of every affair by home. Each
-// affair still lives in one project's 交办, and temporary conversations in the list on the right.
+// the left column, and the right panel's Bot channel shows the same 我的 Bot. Affairs live in each
+// project's 交办, whose「全部」lists every affair by home; temporary conversations are on the right.
 
 /** Red: an affair blocked on the user. Gray: news to read when free (a memory to confirm). */
 export function employeeSignals(
@@ -71,30 +66,13 @@ async function createAndOpen(setError: (e: string) => void): Promise<void> {
 }
 
 export function BotListPanel() {
-  // 我的 Bot / 全部交办 (ADR 0042 §3): a passing view, not saved with the project's layout.
-  const [view, setView] = useState<'bots' | 'affairs'>('bots')
+  // 全部交办 moved to the project's 交办 (本项目 | 全部); the Bot list is only the Bots.
   return (
     <div className="owner-dialog own-contacts own-bot-list" aria-label="Bot 列表">
       <div className="own-bot-list-head">
         <b>Bot</b>
       </div>
-      <div className="own-bot-list-tabs" role="group" aria-label="Bot 列表视图">
-        <button type="button" aria-pressed={view === 'bots'} onClick={() => setView('bots')}>
-          我的 Bot
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === 'affairs'}
-          data-all-affairs
-          onClick={() => {
-            setView('affairs')
-            recheckHomes()
-          }}
-        >
-          全部交办
-        </button>
-      </div>
-      {view === 'affairs' ? <AllAffairs /> : <MyBots />}
+      <MyBots />
       <div className="own-tree-foot">
         <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
@@ -223,62 +201,6 @@ function MyBots() {
         )}
       </div>
     </>
-  )
-}
-
-/**
- * 全部交办 (ADR 0042 §3): every affair once, grouped by its home, including closed projects,
- * projects that cannot be found, and old affairs (My Space). A summary, not a second home.
- */
-function AllAffairs() {
-  const [error, setError] = useState('')
-  const active = useSyncExternalStore(subscribeWork, activeWork)
-  const affairs = useOwners((s) => s.items)
-  const profiles = useOwnerProfiles((s) => s.items)
-  const groups = homeGroups(affairs, useHomeLocations())
-  if (!affairs.length) return <small className="own-side-note">还没有交办。</small>
-  return (
-    <div className="own-contact-list own-all-affairs" role="list" aria-label="全部交办">
-      {error && (
-        <small className="own-side-note" role="alert">
-          {error}
-        </small>
-      )}
-      {groups.map((g) => (
-        <div key={g.key} role="listitem" data-home-group={g.key}>
-          <div className={'own-home-group-head' + (g.missing ? ' missing' : '')}>
-            <span>{g.title}</span>
-            <small>{g.items.length}</small>
-          </div>
-          {g.items.map((a) => {
-            const owner = profiles.find((p) => p.id === a.ownerId)
-            const badge = affairBadge(a, active.has(a.id), owner)
-            const row = (
-              <button
-                key={a.id}
-                type="button"
-                className="own-home-row"
-                data-all-affair={a.id}
-                onClick={openAffair(a)}
-                title={affairTitle(a)}
-              >
-                <span>{affairTitle(a)}</span>
-                <small className={'own-badge ' + badge.tone}>{badge.text}</small>
-              </button>
-            )
-            // A project that cannot be found: 改归属 right on the row (ADR 0042 §2.7).
-            return g.missing ? (
-              <div key={a.id} className="own-home-row-lost" data-home-lost={a.id}>
-                {row}
-                <HomeSelect a={a} onError={setError} compact />
-              </div>
-            ) : (
-              row
-            )
-          })}
-        </div>
-      ))}
-    </div>
   )
 }
 

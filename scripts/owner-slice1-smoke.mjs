@@ -298,12 +298,12 @@ try {
     '7b 看板是一件事一张卡（状态、涉及、产出）；“暂停他/恢复他”管住他手上的事；点卡片进专属对话，“← 回主聊天”回到员工主聊天；状态栏有红点/灰点计数',
   )
 
-  // 7e. 全部交办 in the Bot list: every affair once, grouped by home. A project deleted from disk
-  // shows as 原项目找不到了 (checked by the main process); its detail moves it to another home.
+  // 7e. 交办 · 全部 in the project's 交办: every affair once, grouped by home. A project deleted
+  // from disk shows as 原项目找不到了 (checked by the main process); its detail moves it elsewhere.
   const showAll = async () => {
-    await openPanel(page, 'Bot')
-    await contacts.locator('[data-all-affairs]').click()
-    const all = page.locator('.own-all-affairs')
+    await openPanel(page, '交办')
+    await tree.locator('[data-all-affairs]').click()
+    const all = tree.locator('.own-all-affairs')
     await all.waitFor()
     return all
   }
@@ -344,10 +344,14 @@ try {
     .locator(`[data-all-affair="${doomedId}"]`)
     .waitFor()
   await openPanel(page, '交办')
+  await tree.getByRole('button', { name: '本项目', exact: true }).click()
   await tree.getByRole('button', { name: '刷新交办' }).click()
   await tree.locator(`[data-owner-row="${doomedId}"]`).waitFor()
+  // The Bot list is only the Bots now: no 全部交办 there.
+  await openPanel(page, 'Bot')
+  assert(!(await contacts.locator('[data-all-affairs]').count()), 'Bot 列表里还有全部交办')
   step(
-    '7e Bot 列表“全部交办”按归属分组；删掉的项目显示“原项目找不到了”，详情里改归属到我的空间后出现在我的空间的交办里',
+    '7e 项目「交办」切到“全部”按归属分组；删掉的项目显示“原项目找不到了”，详情里改归属到我的空间后出现在我的空间的交办里；Bot 列表里不再有全部交办',
   )
 
   // 8. Memory: a rule the Owner proposes waits for you; confirmed, it is injected and in 记忆.md.

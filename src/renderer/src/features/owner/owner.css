@@ -2354,12 +2354,13 @@
 .own-home-bar.missing {
   background: rgba(204, 167, 0, 0.12);
 }
-.own-bot-list-tabs {
+.own-scope-tabs {
   display: flex;
+  flex: 1;
   gap: 4px;
-  padding: 4px 10px 2px;
+  min-width: 0;
 }
-.own-bot-list-tabs button {
+.owner-dialog .own-tree-group-head .own-scope-tabs button {
   flex: 1;
   padding: 3px 0;
   font-size: 12px;
@@ -2369,7 +2370,7 @@
   color: var(--text-secondary);
   cursor: pointer;
 }
-.own-bot-list-tabs button[aria-pressed='true'] {
+.owner-dialog .own-tree-group-head .own-scope-tabs button[aria-pressed='true'] {
   background: var(--bg-active, rgba(255, 255, 255, 0.08));
   color: var(--text-primary);
 }
