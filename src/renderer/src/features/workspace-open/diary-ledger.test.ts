@@ -193,20 +193,42 @@ describe('chart values', () => {
 describe('health charts', () => {
   it('reads going to sleep, waking and getting up', () => {
     expect(parseSleep('12点睡的，7点醒的，又迷糊到8:10左右才起。')).toEqual({
-      bed: 0,
-      wake: 7,
-      up: 8 + 10 / 60,
+      spans: [{ from: 0, to: 7, up: 8 + 10 / 60, fuzzy: false }],
+      marks: [],
       hours: 7,
     })
-    expect(parseSleep('11点半睡，7点起')).toEqual({ bed: 23.5, wake: 7, up: null, hours: 7.5 })
-    expect(parseSleep('23:40 上床，凌晨1点才睡着，6:30 醒')).toMatchObject({
-      bed: 23 + 40 / 60,
-      wake: 6.5,
-    })
-    expect(parseSleep('十一点睡，六点半醒')).toMatchObject({ bed: 23, wake: 6.5, hours: 7.5 })
+    expect(parseSleep('11点半睡，7点起')?.spans).toEqual([
+      { from: 23.5, to: 31, up: null, fuzzy: false },
+    ])
+    expect(parseSleep('23:40 上床，凌晨1点才睡着，6:30 醒')?.spans).toMatchObject([
+      { from: 23 + 40 / 60, to: 30.5 },
+    ])
+    expect(parseSleep('十一点睡，六点半醒')).toMatchObject({ hours: 7.5 })
+    expect(parseSleep('睡到7点')).toMatchObject({ marks: [{ at: 7, kind: 'wake' }] })
     expect(parseSleep('睡得不错')).toBeNull()
-    expect(parseSleep('7点睡')).toBeNull()
-    expect(parseSleep('1点睡，2点醒')).toBeNull()
+  })
+
+  it('reads daytime sleep and keeps vague times', () => {
+    const day = parseSleep(
+      '7:00 左右醒来。上午 10:50 左右入睡，11:30 起床，补觉约 40 分钟。傍晚打算再睡一会儿，实际入睡时间和夜间睡眠未记。',
+    )
+    expect(day?.marks).toEqual([{ at: 7, kind: 'wake', fuzzy: true }])
+    expect(day?.spans).toEqual([{ from: 10 + 50 / 60, to: 11.5, up: null, fuzzy: true }])
+    expect(parseSleep('1点睡，8点醒，下午2点午睡到3点')?.spans).toEqual([
+      { from: 1, to: 8, up: null, fuzzy: false },
+      { from: 14, to: 15, up: null, fuzzy: false },
+    ])
+    expect(parseSleep('12点睡，7点起，午睡半小时')?.spans[1]).toEqual({
+      from: 13,
+      to: 13.5,
+      up: null,
+      fuzzy: true,
+    })
+    expect(parseSleep('7点睡')).toEqual({
+      spans: [],
+      marks: [{ at: 19, kind: 'bed', fuzzy: false }],
+      hours: 0,
+    })
   })
 
   it('places exercise by clock time, time of day, or nowhere', () => {
