@@ -439,11 +439,25 @@ export function checkReport(r: Research, raw: unknown) {
   }
   return report
 }
+
+/** The latest question in the chat has no answer. */
+const unanswered = (r: Research) => {
+  const last = r.chat.filter((m) => m.questionId).at(-1)
+  return !!last && !last.answer
+}
+
+/**
+ * The affair's state and what it is doing. `active` is true while the runtime advances it or the
+ * Bot is answering a question about it.
+ */
 export function researchStatus(r: Research, active: boolean): [string, string] {
   if (!active && ['planning', 'reading', 'writing', 'checking'].includes(r.phase))
     return ['待恢复', '上次操作中断，打开事务后可继续']
   switch (r.phase) {
     case 'draft':
+      // A question the Bot never answered (Studio quit mid-draft, or the answer failed): nothing
+      // moves until the user asks again, so it waits on them like any other interruption.
+      if (!active && unanswered(r)) return ['待恢复', '上次提问没有得到答复，打开事务后可继续']
       return ['待交办', '在右侧告诉 Bot 想调研什么']
     case 'planning':
       return ['进行中', 'Bot 正在整理范围和交付物']

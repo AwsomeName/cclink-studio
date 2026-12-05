@@ -359,8 +359,11 @@ try {
     const resume = officer().getByRole('button', { name: /^(重新询问|从这里继续)$/ })
     await resume.first().waitFor()
     const how = await resume.first().innerText()
-    const counted = (await botButton().getAttribute('aria-label')) ?? ''
-    console.log('重启后的恢复入口：' + how, '·「Bot」：' + counted)
+    // It waits on the user, so it counts as blocked: 等你处理 and the「Bot」red dot (ADR 0042 §3).
+    await page.locator('[data-handoff-group="wait"] [data-owner-row="' + id + '"]').waitFor()
+    assert.match(await row.innerText(), /待恢复/)
+    assert.match((await botButton().getAttribute('aria-label')) ?? '', /1 件卡住等你/)
+    console.log('重启后的恢复入口：' + how + '，已计入等你处理和「Bot」红点')
     await resume.first().click()
     await confirmAgreement().waitFor({ timeout: 150000 })
     console.log('PASS interrupted drafting → restart → resume by hand → agreement ready')

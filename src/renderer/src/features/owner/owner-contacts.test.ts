@@ -52,4 +52,21 @@ describe('通讯录 and 交办', () => {
     )
     expect(handoffGroup(base({}), true, owner)).toBe('active')
   })
+
+  it('a draft whose question went unanswered waits on the user once nobody is answering', () => {
+    const draft = (chat: NonNullable<Affair['research']>['chat']) =>
+      base({ confirmed: false, research: { ...base({}).research!, phase: 'draft', chat } })
+    const asked = draft([{ who: '你', text: '调研 X', questionId: crypto.randomUUID() }])
+    // Studio quit while the Bot drafted: nothing moves until the user asks again.
+    expect(handoffGroup(asked, false, owner)).toBe('wait')
+    expect(employeeSignals(owner, [asked], new Set(), 0).red).toBe(1)
+    // The Bot is answering it right now.
+    expect(handoffGroup(asked, true, owner)).toBe('active')
+    // Answered, or nothing asked yet: not blocked.
+    const answered = draft([
+      { who: '你', text: '调研 X', questionId: crypto.randomUUID(), answer: '好的' },
+    ])
+    expect(handoffGroup(answered, false, owner)).toBe('active')
+    expect(handoffGroup(draft([]), false, owner)).toBe('active')
+  })
 })

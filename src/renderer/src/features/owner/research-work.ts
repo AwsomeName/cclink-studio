@@ -14,12 +14,16 @@ export {
 
 let state: OwnerWorkSnapshot = { busy: [], queued: [], holds: [], answering: {} }
 let busy: ReadonlySet<string> = new Set()
+let working: ReadonlySet<string> = new Set()
 const listeners = new Set<() => void>()
 let attached = false
 
 function apply(next: OwnerWorkSnapshot) {
   state = next
   busy = new Set(next.busy)
+  // Answering a question counts as working: an unanswered question only waits on the user once
+  // nobody is answering it.
+  working = new Set([...next.busy, ...Object.keys(next.answering)])
   listeners.forEach((f) => f())
 }
 /** Follows the runtime once there is someone to show it to. */
@@ -33,9 +37,10 @@ function attach() {
     .catch(() => {})
 }
 
+/** Affairs the runtime is advancing or the Bot is answering about: what lists and counts read. */
 export const activeWork = () => {
   attach()
-  return busy
+  return working
 }
 export const subscribeWork = (listener: () => void) => {
   attach()

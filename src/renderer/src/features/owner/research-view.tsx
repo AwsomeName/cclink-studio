@@ -201,7 +201,9 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   const view = useOwnerView((s) => ownerView(s, a.id))
   const activeDoc = view.tabs.find((t) => tabKey(t) === view.active)
   const { open: openTab, close: closeTab, activate } = useOwnerView.getState()
-  const [label, detail] = next(a, active)
+  // While the Bot answers, its unanswered question is not an interruption.
+  const working = active || !!questionId
+  const [label, detail] = next(a, working)
   const title = affairTitle(a)
   const waitingForReentry = label === '待恢复'
   const ready = !active && !a.confirmed && r.phase === 'ready' && !!r.plan
@@ -574,7 +576,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
               )
             })}
             <span className="own-flex" />
-            <CopyOwnerDiagnostics a={a} active={active} workerLoading={!!workerLoading} />
+            <CopyOwnerDiagnostics a={a} active={working} workerLoading={!!workerLoading} />
           </div>
           {(a.directory?.error || ['需要处理', '待恢复'].includes(label)) && (
             <div className="own-banner red own-center-alert" role="alert">
@@ -641,7 +643,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         </main>
         <OwnerStatusBar
           a={a}
-          active={active}
+          active={working}
           workerLoading={!!workerLoading}
           version={version}
           steps={flow}
@@ -940,7 +942,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
               </button>
             )}
             {needsRecovery && (
-              <CopyOwnerDiagnostics a={a} active={active} workerLoading={!!workerLoading} />
+              <CopyOwnerDiagnostics a={a} active={working} workerLoading={!!workerLoading} />
             )}
           </div>
         </div>

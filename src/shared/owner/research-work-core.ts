@@ -419,7 +419,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
         JSON.stringify({
           question: text,
           goal: a.goal,
-          status: researchStatus(r, busy.has(id)),
+          status: researchStatus(r, busy.has(id) || answering.has(id)),
           plan: r.plan,
           pendingRevision: r.proposal?.plan,
           issue: a.issue,
