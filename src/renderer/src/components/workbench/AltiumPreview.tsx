@@ -11,6 +11,13 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { AudioGuidePanel, AudioOverlay } from './AltiumAudioGuide'
+import {
+  ZOOM_SENSITIVITY_MAX,
+  ZOOM_SENSITIVITY_MIN,
+  loadZoomSensitivity,
+  saveZoomSensitivity,
+  wheelZoomFactor,
+} from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import './altium-preview.css'
 
@@ -196,6 +203,13 @@ function AltiumDrawing({
       return { scale, x: x - (x - current.x) * ratio, y: y - (y - current.y) * ratio }
     })
   }, [])
+  const [sensitivity, setSensitivity] = useState(() => loadZoomSensitivity(initial.documentKind))
+  const sensitivityRef = useRef(sensitivity)
+  sensitivityRef.current = sensitivity
+  const changeSensitivity = (value: number): void => {
+    setSensitivity(value)
+    saveZoomSensitivity(initial.documentKind, value)
+  }
   useEffect(() => {
     const element = stage.current
     if (!element) return
@@ -205,7 +219,7 @@ function AltiumDrawing({
       event.preventDefault()
       const rect = element.getBoundingClientRect()
       zoom(
-        event.deltaY < 0 ? 1.15 : 1 / 1.15,
+        wheelZoomFactor(event.deltaY, event.deltaMode, sensitivityRef.current, event.ctrlKey),
         event.clientX - rect.left - rect.width / 2,
         event.clientY - rect.top - rect.height / 2,
       )
@@ -319,6 +333,22 @@ function AltiumDrawing({
             onChange={(event) => void loadLayer(selectedLayer, event.target.checked)}
           />
           显示隐藏文字
+        </label>
+        <label
+          className="altium-sensitivity"
+          title={`滚轮和触控板缩放的快慢，${initial.documentKind === 'pcb' ? 'PCB' : '原理图'}单独记住`}
+        >
+          缩放灵敏度
+          <input
+            type="range"
+            aria-label="缩放灵敏度"
+            min={ZOOM_SENSITIVITY_MIN}
+            max={ZOOM_SENSITIVITY_MAX}
+            step={0.05}
+            value={sensitivity}
+            onChange={(event) => changeSensitivity(Number(event.target.value))}
+          />
+          <output>{Math.round(sensitivity * 100)}%</output>
         </label>
         <button type="button" aria-label="缩小图纸" onClick={() => zoom(1 / 1.25)}>
           −
