@@ -4,7 +4,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, ContentBlock } from '../../types'
 import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool } from './Icons'
-import { openFileRangeResource } from '../../features/markdown/markdown-navigation'
+import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { useToastStore } from './Toast'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -193,7 +193,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
                 key={resource.id}
                 type="button"
                 className="message-resource-chip"
-                onClick={() => openFileRangeResource(resource)}
+                onClick={() => openMountedResource(resource)}
                 title={resource.detail}
               >
                 {resource.kind === 'image' ? `图片：${resource.label}` : resource.label}

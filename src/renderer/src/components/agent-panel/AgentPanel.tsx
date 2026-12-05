@@ -52,10 +52,8 @@ import { collectUnifiedDiagnosticReport } from '../../features/diagnostics/unifi
 import { recordConversationNavigation } from '../../features/diagnostics/conversation-context-diagnostics'
 import { APP_VERSION } from '../../app-metadata'
 import { useToastStore } from '../common/Toast'
-import {
-  AGENT_FOCUS_COMPOSER_EVENT,
-  openFileRangeResource,
-} from '../../features/markdown/markdown-navigation'
+import { AGENT_FOCUS_COMPOSER_EVENT } from '../../features/markdown/markdown-navigation'
+import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { useAgentRoles } from '../../features/agent-profiles/use-agent-profiles'
 import { useAgentSkills } from '../../features/agent-skills/use-agent-skills'
 import { useAgentNativeCommands } from '../../features/agent-conversations/use-agent-commands'
@@ -1412,7 +1410,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             mountedResources: {
               items: mountedResources,
               onRemove: handleRemoveMountedResource,
-              onOpen: openFileRangeResource,
+              onOpen: openMountedResource,
             },
             mountedSkills: {
               items: mountedSkills,

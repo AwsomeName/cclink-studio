@@ -7886,6 +7886,7 @@ body.is-resizing-panels .main-area > div {
   background: color-mix(in srgb, var(--text-accent) 10%, var(--bg-input));
   color: var(--text-primary);
   font-size: 10px;
+  cursor: pointer;
 }
 
 .agent-resource-chip.transient {

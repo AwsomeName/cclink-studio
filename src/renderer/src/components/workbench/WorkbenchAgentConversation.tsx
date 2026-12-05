@@ -53,10 +53,8 @@ import {
   type ConversationRuntimeAdapterStatus,
 } from '../../utils/conversation-runtime-adapter'
 import { createConversationRunController } from '../../features/agent-conversations/conversation-run-controller'
-import {
-  AGENT_FOCUS_COMPOSER_EVENT,
-  openFileRangeResource,
-} from '../../features/markdown/markdown-navigation'
+import { AGENT_FOCUS_COMPOSER_EVENT } from '../../features/markdown/markdown-navigation'
+import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
 import { useToastStore } from '../common/Toast'
 import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
@@ -435,7 +433,7 @@ export function WorkbenchAgentConversation({
           <MountedResourceBar
             resources={mountedResources}
             onRemove={handleRemoveMountedResource}
-            onOpen={openFileRangeResource}
+            onOpen={openMountedResource}
           />
           <ConversationActivityPanel
             conversation={conversation}
