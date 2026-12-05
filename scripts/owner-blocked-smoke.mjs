@@ -130,12 +130,16 @@ try {
   // The Owner list is read at startup; reload so the window reads the seeded affairs.
   await page.reload()
   await page.locator('.main-window').waitFor()
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
-  await page.getByRole('heading', { name: /^需要我处理/ }).waitFor()
-  const row = page.locator('.own-row', { hasText: '甲状腺乳头状癌 XXX 与 SII' })
-  assert.match(await row.innerText(), /约定的来源不够完成 1 项必需结果/)
+  // Affairs live in the project's 交办 (ADR 0042); without a home they belong to My Space.
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  const tree = page.locator('.own-exec-tree')
+  await tree.waitFor()
+  const rowOf = (title) => tree.locator('[data-owner-row]', { hasText: title }).first()
+  const row = rowOf('甲状腺乳头状癌 XXX 与 SII')
+  await row.waitFor()
+  assert.match(await row.innerText(), /待你决定/)
   await snap(page, 'blocked-01-list')
-  await row.click()
+  await row.locator('.own-tree-row').first().click()
 
   const block = page.locator('[data-owner-block="sources"]')
   await block.waitFor()
@@ -174,8 +178,7 @@ try {
   await snap(page, 'blocked-04-after-confirm')
 
   // Without the web service, widening to the web points to settings instead of a revision.
-  await page.locator('nav.own-side').getByRole('button', { name: '‹ 我的事务' }).click()
-  await page.locator('.own-row', { hasText: '联网未启用的停下事务' }).click()
+  await rowOf('联网未启用的停下事务').locator('.own-tree-row').first().click()
   const offline = page.locator('[data-owner-decide="sources"]')
   await offline.getByText('本机还不能联网', { exact: false }).waitFor()
   assert.equal(await offline.getByRole('button', { name: '查看约定修订' }).count(), 0)

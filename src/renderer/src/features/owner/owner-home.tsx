@@ -110,10 +110,16 @@ function Compose({
   const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const openPaths = useOpenProjectsStore((s) => s.openProjectPaths)
+  const recentRefs = useOpenProjectsStore((s) => s.recentWorkspaceRefs)
   const fallback = defaultHome(active, spaces)
   const [picked, setPicked] = useState<WorkspaceHome | null>(null)
   const home = picked ?? fallback.home
-  const homes = homeOptions(spaces, openPaths, home)
+  const homes = homeOptions(
+    spaces,
+    openPaths,
+    home,
+    recentRefs.flatMap((r) => (r.kind === 'local' ? [r.path] : [])),
+  )
   useEffect(() => {
     // Only an affair started from an Owner preselects it; otherwise you choose (ADR 0038).
     if (!preselect) return
@@ -193,8 +199,13 @@ function Compose({
               onChange={(e) => setPicked(homes.find((h) => homeKey(h) === e.target.value) ?? null)}
             >
               {homes.map((h) => (
-                <option key={homeKey(h)} value={homeKey(h)}>
-                  {homeLabel(h)}
+                <option
+                  key={homeKey(h)}
+                  value={homeKey(h)}
+                  title={h.kind === 'local' ? h.path : undefined}
+                >
+                  {homeLabel(h) +
+                    (h.kind === 'local' && !openPaths.includes(h.path) ? '（未打开）' : '')}
                 </option>
               ))}
             </select>

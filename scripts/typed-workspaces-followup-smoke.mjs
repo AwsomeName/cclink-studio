@@ -148,6 +148,26 @@ async function until(fn, label) {
   }
   throw Error('timeout: ' + label)
 }
+// A Bot's board opens as a workbench Tab (ADR 0042: the top bar's「Bot」only switches the left
+// column). Returns a function that goes back to the Tab that was active and to project navigation.
+async function openBotBoard(page) {
+  const before = await page.locator('.tab.active').getAttribute('data-workbench-tab-id')
+  await page.locator('.app-topbar-bot').click()
+  const list = page.locator('.own-bot-list')
+  await list.waitFor()
+  if (!(await list.locator('[data-owner-contact]').count()))
+    await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
+  const row = list.locator('[data-owner-contact]').first()
+  await row.waitFor()
+  await row.hover()
+  await row.locator('.own-contact-board').click()
+  await page.locator('[data-owner-board]').waitFor()
+  return async () => {
+    await page.locator(`.tab[data-workbench-tab-id="${before}"]`).click()
+    await list.locator('[data-bot-back]').click()
+  }
+}
+
 try {
   const md = join(workspace, '版面验收.md')
   originals.set(md, '# 原始文档\n保持源文件不变\n')
@@ -201,17 +221,16 @@ try {
     await page.locator('.tab.active').getAttribute('data-workbench-tab-id'),
     originalTabId,
   )
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
-  await page.locator('#owner-board').waitFor()
+  const backFromBoard = await openBotBoard(page)
   await page.screenshot({ path: join(root, 'owner-project-integration.png') })
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
+  await backFromBoard()
   await page.locator('.source-text-editor textarea').waitFor()
   assert.match(await page.locator('.source-text-editor textarea').inputValue(), /源码继续编辑/)
   assert.equal(
     await page.locator('.tab.active').getAttribute('data-workbench-tab-id'),
     originalTabId,
   )
-  pass('合并组合：Agent 列表/对话同宽切换、Bot 往返保留原 Markdown 标签和未保存内容')
+  pass('合并组合：Agent 列表/对话同宽切换、Bot 看板往返保留原 Markdown 标签和未保存内容')
   await setLayout('focus')
   await page.screenshot({ path: join(root, 'markdown-source.png') })
   await file('example.ts')
@@ -250,12 +269,11 @@ try {
       nativeId,
     )
   await until(attached, 'native browser attached')
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
-  await page.locator('#owner-board').waitFor()
-  await until(async () => !(await attached()), 'Owner hides native browser')
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
+  const backToBrowser = await openBotBoard(page)
+  await until(async () => !(await attached()), 'Bot board hides native browser')
+  await backToBrowser()
   await until(attached, 'original native browser reattached')
-  pass('合并组合：Bot 展开隐藏原生网页，返回重新附着同一 WebContents')
+  pass('合并组合：打开 Bot 看板隐藏原生网页，返回重新附着同一 WebContents')
   await page.getByLabel('打开方式', { exact: true }).selectOption('source')
   await page.locator('.source-text-editor textarea').waitFor()
   assert.equal(await page.locator('.source-text-editor textarea').inputValue(), originals.get(html))
@@ -346,13 +364,12 @@ try {
     'long task started',
   )
   const firstRun = (await runs(task.definition.id))[0]
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
-  await page.locator('#owner-board').waitFor()
+  const backToTask = await openBotBoard(page)
   assert.equal((await runs(task.definition.id))[0].id, firstRun.id)
   assert.equal((await runs(task.definition.id))[0].status, 'running')
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
+  await backToTask()
   await page.locator('.scheduled-task-tab').waitFor()
-  pass('合并组合：Bot 往返不打断原定时长任务、不创建新运行')
+  pass('合并组合：Bot 看板往返不打断原定时长任务、不创建新运行')
   await closeActiveTab()
   assert.equal((await runs(task.definition.id))[0].id, firstRun.id)
   assert.equal((await runs(task.definition.id))[0].status, 'running')

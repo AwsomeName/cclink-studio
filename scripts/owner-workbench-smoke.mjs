@@ -122,8 +122,11 @@ try {
     '切到文件后右侧变了',
   )
   await shot('6-files-panel')
-  // Back through the top bar's Owner button (in My Space the nav sits behind 收起文件).
-  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
+  // Back to 交办 through the project navigation (the top bar's「Bot」only shows the Bot list).
+  // In My Space the files panel's way back is “收起文件”; elsewhere it is “项目导航”.
+  const back = page.locator('button.sidebar-back', { hasText: /项目导航|收起文件/ })
+  if (await back.isVisible().catch(() => false)) await back.click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
   await page.locator('.own-exec-tree').waitFor()
   step('6 图标条切到文件再回来：中间和右侧不变')
 
@@ -156,7 +159,8 @@ try {
     .last()
   await answer.waitFor({ timeout: 180000 })
   const last = await answer.innerText()
-  assert(last.startsWith('Bot') && last.trim() !== 'Bot', '缺少 Bot 对这条消息的答复')
+  // The answer is signed with the responsible Bot's name.
+  assert(last.startsWith('研究员') && last.trim() !== '研究员', '缺少研究员对这条消息的答复')
   await again.screenshot({ path: join(root, '9-reply.png') })
   step('9 在右侧 Agent 面板里发消息，Bot 回复', { reply: last.slice(0, 120) })
 

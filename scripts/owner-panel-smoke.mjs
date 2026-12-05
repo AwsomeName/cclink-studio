@@ -47,6 +47,8 @@ async function launch() {
   // It also opens the personal-space first-use guide over the top bar.
   const firstUse = page.getByRole('button', { name: '关闭首次使用' })
   if (await firstUse.isVisible({ timeout: 3000 }).catch(() => false)) await firstUse.click()
+  // Stale since 2923fd1c: the affair home now opens as a Tab without nav.own-side, and since
+  // ADR 0042 the top bar's「Bot」only switches the left column. This smoke needs a rewrite.
   await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
 }
 const click = (t) => page.getByRole('button', { name: t, exact: true }).click()
@@ -139,7 +141,7 @@ try {
         .locator('.app-topbar')
         .getByRole('button', { name: /^Bot/ })
         .getAttribute('aria-label')) ?? '',
-      /1 等你/,
+      /1 件卡住等你/,
     )
     await snap('v2-02-list')
     // Force a save conflict on confirmation: no dispatch, problem card offers retry and copy.
@@ -314,7 +316,7 @@ try {
         .locator('.app-topbar')
         .getByRole('button', { name: /^Bot/ })
         .getAttribute('aria-label')) ?? '',
-      /1 等你/,
+      /1 件卡住等你/,
     )
     await page.locator('.own-row').click()
     await page.getByText('待恢复', { exact: true }).waitFor()

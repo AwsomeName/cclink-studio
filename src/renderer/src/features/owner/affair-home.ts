@@ -91,19 +91,22 @@ export function homeKey(home: WorkspaceHome): string {
 }
 
 /**
- * What the home picker offers: My Space, the bound company, then the local projects open in the
- * top bar. Remote projects are not offered: Bot cannot read remote files yet.
+ * What the home picker offers: My Space, the bound company, the local projects open in the top
+ * bar, then recently used local projects that are closed now. Remote projects are not offered:
+ * Bot cannot read remote files yet.
  */
 export function homeOptions(
   spaces: FixedSpaces | null,
   openProjectPaths: string[],
   current: WorkspaceHome,
+  recentProjectPaths: string[] = [],
 ): WorkspaceHome[] {
   const options: WorkspaceHome[] = [PERSONAL_HOME]
   if (spaces?.company) options.push(homeForPath(spaces.company.workspacePath, spaces))
-  for (const path of openProjectPaths) {
+  for (const path of [...openProjectPaths, ...recentProjectPaths]) {
     const home = homeForPath(path, spaces)
-    if (home.kind === 'local') options.push(home)
+    if (home.kind === 'local' && !options.some((o) => homeKey(o) === homeKey(home)))
+      options.push(home)
   }
   if (!options.some((o) => homeKey(o) === homeKey(current))) options.push(current)
   return options
@@ -143,4 +146,39 @@ export function homeGroups<T extends { id: string; workspaceHome?: WorkspaceHome
   return [...groups.values()]
     .sort((x, y) => x.rank - y.rank || x.title.localeCompare(y.title, 'zh'))
     .map(({ rank: _rank, ...g }) => g)
+}
+
+/** The folder a home stands for now, when known. */
+export function homePath(
+  home: WorkspaceHome,
+  spaces: FixedSpaces | null,
+  at?: HomeLocation,
+): string | undefined {
+  if (home.kind === 'personal') return spaces?.personal?.workspacePath
+  if (at) return at.status === 'missing' ? undefined : at.path
+  if (home.kind === 'company')
+    return spaces?.company?.projectId === home.projectId ? spaces.company.workspacePath : undefined
+  return home.path
+}
+
+const within = (inner: string, outer: string) =>
+  inner === outer || inner.startsWith(outer.replace(/[\\/]+$/, '') + '/')
+
+/**
+ * ADR 0042 §2.4: a home grants no access. When an affair belongs to a project but its agreement
+ * reads no folder in or around that project, the user is told so. My Space is the fallback home,
+ * so it is not flagged.
+ */
+export function homeNotRead(
+  home: WorkspaceHome,
+  path: string | undefined,
+  agreedFolders: string[] | undefined,
+  grants: Array<{ id: string; path: string }>,
+): boolean {
+  if (home.kind === 'personal' || !path || !agreedFolders) return false
+  const agreed = new Set(agreedFolders.map((key) => key.toLowerCase()))
+  return !grants.some(
+    (g) =>
+      agreed.has('folder:' + g.id.toLowerCase()) && (within(g.path, path) || within(path, g.path)),
+  )
 }

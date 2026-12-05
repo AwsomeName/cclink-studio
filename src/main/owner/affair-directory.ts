@@ -120,6 +120,8 @@ async function directory(path: string) {
 export class AffairDirectoryService {
   private tail: Promise<unknown> = Promise.resolve()
   private readonly unsaved = new Map<string, Intent>()
+  /** The home of every affair this process has read or saved, so locating needs no full read. */
+  private readonly knownHomes = new Map<string, WorkspaceHome | undefined>()
   constructor(
     private readonly registry: string,
     private readonly personal: () => Promise<string>,
@@ -196,6 +198,7 @@ export class AffairDirectoryService {
     return j
   }
   private view(path: string, j: Journal, error?: string): Affair {
+    this.knownHomes.set(j.record.id, j.record.workspaceHome)
     const { reportFile, files } = directoryFiles(j.record, j.history, path, j.revision, j.version)
     return {
       ...j.record,
@@ -220,6 +223,9 @@ export class AffairDirectoryService {
     )
     // An older copy whose text is also being written elsewhere in this flush loses nothing.
     const preserved = new Set(Object.values(files))
+    // A copy this version would write, but in the wording from before Owner was called Bot (ADR
+    // 0042), was written by an older Studio that stopped halfway: it is Studio's own, not an edit.
+    const beforeRename = new Set(Object.values(files).map((c) => c.replaceAll('Bot', 'Owner')))
     try {
       for (const [name, content] of Object.entries(files)) {
         hashes[name] = digest(content)
@@ -236,7 +242,8 @@ export class AffairDirectoryService {
         if (
           original !== undefined &&
           digest(original) !== j.hashes[name] &&
-          !preserved.has(original)
+          !preserved.has(original) &&
+          !beforeRename.has(original)
         )
           throw Error('文件已有其他修改，请先保留或移走该文件再重试：' + name)
         await atomic(target, content, original === undefined)
@@ -466,13 +473,16 @@ export class AffairDirectoryService {
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
   }
-  /** Where each affair's home is now, keyed by affair id. Affairs in My Space are left out. */
+  /**
+   * Where each affair's home is now, keyed by affair id. Affairs in My Space are left out. Uses
+   * the homes last read or saved (the renderer lists affairs first), so it is cheap enough to run
+   * whenever the window comes back to the front: only the project folders are checked.
+   */
   async locateHomes(): Promise<Record<string, HomeLocation>> {
-    const { items } = await this.list()
+    if (!this.knownHomes.size) await this.list()
     const found: Record<string, HomeLocation> = {}
     const seen = new Map<string, Promise<HomeLocation>>()
-    for (const a of items) {
-      const home = a.workspaceHome
+    for (const [id, home] of this.knownHomes) {
       if (!home || home.kind === 'personal' || !this.homes) continue
       const key = JSON.stringify([
         home.kind,
@@ -481,7 +491,7 @@ export class AffairDirectoryService {
       ])
       if (!seen.has(key)) seen.set(key, this.homes.locate(home))
       try {
-        found[a.id] = await seen.get(key)!
+        found[id] = await seen.get(key)!
       } catch {
         // Unknown for now: the renderer keeps matching by the stored path.
       }

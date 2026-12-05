@@ -420,3 +420,27 @@ it('moves an affair home only through setHome, on the latest version, touching n
   await store.setHome(affair.id, { kind: 'local', path: '/gone' })
   expect(await store.locateHomes()).toEqual({ [affair.id]: { status: 'missing' } })
 })
+it('recognises its own half-written file in the wording from before the Bot rename', async () => {
+  const { service, affair: a } = await setup()
+  const store = service(),
+    initial = await store.save(a, 0),
+    folder = initial.directory!.path
+  const marker = join(folder, '.owner.json'),
+    journal = JSON.parse(await readFile(marker, 'utf8'))
+  const config = join(folder, '事务配置.md')
+  const current = await readFile(config, 'utf8')
+  expect(current).toContain('Bot')
+  // An older Studio stopped after writing this file in its own wording; its hash was not saved.
+  journal.pending = true
+  journal.hashes['事务配置.md'] = 'older'
+  await writeFile(config, current.replaceAll('Bot', 'Owner'))
+  await writeFile(marker, JSON.stringify(journal))
+  const recovered = await service().retry(a.id)
+  expect(recovered.directory!.error).toBeUndefined()
+  expect(await readFile(config, 'utf8')).toBe(current)
+  // A real edit is still refused.
+  journal.hashes['事务配置.md'] = 'older'
+  await writeFile(config, current + '\n用户手改')
+  await writeFile(marker, JSON.stringify(journal))
+  expect((await service().retry(a.id)).directory!.error).toContain('文件已有其他修改')
+})

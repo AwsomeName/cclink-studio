@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
-import { defaultHome, homeGroups, homeMatches, homeOf, homeOptions, homeTitle } from './affair-home'
+import {
+  defaultHome,
+  homeGroups,
+  homeMatches,
+  homeNotRead,
+  homeOf,
+  homeOptions,
+  homePath,
+  homeTitle,
+} from './affair-home'
 
 const spaces: FixedSpaces = {
   version: 1,
@@ -86,5 +95,35 @@ describe('affair home (ADR 0042)', () => {
       ['原项目找不到了 · gone', ['c']],
     ])
     expect(groups.at(-1)!.missing).toBe(true)
+  })
+})
+
+describe('home options and reading (ADR 0042)', () => {
+  it('offers closed recent projects after open ones, each once', () => {
+    const options = homeOptions(spaces, ['/w/a'], { kind: 'personal' }, [
+      '/w/a',
+      '/w/b',
+      '/co/acme',
+    ])
+    expect(options.map((o) => (o.kind === 'local' ? o.path : o.kind))).toEqual([
+      'personal',
+      'company',
+      '/w/a',
+      '/w/b',
+    ])
+  })
+
+  it('flags a project home only when the agreement reads no folder in or around it', () => {
+    const site = { kind: 'local' as const, path: '/w/site' }
+    const grant = { id: '11111111-1111-4111-8111-111111111111', path: '/w/site/docs' }
+    const key = 'folder:' + grant.id
+    expect(homeNotRead(site, '/w/site', [], [grant])).toBe(true)
+    expect(homeNotRead(site, '/w/site', [key], [grant])).toBe(false)
+    expect(homeNotRead(site, '/w/site', [key], [{ ...grant, path: '/w/other' }])).toBe(true)
+    expect(homeNotRead(site, '/w/site', [key], [{ ...grant, path: '/w' }])).toBe(false)
+    expect(homeNotRead(site, '/w/site', undefined, [])).toBe(false)
+    expect(homeNotRead({ kind: 'personal' }, '/me', [], [])).toBe(false)
+    expect(homePath(site, spaces, { status: 'moved', path: '/w/site-2' })).toBe('/w/site-2')
+    expect(homePath(site, spaces, { status: 'missing' })).toBeUndefined()
   })
 })
