@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Bot 专属对话 · 部分统一设计稿 2026-12-06</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 32px 48px;
+    background: #0f1114; color: #d6dce1;
+    font: 13px/1.6 -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; color: #eef0f1; }
+  .lead { color: #93a1ab; margin: 0 0 22px; max-width: 1100px; }
+  .lead b { color: #eef0f1; }
+  .row { display: flex; gap: 26px; align-items: flex-start; flex-wrap: wrap; }
+  .cap { width: 392px; }
+  .cap h2 { font-size: 13px; margin: 0 0 2px; color: #eef0f1; }
+  .cap p { margin: 0 0 10px; color: #8d9aa4; font-size: 12px; min-height: 38px; }
+  .shot { width: 392px; border-radius: 10px; border: 1px solid #2a3036; display: block; }
+
+  /* ---------- panel tokens (copied from agent-workspace.css) ---------- */
+  .panel {
+    --chat-bg: #191c20; --chat-surface: #252a2f; --chat-line: #343c43; --chat-ink: #eef0f1;
+    --chat-muted: #aab7c1; --chat-blue: #93c9ef; --chat-note: #b2d7d6; --chat-tag: #28373d;
+    --chat-body: #cdd4d9; --chat-amber: #e3b982; --chat-bubble: #2b3238; --chat-green: #8fd19e;
+    --chat-input-line: #485158;
+    position: relative;
+    width: 392px; height: 800px; display: flex; flex-direction: column;
+    background: var(--chat-bg); color: var(--chat-ink);
+    border: 1px solid #2a3036; border-radius: 10px; overflow: hidden;
+  }
+  .panel.light {
+    --chat-bg: #fafbfc; --chat-surface: #f0f3f5; --chat-line: #ccd5da; --chat-ink: #24333c;
+    --chat-muted: #52616b; --chat-blue: #28638e; --chat-note: #275d60; --chat-tag: #e2eeee;
+    --chat-body: #37434c; --chat-amber: #875719; --chat-bubble: #edf1f4; --chat-green: #2f7a45;
+    --chat-input-line: #b9c4ca;
+    color-scheme: light; border-color: #cfd6db;
+  }
+  /* switch above (existing, unchanged) */
+  .switch { display: flex; gap: 2px; padding: 8px 10px 6px; border-bottom: 1px solid var(--chat-line); }
+  .switch span { padding: 2px 9px; border-radius: 5px; font-size: 12px; color: var(--chat-muted); }
+  .switch span.on { background: var(--chat-surface); color: var(--chat-ink); }
+
+  /* ---------- new two-row strip ---------- */
+  .strip { padding: 9px 12px 9px 8px; border-bottom: 1px solid var(--chat-line); }
+  .strip .r1 { display: flex; align-items: center; gap: 7px; height: 24px; }
+  .back { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--chat-muted); font-size: 15px; }
+  .back:hover { background: var(--chat-surface); }
+  .av { width: 20px; height: 20px; border-radius: 50%; background: #3d6f9c; color: #fff; font-size: 11px; display: grid; place-items: center; font-weight: 600; flex: none; }
+  .av.s { width: 16px; height: 16px; font-size: 9.5px; }
+  .who { font-weight: 630; font-size: 13px; }
+  .sub { color: var(--chat-muted); font-size: 11.5px; }
+  .pill { margin-left: auto; font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 9px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+  .pill.blue { color: var(--chat-blue); background: color-mix(in srgb, var(--chat-blue) 14%, transparent); }
+  .pill.amber { color: var(--chat-amber); background: color-mix(in srgb, var(--chat-amber) 16%, transparent); }
+  .pill.green { color: var(--chat-green); background: color-mix(in srgb, var(--chat-green) 15%, transparent); }
+  .pill.gray { color: var(--chat-muted); background: var(--chat-surface); }
+  .pill.blue i { animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .more { width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--chat-muted); font-size: 15px; letter-spacing: 1px; }
+  .more.open { background: var(--chat-surface); color: var(--chat-ink); }
+  .strip .r2 { margin: 4px 0 0 31px; font-size: 12.5px; color: var(--chat-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------- timeline (mirrors .agent-chat-compact) ---------- */
+  .tl { flex: 1; min-height: 0; overflow: hidden; padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 15px; }
+  .u { align-self: flex-end; max-width: 86%; padding: 7px 10px; background: var(--chat-bubble); border: 1px solid var(--chat-line); border-radius: 10px 10px 3px 10px; font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; }
+  .u .clip { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .a { color: var(--chat-body); font-size: 12.5px; line-height: 1.75; }
+  .author { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--chat-muted); font-weight: 600; line-height: 1.5; margin-bottom: 2px; }
+  .author time { font: 10px ui-monospace, monospace; font-weight: 400; }
+  .a p { margin: 0 0 6px; }
+  .a h4 { margin: 8px 0 2px; font-size: 12.5px; color: var(--chat-ink); }
+  .a ul { margin: 0 0 6px; padding-left: 18px; }
+  .a li { margin: 1px 0; }
+  .a strong { color: var(--chat-ink); }
+  .a code { font: 11px ui-monospace, monospace; background: var(--chat-tag); padding: 0 4px; border-radius: 3px; }
+  .attach { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .chip { font-size: 11.5px; padding: 3px 9px; border-radius: 5px; border: 1px solid var(--chat-line); background: var(--chat-surface); color: var(--chat-ink); }
+  .chip.primary { border-color: transparent; background: var(--chat-blue); color: var(--chat-bg); font-weight: 600; }
+  .receipt { font-size: 11px; color: var(--chat-note); background: var(--chat-tag); border-radius: 4px; padding: 1px 6px; display: inline-block; margin-top: 4px; }
+  .status { align-self: center; font-size: 10.5px; color: var(--chat-muted); display: flex; align-items: center; gap: 8px; width: 100%; }
+  .status::before, .status::after { content: ''; flex: 1; height: 1px; background: var(--chat-line); }
+  .typing { display: inline-flex; gap: 3px; vertical-align: middle; margin-left: 4px; }
+  .typing i { width: 4px; height: 4px; border-radius: 50%; background: var(--chat-muted); animation: pulse 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  .fade { position: relative; }
+  .fade::before { content: ''; position: absolute; left: 0; right: 0; top: -16px; height: 16px; background: linear-gradient(var(--chat-bg), transparent); }
+
+  /* ---------- run bar ---------- */
+  .run { margin: 0 10px 8px; padding: 8px 10px; border-radius: 7px; background: var(--chat-surface); border: 1px solid var(--chat-line); font-size: 11.5px; }
+  .run .l1 { display: flex; align-items: center; gap: 7px; color: var(--chat-ink); }
+  .run .l1 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--chat-blue); animation: pulse 1.4s infinite; }
+  .run .l1 .t { color: var(--chat-muted); font: 10.5px ui-monospace, monospace; }
+  .run .l1 a { margin-left: auto; color: var(--chat-blue); text-decoration: none; }
+  .run .l2 { margin: 3px 0 0 14px; color: var(--chat-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 3px; border-radius: 2px; background: var(--chat-line); margin: 6px 0 0 14px; overflow: hidden; }
+  .bar b { display: block; height: 100%; width: 30%; background: var(--chat-blue); }
+
+  /* ---------- affair cards (above composer) ---------- */
+  .cards { margin: 0 10px 8px; display: flex; flex-direction: column; gap: 8px; }
+  .card { padding: 10px 11px; border-radius: 7px; background: var(--chat-surface); border: 1px solid var(--chat-line); border-left: 3px solid var(--chat-blue); font-size: 12px; }
+  .card.amber { border-left-color: var(--chat-amber); }
+  .card .h { display: flex; align-items: center; gap: 6px; font-weight: 630; color: var(--chat-ink); font-size: 12.5px; }
+  .card .h small { margin-left: auto; font-weight: 400; font-size: 10.5px; color: var(--chat-muted); }
+  .card .d { color: var(--chat-muted); margin: 3px 0 8px; font-size: 11.5px; line-height: 1.6; }
+  .card .acts { display: flex; gap: 6px; align-items: center; }
+  .card .acts .hint { font-size: 10.5px; color: var(--chat-muted); margin-left: 2px; }
+  .opt { display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; border-radius: 6px; border: 1px solid var(--chat-line); margin-top: 6px; }
+  .opt.rec { border-color: color-mix(in srgb, var(--chat-amber) 55%, var(--chat-line)); background: color-mix(in srgb, var(--chat-amber) 6%, transparent); }
+  .opt .txt { flex: 1; }
+  .opt .txt b { display: block; font-size: 12px; color: var(--chat-ink); }
+  .opt .txt span { font-size: 11px; color: var(--chat-muted); line-height: 1.5; display: block; }
+  .opt .txt span.tag { display: inline; font-size: 10px; line-height: 16px; }
+  .opt .tag { font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--chat-tag); color: var(--chat-note); margin-left: 4px; font-weight: 400; }
+  .opt .chip { flex: none; align-self: center; }
+
+  /* ---------- composer (mirrors .agent-input-card) ---------- */
+  .composer { padding: 0 10px 10px; }
+  .input { background: var(--chat-surface); border: 1px solid var(--chat-input-line); border-radius: 8px; }
+  .input.focus { outline: 1px solid var(--chat-blue); }
+  .input .ta { min-height: 74px; padding: 8px 9px 2px; font-size: 12px; color: var(--chat-muted); }
+  .input .ta.typed { color: var(--chat-ink); }
+  .input .ta .caret { display: inline-block; width: 1px; height: 13px; background: var(--chat-ink); vertical-align: -2px; animation: pulse 1s steps(1) infinite; }
+  .input .tb { display: flex; align-items: center; gap: 6px; padding: 0 7px 6px 9px; min-height: 30px; }
+  .input .tb .k { font-size: 10.5px; color: var(--chat-muted); }
+  .input .tb .lock { font-size: 10.5px; color: var(--chat-muted); padding: 0 5px; border-radius: 3px; background: var(--chat-tag); }
+  .send { margin-left: auto; width: 21px; height: 21px; border-radius: 5px; background: var(--chat-blue); color: var(--chat-bg); display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+  .send.off { background: var(--chat-line); color: var(--chat-muted); }
+  .grip { height: 6px; margin: 0 auto 2px; width: 34px; border-top: 2px solid var(--chat-line); border-radius: 2px; }
+
+  /* ---------- menu ---------- */
+  .menu { position: absolute; right: 10px; top: 76px; width: 206px; background: var(--chat-bg); border: 1px solid var(--chat-line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 4px; z-index: 3; font-size: 12px; }
+  .menu div { padding: 5px 9px; border-radius: 5px; color: var(--chat-ink); display: flex; justify-content: space-between; }
+  .menu div small { color: var(--chat-muted); font-size: 10.5px; }
+  .menu div:first-child { background: var(--chat-surface); }
+  .menu hr { border: 0; border-top: 1px solid var(--chat-line); margin: 4px 2px; }
+
+  /* ---------- notes ---------- */
+  .notes { margin-top: 34px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; max-width: 1700px; }
+  .note { background: #171a1e; border: 1px solid #2a3036; border-radius: 9px; padding: 13px 15px; }
+  .note h3 { margin: 0 0 6px; font-size: 13px; color: #eef0f1; }
+  .note ul { margin: 0; padding-left: 18px; color: #aab7c1; font-size: 12px; }
+  .note li { margin: 3px 0; }
+  .note .q { color: #e3b982; }
+  .badge { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #28373d; color: #b2d7d6; margin-left: 4px; }
+</style>
+</head>
+<body>
+<h1>Bot 专属对话 · 和基础会话部分统一</h1>
+<p class="lead">
+  <b>统一</b>：配色、消息气泡与 Markdown、滚动、吸底输入卡（Enter 发送）都换成基础会话那套。
+  <b>保留</b>：两行顶栏（Bot 身份 + 事务状态）、运行状态条、输入框上方的事务卡、消息下挂的报告/回执按钮。
+  数据仍归事务记录，只做投影显示。宽度按 Agent 侧栏 392px 画。
+</p>
+
+<div class="row">
+  <!-- ============ 现状 ============ -->
+  <div class="cap">
+    <h2>现状</h2>
+    <p>4 层顶部、纯文本堆叠、星号原样、整宽按钮，开始调研后无反馈却显示「无待办」。</p>
+    <img class="shot" src="current.png" alt="现状截图" />
+  </div>
+
+  <!-- ============ A 约定阶段 ============ -->
+  <div class="cap">
+    <h2>A · 约定阶段</h2>
+    <p>Bot 回复按 Markdown 渲染；「确认约定」卡贴在输入框上方，要改就直接在输入框里说。</p>
+    <div class="panel">
+      <div class="switch"><span>会话</span><span class="on">Bot</span></div>
+      <div class="strip">
+        <div class="r1">
+          <span class="back" title="回到和小研的主聊天">←</span>
+          <span class="av">研</span><span class="who">小研</span><span class="sub">专属对话</span>
+          <span class="pill amber"><i></i>等你确认约定</span>
+          <span class="more">⋯</span>
+        </div>
+        <div class="r2" title="基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究">基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究</div>
+      </div>
+      <div class="tl">
+        <div class="u"><div class="clip">请围绕以下原始需求开展调研：
+“基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”，“XXX是某个生信分析出来的基因”，我想研究一下这个题目，你能不能给我调研一下最近相关的论文、项目……</div></div>
+        <div class="a">
+          <div class="author"><span class="av s">研</span>小研 <time>11:52</time></div>
+          <p>可以。调研将严格围绕<strong>甲状腺乳头状癌</strong>，保留 XXX 为待筛选基因，先梳理研究方向、论文和方法，再提出需要你补充的信息。</p>
+          <h4>检索范围</h4>
+          <ul>
+            <li>公开文献数据库、期刊官网、公共研究数据</li>
+            <li>最多 <strong>20 次</strong>搜索或页面读取，优先近三年</li>
+          </ul>
+          <h4>方法核查重点</h4>
+          <ul>
+            <li>公共数据能否支持候选基因筛选</li>
+            <li>能否取得同一患者的表达、临床和血常规数据<br/>（<code>SII = 血小板 × 中性粒 ÷ 淋巴</code>）</li>
+          </ul>
+          <p>以下是待你确认的约定草案，目前尚未开始调研。</p>
+        </div>
+      </div>
+      <div class="cards fade">
+        <div class="card">
+          <div class="h">确认约定 <small>需要你授权</small></div>
+          <div class="d">直接做 5 项 · 先问我 2 项 · 不做 1 项。确认即授权，约定内的步骤不再逐项问你。</div>
+          <div class="acts"><span class="chip primary">确认约定，开始</span><span class="hint">要改就在下面说</span></div>
+        </div>
+      </div>
+      <div class="composer">
+        <div class="input">
+          <div class="ta">问 Bot 任何问题，或调整对象、维度和交付形式…</div>
+          <div class="tb"><span class="k">Enter 发送 · Shift+Enter 换行</span><span class="send off">↑</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ B 运行中 ============ -->
+  <div class="cap">
+    <h2>B · 运行中，中途追问</h2>
+    <p>确认后出现状态行和运行状态条；追问时显示「正在答复…」。顶栏胶囊变蓝「进行中」。</p>
+    <div class="panel">
+      <div class="switch"><span>会话</span><span class="on">Bot</span></div>
+      <div class="strip">
+        <div class="r1">
+          <span class="back">←</span>
+          <span class="av">研</span><span class="who">小研</span><span class="sub">专属对话</span>
+          <span class="pill blue"><i></i>进行中</span>
+          <span class="more">⋯</span>
+        </div>
+        <div class="r2">基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究</div>
+      </div>
+      <div class="tl" style="justify-content:flex-end">
+        <div class="a">
+          <div class="author"><span class="av s">研</span>小研 <time>11:52</time></div>
+          <p>…以下是待你确认的约定草案，目前尚未开始调研。</p>
+        </div>
+        <div class="u">确认目标和交付物，开始调研。</div>
+        <div class="status">约定已确认 · 12:04</div>
+        <div class="status">派出 执行会话 A · 第 1 轮</div>
+        <div class="u">现在大概查到几篇直接相关的了？</div>
+        <div class="a">
+          <div class="author"><span class="av s">研</span>小研 正在答复<span class="typing"><i></i><i></i><i></i></span></div>
+        </div>
+      </div>
+      <div class="run">
+        <div class="l1"><span class="dot"></span>派工中 · 等 执行会话 A 交回 <span class="t">3 分钟</span><a href="#">查看过程 →</a></div>
+        <div class="l2">最近：检索 PubMed “papillary thyroid carcinoma SII prognosis” · 联网 6 / 20</div>
+        <div class="bar"><b></b></div>
+      </div>
+      <div class="composer">
+        <div class="input">
+          <div class="ta">问 Bot 任何问题，例如进展或补查原因…</div>
+          <div class="tb"><span class="k">Enter 发送 · Shift+Enter 换行</span><span class="send off">↑</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ C 等你决定 ============ -->
+  <div class="cap">
+    <h2>C · 等你决定（来源不够）</h2>
+    <p>决策卡在输入框上方，推荐项高亮；「改目标」不单独给按钮，直接在输入框里说。</p>
+    <div class="panel">
+      <div class="switch"><span>会话</span><span class="on">Bot</span></div>
+      <div class="strip">
+        <div class="r1">
+          <span class="back">←</span>
+          <span class="av">研</span><span class="who">小研</span><span class="sub">专属对话</span>
+          <span class="pill amber"><i></i>等你 1</span>
+          <span class="more">⋯</span>
+        </div>
+        <div class="r2">基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究</div>
+      </div>
+      <div class="tl" style="justify-content:flex-end">
+        <div class="status">执行会话 A 交回 · 11 条证据</div>
+        <div class="a">
+          <div class="author"><span class="av s">研</span>小研 <time>12:31</time></div>
+          <p>第一轮核对完成：找到 <strong>9 篇</strong>近三年直接相关论文、2 个公开数据集（TCGA-THCA、GEO GSE33630）。</p>
+          <p>但<strong>同一患者的基因表达 + 血常规（SII）配对数据</strong>，约定的公开来源里没有找到，这一项必需结果完成不了。</p>
+        </div>
+      </div>
+      <div class="cards fade">
+        <div class="card amber">
+          <div class="h">约定的来源不够完成 1 项必需结果 <small>等你决定</small></div>
+          <div class="opt rec">
+            <div class="txt"><b>扩大来源<span class="tag">Bot 建议</span></b><span>加入 2 个本地目录和临床试验注册库，只补缺口，已核实的不重做。</span></div>
+            <span class="chip primary">查看约定修订</span>
+          </div>
+          <div class="opt">
+            <div class="txt"><b>先交付已核实部分</b><span>简报写明缺口，记为“已交付 · 有缺口”。</span></div>
+            <span class="chip">按现有证据交付</span>
+          </div>
+          <div class="opt">
+            <div class="txt"><b>改目标</b><span>在下面告诉 Bot 怎么改，如“SII 部分先只写成假设”。</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="composer">
+        <div class="input focus">
+          <div class="ta typed">SII 部分先只写成研究假设，别的照常交付<span class="caret"></span></div>
+          <div class="tb"><span class="k">Enter 发送 · Shift+Enter 换行</span><span class="send">↑</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ D 已交付 · 浅色 ============ -->
+  <div class="cap">
+    <h2>D · 已交付（浅色主题）· ⋯ 菜单展开</h2>
+    <p>交付消息下挂「打开报告」；原始会话、执行会话、诊断都收进 ⋯ 菜单。</p>
+    <div class="panel light">
+      <div class="switch"><span>会话</span><span class="on">Bot</span></div>
+      <div class="strip">
+        <div class="r1">
+          <span class="back">←</span>
+          <span class="av">研</span><span class="who">小研</span><span class="sub">专属对话</span>
+          <span class="pill green"><i></i>已交付</span>
+          <span class="more open">⋯</span>
+        </div>
+        <div class="r2">基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究</div>
+      </div>
+      <div class="menu">
+        <div>原始会话 <small>查问题用</small></div>
+        <div>执行会话 A <small>已交回</small></div>
+        <div>执行会话 B <small>已交回</small></div>
+        <hr/>
+        <div>复制诊断信息</div>
+      </div>
+      <div class="tl" style="justify-content:flex-end">
+        <div class="u">SII 部分先只写成研究假设，别的照常交付</div>
+        <div class="a">
+          <div class="author"><span class="av s">研</span>小研 <time>12:40</time></div>
+          <p>好的，SII 部分改为研究假设，其余按原约定继续。</p>
+          <span class="receipt">已采纳 · 约定修订 v2</span>
+        </div>
+        <div class="status">执行会话 B 交回 · 核对 14 条引文</div>
+        <div class="a">
+          <div class="author"><span class="av s">研</span>小研 <time>13:18</time></div>
+          <p>调研简报写好了，已核对 <strong>14 条</strong>引文，可展开之前的判断回看补查原因。</p>
+          <div class="attach"><span class="chip primary">📄 打开 调研简报.md</span></div>
+        </div>
+      </div>
+      <div class="composer">
+        <div class="input">
+          <div class="ta">问 Bot 任何问题，例如进展或补查原因…</div>
+          <div class="tb"><span class="k">Enter 发送 · Shift+Enter 换行</span><span class="send off">↑</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <div class="note">
+    <h3>统一到基础会话<span class="badge">复用</span></h3>
+    <ul>
+      <li>配色：<code>--chat-*</code> 深 / 浅两套，和「会话」与 Bot 主聊天同色</li>
+      <li>你：右侧气泡；Bot：头像 + 名字 + 时间，正文 Markdown</li>
+      <li>滚动：上翻不抢滚、回底跟随、切走再回来保持位置</li>
+      <li>输入卡吸底：Enter 发送、Shift+Enter 换行、中文输入法防误发、可拖拽调高</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>专属对话自己的<span class="badge">保留</span></h3>
+    <ul>
+      <li>两行顶栏：← · Bot · 状态胶囊 · ⋯；第二行事务标题</li>
+      <li>状态行：约定确认、派工、交回等节点</li>
+      <li>运行状态条：在做什么、等谁、多久、联网次数、查看过程</li>
+      <li>事务卡：确认约定 / 修订 / 决策 / 授权 / 恢复，贴在输入框上方，最多占 40% 高</li>
+      <li>消息下挂：打开报告、指令已采纳、重新询问</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>默认取舍（确认时可改）</h3>
+    <ul>
+      <li class="q">你发的消息不渲染 Markdown（与基础会话一致），星号会保留</li>
+      <li class="q">「对话 / 原始会话」收进 ⋯ 菜单</li>
+      <li class="q">本轮不做流式逐字回复和暂停按钮</li>
+      <li>输入框不放换模型、改权限：运行时和权限由约定锁定</li>
+      <li>没有待办时不显示「无待办」，胶囊按状态显示</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>
