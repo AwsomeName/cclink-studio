@@ -8,6 +8,10 @@ import { createConversationRuntimeForWorkspace } from '../agent-conversations/vi
 import { OWNER_FOCUS_COMPOSER, useOwnerShared } from './owner-view-store'
 import type { Affair } from './affair'
 import type { OwnerSessionMode } from './owner-agent'
+import {
+  claimPinnedNow,
+  pinClaimOverRemote,
+} from '../../components/agent-panel/agent-panel-surfaces'
 
 // Owner lives in the Studio workbench (design: docs/design/owner-in-workbench-2026-12-01):
 // the affair tree in Studio's sidebar, one workbench Tab per affair, and the affair's
@@ -68,6 +72,8 @@ export function showOwnerConversation(
   mode: OwnerSessionMode,
   options: { reveal?: boolean } = {},
 ): void {
+  // Already shown over a remote project's conversation: keep following when its id changes.
+  const pinned = claimPinnedNow()
   const agent = useAgentStore.getState()
   const prefix = 'owner-' + affairId + '-'
   const id =
@@ -82,7 +88,23 @@ export function showOwnerConversation(
       .getState()
       .setFocus({ affairId, whileConversation: useAgentStore.getState().activeConversationId })
   }
-  if (options.reveal === false) return
+  if (options.reveal === false) {
+    if (pinned) pinClaimOverRemote()
+    return
+  }
+  revealOwnerChat()
+}
+
+/**
+ * Shows the conversation just selected in the Agent panel: over a remote project's conversation
+ * too, with the panel open, and with the Tab's layout no longer focus — otherwise TabBar collapses
+ * the panel again when the user comes back to this Tab.
+ */
+function revealOwnerChat(): void {
+  pinClaimOverRemote()
+  const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
+  if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
+    setTabLayout(activeTabId, 'standard')
   const ui = useUIStore.getState()
   ui.setAgentContentMode('chat')
   if (ui.agentPanelMode === 'hidden') ui.setAgentPanelMode('right', 'user')
@@ -132,7 +154,5 @@ export function openOwnerDesk(ownerId: string): void {
   useAgentStore.getState().switchConversation(id)
   // An affair shown over the previous conversation (no Owner chat yet) must not cover the desk.
   useOwnerShared.getState().setFocus(null)
-  const ui = useUIStore.getState()
-  ui.setAgentContentMode('chat')
-  if (ui.agentPanelMode === 'hidden') ui.setAgentPanelMode('right', 'user')
+  revealOwnerChat()
 }
