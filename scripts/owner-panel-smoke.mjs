@@ -57,11 +57,9 @@ const state = () =>
 async function handoffs() {
   const tree = page.locator('.own-exec-tree')
   if (await tree.isVisible().catch(() => false)) return tree
-  const botBack = page.locator('[data-bot-back]')
-  if (await botBack.isVisible().catch(() => false)) await botBack.click()
-  // In My Space the files panel folds the navigation away; 收起文件 brings it back.
-  const back = page.locator('button.sidebar-back', { hasText: /项目导航|收起文件/ })
-  if (await back.isVisible().catch(() => false)) await back.click()
+  // From the Bot list or any sub-panel, the top bar's「项目导览」goes back to the navigation.
+  const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
+  if (await toNav.isVisible().catch(() => false)) await toNav.click()
   await page.getByRole('button', { name: '交办', exact: true }).click()
   await tree.waitFor()
   return tree

@@ -460,13 +460,13 @@ try {
   }
   await writeFile(join(root, 'layout.json'), JSON.stringify(layoutResults, null, 2))
   await page.screenshot({ path: join(root, 'company-900-light.png'), scale: 'css' })
-  await page.getByRole('button', { name: '收起左侧导航与内容栏', exact: true }).click()
+  await page.getByRole('button', { name: '收起项目导览', exact: true }).click()
   await until(
     () => page.locator('.activity-bar').evaluate((e) => e.getBoundingClientRect().width),
     (value) => value === 48,
     'Collapsed nav',
   )
-  await page.getByRole('button', { name: '展开左侧导航与内容栏', exact: true }).click()
+  await page.getByRole('button', { name: '展开项目导览', exact: true }).click()
   await page.locator('.activity-more summary').click()
   for (const name of ['视频创作', '硬件生产', 'CCLink 远程'])
     assert(await page.getByRole('button', { name, exact: true }).isVisible())
@@ -546,7 +546,7 @@ try {
   await measure('in-page')
   await page.getByRole('button', { name: '文件', exact: true }).click()
   await measure('sidebar-open')
-  await page.getByRole('button', { name: '收起左侧导航与内容栏', exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+B')
   await measure('pane-wider')
   await page.evaluate((id) => window.cclinkStudio.browser.setZoom(id, 0.3), id)
   assert(

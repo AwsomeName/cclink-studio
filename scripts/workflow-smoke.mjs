@@ -72,8 +72,8 @@ async function runCheck(name, fn) {
 
 async function showProjectNavigation(page) {
   await ensureSidebarVisible(page)
-  const back = page.locator('.sidebar-back')
-  if (await back.count()) await back.click()
+  const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
+  if (await toNav.count()) await toNav.click()
   await page.locator('.activity-bar').waitFor({ state: 'visible' })
 }
 
@@ -85,7 +85,7 @@ async function clickByTitle(page, title) {
 async function ensureSidebarVisible(page) {
   const closeFirstUse = page.getByRole('button', { name: '关闭首次使用' })
   if (await closeFirstUse.isVisible().catch(() => false)) await closeFirstUse.click()
-  const expandButton = page.locator('[title="展开左侧栏"]').first()
+  const expandButton = page.locator('[title="展开项目导览"]').first()
   if ((await expandButton.count()) > 0) {
     await expandButton.click()
     await page.waitForTimeout(350)

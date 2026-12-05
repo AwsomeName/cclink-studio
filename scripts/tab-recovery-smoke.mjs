@@ -218,7 +218,7 @@ async function openBrowser(page, url, title) {
 }
 
 async function openFile(page, name) {
-  const expand = page.locator('[title="展开左侧栏"]').first()
+  const expand = page.locator('[title="展开项目导览"]').first()
   if ((await expand.count()) > 0) await expand.click()
   const fileItem = page.locator('.file-tree-item.file', { hasText: name }).first()
   if (!(await fileItem.isVisible().catch(() => false))) {

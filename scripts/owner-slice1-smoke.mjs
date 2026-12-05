@@ -28,9 +28,8 @@ const openPanel = async (page, name) => {
     await botList.waitFor()
     return
   }
-  if (await botList.isVisible().catch(() => false)) await botList.locator('[data-bot-back]').click()
-  const back = page.locator('button.sidebar-back', { hasText: '项目导航' })
-  if (await back.isVisible().catch(() => false)) await back.click()
+  const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
+  if (await toNav.isVisible().catch(() => false)) await toNav.click()
   await page.getByRole('button', { name, exact: true }).click()
   await page.locator('.own-exec-tree').waitFor()
 }

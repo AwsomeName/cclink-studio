@@ -17,6 +17,7 @@ import {
   IconPlus,
   IconSettings,
   IconPanelLeft,
+  IconPanelLeftBack,
 } from './components/common/Icons'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
 import { PanelErrorFallback } from './components/common/ErrorFallback'
@@ -83,7 +84,6 @@ function MainLayout(): React.ReactElement {
   const agentListWidth = useUIStore((s) => s.agentListWidth)
   const setSidebarWidth = useUIStore((s) => s.setSidebarWidth)
   const setAgentPanelWidth = useUIStore((s) => s.setAgentPanelWidth)
-  const toggleSidebar = useUIStore((s) => s.toggleSidebar)
   const workspaceLoading = useFsStore((s) => s.loading)
   const workspacePicking = useFsStore((s) => s.picking)
   const workspaceSwitching = useFsStore((s) => s.switchingPath !== null)
@@ -98,6 +98,13 @@ function MainLayout(): React.ReactElement {
   const showNavigation = activePanel === 'workspace-home' || activePanel === 'company-workspace'
   // 顶栏「Bot」只换左栏（ADR 0042）：显示 Bot 列表时，项目导航和项目设置暂时让位。
   const botListShown = useUIStore((s) => s.leftView === 'bots')
+  // 顶栏「项目导览」三态：在导览时收起，在子面板或 Bot 列表时返回导览，收着时展开。
+  const projectNavLabel =
+    appPage === 'workbench' && sidebarVisible && !botListShown && showNavigation
+      ? '收起项目导览'
+      : appPage === 'workbench' && sidebarVisible
+        ? '返回项目导览'
+        : '展开项目导览'
   const inlineDiaryFiles = activePanel === 'files' && diaryWorkspaceType === 'diary'
   useEffect(() => {
     if (workspaceReady) return startMarkdownAutosave()
@@ -301,14 +308,24 @@ function MainLayout(): React.ReactElement {
       >
         <div className="app-topbar-left">
           <button
-            className={`app-topbar-icon ${sidebarVisible ? 'active' : ''}`}
-            onClick={toggleSidebar}
-            title={sidebarVisible ? '收起左侧栏' : '展开左侧栏'}
-            aria-label={sidebarVisible ? '收起左侧导航与内容栏' : '展开左侧导航与内容栏'}
-            aria-expanded={sidebarVisible}
+            type="button"
+            data-project-nav-button
+            className={`app-topbar-icon ${projectNavLabel === '收起项目导览' ? 'active' : ''}`}
+            onClick={() => {
+              // 从 Studio 设置回来时只回到导览，不顺手收起左栏。
+              if (appPage !== 'workbench') useUIStore.getState().showProjectNav()
+              else useUIStore.getState().toggleProjectNav()
+            }}
+            title={projectNavLabel}
+            aria-label={projectNavLabel}
+            aria-pressed={projectNavLabel === '收起项目导览'}
             aria-controls="workspace-sidebar"
           >
-            <IconPanelLeft size={15} />
+            {projectNavLabel === '返回项目导览' ? (
+              <IconPanelLeftBack size={15} />
+            ) : (
+              <IconPanelLeft size={15} />
+            )}
           </button>
           <BotTopbarButton />
         </div>
@@ -482,15 +499,7 @@ function MainLayout(): React.ReactElement {
                 </div>
               </div>
             ) : (
-              <>
-                <button
-                  className="sidebar-back"
-                  onClick={() => useUIStore.getState().showPanel('workspace-home')}
-                >
-                  ‹　项目导航
-                </button>
-                <Sidebar />
-              </>
+              <Sidebar />
             )}
             {activeWorkspaceRef.kind === 'local' && !botListShown && (
               <footer className="project-sidebar-footer">

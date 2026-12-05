@@ -123,7 +123,8 @@ async function file(name) {
     // Studio 设置 opens as a full page; go back to the workbench first.
     const back = page.getByRole('button', { name: '返回工作台', exact: true })
     if (await back.isVisible()) await back.click()
-    if (await page.locator('.sidebar-back').isVisible()) await page.locator('.sidebar-back').click()
+    if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
+      await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
     await page.getByRole('button', { name: '文件', exact: true }).click()
   }
   await target.click()
@@ -179,7 +180,7 @@ async function openBotBoard(page) {
   await page.locator('[data-owner-board]').waitFor()
   return async () => {
     await page.locator(`.tab[data-workbench-tab-id="${before}"]`).click()
-    await list.locator('[data-bot-back]').click()
+    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
   }
 }
 
@@ -364,7 +365,8 @@ try {
     task.definition.id + '.json',
   )
   originals.set(definitionPath, await readFile(definitionPath, 'utf8'))
-  if (await page.locator('.sidebar-back').isVisible()) await page.locator('.sidebar-back').click()
+  if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
+    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
   if (!(await page.locator('.activity-more').evaluate((el) => el.open)))
     await page.locator('.activity-more summary').click()
   await page.getByRole('button', { name: '定时调度', exact: true }).click()

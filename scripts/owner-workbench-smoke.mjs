@@ -107,10 +107,8 @@ try {
 
   // 6. Files panel in the activity bar: center and right stay.
   const currentId = ids[1]
-  await page
-    .getByRole('button', { name: /项目导航/ })
-    .first()
-    .click()
+  const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
+  if (await toNav.isVisible().catch(() => false)) await toNav.click()
   await page.getByRole('button', { name: '文件', exact: true }).first().click()
   await page.waitForTimeout(400)
   assert(
@@ -123,9 +121,7 @@ try {
   )
   await shot('6-files-panel')
   // Back to 交办 through the project navigation (the top bar's「Bot」only shows the Bot list).
-  // In My Space the files panel's way back is “收起文件”; elsewhere it is “项目导航”.
-  const back = page.locator('button.sidebar-back', { hasText: /项目导航|收起文件/ })
-  if (await back.isVisible().catch(() => false)) await back.click()
+  if (await toNav.isVisible().catch(() => false)) await toNav.click()
   await page.getByRole('button', { name: '交办', exact: true }).click()
   await page.locator('.own-exec-tree').waitFor()
   step('6 图标条切到文件再回来：中间和右侧不变')

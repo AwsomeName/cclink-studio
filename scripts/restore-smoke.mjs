@@ -94,7 +94,7 @@ async function clickByTitle(page, title) {
 }
 
 async function ensureSidebarVisible(page) {
-  const expandButton = page.locator('[title="展开左侧栏"]').first()
+  const expandButton = page.locator('[title="展开项目导览"]').first()
   if ((await expandButton.count()) > 0) {
     await expandButton.click()
     await page.waitForTimeout(350)

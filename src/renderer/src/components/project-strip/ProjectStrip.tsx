@@ -199,9 +199,12 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   }, [historyOpen])
 
   const activateProject = async (path: string): Promise<boolean> => {
-    // 点任意项目标签（包括已亮的）都回到项目导航（ADR 0042）。
-    useUIStore.getState().showProjectNav()
-    if (activePath === path) return true
+    // 点已亮的项目标签回到项目导览（ADR 0042）；切到别的项目时由目标项目恢复自己的左栏布局，
+    // 不能先改 activePanel，否则会写进旧项目保存的布局。
+    if (activePath === path) {
+      useUIStore.getState().showProjectNav()
+      return true
+    }
     try {
       await openWorkspaceRef(localWorkspaceRef(path))
       return true
@@ -214,7 +217,8 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const activateRemoteProject = async (
     ref: (typeof openRemoteWorkspaceRefs)[number],
   ): Promise<boolean> => {
-    useUIStore.getState().showProjectNav()
+    // 已亮的远程标签照旧重新确认连接（兼作重试），同时回到项目导览。
+    if (workspaceRefKey(ref) === activeWorkspaceKey) useUIStore.getState().showProjectNav()
     try {
       await openWorkspaceRef(ref)
       return true
@@ -350,7 +354,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 }}
                 {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
                 onClick={() => {
-                  useUIStore.getState().showProjectNav()
+                  if (active) useUIStore.getState().showProjectNav()
                   void open().catch((error) => showToast(String(error), 'error'))
                 }}
               >

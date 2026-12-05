@@ -284,10 +284,8 @@ async function openResourceSettings(page, title) {
 
 async function showProjectNavigation(page) {
   await returnToWorkbench(page)
-  const expand = page.locator('[title="展开左侧栏"]')
-  if (await expand.count()) await expand.click()
-  const back = page.locator('.sidebar-back')
-  if (await back.count()) await back.click()
+  const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
+  if (await toNav.count()) await toNav.click()
   await page.locator('.activity-bar').waitFor({ state: 'visible' })
 }
 

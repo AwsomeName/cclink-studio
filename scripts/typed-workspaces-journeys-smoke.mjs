@@ -108,8 +108,8 @@ async function activate(tab) {
   )
 }
 async function navigation() {
-  const back = page.locator('.sidebar-back')
-  if (await back.isVisible()) await back.click()
+  const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
+  if (await toNav.isVisible()) await toNav.click()
 }
 async function settings() {
   await page

@@ -2885,10 +2885,6 @@
 .own-bot-list-head b {
   font-size: 13px;
 }
-.own-bot-list-head .own-link {
-  margin-left: auto;
-  font-size: 12px;
-}
 .owner-dialog .own-bot-list-new {
   margin: 6px 12px;
   padding: 4px 0;

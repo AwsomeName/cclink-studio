@@ -83,11 +83,11 @@ try {
   const page = await s.launch()
   const bar = page.locator('.activity-bar')
   const modes = bar.getByRole('group', { name: '工作模式' })
-  // Inside a 工作模式 the left column shows that mode; 「项目导航」 brings the entries back.
+  // Inside a 工作模式 the left column shows that mode; the top bar's「项目导览」 brings the entries back.
   const entry = async (name) => {
     const button = modes.getByRole('button', { name, exact: true })
     if (!(await button.isVisible().catch(() => false))) {
-      await page.getByText('项目导航').first().click()
+      await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
       await button.waitFor({ timeout: 10_000 })
     }
     await button.click()
@@ -185,11 +185,8 @@ try {
   await page.screenshot({ path: join(shots, '4-duty.png') })
 
   // W9: right-click folds a 做法 into 更多工作模式 for this project, and puts it back.
-  await page
-    .getByText('项目导航')
-    .first()
-    .click()
-    .catch(() => undefined)
+  if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
+    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
   await modes.getByRole('button', { name: '硬件生产', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: /收进「更多工作模式」/ }).click()
   const more = modes.locator('details.activity-more-modes')
@@ -256,11 +253,8 @@ try {
   assert.equal(linked.activation.enabled, true, '修改定义后本机被停用了')
   await page.screenshot({ path: join(shots, '7-duty-edit.png') })
 
-  await page
-    .getByText('项目导航')
-    .first()
-    .click()
-    .catch(() => undefined)
+  if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
+    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
   const toolMenu = bar.locator('details.activity-more')
   if ((await toolMenu.getAttribute('open')) === null) await toolMenu.locator('summary').click()
   await toolMenu.getByRole('button', { name: '定时调度', exact: true }).click()

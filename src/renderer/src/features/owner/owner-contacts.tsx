@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useOwners } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
@@ -94,13 +95,6 @@ export function BotListPanel() {
     <div className="owner-dialog own-contacts own-bot-list" aria-label="Bot 列表">
       <div className="own-bot-list-head">
         <b>Bot</b>
-        <button
-          className="own-link"
-          data-bot-back
-          onClick={() => useUIStore.getState().showProjectNav()}
-        >
-          ‹ 回项目导航
-        </button>
       </div>
       <div className="own-bot-list-tabs" role="group" aria-label="Bot 列表视图">
         <button type="button" aria-pressed={view === 'bots'} onClick={() => setView('bots')}>
@@ -300,8 +294,8 @@ export function EmployeeStatusItem({ open }: { open: () => void }) {
 }
 
 /**
- * The top bar's「Bot」(ADR 0042): it only switches what the left column shows. Red is everything
- * blocked on you across all projects; a gray dot is news when nothing is blocked.
+ * The top bar's「Bot」(ADR 0042): a toggle for the Bot list in the left column, mirroring「项目导览」.
+ * Red is everything blocked on you across all projects; a gray dot is news when nothing is blocked.
  */
 export function BotTopbarButton() {
   const red = useBotRedTotal()
@@ -311,7 +305,8 @@ export function BotTopbarButton() {
   useEffect(() => {
     void load()
   }, [load])
-  const on = useUIStore((s) => s.sidebarVisible && s.leftView === 'bots')
+  const onWorkbench = useAppPageStore((s) => s.page === 'workbench')
+  const on = useUIStore((s) => s.sidebarVisible && s.leftView === 'bots') && onWorkbench
   const label = 'Bot' + (red ? ' · ' + red + ' 件卡住等你' : gray ? ' · 有空再看' : '')
   return (
     <button
@@ -319,9 +314,13 @@ export function BotTopbarButton() {
       className={'app-topbar-bot' + (on ? ' active' : '')}
       aria-pressed={on}
       aria-label={label}
-      title={on ? '回到项目导航' : '在左栏显示 Bot 列表'}
+      title={on ? '收起 Bot 列表' : '在左栏显示 Bot 列表'}
       data-bot-button={red + ':' + gray}
-      onClick={() => useUIStore.getState().toggleBotList()}
+      onClick={() => {
+        // 从 Studio 设置回来时只显示 Bot 列表，不顺手收起左栏。
+        if (onWorkbench) useUIStore.getState().toggleBotList()
+        else useUIStore.getState().showBotList()
+      }}
     >
       <IconBots />
       <span className="app-topbar-bot-label">Bot</span>

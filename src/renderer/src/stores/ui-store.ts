@@ -75,8 +75,11 @@ interface UIState extends WorkspaceLayoutSnapshot {
    * the top bar's「Bot」. Transient: never part of a project's saved layout.
    */
   leftView: 'project' | 'bots'
-  /** 顶栏「Bot」：左栏收起时展开并显示 Bot 列表；已显示时回到项目导航。 */
+  /** 顶栏「Bot」：Bot 列表正在显示时收起左栏；否则展开并显示 Bot 列表。 */
   toggleBotList: () => void
+  /** 顶栏「项目导览」：正在看项目导览时收起左栏；否则展开并切到项目导览。 */
+  toggleProjectNav: () => void
+  /** 展开左栏并落到项目导览；当前是子面板时回到项目首页导览。 */
   showProjectNav: () => void
   /** 程序化打开 Bot 列表（状态栏、命令）。 */
   showBotList: () => void
@@ -374,6 +377,28 @@ export function createWorkspaceLayoutRestore(): {
   }
 }
 
+/** 左栏的项目导览面板：项目首页导览，或公司空间的经营导览。 */
+export function isProjectNavPanel(panel: ActivityPanel): boolean {
+  return panel === 'workspace-home' || panel === 'company-workspace'
+}
+
+/** 左栏此刻正显示项目导览（不含 Bot 列表与 files/browser 等子面板）。 */
+export function isViewingProjectNav(
+  state: Pick<UIState, 'sidebarVisible' | 'leftView' | 'activePanel'>,
+): boolean {
+  return (
+    state.sidebarVisible && state.leftView === 'project' && isProjectNavPanel(state.activePanel)
+  )
+}
+
+function projectNavState(state: Pick<UIState, 'activePanel'>): Partial<UIState> {
+  return {
+    sidebarVisible: true,
+    leftView: 'project',
+    activePanel: isProjectNavPanel(state.activePanel) ? state.activePanel : 'workspace-home',
+  }
+}
+
 /** 顶栏开关键收起 Agent：保留当前内容页，下次 Cmd+J 原样展开。 */
 function collapseAgentPanel(state: UIState): Partial<UIState> {
   return {
@@ -394,13 +419,18 @@ export const useUIStore = create<UIState>((set) => ({
   agentArchivedOnly: false,
   leftView: 'project',
 
+  // 收起时保留 leftView，Cmd+B 再展开回到收起前的视图。
   toggleBotList: () =>
     set((state) =>
-      !state.sidebarVisible
-        ? { sidebarVisible: true, leftView: 'bots' }
-        : { leftView: state.leftView === 'bots' ? 'project' : 'bots' },
+      state.sidebarVisible && state.leftView === 'bots'
+        ? { sidebarVisible: false }
+        : { sidebarVisible: true, leftView: 'bots' },
     ),
-  showProjectNav: () => set({ leftView: 'project' }),
+  toggleProjectNav: () =>
+    set((state) =>
+      isViewingProjectNav(state) ? { sidebarVisible: false } : projectNavState(state),
+    ),
+  showProjectNav: () => set((state) => projectNavState(state)),
   showBotList: () => set({ sidebarVisible: true, leftView: 'bots' }),
 
   setActivePanel: (panel) =>

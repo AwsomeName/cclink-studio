@@ -163,7 +163,7 @@ async function nav(name) {
     return
   const button = page.locator('.activity-bar').getByRole('button', { name, exact: true }).first()
   if (!(await button.isVisible().catch(() => false))) {
-    await page.getByText('项目导航').first().click()
+    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
     await button.waitFor({ timeout: 10_000 })
   }
   await button.click()

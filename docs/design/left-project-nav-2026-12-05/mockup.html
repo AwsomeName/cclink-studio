@@ -1,0 +1,2287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · 顶栏左侧「项目导览」按钮交互设计稿（2026-12-05）</title>
+<style>
+  :root {
+    --bg-canvas: #111214;
+    --bg-surface: #18191c;
+    --bg-top: #2a2a2c;
+    --bg-side: #1f1f1f;
+    --bg-edit: #1e1e1e;
+    --bg-chat: #1b1c1e;
+    --bg-card: #252527;
+    --bg-hover: #2f3034;
+    --bg-active-ico: #3a3b40;
+    --border: #34353a;
+    --border-strong: #45474d;
+    --text: #e6e7ea;
+    --sub: #a3a7b0;
+    --muted: #767b85;
+    --accent: #3794ff;
+    --accent-bg: rgba(55, 148, 255, .16);
+    --accent-border: rgba(55, 148, 255, .52);
+    --red: #f14c4c;
+    --red-bg: rgba(241, 76, 76, .14);
+    --red-border: rgba(241, 76, 76, .45);
+    --green: #3fb950;
+    --green-bg: rgba(63, 185, 80, .14);
+    --green-border: rgba(63, 185, 80, .42);
+    --amber: #e3a008;
+    --amber-bg: rgba(227, 160, 8, .15);
+    --amber-border: rgba(227, 160, 8, .48);
+    --status: #1f6fd1;
+    --note-bg: #fff8db;
+    --note-border: #eab308;
+    --note-text: #422006;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg-canvas);
+    color: var(--text);
+    font: 13px/1.55 var(--font);
+    padding: 28px 24px 64px;
+  }
+  .page {
+    max-width: 1380px;
+    margin: 0 auto;
+  }
+
+  /* Header */
+  .hero {
+    margin-bottom: 24px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .hero-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--sub);
+    margin-bottom: 8px;
+  }
+  .hero-kicker .pill {
+    padding: 1px 8px;
+    border-radius: 99px;
+    background: var(--accent-bg);
+    color: #cfe4ff;
+    border: 1px solid var(--accent-border);
+    font-weight: 600;
+  }
+  h1 {
+    font-size: 21px;
+    line-height: 1.3;
+    margin: 0 0 8px;
+    font-weight: 650;
+  }
+  .lead {
+    color: var(--sub);
+    margin: 0;
+    max-width: 980px;
+    font-size: 13.5px;
+  }
+  .lead strong { color: var(--text); font-weight: 600; }
+
+  section.block {
+    margin: 0 0 40px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 {
+    font-size: 16px;
+    margin: 0;
+    font-weight: 600;
+  }
+  .sec-head p {
+    margin: 4px 0 0;
+    color: var(--sub);
+    font-size: 12.5px;
+  }
+  .sec-badge {
+    font-size: 11.5px;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+  }
+
+  /* Before / After comparison */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .compare-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .compare-card.after {
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 1px rgba(55, 148, 255, .12);
+  }
+  .compare-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13.5px;
+  }
+  .tag-old {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    background: var(--red-bg);
+    color: #ff9c9c;
+    border: 1px solid var(--red-border);
+  }
+  .tag-new {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 5px;
+    background: var(--green-bg);
+    color: #8be29a;
+    border: 1px solid var(--green-border);
+  }
+  .compare-mini-win {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg-edit);
+  }
+  .compare-points {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--sub);
+    font-size: 12.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .compare-points strong { color: var(--text); font-weight: 500; }
+
+  .three-state-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .state-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .state-card .demo-ico {
+    width: 34px;
+    height: 32px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-top);
+    color: var(--sub);
+    flex: none;
+  }
+  .state-card .demo-ico.pressed {
+    background: var(--accent-bg);
+    color: #cfe4ff;
+    border-color: var(--accent-border);
+  }
+  .state-card .demo-ico svg { width: 16px; height: 16px; }
+  .state-card .meta b { display: block; font-size: 12.5px; color: var(--text); }
+  .state-card .meta small { display: block; font-size: 11.5px; color: var(--sub); }
+  .state-card .meta code {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: #9dc8ff;
+    background: rgba(55,148,255,.1);
+    padding: 0 4px;
+    border-radius: 3px;
+  }
+
+  /* Shared Workbench Chrome */
+  .top {
+    height: 40px;
+    background: var(--bg-top);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 4px;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+    user-select: none;
+  }
+  .lights {
+    display: flex;
+    gap: 6px;
+    margin: 0 8px 0 4px;
+    flex: none;
+  }
+  .lights i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: block;
+    background: #53555c;
+  }
+  .lights.color i:nth-child(1) { background: #ff5f57; }
+  .lights.color i:nth-child(2) { background: #febc2e; }
+  .lights.color i:nth-child(3) { background: #28c840; }
+
+  .ico {
+    width: 30px;
+    height: 28px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 6px;
+    color: var(--sub);
+    flex: none;
+    border: 1px solid transparent;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    position: relative;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .ico:hover { background: var(--bg-hover); color: var(--text); }
+  .ico.on {
+    background: var(--accent-bg);
+    color: #cfe4ff;
+    border-color: var(--accent-border);
+  }
+  .ico.old-on {
+    background: var(--bg-active-ico);
+    color: var(--text);
+  }
+  .ico.static { cursor: default; opacity: .78; }
+  .ico.static:hover { background: transparent; color: var(--sub); }
+  .ico svg { width: 15px; height: 15px; display: block; }
+
+  /* Instant CSS tooltip for interactive buttons */
+  [data-tip] { position: relative; }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: 50%;
+    top: calc(100% + 7px);
+    transform: translateX(-50%);
+    white-space: nowrap;
+    background: #141518;
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    line-height: 1.3;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .55);
+    z-index: 30;
+    pointer-events: none;
+  }
+  [data-tip-align="left"]:hover::after, [data-tip-align="left"]:focus-visible::after {
+    left: 0;
+    transform: none;
+  }
+
+  .sep {
+    width: 1px;
+    height: 18px;
+    background: var(--border-strong);
+    margin: 0 5px;
+    flex: none;
+  }
+
+  .vbtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--sub);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    flex: none;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .vbtn:hover { background: var(--bg-hover); color: var(--text); }
+  .vbtn.on {
+    background: var(--accent-bg);
+    color: #cfe4ff;
+    border-color: var(--accent-border);
+  }
+  .vbtn svg { width: 14px; height: 14px; }
+  .vbtn .n {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--red);
+    color: #fff;
+    font-size: 10.5px;
+    line-height: 16px;
+    text-align: center;
+    font-weight: 600;
+  }
+
+  .strip {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+  .ptab {
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 10px;
+    border-radius: 6px 6px 0 0;
+    border: 0;
+    background: transparent;
+    color: var(--sub);
+    font: inherit;
+    font-size: 12.5px;
+    white-space: nowrap;
+    flex: none;
+    position: relative;
+    margin-top: 10px;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+  }
+  .ptab:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  .ptab svg { width: 13.5px; height: 13.5px; }
+  .ptab.cur {
+    background: var(--bg-edit);
+    color: var(--text);
+  }
+  .ptab.cur::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 2px 2px 0 0;
+  }
+  .ptab.icon-only { padding: 0 8px; }
+  .ptab .saved-hint {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--muted);
+    opacity: .6;
+  }
+
+  .right-placeholder {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: auto;
+    flex: none;
+  }
+  .right-group-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    border: 1px dashed var(--border);
+    background: rgba(255,255,255,.02);
+  }
+
+  /* Interactive playground layout */
+  .play-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .play-toolbar .lbl {
+    font-size: 12px;
+    color: var(--sub);
+    margin-right: 4px;
+  }
+  .ctrl-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctrl-btn:hover { background: var(--bg-hover); }
+  .ctrl-btn.on {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #cfe4ff;
+  }
+  .kbd {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: #141518;
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+  }
+
+  .play-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 330px;
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  .win {
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-edit);
+    min-height: 468px;
+    position: relative;
+  }
+  .win-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+  .left-col {
+    width: 236px;
+    background: var(--bg-side);
+    border-right: 1px solid var(--border);
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: width .16s ease, opacity .14s ease, border-color .16s ease;
+  }
+  .left-col.collapsed {
+    width: 0;
+    opacity: 0;
+    border-right-color: transparent;
+  }
+  .left-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding-bottom: 8px;
+  }
+
+  /* ActivityBar nav items */
+  .nav-group { padding: 8px 8px 2px; }
+  .nav-group-label {
+    padding: 2px 8px 4px;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: .02em;
+  }
+  .nav-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--sub);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text); }
+  .nav-item.active { background: var(--bg-hover); color: var(--text); font-weight: 500; }
+  .nav-item svg { width: 15px; height: 15px; flex: none; opacity: .88; }
+  .nav-item .jump { margin-left: auto; color: var(--muted); font-size: 14px; line-height: 1; }
+  .nav-item .cnt {
+    margin-left: auto;
+    background: var(--red);
+    color: #fff;
+    border-radius: 8px;
+    font-size: 10.5px;
+    padding: 0 5px;
+    line-height: 16px;
+    font-weight: 600;
+  }
+  .left-footer {
+    margin-top: auto;
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
+    flex: none;
+  }
+
+  /* FileTree subpanel (no extra titlebar, adjusted top spacing) */
+  .ft-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 10px 6px 12px; /* top padding adjusted so it does not hug topbar */
+    border-bottom: 1px solid rgba(255,255,255,.04);
+  }
+  .ft-toolbar strong {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    margin-right: auto;
+  }
+  .ft-tbtn {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    color: var(--sub);
+    font-size: 11px;
+  }
+  .ft-tree { padding: 4px 0; font-size: 12.5px; }
+  .ft-row {
+    padding: 4px 12px;
+    color: var(--sub);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ft-row.indent { padding-left: 24px; }
+  .ft-row.sel { background: var(--bg-hover); color: var(--text); }
+
+  /* Old back bar (only shown in Before card) & Diary preserved back bar */
+  .sidebar-back {
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: transparent;
+    color: var(--sub);
+    padding: 8px 12px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sidebar-back:hover { background: var(--bg-hover); color: var(--text); }
+  .sidebar-back.deleted-demo {
+    background: rgba(241, 76, 76, .1);
+    color: #ff9c9c;
+    border-bottom-color: var(--red-border);
+    cursor: default;
+  }
+  .sidebar-back.diary-keep {
+    color: #cfe4ff;
+    background: rgba(55, 148, 255, .07);
+  }
+  .sidebar-back .keep-pill {
+    margin-left: auto;
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--green-bg);
+    color: #8be29a;
+    border: 1px solid var(--green-border);
+  }
+
+  /* Subpanel generic header (non-files) */
+  .subpanel-head {
+    padding: 10px 12px 7px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .subpanel-head small { color: var(--muted); font-weight: 400; margin-left: auto; font-size: 11px; }
+
+  /* Bot list */
+  .bot-head {
+    display: flex;
+    align-items: center;
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .bot-seg {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    overflow: hidden;
+    margin: 8px 12px 4px;
+    font-size: 11.5px;
+  }
+  .bot-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--sub);
+    padding: 2px 9px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .bot-seg button.on {
+    background: var(--accent-bg);
+    color: #cfe4ff;
+  }
+  .bot-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    color: var(--sub);
+  }
+  .bot-row.sel { background: var(--bg-hover); color: var(--text); }
+  .av {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    flex: none;
+  }
+  .av.b { background: #3c6fb5; }
+  .av.p { background: #7a55c2; }
+  .bot-row small { display: block; font-size: 11px; color: var(--muted); }
+  .bot-row small.urgent { color: #ff8a8a; }
+  .bot-row .n {
+    margin-left: auto;
+    background: var(--red);
+    color: #fff;
+    border-radius: 8px;
+    font-size: 10.5px;
+    padding: 0 5px;
+    font-weight: 600;
+  }
+
+  /* Center & Right placeholder */
+  .mid-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-edit);
+  }
+  .mid-tabs {
+    height: 32px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-end;
+    padding-left: 8px;
+    gap: 4px;
+    flex: none;
+  }
+  .etab {
+    padding: 5px 12px;
+    background: var(--bg-card);
+    border-radius: 5px 5px 0 0;
+    color: var(--text);
+    font-size: 12px;
+  }
+  .mid-content {
+    flex: 1;
+    padding: 16px 20px;
+    color: var(--sub);
+    overflow: auto;
+  }
+  .code-block {
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.75;
+    color: #9aa4b2;
+  }
+  .code-block b { color: #c586c0; font-weight: 400; }
+  .code-block i { color: #4ec9b0; font-style: normal; }
+  .code-block .cm { color: #6a737d; }
+
+  .agent-col {
+    width: 198px;
+    background: var(--bg-chat);
+    border-left: 1px solid var(--border);
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    color: var(--muted);
+  }
+  .agent-head {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--sub);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .agent-body {
+    flex: 1;
+    padding: 12px 10px;
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .agent-stub {
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    text-align: center;
+    color: var(--muted);
+  }
+
+  /* Settings page overlay inside workbench */
+  .settings-page {
+    flex: 1;
+    background: #1a1b1e;
+    padding: 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .settings-banner {
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    color: #f6d58e;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 12.5px;
+  }
+  .settings-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    max-width: 520px;
+  }
+  .settings-card h4 { margin: 0 0 6px; font-size: 13.5px; }
+  .settings-card p { margin: 0; color: var(--sub); font-size: 12px; }
+
+  .status-bar {
+    height: 22px;
+    background: var(--status);
+    color: #e8f1ff;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 10px;
+    flex: none;
+  }
+
+  /* Inspector sidebar next to interactive workbench */
+  .inspector {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .insp-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .state-kv {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 6px 8px;
+    font-size: 12px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .state-kv .k { font-family: var(--mono); color: var(--muted); font-size: 11.5px; }
+  .state-kv .v { font-family: var(--mono); color: #9dc8ff; font-size: 11.5px; font-weight: 600; }
+  .state-kv .v.true { color: #8be29a; }
+  .state-kv .v.false { color: #ff9c9c; }
+  .state-kv .v.warn { color: #f6d58e; }
+
+  .btn-preview {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .btn-preview .big-ico {
+    width: 38px;
+    height: 36px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    background: var(--bg-top);
+    border: 1px solid var(--border-strong);
+    color: var(--sub);
+    flex: none;
+  }
+  .btn-preview .big-ico.on {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #cfe4ff;
+  }
+  .btn-preview .big-ico svg { width: 18px; height: 18px; }
+  .btn-preview .info { min-width: 0; font-size: 12px; }
+  .btn-preview .info b { display: block; color: var(--text); }
+  .btn-preview .info small { display: block; color: var(--sub); font-size: 11.5px; }
+
+  .last-event {
+    background: var(--note-bg);
+    border-left: 3px solid var(--note-border);
+    color: var(--note-text);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .last-event b { display: block; font-size: 11px; opacity: .75; margin-bottom: 2px; }
+
+  .event-log {
+    flex: 1;
+    min-height: 82px;
+    max-height: 128px;
+    overflow-y: auto;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .event-log div { padding-left: 8px; border-left: 2px solid var(--border); }
+  .event-log div:first-child { color: var(--sub); border-left-color: var(--accent); }
+
+  /* Storyboard static frames */
+  .story-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .story-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .story-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .story-num {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--note-border);
+    color: #1a1200;
+    font-size: 11.5px;
+    font-weight: 800;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+  .mini-shot {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--bg-edit);
+    height: 214px;
+    display: flex;
+    flex-direction: column;
+  }
+  .mini-shot .top { height: 34px; padding: 0 6px; gap: 3px; }
+  .mini-shot .ico { width: 26px; height: 24px; }
+  .mini-shot .ico svg { width: 14px; height: 14px; }
+  .mini-shot .vbtn { height: 24px; padding: 0 7px; font-size: 11.5px; }
+  .mini-shot .ptab { height: 25px; margin-top: 9px; padding: 0 7px; font-size: 11px; }
+  .mini-shot .body { flex: 1; display: flex; min-height: 0; }
+  .mini-shot .mleft {
+    width: 158px;
+    background: var(--bg-side);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    font-size: 11px;
+    overflow: hidden;
+  }
+  .mini-shot .mmid {
+    flex: 1;
+    padding: 10px;
+    color: var(--muted);
+    font-size: 11px;
+    background: var(--bg-edit);
+  }
+  .shot-callout {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    font-size: 11.5px;
+    color: var(--sub);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .shot-callout .line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-top);
+    color: var(--text);
+  }
+  .chip svg { width: 12px; height: 12px; }
+  .chip.hi {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #cfe4ff;
+  }
+
+  /* Semantic Table */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-surface);
+  }
+  table.sem {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  table.sem th, table.sem td {
+    padding: 10px 14px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  table.sem th {
+    background: var(--bg-card);
+    color: var(--sub);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  table.sem tr:last-child td { border-bottom: 0; }
+  table.sem td:first-child { font-weight: 600; color: var(--text); white-space: nowrap; }
+  .act {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+  }
+  .act.open { background: var(--green-bg); color: #8be29a; border: 1px solid var(--green-border); }
+  .act.close { background: var(--red-bg); color: #ff9c9c; border: 1px solid var(--red-border); }
+  .act.switch { background: var(--accent-bg); color: #cfe4ff; border: 1px solid var(--accent-border); }
+  .act.keep { background: rgba(255,255,255,.05); color: var(--sub); border: 1px solid var(--border); }
+
+  /* Open questions */
+  .q-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .q-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--note-border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .q-card h3 {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--text);
+  }
+  .q-card p {
+    margin: 0;
+    color: var(--sub);
+    font-size: 12.5px;
+  }
+  .icon-compare-box {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 12px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    flex-wrap: wrap;
+  }
+  .icon-sample {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--sub);
+  }
+  .icon-sample .box15 {
+    width: 30px; height: 28px; border-radius: 6px;
+    background: var(--bg-top); border: 1px solid var(--border-strong);
+    display: grid; place-items: center; color: var(--text);
+  }
+  .icon-sample .box15 svg { width: 15px; height: 15px; }
+  .icon-sample .box32 {
+    width: 40px; height: 40px; border-radius: 6px;
+    background: var(--bg-top); border: 1px solid var(--border-strong);
+    display: grid; place-items: center; color: #cfe4ff;
+  }
+  .icon-sample .box32 svg { width: 28px; height: 28px; }
+
+  @media (max-width: 1120px) {
+    .compare-grid, .play-grid, .story-grid, .q-grid, .three-state-strip {
+      grid-template-columns: 1fr;
+    }
+    .agent-col { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Inline SVG sprite (zero external dependencies) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Existing IconPanelLeft -->
+  <symbol id="i-panel-left" viewBox="0 0 16 16">
+    <rect x="2" y="2.5" width="12" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25"/>
+    <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.25"/>
+  </symbol>
+  <!-- New third-state icon: left panel frame + small left arrow -->
+  <symbol id="i-panel-left-back" viewBox="0 0 16 16">
+    <rect x="2" y="2.5" width="12" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25"/>
+    <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.25"/>
+    <path d="M10.1 5.9 8.0 8l2.1 2.1M8.2 8h3.7" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-bots" viewBox="0 0 16 16">
+    <circle cx="6" cy="5.5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M1.8 13.5c.5-2.6 2.2-3.8 4.2-3.8s3.7 1.2 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .5 1.6 1.6 1.8 3.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+  </symbol>
+  <symbol id="i-home" viewBox="0 0 16 16">
+    <path d="M2.2 7.2 8 2.4l5.8 4.8M3.8 6.2v7.2h8.4V6.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16">
+    <path d="M1.8 4.2c0-.6.4-1 1-1h3.2l1.4 1.4h5.8c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+  </symbol>
+  <symbol id="i-file" viewBox="0 0 16 16">
+    <path d="M4 1.8h5.2L12.5 5v9.2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+  </symbol>
+  <symbol id="i-handoff" viewBox="0 0 16 16">
+    <rect x="2.5" y="2" width="11" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25"/>
+    <path d="M5 5.6h6M5 8.4h6M5 11.2h3.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-globe" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <path d="M2.4 8h11.2M8 2.2c1.7 1.8 1.7 9.8 0 11.6M8 2.2c-1.7 1.8-1.7 9.8 0 11.6" fill="none" stroke="currentColor" stroke-width="1.1"/>
+  </symbol>
+  <symbol id="i-term" viewBox="0 0 16 16">
+    <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <path d="M4.4 6.2 6.8 8 4.4 9.8M8.2 9.8h3.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-grid" viewBox="0 0 16 16">
+    <rect x="2.5" y="2.5" width="4.4" height="4.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <rect x="9.1" y="2.5" width="4.4" height="4.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <rect x="2.5" y="9.1" width="4.4" height="4.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <rect x="9.1" y="9.1" width="4.4" height="4.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>
+  </symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <path d="M8 4.8V8l2.3 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-pencil" viewBox="0 0 16 16">
+    <path d="m3 10.2 7.5-7.5 2.3 2.3-7.5 7.5-3 .7z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-list" viewBox="0 0 16 16">
+    <path d="M5.5 4h8M5.5 8h8M5.5 12h8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+    <circle cx="2.6" cy="4" r=".9" fill="currentColor"/>
+    <circle cx="2.6" cy="8" r=".9" fill="currentColor"/>
+    <circle cx="2.6" cy="12" r=".9" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-new-chat" viewBox="0 0 16 16">
+    <path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 7h4M8 5v4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-chat" viewBox="0 0 16 16">
+    <path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16">
+    <path d="M13 8A5 5 0 1 1 8 3M13 3v2.8h-2.8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16">
+    <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+  </symbol>
+</svg>
+
+<div class="page">
+  <!-- 1. Top summary + Before/After -->
+  <header class="hero">
+    <div class="hero-kicker">
+      <span class="pill">顶栏左侧交互改版</span>
+      <span>CCLink Studio · 2026-12-05</span>
+      <span>单文件离线可交互原型</span>
+    </div>
+    <h1>顶栏左侧「项目导览」按钮：三态归位、与「Bot」同构，去掉子面板顶部返回链接</h1>
+    <p class="lead">
+      把左上角原来的“整列纯显隐开关”升级为<strong>「项目导览」纯图标按钮</strong>：收着时展开到导览、正在看导览时收起、在子面板或 Bot 列表时一键切回导览（不收起）；「Bot」按钮改为同构开关，<strong>⌘B 保留纯显隐</strong>。右上角会话按钮由其他会话负责，本稿仅保留现状占位。
+    </p>
+  </header>
+
+  <section class="block" id="compare">
+    <div class="sec-head">
+      <div>
+        <h2>1. 改前 / 改后对照</h2>
+        <p>把“回到项目导览”收归顶栏左上角，子面板和 Bot 列表不再各自挂一行返回链接，释放左栏纵向空间。</p>
+      </div>
+      <span class="sec-badge">纯图标按钮 · 文字只在 tooltip 与标注中出现</span>
+    </div>
+
+    <div class="compare-grid">
+      <!-- BEFORE -->
+      <div class="compare-card">
+        <div class="compare-title">
+          <span class="tag-old">改前</span>
+          <span>左上角仅管整列显隐，子面板与 Bot 列表各自挂返回行</span>
+        </div>
+        <div class="compare-mini-win">
+          <div class="top">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <span class="ico old-on" data-tip="改前：收起左侧栏（整列开关）"><svg><use href="#i-panel-left"/></svg></span>
+            <span class="vbtn"><svg><use href="#i-bots"/></svg>Bot<span class="n">1</span></span>
+            <span class="sep"></span>
+            <div class="strip">
+              <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
+              <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
+            </div>
+          </div>
+          <div style="display:flex;height:150px">
+            <div style="width:190px;background:var(--bg-side);border-right:1px solid var(--border);display:flex;flex-direction:column">
+              <div class="sidebar-back deleted-demo">
+                <span>‹ 旧版返回链接</span>
+                <span style="margin-left:auto;font-size:10px;opacity:.9">占用一整行</span>
+              </div>
+              <div class="ft-toolbar" style="padding-top:6px">
+                <strong>文件</strong>
+                <span class="ft-tbtn">↻</span><span class="ft-tbtn">+</span>
+              </div>
+              <div class="ft-tree" style="font-size:11.5px">
+                <div class="ft-row">▸ src</div>
+                <div class="ft-row indent sel">App.tsx</div>
+              </div>
+            </div>
+            <div style="flex:1;padding:12px;color:var(--muted);font-size:12px;display:flex;flex-direction:column;justify-content:center;gap:6px">
+              <div style="color:var(--sub)">旧逻辑痛点：</div>
+              <div>· 在文件/浏览器子面板里，左上角图标一直高亮，点它会把整列收起而非回导览；</div>
+              <div>· 子面板和 Bot 列表顶部被迫各放一条返回链接，与 FileTree 工具栏叠成两层头部。</div>
+            </div>
+          </div>
+        </div>
+        <ul class="compare-points">
+          <li><strong>双入口割裂：</strong>左上角按钮与子面板/Bot 列表里的返回链接职责重叠。</li>
+          <li><strong>「Bot」与左上角不同构：</strong>再点「Bot」只能退回导览，不能直接收起左栏。</li>
+          <li><strong>切项目强行覆盖：</strong>点其他项目标签也会强制重置到导览，丢失目标项目上次打开的子面板。</li>
+        </ul>
+      </div>
+
+      <!-- AFTER -->
+      <div class="compare-card after">
+        <div class="compare-title">
+          <span class="tag-new">改后</span>
+          <span>左上角「项目导览」三态按钮，子面板与 Bot 列表返回链接删除</span>
+        </div>
+        <div class="compare-mini-win">
+          <div class="top">
+            <div class="lights color"><i></i><i></i><i></i></div>
+            <span class="ico" style="border-color:var(--amber-border);color:#f6d58e;background:var(--amber-bg)" data-tip="返回项目导览"><svg><use href="#i-panel-left-back"/></svg></span>
+            <span class="vbtn"><svg><use href="#i-bots"/></svg>Bot<span class="n">1</span></span>
+            <span class="sep"></span>
+            <div class="strip">
+              <span class="ptab cur"><svg><use href="#i-folder"/></svg>cclink-studio</span>
+              <span class="ptab"><svg><use href="#i-folder"/></svg>官网改版</span>
+            </div>
+          </div>
+          <div style="display:flex;height:150px">
+            <div style="width:190px;background:var(--bg-side);border-right:1px solid var(--border);display:flex;flex-direction:column">
+              <div class="ft-toolbar" style="padding-top:11px;background:rgba(63,185,80,.06)">
+                <strong>文件</strong>
+                <span style="font-size:10px;color:#8be29a;margin-right:4px">调大顶距</span>
+                <span class="ft-tbtn">↻</span><span class="ft-tbtn">+</span>
+              </div>
+              <div class="ft-tree" style="font-size:11.5px">
+                <div class="ft-row">▸ src</div>
+                <div class="ft-row indent sel">App.tsx</div>
+                <div class="ft-row indent">main.css</div>
+              </div>
+            </div>
+            <div style="flex:1;padding:12px;color:var(--muted);font-size:12px;display:flex;flex-direction:column;justify-content:center;gap:6px">
+              <div style="color:#cfe4ff">新逻辑收益：</div>
+              <div>· 在子面板或 Bot 列表时，左上角切为「左栏框 + 左向小箭头」，点一下即回项目导览；</div>
+              <div>· 子面板与 Bot 列表返回链接消失，FileTree 不增标题栏，只调顶距避免贴顶（日记 inline 文件保留「‹ 收起文件」）。</div>
+            </div>
+          </div>
+        </div>
+        <ul class="compare-points">
+          <li><strong>「项目导览」与「Bot」同构：</strong>正在看自己 → 再点收起；否则 → 展开/切到自己。</li>
+          <li><strong>⌘B 保持纯显隐：</strong>任何视图一键收起，再按恢复上次视图。</li>
+          <li><strong>项目标签分当前/其他：</strong>点当前标签展开落导览；点其他标签切项目并恢复目标项目布局。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 3-state callout strip -->
+    <div class="three-state-strip">
+      <div class="state-card">
+        <div class="demo-ico pressed"><svg><use href="#i-panel-left"/></svg></div>
+        <div class="meta">
+          <b>态 1 · 正在看项目导览</b>
+          <small>高亮 <code>aria-pressed="true"</code> · 图标 <code>IconPanelLeft</code></small>
+          <small>tooltip：「收起项目导览」</small>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="demo-ico"><svg><use href="#i-panel-left"/></svg></div>
+        <div class="meta">
+          <b>态 2 · 左栏收着（或在 Studio 设置页）</b>
+          <small>常态 <code>aria-pressed="false"</code> · 图标 <code>IconPanelLeft</code></small>
+          <small>tooltip：「展开项目导览」</small>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="demo-ico" style="color:var(--text)"><svg><use href="#i-panel-left-back"/></svg></div>
+        <div class="meta">
+          <b>态 3 · 在子面板或 Bot 列表</b>
+          <small>常态 <code>aria-pressed="false"</code> · 新图标「左栏框 + 左向小箭头」</small>
+          <small>tooltip：「返回项目导览」</small>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Interactive Mini Workbench -->
+  <section class="block" id="interactive">
+    <div class="sec-head">
+      <div>
+        <h2>2. 可交互迷你工作台（按已定案规则实时运行）</h2>
+        <p>直接点击顶栏「项目导览」「Bot」「项目标签」、左栏项目或按 <span class="kbd">⌘B</span> / <span class="kbd">Ctrl+B</span> 体验。悬停左上角按钮可即时查看三态 tooltip。</p>
+      </div>
+      <span class="sec-badge">支持多项目独立布局记忆 · 含日记空间与 Studio 设置页</span>
+    </div>
+
+    <div class="play-toolbar">
+      <span class="lbl">快捷模拟：</span>
+      <button type="button" class="ctrl-btn" id="btn-cmd-b">
+        触发 <span class="kbd">⌘B</span> 纯显隐
+      </button>
+      <button type="button" class="ctrl-btn" id="btn-settings-toggle">
+        Studio 设置页：<strong id="settings-toggle-text">关闭（工作台）</strong>
+      </button>
+      <button type="button" class="ctrl-btn" id="btn-diary-inline">
+        跳到日记 inline 文件（看保留的 ‹ 收起文件）
+      </button>
+      <button type="button" class="ctrl-btn" id="btn-reset" style="margin-left:auto">
+        重置初始状态
+      </button>
+    </div>
+
+    <div class="play-grid">
+      <div class="win" id="workbench-root">
+        <!-- Rendered by JS -->
+      </div>
+
+      <aside class="inspector" aria-label="实时状态监视器">
+        <div class="insp-title">
+          <span>实时状态与判定</span>
+          <span style="font-size:11px;color:var(--muted)" id="insp-project-badge">cclink-studio</span>
+        </div>
+
+        <div class="state-kv" id="insp-kv">
+          <!-- Rendered by JS -->
+        </div>
+
+        <div class="btn-preview" id="insp-btn-preview">
+          <!-- Rendered by JS -->
+        </div>
+
+        <div class="last-event" id="insp-last-event">
+          <b>刚才发生了什么</b>
+          <span>初始状态：在 cclink-studio 正在看项目导览。</span>
+        </div>
+
+        <div>
+          <div style="font-size:11.5px;color:var(--sub);margin-bottom:6px">操作轨迹（最新在上）</div>
+          <div class="event-log" id="insp-log"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 3. Static Storyboard (6 frames) -->
+  <section class="block" id="storyboard">
+    <div class="sec-head">
+      <div>
+        <h2>3. 静态分镜（6 帧关键状态对照）</h2>
+        <p>每帧标注顶栏「项目导览」按钮的精确图标、高亮态与 tooltip，并标出子面板顶距与日记保留特例。</p>
+      </div>
+      <span class="sec-badge">覆盖 5 个核心态 + Studio 设置页边界态</span>
+    </div>
+
+    <div class="story-grid" id="storyboard-grid">
+      <!-- Rendered by JS -->
+    </div>
+  </section>
+
+  <!-- 4. Semantic Matrix -->
+  <section class="block" id="matrix">
+    <div class="sec-head">
+      <div>
+        <h2>4. 最终语义表（已定案）</h2>
+        <p>判定「正在看导览」：<code>appPage==='workbench' &amp;&amp; sidebarVisible &amp;&amp; leftView==='project' &amp;&amp; (activePanel==='workspace-home' || activePanel==='company-workspace')</code>。项目设置页内容在中区，左栏仍算导览；在 Studio 设置页（<code>appPage==='settings'</code>）点「项目导览」/「Bot」只切回工作台并展开对应视图，不收起。</p>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="sem">
+        <thead>
+          <tr>
+            <th>入口</th>
+            <th>收着</th>
+            <th>导览</th>
+            <th>子面板（文件 / 浏览器 / 终端等）</th>
+            <th>Bot 列表</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>项目导览按钮</td>
+            <td><span class="act open">展开到导览</span></td>
+            <td><span class="act close">收起</span></td>
+            <td><span class="act switch">切到导览</span></td>
+            <td><span class="act switch">切到导览</span></td>
+          </tr>
+          <tr>
+            <td>Bot 按钮</td>
+            <td><span class="act open">展开到 Bot</span></td>
+            <td><span class="act switch">切到 Bot</span></td>
+            <td><span class="act switch">切到 Bot</span></td>
+            <td><span class="act close">收起</span></td>
+          </tr>
+          <tr>
+            <td>Cmd+B</td>
+            <td><span class="act open">展开恢复上次视图</span></td>
+            <td><span class="act close">收起</span></td>
+            <td><span class="act close">收起</span></td>
+            <td><span class="act close">收起</span></td>
+          </tr>
+          <tr>
+            <td>点当前项目标签</td>
+            <td><span class="act open">展开到导览</span></td>
+            <td><span class="act keep">不变</span></td>
+            <td><span class="act switch">切到导览</span></td>
+            <td><span class="act switch">切到导览</span></td>
+          </tr>
+          <tr>
+            <td>点其他项目标签</td>
+            <td><span class="act switch">切项目恢复其布局</span></td>
+            <td><span class="act switch">切项目恢复其布局</span></td>
+            <td><span class="act switch">切项目恢复其布局</span></td>
+            <td><span class="act switch">切项目恢复其布局</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 5. Open Questions -->
+  <section class="block" id="questions">
+    <div class="sec-head">
+      <div>
+        <h2>5. 待用户确认的开放问题</h2>
+        <p>规则已定案，以下 4 个体感与视觉细节请结合上面的可交互原型拍板。</p>
+      </div>
+    </div>
+
+    <div class="q-grid">
+      <div class="q-card">
+        <h3>Q1 · 子面板 / Bot 列表态的新图标区分度是否足够？</h3>
+        <p>「左栏框 + 左向小箭头」在顶栏 15px 尺寸下与原 <code>IconPanelLeft</code> 共享外框，差别在右侧内部的小左箭头。请直视下方原尺寸与放大对照，判断是否足够一眼区分“返回导览”与“展开/收起”。</p>
+        <div class="icon-compare-box">
+          <div class="icon-sample">
+            <span class="box15"><svg><use href="#i-panel-left"/></svg></span>
+            <span>原图标 15px</span>
+          </div>
+          <div class="icon-sample">
+            <span class="box15"><svg><use href="#i-panel-left-back"/></svg></span>
+            <span>返回态 15px</span>
+          </div>
+          <div class="icon-sample">
+            <span class="box32"><svg><use href="#i-panel-left-back"/></svg></span>
+            <span>返回态放大预览</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="q-card">
+        <h3>Q2 · Cmd+B 与左上角按钮展开落点不一致，是否可接受？</h3>
+        <p>在文件子面板按 <strong>⌘B</strong> 收起后，再按 <strong>⌘B</strong> 会恢复文件子面板；但若改点顶栏左上角按钮，则会展开并落到「项目导览」。语义上前者是“显隐当前栏”、后者是“打开项目导览”，是否符合直觉？</p>
+      </div>
+
+      <div class="q-card">
+        <h3>Q3 · 左上角按钮职责变化的习惯迁移</h3>
+        <p>改前左上角是“整列显隐”；改后它的职责是“带我去项目导览，已在导览就收起”，在子面板里点它是回导览而不是收起。子面板里想直接收起左栏，由 <strong>⌘B</strong> 负责。只靠子面板态换成“左栏框 + 左箭头”图标和 tooltip「返回项目导览」来提示这个变化，是否足够？</p>
+      </div>
+
+      <div class="q-card">
+        <h3>Q4 · 切其他项目时恢复其布局，需再点一次标签才回导览</h3>
+        <p>点其他项目标签（如「官网改版」）会恢复该项目上次停在的子面板或收起状态；如果此时想看它的导览，可以点左上角「项目导览」或再点一次当前项目标签。这个节奏是否顺手，是否需要给收起态的项目做任何额外提示？</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const I = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`
+
+  const PROJECTS = {
+    'my-space': {
+      id: 'my-space',
+      name: '我的空间',
+      kind: 'diary',
+      icon: 'home',
+      iconOnly: true,
+      defaultLayout: { sidebarVisible: true, activePanel: 'workspace-home' },
+    },
+    'cclink-studio': {
+      id: 'cclink-studio',
+      name: 'cclink-studio',
+      kind: 'local',
+      icon: 'folder',
+      defaultLayout: { sidebarVisible: true, activePanel: 'workspace-home' },
+    },
+    'website': {
+      id: 'website',
+      name: '官网改版',
+      kind: 'local',
+      icon: 'folder',
+      defaultLayout: { sidebarVisible: true, activePanel: 'files' },
+    },
+    'research': {
+      id: 'research',
+      name: '竞品资料',
+      kind: 'local',
+      icon: 'folder',
+      defaultLayout: { sidebarVisible: false, activePanel: 'browser' },
+    },
+  }
+
+  const PANEL_LABELS = {
+    'workspace-home': '项目导览',
+    'company-workspace': '公司经营（导览）',
+    'files': '文件',
+    'handoffs': '交办',
+    'browser': '浏览器',
+    'terminal': '终端',
+  }
+
+  function createInitialState() {
+    return {
+      appPage: 'workbench',
+      projectId: 'cclink-studio',
+      sidebarVisible: true,
+      leftView: 'project',
+      activePanel: 'workspace-home',
+      centerView: 'editor', // 'editor' | 'project-settings' | 'home'
+      botSubTab: 'bots',
+      savedLayouts: {
+        'my-space': { ...PROJECTS['my-space'].defaultLayout },
+        'cclink-studio': { ...PROJECTS['cclink-studio'].defaultLayout },
+        'website': { ...PROJECTS['website'].defaultLayout },
+        'research': { ...PROJECTS['research'].defaultLayout },
+      },
+      lastEvent: '初始状态：当前在 cclink-studio，正在看项目导览。',
+      logs: ['初始状态：cclink-studio · 项目导览（左栏展开）'],
+    }
+  }
+
+  let state = createInitialState()
+
+  function isViewingNav(s) {
+    return (
+      s.appPage === 'workbench' &&
+      s.sidebarVisible &&
+      s.leftView === 'project' &&
+      (s.activePanel === 'workspace-home' || s.activePanel === 'company-workspace')
+    )
+  }
+
+  function isViewingBots(s) {
+    return s.appPage === 'workbench' && s.sidebarVisible && s.leftView === 'bots'
+  }
+
+  function getNavBtnMeta(s) {
+    if (isViewingNav(s)) {
+      return {
+        pressed: true,
+        icon: 'panel-left',
+        tooltip: '收起项目导览',
+        stateText: '在导览（高亮）',
+      }
+    }
+    if (s.appPage !== 'workbench' || !s.sidebarVisible) {
+      return {
+        pressed: false,
+        icon: 'panel-left',
+        tooltip: '展开项目导览',
+        stateText: s.appPage !== 'workbench' ? 'Studio 设置页（常态）' : '左栏收着（常态）',
+      }
+    }
+    return {
+      pressed: false,
+      icon: 'panel-left-back',
+      tooltip: '返回项目导览',
+      stateText: s.leftView === 'bots' ? '在 Bot 列表（返回态）' : `在${PANEL_LABELS[s.activePanel] || s.activePanel}子面板（返回态）`,
+    }
+  }
+
+  function saveCurrentProjectLayout() {
+    state.savedLayouts[state.projectId] = {
+      sidebarVisible: state.sidebarVisible,
+      activePanel: state.activePanel,
+    }
+  }
+
+  function pushLog(msg) {
+    state.lastEvent = msg
+    state.logs.unshift(msg)
+    if (state.logs.length > 10) state.logs.pop()
+  }
+
+  // Confirmed rule actions
+  function handleProjectNavClick() {
+    if (state.appPage === 'settings') {
+      state.appPage = 'workbench'
+      state.sidebarVisible = true
+      state.leftView = 'project'
+      state.activePanel = 'workspace-home'
+      saveCurrentProjectLayout()
+      pushLog('在 Studio 设置页点「项目导览」→ 切回工作台并展开到项目导览（不收起）')
+      render()
+      return
+    }
+    if (!state.sidebarVisible) {
+      state.sidebarVisible = true
+      state.leftView = 'project'
+      state.activePanel = 'workspace-home'
+      saveCurrentProjectLayout()
+      pushLog('左栏收着时点「项目导览」→ 展开左栏，落到项目导览')
+    } else if (isViewingNav(state)) {
+      state.sidebarVisible = false
+      saveCurrentProjectLayout()
+      pushLog('正在看项目导览时点「项目导览」→ 收起左栏')
+    } else {
+      const from = state.leftView === 'bots' ? 'Bot 列表' : `${PANEL_LABELS[state.activePanel]}子面板`
+      state.leftView = 'project'
+      state.activePanel = 'workspace-home'
+      state.sidebarVisible = true
+      saveCurrentProjectLayout()
+      pushLog(`在 ${from} 点「项目导览」→ 切回项目导览（不收起）`)
+    }
+    render()
+  }
+
+  function handleBotClick() {
+    if (state.appPage === 'settings') {
+      state.appPage = 'workbench'
+      state.sidebarVisible = true
+      state.leftView = 'bots'
+      pushLog('在 Studio 设置页点「Bot」→ 切回工作台并展开 Bot 列表（不收起）')
+      render()
+      return
+    }
+    if (isViewingBots(state)) {
+      state.sidebarVisible = false
+      saveCurrentProjectLayout()
+      pushLog('Bot 列表显示中再点「Bot」→ 同构收起左栏')
+    } else {
+      const wasHidden = !state.sidebarVisible
+      state.sidebarVisible = true
+      state.leftView = 'bots'
+      pushLog(wasHidden ? '左栏收着时点「Bot」→ 展开左栏到 Bot 列表' : '点「Bot」→ 左栏切换到 Bot 列表')
+    }
+    render()
+  }
+
+  function handleCmdB() {
+    if (state.appPage === 'settings') {
+      pushLog('当前在 Studio 设置页：⌘B 仅作用于工作台左栏（点「项目导览」或「Bot」可切回工作台）')
+      render()
+      return
+    }
+    state.sidebarVisible = !state.sidebarVisible
+    saveCurrentProjectLayout()
+    const viewName = state.leftView === 'bots' ? 'Bot 列表' : (PANEL_LABELS[state.activePanel] || state.activePanel)
+    if (state.sidebarVisible) {
+      pushLog(`按 ⌘B → 展开左栏，恢复上次视图（${viewName}）`)
+    } else {
+      pushLog(`按 ⌘B → 纯收起左栏（保留视图现场：${viewName}）`)
+    }
+    render()
+  }
+
+  function handleProjectTabClick(targetId) {
+    const fromSettings = state.appPage === 'settings'
+    if (fromSettings) state.appPage = 'workbench'
+
+    if (targetId === state.projectId) {
+      if (!fromSettings && isViewingNav(state)) {
+        pushLog(`点当前项目「${PROJECTS[targetId].name}」且已在项目导览 → 状态不变`)
+      } else {
+        state.sidebarVisible = true
+        state.leftView = 'project'
+        state.activePanel = 'workspace-home'
+        saveCurrentProjectLayout()
+        pushLog(`点当前项目「${PROJECTS[targetId].name}」→ 展开左栏并落到项目导览`)
+      }
+    } else {
+      saveCurrentProjectLayout()
+      state.projectId = targetId
+      const targetLayout = state.savedLayouts[targetId]
+      state.sidebarVisible = targetLayout.sidebarVisible
+      state.activePanel = targetLayout.activePanel
+      state.leftView = 'project'
+      state.centerView = 'editor'
+      const desc = targetLayout.sidebarVisible
+        ? `展开 · ${PANEL_LABELS[targetLayout.activePanel]}`
+        : `左栏收起（上次视图：${PANEL_LABELS[targetLayout.activePanel]}）`
+      pushLog(`点其他项目「${PROJECTS[targetId].name}」→ 切项目并恢复其自身布局（${desc}）`)
+    }
+    render()
+  }
+
+  function handleNavPanelClick(panelId) {
+    state.sidebarVisible = true
+    state.leftView = 'project'
+    state.activePanel = panelId
+    if (panelId === 'workspace-home') {
+      state.centerView = 'home'
+      pushLog('点项目导览「项目首页」→ 保持在项目导览，中区打开首页')
+    } else {
+      state.centerView = 'editor'
+      const isDiaryFiles = PROJECTS[state.projectId].kind === 'diary' && panelId === 'files'
+      pushLog(
+        isDiaryFiles
+          ? '在「我的空间」点「文件」→ 进入日记 inline 文件（保留顶部「‹ 收起文件」，顶栏按钮变为返回态）'
+          : `在项目导览点「${PANEL_LABELS[panelId]}」→ 进入${PANEL_LABELS[panelId]}子面板（顶栏按钮切为返回态新图标）`
+      )
+    }
+    saveCurrentProjectLayout()
+    render()
+  }
+
+  function handleProjectSettingsClick() {
+    state.centerView = 'project-settings'
+    pushLog('点左栏底部「项目设置」→ 中区切到项目设置页，左栏保持在导览（仍算正在看导览）')
+    render()
+  }
+
+  function handleDiaryCollapseFiles() {
+    state.activePanel = 'workspace-home'
+    state.sidebarVisible = true
+    state.leftView = 'project'
+    saveCurrentProjectLayout()
+    pushLog('点日记 inline 文件的「‹ 收起文件」→ 折叠文件树，回到项目导览')
+    render()
+  }
+
+  function handleToggleSettings() {
+    state.appPage = state.appPage === 'settings' ? 'workbench' : 'settings'
+    pushLog(
+      state.appPage === 'settings'
+        ? '切换到 Studio 设置页（appPage = settings）→ 此时点「项目导览」或「Bot」只切回工作台并展开对应视图，不收起'
+        : '退出 Studio 设置页 → 回到工作台'
+    )
+    render()
+  }
+
+  function renderLeftContent() {
+    const project = PROJECTS[state.projectId]
+    const isDiary = project.kind === 'diary'
+
+    if (state.leftView === 'bots') {
+      return `
+        <div class="bot-head">Bot</div>
+        <div class="bot-seg" role="group" aria-label="Bot 列表视图">
+          <button type="button" class="${state.botSubTab === 'bots' ? 'on' : ''}" data-bot-tab="bots">我的 Bot</button>
+          <button type="button" class="${state.botSubTab === 'affairs' ? 'on' : ''}" data-bot-tab="affairs">全部交办</button>
+        </div>
+        <div class="left-scroll">
+          ${state.botSubTab === 'bots' ? `
+            <div class="nav-group-label" style="padding:8px 12px 2px">我的 Bot</div>
+            <div class="bot-row sel">
+              <span class="av b">研</span>
+              <span>小研<small class="urgent">等你：竞品定价对比…</small></span>
+              <span class="n">1</span>
+            </div>
+            <div class="bot-row">
+              <span class="av p">文</span>
+              <span>文档助手<small>空闲</small></span>
+            </div>
+            <div class="bot-row" style="color:var(--accent);font-size:12px">＋ 交办一件事</div>
+          ` : `
+            <div class="nav-group-label" style="padding:8px 12px 2px">cclink-studio · 1</div>
+            <div class="bot-row sel"><span class="av b">研</span><span>顶栏交互评审<small class="urgent">等你处理</small></span></div>
+            <div class="nav-group-label" style="padding:8px 12px 2px">官网改版 · 1</div>
+            <div class="bot-row"><span class="av p">文</span><span>首页文案整理<small>进行中</small></span></div>
+          `}
+        </div>
+        <div class="left-footer" style="color:var(--muted);font-size:12px;padding:8px 12px">⚙ Bot 设置</div>
+      `
+    }
+
+    if (state.activePanel === 'workspace-home' || state.activePanel === 'company-workspace') {
+      return `
+        <div class="left-scroll">
+          ${isDiary ? `
+            <div class="nav-group">
+              <button type="button" class="nav-item ${state.centerView !== 'project-settings' ? 'active' : ''}" data-panel="workspace-home">${I('home')}今天</button>
+              <button type="button" class="nav-item" data-panel="workspace-home">${I('pencil')}日记</button>
+              <button type="button" class="nav-item" data-panel="workspace-home">${I('handoff')}计划</button>
+            </div>
+          ` : `
+            <div class="nav-group">
+              <button type="button" class="nav-item ${state.centerView !== 'project-settings' ? 'active' : ''}" data-panel="workspace-home">${I('grid')}项目首页</button>
+            </div>
+          `}
+          <div class="nav-group">
+            <div class="nav-group-label">工作</div>
+            <button type="button" class="nav-item" data-panel="handoffs">${I('handoff')}交办<span class="cnt">1</span></button>
+            <button type="button" class="nav-item" data-panel="files">${I('folder')}文件<span class="jump">›</span></button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-group-label">工作模式</div>
+            <button type="button" class="nav-item" data-panel="workspace-home">${I('pencil')}写作</button>
+            <button type="button" class="nav-item" data-panel="workspace-home">${I('clock')}周期值守</button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-group-label">常用工具</div>
+            <button type="button" class="nav-item" data-panel="browser">${I('globe')}浏览器</button>
+            <button type="button" class="nav-item" data-panel="terminal">${I('term')}终端</button>
+          </div>
+        </div>
+        ${!isDiary ? `
+          <div class="left-footer">
+            <button type="button" class="nav-item ${state.centerView === 'project-settings' ? 'active' : ''}" data-action="project-settings">${I('gear')}项目设置</button>
+          </div>
+        ` : ''}
+      `
+    }
+
+    if (state.activePanel === 'files') {
+      return `
+        ${isDiary ? `
+          <button type="button" class="sidebar-back diary-keep" data-action="diary-collapse-files">
+            <span>‹　收起文件</span>
+            <span class="keep-pill">日记保留</span>
+          </button>
+        ` : ''}
+        <div class="ft-toolbar">
+          <strong>文件</strong>
+          <span class="ft-tbtn" title="刷新文件树">${I('refresh')}</span>
+          <span class="ft-tbtn" title="新建文件">${I('plus')}</span>
+        </div>
+        <div class="left-scroll ft-tree">
+          ${isDiary ? `
+            <div class="ft-row">▾ 2026-12</div>
+            <div class="ft-row indent sel">${I('file')}2026-12-05.md</div>
+            <div class="ft-row indent">${I('file')}2026-12-04.md</div>
+            <div class="ft-row">▸ Owner 事务</div>
+          ` : `
+            <div class="ft-row">▾ src/renderer</div>
+            <div class="ft-row indent sel">${I('file')}App.tsx</div>
+            <div class="ft-row indent">${I('file')}ui-store.ts</div>
+            <div class="ft-row indent">${I('file')}ProjectStrip.tsx</div>
+            <div class="ft-row">▸ docs/design</div>
+          `}
+        </div>
+      `
+    }
+
+    if (state.activePanel === 'browser') {
+      return `
+        <div class="subpanel-head">${I('globe')}浏览器<small>无旧返回行</small></div>
+        <div class="left-scroll" style="padding:8px 12px;color:var(--sub);font-size:12px">
+          <div style="padding:6px 8px;background:var(--bg-hover);border-radius:6px;color:var(--text);margin-bottom:6px">localhost:5173</div>
+          <div style="padding:6px 8px;color:var(--muted)">docs.cclink.dev</div>
+        </div>
+      `
+    }
+
+    if (state.activePanel === 'terminal') {
+      return `
+        <div class="subpanel-head">${I('term')}终端<small>无旧返回行</small></div>
+        <div class="left-scroll" style="padding:8px 12px;color:var(--sub);font-size:12px">
+          <div style="padding:6px 8px;background:var(--bg-hover);border-radius:6px;color:var(--text)">zsh · cclink-studio</div>
+        </div>
+      `
+    }
+
+    return `
+      <div class="subpanel-head">${I('handoff')}交办 · ${project.name}</div>
+      <div class="left-scroll">
+        <div class="nav-group-label" style="padding:8px 12px 2px">等你处理 · 1</div>
+        <div class="bot-row sel"><span class="av b">研</span><span>顶栏交互评审<small class="urgent">小研 · 等待确认</small></span></div>
+      </div>
+    `
+  }
+
+  function renderCenterContent() {
+    const project = PROJECTS[state.projectId]
+    if (state.centerView === 'project-settings') {
+      return `
+        <div class="mid-tabs"><span class="etab">项目设置 · ${project.name}</span></div>
+        <div class="mid-content">
+          <h3 style="margin:0 0 8px;font-size:15px;color:var(--text)">项目设置（中区内容）</h3>
+          <p style="margin:0 0 12px;font-size:12.5px">项目设置打开在中间工作区，左栏仍然停留在项目导览——因此顶栏「项目导览」按钮保持<strong>高亮（aria-pressed=true）</strong>，再点它会直接收起左栏。</p>
+          <div class="settings-card">
+            <h4>项目名称：${project.name}</h4>
+            <p>项目类型：通用本机项目 · 独立保存各自的 sidebarVisible 与 activePanel。</p>
+          </div>
+        </div>
+      `
+    }
+    return `
+      <div class="mid-tabs">
+        <span class="etab">${project.kind === 'diary' ? '2026-12-05.md' : 'App.tsx'}</span>
+      </div>
+      <div class="mid-content">
+        <div class="code-block">
+          <span class="cm">// 当前项目：${project.name}（${project.kind === 'diary' ? '日记空间' : '本机项目'}）</span><br>
+          <b>const</b> isViewingNav =<br>
+          &nbsp;&nbsp;appPage === <i>'workbench'</i> &amp;&amp;<br>
+          &nbsp;&nbsp;sidebarVisible &amp;&amp;<br>
+          &nbsp;&nbsp;leftView === <i>'project'</i> &amp;&amp;<br>
+          &nbsp;&nbsp;(activePanel === <i>'workspace-home'</i> || activePanel === <i>'company-workspace'</i>)<br><br>
+          <span class="cm">// 试试点击顶栏不同入口，观察左上角三态图标与 tooltip 变化</span>
+        </div>
+      </div>
+    `
+  }
+
+  function render() {
+    const navMeta = getNavBtnMeta(state)
+    const botOn = isViewingBots(state)
+    const botTip = botOn ? '收起 Bot 列表' : '展开 Bot 列表'
+    const project = PROJECTS[state.projectId]
+
+    const tabsHtml = Object.values(PROJECTS).map((p) => {
+      const cur = p.id === state.projectId
+      const saved = state.savedLayouts[p.id]
+      const tip = cur
+        ? `当前项目「${p.name}」：点击展开并落到项目导览`
+        : `切到「${p.name}」：恢复其布局（${saved.sidebarVisible ? PANEL_LABELS[saved.activePanel] : '左栏收起'}）`
+      return `
+        <button
+          type="button"
+          class="ptab ${p.iconOnly ? 'icon-only' : ''} ${cur ? 'cur' : ''}"
+          data-project-tab="${p.id}"
+          data-tip="${tip}"
+          aria-current="${cur ? 'page' : 'false'}"
+        >
+          ${I(p.icon)}
+          ${p.iconOnly ? '' : `<span>${p.name}</span>`}
+        </button>
+      `
+    }).join('')
+
+    const root = document.getElementById('workbench-root')
+    root.innerHTML = `
+      <div class="top">
+        <div class="lights color"><i></i><i></i><i></i></div>
+        <button
+          type="button"
+          class="ico ${navMeta.pressed ? 'on' : ''}"
+          data-project-nav-button
+          aria-pressed="${navMeta.pressed}"
+          aria-label="${navMeta.tooltip}"
+          data-tip="${navMeta.tooltip}"
+          data-tip-align="left"
+          title="${navMeta.tooltip}"
+        >${I(navMeta.icon)}</button>
+        <button
+          type="button"
+          class="vbtn ${botOn ? 'on' : ''}"
+          data-bot-button
+          aria-pressed="${botOn}"
+          aria-label="${botTip}"
+          data-tip="${botTip}"
+          title="${botTip}"
+        >${I('bots')}<span>Bot</span><span class="n">1</span></button>
+        <span class="sep"></span>
+        <div class="strip">
+          ${tabsHtml}
+        </div>
+        <div class="right-placeholder">
+          <button
+            type="button"
+            class="ico ${state.appPage === 'settings' ? 'on' : ''}"
+            data-action="toggle-settings"
+            aria-expanded="${state.appPage === 'settings'}"
+            data-tip="Studio 设置（切换 appPage）"
+            title="Studio 设置"
+          >${I('gear')}</button>
+          <span class="sep"></span>
+          <div class="right-group-box" title="右上角会话操作区保持现状占位（另有会话负责）">
+            <span class="ico static">${I('list')}</span>
+            <span class="ico static">${I('new-chat')}</span>
+            <span class="ico static">${I('chat')}</span>
+          </div>
+        </div>
+      </div>
+
+      ${state.appPage === 'settings' ? `
+        <div class="settings-page">
+          <div class="settings-banner">
+            <strong>当前处于 Studio 设置页（appPage === 'settings'）</strong>：此时点顶栏「项目导览」或「Bot」，<strong>只切回工作台并展开对应视图，绝不收起左栏</strong>。
+          </div>
+          <div class="settings-card">
+            <h4>Studio 全局设置（占位）</h4>
+            <p>你可以现在直接点左上角「项目导览」按钮或「Bot」按钮，验证即使离开前左栏正开着对应视图，回来也不会被误收起。</p>
+          </div>
+        </div>
+      ` : `
+        <div class="win-body">
+          <div class="left-col ${state.sidebarVisible ? '' : 'collapsed'}">
+            ${renderLeftContent()}
+          </div>
+          <div class="mid-col">
+            ${renderCenterContent()}
+          </div>
+          <div class="agent-col">
+            <div class="agent-head"><span>当前会话</span><span style="font-size:10.5px;color:var(--muted)">占位</span></div>
+            <div class="agent-body">
+              <div class="agent-stub">右侧对话面板占位<br>本设计稿不改右侧按钮与交互</div>
+              <div style="border:1px solid var(--border);border-radius:6px;padding:7px;font-size:11px">继续提问…</div>
+            </div>
+          </div>
+        </div>
+      `}
+
+      <div class="status-bar">
+        <span>本地 · ${project.name}</span>
+        <span>● 卡住等处理：1</span>
+        <span style="margin-left:auto">按 ⌘B / Ctrl+B 测试纯显隐</span>
+      </div>
+    `
+
+    // Wire events inside workbench
+    root.querySelector('[data-project-nav-button]').addEventListener('click', handleProjectNavClick)
+    root.querySelector('[data-bot-button]').addEventListener('click', handleBotClick)
+    root.querySelector('[data-action="toggle-settings"]').addEventListener('click', handleToggleSettings)
+    root.querySelectorAll('[data-project-tab]').forEach((el) => {
+      el.addEventListener('click', () => handleProjectTabClick(el.dataset.projectTab))
+    })
+    root.querySelectorAll('[data-panel]').forEach((el) => {
+      el.addEventListener('click', () => handleNavPanelClick(el.dataset.panel))
+    })
+    const psBtn = root.querySelector('[data-action="project-settings"]')
+    if (psBtn) psBtn.addEventListener('click', handleProjectSettingsClick)
+    const diaryBtn = root.querySelector('[data-action="diary-collapse-files"]')
+    if (diaryBtn) diaryBtn.addEventListener('click', handleDiaryCollapseFiles)
+    root.querySelectorAll('[data-bot-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        state.botSubTab = el.dataset.botTab
+        pushLog(`Bot 列表切到「${state.botSubTab === 'bots' ? '我的 Bot' : '全部交办'}」`)
+        render()
+      })
+    })
+
+    // Update toolbar controls
+    const settingsBtn = document.getElementById('btn-settings-toggle')
+    settingsBtn.classList.toggle('on', state.appPage === 'settings')
+    document.getElementById('settings-toggle-text').textContent =
+      state.appPage === 'settings' ? '开启（settings）' : '关闭（workbench）'
+
+    // Update inspector
+    document.getElementById('insp-project-badge').textContent = `当前项目：${project.name}`
+    const viewingNav = isViewingNav(state)
+    document.getElementById('insp-kv').innerHTML = `
+      <span class="k">appPage</span><span class="v ${state.appPage === 'settings' ? 'warn' : ''}">${state.appPage}</span>
+      <span class="k">sidebarVisible</span><span class="v ${state.sidebarVisible ? 'true' : 'false'}">${String(state.sidebarVisible)}</span>
+      <span class="k">leftView</span><span class="v">${state.leftView}</span>
+      <span class="k">activePanel</span><span class="v">${state.activePanel}</span>
+      <span class="k">正在看导览</span><span class="v ${viewingNav ? 'true' : 'false'}">${viewingNav ? 'true（高亮）' : 'false'}</span>
+    `
+
+    document.getElementById('insp-btn-preview').innerHTML = `
+      <div class="big-ico ${navMeta.pressed ? 'on' : ''}">${I(navMeta.icon)}</div>
+      <div class="info">
+        <b>${navMeta.stateText}</b>
+        <small>tooltip：「${navMeta.tooltip}」</small>
+        <small>aria-pressed="${navMeta.pressed}" · ${navMeta.icon === 'panel-left' ? 'IconPanelLeft' : '左栏框 + 左向小箭头'}</small>
+      </div>
+    `
+
+    document.getElementById('insp-last-event').innerHTML = `
+      <b>刚才发生了什么</b>
+      <span>${state.lastEvent}</span>
+    `
+    document.getElementById('insp-log').innerHTML = state.logs
+      .map((item) => `<div>${item}</div>`)
+      .join('')
+  }
+
+  // Toolbar bindings
+  document.getElementById('btn-cmd-b').addEventListener('click', handleCmdB)
+  document.getElementById('btn-settings-toggle').addEventListener('click', handleToggleSettings)
+  document.getElementById('btn-diary-inline').addEventListener('click', () => {
+    state.appPage = 'workbench'
+    state.projectId = 'my-space'
+    state.sidebarVisible = true
+    state.leftView = 'project'
+    state.activePanel = 'files'
+    state.centerView = 'editor'
+    saveCurrentProjectLayout()
+    pushLog('快捷跳转：进入「我的空间」日记 inline 文件，验证顶部保留「‹ 收起文件」')
+    render()
+  })
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    state = createInitialState()
+    render()
+  })
+
+  // Keyboard Cmd/Ctrl+B
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault()
+      handleCmdB()
+    }
+  })
+
+  // Render static 6-frame storyboard
+  const STORY_FRAMES = [
+    {
+      num: 1,
+      title: '左栏收着',
+      navIcon: 'panel-left',
+      navOn: false,
+      navTip: '展开项目导览',
+      botOn: false,
+      tab: 'cclink-studio',
+      leftHtml: '',
+      midHtml: '<div style="padding-top:16px">左栏已收起，编辑器占满左侧空间。<br><br>点左上角展开并落到导览；按 ⌘B 展开恢复上次视图。</div>',
+      iconLabel: 'IconPanelLeft（常态）',
+      note: 'aria-pressed="false" · 点击后展开并落项目导览',
+    },
+    {
+      num: 2,
+      title: '项目导览（含中区项目设置）',
+      navIcon: 'panel-left',
+      navOn: true,
+      navTip: '收起项目导览',
+      botOn: false,
+      tab: 'cclink-studio',
+      leftHtml: `
+        <div style="padding:7px 8px;display:flex;flex-direction:column;gap:3px">
+          <div style="padding:3px 6px;border-radius:4px;background:var(--bg-hover);color:var(--text)">项目首页</div>
+          <div style="color:var(--muted);font-size:10px;padding:3px 6px 0">工作</div>
+          <div style="padding:3px 6px;color:var(--sub);display:flex">交办<span style="margin-left:auto;background:var(--red);color:#fff;border-radius:6px;padding:0 4px;font-size:9.5px">1</span></div>
+          <div style="padding:3px 6px;color:var(--sub);display:flex">文件<span style="margin-left:auto;color:var(--muted)">›</span></div>
+          <div style="color:var(--muted);font-size:10px;padding:3px 6px 0">常用工具</div>
+          <div style="padding:3px 6px;color:var(--sub)">浏览器 · 终端</div>
+        </div>
+        <div style="margin-top:auto;padding:5px 10px;border-top:1px solid var(--border);color:var(--sub)">⚙ 项目设置</div>
+      `,
+      midHtml: '编辑器或项目设置页。<br><br>中区看项目设置时，左栏仍算正在看导览。',
+      iconLabel: 'IconPanelLeft（高亮）',
+      note: 'aria-pressed="true" · 再点收起左栏',
+    },
+    {
+      num: 3,
+      title: '文件子面板（普通项目）',
+      navIcon: 'panel-left-back',
+      navOn: false,
+      navTip: '返回项目导览',
+      botOn: false,
+      tab: 'cclink-studio',
+      leftHtml: `
+        <div class="ft-toolbar" style="padding:9px 8px 5px 10px">
+          <strong style="font-size:11px">文件</strong>
+          <span style="font-size:10px;color:#8be29a">调顶距</span>
+        </div>
+        <div style="padding:4px 10px;color:var(--sub);display:flex;flex-direction:column;gap:3px">
+          <div>▾ src</div>
+          <div style="padding-left:10px;background:var(--bg-hover);border-radius:3px;color:var(--text)">App.tsx</div>
+          <div style="padding-left:10px">ui-store.ts</div>
+        </div>
+      `,
+      midHtml: '删除原顶部返回链接；不新增标题栏，仅调 FileTree 工具栏顶距，避免贴顶。',
+      iconLabel: '左栏框 + 左向小箭头（常态）',
+      note: 'aria-pressed="false" · 点击切回项目导览（不收起）',
+    },
+    {
+      num: 4,
+      title: 'Bot 列表',
+      navIcon: 'panel-left-back',
+      navOn: false,
+      navTip: '返回项目导览',
+      botOn: true,
+      tab: 'cclink-studio',
+      leftHtml: `
+        <div style="padding:8px 10px 6px;border-bottom:1px solid var(--border);font-weight:600;color:var(--text)">Bot</div>
+        <div style="padding:6px 10px 4px;font-size:10px;color:#cfe4ff">我的 Bot ｜ <span style="color:var(--muted)">全部交办</span></div>
+        <div style="padding:4px 10px;background:var(--bg-hover);color:var(--text)">小研 <span style="color:#ff8a8a;font-size:10px">· 等你</span></div>
+        <div style="padding:4px 10px;color:var(--sub)">文档助手 · 空闲</div>
+        <div style="margin-top:auto;padding:5px 10px;border-top:1px solid var(--border);color:var(--muted)">⚙ Bot 设置</div>
+      `,
+      midHtml: 'Bot 列表顶部不再放返回链接。<br><br>点「Bot」同构收起左栏；点左上角返回项目导览。',
+      iconLabel: '左栏框 + 左向小箭头（常态）',
+      note: '「Bot」高亮（tooltip 收起 Bot 列表）；左上角返回导览',
+    },
+    {
+      num: 5,
+      title: '日记 inline 文件（特例保留）',
+      navIcon: 'panel-left-back',
+      navOn: false,
+      navTip: '返回项目导览',
+      botOn: false,
+      tab: '我的空间',
+      isHomeTab: true,
+      leftHtml: `
+        <div class="sidebar-back diary-keep" style="padding:5px 8px;font-size:10.5px">
+          <span>‹ 收起文件</span>
+          <span class="keep-pill">保留</span>
+        </div>
+        <div class="ft-toolbar" style="padding:6px 8px 4px 10px">
+          <strong style="font-size:11px">文件</strong>
+        </div>
+        <div style="padding:3px 10px;color:var(--sub);display:flex;flex-direction:column;gap:2px">
+          <div>▾ 2026-12</div>
+          <div style="padding-left:10px;color:var(--text)">2026-12-05.md</div>
+        </div>
+      `,
+      midHtml: '我的空间等日记项目的 inline 文件树保留「‹ 收起文件」，与顶栏返回按钮并存。',
+      iconLabel: '左栏框 + 左向小箭头（常态）',
+      note: '保留 diary-file-view-smoke 验收路径',
+    },
+    {
+      num: 6,
+      title: 'Studio 设置页（边界态）',
+      navIcon: 'panel-left',
+      navOn: false,
+      navTip: '展开项目导览',
+      botOn: false,
+      settingsOn: true,
+      tab: 'cclink-studio',
+      fullBodyHtml: `
+        <div style="flex:1;background:#1a1b1e;padding:14px;display:flex;flex-direction:column;justify-content:center;gap:6px;font-size:11.5px;color:var(--sub)">
+          <div style="color:#f6d58e;font-weight:600">appPage === 'settings'</div>
+          <div>此时「项目导览」与「Bot」均不高亮；无论离开前左栏是否开着，点击任一按钮都<strong>只切回工作台并展开对应视图，不收起</strong>。</div>
+        </div>
+      `,
+      iconLabel: 'IconPanelLeft（常态）',
+      note: '防误收起：不可被顶栏捕获阶段提前改回 workbench 影响',
+    },
+  ]
+
+  document.getElementById('storyboard-grid').innerHTML = STORY_FRAMES.map((f) => `
+    <article class="story-card">
+      <div class="story-head">
+        <span class="story-num">${f.num}</span>
+        <span>${f.title}</span>
+      </div>
+      <div class="mini-shot">
+        <div class="top">
+          <span class="ico ${f.navOn ? 'on' : ''}" style="${f.navIcon === 'panel-left-back' ? 'color:var(--text);border-color:var(--border-strong)' : ''}">${I(f.navIcon)}</span>
+          <span class="vbtn ${f.botOn ? 'on' : ''}" style="cursor:default">${I('bots')}Bot<span class="n">1</span></span>
+          <span class="sep"></span>
+          <div class="strip">
+            <span class="ptab cur" style="cursor:default">${I(f.isHomeTab ? 'home' : 'folder')}${f.tab}</span>
+          </div>
+          <span class="ico static ${f.settingsOn ? 'on' : ''}" style="${f.settingsOn ? 'opacity:1' : ''}">${I('gear')}</span>
+        </div>
+        <div class="body">
+          ${f.fullBodyHtml ? f.fullBodyHtml : `
+            ${f.leftHtml ? `<div class="mleft">${f.leftHtml}</div>` : ''}
+            <div class="mmid">${f.midHtml}</div>
+          `}
+        </div>
+      </div>
+      <div class="shot-callout">
+        <div class="line">
+          <span class="chip ${f.navOn ? 'hi' : ''}">${I(f.navIcon)} ${f.iconLabel}</span>
+          <span class="chip">tooltip：「${f.navTip}」</span>
+        </div>
+        <div>${f.note}</div>
+      </div>
+    </article>
+  `).join('')
+
+  render()
+})()
+</script>
+</body>
+</html>

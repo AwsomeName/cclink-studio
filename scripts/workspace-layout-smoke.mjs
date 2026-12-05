@@ -495,7 +495,7 @@ try {
       const before = await geometry()
       const saved = await stored(a)
       assert(before.scroll >= 600, 'Scrollable file tree fixture not established')
-      await page.getByRole('button', { name: '收起左侧导航与内容栏', exact: true }).click()
+      await page.keyboard.press('ControlOrMeta+B')
       await until(
         geometry,
         (value) => value.navigation.width === 48 && value.sidebar.width === 0,
@@ -525,7 +525,7 @@ try {
       )
       await measure(browserATabId, urlA, `unified-collapsed-${viewport}`)
       await page.screenshot({ path: join(evidenceDir, `unified-collapsed-${viewport}.png`) })
-      await page.getByRole('button', { name: '展开左侧导航与内容栏', exact: true }).click()
+      await page.keyboard.press('ControlOrMeta+B')
       await until(
         geometry,
         (value) => value.sidebar.width === before.sidebar.width && value.navigation.width === 140,
@@ -547,7 +547,7 @@ try {
       )
       await measure(browserATabId, urlA, `unified-expanded-${viewport}`)
       await page.screenshot({ path: join(evidenceDir, `unified-expanded-${viewport}.png`) })
-      await page.getByRole('button', { name: '收起左侧导航与内容栏', exact: true }).click()
+      await page.keyboard.press('ControlOrMeta+B')
       await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
       await until(
         geometry,
@@ -565,7 +565,7 @@ try {
     async () => {
       await setLayout({ ...layoutA, sidebarVisible: true, sidebarWidth: 250, agentPanelWidth: 350 })
       await resizeWindow(900, 560)
-      await page.getByRole('button', { name: '收起左侧导航与内容栏', exact: true }).click()
+      await page.keyboard.press('ControlOrMeta+B')
       const agentWidth = () =>
         page.locator('.agent-side-shell').evaluate((el) => el.getBoundingClientRect().width)
       await until(agentWidth, (width) => width === 220, 'Compact Agent stays at 220px')
@@ -591,7 +591,7 @@ try {
       await page.mouse.up()
       await until(agentWidth, (width) => Math.abs(width - 240) < 1, 'Explicit Agent resize commits')
       assert((await stored(a)).agentPanelWidth === 240, 'Explicit resize not saved')
-      await page.getByRole('button', { name: '展开左侧导航与内容栏', exact: true }).click()
+      await page.keyboard.press('ControlOrMeta+B')
       await until(
         agentWidth,
         (width) => Math.abs(width - 240) < 1,

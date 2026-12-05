@@ -153,7 +153,7 @@ async function nav(name) {
     return
   const button = page.locator('.activity-bar').getByRole('button', { name, exact: true }).first()
   if (!(await button.isVisible().catch(() => false))) {
-    await page.getByText('项目导航').first().click()
+    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
     await button.waitFor({ timeout: 10_000 })
   }
   await button.click()
@@ -168,9 +168,9 @@ try {
   await nav('写作')
   await page.locator('.work-task-sidebar').waitFor({ timeout: 10_000 })
   await page.getByText('这个项目还没有写作的工作。').waitFor({ timeout: 10_000 })
-  await page.getByText('项目导航').first().waitFor({ timeout: 5_000 })
+  await page.locator('[data-project-nav-button][title="返回项目导览"]').waitFor({ timeout: 5_000 })
   await shot('1-empty-tree')
-  step('1 短工作面板为空并显示新建入口，可返回项目导航')
+  step('1 短工作面板为空并显示新建入口，可返回项目导览')
 
   // 2. 右键需求说明.md →「对它开始短工作」，填写后开始。
   await nav('文件')
