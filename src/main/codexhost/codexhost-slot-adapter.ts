@@ -1,13 +1,12 @@
-import {
-  maskComputeSlotEmail,
-  type AddCodexHostNodeInput,
-  type ComputeSlotAccount,
-  type ComputeSlotErrorCode,
-  type ComputeSlotNode,
-  type ComputeSlotNodeStatus,
-  type ComputeSlotRuntime,
-  type ComputeSlotRuntimeStatus,
-  type ComputeSlotSourceStatus,
+import type {
+  AddCodexHostNodeInput,
+  ComputeSlotAccount,
+  ComputeSlotErrorCode,
+  ComputeSlotNode,
+  ComputeSlotNodeStatus,
+  ComputeSlotRuntime,
+  ComputeSlotRuntimeStatus,
+  ComputeSlotSourceStatus,
 } from '../../shared/compute-slots'
 import {
   failedNode,
@@ -15,6 +14,7 @@ import {
   type ComputeSlotProbeOptions,
   type ComputeSlotSourceAdapter,
 } from '../compute-slots/source-adapter'
+import { accountLabel, formatPlan } from '../compute-slots/plan-label'
 import { CodexHostClient, CodexHostError, type CodexHostErrorCode } from './codexhost-client'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import type {
@@ -231,10 +231,8 @@ function toAccount(
   return {
     accountId: `${account.harnessId}:${index}`,
     authState: 'authenticated',
-    displayLabel: account.email
-      ? maskComputeSlotEmail(account.email)
-      : (account.label ?? '已登录（未提供账号名）'),
-    plan: account.plan ?? null,
+    displayLabel: accountLabel(account.email, account.label),
+    plan: formatPlan(account.harnessId, account.plan),
     // Stable per window: CodexHost returns windows in a fixed order.
     windows: account.windows.map((window, position) => ({
       windowId: `${account.harnessId}:${window.scope ?? '-'}:${window.periodType}:${position}`,

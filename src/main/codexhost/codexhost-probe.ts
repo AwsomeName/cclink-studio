@@ -43,7 +43,7 @@ export interface CodexHostAccount {
 }
 
 export interface CodexHostProbeError {
-  step: 'manifest' | 'runtimes' | 'accounts'
+  step: 'manifest' | 'runtimes' | 'accounts' | 'codex-account'
   code: string
   message: string
 }
@@ -80,7 +80,7 @@ export async function probeCodexHost(
   if (!machine && errors.some((error) => isFatal(error.code))) {
     return { observedAt: now(), machine: null, runtimes: [], accounts: [], errors }
   }
-  const [runtimes, accounts] = await Promise.all([
+  const [runtimes, accounts, codexAccount] = await Promise.all([
     readRuntimes(client, request).catch((error: unknown) => {
       errors.push(toProbeError('runtimes', error))
       return []
@@ -89,8 +89,18 @@ export async function probeCodexHost(
       errors.push(toProbeError('accounts', error))
       return []
     }),
+    readCodexAccount(client, request).catch((error: unknown) => {
+      errors.push(toProbeError('codex-account', error))
+      return null
+    }),
   ])
-  return { observedAt: now(), machine, runtimes, accounts, errors }
+  return {
+    observedAt: now(),
+    machine,
+    runtimes,
+    accounts: codexAccount ? [codexAccount, ...accounts] : accounts,
+    errors,
+  }
 }
 
 async function readRuntimes(
@@ -107,6 +117,10 @@ async function readRuntimes(
       id: text(plugin['id'])!,
       name: text(plugin['name']) ?? text(plugin['id'])!,
     }))
+  // Codex is native to CodexHost and never listed as a plugin; inspect it explicitly.
+  if (!plugins.some((plugin) => plugin.id === CODEX_HARNESS_ID)) {
+    plugins.unshift({ id: CODEX_HARNESS_ID, name: 'Codex' })
+  }
   const runtimes: CodexHostRuntime[] = new Array(plugins.length)
   let next = 0
   const worker = async (): Promise<void> => {
@@ -152,6 +166,68 @@ async function readAccounts(
     const account = normalizeAccount(record(value))
     return account ? [account] : []
   })
+}
+
+export const CODEX_HARNESS_ID = 'codex'
+
+/**
+ * The current Codex login and its official quota. CodexHost loads the login lazily, so a list in
+ * phase `unavailable` is re-read once with `account/refresh` before concluding there is none.
+ */
+async function readCodexAccount(
+  client: CodexHostClient,
+  request: CodexHostRequestOptions,
+): Promise<CodexHostAccount | null> {
+  let list = record(await client.call('codexhost/account/list', {}, request))
+  if (list['phase'] !== 'ready' || !text(list['currentAccountId'])) {
+    list = record(await client.call('codexhost/account/refresh', {}, request))
+  }
+  const accountId = text(list['currentAccountId'])
+  if (!accountId) return null
+  const account = arrayOf(list['accounts'])
+    .map(record)
+    .find((item) => item['accountId'] === accountId)
+  const usage = record(await client.call('codexhost/account/usage/inspect', { accountId }, request))
+  return normalizeCodexAccount(account ?? {}, usage)
+}
+
+export function normalizeCodexAccount(
+  account: Record<string, unknown>,
+  usage: Record<string, unknown>,
+): CodexHostAccount {
+  const credits = record(usage['accountCredits'])
+  const normalized = normalizeAccount({
+    harnessId: CODEX_HARNESS_ID,
+    harnessName: 'Codex',
+    email: account['email'],
+    label: account['label'],
+    plan: account['planType'],
+    ...(Object.keys(credits).length > 0 ? { credits } : {}),
+  })!
+  if (normalized.windows.length > 0) return normalized
+  // Older hosts only fill the session-style plan fields.
+  const plan = record(usage['usage'])
+  const fallback: CodexHostQuotaWindow[] = []
+  const add = (
+    label: string,
+    periodType: CodexHostQuotaWindow['periodType'],
+    percent: unknown,
+    resetUnix: unknown,
+  ) => {
+    if (percent === undefined) return
+    fallback.push(
+      window(
+        label,
+        undefined,
+        periodType,
+        percent,
+        typeof resetUnix === 'number' ? new Date(resetUnix * 1000).toISOString() : undefined,
+      ),
+    )
+  }
+  add('5 小时', 'five_hour', plan['planFiveHourUsedPercent'], plan['planFiveHourResetsAtUnix'])
+  add('7 天', 'seven_day', plan['planSevenDayUsedPercent'], plan['planSevenDayResetsAtUnix'])
+  return { ...normalized, windows: fallback }
 }
 
 export function normalizeAccount(value: Record<string, unknown>): CodexHostAccount | null {

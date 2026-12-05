@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CodexHostClient, CodexHostError } from './codexhost-client'
-import { normalizeAccount, probeCodexHost } from './codexhost-probe'
+import { normalizeAccount, normalizeCodexAccount, probeCodexHost } from './codexhost-probe'
 
 const TOKEN = 't'.repeat(32)
 
@@ -96,8 +96,41 @@ describe('probeCodexHost', () => {
           { id: 'claude-code', name: 'Claude Code' },
         ],
       }),
+      // CodexHost loads the Codex login lazily: list is unavailable until refreshed.
+      'codexhost/account/list': () => ({
+        version: 2,
+        currentAccountId: null,
+        phase: 'unavailable',
+        revision: 0,
+        accounts: [],
+      }),
+      'codexhost/account/refresh': () => ({
+        version: 2,
+        currentAccountId: 'current',
+        phase: 'ready',
+        revision: 1,
+        accounts: [
+          {
+            accountId: 'current',
+            label: 'zhangsan@gmail.com',
+            email: 'zhangsan@gmail.com',
+            planType: 'prolite',
+          },
+        ],
+      }),
+      'codexhost/account/usage/inspect': (params) => ({
+        accountId: params['accountId'],
+        usage: { planSevenDayUsedPercent: 59 },
+        accountCredits: {
+          usedPercent: 59,
+          resetsAt: '2026-12-10T08:01:31.000Z',
+          periodType: 'seven_day',
+        },
+        freshness: 'live',
+        observedAt: '2026-12-05T11:06:00.974Z',
+      }),
       'codexhost/harness/inspect': (params) =>
-        params['harnessId'] === 'antigravity'
+        params['harnessId'] === 'antigravity' || params['harnessId'] === 'codex'
           ? { status: 'ready', catalog: {}, capabilities: {} }
           : {
               status: 'notInstalled',
@@ -145,10 +178,26 @@ describe('probeCodexHost', () => {
       nodeId: 'node-1',
     })
     expect(snapshot.runtimes).toEqual([
+      { harnessId: 'codex', name: 'Codex', status: 'ready' },
       { harnessId: 'antigravity', name: 'Antigravity CLI', status: 'ready' },
       { harnessId: 'claude-code', name: 'Claude Code', status: 'not-installed' },
     ])
-    expect(snapshot.accounts[0].windows).toEqual([
+    expect(snapshot.accounts[0]).toEqual({
+      harnessId: 'codex',
+      harnessName: 'Codex',
+      email: 'zhangsan@gmail.com',
+      label: 'zhangsan@gmail.com',
+      plan: 'prolite',
+      windows: [
+        {
+          label: '额度',
+          periodType: 'seven_day',
+          usedPercent: 59,
+          resetsAt: '2026-12-10T08:01:31.000Z',
+        },
+      ],
+    })
+    expect(snapshot.accounts[1].windows).toEqual([
       {
         label: 'Gemini Models · 5-hour window',
         scope: 'Gemini Models',
@@ -171,7 +220,9 @@ describe('probeCodexHost', () => {
     ])
     expect(calls.every((call) => call.auth === `Bearer ${TOKEN}`)).toBe(true)
     expect(
-      calls.filter((call) => call.rpc).every((call) => call.rpc?.startsWith('codexhost/harness/')),
+      calls
+        .filter((call) => call.rpc)
+        .every((call) => /^codexhost\/(harness|account)\//.test(call.rpc ?? '')),
     ).toBe(true)
   })
 
@@ -191,10 +242,13 @@ describe('probeCodexHost', () => {
       'codexhost/harness/inspect': () => ({ status: 'ready' }),
     })
     const snapshot = await probeCodexHost(client)
-    expect(snapshot.runtimes).toHaveLength(1)
-    expect(snapshot.errors).toEqual([
-      expect.objectContaining({ step: 'accounts', code: 'incompatible' }),
-    ])
+    expect(snapshot.runtimes.map((runtime) => runtime.harnessId)).toEqual(['codex', 'pi'])
+    expect(snapshot.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ step: 'accounts', code: 'incompatible' }),
+        expect.objectContaining({ step: 'codex-account', code: 'incompatible' }),
+      ]),
+    )
   })
 })
 
@@ -215,6 +269,28 @@ describe('取消', () => {
     const snapshot = await pending
     expect(snapshot.errors).toEqual([{ step: 'manifest', code: 'cancelled', message: '已取消' }])
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('normalizeCodexAccount', () => {
+  it('旧版 Host 没有 accountCredits 时，用 usage 里的 5 小时、7 天字段兜底', () => {
+    expect(
+      normalizeCodexAccount(
+        { email: 'a@b.com', planType: 'plus' },
+        { usage: { planFiveHourUsedPercent: 12, planFiveHourResetsAtUnix: 1796889691 } },
+      ).windows,
+    ).toEqual([
+      {
+        label: '5 小时',
+        periodType: 'five_hour',
+        usedPercent: 12,
+        resetsAt: new Date(1796889691000).toISOString(),
+      },
+    ])
+  })
+
+  it('没有任何额度字段时窗口为空，不编造', () => {
+    expect(normalizeCodexAccount({}, { usage: null }).windows).toEqual([])
   })
 })
 

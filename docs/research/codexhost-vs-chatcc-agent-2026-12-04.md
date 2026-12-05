@@ -295,3 +295,30 @@ Studio 只调用 `codexhost/harness/plugins/list` 和 `accounts/{sources,list,in
 - `~/.codexhost`（本次新建）已删除；
 - 安装包和测试数据留在本会话的 scratchpad，约 450 MB，会随 scratchpad 清理；
 - 没有改 Studio 代码，没有动 `chat-cc`。
+
+## 六、双机实测（2026-12-05）
+
+### 环境
+
+| 角色 | 机器 | 说明 |
+| --- | --- | --- |
+| 发起方 | MacBook Air，`192.168.31.138` | 运行 Studio 的这台 |
+| 被连方 | MacBook Pro M1，`192.168.31.186:4400` | CodexHost 0.35.1，局域网配对 |
+
+连接方式：在“终端”App 里运行脚本，脚本直接调用 Studio 的 `CodexHostSlotAdapter` 和 `ComputeSlotService`。Claude 自己没有拿到本地网络权限。令牌从剪贴板读入，不保存，跑完清空剪贴板。
+
+### 结果
+
+**连通。** 添加主机并完成首次探测用时 5.2 秒，再次刷新用时 0.1 秒。节点状态 `online`，主机名、版本（0.35.1）、平台都读到了。
+
+| 运行时 | 读到的内容 |
+| --- | --- |
+| agy | 已就绪。4 个额度窗口：Gemini 5 小时已用 14%、每周已用 18%；Claude 与 GPT 的两个窗口为 0%，重置时间为“未知”（未开始计时） |
+| 其他 | 19 个 Harness 未安装，默认折叠 |
+
+### 发现
+
+1. **两台电脑上的 agy 很可能是同一个账号，额度共享。** 两台读到的 Gemini 重置时间完全相同（5 小时窗口在 `10:35:04Z`，每周窗口在 `2026-12-10T07:24:44Z`）。所以额度是按账号算的，不是按机器算的，看板不能把两台机器的余量加在一起算。agy 不提供账号名，看板目前没法自动认出这一点。
+2. **被连方的 Codex 在看板上完全不显示。** Codex 是 CodexHost 的原生运行时，不在 `plugins/list` 里，账号也不在 `harness/accounts/list` 里。要接 `codexhost/account/list` 和 `account/usage/inspect`。被连方当时 `account/list` 返回空数组，原因还要查。
+3. **被连方的 Claude Code 显示为“未安装”。** 那台登录的是桌面 App 自带的 Claude Code，CodexHost 找不到它的命令行可执行文件。
+4. **macOS“本地网络”权限是真实门槛。** 没有授权的进程连局域网，会被直接拒绝（连路由器都不通）。Studio 正式使用时同样需要这项授权；看板现在只显示“不可达”，还要补一句提示，告诉用户去哪里开权限。
