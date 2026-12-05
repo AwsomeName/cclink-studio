@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>CCLink Studio · 右栏双频道切换（会话 | Bot）· 效果图（2026-12-05）</title>
+<style>
+  :root {
+    --bg-top: #2a2a2c; --bg-side: #1f1f1f; --bg-edit: #1e1e1e; --bg-chat: #1b1c1e;
+    --bg-card: #252527; --bg-hover: #2f3034; --border: #34353a; --border-strong: #45474d;
+    --text: #e6e7ea; --sub: #a3a7b0; --muted: #767b85;
+    --accent: #3794ff; --accent-bg: rgba(55,148,255,.16); --accent-border: rgba(55,148,255,.5);
+    --red: #f14c4c; --red-bg: rgba(241,76,76,.14); --red-border: rgba(241,76,76,.45);
+    --amber: #e3a008; --amber-bg: rgba(227,160,8,.14);
+    --green: #3fb950; --gray-dot: #8c929d; --status: #1f6fd1;
+    --note-bg: #fff8db; --note-border: #eab308; --note-text: #422006;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #111214; color: var(--text); font: 13px/1.5 var(--font); padding: 24px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .lead { color: var(--sub); margin: 0 0 22px; max-width: 1180px; }
+  section.frame { margin: 0 0 38px; display: inline-block; width: 100%; }
+  section.frame > h2 { font-size: 15px; margin: 0 0 4px; }
+  section.frame > p { color: var(--sub); margin: 0 0 10px; max-width: 1200px; }
+  .row { display: flex; gap: 16px; align-items: flex-start; }
+
+  /* window */
+  .win { width: 1280px; height: 446px; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden;
+         display: flex; flex-direction: column; background: var(--bg-edit); position: relative; flex: none; }
+  .win.narrow { width: 860px; height: 346px; }
+  .top { height: 40px; background: var(--bg-top); display: flex; align-items: center; padding: 0 8px; gap: 4px;
+         border-bottom: 1px solid var(--border); flex: none; }
+  .ico { width: 30px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--sub); flex: none; position: relative; }
+  .ico.on { background: #3a3b40; color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .ico svg { width: 15px; height: 15px; }
+  .ico .dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+  .sep { width: 1px; height: 20px; background: var(--border-strong); margin: 0 5px; flex: none; }
+
+  /* topbar left Bot button */
+  .views { display: flex; border: 1px solid var(--border-strong); border-radius: 7px; padding: 2px; gap: 2px; flex: none; }
+  .vbtn { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 5px;
+          color: var(--sub); font-size: 12.5px; position: relative; }
+  .vbtn svg { width: 14px; height: 14px; }
+  .vbtn.on { background: var(--accent-bg); color: #cfe4ff; box-shadow: inset 0 0 0 1px var(--accent-border); }
+  .vbtn .n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff;
+             font-size: 10.5px; line-height: 16px; text-align: center; font-weight: 600; }
+  .vbtn .g { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-dot); }
+  .narrow .vbtn { padding: 0 7px; }
+  .narrow .vbtn .t { display: none; }
+
+  /* project strip */
+  .strip { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; overflow: hidden; position: relative; }
+  .strip.fade::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 42px;
+                        background: linear-gradient(90deg, transparent, var(--bg-top)); }
+  .ptab { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px 6px 0 0;
+          color: var(--sub); white-space: nowrap; flex: none; position: relative; margin-top: 10px; }
+  .ptab svg { width: 14px; height: 14px; }
+  .ptab.cur { background: var(--bg-edit); color: var(--text); }
+  .ptab.cur::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); border-radius: 2px; }
+  .ptab.icon { padding: 0 8px; }
+
+  /* topbar right: settings + agent actions group (list / new / current) */
+  .right { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+  .agent-actions { display: flex; align-items: center; gap: 2px; padding-left: 6px; margin-left: 2px;
+                   border-left: 1px solid var(--border-strong); }
+
+  /* layout */
+  .body { flex: 1; display: flex; min-height: 0; }
+  .left { width: 248px; background: var(--bg-side); border-right: 1px solid var(--border); flex: none; display: flex; flex-direction: column; min-height: 0; }
+  .mid { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-edit); }
+  .agent { width: 332px; background: var(--bg-chat); border-left: 1px solid var(--border); flex: none; display: flex; flex-direction: column; min-height: 0; }
+  .narrow .agent { width: 282px; }
+  .status { height: 22px; background: var(--status); color: #e8f1ff; font-size: 11.5px; display: flex; align-items: center; gap: 14px; padding: 0 10px; flex: none; }
+  .status .rd::before { content: "● "; color: #ff8a8a; }
+  .status .gd::before { content: "● "; color: #c8ccd4; }
+
+  /* left sidebar */
+  .lhead { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--border); font-weight: 600; flex: none; }
+  .lhead .back { color: var(--sub); font-weight: 400; font-size: 12px; margin-left: auto; }
+  .lsec { padding: 8px 12px 2px; color: var(--muted); font-size: 11.5px; display: flex; align-items: center; }
+  .lsec.lost { color: var(--note-border); }
+  .lsec .plus { margin-left: auto; color: var(--accent); }
+  .li { display: flex; align-items: center; gap: 8px; padding: 5px 12px; color: var(--sub); font-size: 12.5px; }
+  .li.sel { background: var(--bg-hover); color: var(--text); }
+  .li .cnt, .li .n { margin-left: auto; background: var(--red); color: #fff; border-radius: 8px; font-size: 10.5px; padding: 0 5px; line-height: 16px; min-width: 16px; text-align: center; font-weight: 600; }
+  .li small { display: block; color: var(--muted); font-size: 11px; line-height: 1.35; }
+  .li .red { color: #ff8a8a; }
+  .li .run { color: var(--accent); }
+  .av { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+  .av.sm { width: 18px; height: 18px; font-size: 10px; }
+  .av.lg { width: 28px; height: 28px; font-size: 12px; }
+  .av.b { background: #3c6fb5; } .av.p { background: #7a55c2; } .av.g { background: #2e8b57; }
+  .mini { border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 6px; font-size: 11px; color: var(--sub); margin-left: auto; flex: none; }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; font-size: 11.5px; }
+  .seg span { padding: 2px 9px; color: var(--sub); }
+  .seg span.on { background: var(--accent-bg); color: #cfe4ff; font-weight: 500; }
+
+  /* editor / detail */
+  .tabs { height: 32px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-end; padding-left: 8px; flex: none; }
+  .etab { padding: 5px 12px; background: var(--bg-card); border-radius: 5px 5px 0 0; color: var(--text); font-size: 12.5px; }
+  .code { padding: 12px 18px; color: #9aa4b2; font: 12px/1.75 ui-monospace, Menlo, monospace; }
+  .code b { color: #c586c0; font-weight: 400; } .code i { color: #4ec9b0; font-style: normal; }
+  .detail { padding: 14px 18px; }
+  .detail h3 { margin: 0 0 6px; font-size: 15px; }
+  .detail p { color: var(--sub); margin: 0 0 8px; font-size: 12.5px; }
+  .detail .meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .detail .pill { border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 6px; color: var(--text); }
+  .detail .box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--sub); font-size: 12px; }
+
+  /* RIGHT CHANNEL BAR (方案 a) */
+  .chan-bar { height: 36px; padding: 0 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center;
+              gap: 6px; flex: none; background: #202124; }
+  .chan-seg { display: inline-flex; background: #161719; border: 1px solid var(--border-strong); border-radius: 7px; padding: 2px; gap: 2px; flex: none; }
+  .cbtn { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 10px; border-radius: 5px;
+          font-size: 12px; color: var(--sub); white-space: nowrap; }
+  .cbtn.on { background: var(--accent-bg); color: #d8ebff; box-shadow: inset 0 0 0 1px var(--accent-border); font-weight: 600; }
+  .cbtn .rn { min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff;
+              font-size: 10px; line-height: 15px; text-align: center; font-weight: 700; }
+  .cbtn .adot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+  .cbtn .gdot { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-dot); }
+
+  /* inline other-session updates next to segmented control */
+  .up-chips { display: flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
+  .uchip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 10px;
+           border: 1px solid var(--border); background: var(--bg-card); font-size: 11px; color: var(--sub); white-space: nowrap; }
+  .uchip i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .uchip.wait i { background: var(--amber); }
+  .uchip.run i { background: var(--accent); }
+
+  /* right panel conversation & headers */
+  .ahead { padding: 8px 12px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px; display: flex; gap: 8px; align-items: center; flex: none; }
+  .ahead .sub { font-weight: 400; font-size: 11px; color: var(--muted); margin-left: auto; }
+  .chat-body { flex: 1; display: flex; flex-direction: column; overflow: hidden; padding-top: 4px; }
+  .msg { margin: 6px 12px; padding: 8px 10px; background: var(--bg-card); border-radius: 8px; color: var(--sub); font-size: 12.5px; }
+  .msg.me { background: rgba(55,148,255,.12); border: 1px solid rgba(55,148,255,.22); color: var(--text); }
+  .msg small { display: block; color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+  .input { margin: auto 10px 10px; min-height: 54px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--muted); padding: 8px 10px; font-size: 12.5px; background: #17181a; flex: none; }
+  .input.draft { border-color: var(--accent-border); color: var(--text); background: #1a1f27; }
+  .input .cur { display: inline-block; width: 1.5px; height: 13px; background: var(--accent); vertical-align: -2px; margin-left: 1px; }
+  .input .tag { display: inline-block; margin-top: 4px; font-size: 10.5px; color: #f6d365; background: rgba(234,179,8,.14); border: 1px solid rgba(234,179,8,.35); border-radius: 4px; padding: 0 5px; }
+
+  /* Bot desk surface (owner-desk-surface) */
+  .desk-head { padding: 9px 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 9px; flex: none; }
+  .desk-who { min-width: 0; flex: 1; }
+  .desk-who b { display: block; font-size: 13px; line-height: 1.25; }
+  .desk-who small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btn-sm { border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); border-radius: 5px; padding: 2px 8px; font-size: 11.5px; flex: none; }
+  .btn-primary { background: var(--accent); border: 1px solid var(--accent); color: #fff; border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 500; display: inline-block; }
+  .asks { margin: 8px 10px 4px; border: 1px solid var(--border); border-radius: 8px; background: #212226; padding: 7px 9px; flex: none; }
+  .asks-h { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text); font-weight: 600; margin-bottom: 6px; }
+  .asks-h .rn { background: var(--red); color: #fff; border-radius: 8px; font-size: 10px; padding: 0 5px; }
+  .asks-h small { color: var(--muted); font-weight: 400; margin-left: auto; }
+  .ask-card { border-left: 2.5px solid var(--red); background: var(--red-bg); border-radius: 5px; padding: 6px 8px; font-size: 11.5px; }
+  .ask-card .at { color: #cfe4ff; font-weight: 500; display: block; margin-bottom: 2px; }
+  .ask-card small { color: var(--sub); display: block; }
+  .ask-acts { display: flex; gap: 6px; margin-top: 6px; }
+  .ask-acts span { border: 1px solid var(--border-strong); background: var(--bg-card); border-radius: 4px; padding: 1px 7px; font-size: 11px; color: var(--text); }
+  .ask-acts span.p { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* Bot list inside right panel */
+  .list-head { display: flex; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 12.5px; flex: none; }
+  .list-head .newb { margin-left: auto; color: #cfe4ff; background: var(--accent-bg); border: 1px solid var(--accent-border); border-radius: 5px; padding: 1px 8px; font-size: 11.5px; font-weight: 500; }
+  .bot-row { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid rgba(52,53,58,.6); }
+  .bot-row.sel { background: var(--bg-hover); }
+  .bot-row .info { flex: 1; min-width: 0; }
+  .bot-row .info b { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .bot-row .info small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .bot-row .info small.red { color: #ff8a8a; }
+  .bot-row .info small.run { color: var(--accent); }
+  .bot-row .rn { background: var(--red); color: #fff; border-radius: 8px; font-size: 10px; padding: 0 5px; line-height: 15px; font-weight: 700; }
+  .bot-row .gd { width: 7px; height: 7px; border-radius: 50%; background: var(--gray-dot); flex: none; }
+  .list-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .list-foot .act { color: var(--accent); }
+
+  /* Affair surface inside right panel */
+  .aff-strip { padding: 8px 12px; border-bottom: 1px solid var(--border); background: #212226; flex: none; }
+  .aff-back { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .aff-back .bk { border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); border-radius: 5px; padding: 1px 7px; font-size: 11.5px; }
+  .aff-back small { color: var(--sub); font-size: 11.5px; }
+  .aff-title { font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+
+  /* Empty state: 我的空间未开通 */
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px 22px; gap: 8px; }
+  .empty-ico { width: 42px; height: 42px; border-radius: 12px; background: var(--bg-card); border: 1px solid var(--border-strong); display: grid; place-items: center; color: var(--sub); margin-bottom: 2px; }
+  .empty-ico svg { width: 20px; height: 20px; }
+  .empty h4 { margin: 0; font-size: 14px; color: var(--text); }
+  .empty p { margin: 0; font-size: 12px; color: var(--sub); line-height: 1.55; max-width: 260px; }
+  .empty .err-box { width: 100%; background: var(--amber-bg); border: 1px solid rgba(227,160,8,.38); border-radius: 8px; padding: 11px 12px; text-align: left; font-size: 12px; margin: 4px 0 4px; }
+  .empty .err-box .err-msg { margin: 0 0 9px; color: var(--text); line-height: 1.5; max-width: none; }
+  .empty small { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  /* Center mode (no open tabs) */
+  .center-wrap { flex: 1; display: flex; flex-direction: column; background: var(--bg-chat); min-width: 0; }
+  .center-top { height: 38px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: center; gap: 10px; background: #202124; flex: none; position: relative; }
+  .center-top .hint { position: absolute; right: 14px; font-size: 11.5px; color: var(--muted); }
+  .center-col { width: 560px; max-width: 90%; margin: 0 auto; flex: 1; display: flex; flex-direction: column; padding: 14px 0 12px; }
+
+  /* annotations */
+  .pin { position: absolute; width: 20px; height: 20px; border-radius: 50%; background: var(--note-border); color: #1a1200;
+         font-weight: 800; font-size: 12px; display: grid; place-items: center; box-shadow: 0 0 0 3px rgba(234,179,8,.28); z-index: 6; }
+  .notes { width: 310px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+  .note { background: var(--note-bg); border-left: 3px solid var(--note-border); color: var(--note-text); padding: 8px 10px; border-radius: 6px; font-size: 12.5px; line-height: 1.5; }
+  .note b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--note-border); margin-right: 5px; font-size: 11px; vertical-align: 1px; }
+  .ring { position: absolute; border: 2px dashed var(--note-border); border-radius: 8px; z-index: 5; pointer-events: none; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-panel" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.2"/></symbol>
+  <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.8 13.5c.5-2.6 2.2-3.8 4.2-3.8s3.7 1.2 4.2 3.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .5 1.6 1.6 1.8 3.6" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="i-home" viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5z" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="i-co" viewBox="0 0 16 16"><rect x="3" y="2.5" width="10" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 5.5h1M9 5.5h1M6 8h1M9 8h1M7 13.5v-2.5h2v2.5" stroke="currentColor" stroke-width="1.2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.8 4.5c0-.6.4-1 1-1h3.4l1.4 1.5h5.6c.6 0 1 .4 1 1v6.5c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="i-list" viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="2.5" cy="4" r=".95" fill="currentColor"/><circle cx="2.5" cy="8" r=".95" fill="currentColor"/><circle cx="2.5" cy="12" r=".95" fill="currentColor"/></symbol>
+  <symbol id="i-new-chat" viewBox="0 0 16 16"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 7h4M8 5v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-cur-chat" viewBox="0 0 16 16"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+</svg>
+
+<h1>右栏双频道切换（会话 | Bot）· 效果图</h1>
+<p class="lead">方案 a：右栏统一作为对话区，顶部放「会话 | Bot」分段随时互切。顶栏右端按当前代码保持「设置 | 列表 / 新建 / 当前」三键（无「收起右栏」），含义随频道变化；左上角「Bot」默认打开跨项目「全部交办」，与右栏分工明确。黄色圆点与批注是设计说明。</p>
+<div id="frames"></div>
+
+<script>
+const I = (id) => `<svg><use href="#i-${id}"/></svg>`
+
+// Topbar matches current src/renderer/src/App.tsx:
+// Left: [收起左栏] [Bot(red)] | Middle: ProjectStrip | Right: [设置] | [列表(toggle)] [新建] [当前(toggle)] (NO 收起右栏)
+function topbar({ bot = false, cur = 'p1', collapsed = false, list = false, chat = true, dot = false, botRed = 1, fade = false, extraTabs = false } = {}) {
+  const t = (key, html, extra = '') => `<span class="ptab ${extra} ${cur === key ? 'cur' : ''}">${html}</span>`
+  return `<div class="top">
+    <span class="ico ${collapsed ? '' : 'on'}" title="收起/展开左栏">${I('panel')}</span>
+    <div class="views"><span class="vbtn ${bot ? 'on' : ''}">${I('people')}<span class="t">Bot</span>${botRed ? `<span class="n">${botRed}</span>` : ''}</span></div>
+    <span class="sep"></span>
+    <div class="strip ${fade ? 'fade' : ''}">
+      ${t('home', I('home'), 'icon')}${t('co', I('co'), 'icon')}
+      ${t('p1', I('folder') + 'cclink-studio')}${t('p2', I('folder') + '官网改版')}${t('p3', I('folder') + '竞品资料')}${extraTabs ? t('p4', I('folder') + '移动端重构') + t('p5', I('folder') + '内容运营') : ''}
+      <span class="ico">${I('plus')}</span><span class="ico">${I('down')}</span>
+    </div>
+    <div class="right">
+      <span class="ico" title="Studio 设置">${I('gear')}</span>
+      <div class="agent-actions">
+        <span class="ico ${list ? 'on' : ''}" title="列表">${I('list')}${dot ? '<span class="dot"></span>' : ''}</span>
+        <span class="ico" title="新建">${I('new-chat')}</span>
+        <span class="ico ${chat ? 'on' : ''}" title="当前">${I('cur-chat')}</span>
+      </div>
+    </div>
+  </div>`
+}
+
+function chanBar({ chan = 'session', botRed = 1, sessionDot = false, updates = false, shortUpdates = false } = {}) {
+  const upHtml = updates
+    ? `<div class="up-chips">
+         <span class="uchip wait"><i></i>${shortUpdates ? '确认 1' : '待确认 1'}</span>
+         <span class="uchip run"><i></i>${shortUpdates ? '运行 1' : '运行 1'}</span>
+       </div>`
+    : ''
+  return `<div class="chan-bar">
+    <div class="chan-seg">
+      <span class="cbtn ${chan === 'session' ? 'on' : ''}">会话${chan === 'bot' && sessionDot ? '<span class="adot"></span>' : ''}</span>
+      <span class="cbtn ${chan === 'bot' ? 'on' : ''}">Bot${botRed ? `<span class="rn">${botRed}</span>` : ''}</span>
+    </div>
+    ${upHtml}
+  </div>`
+}
+
+const status = (where = 'cclink-studio', hasRed = true) =>
+  `<div class="status"><span>本地 · ${where}</span>${hasRed ? '<span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span>' : '<span>未设置我的空间</span>'}<span style="margin-left:auto">CCLink Studio v0.2.55</span></div>`
+
+const code = `<div class="mid">
+  <div class="tabs"><span class="etab">App.tsx</span></div>
+  <div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>import</b> { AgentWorkspace } <b>from</b> './components/agent-panel/agent-workspace'<br><br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt;<br>&nbsp;&nbsp;&nbsp;&nbsp;&lt;div className="app-topbar"&gt; … &lt;/div&gt;<br>&nbsp;&nbsp;&nbsp;&nbsp;&lt;AgentWorkspace /&gt;<br>&nbsp;&nbsp;&lt;/div&gt;<br>}</div>
+</div>`
+
+const projectNav = (sel = '', affRed = 1) => `<div class="left">
+  <div class="lhead">cclink-studio</div>
+  <div class="lsec">工作</div>
+  <div class="li ${sel === 'aff' ? 'sel' : ''}">交办${affRed ? `<span class="cnt">${affRed}</span>` : ''}</div>
+  <div class="li">文件</div>
+  <div class="lsec">工作模式</div>
+  <div class="li">周期值守</div>
+  <div class="lsec">常用工具</div>
+  <div class="li">浏览器</div>
+  <div class="li">终端</div>
+</div>`
+
+const notes = (arr) => `<div class="notes">${arr.map(([k, t]) => `<div class="note"><b>${k}</b>${t}</div>`).join('')}</div>`
+const pins = (arr) => arr.map(([k, x, y]) => `<span class="pin" style="left:${x}px;top:${y}px">${k}</span>`).join('')
+const rings = (arr) => arr.map(([x, y, w, h]) => `<span class="ring" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"></span>`).join('')
+const frame = (id, h2, p, win, side, { height, narrow } = {}) =>
+  `<section class="frame" id="${id}"><h2>${h2}</h2><p>${p}</p><div class="row">
+    <div class="win ${narrow ? 'narrow' : ''}" style="${height ? 'height:' + height + 'px' : ''}">${win}</div>${side}
+  </div></section>`
+
+const F = []
+
+// F1: 平时·会话频道
+F.push(frame(
+  'f1',
+  '① 平时 · 会话频道：右栏顶部「会话 | Bot」分段，顶栏右端三键不变',
+  '右栏顶部增加「会话 | Bot」分段切换。平时停在「会话」频道，与本项目其他会话动态排在同一行，不占额外高度；「Bot」段挂卡住等处理的交办红点数。',
+  topbar({ chat: true }) +
+  `<div class="body">
+    ${projectNav()}
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'session', botRed: 1, updates: true })}
+      <div class="ahead">顶栏布局代码<span class="sub">本项目会话</span></div>
+      <div class="chat-body">
+        <div class="msg me"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
+        <div class="msg"><small>Agent</small>右端现在是「列表 / 新建 / 当前」三键，没有「收起右栏」了；列表和当前都是开关。</div>
+      </div>
+      <div class="input">继续提问…</div>
+    </div>
+  </div>` +
+  status() +
+  rings([[952, 43, 128, 30], [1136, 43, 138, 30], [1174, 4, 100, 32]]) +
+  pins([['1', 1068, 35], ['2', 1126, 35], ['3', 1166, 2]]),
+  notes([
+    ['1', '右栏顶部「会话 | Bot」分段：现在「会话」亮着，「Bot」段挂红点 1（所有项目卡住等你的交办数），一步直达 Bot。'],
+    ['2', '其他会话动态（待确认 / 运行）与分段排在同一行，零额外高度。点芯片进本项目会话列表并按该状态过滤。'],
+    ['3', '顶栏右端按当前代码保持三键：列表、新建、当前（无「收起右栏」）。「当前」亮着，再点一次即收起右栏。']
+  ])
+))
+
+// F2: 切到 Bot 频道·当前
+F.push(frame(
+  'f2',
+  '② 切到 Bot 频道 · 当前：右栏显示最近 Bot 主聊天，左栏不动',
+  '点右栏顶部「Bot」分段，右栏直接切到最近聊的 Bot（小研）主聊天，带「看板」入口和「找你的事」；左栏仍留在 cclink-studio 项目导航，不被顶掉。',
+  topbar({ chat: true }) +
+  `<div class="body">
+    ${projectNav()}
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'bot', botRed: 0, sessionDot: true })}
+      <div class="desk-head">
+        <span class="av lg b">研</span>
+        <div class="desk-who"><b>小研</b><small>主聊天：派新活、问近况</small></div>
+        <span class="btn-sm">看板</span>
+      </div>
+      <div class="asks">
+        <div class="asks-h">▾ 找你的事 <span class="rn">1</span><small>有空再看 1</small></div>
+        <div class="ask-card">
+          <span class="at">📌 春季发布会竞品定价对比 ›</span>
+          <small>上次在核对第 2 个来源时中断了</small>
+          <div class="ask-acts"><span class="p">继续</span><span>进专属对话</span></div>
+        </div>
+      </div>
+      <div class="chat-body">
+        <div class="msg"><small>小研</small>春季发布会那件竞品定价对比等你确认是否继续核对，另外昨天交的更新说明已归档。</div>
+      </div>
+      <div class="input">给小研发消息，或直接聊近况…</div>
+    </div>
+  </div>` +
+  status() +
+  rings([[952, 43, 126, 30], [1220, 84, 50, 26], [1240, 4, 34, 32]]) +
+  pins([['1', 1068, 35], ['2', 1206, 80], ['3', 1256, 25]]),
+  notes([
+    ['1', '「Bot」段亮起；「会话」段挂一颗小琥珀圆点，提醒当前项目还有普通会话在待确认或运行中。切进 Bot 后红数字可隐藏免显吵（见待拍板 1）。'],
+    ['2', '主聊天自带「看板」按钮，点它在中间打开小研的看板，右栏继续保留主聊天；下方「找你的事」可一键继续或进专属对话。'],
+    ['3', '顶栏「当前」亮着，此时代表“当前 Bot 对话”；再点收起右栏。左栏仍然留在项目导航，没有被顶掉。']
+  ])
+))
+
+// F3: Bot 频道·列表
+F.push(frame(
+  'f3',
+  '③ Bot 频道 · 列表：顶栏「列表」按下，右栏显示「我的 Bot」列表',
+  '在 Bot 频道下点顶栏「列表」，右栏原位切换为「我的 Bot」列表，列出全部长期存在的 Bot、各自状态与红点，含「＋ 新建 Bot」入口；左栏和中间不动。',
+  topbar({ list: true, chat: false }) +
+  `<div class="body">
+    ${projectNav()}
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'bot', botRed: 0, sessionDot: true })}
+      <div class="list-head">我的 Bot<span class="newb">＋ 新建 Bot</span></div>
+      <div class="bot-row sel">
+        <span class="av b">研</span>
+        <div class="info"><b>小研 <span class="rn">1</span></b><small class="red">等你：春季发布会竞品定价对比</small></div>
+        <span class="btn-sm">看板</span>
+      </div>
+      <div class="bot-row">
+        <span class="av p">文</span>
+        <div class="info"><b>文档助手</b><small>空闲 · 有空再看 1</small></div>
+        <span class="gd" title="有空再看"></span>
+        <span class="btn-sm">看板</span>
+      </div>
+      <div class="bot-row">
+        <span class="av g">禾</span>
+        <div class="info"><b>小禾</b><small class="run">进行中：整理每周行业动态</small></div>
+        <span class="btn-sm">看板</span>
+      </div>
+      <div class="list-foot"><span class="act">＋ 交办一件事</span><span>⚙ Bot 设置</span></div>
+    </div>
+  </div>` +
+  status() +
+  rings([[1174, 4, 36, 32], [1180, 81, 88, 26], [952, 112, 322, 168]]) +
+  pins([['1', 1162, 4], ['2', 1164, 80], ['3', 944, 152]]),
+  notes([
+    ['1', '顶栏「列表」按下高亮，在 Bot 频道下打开的是「我的 Bot」列表；再点一次收起右栏，点任意 Bot 或点顶栏「当前」回到主聊天。'],
+    ['2', '列表头部提供「＋ 新建 Bot」按钮。顶栏「新建」此时新建 Bot，但存在误触风险（见待拍板 4：是否仅在列表里建 Bot）。'],
+    ['3', '每个 Bot 显示头像、状态（等你处理 / 运行中 / 空闲）、红点数字或灰点，并可一键进「看板」。底部保留派活与 Bot 设置入口。']
+  ])
+))
+
+// F4: Bot 频道·交办专属对话
+F.push(frame(
+  'f4',
+  '④ Bot 频道 · 交办专属对话：从交办打开，保留「← 回主聊天」',
+  '从项目左栏「交办」、看板或「全部交办」点开一件事，中间打开详情，右栏自动切到「Bot」频道并显示这件事的专属对话；顶部保留「← 回主聊天」。',
+  topbar({ chat: true }) +
+  `<div class="body">
+    <div class="left">
+      <div class="lhead">交办 · cclink-studio<span class="back">‹ 项目导航</span></div>
+      <div class="lsec">等你处理 · 1</div>
+      <div class="li sel"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
+      <div class="lsec">进行中 · 1</div>
+      <div class="li"><span class="av b">研</span><span>顶栏交互竞品调研<small class="run">小研 · 读取第 3 个来源</small></span></div>
+      <div class="lsec">已交付 · 1</div>
+      <div class="li"><span class="av p">文</span><span>v0.2.55 更新说明<small>文档助手 · ✓ 昨天交付</small></span></div>
+    </div>
+    <div class="mid">
+      <div class="tabs"><span class="etab">春季发布会竞品定价对比</span></div>
+      <div class="detail">
+        <h3>春季发布会竞品定价对比</h3>
+        <div class="meta"><span>负责：小研</span><span>归属：<span class="pill">cclink-studio ▾</span></span><span>涉及：本地 docs、网页</span></div>
+        <p>上次在核对第 2 个来源时中断了。继续时会先核对已做部分，不重做。</p>
+        <div class="box">当前步骤：抓取并核对三家官网定价页（已完成 1 / 3）</div>
+      </div>
+    </div>
+    <div class="agent">
+      ${chanBar({ chan: 'bot', botRed: 0, sessionDot: true })}
+      <div class="aff-strip">
+        <div class="aff-back">
+          <span class="bk">← 回主聊天</span>
+          <span class="av sm b">研</span>
+          <small>小研 · 这件事的专属对话</small>
+        </div>
+        <div class="aff-title">
+          <span>◈ 春季发布会竞品定价对比</span>
+          <span class="seg"><span class="on">对话</span><span>原始会话</span></span>
+        </div>
+      </div>
+      <div class="chat-body">
+        <div class="msg"><small>小研 · 事务推进</small>我在核对第 2 个来源时遇到需要确认的口径：按月付还是按年折算月价对比？</div>
+      </div>
+      <div class="input">回复这件事的口径要求…</div>
+    </div>
+  </div>` +
+  status() +
+  rings([[952, 43, 126, 30], [954, 80, 82, 26]]) +
+  pins([['1', 1068, 35], ['2', 940, 82]]),
+  notes([
+    ['1', '交办专属对话归属「Bot」频道：点开交办时分段自动切到「Bot」。想临时问普通会话，点「会话」即可；再点「Bot」回到这件交办的专属对话。'],
+    ['2', '「← 回主聊天」一键回到小研的主聊天（右栏仍在 Bot 频道），中间的交办详情标签保持打开，不互相打断。']
+  ])
+))
+
+// F5: 从 Bot 频道切回会话频道
+F.push(frame(
+  'f5',
+  '⑤ 从 Bot 频道切回会话频道：回到刚才的普通会话，草稿与滚动都在',
+  '点一下右栏顶部「会话」分段，立刻回到刚才那条普通会话——还没发出去的草稿和之前的滚动位置原样保留。如果中途切过项目，这里显示的是新项目的会话。',
+  topbar({ chat: true }) +
+  `<div class="body">
+    ${projectNav()}
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'session', botRed: 1, updates: true })}
+      <div class="ahead">顶栏布局代码<span class="sub">滚动位置已保留</span></div>
+      <div class="chat-body">
+        <div class="msg me"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
+        <div class="msg"><small>Agent</small>右端现在是「列表 / 新建 / 当前」三键，没有「收起右栏」了；列表和当前都是开关。</div>
+      </div>
+      <div class="input draft">请顺便检查一下窄屏下项目条会不会被挤掉<span class="cur"></span><div><span class="tag">切去 Bot 前写到一半的草稿原样保留</span></div></div>
+    </div>
+  </div>` +
+  status() +
+  rings([[952, 43, 128, 30], [954, 344, 320, 74]]) +
+  pins([['1', 1068, 35], ['2', 944, 340]]),
+  notes([
+    ['1', '点「会话」分段一步脱身，不用像旧版那样先进会话列表再找刚才那条对话；「Bot」段重新亮回红点 1。'],
+    ['2', '两个频道各自保留现场：在 Bot 频道看交办、聊完天再切回「会话」，未发送草稿和滚动位置都不丢。'],
+    ['·', '切项目规则：若停在 Bot 频道时切到「官网改版」，Bot 对话保持不动；等你点回「会话」分段，看到的就是「官网改版」的普通会话（见待拍板 3）。']
+  ])
+))
+
+// F6: 左上角「Bot」按下：左栏默认显示「全部交办」
+F.push(frame(
+  'f6',
+  '⑥ 左上角「Bot」按下：左栏默认显示「全部交办」，与右栏分工明确',
+  '点左上角「Bot」，左栏展开并默认停在「全部交办」（按归属项目分组，含已关闭项目、老交办和原项目找不到的事）。右栏和中间不动，分工收敛为“左栏查交办，右栏聊 Bot”。',
+  topbar({ bot: true, chat: true }) +
+  `<div class="body">
+    <div class="left" style="width:286px">
+      <div class="lhead">Bot<span class="back">‹ 回项目导航</span></div>
+      <div style="padding:7px 12px 4px;display:flex;align-items:center;gap:6px">
+        <span class="seg"><span class="on">全部交办</span><span>我的 Bot</span></span>
+      </div>
+      <div class="lsec">cclink-studio · 1</div>
+      <div class="li"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
+      <div class="lsec">官网改版（已关闭）· 1</div>
+      <div class="li"><span class="av p">文</span><span>首页改版用户访谈整理<small class="run">文档助手 · 进行中</small></span></div>
+      <div class="lsec">我的空间 · 1</div>
+      <div class="li"><span class="av b">研</span><span>旧版：读书笔记整理<small>老交办 · 先归到这里</small></span><span class="mini">改归属</span></div>
+      <div class="lsec lost">原项目找不到了：旧官网 · 1</div>
+      <div class="li"><span class="av p">文</span><span>首页文案调研<small>✓ 上周交付</small></span><span class="mini">改归属</span></div>
+      <div style="margin-top:auto;padding:7px 12px;color:var(--muted);font-size:12px;border-top:1px solid var(--border)">⚙ Bot 设置</div>
+    </div>
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'session', botRed: 1, updates: true })}
+      <div class="ahead">顶栏布局代码<span class="sub">右栏保持不动</span></div>
+      <div class="chat-body">
+        <div class="msg me"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
+        <div class="msg"><small>Agent</small>右端现在是「列表 / 新建 / 当前」三键，没有「收起右栏」了。</div>
+      </div>
+      <div class="input">继续提问…</div>
+    </div>
+  </div>` +
+  status() +
+  rings([[40, 4, 88, 32], [8, 78, 144, 30], [952, 43, 128, 30]]) +
+  pins([['1', 120, 4], ['2', 146, 74], ['3', 1068, 35]]),
+  notes([
+    ['1', '左上角「Bot」按下高亮，点状态栏「卡住等处理」也跳到这里。待拍板 2：既然默认打开全部交办，左上角是否改名叫「交办」以避免和右栏「Bot」重名？'],
+    ['2', '左栏默认打开「全部交办」，跨项目看已关闭项目、老交办和找不到原项目的事并改归属；次级切页仍保留「我的 Bot」和底部「Bot 设置」。'],
+    ['3', '右栏和左栏分工清晰：日常找 Bot 聊天直接在右栏「Bot」频道完成，不必顶掉左栏；需要跨项目清查交办时才按左上角。']
+  ]),
+  { height: 486 }
+))
+
+// F7: 边界 1：「我的空间」未开通时的 Bot 频道空态
+F.push(frame(
+  'f7',
+  '⑦ 边界 ·「我的空间」未开通时的 Bot 频道空态',
+  '未设置「我的空间」时，本地工作台与普通会话完全可用；用户切到右栏「Bot」频道，展示清晰原因与「去设置我的空间」按钮，不弹报错也不阻断其他功能。',
+  topbar({ chat: true, botRed: 0 }) +
+  `<div class="body">
+    ${projectNav('', 0)}
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'bot', botRed: 0, sessionDot: false })}
+      <div class="empty">
+        <div class="empty-ico">${I('people')}</div>
+        <h4>还没有 Bot</h4>
+        <div class="err-box">
+          <p class="err-msg">新建 Bot 前要先设置「我的空间」：Bot 和它的交办记录都保存在那里。</p>
+          <span class="btn-primary">去设置我的空间</span>
+        </div>
+        <small>未开通「我的空间」不影响普通会话与本地工作台。</small>
+      </div>
+    </div>
+  </div>` +
+  status('cclink-studio', false) +
+  rings([[952, 43, 114, 30], [964, 212, 298, 108]]) +
+  pins([['1', 1058, 35], ['2', 952, 208]]),
+  notes([
+    ['1', '未开通「我的空间」时，仍允许自由切到「Bot」频道查看说明，随时可点回「会话」继续正常对话。'],
+    ['2', '空态直接解释为什么现在不能建 Bot，并给出「去设置我的空间」按钮；若已开通但还没有 Bot，则这里换成「＋ 新建第一个 Bot」。']
+  ])
+))
+
+// F8: 边界 2：没有打开任何标签时（Agent 居中模式）
+F.push(frame(
+  'f8',
+  '⑧ 边界 · 没有打开任何标签时：对话居中显示，分段照常出现',
+  '当前项目没有打开文件或浏览器标签时，对话区在中间居中显示，「会话 | Bot」分段照常出现在顶部。此时点顶栏「列表」在中间原位展列表，点「当前」不收起面板。',
+  topbar({ chat: true }) +
+  `<div class="body">
+    ${projectNav()}
+    <div class="center-wrap">
+      <div class="center-top">
+        <div class="chan-seg">
+          <span class="cbtn on">会话</span>
+          <span class="cbtn">Bot<span class="rn">1</span></span>
+        </div>
+        <div class="up-chips" style="margin-left:4px">
+          <span class="uchip wait"><i></i>待确认 1</span>
+          <span class="uchip run"><i></i>运行 1</span>
+        </div>
+        <span class="hint">无打开标签 · 居中模式</span>
+      </div>
+      <div class="center-col">
+        <div class="ahead" style="border-radius:8px 8px 0 0;border:1px solid var(--border);background:var(--bg-card)">顶栏布局代码<span class="sub">cclink-studio</span></div>
+        <div class="chat-body" style="padding-top:8px">
+          <div class="msg me" style="margin:6px 0"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
+          <div class="msg" style="margin:6px 0"><small>Agent</small>没有打开代码或网页标签时，普通会话和 Bot 对话都在这里居中显示，上方直接切换频道。</div>
+        </div>
+        <div class="input" style="margin:auto 0 0">继续提问，或点上方「Bot」直接和 Bot 对话…</div>
+      </div>
+    </div>
+  </div>` +
+  status() +
+  rings([[606, 44, 130, 30], [1174, 4, 100, 32]]) +
+  pins([['1', 596, 44], ['2', 1166, 2]]),
+  notes([
+    ['1', '居中模式下顶部照常出现「会话 | Bot」分段（切到 Bot 时居中展示 Bot 主聊天或交办对话）。'],
+    ['2', '居中模式下顶栏「当前」亮着，再点不会把界面收成一片空白；点「列表」原地切到会话列表或 Bot 列表，再点返对话。']
+  ])
+))
+
+// F9: 边界 3：窄窗口（860px）
+F.push(frame(
+  'f9',
+  '⑨ 边界 · 窄窗口（约 860px）：顶栏零增宽，右栏短文案不折行',
+  '分段放在右栏顶部，没有给顶栏增加任何按钮。窗口变窄时沿用现有折叠规则：左上「Bot」只留图标与红点，项目条横向滚动，右栏分段与短标签动态芯片同行共存。',
+  topbar({ collapsed: true, chat: true, fade: true, extraTabs: true }) +
+  `<div class="body">
+    ${code}
+    <div class="agent">
+      ${chanBar({ chan: 'session', botRed: 1, updates: true, shortUpdates: true })}
+      <div class="ahead">顶栏布局代码</div>
+      <div class="chat-body">
+        <div class="msg me"><small>你</small>窄窗口下按钮会挤在一起吗？</div>
+        <div class="msg"><small>Agent</small>不会，顶栏右端还是原来的三个图标按钮。</div>
+      </div>
+      <div class="input">继续提问…</div>
+    </div>
+  </div>` +
+  status() +
+  rings([[40, 4, 58, 32], [754, 4, 100, 32], [582, 43, 272, 30]]) +
+  pins([['1', 92, 4], ['2', 746, 2], ['3', 568, 42]]),
+  notes([
+    ['1', '左上「Bot」按窄窗规则收成图标 + 红点 1；中间项目条横向滚动并渐隐，不被右栏新入口挤压。'],
+    ['2', '顶栏右端仍是「列表 / 新建 / 当前」三个图标按钮，没有因为新增频道切换而变宽。'],
+    ['3', '右栏在最小宽度下，两字分段「会话 | Bot(1)」与短文案芯片「确认 1」「运行 1」同行排布，不折行不截断。']
+  ]),
+  { narrow: true }
+))
+
+document.getElementById('frames').innerHTML = F.join('')
+</script>
+</body>
+</html>
