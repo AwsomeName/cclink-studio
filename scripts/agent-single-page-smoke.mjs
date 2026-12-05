@@ -67,7 +67,12 @@ try {
     await panel.getByLabel('个人标注').fill(note)
     await button('保存').click()
   }
-  assert.equal(await panel.locator('.agent-workspace-header').count(), 0)
+  // A quiet panel's header holds only the「会话 | Bot」switch (right-channel-switch-2026-12-05).
+  assert.equal(await panel.locator('.agent-other-updates').count(), 0)
+  assert.equal(
+    await panel.locator('[data-agent-channel-button="session"]').getAttribute('aria-pressed'),
+    'true',
+  )
   const quietSwitch = await button('会话列表').boundingBox()
   // Agent 在中间时，「当前会话」「会话列表」只换内容，不收成空白工作台。
   assert.equal(

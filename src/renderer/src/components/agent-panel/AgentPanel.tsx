@@ -88,6 +88,7 @@ import {
   useClaimOverRemote,
 } from './agent-panel-surfaces'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { conversationInChannel } from './agent-panel-channels'
 import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
@@ -424,6 +425,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         ? `persisted-browser:${activeBrowserTabId}:${currentPublishingBinding.affairId}:${currentPublishingBinding.attemptId}:g${currentPublishingBinding.executionGeneration}:${conversationId}`
         : `article-publishing:${activePublishingAffairId}:${conversationId}`
     if (focusedTabConversationRef.current === bindingKey) return
+    // In the Bot channel a Tab's conversation waits: switching Tabs must not pull the user out of
+    // a Bot chat. Coming back to 会话 re-runs this effect and focuses it then.
+    if (conversationInChannel(activeConversationId)) return
     const conversation = conversations[conversationId]
     if (!conversation) {
       createConversation({

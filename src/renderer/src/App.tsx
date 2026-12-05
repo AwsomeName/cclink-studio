@@ -51,6 +51,7 @@ import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onb
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-agent-surface'
 import './features/owner/owner-desk-surface'
+import './features/owner/owner-bot-channel'
 import { BotListPanel, BotTopbarButton } from './features/owner/owner-contacts'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
