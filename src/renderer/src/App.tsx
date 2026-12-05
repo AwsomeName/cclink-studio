@@ -297,13 +297,19 @@ function MainLayout(): React.ReactElement {
       <div
         className="app-topbar"
         onClickCapture={(e) => {
-          if (
-            appPage !== 'workbench' &&
-            e.target instanceof Element &&
-            e.target.closest('button') &&
-            !e.target.closest('[aria-controls="studio-settings-page"]')
-          )
-            useAppPageStore.getState().showWorkbench()
+          if (appPage === 'workbench' || !(e.target instanceof Element)) return
+          const button = e.target.closest('button')
+          if (!button || button.closest('[aria-controls="studio-settings-page"]')) return
+          useAppPageStore.getState().showWorkbench()
+          // 从 Studio 设置回来时只显示对应的左栏视图，不收起（ADR 0042 §3）。必须在捕获阶段处理：
+          // 冒泡阶段的 onClick 已经看到切回后的工作台，会把这次点击当成「收起」。
+          if (button.closest('[data-project-nav-button]')) {
+            e.stopPropagation()
+            useUIStore.getState().showProjectNav()
+          } else if (button.closest('.app-topbar-bot')) {
+            e.stopPropagation()
+            useUIStore.getState().showBotList()
+          }
         }}
       >
         <div className="app-topbar-left">
@@ -311,11 +317,7 @@ function MainLayout(): React.ReactElement {
             type="button"
             data-project-nav-button
             className={`app-topbar-icon ${projectNavLabel === '收起项目导览' ? 'active' : ''}`}
-            onClick={() => {
-              // 从 Studio 设置回来时只回到导览，不顺手收起左栏。
-              if (appPage !== 'workbench') useUIStore.getState().showProjectNav()
-              else useUIStore.getState().toggleProjectNav()
-            }}
+            onClick={() => useUIStore.getState().toggleProjectNav()}
             title={projectNavLabel}
             aria-label={projectNavLabel}
             aria-pressed={projectNavLabel === '收起项目导览'}
