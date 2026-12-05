@@ -123,6 +123,26 @@ describe('useUIStore', () => {
       })
     })
 
+    it('Agent 在中间但背后有打开的 Tab 时，开关键照样收起、回到工作台', () => {
+      useUIStore.setState({ agentPanelMode: 'center', agentPanelVisible: true })
+      useUIStore.getState().showAgentChat()
+      useUIStore.getState().toggleAgentChat(true)
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'hidden',
+        agentPanelVisible: false,
+        agentPanelLastVisibleMode: 'center',
+      })
+      useUIStore.getState().toggleAgentChat(true)
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'right',
+        agentContentMode: 'chat',
+      })
+      useUIStore.setState({ agentPanelMode: 'center', agentPanelVisible: true })
+      useUIStore.getState().showAgentSessions()
+      useUIStore.getState().toggleAgentSessions(true)
+      expect(useUIStore.getState().agentPanelMode).toBe('hidden')
+    })
+
     it('Agent 在中间时，「列表」「当前会话」只换内容、不收成空白工作台', () => {
       useUIStore.setState({ agentPanelMode: 'center', agentPanelVisible: true })
       useUIStore.getState().toggleAgentSessions()

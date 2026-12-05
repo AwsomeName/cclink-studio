@@ -135,6 +135,8 @@ function MainLayout(): React.ReactElement {
   const agentPanelVisible = agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const chatVisible = agentPanelVisible && agentContentMode === 'chat'
+  // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
+  const agentCollapsible = !agentInCenter || tabs.length > 0
   const otherConversationsWaiting = useOtherConversationsWaiting()
   function revealChatLayout(): void {
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
@@ -373,10 +375,10 @@ function MainLayout(): React.ReactElement {
               type="button"
               className="app-topbar-icon app-topbar-conversation-list"
               aria-pressed={listVisible}
-              title={listVisible ? (agentInCenter ? '返回会话' : '收起会话列表') : '会话列表'}
+              title={listVisible ? (agentCollapsible ? '收起会话列表' : '返回会话') : '会话列表'}
               onClick={() => {
                 revealChatLayout()
-                useUIStore.getState().toggleAgentSessions()
+                useUIStore.getState().toggleAgentSessions(useTabStore.getState().tabs.length > 0)
                 syncCollapsedTabLayout()
               }}
             >
@@ -410,11 +412,11 @@ function MainLayout(): React.ReactElement {
               type="button"
               className="app-topbar-icon app-topbar-conversation-current"
               aria-pressed={chatVisible}
-              title={chatVisible && !agentInCenter ? '收起会话' : '当前会话'}
-              aria-label={chatVisible && !agentInCenter ? '收起会话' : '当前会话'}
+              title={chatVisible && agentCollapsible ? '收起会话' : '当前会话'}
+              aria-label={chatVisible && agentCollapsible ? '收起会话' : '当前会话'}
               onClick={() => {
                 revealChatLayout()
-                useUIStore.getState().toggleAgentChat()
+                useUIStore.getState().toggleAgentChat(useTabStore.getState().tabs.length > 0)
                 syncCollapsedTabLayout()
               }}
             >

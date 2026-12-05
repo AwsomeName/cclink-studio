@@ -103,10 +103,16 @@ interface UIState extends WorkspaceLayoutSnapshot {
    * 可带一个状态筛选。Agent 在中间时就在中间显示。
    */
   showAgentSessions: (filter?: SessionActivityFilter | null) => void
-  /** 顶栏「会话列表」：显示列表时再点收起右栏（中间入口时回到对话）；否则展开并显示列表。 */
-  toggleAgentSessions: () => void
-  /** 顶栏「当前会话」：显示对话时再点收起右栏（中间入口时不收）；否则展开并显示当前会话。 */
-  toggleAgentChat: () => void
+  /**
+   * 顶栏「会话列表」：显示列表时再点收起 Agent；否则展开并显示列表。
+   * Agent 在中间且没有打开的 Tab（canCollapseCenter=false）时不收起，只回到对话。
+   */
+  toggleAgentSessions: (canCollapseCenter?: boolean) => void
+  /**
+   * 顶栏「当前会话」：显示对话时再点收起 Agent；否则展开并显示当前会话。
+   * Agent 在中间且没有打开的 Tab（canCollapseCenter=false）时不收起。
+   */
+  toggleAgentChat: (canCollapseCenter?: boolean) => void
   hideAgentSessions: (displayedPanelWidth?: number) => void
   showAgentChat: () => void
   /** 会话列表的临时状态筛选（来自“其他会话动态”摘要），不持久化。 */
@@ -368,11 +374,12 @@ export function createWorkspaceLayoutRestore(): {
   }
 }
 
-/** 顶栏开关键收起右栏：保留当前内容页，下次 Cmd+J 原样展开。 */
-function collapseRightAgentPanel(): Partial<UIState> {
+/** 顶栏开关键收起 Agent：保留当前内容页，下次 Cmd+J 原样展开。 */
+function collapseAgentPanel(state: UIState): Partial<UIState> {
   return {
     agentPanelMode: 'hidden',
-    agentPanelLastVisibleMode: 'right',
+    agentPanelLastVisibleMode:
+      state.agentPanelMode === 'hidden' ? state.agentPanelLastVisibleMode : state.agentPanelMode,
     agentPanelVisible: false,
     agentPanelModeSource: 'user',
     agentDrawerOpen: false,
@@ -519,19 +526,19 @@ export const useUIStore = create<UIState>((set) => ({
       agentDrawerOpen: false,
       sessionActivityFilter: filter,
     })),
-  toggleAgentSessions: () => {
+  toggleAgentSessions: (canCollapseCenter = false) => {
     const state = useUIStore.getState()
     if (state.agentPanelMode === 'hidden' || state.agentContentMode !== 'list')
       state.showAgentSessions()
-    // 中间入口没有可让位的主区，再点只回到对话，不收成空白工作台。
-    else if (state.agentPanelMode === 'center') state.hideAgentSessions()
-    else set(collapseRightAgentPanel)
+    // 中间入口背后没有打开的 Tab 时，再点只回到对话，不收成空白工作台。
+    else if (state.agentPanelMode === 'center' && !canCollapseCenter) state.hideAgentSessions()
+    else set(collapseAgentPanel)
   },
-  toggleAgentChat: () => {
+  toggleAgentChat: (canCollapseCenter = false) => {
     const state = useUIStore.getState()
     if (state.agentPanelMode === 'hidden' || state.agentContentMode !== 'chat')
       state.showAgentChat()
-    else if (state.agentPanelMode === 'right') set(collapseRightAgentPanel)
+    else if (state.agentPanelMode === 'right' || canCollapseCenter) set(collapseAgentPanel)
   },
   hideAgentSessions: () =>
     set({ agentContentMode: 'chat', agentDrawerOpen: false, sessionActivityFilter: null }),

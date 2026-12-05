@@ -139,6 +139,17 @@ try {
   await page.getByRole('button', { name: '当前会话', exact: true }).click()
   step('7 收起 Agent 面板后 Bot Tab 照常可用')
 
+  // 7b. 「专注 Agent 对话」把 Agent 放到中间、背后仍有 Tab：「当前会话」照样能收起，回到工作台。
+  await page.keyboard.press('Meta+Shift+J')
+  await page.locator('.agent-panel-center-shell').waitFor()
+  await shot('7b-focus-agent')
+  await page.getByRole('button', { name: '收起会话', exact: true }).click()
+  await page.locator('.agent-panel-center-shell').waitFor({ state: 'detached' })
+  assert(await page.locator('.owner-host-tab [data-owner-id]').isVisible(), '收起后没回到工作台')
+  await page.getByRole('button', { name: '当前会话', exact: true }).click()
+  await page.locator('.owner-host-agent').waitFor()
+  step('7b Agent 在中间且有打开的 Tab 时，「当前会话」能收起回到工作台')
+
   // 8. Restart: the affair Tab comes back.
   await s.close()
   const again = await s.launch()
