@@ -17,7 +17,8 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { defaultHome, homeKey, homeLabel, homeOptions } from './affair-home'
-import { createBotNow } from './bot-create'
+import { createBotNow, NEEDS_MY_SPACE } from './bot-create'
+import { BotCreateError } from './bot-create-error'
 import type { WorkspaceHome } from '@shared/owner/affair'
 
 export type HomeView =
@@ -262,7 +263,12 @@ function Compose({
             </button>
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error &&
+          (error === NEEDS_MY_SPACE ? (
+            <BotCreateError message={error} />
+          ) : (
+            <p role="alert">{error}</p>
+          ))}
       </div>
       {intro && (
         <div className="own-three">

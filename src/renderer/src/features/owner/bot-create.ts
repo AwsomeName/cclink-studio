@@ -22,14 +22,25 @@ export function nextBotIdentity(
   return { name, avatar: { glyph, color: COLORS[existing.length % COLORS.length] } }
 }
 
-/** Creates a Bot immediately with a generated name and avatar. */
+/** Shown when a Bot cannot be created because 我的空间 is not set up yet. */
+export const NEEDS_MY_SPACE = '新建 Bot 前要先设置「我的空间」：Bot 和它的交办记录都保存在那里。'
+
+/** Creates a Bot immediately with a generated name and avatar. Errors read as plain sentences. */
 export async function createBotNow(): Promise<OwnerProfile> {
-  const store = useOwnerProfiles.getState()
-  if (!store.loaded) await store.load()
-  return useOwnerProfiles.getState().create({
-    ...nextBotIdentity(useOwnerProfiles.getState().items),
-    roleRef: null,
-    duty: '',
-    level: 'full',
-  })
+  try {
+    const store = useOwnerProfiles.getState()
+    if (!store.loaded) await store.load()
+    return await useOwnerProfiles.getState().create({
+      ...nextBotIdentity(useOwnerProfiles.getState().items),
+      roleRef: null,
+      duty: '',
+      level: 'full',
+    })
+  } catch (e) {
+    const message = (e instanceof Error ? e.message : String(e)).replace(
+      /^Error invoking remote method '[^']+':\s*(Error:\s*)?/i,
+      '',
+    )
+    throw new Error(message.includes('请先设置个人空间目录') ? NEEDS_MY_SPACE : message)
+  }
 }

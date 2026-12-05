@@ -67,8 +67,13 @@ await writeFile(
 // Only the external generator is simulated. Original services, IPC, ledger and UI execute unchanged.
 // Instrument a disposable build copy; no fixture hook is added to shipped source.
 let built = await readFile(resolve('out/main/index.js'), 'utf8')
-const runnerAnchor = 'new ScheduledTaskAgentRunner(agentBridge)'
-assert.equal(built.split(runnerAnchor).length, 2)
+// The runner may take an options object after the bridge; the fixture replaces the whole call.
+const runnerAnchor = /new ScheduledTaskAgentRunner\(agentBridge(?:, \{[^{}]*\})?\)/g
+assert.equal(
+  built.match(runnerAnchor)?.length,
+  1,
+  '构建产物里找不到唯一的 ScheduledTaskAgentRunner 调用',
+)
 built = built.replace(
   runnerAnchor,
   `({
@@ -115,6 +120,9 @@ let page
 async function file(name) {
   const target = page.locator('.file-tree-name').getByText(name, { exact: true })
   if (!(await target.isVisible())) {
+    // Studio 设置 opens as a full page; go back to the workbench first.
+    const back = page.getByRole('button', { name: '返回工作台', exact: true })
+    if (await back.isVisible()) await back.click()
     if (await page.locator('.sidebar-back').isVisible()) await page.locator('.sidebar-back').click()
     await page.getByRole('button', { name: '文件', exact: true }).click()
   }
@@ -155,8 +163,15 @@ async function openBotBoard(page) {
   await page.locator('.app-topbar-bot').click()
   const list = page.locator('.own-bot-list')
   await list.waitFor()
-  if (!(await list.locator('[data-owner-contact]').count()))
+  if (!(await list.locator('[data-owner-contact]').count())) {
+    // This project was opened without 我的空间: 新建 Bot says so and offers to set it up.
     await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
+    await list.locator('[data-setup-my-space]').waitFor()
+    assert.match(await list.locator('[role="alert"]').first().innerText(), /先设置「我的空间」/)
+    // Set it up without leaving this project, then create the Bot.
+    await page.evaluate(() => window.cclinkStudio.workspaceState.initializePersonalSpace())
+    await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
+  }
   const row = list.locator('[data-owner-contact]').first()
   await row.waitFor()
   await row.hover()
@@ -419,19 +434,19 @@ try {
     .locator('.project-strip-item')
     .filter({ hasText: 'woniu-forward' })
     .click({ button: 'right' })
-  let closeText = ''
-  page.once('dialog', async (dialog) => {
-    closeText = dialog.message()
-    await dialog.accept()
-  })
   await page.getByRole('menuitem', { name: '关闭项目', exact: true }).click()
+  // The confirmation is Studio's own dialog listing what keeps running.
+  const closeDialog = page.getByRole('dialog').filter({ hasText: '关闭「woniu-forward」' })
+  await closeDialog.waitFor()
+  const closeText = await closeDialog.innerText()
+  await closeDialog.getByRole('button', { name: '仅关闭视图', exact: true }).click()
   await until(
     async () =>
       !(await page.locator('.project-strip-item').filter({ hasText: 'woniu-forward' }).count()),
     'project removed',
   )
   assert.match(closeText, /模拟长整理任务/)
-  assert.match(closeText, /等待人工验收事务/)
+  assert.match(closeText, /待处理事务 1 个/)
   assert.equal((await runs(task.definition.id))[0].status, 'running')
   await running('模拟长整理任务')
   assert.match(await page.locator('.status-bar-workspace').getAttribute('title'), /woniu-forward/)

@@ -14,6 +14,7 @@ import {
   openOwnerHome,
 } from './owner-workbench'
 import { createBotNow } from './bot-create'
+import { BotCreateError } from './bot-create-error'
 import { useBotGrayTotal, useBotRedTotal } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
@@ -131,11 +132,7 @@ export function BotListPanel() {
               ＋
             </button>
           </div>
-          {error && (
-            <small className="own-side-note" role="alert">
-              {error}
-            </small>
-          )}
+          <BotCreateError message={error} />
           {profileError && (
             <small className="own-side-note" role="alert">
               {profileError}

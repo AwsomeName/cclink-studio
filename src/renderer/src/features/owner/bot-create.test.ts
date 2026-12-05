@@ -20,3 +20,20 @@ describe('nextBotIdentity', () => {
     })
   })
 })
+
+describe('createBotNow', () => {
+  it('says to set up 我的空间 instead of showing the raw IPC error', async () => {
+    const { createBotNow, NEEDS_MY_SPACE } = await import('./bot-create')
+    const { useOwnerProfiles } = await import('./owner-profiles-store')
+    useOwnerProfiles.setState({ loaded: true, items: [] })
+    const fail = (message: string) => {
+      ;(globalThis as { window?: unknown }).window = {
+        cclinkStudio: { ownerProfiles: { create: () => Promise.reject(new Error(message)) } },
+      }
+    }
+    fail("Error invoking remote method 'owner-profile:create': Error: 请先设置个人空间目录")
+    await expect(createBotNow()).rejects.toThrow(NEEDS_MY_SPACE)
+    fail("Error invoking remote method 'owner-profile:create': Error: 磁盘已满")
+    await expect(createBotNow()).rejects.toThrow(/^磁盘已满$/)
+  })
+})

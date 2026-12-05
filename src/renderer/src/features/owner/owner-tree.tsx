@@ -188,7 +188,7 @@ function Claim({
           )
           notify('已认领给 ' + (owner?.name ?? 'Bot'))
         } catch (err) {
-          notify('认领失败：' + String(err))
+          notify('认领失败：' + (err instanceof Error ? err.message : String(err)))
           await loadDirectories()
         } finally {
           setBusy(false)
