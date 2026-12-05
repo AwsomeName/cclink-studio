@@ -11,6 +11,7 @@ import { invokeIpcContract } from './ipc-contract-client'
 export const androidApi: AndroidApiContract = {
   reconnect: () => invokeIpcContract(androidIpc.reconnect),
   listPhysicalDevices: () => invokeIpcContract(androidIpc.listPhysicalDevices),
+  getDiagnostics: () => invokeIpcContract(androidIpc.getDiagnostics),
   connectPhysical: (serial) => invokeIpcContract(androidIpc.connectPhysical, serial),
   disconnectPhysical: () => invokeIpcContract(androidIpc.disconnectPhysical),
   onStoreInstallProgress: (callback) => {

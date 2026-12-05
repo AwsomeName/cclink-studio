@@ -9,7 +9,7 @@ import {
   isWindows,
 } from './android-platform'
 import { NodeAdbServerConnector } from './node-adb-connector'
-import type { AndroidDeviceInfo } from '../../shared/ipc/android'
+import type { AndroidAdbDiagnostics, AndroidDeviceInfo } from '../../shared/ipc/android'
 
 /**
  * ADB 命令执行结果
@@ -56,15 +56,7 @@ export class AdbBridge {
   async discoverAdb(): Promise<string> {
     if (this.adbPath) return this.adbPath
 
-    const candidates: string[] = [getBundledAdbPath()]
-    for (const root of getExternalSdkRoots()) {
-      candidates.push(join(root, 'platform-tools', withExe('adb')))
-    }
-    if (!isWindows()) {
-      candidates.push('/usr/local/bin/adb', '/opt/homebrew/bin/adb')
-    }
-
-    for (const candidate of candidates) {
+    for (const candidate of this.getAdbCandidatePaths()) {
       if (existsSync(candidate)) {
         this.adbPath = candidate
         console.log(`[AdbBridge] 找到 adb: ${candidate}`)
@@ -89,6 +81,55 @@ export class AdbBridge {
     throw new Error(
       '未找到 adb 二进制。请连接本机已有 Android SDK/adb，或设置 ANDROID_HOME 环境变量。',
     )
+  }
+
+  /** adb 搜索候选（PATH 解析在 discoverAdb 末尾单独进行） */
+  private getAdbCandidatePaths(): string[] {
+    const candidates: string[] = [getBundledAdbPath()]
+    for (const root of getExternalSdkRoots()) {
+      candidates.push(join(root, 'platform-tools', withExe('adb')))
+    }
+    if (!isWindows()) {
+      candidates.push('/usr/local/bin/adb', '/opt/homebrew/bin/adb')
+    }
+    return candidates
+  }
+
+  /**
+   * 框架诊断：依次检查 adb 二进制、adb server 和设备列表，每步保留失败原因。
+   * 与 listAllDevices 不同，这里不吞错误。
+   */
+  async getDiagnostics(): Promise<AndroidAdbDiagnostics> {
+    const searchedPaths = [...this.getAdbCandidatePaths(), 'PATH']
+    let adbPath: string | null = null
+    let adbPathError: string | undefined
+    try {
+      adbPath = await this.discoverAdb()
+    } catch (error) {
+      adbPathError = error instanceof Error ? error.message : String(error)
+    }
+
+    let serverReachable = false
+    let serverError: string | undefined
+    let devices: Array<{ serial: string; state: string }> = []
+    if (adbPath) await this.ensureAdbServer()
+    try {
+      const listed = await this.getAdbClient().getDevices(['device', 'offline', 'unauthorized'])
+      serverReachable = true
+      devices = listed.map((d) => ({ serial: d.serial, state: d.state as string }))
+    } catch (error) {
+      serverError = error instanceof Error ? error.message : String(error)
+    }
+
+    return {
+      adbPath,
+      ...(adbPathError ? { adbPathError } : {}),
+      searchedPaths,
+      serverReachable,
+      ...(serverError ? { serverError } : {}),
+      devices,
+      boundSerial: this.serial,
+    }
   }
 
   // ─── @yume-chan adb 客户端（TCP 直连 adb server，不 spawn 进程） ───

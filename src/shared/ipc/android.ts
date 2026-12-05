@@ -14,6 +14,22 @@ export interface PhysicalDevice {
   model?: string
 }
 
+/** 框架诊断用的 adb 链路快照：逐步记录失败原因，不把"没装 adb"和"没插手机"混成空列表。 */
+export interface AndroidAdbDiagnostics {
+  adbPath: string | null
+  adbPathError?: string
+  searchedPaths: string[]
+  serverReachable: boolean
+  serverError?: string
+  devices: Array<{ serial: string; state: string }>
+  boundSerial: string | null
+}
+
+export interface AndroidDiagnostics extends AndroidAdbDiagnostics {
+  activeSerial: string | null
+  activeSource: string | null
+}
+
 export interface AndroidPhysicalConnectedPayload {
   serial: string
   deviceInfo: AndroidDeviceInfo
@@ -97,6 +113,7 @@ export interface AndroidApiContract {
   reconnect(): Promise<void>
 
   listPhysicalDevices(): Promise<PhysicalDevice[]>
+  getDiagnostics(): Promise<AndroidDiagnostics>
   connectPhysical(serial: string): Promise<AndroidPhysicalConnectResult>
   disconnectPhysical(): Promise<AndroidActionSuccess>
 
@@ -132,6 +149,7 @@ export interface AndroidApiContract {
 export const androidIpc = {
   reconnect: defineIpcCall<[], void>('android:reconnect'),
   listPhysicalDevices: defineIpcCall<[], PhysicalDevice[]>('android:listPhysicalDevices'),
+  getDiagnostics: defineIpcCall<[], AndroidDiagnostics>('android:getDiagnostics'),
   connectPhysical: defineIpcCall<[serial: string], AndroidPhysicalConnectResult>(
     'android:connectPhysical',
   ),

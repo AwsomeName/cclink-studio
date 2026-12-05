@@ -4,6 +4,7 @@ import { sanitizeDiagnosticText, type DiagnosticLogSnapshot } from '@shared/diag
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { APP_VERSION } from '../../app-metadata'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
+import { collectAndroidDiagnostic } from './android-diagnostic-report'
 import {
   useCclinkStore,
   useFsStore,
@@ -42,6 +43,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     remoteSection,
     mainLogSection,
     codexSection,
+    androidSection,
   ] = await Promise.all([
     collectSection('工作台状态文件', async () =>
       formatFrameworkWorkspaceDiagnostics(await window.cclinkStudio.workspaceState.diagnostics()),
@@ -77,6 +79,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
       formatFrameworkLogSnapshot(await window.cclinkStudio.diagnostics.getMainLogSnapshot()),
     ),
     collectSection('本机 Codex 启动诊断', collectCodexDiagnostic),
+    collectSection('Android 真机连接', collectAndroidDiagnostic),
   ])
 
   const runtimeSection = collectSyncSection('当前工作台运行状态', formatRuntimeState)
@@ -108,6 +111,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     workspaceSection,
     credentialSection,
     codexSection,
+    androidSection,
     scheduledTaskSection,
     markdownSection,
     contextActionSection,
@@ -123,7 +127,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     `- 生成时间：${new Date().toISOString()}`,
     `- 应用版本：${APP_VERSION}`,
     `- 平台：${navigator.userAgent || navigator.platform || 'unknown'}`,
-    '- 范围：工作台框架与本机 Codex 启动检测；不包含 Agent 会话正文、思考过程、工具参数或工具结果。',
+    '- 范围：工作台框架、本机 Codex 启动检测与 Android 真机连接；不包含 Agent 会话正文、思考过程、工具参数或工具结果。',
     '- 隐私：已隐藏用户主目录、凭证字段、Bearer 凭证和 URL 查询参数；各章节均有长度上限。',
     ...sections.flatMap((section) => [
       '',
