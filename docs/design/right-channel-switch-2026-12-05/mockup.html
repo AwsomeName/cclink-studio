@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>CCLink Studio · 右栏双频道切换（会话 | Bot）· 效果图（2026-12-05）</title>
+<title>CCLink Studio · 右栏双频道切换（第二版：去掉左上 Bot）· 效果图（2026-12-05）</title>
 <style>
   :root {
     --bg-top: #2a2a2c; --bg-side: #1f1f1f; --bg-edit: #1e1e1e; --bg-chat: #1b1c1e;
@@ -18,7 +18,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: #111214; color: var(--text); font: 13px/1.5 var(--font); padding: 24px; }
   h1 { font-size: 18px; margin: 0 0 4px; }
-  .lead { color: var(--sub); margin: 0 0 22px; max-width: 1180px; }
+  .lead { color: var(--sub); margin: 0 0 22px; max-width: 1200px; }
   section.frame { margin: 0 0 38px; display: inline-block; width: 100%; }
   section.frame > h2 { font-size: 15px; margin: 0 0 4px; }
   section.frame > p { color: var(--sub); margin: 0 0 10px; max-width: 1200px; }
@@ -34,19 +34,8 @@
   .ico.on { background: #3a3b40; color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
   .ico svg { width: 15px; height: 15px; }
   .ico .dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+  .ico .rdot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
   .sep { width: 1px; height: 20px; background: var(--border-strong); margin: 0 5px; flex: none; }
-
-  /* topbar left Bot button */
-  .views { display: flex; border: 1px solid var(--border-strong); border-radius: 7px; padding: 2px; gap: 2px; flex: none; }
-  .vbtn { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 5px;
-          color: var(--sub); font-size: 12.5px; position: relative; }
-  .vbtn svg { width: 14px; height: 14px; }
-  .vbtn.on { background: var(--accent-bg); color: #cfe4ff; box-shadow: inset 0 0 0 1px var(--accent-border); }
-  .vbtn .n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red); color: #fff;
-             font-size: 10.5px; line-height: 16px; text-align: center; font-weight: 600; }
-  .vbtn .g { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-dot); }
-  .narrow .vbtn { padding: 0 7px; }
-  .narrow .vbtn .t { display: none; }
 
   /* project strip */
   .strip { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; overflow: hidden; position: relative; }
@@ -70,14 +59,21 @@
   .mid { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-edit); }
   .agent { width: 332px; background: var(--bg-chat); border-left: 1px solid var(--border); flex: none; display: flex; flex-direction: column; min-height: 0; }
   .narrow .agent { width: 282px; }
-  .status { height: 22px; background: var(--status); color: #e8f1ff; font-size: 11.5px; display: flex; align-items: center; gap: 14px; padding: 0 10px; flex: none; }
-  .status .rd::before { content: "● "; color: #ff8a8a; }
+  .status { height: 22px; background: var(--status); color: #e8f1ff; font-size: 11.5px; display: flex; align-items: center; gap: 12px; padding: 0 10px; flex: none; }
+  .status .rd { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; height: 18px; border-radius: 9px;
+                background: rgba(241,76,76,.32); border: 1px solid rgba(255,138,138,.55); color: #fff; font-weight: 500; }
+  .status .rd::before { content: "●"; color: #ff8a8a; font-size: 10px; }
   .status .gd::before { content: "● "; color: #c8ccd4; }
 
   /* left sidebar */
-  .lhead { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--border); font-weight: 600; flex: none; }
-  .lhead .back { color: var(--sub); font-weight: 400; font-size: 12px; margin-left: auto; }
-  .lsec { padding: 8px 12px 2px; color: var(--muted); font-size: 11.5px; display: flex; align-items: center; }
+  .lhead { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); font-weight: 600; flex: none; min-height: 36px; }
+  .lhead .lback { width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 5px;
+                  color: var(--text); background: #2c2d31; border: 1px solid var(--border-strong);
+                  font-size: 14px; line-height: 1; font-weight: 500; flex: none; }
+  .lhead .lacts { margin-left: auto; display: inline-flex; gap: 8px; color: var(--sub); font-weight: 400; font-size: 13px; }
+  .lsub { padding: 7px 10px 4px; display: flex; align-items: center; gap: 6px; flex: none; }
+  .lsec { padding: 7px 12px 2px; color: var(--muted); font-size: 11.5px; display: flex; align-items: center; gap: 5px; }
+  .lsec .curtag { font-size: 10px; color: #9ecbff; background: var(--accent-bg); border: 1px solid var(--accent-border); border-radius: 4px; padding: 0 4px; line-height: 15px; }
   .lsec.lost { color: var(--note-border); }
   .lsec .plus { margin-left: auto; color: var(--accent); }
   .li { display: flex; align-items: center; gap: 8px; padding: 5px 12px; color: var(--sub); font-size: 12.5px; }
@@ -91,9 +87,11 @@
   .av.lg { width: 28px; height: 28px; font-size: 12px; }
   .av.b { background: #3c6fb5; } .av.p { background: #7a55c2; } .av.g { background: #2e8b57; }
   .mini { border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 6px; font-size: 11px; color: var(--sub); margin-left: auto; flex: none; }
-  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; font-size: 11.5px; }
-  .seg span { padding: 2px 9px; color: var(--sub); }
-  .seg span.on { background: var(--accent-bg); color: #cfe4ff; font-weight: 500; }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; font-size: 11.5px; background: #17181a; }
+  .seg span { padding: 2px 9px; color: var(--sub); display: inline-flex; align-items: center; gap: 4px; }
+  .seg span.on { background: var(--accent-bg); color: #cfe4ff; font-weight: 600; }
+  .seg .rn { min-width: 14px; height: 14px; padding: 0 4px; border-radius: 7px; background: var(--red); color: #fff;
+             font-size: 10px; line-height: 14px; text-align: center; font-weight: 700; font-style: normal; }
 
   /* editor / detail */
   .tabs { height: 32px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-end; padding-left: 8px; flex: none; }
@@ -107,7 +105,7 @@
   .detail .pill { border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 6px; color: var(--text); }
   .detail .box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); color: var(--sub); font-size: 12px; }
 
-  /* RIGHT CHANNEL BAR (方案 a) */
+  /* RIGHT CHANNEL BAR */
   .chan-bar { height: 36px; padding: 0 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center;
               gap: 6px; flex: none; background: #202124; }
   .chan-seg { display: inline-flex; background: #161719; border: 1px solid var(--border-strong); border-radius: 7px; padding: 2px; gap: 2px; flex: none; }
@@ -139,7 +137,7 @@
   .input .cur { display: inline-block; width: 1.5px; height: 13px; background: var(--accent); vertical-align: -2px; margin-left: 1px; }
   .input .tag { display: inline-block; margin-top: 4px; font-size: 10.5px; color: #f6d365; background: rgba(234,179,8,.14); border: 1px solid rgba(234,179,8,.35); border-radius: 4px; padding: 0 5px; }
 
-  /* Bot desk surface (owner-desk-surface) */
+  /* Bot desk surface */
   .desk-head { padding: 9px 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 9px; flex: none; }
   .desk-who { min-width: 0; flex: 1; }
   .desk-who b { display: block; font-size: 13px; line-height: 1.25; }
@@ -149,7 +147,7 @@
   .asks { margin: 8px 10px 4px; border: 1px solid var(--border); border-radius: 8px; background: #212226; padding: 7px 9px; flex: none; }
   .asks-h { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text); font-weight: 600; margin-bottom: 6px; }
   .asks-h .rn { background: var(--red); color: #fff; border-radius: 8px; font-size: 10px; padding: 0 5px; }
-  .asks-h small { color: var(--muted); font-weight: 400; margin-left: auto; }
+  .asks-h .lnk { color: #8ec3ff; font-weight: 400; margin-left: auto; font-size: 11px; }
   .ask-card { border-left: 2.5px solid var(--red); background: var(--red-bg); border-radius: 5px; padding: 6px 8px; font-size: 11.5px; }
   .ask-card .at { color: #cfe4ff; font-weight: 500; display: block; margin-bottom: 2px; }
   .ask-card small { color: var(--sub); display: block; }
@@ -169,8 +167,9 @@
   .bot-row .info small.run { color: var(--accent); }
   .bot-row .rn { background: var(--red); color: #fff; border-radius: 8px; font-size: 10px; padding: 0 5px; line-height: 15px; font-weight: 700; }
   .bot-row .gd { width: 7px; height: 7px; border-radius: 50%; background: var(--gray-dot); flex: none; }
-  .list-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .list-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 8px 12px; display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted); }
   .list-foot .act { color: var(--accent); }
+  .list-foot .all-lnk { color: #9ecbff; margin-left: auto; }
 
   /* Affair surface inside right panel */
   .aff-strip { padding: 8px 12px; border-bottom: 1px solid var(--border); background: #212226; flex: none; }
@@ -198,7 +197,7 @@
   /* annotations */
   .pin { position: absolute; width: 20px; height: 20px; border-radius: 50%; background: var(--note-border); color: #1a1200;
          font-weight: 800; font-size: 12px; display: grid; place-items: center; box-shadow: 0 0 0 3px rgba(234,179,8,.28); z-index: 6; }
-  .notes { width: 310px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+  .notes { width: 320px; flex: none; display: flex; flex-direction: column; gap: 8px; }
   .note { background: var(--note-bg); border-left: 3px solid var(--note-border); color: var(--note-text); padding: 8px 10px; border-radius: 6px; font-size: 12.5px; line-height: 1.5; }
   .note b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--note-border); margin-right: 5px; font-size: 11px; vertical-align: 1px; }
   .ring { position: absolute; border: 2px dashed var(--note-border); border-radius: 8px; z-index: 5; pointer-events: none; }
@@ -219,20 +218,19 @@
   <symbol id="i-cur-chat" viewBox="0 0 16 16"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/></symbol>
 </svg>
 
-<h1>右栏双频道切换（会话 | Bot）· 效果图</h1>
-<p class="lead">方案 a：右栏统一作为对话区，顶部放「会话 | Bot」分段随时互切。顶栏右端按当前代码保持「设置 | 列表 / 新建 / 当前」三键（无「收起右栏」），含义随频道变化；左上角「Bot」默认打开跨项目「全部交办」，与右栏分工明确。黄色圆点与批注是设计说明。</p>
+<h1>右栏双频道切换（第二版：去掉左上 Bot）· 效果图</h1>
+<p class="lead">顶栏左端去掉「Bot」按钮，只保留 1 个「收起 / 展开左栏」图标（方案 a：子面板标题行左侧放小 ‹ 返回项目导航）。左栏「交办」内置「本项目 | 全部」切换；Bot 的聊天、列表、新建、看板与设置全部收口在右栏「Bot」频道；全局红点同源挂在状态栏「卡住等处理」与右栏「Bot」分段（示例中本项目卡住 1 件、已关闭项目卡住 1 件，合计 2 件）。</p>
 <div id="frames"></div>
 
 <script>
 const I = (id) => `<svg><use href="#i-${id}"/></svg>`
 
-// Topbar matches current src/renderer/src/App.tsx:
-// Left: [收起左栏] [Bot(red)] | Middle: ProjectStrip | Right: [设置] | [列表(toggle)] [新建] [当前(toggle)] (NO 收起右栏)
-function topbar({ bot = false, cur = 'p1', collapsed = false, list = false, chat = true, dot = false, botRed = 1, fade = false, extraTabs = false } = {}) {
+// Topbar (v2):
+// Left: [收起/展开左栏] ONLY (NO Bot button!) | Middle: ProjectStrip | Right: [设置] | [列表(toggle)] [新建] [当前(toggle)]
+function topbar({ cur = 'p1', collapsed = false, list = false, chat = true, dot = false, curRedDot = false, fade = false, extraTabs = false } = {}) {
   const t = (key, html, extra = '') => `<span class="ptab ${extra} ${cur === key ? 'cur' : ''}">${html}</span>`
   return `<div class="top">
-    <span class="ico ${collapsed ? '' : 'on'}" title="收起/展开左栏">${I('panel')}</span>
-    <div class="views"><span class="vbtn ${bot ? 'on' : ''}">${I('people')}<span class="t">Bot</span>${botRed ? `<span class="n">${botRed}</span>` : ''}</span></div>
+    <span class="ico ${collapsed ? '' : 'on'}" title="收起 / 展开左栏（Cmd+B）">${I('panel')}</span>
     <span class="sep"></span>
     <div class="strip ${fade ? 'fade' : ''}">
       ${t('home', I('home'), 'icon')}${t('co', I('co'), 'icon')}
@@ -244,17 +242,17 @@ function topbar({ bot = false, cur = 'p1', collapsed = false, list = false, chat
       <div class="agent-actions">
         <span class="ico ${list ? 'on' : ''}" title="列表">${I('list')}${dot ? '<span class="dot"></span>' : ''}</span>
         <span class="ico" title="新建">${I('new-chat')}</span>
-        <span class="ico ${chat ? 'on' : ''}" title="当前">${I('cur-chat')}</span>
+        <span class="ico ${chat ? 'on' : ''}" title="当前">${I('cur-chat')}${curRedDot ? '<span class="rdot"></span>' : ''}</span>
       </div>
     </div>
   </div>`
 }
 
-function chanBar({ chan = 'session', botRed = 1, sessionDot = false, updates = false, shortUpdates = false } = {}) {
+function chanBar({ chan = 'session', botRed = 2, sessionDot = false, updates = false, shortUpdates = false } = {}) {
   const upHtml = updates
     ? `<div class="up-chips">
          <span class="uchip wait"><i></i>${shortUpdates ? '确认 1' : '待确认 1'}</span>
-         <span class="uchip run"><i></i>${shortUpdates ? '运行 1' : '运行 1'}</span>
+         <span class="uchip run"><i></i>运行 1</span>
        </div>`
     : ''
   return `<div class="chan-bar">
@@ -266,8 +264,8 @@ function chanBar({ chan = 'session', botRed = 1, sessionDot = false, updates = f
   </div>`
 }
 
-const status = (where = 'cclink-studio', hasRed = true) =>
-  `<div class="status"><span>本地 · ${where}</span>${hasRed ? '<span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span>' : '<span>未设置我的空间</span>'}<span style="margin-left:auto">CCLink Studio v0.2.55</span></div>`
+const status = (where = 'cclink-studio', redCount = 2) =>
+  `<div class="status"><span>本地 · ${where}</span>${redCount > 0 ? `<span class="rd">卡住等处理：${redCount}</span><span class="gd">有空再看：1</span>` : '<span>未设置我的空间</span>'}<span style="margin-left:auto">CCLink Studio v0.2.55</span></div>`
 
 const code = `<div class="mid">
   <div class="tabs"><span class="etab">App.tsx</span></div>
@@ -299,40 +297,41 @@ const F = []
 // F1: 平时·会话频道
 F.push(frame(
   'f1',
-  '① 平时 · 会话频道：右栏顶部「会话 | Bot」分段，顶栏右端三键不变',
-  '右栏顶部增加「会话 | Bot」分段切换。平时停在「会话」频道，与本项目其他会话动态排在同一行，不占额外高度；「Bot」段挂卡住等处理的交办红点数。',
+  '① 平时 · 会话频道：顶栏左端只留收起左栏，全局红点同源挂在右栏与状态栏',
+  '去掉顶栏左上「Bot」按钮，左端只留 1 个「收起 / 展开左栏」图标。本项目有 1 件交办卡住（左栏「交办 1」），已关闭项目另有 1 件卡住，因此右栏「Bot」分段与状态栏「卡住等处理」同源显示 2。',
   topbar({ chat: true }) +
   `<div class="body">
-    ${projectNav()}
+    ${projectNav('', 1)}
     ${code}
     <div class="agent">
-      ${chanBar({ chan: 'session', botRed: 1, updates: true })}
+      ${chanBar({ chan: 'session', botRed: 2, updates: true })}
       <div class="ahead">顶栏布局代码<span class="sub">本项目会话</span></div>
       <div class="chat-body">
-        <div class="msg me"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
-        <div class="msg"><small>Agent</small>右端现在是「列表 / 新建 / 当前」三键，没有「收起右栏」了；列表和当前都是开关。</div>
+        <div class="msg me"><small>你</small>帮我看看顶栏左端去掉 Bot 后的排布和红点同源关系。</div>
+        <div class="msg"><small>Agent</small>左端只留收起左栏一个键；本项目卡住 1 件看左栏「交办 1」，全部项目卡住 2 件看右栏「Bot 2」和状态栏。</div>
       </div>
       <div class="input">继续提问…</div>
     </div>
   </div>` +
-  status() +
-  rings([[952, 43, 128, 30], [1136, 43, 138, 30], [1174, 4, 100, 32]]) +
-  pins([['1', 1068, 35], ['2', 1126, 35], ['3', 1166, 2]]),
+  status('cclink-studio', 2) +
+  rings([[4, 4, 38, 32], [952, 43, 128, 30], [1170, 4, 104, 32], [119, 422, 116, 22]]) +
+  pins([['1', 38, 22], ['2', 1070, 35], ['3', 1162, 2], ['4', 229, 408]]),
   notes([
-    ['1', '右栏顶部「会话 | Bot」分段：现在「会话」亮着，「Bot」段挂红点 1（所有项目卡住等你的交办数），一步直达 Bot。'],
-    ['2', '其他会话动态（待确认 / 运行）与分段排在同一行，零额外高度。点芯片进本项目会话列表并按该状态过滤。'],
-    ['3', '顶栏右端按当前代码保持三键：列表、新建、当前（无「收起右栏」）。「当前」亮着，再点一次即收起右栏。']
+    ['1', '顶栏左端去掉「Bot」，只剩 1 个纯「收起 / 展开左栏」图标（方案 a，与 Cmd+B 一致），任何子面板里点它都是一步收起左栏。'],
+    ['2', '右栏顶部「会话 | Bot」分段：「Bot」挂全局卡住数 2（本项目 1 + 已关闭项目 1），一步切进 Bot 频道；右侧动态芯片同行不占高。'],
+    ['3', '顶栏右端三键不变：列表、新建、当前（无「收起右栏」）；「当前」亮着，再点收起右栏。'],
+    ['4', '状态栏「卡住等处理：2」与右栏「Bot 2」严格同源，点它直接展开左栏并跳到「交办 · 全部」（见帧 ⑥）。项目左栏「交办 1」仍只计本项目。']
   ])
 ))
 
 // F2: 切到 Bot 频道·当前
 F.push(frame(
   'f2',
-  '② 切到 Bot 频道 · 当前：右栏显示最近 Bot 主聊天，左栏不动',
-  '点右栏顶部「Bot」分段，右栏直接切到最近聊的 Bot（小研）主聊天，带「看板」入口和「找你的事」；左栏仍留在 cclink-studio 项目导航，不被顶掉。',
+  '② 切到 Bot 频道 · 当前：点「Bot」分段只切右栏，不顶掉左栏',
+  '点右栏顶部「Bot」分段，右栏直接切到最近聊的 Bot（小研）主聊天，带「看板」和「找你的事」；左栏仍留在 cclink-studio 项目导航（或文件树）不被顶掉。「找你的事」右上带「全部交办 (2) ›」直达左栏总览。',
   topbar({ chat: true }) +
   `<div class="body">
-    ${projectNav()}
+    ${projectNav('', 1)}
     ${code}
     <div class="agent">
       ${chanBar({ chan: 'bot', botRed: 0, sessionDot: true })}
@@ -342,7 +341,7 @@ F.push(frame(
         <span class="btn-sm">看板</span>
       </div>
       <div class="asks">
-        <div class="asks-h">▾ 找你的事 <span class="rn">1</span><small>有空再看 1</small></div>
+        <div class="asks-h">▾ 找你的事 <span class="rn">1</span><span class="lnk">全部交办 (2) ›</span></div>
         <div class="ask-card">
           <span class="at">📌 春季发布会竞品定价对比 ›</span>
           <small>上次在核对第 2 个来源时中断了</small>
@@ -355,24 +354,24 @@ F.push(frame(
       <div class="input">给小研发消息，或直接聊近况…</div>
     </div>
   </div>` +
-  status() +
-  rings([[952, 43, 126, 30], [1220, 84, 50, 26], [1240, 4, 34, 32]]) +
-  pins([['1', 1068, 35], ['2', 1206, 80], ['3', 1256, 25]]),
+  status('cclink-studio', 2) +
+  rings([[952, 43, 126, 30], [1169, 141, 96, 22], [1220, 84, 50, 26]]) +
+  pins([['1', 1068, 35], ['2', 1152, 140], ['3', 1206, 78]]),
   notes([
-    ['1', '「Bot」段亮起；「会话」段挂一颗小琥珀圆点，提醒当前项目还有普通会话在待确认或运行中。切进 Bot 后红数字可隐藏免显吵（见待拍板 1）。'],
-    ['2', '主聊天自带「看板」按钮，点它在中间打开小研的看板，右栏继续保留主聊天；下方「找你的事」可一键继续或进专属对话。'],
-    ['3', '顶栏「当前」亮着，此时代表“当前 Bot 对话”；再点收起右栏。左栏仍然留在项目导航，没有被顶掉。']
+    ['1', '点「Bot」分段本体只切右栏、不动左栏（防止聊 Bot 时误顶掉左栏文件树）。切进 Bot 后红数字自动隐藏免显吵（见待拍板 3）；「会话」段亮小琥珀点提醒本项目其他会话动态。'],
+    ['2', '主聊天「找你的事」只列小研名下待你处理的 1 件；右上「全部交办 (2) ›」一键展开左栏并跳到「交办 · 全部」（另一件在已关闭项目里）。'],
+    ['3', '主聊天自带「看板」入口，点它在中间打开小研的看板，右栏保留主聊天。']
   ])
 ))
 
 // F3: Bot 频道·列表
 F.push(frame(
   'f3',
-  '③ Bot 频道 · 列表：顶栏「列表」按下，右栏显示「我的 Bot」列表',
-  '在 Bot 频道下点顶栏「列表」，右栏原位切换为「我的 Bot」列表，列出全部长期存在的 Bot、各自状态与红点，含「＋ 新建 Bot」入口；左栏和中间不动。',
+  '③ Bot 频道 · 列表：Bot 的全部管理都收口在右栏',
+  '在 Bot 频道下点顶栏「列表」，右栏原位切换为「我的 Bot」列表：全部 Bot、各自红点与状态、看板入口、＋新建 Bot、派活、全部交办与 Bot 设置全部在此收口；左栏和中间不动。',
   topbar({ list: true, chat: false }) +
   `<div class="body">
-    ${projectNav()}
+    ${projectNav('', 1)}
     ${code}
     <div class="agent">
       ${chanBar({ chan: 'bot', botRed: 0, sessionDot: true })}
@@ -384,8 +383,7 @@ F.push(frame(
       </div>
       <div class="bot-row">
         <span class="av p">文</span>
-        <div class="info"><b>文档助手</b><small>空闲 · 有空再看 1</small></div>
-        <span class="gd" title="有空再看"></span>
+        <div class="info"><b>文档助手 <span class="rn">1</span></b><small class="red">等你：首页改版访谈口径待确认（已关闭项目）</small></div>
         <span class="btn-sm">看板</span>
       </div>
       <div class="bot-row">
@@ -393,28 +391,29 @@ F.push(frame(
         <div class="info"><b>小禾</b><small class="run">进行中：整理每周行业动态</small></div>
         <span class="btn-sm">看板</span>
       </div>
-      <div class="list-foot"><span class="act">＋ 交办一件事</span><span>⚙ Bot 设置</span></div>
+      <div class="list-foot"><span class="act">＋ 交办一件事</span><span>⚙ Bot 设置</span><span class="all-lnk">全部交办 (2) ›</span></div>
     </div>
   </div>` +
-  status() +
-  rings([[1174, 4, 36, 32], [1180, 81, 88, 26], [952, 112, 322, 168]]) +
-  pins([['1', 1162, 4], ['2', 1164, 80], ['3', 944, 152]]),
+  status('cclink-studio', 2) +
+  rings([[1170, 4, 36, 32], [1180, 81, 88, 26], [952, 386, 322, 34]]) +
+  pins([['1', 1158, 4], ['2', 1164, 78], ['3', 944, 382]]),
   notes([
-    ['1', '顶栏「列表」按下高亮，在 Bot 频道下打开的是「我的 Bot」列表；再点一次收起右栏，点任意 Bot 或点顶栏「当前」回到主聊天。'],
-    ['2', '列表头部提供「＋ 新建 Bot」按钮。顶栏「新建」此时新建 Bot，但存在误触风险（见待拍板 4：是否仅在列表里建 Bot）。'],
-    ['3', '每个 Bot 显示头像、状态（等你处理 / 运行中 / 空闲）、红点数字或灰点，并可一键进「看板」。底部保留派活与 Bot 设置入口。']
+    ['1', '顶栏「列表」在 Bot 频道下打开「我的 Bot」列表；再点一次收起右栏，点任意 Bot 或顶栏「当前」回到主聊天。'],
+    ['2', '列表头提供「＋ 新建 Bot」；顶栏「新建」在 Bot 频道下是否防误触改为新建会话或派活，见待拍板 5。'],
+    ['3', '原左上 Bot 列表底部的「＋ 交办一件事」与「⚙ Bot 设置」全部收进右栏底部，并附「全部交办 (2) ›」直达左栏；各 Bot 红点合计（1 + 1 = 2）与状态栏一致。']
   ])
 ))
 
-// F4: Bot 频道·交办专属对话
+// F4: Bot 频道·交办专属对话 + 左栏「交办 · 本项目」（标出小 ‹）
 F.push(frame(
   'f4',
-  '④ Bot 频道 · 交办专属对话：从交办打开，保留「← 回主聊天」',
-  '从项目左栏「交办」、看板或「全部交办」点开一件事，中间打开详情，右栏自动切到「Bot」频道并显示这件事的专属对话；顶部保留「← 回主聊天」。',
+  '④ 左栏「交办 · 本项目」与交办专属对话：标题行左侧小 ‹ 回项目导航',
+  '进入项目左栏「交办」默认显示「本项目」（按事务需要分组）；子面板标题行左侧放小 ‹ 回到项目导航，去掉了原来单独占一行的「‹ 项目导航」。点开一件事，中间看详情，右栏自动切到「Bot」专属对话。',
   topbar({ chat: true }) +
   `<div class="body">
     <div class="left">
-      <div class="lhead">交办 · cclink-studio<span class="back">‹ 项目导航</span></div>
+      <div class="lhead"><span class="lback" title="返回项目导航">‹</span><span>交办</span><span class="lacts">＋ ↻</span></div>
+      <div class="lsub"><span class="seg"><span class="on">本项目 <em class="rn">1</em></span><span>全部 <em class="rn">2</em></span></span></div>
       <div class="lsec">等你处理 · 1</div>
       <div class="li sel"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
       <div class="lsec">进行中 · 1</div>
@@ -450,96 +449,105 @@ F.push(frame(
       <div class="input">回复这件事的口径要求…</div>
     </div>
   </div>` +
-  status() +
-  rings([[952, 43, 126, 30], [954, 80, 82, 26]]) +
-  pins([['1', 1068, 35], ['2', 940, 82]]),
+  status('cclink-studio', 2) +
+  rings([[7, 45, 68, 28], [7, 81, 152, 28], [954, 80, 82, 26]]) +
+  pins([['1', 72, 42], ['2', 156, 76], ['3', 940, 82]]),
   notes([
-    ['1', '交办专属对话归属「Bot」频道：点开交办时分段自动切到「Bot」。想临时问普通会话，点「会话」即可；再点「Bot」回到这件交办的专属对话。'],
-    ['2', '「← 回主聊天」一键回到小研的主聊天（右栏仍在 Bot 频道），中间的交办详情标签保持打开，不互相打断。']
+    ['1', '方案 a 关键变更：子面板（交办、文件、浏览器等）标题行左侧统一放小 ‹ 返回项目导航，省掉独立一行返回条；左上角图标则保持纯「收起 / 展开左栏」，在文件或交办里点它一步就能收起。'],
+    ['2', '「交办」内置「本项目 | 全部」切换：本机项目默认停在「本项目」（只列归属 cclink-studio 的事）；远程项目与未归档因暂不能归属交办，打开时自动落「全部」。'],
+    ['3', '点开交办后右栏自动切到「Bot」频道并进专属对话；「← 回主聊天」一键回到小研主聊天，中间详情不动。']
   ])
 ))
 
 // F5: 从 Bot 频道切回会话频道
 F.push(frame(
   'f5',
-  '⑤ 从 Bot 频道切回会话频道：回到刚才的普通会话，草稿与滚动都在',
-  '点一下右栏顶部「会话」分段，立刻回到刚才那条普通会话——还没发出去的草稿和之前的滚动位置原样保留。如果中途切过项目，这里显示的是新项目的会话。',
+  '⑤ 从 Bot 频道切回会话频道：一步脱身，草稿与滚动都在',
+  '点一下右栏顶部「会话」分段，立刻回到刚才那条普通会话——还没发出去的草稿和滚动位置原样保留，「Bot」段重新亮回全局红点 2。',
   topbar({ chat: true }) +
   `<div class="body">
-    ${projectNav()}
+    ${projectNav('', 1)}
     ${code}
     <div class="agent">
-      ${chanBar({ chan: 'session', botRed: 1, updates: true })}
+      ${chanBar({ chan: 'session', botRed: 2, updates: true })}
       <div class="ahead">顶栏布局代码<span class="sub">滚动位置已保留</span></div>
       <div class="chat-body">
-        <div class="msg me"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
-        <div class="msg"><small>Agent</small>右端现在是「列表 / 新建 / 当前」三键，没有「收起右栏」了；列表和当前都是开关。</div>
+        <div class="msg me"><small>你</small>帮我看看顶栏左端去掉 Bot 后的排布和红点同源关系。</div>
+        <div class="msg"><small>Agent</small>左端只留收起左栏一个键；本项目卡住 1 件看左栏，全部项目卡住 2 件看右栏和状态栏。</div>
       </div>
-      <div class="input draft">请顺便检查一下窄屏下项目条会不会被挤掉<span class="cur"></span><div><span class="tag">切去 Bot 前写到一半的草稿原样保留</span></div></div>
+      <div class="input draft">请顺便检查一下窄屏下项目条多出来的宽度<span class="cur"></span><div><span class="tag">切去 Bot 前写到一半的草稿原样保留</span></div></div>
     </div>
   </div>` +
-  status() +
+  status('cclink-studio', 2) +
   rings([[952, 43, 128, 30], [954, 344, 320, 74]]) +
   pins([['1', 1068, 35], ['2', 944, 340]]),
   notes([
-    ['1', '点「会话」分段一步脱身，不用像旧版那样先进会话列表再找刚才那条对话；「Bot」段重新亮回红点 1。'],
-    ['2', '两个频道各自保留现场：在 Bot 频道看交办、聊完天再切回「会话」，未发送草稿和滚动位置都不丢。'],
-    ['·', '切项目规则：若停在 Bot 频道时切到「官网改版」，Bot 对话保持不动；等你点回「会话」分段，看到的就是「官网改版」的普通会话（见待拍板 3）。']
+    ['1', '点「会话」分段一步回到普通会话，「Bot」段重新显示全局红点 2（同源状态栏）。'],
+    ['2', '两个频道各自保留现场：在 Bot 频道处理交办再切回「会话」，未发送草稿和滚动位置不丢。'],
+    ['·', '切项目规则：若停在 Bot 频道时切到「官网改版」，Bot 对话保持不动；等你点回「会话」分段，看到的就是「官网改版」的普通会话（见待拍板 4）。']
   ])
 ))
 
-// F6: 左上角「Bot」按下：左栏默认显示「全部交办」
+// F6: 左栏「交办 · 全部」（从状态栏或右栏 Bot 入口进入）
 F.push(frame(
   'f6',
-  '⑥ 左上角「Bot」按下：左栏默认显示「全部交办」，与右栏分工明确',
-  '点左上角「Bot」，左栏展开并默认停在「全部交办」（按归属项目分组，含已关闭项目、老交办和原项目找不到的事）。右栏和中间不动，分工收敛为“左栏查交办，右栏聊 Bot”。',
-  topbar({ bot: true, chat: true }) +
+  '⑥ 左栏「交办 · 全部」：从状态栏或 Bot 频道进入，跨项目按归属分组',
+  '点底部状态栏「卡住等处理：2」（或 Bot 频道内「全部交办 ›」/ 红点热区），自动展开左栏打开「交办」并切到「全部」：按归属项目分组，覆盖已关闭项目、我的空间老交办与原项目找不到的事，不切当前项目也不依赖「我的空间」。',
+  topbar({ chat: true }) +
   `<div class="body">
-    <div class="left" style="width:286px">
-      <div class="lhead">Bot<span class="back">‹ 回项目导航</span></div>
-      <div style="padding:7px 12px 4px;display:flex;align-items:center;gap:6px">
-        <span class="seg"><span class="on">全部交办</span><span>我的 Bot</span></span>
-      </div>
-      <div class="lsec">cclink-studio · 1</div>
+    <div class="left" style="width:288px">
+      <div class="lhead"><span class="lback" title="返回项目导航">‹</span><span>交办</span><span class="lacts">＋ ↻</span></div>
+      <div class="lsub"><span class="seg"><span>本项目 <em class="rn">1</em></span><span class="on">全部 <em class="rn">2</em></span></span></div>
+      <div class="lsec">cclink-studio <span class="curtag">当前</span> · 1</div>
       <div class="li"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
       <div class="lsec">官网改版（已关闭）· 1</div>
-      <div class="li"><span class="av p">文</span><span>首页改版用户访谈整理<small class="run">文档助手 · 进行中</small></span></div>
+      <div class="li sel"><span class="av p">文</span><span>首页改版访谈口径待确认<small class="red">文档助手 · 等你确认口径</small></span></div>
       <div class="lsec">我的空间 · 1</div>
       <div class="li"><span class="av b">研</span><span>旧版：读书笔记整理<small>老交办 · 先归到这里</small></span><span class="mini">改归属</span></div>
       <div class="lsec lost">原项目找不到了：旧官网 · 1</div>
       <div class="li"><span class="av p">文</span><span>首页文案调研<small>✓ 上周交付</small></span><span class="mini">改归属</span></div>
-      <div style="margin-top:auto;padding:7px 12px;color:var(--muted);font-size:12px;border-top:1px solid var(--border)">⚙ Bot 设置</div>
     </div>
     ${code}
     <div class="agent">
-      ${chanBar({ chan: 'session', botRed: 1, updates: true })}
+      ${chanBar({ chan: 'session', botRed: 2, updates: true })}
       <div class="ahead">顶栏布局代码<span class="sub">右栏保持不动</span></div>
       <div class="chat-body">
-        <div class="msg me"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
-        <div class="msg"><small>Agent</small>右端现在是「列表 / 新建 / 当前」三键，没有「收起右栏」了。</div>
+        <div class="msg me"><small>你</small>帮我看看顶栏左端去掉 Bot 后的排布和红点同源关系。</div>
+        <div class="msg"><small>Agent</small>左端只留收起左栏一个键；状态栏和右栏 Bot 分段红点同源。</div>
       </div>
       <div class="input">继续提问…</div>
     </div>
   </div>` +
-  status() +
-  rings([[40, 4, 88, 32], [8, 78, 144, 30], [952, 43, 128, 30]]) +
-  pins([['1', 120, 4], ['2', 146, 74], ['3', 1068, 35]]),
+  status('cclink-studio', 2) +
+  rings([[7, 45, 68, 28], [7, 81, 152, 28], [119, 468, 116, 22], [952, 43, 128, 30]]) +
+  pins([['1', 72, 42], ['2', 156, 76], ['3', 229, 454], ['4', 1068, 35]]),
   notes([
-    ['1', '左上角「Bot」按下高亮，点状态栏「卡住等处理」也跳到这里。待拍板 2：既然默认打开全部交办，左上角是否改名叫「交办」以避免和右栏「Bot」重名？'],
-    ['2', '左栏默认打开「全部交办」，跨项目看已关闭项目、老交办和找不到原项目的事并改归属；次级切页仍保留「我的 Bot」和底部「Bot 设置」。'],
-    ['3', '右栏和左栏分工清晰：日常找 Bot 聊天直接在右栏「Bot」频道完成，不必顶掉左栏；需要跨项目清查交办时才按左上角。']
+    ['1', '小 ‹ 一步回项目导航；左上按钮依然一步收起左栏。原「我的 Bot」「Bot 设置」已全迁至右栏 Bot 频道，左栏只管交办。'],
+    ['2', '切到「全部」立刻改按归属项目分组（当前项目标「当前」，已关闭项目带「（已关闭）」，原项目找不到带「改归属」），一眼区分于「本项目」视图。「全部」是临时状态，切项目自动回「本项目」。'],
+    ['3', '点状态栏「卡住等处理：2」直接展开左栏并定位到这里，已关闭项目卡住的事（文档助手 · 1 件）立即可见可点；点开它在中间开详情、右栏切专属对话，不切当前项目。'],
+    ['4', '红点严格同源：状态栏 2 = 右栏「Bot」分段 2 = 「交办 · 全部」标红总数 2（cclink-studio 1 + 官网改版 1）。']
   ]),
-  { height: 486 }
+  { height: 492 }
 ))
 
-// F7: 边界 1：「我的空间」未开通时的 Bot 频道空态
+// F7: 边界 1：「我的空间」未开通时的空态（左栏与右栏一致）
 F.push(frame(
   'f7',
-  '⑦ 边界 ·「我的空间」未开通时的 Bot 频道空态',
-  '未设置「我的空间」时，本地工作台与普通会话完全可用；用户切到右栏「Bot」频道，展示清晰原因与「去设置我的空间」按钮，不弹报错也不阻断其他功能。',
-  topbar({ chat: true, botRed: 0 }) +
+  '⑦ 边界 ·「我的空间」未开通：右栏 Bot 与左栏交办均给出清晰引导',
+  '未设置「我的空间」时，本地工作台与普通会话完全可用，状态栏不显示交办项。切到右栏「Bot」频道或点开左栏「交办」，均展示一致的引导卡片与「去设置我的空间」按钮，不报错也不阻断。',
+  topbar({ chat: true }) +
   `<div class="body">
-    ${projectNav('', 0)}
+    <div class="left">
+      <div class="lhead"><span class="lback" title="返回项目导航">‹</span><span>交办</span></div>
+      <div class="lsub"><span class="seg"><span class="on">本项目</span><span>全部</span></span></div>
+      <div class="empty" style="padding:18px 14px;justify-content:flex-start">
+        <div class="err-box" style="margin:0">
+          <p class="err-msg">使用交办和 Bot 前要先设置「我的空间」：Bot 和交办记录都保存在那里。</p>
+          <span class="btn-primary">去设置我的空间</span>
+        </div>
+        <small>不影响本地文件、终端与普通会话。</small>
+      </div>
+    </div>
     ${code}
     <div class="agent">
       ${chanBar({ chan: 'bot', botRed: 0, sessionDot: false })}
@@ -554,12 +562,13 @@ F.push(frame(
       </div>
     </div>
   </div>` +
-  status('cclink-studio', false) +
-  rings([[952, 43, 114, 30], [964, 212, 298, 108]]) +
-  pins([['1', 1058, 35], ['2', 952, 208]]),
+  status('cclink-studio', 0) +
+  rings([[10, 124, 228, 126], [952, 43, 114, 30], [964, 212, 298, 108]]) +
+  pins([['1', 226, 116], ['2', 1058, 35], ['3', 952, 208]]),
   notes([
-    ['1', '未开通「我的空间」时，仍允许自由切到「Bot」频道查看说明，随时可点回「会话」继续正常对话。'],
-    ['2', '空态直接解释为什么现在不能建 Bot，并给出「去设置我的空间」按钮；若已开通但还没有 Bot，则这里换成「＋ 新建第一个 Bot」。']
+    ['1', '未开通「我的空间」时点左栏「交办」（本项目或全部），不再显示会点报错的「交办一件」，而是给出一致的设置引导；若有历史缓存旧摘录，仅在「全部」下只读列出。'],
+    ['2', '仍可自由切到右栏「Bot」频道看说明，随时点回「会话」继续正常对话；状态栏不显示交办红点，零打扰。'],
+    ['3', '已开通「我的空间」但尚未建 Bot 时，此处按钮自动换为「＋ 新建第一个 Bot」。']
   ])
 ))
 
@@ -570,12 +579,12 @@ F.push(frame(
   '当前项目没有打开文件或浏览器标签时，对话区在中间居中显示，「会话 | Bot」分段照常出现在顶部。此时点顶栏「列表」在中间原位展列表，点「当前」不收起面板。',
   topbar({ chat: true }) +
   `<div class="body">
-    ${projectNav()}
+    ${projectNav('', 1)}
     <div class="center-wrap">
       <div class="center-top">
         <div class="chan-seg">
           <span class="cbtn on">会话</span>
-          <span class="cbtn">Bot<span class="rn">1</span></span>
+          <span class="cbtn">Bot<span class="rn">2</span></span>
         </div>
         <div class="up-chips" style="margin-left:4px">
           <span class="uchip wait"><i></i>待确认 1</span>
@@ -586,47 +595,47 @@ F.push(frame(
       <div class="center-col">
         <div class="ahead" style="border-radius:8px 8px 0 0;border:1px solid var(--border);background:var(--bg-card)">顶栏布局代码<span class="sub">cclink-studio</span></div>
         <div class="chat-body" style="padding-top:8px">
-          <div class="msg me" style="margin:6px 0"><small>你</small>帮我看看顶栏右端三键的排布和快捷键状态。</div>
-          <div class="msg" style="margin:6px 0"><small>Agent</small>没有打开代码或网页标签时，普通会话和 Bot 对话都在这里居中显示，上方直接切换频道。</div>
+          <div class="msg me" style="margin:6px 0"><small>你</small>没有打开标签时，顶栏左端也只有一个按钮吗？</div>
+          <div class="msg" style="margin:6px 0"><small>Agent</small>对，顶栏左端只管收起/展开左栏；中间顶部直接切「会话 | Bot」，全局红点 2 与状态栏同源。</div>
         </div>
         <div class="input" style="margin:auto 0 0">继续提问，或点上方「Bot」直接和 Bot 对话…</div>
       </div>
     </div>
   </div>` +
-  status() +
-  rings([[606, 44, 130, 30], [1174, 4, 100, 32]]) +
-  pins([['1', 596, 44], ['2', 1166, 2]]),
+  status('cclink-studio', 2) +
+  rings([[632, 44, 134, 30], [1170, 4, 104, 32]]) +
+  pins([['1', 620, 40], ['2', 1162, 2]]),
   notes([
-    ['1', '居中模式下顶部照常出现「会话 | Bot」分段（切到 Bot 时居中展示 Bot 主聊天或交办对话）。'],
+    ['1', '居中模式下顶部照常出现「会话 | Bot」分段，红点 2 与状态栏一致；切到 Bot 时居中展示 Bot 主聊天或交办对话。'],
     ['2', '居中模式下顶栏「当前」亮着，再点不会把界面收成一片空白；点「列表」原地切到会话列表或 Bot 列表，再点返对话。']
   ])
 ))
 
-// F9: 边界 3：窄窗口（860px）
+// F9: 边界 3：窄窗口（860px）与右栏收起时的提醒说明
 F.push(frame(
   'f9',
-  '⑨ 边界 · 窄窗口（约 860px）：顶栏零增宽，右栏短文案不折行',
-  '分段放在右栏顶部，没有给顶栏增加任何按钮。窗口变窄时沿用现有折叠规则：左上「Bot」只留图标与红点，项目条横向滚动，右栏分段与短标签动态芯片同行共存。',
+  '⑨ 边界 · 窄窗口（约 860px）：顶栏左端省出一格，项目条空间更大',
+  '去掉左上「Bot」按钮后，顶栏左端只剩 1 个 30px 图标，把原本被占用的宽度还给中间项目条；右栏最小宽度下两字分段与短文案芯片同行共存不折行。',
   topbar({ collapsed: true, chat: true, fade: true, extraTabs: true }) +
   `<div class="body">
     ${code}
     <div class="agent">
-      ${chanBar({ chan: 'session', botRed: 1, updates: true, shortUpdates: true })}
+      ${chanBar({ chan: 'session', botRed: 2, updates: true, shortUpdates: true })}
       <div class="ahead">顶栏布局代码</div>
       <div class="chat-body">
-        <div class="msg me"><small>你</small>窄窗口下按钮会挤在一起吗？</div>
-        <div class="msg"><small>Agent</small>不会，顶栏右端还是原来的三个图标按钮。</div>
+        <div class="msg me"><small>你</small>窄窗口把右栏也收起时，红点怎么看？</div>
+        <div class="msg"><small>Agent</small>状态栏「卡住等处理：2」常驻高亮；顶栏是否补红点见待拍板 1。</div>
       </div>
       <div class="input">继续提问…</div>
     </div>
   </div>` +
-  status() +
-  rings([[40, 4, 58, 32], [754, 4, 100, 32], [582, 43, 272, 30]]) +
-  pins([['1', 92, 4], ['2', 746, 2], ['3', 568, 42]]),
+  status('cclink-studio', 2) +
+  rings([[4, 4, 38, 32], [582, 43, 272, 30], [119, 322, 116, 22]]) +
+  pins([['1', 38, 22], ['2', 568, 42], ['3', 229, 308]]),
   notes([
-    ['1', '左上「Bot」按窄窗规则收成图标 + 红点 1；中间项目条横向滚动并渐隐，不被右栏新入口挤压。'],
-    ['2', '顶栏右端仍是「列表 / 新建 / 当前」三个图标按钮，没有因为新增频道切换而变宽。'],
-    ['3', '右栏在最小宽度下，两字分段「会话 | Bot(1)」与短文案芯片「确认 1」「运行 1」同行排布，不折行不截断。']
+    ['1', '去掉左上「Bot」后，窄窗顶栏左端只有 1 个收起左栏图标，中间项目条多出约 60–90px 呼吸空间，横向渐隐更从容。'],
+    ['2', '右栏在最小宽度下，「会话 | Bot(2)」与短文案芯片「确认 1」「运行 1」同行排布不折行。'],
+    ['3', '状态栏「卡住等处理：2」全宽/窄窗常驻高亮，点击直接展开左栏跳「交办 · 全部」。若右栏也收起，顶栏右端「当前」是否挂兜底小红点见待拍板 1。']
   ]),
   { narrow: true }
 ))
