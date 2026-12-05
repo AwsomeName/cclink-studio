@@ -444,3 +444,22 @@ it('recognises its own half-written file in the wording from before the Bot rena
   await writeFile(marker, JSON.stringify(journal))
   expect((await service().retry(a.id)).directory!.error).toContain('文件已有其他修改')
 })
+it('reads one affair with its unsaved confirmation, as the list does', async () => {
+  const { service, affair: a } = await setup()
+  const store = service()
+  let saved = await store.save(a, 0)
+  saved.research!.plan = { scope: '范围', output: '简报', repos: ['lowRISC/ibex'] }
+  saved.research!.phase = 'ready'
+  saved = await store.save(saved, saved.directory!.revision)
+  // The user edited the agreement file by hand; confirming cannot write it.
+  await writeFile(join(saved.directory!.path, '事务配置.md'), '\n用户手改', { flag: 'a' })
+  const confirmed = await store.confirm(a.id, saved.directory!.revision)
+  expect(confirmed.directory!.error).toContain('文件已有其他修改')
+  // Re-reading this one affair (what the renderer does on every change) keeps it 待保存.
+  const read = await store.read(a.id)
+  expect(read.confirmed).toBe(true)
+  expect(read.directory!.error).toBeTruthy()
+  expect((await store.list()).items[0].directory!.error).toBeTruthy()
+  // In a fresh service too, which only finds the unsaved save on disk.
+  expect((await service().read(a.id)).directory!.error).toBeTruthy()
+})

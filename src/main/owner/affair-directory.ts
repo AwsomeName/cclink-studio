@@ -526,11 +526,23 @@ export class AffairDirectoryService {
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
   }
-  /** One affair as saved, without touching any other affair's directory. */
+  /**
+   * One affair as saved, without touching any other affair's directory. A save that has not
+   * reached the files yet is reported as in list(), so the renderer, which re-reads one affair
+   * on every change, shows 待保存 and its retry instead of an interrupted step.
+   */
   read(id: string) {
     return this.serial(async () => {
+      const intent = await this.intent(id)
+      if (intent)
+        return this.pendingView(
+          (await this.binding(id)).path,
+          intent,
+          intent.error ?? '上次文件保存中断，请重试保存',
+        )
       const path = await this.location(id)
-      return this.view(path, await this.load(path, id))
+      const j = await this.load(path, id)
+      return this.view(path, j, j.pending ? '上次文件保存中断，请重试保存' : undefined)
     })
   }
   retry(id: string) {
