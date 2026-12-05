@@ -6,6 +6,35 @@ export const material = z.object({
   text: z.string().max(4000),
 })
 export const receipt = z.object({ index: z.number().int(), quote: z.string().min(1).max(500) })
+const label = z.string().trim().min(1).max(120)
+/**
+ * Where an affair shows up (ADR 0042): exactly one home. My Space has a fixed location and is
+ * recorded by identity; the company by its project id, so rebinding 我的公司 leaves old affairs
+ * with the old company; other local projects by path. A home grants no access to any file.
+ */
+export const workspaceHome = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('personal') }).strict(),
+  z
+    .object({
+      kind: z.literal('company'),
+      projectId: z.string().min(1).max(200),
+      label: label.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('local'),
+      path: z
+        .string()
+        .min(1)
+        .max(4096)
+        .refine((p) => /^(\/|[A-Za-z]:[\\/])/.test(p), '归属项目的路径必须是绝对路径'),
+      projectId: z.string().min(1).max(200).nullable().optional(),
+      label: label.optional(),
+    })
+    .strict(),
+])
+export type WorkspaceHome = z.infer<typeof workspaceHome>
 export const affair = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(120),
@@ -32,6 +61,11 @@ export const affair = z.object({
     .object({ at: z.number(), reason: z.string().max(200) })
     .nullable()
     .optional(),
+  /**
+   * The affair's home (ADR 0042). Set when the affair is created; missing on older affairs, which
+   * read as My Space. An ordinary save keeps the stored value: only a dedicated command moves it.
+   */
+  workspaceHome: workspaceHome.optional(),
 })
 export const directoryInfo = z.object({
   path: z.string(),

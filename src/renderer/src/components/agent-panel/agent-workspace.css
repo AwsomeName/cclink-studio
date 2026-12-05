@@ -15,6 +15,60 @@
   position: relative;
   overflow: hidden;
 }
+.agent-navigation-list {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+  background: var(--bg-sidebar);
+}
+.agent-navigation-list-heading {
+  padding: 10px 12px 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.agent-navigation-list-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.agent-navigation-list .sidebar-section {
+  padding: 6px;
+}
+.agent-navigation-list .session-sidebar-row {
+  margin: 0 0 2px;
+  padding: 7px 8px;
+}
+.agent-navigation-list .session-sidebar-row-preview,
+.agent-navigation-list .session-sidebar-row-details {
+  display: none;
+}
+.agent-navigation-list .session-sidebar-row-head {
+  column-gap: 5px;
+  row-gap: 3px;
+  flex-wrap: wrap;
+}
+.agent-navigation-list .session-sidebar-row-title {
+  flex-basis: 100%;
+}
+.agent-navigation-list .session-sidebar-row-time {
+  font-size: 11px;
+  opacity: 1;
+}
+.agent-navigation-list .session-sidebar-row-compact-status {
+  display: inline;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.agent-navigation-list .session-sidebar-row-compact-status::after {
+  content: ' ·';
+}
 .agent-workspace-chat {
   display: flex;
   flex: 1;
@@ -43,6 +97,10 @@
   width: 100%;
   min-height: 56px;
 }
+.agent-navigation-list .conversation-managed-row .session-sidebar-row-title {
+  flex: 1;
+  min-width: 0;
+}
 .conversation-managed-row .session-sidebar-row-preview {
   display: block;
   padding-right: 84px;
@@ -59,7 +117,7 @@
 }
 .conversation-row-tools button,
 .conversation-edit-title,
-.session-filter-heading button,
+.agent-navigation-list-heading button,
 .conversation-inline-form button {
   background: transparent;
   border: 0;
@@ -115,59 +173,9 @@
   text-align: left;
   max-width: 100%;
 }
-/* 左侧「会话」侧栏的外层只用来标识，不改变原有布局。 */
-.sidebar-sessions {
-  display: contents;
-}
-/* 原右栏列表的紧凑行样式，随列表一起搬到左侧。 */
-.sidebar-sessions .sidebar-section {
-  padding: 6px;
-}
-.sidebar-sessions .session-sidebar-row {
-  margin: 0 0 2px;
-  padding: 7px 8px;
-}
-.sidebar-sessions .session-sidebar-row-preview,
-.sidebar-sessions .session-sidebar-row-details {
-  display: none;
-}
-.sidebar-sessions .session-sidebar-row-head {
-  column-gap: 5px;
-  row-gap: 3px;
-  flex-wrap: wrap;
-}
-.sidebar-sessions .session-sidebar-row-title {
-  flex-basis: 100%;
-}
-.sidebar-sessions .session-sidebar-row-time {
-  font-size: 11px;
-  opacity: 1;
-}
-.sidebar-sessions .session-sidebar-row-compact-status {
-  display: inline;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--text-secondary);
-}
-.sidebar-sessions .session-sidebar-row-compact-status::after {
-  content: ' ·';
-}
-.sidebar-sessions .conversation-managed-row .session-sidebar-row-title {
-  flex: 1;
-  min-width: 0;
-}
-/* 左侧「会话」里按状态筛选时的标题行（来自右侧“其他会话动态”摘要）。 */
-.session-filter-heading {
+.agent-navigation-list-heading {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 6px 12px 4px;
-  font-size: 12px;
-  color: var(--text-secondary);
 }
 
 /* The side chat uses the approved 350px panel proportions. */
@@ -304,6 +312,28 @@
     padding-inline: 1px;
     font-size: 10px;
   }
+}
+
+.agent-list-filters {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.agent-list-filters button {
+  font: inherit;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.agent-list-filters button:hover {
+  background: var(--bg-hover);
+}
+.agent-list-filters button[aria-pressed='true'] {
+  background: var(--chat-surface);
+  color: var(--chat-ink);
+  font-weight: 600;
+}
+.agent-list-filters button span {
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-chat-compact {
@@ -680,4 +710,12 @@
   justify-content: flex-start;
   text-align: left;
   min-width: 0;
+}
+/* Agent 在中间时，会话列表在中间原位显示（ADR 0042），限宽居中，选完回到对话。 */
+.agent-workspace-center {
+  height: 100%;
+}
+.agent-workspace-center .agent-navigation-list {
+  max-width: 720px;
+  margin: 0 auto;
 }

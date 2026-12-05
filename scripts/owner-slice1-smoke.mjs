@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Owner slice 1 (docs/features/owner-slice-1-development-plan.md) in a real Electron window, in
-// the instant-messaging layout (docs/design/owner-im-2026-12-04): the left 通讯录 (people only) and
-// 交办 list (things handed to employees), a new Owner with its board and 描述.md, an affair handed to it, a
-// legacy affair claimed from 待指派, pause/resume, memory confirmation and injection, reassigning,
-// disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
+// the layout of ADR 0042 (docs/design/owner-topbar-nav-2026-12-05): the top bar's「Bot」shows the
+// Bot list in the left column, each project's 交办 lists only the affairs whose home it is, and
+// the conversation list is back on the right. A one-click new Bot renamed on its board, an affair
+// handed to it, a legacy affair claimed from 待指派, pause/resume, memory confirmation and
+// injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
 import { readFile } from 'node:fs/promises'
@@ -17,12 +18,21 @@ const assert = (value, message) => {
 }
 const step = (name) => console.log('✓ ' + name)
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
-// An open panel replaces the navigation column; go back to it first.
+// 'Bot' opens the Bot list from the top bar; any other name is a project navigation entry, which
+// needs the navigation column first (an open panel or the Bot list replaces it).
 const openPanel = async (page, name) => {
+  const botList = page.locator('.own-bot-list')
+  if (name === 'Bot') {
+    if (!(await botList.isVisible().catch(() => false)))
+      await page.locator('.app-topbar-bot').click()
+    await botList.waitFor()
+    return
+  }
+  if (await botList.isVisible().catch(() => false)) await botList.locator('[data-bot-back]').click()
   const back = page.locator('button.sidebar-back', { hasText: '项目导航' })
   if (await back.isVisible().catch(() => false)) await back.click()
   await page.getByRole('button', { name, exact: true }).click()
-  await page.locator(name === '通讯录' ? '.own-contacts' : '.own-exec-tree').waitFor()
+  await page.locator('.own-exec-tree').waitFor()
 }
 
 try {
@@ -31,50 +41,71 @@ try {
   const space = await firstUse(s)
   step('我的空间首次设置完成')
 
-  // 1. 通讯录 lists people only; 交办 is its own entry; no separate Owner icon, no right-side list.
+  // 1. The top bar has「Bot」on the left and 会话列表 on the right; no Owner button, no 通讯录.
   assert(
     !(await page.getByRole('button', { name: 'Owner 事务', exact: true }).count()),
     '还有单独的 Owner 事务图标',
   )
-  await openPanel(page, '通讯录')
-  const contacts = page.locator('.own-contacts')
-  await contacts.getByText('还没有员工').waitFor()
-  assert(!(await contacts.locator('[data-owner-row]').count()), '通讯录里出现了事务')
-  await shot('1-empty-contacts')
-  step('1 左侧“通讯录”：只有人，还没有员工，也没有默认员工；“交办”是单独的入口')
+  assert(!(await page.locator('.app-topbar-owner').count()), '右上角还有 Owner 按钮')
+  assert(
+    !(await page.getByRole('button', { name: '通讯录', exact: true }).count()),
+    '左侧还有“通讯录”',
+  )
+  await openPanel(page, 'Bot')
+  const contacts = page.locator('.own-bot-list')
+  await contacts.getByText('还没有 Bot').waitFor()
+  assert(!(await contacts.locator('[data-owner-row]').count()), 'Bot 列表里出现了事务')
+  await shot('1-empty-bot-list')
+  step(
+    '1 顶栏「Bot」打开左栏的 Bot 列表：只有 Bot，还没有，也没有默认的；没有“通讯录”和 Owner 按钮',
+  )
 
-  // 2. New Owner in a center Tab; its board opens after creation. Permission levels are hidden
-  // until slice 2 makes them act.
-  await contacts.getByRole('button', { name: '新建员工' }).click()
-  await page.getByLabel('Owner 名字').fill('研究员')
-  await page.getByLabel('一句话职责').fill('调研开源芯片，交付带出处的简报')
+  // 2. 新建 is one click: a name and an avatar are generated and its main chat opens on the right.
+  // The name and avatar are changed on its board. Permission levels stay hidden until slice 2.
+  await contacts.getByRole('button', { name: '新建 Bot' }).click()
+  const firstRow = contacts.locator('[data-owner-contact]').first()
+  await firstRow.waitFor()
+  const ownerId = await firstRow.getAttribute('data-owner-contact')
+  assert(
+    (await firstRow.innerText()).includes('小研'),
+    '新建的 Bot 没有自动取名：' + (await firstRow.innerText()),
+  )
+  await page.waitForFunction(() => document.body.innerText.includes('小研 · 主聊天'))
+  await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
+  await shot('2-new-bot-one-click')
+  await firstRow.hover()
+  await firstRow.getByRole('button', { name: '看小研的看板' }).click()
+  const board = page.locator('[data-owner-board]')
+  await board.waitFor()
   assert(!(await page.getByText('第二刀启用').count()), '还没生效的权限级别仍然显示')
+  await board.getByRole('button', { name: '改名字和头像' }).click()
+  await page.getByLabel('Bot 名字').fill('研究员')
+  await page.getByLabel('头像文字').fill('研')
   const swatch = await page
     .getByRole('button', { name: '颜色 green' })
     .evaluate((el) => getComputedStyle(el).backgroundColor)
   assert(!/rgba\(0, 0, 0, 0\)|transparent/.test(swatch), '头像颜色色块没有颜色：' + swatch)
-  await shot('2-new-owner-form')
-  await page.getByRole('button', { name: '创建并打开看板' }).click()
-  const board = page.locator('[data-owner-board]')
-  await board.waitFor()
-  const ownerId = await board.getAttribute('data-owner-board')
-  await contacts.locator(`[data-owner-contact="${ownerId}"]`).waitFor()
+  await page.getByRole('button', { name: '颜色 green' }).click()
+  await page.getByLabel('一句话职责').fill('调研开源芯片，交付带出处的简报')
+  await board.getByRole('button', { name: '保存' }).click()
+  await board.getByText('研究员 的看板').waitFor()
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).getByText('研究员').waitFor()
   assert(
     !(await board.getByRole('tab', { name: '代批与放行' }).count()),
     '看板还有“代批与放行”页签',
   )
-  const description = await readFile(join(space, 'Owner', '研究员', '描述.md'), 'utf8')
-  assert(description.includes('调研开源芯片'), '描述.md 没有写入职责')
-  await board.getByRole('tab', { name: '描述' }).click()
-  await board.getByText('调研开源芯片').first().waitFor()
+  // The readable folder keeps the name it was created with; 描述.md belongs to the user.
+  await readFile(join(space, 'Owner', '小研', '描述.md'), 'utf8')
   await shot('3-owner-board')
-  step('2 新建员工「研究员」：看板打开，通讯录出现它，我的空间/Owner/研究员/描述.md 已写入')
+  step(
+    '2 点“新建 Bot”直接建好「小研」并打开主聊天；在看板里改名为「研究员」、换头像、写职责，列表同步',
+  )
 
   // 3. Clicking the employee opens its main chat on the right; the board in the middle stays.
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
   await page.waitForFunction(() => document.body.innerText.includes('研究员 · 主聊天'))
   await board.waitFor()
-  step('3 点通讯录里的研究员：右侧打开和它的主聊天，中间仍是它的看板')
+  step('3 点 Bot 列表里的研究员：右侧打开和它的主聊天，中间仍是它的看板')
   // Something else in the middle (the project home): clicking the employee leaves it there.
   await page.locator('[data-home-tab]').first().click()
   await board.waitFor({ state: 'hidden' })
@@ -89,11 +120,15 @@ try {
   await board.waitFor()
   step('3b 中间在看别的页面时点员工，只换右侧聊天，中间不动；“看板”按钮再打开看板')
 
-  // 4. Hand it an affair from the board: the form preselects 研究员.
+  // 4. Hand it an affair from the board: the form preselects 研究员 and shows the home, which is
+  // the project open in the top bar (here 我的空间).
   await board.getByRole('button', { name: /给研究员派活/ }).click()
   const select = page.getByLabel('主负责 Owner')
   await select.waitFor()
   assert((await select.inputValue()) === ownerId, '从看板发起时没有预选研究员')
+  const homePicker = page.getByLabel('归属', { exact: true })
+  assert((await homePicker.inputValue()) === 'personal', '归属没有默认当前项目（我的空间）')
+  await shot('4a-dispatch-home')
   await page.getByLabel('交办一件新事务').fill('调研 Ibex 的取指级')
   await page.getByRole('button', { name: '交给研究员' }).click()
   await openPanel(page, '交办')
@@ -131,8 +166,8 @@ try {
   await tree.getByRole('button', { name: '刷新交办' }).click()
   const legacy = tree.locator(`[data-handoff-group="assign"] [data-owner-row="${legacyId}"]`)
   await legacy.waitFor()
-  await openPanel(page, '通讯录')
-  assert(!(await page.getByText(/待指派/).count()), '待指派出现在通讯录里')
+  await openPanel(page, 'Bot')
+  assert(!(await contacts.getByText(/待指派/).count()), '待指派出现在 Bot 列表里')
   await openPanel(page, '交办')
   await shot('5-legacy-assign')
   await legacy.getByLabel('认领 芯片资料引用范围').selectOption(ownerId)
@@ -145,7 +180,43 @@ try {
     '认领后仍在待指派',
   )
   await shot('6-legacy-claimed')
-  step('5 旧事务在“交办 → 待指派”（不在通讯录），认领给研究员后写明研究员负责')
+  step(
+    '5 旧事务（没有归属，算我的空间）在“交办 → 待指派”（不在 Bot 列表），认领给研究员后写明研究员负责',
+  )
+
+  // 5b. An affair whose home is another project is not in this project's 交办; its Bot's board
+  // still shows it.
+  const elsewhereId = await page.evaluate(async (owner) => {
+    const id = crypto.randomUUID()
+    await window.cclinkStudio.ownerDirectories.save(
+      {
+        id,
+        title: '别的项目的调研',
+        goal: '别的项目的调研',
+        sources: [],
+        confirmed: false,
+        updated: Date.now(),
+        attempt: null,
+        run: null,
+        issue: '',
+        result: null,
+        method: null,
+        research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
+        ownerId: owner,
+        workspaceHome: { kind: 'local', path: '/tmp/别的项目', label: '别的项目' },
+      },
+      0,
+    )
+    return id
+  }, ownerId)
+  await openPanel(page, '交办')
+  await tree.getByRole('button', { name: '刷新交办' }).click()
+  await tree.locator(`[data-owner-row="${legacyId}"]`).waitFor()
+  assert(
+    !(await tree.locator(`[data-owner-row="${elsewhereId}"]`).count()),
+    '归属别的项目的事出现在了我的空间的交办里',
+  )
+  step('5b 归属别的项目的事不出现在当前项目的“交办”里')
 
   // 6. The right panel has no affair-session strip any more.
   assert(!(await page.locator('.own-agent-sessions').count()), '右侧还有“这件事务的会话”切换条')
@@ -169,7 +240,7 @@ try {
 
   // 7b. The board shows one card per affair; a card opens the affair and its own chat, which leads
   // back to the employee's main chat. "暂停他" pauses everything the employee holds.
-  await openPanel(page, '通讯录')
+  await openPanel(page, 'Bot')
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${ownerId}"]`)
@@ -178,6 +249,11 @@ try {
   const affairCard = board.locator(`[data-affair-card="${legacyId}"]`)
   await affairCard.waitFor()
   await affairCard.getByText('涉及').waitFor()
+  await board
+    .locator(`[data-affair-card="${elsewhereId}"] [data-affair-home]`)
+    .getByText('别的项目')
+    .waitFor()
+  await affairCard.locator('[data-affair-home]').getByText('我的空间').waitFor()
   await page.locator('[data-employee-status]').waitFor()
   await shot('7b-board-cards')
   await board.getByRole('button', { name: '❚❚ 暂停他' }).click()
@@ -206,7 +282,7 @@ try {
       }),
     { owner: ownerId, affair: legacyId },
   )
-  await openPanel(page, '通讯录')
+  await openPanel(page, 'Bot')
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${ownerId}"]`)
@@ -223,7 +299,7 @@ try {
     ownerId,
   )
   assert(injected.used.length === 1 && injected.text.includes('三条结论'), '确认后的规则没有注入')
-  const memoryFile = await readFile(join(space, 'Owner', '研究员', '记忆.md'), 'utf8')
+  const memoryFile = await readFile(join(space, 'Owner', '小研', '记忆.md'), 'utf8')
   assert(memoryFile.includes('简报首段先列三条结论'), '记忆.md 没有更新')
   await shot('9-memory-tab')
   step('8 规则类记忆先出确认卡；点“记住”后进入记忆页、写入记忆.md，下一轮会注入')
@@ -251,7 +327,7 @@ try {
     .waitFor({ timeout: 15000 })
   await bar.getByText('助理').first().waitFor()
   await shot('10-reassigned')
-  await openPanel(page, '通讯录')
+  await openPanel(page, 'Bot')
   await contacts.locator(`[data-owner-contact="${helperId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${helperId}"]`)
@@ -268,6 +344,20 @@ try {
     .waitFor({ timeout: 15000 })
   await shot('11-disabled')
   step('9 改派给助理后“交办”写明助理负责；停用助理后，这件事务暂停并显示“待改派”')
+
+  // 9b. The conversation list is on the right again: in place of the chat, only this project's
+  // temporary conversations, never a Bot's; pressing it again returns to the chat.
+  await page.getByRole('button', { name: '会话列表', exact: true }).click()
+  const list = page.locator('.agent-navigation-list')
+  await list.waitFor()
+  assert(
+    !(await list.locator('[data-conversation-id^="owner-"]').count()),
+    '会话列表里出现了 Bot 的对话',
+  )
+  await shot('11b-conversation-list')
+  await page.getByRole('button', { name: '返回会话', exact: true }).click()
+  await list.waitFor({ state: 'hidden' })
+  step('9b 顶栏右侧「会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；再点回到原对话')
 
   // 10. Restart: Owners, ownership and the tree come back.
   await s.close()

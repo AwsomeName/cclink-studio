@@ -533,7 +533,6 @@ async function main() {
       'visible group headings missing',
     )
     const labels = [
-      '通讯录',
       '交办',
       '文件',
       '写作',
@@ -1739,9 +1738,10 @@ async function main() {
     if ((await panelToggle.getAttribute('title')) === '收起 Agent 面板') {
       await panelToggle.click()
     }
-    await ensureActivityPanel(page, 'sessions', '通讯录')
+    // 会话列表回到右栏（ADR 0042）：顶栏「会话列表」在右栏原位显示列表。
+    await clickByTitle(page, '会话列表')
     const threadRow = page
-      .locator('.sidebar-sessions .session-sidebar-row[data-conversation-id]')
+      .locator('.agent-navigation-list .session-sidebar-row[data-conversation-id]')
       .first()
     await threadRow.waitFor({ state: 'visible', timeout: 10_000 })
     const conversationId = await threadRow.getAttribute('data-conversation-id')
@@ -1763,10 +1763,8 @@ async function main() {
       return { activePanel, sidebarVisible, sidebarWidth }
     })
     assert(
-      currentLeftLayout.activePanel === 'sessions' &&
-        currentLeftLayout.sidebarVisible &&
-        currentLeftLayout.sidebarWidth === previousLeftLayout.sidebarWidth,
-      'sessions entry did not open the left sidebar: ' + JSON.stringify(currentLeftLayout),
+      JSON.stringify(currentLeftLayout) === JSON.stringify(previousLeftLayout),
+      'right navigation changed the left sidebar layout',
     )
     assert(await page.locator('.agent-workspace-chat').isVisible(), 'conversation chat is hidden')
     assert(
@@ -1775,6 +1773,8 @@ async function main() {
         .evaluate((element) => getComputedStyle(element).webkitAppRegion)) !== 'drag',
       'conversation controls are part of the window drag region',
     )
+    const expandList = page.getByRole('button', { name: '会话列表', exact: true })
+    if (await expandList.count()) await expandList.click()
     await threadRow.click({ button: 'right' })
     const contextMenu = page.locator('.unified-context-menu')
     await contextMenu.waitFor({ state: 'visible', timeout: 10_000 })

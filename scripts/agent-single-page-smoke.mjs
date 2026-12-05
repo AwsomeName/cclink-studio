@@ -40,33 +40,10 @@ try {
   const panel = page.locator('.agent-workspace')
   const top = page.locator('.app-topbar-agent-actions')
   const button = (name) =>
-    (name === '新建会话' ? top : panel).getByRole('button', {
+    (['新建会话', '会话列表', '返回会话'].includes(name) ? top : panel).getByRole('button', {
       name,
       exact: true,
     })
-  // 会话列表只在左侧（2026-12-04）：右栏始终是聊天，列表在左侧「会话」侧栏。
-  const list = page.locator('.sidebar-sessions')
-  const listButton = (name) => list.getByRole('button', { name, exact: true })
-  const openList = async () => {
-    if (
-      !(await list
-        .locator('.sidebar-section')
-        .isVisible()
-        .catch(() => false))
-    )
-      await page.locator('button.activity-bar-icon[aria-label="会话"]').click()
-    if (
-      await list
-        .locator('.session-filter-heading')
-        .isVisible()
-        .catch(() => false)
-    )
-      await listButton('查看全部').click()
-    await list.locator('.sidebar-section').waitFor()
-  }
-  const backToChat = async () => panel.locator('textarea:visible').waitFor()
-  const archivedToggle = () =>
-    list.locator('button.session-sidebar-group-title.collapsible').filter({ hasText: '已归档' })
   await panel.waitFor()
   const width = (await panel.boundingBox()).width
   async function create(title, note) {
@@ -78,15 +55,16 @@ try {
     await button('保存').click()
   }
   assert.equal(await panel.locator('.agent-workspace-header').count(), 0)
-  assert.equal(await top.getByRole('button', { name: '会话列表', exact: true }).count(), 0)
-  const quietSwitch = await button('新建会话').boundingBox()
+  const quietSwitch = await button('会话列表').boundingBox()
   const hide = top.getByTitle('收起 Agent 面板')
   const expand = top.getByTitle('展开 Agent 面板')
   await hide.click()
-  await openList()
+  await button('会话列表').click()
+  await panel.locator('.agent-navigation-list:visible').waitFor()
+  await hide.click()
   await expand.click()
-  await panel.waitFor()
-  await list.locator('.sidebar-section').waitFor()
+  await panel.locator('.agent-navigation-list:visible').waitFor()
+  await button('返回会话').click()
   await hide.click()
   assert.equal(await panel.locator('.agent-other-updates').count(), 0)
   await create('生成摘要', '正在处理')
@@ -94,10 +72,10 @@ try {
   await create('校对更新日志', '草稿核对')
   await create('发布前检查', '等公证回执')
   await panel.locator('textarea:visible').fill('下次继续核对公证结果。')
-  await openList()
+  await button('会话列表').click()
   assert.equal((await panel.boundingBox()).width, width)
   const lookup = (title) =>
-    list
+    panel
       .locator('.conversation-managed-row')
       .filter({ has: page.locator('[data-conversation-id][title="' + title + '"]') })
   const idOf = (title) =>
@@ -178,11 +156,11 @@ try {
     'PASS: running and pending-confirmation sessions protected in both list and context menu',
   )
 
-  const search = list.getByPlaceholder('搜索会话')
-  await page.screenshot({ path: join(evidence, 'left-list.png') })
+  const search = panel.getByPlaceholder('搜索会话')
+  await page.screenshot({ path: join(evidence, 'topbar-list.png') })
   await search.fill('发布前检查')
-  assert.equal(await list.locator('[data-conversation-id]:visible').count(), 1)
-  await backToChat()
+  assert.equal(await panel.locator('[data-conversation-id]:visible').count(), 1)
+  await button('返回会话').click()
   const draft = '下次继续核对公证结果。'
   const assertCurrentDraft = async () => {
     assert.match(await panel.locator('.conversation-edit-title:visible').innerText(), /发布前检查/)
@@ -199,7 +177,7 @@ try {
   }
   const field = await bounds('.agent-input-card:visible')
   const usage = await bounds('.agent-chat-usage-button:visible')
-  assert.deepEqual(await button('新建会话').boundingBox(), quietSwitch)
+  assert.deepEqual(await button('会话列表').boundingBox(), quietSwitch)
   await page.screenshot({ path: join(evidence, 'topbar-chat.png') })
   assert.equal(await panel.locator('.agent-update-count:visible').count(), 3)
   const identity = await bounds('.agent-panel-header:visible')
@@ -219,7 +197,7 @@ try {
   await panel.getByRole('button', { name: '复制完整诊断日志' }).waitFor()
   await panel.getByRole('button', { name: '会话信息' }).click()
   await panel.screenshot({ path: join(evidence, 'studio-chat.png') })
-  const visibleRows = list.locator('[data-conversation-id]:visible')
+  const visibleRows = panel.locator('[data-conversation-id]:visible')
   for (const [id, label] of [
     [waiting, '待确认'],
     [running, '运行中'],
@@ -228,23 +206,34 @@ try {
     await statusButton(label).click()
     assert.equal(await visibleRows.count(), 1)
     assert.equal(await visibleRows.getAttribute('data-conversation-id'), id)
-    assert.match(await list.locator('.session-filter-heading').innerText(), new RegExp(label))
-    assert.equal((await panel.boundingBox()).width, width)
+    assert.match(
+      await panel.locator('.agent-navigation-list-heading').innerText(),
+      new RegExp(label),
+    )
+    await button('返回会话').click()
   }
   await statusButton('运行中').click()
-  await page.screenshot({ path: join(evidence, 'studio-updates.png') })
-  await listButton('查看全部').click()
+  await panel.screenshot({ path: join(evidence, 'studio-updates.png') })
+  await button('查看全部').click()
   assert.equal(await search.inputValue(), '')
   assert.equal(await visibleRows.count(), 5)
-  assert.equal(await archivedToggle().count(), 0)
+  await button('已归档 0').click()
+  await panel.getByText('暂无已归档会话', { exact: true }).waitFor()
+  assert.equal(await visibleRows.count(), 0)
+  await button('返回会话').click()
+  await button('会话列表').click()
+  assert.equal(await button('全部会话').getAttribute('aria-pressed'), 'true')
+  assert.equal(await visibleRows.count(), 5)
+  await button('返回会话').click()
   await statusButton('新完成').click()
   await lookup('校对更新日志').locator('[data-conversation-id]').click()
   assert.equal(await statusButton('新完成').count(), 0)
   for (const label of ['待确认', '运行中']) assert.ok(await statusButton(label).isVisible())
-  await openList()
+  await button('会话列表').click()
   const target = lookup('发布前检查')
   await target.locator('[data-conversation-id]').click()
   await assertCurrentDraft()
+  await button('会话列表').click()
   console.log(
     'PASS: independent status buttons show matching IDs, full list clears filters, empty archive is accessible',
   )
@@ -294,11 +283,13 @@ try {
     page.getByRole('alert').filter({ hasText: '验收写盘失败-' + action })
   await failWrite('delete')
   await target.getByRole('button', { name: '删除会话' }).click()
-  await listButton('确认删除').click()
+  await button('确认删除').click()
   await errorToast('delete').waitFor()
   assert.equal((await persistedTarget()).title, '发布前检查')
+  await button('返回会话').click()
   await assertCurrentDraft()
   await panel.screenshot({ path: join(evidence, 'studio-delete-failed-draft.png') })
+  await button('会话列表').click()
   console.log('PASS: failed delete retained selected title and the exact composer draft')
 
   // Delay the real disk write while a user returns to the chat and pastes a new image.
@@ -319,8 +310,8 @@ try {
     })
   }, active)
   await target.getByRole('button', { name: '删除会话' }).click()
-  await listButton('确认删除').click()
-  await backToChat()
+  await button('确认删除').click()
+  await button('返回会话').click()
   await panel.locator('textarea:visible').evaluate((field) => {
     const canvas = document.createElement('canvas')
     return new Promise((resolve) =>
@@ -340,6 +331,7 @@ try {
   await assertCurrentDraft()
   assert.ok(await image.isVisible())
   await image.click()
+  await button('会话列表').click()
   console.log(
     'PASS: image pasted during pending deletion retained in the selected chat; disk history restored',
   )
@@ -349,35 +341,41 @@ try {
   await errorToast('archive').waitFor()
   assert.equal((await persistedTarget()).archivedAt, null)
   assert.equal(await target.getByRole('button', { name: '归档会话' }).isEnabled(), true)
+  await button('返回会话').click()
   await assertCurrentDraft()
+  await button('会话列表').click()
   await target.getByRole('button', { name: '编辑标题与标注' }).click()
-  await list.getByLabel('个人标注').fill('待回执复核')
-  await listButton('保存').click()
-  await page.screenshot({ path: join(evidence, 'studio-list.png') })
+  await panel.getByLabel('个人标注').fill('待回执复核')
+  await button('保存').click()
+  await panel.screenshot({ path: join(evidence, 'studio-list.png') })
   await target.getByRole('button', { name: '归档会话' }).click()
-  await archivedToggle().click()
+  await button('已归档 1').click()
   await target.getByRole('button', { name: '恢复会话' }).waitFor()
   await failWrite('restore')
   await target.locator('[data-conversation-id]').click()
   await errorToast('restore').waitFor()
   assert.ok((await persistedTarget()).archivedAt)
-  assert.ok(await list.locator('.sidebar-section').isVisible())
+  assert.equal(await panel.getAttribute('data-agent-navigation'), 'list')
   assert.equal(await target.getByRole('button', { name: '恢复会话' }).isEnabled(), true)
-  await page.screenshot({ path: join(evidence, 'studio-restore-failed.png') })
+  await panel.screenshot({ path: join(evidence, 'studio-restore-failed.png') })
+  await button('返回会话').click()
   assert.doesNotMatch(
     await panel.locator('.conversation-edit-title:visible').innerText(),
     /发布前检查/,
   )
+  await button('会话列表').click()
+  await button('已归档 1').click()
   await target.locator('[data-conversation-id]').click()
   await assertCurrentDraft()
+  await button('会话列表').click()
   console.log(
     'PASS: failed archive retained chat; failed restoration stayed in archive; retry restored the draft',
   )
   await target.getByRole('button', { name: '删除会话' }).click()
-  await listButton('取消').click()
+  await button('取消').click()
   await target.getByRole('button', { name: '删除会话' }).click()
-  await page.screenshot({ path: join(evidence, 'studio-delete.png') })
-  await listButton('确认删除').click()
+  await panel.screenshot({ path: join(evidence, 'studio-delete.png') })
+  await button('确认删除').click()
   await target.waitFor({ state: 'detached' })
   await page.getByText('会话已删除', { exact: true }).waitFor()
   assert.equal(await persistedTarget(), null)

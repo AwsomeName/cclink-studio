@@ -18,7 +18,11 @@ import {
 import { useOwnerShared } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { workerLabel } from './research-model'
+import { createBotNow } from './bot-create'
 import type { OwnerProfile } from '@shared/owner/profile'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { homeMatches, homeOf } from './affair-home'
 import './owner.css'
 
 /** Status dot tone from the affair's group, like the 短工作 tree. */
@@ -169,13 +173,19 @@ function Claim({
       onChange={async (e) => {
         const ownerId = e.target.value
         if (!ownerId) return
-        if (ownerId === '__new') return openOwnerHome('new-owner')
         setBusy(true)
         try {
+          // 新建 Bot is one click: a generated name and avatar, then it claims this affair.
+          const owner =
+            ownerId === '__new' ? await createBotNow() : owners.find((p) => p.id === ownerId)
           acceptDirectory(
-            await window.cclinkStudio.ownerDirectories.assign(a.id, ownerId, a.directory!.revision),
+            await window.cclinkStudio.ownerDirectories.assign(
+              a.id,
+              owner?.id ?? ownerId,
+              a.directory!.revision,
+            ),
           )
-          notify('已认领给 ' + (owners.find((p) => p.id === ownerId)?.name ?? 'Owner'))
+          notify('已认领给 ' + (owner?.name ?? 'Bot'))
         } catch (err) {
           notify('认领失败：' + String(err))
           await loadDirectories()
@@ -233,7 +243,10 @@ export function affairScope(a: Affair): string[] {
  */
 export function OwnerTreeSection() {
   const active = useSyncExternalStore(subscribeWork, activeWork)
-  const items = useOwners((s) => s.items)
+  // Only the affairs whose home is the project open in the top bar (ADR 0042).
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const spaces = useFixedSpacesStore((s) => s.spaces)
+  const items = useOwners((s) => s.items).filter((a) => homeMatches(homeOf(a), workspace, spaces))
   const error = useOwners((s) => s.error)
   const profiles = useOwnerProfiles((s) => s.items)
   const loadProfiles = useOwnerProfiles((s) => s.load)
@@ -261,7 +274,7 @@ export function OwnerTreeSection() {
   return (
     <div className="owner-dialog own-exec-tree" aria-label="交办">
       <div className="own-tree-group-head">
-        <span>交给员工的事</span>
+        <span>归属本项目的交办</span>
         <button title="交办一件新事" aria-label="交办一件新事" onClick={() => newAffairFor(null)}>
           ＋
         </button>
@@ -288,7 +301,7 @@ export function OwnerTreeSection() {
       <div className="own-tree-list" role="tree" aria-label="交办">
         {!items.length && (
           <small className="own-side-note">
-            还没有交给员工的事。
+            这个项目还没有交办。别的项目的事不在这里。
             <button className="own-link" onClick={() => newAffairFor(null)}>
               交办一件
             </button>

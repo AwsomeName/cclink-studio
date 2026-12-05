@@ -28,7 +28,7 @@ import {
 
 export type AgentPanelMode = 'center' | 'right' | 'hidden'
 
-/** 右侧“其他会话动态”摘要里的三种状态，点它会在左侧「会话」里只看这一类。 */
+/** 右侧“其他会话动态”摘要里的三种状态，点它会在右侧会话列表里只看这一类。 */
 export type SessionActivityFilter = '待确认' | '运行中' | '新完成'
 type VisibleAgentPanelMode = Exclude<AgentPanelMode, 'hidden'>
 export type AgentPanelModeSource = 'system' | 'user'
@@ -70,6 +70,16 @@ export interface WorkspaceLayoutSnapshot {
 interface UIState extends WorkspaceLayoutSnapshot {
   /** Transient; narrow-window presentation must not overwrite the user's layout preference. */
   agentDrawerOpen: boolean
+  /**
+   * What the left column shows (ADR 0042): the project's navigation, or the Bot list opened from
+   * the top bar's「Bot」. Transient: never part of a project's saved layout.
+   */
+  leftView: 'project' | 'bots'
+  /** 顶栏「Bot」：左栏收起时展开并显示 Bot 列表；已显示时回到项目导航。 */
+  toggleBotList: () => void
+  showProjectNav: () => void
+  /** 程序化打开 Bot 列表（状态栏、命令）。 */
+  showBotList: () => void
   setAgentDrawerOpen: (open: boolean) => void
   setPinnedTools: (tools: ActivityPanel[]) => void
   setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
@@ -88,13 +98,21 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelWidth: (width: number) => void
   setAgentListWidth: (width: number) => void
   setAgentContentMode: (mode: AgentContentMode) => void
-  /** 会话列表只在左侧（2026-12-04）：打开左侧「会话」侧栏，可带一个状态筛选。 */
+  /**
+   * 会话列表回到右栏（ADR 0042，2026-12-05）：在 Agent 所在的位置原位显示本项目的会话列表，
+   * 可带一个状态筛选。Agent 在中间时就在中间显示。
+   */
   showAgentSessions: (filter?: SessionActivityFilter | null) => void
+  /** 顶栏「会话列表」：列表已显示时回到原对话，否则打开列表。 */
+  toggleAgentSessions: () => void
   hideAgentSessions: (displayedPanelWidth?: number) => void
   showAgentChat: () => void
-  /** 左侧「会话」侧栏的临时状态筛选（来自右侧“其他会话动态”摘要），不持久化。 */
+  /** 会话列表的临时状态筛选（来自“其他会话动态”摘要），不持久化。 */
   sessionActivityFilter: SessionActivityFilter | null
   setSessionActivityFilter: (filter: SessionActivityFilter | null) => void
+  /** 会话列表只看已归档的，不持久化。 */
+  agentArchivedOnly: boolean
+  setAgentArchivedOnly: (archivedOnly: boolean) => void
   /** 从主进程 WorkspaceState 恢复布局状态 */
   hydrateFromWorkspaceState: (value: unknown) => void
 }
@@ -141,7 +159,6 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'workspace-home',
   'company-workspace',
   'company-accounts',
-  'sessions',
   'handoffs',
   'agent-roles',
   'browser',
@@ -164,8 +181,8 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
   if (panel === 'projects') return 'files'
-  // Owner 并入左侧“会话与 Owner”树（2026-12-04）；旧快照里的 Owner 侧栏落到这里。
-  if (panel === 'owner') return 'sessions'
+  // 左侧“通讯录 / 会话”已取消（ADR 0042）：Bot 在顶栏「Bot」，会话列表在右栏。
+  if (panel === 'owner' || panel === 'sessions') return UI_DEFAULTS.activePanel
   // 「短工作」入口已按做法拆进工作模式；旧快照落到「写作」。
   if (panel === 'short-work') return 'writing'
   return typeof panel === 'string' && VISIBLE_ACTIVITY_PANELS.has(panel as ActivityPanel)
@@ -232,7 +249,7 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
       MAX_AGENT_PANEL_WIDTH,
       UI_DEFAULTS.agentPanelWidth,
     ),
-    // 右栏不再有会话列表页（2026-12-04），旧快照里的 'list' 一律回到聊天。
+    // 会话列表是临时视图：重新打开项目时右栏总是回到对话。
     agentContentMode: UI_DEFAULTS.agentContentMode,
     agentListWidth: normalizeWidth(
       parsed.agentListWidth,
@@ -353,6 +370,17 @@ export const useUIStore = create<UIState>((set) => ({
   ...UI_DEFAULTS,
   agentDrawerOpen: false,
   sessionActivityFilter: null,
+  agentArchivedOnly: false,
+  leftView: 'project',
+
+  toggleBotList: () =>
+    set((state) =>
+      !state.sidebarVisible
+        ? { sidebarVisible: true, leftView: 'bots' }
+        : { leftView: state.leftView === 'bots' ? 'project' : 'bots' },
+    ),
+  showProjectNav: () => set({ leftView: 'project' }),
+  showBotList: () => set({ sidebarVisible: true, leftView: 'bots' }),
 
   setActivePanel: (panel) =>
     set((state) => {
@@ -361,7 +389,7 @@ export const useUIStore = create<UIState>((set) => ({
         activePanel: nextPanel,
         // 点击已激活的面板 → 折叠侧栏；点击其他面板 → 展开侧栏
         sidebarVisible: state.activePanel === nextPanel ? !state.sidebarVisible : true,
-        sessionActivityFilter: null,
+        leftView: 'project',
       }
     }),
 
@@ -369,7 +397,7 @@ export const useUIStore = create<UIState>((set) => ({
     set({
       activePanel: normalizeActivityPanel(panel),
       sidebarVisible: true,
-      sessionActivityFilter: null,
+      leftView: 'project',
     }),
 
   toggleSidebar: () => set((state) => ({ sidebarVisible: !state.sidebarVisible })),
@@ -464,24 +492,43 @@ export const useUIStore = create<UIState>((set) => ({
   setAgentContentMode: (agentContentMode) => set({ agentContentMode, agentDrawerOpen: false }),
   setAgentDrawerOpen: (agentDrawerOpen) => set({ agentDrawerOpen }),
   showAgentSessions: (filter = null) =>
-    set({
-      activePanel: 'sessions',
-      sidebarVisible: true,
-      agentContentMode: 'chat',
+    set((state) => ({
+      ...(state.agentPanelMode === 'center'
+        ? {}
+        : {
+            agentPanelMode: 'right' as const,
+            agentPanelLastVisibleMode: 'right' as const,
+            agentPanelVisible: true,
+            agentPanelModeSource: 'user' as const,
+          }),
+      agentContentMode: 'list',
       agentDrawerOpen: false,
       sessionActivityFilter: filter,
-    }),
-  hideAgentSessions: () => set({ agentContentMode: 'chat', agentDrawerOpen: false }),
+    })),
+  toggleAgentSessions: () => {
+    const state = useUIStore.getState()
+    if (state.agentPanelMode !== 'hidden' && state.agentContentMode === 'list')
+      state.hideAgentSessions()
+    else state.showAgentSessions()
+  },
+  hideAgentSessions: () =>
+    set({ agentContentMode: 'chat', agentDrawerOpen: false, sessionActivityFilter: null }),
   setSessionActivityFilter: (sessionActivityFilter) => set({ sessionActivityFilter }),
+  setAgentArchivedOnly: (agentArchivedOnly) => set({ agentArchivedOnly }),
   showAgentChat: () =>
-    set({
-      agentPanelMode: 'right',
-      agentPanelLastVisibleMode: 'right',
-      agentPanelVisible: true,
-      agentPanelModeSource: 'user',
+    set((state) => ({
+      ...(state.agentPanelMode === 'center'
+        ? {}
+        : {
+            agentPanelMode: 'right' as const,
+            agentPanelLastVisibleMode: 'right' as const,
+            agentPanelVisible: true,
+            agentPanelModeSource: 'user' as const,
+          }),
       agentContentMode: 'chat',
       agentDrawerOpen: false,
-    }),
+      sessionActivityFilter: null,
+    })),
   setPinnedTools: (tools) =>
     set({ pinnedTools: [...new Set(tools.filter((id) => PINNABLE_TOOLS.has(id)))] }),
   setToolsExpanded: (toolsExpanded) => set({ toolsExpanded }),
@@ -492,7 +539,12 @@ export const useUIStore = create<UIState>((set) => ({
       return { hiddenWorkModes: hidden ? [...rest, panel] : rest }
     }),
   hydrateFromWorkspaceState: (value) => {
-    set({ ...normalizeWorkspaceLayout(value), agentDrawerOpen: false })
+    set({
+      ...normalizeWorkspaceLayout(value),
+      agentDrawerOpen: false,
+      leftView: 'project',
+      sessionActivityFilter: null,
+    })
   },
 }))
 

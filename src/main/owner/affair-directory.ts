@@ -355,6 +355,11 @@ export class AffairDirectoryService {
         throw Error('主负责 Owner 只能通过认领或改派修改')
       // Pausing belongs to the user; a stale writer must not lift or set it.
       if (old) record.paused = old.record.paused ?? null
+      // The home is chosen once by the user (ADR 0042); a save never moves it.
+      if (old) {
+        if (old.record.workspaceHome) record.workspaceHome = old.record.workspaceHome
+        else delete record.workspaceHome
+      }
       return this.stage(path, { record, revision, action: 'update' })
     })
   }

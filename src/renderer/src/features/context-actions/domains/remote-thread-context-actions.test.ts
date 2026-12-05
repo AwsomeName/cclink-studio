@@ -140,7 +140,12 @@ describe('remote thread context actions', () => {
       selectSession: vi.fn(),
       loadMessages: vi.fn().mockResolvedValue(undefined),
     })
-    useUIStore.setState({ agentContentMode: 'list', agentPanelWidth: 700, agentListWidth: 220 })
+    useUIStore.setState({
+      agentPanelMode: 'right',
+      agentContentMode: 'list',
+      agentPanelWidth: 700,
+      agentListWidth: 220,
+    })
     const command = createRemoteThreadContextCommands().find(
       (candidate) => candidate.id === 'remoteAgent.openConversation',
     )!

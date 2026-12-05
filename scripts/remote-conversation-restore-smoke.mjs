@@ -154,10 +154,9 @@ async function verifyHistory(label) {
   await page.evaluate(() => {
     const ui = window.historySmoke.useUIStore.getState()
     ui.setAgentPanelMode('right', 'user')
-    // 会话列表只在左侧（2026-12-04）。
-    ui.showAgentSessions()
+    ui.setAgentContentMode('list')
   })
-  const list = page.locator('.sidebar-sessions')
+  const list = page.locator('.agent-navigation-list')
   await list.locator('[data-conversation-id="history-0"]').waitFor({ state: 'visible' })
   assert.equal(await list.locator('[data-conversation-id]').count(), 3)
   await list.getByRole('button', { name: '查看已归档会话', exact: true }).click()
@@ -201,12 +200,12 @@ try {
   })
   await page.evaluate((ref) => {
     const { useWorkspaceStore, useUIStore } = window.historySmoke
-    useUIStore.getState().showAgentSessions()
+    useUIStore.getState().setAgentContentMode('list')
     useWorkspaceStore
       .getState()
       .commitActiveWorkspace({ ...ref, workspaceId: 'unreadable-history' })
   }, ref)
-  await page.locator('.sidebar-sessions').getByRole('alert').waitFor({ state: 'visible' })
+  await page.locator('.agent-navigation-list').getByRole('alert').waitFor({ state: 'visible' })
   assert.equal(await page.getByText('当前远程项目暂无会话', { exact: true }).count(), 0)
   console.log(
     JSON.stringify(

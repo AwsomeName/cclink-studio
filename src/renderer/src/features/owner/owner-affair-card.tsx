@@ -7,6 +7,7 @@ import { groupOf, rowMeta, waitsForMe } from './owner-status'
 import { affairTitle } from './owner-workbench'
 import { affairAsk, openAffair, openReport, QuickActions } from './owner-quick-actions'
 import { affairScope } from './owner-tree'
+import { homeLabel, homeOf } from './affair-home'
 import { PAUSED_BY_USER, resumeAffair } from './owner-affair-actions'
 
 // One card per affair on an employee's board (docs/design/owner-im-2026-12-04 §5): its state,
@@ -70,6 +71,11 @@ export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
           <QuickActions actions={[{ label: '恢复', run: () => resumeAffair(a) }]} />
         </div>
       )}
+      {/* The board is by person, so each card says where the affair shows up (ADR 0042). */}
+      <div className="own-card-affair-row" data-affair-home>
+        <small>归属</small>
+        <span className="own-chip">{homeLabel(homeOf(a))}</span>
+      </div>
       <div className="own-card-affair-row">
         <small>涉及</small>
         {scope.length ? (

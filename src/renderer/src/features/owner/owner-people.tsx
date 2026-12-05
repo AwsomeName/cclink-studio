@@ -15,6 +15,8 @@ import { groupOf, waitsForMe } from './owner-status'
 import { AffairCard } from './owner-affair-card'
 import { newAffairFor, openOwnerBoard } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { ownerDeskConversation } from '@shared/owner/profile'
 import type { Affair } from './affair'
 import {
   PAUSED_BY_USER,
@@ -195,6 +197,101 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
 
 type BoardTab = 'audit' | 'memory' | 'description'
 
+/** Name, avatar and duty of an existing Bot; 新建 gives generated ones (bot-create.ts). */
+function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
+  const update = useOwnerProfiles((s) => s.update)
+  const [name, setName] = useState(p.name)
+  const [glyph, setGlyph] = useState(p.avatar.glyph)
+  const [color, setColor] = useState(p.avatar.color)
+  const [duty, setDuty] = useState(p.duty)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const shownGlyph = glyph.trim() || name.trim().slice(0, 1) || '◉'
+  async function save() {
+    if (!name.trim() || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await update(p.id, {
+        name: name.trim(),
+        avatar: { glyph: shownGlyph, color },
+        roleRef: p.roleRef,
+        duty: duty.trim(),
+        level: p.level,
+      })
+      // The main chat is titled after the Bot; follow the new name.
+      const desk = ownerDeskConversation(p.id)
+      if (useAgentStore.getState().conversations[desk])
+        useAgentStore.getState().renameConversation(desk, name.trim() + ' · 主聊天')
+      done()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <section className="own-people-form own-profile-edit" aria-label="改名字和头像">
+      <label>
+        名字
+        <input
+          autoFocus
+          aria-label="Bot 名字"
+          value={name}
+          maxLength={40}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void save()
+            if (e.key === 'Escape') done()
+          }}
+        />
+      </label>
+      <div className="own-people-row">
+        <span>头像</span>
+        <OwnerAvatar p={{ avatar: { glyph: shownGlyph, color } }} size={28} />
+        <input
+          aria-label="头像文字"
+          className="own-people-glyph"
+          value={glyph}
+          maxLength={2}
+          onChange={(e) => setGlyph(e.target.value)}
+        />
+        {OWNER_COLORS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            aria-label={'颜色 ' + c}
+            aria-pressed={color === c}
+            className={'own-avatar own-avatar-' + c + (color === c ? ' chosen' : '')}
+            onClick={() => setColor(c)}
+          />
+        ))}
+      </div>
+      <label>
+        一句话职责
+        <input
+          aria-label="一句话职责"
+          value={duty}
+          maxLength={300}
+          onChange={(e) => setDuty(e.target.value)}
+          placeholder="例如：调研开源芯片，交付带出处的简报"
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <div className="own-people-actions">
+        <button
+          className="own-primary"
+          disabled={!name.trim() || saving}
+          onClick={() => void save()}
+        >
+          {saving ? '正在保存…' : '保存'}
+        </button>
+        <button onClick={done}>取消</button>
+      </div>
+    </section>
+  )
+}
+
 /** Pauses every unfinished affair the employee holds; new ones handed over still start. */
 async function pauseEmployee(ownerId: string) {
   for (const a of useOwners.getState().items)
@@ -227,6 +324,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const [description, setDescription] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
   useEffect(() => {
     if (tab !== 'description' || !p) return
     void window.cclinkStudio.ownerProfiles
@@ -312,6 +410,13 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             )}
             <button
               className="own-quiet"
+              aria-expanded={editing}
+              onClick={() => setEditing(!editing)}
+            >
+              改名字和头像
+            </button>
+            <button
+              className="own-quiet"
               disabled={busy}
               onClick={() =>
                 run(() => (p.status === 'active' ? disableOwner(p.id) : setStatus(p.id, 'active')))
@@ -321,6 +426,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             </button>
           </div>
         </header>
+        {editing && <ProfileEditor key={p.id} p={p} done={() => setEditing(false)} />}
         {error && <p role="alert">{error}</p>}
         {!!pendingRules.length && (
           <section className="own-habits" aria-label="他记得的习惯（需你确认）">

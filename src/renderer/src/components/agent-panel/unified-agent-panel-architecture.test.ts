@@ -24,11 +24,13 @@ describe('unified Agent Panel production boundary', () => {
     const workspaceSource = read('./agent-workspace.tsx')
 
     expect(appSource).not.toContain('RemoteAgentPanel')
-    expect(appSource.match(/<AgentPanel\b/gu)).toHaveLength(1)
-    expect(appSource).toContain('<AgentPanel variant="center"')
-    expect(appSource.match(/<AgentWorkspace\b/gu)).toHaveLength(1)
+    // Both positions go through AgentWorkspace, which shows the chat or, in the same place, the
+    // conversation list (ADR 0042); it renders the single AgentPanel entry.
+    expect(appSource.match(/<AgentPanel\b/gu)).toBeNull()
+    expect(appSource).toContain('<AgentWorkspace variant="center"')
+    expect(appSource.match(/<AgentWorkspace\b/gu)).toHaveLength(2)
     expect(workspaceSource.match(/<AgentPanel\b/gu)).toHaveLength(1)
-    expect(workspaceSource).toContain('<AgentPanel variant="side"')
+    expect(workspaceSource).toContain('<AgentPanel variant={variant}')
     expect(workspaceSource).not.toContain('RemoteAgentPanel')
     expect(workspaceSource).not.toContain('<textarea')
     expect(workspaceSource).not.toMatch(

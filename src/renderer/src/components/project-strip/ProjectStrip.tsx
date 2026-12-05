@@ -5,6 +5,7 @@ import {
   useCommandStore,
   useFsStore,
   useOpenProjectsStore,
+  useUIStore,
   useWorkspaceStore,
 } from '../../stores'
 import { workspaceStripGroup } from '../../stores/open-projects-store'
@@ -198,6 +199,8 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   }, [historyOpen])
 
   const activateProject = async (path: string): Promise<boolean> => {
+    // 点任意项目标签（包括已亮的）都回到项目导航（ADR 0042）。
+    useUIStore.getState().showProjectNav()
     if (activePath === path) return true
     try {
       await openWorkspaceRef(localWorkspaceRef(path))
@@ -211,6 +214,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const activateRemoteProject = async (
     ref: (typeof openRemoteWorkspaceRefs)[number],
   ): Promise<boolean> => {
+    useUIStore.getState().showProjectNav()
     try {
       await openWorkspaceRef(ref)
       return true
@@ -345,7 +349,10 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                   else projectRefs.current.delete(path)
                 }}
                 {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
-                onClick={() => void open().catch((error) => showToast(String(error), 'error'))}
+                onClick={() => {
+                  useUIStore.getState().showProjectNav()
+                  void open().catch((error) => showToast(String(error), 'error'))
+                }}
               >
                 <Icon size={14} />
                 <span className="sr-only">{label}</span>

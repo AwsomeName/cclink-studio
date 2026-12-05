@@ -3,7 +3,6 @@ import {
   useTabStore,
   useFsStore,
   useBrowserStore,
-  useAgentStore,
   useCommandStore,
   useWorkspaceStore,
   useCclinkStore,
@@ -22,11 +21,6 @@ import {
   workspaceRefKey,
   workspaceRefLabel,
 } from '../../../../shared/workspace-ref'
-import {
-  conversationsByActivity,
-  getWorkspaceConversationGroups,
-  LocalSessionsList,
-} from '../../features/agent-conversations/local-session-sidebar'
 import {
   IconFitWidth,
   IconBookmark,
@@ -64,8 +58,6 @@ import { ScheduledTasksSidebar } from '../../features/scheduled-tasks/ScheduledT
 import { ShortWorkSidebar } from '../../features/work-task/ShortWorkSidebar'
 import { LongtermSidebar } from '../../features/work-task/Longterm'
 import { OwnerTreeSection } from '../../features/owner/owner-tree'
-import { OwnerContactsSection } from '../../features/owner/owner-contacts'
-import { isOwnerConversationId } from '@shared/owner/profile'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
 import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
@@ -75,7 +67,6 @@ import { useToastStore } from '../common/Toast'
 import { openDefaultBrowserTab } from '../../features/web-resources/open-default-browser-tab'
 import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
 import { RemoteFileTree } from '../../features/cclink-remote/RemoteFileTree'
-import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
 import { PromotionalVideoSidebar } from '../../features/media-production/PromotionalVideoSidebar'
 import { DiaryFileShortcuts } from '../../features/workspace-open/DiaryFileShortcuts'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
@@ -120,8 +111,6 @@ function getSidebarTitle(
       return '网页事务'
     case 'article-publishing':
       return '文章发布'
-    case 'sessions':
-      return '通讯录'
     case 'handoffs':
       return '交办'
     case 'agent-roles':
@@ -141,6 +130,8 @@ function getSidebarTitle(
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':
       return 'CCLink 远程'
+    default:
+      return ''
   }
 }
 
@@ -150,7 +141,6 @@ export function Sidebar(): React.ReactElement {
   const workspacePath = useFsStore((s) => s.workspacePath)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const openTab = useTabStore((s) => s.openTab)
-  const executeCommand = useCommandStore((s) => s.executeCommand)
   const showToast = useToastStore((s) => s.show)
   const cclinkRealtimeState = useCclinkStore((s) => s.realtime.state)
   const sidebarTitle = getSidebarTitle(activePanel, activeWorkspaceRef, workspacePath)
@@ -192,18 +182,6 @@ export function Sidebar(): React.ReactElement {
     openTab(draft)
     void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
   }, [activeWorkspaceRef, openTab, remoteTerminalAvailable, showToast])
-
-  const openNewConversation = useCallback(async (): Promise<void> => {
-    const result = await executeCommand('agent.newConversation', {
-      source: 'toolbar',
-      target: {
-        kind: 'layout',
-        workspaceKey: workspaceRefKey(activeWorkspaceRef),
-        area: 'agent',
-      },
-    })
-    if (!result.ok) showToast(result.message ?? '新建会话失败', 'error')
-  }, [activeWorkspaceRef, executeCommand, showToast])
 
   const openNewScheduledTask = useCallback((): void => {
     if (!workspacePath || activeWorkspaceRef.kind !== 'local') return
@@ -284,7 +262,7 @@ export function Sidebar(): React.ReactElement {
         showContextMenu(buildKeyboardContextMenuInput(sidebarTarget, event.currentTarget))
       }}
     >
-      {activePanel !== 'projects' && activePanel !== 'files' && activePanel !== 'sessions' && (
+      {activePanel !== 'projects' && activePanel !== 'files' && (
         <div className="sidebar-header">
           <span className="sidebar-header-title" title={workspacePath ?? sidebarTitle}>
             {sidebarTitle}
@@ -332,21 +310,6 @@ export function Sidebar(): React.ReactElement {
         </div>
       )}
 
-      {activePanel === 'sessions' && (
-        <div className="sidebar-header">
-          <span className="sidebar-header-title">{sidebarTitle}</span>
-          <button
-            className="sidebar-header-action"
-            type="button"
-            onClick={() => void openNewConversation()}
-            title="随手问：新建一段临时对话"
-            aria-label="新建临时对话"
-          >
-            <IconPlus size={14} />
-          </button>
-        </div>
-      )}
-
       <div className="sidebar-content">
         <ProjectSidebarContent activePanel={activePanel} />
       </div>
@@ -366,16 +329,6 @@ function ProjectSidebarContent({
   const picking = useFsStore((s) => s.picking)
   const switchingPath = useFsStore((s) => s.switchingPath)
   const tabs = useTabStore((s) => s.tabs)
-  const closeTab = useTabStore((s) => s.closeTab)
-  const conversationOrder = useAgentStore((s) => s.conversationOrder)
-  const conversations = useAgentStore((s) => s.conversations)
-  const activeConversationId = useAgentStore((s) => s.activeConversationId)
-  const switchConversation = useAgentStore((s) => s.switchConversation)
-  const archiveConversation = useAgentStore((s) => s.archiveConversation)
-  const restoreArchivedConversation = useAgentStore((s) => s.restoreArchivedConversation)
-  const deleteConversation = useAgentStore((s) => s.deleteConversation)
-  const renameConversation = useAgentStore((s) => s.renameConversation)
-  const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const executeCommand = useCommandStore((s) => s.executeCommand)
   const showToast = useToastStore((s) => s.show)
@@ -394,11 +347,6 @@ function ProjectSidebarContent({
   const projectTabs = tabs.filter(
     (tab) =>
       (tab.type !== 'settings' || tab.settingsSection === 'workspace') && tab.type !== 'agent-role',
-  )
-  const sessionGroups = getWorkspaceConversationGroups(
-    conversationOrder,
-    conversations,
-    activeWorkspaceRef,
   )
   return (
     <>
@@ -450,28 +398,6 @@ function ProjectSidebarContent({
         <ArticlePublishingSidebar workspaceRef={activeWorkspaceRef} />
       )}
 
-      {activePanel === 'sessions' && <OwnerContactsSection />}
-      {activePanel === 'sessions' && (
-        <nav className="sidebar-sessions" aria-label="临时对话">
-          <div className="own-contacts-temp-head">临时对话</div>
-          <SessionsSidebarView
-            workspaceRef={activeWorkspaceRef}
-            sessionGroups={{
-              current: sessionGroups.current.filter((c) => !isOwnerConversationId(c.id)),
-              closed: sessionGroups.closed.filter((c) => !isOwnerConversationId(c.id)),
-            }}
-            activeConversationId={activeConversationId}
-            switchConversation={switchConversation}
-            archiveConversation={archiveConversation}
-            restoreArchivedConversation={restoreArchivedConversation}
-            deleteConversation={deleteConversation}
-            renameConversation={renameConversation}
-            tabs={tabs}
-            closeTab={closeTab}
-            revealConversation={() => setAgentPanelMode('right', 'user')}
-          />
-        </nav>
-      )}
       {activePanel === 'handoffs' && <OwnerTreeSection />}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>
@@ -1221,90 +1147,6 @@ function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): 
         )}
       </div>
     </>
-  )
-}
-
-function SessionsSidebarView({
-  workspaceRef,
-  sessionGroups,
-  activeConversationId,
-  switchConversation,
-  archiveConversation,
-  restoreArchivedConversation,
-  deleteConversation,
-  renameConversation,
-  tabs,
-  closeTab,
-  revealConversation,
-}: {
-  workspaceRef: WorkspaceRef
-  sessionGroups: ReturnType<typeof getWorkspaceConversationGroups>
-  activeConversationId: string
-  switchConversation: (id: string) => void
-  archiveConversation: ReturnType<typeof useAgentStore.getState>['archiveConversation']
-  restoreArchivedConversation: ReturnType<
-    typeof useAgentStore.getState
-  >['restoreArchivedConversation']
-  deleteConversation: ReturnType<typeof useAgentStore.getState>['deleteConversation']
-  renameConversation: ReturnType<typeof useAgentStore.getState>['renameConversation']
-  tabs: ReturnType<typeof useTabStore.getState>['tabs']
-  closeTab: ReturnType<typeof useTabStore.getState>['closeTab']
-  revealConversation: () => void
-}): React.ReactElement {
-  // 会话列表只在左侧（2026-12-04）。右侧“其他会话动态”摘要点进来时，只看那一类会话。
-  const activityFilter = useUIStore((s) => s.sessionActivityFilter)
-  const pending = useAgentStore((s) => s.pendingConfirmations)
-  if (workspaceRef.kind === 'remote') {
-    return <RemoteSessionsSidebar workspaceRef={workspaceRef} />
-  }
-  if (activityFilter) {
-    const matching = conversationsByActivity(sessionGroups.current, activeConversationId, pending)[
-      activityFilter
-    ]
-    return (
-      <>
-        <div className="session-filter-heading" role="group" aria-label="会话筛选">
-          <span>
-            {activityFilter} · {matching.length}
-          </span>
-          <button
-            type="button"
-            onClick={() => useUIStore.getState().setSessionActivityFilter(null)}
-          >
-            查看全部
-          </button>
-        </div>
-        <LocalSessionsList
-          workspaceRef={workspaceRef}
-          sessionGroups={{ current: matching, closed: [] }}
-          activityFilter={activityFilter}
-          activeConversationId={activeConversationId}
-          switchConversation={switchConversation}
-          archiveConversation={archiveConversation}
-          restoreArchivedConversation={restoreArchivedConversation}
-          deleteConversation={deleteConversation}
-          renameConversation={renameConversation}
-          tabs={tabs}
-          closeTab={closeTab}
-          revealConversation={revealConversation}
-        />
-      </>
-    )
-  }
-  return (
-    <LocalSessionsList
-      workspaceRef={workspaceRef}
-      sessionGroups={sessionGroups}
-      activeConversationId={activeConversationId}
-      switchConversation={switchConversation}
-      archiveConversation={archiveConversation}
-      restoreArchivedConversation={restoreArchivedConversation}
-      deleteConversation={deleteConversation}
-      renameConversation={renameConversation}
-      tabs={tabs}
-      closeTab={closeTab}
-      revealConversation={revealConversation}
-    />
   )
 }
 

@@ -843,35 +843,37 @@ input:focus {
   color: var(--text-primary);
 }
 
-.app-topbar-owner {
+.app-topbar-bot {
   height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 14px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
   font-size: 12.5px;
   white-space: nowrap;
   cursor: pointer;
+  flex: none;
   -webkit-app-region: no-drag;
 }
 
-.app-topbar-owner:hover,
-.app-topbar-owner[aria-expanded='true'] {
+.app-topbar-bot:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.app-topbar-owner.waiting {
-  background: color-mix(in srgb, var(--warning-color, #e2a03f) 16%, transparent);
-  color: color-mix(in srgb, var(--warning-color, #e2a03f) 70%, var(--text-primary));
+.app-topbar-bot.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text-primary);
 }
 
-.app-topbar-owner-badge {
+.app-topbar-bot-red {
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
@@ -879,11 +881,42 @@ input:focus {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  background: var(--warning-color, #e2a03f);
-  color: #1e1e1e;
-  font-size: 11px;
+  background: var(--error-color, #f14c4c);
+  color: #fff;
+  font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.app-topbar-bot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.app-topbar-bot-dot.red {
+  background: var(--error-color, #f14c4c);
+}
+
+@media (max-width: 980px) {
+  .app-topbar-bot-label {
+    display: none;
+  }
+}
+
+.app-topbar-conversation-list {
+  position: relative;
+}
+
+.app-topbar-list-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning-color, #e2a03f);
 }
 
 .app-topbar-open-project:disabled {

@@ -6,12 +6,12 @@ import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettin
 import { ActivityBar } from './components/activity-bar/ActivityBar'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { Workbench } from './components/workbench/Workbench'
-import { AgentPanel } from './components/agent-panel/AgentPanel'
 import { AgentWorkspace } from './components/agent-panel/agent-workspace'
 import { StatusBar } from './components/status-bar/StatusBar'
 import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHandle'
 import { useToastStore } from './components/common/Toast'
 import {
+  IconList,
   IconNewConversation,
   IconPlus,
   IconSettings,
@@ -47,10 +47,11 @@ import { useBrowserViewLifecycle } from './components/workbench/use-browser-view
 import { useBrowserOpenRequests } from './bootstrap/use-browser-open-requests'
 import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-resource-launch-requests'
 import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onboarding'
-import { OwnerBackground, OwnerEntry } from './features/owner/owner-panel'
+import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-agent-surface'
 import './features/owner/owner-desk-surface'
-import { EmployeeRedBadge } from './features/owner/owner-contacts'
+import { BotListPanel, BotTopbarButton } from './features/owner/owner-contacts'
+import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -95,6 +96,8 @@ function MainLayout(): React.ReactElement {
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = activePanel === 'workspace-home' || activePanel === 'company-workspace'
+  // 顶栏「Bot」只换左栏（ADR 0042）：显示 Bot 列表时，项目导航和项目设置暂时让位。
+  const botListShown = useUIStore((s) => s.leftView === 'bots')
   const inlineDiaryFiles = activePanel === 'files' && diaryWorkspaceType === 'diary'
   useEffect(() => {
     if (workspaceReady) return startMarkdownAutosave()
@@ -130,6 +133,8 @@ function MainLayout(): React.ReactElement {
   const agentInCenter = agentPanelMode === 'center'
   const agentInRight = agentPanelMode === 'right'
   const agentPanelVisible = agentPanelMode !== 'hidden'
+  const listVisible = agentPanelVisible && agentContentMode === 'list'
+  const otherConversationsWaiting = useOtherConversationsWaiting()
   function revealChatLayout(): void {
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
@@ -296,6 +301,7 @@ function MainLayout(): React.ReactElement {
           >
             <IconPanelLeft size={15} />
           </button>
+          <BotTopbarButton />
         </div>
         <ProjectStrip
           openButton={
@@ -355,8 +361,22 @@ function MainLayout(): React.ReactElement {
           >
             <IconSettings size={16} />
           </button>
-          <OwnerEntry />
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
+            <button
+              type="button"
+              className="app-topbar-icon app-topbar-conversation-list"
+              aria-pressed={listVisible}
+              title={listVisible ? '返回会话' : '会话列表'}
+              onClick={() => {
+                revealChatLayout()
+                useUIStore.getState().toggleAgentSessions()
+              }}
+            >
+              <IconList size={16} />
+              {!agentPanelVisible && otherConversationsWaiting && (
+                <span className="app-topbar-list-dot" aria-label="有会话在等确认或在运行" />
+              )}
+            </button>
             <button
               type="button"
               className="app-topbar-icon"
@@ -426,7 +446,9 @@ function MainLayout(): React.ReactElement {
           <ErrorBoundary
             fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
           >
-            {showNavigation ? (
+            {botListShown ? (
+              <BotListPanel />
+            ) : showNavigation ? (
               <ActivityBar />
             ) : inlineDiaryFiles ? (
               // My Space: while 文件 is open the navigation folds away so the tree gets the
@@ -452,12 +474,11 @@ function MainLayout(): React.ReactElement {
                   onClick={() => useUIStore.getState().showPanel('workspace-home')}
                 >
                   ‹　项目导航
-                  <EmployeeRedBadge />
                 </button>
                 <Sidebar />
               </>
             )}
-            {activeWorkspaceRef.kind === 'local' && (
+            {activeWorkspaceRef.kind === 'local' && !botListShown && (
               <footer className="project-sidebar-footer">
                 <button
                   type="button"
@@ -491,7 +512,7 @@ function MainLayout(): React.ReactElement {
                 <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
               )}
             >
-              <AgentPanel variant="center" />
+              <AgentWorkspace variant="center" />
             </ErrorBoundary>
           </div>
         ) : (

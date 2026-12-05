@@ -1,12 +1,6 @@
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useAgentStore } from '../../stores/agent-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
-import {
-  openPersonalSpace,
-  refreshFixedSpaces,
-  useFixedSpacesStore,
-} from '../workspace-open/fixed-spaces-store'
 import { useOwners } from './owner-store'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
@@ -34,26 +28,6 @@ export function parseOwnerConversation(
 ): { affairId: string; mode: OwnerSessionMode } | null {
   const match = id ? OWNER_CONVERSATION.exec(id) : null
   return match ? { affairId: match[1], mode: match[2] } : null
-}
-
-function isPersonalSpaceActive(): boolean {
-  const personal = useFixedSpacesStore.getState().spaces?.personal?.workspacePath
-  const active = useWorkspaceStore.getState().activeWorkspaceRef
-  return !!personal && active.kind === 'local' && active.path === personal
-}
-
-/** Shows Owner's affair tree: switches to My Space first when another space is open. */
-export async function openOwner(): Promise<void> {
-  if (!useFixedSpacesStore.getState().spaces) await refreshFixedSpaces().catch(() => undefined)
-  if (!isPersonalSpaceActive()) {
-    await openPersonalSpace()
-    // My Space may still need its first-use setup; its wizard is showing then.
-    if (!isPersonalSpaceActive()) return
-  }
-  // Owners and their affairs live in the left "会话与 Owner" tree (2026-12-04).
-  useUIStore.getState().showPanel('sessions')
-  if (!useTabStore.getState().tabs.some((tab) => tab.type === 'owner'))
-    openOwnerHome(useOwners.getState().items.length ? 'list' : 'new')
 }
 
 export function openOwnerHome(view: OwnerHomeView): void {

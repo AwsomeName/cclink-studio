@@ -69,29 +69,16 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       localStorage.setItem('cclink-studio-agent-composer-height-side', '420'),
     )
     await ui('chat', 350)
-    // 会话列表只在左侧（2026-12-04）：顶栏没有“会话列表”按钮，右栏始终是聊天。
-    assert(
-      (await page
+    const swap = async (to) => {
+      await page
         .locator('.app-topbar-agent-actions')
-        .getByRole('button', { name: '会话列表', exact: true })
-        .count()) === 0,
-      'Right panel still offers a conversation list button',
-    )
-    const leftList = page.locator('.sidebar-sessions')
-    const openLeftList = async () => {
-      if (
-        !(await leftList
-          .locator('.sidebar-section')
-          .isVisible()
-          .catch(() => false))
-      )
-        await page.locator('button.activity-bar-icon[aria-label="会话"]').click()
-      await leftList.locator('.sidebar-section').waitFor()
-      await presentation('chat')
+        .getByRole('button', { name: to === 'list' ? '会话列表' : '返回会话', exact: true })
+        .click()
+      await presentation(to)
     }
-    const pickLeft = async (title) =>
-      leftList.locator(`.session-sidebar-row[title="${title}"]`).click()
-    await openLeftList()
+    await swap('list')
+    await waitWidth(350)
+    await swap('chat')
     await waitWidth(350)
     const input = page.locator('.agent-workspace .agent-input')
     await input.fill('')
@@ -115,13 +102,13 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     await messages.hover()
     await page.mouse.wheel(0, -20000)
     await wait(() => document.querySelector('.agent-workspace .agent-messages').scrollTop < 30)
-    await openLeftList()
+    await swap('list')
     assert(
-      !(await page.locator('.agent-workspace-chat').evaluate((el) => el.inert)),
-      'Right chat became inert while the left list is open',
+      await page.locator('.agent-workspace-chat').evaluate((el) => el.inert),
+      'Hidden chat is not inert',
     )
     await page.screenshot({ path: join(evidenceDir, 'agent-list.png') })
-    await pickLeft('导航测试 A')
+    await page.locator('.agent-navigation-list .session-sidebar-row[title="导航测试 A"]').click()
     await presentation('chat')
     await waitWidth(350)
     assert(
@@ -133,8 +120,8 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       'Reading position lost after list-only',
     )
 
-    await openLeftList()
-    await pickLeft('导航测试 B')
+    await swap('list')
+    await page.locator('.agent-navigation-list .session-sidebar-row[title="导航测试 B"]').click()
     await selected(ids.second)
     await input.fill('B 的独立草稿')
     // A keeps receiving production IPC events while another conversation is selected.
@@ -174,8 +161,8 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
           .rawText.includes('后台继续输出'),
       ids.first,
     )
-    await openLeftList()
-    await pickLeft('导航测试 A')
+    await swap('list')
+    await page.locator('.agent-navigation-list .session-sidebar-row[title="导航测试 A"]').click()
     await selected(ids.first)
     assert(
       (await input.inputValue()) === '导航草稿：切换和收放后保留',
@@ -196,7 +183,8 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     )
 
     await resizeWindow(900)
-    await openLeftList()
+    await swap('list')
+    await swap('chat')
     await resizeWindow(1440)
     await page.locator('.app-topbar-right button').click()
     await page.locator('.agent-workspace').waitFor({ state: 'detached' })
@@ -236,11 +224,9 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       )
     await ui('chat', 524.75)
     const previousWidth = await width()
-    await openLeftList()
-    assert(
-      Math.abs(previousWidth - (await width())) < 1,
-      'Opening the list changed fractional width',
-    )
+    await swap('list')
+    await swap('chat')
+    assert(Math.abs(previousWidth - (await width())) < 1, 'Page switch changed fractional width')
     await ui('chat', 656)
     await input.fill('')
     await messages.hover()

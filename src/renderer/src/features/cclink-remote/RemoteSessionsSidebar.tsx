@@ -9,8 +9,11 @@ import './remote-sessions-sidebar.css'
 
 export function RemoteSessionsSidebar({
   workspaceRef,
+  onOpened,
 }: {
   workspaceRef: RemoteWorkspaceRef
+  /** Called after a conversation opened, so a list shown in place can return to the chat. */
+  onOpened?: () => void
 }): React.ReactElement {
   const sessions = useCclinkStore((state) => state.sessions)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
@@ -84,6 +87,7 @@ export function RemoteSessionsSidebar({
             session={session}
             workspaceRef={workspaceRef}
             active={session.id === selectedSessionId}
+            onOpened={onOpened}
           />
         ))
       )}
@@ -95,9 +99,11 @@ function RemoteSessionRow({
   session,
   workspaceRef,
   active,
+  onOpened,
 }: {
   session: CclinkRemoteSession
   workspaceRef: RemoteWorkspaceRef
+  onOpened?: () => void
   active: boolean
 }): React.ReactElement {
   const [pending, setPending] = useState<'open' | 'stop' | 'delete' | 'archive' | null>(null)
@@ -121,6 +127,7 @@ function RemoteSessionRow({
           },
         })
       if (!result.ok) useToastStore.getState().show(result.message || '打开会话失败', 'error')
+      else onOpened?.()
     } finally {
       setPending(null)
     }

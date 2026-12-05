@@ -24,7 +24,6 @@ describe('shell context commands', () => {
   it.each([
     'company-workspace',
     'files',
-    'sessions',
     'browser',
     'terminal',
     'agent-roles',

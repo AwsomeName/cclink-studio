@@ -33,7 +33,6 @@ describe('ActivityBar', () => {
     expect(markup).toContain('aria-label="工具"')
     for (const label of [
       '文件',
-      '通讯录',
       '交办',
       '浏览器',
       'Terminal',
@@ -44,6 +43,8 @@ describe('ActivityBar', () => {
     ])
       expect(markup).toContain(`title="${label}"`)
     expect(markup).toContain('项目首页</button>')
+    // Bots are in the top bar and conversations on the right (ADR 0042).
+    expect(markup).not.toContain('通讯录')
     expect(markup).not.toContain('项目设置')
     // 文章发布、视频创作、硬件生产 are 工作模式 entries now, and only local projects have them.
     for (const label of [

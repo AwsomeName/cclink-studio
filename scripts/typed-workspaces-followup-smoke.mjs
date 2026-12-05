@@ -184,9 +184,10 @@ try {
   const agentPanel = page.locator('.agent-workspace')
   await agentPanel.waitFor()
   const agentWidth = (await agentPanel.boundingBox()).width
-  // 会话列表只在左侧（2026-12-04）：从图标条「会话」打开，右栏宽度不变。
-  await page.locator('button.activity-bar-icon[aria-label="会话"]').click()
-  await page.locator('.sidebar-sessions .sidebar-section').waitFor()
+  await page
+    .locator('.app-topbar-agent-actions')
+    .getByRole('button', { name: '会话列表', exact: true })
+    .click()
   await page.screenshot({ path: join(root, 'editor-conversation-list.png') })
   assert.equal((await agentPanel.boundingBox()).width, agentWidth)
   await page

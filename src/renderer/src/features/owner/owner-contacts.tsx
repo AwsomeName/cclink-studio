@@ -1,19 +1,29 @@
-import { useEffect, useSyncExternalStore } from 'react'
-import { useTabStore } from '../../stores/tab-store'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
+import { useUIStore } from '../../stores/ui-store'
+import { useToastStore } from '../../components/common/Toast'
 import { useOwners } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
-import { groupOf, waitsForMe } from './owner-status'
+import { groupOf, useOwnerPrefs, waitsForMe } from './owner-status'
 import type { Affair } from './affair'
-import { affairTitle, openOwnerBoard, openOwnerDesk, openOwnerHome } from './owner-workbench'
+import {
+  affairTitle,
+  newAffairFor,
+  openOwnerBoard,
+  openOwnerDesk,
+  openOwnerHome,
+} from './owner-workbench'
+import { createBotNow } from './bot-create'
+import { useBotGrayTotal, useBotRedTotal } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { PAUSED_BY_USER } from './owner-affair-actions'
 import './owner.css'
 
-// Contacts (docs/design/owner-im-2026-12-04): the left side lists people only. Things handed to an
-// employee live in the separate 交办 list; chat stays on the right.
+// The Bot list (ADR 0042; docs/design/owner-topbar-nav-2026-12-05): the top bar's「Bot」shows it in
+// the left column. It lists Bots only; affairs live in each project's 交办 and temporary
+// conversations in the conversation list on the right.
 
 /** Red: an affair blocked on the user. Gray: news to read when free (a memory to confirm). */
 export function employeeSignals(
@@ -34,29 +44,27 @@ export function employeeSignals(
   }
 }
 
-/** Total red count for the 通讯录 icon: affairs blocked on the user, across active employees. */
-export function useEmployeeRedTotal(): number {
-  const active = useSyncExternalStore(subscribeWork, activeWork, activeWork)
-  const affairs = useOwners((s) => s.items)
-  const profiles = useOwnerProfiles((s) => s.items)
-  return profiles
-    .filter((p) => p.status === 'active')
-    .reduce((n, p) => n + employeeSignals(p, affairs, active, 0).red, 0)
-}
-
 /**
- * Clicking an employee shows its main chat on the right. The middle follows only when it was
- * already showing an employee board (or nothing): a file you are editing is never replaced.
+ * Clicking a Bot shows its main chat on the right; the left and the middle stay as they are
+ * (docs/design/owner-topbar-nav-2026-12-05). Its board opens from 看板.
  */
 export function selectEmployee(ownerId: string): void {
   openOwnerDesk(ownerId)
-  const tabs = useTabStore.getState()
-  const current = tabs.tabs.find((t) => t.id === tabs.activeTabId)
-  if (!current || (current.type === 'owner' && current.ownerAffair?.ownerId))
-    openOwnerBoard(ownerId)
 }
 
-export function OwnerContactsSection() {
+/** 新建 Bot: created at once with a generated name and avatar, then its main chat opens. */
+async function createAndOpen(setError: (e: string) => void): Promise<void> {
+  try {
+    const p = await createBotNow()
+    selectEmployee(p.id)
+    useToastStore.getState().show('已新建「' + p.name + '」，在它的看板里可以改名字和头像', 'info')
+  } catch (e) {
+    setError(e instanceof Error ? e.message : String(e))
+  }
+}
+
+export function BotListPanel() {
+  const [error, setError] = useState('')
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const affairs = useOwners((s) => s.items)
   const profiles = useOwnerProfiles((s) => s.items)
@@ -75,13 +83,28 @@ export function OwnerContactsSection() {
         x.p.createdAt - y.p.createdAt,
     )
   return (
-    <div className="owner-dialog own-contacts" aria-label="AI 员工">
+    <div className="owner-dialog own-contacts own-bot-list" aria-label="Bot 列表">
+      <div className="own-bot-list-head">
+        <b>Bot</b>
+        <button
+          className="own-link"
+          data-bot-back
+          onClick={() => useUIStore.getState().showProjectNav()}
+        >
+          ‹ 回项目导航
+        </button>
+      </div>
       <div className="own-tree-group-head">
-        <span>AI 员工</span>
-        <button title="新建员工" aria-label="新建员工" onClick={() => openOwnerHome('new-owner')}>
+        <span>我的 Bot</span>
+        <button title="新建 Bot" aria-label="新建 Bot" onClick={() => void createAndOpen(setError)}>
           ＋
         </button>
       </div>
+      {error && (
+        <small className="own-side-note" role="alert">
+          {error}
+        </small>
+      )}
       {profileError && (
         <small className="own-side-note" role="alert">
           {profileError}
@@ -90,8 +113,8 @@ export function OwnerContactsSection() {
       <div className="own-contact-list" role="list">
         {!rows.length && (
           <small className="own-side-note">
-            还没有员工。
-            <button className="own-link" onClick={() => openOwnerHome('new-owner')}>
+            还没有 Bot。
+            <button className="own-link" onClick={() => void createAndOpen(setError)}>
               新建一个
             </button>
           </small>
@@ -152,38 +175,34 @@ export function OwnerContactsSection() {
             </div>
           )
         })}
+        {rows.some(({ p }) => p.status === 'active') && (
+          <button className="own-bot-list-new" onClick={() => newAffairFor(null)}>
+            ＋ 交办一件事
+          </button>
+        )}
+      </div>
+      <div className="own-tree-foot">
+        <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
     </div>
   )
 }
 
-/** Gray total: memories waiting for confirmation, across active employees. */
-export function useEmployeeGrayTotal(): number {
-  const profiles = useOwnerProfiles((s) => s.items)
-  const memory = useOwnerMemory((s) => s.entries)
-  useEffect(() => {
-    for (const p of profiles) if (!memory[p.id]) void useOwnerMemory.getState().load(p.id)
-  }, [profiles, memory])
-  return profiles
-    .filter((p) => p.status === 'active')
-    .reduce((n, p) => n + pendingMemory(memory[p.id]).length, 0)
-}
-
 /**
- * Status bar (docs/design/owner-im-2026-12-04 §4): what is blocked on you and what can wait, so
- * neither is missed while the 通讯录 icon is folded away. Shown only once there are employees.
+ * Status bar (docs/design/owner-topbar-nav-2026-12-05): the same numbers as the top bar's「Bot」,
+ * so nothing blocked on you is missed while the left column is folded away.
  */
 export function EmployeeStatusItem({ open }: { open: () => void }) {
-  const red = useEmployeeRedTotal()
-  const gray = useEmployeeGrayTotal()
+  const red = useBotRedTotal()
+  const gray = useBotGrayTotal()
   const any = useOwnerProfiles((s) => s.items.some((p) => p.status === 'active'))
-  if (!any) return null
+  if (!any && !red) return null
   return (
     <button
       type="button"
       className="status-bar-item status-bar-employees"
       onClick={open}
-      title="打开通讯录"
+      title="打开 Bot 列表"
       data-employee-status={red + ':' + gray}
     >
       <span className={'status-bar-dot' + (red ? ' red' : '')} aria-hidden />
@@ -194,18 +213,50 @@ export function EmployeeStatusItem({ open }: { open: () => void }) {
   )
 }
 
-/** The red count, kept visible where the activity bar folds away (‹ 项目导航). */
-export function EmployeeRedBadge() {
-  const red = useEmployeeRedTotal()
-  if (!red) return null
+/**
+ * The top bar's「Bot」(ADR 0042): it only switches what the left column shows. Red is everything
+ * blocked on you across all projects; a gray dot is news when nothing is blocked.
+ */
+export function BotTopbarButton() {
+  const red = useBotRedTotal()
+  const gray = useBotGrayTotal()
+  const showCount = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount ?? true)
+  const load = useOwnerPrefs((s) => s.load)
+  useEffect(() => {
+    void load()
+  }, [load])
+  const on = useUIStore((s) => s.sidebarVisible && s.leftView === 'bots')
+  const label = 'Bot' + (red ? ' · ' + red + ' 件卡住等你' : gray ? ' · 有空再看' : '')
   return (
-    <span
-      className="activity-bar-badge-urgent own-back-red"
-      role="status"
-      aria-label={red + ' 件事卡住，等你处理'}
-      title={red + ' 件事卡住，等你处理（在通讯录里）'}
+    <button
+      type="button"
+      className={'app-topbar-bot' + (on ? ' active' : '')}
+      aria-pressed={on}
+      aria-label={label}
+      title={on ? '回到项目导航' : '在左栏显示 Bot 列表'}
+      data-bot-button={red + ':' + gray}
+      onClick={() => useUIStore.getState().toggleBotList()}
     >
-      {red > 99 ? '99+' : red}
-    </span>
+      <IconBots />
+      <span className="app-topbar-bot-label">Bot</span>
+      {red > 0 && showCount ? (
+        <span className="app-topbar-bot-red">{red > 99 ? '99+' : red}</span>
+      ) : red > 0 || gray > 0 ? (
+        <span className={'app-topbar-bot-dot' + (red ? ' red' : '')} aria-hidden />
+      ) : null}
+    </button>
+  )
+}
+
+function IconBots(): React.ReactElement {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="6" cy="5.5" r="2.5" stroke="currentColor" strokeWidth="1.3" />
+      <path
+        d="M1.8 13.5c.5-2.6 2.2-3.8 4.2-3.8s3.7 1.2 4.2 3.8M10.8 3.4a2.3 2.3 0 0 1 0 4.4M12.4 9.9c1 .5 1.6 1.6 1.8 3.6"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+    </svg>
   )
 }

@@ -13,7 +13,12 @@ import {
 } from './owner-status'
 import { OwnerSettings } from './owner-settings'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
-import { openOwnerHome } from './owner-workbench'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { defaultHome, homeKey, homeLabel, homeOptions } from './affair-home'
+import { createBotNow } from './bot-create'
+import type { WorkspaceHome } from '@shared/owner/affair'
 
 export type HomeView =
   | { kind: 'list'; filter: GroupKey | 'all' }
@@ -101,12 +106,25 @@ function Compose({
   const owners = activeOwners(useOwnerProfiles((s) => s.items))
   const preselect = useOwnerProfiles((s) => s.preselect)
   const [ownerId, setOwnerId] = useState<string>(preselect ?? '')
+  // 归属 (ADR 0042): the project open in the top bar unless you pick another one.
+  const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const spaces = useFixedSpacesStore((s) => s.spaces)
+  const openPaths = useOpenProjectsStore((s) => s.openProjectPaths)
+  const fallback = defaultHome(active, spaces)
+  const [picked, setPicked] = useState<WorkspaceHome | null>(null)
+  const home = picked ?? fallback.home
+  const homes = homeOptions(spaces, openPaths, home)
   useEffect(() => {
     // Only an affair started from an Owner preselects it; otherwise you choose (ADR 0038).
     if (!preselect) return
     setOwnerId(preselect)
     useOwnerProfiles.getState().setPreselect(null)
   }, [preselect])
+  /** 新建 Bot is one click: a generated name and avatar, then it is the one responsible. */
+  const newBot = () =>
+    void createBotNow()
+      .then((p) => setOwnerId(p.id))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
   async function start() {
     const t = text.trim()
     if (!t || !ownerId || creating.current) return
@@ -131,6 +149,7 @@ function Compose({
             result: null,
             research: freshResearch(),
             ownerId,
+            workspaceHome: home,
           },
           0,
         ),
@@ -165,9 +184,30 @@ function Compose({
           }}
           placeholder="帮我调研开源芯片项目"
         />
+        <div className="own-compose-bar own-compose-home">
+          <label>
+            归属
+            <select
+              aria-label="归属"
+              value={homeKey(home)}
+              onChange={(e) => setPicked(homes.find((h) => homeKey(h) === e.target.value) ?? null)}
+            >
+              {homes.map((h) => (
+                <option key={homeKey(h)} value={homeKey(h)}>
+                  {homeLabel(h)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <small>
+            {picked
+              ? '只决定这件事出现在哪个项目的交办里'
+              : (fallback.reason ?? '派活时所在的项目')}
+          </small>
+        </div>
         <div className="own-compose-bar">
           <small title={location?.path}>
-            保存到　{location ? location.path + ' / ‹事务名›' : '读取中…'}
+            报告保存到　{location ? location.path + ' / ‹事务名›' : '读取中…'}
           </small>
           <button className="own-link" onClick={openSettings}>
             更改
@@ -176,9 +216,7 @@ function Compose({
           <select
             aria-label="主负责 Owner"
             value={ownerId}
-            onChange={(e) =>
-              e.target.value === '__new' ? openOwnerHome('new-owner') : setOwnerId(e.target.value)
-            }
+            onChange={(e) => (e.target.value === '__new' ? newBot() : setOwnerId(e.target.value))}
           >
             <option value="">选择主负责 Owner…</option>
             {owners.map((p) => (
@@ -201,7 +239,7 @@ function Compose({
         {!owners.length && (
           <p className="own-side-note">
             还没有 Owner。每件事务都要有一个主负责 Owner，
-            <button className="own-link" onClick={() => openOwnerHome('new-owner')}>
+            <button className="own-link" onClick={newBot}>
               先新建一个
             </button>
             。

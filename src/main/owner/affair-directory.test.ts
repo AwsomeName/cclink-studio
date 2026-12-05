@@ -365,3 +365,23 @@ it('replaces a confirmed plan only through a confirmed revision and keeps the pa
   expect(redelivered.directory!.reportFile).toBe('交付物/入门卡.md')
   expect(await readFile(report, 'utf8')).toContain('补齐社区评价后的采样')
 })
+it('keeps the home chosen at creation when later saves omit or change it (ADR 0042)', async () => {
+  const { service, affair } = await setup(),
+    store = service()
+  const home = { kind: 'local' as const, path: '/work/site', label: 'site' }
+  const created = await store.save({ ...affair, workspaceHome: home }, 0)
+  expect(created.workspaceHome).toEqual(home)
+  const omitted = await store.save({ ...affair, title: '改名' }, created.directory!.revision)
+  expect(omitted.workspaceHome).toEqual(home)
+  const moved = await store.save(
+    { ...affair, workspaceHome: { kind: 'personal' } },
+    omitted.directory!.revision,
+  )
+  expect(moved.workspaceHome).toEqual(home)
+  const legacy = await store.save({ ...affair, id: randomUUID() }, 0)
+  const stillLegacy = await store.save(
+    { ...affair, id: legacy.id, workspaceHome: home },
+    legacy.directory!.revision,
+  )
+  expect(stillLegacy.workspaceHome).toBeUndefined()
+})

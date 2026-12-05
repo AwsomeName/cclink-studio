@@ -950,13 +950,10 @@ try {
         agentContentMode: 'chat',
         agentListWidth: 240,
       }
-      // 会话列表只在左侧（2026-12-04）：B 恢复的是左侧「会话」侧栏，右栏仍是聊天。
       const navigationB = {
         ...layoutB,
-        activePanel: 'sessions',
-        sidebarVisible: true,
         agentPanelMode: 'right',
-        agentContentMode: 'chat',
+        agentContentMode: 'list',
         agentListWidth: 200,
       }
       try {
@@ -972,12 +969,11 @@ try {
         await measure(browserATabId, urlA, 'restart-a')
         await open(b)
         await assertLayout(b, navigationB)
-        await page.waitForSelector('[data-agent-navigation="chat"]')
-        await page.waitForSelector('.sidebar-sessions .sidebar-section')
+        await page.waitForSelector('[data-agent-navigation="list"]')
         const listOnlyWidth = await until(
           () => page.locator('.agent-side-shell').evaluate((element) => element.clientWidth),
           (width) => Math.abs(width - navigationB.agentPanelWidth) < 2,
-          'B restored the right chat width with the left list open',
+          'B restored list width after layout transition',
         )
         await open(a)
         await assertLayout(a, navigationA)

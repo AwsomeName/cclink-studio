@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import type { AgentConversationState } from '../../stores/agent-store'
+import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, useTabStore, useWorkspaceStore } from '../../stores'
 import { conversationBusyStatus } from './conversation-state'
 import { ConversationTitleEditor } from './conversation-title-editor'
@@ -66,6 +67,34 @@ export function getWorkspaceConversationGroups(
     current: scoped.filter((conversation) => !conversation.archivedAt),
     closed: scoped.filter((conversation) => conversation.archivedAt),
   }
+}
+
+/**
+ * 本项目的临时对话：会话列表只放这些（ADR 0042）。Bot 主聊天和交办的专属对话是全局会话，
+ * 从顶栏「Bot」和项目左栏「交办」进入，不进会话列表。
+ */
+export function projectConversationGroups(
+  conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
+  conversations: ReturnType<typeof useAgentStore.getState>['conversations'],
+  workspaceRef: WorkspaceRef,
+): WorkspaceConversationGroups {
+  const groups = getWorkspaceConversationGroups(conversationOrder, conversations, workspaceRef)
+  return {
+    current: groups.current.filter((c) => !isOwnerConversationId(c.id)),
+    closed: groups.closed.filter((c) => !isOwnerConversationId(c.id)),
+  }
+}
+
+/** 右栏收起时，「会话列表」按钮上的小圆点：本项目别的对话在等确认或在运行。 */
+export function useOtherConversationsWaiting(): boolean {
+  const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const conversations = useAgentStore((state) => state.conversations)
+  const order = useAgentStore((state) => state.conversationOrder)
+  const activeId = useAgentStore((state) => state.activeConversationId)
+  const pending = useAgentStore((state) => state.pendingConfirmations)
+  const groups = projectConversationGroups(order, conversations, workspace)
+  const byStatus = conversationsByActivity(groups.current, activeId, pending)
+  return byStatus['待确认'].length + byStatus['运行中'].length > 0
 }
 
 /** 右侧摘要与左侧筛选共用的三种状态，顺序即显示顺序。 */

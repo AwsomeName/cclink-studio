@@ -130,7 +130,7 @@ for (const scenario of ['fresh', 'history', 'missing-directory']) {
       page.on('pageerror', (error) => console.error(error.message))
       await page.waitForSelector('.main-window', { timeout: 30000 })
       if (!(await page.locator('.session-sidebar-row').first().isVisible())) {
-        await page.getByRole('button', { name: '通讯录', exact: true }).click()
+        await page.getByRole('button', { name: '会话列表', exact: true }).click()
       }
       await page.locator('.session-sidebar-row').first().waitFor({ state: 'visible' })
       const snapshot = await page.evaluate(async () => {

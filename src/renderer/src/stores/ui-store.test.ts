@@ -19,13 +19,12 @@ beforeEach(() => {
 
 describe('useUIStore', () => {
   it.each([350, 620])('opening the session list keeps the right panel width %i', (width) => {
-    useUIStore.setState({ agentPanelWidth: width })
+    useUIStore.setState({ agentPanelMode: 'right', agentPanelWidth: width })
     useUIStore.getState().showAgentSessions()
-    // 会话列表只在左侧（2026-12-04）：右栏仍是聊天，宽度不变。
+    // 会话列表回到右栏（ADR 0042）：原位换成列表，外宽不变。
     expect(useUIStore.getState()).toMatchObject({
-      activePanel: 'sessions',
-      sidebarVisible: true,
-      agentContentMode: 'chat',
+      agentPanelMode: 'right',
+      agentContentMode: 'list',
       agentPanelWidth: width,
     })
     useUIStore.getState().showAgentChat()
@@ -74,34 +73,69 @@ describe('useUIStore', () => {
       expect(useUIStore.getState().activePanel).toBe('files')
     })
 
-    it('会话入口打开左侧会话侧栏，右栏保持聊天', () => {
-      useUIStore.getState().hideSidebar()
+    it('左侧不再有“通讯录 / 会话”：旧入口落到项目导航', () => {
       useUIStore.getState().setActivePanel('sessions')
+      expect(useUIStore.getState().activePanel).toBe('workspace-home')
+      useUIStore.getState().hydrateFromWorkspaceState({ activePanel: 'owner' })
+      expect(useUIStore.getState().activePanel).toBe('workspace-home')
+    })
+
+    it('会话列表按钮在原位切换列表和原对话，摘要筛选回到对话即清除', () => {
+      useUIStore.getState().showAgentSessions('待确认')
       expect(useUIStore.getState()).toMatchObject({
-        activePanel: 'sessions',
-        sidebarVisible: true,
+        agentContentMode: 'list',
+        sessionActivityFilter: '待确认',
+      })
+      useUIStore.getState().toggleAgentSessions()
+      expect(useUIStore.getState()).toMatchObject({
+        agentContentMode: 'chat',
+        sessionActivityFilter: null,
+      })
+      useUIStore.getState().toggleAgentSessions()
+      expect(useUIStore.getState().agentContentMode).toBe('list')
+    })
+
+    it('Agent 在中间时，会话列表在中间原位显示', () => {
+      useUIStore.setState({ agentPanelMode: 'center' })
+      useUIStore.getState().showAgentSessions()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'center',
+        agentContentMode: 'list',
+      })
+      useUIStore.getState().showAgentChat()
+      expect(useUIStore.getState()).toMatchObject({
+        agentPanelMode: 'center',
         agentContentMode: 'chat',
       })
     })
 
-    it('右侧摘要带来的状态筛选只在左侧会话里生效，换面板即清除', () => {
-      useUIStore.getState().showAgentSessions('待确认')
+    it('右栏收起时打开会话列表会展开右栏', () => {
+      useUIStore.setState({ agentPanelMode: 'hidden' })
+      useUIStore.getState().toggleAgentSessions()
       expect(useUIStore.getState()).toMatchObject({
-        activePanel: 'sessions',
-        sessionActivityFilter: '待确认',
+        agentPanelMode: 'right',
+        agentContentMode: 'list',
       })
-      useUIStore.getState().setActivePanel('files')
-      expect(useUIStore.getState().sessionActivityFilter).toBeNull()
     })
 
     it('旧快照里右栏的列表页回到聊天', () => {
-      useUIStore
-        .getState()
-        .hydrateFromWorkspaceState({ activePanel: 'sessions', agentContentMode: 'list' })
-      expect(useUIStore.getState()).toMatchObject({
-        activePanel: 'sessions',
-        agentContentMode: 'chat',
-      })
+      useUIStore.getState().hydrateFromWorkspaceState({ agentContentMode: 'list' })
+      expect(useUIStore.getState().agentContentMode).toBe('chat')
+    })
+
+    it('顶栏「Bot」只换左栏，项目入口、换项目都回到项目导航，且不写进项目布局', () => {
+      useUIStore.getState().hideSidebar()
+      useUIStore.getState().toggleBotList()
+      expect(useUIStore.getState()).toMatchObject({ sidebarVisible: true, leftView: 'bots' })
+      useUIStore.getState().toggleBotList()
+      expect(useUIStore.getState().leftView).toBe('project')
+      useUIStore.getState().toggleBotList()
+      useUIStore.getState().showPanel('handoffs')
+      expect(useUIStore.getState().leftView).toBe('project')
+      useUIStore.getState().showBotList()
+      expect(normalizeWorkspaceLayout(useUIStore.getState())).not.toHaveProperty('leftView')
+      useUIStore.getState().hydrateFromWorkspaceState({})
+      expect(useUIStore.getState().leftView).toBe('project')
     })
 
     it('网站与账号是可见 Activity 面板', () => {

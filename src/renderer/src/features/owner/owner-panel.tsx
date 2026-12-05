@@ -3,7 +3,6 @@ import { OwnerHome, type HomeView } from './owner-home'
 import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { refreshAffair } from './owner-store'
-import { useOwnerPrefs, waitsForMe } from './owner-status'
 import { activeWork, subscribeWork } from './research-work'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useOwners, loadDirectories } from './owner-store'
@@ -13,7 +12,6 @@ import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import type { Tab } from '../../types'
 import {
-  openOwner,
   openOwnerAffair,
   openOwnerHome,
   showOwnerConversation,
@@ -304,42 +302,6 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
         </button>
       </aside>
     </>
-  )
-}
-function IconOwner(): React.ReactElement {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M8 1.8 14.2 8 8 14.2 1.8 8zM8 5.2 10.8 8 8 10.8 5.2 8z"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
-
-export function OwnerEntry() {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
-  const showCount = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount ?? true)
-  const load = useOwnerPrefs((s) => s.load)
-  useEffect(() => {
-    void load()
-  }, [load])
-  const count = useOwners((s) => s.items.filter((a) => waitsForMe(a, active.has(a.id))).length)
-  const waiting = showCount && count > 0
-  return (
-    <button
-      type="button"
-      className={`app-topbar-owner ${waiting ? 'waiting' : ''}`}
-      onClick={() => void openOwner()}
-      aria-label={waiting ? `Owner · ${count} 等你` : 'Owner'}
-      title={waiting ? `Owner：${count} 件事等你处理` : '在我的空间打开 Owner 事务'}
-    >
-      <IconOwner />
-      <span>Owner</span>
-      {waiting && <span className="app-topbar-owner-badge">{count}</span>}
-    </button>
   )
 }
 /**
