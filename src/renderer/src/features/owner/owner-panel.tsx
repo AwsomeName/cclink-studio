@@ -1,15 +1,16 @@
 import { ResearchView } from './research-view'
-import { OwnerHome, type HomeView } from './owner-home'
+import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
 import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
 import { AffairHomeBar } from './affair-home-bar'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { refreshAffair } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useOwners, loadDirectories } from './owner-store'
 import { brief, next, verify, type Affair } from './affair'
 import { dispatch, ensureSession, reconcile, session } from './owner-agent'
 import { useAgentStore } from '../../stores/agent-store'
+import { useTabStore } from '../../stores/tab-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import type { Tab } from '../../types'
 import {
@@ -360,6 +361,17 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     if (target === (home ?? 'list')) setView(next)
     else openOwnerHome(target)
   }
+  // Only the active Tab's view is mounted, so the form's draft is kept on the Tab itself.
+  const tabId = tab.id
+  const patchDraft = useCallback<PatchComposeDraft>(
+    (patch) => {
+      const store = useTabStore.getState()
+      if (!patch) return store.setOwnerDraft(tabId, null)
+      const latest = store.tabs.find((t) => t.id === tabId)?.ownerDraft
+      store.setOwnerDraft(tabId, { text: '', ownerId: '', home: null, ...latest, ...patch })
+    },
+    [tabId],
+  )
   // Like 短工作: whenever an affair's Tab is shown (also after a restart, and once its Owner
   // conversation is restored), the Agent panel follows it. A panel you closed stays closed.
   const mainExists = useAgentStore((s) =>
@@ -410,6 +422,8 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
           setView={go}
           open={setSel}
           begin={(id) => finishNewAffair(tab.id, id)}
+          draft={tab.ownerDraft}
+          patchDraft={patchDraft}
           embedded
         />
       )}

@@ -21,6 +21,11 @@ import { createBotNow, NEEDS_MY_SPACE } from './bot-create'
 import { BotCreateError } from './bot-create-error'
 import type { WorkspaceHome } from '@shared/owner/affair'
 
+/** The new-affair form's draft, kept on its Tab (see Tab.ownerDraft). */
+export type ComposeDraft = { text: string; ownerId: string; home: WorkspaceHome | null }
+/** Merges into the latest draft; null clears it. */
+export type PatchComposeDraft = (patch: Partial<ComposeDraft> | null) => void
+
 export type HomeView =
   | { kind: 'list'; filter: GroupKey | 'all' }
   | { kind: 'new' }
@@ -91,12 +96,17 @@ function Compose({
   begin,
   intro,
   openSettings,
+  draft,
+  patchDraft,
 }: {
   begin: (id: string) => void
   intro: boolean
   openSettings: () => void
+  draft: ComposeDraft | undefined
+  patchDraft: PatchComposeDraft
 }) {
-  const [text, set] = useState('')
+  const text = draft?.text ?? ''
+  const set = (value: string) => patchDraft({ text: value })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const creating = useRef(false)
@@ -104,14 +114,16 @@ function Compose({
   const location = prefs?.saveLocation
   const owners = activeOwners(useOwnerProfiles((s) => s.items))
   const preselect = useOwnerProfiles((s) => s.preselect)
-  const [ownerId, setOwnerId] = useState<string>(preselect ?? '')
+  const ownerId = draft?.ownerId ?? ''
+  const setOwnerId = (id: string) => patchDraft({ ownerId: id })
   // 归属 (ADR 0042): the project open in the top bar unless you pick another one.
   const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const openPaths = useOpenProjectsStore((s) => s.openProjectPaths)
   const recentRefs = useOpenProjectsStore((s) => s.recentWorkspaceRefs)
   const fallback = defaultHome(active, spaces)
-  const [picked, setPicked] = useState<WorkspaceHome | null>(null)
+  const picked = draft?.home ?? null
+  const setPicked = (h: WorkspaceHome | null) => patchDraft({ home: h })
   const home = picked ?? fallback.home
   const homes = homeOptions(
     spaces,
@@ -122,9 +134,9 @@ function Compose({
   useEffect(() => {
     // Only an affair started from an Owner preselects it; otherwise you choose (ADR 0038).
     if (!preselect) return
-    setOwnerId(preselect)
+    patchDraft({ ownerId: preselect })
     useOwnerProfiles.getState().setPreselect(null)
-  }, [preselect])
+  }, [preselect, patchDraft])
   /** 新建 Bot is one click: a generated name and avatar, then it is the one responsible. */
   const newBot = () =>
     void createBotNow()
@@ -159,7 +171,7 @@ function Compose({
           0,
         ),
       )
-      set('')
+      patchDraft(null)
       begin(id)
       if (!created.directory?.error) void converse(id, t)
     } catch (e) {
@@ -366,6 +378,8 @@ export function OwnerHome({
   setView,
   open,
   begin = open,
+  draft,
+  patchDraft,
   embedded = false,
 }: {
   items: Affair[]
@@ -375,6 +389,8 @@ export function OwnerHome({
   open: (id: string) => void
   /** Called with the affair just created from the new-affair form; defaults to open. */
   begin?: (id: string) => void
+  draft: ComposeDraft | undefined
+  patchDraft: PatchComposeDraft
   /** In a workbench Tab, Studio's sidebar holds the affair list, so the home has no nav. */
   embedded?: boolean
 }) {
@@ -392,6 +408,8 @@ export function OwnerHome({
         ) : shown.kind === 'new' ? (
           <Compose
             begin={begin}
+            draft={draft}
+            patchDraft={patchDraft}
             intro={!items.length}
             openSettings={() => setView({ kind: 'settings' })}
           />

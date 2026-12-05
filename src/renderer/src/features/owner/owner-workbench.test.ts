@@ -207,6 +207,26 @@ describe('新建事务 becomes the affair Tab in place', () => {
     expect(useTabStore.getState().activeTabId).toBe(affairTab)
   })
 
+  it('keeps the draft on the form Tab across Tab switches and reopening, and drops it on promotion', () => {
+    openOwnerHome('new')
+    const draftId = useTabStore.getState().activeTabId!
+    const draft = { text: '帮我调研开源芯片', ownerId: 'bot-1', home: null }
+    useTabStore.getState().setOwnerDraft(draftId, draft)
+    openOwnerHome('settings')
+    openOwnerHome('new')
+    const form = () => useTabStore.getState().tabs.find((t) => t.id === draftId)
+    expect(useTabStore.getState().activeTabId).toBe(draftId)
+    expect(form()?.ownerDraft).toEqual(draft)
+
+    finishNewAffair(draftId, affair)
+
+    expect(form()?.ownerDraft).toBeUndefined()
+    expect(form()?.ownerAffair).toEqual({ affairId: affair })
+    useTabStore.getState().setOwnerDraft(draftId, draft)
+    useTabStore.getState().setOwnerDraft(draftId, null)
+    expect(form() && 'ownerDraft' in form()!).toBe(false)
+  })
+
   it('leaves a Tab that is not the new-affair form alone', () => {
     openOwnerHome('list')
     const listId = useTabStore.getState().activeTabId!

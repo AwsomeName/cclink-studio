@@ -345,6 +345,8 @@ interface TabState {
    * 表单 Tab 已不在（提交期间被关闭）时返回 false，由调用方另开。
    */
   promoteOwnerDraftTab: (id: string, affairId: string, title: string) => boolean
+  /** 保存新建事务表单的草稿；null 清除。 */
+  setOwnerDraft: (id: string, draft: Tab['ownerDraft'] | null) => void
   /** 新建文章发布页保存后原地绑定唯一持久事务。 */
   updateTabArticlePublishing: (
     id: string,
@@ -969,13 +971,24 @@ export const useTabStore = create<TabState>((set, get) => ({
     }
     set({
       // Replaced whole: a leftover home: 'new' would bring the form back after a restart.
-      tabs: state.tabs.map((tab) =>
-        tab.id === id ? { ...tab, title, ownerAffair: { affairId }, dirty: false } : tab,
-      ),
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id) return tab
+        const { ownerDraft: _sent, ...rest } = tab
+        return { ...rest, title, ownerAffair: { affairId }, dirty: false }
+      }),
       activeTabId: id,
     })
     return true
   },
+
+  setOwnerDraft: (id, draft) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id) return tab
+        const { ownerDraft: _old, ...rest } = tab
+        return draft ? { ...rest, ownerDraft: draft } : rest
+      }),
+    })),
 
   updateTabArticlePublishing: (id, articlePublishing) =>
     set((state) => ({

@@ -6,6 +6,7 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { TerminalCommandConfirmationRequest, TerminalTabRef } from '@shared/terminal'
 import type { AgentSkillRef } from '@shared/agent-role'
+import type { WorkspaceHome } from '@shared/owner/affair'
 import type { TabIdentityColor } from '../features/tab-identity/tab-identity'
 
 export type { LocalIdentity } from '@shared/ipc/identity'
@@ -205,6 +206,11 @@ export interface Tab {
     ownerId?: string
     home?: 'list' | 'new' | 'settings' | 'new-owner'
   }
+  /**
+   * 新建事务表单的草稿，跟着 Tab 走：切到别的 Tab、再次点“新建事务”或重启都不丢；转正时清除。
+   * The new-affair form's draft lives on its Tab, since only the active Tab's view is mounted.
+   */
+  ownerDraft?: { text: string; ownerId: string; home: WorkspaceHome | null }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */
