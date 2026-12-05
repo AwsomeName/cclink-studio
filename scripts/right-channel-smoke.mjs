@@ -26,9 +26,9 @@ try {
   const workspace = page.locator('.agent-workspace').first()
   const channelOf = () => workspace.getAttribute('data-agent-channel')
   const pageOf = () => workspace.getAttribute('data-agent-navigation')
-  const sessionButton = workspace.locator('[data-agent-channel-button="session"]')
-  const botButton = workspace.locator('[data-agent-channel-button="bot"]')
   const topbar = page.locator('.app-topbar-agent-actions')
+  const sessionButton = topbar.locator('[data-agent-channel-button="session"]')
+  const botButton = topbar.locator('[data-agent-channel-button="bot"]')
 
   // Make sure the right panel shows a chat: 当前会话 opens it when it is folded.
   if (!(await workspace.isVisible().catch(() => false)) || (await pageOf()) !== 'chat')
@@ -36,7 +36,7 @@ try {
   await workspace.waitFor()
   assert((await sessionButton.getAttribute('aria-pressed')) === 'true', '默认不是「会话」')
   await shot('1-session')
-  step('1 右栏顶部有「会话 | Bot」，默认在会话')
+  step('1 顶栏右侧有「会话 | Bot」，默认在会话')
 
   // 2. No Bot yet: Bot shows the Bot list with a way to create one, on the list page.
   await botButton.click()
@@ -52,7 +52,8 @@ try {
   assert((await channelOf()) === 'session', '没回到会话')
   await topbar.locator('.app-topbar-conversation-current').click()
   await page.waitForFunction(
-    () => document.querySelector('.agent-workspace')?.getAttribute('data-agent-navigation') === 'chat',
+    () =>
+      document.querySelector('.agent-workspace')?.getAttribute('data-agent-navigation') === 'chat',
   )
   step('3 列表页点「会话」显示本项目会话列表；「当前会话」回到对话')
 
@@ -76,7 +77,8 @@ try {
   // 5. 会话 returns to the project conversation with the draft intact.
   await sessionButton.click()
   await page.waitForFunction(
-    () => document.querySelector('.agent-workspace')?.getAttribute('data-agent-channel') === 'session',
+    () =>
+      document.querySelector('.agent-workspace')?.getAttribute('data-agent-channel') === 'session',
   )
   assert(!(await workspace.locator('[data-owner-desk]').count()), '会话频道里还挂着 Bot 主聊天')
   assert((await input.inputValue()) === draft, '回到会话后草稿丢了')
@@ -98,18 +100,50 @@ try {
   await shot('7-bot-list')
   step('7 在 Bot 频道点顶栏「会话列表」，右栏显示「我的 Bot」')
 
-  // 8. 新建会话 always starts a project conversation and lands in 会话.
-  await topbar.getByRole('button', { name: '新建会话' }).click()
+  // 8. In the Bot channel the top bar's 新建 is 新建 Bot: a second Bot, its main chat opens.
+  const newButton = topbar.locator('.app-topbar-new')
+  assert(
+    (await newButton.getAttribute('aria-label')) === '新建 Bot',
+    'Bot 频道里「新建」不是新建 Bot',
+  )
+  await newButton.click()
+  await page.waitForFunction((first) => {
+    const desk = document.querySelector('.agent-workspace [data-owner-desk]')
+    return !!desk && desk.getAttribute('data-owner-desk') !== first
+  }, ownerId)
+  assert((await channelOf()) === 'bot', '新建 Bot 后不在 Bot 频道')
+  assert((await pageOf()) === 'chat', '新建 Bot 后没有打开它的主聊天')
+  await shot('8-new-bot')
+  step('8 在 Bot 频道点「新建」，新建一个 Bot 并进入它的主聊天')
+
+  // 9. In 会话 the same button starts a project conversation.
+  await sessionButton.click()
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.agent-workspace')?.getAttribute('data-agent-channel') === 'session',
+  )
+  assert(
+    (await newButton.getAttribute('aria-label')) === '新建会话',
+    '会话频道里「新建」不是新建会话',
+  )
+  await newButton.click()
   await page.waitForFunction(() => {
     const el = document.querySelector('.agent-workspace')
     return (
       el?.getAttribute('data-agent-channel') === 'session' &&
-      el?.getAttribute('data-agent-navigation') === 'chat'
+      el?.getAttribute('data-agent-navigation') === 'chat' &&
+      el.querySelector('textarea.agent-input')?.value === ''
     )
   })
-  assert((await input.inputValue()) === '', '新建会话的输入框不是空的')
-  await shot('8-new-session')
-  step('8 在 Bot 频道点「新建会话」，回到会话频道并新建本项目对话')
+  step('9 在会话频道点「新建」，新建本项目对话')
+
+  // 10. Folded right panel: the switch still opens it on the chosen side.
+  await topbar.locator('.app-topbar-conversation-current').click()
+  await workspace.waitFor({ state: 'detached' })
+  await botButton.click()
+  await page.locator('.agent-workspace [data-owner-desk]').waitFor()
+  await shot('10-reopen-on-bot')
+  step('10 右栏收起时点顶栏「Bot」，右栏展开并显示 Bot 主聊天')
 
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))

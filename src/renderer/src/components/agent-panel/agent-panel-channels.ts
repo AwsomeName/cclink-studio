@@ -14,7 +14,7 @@ import {
 } from './agent-panel-surfaces'
 
 /**
- * The right panel's「会话 | …」switch (docs/design/right-channel-switch-2026-12-05). 会话 is the
+ * The top bar's「会话 | …」switch (docs/design/right-channel-switch-2026-12-05). 会话 is the
  * project's own conversations; a feature registers another channel for the conversations it owns
  * (Bot: a Bot's main chat and its affairs' conversations). There is no channel state to keep in
  * step: which channel shows follows the active conversation (agent store) and, in a remote project,
@@ -33,6 +33,8 @@ export interface AgentPanelChannel {
   useBadge: () => number
   /** Opens some conversation of this channel when none was open before; false when there is none. */
   openDefault: () => boolean
+  /** The top bar's 新建 while this channel shows (新建 Bot); without it 新建 starts a 会话. */
+  create?: { label: string; run: () => Promise<void> }
   /** Called when the user leaves this channel for 会话, to drop anything that covers the panel. */
   leave?: () => void
   /** The channel's list, shown in place of the conversation list. */

@@ -55,11 +55,16 @@ export function selectEmployee(ownerId: string): void {
 }
 
 /** 新建 Bot: created at once with a generated name and avatar, then its main chat opens. */
+export async function createBotAndOpen(): Promise<OwnerProfile> {
+  const p = await createBotNow()
+  selectEmployee(p.id)
+  useToastStore.getState().show('已新建「' + p.name + '」，在它的看板里可以改名字和头像', 'info')
+  return p
+}
+
 async function createAndOpen(setError: (e: string) => void): Promise<void> {
   try {
-    const p = await createBotNow()
-    selectEmployee(p.id)
-    useToastStore.getState().show('已新建「' + p.name + '」，在它的看板里可以改名字和头像', 'info')
+    await createBotAndOpen()
   } catch (e) {
     setError(e instanceof Error ? e.message : String(e))
   }
