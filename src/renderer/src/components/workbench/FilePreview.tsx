@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   imageMimeTypeForExtension,
   isImageFileExtension,
@@ -20,6 +20,7 @@ import {
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PdfPreview } from './PdfPreview'
 import { AltiumPreview } from './AltiumPreview'
+import { recallAltiumView } from './altium-view-memory'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { shouldUseLegacyReadFallback } from '../../utils/file-preview-errors'
 
@@ -39,7 +40,12 @@ export function FilePreview({
   tabId,
   workspaceKey,
 }: FilePreviewProps): React.ReactElement {
-  const [state, setState] = useState<FilePreviewState>({ status: 'loading' })
+  // An Altium drawing coming back into view shows what it showed before, without re-parsing.
+  const [state, setState] = useState<FilePreviewState>(() => {
+    const remembered = recallAltiumView(tabId, filePath)
+    return remembered ? { status: 'ready', result: remembered.drawing } : { status: 'loading' }
+  })
+  const restoredPath = useRef(state.status === 'ready' ? filePath : null)
   const [reloadGeneration, setReloadGeneration] = useState(0)
   const executeCommand = useCommandStore((store) => store.executeCommand)
   const showToast = useToastStore((store) => store.show)
@@ -48,6 +54,8 @@ export function FilePreview({
     state.status === 'ready' && state.result.kind === 'image' ? state.result : null
 
   useEffect(() => {
+    if (reloadGeneration === 0 && restoredPath.current === filePath) return
+    restoredPath.current = null
     let cancelled = false
     setState({ status: 'loading' })
     renderFilePreview(filePath)

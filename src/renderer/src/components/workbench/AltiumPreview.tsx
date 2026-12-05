@@ -19,6 +19,7 @@ import {
   wheelZoomFactor,
 } from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
+import { recallAltiumView, rememberAltiumView } from './altium-view-memory'
 import './altium-preview.css'
 
 /** Optional component picking on a PCB (used by 板子检查 short work). */
@@ -107,15 +108,44 @@ function AltiumDrawing({
 }): React.ReactElement {
   const showContextMenu = useContextMenuStore((state) => state.show)
   const [picked, setPicked] = useState<string | null>(null)
-  const [drawing, setDrawing] = useState(initial)
-  const [selectedLayer, setSelectedLayer] = useState(initial.selectedLayer ?? '')
-  const [showHidden, setShowHidden] = useState(initial.showHidden)
+  // A tab you come back to opens where you left it: same layer, zoom and position.
+  const [remembered] = useState(() => (menu ? recallAltiumView(menu.tabId, initial.path) : null))
+  const [drawing, setDrawing] = useState(remembered?.drawing ?? initial)
+  const [selectedLayer, setSelectedLayer] = useState(
+    remembered?.selectedLayer ?? initial.selectedLayer ?? '',
+  )
+  const [showHidden, setShowHidden] = useState(remembered?.showHidden ?? initial.showHidden)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
+  const [view, setView] = useState(remembered?.view ?? { scale: 1, x: 0, y: 0 })
   const [guideIndex, setGuideIndex] = useState<number | null>(null)
   const [channel, setChannel] = useState<AudioChannel>('left')
   const beforeGuide = useRef(view)
+  const latest = useRef({ drawing, selectedLayer, showHidden, view, guideIndex, loading, error })
+  latest.current = { drawing, selectedLayer, showHidden, view, guideIndex, loading, error }
+  const tabId = menu?.tabId
+  useEffect(() => {
+    if (!tabId) return
+    return () => {
+      const openTabIds = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
+      const state = latest.current
+      // A closed tab, or one still loading or failing, has nothing worth coming back to.
+      rememberAltiumView(
+        tabId,
+        !openTabIds.has(tabId) || state.loading || state.error
+          ? null
+          : {
+              path: state.drawing.path,
+              drawing: state.drawing,
+              selectedLayer: state.selectedLayer,
+              showHidden: state.showHidden,
+              // Leaving mid-guide keeps the view you had before the guide took over.
+              view: state.guideIndex === null ? state.view : beforeGuide.current,
+            },
+        openTabIds,
+      )
+    }
+  }, [tabId])
   const stops = audioLessons[channel]
   const supported = drawing.guide === 'cs4344-audio-v1' && !loading && !error
   const stop = supported && guideIndex !== null ? stops[guideIndex] : undefined
