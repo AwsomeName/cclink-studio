@@ -37,6 +37,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | --------------- | ------------------------------- | -------------------------------------------------------------- | ------------------------------------------ |
 | Source 编辑器   | `editor`                        | `SourceTextEditor.tsx`                                         | 输入、选区、链接和图片命令                 |
 | Markdown 编辑器 | `editor` / `markdown-selection` | `WorkbenchContent.tsx`                                         | 复用编辑器 surface，不创建独立菜单         |
+| Altium 图纸预览 | `altium-drawing` | `AltiumPreview.tsx` | 通过统一菜单复制元件信息，或将元件、图纸挂载到会话 |
 | 图片预览        | `image-preview`                 | `FilePreview.tsx`                                              | 复制位图；右键、快捷键和工具栏复用同一命令 |
 | Terminal        | `terminal`                      | `WorkbenchContent.tsx`                                         | 复制、粘贴、查找、清屏、挂载和生命周期     |
 | Agent Thread    | `thread`                        | `local-session-sidebar.tsx` / `session-sidebar-primitives.tsx` / `ConversationQuickSwitcher.tsx` | 切换、在 Workbench 打开、重命名、停止、诊断和关闭             |
