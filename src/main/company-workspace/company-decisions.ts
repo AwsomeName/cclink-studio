@@ -79,8 +79,8 @@ export function applyDecisionChange(
   switch (change.action) {
     case 'dispatch':
       if (current.status === 'adopted') return fail('CONFLICT', '已采纳的决策需先点“改主意”')
-      if (current.attempt) return fail('CONFLICT', 'Owner 正在思考，请等这次结束')
-      if (current.status === 'clarify') return fail('CONFLICT', '请先回答 Owner 的追问')
+      if (current.attempt) return fail('CONFLICT', 'Bot 正在思考，请等这次结束')
+      if (current.status === 'clarify') return fail('CONFLICT', '请先回答 Bot 的追问')
       return {
         ok: true,
         next: { ...base, status: 'thinking', attempt: change.attempt, runId: null, issue: '' },
@@ -119,10 +119,10 @@ export function applyDecisionChange(
       }
     }
     case 'answer': {
-      if (current.status !== 'clarify') return fail('CONFLICT', 'Owner 当前没有在等你回答')
+      if (current.status !== 'clarify') return fail('CONFLICT', 'Bot 当前没有在等你回答')
       const asked = new Set(current.questions.map((item) => item.id))
       if (change.answers.some((item) => !asked.has(item.questionId)))
-        return fail('INVALID_INPUT', '回答与 Owner 的问题不对应，请刷新后重试')
+        return fail('INVALID_INPUT', '回答与 Bot 的问题不对应，请刷新后重试')
       const answers = [...current.answers, ...change.answers]
       if (answers.length > MAX_ANSWERS) return fail('CONFLICT', '追问回答已达上限，请重新提问')
       return {
@@ -133,7 +133,7 @@ export function applyDecisionChange(
     case 'adopt': {
       if (current.status !== 'decide' && current.status !== 'deferred')
         return fail('CONFLICT', '还没有可采纳的建议')
-      if (current.attempt) return fail('CONFLICT', 'Owner 正在重新思考，请等这次结束')
+      if (current.attempt) return fail('CONFLICT', 'Bot 正在重新思考，请等这次结束')
       if (!current.draft?.options.some((item) => item.id === change.optionId))
         return fail('INVALID_INPUT', '所选方案不在建议中，请刷新后重试')
       return {
@@ -149,7 +149,7 @@ export function applyDecisionChange(
     }
     case 'defer':
       if (current.status === 'adopted') return fail('CONFLICT', '已采纳的决策需先点“改主意”')
-      if (current.attempt) return fail('CONFLICT', 'Owner 正在思考，请等这次结束')
+      if (current.attempt) return fail('CONFLICT', 'Bot 正在思考，请等这次结束')
       return { ok: true, next: { ...base, status: 'deferred' } }
     case 'reopen':
       if (current.status !== 'adopted' && current.status !== 'deferred')

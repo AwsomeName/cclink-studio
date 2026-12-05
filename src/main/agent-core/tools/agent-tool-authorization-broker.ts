@@ -368,7 +368,7 @@ export class AgentToolAuthorizationBroker {
       params,
       riskLevel: 'write',
       reason: `${affair.ownerName} 正在处理「${affair.title}」。暂停它，再让这段会话修改？`,
-      guard: `Owner 正在处理：${affair.title}`,
+      guard: `Bot 正在处理：${affair.title}`,
       allowAlways: false,
     })
     if (!approved)

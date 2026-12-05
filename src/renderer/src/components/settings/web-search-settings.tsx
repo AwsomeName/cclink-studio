@@ -142,7 +142,7 @@ export function WebSearchConnectionForm({
         </span>
       </div>
       <p className="connections-description">
-        让 Codex、Claude Code 和 Owner 通过 Studio 工具搜索网页、读取网页正文。由 DeepSeek
+        让 Codex、Claude Code 和 Bot 通过 Studio 工具搜索网页、读取网页正文。由 DeepSeek
         搜索与网页读取接口提供，与 Agent 模型无关：用 Codex 时也能用。
       </p>
       <fieldset className="connections-form" disabled={busy}>
@@ -293,7 +293,7 @@ export function WebSearchConnectionForm({
         <dt>发到 DeepSeek 的内容</dt>
         <dd>搜索词和要读取的网址。不发送项目文件、账号或 Cookie。</dd>
         <dt>谁可以用</dt>
-        <dd>在“Agent 行为与工具 · 联网搜索”里按 Codex / Claude Code / Owner 分别开关。</dd>
+        <dd>在“Agent 行为与工具 · 联网搜索”里按 Codex / Claude Code / Bot 分别开关。</dd>
         <dt>不能用来做什么</dt>
         <dd>不能证明网页上的操作已完成（例如已发布、已登录）。这些仍由可视浏览器核验。</dd>
         <dt>不可用时</dt>

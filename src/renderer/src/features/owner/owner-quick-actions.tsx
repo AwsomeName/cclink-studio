@@ -109,7 +109,7 @@ export function affairAsk(a: Affair, running: boolean): AffairAsk | null {
       actions.push({
         label: '扩大来源',
         primary: b.kind === 'sources',
-        hint: 'Owner 写好修改稿，你确认后才生效',
+        hint: 'Bot 写好修改稿，你确认后才生效',
         run: () => proposeSources(a.id),
       })
     if (b.kind !== 'request')

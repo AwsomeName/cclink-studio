@@ -30,7 +30,7 @@ export function webStatus(service: Service | null): OwnerWebStatus {
     ready: false,
     reason:
       status.state === 'ready'
-        ? '联网搜索已启用，但没有对 Owner 开放；可在 Studio 设置的联网搜索里打开'
+        ? '联网搜索已启用，但没有对 Bot 开放；可在 Studio 设置的联网搜索里打开'
         : (status.reason ?? '联网搜索未启用；可在 Studio 设置里配置 DeepSeek 联网搜索'),
   }
 }

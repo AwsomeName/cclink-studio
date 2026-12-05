@@ -7,7 +7,7 @@
 // injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -123,7 +123,7 @@ try {
   // 4. Hand it an affair from the board: the form preselects 研究员 and shows the home, which is
   // the project open in the top bar (here 我的空间).
   await board.getByRole('button', { name: /给研究员派活/ }).click()
-  const select = page.getByLabel('主负责 Owner')
+  const select = page.getByLabel('主负责 Bot')
   await select.waitFor()
   assert((await select.inputValue()) === ownerId, '从看板发起时没有预选研究员')
   const homePicker = page.getByLabel('归属', { exact: true })
@@ -186,29 +186,49 @@ try {
 
   // 5b. An affair whose home is another project is not in this project's 交办; its Bot's board
   // still shows it.
-  const elsewhereId = await page.evaluate(async (owner) => {
-    const id = crypto.randomUUID()
-    await window.cclinkStudio.ownerDirectories.save(
-      {
-        id,
-        title: '别的项目的调研',
-        goal: '别的项目的调研',
-        sources: [],
-        confirmed: false,
-        updated: Date.now(),
-        attempt: null,
-        run: null,
-        issue: '',
-        result: null,
-        method: null,
-        research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
-        ownerId: owner,
-        workspaceHome: { kind: 'local', path: '/tmp/别的项目', label: '别的项目' },
+  // Homes are real project folders: the main process records their real path and project id.
+  const elsewhere = join(s.home, '别的项目'),
+    doomed = join(s.home, '会被删的项目')
+  await mkdir(elsewhere, { recursive: true })
+  await mkdir(doomed, { recursive: true })
+  const make = (owner, title, path) =>
+    page.evaluate(
+      async ({ owner, title, path }) => {
+        const id = crypto.randomUUID()
+        await window.cclinkStudio.ownerDirectories.save(
+          {
+            id,
+            title,
+            goal: title,
+            sources: [],
+            confirmed: false,
+            updated: Date.now(),
+            attempt: null,
+            run: null,
+            issue: '',
+            result: null,
+            method: null,
+            research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
+            ownerId: owner,
+            workspaceHome: { kind: 'local', path },
+          },
+          0,
+        )
+        return id
       },
-      0,
+      { owner, title, path },
     )
-    return id
-  }, ownerId)
+  const elsewhereId = await make(ownerId, '别的项目的调研', elsewhere)
+  const doomedId = await make(ownerId, '项目会被删的调研', doomed)
+  const stored = await page.evaluate(
+    async (id) => (await window.cclinkStudio.ownerDirectories.get(id)).workspaceHome,
+    elsewhereId,
+  )
+  assert(
+    stored.path === elsewhere && stored.projectId && stored.label === '别的项目',
+    '归属没有按真实路径和项目编号保存：' + JSON.stringify(stored),
+  )
+  await rm(doomed, { recursive: true })
   await openPanel(page, '交办')
   await tree.getByRole('button', { name: '刷新交办' }).click()
   await tree.locator(`[data-owner-row="${legacyId}"]`).waitFor()
@@ -216,7 +236,11 @@ try {
     !(await tree.locator(`[data-owner-row="${elsewhereId}"]`).count()),
     '归属别的项目的事出现在了我的空间的交办里',
   )
-  step('5b 归属别的项目的事不出现在当前项目的“交办”里')
+  assert(
+    !(await tree.locator(`[data-owner-row="${doomedId}"]`).count()),
+    '原项目找不到的事出现在了我的空间的交办里',
+  )
+  step('5b 归属别的项目的事不出现在当前项目的“交办”里；归属按真实路径和项目编号保存')
 
   // 6. The right panel has no affair-session strip any more.
   assert(!(await page.locator('.own-agent-sessions').count()), '右侧还有“这件事务的会话”切换条')
@@ -254,6 +278,10 @@ try {
     .getByText('别的项目')
     .waitFor()
   await affairCard.locator('[data-affair-home]').getByText('我的空间').waitFor()
+  await board
+    .locator(`[data-affair-card="${doomedId}"] [data-affair-home]`)
+    .getByText('原项目找不到了')
+    .waitFor()
   await page.locator('[data-employee-status]').waitFor()
   await shot('7b-board-cards')
   await board.getByRole('button', { name: '❚❚ 暂停他' }).click()
@@ -269,6 +297,56 @@ try {
   await shot('7d-desk')
   step(
     '7b 看板是一件事一张卡（状态、涉及、产出）；“暂停他/恢复他”管住他手上的事；点卡片进专属对话，“← 回主聊天”回到员工主聊天；状态栏有红点/灰点计数',
+  )
+
+  // 7e. 全部交办 in the Bot list: every affair once, grouped by home. A project deleted from disk
+  // shows as 原项目找不到了 (checked by the main process); its detail moves it to another home.
+  const showAll = async () => {
+    await openPanel(page, 'Bot')
+    await contacts.locator('[data-all-affairs]').click()
+    const all = page.locator('.own-all-affairs')
+    await all.waitFor()
+    return all
+  }
+  let all = await showAll()
+  await all
+    .locator('[data-home-group="personal"]')
+    .locator(`[data-all-affair="${legacyId}"]`)
+    .waitFor()
+  await all
+    .locator(`[data-home-group="local:${elsewhere}"]`)
+    .locator(`[data-all-affair="${elsewhereId}"]`)
+    .waitFor()
+  const lost = all.locator(`[data-home-group="missing:local:${doomed}"]`)
+  await lost.getByText('原项目找不到了 · 会被删的项目').waitFor()
+  await shot('7e-all-affairs')
+  await lost.locator(`[data-all-affair="${doomedId}"]`).click()
+  const homeBar = page.locator(`[data-affair-home-bar="${doomedId}"]`)
+  await homeBar.waitFor()
+  await page.waitForFunction(
+    (id) =>
+      document.querySelector(`[data-affair-home-bar="${id}"]`)?.getAttribute('data-home-status') ===
+      'missing',
+    doomedId,
+  )
+  await shot('7f-home-missing')
+  await homeBar.getByLabel('改归属').selectOption('personal')
+  await homeBar.locator('b', { hasText: '我的空间' }).waitFor()
+  const rehomed = await page.evaluate(
+    async (id) => (await window.cclinkStudio.ownerDirectories.get(id)).workspaceHome,
+    doomedId,
+  )
+  assert(rehomed?.kind === 'personal', '改归属没有保存：' + JSON.stringify(rehomed))
+  all = await showAll()
+  await all
+    .locator('[data-home-group="personal"]')
+    .locator(`[data-all-affair="${doomedId}"]`)
+    .waitFor()
+  await openPanel(page, '交办')
+  await tree.getByRole('button', { name: '刷新交办' }).click()
+  await tree.locator(`[data-owner-row="${doomedId}"]`).waitFor()
+  step(
+    '7e Bot 列表“全部交办”按归属分组；删掉的项目显示“原项目找不到了”，详情里改归属到我的空间后出现在我的空间的交办里',
   )
 
   // 8. Memory: a rule the Owner proposes waits for you; confirmed, it is injected and in 记忆.md.

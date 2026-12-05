@@ -30,7 +30,7 @@ describe('Owner web evidence channel', () => {
     const closed = webStatus(
       service({ isAvailableFor: () => false, getStatus: () => ({ state: 'ready' }) }),
     )
-    expect(closed.reason).toMatch(/没有对 Owner 开放/)
+    expect(closed.reason).toMatch(/没有对 Bot 开放/)
     const off = webStatus(
       service({ isAvailableFor: () => false, getStatus: () => ({ state: 'disabled' }) }),
     )

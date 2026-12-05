@@ -23,7 +23,7 @@ export async function pauseAffair(a: Affair, reason = PAUSED_BY_USER): Promise<A
 /** Lets the Owner continue; it reconciles first, so nothing done meanwhile is redone. */
 export async function resumeAffair(a: Affair): Promise<Affair> {
   const owner = useOwnerProfiles.getState().items.find((p) => p.id === a.ownerId)
-  if (owner?.status === 'disabled') throw Error('负责人已停用，请先改派给另一个 Owner')
+  if (owner?.status === 'disabled') throw Error('负责人已停用，请先改派给另一个 Bot')
   const saved = acceptDirectory(await window.cclinkStudio.ownerDirectories.setPaused(a.id, null))
   if (saved.confirmed) void research(saved.id).catch(() => {})
   return saved

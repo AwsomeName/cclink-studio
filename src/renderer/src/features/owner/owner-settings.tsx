@@ -16,7 +16,7 @@ const RUNTIME: Record<OwnerRuntimeKind, string> = {
   agy: 'Antigravity（agy）',
 }
 const WORK: [OwnerWorkType, string, string][] = [
-  ['coordinate', '统筹', 'Owner 自己：维护事务文件、拆解、判断'],
+  ['coordinate', '统筹', 'Bot 自己：维护事务文件、拆解、判断'],
   ['research', '检索取证', '执行会话 A、B…：读资料、查源码、记出处'],
 ]
 
@@ -55,7 +55,7 @@ export function OwnerSettings() {
   if (!prefs)
     return (
       <div className="own-settings">
-        <h1>Owner 设置</h1>
+        <h1>Bot 设置</h1>
         {loadError ? <p role="alert">{loadError}</p> : <p>读取中…</p>}
       </div>
     )
@@ -65,7 +65,7 @@ export function OwnerSettings() {
   const outputs = prefs.roots.filter((r) => r.purpose === 'output')
   return (
     <div className="own-settings">
-      <h1>Owner 设置</h1>
+      <h1>Bot 设置</h1>
       <div className="own-banner">
         这里只设定默认值，不授予任何权限。读取本地目录必须在具体事务里单独授权。
       </div>
@@ -147,7 +147,7 @@ export function OwnerSettings() {
             <span>
               <b>公开网页</b>
               <small>
-                搜索、读取公开网页；经 DeepSeek，约 0.75 美元 / 千次，用量计入"Owner 调研"
+                搜索、读取公开网页；经 DeepSeek，约 0.75 美元 / 千次，用量计入"Bot 调研"
               </small>
             </span>
             <span className="own-flex" />
@@ -289,7 +289,7 @@ export function OwnerSettings() {
               {label}
             </label>
           ))}
-          <small>Owner 拟约定时参考这些偏好；具体范围以每件事务确认的约定为准。</small>
+          <small>Bot 拟约定时参考这些偏好；具体范围以每件事务确认的约定为准。</small>
         </div>
       </section>
 
@@ -314,7 +314,7 @@ export function OwnerSettings() {
             />
             顶栏计数
           </label>
-          <small>只在等你确认、等你提供资料或需要你处理时计数；Owner 自己补查不计。</small>
+          <small>只在等你确认、等你提供资料或需要你处理时计数；Bot 自己补查不计。</small>
         </div>
       </section>
     </div>

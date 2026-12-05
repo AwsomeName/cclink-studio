@@ -7,7 +7,8 @@ import { groupOf, rowMeta, waitsForMe } from './owner-status'
 import { affairTitle } from './owner-workbench'
 import { affairAsk, openAffair, openReport, QuickActions } from './owner-quick-actions'
 import { affairScope } from './owner-tree'
-import { homeLabel, homeOf } from './affair-home'
+import { homeOf, homeTitle } from './affair-home'
+import { useHomeLocations } from './home-locations'
 import { PAUSED_BY_USER, resumeAffair } from './owner-affair-actions'
 
 // One card per affair on an employee's board (docs/design/owner-im-2026-12-04 §5): its state,
@@ -36,6 +37,7 @@ export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
   const ask = affairAsk(a, running)
   const scope = affairScope(a)
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
+  const at = useHomeLocations()[a.id]
   const meta = queuedWork(a.id)
     ? '同时最多推进 ' + OWNER_MAX_ACTIVE + ' 件，空出来就接着做'
     : rowMeta(a, running)
@@ -74,7 +76,9 @@ export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
       {/* The board is by person, so each card says where the affair shows up (ADR 0042). */}
       <div className="own-card-affair-row" data-affair-home>
         <small>归属</small>
-        <span className="own-chip">{homeLabel(homeOf(a))}</span>
+        <span className={'own-chip' + (at?.status === 'missing' ? ' amber' : '')}>
+          {homeTitle(homeOf(a), at)}
+        </span>
       </div>
       <div className="own-card-affair-row">
         <small>涉及</small>

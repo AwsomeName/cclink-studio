@@ -41,6 +41,6 @@ const GRANT_LIKE =
 export function memoryRejection(text: string): string | null {
   if (KEY_LIKE.test(text) || sanitizeDiagnosticText(text, 10_000).includes('[REDACTED]'))
     return '看起来包含密钥或凭证，记忆里不存秘密'
-  if (GRANT_LIKE.test(text)) return '记忆不能授予权限；权限只能在 Owner 看板里由你修改'
+  if (GRANT_LIKE.test(text)) return '记忆不能授予权限；权限只能在 Bot 看板里由你修改'
   return null
 }

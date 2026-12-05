@@ -27,7 +27,7 @@ export function TierTag({ t }: { t: ActTier }) {
 
 const ORIGIN: Record<FlowStep['origin'], string | null> = {
   agreed: null,
-  added: 'Owner 追加',
+  added: 'Bot 追加',
   approval: '约定外 · 需你批准',
 }
 export const originLabel = (s: FlowStep) => (s.planned ? '计划' : ORIGIN[s.origin])
@@ -251,7 +251,7 @@ export function HoldBanner({
         {left}
       </span>
       <div className="own-hold-t">
-        <b>Owner 追加了一步 · {left} 秒后自动派出</b>
+        <b>Bot 追加了一步 · {left} 秒后自动派出</b>
         <small>
           {step.title}
           {step.reason ? ' — 原因：' + step.reason : ''}
@@ -311,7 +311,7 @@ export function OwnerStatusBar({
       )}
       <span className="own-statusbar-chips" data-owner-chips>
         <span className={'own-chip-dot ' + c.tone} />
-        {c.state} · Owner：{c.owner} · 执行会话：{c.worker}
+        {c.state} · Bot：{c.owner} · 执行会话：{c.worker}
       </span>
       <span className="own-flex" />
       <button onClick={() => setPanel(panel === 'log' ? null : 'log')}>

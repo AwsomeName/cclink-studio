@@ -442,10 +442,10 @@ export function applyAgentExternalRunToStore(
     store.renameConversation(event.conversationId, event.title)
   }
   if (event.failed) {
-    store.addSystemMessage('Owner 发起的运行没有开始：' + event.failed, event.conversationId)
+    store.addSystemMessage('Bot 发起的运行没有开始：' + event.failed, event.conversationId)
     return
   }
-  store.addUserMessage('〔Owner 派工〕\n' + event.text, event.conversationId)
+  store.addUserMessage('〔Bot 派工〕\n' + event.text, event.conversationId)
 }
 
 export function applyAgentRunStatusToStore(

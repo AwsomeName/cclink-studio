@@ -153,7 +153,7 @@ it('holds a step Owner adds and lets the user withdraw it before anything runs',
   expect(holding(d.id)).toBe(false)
   // The session opened only for the withdrawn step never ran, so it is gone too.
   expect(r.workers ?? []).toEqual([])
-  expect(r.log.some((l) => l.startsWith('你撤回了 Owner 追加的一步'))).toBe(true)
+  expect(r.log.some((l) => l.startsWith('你撤回了 Bot 追加的一步'))).toBe(true)
   expect(r.phase).toBe('done')
   expect(send).toHaveBeenCalledTimes(2)
 })

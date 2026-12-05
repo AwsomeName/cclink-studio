@@ -53,11 +53,11 @@ export function StepDoc({
         {origin && <span className="own-node-origin">{origin}</span>}
       </div>
       {step.origin === 'added' && step.reason && (
-        <p className="own-step-why">Owner 追加这一步的原因：{step.reason}</p>
+        <p className="own-step-why">Bot 追加这一步的原因：{step.reason}</p>
       )}
       <section className="own-agree-sec">
         <h4>
-          能做什么<small>每个操作都标明：立即生效、Owner 调整，还是需要你确认</small>
+          能做什么<small>每个操作都标明：立即生效、Bot 调整，还是需要你确认</small>
         </h4>
         <div className="own-step-acts">
           {actions.map((x) => (
@@ -76,7 +76,7 @@ export function StepDoc({
           {!step.planned && (
             <div className="own-step-act">
               <button onClick={() => ask('关于第 ' + (index + 1) + ' 步「' + step.title + '」：')}>
-                问 Owner 这一步…
+                问 Bot 这一步…
               </button>
               <TierTag t="owner" />
               <small>运行中可询问做法和进展。</small>
@@ -105,7 +105,7 @@ export function StepDoc({
       <section className="own-agree-sec">
         <h4>执行</h4>
         {step.planned ? (
-          <p>还没开始。确认约定后，Owner 会把这一步拆成具体委托再派出。</p>
+          <p>还没开始。确认约定后，Bot 会把这一步拆成具体委托再派出。</p>
         ) : (
           <>
             <dl className="own-kv">

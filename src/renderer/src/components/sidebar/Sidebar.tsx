@@ -125,7 +125,7 @@ function getSidebarTitle(
     case 'longterm':
       return '周期值守'
     case 'owner':
-      return 'Owner 事务'
+      return '交办'
     case 'files':
       return getWorkspaceTitle(workspaceRef, workspacePath)
     case 'cclink':

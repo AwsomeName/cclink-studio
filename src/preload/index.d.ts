@@ -135,6 +135,11 @@ export interface CCLinkStudioAPI {
       ownerId: string,
       revision: number,
     ) => Promise<import('../shared/owner/affair').Affair>
+    setHome: (
+      id: string,
+      home: import('../shared/owner/affair').WorkspaceHome,
+    ) => Promise<import('../shared/owner/affair').Affair>
+    locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
     reveal: (id: string) => Promise<void>
     preview: (id: string, name: string) => Promise<string>
   }

@@ -505,6 +505,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerDirectoryIpc.setPaused, id, reason),
     assign: (id: string, ownerId: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
+    setHome: (id: string, home: import('../shared/owner/affair').WorkspaceHome) =>
+      invokeIpcContract(ownerDirectoryIpc.setHome, id, home),
+    locateHomes: () => invokeIpcContract(ownerDirectoryIpc.locateHomes),
     reveal: (id: string) => invokeIpcContract(ownerDirectoryIpc.reveal, id),
     preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
   },

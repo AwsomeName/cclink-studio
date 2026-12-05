@@ -31,7 +31,7 @@ export const useOwnerProfiles = create<State>((set, get) => ({
       const { items, error } = await window.cclinkStudio.ownerProfiles.list()
       set({ items, error: error ?? '', loaded: true })
     } catch (e) {
-      set({ error: 'Owner 档案读取失败：' + String(e), loaded: true })
+      set({ error: 'Bot 档案读取失败：' + String(e), loaded: true })
     }
   },
   create: async (input) => {

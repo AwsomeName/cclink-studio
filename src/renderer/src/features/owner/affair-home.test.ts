@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
-import { defaultHome, homeMatches, homeOf, homeOptions } from './affair-home'
+import { defaultHome, homeGroups, homeMatches, homeOf, homeOptions, homeTitle } from './affair-home'
 
 const spaces: FixedSpaces = {
   version: 1,
@@ -58,5 +58,33 @@ describe('affair home (ADR 0042)', () => {
       kind: 'personal',
     })
     expect(options.map((o) => o.kind)).toEqual(['personal', 'company', 'local'])
+  })
+
+  it('follows a moved project and lists a missing one under no project', () => {
+    const site = { kind: 'local' as const, path: '/work/site', projectId: 'p-site', label: 'site' }
+    const moved = { status: 'moved' as const, path: '/work/site-2' }
+    expect(homeMatches(site, local('/work/site-2'), spaces, moved)).toBe(true)
+    expect(homeMatches(site, local('/work/site'), spaces, moved)).toBe(false)
+    expect(homeMatches(site, local('/work/site'), spaces, { status: 'missing' })).toBe(false)
+    expect(homeTitle(site, moved)).toBe('site-2')
+    expect(homeTitle(site, { status: 'missing' })).toBe('原项目找不到了 · site')
+  })
+
+  it('groups every affair once by home: My Space, company, projects, then missing ones', () => {
+    const items = [
+      { id: 'a', workspaceHome: { kind: 'local' as const, path: '/w/乙', label: '乙' } },
+      { id: 'b' },
+      { id: 'c', workspaceHome: { kind: 'local' as const, path: '/w/gone', label: 'gone' } },
+      { id: 'd', workspaceHome: { kind: 'company' as const, projectId: 'p-acme', label: 'acme' } },
+      { id: 'e', workspaceHome: { kind: 'local' as const, path: '/w/乙', label: '乙' } },
+    ]
+    const groups = homeGroups(items, { c: { status: 'missing' } })
+    expect(groups.map((g) => [g.title, g.items.map((i) => i.id)])).toEqual([
+      ['我的空间', ['b']],
+      ['我的公司 · acme', ['d']],
+      ['乙', ['a', 'e']],
+      ['原项目找不到了 · gone', ['c']],
+    ])
+    expect(groups.at(-1)!.missing).toBe(true)
   })
 })

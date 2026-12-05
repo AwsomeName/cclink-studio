@@ -12,7 +12,7 @@ export type OwnerSessionMode = 'main' | string
 export const session = (a: Pick<Affair, 'id'>, mode: OwnerSessionMode) =>
   'owner-' + a.id + '-' + mode
 const label = (mode: OwnerSessionMode) =>
-  mode === 'main' ? 'Owner' : mode === 'chat' ? 'Owner 对话' : '执行 ' + mode.toUpperCase()
+  mode === 'main' ? 'Bot' : mode === 'chat' ? 'Bot 对话' : '执行 ' + mode.toUpperCase()
 
 /**
  * Returns the native conversation for this Owner session, creating it on first use with an

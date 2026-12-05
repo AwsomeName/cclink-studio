@@ -57,10 +57,10 @@ export function CopyOwnerDiagnostics({
           ? '正在整理…'
           : state.kind === 'copied'
             ? '✓ 已复制'
-            : '⧉ 复制 Owner 诊断'}
+            : '⧉ 复制 Bot 诊断'}
       </button>
       {(state.kind === 'copied' || state.kind === 'failed') && (
-        <div className="own-diag-pop" role="dialog" aria-label="Owner 诊断复制结果">
+        <div className="own-diag-pop" role="dialog" aria-label="Bot 诊断复制结果">
           {state.kind === 'copied' ? (
             <h4>
               ✓ 已复制到剪贴板 · 约{' '}

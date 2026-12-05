@@ -1,6 +1,7 @@
 import { ResearchView } from './research-view'
 import { OwnerHome, type HomeView } from './owner-home'
 import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
+import { AffairHomeBar } from './affair-home-bar'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { refreshAffair } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
@@ -60,7 +61,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
     try {
       const id = ensureSession(a, 'main'),
         r = await controller({ conversationId: id }).send(
-          '你是这件事务的 Owner。回答用户的问题；不要声称已执行看板上未发生的动作。事务事实：' +
+          '你是这件事务的 Bot。回答用户的问题；不要声称已执行看板上未发生的动作。事务事实：' +
             JSON.stringify({
               title: a.title,
               goal: a.goal,
@@ -238,13 +239,13 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
         )}
       </article>
       <aside>
-        <h2>Owner 主对话</h2>
+        <h2>Bot 主对话</h2>
         <small>仅关联「{a.title}」</small>
         <div className="own-thread">
           <p className="own-sys">事务看板：{action}</p>
           {msgs.map((m) => (
             <div key={m.id}>
-              <b>{m.role === 'user' ? '你' : m.role === 'assistant' ? 'Owner' : '运行提示'}</b>
+              <b>{m.role === 'user' ? '你' : m.role === 'assistant' ? 'Bot' : '运行提示'}</b>
               <p>
                 {m.content
                   .flatMap((b) => (b.type === 'text' ? [b.text] : []))
@@ -286,9 +287,9 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
           ))}
         {note && <p role="alert">{note}</p>}
         <textarea
-          aria-label="询问 Owner"
+          aria-label="询问 Bot"
           maxLength={2000}
-          placeholder="询问这件事务的 Owner…"
+          placeholder="询问这件事务的 Bot…"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
@@ -298,7 +299,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
             void send()
           }}
         >
-          {main?.loading ? 'Owner 正在回复' : '发送给 Owner'}
+          {main?.loading ? 'Bot 正在回复' : '发送给 Bot'}
         </button>
       </aside>
     </>
@@ -366,24 +367,25 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
   const setSel = (id: string) => openOwnerAffair(id)
   if (tab.ownerAffair?.ownerId)
     return (
-      <section className="owner-dialog owner-host-tab" aria-label="Owner 看板">
+      <section className="owner-dialog owner-host-tab" aria-label="Bot 看板">
         <OwnerBoard ownerId={tab.ownerAffair.ownerId} />
       </section>
     )
   if (tab.ownerAffair?.home === 'new-owner')
     return (
-      <section className="owner-dialog owner-host-tab" aria-label="新建 Owner">
+      <section className="owner-dialog owner-host-tab" aria-label="新建 Bot">
         <NewOwnerForm done={(id) => finishNewOwner(tab.id, id)} />
       </section>
     )
   return (
-    <section className="owner-dialog owner-host-tab" aria-label="Owner 事务">
+    <section className="owner-dialog owner-host-tab" aria-label="交办">
       {error && <p role="alert">{error}</p>}
       {affairId ? (
         a ? (
           a.research ? (
             <div className="own-detail own-work own-tab-work">
               <AffairOwnerBar a={a} />
+              <AffairHomeBar a={a} />
               <ResearchView a={a} key={a.id} part="center" />
             </div>
           ) : (

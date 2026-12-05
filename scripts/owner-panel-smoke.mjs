@@ -47,10 +47,7 @@ async function launch() {
   // It also opens the personal-space first-use guide over the top bar.
   const firstUse = page.getByRole('button', { name: '关闭首次使用' })
   if (await firstUse.isVisible({ timeout: 3000 }).catch(() => false)) await firstUse.click()
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
 }
 const click = (t) => page.getByRole('button', { name: t, exact: true }).click()
 async function start(title, ai) {
@@ -72,7 +69,7 @@ try {
     const shots = process.env.OWNER_V2_SHOTS
     const snap = async (name) => shots && page.screenshot({ path: join(shots, name + '.png') })
     const side = page.locator('nav.own-side')
-    await page.getByRole('heading', { name: '交给 Owner 一件事' }).waitFor()
+    await page.getByRole('heading', { name: '交给 Bot 一件事' }).waitFor()
     await side.getByText('还没有事务').waitFor()
     assert.equal(Math.round((await side.boundingBox()).width), 208)
     assert.match(await page.locator('.own-compose-bar small').innerText(), /我的空间.*Owner 事务/)
@@ -90,8 +87,8 @@ try {
       },
       [out, notes],
     )
-    await side.getByRole('button', { name: '⚙ Owner 设置' }).click()
-    await page.getByRole('heading', { name: 'Owner 设置' }).waitFor()
+    await side.getByRole('button', { name: '⚙ Bot 设置' }).click()
+    await page.getByRole('heading', { name: 'Bot 设置' }).waitFor()
     await click('更改…')
     await page.locator('[data-owner-save-location="' + out + '"]').waitFor()
     await click('＋ 登记目录…')
@@ -102,7 +99,7 @@ try {
     await page
       .getByPlaceholder('帮我调研开源芯片项目', { exact: true })
       .fill('调研开源芯片 Ibex，交付一张有源码依据的中文入门卡。')
-    await click('交给 Owner')
+    await click('交给 Bot')
     await page.locator('[data-owner-agreement]').waitFor({ timeout: 150000 })
     const affair = await page.evaluate(
       async () => (await window.cclinkStudio.ownerDirectories.list()).items[0],
@@ -113,11 +110,11 @@ try {
     await snap('v2-03-agreement')
     // Copy Owner diagnostics from the title row: this affair's facts, no chat or evidence text.
     const clip = () => app.evaluate(({ clipboard }) => clipboard.readText())
-    await click('⧉ 复制 Owner 诊断')
-    const pop = page.getByRole('dialog', { name: 'Owner 诊断复制结果' })
+    await click('⧉ 复制 Bot 诊断')
+    const pop = page.getByRole('dialog', { name: 'Bot 诊断复制结果' })
     await pop.getByText(/已复制到剪贴板/).waitFor()
     let report = await clip()
-    assert.ok(report.startsWith('# Owner 诊断'), report.slice(0, 80))
+    assert.ok(report.startsWith('# Bot 诊断'), report.slice(0, 80))
     assert.ok(report.includes('事务 ID：' + affair.id))
     assert.ok(report.includes('等你确认约定'))
     assert.ok(!/\/Users\/[^/~]/.test(report), '本机用户名已替换')
@@ -140,7 +137,7 @@ try {
     assert.match(
       (await page
         .locator('.app-topbar')
-        .getByRole('button', { name: /^Owner/ })
+        .getByRole('button', { name: /^Bot/ })
         .getAttribute('aria-label')) ?? '',
       /1 等你/,
     )
@@ -152,9 +149,9 @@ try {
     await page.locator('[data-owner-phase="pending-save"]').waitFor({ timeout: 30000 })
     const card = page.locator('[data-owner-recover]')
     await card.getByRole('button', { name: '重试保存文件' }).waitFor()
-    await card.getByRole('button', { name: '⧉ 复制 Owner 诊断' }).click()
+    await card.getByRole('button', { name: '⧉ 复制 Bot 诊断' }).click()
     await page
-      .getByRole('dialog', { name: 'Owner 诊断复制结果' })
+      .getByRole('dialog', { name: 'Bot 诊断复制结果' })
       .getByText(/已复制到剪贴板/)
       .waitFor()
     report = await clip()
@@ -170,11 +167,11 @@ try {
     await snap('v2-12-diagnostics-on-failure')
     console.log('保存冲突时从问题卡片复制诊断，未派工')
     await page
-      .getByRole('dialog', { name: 'Owner 诊断复制结果' })
+      .getByRole('dialog', { name: 'Bot 诊断复制结果' })
       .getByRole('button', { name: '关闭' })
       .click()
     await page.locator('nav.own-side').getByRole('button', { name: '‹ 我的事务' }).click()
-    await side.getByRole('button', { name: '⚙ Owner 设置' }).click()
+    await side.getByRole('button', { name: '⚙ Bot 设置' }).click()
     await page.locator('[data-owner-root="chip-notes"]').getByText('已授权给 1 件事务').waitFor()
     console.log(
       'PASS v2 entry → settings → hand-over at chosen location → agreement → grant → list',
@@ -190,7 +187,7 @@ try {
       .fill(
         '对比开源 RISC-V 处理器 lowRISC/ibex 和 openhwgroup/cva6：两个项目各自的定位，以及各自默认流水线分几级、各级负责什么。交付一张中文对比简报，结论附官方仓库原文出处。',
       )
-    await click('交给 Owner')
+    await click('交给 Bot')
     await page.getByRole('button', { name: '确认约定，开始' }).waitFor({ timeout: 150000 })
     await click('确认约定，开始')
     let midShot = false
@@ -258,7 +255,7 @@ try {
     await page
       .getByPlaceholder('帮我调研开源芯片项目', { exact: true })
       .fill('调研 lowRISC/ibex，用官方 README 写一张项目定位卡，附一条原文出处。')
-    await click('交给 Owner')
+    await click('交给 Bot')
     const confirm = page.getByRole('button', { name: '确认约定，开始' })
     await confirm.waitFor({ timeout: 150000 })
     const state = () =>
@@ -306,8 +303,8 @@ try {
     await page
       .getByPlaceholder('帮我调研开源芯片项目', { exact: true })
       .fill('帮我调研开源芯片 Ibex，给我一张源码入门卡。')
-    await click('交给 Owner')
-    await page.getByText('Owner 正在整理范围和交付物', { exact: true }).waitFor()
+    await click('交给 Bot')
+    await page.getByText('Bot 正在整理范围和交付物', { exact: true }).waitFor()
     await app.close()
     app = null
     await launch()
@@ -315,7 +312,7 @@ try {
     assert.match(
       (await page
         .locator('.app-topbar')
-        .getByRole('button', { name: /^Owner/ })
+        .getByRole('button', { name: /^Bot/ })
         .getAttribute('aria-label')) ?? '',
       /1 等你/,
     )
@@ -347,8 +344,8 @@ try {
     const answers = () => page.locator('.own-answer').count()
     const ask = async (q) => {
       const n = await answers()
-      await page.getByLabel('和 Owner 沟通').fill(q)
-      await click('发送给 Owner')
+      await page.getByLabel('和 Bot 沟通').fill(q)
+      await click('发送给 Bot')
       const t0 = Date.now()
       const failed = () => page.getByRole('button', { name: '重新询问' }).count()
       const f0 = await failed()
@@ -376,7 +373,7 @@ try {
       .fill(
         '基于生物信息学探讨 FOXP3 在甲状腺乳头状癌中的表达、临床意义及其与 SII 的相关性。请交付一份给零基础初学者的中文调研简报。',
       )
-    await click('交给 Owner')
+    await click('交给 Bot')
     try {
       await page.waitForFunction(() => document.querySelectorAll('.own-answer').length > 0, null, {
         timeout: 300000,
@@ -428,7 +425,7 @@ try {
     const sessions = await page.evaluate(() => [...window.ownerChatSessions])
     assert.ok(
       sessions.some((c) => c.endsWith('-chat')),
-      '答复没有走 Owner 对话会话：' + sessions,
+      '答复没有走 Bot 对话会话：' + sessions,
     )
     await shot('2-running-question')
     console.log(
@@ -502,7 +499,7 @@ try {
       .fill(
         '开源芯片 Ibex 调研。请交付一张中文《Ibex 源码入门卡》，用这个标题。先从项目定位和默认流水线各级职责中选出适合初读的一级，再沿你选的级追到一处真实寄存器，用 RTL 中的更新条件和赋值解释它何时更新。',
       )
-    await click('交给 Owner')
+    await click('交给 Bot')
     const confirm = page.getByRole('button', { name: '确认约定，开始' })
     await page.waitForFunction(
       () =>
@@ -529,7 +526,7 @@ try {
     assert.equal(Math.round((await side.boundingBox()).width), 208)
     await side.getByRole('button', { name: '事务配置.md', exact: true }).click()
     await page.getByRole('heading', { name: '事务配置.md', exact: true }).waitFor()
-    await page.getByRole('heading', { name: 'Owner 主对话' }).waitFor()
+    await page.getByRole('heading', { name: 'Bot 主对话' }).waitFor()
     await click('关闭 事务配置.md')
     await side.getByRole('button', { name: '调度.md', exact: true }).click()
     const schedulePreview = page
@@ -583,8 +580,8 @@ try {
     const beforeQuestion = await state()
     assert.match(await readFile(join(folder, '事务配置.md'), 'utf8'), /已确认的约定/)
     const question = '为什么选择这些资料？目前还有哪些结论需要核对？'
-    await page.getByLabel('和 Owner 沟通').fill(question)
-    await click('发送给 Owner')
+    await page.getByLabel('和 Bot 沟通').fill(question)
+    await click('发送给 Bot')
     await snap('adaptive-02-followup')
     await click('‹ 我的事务')
     await page.locator('.own-row').first().click()
@@ -715,8 +712,8 @@ try {
     await page.getByRole('heading', { name: sourceFile, exact: true }).waitFor()
     await snap('05-rtl-line')
     console.log('引用打开', sourceFile, 'L' + line, excerpt)
-    await page.getByRole('heading', { name: 'Owner 主对话' }).waitFor()
-    assert.ok(await page.getByLabel('和 Owner 沟通').isVisible())
+    await page.getByRole('heading', { name: 'Bot 主对话' }).waitFor()
+    assert.ok(await page.getByLabel('和 Bot 沟通').isVisible())
     await click('返回报告')
     await page.getByRole('heading', { name: a.directory.reportFile, exact: true }).waitFor()
     await click('关闭 ' + a.directory.reportFile.split('/').pop())
@@ -821,20 +818,20 @@ try {
       assert.match(await page.locator('.own-call small').innerText(), /已交付/)
       console.log('PASS native Agent result verified')
       await page
-        .getByRole('textbox', { name: '询问 Owner' })
+        .getByRole('textbox', { name: '询问 Bot' })
         .fill('用一句话说明这份简报引用了几份材料。')
-      await click('发送给 Owner')
+      await click('发送给 Bot')
       await page.waitForFunction(
         () =>
           [...document.querySelectorAll('.own-thread div')].some(
             (el) =>
-              el.querySelector('b')?.textContent === 'Owner' &&
+              el.querySelector('b')?.textContent === 'Bot' &&
               el.querySelector('p')?.textContent?.trim(),
           ),
         null,
         { timeout: 95000 },
       )
-      await page.getByRole('button', { name: '发送给 Owner', exact: true }).waitFor()
+      await page.getByRole('button', { name: '发送给 Bot', exact: true }).waitFor()
       await page.locator('.own-detail article').evaluate((el) => (el.scrollTop = 0))
       if (process.env.OWNER_SCREENSHOT)
         await page.screenshot({ path: process.env.OWNER_SCREENSHOT })

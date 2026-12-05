@@ -42,7 +42,7 @@ function HomeNav({
     view.kind === v.kind &&
     (v.kind !== 'list' || (view.kind === 'list' && view.filter === v.filter))
   return (
-    <nav className="own-side" aria-label="Owner 事务导航">
+    <nav className="own-side" aria-label="交办导航">
       <button
         className={'own-side-item' + (on({ kind: 'list', filter: 'all' }) ? ' active' : '')}
         onClick={() => setView(items.length ? { kind: 'list', filter: 'all' } : { kind: 'new' })}
@@ -78,7 +78,7 @@ function HomeNav({
           className={'own-side-item' + (view.kind === 'settings' ? ' active' : '')}
           onClick={() => setView({ kind: 'settings' })}
         >
-          ⚙ Owner 设置
+          ⚙ Bot 设置
         </button>
       </div>
     </nav>
@@ -167,9 +167,9 @@ function Compose({
   }
   return (
     <div className="own-home-new">
-      <h1>交给 Owner 一件事</h1>
+      <h1>交给 Bot 一件事</h1>
       <p className="own-lead">
-        Owner
+        Bot
         是这件事的负责人：先和你约定目标与交付物，再自己安排会话去查、用证据核对、交付成品。你只在需要决定时出面。
       </p>
       <div className="own-compose">
@@ -214,31 +214,29 @@ function Compose({
           </button>
           <span className="own-flex" />
           <select
-            aria-label="主负责 Owner"
+            aria-label="主负责 Bot"
             value={ownerId}
             onChange={(e) => (e.target.value === '__new' ? newBot() : setOwnerId(e.target.value))}
           >
-            <option value="">选择主负责 Owner…</option>
+            <option value="">选择主负责 Bot…</option>
             {owners.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
-            <option value="__new">＋ 新建 Owner</option>
+            <option value="__new">＋ 新建 Bot</option>
           </select>
           <button
             className="own-primary"
             disabled={!text.trim() || !ownerId || saving}
             onClick={start}
           >
-            {saving
-              ? '正在建档…'
-              : '交给' + (owners.find((p) => p.id === ownerId)?.name ?? ' Owner')}
+            {saving ? '正在建档…' : '交给' + (owners.find((p) => p.id === ownerId)?.name ?? ' Bot')}
           </button>
         </div>
         {!owners.length && (
           <p className="own-side-note">
-            还没有 Owner。每件事务都要有一个主负责 Owner，
+            还没有 Bot。每件事务都要有一个主负责 Bot，
             <button className="own-link" onClick={newBot}>
               先新建一个
             </button>
@@ -249,7 +247,7 @@ function Compose({
           <p role="alert">
             保存位置不可用：{location.error}{' '}
             <button className="own-link" onClick={openSettings}>
-              去 Owner 设置
+              去 Bot 设置
             </button>
           </p>
         )}
@@ -261,13 +259,13 @@ function Compose({
             <b>
               <span className="own-num">1</span>先约定，确认一次
             </b>
-            <p>Owner 把目标整理成范围、交付物、验收依据和时间限制。你确认后才开始派工。</p>
+            <p>Bot 把目标整理成范围、交付物、验收依据和时间限制。你确认后才开始派工。</p>
           </div>
           <div>
             <b>
               <span className="own-num">2</span>它推进，只在必要时找你
             </b>
-            <p>查资料、补查、续用会话都由 Owner 决定。改约定、要你提供资料或授权时才停下来问。</p>
+            <p>查资料、补查、续用会话都由 Bot 决定。改约定、要你提供资料或授权时才停下来问。</p>
           </div>
           <div>
             <b>
@@ -347,7 +345,7 @@ function List({
           </section>
         )
       })}
-      <p className="own-hint">Owner 自己在补查不算等你；会话结束或仅有新消息也不产生待办。</p>
+      <p className="own-hint">Bot 自己在补查不算等你；会话结束或仅有新消息也不产生待办。</p>
     </div>
   )
 }

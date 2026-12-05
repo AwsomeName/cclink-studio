@@ -203,7 +203,7 @@ export class LocalAcpBackend implements IAgentBackend {
   async sendMessage(message: string, options?: AgentSendOptions): Promise<void> {
     if (this.currentPrompt) throw new Error(`${this.label} 正在响应中`)
     if (!(options?.disableBuiltinTools && options.allowedTools?.length === 0))
-      throw new Error(`${this.label} 目前只用于 Owner 的纯文本步骤，不能执行带工具的任务`)
+      throw new Error(`${this.label} 目前只用于 Bot 的纯文本步骤，不能执行带工具的任务`)
     if (options?.images?.length) throw new Error(`${this.label} 的纯文本步骤不接受图片`)
     const turnRevision = ++this.turnRevision
     this.currentText = ''

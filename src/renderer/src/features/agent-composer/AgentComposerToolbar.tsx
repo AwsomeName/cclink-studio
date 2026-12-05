@@ -117,7 +117,7 @@ export function AgentComposerToolbar({
       ? '本机 Codex'
       : runtimeBinding.kind === 'acp'
         ? runtimeBinding.implementationId === 'agy'
-          ? 'Owner 纯文本步骤'
+          ? 'Bot 纯文本步骤'
           : '已停用'
         : getRuntimeDetail(settings)
   const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
@@ -525,7 +525,7 @@ export function AgentComposerToolbar({
                     ? '使用本机 Codex 的 ChatGPT 文件登录，不回退到 API Key'
                     : runtimeBinding.kind === 'acp'
                       ? runtimeBinding.implementationId === 'agy'
-                        ? '由 Owner 派出的纯文本步骤使用，登录由本机 agy 管理'
+                        ? '由 Bot 派出的纯文本步骤使用，登录由本机 agy 管理'
                         : 'Codex ACP 已停用；切换到 Codex 或 Claude Code 后从新会话继续，历史保留'
                       : '仅使用 Studio 配置的 API Key，与本机 Claude 登录隔离'}
                 </em>

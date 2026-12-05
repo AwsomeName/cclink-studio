@@ -23,7 +23,7 @@ export const revisable = (r: Research) =>
 export function proposalProblem(r: Research): string | null {
   const p = r.proposal
   if (!p || !r.plan) return '没有等待确认的约定修订'
-  if (!revisable(r)) return '只有在 Owner 停下等你决定、或部分交付后才能修订约定'
+  if (!revisable(r)) return '只有在 Bot 停下等你决定、或部分交付后才能修订约定'
   const kept = lower(planSources(p.plan))
   if (!planSources(r.plan).every((k) => kept.includes(k.toLowerCase())))
     return '修订不能去掉已确认的来源，已有证据依赖这些来源'

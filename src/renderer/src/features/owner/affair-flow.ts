@@ -12,7 +12,7 @@ import { planSources, sourceLabel, workerLabel, workersOf } from './research-mod
 export type ActTier = 'now' | 'owner' | 'confirm'
 export const ACT_TIER: Record<ActTier, { icon: string; label: string; hint: string }> = {
   now: { icon: '⚡', label: '立即生效', hint: '只控制执行，不改约定' },
-  owner: { icon: '↻', label: 'Owner 调整', hint: 'Owner 在约定范围内改流程，会告诉你' },
+  owner: { icon: '↻', label: 'Bot 调整', hint: 'Bot 在约定范围内改流程，会告诉你' },
   confirm: { icon: '✓', label: '需你确认', hint: '涉及约定或授权，只有你能定' },
 }
 
@@ -54,7 +54,7 @@ export function flowLanes(a: Affair, steps: AffairStep[]): Lane[] {
       if (key === 'owner')
         return {
           key,
-          label: 'Owner',
+          label: 'Bot',
           sub: steps.find((s) => s.lane === 'owner')?.runtime ?? '统筹',
         }
       if (key === 'studio') return { key, label: 'Studio', sub: '读取 · 核验，不用模型' }
@@ -63,7 +63,7 @@ export function flowLanes(a: Affair, steps: AffairStep[]): Lane[] {
       return {
         key,
         label: id === '?' ? '执行' : '执行 ' + workerLabel(id),
-        sub: id === '?' ? '确认后由 Owner 派出' : (runtimeName(w?.agent) ?? w?.purpose ?? '取证'),
+        sub: id === '?' ? '确认后由 Bot 派出' : (runtimeName(w?.agent) ?? w?.purpose ?? '取证'),
       }
     })
 }
@@ -83,10 +83,10 @@ export function flowSteps(a: Affair, steps: AffairStep[]): (AffairStep & { plann
     who: '执行',
     kind: '检索取证',
     runtime: '确认后选择',
-    why: '确认约定后，Owner 按来源拆成具体委托并派出',
+    why: '确认约定后，Bot 按来源拆成具体委托并派出',
     sees: ['事务配置.md', '调度.md · 本步'],
     can: sources.map((s) => '只读 · ' + s),
-    done: '交回带出处的结果，由 Owner 核对',
+    done: '交回带出处的结果，由 Bot 核对',
     out: '资料/',
     state: 'todo',
     lane: 'w:?',

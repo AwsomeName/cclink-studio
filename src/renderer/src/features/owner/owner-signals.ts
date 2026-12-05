@@ -6,6 +6,7 @@ import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profile
 import { activeWork, subscribeWork } from './research-work'
 import { groupOf, waitsForMe } from './owner-status'
 import { homeMatches, homeOf } from './affair-home'
+import { useHomeLocations } from './home-locations'
 import type { Affair } from './affair'
 
 // One count for every entry (ADR 0042 §3): the top bar's「Bot」, the status bar, a project's
@@ -38,8 +39,9 @@ export function useProjectRedTotal(): number {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const items = useOwners((s) => s.items)
+  const at = useHomeLocations()
   return items.filter(
-    (a) => blockedOnYou(a, active.has(a.id)) && homeMatches(homeOf(a), workspace, spaces),
+    (a) => blockedOnYou(a, active.has(a.id)) && homeMatches(homeOf(a), workspace, spaces, at[a.id]),
   ).length
 }
 

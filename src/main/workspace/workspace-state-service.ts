@@ -1140,6 +1140,49 @@ export class WorkspaceStateService {
     return this.getActiveLocalWorkspace()
   }
 
+  /** A local project folder's real path, checked like opening it (inside home, a directory). */
+  resolveProjectFolder(workspacePath: string): Promise<string> {
+    return this.resolveLocalWorkspacePath(workspacePath)
+  }
+
+  /**
+   * Where a project is now (ADR 0042): at its stored path when the folder there still carries
+   * the same project id, else at another known path carrying that id (moved or renamed), else
+   * missing. A folder that lost its identity file still counts as here when nothing else claims
+   * the id. Reads only; it never creates or repairs an identity.
+   */
+  async locateProject(
+    path: string | null,
+    projectId: string | null,
+  ): Promise<{ status: 'here' | 'moved' | 'missing'; path?: string }> {
+    const idAt = async (folder: string): Promise<string | null | undefined> => {
+      const info = await stat(folder).catch(() => null)
+      if (!info?.isDirectory()) return undefined
+      const manifest = await this.readProjectManifestFile(
+        join(folder, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE),
+      )
+      return manifest.status === 'ok' ? manifest.value.projectId : null
+    }
+    let unmarked = false
+    if (path) {
+      const id = await idAt(path)
+      if (id !== undefined && (!projectId || id === projectId)) return { status: 'here', path }
+      unmarked = id === null
+    }
+    if (!projectId) return { status: 'missing' }
+    const fixed = this.state.fixedSpaces
+    const candidates = new Set<string>()
+    for (const entry of Object.values(this.state.localWorkspaces))
+      if (entry.projectId === projectId) candidates.add(entry.workspacePath)
+    for (const ref of [fixed?.personal, fixed?.company])
+      if (ref?.projectId === projectId) candidates.add(ref.workspacePath)
+    candidates.delete(path ?? '')
+    for (const candidate of candidates)
+      if ((await idAt(candidate)) === projectId)
+        return { status: path ? 'moved' : 'here', path: candidate }
+    return unmarked && path ? { status: 'here', path } : { status: 'missing' }
+  }
+
   /** Resolve a local workspace and ensure its stable project identity exists. */
   async getLocalProjectId(workspacePath: string): Promise<string | null> {
     const resolvedPath = await this.resolveLocalWorkspacePath(workspacePath)

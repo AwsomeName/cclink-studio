@@ -76,7 +76,7 @@ describe('affair authorization and steps', () => {
     )
     const steps = affairSteps(a, { ownerRuntime: 'Claude Code', active: false })
     expect(steps.map((s) => [s.who, s.runtime, s.state])).toEqual([
-      ['Owner', 'Claude Code', 'done'],
+      ['Bot', 'Claude Code', 'done'],
       ['执行', 'Codex', 'done'],
       ['执行', 'Studio 读取', 'skip'],
       ['Studio 核验', '—', 'wait'],

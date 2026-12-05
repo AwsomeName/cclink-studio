@@ -5,6 +5,8 @@
 > 讨论记录：[项目备忘 · 2026-11-30 三种工作模式](../project-memo.md)。
 > 效果图：[docs/design/work-modes-2026-11-30/](../design/work-modes-2026-11-30/README.md)，第 8–15 张对应本文（第 9、11 张的整页文档视图已改为第 12–15 张的上下分区）。
 
+> 命名（2026-12-05，[ADR 0042](../decisions/0042-bot-name-and-affair-home.md)）：界面上 Owner 已改叫 **Bot**。本文沿用 Owner 指同一个角色；代码、存储和磁盘文件夹名（“我的空间/Owner”“Owner 事务”）不变。
+
 ## 一、结论
 
 Studio 有三种任务，每种是一个**工作台级的模式**：进入后，左、中、右三栏一起切换。

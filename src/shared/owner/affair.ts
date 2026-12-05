@@ -35,6 +35,27 @@ export const workspaceHome = z.discriminatedUnion('kind', [
     .strict(),
 ])
 export type WorkspaceHome = z.infer<typeof workspaceHome>
+/** Missing on affairs created before homes existed: they read as My Space. */
+export const homeOrPersonal = (home: WorkspaceHome | undefined): WorkspaceHome =>
+  home ?? { kind: 'personal' }
+/** Whether two homes name the same place (labels and cached ids aside). */
+export function sameHome(a: WorkspaceHome | undefined, b: WorkspaceHome | undefined): boolean {
+  const x = homeOrPersonal(a),
+    y = homeOrPersonal(b)
+  if (x.kind === 'personal' || y.kind === 'personal') return x.kind === y.kind
+  if (x.kind === 'company' || y.kind === 'company')
+    return x.kind === y.kind && x.projectId === (y as typeof x).projectId
+  return x.path === y.path
+}
+/**
+ * Where a stored home is now, as the main process found it (ADR 0042 §2.7): still there, moved
+ * (found again by its project id at another path), or missing. The renderer never infers this.
+ */
+export const homeLocation = z.object({
+  status: z.enum(['here', 'moved', 'missing']),
+  path: z.string().optional(),
+})
+export type HomeLocation = z.infer<typeof homeLocation>
 export const affair = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(120),

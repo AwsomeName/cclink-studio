@@ -35,11 +35,11 @@ export function openOwnerHome(view: OwnerHomeView): void {
     type: 'owner',
     title:
       view === 'settings'
-        ? 'Owner 设置'
+        ? 'Bot 设置'
         : view === 'new'
           ? '新建事务'
           : view === 'new-owner'
-            ? '新建 Owner'
+            ? '新建 Bot'
             : '我的事务',
     icon: '◈',
     ownerAffair: { home: view },
@@ -51,7 +51,7 @@ export function openOwnerAffair(affairId: string): void {
   const a = useOwners.getState().items.find((item) => item.id === affairId)
   useTabStore.getState().openTab({
     type: 'owner',
-    title: a ? affairTitle(a) : 'Owner 事务',
+    title: a ? affairTitle(a) : '交办',
     icon: '◈',
     ownerAffair: { affairId },
   })
@@ -101,7 +101,7 @@ export function openOwnerBoard(ownerId: string): void {
   const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
   useTabStore.getState().openTab({
     type: 'owner',
-    title: p ? p.name : 'Owner',
+    title: p ? p.name : 'Bot',
     icon: '◉',
     ownerAffair: { ownerId },
   })
@@ -127,7 +127,7 @@ export function openOwnerDesk(ownerId: string): void {
       activate: false,
       runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
     })
-    agent.renameConversation(id, (p?.name ?? 'Owner') + ' · 主聊天')
+    agent.renameConversation(id, (p?.name ?? 'Bot') + ' · 主聊天')
   }
   useAgentStore.getState().switchConversation(id)
   // An affair shown over the previous conversation (no Owner chat yet) must not cover the desk.

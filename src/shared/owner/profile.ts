@@ -21,7 +21,7 @@ export type OwnerLevel = z.infer<typeof ownerLevel>
 /** ADR 0041 levels. Slice 1 stores and shows them; they take effect in slice 2. */
 export const OWNER_LEVEL_LABELS: Record<OwnerLevel, string> = {
   full: '完全访问',
-  delegate: 'Owner 代批',
+  delegate: 'Bot 代批',
   edits: '自动接受编辑',
   ask: '逐项确认',
 }

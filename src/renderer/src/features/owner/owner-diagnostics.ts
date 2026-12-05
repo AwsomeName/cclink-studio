@@ -11,7 +11,7 @@ export const OWNER_DIAGNOSTIC_INCLUDES = [
   '约定（范围、交付物、来源）与确认情况',
   '每次判断与派工：原因、会话与运行 ID、真实终态、交回情况',
   '证据清单（仓库、路径、固定版本、起始行），执行记录、失败原因与待保存文件',
-  '最近 50 条相关框架日志（Owner / Agent / 文件）',
+  '最近 50 条相关框架日志（Bot / Agent / 文件）',
 ]
 export const OWNER_DIAGNOSTIC_EXCLUDES = [
   '聊天全文、证据原文、交付物正文、本地参考目录内容',
@@ -37,14 +37,14 @@ const when = (t: number) => new Date(t).toISOString()
 export function formatOwnerDiagnostics(input: OwnerDiagnosticInput): string {
   const { affair: a, active } = input
   const r = a.research
-  const out: string[] = ['# Owner 诊断', '', '- 生成时间：' + when(input.now)]
+  const out: string[] = ['# Bot 诊断', '', '- 生成时间：' + when(input.now)]
   out.push('', '## 事务')
   out.push('- 事务 ID：' + a.id, '- 标题：' + a.title, '- 最近更新：' + when(a.updated))
   if (r) {
     const c = statusChips(a, active, input.workerLoading)
     out.push(
       '- 事务状态：' + c.state,
-      '- Owner 当前动作：' + c.owner,
+      '- Bot 当前动作：' + c.owner,
       '- 当前执行会话：' + c.worker,
       '- 阶段：' + r.phase + ' · 已确认：' + (a.confirmed ? '是' : '否'),
       '- 本窗口正在执行：' + (active ? '是' : '否'),
@@ -57,7 +57,7 @@ export function formatOwnerDiagnostics(input: OwnerDiagnosticInput): string {
     if (a.directory.error) out.push('- 待保存：' + a.directory.error)
   } else out.push('- 事务目录：无（仅保存在 Studio）')
   if (a.issue) out.push('- 需要处理：' + clip(a.issue, 1200))
-  out.push('- Owner 主会话：' + session(a, 'main'))
+  out.push('- Bot 主会话：' + session(a, 'main'))
   if (r)
     for (const w of workersOf(r))
       out.push(
@@ -132,7 +132,7 @@ export function formatOwnerDiagnostics(input: OwnerDiagnosticInput): string {
       if (d.doneWhen) out.push('- 完成标准：' + clip(d.doneWhen))
       if (d.verdict)
         out.push(
-          '- Owner 核对：' + (d.verdict.met ? '满足' : '未满足') + ' · ' + clip(d.verdict.note),
+          '- Bot 核对：' + (d.verdict.met ? '满足' : '未满足') + ' · ' + clip(d.verdict.note),
         )
       out.push('- 原因：' + clip(d.reason))
       if (d.requests?.length)

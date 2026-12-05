@@ -10,6 +10,8 @@
 > `docs/features/agent-system.md`、`docs/features/scheduled-tasks.md`、
 > `docs/features/ai-web-affairs-agent.md`。效果图：[Owner 产品设计 v2](../design/owner-0.1/v2/README.md)。
 
+> 命名（2026-12-05，[ADR 0042](../decisions/0042-bot-name-and-affair-home.md)）：界面上 Owner 已改叫 **Bot**。本文沿用 Owner 指同一个角色；代码、存储和磁盘文件夹名（“我的空间/Owner”“Owner 事务”）不变。
+
 ## 一、定义
 
 **Owner 是对一件事务负责到底的负责人。** 你把一件事交给它，它明确目标和完成条件，安排工作，派执行会话去做，用证据核对结果，最后交付成品；做不下去时说清楚卡在哪、在等谁、需要谁做什么。

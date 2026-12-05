@@ -45,7 +45,7 @@ export class OwnerMemoryService {
     return job
   }
   private file(ownerId: string) {
-    if (!/^[0-9a-f-]{36}$/i.test(ownerId)) throw Error('无效的 Owner')
+    if (!/^[0-9a-f-]{36}$/i.test(ownerId)) throw Error('无效的 Bot')
     return join(this.dir, ownerId, 'memory.json')
   }
   private async load(ownerId: string): Promise<MemoryFile> {
@@ -96,7 +96,7 @@ export class OwnerMemoryService {
     const body = [
       '# 记忆',
       '',
-      '> 由 Studio 根据你确认过的内容生成，改动请在 Owner 看板的“记忆”页进行；这里的内容不授予任何权限。',
+      '> 由 Studio 根据你确认过的内容生成，改动请在 Bot 看板的“记忆”页进行；这里的内容不授予任何权限。',
       '',
       '## 规则',
       '',

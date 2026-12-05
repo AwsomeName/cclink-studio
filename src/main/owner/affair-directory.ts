@@ -14,7 +14,15 @@ import {
 import { dirname, join } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
-import { affair, type Affair, type AffairRecord } from '../../shared/owner/affair'
+import {
+  affair,
+  sameHome,
+  type Affair,
+  type AffairRecord,
+  type HomeLocation,
+  type WorkspaceHome,
+} from '../../shared/owner/affair'
+import type { AffairHomes } from './affair-homes'
 import { evidenceSources } from '../../shared/owner/research'
 import { applyAmendment, proposalProblem } from '../../shared/owner/amendment'
 import { additions, directoryFiles, shortName } from './directory-files'
@@ -119,11 +127,13 @@ export class AffairDirectoryService {
     private readonly parent?: () => Promise<{ path: string }>,
     /** Whether an Owner exists and is active (ADR 0038); without it, owners cannot be bound. */
     private readonly activeOwner?: (id: string) => Promise<boolean>,
+    /** Checks and locates affair homes (ADR 0042); without it homes are stored as given. */
+    private readonly homes?: AffairHomes,
   ) {}
   private async checkOwner(ownerId: string | null | undefined) {
     if (!ownerId) return
     if (!this.activeOwner || !(await this.activeOwner(ownerId)))
-      throw Error('指定的 Owner 不存在或已停用')
+      throw Error('指定的 Bot 不存在或已停用')
   }
   private serial<T>(fn: () => Promise<T>) {
     const job = this.tail.then(fn, fn)
@@ -337,6 +347,8 @@ export class AffairDirectoryService {
           throw Error('事务已建档，请重新打开')
         validateUpdate(record)
         await this.checkOwner(record.ownerId)
+        if (record.workspaceHome && this.homes)
+          record.workspaceHome = await this.homes.normalize(record.workspaceHome)
         const j = this.journal(record)
         if (Buffer.byteLength(JSON.stringify(j)) > 12 * 1024 * 1024)
           throw Error('事务记录已达到保存上限')
@@ -352,7 +364,7 @@ export class AffairDirectoryService {
         throw Error('事务版本已变化，请恢复或重新打开')
       if (old) validateUpdate(record, old.record)
       if (old && (record.ownerId ?? null) !== (old.record.ownerId ?? null))
-        throw Error('主负责 Owner 只能通过认领或改派修改')
+        throw Error('主负责 Bot 只能通过认领或改派修改')
       // Pausing belongs to the user; a stale writer must not lift or set it.
       if (old) record.paused = old.record.paused ?? null
       // The home is chosen once by the user (ADR 0042); a save never moves it.
@@ -437,6 +449,44 @@ export class AffairDirectoryService {
       const record = { ...structuredClone(j.record), paused, updated: Date.now() }
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
+  }
+  /**
+   * Moves the affair to another home (ADR 0042). Like pausing it is the user's own action and
+   * applies to the latest saved version. Nothing else changes: not the agreement, the grants, the
+   * output folder, the run state, nor the update time that feeds 近期交付.
+   */
+  setHome(id: string, home: WorkspaceHome) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
+      const next = this.homes ? await this.homes.normalize(home) : home
+      if (sameHome(j.record.workspaceHome, next)) return this.view(path, j)
+      const record = { ...structuredClone(j.record), workspaceHome: next }
+      return this.stage(path, { revision: j.revision, record, action: 'update' })
+    })
+  }
+  /** Where each affair's home is now, keyed by affair id. Affairs in My Space are left out. */
+  async locateHomes(): Promise<Record<string, HomeLocation>> {
+    const { items } = await this.list()
+    const found: Record<string, HomeLocation> = {}
+    const seen = new Map<string, Promise<HomeLocation>>()
+    for (const a of items) {
+      const home = a.workspaceHome
+      if (!home || home.kind === 'personal' || !this.homes) continue
+      const key = JSON.stringify([
+        home.kind,
+        home.kind === 'local' ? home.path : '',
+        home.projectId,
+      ])
+      if (!seen.has(key)) seen.set(key, this.homes.locate(home))
+      try {
+        found[a.id] = await seen.get(key)!
+      } catch {
+        // Unknown for now: the renderer keeps matching by the stored path.
+      }
+    }
+    return found
   }
   /** Affair folders an Owner is responsible for and actively advancing (not paused, not done). */
   async engaged(): Promise<Array<{ id: string; title: string; ownerId: string; path: string }>> {

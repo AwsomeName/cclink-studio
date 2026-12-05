@@ -4,6 +4,8 @@
 >
 > **用户现在能做什么、还不能做什么：** 现在只能用 0.1 版 Owner，即一件事务一个 Owner、编排跑在界面里。还不能新建长期存在的 Owner，不能让一个 Owner 负责多件事，Owner 也没有记忆、没有看板。本计划交付的就是这些。
 
+> 命名（2026-12-05，[ADR 0042](../decisions/0042-bot-name-and-affair-home.md)）：界面上 Owner 已改叫 **Bot**。本文沿用 Owner 指同一个角色；代码、存储和磁盘文件夹名（“我的空间/Owner”“Owner 事务”）不变。
+
 ## 〇、实施状态（2026-12-04）
 
 **代码已完成，等你打包后真人验收。** 提交在本地 main，没有推送。验收步骤和自动走查见 [`docs/testing/owner-slice-1.md`](../testing/owner-slice-1.md)。

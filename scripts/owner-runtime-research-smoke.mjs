@@ -58,7 +58,7 @@ try {
     .fill(
       '只看 lowRISC/ibex 仓库的 README，交付一页中文简介：它是什么、主要特点，每条附出处。不要看源码。',
     )
-  await page.getByLabel('主负责 Owner').selectOption(ownerId)
+  await page.getByLabel('主负责 Bot').selectOption(ownerId)
   await page.getByRole('button', { name: /^交给/ }).click()
   const id = await page.locator('.owner-host-tab [data-owner-id]').getAttribute('data-owner-id')
   step('交办给研究员，事务 ' + id)
@@ -67,10 +67,10 @@ try {
     page,
     id,
     (a) => a.research?.phase === 'ready' && a.research.plan,
-    'Owner 起草约定',
+    'Bot 起草约定',
     300000,
   )
-  step('Owner 在主进程里起草了约定')
+  step('Bot 在主进程里起草了约定')
 
   await page.evaluate((x) => window.cclinkStudio.ownerRuntime.confirmResearch(x), id)
   // Close the affair's Tab: the main process must carry on by itself.

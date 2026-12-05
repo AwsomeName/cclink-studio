@@ -1,5 +1,5 @@
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
-import type { WorkspaceHome } from '@shared/owner/affair'
+import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
 import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
 
 // Where an affair shows up (ADR 0042; design: docs/design/owner-topbar-nav-2026-12-05). Every
@@ -40,13 +40,19 @@ export function defaultHome(
   }
 }
 
-/** Whether the affair belongs to the workspace open in the top bar. */
+/**
+ * Whether the affair belongs to the workspace open in the top bar. `at` is where the main process
+ * found the home: a moved project follows its new path, a missing one matches no project (it
+ * shows only in 全部交办). Before the check answers, the stored path decides.
+ */
 export function homeMatches(
   home: WorkspaceHome,
   active: WorkspaceRef,
   spaces: FixedSpaces | null,
+  at?: HomeLocation,
 ): boolean {
   if (active.kind !== 'local') return false
+  if (home.kind !== 'personal' && at) return at.status !== 'missing' && active.path === at.path
   switch (home.kind) {
     case 'personal':
       return !!spaces?.personal && active.path === spaces.personal.workspacePath
@@ -101,4 +107,40 @@ export function homeOptions(
   }
   if (!options.some((o) => homeKey(o) === homeKey(current))) options.push(current)
   return options
+}
+
+/** What the user sees for a home, given where the main process found it. */
+export function homeTitle(home: WorkspaceHome, at?: HomeLocation): string {
+  if (at?.status === 'missing') return '原项目找不到了 · ' + homeLabel(home)
+  if (at?.status === 'moved' && at.path) return folderName(at.path)
+  return homeLabel(home)
+}
+
+export type HomeGroup<T> = { key: string; title: string; missing: boolean; items: T[] }
+
+/**
+ * 全部交办 (ADR 0042 §3): every affair once, grouped by its home. My Space first, then the
+ * company, then projects by name, and the ones whose project cannot be found last.
+ */
+export function homeGroups<T extends { id: string; workspaceHome?: WorkspaceHome }>(
+  items: T[],
+  locations: Record<string, HomeLocation>,
+): HomeGroup<T>[] {
+  const groups = new Map<string, HomeGroup<T> & { rank: number }>()
+  for (const a of items) {
+    const home = homeOf(a)
+    const at = home.kind === 'personal' ? undefined : locations[a.id]
+    const missing = at?.status === 'missing'
+    const key = missing ? 'missing:' + homeKey(home) : homeKey(home)
+    let group = groups.get(key)
+    if (!group) {
+      const rank = missing ? 3 : home.kind === 'personal' ? 0 : home.kind === 'company' ? 1 : 2
+      group = { key, title: homeTitle(home, at), missing, items: [], rank }
+      groups.set(key, group)
+    }
+    group.items.push(a)
+  }
+  return [...groups.values()]
+    .sort((x, y) => x.rank - y.rank || x.title.localeCompare(y.title, 'zh'))
+    .map(({ rank: _rank, ...g }) => g)
 }

@@ -51,7 +51,7 @@ const LEVELS_VISIBLE = false
 
 const LEVEL_NOTES: Record<OwnerLevel, string> = {
   full: '可以直接运行脚本、远程执行、删除事务目录里的文件，不再逐个问你；每一次都留记录，可以一键降级。',
-  delegate: '本来要问你的，先由 Owner 判断并写理由；你同时看到同一张卡，你先答就以你为准。',
+  delegate: '本来要问你的，先由 Bot 判断并写理由；你同时看到同一张卡，你先答就以你为准。',
   edits: '改事务里的文件不问你，运行命令要问。',
   ask: '每个需要权限的动作都问你。',
 }
@@ -98,16 +98,16 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
   return (
     <div className="own-detail own-home own-home-embedded">
       <main className="own-home-main own-people-form">
-        <h1>新建 Owner</h1>
+        <h1>新建 Bot</h1>
         <p className="own-lead">
-          Owner 像员工一样长期负责事务：可以同时负责多件事，记得你的要求，只在需要你决定时找你。
+          Bot 像员工一样长期负责事务：可以同时负责多件事，记得你的要求，只在需要你决定时找你。
           设了固定角色，它就是“员工”。
         </p>
         <label>
           名字
           <input
             autoFocus
-            aria-label="Owner 名字"
+            aria-label="Bot 名字"
             value={name}
             maxLength={40}
             onChange={(e) => setName(e.target.value)}
@@ -178,7 +178,7 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
               </label>
             ))}
             <small className="own-people-floor">
-              级别先保存下来，第二刀才生效；在此之前，Owner 的会话仍按现有权限规则运行。
+              级别先保存下来，第二刀才生效；在此之前，Bot 的会话仍按现有权限规则运行。
               任何级别都会停下来问你：付款、验证码 / 扫码 /
               签名、账号与权限变更、没在约定里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
             </small>
@@ -332,7 +332,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       .then(setDescription)
       .catch((e) => setDescription('读取失败：' + String(e)))
   }, [tab, p])
-  if (!p) return <p className="own-tab-empty">{loaded ? '这个 Owner 已不存在。' : '读取中…'}</p>
+  if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
   const waiting = byUpdate.filter((a) => !a.paused && waitsForMe(a, active.has(a.id)))
   const open = byUpdate.filter(
@@ -385,7 +385,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             </h1>
             <div className="own-people-meta">
               <span>{p.duty || '还没写职责'}</span>
-              <span>· 员工不属于单个项目，范围按每件事单独定。</span>
+              <span>· Bot 不属于单个项目，范围按每件事单独定。</span>
             </div>
           </div>
           <div className="own-flex" />
@@ -466,7 +466,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           {tab === 'description' && (
             <>
               <div className="own-people-desc-bar">
-                <small>描述.md 由你维护，可以直接在访达里改；Owner 只能提议修改。</small>
+                <small>描述.md 由你维护，可以直接在访达里改；Bot 只能提议修改。</small>
                 <button
                   onClick={() =>
                     void window.cclinkStudio.ownerProfiles
@@ -555,22 +555,22 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
     >
       {owner && <OwnerAvatar p={owner} />}
       <span>
-        负责人 <b>{owner?.name ?? '未知 Owner'}</b>
+        负责人 <b>{owner?.name ?? '未知 Bot'}</b>
         {disabled && ' · 已停用'}
       </span>
       {a.paused ? (
         <span className="own-owner-bar-state">
-          ⏸ {a.paused.reason}。Owner 不会派新工作，正在跑的执行已停下。
+          ⏸ {a.paused.reason}。Bot 不会派新工作，正在跑的执行已停下。
         </span>
       ) : done ? (
         <span className="own-owner-bar-state">已交付</span>
       ) : (
-        <span className="own-owner-bar-state">由 {owner?.name ?? 'Owner'} 推进</span>
+        <span className="own-owner-bar-state">由 {owner?.name ?? 'Bot'} 推进</span>
       )}
       <span className="own-flex" />
       {a.paused && !disabled && (
         <button disabled={busy} onClick={() => run(() => resumeAffair(a))}>
-          恢复 {owner?.name ?? 'Owner'}
+          恢复 {owner?.name ?? 'Bot'}
         </button>
       )}
       {!a.paused && !done && (
@@ -595,7 +595,7 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
             if (
               !window.confirm(
                 consequence +
-                  '\n记录和产物都保留；正在跑的执行先停下；新 Owner 不会拿到原 Owner 的私人记忆。',
+                  '\n记录和产物都保留；正在跑的执行先停下；新 Bot 不会拿到原 Bot 的私人记忆。',
               )
             )
               return
@@ -673,7 +673,7 @@ function MemoryList({ ownerId }: { ownerId: string }) {
       ))}
       {!active.length && !pendingMemory(entries).length && (
         <small className="own-side-note">
-          还没有记忆。你在对话里说“以后都…”这类要求时，Owner 会提议记住，规则要你确认。
+          还没有记忆。你在对话里说“以后都…”这类要求时，Bot 会提议记住，规则要你确认。
         </small>
       )}
       {active.map((e) => (
@@ -736,7 +736,7 @@ function LevelPane({ p, setError }: { p: OwnerProfile; setError: (e: string) => 
         </button>
       </div>
       <small className="own-side-note">
-        {LEVEL_NOTES[p.level]} 在第二刀启用前，Owner
+        {LEVEL_NOTES[p.level]} 在第二刀启用前，Bot
         的会话仍按现有权限规则运行；代批和自动放行的记录届时出现在这里。
       </small>
     </div>

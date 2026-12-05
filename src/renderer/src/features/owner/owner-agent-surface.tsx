@@ -51,7 +51,7 @@ function useOwnerClaim(): ((standard: ReactElement) => ReactElement) | null {
         <div className="own-agent-standard">{standard}</div>
       ) : (
         <div className="owner-dialog owner-host-agent-body">
-          <p className="own-agent-empty">Owner 还没开始工作，暂无原始会话。</p>
+          <p className="own-agent-empty">Bot 还没开始工作，暂无原始会话。</p>
         </div>
       )}
     </div>
@@ -94,14 +94,14 @@ function SessionStrip({
       </div>
       {mode !== 'main' && <div className="own-agent-strip-session">执行 {workerLabel(mode)}</div>}
       {mode === 'main' ? (
-        <div className="own-agent-view" role="group" aria-label="Owner 会话显示方式">
+        <div className="own-agent-view" role="group" aria-label="Bot 会话显示方式">
           <button className={view === 'tidy' ? 'active' : ''} onClick={() => setView('tidy')}>
             对话
           </button>
           <button
             className={view === 'raw' ? 'active' : ''}
             onClick={() => setView('raw')}
-            title="Studio 和 Owner 之间的原始协议，供查问题"
+            title="Studio 和 Bot 之间的原始协议，供查问题"
           >
             原始会话
           </button>
@@ -110,7 +110,7 @@ function SessionStrip({
           )}
         </div>
       ) : (
-        <small className="own-agent-note">由 Owner 派工的执行会话；要改做法请切回 Owner。</small>
+        <small className="own-agent-note">由 Bot 派工的执行会话；要改做法请切回 Bot。</small>
       )}
     </div>
   )

@@ -113,7 +113,7 @@ describe('Owner list groups and status chips', () => {
 
     it('waits for Owner only while the hand-back is the latest decision', () => {
       expect(sessionStatus(research([run()]), 'a', false)).toEqual({
-        text: '已交回 · 待 Owner 核对',
+        text: '已交回 · 待 Bot 核对',
         tone: 'run',
       })
     })
@@ -121,7 +121,7 @@ describe('Owner list groups and status chips', () => {
     it('resolves an unchecked hand-back once Owner delivers on it', () => {
       const r = research([run(), { id: 'd', kind: 'deliver', reason: '证据充分' }], 'done')
       expect(sessionStatus(r, 'a', false)).toEqual({
-        text: '已交回 · Owner 已据此交付',
+        text: '已交回 · Bot 已据此交付',
         tone: 'ok',
       })
     })
@@ -133,13 +133,13 @@ describe('Owner list groups and status chips', () => {
 
     it('reports a recorded check as Owner checking, not user acceptance', () => {
       const met = sessionStatus(research([run({ verdict: { met: true, note: '' } })]), 'a', false)
-      expect(met).toEqual({ text: 'Owner 已核对 · 1 次运行', tone: 'ok' })
+      expect(met).toEqual({ text: 'Bot 已核对 · 1 次运行', tone: 'ok' })
       const missed = sessionStatus(
         research([run({ verdict: { met: false, note: '缺 RTL' } })]),
         'a',
         false,
       )
-      expect(missed.text).toBe('Owner 核对未通过 · 待补查')
+      expect(missed.text).toBe('Bot 核对未通过 · 待补查')
       expect(met.text + missed.text).not.toContain('验收')
     })
   })

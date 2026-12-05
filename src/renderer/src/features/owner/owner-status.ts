@@ -50,7 +50,7 @@ export function rowMeta(a: Affair, active: boolean): string {
   if (r.phase === 'done' && a.directory?.reportFile)
     return a.directory.reportFile + ' · ' + (r.report?.items.length ?? 0) + ' 条引文已核对'
   const runs = workerRuns(a).length
-  if (!a.confirmed) return r.plan ? '确认后 Owner 才会派工' : 'Owner 正在整理约定'
+  if (!a.confirmed) return r.plan ? '确认后 Bot 才会派工' : 'Bot 正在整理约定'
   const sessions = workersOf(r).length
   if (groupOf(a, active) !== 'active')
     return runs
@@ -84,14 +84,14 @@ export function sessionStatus(
   if (!last) return { text: '尚未运行', tone: 'q' }
   if (last.verdict)
     return last.verdict.met
-      ? { text: 'Owner 已核对 · ' + runs + ' 次运行', tone: 'ok' }
-      : { text: 'Owner 核对未通过 · 待补查', tone: 'warn' }
+      ? { text: 'Bot 已核对 · ' + runs + ' 次运行', tone: 'ok' }
+      : { text: 'Bot 核对未通过 · 待补查', tone: 'warn' }
   if (!last.workerReturned) return { text: runs + ' 次运行 · 未交回', tone: 'q' }
   const later = decisions.slice(decisions.indexOf(last) + 1)
   if (later.some((d) => d.kind === 'deliver'))
-    return { text: '已交回 · Owner 已据此交付', tone: 'ok' }
+    return { text: '已交回 · Bot 已据此交付', tone: 'ok' }
   if (later.length) return { text: '已交回 · 未记录核对结论', tone: 'q' }
-  return { text: '已交回 · 待 Owner 核对', tone: 'run' }
+  return { text: '已交回 · 待 Bot 核对', tone: 'run' }
 }
 
 export function relativeTime(at: number) {

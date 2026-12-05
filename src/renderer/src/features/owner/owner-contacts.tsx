@@ -19,6 +19,10 @@ import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profile
 import { OwnerAvatar } from './owner-people'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { PAUSED_BY_USER } from './owner-affair-actions'
+import { homeGroups } from './affair-home'
+import { recheckHomes, useHomeLocations } from './home-locations'
+import { affairBadge } from './owner-affair-card'
+import { openAffair } from './owner-quick-actions'
 import './owner.css'
 
 // The Bot list (ADR 0042; docs/design/owner-topbar-nav-2026-12-05): the top bar's「Bot」shows it in
@@ -64,6 +68,8 @@ async function createAndOpen(setError: (e: string) => void): Promise<void> {
 }
 
 export function BotListPanel() {
+  // 我的 Bot / 全部交办 (ADR 0042 §3): a passing view, not saved with the project's layout.
+  const [view, setView] = useState<'bots' | 'affairs'>('bots')
   const [error, setError] = useState('')
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const affairs = useOwners((s) => s.items)
@@ -94,96 +100,163 @@ export function BotListPanel() {
           ‹ 回项目导航
         </button>
       </div>
-      <div className="own-tree-group-head">
-        <span>我的 Bot</span>
-        <button title="新建 Bot" aria-label="新建 Bot" onClick={() => void createAndOpen(setError)}>
-          ＋
+      <div className="own-bot-list-tabs" role="group" aria-label="Bot 列表视图">
+        <button type="button" aria-pressed={view === 'bots'} onClick={() => setView('bots')}>
+          我的 Bot
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === 'affairs'}
+          data-all-affairs
+          onClick={() => {
+            setView('affairs')
+            recheckHomes()
+          }}
+        >
+          全部交办
         </button>
       </div>
-      {error && (
-        <small className="own-side-note" role="alert">
-          {error}
-        </small>
-      )}
-      {profileError && (
-        <small className="own-side-note" role="alert">
-          {profileError}
-        </small>
-      )}
-      <div className="own-contact-list" role="list">
-        {!rows.length && (
-          <small className="own-side-note">
-            还没有 Bot。
-            <button className="own-link" onClick={() => void createAndOpen(setError)}>
-              新建一个
-            </button>
-          </small>
-        )}
-        {rows.map(({ p, s }) => {
-          const current = currentConversation === ownerDeskConversation(p.id)
-          const paused = affairs.filter(
-            (a) => a.ownerId === p.id && a.paused?.reason.startsWith(PAUSED_BY_USER),
-          ).length
-          const preview =
-            p.status === 'disabled'
-              ? '已停用'
-              : s.waiting
-                ? '等你：' + affairTitle(s.waiting)
-                : s.working
-                  ? '在做：' + affairTitle(s.working)
-                  : paused
-                    ? '你暂停了 ' + paused + ' 件 · 在看板里恢复'
-                    : p.duty || '空闲'
-          return (
-            <div
-              key={p.id}
-              role="listitem"
-              className={
-                'own-contact' +
-                (current ? ' current' : '') +
-                (p.status === 'disabled' ? ' disabled' : '')
-              }
-              data-owner-contact={p.id}
-              onClick={() => selectEmployee(p.id)}
-              title={p.duty || p.name}
+      {view === 'affairs' ? (
+        <AllAffairs />
+      ) : (
+        <>
+          <div className="own-tree-group-head">
+            <span>我的 Bot</span>
+            <button
+              title="新建 Bot"
+              aria-label="新建 Bot"
+              onClick={() => void createAndOpen(setError)}
             >
-              <OwnerAvatar p={p} size={28} />
-              <span className="own-contact-main">
-                <span className="own-contact-name">{p.name}</span>
-                <small className={'own-contact-preview' + (s.red ? ' urgent' : '')}>
-                  {preview}
-                </small>
-              </span>
-              {p.status !== 'disabled' && s.red > 0 ? (
-                <span className="own-contact-red" aria-label={s.red + ' 件卡住，等你处理'}>
-                  {s.red}
-                </span>
-              ) : p.status !== 'disabled' && s.gray ? (
-                <span className="own-contact-gray" aria-label="有消息，有空再看" />
-              ) : null}
-              <button
-                className="own-contact-board"
-                title={'看' + p.name + '的看板'}
-                aria-label={'看' + p.name + '的看板'}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openOwnerBoard(p.id)
-                }}
-              >
-                看板
+              ＋
+            </button>
+          </div>
+          {error && (
+            <small className="own-side-note" role="alert">
+              {error}
+            </small>
+          )}
+          {profileError && (
+            <small className="own-side-note" role="alert">
+              {profileError}
+            </small>
+          )}
+          <div className="own-contact-list" role="list">
+            {!rows.length && (
+              <small className="own-side-note">
+                还没有 Bot。
+                <button className="own-link" onClick={() => void createAndOpen(setError)}>
+                  新建一个
+                </button>
+              </small>
+            )}
+            {rows.map(({ p, s }) => {
+              const current = currentConversation === ownerDeskConversation(p.id)
+              const paused = affairs.filter(
+                (a) => a.ownerId === p.id && a.paused?.reason.startsWith(PAUSED_BY_USER),
+              ).length
+              const preview =
+                p.status === 'disabled'
+                  ? '已停用'
+                  : s.waiting
+                    ? '等你：' + affairTitle(s.waiting)
+                    : s.working
+                      ? '在做：' + affairTitle(s.working)
+                      : paused
+                        ? '你暂停了 ' + paused + ' 件 · 在看板里恢复'
+                        : p.duty || '空闲'
+              return (
+                <div
+                  key={p.id}
+                  role="listitem"
+                  className={
+                    'own-contact' +
+                    (current ? ' current' : '') +
+                    (p.status === 'disabled' ? ' disabled' : '')
+                  }
+                  data-owner-contact={p.id}
+                  onClick={() => selectEmployee(p.id)}
+                  title={p.duty || p.name}
+                >
+                  <OwnerAvatar p={p} size={28} />
+                  <span className="own-contact-main">
+                    <span className="own-contact-name">{p.name}</span>
+                    <small className={'own-contact-preview' + (s.red ? ' urgent' : '')}>
+                      {preview}
+                    </small>
+                  </span>
+                  {p.status !== 'disabled' && s.red > 0 ? (
+                    <span className="own-contact-red" aria-label={s.red + ' 件卡住，等你处理'}>
+                      {s.red}
+                    </span>
+                  ) : p.status !== 'disabled' && s.gray ? (
+                    <span className="own-contact-gray" aria-label="有消息，有空再看" />
+                  ) : null}
+                  <button
+                    className="own-contact-board"
+                    title={'看' + p.name + '的看板'}
+                    aria-label={'看' + p.name + '的看板'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openOwnerBoard(p.id)
+                    }}
+                  >
+                    看板
+                  </button>
+                </div>
+              )
+            })}
+            {rows.some(({ p }) => p.status === 'active') && (
+              <button className="own-bot-list-new" onClick={() => newAffairFor(null)}>
+                ＋ 交办一件事
               </button>
-            </div>
-          )
-        })}
-        {rows.some(({ p }) => p.status === 'active') && (
-          <button className="own-bot-list-new" onClick={() => newAffairFor(null)}>
-            ＋ 交办一件事
-          </button>
-        )}
-      </div>
+            )}
+          </div>
+        </>
+      )}
       <div className="own-tree-foot">
         <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
+    </div>
+  )
+}
+
+/**
+ * 全部交办 (ADR 0042 §3): every affair once, grouped by its home, including closed projects,
+ * projects that cannot be found, and old affairs (My Space). A summary, not a second home.
+ */
+function AllAffairs() {
+  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const affairs = useOwners((s) => s.items)
+  const profiles = useOwnerProfiles((s) => s.items)
+  const groups = homeGroups(affairs, useHomeLocations())
+  if (!affairs.length) return <small className="own-side-note">还没有交办。</small>
+  return (
+    <div className="own-contact-list own-all-affairs" role="list" aria-label="全部交办">
+      {groups.map((g) => (
+        <div key={g.key} role="listitem" data-home-group={g.key}>
+          <div className={'own-home-group-head' + (g.missing ? ' missing' : '')}>
+            <span>{g.title}</span>
+            <small>{g.items.length}</small>
+          </div>
+          {g.items.map((a) => {
+            const owner = profiles.find((p) => p.id === a.ownerId)
+            const badge = affairBadge(a, active.has(a.id), owner)
+            return (
+              <button
+                key={a.id}
+                type="button"
+                className="own-home-row"
+                data-all-affair={a.id}
+                onClick={openAffair(a)}
+                title={g.missing ? '原项目找不到了：打开后可以改归属' : affairTitle(a)}
+              >
+                <span>{affairTitle(a)}</span>
+                <small className={'own-badge ' + badge.tone}>{badge.text}</small>
+              </button>
+            )
+          })}
+        </div>
+      ))}
     </div>
   )
 }

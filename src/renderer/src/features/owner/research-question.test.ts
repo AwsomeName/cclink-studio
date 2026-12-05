@@ -205,7 +205,7 @@ it.each(['matching receipt', 'saved file selection'] as const)(
     await job
     expect(read.mock.calls).toEqual([[repo, '@README', '', '']])
     expect(send).toHaveBeenCalledTimes(1)
-    expect(send.mock.calls[0][0]).toContain('你是本事务 Owner')
+    expect(send.mock.calls[0][0]).toContain('你是本事务 Bot')
     expect(items[0].research!.docs[0].text).toBe('Ibex CPU')
     expect(items[0].research!.decisions).toMatchObject([
       { workerRunId: 'original-A', collectionClosed: true, filesProcessed: saved ? 2 : 1 },

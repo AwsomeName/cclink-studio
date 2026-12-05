@@ -38,7 +38,7 @@ describe('agreement and flow', () => {
       ['planned-read', 'w:?', true],
       ['deliver', 'studio', true],
     ])
-    expect(flowLanes(a, flow).map((l) => l.label)).toEqual(['Owner', '执行', 'Studio'])
+    expect(flowLanes(a, flow).map((l) => l.label)).toEqual(['Bot', '执行', 'Studio'])
     expect(agreementVersion(a)).toEqual({ current: 0, draft: 1 })
     expect(lifecycleStage(a)).toBe(1)
     expect(focusStep(flow)?.key).toBe('owner')
@@ -71,7 +71,7 @@ describe('agreement and flow', () => {
     ])
     expect(flow[2].reason).toBe('缺 SII 证据')
     expect(flowLanes(a, flow).map((l) => l.label + ' ' + l.sub)).toEqual([
-      'Owner 未记录',
+      'Bot 未记录',
       '执行 A Codex',
       '执行 B p',
       'Studio 读取 · 核验，不用模型',

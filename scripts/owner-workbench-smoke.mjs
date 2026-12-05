@@ -29,7 +29,7 @@ try {
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const tree = page.locator('.own-exec-tree')
   await tree.waitFor()
-  assert(!(await page.locator('#owner-board').count()), '仍有整页 Owner 面板')
+  assert(!(await page.locator('#owner-board').count()), '仍有整页 Bot 面板')
   assert(await page.locator('.main-area').isVisible(), '工作台被隐藏了')
   // Every affair needs a primary Owner (ADR 0038); there is no default one, so make one.
   const ownerId = await page.evaluate(
@@ -52,7 +52,7 @@ try {
   for (const goal of ['帮我调研开源芯片项目，重点看流片记录', '梳理桌面机器人竞品的交互方式']) {
     await tree.getByRole('button', { name: '交办一件新事' }).click()
     await page.getByLabel('交办一件新事务').fill(goal)
-    await page.getByLabel('主负责 Owner').selectOption(ownerId)
+    await page.getByLabel('主负责 Bot').selectOption(ownerId)
     await page.getByRole('button', { name: /^交给/ }).click()
     await page.locator('.owner-host-tab [data-owner-id]').waitFor({ timeout: 20000 })
   }
@@ -77,7 +77,7 @@ try {
   // 4. Agent panel shows the affair chat by default; raw view behind the switch.
   const agent = page.locator('.owner-host-agent')
   assert(await agent.locator('aside[data-owner-officer]').isVisible(), '右侧没有显示整理后的对话')
-  assert(await agent.getByLabel('和 Owner 沟通').isVisible(), '右侧没有 Owner 输入框')
+  assert(await agent.getByLabel('和 Bot 沟通').isVisible(), '右侧没有 Bot 输入框')
   await agent.getByRole('button', { name: '原始会话' }).click()
   await page.waitForTimeout(300)
   const rawShown = await agent.locator('.own-agent-standard, .own-agent-empty').count()
@@ -96,13 +96,13 @@ try {
   await edit.waitFor({ timeout: 180000 })
   await edit.click()
   await page.waitForTimeout(300)
-  const draft = await agent.getByLabel('和 Owner 沟通').inputValue()
+  const draft = await agent.getByLabel('和 Bot 沟通').inputValue()
   assert(draft.startsWith('改约定'), '“改”没有填进右侧输入框：' + draft)
   assert(
-    await agent.getByLabel('和 Owner 沟通').evaluate((el) => el === document.activeElement),
+    await agent.getByLabel('和 Bot 沟通').evaluate((el) => el === document.activeElement),
     '右侧输入框没有获得焦点',
   )
-  await agent.getByLabel('和 Owner 沟通').fill('')
+  await agent.getByLabel('和 Bot 沟通').fill('')
   step('5 中间“改”把开头填进右侧输入框', { draft })
 
   // 6. Files panel in the activity bar: center and right stay.
@@ -123,10 +123,7 @@ try {
   )
   await shot('6-files-panel')
   // Back through the top bar's Owner button (in My Space the nav sits behind 收起文件).
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await page.locator('.own-exec-tree').waitFor()
   step('6 图标条切到文件再回来：中间和右侧不变')
 
@@ -134,13 +131,10 @@ try {
   await page.getByRole('button', { name: '收起 Agent 面板' }).click()
   await page.waitForTimeout(400)
   assert(!(await page.locator('.owner-host-agent').count()), 'Agent 面板没有收起')
-  assert(
-    await page.locator('.owner-host-tab [data-owner-id]').isVisible(),
-    '收起后 Owner Tab 不可用',
-  )
+  assert(await page.locator('.owner-host-tab [data-owner-id]').isVisible(), '收起后 Bot Tab 不可用')
   await shot('7-agent-collapsed')
   await page.getByRole('button', { name: '展开 Agent 面板' }).click()
-  step('7 收起 Agent 面板后 Owner Tab 照常可用')
+  step('7 收起 Agent 面板后 Bot Tab 照常可用')
 
   // 8. Restart: the affair Tab comes back.
   await s.close()
@@ -153,8 +147,8 @@ try {
   const officer = again.locator('.owner-host-agent aside[data-owner-officer]')
   await officer.waitFor({ timeout: 20000 })
   const question = '范围先只看 OpenTitan 一个项目'
-  await officer.getByLabel('和 Owner 沟通').fill(question)
-  await officer.getByRole('button', { name: '发送给 Owner' }).click()
+  await officer.getByLabel('和 Bot 沟通').fill(question)
+  await officer.getByRole('button', { name: '发送给 Bot' }).click()
   const answer = officer
     .locator('.own-thread > div')
     .filter({ has: again.getByText(question, { exact: true }) })
@@ -162,9 +156,9 @@ try {
     .last()
   await answer.waitFor({ timeout: 180000 })
   const last = await answer.innerText()
-  assert(last.startsWith('Owner') && last.trim() !== 'Owner', '缺少 Owner 对这条消息的答复')
+  assert(last.startsWith('Bot') && last.trim() !== 'Bot', '缺少 Bot 对这条消息的答复')
   await again.screenshot({ path: join(root, '9-reply.png') })
-  step('9 在右侧 Agent 面板里发消息，Owner 回复', { reply: last.slice(0, 120) })
+  step('9 在右侧 Agent 面板里发消息，Bot 回复', { reply: last.slice(0, 120) })
 
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))

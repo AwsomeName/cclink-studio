@@ -299,7 +299,7 @@ function EnableJournal({
       <h2>开启项目日志</h2>
       <p>
         Studio 会在项目里按天写日志，记录做了什么和每件事的目标、进展。进度看板只读这些日志，
-        不另存状态；它和 Owner、工作模式里的工作和周期值守互不相关。
+        不另存状态；它和 Bot、工作模式里的工作和周期值守互不相关。
       </p>
       <div className="opt">
         <span className="box on" aria-hidden>

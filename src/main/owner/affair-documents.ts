@@ -19,7 +19,7 @@ export function configurationDocument(a: AffairRecord, path: string, revision: n
       '## ' + (a.confirmed ? '已确认的约定 · v' + (1 + (r.amendments?.length ?? 0)) : '待确认草案'),
       a.goal,
       '## 范围',
-      r.plan?.scope ?? '等待 Owner 提出范围。',
+      r.plan?.scope ?? '等待 Bot 提出范围。',
       '## 交付物与验收标准',
       r.plan?.output ?? '等待双方明确交付要求。',
       '## 取证范围',
@@ -84,22 +84,22 @@ function dispatchState(r: Research, confirmed: boolean, issue: string) {
     return ['需要处理', issue || '上一步未完成。', '处理原因后，从本事务恢复。']
   if (r.phase === 'decide' && r.block)
     return [
-      'Owner · 已停下，等你决定',
+      'Bot · 已停下，等你决定',
       r.block.reason,
       r.proposal
-        ? '你确认修订后的约定后，Owner 只补缺口；已核实的原文和核对结论不重做。'
+        ? '你确认修订后的约定后，Bot 只补缺口；已核实的原文和核对结论不重做。'
         : '你可以扩大来源、先交付已核实部分，或改目标；照原来源重跑不会得到新证据。',
     ]
   if (!confirmed)
     return [
       '尚未派工',
-      r.phase === 'ready' ? '等待你确认当前范围与交付物。' : 'Owner 与你拟定调研约定。',
-      '约定经你确认并保存后，Owner 才能派工。',
+      r.phase === 'ready' ? '等待你确认当前范围与交付物。' : 'Bot 与你拟定调研约定。',
+      '约定经你确认并保存后，Bot 才能派工。',
     ]
   if (r.phase === 'done')
     return [
       '无后续派工',
-      'Owner 已核对 ' + r.report!.items.length + ' 条引文。',
+      'Bot 已核对 ' + r.report!.items.length + ' 条引文。',
       '已完成取证；保存失败时只重试原报告。',
     ]
   if (r.phase === 'reading') {
@@ -108,30 +108,30 @@ function dispatchState(r: Research, confirmed: boolean, issue: string) {
       return [
         'Studio · 读取原文',
         '执行会话 ' + workerLabel(decisionWorker(d)) + ' 已返回选取的资料。',
-        '资料返回后由 Owner 按完成标准核对原文。',
+        '资料返回后由 Bot 按完成标准核对原文。',
       ]
     if (d?.workerRunId)
       return [
         '执行会话 ' + workerLabel(decisionWorker(d)) + ' · 已接收委托',
         '等待本轮结构化回执。',
-        '收到匹配的会话回执后，读取 A 选取的原文并交给 Owner 核对。',
+        '收到匹配的会话回执后，读取 A 选取的原文并交给 Bot 核对。',
       ]
     if (d?.workerTicket)
       return [
-        'Owner · 等待接单回执',
+        'Bot · 等待接单回执',
         '已登记本轮委托，尚未取得 A 的运行编号。',
         '先核对原委托，再决定是否需要重新取证。',
       ]
     return [
-      'Owner · 准备取证',
+      'Bot · 准备取证',
       '查找本轮委托所需的候选资料。',
-      '找到候选文件后交给本步的执行会话；找不到则由 Owner 复核缺口。',
+      '找到候选文件后交给本步的执行会话；找不到则由 Bot 复核缺口。',
     ]
   }
   if (r.phase === 'writing')
-    return ['执行会话 · 整理结果', '等待原会话交回结果。', 'Owner 逐项核对后决定补查或交付。']
+    return ['执行会话 · 整理结果', '等待原会话交回结果。', 'Bot 逐项核对后决定补查或交付。']
   return [
-    'Owner · 核对证据',
+    'Bot · 核对证据',
     '对照已确认的目标、交付标准与现有原文。',
     '证据不足时说明原因并继续取证；全部关键结论有出处后写报告。',
   ]
@@ -150,7 +150,7 @@ export function scheduleDocument(a: AffairRecord, revision: number) {
       documentHeader('owner-schedule', a.id, revision, '调度'),
       '## 最近记录的步骤',
       actor + '　·　' + waiting,
-      decision && '## Owner 的判断',
+      decision && '## Bot 的判断',
       decision && decisionTitle(decision) + '：' + decision.reason,
       decision?.choiceReason && '会话选择：' + decision.choiceReason,
       assignment && '## 最近一次委托',

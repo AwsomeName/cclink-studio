@@ -197,6 +197,9 @@ export function directoryFiles(
     files[file.replace(/\.md$/, '（有缺口版）.md')] = body
   }
   const [status, detail] = researchStatus(r, true)
+  // Version 1 files keep their original wording (from before Owner was called Bot in the UI), so
+  // a v1 summary written halfway before an upgrade is still recognised as Studio's own.
+  const v1 = (text: string) => (format === 1 ? text.replaceAll('Bot', 'Owner') : text)
   files['工作记录.md'] =
     '# 工作记录\n\n' +
     history.map((e) => '- ' + new Date(e.at).toISOString() + '　' + e.text).join('\n') +
@@ -215,9 +218,9 @@ export function directoryFiles(
               .map((key) => sourceLabel(r.plan, key))
               .join('、'),
           ].join('\n\n')
-        : '等待 Owner 提出范围与交付物。',
+        : v1('等待 Bot 提出范围与交付物。'),
       '## 最近一次记录的状态',
-      status + ' · ' + (a.issue || detail),
+      status + ' · ' + (a.issue || v1(detail)),
       r.decisions?.at(-1)?.reason,
       format === 2 && '[事务配置](事务配置.md) · [当前调度](调度.md) · [工作记录](工作记录.md)',
       format === 1 && !reportFile && '[查看工作记录](工作记录.md)',

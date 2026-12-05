@@ -69,7 +69,7 @@ export function AgreementDoc({
       </div>
       {!plan ? (
         <p className="own-agree-empty">
-          Owner 正在把你的要求整理成目标、交付物和授权；需要补充时会在右侧问你。
+          Bot 正在把你的要求整理成目标、交付物和授权；需要补充时会在右侧问你。
         </p>
       ) : (
         <>
@@ -160,7 +160,7 @@ export function AgreementDoc({
             <>
               <AuthorizationCard a={a} />
               {!a.confirmed && sourceGrants > (plan.folders ?? []).length && (
-                <small>另有已授权的本地目录未列入约定；需要使用时，在右侧告诉 Owner 加入。</small>
+                <small>另有已授权的本地目录未列入约定；需要使用时，在右侧告诉 Bot 加入。</small>
               )}
             </>,
             '扩大授权一律要你确认',

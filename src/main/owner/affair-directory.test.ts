@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
-import type { AffairRecord } from '../../shared/owner/affair'
+import type { AffairRecord, HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
 import { AffairDirectoryService } from './affair-directory'
 
 const dirs: string[] = []
@@ -25,7 +25,7 @@ async function setup() {
     method: null,
     research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
   }
-  return { service, affair }
+  return { service, affair, dir }
 }
 async function confirmPlan(store: AffairDirectoryService, a: AffairRecord, repo: string) {
   a.research!.plan = { scope: 'RTL', output: '入门卡', repos: [repo] }
@@ -384,4 +384,39 @@ it('keeps the home chosen at creation when later saves omit or change it (ADR 00
     legacy.directory!.revision,
   )
   expect(stillLegacy.workspaceHome).toBeUndefined()
+})
+it('moves an affair home only through setHome, on the latest version, touching nothing else', async () => {
+  const { affair, dir } = await setup()
+  const homes = {
+    normalize: async (h: WorkspaceHome): Promise<WorkspaceHome> =>
+      h.kind === 'local' ? { ...h, projectId: 'p-' + h.path, label: 'L' } : h,
+    locate: async (h: WorkspaceHome): Promise<HomeLocation> =>
+      h.kind === 'local' && h.path === '/gone' ? { status: 'missing' } : { status: 'here' },
+  }
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    undefined,
+    homes,
+  )
+  const created = await store.save({ ...affair, workspaceHome: { kind: 'local', path: '/a' } }, 0)
+  expect(created.workspaceHome).toEqual({
+    kind: 'local',
+    path: '/a',
+    projectId: 'p-/a',
+    label: 'L',
+  })
+  // A newer save landed meanwhile: moving still applies to the latest version.
+  const newer = await store.save({ ...affair, title: '改名' }, created.directory!.revision)
+  const moved = await store.setHome(affair.id, { kind: 'local', path: '/b' })
+  expect(moved.workspaceHome).toMatchObject({ kind: 'local', path: '/b' })
+  expect(moved.title).toBe('改名')
+  expect(moved.updated).toBe(newer.updated)
+  expect(moved.directory!.revision).toBe(newer.directory!.revision + 1)
+  // Same place again: nothing written.
+  const same = await store.setHome(affair.id, { kind: 'local', path: '/b' })
+  expect(same.directory!.revision).toBe(moved.directory!.revision)
+  await store.setHome(affair.id, { kind: 'local', path: '/gone' })
+  expect(await store.locateHomes()).toEqual({ [affair.id]: { status: 'missing' } })
 })

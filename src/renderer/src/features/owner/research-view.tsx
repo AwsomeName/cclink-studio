@@ -103,7 +103,7 @@ export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
   }
   return (
     <aside className="own-start">
-      <h2>Owner 主对话</h2>
+      <h2>Bot 主对话</h2>
       <p>告诉我你想弄清什么、最后想拿到什么。我来选项目、派会话取证，并核对结果。</p>
       <label>
         交办一件新事务
@@ -118,7 +118,7 @@ export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
       <small>保存到「我的空间 / Owner 事务」</small>
       {error && <p role="alert">{error}</p>}
       <button className="own-primary" disabled={!text.trim() || saving} onClick={start}>
-        发给 Owner
+        发给 Bot
       </button>
     </aside>
   )
@@ -162,7 +162,7 @@ function useSourceGrantCount(id: string, enabled: boolean) {
   return count
 }
 const DIRECTIVE_STATE = {
-  pending: ['wait', '已转给执行流程 · 等 Owner 下一次判断时处理'],
+  pending: ['wait', '已转给执行流程 · 等 Bot 下一次判断时处理'],
   adjusted: ['ok', '已按这条调整流程'],
   agreement: ['agree', '超出已确认约定 · 转为约定修改'],
   declined: ['no', '未采纳'],
@@ -186,8 +186,7 @@ function DirectiveState({ r, from }: { r: NonNullable<Affair['research']>; from:
  */
 export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer' }) {
   const center = part === 'center'
-  const ownerName =
-    useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId)?.name) ?? 'Owner'
+  const ownerName = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId)?.name) ?? 'Bot'
   const draft = useOwnerShared((s) => s.drafts[a.id])
   const notice = useOwnerShared((s) => s.notices[a.id] ?? '')
   const text = draft?.text ?? ''
@@ -315,7 +314,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         label: '撤回这一步',
         tier: 'now',
         primary: true,
-        hint: '不派出；Owner 改用已有证据或别的做法',
+        hint: '不派出；Bot 改用已有证据或别的做法',
         run: () => withdrawStep(heldId),
       })
       out.push({
@@ -331,7 +330,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         tier: 'confirm',
         primary: true,
         disabled: !canConfirm,
-        hint: canConfirm ? '确认即授权，约定内的步骤不再逐项问你' : 'Owner 还在整理约定',
+        hint: canConfirm ? '确认即授权，约定内的步骤不再逐项问你' : 'Bot 还在整理约定',
         run: () => act(() => confirmResearch(a)),
       })
     if (key === resumeKey && resumable) {
@@ -393,7 +392,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           hint:
             r.block.proposal.web && webState && !webState.ready
               ? '本机还不能联网：' + (webState.reason ?? '联网搜索未启用')
-              : 'Owner 写好修改稿，你确认后才生效',
+              : 'Bot 写好修改稿，你确认后才生效',
           run: () => act(() => proposeSources(a.id)),
         })
       if (r.block.kind !== 'request')
@@ -406,7 +405,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
       out.push({
         label: '改目标…',
         tier: 'confirm',
-        hint: 'Owner 写修改稿，你确认后才继续',
+        hint: 'Bot 写修改稿，你确认后才继续',
         run: () => ask('改约定 · 目标：'),
       })
     }
@@ -536,7 +535,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           data-owner-phase={a.directory?.error ? 'pending-save' : r.phase}
           data-owner-id={a.id}
         >
-          <div className="own-tabs" role="tablist" aria-label="Owner 中间标签">
+          <div className="own-tabs" role="tablist" aria-label="Bot 中间标签">
             <button
               role="tab"
               aria-selected={view.active === BOARD}
@@ -589,7 +588,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
                     : a.issue || detail}
               </b>
               <button className="own-link" onClick={() => focusOwnerComposer(a.id)}>
-                在右侧 Owner 会话里处理 →
+                在右侧 Bot 会话里处理 →
               </button>
             </div>
           )}
@@ -659,7 +658,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   return (
     <aside data-owner-officer>
       <div className="own-officer-head">
-        <h2>Owner</h2>
+        <h2>Bot</h2>
         <span className={'own-st ' + (waiting ? 'wait' : 'done')} data-owner-waiting={waiting}>
           {waiting ? '等你 ' + waiting : '无待办'}
         </span>
@@ -698,7 +697,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
                 </div>
               ) : m.questionId === questionId ? (
                 <small role="status">
-                  {queued ? '对话会话暂不可用，排在 Owner 当前判断之后答复…' : 'Owner 正在答复…'}
+                  {queued ? '对话会话暂不可用，排在 Bot 当前判断之后答复…' : 'Bot 正在答复…'}
                 </small>
               ) : (
                 <div>
@@ -719,7 +718,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         <div key={p.id} className="own-perm" data-owner-permission={p.toolName}>
           <b>
             {p.toolName === 'owner_read_local_file'
-              ? 'Owner 想读取一个不在参考目录中的文件'
+              ? 'Bot 想读取一个不在参考目录中的文件'
               : p.toolName === 'owner_web_more'
                 ? '联网次数已用完（' + (r.web?.used ?? 0) + ' / ' + webLimit(r) + '）'
                 : p.toolName + ' · ' + p.riskLevel}
@@ -799,7 +798,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           </b>
           <small>
             {r.block.kind === 'rounds'
-              ? 'Owner 还想继续查。可以按原来源再查一轮，或从下面选一条路。'
+              ? 'Bot 还想继续查。可以按原来源再查一轮，或从下面选一条路。'
               : r.block.kind === 'request'
                 ? r.block.reason
                 : '照原来源再跑一遍，结论不会变。从下面选一条路。'}
@@ -807,7 +806,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           {r.block.kind === 'request' && (
             <div className="own-option rec">
               <b>不改约定，按原约定继续</b>
-              <small>放下这条要求，Owner 按当前约定接着做。要改约定就在下面说明怎么改。</small>
+              <small>放下这条要求，Bot 按当前约定接着做。要改约定就在下面说明怎么改。</small>
               <button
                 className="own-primary"
                 onClick={() => act(() => continueSameSources(a.id))}
@@ -831,7 +830,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           {r.block.proposal && (
             <div className={'own-option' + (r.block.kind === 'sources' ? ' rec' : '')}>
               <b>扩大来源</b>
-              {r.block.kind === 'sources' && <span className="own-tool">Owner 建议</span>}
+              {r.block.kind === 'sources' && <span className="own-tool">Bot 建议</span>}
               <small>
                 {[
                   ...r.block.proposal.repos,
@@ -876,7 +875,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
             <b>改目标</b>
             <TierTag t="confirm" />
             <small>
-              在下面告诉 Owner 怎么改，例如“SII 部分先只写成假设”。Owner
+              在下面告诉 Bot 怎么改，例如“SII 部分先只写成假设”。Bot
               会提出修订后的约定，你确认后才继续。
             </small>
           </div>
@@ -926,9 +925,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
               </button>
             )}
             {resumable && r.phase === 'error' && unfinishedWorker(r) && (
-              <button onClick={() => void research(a.id, true)}>
-                结束等待，授权 Owner 重新取证
-              </button>
+              <button onClick={() => void research(a.id, true)}>结束等待，授权 Bot 重新取证</button>
             )}
             {needsUpgrade && (
               <button
@@ -975,7 +972,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
       {notice && <p role="status">{notice}</p>}
       <textarea
         ref={input}
-        aria-label="和 Owner 沟通"
+        aria-label="和 Bot 沟通"
         value={text}
         maxLength={1500}
         onChange={(e) => set(e.target.value)}
@@ -987,14 +984,14 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         }}
         placeholder={
           deciding || (r.report?.gaps && !r.proposal)
-            ? '问 Owner 任何问题，或说要怎么改目标…'
+            ? '问 Bot 任何问题，或说要怎么改目标…'
             : a.confirmed
-              ? '问 Owner 任何问题，例如进展或补查原因…'
-              : '问 Owner 任何问题，或调整对象、维度和交付形式…'
+              ? '问 Bot 任何问题，例如进展或补查原因…'
+              : '问 Bot 任何问题，或调整对象、维度和交付形式…'
         }
       />
       <button disabled={chatBusy || !!a.directory?.error || !text.trim()} onClick={send}>
-        {chatBusy ? '等待 Owner 答复' : '发送给 Owner'}
+        {chatBusy ? '等待 Bot 答复' : '发送给 Bot'}
       </button>
     </aside>
   )

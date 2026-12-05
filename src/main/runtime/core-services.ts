@@ -38,6 +38,7 @@ import { McpClientManager } from '../mcp/client-manager'
 import { registerAgentIpc } from '../ipc/agent-ipc'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
+import { affairHomes } from '../owner/affair-homes'
 import { registerWorkspaceStateIpc } from '../workspace/workspace-state-ipc'
 import { registerOfficialIpc } from '../ipc/official-ipc'
 import { loadOfficialIntegration } from '../official/official-integration-loader'
@@ -579,6 +580,12 @@ export async function bootstrapMainProcessServices(
     personalSpace,
     () => ownerPreferences.affairParent(),
     async (id) => (await ownerProfiles.get(id))?.status === 'active',
+    affairHomes({
+      spaces: () => runtime.workspaceStateService!.getFixedSpaces(),
+      resolve: (path) => runtime.workspaceStateService!.resolveProjectFolder(path),
+      projectId: (path) => runtime.workspaceStateService!.getLocalProjectId(path),
+      find: (path, projectId) => runtime.workspaceStateService!.locateProject(path, projectId),
+    }),
   )
   ownerSources = new OwnerSourceDirectories(
     ownerRegistry,
@@ -623,7 +630,7 @@ export async function bootstrapMainProcessServices(
       ])
       return affairs.map((a) => ({
         ...a,
-        ownerName: owners.find((p) => p.id === a.ownerId)?.name ?? 'Owner',
+        ownerName: owners.find((p) => p.id === a.ownerId)?.name ?? 'Bot',
       }))
     },
     pause: async (affairId, change) => {
@@ -637,7 +644,7 @@ export async function bootstrapMainProcessServices(
             conversation +
             '）修改了 ' +
             change.paths.join('、') +
-            '；Owner 已暂停，恢复后按约定核对这处改动',
+            '；Bot 已暂停，恢复后按约定核对这处改动',
         ),
       )
       await stopOwnerAffairRuns(affairId)
@@ -658,7 +665,7 @@ export async function bootstrapMainProcessServices(
       params: { path: req.path },
       riskLevel: 'read',
       allowAlways: false,
-      reason: 'Owner 想读取一个不在本事务参考目录中的文件',
+      reason: 'Bot 想读取一个不在本事务参考目录中的文件',
     })
   })
   registerOwnerWeb(
@@ -673,7 +680,7 @@ export async function bootstrapMainProcessServices(
         params: { used: req.used, limit: req.limit, extra: OWNER_WEB_EXTRA },
         riskLevel: 'read',
         allowAlways: false,
-        reason: '本事务的联网次数已用完，Owner 想追加 ' + OWNER_WEB_EXTRA + ' 次',
+        reason: '本事务的联网次数已用完，Bot 想追加 ' + OWNER_WEB_EXTRA + ' 次',
       })
     },
   )

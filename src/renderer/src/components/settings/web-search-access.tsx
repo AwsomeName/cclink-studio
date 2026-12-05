@@ -9,7 +9,7 @@ const ROWS: Array<{ key: keyof WebSearchBackendAccess; label: string; note: stri
     label: 'Claude Code',
     note: '使用 DeepSeek 模型时 Claude Code 已有内置搜索，默认不重复提供。',
   },
-  { key: 'owner', label: 'Owner 调研', note: '每个事务仍需在简报里勾选“允许联网搜索”。' },
+  { key: 'owner', label: 'Bot 调研', note: '每个事务仍需在简报里勾选“允许联网搜索”。' },
 ]
 
 /** Per-agent access for the web search tools; the main-process service stores and enforces it. */

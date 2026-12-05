@@ -416,7 +416,7 @@ export class AgentBridge {
       effectiveRuntime.kind === 'acp' &&
       !(context?.disableBuiltinTools && context.allowedTools?.length === 0)
     )
-      throw new Error('Antigravity（agy）目前只用于 Owner 的纯文本步骤')
+      throw new Error('Antigravity（agy）目前只用于 Bot 的纯文本步骤')
     this.assertNativeCommandAllowed(message, effectiveRuntime)
     this.bindConversationRuntime(conversationId, requestedRuntime)
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)

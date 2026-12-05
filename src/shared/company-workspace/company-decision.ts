@@ -185,13 +185,13 @@ export function companyDecisionReplyIssue(
 ): string | null {
   if ('questions' in reply) {
     return decision.rounds >= COMPANY_DECISION_MAX_ROUNDS
-      ? 'Owner 已追问两轮，仍未给出建议；请点“重新思考”或补充情况后再试'
+      ? 'Bot 已追问两轮，仍未给出建议；请点“重新思考”或补充情况后再试'
       : null
   }
   const draft = reply.draft
   const ids = new Set(draft.options.map((item) => item.id))
-  if (ids.size !== draft.options.length) return 'Owner 给出的方案编号重复，未采用'
-  if (!ids.has(draft.recommendedOptionId)) return 'Owner 推荐的方案不在可选方案中，未采用'
+  if (ids.size !== draft.options.length) return 'Bot 给出的方案编号重复，未采用'
+  if (!ids.has(draft.recommendedOptionId)) return 'Bot 推荐的方案不在可选方案中，未采用'
   for (const item of draft.evidence) {
     if (item.source === 'note') continue
     if (!decision.scopes.includes(item.source))
@@ -200,6 +200,6 @@ export function companyDecisionReplyIssue(
       return '网上资料依据缺少可打开的链接，未采用'
   }
   if (!draft.evidence.some((item) => item.kind !== 'unverified'))
-    return 'Owner 的依据全部未核实，未采用'
+    return 'Bot 的依据全部未核实，未采用'
   return null
 }

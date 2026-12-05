@@ -125,7 +125,7 @@ try {
       '首批能交 300 台，零件和组装成本约每台 600 元，平台佣金和运费约每台 150 元。还没有渠道，近视用户要配镜片。',
     )
   await page.screenshot({ path: join(evidenceDir, '02-ask.png') })
-  await dialog.getByRole('button', { name: '交给 Owner', exact: true }).click()
+  await dialog.getByRole('button', { name: '交给 Bot', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
   const thinking = await waitDecision(
     (item) => item.runId !== null || item.issue !== '' || item.status !== 'thinking',
@@ -134,7 +134,7 @@ try {
   )
   assert(!thinking.issue, 'Owner dispatch failed: ' + thinking.issue)
   if (thinking.attempt) {
-    await page.getByText('Owner 正在读资料并思考', { exact: false }).waitFor()
+    await page.getByText('Bot 正在读资料并思考', { exact: false }).waitFor()
     await shot('03-thinking')
   }
   pass('交办后记录本次运行并显示思考中', 'run ' + (thinking.runId ?? '已完成'))
@@ -159,14 +159,14 @@ try {
     }
     await page.getByRole('button', { name: '回答并继续', exact: true }).click()
     await waitDecision((item) => item.attempt !== null || item.issue !== '', 'Re-dispatch', 30000)
-    pass('Owner 追问，点选回答后继续思考', decision.questions.map((q) => q.text).join(' / '))
+    pass('Bot 追问，点选回答后继续思考', decision.questions.map((q) => q.text).join(' / '))
   }
   assert(decision.status === 'decide', 'Owner did not deliver: ' + JSON.stringify(decision))
   await page.locator('.company-decision-options').waitFor()
   await page.locator('.company-decision-evidence summary').click()
   await shot('05-decide')
   pass(
-    'Owner 给出建议、方案、依据与重想条件',
+    'Bot 给出建议、方案、依据与重想条件',
     `${decision.draft.options.length} 个方案，${decision.draft.evidence.length} 条依据，追问 ${rounds} 轮`,
   )
 

@@ -84,7 +84,7 @@ try {
     const ok =
       !outcome.error &&
       outcome.runStatus === 'completed' &&
-      outcome.messages.some((m) => m.role === 'user' && m.text.includes('〔Owner 派工〕')) &&
+      outcome.messages.some((m) => m.role === 'user' && m.text.includes('〔Bot 派工〕')) &&
       outcome.messages.some((m) => m.role === 'assistant' && m.text.includes('收到'))
     results.push({ kind, ok, runId: started.runId, ...outcome })
     console.log((ok ? '✓ ' : '✗ ') + kind + ' ' + JSON.stringify(outcome).slice(0, 600))

@@ -75,7 +75,7 @@ export class OwnerPreferences {
       }
     } catch (e) {
       if (missing(e)) return defaults()
-      throw Error('Owner 设置无法读取，已保留原文件：' + this.file())
+      throw Error('Bot 设置无法读取，已保留原文件：' + this.file())
     }
   }
   private async store(p: Prefs) {
@@ -156,7 +156,7 @@ export class OwnerPreferences {
       await this.check(chosen)
     } catch (e) {
       throw Error(
-        '默认保存位置不可用，已保留交办草稿；请在 Owner 设置中重新选择：' +
+        '默认保存位置不可用，已保留交办草稿；请在 Bot 设置中重新选择：' +
           (e instanceof Error ? e.message : String(e)),
       )
     }
@@ -166,7 +166,7 @@ export class OwnerPreferences {
   /** A registered reference directory, for granting it to one affair. */
   async reference(id: string) {
     const root = (await this.load()).roots.find((r) => r.id === id && r.purpose === 'reference')
-    if (!root) throw Error('该目录未在 Owner 设置中登记')
+    if (!root) throw Error('该目录未在 Bot 设置中登记')
     await this.check(root)
     return root
   }

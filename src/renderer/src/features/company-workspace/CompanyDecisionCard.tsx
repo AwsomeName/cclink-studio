@@ -166,7 +166,7 @@ export function CompanyDecisionCard({
         />
       ) : (
         <p>
-          遇到拿不准的经营问题，例如“首批先卖给谁，怎么定价？”，交给 Owner。它只读你勾选的资料，
+          遇到拿不准的经营问题，例如“首批先卖给谁，怎么定价？”，交给 Bot。它只读你勾选的资料，
           不清楚的先问你，再给出几个可选方案和依据，由你决定。
         </p>
       )}
@@ -221,8 +221,8 @@ function statusLabel(item: CompanyDecision): string {
   if (item.status === 'adopted') return '已采纳'
   if (item.status === 'deferred') return '先不决定'
   if (item.status === 'decide') return '等你决定'
-  if (item.status === 'clarify') return 'Owner 在问你'
-  return item.attempt ? 'Owner 思考中' : item.issue ? '思考中断' : '待继续'
+  if (item.status === 'clarify') return 'Bot 在问你'
+  return item.attempt ? 'Bot 思考中' : item.issue ? '思考中断' : '待继续'
 }
 
 function DecisionBody({
@@ -258,13 +258,13 @@ function DecisionBody({
         <span className={`company-decision-tag ${decision.status}`}>{statusLabel(decision)}</span>
       </div>
       <p className="company-muted">
-        Owner 只读：{scopeNote}
+        Bot 只读：{scopeNote}
         {' · '}
         <button
           className="company-link"
           onClick={() => actions.openConversation(decision.conversationId)}
         >
-          打开 Owner 会话
+          打开 Bot 会话
         </button>
       </p>
       {decision.answers.length > 0 && (
@@ -280,7 +280,7 @@ function DecisionBody({
       {decision.status === 'thinking' &&
         (decision.attempt ? (
           <p className="company-decision-wait">
-            Owner 正在读资料并思考，通常一两分钟。可以先做别的事。
+            Bot 正在读资料并思考，通常一两分钟。可以先做别的事。
           </p>
         ) : (
           <div className="company-decision-stopped">
@@ -310,7 +310,7 @@ function DecisionBody({
             )
           }}
         >
-          <p>Owner 想先确认几件会改变建议的事：</p>
+          <p>Bot 想先确认几件会改变建议的事：</p>
           {decision.questions.map((item) => (
             <fieldset key={item.id}>
               <legend>{item.text}</legend>
@@ -358,7 +358,7 @@ function DecisionBody({
       {draft && decision.status !== 'thinking' && decision.status !== 'clarify' && (
         <>
           <p className="company-decision-summary">
-            <span>Owner 建议</span>
+            <span>Bot 建议</span>
             {draft.summary}
           </p>
           <div className="company-decision-options" role="radiogroup" aria-label="可选方案">
@@ -613,7 +613,7 @@ function AskDialog({
           />
         </label>
         <fieldset>
-          <legend>Owner 可以只读这些资料</legend>
+          <legend>Bot 可以只读这些资料</legend>
           {companyDecisionScopeKeys.map((key) => (
             <label key={key} className="company-decision-scope">
               <input
@@ -632,7 +632,7 @@ function AskDialog({
           ))}
         </fieldset>
         <p className="company-muted">
-          Owner 只读、不改任何资料。不清楚的地方会先问你，再给出几个方案和依据。
+          Bot 只读、不改任何资料。不清楚的地方会先问你，再给出几个方案和依据。
         </p>
         {error && (
           <p className="company-issue" role="alert">
@@ -641,7 +641,7 @@ function AskDialog({
         )}
         <div className="company-actions">
           <button type="submit" className="primary" disabled={busy || !question.trim()}>
-            {busy ? '交办中…' : '交给 Owner'}
+            {busy ? '交办中…' : '交给 Bot'}
           </button>
           <button type="button" onClick={onClose}>
             取消

@@ -24,7 +24,7 @@ export function descriptionTemplate(p: Pick<OwnerProfile, 'name' | 'duty'>): str
     '',
     '> 这是 ' +
       p.name +
-      ' 的描述文件，由你维护。Owner 只能提议修改，不能直接改；这里写的内容不授予任何权限。',
+      ' 的描述文件，由你维护。Bot 只能提议修改，不能直接改；这里写的内容不授予任何权限。',
     '',
     '## 职责',
     '',
@@ -69,7 +69,7 @@ export class OwnerProfileService {
       }
     } catch (e) {
       if (missing(e)) return { version: 1, items: [] }
-      throw Error('Owner 档案无法读取，已保留原文件：' + this.file())
+      throw Error('Bot 档案无法读取，已保留原文件：' + this.file())
     }
   }
   private async store(p: ProfilesFile) {
@@ -121,7 +121,7 @@ export class OwnerProfileService {
     return this.serial(async () => {
       const data = await this.load()
       const fields = ownerProfileInput.parse(input)
-      if (data.items.length >= 200) throw Error('Owner 数量已达上限')
+      if (data.items.length >= 200) throw Error('Bot 数量已达上限')
       const folder = await this.makeFolder(fields)
       const at = this.now()
       const profile = ownerProfile.parse({
@@ -141,7 +141,7 @@ export class OwnerProfileService {
     return this.serial(async () => {
       const data = await this.load()
       const current = data.items.find((p) => p.id === id)
-      if (!current) throw Error('Owner 不存在')
+      if (!current) throw Error('Bot 不存在')
       const next = ownerProfile.parse({
         ...current,
         ...ownerProfileInput.parse(input),
@@ -155,7 +155,7 @@ export class OwnerProfileService {
     return this.serial(async () => {
       const data = await this.load()
       const current = data.items.find((p) => p.id === id)
-      if (!current) throw Error('Owner 不存在')
+      if (!current) throw Error('Bot 不存在')
       const next = { ...current, status, updatedAt: this.now() }
       await this.store({ version: 1, items: data.items.map((p) => (p.id === id ? next : p)) })
       return next
@@ -163,7 +163,7 @@ export class OwnerProfileService {
   }
   async location(id: string): Promise<string> {
     const p = await this.get(id)
-    if (!p) throw Error('Owner 不存在')
+    if (!p) throw Error('Bot 不存在')
     return join(await this.root(), p.folder)
   }
   async description(id: string): Promise<string> {

@@ -58,6 +58,29 @@ describe('WorkspaceStateService', () => {
     expect(await restarted.getLocalProjectId(a)).toBe(identity)
   })
 
+  it('locates a project at its path, after a move by its id, or reports it missing (ADR 0042)', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const id = (await service.getLocalProjectId(workspaceA))!
+    expect(await service.locateProject(workspaceA, id)).toEqual({
+      status: 'here',
+      path: workspaceA,
+    })
+    // Another project at the stored path is not this one.
+    const other = (await service.getLocalProjectId(workspaceB))!
+    expect(await service.locateProject(workspaceB, id)).toEqual({ status: 'missing' })
+    const moved = join(await realpath(tempDir), 'workspace-a-renamed')
+    await rename(workspaceA, moved)
+    expect(await service.locateProject(workspaceA, id)).toEqual({ status: 'missing' })
+    // Opening the project at its new place registers it there.
+    await service.setSection(moved, 'tabs', { activeTabId: 'browser' })
+    expect(await service.locateProject(workspaceA, id)).toEqual({ status: 'moved', path: moved })
+    expect(await service.locateProject(workspaceB, other)).toEqual({
+      status: 'here',
+      path: workspaceB,
+    })
+  })
+
   it('does not adopt occupied data or recreate an unavailable registered root', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

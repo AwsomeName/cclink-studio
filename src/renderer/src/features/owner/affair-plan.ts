@@ -90,7 +90,7 @@ export type StepState = 'todo' | 'run' | 'wait' | 'skip' | 'done'
 export type AffairStep = {
   key: string
   title: string
-  who: 'Owner' | '执行' | 'Studio 核验'
+  who: 'Bot' | '执行' | 'Studio 核验'
   /** Work type used to pick a runtime. */
   kind: string
   runtime: string
@@ -124,7 +124,7 @@ export const STATE_LABEL: Record<StepState, string> = {
 }
 
 const short = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '…' : s)
-const AUTO = '派出时按 Owner 设置里检索取证的运行时顺序选择'
+const AUTO = '派出时按 Bot 设置里检索取证的运行时顺序选择'
 
 export function affairSteps(
   a: Affair,
@@ -137,7 +137,7 @@ export function affairSteps(
   steps.push({
     key: 'owner',
     title: '写约定和计划',
-    who: 'Owner',
+    who: 'Bot',
     kind: '统筹',
     runtime:
       runtimeName(r.owner?.agent) ??
@@ -192,7 +192,7 @@ export function affairSteps(
             : '新开 ' + workerLabel(key) + (w?.purpose ? '，负责' + w.purpose : '')),
       sees: fileOnly ? ['请求的文件路径'] : ['事务配置.md', '调度.md · 本步'],
       can: can.length ? can : ['无外部能力'],
-      done: d.doneWhen ?? '交回带出处的结果，由 Owner 核对',
+      done: d.doneWhen ?? '交回带出处的结果，由 Bot 核对',
       out: '资料/',
       lane: fileOnly ? 'studio' : 'w:' + key,
       // The first dispatch carries out the agreement; later ones are Owner's own additions.
@@ -215,8 +215,8 @@ export function affairSteps(
           ? '派出前可撤回'
           : d.verdict
             ? d.verdict.met
-              ? 'Owner 已核对'
-              : 'Owner 核对未通过：' + short(d.verdict.note, 50)
+              ? 'Bot 已核对'
+              : 'Bot 核对未通过：' + short(d.verdict.note, 50)
             : undefined,
       run: live ? (ctx.workerRun ?? d.workerRunId) : undefined,
     })

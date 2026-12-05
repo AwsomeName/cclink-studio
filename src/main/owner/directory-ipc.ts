@@ -51,6 +51,10 @@ export function registerOwnerDirectories(
   registerTrustedIpcContract(ownerDirectoryIpc.assign, guard, (_e, id, ownerId, revision) =>
     keep(service.assign(id, ownerId, revision)),
   )
+  registerTrustedIpcContract(ownerDirectoryIpc.setHome, guard, (_e, id, home) =>
+    keep(service.setHome(id, home)),
+  )
+  registerTrustedIpcContract(ownerDirectoryIpc.locateHomes, guard, () => service.locateHomes())
   registerTrustedIpcContract(ownerDirectoryIpc.preview, guard, (_e, id, name) =>
     service.preview(id, name),
   )

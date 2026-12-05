@@ -444,9 +444,9 @@ export function researchStatus(r: Research, active: boolean): [string, string] {
     return ['待恢复', '上次操作中断，打开事务后可继续']
   switch (r.phase) {
     case 'draft':
-      return ['待交办', '在右侧告诉 Owner 想调研什么']
+      return ['待交办', '在右侧告诉 Bot 想调研什么']
     case 'planning':
-      return ['进行中', 'Owner 正在整理范围和交付物']
+      return ['进行中', 'Bot 正在整理范围和交付物']
     case 'ready':
       return ['等我确认', '确认调研约定，或在右侧继续调整']
     case 'reading':
@@ -454,7 +454,7 @@ export function researchStatus(r: Research, active: boolean): [string, string] {
     case 'writing':
       return ['进行中', '执行会话 A 正在比较项目、撰写调研结果']
     case 'checking':
-      return ['进行中', 'Owner 正在逐项判断证据是否足以交付']
+      return ['进行中', 'Bot 正在逐项判断证据是否足以交付']
     case 'decide':
       if (r.proposal) return ['等我确认', '修订后的约定等你确认，确认前不派工']
       if (r.block)
@@ -497,7 +497,7 @@ export function decisionTitle(d: {
   worker?: string
   workerChoice?: 'new' | 'continue'
 }) {
-  if (d.kind === 'deliver') return 'Owner 判定可以交付'
+  if (d.kind === 'deliver') return 'Bot 判定可以交付'
   const key = workerLabel(decisionWorker(d))
   if (d.workerChoice === 'new') return '新开执行会话 ' + key
   if (d.workerChoice === 'continue') return '续用执行会话 ' + key

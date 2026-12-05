@@ -201,23 +201,17 @@ try {
     await page.locator('.tab.active').getAttribute('data-workbench-tab-id'),
     originalTabId,
   )
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await page.locator('#owner-board').waitFor()
   await page.screenshot({ path: join(root, 'owner-project-integration.png') })
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await page.locator('.source-text-editor textarea').waitFor()
   assert.match(await page.locator('.source-text-editor textarea').inputValue(), /源码继续编辑/)
   assert.equal(
     await page.locator('.tab.active').getAttribute('data-workbench-tab-id'),
     originalTabId,
   )
-  pass('合并组合：Agent 列表/对话同宽切换、Owner 往返保留原 Markdown 标签和未保存内容')
+  pass('合并组合：Agent 列表/对话同宽切换、Bot 往返保留原 Markdown 标签和未保存内容')
   await setLayout('focus')
   await page.screenshot({ path: join(root, 'markdown-source.png') })
   await file('example.ts')
@@ -256,18 +250,12 @@ try {
       nativeId,
     )
   await until(attached, 'native browser attached')
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await page.locator('#owner-board').waitFor()
   await until(async () => !(await attached()), 'Owner hides native browser')
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await until(attached, 'original native browser reattached')
-  pass('合并组合：Owner 展开隐藏原生网页，返回重新附着同一 WebContents')
+  pass('合并组合：Bot 展开隐藏原生网页，返回重新附着同一 WebContents')
   await page.getByLabel('打开方式', { exact: true }).selectOption('source')
   await page.locator('.source-text-editor textarea').waitFor()
   assert.equal(await page.locator('.source-text-editor textarea').inputValue(), originals.get(html))
@@ -358,19 +346,13 @@ try {
     'long task started',
   )
   const firstRun = (await runs(task.definition.id))[0]
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await page.locator('#owner-board').waitFor()
   assert.equal((await runs(task.definition.id))[0].id, firstRun.id)
   assert.equal((await runs(task.definition.id))[0].status, 'running')
-  await page
-    .locator('.app-topbar')
-    .getByRole('button', { name: /^Owner/ })
-    .click()
+  await page.locator('.app-topbar').getByRole('button', { name: /^Bot/ }).click()
   await page.locator('.scheduled-task-tab').waitFor()
-  pass('合并组合：Owner 往返不打断原定时长任务、不创建新运行')
+  pass('合并组合：Bot 往返不打断原定时长任务、不创建新运行')
   await closeActiveTab()
   assert.equal((await runs(task.definition.id))[0].id, firstRun.id)
   assert.equal((await runs(task.definition.id))[0].status, 'running')

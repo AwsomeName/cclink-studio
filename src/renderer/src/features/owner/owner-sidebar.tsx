@@ -238,7 +238,7 @@ export function OwnerAffairChildren({
             ▱ {busy && !grant ? '等待选择目录…' : '配置参考目录…'}
           </button>
           <small className="own-side-note">
-            只读，仅本事务可见；列入约定的目录由 Owner 读取取证，撤销后立即停止。
+            只读，仅本事务可见；列入约定的目录由 Bot 读取取证，撤销后立即停止。
           </small>
           {sourceError && (
             <small className="own-side-note" role="alert">
@@ -297,7 +297,7 @@ export function OwnerAffairChildren({
             {grant.step === 'choose' ? (
               <>
                 <h3>选择要给本事务只读的目录</h3>
-                <p className="own-hint">来自 Owner 设置里登记的常用目录；登记本身不授予权限。</p>
+                <p className="own-hint">来自 Bot 设置里登记的常用目录；登记本身不授予权限。</p>
                 {grant.roots.map((r) => (
                   <button
                     key={r.id}
@@ -336,7 +336,7 @@ export function OwnerAffairChildren({
                 <b>授权后会发生</b>
                 <ul>
                   <li>你可以在侧栏浏览这个目录，并在中间只读预览文本文件</li>
-                  <li>当前开发版的 Owner 和执行会话还不会读取这里的文件</li>
+                  <li>当前开发版的 Bot 和执行会话还不会读取这里的文件</li>
                 </ul>
                 <b>不会发生</b>
                 <ul>

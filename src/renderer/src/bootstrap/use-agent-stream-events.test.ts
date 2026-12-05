@@ -685,7 +685,7 @@ describe('applyAgentExternalRunToStore', () => {
     applyAgentExternalRunToStore(announced)
     const created = useAgentStore.getState().conversations['owner-desk-run']
     expect(created.title).toBe('研究员 · 总台')
-    expect(created.messages.at(-1)?.rawText).toBe('〔Owner 派工〕\n比较三款开源核')
+    expect(created.messages.at(-1)?.rawText).toBe('〔Bot 派工〕\n比较三款开源核')
     expect(useAgentStore.getState().activeConversationId).toBe(before)
     applyAgentRunStatusToStore({
       conversationId: 'owner-desk-run',
@@ -705,7 +705,7 @@ describe('applyAgentExternalRunToStore', () => {
   it('reports a start that never began instead of leaving the request looking active', () => {
     applyAgentExternalRunToStore({ ...announced, failed: 'Agent 当前 Thread 已有活动任务' })
     const conversation = useAgentStore.getState().conversations['owner-desk-run']
-    expect(conversation.messages.at(-1)?.rawText).toContain('Owner 发起的运行没有开始')
+    expect(conversation.messages.at(-1)?.rawText).toContain('Bot 发起的运行没有开始')
     expect(conversation.activeRunId).toBeNull()
   })
 })

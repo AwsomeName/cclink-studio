@@ -23,6 +23,7 @@ import type { OwnerProfile } from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeOf } from './affair-home'
+import { useHomeLocations } from './home-locations'
 import './owner.css'
 
 /** Status dot tone from the affair's group, like the 短工作 tree. */
@@ -200,7 +201,7 @@ function Claim({
           {p.name}
         </option>
       ))}
-      <option value="__new">＋ 新建 Owner</option>
+      <option value="__new">＋ 新建 Bot</option>
     </select>
   )
 }
@@ -246,7 +247,10 @@ export function OwnerTreeSection() {
   // Only the affairs whose home is the project open in the top bar (ADR 0042).
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
-  const items = useOwners((s) => s.items).filter((a) => homeMatches(homeOf(a), workspace, spaces))
+  const at = useHomeLocations()
+  const items = useOwners((s) => s.items).filter((a) =>
+    homeMatches(homeOf(a), workspace, spaces, at[a.id]),
+  )
   const error = useOwners((s) => s.error)
   const profiles = useOwnerProfiles((s) => s.items)
   const loadProfiles = useOwnerProfiles((s) => s.load)
@@ -355,7 +359,7 @@ export function OwnerTreeSection() {
         })}
       </div>
       <div className="own-tree-foot">
-        <button onClick={() => openOwnerHome('settings')}>⚙ 员工设置</button>
+        <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
     </div>
   )
