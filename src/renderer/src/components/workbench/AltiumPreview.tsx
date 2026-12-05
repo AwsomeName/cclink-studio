@@ -11,6 +11,13 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { AudioGuidePanel, AudioOverlay } from './AltiumAudioGuide'
+import {
+  ZOOM_SENSITIVITY_MAX,
+  ZOOM_SENSITIVITY_MIN,
+  loadZoomSensitivity,
+  saveZoomSensitivity,
+  wheelZoomFactor,
+} from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import './altium-preview.css'
 
@@ -115,7 +122,14 @@ function AltiumDrawing({
   const transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
   const request = useRef(0)
   const stage = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null)
+  const drag = useRef<{
+    x: number
+    y: number
+    offsetX: number
+    offsetY: number
+    /** Part under the press; a press released without dragging picks it. */
+    pick: string | null
+  } | null>(null)
   useEffect(
     () => () => {
       request.current++
@@ -189,6 +203,13 @@ function AltiumDrawing({
       return { scale, x: x - (x - current.x) * ratio, y: y - (y - current.y) * ratio }
     })
   }, [])
+  const [sensitivity, setSensitivity] = useState(() => loadZoomSensitivity(initial.documentKind))
+  const sensitivityRef = useRef(sensitivity)
+  sensitivityRef.current = sensitivity
+  const changeSensitivity = (value: number): void => {
+    setSensitivity(value)
+    saveZoomSensitivity(initial.documentKind, value)
+  }
   useEffect(() => {
     const element = stage.current
     if (!element) return
@@ -198,7 +219,7 @@ function AltiumDrawing({
       event.preventDefault()
       const rect = element.getBoundingClientRect()
       zoom(
-        event.deltaY < 0 ? 1.15 : 1 / 1.15,
+        wheelZoomFactor(event.deltaY, event.deltaMode, sensitivityRef.current, event.ctrlKey),
         event.clientX - rect.left - rect.width / 2,
         event.clientY - rect.top - rect.height / 2,
       )
@@ -217,6 +238,10 @@ function AltiumDrawing({
       : menu
         ? { selected: picked, highlighted: [], focusKey: 0, onSelect: setPicked }
         : null
+  const designatorAt = (element: EventTarget | null): string | null =>
+    element instanceof Element
+      ? (element.closest<SVGElement>('.altium-board-marker')?.dataset.designator ?? null)
+      : null
   const menuTarget = (designator: string | null): ContextTarget | null => {
     if (!menu) return null
     const component = designator
@@ -309,6 +334,22 @@ function AltiumDrawing({
           />
           显示隐藏文字
         </label>
+        <label
+          className="altium-sensitivity"
+          title={`滚轮和触控板缩放的快慢，${initial.documentKind === 'pcb' ? 'PCB' : '原理图'}单独记住`}
+        >
+          缩放灵敏度
+          <input
+            type="range"
+            aria-label="缩放灵敏度"
+            min={ZOOM_SENSITIVITY_MIN}
+            max={ZOOM_SENSITIVITY_MAX}
+            step={0.05}
+            value={sensitivity}
+            onChange={(event) => changeSensitivity(Number(event.target.value))}
+          />
+          <output>{Math.round(sensitivity * 100)}%</output>
+        </label>
         <button type="button" aria-label="缩小图纸" onClick={() => zoom(1 / 1.25)}>
           −
         </button>
@@ -340,7 +381,13 @@ function AltiumDrawing({
           if (event.button !== 0) return
           event.currentTarget.focus()
           event.currentTarget.setPointerCapture(event.pointerId)
-          drag.current = { x: event.clientX, y: event.clientY, offsetX: view.x, offsetY: view.y }
+          drag.current = {
+            x: event.clientX,
+            y: event.clientY,
+            offsetX: view.x,
+            offsetY: view.y,
+            pick: designatorAt(event.target),
+          }
         }}
         onPointerMove={(event) => {
           const origin = drag.current
@@ -351,8 +398,16 @@ function AltiumDrawing({
               y: origin.offsetY + event.clientY - origin.y,
             }))
         }}
-        onPointerUp={() => {
+        onPointerUp={(event) => {
+          const origin = drag.current
           drag.current = null
+          // A click picks the part under it; dragging from a part still pans the drawing.
+          if (
+            origin?.pick &&
+            picking &&
+            Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4
+          )
+            picking.onSelect(origin.pick)
         }}
         onPointerCancel={() => {
           drag.current = null
@@ -361,9 +416,17 @@ function AltiumDrawing({
           drag.current = null
         }}
         onContextMenu={(event) => {
-          const target = menuTarget(null)
+          // Overlays (e.g. the U9 reading guide) may sit above a part: look through every layer.
+          const designator = picking
+            ? (document
+                .elementsFromPoint(event.clientX, event.clientY)
+                .map(designatorAt)
+                .find(Boolean) ?? null)
+            : null
+          const target = menuTarget(designator)
           if (!target) return
           event.preventDefault()
+          if (designator) picking?.onSelect(designator)
           event.currentTarget.focus({ preventScroll: true })
           showContextMenu({
             target,
@@ -421,6 +484,51 @@ function AltiumDrawing({
               onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
               style={{ transform }}
             />
+            {picking && geometry && (
+              <svg
+                className={`altium-board-markers${board ? '' : ' subtle'}`}
+                viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+                preserveAspectRatio="xMidYMid meet"
+                style={{ transform }}
+                aria-label="器件位置"
+              >
+                {geometry.components.map((item, index) => {
+                  const r = Math.max(geometry.width, geometry.height) / 160
+                  const state =
+                    item.designator === picking.selected
+                      ? 'selected'
+                      : picking.highlighted.includes(item.designator)
+                        ? 'problem'
+                        : 'normal'
+                  const box = item.box
+                  return (
+                    <g
+                      key={`${item.designator}-${index}`}
+                      className={`altium-board-marker ${state}${box ? ' symbol' : ''}`}
+                      data-designator={item.designator}
+                      role="button"
+                      aria-label={`器件 ${item.designator}`}
+                    >
+                      <title>
+                        {[item.designator, item.comment, item.footprint]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </title>
+                      {box ? (
+                        <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={2} />
+                      ) : (
+                        <circle cx={item.x} cy={item.y} r={r} />
+                      )}
+                      {state !== 'normal' && !box && (
+                        <text x={item.x + r * 1.3} y={item.y - r * 1.3} fontSize={r * 2.4}>
+                          {item.designator}
+                        </text>
+                      )}
+                    </g>
+                  )
+                })}
+              </svg>
+            )}
             {supported && (
               <AudioOverlay
                 stop={stop}
@@ -432,65 +540,6 @@ function AltiumDrawing({
                   )
                 }
               />
-            )}
-            {picking && geometry && (
-              <svg
-                className={`altium-board-markers${board ? '' : ' subtle'}`}
-                viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-                preserveAspectRatio="xMidYMid meet"
-                style={{ transform }}
-                aria-label="器件位置"
-              >
-                {geometry.components.map((item) => {
-                  const r = Math.max(geometry.width, geometry.height) / 160
-                  const state =
-                    item.designator === picking.selected
-                      ? 'selected'
-                      : picking.highlighted.includes(item.designator)
-                        ? 'problem'
-                        : 'normal'
-                  return (
-                    <g
-                      key={item.designator}
-                      className={`altium-board-marker ${state}`}
-                      data-designator={item.designator}
-                      role="button"
-                      aria-label={`器件 ${item.designator}`}
-                      onPointerDown={(event) => {
-                        // Picking a component is not the start of a pan.
-                        event.stopPropagation()
-                        if (event.button === 0) picking.onSelect(item.designator)
-                      }}
-                      onContextMenu={(event) => {
-                        const target = menuTarget(item.designator)
-                        if (!target) return
-                        event.preventDefault()
-                        event.stopPropagation()
-                        picking.onSelect(item.designator)
-                        stage.current?.focus({ preventScroll: true })
-                        showContextMenu({
-                          target,
-                          x: event.clientX,
-                          y: event.clientY,
-                          focusReturn: stage.current ?? undefined,
-                        })
-                      }}
-                    >
-                      <title>
-                        {[item.designator, item.comment, item.footprint]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </title>
-                      <circle cx={item.x} cy={item.y} r={r} />
-                      {state !== 'normal' && (
-                        <text x={item.x + r * 1.3} y={item.y - r * 1.3} fontSize={r * 2.4}>
-                          {item.designator}
-                        </text>
-                      )}
-                    </g>
-                  )
-                })}
-              </svg>
             )}
           </>
         )}
@@ -519,7 +568,7 @@ function AltiumDrawing({
       )}
       <div className="altium-footer">
         滚轮缩放 · 拖动平移 · 0 适合窗口
-        {picking && !board ? ' · 点器件选中，右键发送到会话' : ''} ·
+        {picking && !board ? ' · 点元件选中，右键发送到会话' : ''} ·
         只读预览，不执行电气规则或制造检查
       </div>
     </div>

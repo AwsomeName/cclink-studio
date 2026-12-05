@@ -32,9 +32,17 @@ describe('mapCodexHostSnapshot', () => {
       runtimes: [
         { harnessId: 'antigravity', name: 'Antigravity CLI', status: 'ready' },
         { harnessId: 'claude-code', name: 'Claude Code', status: 'not-installed' },
+        { harnessId: 'codex', name: 'Codex', status: 'ready' },
         { harnessId: 'pi', name: 'Pi', status: 'error', detail: 'crashed' },
       ],
       accounts: [
+        {
+          harnessId: 'codex',
+          harnessName: 'Codex',
+          label: 'liuchangcs@gmail.com',
+          plan: 'prolite',
+          windows: [{ label: '额度', periodType: 'seven_day', usedPercent: 59, resetsAt: null }],
+        },
         {
           harnessId: 'antigravity',
           harnessName: 'Antigravity CLI',
@@ -66,6 +74,10 @@ describe('mapCodexHostSnapshot', () => {
       'antigravity:Gemini Models:five_hour:0',
     )
     expect(byId['claude-code'].status).toBe('not-installed')
+    expect(byId['codex'].accounts[0]).toMatchObject({
+      displayLabel: 'li****cs@gmail.com',
+      plan: 'Pro 5x',
+    })
     expect(byId['pi']).toMatchObject({ status: 'probe-failed', detail: 'crashed' })
     // Account reported for an agent the host did not list: kept, never shown as ready.
     expect(byId['kimi-code']).toMatchObject({ status: 'unknown', name: 'Kimi Code' })

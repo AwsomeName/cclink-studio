@@ -13,6 +13,12 @@ export const CODEXHOST_READ_METHODS = [
   'codexhost/harness/accounts/sources',
   'codexhost/harness/accounts/list',
   'codexhost/harness/accounts/inspect',
+  // Codex is CodexHost's native runtime, so its account lives outside the Harness accounts.
+  // `account/refresh` only re-reads the current login (CodexHost loads it lazily); it never
+  // signs in, switches or signs out. `usage/inspect` reads the official rate limits.
+  'codexhost/account/list',
+  'codexhost/account/refresh',
+  'codexhost/account/usage/inspect',
 ] as const
 
 export type CodexHostReadMethod = (typeof CODEXHOST_READ_METHODS)[number]

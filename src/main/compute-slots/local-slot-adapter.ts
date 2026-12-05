@@ -11,6 +11,7 @@ import {
   type ComputeSlotSourceStatus,
 } from '../../shared/compute-slots'
 import { CodexAppServer } from '../agent-core/backends/codex-app-server'
+import { formatPlan } from './plan-label'
 import {
   AGY_PROFILE,
   buildAcpEnvironment,
@@ -263,9 +264,11 @@ export async function probeLocalCodex(
       .catch((error: unknown) => ({ ok: false as const, error }))
     const windows = limits.ok ? parseCodexRateLimits(limits.result, observedAt) : []
     const email = typeof account['email'] === 'string' ? account['email'] : null
-    const plan =
+    const plan = formatPlan(
+      'codex',
       text(account['planType']) ??
-      (limits.ok ? text(rateLimitsOf(limits.result)['planType']) : null)
+        (limits.ok ? text(rateLimitsOf(limits.result)['planType']) : null),
+    )
     const runtimeAccount: ComputeSlotAccount = {
       accountId: 'codex',
       authState: account['type'] === 'apiKey' ? 'api-key' : 'authenticated',

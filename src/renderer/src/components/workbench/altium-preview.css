@@ -259,3 +259,31 @@
   stroke: #fff;
   fill: rgba(255, 255, 255, 0.25);
 }
+/* Schematic symbols: an outline on hover or pick, nothing over the drawing otherwise. */
+.altium-board-marker.symbol rect {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.altium-board-marker.symbol:hover rect {
+  fill: rgba(22, 119, 255, 0.08);
+  stroke: rgba(22, 119, 255, 0.7);
+}
+.altium-board-marker.symbol.selected rect {
+  fill: rgba(19, 194, 194, 0.14);
+  stroke: #13c2c2;
+  stroke-width: 2.5;
+}
+.altium-board-marker.symbol.problem rect {
+  fill: rgba(255, 77, 79, 0.12);
+  stroke: #ff4d4f;
+}
+.altium-sensitivity input[type='range'] {
+  width: 96px;
+}
+.altium-sensitivity output {
+  min-width: 3.5em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
