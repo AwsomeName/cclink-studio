@@ -4,7 +4,7 @@ export interface AltiumRenderOptions {
   altiumShowHidden?: boolean
 }
 
-/** A placed PCB component in the drawing's SVG user space (same coordinates as the image). */
+/** A placed PCB part or schematic symbol in the drawing's SVG user space (same as the image). */
 export interface AltiumBoardComponent {
   designator: string
   comment?: string
@@ -13,6 +13,8 @@ export interface AltiumBoardComponent {
   x: number
   y: number
   rotation: number
+  /** Schematic only: the symbol's clickable outline. PCB parts are marked by their origin. */
+  box?: { x: number; y: number; width: number; height: number }
 }
 
 export interface AltiumDrawingPreview {
@@ -28,7 +30,7 @@ export interface AltiumDrawingPreview {
   showHidden: boolean
   counts: Array<{ label: string; value: number }>
   warnings: string[]
-  /** PCB only, when the board outline is known: image size in SVG units and placed components. */
+  /** Image size in SVG units and pickable parts: PCB with a known outline, or a schematic sheet. */
   board?: { width: number; height: number; components: AltiumBoardComponent[] }
 }
 

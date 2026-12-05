@@ -20,6 +20,7 @@ import {
   type AltiumRenderOptions,
 } from '../../shared/altium-preview'
 import { preparePcbDimensionsForPreview } from './altium-preview-dimensions'
+import { sheetComponents } from './altium-sheet-components'
 
 // The lesson's pin groups and sheet coordinates were audited on these exact source bytes.
 const AUDIO_LESSON_SHA256 = 'e71428d95facf7eb41dae384337c79cf5d2e46dce6e3759126db5f23dc8bef77'
@@ -170,6 +171,8 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
       })
     }
     board = { width: crop.width, height: crop.height, components }
+  } else if (schematic) {
+    board = sheetComponents(document, svg, warnings)
   }
   return {
     kind: 'altium-drawing',
