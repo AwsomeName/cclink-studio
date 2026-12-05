@@ -124,6 +124,22 @@ describe('collectFrameworkDiagnosticReport', () => {
             systemScheduler: 'none',
           }),
         },
+        android: {
+          getDiagnostics: vi.fn().mockResolvedValue({
+            adbPath: null,
+            adbPathError: '未找到 adb 二进制。',
+            searchedPaths: ['/Users/alice/Library/Android/sdk/platform-tools/adb', 'PATH'],
+            serverReachable: false,
+            serverError: 'connect ECONNREFUSED 127.0.0.1:5037',
+            devices: [],
+            boundSerial: null,
+            activeSerial: null,
+            activeSource: null,
+          }),
+        },
+        agent: {
+          getCapabilities: vi.fn().mockResolvedValue([]),
+        },
       },
     })
     recordRendererDiagnosticLog('error', ['[FsStore] 打开所选项目失败: EACCES'])
@@ -142,6 +158,9 @@ describe('collectFrameworkDiagnosticReport', () => {
     expect(report).toContain('CODEX_AUTH_REQUIRED')
     expect(report).toContain('~/Applications/Codex.app/codex')
     expect(report).toContain('# CCLink Studio 框架诊断日志')
+    expect(report).toContain('## Android 真机连接')
+    expect(report).toContain('结论：本机未找到 adb')
+    expect(report).toContain('~/Library/Android/sdk/platform-tools/adb')
     expect(report).toContain('打开项目失败: EACCES')
     expect(report).toContain('[WorkspaceStateService] project open failed')
     expect(report).toContain('[FsStore] 打开所选项目失败: EACCES')
