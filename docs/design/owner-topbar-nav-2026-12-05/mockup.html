@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>CCLink Studio · Bot 放顶栏、交办归项目 · 效果图（2026-12-05 第二版）</title>
+<title>CCLink Studio · 左边 Bot、右边会话列表、交办归项目 · 效果图（2026-12-05 第三版）</title>
 <style>
   :root {
     --bg-top: #2a2a2c; --bg-side: #1f1f1f; --bg-edit: #1e1e1e; --bg-chat: #1b1c1e;
@@ -116,6 +116,29 @@
   .btns span.p { background: var(--accent); border-color: var(--accent); color: #fff; }
   .detail { padding: 14px 18px; } .detail h3 { margin: 0 0 4px; font-size: 15px; } .detail p { color: var(--sub); margin: 0 0 10px; }
 </style>
+<style>
+  .ico { position: relative; }
+  .ico .dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: #e3a008; }
+  .search { margin: 8px 10px 4px; height: 26px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--muted); padding: 3px 8px; font-size: 12px; }
+  .filters { display: flex; gap: 4px; padding: 4px 10px 6px; flex-wrap: wrap; }
+  .filters span { border: 1px solid var(--border-strong); border-radius: 10px; padding: 0 8px; font-size: 11.5px; color: var(--sub); }
+  .filters span.on { background: var(--accent-bg); color: #cfe4ff; border-color: var(--accent-border); }
+  .crow { padding: 6px 12px; border-top: 1px solid var(--border); color: var(--sub); }
+  .crow b { color: var(--text); font-weight: 500; display: block; }
+  .crow small { color: var(--muted); font-size: 11px; }
+  .crow.cur { background: var(--bg-hover); }
+  .crow .st { float: right; font-size: 11px; }
+  .crow .st.wait { color: #e3a008; } .crow .st.run { color: var(--accent); }
+  .updates { margin: 8px 12px 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 11.5px; color: var(--sub); }
+  .updates span { color: var(--accent); margin-left: 6px; }
+  .form { margin: 14px 18px; max-width: 640px; }
+  .form h3 { margin: 0 0 4px; font-size: 16px; } .form > p { color: var(--sub); margin: 0 0 10px; font-size: 12px; }
+  .ta { height: 70px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; color: var(--text); background: var(--bg-card); }
+  .frow { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--sub); font-size: 12px; }
+  .frow > small { width: 64px; color: var(--muted); flex: none; }
+  .selbox { border: 1px solid var(--border-strong); border-radius: 5px; padding: 0 8px; color: var(--text); }
+  .link { color: var(--accent); }
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute">
@@ -129,16 +152,17 @@
   <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4"/></symbol>
   <symbol id="i-down" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
   <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" stroke="currentColor" stroke-width="1.3"/></symbol>
+  <symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8" stroke="currentColor" stroke-width="1.3"/><circle cx="2.8" cy="4" r=".9" fill="currentColor"/><circle cx="2.8" cy="8" r=".9" fill="currentColor"/><circle cx="2.8" cy="12" r=".9" fill="currentColor"/></symbol>
   <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 5v4M6 7h4" stroke="currentColor" stroke-width="1.2"/></symbol>
 </svg>
 
 
-<h1>Bot 放顶栏、交办归项目 · 效果图（第二版）</h1>
-<p class="lead">按 2026-12-05 定下的原则重画：Bot 超越项目，顶栏左侧只放一个「Bot」按钮；交办属于项目，放进项目左栏。界面上的 Owner 改叫 Bot。黄色圆点是说明。</p>
+<h1>左边 Bot、右边会话列表，交办归项目 · 效果图（第三版）</h1>
+<p class="lead">顶栏分三段：左端「Bot」只换左栏，中间项目条切项目，右端「会话列表」只换右栏。交办属于项目，放进项目左栏。界面上的 Owner 改叫 Bot。黄色圆点是说明。</p>
 <div id="frames"></div>
 <script>
 const I = (id) => `<svg><use href="#i-${id}"/></svg>`
-function topbar({ bot = false, cur = 'p1', collapsed = false } = {}) {
+function topbar({ bot = false, cur = 'p1', collapsed = false, list = false, rightOff = false, dot = false } = {}) {
   const t = (key, html, extra = '') => `<span class="ptab ${extra} ${cur === key ? 'cur' : ''}">${html}</span>`
   return `<div class="top">
     <span class="ico ${collapsed ? '' : 'on'}">${I('panel')}</span>
@@ -149,21 +173,22 @@ function topbar({ bot = false, cur = 'p1', collapsed = false } = {}) {
       ${t('p1', I('folder') + 'cclink-studio')}${t('p2', I('folder') + '官网改版')}${t('p3', I('folder') + '竞品资料')}
       <span class="ico">${I('plus')}</span><span class="ico">${I('down')}</span>
     </div>
-    <div class="right"><span class="ico">${I('gear')}</span><span class="ico">${I('chat')}</span><span class="ico on">${I('panel-r')}</span></div>
+    <div class="right"><span class="ico">${I('gear')}</span><span class="sep"></span><span class="ico ${list ? 'on' : ''}">${I('list')}${dot ? '<span class="dot"></span>' : ''}</span><span class="ico">${I('chat')}</span><span class="ico ${rightOff ? '' : 'on'}">${I('panel-r')}</span></div>
   </div>`
 }
-const status = `<div class="status"><span>本地 · cclink-studio</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>`
+const status = (where = 'cclink-studio') => `<div class="status"><span>本地 · ${where}</span><span class="rd">卡住等处理：1</span><span class="gd">有空再看：1</span><span style="margin-left:auto">CCLink Studio v0.2.55</span></div>`
 const code = `<div class="mid"><div class="tabs"><span class="etab">App.tsx</span></div><div class="code"><b>import</b> { ProjectStrip } <b>from</b> './components/project-strip'<br><b>export function</b> <i>App</i>() {<br>&nbsp;&nbsp;<b>return</b> &lt;div className="main-window"&gt; …</div></div>`
-const chat = `<div class="agent"><div class="ahead">对话 · 新会话</div><div class="msg">帮我看看顶栏的布局代码</div><div class="input">继续提问…</div></div>`
+const chat = (updates = false) => `<div class="agent"><div class="ahead">顶栏布局代码</div>${updates ? '<div class="updates">其他会话：<span>待确认 1</span><span>运行中 1</span></div>' : ''}<div class="msg">帮我看看顶栏的布局代码</div><div class="input">继续提问…</div></div>`
 const projectNav = (sel = '') => `<div class="left">
   <div class="lhead">cclink-studio</div>
   <div class="lsec">工作</div>
   <div class="li ${sel === 'aff' ? 'sel' : ''}">交办<span class="cnt">1</span></div>
-  <div class="li">对话</div>
   <div class="li">文件</div>
   <div class="lsec">工作模式</div><div class="li">周期值守</div>
   <div class="lsec">常用工具</div><div class="li">浏览器</div><div class="li">终端</div>
 </div>`
+const botHead = (all) => `<div class="lhead">Bot<span class="back">‹ 回项目导航</span></div>
+    <div style="padding:8px 12px 4px"><span class="seg"><span class="${all ? '' : 'on'}">我的 Bot</span><span class="${all ? 'on' : ''}">全部交办</span></span></div>`
 const notes = (arr) => `<div class="notes">${arr.map(([k, t]) => `<div class="note"><b>${k}</b>${t}</div>`).join('')}</div>`
 const pins = (arr) => arr.map(([k, x, y]) => `<span class="pin" style="left:${x}px;top:${y}px">${k}</span>`).join('')
 const rings = (arr) => arr.map(([x, y, w, h]) => `<span class="ring" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"></span>`).join('')
@@ -171,30 +196,31 @@ const frame = (id, h2, p, win, side, height) => `<section class="frame" id="${id
   <div class="win" style="${height ? 'height:' + height + 'px' : ''}">${win}</div>${side}</div></section>`
 
 const F = []
-F.push(frame('f1', '① 平时：顶栏只有一个「Bot」，交办和对话在项目左栏里',
-  '「Bot」上的红点是所有项目卡住的事；项目左栏「交办」上的红点只算本项目。右上角不再有 Owner 按钮。',
-  topbar() + `<div class="body">${projectNav()}${code}${chat}</div>` + status +
-    rings([[42, 5, 92, 30], [6, 76, 240, 54]]) + pins([['1', 126, -4], ['2', 236, 68], ['3', 1200, -4]]),
-  notes([['1', '「Bot」不属于任何项目，所以在顶栏，紧挨收起左栏。窄窗口时只剩图标和数字。'],
-         ['2', '项目左栏的「交办」只放归属本项目的事，红点只算本项目；「对话」是本项目的临时对话（原来在通讯录里）。'],
-         ['3', '右上角的 Owner 按钮取消；“新建会话”只建本项目的临时对话。']])))
+F.push(frame('f1', '① 平时：左端「Bot」，右端「会话列表」，交办在项目左栏',
+  '顶栏两端的按钮只管自己那一侧，中间的项目条只管去哪个项目。右上角不再有 Owner 按钮。',
+  topbar() + `<div class="body">${projectNav()}${code}${chat(true)}</div>` + status() +
+    rings([[42, 5, 92, 30], [6, 76, 240, 54], [1164, 5, 108, 30]]) + pins([['1', 126, -4], ['2', 236, 68], ['3', 1250, -4]]),
+  notes([['1', '「Bot」不属于任何项目，紧挨“收起左栏”。点它只换左栏。红点 = 所有项目里卡住等你的事。'],
+         ['2', '项目左栏的「交办」只放归属本项目的事，红点只算本项目。原来的“通讯录”取消。'],
+         ['3', '右端从左到右：会话列表、新建会话、收起右栏，都只管右栏。会话列表只放本项目的临时对话。']])))
 
 F.push(frame('f2', '② 点「Bot」：左栏换成 Bot 列表，中间和右边不动',
-  '列表里只有长期存在的 Bot，不再混着临时对话。点某个 Bot，右边切到跟它的主聊天。',
+  '列表里只有长期存在的 Bot。点某个 Bot，右边切到跟它的主聊天；顶部可以切到“全部交办”。',
   topbar({ bot: true }) + `<div class="body"><div class="left">
-    <div class="lhead">Bot<span class="back">‹ 回项目导航</span></div>
+    ${botHead(false)}
     <div class="lsec">我的 Bot<span class="plus">＋ 新建</span></div>
     <div class="li sel"><span class="av b">研</span><span>小研<small class="red">等你：春季发布会竞品…</small></span><span class="n">1</span></div>
     <div class="li"><span class="av p">文</span><span>文档助手<small>空闲</small></span></div>
+    <div class="li" style="color:var(--accent)">＋ 交办一件事</div>
     <div style="margin-top:auto;padding:8px 12px;color:var(--muted);border-top:1px solid var(--border)">⚙ Bot 设置</div>
-  </div>${code}${chat}</div>` + status + rings([[6, 44, 240, 34]]) + pins([['1', 236, 36], ['2', 236, 380]]),
-  notes([['1', '再点一下「Bot」、点“‹ 回项目导航”、或点任意项目标签，左栏都回到项目导航。'],
+  </div>${code}${chat()}</div>` + status() + rings([[6, 80, 240, 32]]) + pins([['1', 236, 72], ['2', 236, 380]]),
+  notes([['1', '“我的 Bot”按人看；“全部交办”看所有项目的事。再点一下「Bot」、点“‹ 回项目导航”或点任意项目标签，左栏回到项目导航。'],
          ['2', 'Bot 设置（原来在右上角 Owner 按钮里）挪到这里。']])))
 
 F.push(frame('f3', '③ 项目左栏点「交办」：只看归属本项目的事',
-  '平铺分组，每行写明谁负责、卡在哪。点一行，中间打开这件事，右边切到它的专属对话。',
+  '平铺分组，每行写明谁负责、卡在哪。点一行，中间打开这件事，右边切到它的专属对话。标题上的＋打开派活表单。',
   topbar() + `<div class="body"><div class="left">
-    <div class="lhead">交办 · cclink-studio<span class="back">‹ 项目导航</span></div>
+    <div class="lhead">交办 · cclink-studio <span style="color:var(--accent);font-weight:400">＋</span><span class="back">‹ 项目导航</span></div>
     <div class="lsec">等你处理 · 1</div>
     <div class="li sel"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
     <div class="lsec">进行中 · 1</div>
@@ -202,46 +228,61 @@ F.push(frame('f3', '③ 项目左栏点「交办」：只看归属本项目的�
     <div class="lsec">已交付 · 1</div>
     <div class="li"><span class="av p">文</span><span>v0.2.55 更新说明<small>文档助手 · ✓ 昨天交付</small></span></div>
     <div style="margin-top:auto;padding:8px 12px;color:var(--muted);font-size:11.5px;border-top:1px solid var(--border)">目前只显示调研类事务</div>
-  </div><div class="mid"><div class="tabs"><span class="etab">春季发布会竞品定价对比</span></div><div class="detail"><h3>春季发布会竞品定价对比</h3><p>负责：小研 · 归属：cclink-studio · 涉及：本地 docs、网页</p><p>上次中断了。继续时会先核对已做的部分，不重做。</p></div></div>
-  <div class="agent"><div class="ahead"><span class="av b">研</span>小研 · 这件事的专属对话</div><div class="msg">上次在核对第 2 个来源时中断了。</div><div class="input">继续提问…</div></div></div>` + status +
+  </div><div class="mid"><div class="tabs"><span class="etab">春季发布会竞品定价对比</span></div><div class="detail"><h3>春季发布会竞品定价对比</h3><p>负责：小研 · 归属：cclink-studio ▾ · 涉及：本地 docs、网页</p><p>上次中断了。继续时会先核对已做的部分，不重做。</p></div></div>
+  <div class="agent"><div class="ahead"><span class="av b">研</span>小研 · 这件事的专属对话</div><div class="msg">上次在核对第 2 个来源时中断了。</div><div class="input">继续提问…</div></div></div>` + status() +
     rings([[6, 44, 240, 34]]) + pins([['1', 236, 36]]),
   notes([['1', '这里只放归属 cclink-studio 的事。别的项目的事不出现在这里，但照样计入顶栏「Bot」的红点。'],
-         ['·', '一件事读了多个项目的资料，也只归一处，只在一个项目里出现。']])))
+         ['·', '一件事读了多个项目的资料，也只归一处。详情里的“归属 ▾”随时能改，只换位置，不改 Bot 能读什么。']])))
 
-F.push(frame('f4', '④ 我的空间的交办：可以切到“全部”',
-  '我的空间自己的事默认在这里。切到“全部”能看到所有项目的交办，按归属分组；找不到原项目的事也在这里，带“改归属”按钮。',
-  topbar({ cur: 'home' }) + `<div class="body"><div class="left" style="width:290px">
-    <div class="lhead">交办 · 我的空间<span class="back">‹ 项目导航</span></div>
-    <div style="padding:8px 12px 2px"><span class="seg"><span>只看我的空间</span><span class="on">全部</span></span></div>
+F.push(frame('f4', '④ Bot 列表切到“全部交办”：所有项目的事，按归属分组',
+  '不用切走当前项目就能看全部。已关掉的项目、老交办、找不到原项目的事都在这里，可以改归属。“我的空间”的交办跟普通项目一样，只放归属自己的事。',
+  topbar({ bot: true }) + `<div class="body"><div class="left" style="width:290px">
+    ${botHead(true)}
     <div class="lsec">cclink-studio · 1</div>
     <div class="li"><span class="av b">研</span><span>春季发布会竞品定价对比<small class="red">小研 · 上次中断了</small></span></div>
+    <div class="lsec">官网改版（已关闭）· 1</div>
+    <div class="li"><span class="av p">文</span><span>首页改版用户访谈整理<small>文档助手 · 进行中</small></span></div>
     <div class="lsec">我的空间 · 1</div>
     <div class="li"><span class="av b">研</span><span>旧版：读书笔记整理<small>老交办 · 先归到这里</small></span><span class="mini">改归属</span></div>
     <div class="lsec lost">原项目找不到了：旧官网 · 1</div>
     <div class="li"><span class="av p">文</span><span>首页文案调研<small>✓ 上周交付</small></span><span class="mini">改归属</span></div>
-  </div>${code}${chat}</div>` + status + rings([[6, 80, 280, 30], [6, 322, 280, 66]]) + pins([['1', 276, 72], ['2', 276, 314]]),
-  notes([['1', '只有“我的空间”有这个切换。“全部”按归属分组，方便把老交办逐件改到对应项目。'],
-         ['2', '项目目录被移走或删掉时，事情不丢，出现在这里，可以改归属。只是从顶栏关掉项目不算找不到。']])))
+  </div>${code}${chat()}</div>` + status() + rings([[6, 186, 280, 72], [6, 284, 280, 120]]) + pins([['1', 276, 178], ['2', 276, 280]]),
+  notes([['1', '项目只是从顶栏关掉，归属不变：事情照样在这里，卡住的照样算进「Bot」的红点。'],
+         ['2', '老交办先归“我的空间”；项目目录被移走、按编号也认不出来时，显示“原项目找不到了”。都可以点“改归属”。']]), 470))
 
-F.push(frame('f5', '⑤ 约定卡片上的归属：默认当前项目，确认前可改',
-  '不管是你在主聊天里派活，还是 Bot 自己提出新事，约定卡片都写明归属。改归属只换它在哪个项目里出现，不改 Bot 能读什么。',
-  topbar() + `<div class="body">${projectNav('aff')}<div class="mid"><div class="tabs"><span class="etab">小研 的看板</span></div><div class="detail"><h3>小研 的看板</h3><p>等你定 · 1　进行中 · 1　最近交付 · 1</p><p>卡片上写“归属 cclink-studio”，看板不分项目，列出小研手上所有的事。</p></div></div>
-  <div class="agent" style="width:360px"><div class="ahead"><span class="av b">研</span>小研 · 主聊天</div>
-    <div class="msg">帮我调研一下竞品的定价页</div>
-    <div class="card"><h4>约定写好了，等你确认</h4>
-      <div class="kv"><small>目标</small>对比 5 家竞品定价页的结构和价位</div>
-      <div class="kv"><small>涉及</small><span class="chip">网页</span><span class="chip">本地 docs</span></div>
-      <div class="kv"><small>归属</small><span class="pick">cclink-studio ▾
-        <span class="menu"><div>我的空间</div><div>我的公司</div><hr><div class="on">✓ cclink-studio</div><div>官网改版</div><div>竞品资料</div></span></span></div>
-      <div class="btns" style="margin-top:150px"><span class="p">确认约定，开始</span><span>改一下</span></div>
-    </div></div></div>` + status + rings([[928, 230, 166, 28]]) + pins([['1', 1086, 222]]),
-  notes([['1', '默认是顶栏当前亮着的项目。远程项目不在列表里，因为 Bot 读不到远程文件。确认后也能在事情详情里随时改。'],
-         ['·', '“归属”决定在哪个项目里出现；“涉及”决定 Bot 能读什么。两者分开写，互不影响。']]), 500))
+F.push(frame('f5', '⑤ 派活表单：归属默认当前项目，可以改',
+  '派活在中间的“交给 Bot 一件事”表单里。归属决定这件事在哪个项目里出现；报告保存到哪里另起一行写，两者互不影响。',
+  topbar() + `<div class="body">${projectNav('aff')}<div class="mid"><div class="tabs"><span class="etab">交给 Bot 一件事</span></div>
+    <div class="form"><h3>交给 Bot 一件事</h3><p>Bot 先和你约定目标与交付物，再自己去查、核对、交付。你只在需要决定时出面。</p>
+      <div class="ta">帮我调研一下竞品的定价页</div>
+      <div class="frow"><small>负责</small><span class="selbox">小研 ▾</span></div>
+      <div class="frow"><small>归属</small><span class="pick">cclink-studio ▾
+        <span class="menu"><div>我的空间</div><div>我的公司</div><hr><div class="on">✓ cclink-studio</div><div>官网改版</div><div>竞品资料</div></span></span><span style="color:var(--muted)">派活时所在的项目</span></div>
+      <div class="frow" style="margin-top:150px"><small>报告保存到</small>我的空间 / Owner 事务 / ‹事务名›<span class="link">更改</span></div>
+      <div class="btns"><span class="p">交给小研</span></div>
+    </div></div>${chat()}</div>` + status() + rings([[334, 241, 216, 28]]) + pins([['1', 542, 233]]),
+  notes([['1', '默认是顶栏当前亮着的项目。当前是远程项目或未归档时，默认“我的空间”并写明原因。远程项目不在列表里，因为 Bot 读不到远程文件。'],
+         ['·', '约定写好后，卡片上“归属”和“涉及”分两行。归属 X 却没读 X 的文件时，提示一句“不会读 cclink-studio 的文件”。']]), 530))
 
 F.push(frame('f6', '⑥ 左栏收起时：「Bot」的红点照样看得见',
   '点「Bot」直接展开左栏并显示 Bot 列表。',
-  topbar({ collapsed: true }) + `<div class="body">${code}${chat}</div>` + status + rings([[42, 5, 92, 30]]) + pins([['1', 126, -4]]),
+  topbar({ collapsed: true }) + `<div class="body">${code}${chat()}</div>` + status() + rings([[42, 5, 92, 30]]) + pins([['1', 126, -4]]),
   notes([['1', '收起左栏只归最左边的按钮管；「Bot」按钮只决定左栏显示什么。']]), 300))
+
+F.push(frame('f7', '⑦ 点「会话列表」：右栏原位换成本项目的会话列表',
+  '左栏和中间不动。再点一次「会话列表」回到刚才的对话，草稿还在。',
+  topbar({ list: true }) + `<div class="body">${projectNav()}${code}<div class="agent">
+    <div class="ahead">会话 · cclink-studio</div>
+    <div class="search">搜索标题、标注…</div>
+    <div class="filters"><span class="on">全部</span><span>待确认 1</span><span>运行中 1</span><span>已归档</span></div>
+    <div class="crow cur"><b>顶栏布局代码</b><small>当前 · 刚刚</small></div>
+    <div class="crow"><span class="st wait">待确认</span><b>修复打包脚本报错</b><small>10 分钟前</small></div>
+    <div class="crow"><span class="st run">运行中</span><b>整理 v0.2.55 更新说明</b><small>半小时前</small></div>
+    <div class="crow"><b>看看浏览器缩放问题</b><small>昨天</small></div>
+  </div></div>` + status() + rings([[1170, 5, 38, 30], [976, 46, 298, 312]]) + pins([['1', 1196, -4], ['2', 1250, 36]]),
+  notes([['1', '「会话列表」按下时整块填色。右栏收起时点它，会展开右栏并直接显示列表。'],
+         ['2', '只放本项目的临时对话。Bot 主聊天和交办的专属对话不在这里：回 Bot 点「Bot」，回某件事点「交办」。'],
+         ['·', '没打开文件、对话显示在中间时，列表就在中间原位显示。右栏收起且有对话待确认或在运行时，按钮上挂一个小圆点，不挂数字。']])))
 
 document.getElementById('frames').innerHTML = F.join('')
 </script>
