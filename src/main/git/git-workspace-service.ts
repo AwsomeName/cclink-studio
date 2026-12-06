@@ -477,7 +477,13 @@ export class GitWorkspaceService {
       const authentication = await this.resolveAuthentication(url)
       if (!authentication) throw Error('请先在 设置 → API Key 与连接 → GitHub 中保存账号和 Token')
       if (adopting) await markProjectSyncRepository(key)
-      if (requestedUrl && requestedUrl !== saved?.remoteUrl)
+      // Moving an existing project to another repository: the new one must be empty or share
+      // this project's history, and the address is kept only once that round has succeeded, so
+      // a refused repository is never retried by an automatic round.
+      const changing = Boolean(
+        saved?.remoteUrl && parseGitHubHttpsRepository(saved.remoteUrl)?.url !== url,
+      )
+      if (!changing && requestedUrl && requestedUrl !== saved?.remoteUrl)
         await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, {
           ...(saved ?? {}),
           remoteUrl: url,
@@ -486,7 +492,7 @@ export class GitWorkspaceService {
       let result: GitTransferSnapshot
       try {
         result = await transferRepository(
-          { ...input, url },
+          { ...input, url, changeRepository: input.changeRepository || changing },
           {
             runner: this.transferRunner,
             authentication,

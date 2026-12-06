@@ -60,4 +60,26 @@ describe('GitSyncEventLog', () => {
     })
     expect(await log.list(null)).toHaveLength(1)
   })
+
+  it('keeps both records when two arrive at once for the same project', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const store = memoryStore()
+    const slow = store.getSnapshot.getMockImplementation()!
+    store.getSnapshot.mockImplementation(async (path: string) => {
+      await new Promise((r) => setTimeout(r, 5))
+      return slow(path)
+    })
+    const log = new GitSyncEventLog(store)
+    const draft = {
+      mode: 'git-managed',
+      action: 'fetch',
+      outcome: 'succeeded',
+      durationMs: 1,
+    } as const
+    await Promise.all([
+      log.record('/tmp/p', draft),
+      log.record('/tmp/p', { ...draft, action: 'pull' }),
+    ])
+    expect((await log.list('/tmp/p')).map((e) => e.action)).toEqual(['fetch', 'pull'])
+  })
 })

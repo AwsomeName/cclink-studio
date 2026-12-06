@@ -49,9 +49,16 @@ export async function loadGitSyncPrefs(path: string): Promise<GitSyncPrefs> {
 export async function saveGitSyncPrefs(path: string, next: Partial<GitSyncPrefs>): Promise<void> {
   // Never write defaults over saved choices that have not been read yet.
   if (!useStore.getState()[path]?.prefsLoaded) await loadGitSyncPrefs(path)
-  const prefs = { ...(useStore.getState()[path] ?? empty).prefs, ...next }
+  const before = (useStore.getState()[path] ?? empty).prefs
+  const prefs = { ...before, ...next }
   patch(path, { prefs })
-  patch(path, { prefs: await window.cclinkStudio.git.setSyncPrefs(path, prefs) })
+  try {
+    patch(path, { prefs: await window.cclinkStudio.git.setSyncPrefs(path, prefs) })
+  } catch (error) {
+    // Show what is really saved, not the choice that failed.
+    patch(path, { prefs: before })
+    throw error
+  }
 }
 
 /** Read-only: fetch the upstream and list what it would bring. Never touches the worktree. */

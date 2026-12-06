@@ -183,6 +183,19 @@ type RoundOptions = Pick<
 >
 
 /** One round. Automatic rounds stay quiet while a decision is waiting for the user. */
+/**
+ * 更换私有仓库地址. A refused new address is the change's own error: the project keeps syncing
+ * with its current repository, so the panel and status bar must not say 同步暂停.
+ */
+export async function changeProjectRepository(path: string, url: string): Promise<string | null> {
+  const before = useStore.getState()[path]?.snapshot?.remoteUrl
+  if (await runProjectSync(path, true, { url, changeRepository: true })) return null
+  const state = useStore.getState()[path]
+  const message = state?.error ?? '更换失败'
+  if (state?.snapshot?.remoteUrl === before) patch(path, { error: undefined, errorCode: undefined })
+  return message
+}
+
 export async function runProjectSync(
   path: string,
   manual = false,

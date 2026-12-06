@@ -158,7 +158,9 @@ function RemoteUpdates({
   const remote = useGitRemoteState(path)
   const [reviewing, setReviewing] = useState(false)
   const check = remote.check
-  const behind = check && check.head !== check.target
+  // Only ahead of the upstream: nothing to pull; the diff would be this branch's own commits.
+  const onlyAhead = Boolean(check && git.behind === 0 && (git.ahead ?? 0) > 0)
+  const behind = check && check.head !== check.target && !onlyAhead
   const blocked = check ? pullBlockedReason(check) : null
   const files = check?.changes.split('\n').filter(Boolean) ?? []
   return (
@@ -176,7 +178,9 @@ function RemoteUpdates({
             <p role="status">
               {behind
                 ? `远端有 ${files.length} 个文件的更新（落后 ${git.behind ?? 0} 个提交）。`
-                : '已经是最新版本。'}
+                : onlyAhead
+                  ? `远端没有新的提交；本地领先 ${git.ahead} 个提交，需要时在 Git 面板推送。`
+                  : '已经是最新版本。'}
               {remote.checkedAt && (
                 <span className="muted"> 检查于 {new Date(remote.checkedAt).toLocaleString()}</span>
               )}

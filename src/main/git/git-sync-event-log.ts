@@ -24,6 +24,8 @@ export type GitSyncEventDraft = Omit<GitSyncEvent, 'id' | 'at' | 'workspace' | '
  */
 export class GitSyncEventLog {
   private ring: GitSyncEvent[] = []
+  /** Per project: records are appended one at a time so two at once never lose one. */
+  private readonly writes = new Map<string, Promise<void>>()
 
   constructor(
     private readonly store: HistoryStore,
@@ -47,16 +49,21 @@ export class GitSyncEventLog {
     const level = event.outcome === 'failed' ? 'warn' : 'info'
     console[level](`[GitSync] ${formatGitSyncEventLine(event).slice(2)}`)
     if (workspacePath) {
-      try {
-        const previous = await this.list(workspacePath)
-        await this.store.setSection(
-          workspacePath,
-          GIT_SYNC_HISTORY_SECTION,
-          [...previous, event].slice(-GIT_SYNC_HISTORY_LIMIT),
-        )
-      } catch {
-        /* the ring buffer still has it */
-      }
+      const write = (this.writes.get(workspacePath) ?? Promise.resolve()).then(async () => {
+        try {
+          const previous = await this.list(workspacePath)
+          await this.store.setSection(
+            workspacePath,
+            GIT_SYNC_HISTORY_SECTION,
+            [...previous, event].slice(-GIT_SYNC_HISTORY_LIMIT),
+          )
+        } catch {
+          /* the ring buffer still has it */
+        }
+      })
+      this.writes.set(workspacePath, write)
+      await write
+      if (this.writes.get(workspacePath) === write) this.writes.delete(workspacePath)
     }
     return event
   }

@@ -24,6 +24,20 @@ const REPO_URL = 'https://github.com/tester/notes.git'
 const bare2 = join(root, 'notes2.git')
 await exec('git', ['init', '--bare', '--initial-branch=main', bare2])
 const REPO2_URL = 'https://github.com/tester/notes2.git'
+// A private repository that already holds another project.
+const bare3 = join(root, 'others.git')
+await exec('git', ['init', '--bare', '--initial-branch=main', bare3])
+{
+  const seed = join(root, 'others-seed')
+  await exec('git', ['clone', '-q', bare3, seed])
+  await writeFile(join(seed, '别的项目.md'), '另一个项目')
+  await exec('git', ['add', '.'], { cwd: seed })
+  await exec('git', ['-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q', '-m', 'x'], {
+    cwd: seed,
+  })
+  await exec('git', ['push', '-q', 'origin', 'main'], { cwd: seed })
+}
+const REPO3_URL = 'https://github.com/tester/others.git'
 
 async function project(home, name, { repository }) {
   const path = join(home, name)
@@ -115,7 +129,7 @@ async function connectGitHub(session) {
       childProcess.execFile = (file, args, ...rest) =>
         realExecFile(file, Array.isArray(args) ? args.map((a) => remotes[a] ?? a) : args, ...rest)
     },
-    { remotes: { [REPO_URL]: bare, [REPO2_URL]: bare2 } },
+    { remotes: { [REPO_URL]: bare, [REPO2_URL]: bare2, [REPO3_URL]: bare3 } },
   )
   const saved = await session.page.evaluate(() =>
     window.cclinkStudio.gitBackup.saveAccount({ username: 'tester', token: 'test-token' }),
@@ -333,6 +347,35 @@ try {
   await change.getByLabel('新的仓库地址').fill('git@github.com:tester/notes2.git')
   await change.getByRole('alert').waitFor()
   assert(await change.getByRole('button', { name: '更换并同步' }).isDisabled())
+  await change.getByLabel('新的仓库地址').fill('https://github.com/tester/others')
+  await change.getByRole('button', { name: '更换并同步' }).click()
+  await change
+    .getByRole('alert')
+    .getByText(/未更换：新仓库里已有和这个项目无关的内容/)
+    .waitFor({ timeout: 60000 })
+  assert.equal(await syncC.getByRole('heading', { name: '同步暂停' }).count(), 0)
+  assert.equal(await pageC.getByText('同步暂停 · 查看原因').count(), 0)
+  await pageC.screenshot({ path: join(shots, 'e-change-refused.png') })
+  await assert.rejects(readFile(join(projectC, '别的项目.md')))
+  assert(!(await tree(bare3)).includes('稿件.md'), 'refused repository received the project')
+  await change.getByRole('button', { name: '取消' }).click()
+  const notesHead = (await exec('git', ['rev-parse', 'main'], { cwd: bare })).stdout
+  await writeFile(join(projectC, '补充.md'), '仍然同步到原仓库')
+  await syncC.getByRole('button', { name: '立即同步' }).click()
+  for (let i = 0; i < 120 && !(await tree(bare)).includes('补充.md'); i++)
+    await pageC.waitForTimeout(500)
+  await syncC.getByRole('button', { name: '立即同步' }).waitFor({ timeout: 60000 })
+  assert(
+    (await tree(bare)).includes('补充.md'),
+    'the next round did not go to the original repository',
+  )
+  assert.notEqual((await exec('git', ['rev-parse', 'main'], { cwd: bare })).stdout, notesHead)
+  assert(!(await tree(bare3)).includes('补充.md'))
+  console.log(
+    'PASS C3: a repository holding another project is refused; sync stays on the original',
+  )
+
+  await syncC.getByRole('button', { name: '更换私有仓库地址…' }).click()
   await change.getByLabel('新的仓库地址').fill('https://github.com/tester/notes2')
   await change.getByRole('button', { name: '更换并同步' }).click()
   await syncC.getByText(/github\.com\/(tester\/)?notes2（私有）/).waitFor({ timeout: 60000 })

@@ -8,7 +8,11 @@ import {
   type ProjectSyncSchedule,
 } from '@shared/git'
 import { saveGitSyncPrefs, useGitRemoteState } from './git-remote-updates'
-import { loadProjectSyncPreview, runProjectSync, useProjectSync } from './project-sync-view-state'
+import {
+  changeProjectRepository,
+  loadProjectSyncPreview,
+  useProjectSync,
+} from './project-sync-view-state'
 
 /**
  * 项目同步的本机设置（切片 3）：何时同步、额外不上传、单文件上限、大量删除暂停线、文本冲突
@@ -24,10 +28,12 @@ export function ProjectSyncOptionsPanel({
   const { prefs } = useGitRemoteState(path)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [draft, setDraft] = useState(prefs.extraExcludes.join('\n'))
-  useEffect(() => setDraft(prefs.extraExcludes.join('\n')), [prefs.extraExcludes])
+  // Only a change to the saved rules replaces the draft; saving another option keeps typing.
+  const savedRules = prefs.extraExcludes.join('\n')
+  const [draft, setDraft] = useState(savedRules)
+  useEffect(() => setDraft(savedRules), [savedRules])
   const parsed = parseExtraExcludes(draft)
-  const changed = parsed.rules.join('\n') !== prefs.extraExcludes.join('\n')
+  const changed = parsed.rules.join('\n') !== savedRules
   const save = async (next: Partial<GitSyncPrefs>, message: string, refresh = false) => {
     setError('')
     setNotice('')
@@ -157,6 +163,7 @@ export function ChangeRepository({ path }: { path: string }): React.ReactElement
   const state = useProjectSync(path)
   const [open, setOpen] = useState(false)
   const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
   const parsed = parseGitHubHttpsRepository(url)
   if (!open)
     return (
@@ -180,16 +187,16 @@ export function ChangeRepository({ path }: { path: string }): React.ReactElement
         </small>
       </label>
       {url.trim() && !parsed && <p role="alert">请填写 https://github.com/账号/仓库 形式的地址</p>}
+      {error && <p role="alert">未更换：{error}</p>}
       <footer>
         <button
           className="primary"
           disabled={!parsed || state.busy}
           onClick={async () => {
-            const done = await runProjectSync(path, true, {
-              url: parsed!.url,
-              changeRepository: true,
-            })
-            if (done) {
+            setError('')
+            const failed = await changeProjectRepository(path, parsed!.url)
+            if (failed) setError(failed)
+            else {
               setOpen(false)
               setUrl('')
             }
