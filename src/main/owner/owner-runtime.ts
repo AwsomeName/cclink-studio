@@ -208,10 +208,8 @@ export class OwnerRuntime {
         prepare: async (a, mode) => {
           const id = 'owner-' + a.id + '-' + mode
           if (this.knownKind(a, mode, id)) return { id }
-          const choice = await call(
-            ownerResearchIpc.selectAgent,
-            mode === 'main' || mode === 'chat' ? 'coordinate' : 'research',
-          )
+          const type = mode === 'main' || mode === 'chat' ? 'coordinate' : 'research'
+          const choice = await call(ownerResearchIpc.selectAgent, type, a.agentPins?.[type] ?? null)
           if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
           this.kinds[id] = choice.kind
           await this.storeKinds()

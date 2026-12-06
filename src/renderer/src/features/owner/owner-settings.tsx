@@ -1,20 +1,20 @@
 import { useEffect, useState } from 'react'
 import type { OwnerWebStatus } from '@shared/ipc/owner-web'
+import type { ComputeSlotBoard } from '@shared/compute-slots'
 import {
   DEFAULT_WEB_LIMIT,
+  OWNER_SLOT_NEEDS_STUDIO_TOOLS,
+  defaultRuntimeFixed,
   defaultRuntimeOrder,
-  ownerRuntimeKinds,
+  ownerLocalSlots,
+  ownerSlotId,
+  ownerSlotKind,
   type OwnerPreferencesView,
-  type OwnerRuntimeKind,
+  type OwnerSlotId,
   type OwnerWorkType,
 } from '@shared/ipc/owner-preferences'
 import { useOwnerPrefs } from './owner-status'
-
-const RUNTIME: Record<OwnerRuntimeKind, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  agy: 'Antigravity（agy）',
-}
+import { slotTitle } from './owner-slots'
 const WORK: [OwnerWorkType, string, string][] = [
   ['coordinate', '统筹', 'Bot 自己：维护事务文件、拆解、判断'],
   ['research', '检索取证', '执行会话 A、B…：读资料、查源码、记出处'],
@@ -29,6 +29,18 @@ export function OwnerSettings() {
   const [error, setError] = useState('')
   const [web, setWeb] = useState<OwnerWebStatus | null>(null)
   const [limitDraft, setLimitDraft] = useState('')
+  const [board, setBoard] = useState<ComputeSlotBoard | null>(null)
+  useEffect(() => {
+    // Read the board as last observed; opening settings never probes other machines.
+    let live = true
+    void window.cclinkStudio.computeSlots
+      ?.getBoard()
+      .then((r) => live && r.success && setBoard(r.value))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
   useEffect(() => {
     let live = true
     void window.cclinkStudio.ownerWeb
@@ -61,6 +73,19 @@ export function OwnerSettings() {
     )
   // An older main process may not report runtimes yet; show the defaults it would use.
   const runtimes = prefs.runtimes ?? defaultRuntimeOrder()
+  const fixed = prefs.runtimeFixed ?? defaultRuntimeFixed()
+  // Slots on other machines show up so the user sees why they cannot be chosen (ADR 0043 §4).
+  const elsewhere =
+    board?.nodes
+      .filter((n) => n.source !== 'local')
+      .flatMap((n) =>
+        n.runtimes
+          .filter((r) => r.status !== 'not-installed')
+          .map((r) => ({
+            id: ownerSlotId(n.nodeId, r.runtimeId),
+            name: r.name + ' · 经 ' + n.name,
+          })),
+      ) ?? []
   const references = prefs.roots.filter((r) => r.purpose === 'reference')
   const outputs = prefs.roots.filter((r) => r.purpose === 'output')
   return (
@@ -204,8 +229,13 @@ export function OwnerSettings() {
         <div>
           {WORK.map(([type, title, hint]) => {
             const order = runtimes[type]
-            const save = (next: OwnerRuntimeKind[]) =>
+            const save = (next: OwnerSlotId[]) =>
               void run(() => api.update({ runtimes: { ...runtimes, [type]: next } }))
+            const option = (slot: OwnerSlotId) => (
+              <option key={slot} value={slot}>
+                {slotTitle(slot)}
+              </option>
+            )
             return (
               <div className="own-box" key={type} data-owner-work-type={type}>
                 <span>
@@ -216,50 +246,65 @@ export function OwnerSettings() {
                 <label>
                   首选{' '}
                   <select
-                    aria-label={title + '首选运行时'}
+                    aria-label={title + '首选算力位'}
                     value={order[0]}
                     disabled={busy}
                     onChange={(e) => {
-                      const first = e.target.value as OwnerRuntimeKind
+                      const first = e.target.value
                       save([first, ...order.filter((k) => k !== first)].slice(0, order.length))
                     }}
                   >
-                    {ownerRuntimeKinds.map((k) => (
-                      <option key={k} value={k}>
-                        {RUNTIME[k]}
-                      </option>
-                    ))}
+                    {ownerLocalSlots.map(option)}
+                    {order[0] && !ownerSlotKind(order[0]) && option(order[0])}
                   </select>
                 </label>
                 <label>
                   备选{' '}
                   <select
-                    aria-label={title + '备选运行时'}
+                    aria-label={title + '备选算力位'}
                     value={order[1] ?? ''}
                     disabled={busy}
-                    onChange={(e) =>
-                      save(
-                        e.target.value
-                          ? [order[0], e.target.value as OwnerRuntimeKind]
-                          : [order[0]],
-                      )
-                    }
+                    onChange={(e) => save(e.target.value ? [order[0], e.target.value] : [order[0]])}
                   >
                     <option value="">不用备选</option>
-                    {ownerRuntimeKinds
-                      .filter((k) => k !== order[0])
-                      .map((k) => (
-                        <option key={k} value={k}>
-                          {RUNTIME[k]}
-                        </option>
-                      ))}
+                    {ownerLocalSlots.filter((k) => k !== order[0]).map(option)}
                   </select>
+                </label>
+                <label
+                  className="own-fixed"
+                  title="只用首选；它不可用时这一步停下等你处理，不改用备选"
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={title + '固定使用首选'}
+                    checked={fixed[type]}
+                    disabled={busy}
+                    onChange={(e) =>
+                      void run(() =>
+                        api.update({ runtimeFixed: { ...fixed, [type]: e.target.checked } }),
+                      )
+                    }
+                  />{' '}
+                  固定，不回落
                 </label>
               </div>
             )
           })}
+          {elsewhere.length > 0 && (
+            <div className="own-box" data-owner-slots-elsewhere>
+              <span>
+                <b>其他算力位（暂不可选）</b>
+                <small>{OWNER_SLOT_NEEDS_STUDIO_TOOLS}。</small>
+                {elsewhere.map((s) => (
+                  <small key={s.id} aria-disabled="true">
+                    {s.name}
+                  </small>
+                ))}
+              </span>
+            </div>
+          )}
           <small>
-            新开会话时按顺序取第一个就绪的运行时，原因写进事务的分工和工作记录；已有会话不换运行时。没有备选且首选未就绪时，这一步会报错等你处理。独立构思、写作文案、审查核对和
+            新开会话时按顺序取第一个就绪的算力位；勾选“固定”后只用首选，不可用时这一步报错等你处理。单件交办可以在交办详情里指定算力位，它也不回落。原因写进事务的分工和工作记录；已有会话不换算力位。独立构思、写作文案、审查核对和
             Gemini CLI 会在后续接入。
           </small>
         </div>

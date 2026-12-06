@@ -2,6 +2,7 @@ import { ResearchView } from './research-view'
 import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
 import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
 import { AffairHomeBar } from './affair-home-bar'
+import { AffairSlotBar } from './affair-slot-bar'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { refreshAffair } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
@@ -402,6 +403,7 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
             <div className="own-detail own-work own-tab-work">
               <AffairOwnerBar a={a} />
               <AffairHomeBar a={a} />
+              <AffairSlotBar a={a} />
               <ResearchView a={a} key={a.id} part="center" />
             </div>
           ) : (

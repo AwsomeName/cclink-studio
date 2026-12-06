@@ -23,6 +23,12 @@ import {
   type WorkspaceHome,
 } from '../../shared/owner/affair'
 import type { AffairHomes } from './affair-homes'
+import {
+  OWNER_SLOT_NEEDS_STUDIO_TOOLS,
+  ownerSlotKind,
+  type OwnerSlotId,
+  type OwnerWorkType,
+} from '../../shared/ipc/owner-preferences'
 import { evidenceSources } from '../../shared/owner/research'
 import { applyAmendment, proposalProblem } from '../../shared/owner/amendment'
 import { additions, directoryFiles, shortName } from './directory-files'
@@ -378,6 +384,9 @@ export class AffairDirectoryService {
       if (old) {
         if (old.record.workspaceHome) record.workspaceHome = old.record.workspaceHome
         else delete record.workspaceHome
+        // Pinned slots are the user's choice too (ADR 0043); a save never changes them.
+        if (old.record.agentPins) record.agentPins = old.record.agentPins
+        else delete record.agentPins
       }
       return this.stage(path, { record, revision, action: 'update' })
     })
@@ -470,6 +479,26 @@ export class AffairDirectoryService {
       const next = this.homes ? await this.homes.normalize(home) : home
       if (sameHome(j.record.workspaceHome, next)) return this.view(path, j)
       const record = { ...structuredClone(j.record), workspaceHome: next }
+      return this.stage(path, { revision: j.revision, record, action: 'update' })
+    })
+  }
+  /**
+   * Pins or clears the slot one work type of this affair uses (ADR 0043 §3). The user's own
+   * action, applied to the latest saved version like pausing. Only new sessions are affected.
+   */
+  setAgentPin(id: string, type: OwnerWorkType, slot: OwnerSlotId | null) {
+    return this.serial(async () => {
+      if (slot && !ownerSlotKind(slot)) throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS)
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
+      if ((j.record.agentPins?.[type] ?? null) === slot) return this.view(path, j)
+      const pins = { ...j.record.agentPins }
+      if (slot) pins[type] = slot
+      else delete pins[type]
+      const record = structuredClone(j.record)
+      if (Object.keys(pins).length) record.agentPins = pins
+      else delete record.agentPins
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
   }

@@ -1,5 +1,6 @@
 import { researchSchema } from './research'
 import { z } from 'zod'
+import { ownerSlot } from '../ipc/owner-preferences'
 
 export const material = z.object({
   name: z.string().trim().min(1).max(120),
@@ -56,6 +57,10 @@ export const homeLocation = z.object({
   path: z.string().optional(),
 })
 export type HomeLocation = z.infer<typeof homeLocation>
+export const agentPins = z
+  .object({ coordinate: ownerSlot.optional(), research: ownerSlot.optional() })
+  .strict()
+export type AgentPins = z.infer<typeof agentPins>
 export const affair = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(120),
@@ -87,6 +92,12 @@ export const affair = z.object({
    * read as My Space. An ordinary save keeps the stored value: only a dedicated command moves it.
    */
   workspaceHome: workspaceHome.optional(),
+  /**
+   * Slots the user pinned on this affair per work type (ADR 0043 §3). A pinned slot is used
+   * alone, without fallback. An ordinary save keeps the stored value: only a dedicated command
+   * changes it. Existing sessions keep their runtime.
+   */
+  agentPins: agentPins.optional(),
 })
 export const directoryInfo = z.object({
   path: z.string(),

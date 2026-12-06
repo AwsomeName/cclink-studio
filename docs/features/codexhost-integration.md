@@ -100,7 +100,10 @@ CodexHost”，终态一律读取 CodexHost Turn 的状态，不得按计时或�
 - 访问令牌等同于“这台电脑的完全控制权”：不过期，也不分权限。因此：
   - 令牌只存放在主进程的 0600 文件里，不进入 renderer、会话、WorkspaceState、日志或诊断；
     renderer 只能知道“已配置 / 未配置”；
-  - v1 只接受 `127.0.0.1` / `localhost` 地址，拒绝其他地址，避免令牌经明文 HTTP 外发；
+  - 地址范围以 `src/main/codexhost/codexhost-origin.ts` 为准：回环、局域网私有地址和
+    Tailscale CGNAT 段可以用 `http://`，其余地址（中转、公网）必须用 `https://`，避免令牌
+    明文外发。最初的“只接受 `127.0.0.1` / `localhost`”已随算力位看板“直连每台 Host”的
+    决定（2026-12-04）放宽；跨机对话正式交付前，这条边界要并入外部宿主会话 ADR；
   - 不使用系统钥匙串（遵守 NO_SYSTEM_KEYCHAIN）。
 - 不读取 CodexHost 数据目录里的任何凭证文件，令牌只来自用户手动粘贴。
 - CodexHost 内的工具审批由 CodexHost 的权限模式决定，Studio 只转达用户的选择，不自动批准。

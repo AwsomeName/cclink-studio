@@ -73,7 +73,12 @@ import {
   registerOwnerPreferences,
   registerOwnerSources,
 } from '../owner/directory-ipc'
-import { OwnerPreferences, ownerRuntimeReason } from '../owner/owner-preferences'
+import {
+  OwnerPreferences,
+  ownerFixedFailure,
+  ownerRuntimePlan,
+  ownerRuntimeReason,
+} from '../owner/owner-preferences'
 import { registerOwnerWeb } from '../owner/web-evidence'
 import { OWNER_WEB_EXTRA } from '../../shared/ipc/owner-web'
 import { OwnerSourceDirectories } from '../owner/source-directories'
@@ -500,12 +505,15 @@ export async function bootstrapMainProcessServices(
   console.log('[CCLink Studio] 定时任务 IPC 已注册')
   registerOwnerReadme(
     runtime.trustedRendererGuard,
-    async (type) => {
+    async (type, pinned) => {
       const bridge = runtime.agentBridge
       if (!bridge) return { ok: false, error: 'Agent 服务未就绪' }
+      let plan: ReturnType<typeof ownerRuntimePlan> | undefined
       try {
-        const order = type ? await ownerPreferences.runtimeOrder(type) : undefined
-        const selected = await bridge.selectAgentForNewSession(order)
+        plan = type
+          ? ownerRuntimePlan(type, await ownerPreferences.runtimeOrder(type), pinned)
+          : undefined
+        const selected = await bridge.selectAgentForNewSession(plan?.order)
         const binding = selected.binding
         const kind =
           binding.kind === 'acp'
@@ -514,14 +522,18 @@ export async function bootstrapMainProcessServices(
               : null
             : binding.kind
         if (!kind) return { ok: false, error: '不支持的 Agent：' + binding.kind }
-        console.info('[Owner] 新会话选用 Agent', { type, order, kind, reason: selected.reason })
+        console.info('[Owner] 新会话选用 Agent', { type, plan, kind, reason: selected.reason })
         return {
           ok: true,
           kind,
-          reason: type && order ? ownerRuntimeReason(type, order, kind) : selected.reason,
+          reason: type && plan ? ownerRuntimeReason(type, plan, kind) : selected.reason,
         }
       } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) }
+        const error = e instanceof Error ? e.message : String(e)
+        return {
+          ok: false,
+          error: type && plan?.fixed ? ownerFixedFailure(type, plan, error) : error,
+        }
       }
     },
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,

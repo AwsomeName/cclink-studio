@@ -591,6 +591,17 @@
   margin-bottom: 6px;
   overflow-wrap: anywhere;
 }
+/* 固定，不回落 (ADR 0043): the box and its words on one line. */
+.own-box .own-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.own-box .own-fixed input {
+  width: auto;
+  margin: 0;
+}
 .owner-dialog .own-box-button {
   width: 100%;
   text-align: left;
