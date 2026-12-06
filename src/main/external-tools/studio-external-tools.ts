@@ -1,13 +1,15 @@
 import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dialog, shell, type BrowserWindow } from 'electron'
+import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { EXTERNAL_TOOLS, type ExternalToolId } from '../../shared/external-tools'
 import { AdbBridge } from '../android/adb-bridge'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { SettingsService } from '../settings/settings-service'
 import { createExternalToolProbes } from './external-tool-probes'
 import { ExternalToolService } from './external-tool-service'
+import { userAppRelease } from './user-app-catalog'
+import { UserAppInstaller } from './user-app-installer'
 
 export interface StudioExternalToolsDependencies {
   settings: () => SettingsService | null
@@ -28,7 +30,17 @@ export function createStudioExternalToolService(
   deps: StudioExternalToolsDependencies,
 ): ExternalToolService {
   let ownAdb: AdbBridge | null = null
+  const installer = new UserAppInstaller({
+    stateDir: join(app.getPath('userData'), 'external-tools'),
+    trash: (path) => shell.trashItem(path),
+  })
   return new ExternalToolService({
+    installer: {
+      release: userAppRelease,
+      install: (release, signal, onProgress) => installer.install(release, signal, onProgress),
+      uninstall: (toolId) => installer.uninstall(toolId),
+      readReceipt: (toolId) => installer.readReceipt(toolId),
+    },
     probes: createExternalToolProbes({
       freecadPath: () => deps.settings()?.getAll().freecadPath,
       mediaRender: deps.mediaRender,

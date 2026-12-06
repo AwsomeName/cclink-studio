@@ -108,6 +108,21 @@ export function registerRuntimeComponentsIpc(
     trustedRendererGuard,
     (_event, toolId) => externalTools.openWebsite(toolId),
   )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.installExternalTool,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.install(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.cancelExternalToolInstall,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.cancelInstall(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.uninstallExternalTool,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.uninstall(toolId),
+  )
 }
 
 async function installAndActivate(

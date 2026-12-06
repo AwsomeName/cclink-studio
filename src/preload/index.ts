@@ -248,6 +248,12 @@ const runtimeComponentsApi: RuntimeComponentsApiContract = {
     invokeIpcContract(runtimeComponentsIpc.chooseExternalToolPath, toolId),
   openExternalToolWebsite: (toolId) =>
     invokeIpcContract(runtimeComponentsIpc.openExternalToolWebsite, toolId),
+  installExternalTool: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.installExternalTool, toolId),
+  cancelExternalToolInstall: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.cancelExternalToolInstall, toolId),
+  uninstallExternalTool: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.uninstallExternalTool, toolId),
 }
 
 const scheduledTasksApi: ScheduledTasksApiContract = {

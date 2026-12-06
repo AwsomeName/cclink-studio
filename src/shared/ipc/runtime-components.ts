@@ -113,6 +113,11 @@ export interface RuntimeComponentsApiContract {
   /** Lets the user pick the executable in a system dialog; null when cancelled. */
   chooseExternalToolPath(toolId: ExternalToolId): Promise<ExternalToolStatus | null>
   openExternalToolWebsite(toolId: ExternalToolId): Promise<void>
+  /** Starts the one-click install in the background; poll listExternalTools for progress. */
+  installExternalTool(toolId: ExternalToolId): Promise<ExternalToolStatus>
+  cancelExternalToolInstall(toolId: ExternalToolId): Promise<ExternalToolStatus>
+  /** Moves the copy Studio installed to the Trash; a copy the user installed is never touched. */
+  uninstallExternalTool(toolId: ExternalToolId): Promise<ExternalToolStatus>
 }
 
 export const runtimeComponentsIpc = {
@@ -161,5 +166,14 @@ export const runtimeComponentsIpc = {
   ),
   openExternalToolWebsite: defineIpcCall<[toolId: ExternalToolId], void>(
     'runtime-components:openExternalToolWebsite',
+  ),
+  installExternalTool: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:installExternalTool',
+  ),
+  cancelExternalToolInstall: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:cancelExternalToolInstall',
+  ),
+  uninstallExternalTool: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:uninstallExternalTool',
   ),
 } as const

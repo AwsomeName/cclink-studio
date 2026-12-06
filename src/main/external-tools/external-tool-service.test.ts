@@ -37,6 +37,8 @@ describe('ExternalToolService', () => {
       version: 'git version 2.50.1',
       detail: null,
       checkedAt: 42,
+      install: null,
+      installedByStudio: null,
     })
     expect(second).toEqual(first)
     expect(git).toHaveBeenCalledTimes(1)
@@ -123,5 +125,107 @@ describe('ExternalToolService', () => {
     expect(parse(['ffmpeg'])).toEqual(['ffmpeg'])
     expect(() => parse(['rm -rf'])).toThrow('外部工具 ID 不在允许目录')
     expect(() => parse(['git', 'extra'])).toThrow()
+  })
+
+  it('runs a one-click install in the background, reports progress, then re-detects', async () => {
+    let installed = false
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => (finish = resolve))
+    const release = {
+      toolId: 'blender' as const,
+      version: '5.3.0',
+      url: 'https://download.blender.org/x.dmg',
+      sha256: 'a'.repeat(64),
+      sizeBytes: 100,
+      appName: 'Blender.app',
+      teamId: 'T',
+    }
+    const service = new ExternalToolService({
+      probes: probes({
+        blender: async () => {
+          if (!installed) return { state: 'missing' }
+          await new Promise((resolve) => setTimeout(resolve, 20)) // `blender --version` takes time
+          return { state: 'ready', path: '/Users/alice/Applications/Blender.app' }
+        },
+      }),
+      openWebsite: async () => undefined,
+      home: '/Users/alice',
+      installer: {
+        release: (id) => (id === 'blender' ? release : null),
+        install: async (_release, _signal, onProgress) => {
+          onProgress({ phase: 'downloading', receivedBytes: 40, totalBytes: 100 })
+          await done
+          installed = true
+          return {
+            toolId: 'blender',
+            version: '5.3.0',
+            path: '/Users/alice/Applications/Blender.app',
+            sha256: release.sha256,
+            installedAt: 'now',
+          }
+        },
+        uninstall: async () => undefined,
+        readReceipt: async () =>
+          installed
+            ? {
+                toolId: 'blender',
+                version: '5.3.0',
+                path: '/Users/alice/Applications/Blender.app',
+                sha256: release.sha256,
+                installedAt: 'now',
+              }
+            : null,
+      },
+    })
+    await expect(service.install('git')).rejects.toThrow('不支持一键安装')
+    const started = await service.install('blender')
+    expect(started.install?.phase).toBe('downloading')
+    expect((await service.list()).find((item) => item.id === 'blender')?.install).toMatchObject({
+      phase: 'downloading',
+      percent: 40,
+    })
+    finish()
+    // Like the card: poll only until the install clears, then trust that last answer.
+    let last: Awaited<ReturnType<typeof service.list>>[number] | undefined
+    await vi.waitFor(async () => {
+      last = (await service.list()).find((item) => item.id === 'blender')
+      expect(last?.install).toBeNull()
+    })
+    expect(last).toMatchObject({
+      state: 'ready',
+      install: null,
+      installedByStudio: '~/Applications/Blender.app',
+    })
+  })
+
+  it('keeps a paused install as cancelled so the next click resumes it', async () => {
+    const service = new ExternalToolService({
+      probes: probes(),
+      openWebsite: async () => undefined,
+      installer: {
+        release: () => ({
+          toolId: 'blender',
+          version: '5.3.0',
+          url: 'https://download.blender.org/x.dmg',
+          sha256: 'a'.repeat(64),
+          sizeBytes: 100,
+          appName: 'Blender.app',
+          teamId: 'T',
+        }),
+        install: (_release, signal) =>
+          new Promise((_, reject) =>
+            signal.addEventListener('abort', () => reject(new Error('aborted'))),
+          ),
+        uninstall: async () => undefined,
+        readReceipt: async () => null,
+      },
+    })
+    await service.install('blender')
+    await service.cancelInstall('blender')
+    await vi.waitFor(async () =>
+      expect((await service.list()).find((item) => item.id === 'blender')?.install?.phase).toBe(
+        'cancelled',
+      ),
+    )
   })
 })

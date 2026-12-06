@@ -1,6 +1,6 @@
 # 第三方工具盘点与安装入口评估
 
-> 状态：第一刀（检测与引导）已实现并在真实 Electron 中验证；一键安装（第二刀）未开始。
+> 状态：第一刀（检测与引导）与第二刀（Blender 一键安装）均已实现，并在真实 Electron 中验证。
 > 最后更新：2026-12-06。
 > 关联：[组件管理配置页](component-management-settings.md)、[Runtime 组件与能力插件](runtime-components-and-capability-plugins.md)、
 > ADR 0019（cclink-agent 冻结）、ADR 0022（本地默认 Codex）。
@@ -52,7 +52,7 @@ adb、git、Codex、agy 等系统级外部程序各自在业务代码里探测�
 系统内建命令；随 App 打包的原生模块（node-pty、sherpa-onnx 等）。
 
 本机实测（2026-12-06）：有 git、ffmpeg、agy；无 adb、codex、claude（系统版）；
-KiCad 正在用 brew 安装，卡在 demos 目录要管理员密码。
+KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己输入）。
 
 ## 分级处理
 
@@ -69,10 +69,15 @@ KiCad 正在用 brew 安装，卡在 demos 目录要管理员密码。
 - **FFmpeg 暂不受管**：要同时带 libx264 和 libass，静态构建来源和许可证需要单独评估。
 - **git**：只检测，不触发 Xcode CLT 安装框；缺失时引导用户自己装。
 
-### 第 2 级的约束（第二刀才做）
+### 第 2 级的约束
 
-- **状态归属**：安装记录、进度和失败原因归现有 `RuntimeComponentManager`，不另建安装状态机。
-- **复用校验**：DMG 签名与公证校验复用 `update/mac-dmg-verifier.ts`；额外锁定官方 Team ID。
+- **状态归属**：安装进度和失败原因归 `ExternalToolService`（外部工具事实的唯一所有者），安装收据由
+  `UserAppInstaller` 写在 `userData/external-tools/receipts`。原设想归 `RuntimeComponentManager`，
+  实现时改为此处：后者管理装进 `userData` 的受管组件，生命周期（随 App 回退、使用租约）不同；
+  两者不共享状态，没有第二个所有者。
+- **校验**：`update/mac-dmg-verifier.ts` 只认 Studio 自己的包名和发布者，不能直接复用；改为
+  固定官方 SHA-256 → 挂载后对 `.app` 做 `codesign --verify --deep --strict`、核对固定 Team ID、
+  `spctl --assess --type execute`；拷贝后的副本再验一遍。
 - **挂载**：`hdiutil attach -nobrowse -readonly -noautoopen`，失败也必须 detach；遇到需要
   同意许可的 DMG 不自动处理，转为引导。
 - **拷贝**：用 `ditto` 保留符号链接和签名；目标应用正在运行时拒绝覆盖。
@@ -84,8 +89,9 @@ KiCad 正在用 brew 安装，卡在 demos 目录要管理员密码。
   - FreeCAD：部分官方版本可能未公证，`spctl --assess` 不过时不安装，转为引导。
   - KiCad：DMG 是整个 `KiCad/` 目录（多个子应用、示例和库），必须整目录拷贝；
     `kicad-cli` 在 `KiCad.app/Contents/MacOS/` 下。
-- **待实机验证**：Studio 自己下载的文件不带隔离属性，理论上不会触发 App Translocation，
-  但需要在真机上确认首次启动不被 Gatekeeper 拦截。
+- **已实机验证**（2026-12-06）：装好的 `~/Applications/Blender.app` 不带隔离属性，
+  `spctl` 结果为 `accepted / Notarized Developer ID`，Team ID 为 `68UA947AUU`（与目录一致），
+  `Blender --version` 直接返回 5.3.0，未被 Gatekeeper 拦截。
 
 为什么不调 Homebrew：没装 brew 的用户用不了；KiCad cask 会往 `/Library` 写文件，
 必然要管理员密码，Studio 不能代输。用户已经用 brew 或手动装好的，检测直接识别，不重复安装。
@@ -158,10 +164,33 @@ KiCad 正在用 brew 安装，卡在 demos 目录要管理员密码。
 - Electron 从 Finder 启动时 PATH 较短，只在 PATH 里的工具可能检测不到；与业务现有行为一致。
 - FFmpeg 一旦检测到就由视频模块缓存到重启，卸载后卡片仍显示就绪；与导出功能的现有行为一致。
 
+## 第二刀：Blender 一键安装
+
+用户能做的：在 设置 > 组件管理 › 外部工具 的 Blender 卡片（或任何显示该卡片的地方）点“一键安装（约 343 MB）”，
+看到下载进度，可暂停、继续（接着下载），完成后自动重新检测为就绪，并显示“由 Studio 安装在
+~/Applications/Blender.app”；之后可点“卸载”移到废纸篓。全程不需要管理员密码。
+
+实现：
+
+- 固定目录 `src/main/external-tools/user-app-catalog.ts`：Blender 5.3.0 macOS arm64，官方 URL、
+  官方公布的 SHA-256、大小、Team ID。界面目录 `oneClickInstall` 的版本必须与之一致，否则不提供安装。
+- 安装器 `user-app-installer.ts`：只允许 `download.blender.org`，禁止跳转；磁盘可用空间不足
+  安装包 3 倍时下载前拒绝；`.part` 文件断点续传（Range），服务器不认 Range 时从头下载；
+  60 秒无进展视为中断并保留已下载部分；校验见上；先拷到 `.Blender.app.cclink-partial` 再改名；
+  目标位置已有 `Blender.app` 时不覆盖；卸载只处理有收据的副本，应用运行时拒绝，用 `shell.trashItem`
+  移到废纸篓。
+- 安装完成后先重新检测、再清除安装状态：卡片只在安装进行中轮询，最后一次轮询必须已带上新状态。
+- 只支持 Apple 芯片 macOS；其他平台也会显示按钮，点击后在卡片上提示“目前只支持 Apple 芯片的 macOS，请打开官网手动安装”。
+
+真实 Electron 验收（2026-12-06）：点“一键安装”→ 下载到 15% 时暂停 → 卡片显示“已暂停”→
+点“继续安装”从 15% 接着下载 → 校验、复制 → `~/Applications/Blender.app` 出现；重启 Studio 后卡片为
+“就绪 · Blender 5.3.0 · 由 Studio 安装在 ~/Applications/Blender.app”，有“卸载”按钮。该次验收发现安装完成后
+卡片停在“未安装”（先清状态后检测的时序问题），已修复并补单测；修复后未再重复 343 MB 的真实下载。
+卸载按钮未在真实应用中点击（用户要求保留 Blender）。
+
 ## 后续
 
-- **第二刀**：补断点续传、磁盘预检和下载白名单，以 Blender 在真机跑通第 2 级一键安装，
-  再推广到 FreeCAD 和 KiCad。
+- **第二刀之后**：按同一目录格式推广到 FreeCAD（未公证时转为引导）和 KiCad（整目录拷贝）。
 - **KiCad**：先实现 `.kicad_pcb` / `.kicad_sch` 查看与生产文件导出，再接入一键安装和
   “用到时”卡片。
 - Windows / Linux：只做检测与引导。

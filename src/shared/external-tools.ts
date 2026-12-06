@@ -25,6 +25,11 @@ export interface ExternalToolInfo {
   installCommand?: string
   /** Studio keeps a user-chosen executable for this tool (only FreeCAD has an owner for it). */
   pathConfigurable: boolean
+  /**
+   * Studio can download the official, pinned build and copy it into `~/Applications` (no admin
+   * password). The URL and checksum stay in the main process catalog.
+   */
+  oneClickInstall?: { version: string; sizeBytes: number }
 }
 
 export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
@@ -74,6 +79,7 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://www.blender.org/download/',
     installCommand: 'brew install --cask blender',
     pathConfigurable: false,
+    oneClickInstall: { version: '5.3.0', sizeBytes: 359_893_873 },
   },
   adb: {
     id: 'adb',
@@ -87,6 +93,30 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
 
 export type ExternalToolState = 'ready' | 'missing' | 'unusable' | 'checking'
 
+export type ExternalToolInstallPhase =
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'uninstalling'
+  | 'failed'
+  | 'cancelled'
+
+export interface ExternalToolInstall {
+  phase: ExternalToolInstallPhase
+  /** 0-100 while downloading; null otherwise. */
+  percent: number | null
+  receivedBytes: number
+  totalBytes: number | null
+  message: string | null
+}
+
+export const EXTERNAL_TOOL_INSTALL_ACTIVE: readonly ExternalToolInstallPhase[] = [
+  'downloading',
+  'verifying',
+  'installing',
+  'uninstalling',
+]
+
 export interface ExternalToolStatus {
   id: ExternalToolId
   state: ExternalToolState
@@ -96,6 +126,10 @@ export interface ExternalToolStatus {
   /** Why it is missing or unusable, or a note about a ready tool (e.g. not logged in). */
   detail: string | null
   checkedAt: number | null
+  /** The running or last one-click install / uninstall, if any. */
+  install?: ExternalToolInstall | null
+  /** Where Studio installed its own copy (shown as `~/...`); only that copy can be uninstalled. */
+  installedByStudio?: string | null
 }
 
 export function isExternalToolId(value: unknown): value is ExternalToolId {

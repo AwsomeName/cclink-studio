@@ -35,6 +35,15 @@ export const runtimeComponentsIpcContracts = {
     runtimeComponentsIpc.openExternalToolWebsite,
     parseExternalToolId,
   ),
+  installExternalTool: bindIpcParser(runtimeComponentsIpc.installExternalTool, parseExternalToolId),
+  cancelExternalToolInstall: bindIpcParser(
+    runtimeComponentsIpc.cancelExternalToolInstall,
+    parseExternalToolId,
+  ),
+  uninstallExternalTool: bindIpcParser(
+    runtimeComponentsIpc.uninstallExternalTool,
+    parseExternalToolId,
+  ),
 } as const
 
 function parseExternalToolId(args: unknown[]): [toolId: ExternalToolId] {
