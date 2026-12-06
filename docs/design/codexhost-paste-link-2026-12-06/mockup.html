@@ -1,0 +1,1615 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CCLink Studio · 添加机器（CodexHost 粘贴链接）· 设计效果图</title>
+<style>
+  :root {
+    --bg: #141416;
+    --bg-workbench: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-card: #222326;
+    --bg-elevated: #2a2b2f;
+    --bg-input: #2d2d30;
+    --bg-hover: #323338;
+    --bg-active: #37373d;
+    --border: #3c3c40;
+    --border-subtle: #2c2c30;
+    --text: #d4d4d8;
+    --text-2: #9a9aa4;
+    --text-3: #6e6e78;
+    --text-hi: #ffffff;
+    --accent: #3794ff;
+    --accent-bg: #0e639c;
+    --ok: #3fb950;
+    --info: #58a6ff;
+    --warn: #e2a03f;
+    --bad: #f15858;
+    --ch: #a371f7;
+    --cc: #2dd4bf;
+    --ssh: #f0883e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px 20px 44px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  code {
+    font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    background: #18181b;
+    border: 1px solid var(--border-subtle);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #e2b887;
+  }
+  svg.ic {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+  .page { max-width: 1360px; margin: 0 auto; }
+
+  /* 顶部设计说明与状态切换器 */
+  .top-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px 14px;
+    margin-bottom: 12px;
+  }
+  .top-head h1 {
+    margin: 0 0 3px;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--text-hi);
+  }
+  .top-head p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .switcher {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .sw-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .sw-btn:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .sw-btn.on { background: var(--accent-bg); border-color: #1f7cc0; color: #fff; font-weight: 500; }
+
+  .screen-desc {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    background: #1b222c;
+    border: 1px solid #2a3a4d;
+    color: #a9cff7;
+    font-size: 12px;
+  }
+  .screen-desc strong { color: #e2f0ff; }
+  .screen-desc .tag-id {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(55,148,255,.16);
+    border: 1px solid rgba(55,148,255,.35);
+    color: #9bcaff;
+  }
+
+  /* 通用按钮、徽章、标签、进度条 */
+  .btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-active); color: var(--text-hi); }
+  .btn:disabled { opacity: .44; cursor: not-allowed; }
+  .btn.sm { height: 24px; padding: 0 8px; font-size: 11.5px; }
+  .btn.pri { background: var(--accent-bg); border-color: #1a7dc2; color: #fff; font-weight: 500; }
+  .btn.pri:hover:not(:disabled) { background: #1177bb; }
+  .btn.warn { background: rgba(226,160,63,.16); border-color: rgba(226,160,63,.45); color: #f6ca7b; }
+  .btn.warn:hover:not(:disabled) { background: rgba(226,160,63,.26); color: #fff; }
+  .btn.bad { background: rgba(241,88,88,.18); border-color: rgba(241,88,88,.45); color: #ffb0b0; }
+  .btn.bad:hover:not(:disabled) { background: rgba(241,88,88,.3); color: #fff; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+  .link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--info);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .link-btn:hover { text-decoration: underline; }
+
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.info { background: var(--info); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  .dot.muted { background: var(--text-3); }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 7px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: #2c2c30;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .badge.ok { background: rgba(63,185,80,.13); border-color: rgba(63,185,80,.36); color: #71e482; }
+  .badge.info { background: rgba(88,166,255,.13); border-color: rgba(88,166,255,.36); color: #8dc5ff; }
+  .badge.warn { background: rgba(226,160,63,.15); border-color: rgba(226,160,63,.42); color: #f2c272; }
+  .badge.bad { background: rgba(241,88,88,.15); border-color: rgba(241,88,88,.42); color: #ff9a9a; }
+  .badge.muted { background: rgba(110,110,120,.14); border-color: rgba(110,110,120,.34); color: var(--text-2); }
+
+  .src-b {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .src-b.local { background: rgba(55,148,255,.16); border-color: rgba(55,148,255,.38); color: #8ec7ff; }
+  .src-b.codexhost { background: rgba(163,113,247,.16); border-color: rgba(163,113,247,.4); color: #d1b3ff; }
+
+  .scope-b {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid;
+    white-space: nowrap;
+  }
+  .scope-b.direct { background: rgba(63,185,80,.1); border-color: rgba(63,185,80,.32); color: #7ee38d; }
+  .scope-b.mediated { background: rgba(163,113,247,.1); border-color: rgba(163,113,247,.34); color: #cfb5ff; }
+  .tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #2f2f34;
+    border: 1px solid #43434a;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+
+  .bar {
+    height: 6px;
+    border-radius: 99px;
+    background: #17171a;
+    border: 1px solid #2f2f35;
+    overflow: hidden;
+  }
+  .bar > span { display: block; height: 100%; border-radius: 99px; }
+  .fill-ok { background: var(--ok); }
+  .fill-info { background: var(--info); }
+  .fill-warn { background: var(--warn); }
+  .fill-bad { background: var(--bad); }
+  .t-ok { color: #71e482; }
+  .t-info { color: #8dc5ff; }
+  .t-warn { color: #f2c272; }
+  .t-bad { color: #ff9a9a; }
+  .t-muted { color: var(--text-2); }
+
+  /* 窗口外壳（设置 → 运行时额度） */
+  .window {
+    position: relative;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0,0,0,.48);
+    min-height: 700px;
+  }
+  .set-hd {
+    height: 42px;
+    padding: 0 16px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .set-hd b { color: var(--text-hi); font-size: 13.5px; display: inline-flex; align-items: center; gap: 7px; }
+  .set-hd .sub { color: var(--text-3); font-size: 12px; }
+  .set-hd .back { margin-left: auto; }
+  .set-body {
+    display: grid;
+    grid-template-columns: 192px minmax(0, 1fr);
+    min-height: 658px;
+  }
+  .set-nav {
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 8px;
+  }
+  .nav-grp { font-size: 11px; color: var(--text-3); padding: 9px 10px 4px; font-weight: 500; }
+  .nav-grp:first-child { padding-top: 2px; }
+  .nav-it {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border-radius: 5px;
+    color: var(--text-2);
+    font-size: 12.5px;
+  }
+  .nav-it.on { background: var(--bg-active); color: var(--text-hi); font-weight: 500; }
+
+  .set-main { padding: 18px 22px 24px; min-width: 0; }
+  .sec-hd { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+  .sec-hd h2 { margin: 0 0 2px; font-size: 17px; color: var(--text-hi); }
+  .sec-hd .sub { margin: 0; font-size: 12px; color: var(--text-2); }
+  .sec-hd .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 7px; }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill {
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .pill.on { background: #1d3550; border-color: var(--accent); color: #dbeeff; font-weight: 500; }
+
+  .banner {
+    padding: 9px 12px;
+    border-radius: 7px;
+    font-size: 12px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .banner.ok { background: rgba(63,185,80,.12); border: 1px solid rgba(63,185,80,.36); color: #9be9a8; }
+  .banner.info { background: rgba(163,113,247,.12); border: 1px solid rgba(163,113,247,.36); color: #dfcbff; }
+
+  /* 节点卡片 */
+  .node-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 9px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .node-card.is-new {
+    border-color: rgba(63,185,80,.55);
+    box-shadow: 0 0 0 1px rgba(63,185,80,.18), 0 8px 26px rgba(0,0,0,.28);
+  }
+  .node-card.is-err { border-color: rgba(241,88,88,.45); }
+  .node-hd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 10px;
+  }
+  .node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .node-title strong { font-size: 14px; color: var(--text-hi); }
+  .node-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .meta-txt { font-size: 11.5px; color: var(--text-2); }
+
+  .alert-box {
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    margin-bottom: 9px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .alert-box.bad { background: rgba(241,88,88,.11); border: 1px solid rgba(241,88,88,.34); color: #ffb2b2; }
+  .alert-box.warn { background: rgba(226,160,63,.11); border: 1px solid rgba(226,160,63,.35); color: #f6d18d; }
+  .alert-box.info { background: rgba(88,166,255,.1); border: 1px solid rgba(88,166,255,.32); color: #a8d2ff; }
+
+  .rt-row {
+    padding: 9px 10px;
+    border-radius: 7px;
+    background: #1b1c1f;
+    border: 1px solid var(--border-subtle);
+    margin-bottom: 8px;
+  }
+  .rt-row:last-child { margin-bottom: 0; }
+  .rt-row.stale { opacity: .58; }
+  .rt-row-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 5px; }
+  .rt-row-hd strong { font-size: 13px; color: var(--text-hi); }
+  .acc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text); margin-bottom: 7px; }
+  .win-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .win-box { background: #232429; border: 1px solid #303138; border-radius: 6px; padding: 7px 9px; }
+  .win-label { font-size: 11.5px; color: var(--text); margin-bottom: 5px; display: flex; justify-content: space-between; gap: 6px; }
+  .win-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-top: 5px; font-size: 11px; }
+
+  /* 弹窗遮罩与「添加/更新机器」弹窗 */
+  .modal-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(10, 10, 14, .72);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 20;
+  }
+  .modal {
+    width: 560px;
+    max-width: 100%;
+    max-height: 660px;
+    overflow-y: auto;
+    background: var(--bg-panel);
+    border: 1px solid #484952;
+    border-radius: 10px;
+    box-shadow: 0 24px 64px rgba(0,0,0,.72);
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-hd {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .modal-hd-title { display: flex; align-items: center; gap: 8px; }
+  .modal-hd b { font-size: 14.5px; color: var(--text-hi); }
+  .modal-hd .sub { font-size: 11.5px; color: var(--text-2); }
+
+  .m-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: #1e1e21;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 4px;
+    gap: 4px;
+  }
+  .m-tab {
+    height: 30px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: default;
+  }
+  .m-tab.on { background: var(--bg-panel); border-color: var(--border); color: var(--text-hi); font-weight: 600; }
+  .m-tab.dis { opacity: .45; }
+
+  .modal-bd {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .field-lbl {
+    font-size: 12px;
+    color: var(--text);
+    font-weight: 500;
+    margin-bottom: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .field-lbl .opt { font-weight: 400; font-size: 11px; color: var(--text-3); }
+
+  .input, .textarea {
+    width: 100%;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+    color: var(--text-hi);
+    font: inherit;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .input { height: 32px; padding: 0 10px; }
+  .textarea {
+    min-height: 68px;
+    padding: 8px 10px;
+    resize: none;
+    line-height: 1.5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    font-size: 11.5px;
+  }
+  .input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-size: 12px; }
+  .input:focus, .textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(55,148,255,.16); }
+  .input::placeholder, .textarea::placeholder { color: var(--text-3); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  .textarea.is-warn { border-color: rgba(226,160,63,.65); background: #2d2922; }
+  .textarea.is-bad { border-color: rgba(241,88,88,.65); background: #2f2325; }
+
+  /* 脱敏预览卡片 */
+  .preview-card {
+    background: #1c1d21;
+    border: 1px solid #38495c;
+    border-radius: 8px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .preview-card.lan { border-color: rgba(226,160,63,.5); }
+  .preview-card.https { border-color: rgba(63,185,80,.48); }
+  .preview-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .preview-hd-left { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--text-hi); }
+  .preview-grid {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 12px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: #16171a;
+    border: 1px solid var(--border-subtle);
+  }
+  .pv-k { font-size: 11px; color: var(--text-3); }
+  .pv-v { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-hi); word-break: break-all; }
+  .pv-tok {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #232429;
+    border: 1px solid #3a3b44;
+    font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #b7c4d6;
+  }
+  .pv-note { font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
+
+  /* 引导卡 */
+  .guide-card {
+    background: #1b1d22;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .guide-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-hi);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 7px;
+  }
+  .guide-steps {
+    margin: 0;
+    padding-left: 17px;
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.65;
+  }
+  .guide-steps li { margin-bottom: 2px; }
+  .guide-cli {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    color: var(--text-2);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .guide-fold {
+    font-size: 11.5px;
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* 反馈与安全框 */
+  .callout {
+    border-radius: 7px;
+    padding: 9px 11px;
+    font-size: 12px;
+    line-height: 1.55;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .callout.sec {
+    background: #1d222a;
+    border: 1px solid #2f3b4a;
+    color: #b9cee6;
+    font-size: 11.5px;
+  }
+  .callout.sec strong { color: #e6f1ff; }
+  .callout.warn {
+    background: rgba(226,160,63,.12);
+    border: 1px solid rgba(226,160,63,.42);
+    color: #f6d18d;
+  }
+  .callout.warn strong { color: #ffe4b0; }
+  .callout.bad {
+    background: rgba(241,88,88,.12);
+    border: 1px solid rgba(241,88,88,.42);
+    color: #ffb8b8;
+  }
+  .callout.bad strong { color: #ffd7d7; }
+  .callout.info {
+    background: rgba(88,166,255,.11);
+    border: 1px solid rgba(88,166,255,.38);
+    color: #b6d8ff;
+  }
+  .callout.info strong { color: #e2f0ff; }
+  .callout-body { flex: 1; min-width: 0; }
+  .callout-title { font-weight: 600; margin-bottom: 3px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .callout-list { margin: 5px 0 0; padding-left: 16px; font-size: 11.5px; line-height: 1.6; }
+  .callout-acts { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 7px; }
+
+  /* 401 子切换 */
+  .sub-seg {
+    display: inline-flex;
+    background: #1a1a1d;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .sub-seg button {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .sub-seg button.on { background: #3b2629; color: #ffd4d4; font-weight: 500; }
+
+  /* 连接中步骤 */
+  .progress-box {
+    background: #1b1d21;
+    border: 1px solid #303a48;
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .prog-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .prog-row .r { margin-left: auto; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-3); }
+  .spin {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid rgba(88,166,255,.25);
+    border-top-color: var(--info);
+    animation: spin .85s linear infinite;
+    flex: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 重复同机对比卡片 */
+  .dup-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+  }
+  .dup-col {
+    background: #18191d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .dup-col.new { border-color: rgba(88,166,255,.45); background: #18202a; }
+  .dup-cap { font-size: 11px; color: var(--text-3); display: flex; align-items: center; justify-content: space-between; }
+  .dup-name { font-size: 13px; font-weight: 600; color: var(--text-hi); }
+  .dup-addr { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); word-break: break-all; }
+
+  /* 折叠手动入口 */
+  .manual-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 2px;
+  }
+  .manual-box {
+    background: #1c1d21;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .manual-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-hi);
+  }
+
+  /* 弹窗底栏 */
+  .modal-ft {
+    padding: 11px 16px;
+    border-top: 1px solid var(--border-subtle);
+    background: #202124;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .modal-ft .sp { margin-left: auto; }
+  .modal-ft .ft-hint { font-size: 11px; color: var(--text-3); }
+
+  /* 轻量提示条 */
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 18px;
+    background: #1e2a36;
+    border: 1px solid #355270;
+    color: #cde4fc;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s;
+    z-index: 40;
+  }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 900px) {
+    .set-body { grid-template-columns: 1fr; }
+    .set-nav { display: none; }
+    .dup-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<svg style="display:none" aria-hidden="true">
+  <symbol id="ic-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="ic-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="ic-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/></symbol>
+  <symbol id="ic-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></symbol>
+  <symbol id="ic-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="ic-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="ic-wifi" viewBox="0 0 24 24"><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.1a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></symbol>
+  <symbol id="ic-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11.2 4.7"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1l1.6-1.6"/></symbol>
+  <symbol id="ic-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></symbol>
+  <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="ic-chev-r" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="ic-chev-l" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="ic-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+  <symbol id="ic-ext" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+</svg>
+
+<div class="page">
+  <div class="top-head">
+    <div>
+      <h1>运行时额度 · 添加机器（CodexHost 粘贴链接）· 设计效果图</h1>
+      <p>单框粘贴远程登录链接或 <code>web pair --json</code>，离线脱敏预览、选填名称、先验后存、同机去重、弹窗式更新连接与移除告知（示例数据均为虚构）。</p>
+    </div>
+  </div>
+
+  <div class="switcher" id="switcher" role="tablist" aria-label="状态切换"></div>
+  <div class="screen-desc" id="screenDesc"></div>
+  <div class="window" id="app"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const SCREENS = [
+  { id: 'empty',             label: 'empty · 空态引导',     desc: '打开弹窗初始态：单一粘贴框 +「去哪复制链接」极简引导（桌面 3 步 + 无界面终端命令）+ 权限说明 + 折叠手动入口。' },
+  { id: 'ready-lan',         label: 'ready-lan · 局域网',   desc: '粘贴局域网链接后立即离线解析：原输入框收起为脱敏预览卡（••••a1b2），明示「HTTP 明文传输」警告，名称留空默认取对方主机名。' },
+  { id: 'ready-https',       label: 'ready-https · 加密中转', desc: '粘贴官方中转（或 Tailscale HTTPS / pair JSON）链接：绿色加密徽章 + 脱敏预览（••••7e9c），可直接点「测试并添加」。' },
+  { id: 'local-link',        label: 'local-link · 本机链接', desc: '粘贴回环地址或 ?token= 本机链接：拦截联网，说明跨机必然 401，并直接衔接已有的「本机一键接入」弹窗。' },
+  { id: 'connecting',        label: 'connecting · 校验中',  desc: '点击「测试并添加」后，主进程单次调用只读 /api/peer/v1/manifest 校验地址、令牌与设备标识，支持随时取消。' },
+  { id: 'error-401',         label: 'error-401 · 认证失败', desc: 'HTTP 401 按响应正文区分两类原因（弹窗内可切换查看）：① 本机令牌不能跨机；② 远程令牌无效或已被重新生成。' },
+  { id: 'error-unreachable', label: 'error-unreachable · 连不上', desc: '局域网不可达时按概率给出排查项，首位直指 macOS「系统设置 → 隐私与安全性 → 本地网络」权限门槛。' },
+  { id: 'error-429',         label: 'error-429 · 触发限流', desc: '1 分钟内连续认证失败 10 次触发 HTTP 429：显示限流原因与剩余等待时间，避免继续消耗限流窗口。' },
+  { id: 'duplicate',         label: 'duplicate · 同机已存在', desc: 'manifest.nodeId 与已有卡片一致但地址不同（如局域网换中转）：对比新旧通道，默认推荐原地更新，避免重复卡片。' },
+  { id: 'added',             label: 'added · 添加完成',     desc: '校验通过并落盘 0600 文件后回到看板：出现「Study-MacBook-Pro」新卡片并完成首次探测；可点「移除」预览移除确认弹窗。' },
+  { id: 'update',            label: 'update · 更新连接',    desc: '从卡片点「更新连接」打开复用弹窗（取代 window.prompt）：可贴新链接同时换地址和令牌，先校验且核对 nodeId 后覆盖。' },
+  { id: 'manual',            label: 'manual · 手动填写',    desc: '展开底部折叠区「改为分别填写地址和令牌」：地址默认留空（不再预填 127.0.0.1），修正端口 4400 与中转域名示例。' },
+];
+
+const NAV_GROUPS = [
+  { g: '资源管理', items: ['网站与账号', '角色', '数据源连接', '远程设备'] },
+  { g: 'AI 与服务', items: ['API Key 与连接', '运行时额度', 'Agent 行为与工具', '模型用量', '组件管理'] },
+  { g: '应用', items: ['运行状态与诊断', '关于'] },
+];
+
+const ic = (name) => `<svg class="ic"><use href="#ic-${name}"/></svg>`;
+
+let currentScreen = 'empty';
+let err401Variant = 'local-token'; // 'local-token' | 'regenerated'
+let removeModalOpen = false;
+let toastTimer = null;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function getScreenFromUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search).get('screen');
+    if (q && SCREENS.some((s) => s.id === q)) return q;
+  } catch {}
+  return 'empty';
+}
+
+function setScreen(id, pushUrl = true) {
+  currentScreen = id;
+  removeModalOpen = false;
+  if (pushUrl) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('screen', id);
+      window.history.replaceState({}, '', url);
+    } catch {}
+  }
+  render();
+}
+
+function renderWinBox(label, pct, resetText, tone = 'ok') {
+  return `
+    <div class="win-box">
+      <div class="win-label"><span>${label}</span></div>
+      <div class="bar"><span class="fill-${tone}" style="width:${pct}%"></span></div>
+      <div class="win-meta">
+        <strong class="t-${tone}">已用 ${pct}%</strong>
+        <span class="t-muted">${resetText}</span>
+      </div>
+    </div>`;
+}
+
+function renderBoardBackground(screen) {
+  const isAdded = screen === 'added';
+  const isUpdate = screen === 'update';
+  const totalCount = isAdded || isUpdate ? 3 : 2;
+  const onlineCount = isUpdate ? 2 : totalCount;
+
+  const remoteCard = isAdded ? `
+    <section class="node-card is-new" aria-label="Study-MacBook-Pro">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>Study-MacBook-Pro</strong>
+          <span class="badge ok"><span class="dot ok"></span>在线</span>
+          <span class="badge info">刚添加 · 默认主机名</span>
+          <span class="meta-txt">study-mac.r.chost.dev · v0.35.1 · macOS</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">探测于 刚刚</span>
+          <button class="btn sm" onclick="toast('单卡只读刷新：Study-MacBook-Pro')">${ic('refresh')} 刷新</button>
+          <button class="btn sm" onclick="toast('重命名：Study-MacBook-Pro')">重命名</button>
+          <button class="btn sm" onclick="setScreen('update')">${ic('key')} 更新连接</button>
+          <button class="btn sm" onclick="openRemoveModal()">移除</button>
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Codex</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="acc-head">
+          <span>st****@example.com</span>
+          <span class="tag">ChatGPT Plus</span>
+        </div>
+        <div class="win-grid">
+          ${renderWinBox('5 小时窗口', 18, '3h42m 后重置', 'ok')}
+          ${renderWinBox('7 天窗口', 41, '4d12h 后重置', 'ok')}
+        </div>
+      </div>
+      <div class="rt-row">
+        <div class="rt-row-hd">
+          <strong>Claude Code</strong>
+          <span class="badge ok">可用</span>
+          <span class="scope-b mediated">仅经宿主/远端</span>
+        </div>
+        <div class="acc-head">
+          <span>st****@example.com</span>
+          <span class="tag">Pro 订阅</span>
+        </div>
+        <div class="win-grid">
+          ${renderWinBox('5 小时窗口', 24, '2h50m 后重置', 'ok')}
+          ${renderWinBox('7 天窗口', 33, '5d06h 后重置', 'ok')}
+        </div>
+      </div>
+    </section>
+  ` : isUpdate ? `
+    <section class="node-card is-err" aria-label="书房 Mac">
+      <div class="node-hd">
+        <div class="node-title">
+          <span class="src-b codexhost">CodexHost</span>
+          <strong>书房 Mac</strong>
+          <span class="badge bad"><span class="dot bad"></span>认证失败</span>
+          <span class="meta-txt">192.168.1.20:4400 · v0.35.1</span>
+        </div>
+        <div class="node-acts">
+          <span class="meta-txt">观测于 2 小时前 · 探测于 刚刚</span>
+          <button class="btn sm">刷新</button>
+          <button class="btn sm warn">${ic('key')} 更新连接</button>
+          <button class="btn sm">移除</button>
+        </div>
+      </div>
+      <div class="alert-box bad">
+        <span>远程访问令牌无效或已被重新生成（HTTP 401）。下方保留上次观测灰态快照。</span>
+        <button class="btn sm warn">${ic('key')} 更新连接</button>
+      </div>
+      <div class="rt-row stale">
+        <div class="rt-row-hd">
+          <strong>Codex</strong>
+          <span class="badge muted">机器离线 · 旧快照</span>
+        </div>
+        <div class="win-grid">
+          ${renderWinBox('7 天窗口', 41, '上次观测于 2 小时前', 'info')}
+        </div>
+      </div>
+    </section>
+  ` : '';
+
+  return `
+    <div class="set-hd">
+      <b>${ic('gear')} 设置</b>
+      <span class="sub">AI 与服务 / 运行时额度</span>
+      <button class="btn sm back" onclick="toast('返回工作台')">返回工作台</button>
+    </div>
+    <div class="set-body">
+      <aside class="set-nav" aria-label="设置导航">
+        ${NAV_GROUPS.map((grp) => `
+          <div class="nav-grp">${grp.g}</div>
+          ${grp.items.map((item) => `
+            <div class="nav-it ${item === '运行时额度' ? 'on' : ''}">${item}</div>
+          `).join('')}
+        `).join('')}
+      </aside>
+      <main class="set-main">
+        <div class="sec-hd">
+          <div>
+            <h2>运行时额度</h2>
+            <p class="sub">本机与多机算力位：每台电脑上有哪些 AI、什么账号、额度用了多少。只在你刷新时探测，只读，不派活。</p>
+          </div>
+          <div class="acts">
+            <button class="btn" onclick="toast('跳转：模型用量')">查看历史 Token 用量 ${ic('ext')}</button>
+            <button class="btn" onclick="setScreen('empty')">${ic('plus')} 添加机器</button>
+            <button class="btn pri" onclick="toast('全部刷新')">${ic('refresh')} 全部刷新</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <span class="meta-txt">${onlineCount}/${totalCount} 台在线 · ${isAdded ? 5 : 3} 个 AI 可用 · 上次全部刷新 刚刚</span>
+          <div class="pills">
+            <button class="pill on">全部 (${totalCount})</button>
+            <button class="pill">本机 (1)</button>
+            <button class="pill">CodexHost (${totalCount - 1})</button>
+          </div>
+        </div>
+
+        ${isAdded ? `
+          <div class="banner ok">
+            <span>${ic('check')} 已添加 <strong>Study-MacBook-Pro</strong>（未填名称，已自动采用对方主机名）并完成首次只读观测。点卡片右侧「移除」可预览安全移除确认框。</span>
+            <button class="btn sm" onclick="openRemoveModal()">预览「移除机器」确认框</button>
+          </div>
+        ` : ''}
+
+        ${remoteCard}
+
+        <section class="node-card" aria-label="本机">
+          <div class="node-hd">
+            <div class="node-title">
+              <span class="src-b local">本机</span>
+              <strong>本机</strong>
+              <span class="badge ok"><span class="dot ok"></span>在线</span>
+              <span class="meta-txt">Local-MacBook · macOS</span>
+            </div>
+            <div class="node-acts">
+              <span class="meta-txt">探测于 2 分钟前</span>
+              <button class="btn sm">刷新</button>
+            </div>
+          </div>
+          <div class="rt-row">
+            <div class="rt-row-hd">
+              <strong>Codex</strong>
+              <span class="badge ok">可用</span>
+              <span class="scope-b direct">Studio 直用</span>
+            </div>
+            <div class="acc-head">
+              <span>me****@example.com</span>
+              <span class="tag">ChatGPT Plus</span>
+            </div>
+            <div class="win-grid">
+              ${renderWinBox('5 小时窗口', 22, '3h05m 后重置', 'ok')}
+              ${renderWinBox('7 天窗口', 68, '4d02h 后重置', 'ok')}
+            </div>
+          </div>
+        </section>
+
+        <section class="node-card" aria-label="本机 CodexHost">
+          <div class="node-hd">
+            <div class="node-title">
+              <span class="src-b codexhost">CodexHost</span>
+              <strong>本机 CodexHost</strong>
+              <span class="badge ok"><span class="dot ok"></span>在线</span>
+              <span class="meta-txt">127.0.0.1:4400 · v0.35.1</span>
+            </div>
+            <div class="node-acts">
+              <span class="meta-txt">探测于 2 分钟前</span>
+              <button class="btn sm">刷新</button>
+              <button class="btn sm">重命名</button>
+              <button class="btn sm">移除</button>
+            </div>
+          </div>
+          <div class="rt-row">
+            <div class="rt-row-hd">
+              <strong>Claude Code</strong>
+              <span class="badge ok">可用</span>
+              <span class="scope-b mediated">仅经宿主/远端</span>
+            </div>
+            <div class="acc-head">
+              <span>me****@example.com</span>
+              <span class="tag">Max 订阅</span>
+            </div>
+            <div class="win-grid">
+              ${renderWinBox('5 小时窗口', 16, '3h40m 后重置', 'ok')}
+              ${renderWinBox('7 天窗口', 27, '5d10h 后重置', 'ok')}
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  `;
+}
+
+function renderSecurityBar() {
+  return `
+    <div class="callout sec">
+      ${ic('shield')}
+      <div class="callout-body">
+        <strong>权限说明：</strong>链接中的远程令牌等同于那台电脑的<strong>完整控制权</strong>（与手机等设备共用、不过期）。Studio 仅调只读接口查额度，不派活；令牌只保存在本机 <code>0600</code> 权限文件，不进系统钥匙串。
+      </div>
+    </div>`;
+}
+
+function renderGuideCard(compact = false) {
+  if (compact) {
+    return `
+      <div class="guide-fold">
+        <button class="link-btn" onclick="setScreen('empty')">${ic('chev-r')} 去哪复制链接？（查看另一台电脑 3 步操作与终端命令）</button>
+      </div>`;
+  }
+  return `
+    <div class="guide-card">
+      <div class="guide-title">${ic('link')} 去哪复制链接？（在另一台电脑上操作）</div>
+      <ol class="guide-steps">
+        <li>打开那台电脑的 CodexHost → <strong>设置 → 连接设备</strong></li>
+        <li>启用一种连接方式（优先 <strong>Tailscale HTTPS</strong> 或 <strong>加密中转</strong>；同局域网可选 <strong>同一 Wi‑Fi</strong>）</li>
+        <li>点 <strong>「复制登录链接」</strong>，回到这里直接粘贴</li>
+      </ol>
+      <div class="guide-cli">
+        <div>无图形界面 / 仅终端：局域网运行 <code>codexhost web pair --lan</code>（或加 <code>--json</code>），跨网中转运行 <code>codexhost web pair</code> 并在向导里选官方中转，复制输出的链接粘贴即可。</div>
+      </div>
+    </div>`;
+}
+
+function renderTabs() {
+  return `
+    <div class="m-tabs" role="tablist">
+      <div class="m-tab on" role="tab" aria-selected="true">${ic('layers')} CodexHost</div>
+      <div class="m-tab dis" role="tab" aria-selected="false" title="下一切片提供">CCLink</div>
+      <div class="m-tab dis" role="tab" aria-selected="false" title="下一切片提供">SSH / frp</div>
+    </div>`;
+}
+
+function renderPreviewCard({ kind, host, badgeClass, badgeText, tokenMask, sourceNote, clearTarget = 'empty' }) {
+  return `
+    <div class="preview-card ${kind}">
+      <div class="preview-hd">
+        <div class="preview-hd-left">
+          ${ic('check')} 已识别远程连接（离线解析，尚未发送网络请求）
+        </div>
+        <button class="btn sm ghost" onclick="setScreen('${clearTarget}')">${ic('x')} 清除并重贴</button>
+      </div>
+      <div class="preview-grid">
+        <div>
+          <div class="pv-k">目标主机地址</div>
+          <div class="pv-v">${host}</div>
+        </div>
+        <span class="badge ${badgeClass}">${badgeText}</span>
+        <div>
+          <div class="pv-k">远程访问令牌（已脱敏，明文已从页面隐藏）</div>
+          <div style="margin-top:2px"><span class="pv-tok">${ic('key')} ${tokenMask} · 64 字符</span></div>
+        </div>
+        ${sourceNote ? `<span class="tag">${sourceNote}</span>` : '<span></span>'}
+      </div>
+    </div>`;
+}
+
+function renderModal(screen) {
+  if (screen === 'added') {
+    if (!removeModalOpen) return '';
+    return `
+      <div class="modal-mask" role="dialog" aria-modal="true" aria-label="移除机器">
+        <div class="modal" style="width:470px">
+          <div class="modal-hd">
+            <div class="modal-hd-title"><b>移除「Study-MacBook-Pro」？</b></div>
+            <button class="btn sm ghost" onclick="closeRemoveModal()">${ic('x')}</button>
+          </div>
+          <div class="modal-bd">
+            <div style="font-size:12.5px;color:var(--text);line-height:1.6">
+              确认后将从看板移除 <strong>Study-MacBook-Pro</strong>（<code>study-mac.r.chost.dev</code>），并<strong>立即删除 Studio 本机保存的地址与远程令牌副本</strong>；不会停止或修改那台电脑上的 CodexHost。
+            </div>
+            <div class="callout warn">
+              ${ic('alert')}
+              <div class="callout-body">
+                <div class="callout-title">如何真正收回访问权限</div>
+                <div>远程令牌由所有已连接设备共用且不过期，<strong>移除机器不会让该令牌失效</strong>。要彻底收回权限，请到那台电脑的 CodexHost「设置 → 连接设备」点击 <strong>「重新生成」</strong>（注意：已连的手机和其他设备也需要重新登录）。</div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-ft">
+            <div class="sp"></div>
+            <button class="btn" onclick="closeRemoveModal()">取消</button>
+            <button class="btn bad" onclick="closeRemoveModal();toast('已移除 Study-MacBook-Pro 并删除本机令牌副本')">确认移除</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  const isUpdate = screen === 'update';
+  let body = '';
+  let footer = '';
+
+  if (screen === 'empty') {
+    body = `
+      <div>
+        <div class="field-lbl">
+          <span>粘贴远程登录链接</span>
+          <span class="opt">支持 <code>#token=…</code> 链接或 <code>web pair --json</code></span>
+        </div>
+        <textarea class="textarea" placeholder="直接粘贴从另一台电脑复制的登录链接，例如：&#10;https://my-mac.r.chost.dev/#token=…  或  http://192.168.1.20:4400/#token=…" readonly onclick="setScreen('ready-https')"></textarea>
+      </div>
+      ${renderGuideCard(false)}
+      <div>
+        <div class="field-lbl">
+          <span>名称</span>
+          <span class="opt">选填 · 留空将自动使用对方主机名</span>
+        </div>
+        <input class="input" placeholder="例如：书房 Mac（可留空）" />
+      </div>
+      <div class="manual-toggle">
+        <button class="link-btn" onclick="setScreen('manual')">${ic('chev-r')} 改为分别填写地址和令牌</button>
+        <span style="font-size:11px;color:var(--text-3)">本机 CodexHost 已支持一键接入，无需粘贴</span>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">仅校验一次只读 manifest，不派活</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('added')">取消</button>
+      <button class="btn pri" disabled>测试并添加</button>
+    `;
+  }
+
+  if (screen === 'ready-lan') {
+    body = `
+      ${renderPreviewCard({
+        kind: 'lan',
+        host: 'http://192.168.1.20:4400',
+        badgeClass: 'warn',
+        badgeText: '局域网 · HTTP 明文',
+        tokenMask: '••••a1b2',
+        sourceNote: '来自登录链接',
+      })}
+      <div class="callout warn">
+        ${ic('wifi')}
+        <div class="callout-body">
+          <div class="callout-title">局域网明文传输（HTTP）</div>
+          <div>令牌会以明文经过当前局域网，仅建议在受信任的私有 Wi‑Fi / 局域网中使用。若在公共网络或跨网连接，请改用 <strong>Tailscale HTTPS</strong> 或 <strong>加密中转</strong>。</div>
+        </div>
+      </div>
+      <div>
+        <div class="field-lbl">
+          <span>名称</span>
+          <span class="opt">选填 · 留空将自动使用对方主机名</span>
+        </div>
+        <input class="input" value="" placeholder="留空将自动使用对方主机名（如 Study-MacBook-Pro）" />
+      </div>
+      ${renderGuideCard(true)}
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">点击后仅调一次只读 manifest</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" onclick="setScreen('connecting')">测试并添加</button>
+    `;
+  }
+
+  if (screen === 'ready-https') {
+    body = `
+      ${renderPreviewCard({
+        kind: 'https',
+        host: 'https://study-mac.r.chost.dev',
+        badgeClass: 'ok',
+        badgeText: '官方加密中转 · HTTPS',
+        tokenMask: '••••7e9c',
+        sourceNote: '来自登录链接 / pair JSON',
+      })}
+      <div>
+        <div class="field-lbl">
+          <span>名称</span>
+          <span class="opt">选填 · 留空将自动使用对方主机名</span>
+        </div>
+        <input class="input" value="" placeholder="留空将自动使用对方主机名（如 Study-MacBook-Pro）" />
+      </div>
+      ${renderGuideCard(true)}
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">TLS 端到端加密 · 只读校验</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" onclick="setScreen('connecting')">测试并添加</button>
+    `;
+  }
+
+  if (screen === 'local-link') {
+    body = `
+      <div>
+        <div class="field-lbl">
+          <span>粘贴远程登录链接</span>
+          <button class="link-btn" onclick="setScreen('empty')">清空</button>
+        </div>
+        <textarea class="textarea is-warn" readonly>http://127.0.0.1:4400/?token=••••3c8f</textarea>
+      </div>
+      <div class="callout info">
+        ${ic('info')}
+        <div class="callout-body">
+          <div class="callout-title">这是一条本机登录链接，不能用于连接另一台电脑</div>
+          <div>带有 <code>127.0.0.1</code> 或 <code>?token=</code> 的链接包含的是<strong>本机令牌</strong>，只在本机直连原端口时有效，跨电脑使用会直接返回 401。</div>
+          <ul class="callout-list">
+            <li><strong>如果要添加这台电脑自己</strong>：无需粘贴，直接用已有的本机一键接入。</li>
+            <li><strong>如果要添加另一台电脑</strong>：请在对方 CodexHost「设置 → 连接设备」启用连接方式后，点「复制登录链接」（格式带 <code>#token=</code>）。</li>
+          </ul>
+          <div class="callout-acts">
+            <button class="btn sm pri" onclick="toast('关闭当前弹窗，直接打开本机一键接入确认框（LocalCodexHostImportDialog）')">改用本机一键接入（127.0.0.1:4400）</button>
+            <button class="btn sm" onclick="setScreen('empty')">重新粘贴远程链接</button>
+          </div>
+        </div>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">已拦截，未发送任何网络请求</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" disabled>测试并添加</button>
+    `;
+  }
+
+  if (screen === 'connecting') {
+    body = `
+      <div class="preview-card https">
+        <div class="preview-hd">
+          <div class="preview-hd-left">${ic('lock')} 正在验证连接</div>
+          <span class="badge info">只读校验</span>
+        </div>
+        <div class="preview-grid">
+          <div>
+            <div class="pv-k">目标主机地址</div>
+            <div class="pv-v">https://study-mac.r.chost.dev</div>
+          </div>
+          <span class="badge ok">官方加密中转 · HTTPS</span>
+          <div>
+            <div class="pv-k">远程访问令牌</div>
+            <div style="margin-top:2px"><span class="pv-tok">${ic('key')} ••••7e9c</span></div>
+          </div>
+          <span class="tag">Authorization: Bearer</span>
+        </div>
+      </div>
+      <div class="progress-box">
+        <div class="prog-row">
+          <span class="t-ok">${ic('check')}</span>
+          <span>离线校验地址安全规则与令牌格式</span>
+          <span class="r">通过</span>
+        </div>
+        <div class="prog-row">
+          <span class="spin"></span>
+          <span style="color:var(--text-hi)">只读读取对方主机信息（<code>GET /api/peer/v1/manifest</code>）…</span>
+          <span class="r">超时上限 15s</span>
+        </div>
+        <div class="prog-row" style="color:var(--text-3)">
+          <span class="dot muted" style="margin:0 3px"></span>
+          <span>检查同机去重（<code>nodeId</code>）并保存至本机 0600 文件</span>
+          <span class="r">等待中</span>
+        </div>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">校验通过前不会保存任何凭证</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('ready-https')">取消连接</button>
+      <button class="btn pri" disabled>正在连接…</button>
+    `;
+  }
+
+  if (screen === 'error-401') {
+    const isLocalTok = err401Variant === 'local-token';
+    body = `
+      ${renderPreviewCard({
+        kind: 'lan',
+        host: 'http://192.168.1.20:4400',
+        badgeClass: 'warn',
+        badgeText: '局域网 · HTTP 明文',
+        tokenMask: isLocalTok ? '••••3c8f' : '••••9d4e',
+        sourceNote: '校验失败 · 未保存',
+      })}
+      <div class="callout bad">
+        ${ic('alert')}
+        <div class="callout-body">
+          <div class="callout-title">
+            <span>${isLocalTok ? '这是本机令牌，不能用来跨电脑连接（HTTP 401）' : '远程访问令牌无效或已被重新生成（HTTP 401）'}</span>
+            <div class="sub-seg" role="group" aria-label="401 分支切换">
+              <button class="${isLocalTok ? 'on' : ''}" onclick="set401Variant('local-token')">401a 本机令牌</button>
+              <button class="${!isLocalTok ? 'on' : ''}" onclick="set401Variant('regenerated')">401b 令牌失效</button>
+            </div>
+          </div>
+          ${isLocalTok ? `
+            <div>对方 CodexHost 拒绝了此令牌，并明确说明<strong>本机令牌只在原始本地端口直连有效</strong>。</div>
+            <ul class="callout-list">
+              <li>回到那台电脑的 CodexHost「设置 → 连接设备」，启用局域网/Tailscale/中转后点 <strong>「复制登录链接」</strong>（带 <code>#token=</code>），或在终端运行 <code>codexhost web pair --lan</code>。</li>
+              <li>如果你想接入的是<strong>当前这台电脑</strong>，请改用「本机一键接入」。</li>
+            </ul>
+            <div class="callout-acts">
+              <button class="btn sm pri" onclick="setScreen('empty')">重新粘贴远程链接</button>
+              <button class="btn sm" onclick="toast('切换至本机一键接入')">改用本机一键接入</button>
+            </div>
+          ` : `
+            <div>对方 CodexHost 拒绝了当前远程访问令牌，可能是那台电脑刚执行过「重新生成」或链接粘贴有误。</div>
+            <ul class="callout-list">
+              <li>回到那台电脑的 CodexHost「设置 → 连接设备」重新点一次 <strong>「复制登录链接」</strong>，再回到这里粘贴。</li>
+              <li>注意：连续认证失败 10 次/分钟会触发对方 429 限流，建议确认新链接后再重试。</li>
+            </ul>
+            <div class="callout-acts">
+              <button class="btn sm pri" onclick="setScreen('empty')">清除并粘贴新链接</button>
+            </div>
+          `}
+        </div>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">未写入任何连接记录</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" onclick="setScreen('connecting')">重试</button>
+    `;
+  }
+
+  if (screen === 'error-unreachable') {
+    body = `
+      ${renderPreviewCard({
+        kind: 'lan',
+        host: 'http://192.168.1.20:4400',
+        badgeClass: 'warn',
+        badgeText: '局域网 · HTTP 明文',
+        tokenMask: '••••a1b2',
+        sourceNote: 'EHOSTUNREACH · 未保存',
+      })}
+      <div class="callout bad">
+        ${ic('alert')}
+        <div class="callout-body">
+          <div class="callout-title">无法连接局域网主机（192.168.1.20:4400）</div>
+          <div>Studio 无法访问该局域网地址，请按以下顺序排查：</div>
+          <ol class="callout-list">
+            <li><strong>检查 macOS「本地网络」权限</strong>：打开 <strong>系统设置 → 隐私与安全性 → 本地网络</strong>，确认已开启 <strong>CCLink Studio</strong>（若刚开启仍无效，请重启 Studio）。</li>
+            <li>确认两台电脑在同一 Wi‑Fi / 局域网，且对方 CodexHost 已启用「同一 Wi‑Fi」连接（默认仅监听本机 <code>127.0.0.1:4400</code>）。</li>
+            <li>确认对方防火墙未拦截 <code>4400</code> 端口，或改用 <strong>Tailscale HTTPS / 官方加密中转</strong> 链接。</li>
+          </ol>
+          <div class="callout-acts">
+            <button class="btn sm pri" onclick="setScreen('connecting')">重试连接</button>
+            <button class="btn sm" onclick="setScreen('ready-https')">改贴中转 / Tailscale 链接</button>
+          </div>
+        </div>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">错误码：UNREACHABLE（EHOSTUNREACH）</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" onclick="setScreen('connecting')">重试</button>
+    `;
+  }
+
+  if (screen === 'error-429') {
+    body = `
+      ${renderPreviewCard({
+        kind: 'https',
+        host: 'https://study-mac.r.chost.dev',
+        badgeClass: 'ok',
+        badgeText: '官方加密中转 · HTTPS',
+        tokenMask: '••••7e9c',
+        sourceNote: 'HTTP 429 · 限流中',
+      })}
+      <div class="callout warn">
+        ${ic('clock')}
+        <div class="callout-body">
+          <div class="callout-title">尝试次数过多，已被对方暂时限流（HTTP 429）</div>
+          <div>对方 CodexHost 在 1 分钟内收到 10 次失败认证后会暂时拒绝请求。</div>
+          <ul class="callout-list">
+            <li>请等待约 <strong>48 秒</strong> 冷却结束后再试，避免反复点击继续延长限流。</li>
+            <li>等待期间请先到那台电脑「设置 → 连接设备」重新点一次 <strong>「复制登录链接」</strong>，确认令牌是最新有效的。</li>
+          </ul>
+          <div class="callout-acts">
+            <button class="btn sm" onclick="setScreen('empty')">清除并准备新链接</button>
+          </div>
+        </div>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">冷却倒计时结束后自动恢复可点击</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" disabled>等待 48s 后重试</button>
+    `;
+  }
+
+  if (screen === 'duplicate') {
+    body = `
+      <div class="callout info">
+        ${ic('info')}
+        <div class="callout-body">
+          <div class="callout-title">这台电脑已在看板中（同一设备标识 <code>nodeId</code>）</div>
+          <div>虽然连接地址不同，但 <code>/api/peer/v1/manifest</code> 返回了与已有卡片相同的设备标识。为避免出现两张重复卡片，建议原地更新为新连接方式。</div>
+        </div>
+      </div>
+      <div class="dup-grid">
+        <div class="dup-col">
+          <div class="dup-cap"><span>当前已保存</span><span class="badge warn">局域网 HTTP</span></div>
+          <div class="dup-name">书房 Mac</div>
+          <div class="dup-addr">http://192.168.1.20:4400</div>
+          <div class="meta-txt" style="margin-top:4px">版本 v0.35.1 · 保留现有名称</div>
+        </div>
+        <div class="dup-col new">
+          <div class="dup-cap"><span>本次粘贴（已校验通过）</span><span class="badge ok">官方中转 HTTPS</span></div>
+          <div class="dup-name">Study-MacBook-Pro</div>
+          <div class="dup-addr">https://study-mac.r.chost.dev</div>
+          <div class="meta-txt" style="margin-top:4px">令牌 ••••7e9c · 端到端加密</div>
+        </div>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">更新后保留原名称「书房 Mac」并立即刷新</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" onclick="setScreen('added')">更新为新地址与令牌（推荐）</button>
+    `;
+  }
+
+  if (screen === 'update') {
+    body = `
+      <div class="callout info">
+        ${ic('key')}
+        <div class="callout-body">
+          <div class="callout-title">正在更新「书房 Mac」的连接</div>
+          <div>当前地址：<code>http://192.168.1.20:4400</code>。粘贴最新登录链接后，Studio 会<strong>先校验连通性与设备标识</strong>，全部通过后才替换原记录；若误贴成另一台电脑的链接会自动拦截。</div>
+        </div>
+      </div>
+      ${renderPreviewCard({
+        kind: 'https',
+        host: 'https://study-mac.r.chost.dev',
+        badgeClass: 'ok',
+        badgeText: '官方加密中转 · HTTPS',
+        tokenMask: '••••8f2a',
+        sourceNote: '新连接 · 待校验',
+        clearTarget: 'empty',
+      })}
+      <div class="manual-toggle">
+        <button class="link-btn" onclick="setScreen('manual')">${ic('chev-r')} 地址未变？展开手动只替换令牌</button>
+        <span style="font-size:11px;color:var(--text-3)">校验失败不会改动原配置</span>
+      </div>
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">验证通过后将自动刷新「书房 Mac」</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('added')">取消</button>
+      <button class="btn pri" onclick="setScreen('added')">验证并更新</button>
+    `;
+  }
+
+  if (screen === 'manual') {
+    body = `
+      <div class="manual-box">
+        <div class="manual-hd">
+          <span>手动分别填写地址和远程访问令牌</span>
+          <button class="link-btn" onclick="setScreen('empty')">${ic('chev-l')} 回到粘贴整条链接</button>
+        </div>
+        <div>
+          <div class="field-lbl">
+            <span>名称</span>
+            <span class="opt">选填 · 留空自动取对方主机名</span>
+          </div>
+          <input class="input" placeholder="例如：书房 Mac（可留空）" />
+        </div>
+        <div>
+          <div class="field-lbl">
+            <span>主机地址</span>
+            <span class="opt">默认端口 4400 · 公网必须 https://</span>
+          </div>
+          <input class="input mono" value="" placeholder="http://192.168.1.20:4400 或 https://my-mac.r.chost.dev" />
+        </div>
+        <div>
+          <div class="field-lbl">
+            <span>远程访问令牌</span>
+            <span class="opt">非本机令牌，至少 16 位</span>
+          </div>
+          <input class="input mono" type="password" value="••••••••••••••••a1b2" placeholder="粘贴「连接设备」中的远程访问令牌" />
+        </div>
+      </div>
+      ${renderGuideCard(true)}
+      ${renderSecurityBar()}
+    `;
+    footer = `
+      <span class="ft-hint">地址默认留空，不再预填 127.0.0.1</span>
+      <div class="sp"></div>
+      <button class="btn" onclick="setScreen('empty')">取消</button>
+      <button class="btn pri" onclick="setScreen('connecting')">测试并添加</button>
+    `;
+  }
+
+  return `
+    <div class="modal-mask" role="dialog" aria-modal="true" aria-label="${isUpdate ? '更新连接' : '添加机器'}">
+      <div class="modal">
+        <div class="modal-hd">
+          <div class="modal-hd-title">
+            <b>${isUpdate ? '更新连接 · 书房 Mac' : '添加机器'}</b>
+            <span class="sub">${isUpdate ? 'CodexHost' : '只读观测 · 不派活'}</span>
+          </div>
+          <button class="btn sm ghost" onclick="setScreen('added')" title="关闭">${ic('x')}</button>
+        </div>
+        ${isUpdate ? '' : renderTabs()}
+        <div class="modal-bd">${body}</div>
+        <div class="modal-ft">${footer}</div>
+      </div>
+    </div>`;
+}
+
+function set401Variant(v) {
+  err401Variant = v;
+  render();
+}
+
+function openRemoveModal() {
+  removeModalOpen = true;
+  render();
+}
+
+function closeRemoveModal() {
+  removeModalOpen = false;
+  render();
+}
+
+function render() {
+  const sw = document.getElementById('switcher');
+  sw.innerHTML = SCREENS.map((s) => `
+    <button class="sw-btn ${s.id === currentScreen ? 'on' : ''}" role="tab" aria-selected="${s.id === currentScreen}" onclick="setScreen('${s.id}')">${s.label}</button>
+  `).join('');
+
+  const cur = SCREENS.find((s) => s.id === currentScreen) || SCREENS[0];
+  document.getElementById('screenDesc').innerHTML = `
+    <div><strong>当前状态说明：</strong>${cur.desc}</div>
+    <span class="tag-id">?screen=${cur.id}</span>
+  `;
+
+  document.getElementById('app').innerHTML = renderBoardBackground(currentScreen) + renderModal(currentScreen);
+}
+
+currentScreen = getScreenFromUrl();
+render();
+</script>
+</body>
+</html>
