@@ -49,13 +49,16 @@ try {
     })
   await panel.waitFor()
   // A fresh profile opens the “我的空间” first-run dialog over Studio 设置; dismiss both.
+  // It opens again on every boot (a reload too) until 我的空间 is set up.
   const firstRun = page.getByText('设置「我的空间」')
-  if (await firstRun.isVisible().catch(() => false)) {
+  const dismissFirstRun = async () => {
+    if (!(await firstRun.isVisible().catch(() => false))) return
     await page.keyboard.press('Escape')
     if (await firstRun.isVisible().catch(() => false))
       await page.locator('button', { hasText: /^×$/ }).first().click()
     await firstRun.waitFor({ state: 'hidden' })
   }
+  await dismissFirstRun()
   const backToWorkbench = page.getByRole('button', { name: '返回工作台', exact: true })
   if (await backToWorkbench.isVisible().catch(() => false)) await backToWorkbench.click()
   let width = (await panel.boundingBox()).width
@@ -230,15 +233,23 @@ try {
   assert.deepEqual(await button('会话列表').boundingBox(), quietSwitch)
   await page.screenshot({ path: join(evidence, 'topbar-chat.png') })
   assert.equal(await panel.locator('.agent-update-count:visible').count(), 3)
+  // The title and its pencil share one 43px line (00958a70); the annotation sits under it.
   const identity = await bounds('.agent-panel-header:visible')
-  assert.ok(Math.abs(identity.height - 93) <= 1, 'annotated title matches the approved height')
+  const titleLine = await bounds('.conversation-edit-title:visible')
+  const note = await bounds('.agent-chat-note:visible')
+  assert.ok(Math.abs(titleLine.height - 43) <= 1, 'title and pencil stay on one line')
+  assert.ok(note.y >= titleLine.y + titleLine.height - 1, 'annotation sits under the title')
+  assert.ok(note.y + note.height <= identity.y + identity.height, 'annotation stays in the header')
+  assert.ok(Math.abs(identity.height - 69) <= 1, 'annotated title matches the one-line header')
   const attach = await bounds('[data-agent-action="addContext"]:visible')
   const runtime = await bounds('[data-agent-action="runtime"]:visible')
   const permissions = await bounds('[data-agent-action="permissionMode"]:visible')
   assert.ok(attach.x + attach.width <= runtime.x && runtime.x + runtime.width <= permissions.x)
   assert.ok(runtime.x - attach.x < 40, 'runtime stays next to attachments')
   assert.ok(usage.y + usage.height <= field.y + 1, 'context usage is above the input card')
-  assert.ok(field.height <= 85, 'a one-line draft keeps the compact card height')
+  // The input's resting height is 120px (805b43ad); a one-line draft must not grow it.
+  const textarea = await bounds('textarea.agent-input:visible')
+  assert.ok(Math.abs(textarea.height - 120) <= 1, 'a one-line draft keeps the resting input height')
   assert.equal(
     await panel.locator('.agent-panel-empty:visible, .agent-resource-empty:visible').count(),
     0,
@@ -468,6 +479,8 @@ try {
   )
   await page.reload()
   await panel.getByText('上下文压缩失败', { exact: true }).first().waitFor()
+  await firstRun.waitFor({ timeout: 3000 }).catch(() => {})
+  await dismissFirstRun()
   const composer = panel.locator('textarea:visible')
   await composer.fill('继续聊天')
   assert.ok(await button('发送').isEnabled())

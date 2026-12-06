@@ -96,10 +96,7 @@ export function AgentWorkspace({
                     data-status={label}
                     aria-label={label + ' ' + count}
                     title={label + ' · ' + count + ' 个其他会话，在会话列表里查看'}
-                    onClick={() => {
-                      useUIStore.getState().setAgentArchivedOnly(false)
-                      useUIStore.getState().showAgentSessions(label)
-                    }}
+                    onClick={() => useUIStore.getState().showAgentSessions(label)}
                   >
                     <i aria-hidden="true" />
                     <span>{count > 99 ? '99+' : count}</span>

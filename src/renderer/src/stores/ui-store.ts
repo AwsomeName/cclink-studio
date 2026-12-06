@@ -555,6 +555,8 @@ export const useUIStore = create<UIState>((set) => ({
       agentContentMode: 'list',
       agentDrawerOpen: false,
       sessionActivityFilter: filter,
+      // Opening the list starts on 全部会话; 已归档 is chosen inside the list each time.
+      agentArchivedOnly: false,
     })),
   toggleAgentSessions: (canCollapseCenter = false) => {
     const state = useUIStore.getState()

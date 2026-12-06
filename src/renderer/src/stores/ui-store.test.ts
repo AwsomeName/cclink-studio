@@ -101,6 +101,21 @@ describe('useUIStore', () => {
       })
     })
 
+    it('重新打开会话列表回到「全部会话」，不停在上次的「已归档」', () => {
+      useUIStore.setState({ agentPanelMode: 'right', agentPanelVisible: true })
+      useUIStore.getState().showAgentSessions()
+      useUIStore.getState().setAgentArchivedOnly(true)
+      useUIStore.getState().toggleAgentChat()
+      useUIStore.getState().toggleAgentSessions()
+      expect(useUIStore.getState()).toMatchObject({
+        agentContentMode: 'list',
+        agentArchivedOnly: false,
+      })
+      useUIStore.getState().setAgentArchivedOnly(true)
+      useUIStore.getState().showAgentSessions('运行中')
+      expect(useUIStore.getState().agentArchivedOnly).toBe(false)
+    })
+
     it('「当前会话」：显示列表时切回对话，显示对话时收起，收起时展开对话', () => {
       useUIStore.setState({ agentPanelMode: 'right', agentPanelVisible: true })
       useUIStore.getState().showAgentSessions('待确认')
