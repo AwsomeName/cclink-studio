@@ -8,7 +8,8 @@ import type {
 import {
   claudeSubscriptionHint,
   popoverSections,
-  quotaHeadline,
+  formatResetParts,
+  quotaStatusSummary,
   quotaLevel,
   runtimeQuotaLine,
 } from './quota-view'
@@ -110,43 +111,116 @@ describe('quotaLevel', () => {
   })
 })
 
-describe('quotaHeadline', () => {
+describe('quotaStatusSummary', () => {
   it('从未探测时显示未检查，不显示 0%', () => {
     const unprobed = board([node('local', [], { probedAt: null, status: 'not-probed' })])
-    expect(quotaHeadline(unprobed, NOW)).toMatchObject({
-      level: 'unchecked',
+    expect(quotaStatusSummary(unprobed, NOW)).toMatchObject({
+      mode: 'unchecked',
       label: '额度 · 未检查',
     })
-    expect(quotaHeadline(null, NOW).label).toBe('额度 · 未检查')
+    expect(quotaStatusSummary(null, NOW).label).toBe('额度 · 未检查')
   })
 
-  it('取最高水位窗口，紧张和耗尽换前缀', () => {
+  it('固定顺序并排本机运行时，数字带周期，无数值的写原因不写 0%', () => {
     const value = board([
       node('local', [
-        runtime('codex', 'Codex', [window(42)]),
-        runtime('antigravity', 'Antigravity（agy）', [window(94)]),
-      ]),
-    ])
-    expect(quotaHeadline(value, NOW)).toMatchObject({
-      level: 'tight',
-      label: '额度紧张 · agy 94%',
-    })
-    const exhausted = board([node('local', [runtime('claude-code', 'Claude Code', [window(100)])])])
-    expect(quotaHeadline(exhausted, NOW).label).toBe('额度耗尽 · Claude 5h')
-  })
-
-  it('已过重置点的窗口不算当前水位；全部未知时显示未知', () => {
-    const value = board([
-      node('local', [
-        runtime('codex', 'Codex', [
-          window(99, { resetsAt: '2026-12-06T11:00:00Z' }),
-          window(30, { periodType: 'weekly', label: '每周' }),
+        runtime('claude-code', 'Claude Code', [], {
+          status: 'quota-unknown',
+          accounts: [
+            {
+              accountId: 'k',
+              authState: 'api-key',
+              displayLabel: 'API Key',
+              plan: null,
+              windows: [],
+              balance: null,
+              observedAt: NOW,
+            },
+          ],
+        }),
+        runtime('antigravity', 'Antigravity（agy）', [
+          window(8, { periodType: 'weekly', label: '每周' }),
+          window(0),
         ]),
+        runtime('codex', 'Codex', [window(6, { periodType: 'weekly', label: '每周' })]),
+        runtime('grok', 'Grok', [], { status: 'not-installed' }),
       ]),
     ])
-    expect(quotaHeadline(value, NOW).label).toBe('额度 · Codex 30%')
+    const summary = quotaStatusSummary(value, NOW)
+    expect(summary.mode).toBe('segments')
+    expect(summary.segments.map((s) => `${s.shortName} ${s.text}`)).toEqual([
+      'Codex 周6%',
+      'agy 周8%',
+      'Claude 按量',
+    ])
+    expect(summary.segments[2]).toMatchObject({ level: 'none', used: null })
+    expect(summary.segments[summary.primary].shortName).toBe('agy')
+    expect(summary.overflow).toBe(0)
+  })
+
+  it('同百分比时短周期优先；已过重置点的不算，只剩旧值时显示待刷新', () => {
+    const value = board([
+      node('local', [
+        runtime('codex', 'Codex', [window(0, { periodType: 'weekly', label: '每周' }), window(0)]),
+        runtime('antigravity', 'agy', [window(99, { resetsAt: '2026-12-06T11:00:00Z' })]),
+      ]),
+    ])
+    const summary = quotaStatusSummary(value, NOW)
+    expect(summary.segments.map((s) => s.text)).toEqual(['5h0%', '待刷新'])
+  })
+
+  it('本机无窗口的 Claude 用本机 CodexHost 的订阅值补位，远端只计数', () => {
+    const value = board([
+      node('local', [runtime('claude-code', 'Claude Code', [], { accounts: [] })]),
+      node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(100)])]),
+      node('codexhost:far', [], { thisMachine: false, online: false }),
+    ])
+    const summary = quotaStatusSummary(value, NOW)
+    expect(summary.segments[0]).toMatchObject({
+      text: '5h100%',
+      level: 'exhausted',
+      viaLocalHost: true,
+      resetShort: '3h0m',
+    })
+    expect(summary.remote).toEqual({ online: 0, total: 1, issue: true })
+  })
+
+  it('超过 3 个时折叠成 +N，但 90% 以上的不会被藏起来', () => {
+    const value = board([
+      node('local', [
+        runtime('codex', 'Codex', [window(10)]),
+        runtime('antigravity', 'agy', [window(20)]),
+        runtime('claude-code', 'Claude Code', [window(30)]),
+        runtime('pi', 'Pi', [window(95)]),
+      ]),
+    ])
+    const summary = quotaStatusSummary(value, NOW)
+    expect(summary.segments.map((s) => s.shortName)).toEqual(['Codex', 'agy', 'Pi'])
+    expect(summary.overflow).toBe(1)
+    expect(summary.segments[summary.primary].level).toBe('tight')
+  })
+
+  it('全部未知时显示未知', () => {
     const unknown = board([node('local', [runtime('codex', 'Codex', [window(null)])])])
-    expect(quotaHeadline(unknown, NOW)).toMatchObject({ level: 'unknown', label: '额度 · 未知' })
+    expect(quotaStatusSummary(unknown, NOW)).toMatchObject({
+      mode: 'unknown',
+      label: '额度 · 未知',
+    })
+  })
+})
+
+describe('formatResetParts', () => {
+  it('倒计时和时刻分开，过了重置点标待刷新', () => {
+    expect(formatResetParts('2026-12-06T15:00:00Z', NOW)).toMatchObject({
+      countdown: '3h0m 后重置',
+      stale: false,
+    })
+    expect(formatResetParts('2026-12-06T11:00:00Z', NOW).stale).toBe(true)
+    expect(formatResetParts(null, NOW)).toEqual({
+      countdown: '重置时间未知',
+      clock: null,
+      stale: false,
+    })
   })
 })
 
@@ -181,7 +255,7 @@ describe('popoverSections', () => {
     const sections = popoverSections(value)
     expect(sections.hosts[0].unique.map((item) => item.runtimeId)).toEqual(['claude-code', 'pi'])
     expect(sections.hosts[0].duplicates.map((item) => item.runtimeId)).toEqual(['codex'])
-    expect(sections.remote).toEqual({ online: 0, total: 1 })
+    expect(sections.remote).toMatchObject({ online: 0, total: 1 })
   })
 })
 
