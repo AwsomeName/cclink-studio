@@ -5,6 +5,7 @@
 > 的账号和额度、一键导入本机 CodexHost、粘贴登录链接添加另一台电脑（真实另一台电脑未验收）。
 > 还不能在 Studio 里和 CodexHost 的 Agent 对话，Bot 也不能使用 CodexHost 算力位（ADR 0043 §4）。
 > 设计图：`docs/design/codexhost-runtime-2026-12-03/mockup.html`
+> 对话产品逻辑（2026-12-06，agy 设计、Claude 核对，待拍板）：`docs/design/codexhost-conversation-2026-12-06/README.md`，与本文冲突处以它为准。
 
 ## 1. 目标与定位
 
