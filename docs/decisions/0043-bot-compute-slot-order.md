@@ -5,6 +5,7 @@
 - 修订：[ADR 0027](./0027-owner-runtime-order-by-work-type.md) 的“运行时顺序”。列表元素从运行时种类改为算力位，并增加“固定”模式和按交办指定。
 - 不修订：[ADR 0023](./0023-automatic-task-agent-selection.md)。定时任务、文章发布等其余自主任务仍按 0023 在本机 Codex 与 Studio Claude 之间自动选择。
 - 依据：[算力位看板设计 · 模型修订](../design/compute-slots-board-2026-12-04/README.md)（算力位 = 节点 + 运行时，带能力标签）。
+- 名称：界面上整个看板叫“运行时额度”，其中每一项叫“算力位”。
 
 ## 问题
 
@@ -19,7 +20,8 @@ Bot 设置里的“运行时分工”现在只能在 `claude-code`、`codex`、`
 ### 1. 列表元素改为算力位
 
 - `preferences.json` 的 `runtimes[workType]` 元素从种类改为 `slotId`。
-- 旧值 `claude-code`、`codex`、`agy` 读取时等价于 `local:self/<种类>`，不改写旧文件，直到用户下一次保存。
+- 旧值 `claude-code`、`codex`、`agy` 读取时等价于本机算力位 `local/codex`、`local/claude-code`、`local/antigravity`。
+- 存盘时本机算力位仍写成种类名（旧格式），旧版 Studio 读得懂，降级不会让 Bot 设置无法读取；新增的 `runtimeFixed` 旧版会忽略。等外部算力位可以选时，再改存盘格式。
 - 列表只能放 `dispatchable` 为真的算力位。重复项、未知的 `slotId` 由主进程拒绝。
 
 ### 2. 每个工作类型两种模式
@@ -44,6 +46,8 @@ Bot 设置里的“运行时分工”现在只能在 `claude-code`、`codex`、`
 | 统筹                   | `studioTools: full`（要写事务文件、调用 Bot 工具） | Studio 内置 Claude Code、本机 Codex |
 | 检索取证               | `studioTools: full`（Studio 搜索与存档才能被引用） | Studio 内置 Claude Code、本机 Codex |
 | 纯文本步骤（ADR 0030） | `text_only` 即可                                   | 另加 agy                            |
+
+agy 仍按 [ADR 0030](./0030-curated-acp-runtimes-agy.md) 出现在统筹和检索取证的选项里：它只做纯文本回合，一旦调用工具就取消这一轮并报错，不会绕过本条门槛。
 
 **这意味着 v1 的 CodexHost 算力位（`studioTools: none`）在 Bot 设置里能看到，但不能选**，提示“需要 Studio 工具，经 CodexHost 执行暂不支持”。要让 Bot 用上 CodexHost 或其他机器上的订阅，需要先有“外部宿主拥有的会话”ADR，并把 Studio 工具安全地提供给外部宿主（另立 ADR，涉及权限面扩大）。这一条不能用放宽门槛的方式绕过。
 
@@ -92,6 +96,8 @@ Bot 设置里的“运行时分工”现在只能在 `claude-code`、`codex`、`
 3. 勾选固定后不回落，报“检索取证已固定使用 Claude Code · Studio 内置，不回落到其他算力位”；
 4. 交办详情指定统筹算力位只对这件交办生效、不回落，全局设置不变；外部宿主算力位被拒绝；
 5. 重启后固定开关与交办指定都保留，改回“跟随 Bot 设置”即清除。
+
+自查补充（2026-12-06）：固定模式的首选若是外部算力位（只能来自手改文件），直接报错，不再跳到下一个；存盘保持旧格式（见第 1 条）。
 
 未验收 / 未实现：
 

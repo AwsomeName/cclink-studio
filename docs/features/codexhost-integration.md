@@ -1,7 +1,9 @@
 # CodexHost 并行接入（设计稿，待确认）
 
-> 状态：设计稿，未实现，未经真实 CodexHost 验证。
-> 用户功能进度：0。目前用户在 Studio 里还不能使用 CodexHost 的任何能力。
+> 状态：对话部分（本文 §2 的 v1 闭环）是设计稿，未实现，未经真实 CodexHost 验证。
+> 用户功能进度（2026-12-06）：只读部分已上线——在“设置 → 运行时额度”查看 CodexHost 上各 AI
+> 的账号和额度、一键导入本机 CodexHost、粘贴登录链接添加另一台电脑（真实另一台电脑未验收）。
+> 还不能在 Studio 里和 CodexHost 的 Agent 对话，Bot 也不能使用 CodexHost 算力位（ADR 0043 §4）。
 > 设计图：`docs/design/codexhost-runtime-2026-12-03/mockup.html`
 
 ## 1. 目标与定位

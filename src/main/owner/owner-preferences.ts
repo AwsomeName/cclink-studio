@@ -39,6 +39,18 @@ const fileSchema = z.object({
   webLimit: z.number().int().min(1).max(200).optional(),
 })
 type Prefs = z.infer<typeof fileSchema>
+/**
+ * This computer's slots are written as their runtime kind, the format older Studio versions read
+ * (ADR 0043 §1): going back a version must not make Bot 设置 unreadable.
+ */
+function toFile(p: Prefs) {
+  if (!p.runtimes) return p
+  const kinds = (list: OwnerSlotId[]) => list.map((s) => ownerSlotKind(s) ?? s)
+  return {
+    ...p,
+    runtimes: { coordinate: kinds(p.runtimes.coordinate), research: kinds(p.runtimes.research) },
+  }
+}
 export type OwnerRootRecord = z.infer<typeof rootSchema>
 const defaults = (): Prefs => ({
   version: 1,
@@ -88,7 +100,7 @@ export class OwnerPreferences {
   private async store(p: Prefs) {
     await mkdir(this.registry, { recursive: true, mode: 0o700 })
     const tmp = join(dirname(this.file()), '.owner-prefs-' + randomUUID() + '.tmp')
-    await writeFile(tmp, JSON.stringify(p), { flag: 'wx', mode: 0o600 })
+    await writeFile(tmp, JSON.stringify(toFile(p)), { flag: 'wx', mode: 0o600 })
     try {
       await rename(tmp, this.file())
     } finally {
@@ -283,6 +295,9 @@ export function ownerRuntimePlan(
     if (!kind) throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS + '：' + pinned)
     return { order: [kind], fixed: true, pinned: true, first: pinned }
   }
+  // A fixed first slot Studio cannot run Bot work on stops here; it is never skipped silently.
+  if (pref.fixed && pref.slots[0] && !ownerSlotKind(pref.slots[0]))
+    throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS + '：' + pref.slots[0])
   const usable = pref.slots.filter((s) => ownerSlotKind(s))
   if (!usable.length) throw Error(workTitle[type] + '没有可用的算力位，请在 Bot 设置中重新选择')
   const order = usable.map((s) => ownerSlotKind(s)!)

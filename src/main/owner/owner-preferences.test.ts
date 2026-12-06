@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -54,6 +54,9 @@ describe('OwnerPreferences', () => {
       slots: ['local/claude-code', 'local/codex'],
       fixed: true,
     })
+    // On disk this computer's slots stay runtime kinds, so an older Studio can still read them.
+    const onDisk = JSON.parse(await readFile(join(dir, 'registry', 'preferences.json'), 'utf8'))
+    expect(onDisk.runtimes).toEqual({ coordinate: ['codex'], research: ['claude-code', 'codex'] })
     expect(() =>
       ownerPreferenceUpdate.parse({
         runtimes: { coordinate: ['codex', 'local/codex'], research: [] },
@@ -90,6 +93,13 @@ describe('OwnerPreferences', () => {
     expect(() => ownerRuntimePlan('coordinate', pref, 'codexhost:mac-a/claude-code')).toThrow(
       /需要 Studio 工具/,
     )
+    // A fixed first slot that Studio cannot run is refused, not skipped for the next one.
+    expect(() =>
+      ownerRuntimePlan('research', {
+        slots: ['codexhost:mac-a/codex', 'local/codex'],
+        fixed: true,
+      }),
+    ).toThrow(/需要 Studio 工具/)
   })
 
   it('uses a registered output directory and refuses to fall back when it disappears', async () => {

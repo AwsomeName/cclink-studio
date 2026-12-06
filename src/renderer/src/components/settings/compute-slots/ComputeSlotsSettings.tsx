@@ -33,7 +33,7 @@ import './compute-slots.css'
 type Filter = 'all' | ComputeSlotSource
 
 /**
- * 设置 → AI 与服务 → 运行时额度（本机与多机算力位）: read-only, on-demand view of every machine's
+ * 设置 → AI 与服务 → 运行时额度 (one row per 算力位): read-only, on-demand view of every machine's
  * agents and quotas. Reads the shared quota mirror, so the status bar and this page show one
  * snapshot; leaving the page does not cancel a refresh started elsewhere.
  */
@@ -76,8 +76,8 @@ export function ComputeSlotsSettings({
         <div>
           <h2>运行时额度</h2>
           <p className="cs-muted">
-            本机与多机算力位：每台电脑上有哪些
-            AI、什么账号、额度用了多少。只在你刷新时探测，只读，不派活；数据是观测快照，不作授权或计费依据。
+            每台电脑上的每个 AI 是一个算力位（例如“Codex ·
+            本机”）。这里看各算力位是什么账号、额度用了多少。只在你刷新时探测，只读，不派活；数据是观测快照，不作授权或计费依据。
           </p>
         </div>
         <div className="cs-actions">
