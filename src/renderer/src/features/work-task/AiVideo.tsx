@@ -5,6 +5,7 @@ import type {
   MediaRenderTask,
 } from '@shared/media-production/media-render-types'
 import type { WorkTaskStatus } from '@shared/work-task/work-task-file'
+import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 
 /**
  * AI 视频短工作（W5b, ADR 0035）. Facts come from their owners: the storyboard from the video
@@ -217,7 +218,12 @@ function formatSeconds(value: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-export function AiVideoTop({ state }: { state: AiVideoState }): React.ReactElement {
+export function AiVideoTop({
+  state,
+}: {
+  /** `reload` re-reads FFmpeg too, so a just-installed FFmpeg lets the render start. */
+  state: AiVideoState & { reload?: () => void }
+}): React.ReactElement {
   const project = state.project
   const render = currentRender(state)
   const finished = render?.status === 'succeeded' ? render : null
@@ -267,12 +273,15 @@ export function AiVideoTop({ state }: { state: AiVideoState }): React.ReactEleme
             muted
             aria-label={finished ? '新成片' : '上一版成片'}
           />
+        ) : !videoError && state.runtime && !state.runtime.available ? (
+          <div className="work-task-empty">
+            <p>这台电脑没有可用的 FFmpeg，暂时不能渲染成片；分镜改动已保存。</p>
+            {/* Same card as 设置 > 组件管理; once FFmpeg is found the render can start. */}
+            <ExternalToolCard toolId="ffmpeg" onReady={() => state.reload?.()} />
+          </div>
         ) : (
           <p className="work-task-empty">
-            {videoError ??
-              (state.runtime && !state.runtime.available
-                ? '这台电脑没有 FFmpeg，暂时不能渲染成片；分镜改动已保存。'
-                : '还没有成片；分镜改好后 Studio 会渲染。')}
+            {videoError ?? '还没有成片；分镜改好后 Studio 会渲染。'}
           </p>
         )}
         {stale && render?.status !== 'failed' && (render || storyboardEdited(state)) && (

@@ -92,6 +92,7 @@ import { applyWindowZoomLevel } from './window-runtime'
 import { RendererWorkspaceStateFlushCoordinator } from '../workspace/renderer-workspace-state-flush'
 import { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import { registerRuntimeComponentsIpc } from '../runtime-components/runtime-components-ipc'
+import { createStudioExternalToolService } from '../external-tools/studio-external-tools'
 import { CclinkAuthService } from '../cclink-remote/auth-service'
 import { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
 import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
@@ -757,6 +758,12 @@ export async function bootstrapMainProcessServices(
           await bootstrapAgentRuntime(runtime)
         },
       ),
+    externalTools: createStudioExternalToolService({
+      settings: () => runtime.settingsService,
+      mediaRender: () => runtime.mediaRenderService,
+      adbBridge: () => runtime.adbBridge,
+      mainWindow: () => runtime.mainWindow,
+    }),
   })
   console.log('[CCLink Studio] Runtime 组件管理 IPC 已注册')
 

@@ -1,0 +1,76 @@
+import { constants } from 'node:fs'
+import { access } from 'node:fs/promises'
+import { join } from 'node:path'
+import { dialog, shell, type BrowserWindow } from 'electron'
+import { EXTERNAL_TOOLS, type ExternalToolId } from '../../shared/external-tools'
+import { AdbBridge } from '../android/adb-bridge'
+import type { MediaRenderService } from '../media-production/media-render-service'
+import type { SettingsService } from '../settings/settings-service'
+import { createExternalToolProbes } from './external-tool-probes'
+import { ExternalToolService } from './external-tool-service'
+
+export interface StudioExternalToolsDependencies {
+  settings: () => SettingsService | null
+  mediaRender: () => MediaRenderService | null
+  adbBridge: () => AdbBridge | null
+  mainWindow: () => BrowserWindow | null
+}
+
+/** Picking `FreeCAD.app` itself is the natural choice in Finder; use the command line inside it. */
+const FREECAD_INSIDE_APP = [
+  'Contents/Resources/bin/freecadcmd',
+  'Contents/Resources/bin/FreeCADCmd',
+  'Contents/MacOS/FreeCADCmd',
+  'Contents/MacOS/FreeCAD',
+]
+
+export function createStudioExternalToolService(
+  deps: StudioExternalToolsDependencies,
+): ExternalToolService {
+  let ownAdb: AdbBridge | null = null
+  return new ExternalToolService({
+    probes: createExternalToolProbes({
+      freecadPath: () => deps.settings()?.getAll().freecadPath,
+      mediaRender: deps.mediaRender,
+      // Discovery only; a bridge of our own when Android automation hasn't started.
+      adbBridge: () => deps.adbBridge() ?? (ownAdb ??= new AdbBridge()),
+    }),
+    choosePath: async (toolId: ExternalToolId) => {
+      if (!EXTERNAL_TOOLS[toolId].pathConfigurable || toolId !== 'freecad') {
+        throw new Error(`${EXTERNAL_TOOLS[toolId].name} 不支持手动选择路径`)
+      }
+      const settings = deps.settings()
+      if (!settings) throw new Error('设置服务尚未启动')
+      const options = {
+        title: '选择 FreeCAD',
+        buttonLabel: '使用这个 FreeCAD',
+        properties: ['openFile' as const],
+      }
+      const window = deps.mainWindow()
+      const result =
+        window && !window.isDestroyed()
+          ? await dialog.showOpenDialog(window, options)
+          : await dialog.showOpenDialog(options)
+      const picked = result.canceled ? undefined : result.filePaths[0]
+      if (!picked) return null
+      const executable = picked.endsWith('.app') ? await insideApp(picked) : picked
+      await settings.set({ freecadPath: executable })
+      return executable
+    },
+    openWebsite: (toolId) => shell.openExternal(EXTERNAL_TOOLS[toolId].website),
+  })
+}
+
+async function insideApp(bundle: string): Promise<string> {
+  for (const relative of FREECAD_INSIDE_APP) {
+    const candidate = join(bundle, relative)
+    try {
+      await access(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      /* next */
+    }
+  }
+  // Saved anyway, so the card shows exactly which path was rejected.
+  return join(bundle, FREECAD_INSIDE_APP[0])
+}

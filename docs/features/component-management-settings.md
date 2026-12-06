@@ -27,6 +27,9 @@
   managed Runtime，即使文件已损坏或探测失败也不能卸载，必须先切换来源。
 - OCCT 转换和 scrcpy JAR 推送持有短期使用租约；租约释放前，安装、修复和卸载会返回“组件正在使用”。
 - 业务路径发现受管资源损坏时，组件页立即记录本次完整性错误，不继续展示历史下载错误。
+- 在页面底部“外部工具”查看 Codex、agy、Git、FFmpeg、FreeCAD、Blender、adb 的真实检测结果
+  （状态、版本、位置），逐项重新检测、复制安装命令、打开官网；FreeCAD 可选择路径。Studio 只检测
+  和引导，不下载、不安装。详见 [第三方工具盘点](external-tools-inventory.md)。
 
 ## 用户现在还不能做什么
 
@@ -106,15 +109,16 @@ UI 仅在主进程确认启用后显示“已启用 · Studio 管理”；缺 Ke
 
 ## 状态所有权
 
-| 状态                          | 唯一所有者                              |
-| ----------------------------- | --------------------------------------- |
-| 首次配置页是否展示过          | `SettingsService`                       |
-| 页面筛选和本次勾选            | renderer 临时状态                       |
-| Runtime 安装版本与验证记录    | `RuntimeComponentManager`               |
-| Claude 当前运行版本和活动任务 | `ClaudeRuntimeManager`                  |
-| 插件安装、启用、健康和回滚    | 未实现；相关扩展已暂停                   |
-| 内容包安装版本                | 未实现；当前内容随 App 发布              |
-| 完整 App 更新                 | `UpdateService`                         |
+| 状态                          | 唯一所有者                  |
+| ----------------------------- | --------------------------- |
+| 首次配置页是否展示过          | `SettingsService`           |
+| 页面筛选和本次勾选            | renderer 临时状态           |
+| Runtime 安装版本与验证记录    | `RuntimeComponentManager`   |
+| Claude 当前运行版本和活动任务 | `ClaudeRuntimeManager`      |
+| 插件安装、启用、健康和回滚    | 未实现；相关扩展已暂停      |
+| 内容包安装版本                | 未实现；当前内容随 App 发布 |
+| 外部工具最近一次检测结果      | `ExternalToolService`       |
+| 完整 App 更新                 | `UpdateService`             |
 
 ## 端到端验收
 

@@ -13,6 +13,11 @@ const KNOWN_FREECAD_PATHS = [
   '/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd',
   '/Applications/FreeCAD.app/Contents/Resources/bin/FreeCADCmd',
   '/Applications/FreeCAD.app/Contents/MacOS/FreeCAD',
+  // A copy dragged into the user's own Applications folder (no admin password needed).
+  `${homedir()}/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd`,
+  `${homedir()}/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd`,
+  `${homedir()}/Applications/FreeCAD.app/Contents/Resources/bin/FreeCADCmd`,
+  `${homedir()}/Applications/FreeCAD.app/Contents/MacOS/FreeCAD`,
   '/opt/homebrew/bin/FreeCADCmd',
   '/opt/homebrew/bin/freecadcmd',
   '/usr/local/bin/FreeCADCmd',

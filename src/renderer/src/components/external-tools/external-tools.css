@@ -1,0 +1,89 @@
+.external-tool-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.external-tool-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.external-tool-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.external-tool-purpose,
+.external-tool-fact {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.external-tool-detail {
+  color: #d29922;
+  overflow-wrap: anywhere;
+}
+
+.external-tool-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.external-tool-state > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+
+.external-tool-state.ready > span {
+  background: #3fb950;
+}
+
+.external-tool-state.missing > span {
+  background: #d29922;
+}
+
+.external-tool-state.unusable > span {
+  background: #f85149;
+}
+
+.external-tool-state.checking > span {
+  background: var(--text-accent);
+}
+
+.external-tool-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.external-tools-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.external-tools-section > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}

@@ -1,4 +1,5 @@
 import { defineIpcCall } from './contract'
+import type { ExternalToolId, ExternalToolStatus } from '../external-tools'
 
 export type ManagedClaudeInstallPhase =
   | 'idle'
@@ -105,6 +106,13 @@ export interface RuntimeComponentsApiContract {
   uninstallRuntimeResource(
     componentId: RuntimeResourceComponentId,
   ): Promise<RuntimeResourceOperationResult>
+  /** Last known status of every external tool; detects once if never checked. */
+  listExternalTools(): Promise<ExternalToolStatus[]>
+  /** Detects one tool again (e.g. after the user installed it). */
+  checkExternalTool(toolId: ExternalToolId): Promise<ExternalToolStatus>
+  /** Lets the user pick the executable in a system dialog; null when cancelled. */
+  chooseExternalToolPath(toolId: ExternalToolId): Promise<ExternalToolStatus | null>
+  openExternalToolWebsite(toolId: ExternalToolId): Promise<void>
 }
 
 export const runtimeComponentsIpc = {
@@ -142,4 +150,16 @@ export const runtimeComponentsIpc = {
     [componentId: RuntimeResourceComponentId],
     RuntimeResourceOperationResult
   >('runtime-components:uninstallRuntimeResource'),
+  listExternalTools: defineIpcCall<[], ExternalToolStatus[]>(
+    'runtime-components:listExternalTools',
+  ),
+  checkExternalTool: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:checkExternalTool',
+  ),
+  chooseExternalToolPath: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus | null>(
+    'runtime-components:chooseExternalToolPath',
+  ),
+  openExternalToolWebsite: defineIpcCall<[toolId: ExternalToolId], void>(
+    'runtime-components:openExternalToolWebsite',
+  ),
 } as const
