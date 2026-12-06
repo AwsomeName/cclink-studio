@@ -463,6 +463,14 @@
   display: flex;
   flex: 1;
   min-width: 0;
+  container: strip-address / inline-size;
+}
+
+/* On a crowded tab strip, give the globe's space to the URL and keep the protocol visible. */
+@container strip-address (max-width: 280px) {
+  .browser-address-field > svg {
+    display: none;
+  }
 }
 .browser-strip-controls .browser-address-field,
 .browser-strip-controls .browser-find-bar {
