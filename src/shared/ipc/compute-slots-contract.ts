@@ -9,6 +9,16 @@ const nodeIdSchema = z
   .max(200)
   .regex(/^[a-z]+(:[A-Za-z0-9._-]+)?$/)
 const optionalNodeSchema = z.object({ nodeId: nodeIdSchema.optional() }).strict()
+const refreshSchema = z
+  .object({
+    nodeId: nodeIdSchema.optional(),
+    scope: z.enum(['all', 'this-machine']).optional(),
+  })
+  .strict()
+const loopbackOriginSchema = z
+  .string()
+  .max(64)
+  .regex(/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/)
 const nameSchema = z.string().trim().min(1).max(64)
 const tokenSchema = z.string().trim().min(16).max(512).regex(/^\S+$/)
 
@@ -28,7 +38,7 @@ function bind<Args extends unknown[], Value>(
 
 export const computeSlotsContracts = {
   getBoard: bind(computeSlotsIpc.getBoard, z.tuple([])),
-  refresh: bind(computeSlotsIpc.refresh, z.tuple([optionalNodeSchema])),
+  refresh: bind(computeSlotsIpc.refresh, z.tuple([refreshSchema])),
   cancel: bind(computeSlotsIpc.cancel, z.tuple([optionalNodeSchema])),
   addCodexHost: bind(
     computeSlotsIpc.addCodexHost,
@@ -49,5 +59,10 @@ export const computeSlotsContracts = {
   removeNode: bind(
     computeSlotsIpc.removeNode,
     z.tuple([z.object({ nodeId: nodeIdSchema }).strict()]),
+  ),
+  discoverLocalCodexHost: bind(computeSlotsIpc.discoverLocalCodexHost, z.tuple([])),
+  importLocalCodexHost: bind(
+    computeSlotsIpc.importLocalCodexHost,
+    z.tuple([z.object({ origin: loopbackOriginSchema }).strict()]),
   ),
 } as const

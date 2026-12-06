@@ -26,6 +26,9 @@ import {
   IconSparkle,
 } from '../../components/common/Icons'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
+import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
+import { runtimeQuotaLine } from '../runtime-quota/quota-view'
+import { useAppPageStore } from '../../stores/app-page-store'
 import {
   getClaudeCodeSourceLabel,
   getClaudeCodeStatusDetail,
@@ -93,6 +96,9 @@ export function AgentComposerToolbar({
   const [detectingClaude, setDetectingClaude] = useState(false)
   const [claudeError, setClaudeError] = useState<string | null>(null)
   const [codexDiagnostic, setCodexDiagnostic] = useState<CodexRuntimeDiagnostic | null>(null)
+  // Cached quota only: opening the runtime menu never probes.
+  const quotaBoard = useRuntimeQuotaStore((s) => s.board)
+  const codexQuota = runtimeQuotaLine(quotaBoard, 'codex', Date.now())
   const [codexDetecting, setCodexDetecting] = useState(false)
   const [codexDiagnosticError, setCodexDiagnosticError] = useState<string | null>(null)
   const addRef = useRef<HTMLDivElement>(null)
@@ -498,6 +504,11 @@ export function AgentComposerToolbar({
               <span>
                 <strong>Codex（默认）</strong>
                 <em>使用本机 Codex 的 ChatGPT 登录</em>
+                {codexQuota && (
+                  <em className={`agent-runtime-quota rq-level-${codexQuota.level}`}>
+                    额度：{codexQuota.text}
+                  </em>
+                )}
               </span>
               {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
             </button>
@@ -515,6 +526,19 @@ export function AgentComposerToolbar({
                 <em>使用 Studio 配置的 API Key</em>
               </span>
               {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
+            </button>
+            <button
+              type="button"
+              className="agent-runtime-quota-link"
+              onClick={() => {
+                setOpenMenu(null)
+                useAppPageStore.getState().openSettings('compute-slots')
+              }}
+            >
+              <span>
+                <strong>全部运行时额度 ↗</strong>
+                <em>只显示上次检查的结果，打开菜单不会检查额度</em>
+              </span>
             </button>
             <div className="agent-runtime-card">
               <IconRobot size={14} />

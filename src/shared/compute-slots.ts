@@ -117,6 +117,8 @@ export interface ComputeSlotNode {
   probedAt: number | null
   /** Masked address summary, never a token or password. */
   endpointSummary: string
+  /** True for this computer: the local node and CodexHost nodes on a loopback address. */
+  thisMachine: boolean
   platform: string | null
   sourceVersion: string | null
   capabilities: ComputeSlotNodeCapabilities
@@ -143,6 +145,20 @@ export interface ComputeSlotBoard {
 export type ComputeSlotResult<T> =
   | { success: true; value: T }
   | { success: false; error: { code: string; message: string } }
+
+/** `this-machine` probes only this computer's nodes (local + loopback CodexHost), never remotes. */
+export type ComputeSlotRefreshScope = 'all' | 'this-machine'
+
+/**
+ * A CodexHost running on this computer, found from its own ready file. Carries no token: the
+ * token is read again in the main process only after the user confirms the import.
+ */
+export interface LocalCodexHostCandidate {
+  origin: string
+  version: string | null
+  /** Node id when this origin is already on the board (the import then only replaces its token). */
+  existingNodeId: string | null
+}
 
 export interface AddCodexHostNodeInput {
   name: string

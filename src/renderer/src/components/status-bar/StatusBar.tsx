@@ -52,6 +52,7 @@ import { GitOperationDialog } from './GitOperationDialog'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 import { RemoteDesktopStatusItem } from '../../features/remote-desktop/desktop-controls'
+import { QuotaStatusItem } from '../../features/runtime-quota/QuotaStatusItem'
 
 export function StatusBar(): React.ReactElement {
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
@@ -217,6 +218,8 @@ export function StatusBar(): React.ReactElement {
         </div>
 
         <div className="status-bar-right">
+          <QuotaStatusItem />
+
           <button
             type="button"
             className="status-bar-item framework-diagnostics-status"

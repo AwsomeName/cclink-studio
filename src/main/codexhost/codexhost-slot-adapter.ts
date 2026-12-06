@@ -102,6 +102,34 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     return `${NODE_PREFIX}${this.store.add(input).id}`
   }
 
+  /** Node id of the connection with this origin, if it is already saved. */
+  nodeIdForOrigin(origin: string): string | null {
+    const found = this.store.list().find((item) => item.origin === origin)
+    return found ? `${NODE_PREFIX}${found.id}` : null
+  }
+
+  /**
+   * Saves this computer's CodexHost from its own ready file: verifies the token with one read-only
+   * call, then adds the connection or, when the origin is already saved, replaces only its token.
+   */
+  async importLocal(
+    input: { origin: string; token: string },
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const { origin, kind } = parseCodexHostOrigin(input.origin)
+    if (kind !== 'loopback') throw new Error('只能自动接入本机回环地址')
+    const client = new CodexHostClient({ origin, token: input.token, fetchImpl: this.fetchImpl })
+    await client.manifest({ signal }).catch((error: unknown) => {
+      throw new Error(userMessage(error))
+    })
+    const existing = this.nodeIdForOrigin(origin)
+    if (existing) {
+      this.store.updateToken(requireConnectionId(existing), input.token)
+      return existing
+    }
+    return `${NODE_PREFIX}${this.store.add({ name: '本机 CodexHost', origin, token: input.token }).id}`
+  }
+
   rename(nodeId: string, name: string): void {
     this.store.rename(requireConnectionId(nodeId), name)
   }
@@ -180,6 +208,7 @@ export function mapCodexHostSnapshot(
     observedAt: probedAt,
     probedAt,
     endpointSummary: `${descriptor.endpointSummary} · ${snapshot.machine.hostname}`,
+    thisMachine: descriptor.thisMachine,
     platform: snapshot.machine.platform,
     sourceVersion: snapshot.machine.version,
     capabilities: descriptor.capabilities,
@@ -302,6 +331,7 @@ function describe(summary: CodexHostConnectionSummary): ComputeSlotNodeDescripto
     nodeId: `${NODE_PREFIX}${summary.id}`,
     name: summary.name,
     endpointSummary: new URL(summary.origin).host,
+    thisMachine: summary.originKind === 'loopback',
     capabilities: CAPABILITIES,
   }
 }

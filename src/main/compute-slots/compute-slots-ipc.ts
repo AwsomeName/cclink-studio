@@ -1,4 +1,6 @@
+import type { BrowserWindow } from 'electron'
 import type { ComputeSlotResult } from '../../shared/compute-slots'
+import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { computeSlotsContracts as computeSlotsIpc } from '../../shared/ipc/compute-slots-contract'
 import {
   registerTrustedIpcContract,
@@ -9,7 +11,16 @@ import type { ComputeSlotService } from './compute-slot-service'
 export function registerComputeSlotsIpc(
   getService: () => ComputeSlotService | null,
   guard: TrustedRendererGuard,
+  mainWindow?: BrowserWindow | null,
 ): void {
+  const service = getService()
+  if (service && mainWindow) {
+    service.onChanged((revision) => {
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(computeSlotsIpcEvents.changed, revision)
+      }
+    })
+  }
   async function result<T>(
     action: (service: ComputeSlotService) => Promise<T>,
   ): Promise<ComputeSlotResult<T>> {
@@ -29,7 +40,7 @@ export function registerComputeSlotsIpc(
     result((service) => service.getBoard()),
   )
   registerTrustedIpcContract(computeSlotsIpc.refresh, guard, (_event, input) =>
-    result((service) => service.refresh(input.nodeId)),
+    result((service) => service.refresh(input.nodeId, input.scope)),
   )
   registerTrustedIpcContract(computeSlotsIpc.cancel, guard, (_event, input) =>
     result(async (service) => {
@@ -48,5 +59,11 @@ export function registerComputeSlotsIpc(
   )
   registerTrustedIpcContract(computeSlotsIpc.removeNode, guard, (_event, input) =>
     result((service) => service.removeNode(input.nodeId)),
+  )
+  registerTrustedIpcContract(computeSlotsIpc.discoverLocalCodexHost, guard, () =>
+    result((service) => service.discoverLocalCodexHost()),
+  )
+  registerTrustedIpcContract(computeSlotsIpc.importLocalCodexHost, guard, (_event, input) =>
+    result((service) => service.importLocalCodexHost(input.origin)),
   )
 }

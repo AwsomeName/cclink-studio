@@ -87,6 +87,8 @@ interface AgentRunPreparation {
 }
 
 export interface AgentBridgeOptions {
+  /** Observes every run status the renderer sees (e.g. to refresh quotas after a run ends). */
+  onRunStatus?: (run: AgentRuntimeRunRecord) => void
   /** 主进程角色定义唯一事实源；包含内置与 userData 本地不可变版本。 */
   roleRegistry?: AgentRoleRegistry
   agentEngine?: 'local-claude-code'
@@ -177,6 +179,7 @@ export class AgentBridge {
     usageLedgerService?: UsageLedgerService
   }
   private readonly getWorkspacePath?: () => string
+  private readonly onRunStatus?: (run: AgentRuntimeRunRecord) => void
   private readonly claudeConfigDir: string
   private readonly acpWorkspaceRoot: string
   private configurationChangePending = false
@@ -220,6 +223,7 @@ export class AgentBridge {
       usageLedgerService: options?.usageLedgerService,
     }
     this.getWorkspacePath = options?.getWorkspacePath
+    this.onRunStatus = options?.onRunStatus
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.acpWorkspaceRoot = options?.acpWorkspaceRoot ?? join(tmpdir(), 'cclink-acp-workspaces')
     this.sessionCompatibilityFingerprint = options?.sessionCompatibilityFingerprint ?? null
@@ -1761,6 +1765,11 @@ export class AgentBridge {
   }
 
   private forwardRunStatus(run: AgentRuntimeRunRecord): void {
+    try {
+      this.onRunStatus?.(run)
+    } catch {
+      // An observer must never break run forwarding.
+    }
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     this.mainWindow.webContents.send(agentIpcEvents.runStatus, run)
   }

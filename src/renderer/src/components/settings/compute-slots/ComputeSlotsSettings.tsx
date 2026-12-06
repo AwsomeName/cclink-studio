@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type {
   ComputeSlotAccount,
-  ComputeSlotBoard,
   ComputeSlotNode,
-  ComputeSlotResult,
   ComputeSlotRuntime,
   ComputeSlotSource,
 } from '@shared/compute-slots'
@@ -18,75 +16,50 @@ import {
   isHiddenByDefault,
   usedTone,
 } from './compute-slots-view'
+import {
+  shouldOfferLocalImport,
+  useRuntimeQuotaStore,
+} from '../../../features/runtime-quota/runtime-quota-store'
+import { claudeSubscriptionHint } from '../../../features/runtime-quota/quota-view'
+import { LocalCodexHostImportDialog } from '../../../features/runtime-quota/LocalCodexHostImportDialog'
+import '../../../features/runtime-quota/runtime-quota.css'
 import './compute-slots.css'
-
-const AUTO_REFRESH_AFTER_MS = 60_000
-let lastFullRefreshAt = 0
 
 type Filter = 'all' | ComputeSlotSource
 
-/** 设置 → AI 与服务 → 算力位：read-only, on-demand view of every machine's agents and quotas. */
-export function ComputeSlotsSettings(): React.ReactElement {
+/**
+ * 设置 → AI 与服务 → 运行时额度（本机与多机算力位）: read-only, on-demand view of every machine's
+ * agents and quotas. Reads the shared quota mirror, so the status bar and this page show one
+ * snapshot; leaving the page does not cancel a refresh started elsewhere.
+ */
+export function ComputeSlotsSettings({
+  onOpenModelUsage,
+}: { onOpenModelUsage?: () => void } = {}): React.ReactElement {
   const api = window.cclinkStudio.computeSlots
-  const [board, setBoard] = useState<ComputeSlotBoard | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Set<string>>(new Set())
+  const board = useRuntimeQuotaStore((s) => s.board)
+  const error = useRuntimeQuotaStore((s) => s.error)
+  const busy = useRuntimeQuotaStore((s) => s.busy)
+  const candidate = useRuntimeQuotaStore((s) => s.candidate)
+  const dismissed = useRuntimeQuotaStore((s) => s.dismissedOrigins)
+  const store = useRuntimeQuotaStore.getState
+  const run = useRuntimeQuotaStore((s) => s.run)
   const [filter, setFilter] = useState<Filter>('all')
   const [adding, setAdding] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const mounted = useRef(true)
-
-  const apply = useCallback((result: ComputeSlotResult<ComputeSlotBoard>): boolean => {
-    if (!mounted.current) return false
-    if (result.success) {
-      setBoard(result.value)
-      setError(null)
-      return true
-    }
-    setError(result.error.message)
-    return false
-  }, [])
-
-  const run = useCallback(
-    async (key: string, action: () => Promise<ComputeSlotResult<ComputeSlotBoard>>) => {
-      setBusy((current) => new Set(current).add(key))
-      try {
-        return apply(await action())
-      } finally {
-        if (mounted.current) {
-          setBusy((current) => {
-            const next = new Set(current)
-            next.delete(key)
-            return next
-          })
-        }
-      }
-    },
-    [apply],
-  )
-
-  const refreshAll = useCallback(() => {
-    lastFullRefreshAt = Date.now()
-    return run('*', () => api.refresh({}))
-  }, [api, run])
 
   useEffect(() => {
-    mounted.current = true
-    void api.getBoard().then((result) => {
-      apply(result)
-      // Opening the page probes only when the last full refresh is older than a minute.
-      if (result.success && Date.now() - lastFullRefreshAt > AUTO_REFRESH_AFTER_MS) {
-        void refreshAll()
-      }
-    })
+    void store()
+      .load()
+      .then(() => store().refreshIfStale('all'))
+    void store().discoverLocal()
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => {
-      mounted.current = false
-      window.clearInterval(timer)
-      void api.cancel({})
-    }
-  }, [api, apply, refreshAll])
+    return () => window.clearInterval(timer)
+  }, [store])
 
+  const refreshAll = () => store().refreshAll()
+  const offer = shouldOfferLocalImport(candidate, dismissed) ? candidate : null
+  const claudeHint = claudeSubscriptionHint(board, candidate)
   const summary = useMemo(() => boardSummary(board?.nodes ?? []), [board])
   const nodes = (board?.nodes ?? []).filter((node) => filter === 'all' || node.source === filter)
   const refreshingAll = busy.has('*')
@@ -95,16 +68,21 @@ export function ComputeSlotsSettings(): React.ReactElement {
     <div className="compute-slots">
       <div className="cs-header">
         <div>
-          <h2>算力位</h2>
+          <h2>运行时额度</h2>
           <p className="cs-muted">
-            每台电脑上有哪些
+            本机与多机算力位：每台电脑上有哪些
             AI、什么账号、额度用了多少。只在你刷新时探测，只读，不派活；数据是观测快照，不作授权或计费依据。
           </p>
         </div>
         <div className="cs-actions">
+          {onOpenModelUsage && (
+            <button onClick={onOpenModelUsage} title="Studio 自己发起的调用的 Token 明细">
+              查看历史 Token 用量 ↗
+            </button>
+          )}
           <button onClick={() => setAdding(true)}>＋ 添加机器</button>
           {refreshingAll ? (
-            <button onClick={() => void api.cancel({})}>取消刷新</button>
+            <button onClick={() => store().cancel()}>取消刷新</button>
           ) : (
             <button className="cs-primary" onClick={() => void refreshAll()}>
               全部刷新
@@ -138,6 +116,16 @@ export function ComputeSlotsSettings(): React.ReactElement {
               : (source.detail ?? '暂不可用')}
           </p>
         ))}
+      {offer && (
+        <p className="cs-banner">
+          检测到本机 CodexHost（{new URL(offer.origin).host}
+          {offer.version ? ` · v${offer.version}` : ''}），接入后可查看本机 Claude 订阅等额度。{' '}
+          <button className="cs-primary" onClick={() => setImporting(true)}>
+            一键接入
+          </button>{' '}
+          <button onClick={() => store().dismissLocal(offer.origin)}>暂不提示</button>
+        </p>
+      )}
       {error && (
         <p className="cs-banner cs-banner-bad" role="alert">
           {error}
@@ -150,9 +138,19 @@ export function ComputeSlotsSettings(): React.ReactElement {
           key={node.nodeId}
           node={node}
           now={now}
+          claudeHint={node.source === 'local' ? claudeHint.text : null}
+          onImportLocal={
+            (
+              node.source === 'local'
+                ? claudeHint.action === 'import'
+                : node.status === 'auth-failed' && candidate?.existingNodeId === node.nodeId
+            )
+              ? () => setImporting(true)
+              : null
+          }
           busy={busy.has(node.nodeId) || node.status === 'probing'}
           onRefresh={() => void run(node.nodeId, () => api.refresh({ nodeId: node.nodeId }))}
-          onCancel={() => void api.cancel({ nodeId: node.nodeId })}
+          onCancel={() => store().cancel(node.nodeId)}
           onRename={(name) => run(node.nodeId, () => api.renameNode({ nodeId: node.nodeId, name }))}
           onUpdateToken={(token) =>
             run(node.nodeId, () => api.updateNodeToken({ nodeId: node.nodeId, token }))
@@ -173,6 +171,19 @@ export function ComputeSlotsSettings(): React.ReactElement {
           error={error}
         />
       )}
+      {importing && candidate && (
+        <LocalCodexHostImportDialog
+          candidate={candidate}
+          busy={busy.has('import')}
+          error={error}
+          onClose={() => setImporting(false)}
+          onConfirm={() => {
+            void store()
+              .importLocal(candidate.origin)
+              .then((ok) => ok && setImporting(false))
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -180,6 +191,8 @@ export function ComputeSlotsSettings(): React.ReactElement {
 function NodeCard(props: {
   node: ComputeSlotNode
   now: number
+  claudeHint: string | null
+  onImportLocal: (() => void) | null
   busy: boolean
   onRefresh: () => void
   onCancel: () => void
@@ -231,6 +244,10 @@ function NodeCard(props: {
               重命名
             </button>
           )}
+          {node.thisMachine &&
+            node.source === 'codexhost' &&
+            node.status === 'auth-failed' &&
+            props.onImportLocal && <button onClick={props.onImportLocal}>重新读取本机令牌</button>}
           {node.capabilities.canUpdateAuth && node.status === 'auth-failed' && (
             <button
               onClick={() => {
@@ -284,7 +301,21 @@ function NodeCard(props: {
       )}
 
       {visible.map((runtime) => (
-        <RuntimeRow key={runtime.runtimeId} runtime={runtime} now={now} />
+        <RuntimeRow key={runtime.runtimeId} runtime={runtime} now={now}>
+          {runtime.runtimeId === 'claude-code' && props.claudeHint && (
+            <p className="cs-muted cs-small">
+              {props.claudeHint}
+              {node.source === 'local' && props.onImportLocal && (
+                <>
+                  {' '}
+                  <button className="cs-link" onClick={props.onImportLocal}>
+                    接入本机 CodexHost
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+        </RuntimeRow>
       ))}
       {hidden.length > 0 && (
         <button className="cs-link" onClick={() => setShowHidden((value) => !value)}>
@@ -297,7 +328,15 @@ function NodeCard(props: {
   )
 }
 
-function RuntimeRow({ runtime, now }: { runtime: ComputeSlotRuntime; now: number }) {
+function RuntimeRow({
+  runtime,
+  now,
+  children,
+}: {
+  runtime: ComputeSlotRuntime
+  now: number
+  children?: React.ReactNode
+}) {
   const status = RUNTIME_STATUS[runtime.status]
   return (
     <div className="cs-runtime">
@@ -314,6 +353,7 @@ function RuntimeRow({ runtime, now }: { runtime: ComputeSlotRuntime; now: number
       {runtime.accounts.map((account) => (
         <AccountRow key={account.accountId} account={account} now={now} />
       ))}
+      {children}
     </div>
   )
 }

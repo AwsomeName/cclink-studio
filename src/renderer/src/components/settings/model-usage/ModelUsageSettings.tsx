@@ -29,7 +29,9 @@ function unwrap<T>(result: UsageResult<T>): T {
   if (!result.success) throw new Error(`${result.error.message} (${result.error.code})`)
   return result.value
 }
-export function ModelUsageSettings() {
+export function ModelUsageSettings({
+  onOpenRuntimeQuota,
+}: { onOpenRuntimeQuota?: () => void } = {}) {
   const today = dateAt(Date.now())
   const [from, setFrom] = useState(nextDate(today, -29)),
     [to, setTo] = useState(today)
@@ -177,7 +179,14 @@ export function ModelUsageSettings() {
       <div className="mu-heading">
         <div>
           <h2>模型用量</h2>
-          <p>查看使用频率、消耗趋势，以及用量花在哪些工作上。</p>
+          <p>
+            查看使用频率、消耗趋势，以及用量花在哪些工作上。
+            {onOpenRuntimeQuota && (
+              <button type="button" className="mu-inline-link" onClick={onOpenRuntimeQuota}>
+                查看各运行时实时套餐额度 ↗
+              </button>
+            )}
+          </p>
         </div>
         <div className="mu-actions">
           <button

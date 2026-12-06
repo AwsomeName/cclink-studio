@@ -1,0 +1,319 @@
+/* 运行时额度：状态栏入口、浮层、本机 CodexHost 接入确认框。 */
+:root {
+  --rq-ok: #3a9d6e;
+  --rq-high: #4387f5;
+  --rq-warn: #c98a1b;
+  --rq-bad: #d0524a;
+}
+
+.rq-status .rq-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  flex: none;
+}
+.rq-status.rq-level-ok .rq-dot {
+  background: var(--rq-ok);
+  border-color: var(--rq-ok);
+}
+.rq-status.rq-level-high .rq-dot {
+  background: var(--rq-high);
+  border-color: var(--rq-high);
+}
+.rq-status.rq-level-tight {
+  color: var(--rq-warn);
+}
+.rq-status.rq-level-tight .rq-dot {
+  background: var(--rq-warn);
+  border-color: var(--rq-warn);
+}
+.rq-status.rq-level-exhausted {
+  color: var(--rq-bad);
+}
+.rq-status.rq-level-exhausted .rq-dot {
+  background: var(--rq-bad);
+  border-color: var(--rq-bad);
+}
+.rq-status.rq-level-unchecked .rq-dot,
+.rq-status.rq-level-unknown .rq-dot {
+  opacity: 0.6;
+}
+
+.rq-popover {
+  white-space: normal;
+  width: 368px;
+  max-height: min(560px, calc(100vh - 80px));
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.rq-popover-body {
+  padding: 10px 12px;
+}
+.rq-popover button,
+.rq-dialog button {
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  padding: 2px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.rq-popover button:hover:not(:disabled),
+.rq-dialog button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.rq-popover button:disabled,
+.rq-dialog button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rq-popover .rq-primary,
+.rq-dialog .rq-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.rq-popover .rq-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  text-align: left;
+}
+.rq-popover .rq-link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+.rq-popover .rq-icon {
+  border: none;
+  background: none;
+  padding: 0 4px;
+  color: var(--text-secondary);
+}
+
+.rq-head,
+.rq-foot,
+.rq-runtime-head,
+.rq-discovery {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rq-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+.rq-head strong {
+  font-size: 13px;
+}
+.rq-spacer {
+  flex: 1;
+}
+.rq-muted {
+  color: var(--text-secondary);
+}
+.rq-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rq-error {
+  margin: 8px 0 0;
+  color: var(--rq-bad);
+}
+.rq-bad-text {
+  color: var(--rq-bad);
+  font-weight: normal;
+}
+.rq-popover p {
+  margin: 4px 0;
+}
+
+.rq-discovery {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border-color));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
+}
+.rq-discovery span {
+  flex: 1;
+  min-width: 0;
+}
+
+.rq-section {
+  padding: 8px 0 4px;
+  border-bottom: 1px solid var(--border-color);
+}
+.rq-section-title {
+  color: var(--text-secondary);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.rq-runtime {
+  padding: 4px 0;
+}
+.rq-runtime-head strong {
+  flex: none;
+}
+.rq-pill {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+.rq-pill.rq-tone-ok {
+  background: color-mix(in srgb, var(--rq-ok) 18%, transparent);
+  color: var(--rq-ok);
+}
+.rq-pill.rq-tone-warn {
+  background: color-mix(in srgb, var(--rq-warn) 18%, transparent);
+  color: var(--rq-warn);
+}
+.rq-pill.rq-tone-bad {
+  background: color-mix(in srgb, var(--rq-bad) 18%, transparent);
+  color: var(--rq-bad);
+}
+.rq-pill.rq-tone-info {
+  background: color-mix(in srgb, var(--rq-high) 18%, transparent);
+  color: var(--rq-high);
+}
+
+.rq-window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 38px;
+  grid-template-areas:
+    'label bar used'
+    'reset reset reset';
+  align-items: center;
+  column-gap: 8px;
+  margin-top: 3px;
+}
+.rq-window-label {
+  grid-area: label;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rq-bar {
+  grid-area: bar;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+.rq-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--text-secondary);
+}
+.rq-bar-fill.rq-level-ok {
+  background: var(--rq-ok);
+}
+.rq-bar-fill.rq-level-high {
+  background: var(--rq-high);
+}
+.rq-bar-fill.rq-level-tight {
+  background: var(--rq-warn);
+}
+.rq-bar-fill.rq-level-exhausted {
+  background: var(--rq-bad);
+}
+.rq-window-used {
+  grid-area: used;
+  text-align: right;
+  font-weight: 600;
+}
+.rq-window-used.rq-level-tight {
+  color: var(--rq-warn);
+}
+.rq-window-used.rq-level-exhausted {
+  color: var(--rq-bad);
+}
+.rq-window-used.rq-level-unknown {
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+.rq-window-reset {
+  grid-area: reset;
+  font-size: 11px;
+}
+.rq-hint {
+  color: var(--text-secondary);
+}
+.rq-hint .rq-link {
+  margin-left: 6px;
+}
+.rq-remote {
+  display: block;
+  margin-top: 8px;
+}
+.rq-foot {
+  justify-content: space-between;
+  padding-top: 8px;
+}
+
+.rq-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+.rq-dialog {
+  white-space: normal;
+  width: min(460px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+}
+.rq-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.rq-dialog ul {
+  margin: 8px 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+}
+.rq-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* Agent 面板「运行环境」菜单里的缓存额度提示 */
+.agent-runtime-menu .agent-runtime-quota {
+  color: var(--text-secondary);
+}
+.agent-runtime-menu .agent-runtime-quota.rq-level-tight {
+  color: var(--rq-warn);
+}
+.agent-runtime-menu .agent-runtime-quota.rq-level-exhausted {
+  color: var(--rq-bad);
+}
+.agent-runtime-menu .agent-runtime-quota-link strong {
+  color: var(--accent);
+  font-weight: normal;
+}

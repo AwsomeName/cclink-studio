@@ -11,6 +11,7 @@ const DESCRIPTOR = {
   nodeId: 'codexhost:abc',
   name: '书房 Mac',
   endpointSummary: '192.168.1.20:4310',
+  thisMachine: false,
   capabilities: {
     canRename: true,
     canRemove: true,

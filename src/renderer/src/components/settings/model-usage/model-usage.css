@@ -385,3 +385,16 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.model-usage-settings .mu-inline-link {
+  margin-left: 8px;
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.model-usage-settings .mu-inline-link:hover {
+  text-decoration: underline;
+}

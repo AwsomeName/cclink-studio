@@ -11,6 +11,8 @@ export interface ComputeSlotNodeDescriptor {
   nodeId: string
   name: string
   endpointSummary: string
+  /** This computer (local node or loopback CodexHost); probed by `this-machine` refreshes. */
+  thisMachine: boolean
   capabilities: ComputeSlotNodeCapabilities
 }
 
@@ -56,6 +58,7 @@ export function failedNode(
     observedAt: null,
     probedAt,
     endpointSummary: descriptor.endpointSummary,
+    thisMachine: descriptor.thisMachine,
     platform: null,
     sourceVersion: null,
     capabilities: descriptor.capabilities,
@@ -80,6 +83,7 @@ export function unprobedNode(
     observedAt: null,
     probedAt: null,
     endpointSummary: descriptor.endpointSummary,
+    thisMachine: descriptor.thisMachine,
     platform: null,
     sourceVersion: null,
     capabilities: descriptor.capabilities,

@@ -123,6 +123,11 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           apiKey: settings.apiKey,
           modelName: settings.modelName,
           getWorkspacePath: () => runtime.settingsService!.getAll().lastWorkspacePath,
+          onRunStatus: (run) => {
+            if (run.status !== 'running' && run.status !== 'cancelling') {
+              runtime.computeSlotService?.noteAgentRunSettled()
+            }
+          },
           getSettingsSnapshot: () => runtime.settingsService!.getAll(),
           agentDeviceAvailable: () => runtime.agentDeviceManager?.isAvailable() ?? false,
           browserManager: runtime.browserManager ?? undefined,

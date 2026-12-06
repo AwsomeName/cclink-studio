@@ -92,7 +92,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
   { id: 'connections', label: 'API Key 与连接', group: 'AI 与服务', icon: IconLink },
   { id: 'agent-capabilities', label: 'Agent 行为与工具', group: 'AI 与服务', icon: IconRobot },
-  { id: 'compute-slots', label: '算力位', group: 'AI 与服务', icon: IconMonitor },
+  { id: 'compute-slots', label: '运行时额度', group: 'AI 与服务', icon: IconMonitor },
   { id: 'model-usage', label: '模型用量', group: 'AI 与服务', icon: IconDatabase },
   { id: 'components', label: '组件管理', group: 'AI 与服务', icon: IconTool },
   { id: 'browser', label: '浏览器', group: '工作台', icon: IconGlobe },
@@ -119,9 +119,25 @@ const SETTINGS_SEARCH_INDEX: Array<{
   },
   {
     sectionId: 'compute-slots',
-    label: '算力位',
-    description: '查看每台电脑上有哪些 AI、什么账号、额度用了多少（本机与 CodexHost）。',
-    keywords: ['quota', 'codexhost', 'agy', 'codex', '额度', '算力', '账号', '多机', '远程'],
+    label: '运行时额度',
+    description:
+      '查看本机 Codex、agy、Claude Code 与 CodexHost 的账号和额度用了多少（本机与多机算力位）。',
+    keywords: [
+      'quota',
+      'rate limit',
+      'codexhost',
+      'agy',
+      'codex',
+      'claude',
+      '额度',
+      '算力',
+      '算力位',
+      '运行时',
+      '订阅',
+      '账号',
+      '多机',
+      '远程',
+    ],
   },
   {
     sectionId: 'model-usage',
@@ -904,10 +920,12 @@ export function SettingsPage({
         )}
 
         {activeSection === 'components' && <ComponentManagementSettings />}
-        {activeSection === 'compute-slots' && <ComputeSlotsSettings />}
+        {activeSection === 'compute-slots' && (
+          <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
+        )}
         {activeSection === 'model-usage' && (
           <>
-            <ModelUsageSettings />
+            <ModelUsageSettings onOpenRuntimeQuota={() => navigateSettings('compute-slots')} />
             <WebSearchUsageSection
               onOpenSettings={() => navigateSettings('connections', 'web-search')}
             />

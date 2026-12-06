@@ -400,7 +400,11 @@ export async function bootstrapMainProcessServices(
       ],
       codexHostAdapter,
     )
-    registerComputeSlotsIpc(() => runtime.computeSlotService, runtime.trustedRendererGuard)
+    registerComputeSlotsIpc(
+      () => runtime.computeSlotService,
+      runtime.trustedRendererGuard,
+      runtime.mainWindow,
+    )
   } catch (error) {
     runtime.computeSlotService = null
     console.error('[CCLink Studio] 算力位看板初始化失败，其他本地能力继续启动:', error)

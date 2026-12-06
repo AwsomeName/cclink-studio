@@ -2,14 +2,34 @@ import type {
   AddCodexHostNodeInput,
   ComputeSlotBoard,
   ComputeSlotNode,
+  ComputeSlotRefreshScope,
   ComputeSlotSource,
   ComputeSlotSourceStatus,
+  LocalCodexHostCandidate,
 } from '../../shared/compute-slots'
 import type { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
+import {
+  discoverLocalCodexHost,
+  readLocalCodexHostToken,
+  type LocalCodexHostReady,
+} from '../codexhost/codexhost-local-discovery'
 import { unprobedNode, type ComputeSlotSourceAdapter } from './source-adapter'
+import { LOCAL_NODE_ID } from './local-slot-adapter'
 
 const PROBE_CONCURRENCY = 4
 const NODE_TIMEOUT_MS = 20_000
+/** Minimum gap between automatic refreshes of the local node after Agent runs. */
+export const RUN_SETTLED_REFRESH_INTERVAL_MS = 3 * 60_000
+
+export interface LocalCodexHostDiscovery {
+  discover(): Promise<LocalCodexHostReady | null>
+  readToken(origin: string): Promise<{ origin: string; token: string }>
+}
+
+const defaultDiscovery: LocalCodexHostDiscovery = {
+  discover: () => discoverLocalCodexHost(),
+  readToken: (origin) => readLocalCodexHostToken(origin),
+}
 const SOURCE_ORDER: ComputeSlotSource[] = ['local', 'cclink', 'codexhost', 'ssh']
 
 interface InFlight {
@@ -27,12 +47,35 @@ export class ComputeSlotService {
   private readonly inFlight = new Map<string, InFlight>()
   private refreshedAt: number | null = null
   private disposed = false
+  private revision = 0
+  private readonly listeners = new Set<(revision: number) => void>()
 
   constructor(
     private readonly adapters: ComputeSlotSourceAdapter[],
     private readonly codexHost: CodexHostSlotAdapter | null,
     private readonly now: () => number = Date.now,
+    private readonly localDiscovery: LocalCodexHostDiscovery = defaultDiscovery,
   ) {}
+
+  /**
+   * Notifies every view (status bar, settings board, Agent runtime menu) that the snapshot
+   * changed; they re-read it with `getBoard`. The payload is only a revision number.
+   */
+  onChanged(listener: (revision: number) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private emitChanged(): void {
+    this.revision += 1
+    for (const listener of this.listeners) {
+      try {
+        listener(this.revision)
+      } catch {
+        // A broken view must not stop the others or the probe.
+      }
+    }
+  }
 
   async getBoard(): Promise<ComputeSlotBoard> {
     const sorted = [...this.adapters].sort(
@@ -68,15 +111,23 @@ export class ComputeSlotService {
     return { nodes, sources, refreshedAt: this.refreshedAt }
   }
 
-  /** Probes one node, or every node when `nodeId` is omitted. Concurrent calls share work. */
-  async refresh(nodeId?: string): Promise<ComputeSlotBoard> {
+  /**
+   * Probes one node, or every node in `scope` when `nodeId` is omitted (`this-machine`: only the
+   * local node and loopback CodexHost, so remote hosts never slow the status bar). Concurrent
+   * calls share work.
+   */
+  async refresh(
+    nodeId?: string,
+    scope: ComputeSlotRefreshScope = 'all',
+  ): Promise<ComputeSlotBoard> {
     if (this.disposed) throw new Error('算力位服务已停止')
     const targets: Array<{ adapter: ComputeSlotSourceAdapter; nodeId: string }> = []
     for (const adapter of this.adapters) {
       for (const descriptor of await adapter.listNodes().catch(() => [])) {
-        if (!nodeId || descriptor.nodeId === nodeId) {
-          targets.push({ adapter, nodeId: descriptor.nodeId })
-        }
+        const wanted = nodeId
+          ? descriptor.nodeId === nodeId
+          : scope === 'all' || descriptor.thisMachine
+        if (wanted) targets.push({ adapter, nodeId: descriptor.nodeId })
       }
     }
     if (nodeId && targets.length === 0) throw new Error('找不到这台机器，请刷新看板')
@@ -88,8 +139,54 @@ export class ComputeSlotService {
       }
     }
     await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, worker))
-    if (!nodeId) this.refreshedAt = this.now()
+    if (!nodeId && scope === 'all') {
+      this.refreshedAt = this.now()
+      this.emitChanged()
+    }
     return this.getBoard()
+  }
+
+  /**
+   * After an Agent run ends, refresh the local node so the status bar follows real use — but only
+   * once the user has looked at quotas in this app session (the local node was probed), at most
+   * every three minutes, and never on top of a probe already running.
+   */
+  noteAgentRunSettled(): void {
+    if (this.disposed || this.inFlight.has(LOCAL_NODE_ID)) return
+    const local = this.cache.get(LOCAL_NODE_ID)
+    if (!local?.probedAt) return
+    if (this.now() - local.probedAt < RUN_SETTLED_REFRESH_INTERVAL_MS) return
+    void this.refresh(LOCAL_NODE_ID).catch(() => {})
+  }
+
+  /** CodexHost running on this computer and not yet imported (or imported: then its node id). */
+  async discoverLocalCodexHost(): Promise<LocalCodexHostCandidate | null> {
+    const adapter = this.requireCodexHost()
+    const ready = await this.localDiscovery.discover()
+    if (!ready) return null
+    return {
+      origin: ready.origin,
+      version: ready.version,
+      existingNodeId: adapter.nodeIdForOrigin(ready.origin),
+    }
+  }
+
+  /**
+   * Imports this computer's CodexHost after the user confirmed: re-reads its token from the ready
+   * file in this process, verifies it, saves it, then probes the node once.
+   */
+  async importLocalCodexHost(origin: string): Promise<ComputeSlotBoard> {
+    const adapter = this.requireCodexHost()
+    const ready = await this.localDiscovery.readToken(origin)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS)
+    try {
+      const nodeId = await adapter.importLocal(ready, controller.signal)
+      this.emitChanged()
+      return await this.refresh(nodeId)
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   cancel(nodeId?: string): void {
@@ -104,6 +201,7 @@ export class ComputeSlotService {
     const timer = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS)
     try {
       const nodeId = await adapter.add(input, controller.signal)
+      this.emitChanged()
       // First probe right after adding, as the design requires; failures stay on the node.
       return await this.refresh(nodeId)
     } finally {
@@ -113,11 +211,13 @@ export class ComputeSlotService {
 
   async renameNode(nodeId: string, name: string): Promise<ComputeSlotBoard> {
     this.requireCodexHostNode(nodeId).rename(nodeId, name)
+    this.emitChanged()
     return this.getBoard()
   }
 
   async updateNodeToken(nodeId: string, token: string): Promise<ComputeSlotBoard> {
     this.requireCodexHostNode(nodeId).updateToken(nodeId, token)
+    this.emitChanged()
     return this.refresh(nodeId)
   }
 
@@ -127,11 +227,13 @@ export class ComputeSlotService {
       throw new Error('找不到这台机器，请刷新看板')
     }
     this.cache.delete(nodeId)
+    this.emitChanged()
     return this.getBoard()
   }
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.listeners.clear()
     this.cancel()
     await Promise.allSettled([...this.inFlight.values()].map((flight) => flight.promise))
     await Promise.allSettled(this.adapters.map((adapter) => adapter.dispose()))
@@ -166,8 +268,11 @@ export class ComputeSlotService {
       .finally(() => {
         clearTimeout(timer)
         this.inFlight.delete(nodeId)
+        if (!this.disposed) this.emitChanged()
       })
     this.inFlight.set(nodeId, { controller, promise })
+    // Views show the node as probing right away.
+    this.emitChanged()
     return promise
   }
 

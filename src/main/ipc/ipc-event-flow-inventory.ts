@@ -1,6 +1,7 @@
 import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/company-workspace'
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
+import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerRuntimeIpcEvents } from '../../shared/ipc/owner-runtime'
@@ -407,6 +408,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     producerFiles: ['src/main/work-task/work-task-ipc.ts'],
     bridgeFiles: ['src/preload/work-task-api.ts'],
     consumerFiles: ['src/renderer/src/features/work-task/ShortWorkSidebar.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: computeSlotsIpcEvents,
+    owner: 'Compute Slots',
+    definitionFile: 'src/shared/ipc/compute-slots.ts',
+    definitionName: 'computeSlotsIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/compute-slots/compute-slots-ipc.ts'],
+    bridgeFiles: ['src/preload/compute-slots-api.ts'],
+    consumerFiles: ['src/renderer/src/features/runtime-quota/runtime-quota-store.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
   }),

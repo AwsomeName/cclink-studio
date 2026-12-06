@@ -7,6 +7,7 @@ const descriptor: ComputeSlotNodeDescriptor = {
   nodeId: 'codexhost:a',
   name: 'A',
   endpointSummary: '127.0.0.1:1',
+  thisMachine: false,
   capabilities: {
     canRename: true,
     canRemove: true,
@@ -26,6 +27,7 @@ function node(overrides: Partial<ComputeSlotNode> = {}): ComputeSlotNode {
     observedAt: 100,
     probedAt: 100,
     endpointSummary: '127.0.0.1:1',
+    thisMachine: false,
     platform: 'darwin',
     sourceVersion: '1',
     capabilities: descriptor.capabilities,
@@ -134,6 +136,85 @@ describe('ComputeSlotService', () => {
     service.cancel()
     const board = await pending
     expect(board.nodes[0]).toMatchObject({ status: 'online', errorCode: null })
+  })
+
+  it('this-machine 范围只探测本机节点，不碰远端', async () => {
+    const remote = { ...descriptor, nodeId: 'codexhost:far', thisMachine: false }
+    const loopback = { ...descriptor, nodeId: 'codexhost:near', thisMachine: true }
+    const probe = vi.fn(async (nodeId: string) => node({ nodeId }))
+    const adapter: ComputeSlotSourceAdapter = {
+      ...fakeAdapter(probe),
+      listNodes: async () => [remote, loopback],
+    }
+    const service = new ComputeSlotService([adapter], null)
+    const board = await service.refresh(undefined, 'this-machine')
+    expect(probe.mock.calls.map(([nodeId]) => nodeId)).toEqual(['codexhost:near'])
+    // A partial refresh is not a full one.
+    expect(board.refreshedAt).toBeNull()
+  })
+
+  it('刷新会广播变更：开始探测一次、结束一次', async () => {
+    const service = new ComputeSlotService([fakeAdapter(async () => node())], null)
+    const revisions: number[] = []
+    service.onChanged((revision) => revisions.push(revision))
+    await service.refresh('codexhost:a')
+    expect(revisions).toEqual([1, 2])
+  })
+
+  it('Run 结束后：用户查过额度且超过 3 分钟才刷新本机节点', async () => {
+    let now = 1_000
+    const local = { ...descriptor, nodeId: 'local', thisMachine: true }
+    const probe = vi.fn(async () => node({ nodeId: 'local', probedAt: now }))
+    const adapter: ComputeSlotSourceAdapter = {
+      ...fakeAdapter(probe),
+      listNodes: async () => [local],
+    }
+    const service = new ComputeSlotService([adapter], null, () => now)
+    service.noteAgentRunSettled()
+    await Promise.resolve()
+    expect(probe).not.toHaveBeenCalled() // never looked at quotas yet
+    await service.refresh('local')
+    expect(probe).toHaveBeenCalledTimes(1)
+    now += 60_000
+    service.noteAgentRunSettled()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(probe).toHaveBeenCalledTimes(1) // within 3 minutes
+    now += 3 * 60_000
+    service.noteAgentRunSettled()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('发现本机 CodexHost 只返回地址和版本，导入时才在主进程读令牌', async () => {
+    const readToken = vi.fn(async (origin: string) => ({ origin, token: 't'.repeat(32) }))
+    const codexHost = {
+      nodeIdForOrigin: vi.fn(() => null),
+      importLocal: vi.fn(async () => 'codexhost:a'),
+    }
+    const service = new ComputeSlotService(
+      [fakeAdapter(async () => node())],
+      codexHost as never,
+      Date.now,
+      {
+        discover: async () => ({ origin: 'http://127.0.0.1:4400', version: '0.35.1' }),
+        readToken,
+      },
+    )
+    const candidate = await service.discoverLocalCodexHost()
+    expect(candidate).toEqual({
+      origin: 'http://127.0.0.1:4400',
+      version: '0.35.1',
+      existingNodeId: null,
+    })
+    expect(JSON.stringify(candidate)).not.toContain('ttttt')
+    expect(readToken).not.toHaveBeenCalled()
+    const board = await service.importLocalCodexHost('http://127.0.0.1:4400')
+    expect(readToken).toHaveBeenCalledWith('http://127.0.0.1:4400')
+    expect(codexHost.importLocal).toHaveBeenCalledWith(
+      { origin: 'http://127.0.0.1:4400', token: 't'.repeat(32) },
+      expect.any(AbortSignal),
+    )
+    expect(board.nodes[0].status).toBe('online')
   })
 
   it('不支持的节点拒绝改名、删除', async () => {

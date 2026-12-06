@@ -43,6 +43,7 @@ const DESCRIPTOR: ComputeSlotNodeDescriptor = {
   nodeId: LOCAL_NODE_ID,
   name: '本机',
   endpointSummary: '这台电脑',
+  thisMachine: true,
   capabilities: {
     canRename: false,
     canRemove: false,
@@ -102,6 +103,7 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       observedAt: probedAt,
       probedAt,
       endpointSummary: `这台电脑（${hostname()}）`,
+      thisMachine: true,
       platform: platform(),
       sourceVersion: null,
       capabilities: DESCRIPTOR.capabilities,
