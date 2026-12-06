@@ -1,0 +1,147 @@
+/* Editor groups (VS Code style side-by-side Tabs). */
+.editor-groups {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  position: relative;
+}
+
+.editor-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.editor-groups.single > .editor-group,
+.editor-groups.split > .editor-group {
+  flex: 1 1 0;
+}
+
+/* The unfocused group: its current Tab stays visible but loses the accent (VS Code). */
+.tab-bar.tab-bar-group-inactive .tab.active {
+  color: var(--text-secondary);
+}
+.tab-bar.tab-bar-group-inactive .tab.active::after {
+  background: transparent;
+}
+.tab-bar.tab-bar-group-inactive .tab.active svg {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.editor-group-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 0 6px;
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-tab);
+}
+
+.editor-group-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.editor-group-action:hover {
+  background: var(--bg-hover);
+  color: var(--text-active);
+}
+.editor-group-action:focus-visible {
+  outline: 1px solid var(--text-accent);
+  outline-offset: -2px;
+}
+.tab-bar.tab-bar-group-inactive .editor-group-actions {
+  opacity: 0.7;
+}
+
+.editor-group-sash {
+  flex: 0 0 1px;
+  position: relative;
+  background: var(--border-color);
+  z-index: 3;
+}
+.editor-group-sash::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 7px;
+  cursor: col-resize;
+}
+.editor-group-sash:hover,
+.editor-group-sash.active {
+  background: var(--text-accent);
+  box-shadow: 0 0 0 1px var(--text-accent);
+}
+
+.editor-group-drop {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--text-accent) 22%, transparent);
+  border: 1px solid var(--text-accent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 10px;
+}
+.editor-group-drop span {
+  font-size: 12px;
+  color: #fff;
+  background: var(--text-accent);
+  padding: 1px 8px;
+  border-radius: 3px;
+}
+
+/* The unfocused group's web page picture (only one live page shows at a time). */
+.editor-group-snapshot {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--bg-workbench);
+  cursor: pointer;
+  overflow: hidden;
+}
+.editor-group-snapshot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  filter: saturate(0.85) brightness(0.92);
+}
+.editor-group-snapshot-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-active);
+  background: color-mix(in srgb, var(--bg-tab) 92%, transparent);
+  border: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+.editor-group-snapshot:not(:has(img)) .editor-group-snapshot-hint {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+}

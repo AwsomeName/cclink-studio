@@ -31,6 +31,7 @@ import {
   useDiaryFileBadges,
 } from '../../features/workspace-open/diary-files'
 import { useCommandStore } from '../../stores/command-store'
+import { FILE_TREE_DRAG_TYPE, openToSide } from '../../features/editor-groups/editor-groups-store'
 
 const FILE_TREE_SCROLL_KEY = 'cclink-studio-file-tree-scroll'
 
@@ -113,6 +114,37 @@ function getFileIcon(node: FileTreeNode): string {
   return FILE_ICONS[node.extension ?? ''] ?? '📄'
 }
 
+/** Open a file from the tree the way a click does (also used for drops onto the workbench). */
+export function openFileTreeNode(node: FileTreeNode, workspacePath: string | null): void {
+  if (node.type !== 'file' || node.symbolicLink?.error) return
+  const { openTab } = useTabStore.getState()
+  if (workspacePath && isGerberFileExtension(node.extension)) {
+    openTab({
+      type: 'hardware-gerber',
+      title: node.name,
+      icon: getFileIcon(node),
+      filePath: node.path,
+      hardwareGerber: { workspacePath, packagePath: node.path, entry: node.name },
+    })
+    return
+  }
+  if (isHtmlFileExtension(node.extension)) {
+    openTab(buildHtmlBrowserTabDraft(node.path, node.name))
+    return
+  }
+  // 短工作文件（ADR 0035）原地识别：打开为短工作 Tab，而不是普通 Markdown。
+  if (isWorkTaskPath(node.name) || isLongtermPath(node.name)) {
+    openWorkTaskTab(node.path)
+    return
+  }
+  openTab({
+    type: getTabTypeForFile(node.extension),
+    title: node.name,
+    icon: getFileIcon(node),
+    filePath: node.path,
+  })
+}
+
 function buildFileTarget(node: FileTreeNode, workspacePath: string | null): ContextTarget {
   return {
     kind: 'file',
@@ -153,7 +185,6 @@ export function FileTree(): React.ReactElement {
   const cancelEditing = useFsStore((s) => s.cancelEditing)
   const clearOperationError = useFsStore((s) => s.clearOperationError)
   const moveEntry = useFsStore((s) => s.moveEntry)
-  const openTab = useTabStore((s) => s.openTab)
   const treeRef = useRef<HTMLDivElement>(null)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRefreshDirsRef = useRef<Set<string>>(new Set())
@@ -249,40 +280,14 @@ export function FileTree(): React.ReactElement {
     }
   }, [workspacePath, refreshDir])
 
-  /** 点击文件 → HTML 默认预览，其他文件按类型打开 */
-  const handleFileClick = (node: FileTreeNode): void => {
+  /** 点击文件 → HTML 默认预览，其他文件按类型打开；⌘+点击在右侧组打开（同 VS Code）。 */
+  const handleFileClick = (node: FileTreeNode, toSide = false): void => {
     if (node.symbolicLink?.error) return
     if (node.type === 'file') {
       setSelectedPath(node.path)
-      if (workspacePath && isGerberFileExtension(node.extension)) {
-        openTab({
-          type: 'hardware-gerber',
-          title: node.name,
-          icon: getFileIcon(node),
-          filePath: node.path,
-          hardwareGerber: {
-            workspacePath,
-            packagePath: node.path,
-            entry: node.name,
-          },
-        })
-        return
-      }
-      if (isHtmlFileExtension(node.extension)) {
-        openTab(buildHtmlBrowserTabDraft(node.path, node.name))
-        return
-      }
-      // 短工作文件（ADR 0035）原地识别：打开为短工作 Tab，而不是普通 Markdown。
-      if (isWorkTaskPath(node.name) || isLongtermPath(node.name)) {
-        openWorkTaskTab(node.path)
-        return
-      }
-      openTab({
-        type: getTabTypeForFile(node.extension),
-        title: node.name,
-        icon: getFileIcon(node),
-        filePath: node.path,
-      })
+      const open = (): void => openFileTreeNode(node, workspacePath)
+      if (toSide) openToSide(open)
+      else open()
     }
   }
 
@@ -329,6 +334,8 @@ export function FileTree(): React.ReactElement {
     setDropTargetPath(null)
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', node.path)
+    // Dropped on the workbench: open there (right half = side by side).
+    if (node.type === 'file') event.dataTransfer.setData(FILE_TREE_DRAG_TYPE, node.path)
   }, [])
 
   const handleDirectoryDragOver = useCallback(
@@ -548,7 +555,7 @@ function FileTreeNodeView({
   draggingPath: string | null
   dropTargetPath: string | null
   onDirClick: (node: FileTreeNode) => void
-  onFileClick: (node: FileTreeNode) => void
+  onFileClick: (node: FileTreeNode, toSide?: boolean) => void
   onDragStart: (node: FileTreeNode, event: DragEvent<HTMLDivElement>) => void
   onDragEnd: () => void
   onDirectoryDragOver: (node: FileTreeNode, event: DragEvent<HTMLDivElement>) => void
@@ -601,10 +608,10 @@ function FileTreeNodeView({
           if (isDir) onDirectoryDrop(node, event)
           else event.stopPropagation()
         }}
-        onClick={() => {
+        onClick={(event) => {
           if (!isRenaming) {
             if (isDir) onDirClick(node)
-            else onFileClick(node)
+            else onFileClick(node, event.metaKey || event.ctrlKey)
           }
         }}
         onFocus={() => setSelectedPath(node.path)}

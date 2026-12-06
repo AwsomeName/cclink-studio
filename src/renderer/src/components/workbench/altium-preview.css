@@ -3,6 +3,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container: altium-preview / inline-size;
 }
 .altium-controls {
   display: flex;
@@ -286,4 +287,29 @@
   min-width: 3.5em;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+
+/* Narrow (e.g. one of two side-by-side groups): give the drawing the height, keep the controls. */
+@container altium-preview (max-width: 760px) {
+  .altium-preview .file-preview-toolbar {
+    padding: 4px 10px;
+    min-height: 0;
+  }
+  .altium-preview .file-preview-path,
+  .altium-preview .altium-counts,
+  .altium-preview .altium-sensitivity {
+    display: none;
+  }
+  .altium-preview .file-preview-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .altium-preview .altium-controls {
+    gap: 6px;
+    padding: 5px 10px;
+  }
+  .altium-preview .altium-footer {
+    display: none;
+  }
 }

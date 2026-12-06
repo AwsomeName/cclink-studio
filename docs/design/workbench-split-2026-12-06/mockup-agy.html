@@ -1,0 +1,2814 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCLink Studio 工作台编辑器组（左右并排）设计效果图</title>
+<style>
+  :root {
+    /* 文档展示页画布变量 */
+    --doc-bg: #111214;
+    --doc-surface: #181a1d;
+    --doc-card: #1c1e22;
+    --doc-border: #2c3037;
+    --doc-text: #d4d7dd;
+    --doc-strong: #f3f5f8;
+    --doc-muted: #9aa0aa;
+    --doc-faint: #6e7480;
+
+    /* CCLink Studio 真实深色主题配色（对齐 src/renderer/src/assets/main.css） */
+    --bg-titlebar: #323233;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-toolbar: #252526;
+    --bg-secondary: #2d2d2d;
+    --bg-input: #3c3c3c;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --bg-statusbar: #007acc;
+    --bg-menu: #252526;
+
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-active: #ffffff;
+    --text-accent: #007acc;
+    --text-accent-bright: #3794ff;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+
+    --drop-bg: rgba(0, 122, 204, 0.24);
+    --drop-border: #3794ff;
+    --ok: #4ec9b0;
+    --warn: #e5b567;
+    --cyan-pick: #36cfc9;
+
+    --sch-bg: #f6f3e8;
+    --pcb-bg: #15342b;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--doc-bg);
+    color: var(--doc-text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+    font-size: 13.5px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- 顶部固定导航 ---------- */
+  .top-nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(17, 18, 20, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--doc-border);
+  }
+  .top-nav-inner {
+    max-width: 1340px;
+    margin: 0 auto;
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand-tag {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--doc-strong);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: auto;
+  }
+  .brand-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-accent);
+    box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.25);
+  }
+  .nav-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .nav-links a {
+    color: var(--doc-muted);
+    text-decoration: none;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    transition: background 120ms, color 120ms;
+  }
+  .nav-links a:hover {
+    background: #25282e;
+    color: var(--doc-strong);
+  }
+
+  /* ---------- 页面主容器 ---------- */
+  main {
+    max-width: 1340px;
+    margin: 0 auto;
+    padding: 36px 24px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 56px;
+  }
+
+  .hero {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--doc-border);
+  }
+  .hero-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-accent-bright);
+    font-weight: 500;
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 1.25;
+    color: var(--doc-strong);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .hero-desc {
+    margin: 0;
+    max-width: 920px;
+    color: var(--doc-muted);
+    font-size: 14px;
+  }
+  .legend-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 20px;
+    padding: 12px 16px;
+    background: var(--doc-surface);
+    border: 1px solid var(--doc-border);
+    border-radius: 8px;
+    font-size: 12.5px;
+    color: var(--doc-muted);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .swatch-line {
+    width: 16px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--text-accent);
+  }
+  .swatch-dim {
+    width: 16px;
+    height: 3px;
+    border-radius: 2px;
+    background: #555;
+  }
+  .swatch-drop {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--drop-bg);
+    border: 1px solid var(--drop-border);
+  }
+
+  /* ---------- 章节标题 ---------- */
+  section { scroll-margin-top: 64px; }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .sec-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sec-num {
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-accent-bright);
+    background: rgba(0, 122, 204, 0.16);
+    border: 1px solid rgba(55, 148, 255, 0.35);
+    padding: 2px 7px;
+    border-radius: 5px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 19px;
+    color: var(--doc-strong);
+    font-weight: 600;
+  }
+  h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    color: var(--doc-strong);
+    font-weight: 600;
+  }
+  .sec-sub {
+    margin: 0 0 16px;
+    color: var(--doc-muted);
+    max-width: 980px;
+  }
+  .interactive-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ok);
+    background: rgba(78, 201, 176, 0.1);
+    border: 1px solid rgba(78, 201, 176, 0.32);
+    padding: 3px 10px;
+    border-radius: 999px;
+  }
+  kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #282b30;
+    border: 1px solid #444953;
+    border-bottom-width: 2px;
+    color: var(--doc-strong);
+    white-space: nowrap;
+  }
+
+  /* ---------- 逻辑说明条 ---------- */
+  .logic-box {
+    margin-top: 14px;
+    padding: 12px 16px;
+    background: var(--doc-surface);
+    border: 1px solid var(--doc-border);
+    border-left: 3px solid var(--text-accent);
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--doc-muted);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px 24px;
+  }
+  .logic-box b { color: var(--doc-strong); font-weight: 600; }
+
+  /* ================================================================
+     高保真 CCLink Studio 应用窗口组件（严格还原真实配色/字号/密度）
+     ================================================================ */
+  .studio-window {
+    border: 1px solid #424245;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--bg-workbench);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+    color: var(--text-primary);
+    font-size: 12px;
+    user-select: none;
+  }
+
+  /* 顶部标题/项目栏 */
+  .studio-titlebar {
+    height: 38px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .tb-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 4px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .tb-btn.active {
+    background: #444447;
+    color: var(--text-active);
+    font-weight: 500;
+  }
+  .tb-btn svg { width: 14px; height: 14px; flex: none; }
+  .tb-spacer { flex: 1; }
+  .tb-divider { width: 1px; height: 16px; background: #464648; }
+
+  /* 应用主工作区（Sidebar + Workbench + 可选 Agent） */
+  .studio-body {
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+  .studio-sidebar {
+    width: 196px;
+    flex: none;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    font-size: 12px;
+  }
+  .sb-header {
+    height: 32px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .sb-actions {
+    display: flex;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+  .sb-actions svg { width: 13px; height: 13px; }
+  .sb-list {
+    flex: 1;
+    padding: 4px 0;
+  }
+  .sb-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 25px;
+    padding: 0 10px;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sb-item.selected {
+    background: #2b3a4a;
+    color: var(--text-active);
+  }
+  .sb-item.dragging-file {
+    opacity: 0.45;
+  }
+  .sb-item svg { width: 14px; height: 14px; flex: none; opacity: 0.85; }
+  .sb-footer {
+    height: 30px;
+    padding: 0 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+
+  /* 右侧 Agent 面板（窄窗口示范用） */
+  .studio-agent {
+    width: 240px;
+    flex: none;
+    background: var(--bg-sidebar);
+    border-left: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    font-size: 12px;
+  }
+  .agent-head {
+    height: 35px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  .agent-body {
+    flex: 1;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+  .agent-bubble {
+    background: #2c2d30;
+    border: 1px solid #3a3b40;
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: var(--text-primary);
+  }
+  .agent-input {
+    margin: 8px;
+    padding: 7px 9px;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+
+  /* 底部状态栏（真实 #007acc 蓝条） */
+  .studio-statusbar {
+    height: 22px;
+    background: var(--bg-statusbar);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    font-size: 11px;
+    gap: 14px;
+  }
+  .studio-statusbar .sb-r {
+    margin-left: auto;
+    display: flex;
+    gap: 14px;
+  }
+
+  /* ---------- 编辑器组容器 ---------- */
+  .workbench-groups {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    background: var(--bg-workbench);
+    position: relative;
+  }
+  .editor-group {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    background: var(--bg-workbench);
+  }
+  .editor-group.unfocused .eg-tab.active {
+    color: #b4b4b4;
+  }
+  .editor-group.unfocused .eg-tab.active::after {
+    background: #4e4e52;
+  }
+  .editor-group.unfocused .eg-tab.active .t-ic {
+    color: #8c8c8c;
+  }
+  .editor-group.unfocused .eg-group-actions {
+    opacity: 0.62;
+  }
+
+  /* 分隔条 Sash */
+  .group-sash {
+    width: 1px;
+    flex: none;
+    background: var(--border-color);
+    position: relative;
+    z-index: 12;
+  }
+  .group-sash.interactive {
+    cursor: col-resize;
+  }
+  .group-sash.interactive::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    right: -4px;
+  }
+  .group-sash.interactive:hover,
+  .group-sash.hot {
+    background: var(--text-accent);
+    box-shadow: 0 0 0 1px var(--text-accent);
+  }
+  .sash-pill {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--text-accent);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  .group-sash.dragging .sash-pill,
+  .group-sash.show-pill .sash-pill {
+    opacity: 1;
+  }
+
+  /* ---------- 组内 TabBar（真实 Studio 36px 高度） ---------- */
+  .eg-tabbar {
+    height: 36px;
+    flex: none;
+    background: var(--bg-tab);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    position: relative;
+  }
+  .eg-tabs-shell {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .eg-home-tab {
+    width: 36px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border-subtle);
+  }
+  .eg-home-tab svg { width: 15px; height: 15px; }
+  .eg-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px 0 11px;
+    height: 100%;
+    min-width: 0;
+    max-width: 178px;
+    background: var(--bg-tab);
+    border-right: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    white-space: nowrap;
+    position: relative;
+    cursor: pointer;
+    flex-shrink: 1;
+  }
+  .eg-tab:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .eg-tab.active {
+    background: var(--bg-tab-active);
+    color: var(--text-active);
+    flex-shrink: 0;
+  }
+  .eg-tab::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: transparent;
+  }
+  .editor-group.focused .eg-tab.active::after {
+    background: var(--text-accent);
+  }
+  .eg-tab .t-ic {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+  }
+  .editor-group.focused .eg-tab.active .t-ic {
+    color: var(--text-accent-bright);
+  }
+  .eg-tab .t-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .eg-tab .t-x {
+    margin-left: 4px;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    display: grid;
+    place-items: center;
+    color: var(--text-secondary);
+    opacity: 0.45;
+    flex: none;
+    font-size: 12px;
+  }
+  .eg-tab.active .t-x,
+  .eg-tab:hover .t-x { opacity: 0.85; }
+  .eg-tab.ghost { opacity: 0.35; }
+  .eg-tab.insert-before::before {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 3px;
+    bottom: 3px;
+    width: 2.5px;
+    background: var(--drop-border);
+    box-shadow: 0 0 8px rgba(55, 148, 255, 0.85);
+    z-index: 4;
+  }
+  .eg-tab-scroll {
+    display: flex;
+    align-items: center;
+    border-left: 1px solid var(--border-subtle);
+    padding: 0 2px;
+    flex: none;
+    background: var(--bg-tab);
+  }
+  .eg-tab-scroll span {
+    width: 20px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    color: var(--text-secondary);
+    border-radius: 4px;
+  }
+  .eg-tab-scroll span.dis { opacity: 0.3; }
+
+  /* 每组右侧：组操作（向右拆分 + ⋯） */
+  .eg-group-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 6px;
+    flex: none;
+    background: var(--bg-tab);
+  }
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    position: relative;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .icon-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+  .icon-btn.spotlight {
+    background: rgba(0, 122, 204, 0.24);
+    border-color: var(--drop-border);
+    color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(55, 148, 255, 0.18);
+  }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  /* Studio 原有 5 个新建按钮组（锚定在最右侧组末端，用竖线与组操作区隔） */
+  .studio-create-actions {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 7px;
+    border-left: 1px solid var(--border-color);
+    background: var(--bg-tab);
+    flex: none;
+  }
+  .studio-create-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+  }
+  .studio-create-btn svg { width: 14px; height: 14px; }
+
+  /* ---------- 打开方式条（ContentPresentationBar） ---------- */
+  .presentation-bar {
+    height: 32px;
+    flex: none;
+    padding: 0 12px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+  }
+  .presentation-bar strong { color: var(--text-primary); font-weight: 600; flex: none; }
+  .studio-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-primary);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .presentation-bar .p-hint {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  /* ---------- Altium 文件信息栏（FilePreviewToolbar） ---------- */
+  .file-toolbar {
+    padding: 6px 12px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex: none;
+  }
+  .file-toolbar.compact {
+    padding: 4px 10px;
+  }
+  .ft-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ft-path {
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ft-btns {
+    display: flex;
+    gap: 6px;
+    flex: none;
+  }
+  .studio-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 4px;
+    background: var(--bg-input);
+    border: 1px solid #4c4c4f;
+    color: var(--text-primary);
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .studio-btn:hover { background: #4a4a4e; color: #fff; }
+  .studio-btn.sm { height: 22px; padding: 0 7px; font-size: 11px; }
+
+  /* ---------- Altium 画布控制栏（AltiumControls） ---------- */
+  .altium-controls {
+    padding: 5px 12px;
+    background: var(--bg-workbench);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    font-size: 11.5px;
+    color: var(--text-primary);
+    flex: none;
+  }
+  .altium-controls.compact {
+    padding: 4px 10px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    gap: 6px;
+  }
+  .altium-controls .ctrl-select {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-primary);
+    height: 22px;
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+  .ctrl-slider {
+    width: 66px;
+    height: 4px;
+    border-radius: 99px;
+    background: #444;
+    position: relative;
+    display: inline-block;
+  }
+  .ctrl-slider::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 55%;
+    border-radius: 99px;
+    background: var(--text-accent-bright);
+  }
+  .ctrl-slider::after {
+    content: "";
+    position: absolute;
+    left: 55%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #e8e8e8;
+  }
+  .ctrl-zoom-val {
+    min-width: 36px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+  }
+  .ctrl-counts {
+    margin-left: auto;
+    color: var(--text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---------- 画布区 & 底部提示条 ---------- */
+  .canvas-stage {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+  .canvas-stage.sch { background: var(--sch-bg); }
+  .canvas-stage.pcb { background: var(--pcb-bg); }
+  .canvas-stage.md {
+    background: var(--bg-workbench);
+    padding: 16px 20px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+  .canvas-stage svg.drawing {
+    width: 100%;
+    height: 100%;
+    display: block;
+    transition: transform 160ms ease-out;
+    transform-origin: center;
+  }
+  .altium-footer {
+    height: 22px;
+    padding: 0 12px;
+    background: var(--bg-workbench);
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    white-space: nowrap;
+    overflow: hidden;
+    flex: none;
+  }
+
+  /* 焦点角标（仅用于设计图说明，可清晰传达当前焦点组） */
+  .focus-badge {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    z-index: 6;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    pointer-events: none;
+    backdrop-filter: blur(6px);
+  }
+  .focus-badge.is-focused {
+    background: rgba(0, 122, 204, 0.88);
+    color: #fff;
+    border: 1px solid rgba(130, 198, 255, 0.5);
+  }
+  .focus-badge.is-unfocused {
+    background: rgba(30, 30, 32, 0.78);
+    color: #a4a4aa;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  /* ---------- 标注气泡 / 拖拽落点 ---------- */
+  .callout-tip {
+    position: absolute;
+    z-index: 15;
+    background: #1f2937;
+    color: #f3f7ff;
+    border: 1px solid var(--drop-border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .callout-tip::before {
+    content: "";
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: #1f2937;
+    border-left: 1px solid var(--drop-border);
+    border-top: 1px solid var(--drop-border);
+    transform: rotate(45deg);
+  }
+  .callout-tip.top-arrow::before {
+    top: -5px;
+    right: 26px;
+  }
+
+  .drop-overlay {
+    position: absolute;
+    background: var(--drop-bg);
+    border: 1.5px solid var(--drop-border);
+    z-index: 8;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .drop-overlay-label {
+    background: rgba(14, 48, 78, 0.92);
+    border: 1px solid var(--drop-border);
+    color: #eaf5ff;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  }
+  .drop-zone-guide {
+    position: absolute;
+    border: 1px dashed rgba(255, 255, 255, 0.25);
+    z-index: 7;
+    pointer-events: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 10px;
+  }
+  .drop-zone-guide span {
+    font-size: 11px;
+    color: #d7e3f0;
+    background: rgba(24, 26, 30, 0.78);
+    padding: 2px 8px;
+    border-radius: 4px;
+  }
+  .drag-ghost {
+    position: absolute;
+    z-index: 16;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 5px;
+    background: #1e1e1e;
+    border: 1px solid var(--drop-border);
+    color: #fff;
+    font-size: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+  }
+  .drag-cursor {
+    position: absolute;
+    z-index: 17;
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.7));
+  }
+
+  /* ---------- 网格与卡片 ---------- */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+  }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+  @media (max-width: 980px) {
+    .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+    .studio-sidebar { width: 150px; }
+    .studio-agent { display: none; }
+  }
+  .spec-card {
+    background: var(--doc-card);
+    border: 1px solid var(--doc-border);
+    border-radius: 10px;
+    padding: 18px 20px;
+  }
+  .sub-caption {
+    margin: 8px 0 0;
+    font-size: 12.5px;
+    color: var(--doc-muted);
+  }
+  .sub-caption b { color: var(--doc-strong); }
+
+  /* ---------- 右键菜单 & 组菜单 ---------- */
+  .ctx-menu {
+    width: 100%;
+    max-width: 286px;
+    background: var(--bg-menu);
+    border: 1px solid #47474a;
+    border-radius: 6px;
+    padding: 4px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+  .ctx-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.5;
+  }
+  .ctx-item .mi-ic {
+    width: 15px;
+    text-align: center;
+    color: var(--text-secondary);
+    flex: none;
+    display: inline-flex;
+    justify-content: center;
+  }
+  .ctx-item .mi-label { flex: 1; }
+  .ctx-item .mi-key {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .ctx-item.is-new {
+    background: rgba(0, 122, 204, 0.14);
+  }
+  .ctx-item.is-hl {
+    background: #04395e;
+    color: #fff;
+    outline: 1px solid var(--drop-border);
+  }
+  .ctx-item.is-hl .mi-ic,
+  .ctx-item.is-hl .mi-key { color: #d8eeff; }
+  .ctx-item.is-dis { opacity: 0.4; }
+  .ctx-sep {
+    height: 1px;
+    background: #3e3e42;
+    margin: 4px 6px;
+  }
+  .badge-new {
+    font-size: 10px;
+    font-weight: 600;
+    color: #4ec9b0;
+    background: rgba(78, 201, 176, 0.14);
+    border: 1px solid rgba(78, 201, 176, 0.35);
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+
+  /* ---------- 生命周期迷你图 ---------- */
+  .life-card {
+    background: var(--doc-card);
+    border: 1px solid var(--doc-border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .life-stage {
+    height: 146px;
+    padding: 12px;
+    background: #141518;
+    display: flex;
+    align-items: stretch;
+  }
+  .mini-wb {
+    flex: 1;
+    border: 1px solid #3f3f44;
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    background: var(--bg-workbench);
+  }
+  .mini-grp {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .mini-grp + .mini-grp {
+    border-left: 1px solid #45454a;
+  }
+  .mini-tabs {
+    height: 18px;
+    background: var(--bg-tab);
+    border-bottom: 1px solid #3c3c3c;
+    display: flex;
+    gap: 2px;
+    padding: 2px 3px 0;
+  }
+  .mini-tabs i {
+    display: block;
+    width: 30px;
+    border-radius: 2px 2px 0 0;
+    background: #38383c;
+  }
+  .mini-tabs i.act-focus {
+    background: var(--bg-workbench);
+    box-shadow: inset 0 2px 0 var(--text-accent);
+  }
+  .mini-tabs i.act-blur {
+    background: var(--bg-workbench);
+    box-shadow: inset 0 2px 0 #555;
+  }
+  .mini-tabs i.closing {
+    background: rgba(244, 71, 71, 0.35);
+    border: 1px dashed #f48771;
+  }
+  .mini-canvas {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    color: rgba(255,255,255,0.78);
+    font-weight: 500;
+  }
+  .mini-canvas.sch { background: var(--sch-bg); color: #6b2b2b; }
+  .mini-canvas.pcb { background: var(--pcb-bg); color: #8fe3a7; }
+  .mini-canvas.vanish {
+    background: repeating-linear-gradient(
+      -45deg,
+      #1c1d21,
+      #1c1d21 6px,
+      #23252b 6px,
+      #23252b 12px
+    );
+    color: #9aa0aa;
+  }
+  .life-cap {
+    padding: 10px 12px;
+    border-top: 1px solid var(--doc-border);
+    font-size: 12px;
+    color: var(--doc-muted);
+  }
+  .life-cap strong {
+    display: block;
+    color: var(--doc-strong);
+    margin-bottom: 2px;
+  }
+
+  /* ---------- 浏览器原生视图静态快照遮罩 ---------- */
+  .browser-bar {
+    height: 30px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    flex: none;
+  }
+  .browser-url {
+    flex: 1;
+    height: 21px;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .web-mock {
+    height: 100%;
+    background: #f5f7fa;
+    color: #263240;
+    padding: 14px 16px;
+    font-size: 12px;
+  }
+  .web-mock.frozen {
+    filter: saturate(0.45) brightness(0.86);
+  }
+  .native-freeze-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(18, 22, 28, 0.36);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 16px;
+    text-align: center;
+  }
+  .native-freeze-card {
+    background: rgba(30, 32, 36, 0.94);
+    border: 1px solid #4b5059;
+    border-radius: 8px;
+    padding: 10px 14px;
+    max-width: 300px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  }
+  .native-freeze-card strong {
+    display: block;
+    color: #fff;
+    font-size: 12.5px;
+    margin-bottom: 3px;
+  }
+  .native-freeze-card p {
+    margin: 0 0 8px;
+    color: #b4bac4;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .native-freeze-card .cta {
+    display: inline-block;
+    background: var(--text-accent);
+    color: #fff;
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 11.5px;
+  }
+
+  /* ---------- 表格 ---------- */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 9px 10px;
+    border-top: 1px solid var(--doc-border);
+  }
+  th {
+    border-top: 0;
+    color: var(--doc-muted);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  td strong { color: var(--doc-strong); }
+  .pill-ok {
+    display: inline-block;
+    font-size: 11px;
+    color: var(--ok);
+    background: rgba(78, 201, 176, 0.12);
+    border: 1px solid rgba(78, 201, 176, 0.3);
+    padding: 0 6px;
+    border-radius: 4px;
+  }
+  .pill-warn {
+    display: inline-block;
+    font-size: 11px;
+    color: var(--warn);
+    background: rgba(229, 181, 103, 0.12);
+    border: 1px solid rgba(229, 181, 103, 0.35);
+    padding: 0 6px;
+    border-radius: 4px;
+  }
+
+  /* ---------- 待确认问题列表 ---------- */
+  .q-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 10px;
+  }
+  .q-item {
+    background: var(--doc-surface);
+    border: 1px solid var(--doc-border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .q-title {
+    color: var(--doc-strong);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .q-rec {
+    color: var(--doc-muted);
+    font-size: 12.5px;
+  }
+  .q-rec b { color: var(--ok); }
+
+  /* 验收清单 */
+  .verify-list {
+    margin: 10px 0 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: var(--doc-text);
+  }
+  .verify-list li span { color: var(--doc-muted); }
+
+  /* 窄窗口外框演示 */
+  .narrow-frame-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .narrow-ruler {
+    width: 100%;
+    max-width: 980px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--doc-muted);
+    margin-bottom: 6px;
+    padding: 0 4px;
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== 共享矢量图标与图纸 ==================== -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- 图标集合（贴近 Studio 真实线框图标风格） -->
+    <symbol id="ic-file" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+      <path d="M4 2.2h5.2l2.8 2.8v8.8H4z"/>
+      <path d="M9.2 2.2V5H12"/>
+    </symbol>
+    <symbol id="ic-sch" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+      <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6"/>
+      <path d="M5 5.5h6v5H5zM2.2 7h2.8M11 7h2.8M2.2 9.5h2.8M11 9.5h2.8"/>
+    </symbol>
+    <symbol id="ic-split" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">
+      <rect x="2" y="2.5" width="12" height="11" rx="1.4"/>
+      <path d="M8 2.5v11"/>
+    </symbol>
+    <symbol id="ic-more" viewBox="0 0 16 16" fill="currentColor">
+      <circle cx="3.5" cy="8" r="1.15"/>
+      <circle cx="8" cy="8" r="1.15"/>
+      <circle cx="12.5" cy="8" r="1.15"/>
+    </symbol>
+    <symbol id="ic-home" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+      <path d="M2.5 7.4L8 2.8l5.5 4.6"/>
+      <path d="M4.2 6.8V13h7.6V6.8"/>
+    </symbol>
+    <symbol id="ic-globe" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25">
+      <circle cx="8" cy="8" r="5.6"/>
+      <path d="M2.6 8h10.8M8 2.4c1.6 1.5 2.4 3.4 2.4 5.6S9.6 12.1 8 13.6C6.4 12.1 5.6 10.2 5.6 8S6.4 3.9 8 2.4z"/>
+    </symbol>
+    <symbol id="ic-term" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+      <rect x="2" y="3" width="12" height="10" rx="1.5"/>
+      <path d="M4.6 6.2L6.8 8 4.6 9.8M8.2 10h3"/>
+    </symbol>
+    <symbol id="ic-monitor" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+      <rect x="2" y="2.6" width="12" height="8.2" rx="1.3"/>
+      <path d="M6 13.2h4M8 10.8v2.4"/>
+    </symbol>
+    <symbol id="ic-history" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+      <path d="M3.2 8a4.8 4.8 0 1 0 1.2-3.2"/>
+      <path d="M3 3.2v2.4h2.4M8 5.4V8l2 1.2"/>
+    </symbol>
+    <symbol id="ic-cursor" viewBox="0 0 20 20">
+      <path d="M3 2l12 9.2-5.2.8 2.4 5.2-2.2 1-2.4-5.2-4.6 3.5z" fill="#ffffff" stroke="#111111" stroke-width="1.4" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- 高保真原理图：power_audio.SchDoc -->
+    <symbol id="drawing-sch" viewBox="0 0 640 380">
+      <rect width="640" height="380" fill="#f6f3e8"/>
+      <!-- 图框与坐标格 -->
+      <rect x="12" y="12" width="616" height="356" fill="none" stroke="#c5bba3" stroke-width="1"/>
+      <rect x="18" y="18" width="604" height="344" fill="none" stroke="#b5aa90" stroke-width="1"/>
+      <g fill="#9e9278" font-size="9" font-family="ui-monospace, monospace">
+        <text x="90" y="16">1</text><text x="240" y="16">2</text><text x="390" y="16">3</text><text x="540" y="16">4</text>
+        <text x="13" y="95">A</text><text x="13" y="200">B</text><text x="13" y="305">C</text>
+      </g>
+      <!-- 细网格 -->
+      <g stroke="#ebe5d3" stroke-width="0.6">
+        <path d="M18 90H622M18 170H622M18 250H622M18 330H622M160 18V362M320 18V362M480 18V362"/>
+      </g>
+      <!-- 蓝色信号走线 -->
+      <g stroke="#1b4f9c" stroke-width="1.5" fill="none" stroke-linejoin="round">
+        <path d="M78 96H196M78 122H196M78 148H196M78 174H196"/>
+        <path d="M324 112H420V128H456M324 148H396V208H456"/>
+        <path d="M324 184H372V284H456M260 66V42H362V64"/>
+        <path d="M150 220V280H260V212"/>
+        <path d="M552 146H596M552 186H596"/>
+      </g>
+      <!-- 节点圆点 -->
+      <g fill="#1b4f9c">
+        <circle cx="150" cy="220" r="2.6"/><circle cx="362" cy="112" r="2.6"/><circle cx="396" cy="148" r="2.6"/>
+      </g>
+      <!-- 左侧接插件 J9 -->
+      <g stroke="#8c1d18" stroke-width="1.4" fill="#fff7cc">
+        <rect x="34" y="76" width="44" height="122"/>
+      </g>
+      <g font-size="9.5" fill="#7a1b16" font-family="ui-monospace, monospace">
+        <text x="36" y="70" font-weight="700">J9</text>
+        <text x="42" y="99">1</text><text x="42" y="125">2</text><text x="42" y="151">3</text><text x="42" y="177">4</text>
+      </g>
+      <!-- 主芯片 U9 CS4344 -->
+      <g stroke="#8c1d18" stroke-width="1.5" fill="#fff7cc">
+        <rect x="196" y="78" width="128" height="134"/>
+      </g>
+      <g stroke="#8c1d18" stroke-width="1.2">
+        <path d="M184 96H196M184 122H196M184 148H196M184 174H196"/>
+        <path d="M324 112H336M324 148H336M324 184H336"/>
+      </g>
+      <g font-size="10" fill="#7a1b16" font-family="ui-monospace, monospace">
+        <text x="198" y="71" font-weight="700" font-size="11">U9</text>
+        <text x="224" y="71" fill="#2d4c7a">CS4344-CZZ</text>
+        <text x="202" y="99">SDIN</text><text x="202" y="125">SCLK</text><text x="202" y="151">LRCK</text><text x="202" y="177">MCLK</text>
+        <text x="282" y="115">AOUTL</text><text x="282" y="151">AOUTR</text><text x="292" y="187">VQ</text>
+      </g>
+      <!-- 功放芯片 U5 PAM8404 -->
+      <g stroke="#8c1d18" stroke-width="1.5" fill="#fff7cc">
+        <rect x="456" y="114" width="96" height="114"/>
+      </g>
+      <g font-size="10" fill="#7a1b16" font-family="ui-monospace, monospace">
+        <text x="458" y="107" font-weight="700" font-size="11">U5</text>
+        <text x="480" y="107" fill="#2d4c7a">PAM8404</text>
+        <text x="462" y="132">INL</text><text x="462" y="210">INR</text>
+        <text x="514" y="150">OUTL+</text><text x="514" y="190">OUTR+</text>
+      </g>
+      <!-- 阻容无源元件 -->
+      <g stroke="#8c1d18" stroke-width="1.3" fill="none">
+        <!-- C24 耦合电容 -->
+        <path d="M362 112V132M354 132H370M354 138H370M362 138V154"/>
+        <!-- R18 -->
+        <rect x="128" y="268" width="24" height="10" fill="#fff7cc"/>
+        <!-- 电源符号 3V3 -->
+        <path d="M260 42V32M250 32H270"/>
+        <!-- GND -->
+        <path d="M362 154V166M352 166H372M355 170H369M359 174H365"/>
+        <path d="M260 280V296M250 296H270M253 300H267M257 304H263"/>
+      </g>
+      <g font-size="9.5" fill="#1b4f9c" font-family="ui-monospace, monospace">
+        <text x="98" y="92">I2S_SDIN</text><text x="98" y="118">I2S_SCLK</text>
+        <text x="98" y="144">I2S_LRCK</text><text x="98" y="170">I2S_MCLK</text>
+        <text x="247" y="28" fill="#a82424" font-weight="700">VDD_3V3</text>
+        <text x="376" y="139" fill="#555">C24 10uF</text>
+        <text x="126" y="263" fill="#555">R18 10k</text>
+        <text x="558" y="140">SPK_L+</text><text x="558" y="180">SPK_R+</text>
+      </g>
+      <!-- 标题栏右下角 -->
+      <rect x="442" y="318" width="176" height="40" fill="#f0ead6" stroke="#b5aa90" stroke-width="1"/>
+      <text x="450" y="334" font-size="9.5" fill="#5c5340" font-weight="600">power_audio.SchDoc · Sheet 2/4</text>
+      <text x="450" y="349" font-size="8.5" fill="#7c715a">AUDIO DAC &amp; AMP · Rev V2.0</text>
+      <!-- Studio 选中器件高亮框（对应 altium-preview.css #13c2c2） -->
+      <rect x="186" y="60" width="148" height="160" rx="3" fill="rgba(19, 194, 194, 0.12)" stroke="#13c2c2" stroke-width="2.2"/>
+      <rect x="186" y="42" width="104" height="17" rx="3" fill="#13c2c2"/>
+      <text x="192" y="54" font-size="10" fill="#062222" font-weight="700">已选中 · U9 CS4344</text>
+    </symbol>
+
+    <!-- 高保真 PCB：LCD.PcbDoc（还原 current-app-pcb.png 配色与密集走线感） -->
+    <symbol id="drawing-pcb" viewBox="0 0 640 380">
+      <rect width="640" height="380" fill="#15342b"/>
+      <!-- 板框边缘绿线 -->
+      <path d="M10 366H630" stroke="#62d883" stroke-width="2" opacity="0.8"/>
+      <!-- 铺铜区域 -->
+      <polygon points="16,246 218,246 238,266 392,266 410,284 410,356 16,356" fill="rgba(217, 83, 74, 0.28)" stroke="#c74b44" stroke-width="1.4"/>
+      <!-- 密集 TOP 层红色铜走线 -->
+      <g stroke="#d94e47" stroke-width="4.2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 32H150L198 80H352L432 160"/>
+        <path d="M18 48H142L190 96H344L418 170"/>
+        <path d="M18 64H134L182 112H336L404 180"/>
+        <path d="M18 80H126L174 128H328L392 192"/>
+        <path d="M354 20V82L452 180"/>
+        <path d="M372 20V74L468 170"/>
+        <path d="M390 20V66L486 162"/>
+        <path d="M18 220H124L168 264H306L354 312H620"/>
+        <path d="M18 236H116L160 280H298L346 328H620"/>
+        <path d="M498 258L556 316H624"/>
+        <path d="M518 242L574 298H624"/>
+        <!-- 右侧蛇形等长线 -->
+        <path d="M590 76C608 76 608 92 590 92C572 92 572 108 590 108C608 108 608 124 590 124" stroke-width="3.6"/>
+      </g>
+      <!-- 贴片焊盘群（左侧排阻/排容 + 底部功率电感焊盘） -->
+      <g fill="#de554e">
+        <rect x="64" y="102" width="22" height="10" rx="2"/><rect x="96" y="102" width="22" height="10" rx="2"/>
+        <rect x="64" y="124" width="22" height="10" rx="2"/><rect x="96" y="124" width="22" height="10" rx="2"/>
+        <rect x="64" y="146" width="22" height="10" rx="2"/><rect x="96" y="146" width="22" height="10" rx="2"/>
+        <rect x="64" y="168" width="22" height="10" rx="2"/><rect x="96" y="168" width="22" height="10" rx="2"/>
+        <rect x="64" y="190" width="22" height="10" rx="2"/><rect x="96" y="190" width="22" height="10" rx="2"/>
+        <rect x="206" y="280" width="38" height="46" rx="6"/>
+        <rect x="266" y="280" width="38" height="46" rx="6"/>
+        <rect x="136" y="294" width="28" height="32" rx="4"/>
+        <rect x="330" y="148" width="34" height="34" rx="6"/>
+      </g>
+      <!-- 45度旋转主控 BGA/QFN 阵列（高度还原截图右侧标志性主控） -->
+      <g transform="translate(505 182) rotate(45)">
+        <rect x="-58" y="-58" width="116" height="116" rx="6" fill="#d94e47" stroke="#f0756e" stroke-width="1.5"/>
+        <!-- 周边引脚焊盘 -->
+        <g fill="#e35c55">
+          <rect x="-48" y="-76" width="6" height="14" rx="1"/><rect x="-34" y="-76" width="6" height="14" rx="1"/>
+          <rect x="-20" y="-76" width="6" height="14" rx="1"/><rect x="-6" y="-76" width="6" height="14" rx="1"/>
+          <rect x="8" y="-76" width="6" height="14" rx="1"/><rect x="22" y="-76" width="6" height="14" rx="1"/>
+          <rect x="36" y="-76" width="6" height="14" rx="1"/>
+          <rect x="-48" y="62" width="6" height="14" rx="1"/><rect x="-34" y="62" width="6" height="14" rx="1"/>
+          <rect x="-20" y="62" width="6" height="14" rx="1"/><rect x="-6" y="62" width="6" height="14" rx="1"/>
+          <rect x="8" y="62" width="6" height="14" rx="1"/><rect x="22" y="62" width="6" height="14" rx="1"/>
+          <rect x="36" y="62" width="6" height="14" rx="1"/>
+          <rect x="-76" y="-48" width="14" height="6" rx="1"/><rect x="-76" y="-34" width="14" height="6" rx="1"/>
+          <rect x="-76" y="-20" width="14" height="6" rx="1"/><rect x="-76" y="-6" width="14" height="6" rx="1"/>
+          <rect x="-76" y="8" width="14" height="6" rx="1"/><rect x="-76" y="22" width="14" height="6" rx="1"/>
+          <rect x="-76" y="36" width="14" height="6" rx="1"/>
+        </g>
+        <!-- 中央散热地过孔矩阵 -->
+        <g fill="#15342b" stroke="#72e48e" stroke-width="2.4">
+          <circle cx="-32" cy="-32" r="5.2"/><circle cx="-11" cy="-32" r="5.2"/><circle cx="11" cy="-32" r="5.2"/><circle cx="32" cy="-32" r="5.2"/>
+          <circle cx="-32" cy="-11" r="5.2"/><circle cx="-11" cy="-11" r="5.2"/><circle cx="11" cy="-11" r="5.2"/><circle cx="32" cy="-11" r="5.2"/>
+          <circle cx="-32" cy="11" r="5.2"/><circle cx="-11" cy="11" r="5.2"/><circle cx="11" cy="11" r="5.2"/><circle cx="32" cy="11" r="5.2"/>
+          <circle cx="-32" cy="32" r="5.2"/><circle cx="-11" cy="32" r="5.2"/><circle cx="11" cy="32" r="5.2"/><circle cx="32" cy="32" r="5.2"/>
+        </g>
+      </g>
+      <!-- 散布绿环过孔 -->
+      <g fill="#15342b" stroke="#72e48e" stroke-width="2.5">
+        <circle cx="150" cy="32" r="6"/><circle cx="198" cy="80" r="6"/><circle cx="286" cy="112" r="6"/>
+        <circle cx="354" cy="82" r="6"/><circle cx="390" cy="66" r="6"/><circle cx="426" cy="96" r="6"/>
+        <circle cx="168" cy="264" r="6"/><circle cx="248" cy="240" r="6"/><circle cx="382" cy="286" r="6"/>
+        <circle cx="52" cy="118" r="5.5"/><circle cx="52" cy="140" r="5.5"/><circle cx="52" cy="162" r="5.5"/><circle cx="52" cy="184" r="5.5"/>
+      </g>
+      <!-- 选中元件青色高亮（对应 altium-preview.css #36cfc9） -->
+      <circle cx="505" cy="182" r="14" fill="rgba(54, 207, 201, 0.26)" stroke="#36cfc9" stroke-width="2.5"/>
+      <text x="524" y="166" font-size="12" font-family="ui-monospace, monospace" font-weight="700" fill="#87e8de" stroke="#0c1b18" stroke-width="3" paint-order="stroke">U12</text>
+    </symbol>
+
+    <!-- 简版原理图：MCU.schdoc -->
+    <symbol id="drawing-mcu" viewBox="0 0 640 380">
+      <rect width="640" height="380" fill="#f6f3e8"/>
+      <rect x="14" y="14" width="612" height="352" fill="none" stroke="#c5bba3" stroke-width="1"/>
+      <g stroke="#1b4f9c" stroke-width="1.4" fill="none">
+        <path d="M120 96H220M120 120H220M120 144H220M120 168H220M120 192H220M120 216H220M120 240H220"/>
+        <path d="M410 108H520M410 132H520M410 156H520M410 180H520M410 204H520M410 228H520"/>
+      </g>
+      <rect x="220" y="72" width="190" height="214" fill="#fff7cc" stroke="#8c1d18" stroke-width="1.6"/>
+      <g font-family="ui-monospace, monospace" fill="#7a1b16" font-size="10.5">
+        <text x="224" y="64" font-weight="700">U1 · STM32F407VET6</text>
+        <text x="228" y="100">PA0 / WKUP</text><text x="228" y="124">PA4 / I2S_WS</text><text x="228" y="148">PA5 / I2S_CK</text>
+        <text x="228" y="172">PA7 / I2S_SD</text><text x="228" y="196">PC7 / MCLK</text><text x="228" y="220">PB6 / I2C_SCL</text>
+        <text x="228" y="244">PB7 / I2C_SDA</text>
+        <text x="348" y="112">LCD_D0</text><text x="348" y="136">LCD_D1</text><text x="348" y="160">LCD_CS</text>
+        <text x="348" y="184">LCD_RS</text><text x="348" y="208">LCD_WR</text><text x="348" y="232">LCD_RST</text>
+      </g>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- ==================== 顶部固定导航 ==================== -->
+<nav class="top-nav">
+  <div class="top-nav-inner">
+    <div class="brand-tag">
+      <span class="brand-dot"></span>
+      <span>CCLink Studio · 工作台左右并排（编辑器组）设计图</span>
+    </div>
+    <div class="nav-links">
+      <a href="#s1">① 单组常态</a>
+      <a href="#s2">② 左右并排</a>
+      <a href="#s3">③ 拖动落点</a>
+      <a href="#s4">④ 菜单入口</a>
+      <a href="#s5">⑤ 生命周期与网页限制</a>
+      <a href="#s6">⑥ 窄窗口表现</a>
+      <a href="#s7">规则与快捷键</a>
+      <a href="#s8">待确认与验收</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <!-- ==================== 顶部总览 ==================== -->
+  <header class="hero">
+    <div class="hero-kicker">交互与视觉设计方案 · 对齐 VS Code Editor Groups + CCLink Studio 真实桌面结构</div>
+    <h1>工作台支持左右并排：同时看原理图与 PCB</h1>
+    <p class="hero-desc">
+      将中间工作台从「单一 Tab 栏 + 单一内容区」升级为 VS Code 风格的<b>编辑器组（Editor Groups）</b>：每组拥有独立的 Tab 栏、当前内容、缩放/板层记忆；通过向右拆分按钮、快捷键或拖拽 Tab 即可按需并排对照，空组自动关闭，平时不拆时几乎零干扰。
+    </p>
+    <div class="legend-bar">
+      <span class="legend-item"><span class="swatch-line"></span><span><b>蓝色顶线 + 亮白标题 + 蓝图标</b> = 焦点组的当前 Tab</span></span>
+      <span class="legend-item"><span class="swatch-dim"></span><span><b>灰线 + 柔白标题</b> = 非焦点组的当前 Tab（不抢视觉）</span></span>
+      <span class="legend-item"><span class="swatch-drop"></span><span><b>半透明蓝色落点</b> = 拖动 Tab / 文件时的松手目标区域</span></span>
+      <span class="legend-item"><span><b>拆分入口</b>：Tab 栏右侧 <kbd>⌘\</kbd>、拖拽至边缘、Tab 右键、文件树 <kbd>⌘+点击</kbd></span></span>
+    </div>
+  </header>
+
+  <!-- ==================== 画面 1：单组常态 ==================== -->
+  <section id="s1">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">01</span>
+        <h2>单组常态：零侵入融入现有界面，入口一眼可见</h2>
+      </div>
+    </div>
+    <p class="sec-sub">
+      未拆分时保持与当前 Studio 一致的布局和密度；仅在 Tab 栏末尾、原有 5 个新建按钮组（🌐 / 📄 / &gt;_ / 🖥 / ↺）左侧，新增 VS Code 同款 <b>向右拆分</b> 与 <b>组菜单（⋯）</b> 两个轻图标按钮。
+    </p>
+
+    <div class="studio-window">
+      <!-- 顶部项目栏 -->
+      <div class="studio-titlebar">
+        <span class="tb-btn">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5.5 3v10"/></svg>
+        </span>
+        <span class="tb-btn">Bot</span>
+        <span class="tb-btn"><svg><use href="#ic-home"/></svg></span>
+        <span class="tb-btn active">20260210_pcb_原理图</span>
+        <span class="tb-btn">+</span>
+        <span class="tb-btn">⌄</span>
+        <div class="tb-spacer"></div>
+        <span class="tb-btn" title="切换右侧 Agent 面板">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M10.5 3v10"/></svg>
+        </span>
+      </div>
+
+      <!-- 主工作区 -->
+      <div class="studio-body" style="height: 448px;">
+        <!-- 左侧文件树 -->
+        <aside class="studio-sidebar">
+          <div class="sb-header">
+            <span>文件</span>
+            <span class="sb-actions">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 3v2.5h-2.5"/></svg>
+              <svg><use href="#ic-file"/></svg>
+            </span>
+          </div>
+          <div class="sb-list">
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>LCD.PcbDoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>MCU.schdoc</div>
+            <div class="sb-item selected"><svg><use href="#ic-file"/></svg>power_audio.SchDoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>type-c_in_mipi_out.SchDoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>TYPEC_DP_TO_MIPI_V2-0.Prj...</div>
+          </div>
+          <div class="sb-footer">⚙ 项目设置</div>
+        </aside>
+
+        <!-- 中间工作台（单组） -->
+        <div class="workbench-groups">
+          <div class="editor-group focused">
+            <div class="eg-tabbar">
+              <div class="eg-tabs-shell">
+                <div class="eg-home-tab" title="项目首页"><svg><use href="#ic-home"/></svg></div>
+                <div class="eg-tab active">
+                  <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                  <span class="t-name">power_audio.SchDoc</span>
+                  <span class="t-x">×</span>
+                </div>
+                <div class="eg-tab">
+                  <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                  <span class="t-name">LCD.PcbDoc</span>
+                  <span class="t-x">×</span>
+                </div>
+                <div class="eg-tab">
+                  <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                  <span class="t-name">MCU.schdoc</span>
+                  <span class="t-x">×</span>
+                </div>
+              </div>
+              <!-- 新增：组操作 -->
+              <div class="eg-group-actions">
+                <span class="icon-btn spotlight" title="向右拆分 (⌘\)"><svg><use href="#ic-split"/></svg></span>
+                <span class="icon-btn" title="编辑器组更多操作"><svg><use href="#ic-more"/></svg></span>
+              </div>
+              <!-- 原有：Studio 新建按钮组 -->
+              <div class="studio-create-actions">
+                <span class="studio-create-btn" title="新建浏览器页"><svg><use href="#ic-globe"/></svg></span>
+                <span class="studio-create-btn" title="新建 Markdown 草稿"><svg><use href="#ic-file"/></svg></span>
+                <span class="studio-create-btn" title="新建 Terminal"><svg><use href="#ic-term"/></svg></span>
+                <span class="studio-create-btn" title="新建远程桌面"><svg><use href="#ic-monitor"/></svg></span>
+                <span class="studio-create-btn" title="最近关闭"><svg><use href="#ic-history"/></svg></span>
+              </div>
+            </div>
+
+            <!-- 悬停提示标注 -->
+            <div class="callout-tip top-arrow" style="top: 42px; right: 162px;">
+              新增入口：向右拆分 <kbd>⌘\</kbd> · 右侧 <code style="color:#9ad1ff">⋯</code> 为组菜单（合并/均分/最大化）
+            </div>
+
+            <!-- Studio 真实打开方式条 -->
+            <div class="presentation-bar">
+              <strong>电路</strong>
+              <span>打开方式</span>
+              <span class="studio-select">电路预览（只读） ▾</span>
+              <span class="p-hint">只读查看图纸 / 板层；不会修改原工程</span>
+            </div>
+
+            <!-- Studio 真实文件头栏 -->
+            <div class="file-toolbar">
+              <div style="min-width:0">
+                <div class="ft-title">power_audio.SchDoc · 原理图 · 只读</div>
+                <div class="ft-path">/Users/apple/Desktop/生产/20260210_pcb_原理图/power_audio.SchDoc</div>
+              </div>
+              <div class="ft-btns">
+                <span class="studio-btn">重新加载</span>
+                <span class="studio-btn">系统打开</span>
+              </div>
+            </div>
+
+            <!-- Studio 真实 Altium 控制栏 -->
+            <div class="altium-controls">
+              <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" checked disabled> 显示隐藏文字</label>
+              <span style="color:var(--text-secondary)">缩放灵敏度</span>
+              <span class="ctrl-slider"></span>
+              <span style="color:var(--text-secondary)">100%</span>
+              <span class="studio-btn sm">−</span>
+              <span class="ctrl-zoom-val">135%</span>
+              <span class="studio-btn sm">+</span>
+              <span class="studio-btn sm">适合窗口</span>
+              <span class="ctrl-counts">器件 42 · 连线 186 · 网络 64</span>
+            </div>
+
+            <!-- 图纸画布 -->
+            <div class="canvas-stage sch">
+              <svg class="drawing" preserveAspectRatio="xMidYMid meet"><use href="#drawing-sch"/></svg>
+            </div>
+            <div class="altium-footer">
+              <span>滚轮缩放 · 拖动平移 · 0 适合窗口 · 点元件选中，右键发送到会话 · 只读预览，不执行电气规则或制造检查</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部蓝色状态栏 -->
+      <div class="studio-statusbar">
+        <span>本地 · 20260210_pcb_原理图</span>
+        <span>尚未选择同步</span>
+        <div class="sb-r">
+          <span>2026/12/06 周日 · 00:55</span>
+          <span>CCLink Studio 开源版</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="logic-box">
+      <div><b>拆分入口固定位置：</b>「向右拆分」与「⋯ 组菜单」紧贴 Tab 滚动区右端、位于原有 5 个新建按钮组之前，和 VS Code 视觉肌肉记忆一致。</div>
+      <div><b>无感兼容现有习惯：</b>单组状态下不增加额外边栏、不改变现有快捷键，原有「新建浏览器/文档/终端/远程桌面/历史」位置与行为完全不变。</div>
+    </div>
+  </section>
+
+  <!-- ==================== 画面 2：拆分后左右并排（可交互体验） ==================== -->
+  <section id="s2">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">02</span>
+        <h2>左右并排：左看原理图，右看 PCB（焦点组清晰、互不干扰）</h2>
+      </div>
+      <span class="interactive-pill">● 可直接点选左右组、切 Tab、调缩放/PCB层、拖动中间分隔条体验</span>
+    </div>
+    <p class="sec-sub">
+      点击向右拆分（或 <kbd>⌘\</kbd>）后创建右侧编辑器组，再将 <code>LCD.PcbDoc</code> 放入右组。每组维护各自的 Tab 列表、打开方式、缩放比例与 PCB 板层；在分屏较窄时，Altium 顶部信息条自动进入紧凑态，把更多纵向空间留给图纸。
+    </p>
+
+    <div class="studio-window" id="interactive-split">
+      <!-- 顶部项目栏 -->
+      <div class="studio-titlebar">
+        <span class="tb-btn">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5.5 3v10"/></svg>
+        </span>
+        <span class="tb-btn">Bot</span>
+        <span class="tb-btn"><svg><use href="#ic-home"/></svg></span>
+        <span class="tb-btn active">20260210_pcb_原理图</span>
+        <span class="tb-btn">+</span>
+        <div class="tb-spacer"></div>
+        <span class="tb-btn" style="color:#b8d7f5" id="focus-status-label">当前焦点：右侧组 (⌘2)</span>
+      </div>
+
+      <div class="studio-body" style="height: 492px;">
+        <!-- 左侧文件树 -->
+        <aside class="studio-sidebar">
+          <div class="sb-header">
+            <span>文件</span>
+            <span class="sb-actions">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 3v2.5h-2.5"/></svg>
+              <svg><use href="#ic-file"/></svg>
+            </span>
+          </div>
+          <div class="sb-list">
+            <div class="sb-item selected"><svg><use href="#ic-file"/></svg>LCD.PcbDoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>MCU.schdoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>power_audio.SchDoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>type-c_in_mipi_out.SchDoc</div>
+            <div class="sb-item"><svg><use href="#ic-file"/></svg>TYPEC_DP_TO_MIPI_V2-0.Prj...</div>
+          </div>
+          <div class="sb-footer">⚙ 项目设置</div>
+        </aside>
+
+        <!-- 双编辑器组 -->
+        <div class="workbench-groups" id="split-container">
+          <!-- 左组（第 1 组） -->
+          <div class="editor-group unfocused" id="group-left" data-group="left" style="flex: 0 0 50%;">
+            <div class="eg-tabbar">
+              <div class="eg-tabs-shell">
+                <div class="eg-home-tab" title="项目首页（仅固定在最左组）"><svg><use href="#ic-home"/></svg></div>
+                <div class="eg-tab active" data-tab="sch">
+                  <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                  <span class="t-name">power_audio.SchDoc</span>
+                  <span class="t-x">×</span>
+                </div>
+                <div class="eg-tab" data-tab="mcu">
+                  <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                  <span class="t-name">MCU.schdoc</span>
+                  <span class="t-x">×</span>
+                </div>
+              </div>
+              <div class="eg-group-actions">
+                <span class="icon-btn" title="向右拆分 (⌘\)"><svg><use href="#ic-split"/></svg></span>
+                <span class="icon-btn" title="左组菜单"><svg><use href="#ic-more"/></svg></span>
+              </div>
+            </div>
+
+            <div class="presentation-bar">
+              <strong>电路</strong>
+              <span class="studio-select">电路预览（只读） ▾</span>
+              <span class="p-hint" style="margin-left:auto">只读预览</span>
+            </div>
+
+            <div class="file-toolbar compact">
+              <div class="ft-title" id="left-title">power_audio.SchDoc · 原理图</div>
+              <div class="ft-btns">
+                <span class="studio-btn sm">重载</span>
+                <span class="studio-btn sm">系统打开</span>
+              </div>
+            </div>
+
+            <div class="altium-controls compact">
+              <span class="studio-btn sm" data-zoom="left-out">−</span>
+              <span class="ctrl-zoom-val" id="left-zoom-val">135%</span>
+              <span class="studio-btn sm" data-zoom="left-in">+</span>
+              <span class="studio-btn sm" data-zoom="left-fit">适合</span>
+              <span class="studio-btn sm" title="灵敏度与隐藏文字">选项 ▾</span>
+              <span class="ctrl-counts">器件 42 · 网络 64</span>
+            </div>
+
+            <div class="canvas-stage sch" id="left-stage">
+              <span class="focus-badge is-unfocused" id="left-focus-badge">第 1 组 · 非焦点</span>
+              <svg class="drawing" id="left-svg" preserveAspectRatio="xMidYMid meet"><use href="#drawing-sch"/></svg>
+            </div>
+            <div class="altium-footer">
+              <span>滚轮缩放 · 拖动平移 · 0 适合窗口（仅对焦点组生效）</span>
+            </div>
+          </div>
+
+          <!-- 可拖动分隔条 -->
+          <div class="group-sash interactive hot show-pill" id="split-sash" title="拖动调整宽度；双击恢复 50% / 50%">
+            <span class="sash-pill" id="sash-pill">50% | 50% · 双击均分</span>
+          </div>
+
+          <!-- 右组（第 2 组 · 默认焦点） -->
+          <div class="editor-group focused" id="group-right" data-group="right" style="flex: 1 1 0;">
+            <div class="eg-tabbar">
+              <div class="eg-tabs-shell">
+                <div class="eg-tab active" data-tab="pcb">
+                  <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                  <span class="t-name">LCD.PcbDoc</span>
+                  <span class="t-x">×</span>
+                </div>
+                <div class="eg-tab" data-tab="sch-copy">
+                  <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                  <span class="t-name">power_audio.SchDoc</span>
+                  <span class="t-x">×</span>
+                </div>
+              </div>
+              <div class="eg-group-actions">
+                <span class="icon-btn" title="组菜单（合并所有组/均分/最大化）"><svg><use href="#ic-more"/></svg></span>
+              </div>
+              <!-- 原有新建按钮组仅出现在最右组末端，新建 Tab 进入当前焦点组 -->
+              <div class="studio-create-actions" title="新建标签页（在当前焦点组打开）">
+                <span class="studio-create-btn"><svg><use href="#ic-globe"/></svg></span>
+                <span class="studio-create-btn"><svg><use href="#ic-file"/></svg></span>
+                <span class="studio-create-btn"><svg><use href="#ic-term"/></svg></span>
+                <span class="studio-create-btn"><svg><use href="#ic-monitor"/></svg></span>
+                <span class="studio-create-btn"><svg><use href="#ic-history"/></svg></span>
+              </div>
+            </div>
+
+            <div class="presentation-bar">
+              <strong>电路</strong>
+              <span class="studio-select">电路预览（只读） ▾</span>
+              <span class="p-hint" style="margin-left:auto">只读预览</span>
+            </div>
+
+            <div class="file-toolbar compact">
+              <div class="ft-title" id="right-title">LCD.PcbDoc · PCB</div>
+              <div class="ft-btns">
+                <span class="studio-btn sm">重载</span>
+                <span class="studio-btn sm">系统打开</span>
+              </div>
+            </div>
+
+            <div class="altium-controls compact">
+              <span style="color:var(--text-secondary)">层</span>
+              <select class="ctrl-select" id="pcb-layer-select" aria-label="PCB 层">
+                <option value="TOP" selected>TOP</option>
+                <option value="BOTTOM">BOTTOM</option>
+                <option value="ALL">全部层</option>
+              </select>
+              <span class="studio-btn sm" data-zoom="right-out">−</span>
+              <span class="ctrl-zoom-val" id="right-zoom-val">156%</span>
+              <span class="studio-btn sm" data-zoom="right-in">+</span>
+              <span class="studio-btn sm" data-zoom="right-fit">适合</span>
+              <span class="ctrl-counts">元件 156 · 网络 133</span>
+            </div>
+
+            <div class="canvas-stage pcb" id="right-stage">
+              <span class="focus-badge is-focused" id="right-focus-badge">第 2 组 · 焦点组</span>
+              <svg class="drawing" id="right-svg" preserveAspectRatio="xMidYMid meet"><use href="#drawing-pcb"/></svg>
+            </div>
+            <div class="altium-footer">
+              <span>滚轮缩放 · 拖动平移 · 0 适合窗口 · 点元件选中</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="studio-statusbar">
+        <span>本地 · 20260210_pcb_原理图</span>
+        <span>布局：双组并排 (50/50)</span>
+        <div class="sb-r">
+          <span>⌘1 / ⌘2 切焦点组</span>
+          <span>CCLink Studio 开源版</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="logic-box">
+      <div><b>焦点组唯一高亮：</b>点击任一组的 Tab 栏或画布，该组立即成为焦点组（Tab 顶部亮蓝色线 + 亮白标题）；<kbd>⌘W</kbd>、图纸快捷键 <kbd>0</kbd>/<kbd>+</kbd>/<kbd>-</kbd>、左侧文件树普通点击、新建按钮均作用于焦点组。</div>
+      <div><b>同文件双开独立记忆：</b>允许同一份 <code>power_audio.SchDoc</code> 同时存在于左、右两组（独立 Tab 实例），各自记住缩放、平移与板层，互不串扰；关闭其中一份不影响另一份。</div>
+      <div><b>顶部栏位分配：</b><code>⌂ 项目首页</code> 仅固定在最左组；Studio 5 个新建按钮仅在最右组末端保留一份（避免左右重复占掉 300px），点击后在当前焦点组新建 Tab。</div>
+      <div><b>分屏紧凑化工具栏：</b>单组宽度较窄时，文件头自动收起长路径、低频控件（缩放灵敏度/隐藏文字）收进「选项 ▾」，保住约 45px 纵向画布高度。</div>
+    </div>
+  </section>
+
+  <!-- ==================== 画面 3：拖动 Tab 与文件树的落点预览 ==================== -->
+  <section id="s3">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">03</span>
+        <h2>拖动落点预览：拖 Tab 拆分、跨组搬运，或直接从文件树拖入</h2>
+      </div>
+    </div>
+    <p class="sec-sub">
+      完整延续 VS Code 的所见即所得拖拽反馈：拖向内容区边缘预览新分组，拖向另一组 Tab 栏显示精确插入线，按住 <kbd>⌥</kbd> 从「移动」切换为「复制」。
+    </p>
+
+    <div class="grid-2">
+      <!-- 3A: 单组拖到右边缘新开右组 -->
+      <div>
+        <div class="studio-window">
+          <div class="workbench-groups" style="height: 296px;">
+            <div class="editor-group focused">
+              <div class="eg-tabbar">
+                <div class="eg-tabs-shell">
+                  <div class="eg-home-tab"><svg><use href="#ic-home"/></svg></div>
+                  <div class="eg-tab active">
+                    <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                    <span class="t-name">power_audio.SchDoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                  <div class="eg-tab ghost">
+                    <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                    <span class="t-name">LCD.PcbDoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                  <div class="eg-tab">
+                    <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                    <span class="t-name">MCU.schdoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                </div>
+                <div class="eg-group-actions">
+                  <span class="icon-btn"><svg><use href="#ic-split"/></svg></span>
+                  <span class="icon-btn"><svg><use href="#ic-more"/></svg></span>
+                </div>
+              </div>
+              <div class="canvas-stage sch">
+                <svg class="drawing" preserveAspectRatio="xMidYMid meet"><use href="#drawing-sch"/></svg>
+                <!-- 中心区域虚线示意 -->
+                <div class="drop-zone-guide" style="left: 16%; right: 50%; top: 10px; bottom: 10px;">
+                  <span>拖至中部 = 留在本组</span>
+                </div>
+                <!-- 右半边 VS Code 蓝色落点 -->
+                <div class="drop-overlay" style="left: 50%; right: 0; top: 0; bottom: 0;">
+                  <div class="drop-overlay-label">松手：在右侧新开一组并移入</div>
+                </div>
+                <!-- 拖拽浮标 -->
+                <div class="drag-ghost" style="left: 63%; top: 62%;">
+                  <svg width="13" height="13" style="color:var(--text-accent-bright)"><use href="#ic-sch"/></svg>
+                  <span>LCD.PcbDoc</span>
+                </div>
+                <svg class="drag-cursor" style="left: 72%; top: 72%;"><use href="#ic-cursor"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="sub-caption"><b>3A · 拖 Tab 到内容区右边缘（右 30% 触发区）：</b>整个右半区出现半透明蓝色预览，松手即<b>移动</b>到新右组；按住 <kbd>⌥</kbd> 拖动则改为<b>复制</b>（浮标旁显示 <code>+</code>）。</p>
+      </div>
+
+      <!-- 3B: 双组间拖到另一组 Tab 栏 / 内容中心 -->
+      <div>
+        <div class="studio-window">
+          <div class="workbench-groups" style="height: 296px;">
+            <div class="editor-group unfocused">
+              <div class="eg-tabbar">
+                <div class="eg-tabs-shell">
+                  <div class="eg-home-tab"><svg><use href="#ic-home"/></svg></div>
+                  <div class="eg-tab active">
+                    <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                    <span class="t-name">power_audio.SchDoc</span>
+                  </div>
+                  <div class="eg-tab ghost">
+                    <span class="t-ic"><svg><use href="#ic-file"/></svg></span>
+                    <span class="t-name">MCU.schdoc</span>
+                  </div>
+                </div>
+              </div>
+              <div class="canvas-stage sch">
+                <svg class="drawing" preserveAspectRatio="xMidYMid meet"><use href="#drawing-sch"/></svg>
+              </div>
+            </div>
+            <div class="group-sash"></div>
+            <div class="editor-group focused">
+              <div class="eg-tabbar">
+                <div class="eg-tabs-shell">
+                  <div class="eg-tab active">
+                    <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                    <span class="t-name">LCD.PcbDoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                  <div class="eg-tab insert-before" style="background: rgba(0, 122, 204, 0.12); width: 78px; border-right: 0;"></div>
+                </div>
+              </div>
+              <div class="canvas-stage pcb">
+                <svg class="drawing" preserveAspectRatio="xMidYMid meet"><use href="#drawing-pcb"/></svg>
+                <div class="drop-overlay" style="inset: 0; background: rgba(0, 122, 204, 0.14); border-style: dashed;">
+                  <div class="drop-overlay-label">拖到 Tab 栏按蓝线插入 · 拖到画布直接追加到本组</div>
+                </div>
+              </div>
+              <div class="drag-ghost" style="left: 34%; top: 24px;">
+                <svg width="13" height="13" style="color:var(--text-accent-bright)"><use href="#ic-file"/></svg>
+                <span>MCU.schdoc</span>
+              </div>
+              <svg class="drag-cursor" style="left: 47%; top: 44px;"><use href="#ic-cursor"/></svg>
+            </div>
+          </div>
+        </div>
+        <p class="sub-caption"><b>3B · 跨组拖动到另一组：</b>拖到目标组 <b>Tab 栏</b> 出现亮蓝色插入竖线，精确决定排序；拖到目标组<b>画布</b>则高亮整组，松手移至末尾并激活。按 <kbd>Esc</kbd> 随时取消。</p>
+      </div>
+    </div>
+
+    <!-- 3C: 从文件树直接拖入右侧 -->
+    <div style="margin-top: 18px;">
+      <div class="studio-window">
+        <div class="studio-body" style="height: 210px;">
+          <aside class="studio-sidebar">
+            <div class="sb-header"><span>文件</span></div>
+            <div class="sb-list">
+              <div class="sb-item dragging-file selected"><svg><use href="#ic-file"/></svg>LCD.PcbDoc</div>
+              <div class="sb-item"><svg><use href="#ic-file"/></svg>MCU.schdoc</div>
+              <div class="sb-item"><svg><use href="#ic-file"/></svg>power_audio.SchDoc</div>
+              <div class="sb-item"><svg><use href="#ic-file"/></svg>type-c_in_mipi_out.SchDoc</div>
+            </div>
+          </aside>
+          <div class="workbench-groups">
+            <div class="editor-group focused">
+              <div class="eg-tabbar">
+                <div class="eg-tabs-shell">
+                  <div class="eg-home-tab"><svg><use href="#ic-home"/></svg></div>
+                  <div class="eg-tab active">
+                    <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                    <span class="t-name">power_audio.SchDoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                </div>
+              </div>
+              <div class="canvas-stage sch">
+                <svg class="drawing" preserveAspectRatio="xMidYMid meet"><use href="#drawing-sch"/></svg>
+                <div class="drop-overlay" style="left: 50%; right: 0; top: 0; bottom: 0;">
+                  <div class="drop-overlay-label">从文件树拖到右侧 → 自动建右组并打开 LCD.PcbDoc</div>
+                </div>
+                <div class="drag-ghost" style="left: 55%; top: 58%;">
+                  <svg width="13" height="13" style="color:var(--text-accent-bright)"><use href="#ic-file"/></svg>
+                  <span>LCD.PcbDoc</span>
+                </div>
+                <svg class="drag-cursor" style="left: 64%; top: 69%;"><use href="#ic-cursor"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="sub-caption"><b>3C · 硬件工程师最高频路径：</b>已经打开 <code>power_audio.SchDoc</code> 后，直接把左侧文件树里的 <code>LCD.PcbDoc</code> 拖到右半区（或 <kbd>⌘+点击</kbd> / 右键「在右侧组打开」），一步到位变成左原理图 + 右 PCB，省去「先拆再切」两步操作。</p>
+    </div>
+
+    <div class="logic-box">
+      <div><b>与浏览器拖出新窗口不冲突：</b>浏览器 Tab 拖到窗口外沿用现有「独立新窗口」行为；拖在主窗口工作台内部则走编辑器组落点，优先响应组内/跨组摆放。</div>
+      <div><b>对话拖入同样感知目标组：</b>从右侧 Agent 面板把会话拖入工作台时，落在哪一组就在哪一组打开，不再一律挤进左组。</div>
+    </div>
+  </section>
+
+  <!-- ==================== 画面 4：Tab 右键菜单、组菜单与文件树入口 ==================== -->
+  <section id="s4">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">04</span>
+        <h2>菜单入口：无缝融入统一上下文操作系统</h2>
+      </div>
+    </div>
+    <p class="sec-sub">
+      不另造第二套右键菜单：所有 Tab 与文件树新增项均注册到 Studio 现有 <code>context-actions</code> 菜单贡献体系，组级操作收纳在每组 Tab 栏右端 <code>⋯</code>。
+    </p>
+
+    <div class="grid-3">
+      <!-- Tab 右键菜单 -->
+      <div class="spec-card">
+        <h3>Tab 右键菜单（复用现有项 + 新增并排组）</h3>
+        <p style="font-size:12px;color:var(--doc-muted);margin:0 0 12px">对齐 <code>tab-context-actions.ts</code> 现有分组，仅在合理位置插入拆分/跨组移动。</p>
+        <div class="ctx-menu">
+          <div class="ctx-item"><span class="mi-ic">✎</span><span class="mi-label">重命名文件</span></div>
+          <div class="ctx-item"><span class="mi-ic">⚑</span><span class="mi-label">固定标签</span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item is-hl">
+            <span class="mi-ic"><svg width="13" height="13"><use href="#ic-split"/></svg></span>
+            <span class="mi-label">向右拆分</span>
+            <span class="badge-new">新</span>
+            <span class="mi-key">⌘\</span>
+          </div>
+          <div class="ctx-item is-new">
+            <span class="mi-ic">→</span>
+            <span class="mi-label">移到右侧组</span>
+            <span class="badge-new">新</span>
+            <span class="mi-key">⌃⌘→</span>
+          </div>
+          <div class="ctx-item is-dis">
+            <span class="mi-ic">←</span>
+            <span class="mi-label">移到左侧组</span>
+            <span class="mi-key">⌃⌘←</span>
+          </div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="mi-ic">⧉</span><span class="mi-label">复制标签</span></div>
+          <div class="ctx-item"><span class="mi-ic">📋</span><span class="mi-label">复制绝对路径</span></div>
+          <div class="ctx-item"><span class="mi-ic">↳</span><span class="mi-label">复制相对路径</span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="mi-ic">✕</span><span class="mi-label">关闭</span><span class="mi-key">⌘W</span></div>
+          <div class="ctx-item"><span class="mi-ic">✕</span><span class="mi-label">关闭其他（本组）</span></div>
+          <div class="ctx-item"><span class="mi-ic">→</span><span class="mi-label">关闭右侧（本组）</span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="mi-ic">↺</span><span class="mi-label">重新打开关闭的标签</span></div>
+        </div>
+        <p class="sub-caption"><b>作用域清晰：</b>「关闭其他 / 关闭右侧」仅作用于<b>当前所在组</b>，不会误关另一组的对照图纸；已在最左组时「移到左侧组」置灰。</p>
+      </div>
+
+      <!-- 组的 ⋯ 菜单 -->
+      <div class="spec-card">
+        <h3>编辑器组 ⋯ 菜单（每组 Tab 栏右端）</h3>
+        <p style="font-size:12px;color:var(--doc-muted);margin:0 0 12px">管理组级布局与批量收尾，所有命令同时进命令面板。</p>
+        <div class="ctx-menu">
+          <div class="ctx-item">
+            <span class="mi-ic"><svg width="13" height="13"><use href="#ic-split"/></svg></span>
+            <span class="mi-label">向右拆分当前标签</span>
+            <span class="mi-key">⌘\</span>
+          </div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item is-hl">
+            <span class="mi-ic">◧</span>
+            <span class="mi-label">均分各组宽度</span>
+          </div>
+          <div class="ctx-item">
+            <span class="mi-ic">⤢</span>
+            <span class="mi-label">最大化本组（再点还原）</span>
+          </div>
+          <div class="ctx-item">
+            <span class="mi-ic">⇄</span>
+            <span class="mi-label">合并所有组</span>
+            <span class="mi-key">⌘K ⌘\</span>
+          </div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item">
+            <span class="mi-ic">✕</span>
+            <span class="mi-label">关闭本组全部标签</span>
+            <span class="mi-key">⌘K W</span>
+          </div>
+        </div>
+        <p class="sub-caption"><b>合并去重：</b>「合并所有组」将右组 Tab 按顺序归并到左组末尾，同一文件的重复副本自动去重保留焦点组那份；「最大化本组」临时把本组拉到 85%~100% 宽度看大图，再点还原原比例。</p>
+      </div>
+
+      <!-- 文件树右键菜单 -->
+      <div class="spec-card">
+        <h3>左侧文件树右键菜单（补充项）</h3>
+        <p style="font-size:12px;color:var(--doc-muted);margin:0 0 12px">对照看图时最自然的一键并排入口（对应 VS Code Open to the Side）。</p>
+        <div class="ctx-menu">
+          <div class="ctx-item"><span class="mi-ic">↵</span><span class="mi-label">打开</span></div>
+          <div class="ctx-item is-hl">
+            <span class="mi-ic"><svg width="13" height="13"><use href="#ic-split"/></svg></span>
+            <span class="mi-label">在右侧组打开</span>
+            <span class="badge-new">新</span>
+            <span class="mi-key">⌘+点击</span>
+          </div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="mi-ic">✎</span><span class="mi-label">重命名</span></div>
+          <div class="ctx-item"><span class="mi-ic">📋</span><span class="mi-label">复制路径</span></div>
+          <div class="ctx-item"><span class="mi-ic">↗</span><span class="mi-label">在访达中显示</span></div>
+        </div>
+        <p class="sub-caption"><b>智能建组：</b>单组时点「在右侧组打开」会自动创建右组并打开该文件；双组时直接在右组打开并激活，不覆盖左组正在看的原理图。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 画面 5：组的出现与消失 + 原生视图约束 ==================== -->
+  <section id="s5">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">05</span>
+        <h2>组的生命周期（自动出现与消失）与浏览器原生视图约束</h2>
+      </div>
+    </div>
+    <p class="sec-sub">
+      用户永远不需要手动「新建空白组」或「删除空组」——组随 Tab 而生，随最后一个 Tab 离开而自动退场；同时正面处理 Electron 浏览器原生视图（<code>WebContentsView</code>）同时只能展示一个的平台限制。
+    </p>
+
+    <!-- 5A: 生命周期 4 步 -->
+    <div class="grid-4">
+      <div class="life-card">
+        <div class="life-stage">
+          <div class="mini-wb">
+            <div class="mini-grp">
+              <div class="mini-tabs"><i class="act-focus"></i><i></i><i></i></div>
+              <div class="mini-canvas sch">power_audio.SchDoc</div>
+            </div>
+          </div>
+        </div>
+        <div class="life-cap">
+          <strong>① 单组常态</strong>
+          默认只有第 1 组，占满整个工作台。
+        </div>
+      </div>
+
+      <div class="life-card">
+        <div class="life-stage">
+          <div class="mini-wb">
+            <div class="mini-grp">
+              <div class="mini-tabs"><i class="act-blur"></i><i></i></div>
+              <div class="mini-canvas sch">原理图</div>
+            </div>
+            <div class="mini-grp">
+              <div class="mini-tabs"><i class="act-focus"></i></div>
+              <div class="mini-canvas pcb">PCB</div>
+            </div>
+          </div>
+        </div>
+        <div class="life-cap">
+          <strong>② 按需生出第 2 组</strong>
+          点拆分 / <kbd>⌘\</kbd> / 拖至右缘 / 文件树 <kbd>⌘+点击</kbd>，右组立即出现并获焦点。
+        </div>
+      </div>
+
+      <div class="life-card">
+        <div class="life-stage">
+          <div class="mini-wb">
+            <div class="mini-grp">
+              <div class="mini-tabs"><i class="act-blur"></i><i></i></div>
+              <div class="mini-canvas sch">原理图</div>
+            </div>
+            <div class="mini-grp">
+              <div class="mini-tabs"><i class="closing"></i></div>
+              <div class="mini-canvas vanish">最后一个 Tab 关闭/拖走</div>
+            </div>
+          </div>
+        </div>
+        <div class="life-cap">
+          <strong>③ 任意组变空触发回收</strong>
+          关掉右组最后一个 Tab（或把它拖回左组）；若左组变空（除首页外），右组自动左移补位。
+        </div>
+      </div>
+
+      <div class="life-card">
+        <div class="life-stage">
+          <div class="mini-wb">
+            <div class="mini-grp">
+              <div class="mini-tabs"><i class="act-focus"></i><i></i></div>
+              <div class="mini-canvas sch">power_audio.SchDoc</div>
+            </div>
+          </div>
+        </div>
+        <div class="life-cap">
+          <strong>④ 自动回归单组</strong>
+          不留死灰空壳；剩余组自动撑满 100% 宽度，焦点无缝回到当前 Tab。
+        </div>
+      </div>
+    </div>
+
+    <!-- 5B: 浏览器原生视图双开降级表现 -->
+    <div style="margin-top: 22px;">
+      <div class="studio-window">
+        <div class="workbench-groups" style="height: 274px;">
+          <!-- 左组：浏览器（非焦点 -> 静态快照 + 轻遮罩） -->
+          <div class="editor-group unfocused">
+            <div class="eg-tabbar">
+              <div class="eg-tabs-shell">
+                <div class="eg-home-tab"><svg><use href="#ic-home"/></svg></div>
+                <div class="eg-tab active">
+                  <span class="t-ic"><svg><use href="#ic-globe"/></svg></span>
+                  <span class="t-name">CS4344 Datasheet</span>
+                  <span class="t-x">×</span>
+                </div>
+                <div class="eg-tab">
+                  <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                  <span class="t-name">power_audio.SchDoc</span>
+                  <span class="t-x">×</span>
+                </div>
+              </div>
+              <div class="eg-group-actions">
+                <span class="icon-btn"><svg><use href="#ic-more"/></svg></span>
+              </div>
+            </div>
+            <div class="browser-bar">
+              <span>←</span><span>→</span><span>↻</span>
+              <span class="browser-url">https://statics.cirrus.com/pubs/proDatasheet/CS4344_F3.pdf</span>
+            </div>
+            <div class="canvas-stage">
+              <div class="web-mock frozen">
+                <div style="font-weight:700;font-size:14px;color:#11325a">CS4344 / CS4345 / CS4348</div>
+                <div style="font-size:11px;color:#5a6b80;margin-bottom:8px">24-Bit, 192 kHz Stereo D/A Converter · Pin Descriptions</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11px">
+                  <div style="background:#e9eef5;padding:6px;border-radius:4px"><b>Pin 1 SDIN</b> · Serial Audio Data In</div>
+                  <div style="background:#e9eef5;padding:6px;border-radius:4px"><b>Pin 2 SCLK</b> · Serial Clock</div>
+                  <div style="background:#e9eef5;padding:6px;border-radius:4px"><b>Pin 3 LRCK</b> · Left/Right Clock</div>
+                  <div style="background:#e9eef5;padding:6px;border-radius:4px"><b>Pin 4 MCLK</b> · Master Clock</div>
+                </div>
+              </div>
+              <div class="native-freeze-mask">
+                <div class="native-freeze-card">
+                  <strong>静态快照 · 等待焦点</strong>
+                  <p>当前右侧组正在显示实时网页视图；为保证性能，同一时刻仅焦点组运行原生浏览器视图。</p>
+                  <span class="cta">点击切换到此处实时交互</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="group-sash"></div>
+
+          <!-- 右组：浏览器（焦点 -> 实时 WebContentsView） -->
+          <div class="editor-group focused">
+            <div class="eg-tabbar">
+              <div class="eg-tabs-shell">
+                <div class="eg-tab active">
+                  <span class="t-ic"><svg><use href="#ic-globe"/></svg></span>
+                  <span class="t-name">嘉立创 SMT 物料库</span>
+                  <span class="t-x">×</span>
+                </div>
+              </div>
+              <div class="eg-group-actions">
+                <span class="icon-btn"><svg><use href="#ic-more"/></svg></span>
+              </div>
+            </div>
+            <div class="browser-bar">
+              <span>←</span><span>→</span><span>↻</span>
+              <span class="browser-url">https://szlcsc.com/search?k=CS4344-CZZ</span>
+            </div>
+            <div class="canvas-stage">
+              <div class="web-mock">
+                <span class="focus-badge is-focused" style="top:8px;right:10px">实时原生网页视图（焦点组）</span>
+                <div style="font-weight:700;font-size:14px;color:#0e5ca8;margin-bottom:6px">立创商城 · CS4344-CZZ 搜索结果</div>
+                <div style="border:1px solid #d5dee8;border-radius:6px;padding:8px 10px;background:#fff;margin-bottom:8px">
+                  <b>CS4344-CZZ</b> · Cirrus Logic · TSSOP-10 · 库存 12,480 片 · ¥4.82
+                </div>
+                <div style="border:1px solid #d5dee8;border-radius:6px;padding:8px 10px;background:#fff">
+                  <b>PAM8404</b> · Diodes · QFN-20 · 库存 8,920 片 · ¥2.15
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="logic-box">
+        <div><b>一边网页 + 一边图纸（最常见）：</b>例如左看 <code>Datasheet 网页</code>、右看 <code>power_audio.SchDoc</code>，因为图纸是 React DOM 而网页是唯一原生视图，<b>两侧同时完全实时可用</b>，无任何限制。</div>
+        <div><b>两边都是网页时的降级态：</b>Electron 原生 <code>WebContentsView</code> 同时只挂载一个；焦点组跑实时网页，非焦点组复用现有 <code>capturePage</code> 机制保留清晰快照，点一下立即切换，绝不黑屏或刷新丢登录态。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 画面 6：窄窗口时的表现 ==================== -->
+  <section id="s6">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">06</span>
+        <h2>窄窗口表现：守住可用下限，不自动强合并、不丢 Tab</h2>
+      </div>
+    </div>
+    <p class="sec-sub">
+      当用户在 13 寸笔记本上同时展开左侧文件树 + 右侧 Agent 面板，或把窗口拖窄时，工作台可用宽度可能降到 <code>600px~720px</code>。下面是明确的分级退让策略。
+    </p>
+
+    <div class="narrow-frame-wrap">
+      <div class="narrow-ruler">
+        <span>← 窗口总宽 ≈ 1040px（文件树 170px + 工作台双组 630px + Agent 面板 240px） →</span>
+        <span>单组最小宽度保护：<b>280px</b></span>
+      </div>
+
+      <div class="studio-window" style="width: 100%; max-width: 980px;">
+        <div class="studio-titlebar">
+          <span class="tb-btn">Bot</span>
+          <span class="tb-btn active">20260210_pcb_原理图</span>
+          <div class="tb-spacer"></div>
+          <span class="tb-btn" style="color:var(--warn)">工作区较窄 · 可点 ⤢ 最大化本组或收起侧栏</span>
+        </div>
+
+        <div class="studio-body" style="height: 356px;">
+          <!-- 窄侧栏 -->
+          <aside class="studio-sidebar" style="width: 164px;">
+            <div class="sb-header"><span>文件</span></div>
+            <div class="sb-list">
+              <div class="sb-item selected"><svg><use href="#ic-file"/></svg>LCD.PcbDoc</div>
+              <div class="sb-item"><svg><use href="#ic-file"/></svg>MCU.schdoc</div>
+              <div class="sb-item"><svg><use href="#ic-file"/></svg>power_audio...</div>
+            </div>
+          </aside>
+
+          <!-- 双组窄态（约 315px + 315px） -->
+          <div class="workbench-groups">
+            <!-- 左窄组 -->
+            <div class="editor-group unfocused">
+              <div class="eg-tabbar">
+                <div class="eg-tabs-shell">
+                  <div class="eg-home-tab" style="width:30px"><svg><use href="#ic-home"/></svg></div>
+                  <div class="eg-tab active" style="max-width:128px;padding:0 7px">
+                    <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                    <span class="t-name">power_audio.SchDoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                  <div class="eg-tab" style="max-width:74px;padding:0 6px">
+                    <span class="t-name">MCU.sch...</span>
+                  </div>
+                </div>
+                <!-- Studio 既有左右滚动箭头自动出现 -->
+                <div class="eg-tab-scroll" title="横向滚动标签">
+                  <span class="dis">‹</span>
+                  <span>›</span>
+                </div>
+                <div class="eg-group-actions" style="padding:0 3px">
+                  <span class="icon-btn" style="width:22px"><svg><use href="#ic-more"/></svg></span>
+                </div>
+              </div>
+
+              <div class="file-toolbar compact">
+                <div class="ft-title" style="font-size:11.5px">power_audio.SchDoc</div>
+                <div class="ft-btns">
+                  <span class="studio-btn sm" title="最大化本组看大图">⤢</span>
+                </div>
+              </div>
+
+              <div class="altium-controls compact">
+                <span class="studio-btn sm">−</span>
+                <span class="ctrl-zoom-val" style="min-width:30px">120%</span>
+                <span class="studio-btn sm">+</span>
+                <span class="studio-btn sm">适合</span>
+                <span class="studio-btn sm" style="margin-left:auto">⋯</span>
+              </div>
+
+              <div class="canvas-stage sch">
+                <svg class="drawing" preserveAspectRatio="xMidYMid slice"><use href="#drawing-sch"/></svg>
+              </div>
+            </div>
+
+            <div class="group-sash"></div>
+
+            <!-- 右窄组 -->
+            <div class="editor-group focused">
+              <div class="eg-tabbar">
+                <div class="eg-tabs-shell">
+                  <div class="eg-tab active" style="max-width:126px;padding:0 7px">
+                    <span class="t-ic"><svg><use href="#ic-sch"/></svg></span>
+                    <span class="t-name">LCD.PcbDoc</span>
+                    <span class="t-x">×</span>
+                  </div>
+                </div>
+                <div class="eg-group-actions" style="padding:0 3px">
+                  <span class="icon-btn" style="width:22px" title="新建标签页">+</span>
+                  <span class="icon-btn" style="width:22px"><svg><use href="#ic-more"/></svg></span>
+                </div>
+              </div>
+
+              <div class="file-toolbar compact">
+                <div class="ft-title" style="font-size:11.5px">LCD.PcbDoc · TOP</div>
+                <div class="ft-btns">
+                  <span class="studio-btn sm" title="最大化本组看大图">⤢</span>
+                </div>
+              </div>
+
+              <div class="altium-controls compact">
+                <select class="ctrl-select" style="max-width:68px"><option>TOP</option></select>
+                <span class="studio-btn sm">−</span>
+                <span class="ctrl-zoom-val" style="min-width:30px">156%</span>
+                <span class="studio-btn sm">+</span>
+                <span class="studio-btn sm" style="margin-left:auto">⋯</span>
+              </div>
+
+              <div class="canvas-stage pcb">
+                <svg class="drawing" preserveAspectRatio="xMidYMid slice"><use href="#drawing-pcb"/></svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧 Agent 面板同时展开时的挤压状态 -->
+          <aside class="studio-agent">
+            <div class="agent-head">
+              <span>Agent 会话</span>
+              <span style="color:var(--text-secondary);font-size:11px">收起 ›</span>
+            </div>
+            <div class="agent-body">
+              <div class="agent-bubble">
+                已对照 U9 (CS4344) 原理图与 PCB TOP 层：建议检查 MCLK 走线远离功放输出。
+              </div>
+              <div style="font-size:11px;color:var(--text-secondary)">提示：打开 Agent 时若图纸过窄，可点工具栏 ⤢ 临时最大化单组，或收起左侧文件树。</div>
+            </div>
+            <div class="agent-input">向 Agent 提问…</div>
+          </aside>
+        </div>
+
+        <div class="studio-statusbar">
+          <span>本地 · 20260210_pcb_原理图</span>
+          <span>双组紧凑模式</span>
+          <div class="sb-r"><span>CCLink Studio</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="logic-box">
+      <div><b>第 1 级退让（单组 &lt; 460px）：</b>Tab 栏启用 Studio 现有 <code>‹ ›</code> 滚动按钮；Altium 隐藏长路径与统计数，只留层选择、缩放、适合窗口和「⋯」更多。</div>
+      <div><b>第 2 级退让（单组 &lt; 340px）：</b>最右组末端的 5 个新建图标收拢为一个 <code>+</code> 下拉按钮，把 130px 宽度还给当前 Tab 标题；允许点击 <code>⤢</code> 临时最大化本组。</div>
+      <div><b>硬底线（总工作台 &lt; 560px）：</b>两组按 <code>min-width: 280px</code> 等比压缩或锁定最小宽，<b>绝不偷偷自动合并组、绝不关闭用户 Tab</b>；一旦窗口拉宽或收起 Agent/文件树，立即恢复原比例。</div>
+    </div>
+  </section>
+
+  <!-- ==================== 产品逻辑总表与快捷键 ==================== -->
+  <section id="s7">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">07</span>
+        <h2>核心产品逻辑与快捷键速查</h2>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="spec-card">
+        <h3>完整交互规则（与 VS Code 对齐 + Studio 适配）</h3>
+        <table>
+          <thead>
+            <tr><th style="width:28%">场景</th><th>预期行为</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>焦点组切换</strong></td><td>点击任一组的 Tab 栏、工具栏或图纸画布，即切换焦点到该组；<kbd>⌘1</kbd> / <kbd>⌘2</kbd> 键盘直达。</td></tr>
+            <tr><td><strong>文件树打开</strong></td><td>单击打开到<b>焦点组</b>（该文件已在焦点组则直接激活）；<kbd>⌘+点击</kbd> / 右键「在右侧组打开」固定开在右组。</td></tr>
+            <tr><td><strong>同文件双开</strong></td><td>支持同一原理图/PCB 同时在左右两组打开；缩放、平移、板层按 <code>tabId</code> 独立记忆（现有 <code>altium-view-memory</code> 已按 <code>tabId</code> 隔离）。</td></tr>
+            <tr><td><strong>分隔条拖拽</strong></td><td>拖动即时调宽（最小 280px），松手保存比例；<b>双击分隔条</b>立即回 50% / 50% 均分。</td></tr>
+            <tr><td><strong>项目切换与重启</strong></td><td>组结构、每组 Tab 顺序、当前激活 Tab、宽度比例归属各工作区独立持久化；切换项目或重启 App 原样恢复。</td></tr>
+            <tr><td><strong>工作台折叠态</strong></td><td>「个人空间」仅剩首页 Tab 折叠 Tab 栏的现有逻辑不变；一旦有第 2 个 Tab 或拆分，正常展开。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="spec-card">
+        <h3>快捷键设计（沿用 VS Code 肌肉记忆）</h3>
+        <table>
+          <thead>
+            <tr><th style="width:34%">快捷键</th><th>动作</th><th style="width:20%">状态</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><kbd>⌘\</kbd></td><td>向右拆分当前 Tab（复制一份到右组并聚焦）</td><td><span class="pill-ok">无冲突</span></td></tr>
+            <tr><td><kbd>⌘1</kbd> / <kbd>⌘2</kbd></td><td>将焦点切到第 1 组 / 第 2 组</td><td><span class="pill-ok">无冲突</span></td></tr>
+            <tr><td><kbd>⌃⌘→</kbd> / <kbd>⌃⌘←</kbd></td><td>将当前 Tab 移动到右侧组 / 左侧组</td><td><span class="pill-ok">无冲突</span></td></tr>
+            <tr><td><kbd>⌘W</kbd></td><td>关闭<b>焦点组</b>的当前 Tab（若为该组最后一个，组自动关闭）</td><td><span class="pill-ok">已有增强</span></td></tr>
+            <tr><td><kbd>⌘K</kbd> <kbd>W</kbd></td><td>关闭焦点组内全部 Tab</td><td><span class="pill-ok">无冲突</span></td></tr>
+            <tr><td><kbd>⌘K</kbd> <kbd>⌘\</kbd></td><td>合并所有组回单组（重复文件自动去重）</td><td><span class="pill-warn">可选</span></td></tr>
+          </tbody>
+        </table>
+        <p class="sub-caption" style="margin-top:14px">
+          <b>键位说明：</b>以上快捷键全部注册到 Studio 现有 <code>command-store</code>，可在「快捷键设置」中查看和自定义；Windows/Linux 下自动映射 <kbd>⌘</kbd> → <kbd>Ctrl</kbd>。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 待用户确认的问题 + 真人验收步骤 ==================== -->
+  <section id="s8">
+    <div class="sec-head">
+      <div class="sec-title-wrap">
+        <span class="sec-num">08</span>
+        <h2>需要你确认的问题 &amp; 上线后真人验收步骤</h2>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <!-- 待确认问题（5 条，每条附建议） -->
+      <div class="spec-card">
+        <h3>需要你确认的问题（共 5 条）</h3>
+        <div class="q-list">
+          <div class="q-item">
+            <div class="q-title">1. 第一版支持「最多左右 2 组」，不做 3 列和上下拆分？</div>
+            <div class="q-rec"><b>建议：是。</b>硬件对照核心就是左右双开（原理图 + PCB 或图纸 + Datasheet）；先做好 2 组把交互磨细，底层数据结构按数组预留扩展。</div>
+          </div>
+          <div class="q-item">
+            <div class="q-title">2. 点「向右拆分」按钮（<kbd>⌘\</kbd>）是「复制一份」还是「把当前 Tab 移过去」？</div>
+            <div class="q-rec"><b>建议：复制一份（对齐 VS Code）。</b>这样点一次就能左右看同一张大图的不同区域；想直接搬走可用拖拽或右键「移到右侧组」。</div>
+          </div>
+          <div class="q-item">
+            <div class="q-title">3. 两组当前 Tab 都是网页（浏览器原生视图）时怎么处理？</div>
+            <div class="q-rec"><b>建议：焦点组实时 + 非焦点组静态快照（见画面 05）。</b>不禁止网页进右组，且「左网页 + 右图纸」完全不受限制。</div>
+          </div>
+          <div class="q-item">
+            <div class="q-title">4. 分屏变窄时，Altium 预览顶部多行信息栏是否自动紧凑化？</div>
+            <div class="q-rec"><b>建议：做自动紧凑化。</b>真实界面顶部有 4 条栏位共 ~158px，分屏下收起长路径和低频滑块能明显增大图纸可视面积。</div>
+          </div>
+          <div class="q-item">
+            <div class="q-title">5. 从左侧文件树打开文件时，是否支持 <kbd>⌘+点击</kbd> 和直接拖拽到右侧建组？</div>
+            <div class="q-rec"><b>建议：第一版一起做。</b>用户打开原理图后，直接把 PCB 从文件树拖到右半区或 <kbd>⌘+点击</kbd> 就能一步并排，体验最顺手。</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 真人验收步骤 -->
+      <div class="spec-card">
+        <h3>真人端到端验收步骤（实现完成后逐条实测）</h3>
+        <p style="font-size:12.5px;color:var(--doc-muted);margin:0 0 8px">每条均需在真实 Studio 桌面窗口中手动操作通过，不以单测替代：</p>
+        <ol class="verify-list">
+          <li><b>拆分入口与同图双开：</b>打开 <code>power_audio.SchDoc</code>，点击 Tab 栏右侧「向右拆分」按钮（或按 <kbd>⌘\</kbd>），确认右组出现同图纸且焦点在右；分别缩放、平移左右两张图纸，确认互不影响。</li>
+          <li><b>拖拽与文件树并排：</b>从左侧文件树把 <code>LCD.PcbDoc</code> 拖到工作台右半区（预览蓝框出现后松手），确认形成「左原理图 + 右 PCB」；在右组切换 PCB 层为 <code>TOP</code> 并放大到 156%，左组保持不变。</li>
+          <li><b>焦点组与快捷键：</b>按 <kbd>⌘1</kbd> 切焦点到左组，确认蓝色顶线移到左组且右组变柔和；此时在文件树单击 <code>MCU.schdoc</code>，确认只替换左组；按 <kbd>⌘2</kbd> 后按 <kbd>0</kbd>，确认仅右组 PCB 适合窗口。</li>
+          <li><b>分隔条、菜单与自动关闭：</b>拖动中间分隔条到约 30%/70%，双击恢复 50%/50%；右键左组 Tab 执行「移到右侧组」；随后关闭右组全部 Tab，确认右组自动消失、左组恢复 100% 宽度。</li>
+          <li><b>原生视图与窄窗口降级：</b>在左右两组各打开一个网页 Tab，确认焦点组可正常滚动点击、非焦点组显示清晰快照且点击即可切换实时视图；将窗口拉窄并展开 Agent 面板，确认两组不强制合并、Tab 可滚动且图纸可正常缩放。</li>
+          <li><b>持久化恢复：</b>保持左原理图 + 右 PCB（35%/65% 比例），切换另一个项目再切回，以及完全重启 Studio，确认双组布局、各自 Tab 与宽度比例均完整还原。</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 轻量交互：让画面 02 可以真实点选焦点组、切 Tab、调缩放/PCB层、拖动分隔条 -->
+<script>
+(() => {
+  const container = document.getElementById('split-container');
+  const leftGroup = document.getElementById('group-left');
+  const rightGroup = document.getElementById('group-right');
+  const sash = document.getElementById('split-sash');
+  const sashPill = document.getElementById('sash-pill');
+  const focusStatus = document.getElementById('focus-status-label');
+  const leftBadge = document.getElementById('left-focus-badge');
+  const rightBadge = document.getElementById('right-focus-badge');
+  if (!container || !leftGroup || !rightGroup || !sash) return;
+
+  let leftZoom = 1.35;
+  let rightZoom = 1.56;
+  const leftSvg = document.getElementById('left-svg');
+  const rightSvg = document.getElementById('right-svg');
+  const leftZoomVal = document.getElementById('left-zoom-val');
+  const rightZoomVal = document.getElementById('right-zoom-val');
+
+  function setFocus(side) {
+    const isLeft = side === 'left';
+    leftGroup.classList.toggle('focused', isLeft);
+    leftGroup.classList.toggle('unfocused', !isLeft);
+    rightGroup.classList.toggle('focused', !isLeft);
+    rightGroup.classList.toggle('unfocused', isLeft);
+    focusStatus.textContent = isLeft ? '当前焦点：左侧组 (⌘1)' : '当前焦点：右侧组 (⌘2)';
+    leftBadge.textContent = isLeft ? '第 1 组 · 焦点组' : '第 1 组 · 非焦点';
+    leftBadge.className = 'focus-badge ' + (isLeft ? 'is-focused' : 'is-unfocused');
+    rightBadge.textContent = !isLeft ? '第 2 组 · 焦点组' : '第 2 组 · 非焦点';
+    rightBadge.className = 'focus-badge ' + (!isLeft ? 'is-focused' : 'is-unfocused');
+  }
+
+  leftGroup.addEventListener('pointerdown', () => setFocus('left'));
+  rightGroup.addEventListener('pointerdown', () => setFocus('right'));
+
+  // Tab 切换演示
+  const tabMeta = {
+    sch: { title: 'power_audio.SchDoc · 原理图', stage: 'sch', href: '#drawing-sch' },
+    mcu: { title: 'MCU.schdoc · 原理图', stage: 'sch', href: '#drawing-mcu' },
+    pcb: { title: 'LCD.PcbDoc · PCB', stage: 'pcb', href: '#drawing-pcb' },
+    'sch-copy': { title: 'power_audio.SchDoc · 原理图（独立副本）', stage: 'sch', href: '#drawing-sch' }
+  };
+
+  function bindTabs(groupEl, titleEl, stageEl, svgEl) {
+    const tabs = groupEl.querySelectorAll('.eg-tab[data-tab]');
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        tabs.forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+        const info = tabMeta[tab.dataset.tab];
+        if (!info) return;
+        titleEl.textContent = info.title;
+        stageEl.classList.remove('sch', 'pcb');
+        stageEl.classList.add(info.stage);
+        const useEl = svgEl.querySelector('use');
+        if (useEl) useEl.setAttribute('href', info.href);
+      });
+    });
+  }
+
+  bindTabs(
+    leftGroup,
+    document.getElementById('left-title'),
+    document.getElementById('left-stage'),
+    leftSvg
+  );
+  bindTabs(
+    rightGroup,
+    document.getElementById('right-title'),
+    document.getElementById('right-stage'),
+    rightSvg
+  );
+
+  // 独立缩放演示
+  function applyZoom() {
+    leftSvg.style.transform = `scale(${(leftZoom / 1.35).toFixed(3)})`;
+    rightSvg.style.transform = `scale(${(rightZoom / 1.56).toFixed(3)})`;
+    leftZoomVal.textContent = Math.round(leftZoom * 100) + '%';
+    rightZoomVal.textContent = Math.round(rightZoom * 100) + '%';
+  }
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-zoom]');
+    if (!btn) return;
+    const act = btn.dataset.zoom;
+    if (act === 'left-in') leftZoom = Math.min(3, leftZoom * 1.2);
+    if (act === 'left-out') leftZoom = Math.max(0.5, leftZoom / 1.2);
+    if (act === 'left-fit') leftZoom = 1.0;
+    if (act === 'right-in') rightZoom = Math.min(3, rightZoom * 1.2);
+    if (act === 'right-out') rightZoom = Math.max(0.5, rightZoom / 1.2);
+    if (act === 'right-fit') rightZoom = 1.0;
+    applyZoom();
+  });
+
+  // PCB 层切换简单配色反馈
+  const layerSelect = document.getElementById('pcb-layer-select');
+  if (layerSelect) {
+    layerSelect.addEventListener('change', () => {
+      const val = layerSelect.value;
+      rightSvg.style.filter =
+        val === 'BOTTOM' ? 'hue-rotate(195deg) saturate(1.15)' :
+        val === 'ALL' ? 'contrast(1.08) brightness(1.05)' : 'none';
+    });
+  }
+
+  // 分隔条拖动与双击均分
+  let dragging = false;
+  sash.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    sash.classList.add('dragging');
+    sash.setPointerCapture(e.pointerId);
+  });
+  sash.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const rect = container.getBoundingClientRect();
+    const minPx = Math.min(240, rect.width * 0.32);
+    const clamped = Math.max(minPx, Math.min(rect.width - minPx, e.clientX - rect.left));
+    const pct = Math.round((clamped / rect.width) * 100);
+    leftGroup.style.flex = `0 0 ${pct}%`;
+    sashPill.textContent = `${pct}% | ${100 - pct}%`;
+  });
+  const stopDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    sash.classList.remove('dragging');
+  };
+  sash.addEventListener('pointerup', stopDrag);
+  sash.addEventListener('pointercancel', stopDrag);
+  sash.addEventListener('dblclick', () => {
+    leftGroup.style.flex = '0 0 50%';
+    sashPill.textContent = '50% | 50% · 双击均分';
+  });
+})();
+</script>
+</body>
+</html>

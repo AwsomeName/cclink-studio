@@ -86,6 +86,8 @@ export function resolveSafeWorkbenchBounds(
 export function useWorkbenchBounds(
   contentRef: RefObject<HTMLDivElement | null>,
   tabBarRef: RefObject<HTMLDivElement | null>,
+  /** Changes when the refs move to other elements (split view: focus moved to the other group). */
+  rebindKey = '',
 ): void {
   const appZoomLevel = useSettingsStore((state) => state.settings.appZoomLevel)
   const activeTabId = useTabStore((state) => state.activeTabId)
@@ -124,5 +126,5 @@ export function useWorkbenchBounds(
       window.removeEventListener('pageshow', stabilizer.schedule)
       observer.disconnect()
     }
-  }, [appZoomLevel, contentRef, tabBarRef, slotElement])
+  }, [appZoomLevel, contentRef, tabBarRef, slotElement, rebindKey])
 }

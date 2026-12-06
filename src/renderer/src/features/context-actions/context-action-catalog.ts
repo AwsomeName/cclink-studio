@@ -1,4 +1,8 @@
 import { createTabContextCommands, tabMenuContributions } from './domains/tab-context-actions'
+import {
+  createEditorGroupCommands,
+  editorGroupMenuContributions,
+} from '../editor-groups/editor-group-commands'
 import { createTtsCommands, ttsMenuContributions } from '../local-tts/tts-commands'
 import { createFileContextCommands, fileMenuContributions } from './domains/file-context-actions'
 import {
@@ -58,6 +62,7 @@ import {
 export const contextActionCommands = [
   ...createTtsCommands(),
   ...createTabContextCommands(),
+  ...createEditorGroupCommands(),
   ...createFileContextCommands(),
   ...createProjectContextCommands(),
   ...createSelectionContextCommands(),
@@ -78,6 +83,7 @@ export const contextActionCommands = [
 export const contextActionContributions = [
   ...ttsMenuContributions,
   ...tabMenuContributions,
+  ...editorGroupMenuContributions,
   ...fileMenuContributions,
   ...projectMenuContributions,
   ...selectionMenuContributions,

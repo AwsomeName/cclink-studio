@@ -39,6 +39,65 @@ import { normalizeBrowserAddress } from '../../features/browser/browser-address'
 import { ShortcutHelp, type ShortcutHelpContext } from '../../features/shortcuts/ShortcutHelp'
 import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useFsStore } from '../../stores/fs-store'
+import { findFileTreeNode } from '../../utils/workspace-tree'
+import { openFileTreeNode } from '../sidebar/FileTree'
+import type { Tab } from '../../types'
+import {
+  canLeaveLeftGroup,
+  groupOf,
+  resolveGroups,
+  type GroupSide,
+  type ResolvedGroup,
+} from '../../features/editor-groups/editor-groups'
+import {
+  FILE_TREE_DRAG_TYPE,
+  focusSide,
+  moveTab,
+  openToSide,
+  resolveCurrentGroups,
+  splitRight,
+  useEditorGroupsStore,
+} from '../../features/editor-groups/editor-groups-store'
+import {
+  BrowserSnapshot,
+  DropOverlay,
+  GroupActions,
+  GroupSash,
+  captureForSnapshot,
+  type DropZone,
+} from '../../features/editor-groups/EditorGroupParts'
+
+/** Where a drag at (x, y) would land: the right half (split) or another group. */
+function dropZoneAt(
+  x: number,
+  y: number,
+  groups: ReturnType<typeof resolveGroups>,
+  draggedTab?: Tab,
+): DropZone | null {
+  const content = document
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>('[data-group-side] .workbench-content')
+  if (!content) return null
+  const side = content.closest<HTMLElement>('[data-group-side]')?.dataset.groupSide as GroupSide
+  const rect = content.getBoundingClientRect()
+  if (!groups.split) {
+    if (x < rect.left + rect.width / 2) return null
+    if (draggedTab && !canLeaveLeftGroup(draggedTab)) return null
+    return { kind: 'split', rect }
+  }
+  if (draggedTab) {
+    if (groupOf(groups, draggedTab.id) === side) return null
+    if (side === 'right' && !canLeaveLeftGroup(draggedTab)) return null
+  }
+  return { kind: 'group', side, rect }
+}
+
+/** Over another group's Tab strip (not on a Tab): the side of that group. */
+function stripSideAt(x: number, y: number): GroupSide | null {
+  const bar = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-group-side] .tab-bar')
+  return (bar?.closest<HTMLElement>('[data-group-side]')?.dataset.groupSide as GroupSide) ?? null
+}
 
 export function Workbench({
   shortcutHelp = null,
@@ -71,6 +130,13 @@ export function Workbench({
     activeWorkspaceRef.kind === 'local' &&
     activeWorkspaceRef.path === personalPath
   const [conversationDropActive, setConversationDropActive] = useState(false)
+  const workspaceKey = workspaceRefKey(activeWorkspaceRef) ?? 'global'
+  const groupLayout = useEditorGroupsStore((s) => s.layouts[workspaceKey])
+  const groups = resolveGroups(tabs, activeTabId, groupLayout)
+  const groupsRef = useRef<HTMLDivElement>(null)
+  const otherContentRef = useRef<HTMLDivElement>(null)
+  const otherTabBarRef = useRef<HTMLDivElement>(null)
+  const [dropZone, setDropZone] = useState<DropZone | null>(null)
   const [addressFocusRequestTabId, setAddressFocusRequestTabId] = useState<string | null>(null)
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
@@ -98,7 +164,7 @@ export function Workbench({
     useBrowserAddressBarStore.getState().stopAllEditing()
   }, [activeTabId])
 
-  useWorkbenchBounds(contentRef, tabBarRef)
+  useWorkbenchBounds(contentRef, tabBarRef, groups.split ? groups.focused : 'single')
   useBrowserEvents()
 
   useEffect(() => {
@@ -149,6 +215,8 @@ export function Workbench({
         showToast('会话已不存在', 'error')
         return
       }
+      const dropSide = (event.target as Element | null)?.closest<HTMLElement>('[data-group-side]')
+        ?.dataset.groupSide as GroupSide | undefined
       const result = await executeCommand('agent.openConversationInWorkbench', {
         source: 'toolbar',
         target: {
@@ -161,6 +229,10 @@ export function Workbench({
         },
       })
       if (!result.ok) showToast(result.message ?? '无法在中间 Tab 打开会话', 'error')
+      else if (dropSide && resolveCurrentGroups().split) {
+        const opened = useTabStore.getState().activeTabId
+        if (opened) moveTab(opened, dropSide)
+      }
     },
     [executeCommand, showToast],
   )
@@ -372,81 +444,225 @@ export function Workbench({
     })
   }, [activeTabId, activeWorkspaceRef, showBrowserNewTab, showToast])
 
+  // ---- editor groups -------------------------------------------------------------
+
+  const handleReorder = useCallback(
+    (fromId: string, toId: string): void => {
+      const current = resolveCurrentGroups()
+      if (current.split) {
+        const target = groupOf(current, toId)
+        if (target && groupOf(current, fromId) !== target && !moveTab(fromId, target)) return
+      }
+      reorderTabs(fromId, toId)
+    },
+    [reorderTabs],
+  )
+
+  const handleTabDragPoint = useCallback((tabId: string, x: number, y: number): void => {
+    const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
+    setDropZone(dropZoneAt(x, y, resolveCurrentGroups(), tab))
+  }, [])
+
+  const handleTabDropOutside = useCallback((tabId: string, x: number, y: number): boolean => {
+    const current = resolveCurrentGroups()
+    const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
+    if (!tab) return false
+    const strip = stripSideAt(x, y)
+    if (strip && current.split && groupOf(current, tabId) !== strip) return moveTab(tabId, strip)
+    const zone = dropZoneAt(x, y, current, tab)
+    if (!zone) return false
+    return moveTab(tabId, zone.kind === 'split' ? 'right' : zone.side)
+  }, [])
+
+  const isFileDrag = (event: DragEvent<HTMLDivElement>): boolean =>
+    event.dataTransfer.types.includes(FILE_TREE_DRAG_TYPE)
+
+  const handleFileDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    if (!isFileDrag(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    setDropZone(dropZoneAt(event.clientX, event.clientY, resolveCurrentGroups()))
+  }
+
+  const handleFileDrop = (event: DragEvent<HTMLDivElement>): void => {
+    if (!isFileDrag(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setDropZone(null)
+    const path = event.dataTransfer.getData(FILE_TREE_DRAG_TYPE)
+    const fs = useFsStore.getState()
+    const node = path ? findFileTreeNode(fs.tree, path) : undefined
+    if (!node) {
+      showToast('文件已不存在', 'error')
+      return
+    }
+    const open = (): void => openFileTreeNode(node, fs.workspacePath)
+    const zone = dropZoneAt(event.clientX, event.clientY, resolveCurrentGroups())
+    if (zone?.kind === 'split') return openToSide(open)
+    open()
+    const opened = useTabStore.getState().activeTabId
+    if (zone?.kind === 'group' && opened) moveTab(opened, zone.side)
+  }
+
+  const showGroupMenu = (tabId: string | undefined, anchor: HTMLElement): void => {
+    if (!tabId) return
+    const rect = anchor.getBoundingClientRect()
+    void handleShowTabMenu(tabId, rect.left, rect.bottom, anchor)
+  }
+
+  const renderGroup = (group: ResolvedGroup, index: number, count: number): React.ReactElement => {
+    const focused = !groups.split || groups.focused === group.side
+    const current = group.current
+    const currentIsBrowser = current?.type === 'browser'
+    const isLast = index === count - 1
+    const flex = groups.split
+      ? `${group.side === 'left' ? groups.ratio : 1 - groups.ratio} 1 0`
+      : undefined
+    return (
+      <div
+        key={group.side}
+        className={`editor-group${focused ? ' focused' : ''}`}
+        data-group-side={group.side}
+        data-testid={`editor-group-${group.side}`}
+        style={flex ? { flex } : undefined}
+        onPointerDownCapture={() => {
+          if (!focused) focusSide(group.side)
+        }}
+        onPointerEnter={() => {
+          // About to leave a live web page for this group: keep a fresh picture of it.
+          if (!focused && isBrowserTab && activeTabId) captureForSnapshot(activeTabId)
+        }}
+      >
+        <TabBar
+          tabBarRef={focused ? tabBarRef : otherTabBarRef}
+          tabs={group.tabs}
+          activeTabId={current?.id ?? null}
+          onActivate={activateTab}
+          onClose={handleCloseTab}
+          onReorder={handleReorder}
+          onDetachDragStart={handleDetachDragStart}
+          onDetachDragCancel={handleDetachDragCancel}
+          onDetach={handleDetachTab}
+          onNewDocument={() => void createTab('workbench.newTab')}
+          onNewBrowser={() => void createTab('browser.newTab')}
+          onNewDesktop={() => void createTab('desktop.newTab')}
+          onNewTerminal={() => void createTab('terminal.newTab')}
+          onShowMenu={(tabId, x, y, focusReturn) =>
+            void handleShowTabMenu(tabId, x, y, focusReturn)
+          }
+          conversationDropActive={conversationDropActive && focused}
+          folded={!groups.split && foldStrip}
+          browserControlsSlotRef={
+            focused && showBrowserControlsInStrip ? setBrowserControlsSlot : undefined
+          }
+          browserControlsEditing={focused && editingAddressInStrip}
+          showCreateActions={isLast}
+          inactive={!focused}
+          groupActions={
+            <GroupActions
+              canSplit={group.side === 'left' && Boolean(current && canLeaveLeftGroup(current))}
+              onSplit={() => {
+                if (current) splitRight(current.id)
+              }}
+              onMenu={(anchor) => showGroupMenu(current?.id, anchor)}
+            />
+          }
+          onDragPoint={handleTabDragPoint}
+          onDragEnd={() => setDropZone(null)}
+          onDropOutsideTabs={handleTabDropOutside}
+        />
+
+        {/* Markdown editors and browser tabs carry their open-as switch in their own toolbar. */}
+        {!(current?.type === 'editor' && isMarkdownPath(current.filePath)) && !currentIsBrowser && (
+          <ContentPresentationBar tab={current} />
+        )}
+
+        {focused && isBrowserTab && activeTabId && (
+          <BrowserToolbar
+            key={activeTabId}
+            tabId={activeTabId}
+            tab={activeTab}
+            browserState={activeBrowserState}
+            autoFocusAddress={addressFocusRequestTabId === activeTabId}
+            onAddressFocusHandled={handleAddressFocusHandled}
+            onUrlInputChange={setBrowserUrlInput}
+            onNavigate={handleNavigate}
+            onOpenUrl={openBrowserUrl}
+            compact={showBrowserControlsInStrip}
+            stripSlot={showBrowserControlsInStrip ? browserControlsSlot : null}
+            editingAddress={editingAddressInStrip}
+            onStartEditingAddress={() =>
+              useBrowserAddressBarStore.getState().startEditing(activeTabId)
+            }
+            onStopEditingAddress={() => stopEditingAddress(activeTabId)}
+          />
+        )}
+
+        {focused && isBrowserTab && <ShortcutHelp context={shortcutHelp} inline />}
+
+        {focused &&
+          (activeTab?.type === 'company-workspace' || activeTab?.type === 'company-accounts') && (
+            <CompanySidebar />
+          )}
+
+        {focused && isAndroidTab && <AndroidToolbar />}
+
+        <WorkbenchContent
+          activeTab={current}
+          isBrowserTab={focused && isBrowserTab}
+          showBrowserNewTab={focused && showBrowserNewTab}
+          browserNavigation={focused ? (activeBrowserState?.navigation ?? null) : null}
+          onOpenBrowserUrl={openBrowserUrl}
+          onOpenBrowserAccount={openBrowserAccount}
+          onAddBrowserAccount={addBrowserAccount}
+          onRetryBrowserNavigation={handleNavigate}
+          onCancelBrowserNavigation={() => {
+            if (activeTabId) clearBrowserNavigation(activeTabId)
+          }}
+          contentRef={focused ? contentRef : otherContentRef}
+          groupTabs={groups.split ? group.tabs : undefined}
+          hostsParkedDesktops={group.side === 'left'}
+          overlay={
+            !focused && currentIsBrowser && current ? (
+              <BrowserSnapshot tabId={current.id} title={current.title} />
+            ) : null
+          }
+        />
+      </div>
+    )
+  }
+
+  const groupList: ResolvedGroup[] = groups.split
+    ? [groups.left, groups.right]
+    : [{ side: 'left', tabs, current: activeTab }]
+
   return (
     <div
       className="workbench"
-      onDragOver={handleConversationDragOver}
-      onDragLeave={handleConversationDragLeave}
-      onDrop={(event) => void handleConversationDrop(event)}
+      onDragOver={(event) => {
+        if (isFileDrag(event)) handleFileDragOver(event)
+        else handleConversationDragOver(event)
+      }}
+      onDragLeave={(event) => {
+        if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget as Node))
+          setDropZone(null)
+        handleConversationDragLeave(event)
+      }}
+      onDrop={(event) => {
+        if (isFileDrag(event)) handleFileDrop(event)
+        else void handleConversationDrop(event)
+      }}
     >
-      <TabBar
-        tabBarRef={tabBarRef}
-        tabs={tabs}
-        activeTabId={activeTabId}
-        onActivate={activateTab}
-        onClose={handleCloseTab}
-        onReorder={reorderTabs}
-        onDetachDragStart={handleDetachDragStart}
-        onDetachDragCancel={handleDetachDragCancel}
-        onDetach={handleDetachTab}
-        onNewDocument={() => void createTab('workbench.newTab')}
-        onNewBrowser={() => void createTab('browser.newTab')}
-        onNewDesktop={() => void createTab('desktop.newTab')}
-        onNewTerminal={() => void createTab('terminal.newTab')}
-        onShowMenu={(tabId, x, y, focusReturn) => void handleShowTabMenu(tabId, x, y, focusReturn)}
-        conversationDropActive={conversationDropActive}
-        folded={foldStrip}
-        browserControlsSlotRef={showBrowserControlsInStrip ? setBrowserControlsSlot : undefined}
-        browserControlsEditing={editingAddressInStrip}
-      />
-
-      {/* Markdown editors and browser tabs carry their open-as switch in their own toolbar. */}
-      {!(activeTab?.type === 'editor' && isMarkdownPath(activeTab.filePath)) &&
-        activeTab?.type !== 'browser' && <ContentPresentationBar tab={activeTab} />}
-
-      {isBrowserTab && activeTabId && (
-        <BrowserToolbar
-          key={activeTabId}
-          tabId={activeTabId}
-          tab={activeTab}
-          browserState={activeBrowserState}
-          autoFocusAddress={addressFocusRequestTabId === activeTabId}
-          onAddressFocusHandled={handleAddressFocusHandled}
-          onUrlInputChange={setBrowserUrlInput}
-          onNavigate={handleNavigate}
-          onOpenUrl={openBrowserUrl}
-          compact={showBrowserControlsInStrip}
-          stripSlot={showBrowserControlsInStrip ? browserControlsSlot : null}
-          editingAddress={editingAddressInStrip}
-          onStartEditingAddress={() =>
-            useBrowserAddressBarStore.getState().startEditing(activeTabId)
-          }
-          onStopEditingAddress={() => stopEditingAddress(activeTabId)}
-        />
-      )}
-
-      {isBrowserTab && <ShortcutHelp context={shortcutHelp} inline />}
-
-      {(activeTab?.type === 'company-workspace' || activeTab?.type === 'company-accounts') && (
-        <CompanySidebar />
-      )}
-
-      {isAndroidTab && <AndroidToolbar />}
-
-      <WorkbenchContent
-        activeTab={activeTab}
-        isBrowserTab={isBrowserTab}
-        showBrowserNewTab={showBrowserNewTab}
-        browserNavigation={activeBrowserState?.navigation ?? null}
-        onOpenBrowserUrl={openBrowserUrl}
-        onOpenBrowserAccount={openBrowserAccount}
-        onAddBrowserAccount={addBrowserAccount}
-        onRetryBrowserNavigation={handleNavigate}
-        onCancelBrowserNavigation={() => {
-          if (activeTabId) clearBrowserNavigation(activeTabId)
-        }}
-        contentRef={contentRef}
-      />
+      <div
+        ref={groupsRef}
+        className={`editor-groups${groups.split ? ' split' : ' single'}`}
+        data-testid="editor-groups"
+      >
+        {renderGroup(groupList[0], 0, groupList.length)}
+        {groups.split && <GroupSash containerRef={groupsRef} />}
+        {groups.split && renderGroup(groupList[1], 1, groupList.length)}
+        <DropOverlay zone={dropZone} hostRef={groupsRef} />
+      </div>
     </div>
   )
 }

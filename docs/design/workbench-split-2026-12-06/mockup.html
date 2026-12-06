@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作台编辑器组（参考 VS Code）· 原理图与 PCB 并排 · 设计图 v2</title>
+<style>
+  :root {
+    --bg-page: #141414; --chrome: #252526; --tab: #2d2d2d; --tab-active: #1e1e1e; --card: #1e1e1e;
+    --menu: #252526; --border: #3c3c3c; --text: #cccccc; --strong: #f0f0f0; --muted: #a8a8a8; --faint: #808080;
+    --accent: #3794d6; --accent-line: #007acc; --accent-bg: #04395e; --drop: rgba(55,148,214,.22);
+    --warn: #cca35b; --ok: #4fb87a; --sch: #f7f3e8; --pcb: #1f3b33;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg-page); color: var(--text);
+    font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', system-ui, sans-serif; font-size: 14px; line-height: 1.6; }
+  main { max-width: 1240px; margin: 0 auto; padding: 40px 24px 96px; display: flex; flex-direction: column; gap: 56px; }
+  h1 { margin: 0; font-size: 26px; color: var(--strong); font-weight: 600; }
+  h2 { margin: 0 0 4px; font-size: 18px; color: var(--strong); font-weight: 600; }
+  h3 { margin: 0 0 4px; font-size: 15px; color: var(--strong); font-weight: 600; }
+  p { margin: 0; }
+  .lead { color: var(--muted); margin-top: 8px; max-width: 900px; }
+  .sub { color: var(--muted); margin-bottom: 14px; max-width: 900px; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--strong); background: #2a2a2a; }
+
+  /* ---------- app window ---------- */
+  .win { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--card); position: relative; }
+  .groups { display: flex; height: 420px; }
+  .groups.short { height: 300px; }
+  .group { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  .sash { width: 1px; background: var(--border); position: relative; flex: none; }
+  .sash.hot { width: 3px; background: var(--accent-line); }
+  .strip { display: flex; align-items: stretch; height: 35px; background: var(--chrome); font-size: 12.5px; flex: none; }
+  .strip .tabs { display: flex; min-width: 0; overflow: hidden; }
+  .home { width: 34px; display: grid; place-items: center; color: var(--muted); border-right: 1px solid var(--border); }
+  .tab { display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; border-right: 1px solid var(--border); color: var(--faint); background: var(--tab); white-space: nowrap; position: relative; }
+  .tab .ic { opacity: .8; }
+  .tab .x { color: transparent; width: 14px; text-align: center; }
+  .tab.cur { background: var(--tab-active); color: var(--muted); }
+  .tab.cur .x { color: var(--faint); }
+  /* only the focused group's current tab gets the accent line + bright text (VS Code) */
+  .focused .tab.cur { color: var(--strong); }
+  .focused .tab.cur::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent-line); }
+  .tab.ghost { opacity: .35; }
+  .tab.insert::before { content: ''; position: absolute; left: -2px; top: 4px; bottom: 4px; width: 2px; background: var(--accent); }
+  .strip .fill { flex: 1; border-bottom: 0; }
+  .acts { display: flex; align-items: center; gap: 2px; padding: 0 6px; color: var(--faint); }
+  .acts span { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; }
+  .acts span.hl { background: #3a3d41; color: var(--strong); outline: 1px solid var(--accent); }
+  .acts .sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+  .group:not(.focused) .acts { opacity: .6; }
+  .present { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); background: #1e1e1e; flex: none; }
+  .present b { color: var(--strong); font-weight: 600; }
+  .present .chip { border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; line-height: 18px; }
+  .present .r { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .stage { flex: 1; overflow: hidden; position: relative; }
+  .stage.sch { background: var(--sch); }
+  .stage.pcb { background: var(--pcb); }
+  .stage.md { background: #1e1e1e; padding: 16px 22px; font-size: 13px; color: var(--muted); }
+  .stage svg { width: 100%; height: 100%; display: block; }
+  .drop { position: absolute; background: var(--drop); border: 1px solid var(--accent); pointer-events: none; }
+  .drag-tab { position: absolute; padding: 4px 10px; font-size: 12.5px; background: var(--tab-active); color: var(--strong); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 6px 18px #000a; }
+  .cursor { position: absolute; font-size: 18px; color: #fff; text-shadow: 0 1px 2px #000; }
+  .tag { position: absolute; font-size: 11.5px; color: #fff; background: var(--accent-line); padding: 1px 7px; border-radius: 3px; white-space: nowrap; }
+  .tip { position: absolute; font-size: 11.5px; color: var(--strong); background: #383838; border: 1px solid #555; padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
+
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .card { border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; background: var(--card); }
+  .card ol, .card ul { margin: 6px 0 0; padding-left: 20px; }
+  .card li { margin: 3px 0; }
+  .menu { width: 272px; background: var(--menu); border: 1px solid #454545; border-radius: 6px; padding: 4px; font-size: 13px; box-shadow: 0 8px 24px #000a; }
+  .menu div { padding: 3px 10px; border-radius: 3px; display: flex; justify-content: space-between; gap: 12px; color: var(--text); }
+  .menu .hl { background: var(--accent-bg); color: var(--strong); outline: 1px solid var(--accent); }
+  .menu .dis { color: var(--faint); }
+  .menu .sep { height: 1px; background: #454545; padding: 0; margin: 4px 6px; }
+  .menu kbd { border: 0; background: none; color: var(--faint); padding: 0; }
+  .menu .new { color: var(--ok); font-size: 11px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { border-top: 1px solid var(--border); padding: 7px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .q { color: var(--warn); }
+  .ok { color: var(--ok); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  .legend b { color: var(--accent); font-weight: 600; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .mini { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #181818; }
+  .mini .cap { font-size: 12.5px; padding: 8px 10px; color: var(--muted); border-top: 1px solid var(--border); }
+  .mini .cap b { color: var(--strong); }
+  .mg { display: flex; height: 120px; }
+  .mg > div { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .mg .ms { height: 16px; background: var(--chrome); display: flex; gap: 2px; padding: 3px 4px 0; }
+  .mg .ms i { display: block; width: 26px; background: var(--tab); border-radius: 2px 2px 0 0; }
+  .mg .ms i.c { background: var(--tab-active); box-shadow: inset 0 2px var(--accent-line); }
+  .mg .ms i.d { background: var(--tab-active); }
+  .mg .mb { flex: 1; }
+  .mg .mb.s { background: var(--sch); }
+  .mg .mb.p { background: var(--pcb); }
+  .mg .mb.e { background: #1e1e1e; display: grid; place-items: center; font-size: 11px; color: var(--faint); }
+  .mg .bar { width: 1px; flex: none; background: var(--border); }
+</style>
+</head>
+<body>
+<!-- shared drawings -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="sch" viewBox="0 0 420 300">
+      <g stroke="#7a1f1f" fill="none" stroke-width="1.4">
+        <rect x="130" y="80" width="96" height="120" fill="#fff8d0"/>
+        <path d="M130 100 H70 M130 120 H70 M130 140 H70 M130 160 H70 M226 110 H300 M226 150 H300 V200 H340 M300 110 V70 H360"/>
+        <rect x="250" y="210" width="70" height="46" fill="#fff8d0"/>
+        <path d="M226 185 H270 V210"/>
+        <rect x="20" y="40" width="40" height="160" fill="#fff8d0"/>
+      </g>
+      <g font-size="11" fill="#7a1f1f"><text x="150" y="74">U9 CS4344</text><text x="254" y="206">U5 PAM8404</text><text x="22" y="34">J9</text></g>
+      <rect x="122" y="66" width="112" height="142" fill="none" stroke="#3794d6" stroke-width="2" stroke-dasharray="4 3"/>
+    </symbol>
+    <symbol id="pcb" viewBox="0 0 420 300">
+      <g stroke="#d9534f" stroke-width="5" fill="none" stroke-linejoin="round">
+        <path d="M10 50 H160 L200 90 H410 M10 80 H150 L190 120 H410 M10 220 H120 L170 270 H410 M300 10 V60 M340 10 V90"/>
+      </g>
+      <g fill="#d9534f"><rect x="215" y="140" width="66" height="66" rx="8"/><rect x="50" y="120" width="28" height="16"/><rect x="50" y="150" width="28" height="16"/><rect x="50" y="180" width="28" height="16"/></g>
+      <g fill="#1f3b33" stroke="#7fd89a" stroke-width="3"><circle cx="300" cy="60" r="7"/><circle cx="340" cy="90" r="7"/><circle cx="250" cy="250" r="7"/><circle cx="110" cy="105" r="7"/><circle cx="380" cy="170" r="7"/></g>
+      <rect x="207" y="132" width="82" height="82" fill="none" stroke="#3794d6" stroke-width="2" stroke-dasharray="4 3"/>
+    </symbol>
+  </defs>
+</svg>
+
+<main>
+  <header>
+    <h1>工作台编辑器组 · 参考 VS Code</h1>
+    <p class="lead">把中间工作台从“一条 Tab 栏 + 一块内容”改成 VS Code 的<b>编辑器组</b>：每组有自己的 Tab 栏和当前 Tab，组和组左右排列。拆分、拖动、快捷键都照 VS Code 的习惯。主要场景是左边看原理图、右边看 PCB，同一张图也能左右各开一份对照不同位置。</p>
+    <div class="legend">
+      <span><b>■</b> 蓝色顶线 = 焦点组里的当前 Tab</span>
+      <span>白字无顶线 = 另一组的当前 Tab</span>
+      <span>灰字 = 组里的其他 Tab</span>
+      <span>◫ = 向右拆分　⋯ = 组菜单</span>
+    </div>
+  </header>
+
+  <!-- ① single group -->
+  <section>
+    <h2>① 平时：一个组，和现在一样</h2>
+    <p class="sub">只多了 Tab 栏右端的 <b>◫ 向右拆分</b>（VS Code 同位置同图标）和 <b>⋯</b>。没拆分时界面几乎不变。</p>
+    <div class="win">
+      <div class="groups short">
+        <div class="group focused">
+          <div class="strip">
+            <div class="home">⌂</div>
+            <div class="tabs">
+              <div class="tab cur"><span class="ic">▧</span>power_audio.SchDoc<span class="x">×</span></div>
+              <div class="tab"><span class="ic">▧</span>LCD.PcbDoc<span class="x">×</span></div>
+              <div class="tab"><span class="ic">▧</span>MCU.schdoc<span class="x">×</span></div>
+              <div class="tab"><span class="ic">≡</span>README.md<span class="x">×</span></div>
+            </div>
+            <div class="fill"></div>
+            <div class="acts"><span class="hl" title="向右拆分">◫</span><span>⋯</span><span class="sep"></span><span>🌐</span><span>▤</span><span>⌨</span><span>▭</span><span>⟲</span></div>
+          </div>
+          <div class="present"><b>电路</b> 打开方式 <span class="chip">电路预览（只读）▾</span><span class="r"><span class="chip">−</span>195%<span class="chip">+</span><span class="chip">适合窗口</span></span></div>
+          <div class="stage sch"><svg><use href="#sch"/></svg></div>
+          <div class="tip" style="right:150px;top:40px">向右拆分 (⌘\)</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ② split -->
+  <section>
+    <h2>② 点 ◫ 或 <kbd>⌘\</kbd> 之后：两个组</h2>
+    <p class="sub">当前 Tab <b>复制一份</b>到右边新组（VS Code 行为），焦点移到右边。随后在右组点 LCD.PcbDoc（或从左组拖过来），就是左原理图、右 PCB。<b>每组各有自己的 Tab 栏、打开方式条、缩放和层。</b></p>
+    <div class="win">
+      <div class="groups">
+        <div class="group">
+          <div class="strip">
+            <div class="home">⌂</div>
+            <div class="tabs">
+              <div class="tab cur"><span class="ic">▧</span>power_audio.SchDoc<span class="x">×</span></div>
+              <div class="tab"><span class="ic">▧</span>MCU.schdoc<span class="x">×</span></div>
+              <div class="tab"><span class="ic">≡</span>README.md<span class="x">×</span></div>
+            </div>
+            <div class="fill"></div>
+            <div class="acts"><span>◫</span><span>⋯</span></div>
+          </div>
+          <div class="present"><b>电路</b> <span class="chip">电路预览（只读）▾</span><span class="r"><span class="chip">−</span>195%<span class="chip">+</span><span class="chip">适合窗口</span></span></div>
+          <div class="stage sch"><svg><use href="#sch"/></svg></div>
+        </div>
+        <div class="sash"></div>
+        <div class="group focused">
+          <div class="strip">
+            <div class="tabs">
+              <div class="tab cur"><span class="ic">▧</span>LCD.PcbDoc<span class="x">×</span></div>
+              <div class="tab"><span class="ic">▧</span>power_audio.SchDoc<span class="x">×</span></div>
+            </div>
+            <div class="fill"></div>
+            <div class="acts"><span>◫</span><span>⋯</span><span class="sep"></span><span>🌐</span><span>▤</span><span>⌨</span><span>▭</span><span>⟲</span></div>
+          </div>
+          <div class="present"><b>电路</b> PCB 层 <span class="chip">TOP ▾</span><span class="r"><span class="chip">−</span>156%<span class="chip">+</span><span class="chip">适合窗口</span></span></div>
+          <div class="stage pcb"><svg><use href="#pcb"/></svg></div>
+        </div>
+      </div>
+    </div>
+    <p class="note">⌂ 项目首页只在最左组；新建按钮（🌐 ▤ ⌨ ▭ ⟲）只在最右组的 Tab 栏末端，新建的 Tab 进入<b>焦点组</b>。右组里那份 power_audio.SchDoc 是拆分时复制出来的，可单独关掉，不影响左组那份。</p>
+  </section>
+
+  <!-- ③ drag -->
+  <section>
+    <h2>③ 拖动 Tab：在组之间移动，或拖到边缘新开一组</h2>
+    <p class="sub">和 VS Code 一样，拖动时内容区出现半透明蓝色落点：</p>
+    <div class="row">
+      <div>
+        <div class="win">
+          <div class="groups short">
+            <div class="group focused">
+              <div class="strip">
+                <div class="home">⌂</div>
+                <div class="tabs">
+                  <div class="tab cur"><span class="ic">▧</span>power_audio.SchDoc<span class="x">×</span></div>
+                  <div class="tab ghost"><span class="ic">▧</span>LCD.PcbDoc<span class="x">×</span></div>
+                  <div class="tab"><span class="ic">▧</span>MCU.schdoc<span class="x">×</span></div>
+                </div>
+                <div class="fill"></div>
+                <div class="acts"><span>◫</span><span>⋯</span></div>
+              </div>
+              <div class="stage sch"><svg><use href="#sch"/></svg>
+                <div class="drop" style="left:50%;top:0;right:0;bottom:0"></div>
+                <div class="drag-tab" style="left:66%;top:42%">▧ LCD.PcbDoc</div>
+                <div class="cursor" style="left:74%;top:52%">➚</div>
+                <div class="tag" style="left:58%;top:12px">松手：在右侧新开一组</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="note">A. 拖到内容区<b>右半边</b>：<b>移动</b>到新的右组（按住 <kbd>⌥</kbd> 则是复制）。拖到中间区域 = 留在本组。</p>
+      </div>
+      <div>
+        <div class="win">
+          <div class="groups short">
+            <div class="group">
+              <div class="strip">
+                <div class="home">⌂</div>
+                <div class="tabs">
+                  <div class="tab cur"><span class="ic">▧</span>power_audio.SchDoc<span class="x">×</span></div>
+                  <div class="tab ghost"><span class="ic">▧</span>MCU.schdoc<span class="x">×</span></div>
+                </div>
+                <div class="fill"></div>
+                <div class="acts"><span>◫</span><span>⋯</span></div>
+              </div>
+              <div class="stage sch"><svg><use href="#sch"/></svg></div>
+            </div>
+            <div class="sash"></div>
+            <div class="group focused">
+              <div class="strip">
+                <div class="tabs">
+                  <div class="tab cur"><span class="ic">▧</span>LCD.PcbDoc<span class="x">×</span></div>
+                  <div class="tab insert" style="width:70px;background:transparent;border:0"></div>
+                </div>
+                <div class="fill"></div>
+                <div class="acts"><span>◫</span><span>⋯</span></div>
+              </div>
+              <div class="stage pcb"><svg><use href="#pcb"/></svg>
+                <div class="tag" style="left:12px;top:12px">松手：移到右组这个位置</div>
+              </div>
+              <div class="drag-tab" style="left:46%;top:20px;z-index:2">▧ MCU.schdoc</div>
+              <div class="cursor" style="left:58%;top:34px;z-index:3">➚</div>
+            </div>
+          </div>
+        </div>
+        <p class="note">B. 拖到另一组的 <b>Tab 栏</b>：出现蓝色插入线，松手移到那个组的这个位置。拖到另一组<b>内容区中间</b>也一样，放到末尾。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ④ menus -->
+  <section class="row">
+    <div class="card">
+      <h2>④ Tab 右键菜单</h2>
+      <p class="sub">在现有菜单里加 VS Code 的拆分和移动项（统一上下文操作系统里注册，不另做菜单）。</p>
+      <div style="display:flex;gap:18px;align-items:flex-start">
+        <div class="menu">
+          <div>关闭 <kbd>⌘W</kbd></div>
+          <div>关闭其他</div>
+          <div>关闭右侧</div>
+          <div class="sep"></div>
+          <div class="hl">向右拆分 <span class="new">新</span></div>
+          <div>移到右侧组 <kbd>⌃⌘→</kbd></div>
+          <div class="dis">移到左侧组 <kbd>⌃⌘←</kbd></div>
+          <div class="sep"></div>
+          <div>固定</div>
+          <div>复制路径</div>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted)">“向右拆分”复制一份到右组；“移到右侧组”是搬过去。已在最左组时，“移到左侧组”置灰；没有右组时，“移到右侧组”会新建右组。</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>组的 ⋯ 菜单</h2>
+      <p class="sub">每组 Tab 栏右端的 ⋯。</p>
+      <div class="menu">
+        <div>向右拆分 <kbd>⌘\</kbd></div>
+        <div class="sep"></div>
+        <div>关闭组内全部 Tab</div>
+        <div class="hl">合并所有组</div>
+        <div>均分组宽度</div>
+        <div class="sep"></div>
+        <div>最大化本组（暂时隐藏其他组）</div>
+      </div>
+      <p class="note">“合并所有组”= 所有 Tab 回到一个组，按左到右顺序；同一文件的重复副本合并成一个。</p>
+    </div>
+  </section>
+
+  <!-- ⑤ lifecycle -->
+  <section>
+    <h2>⑤ 组的出生和消失</h2>
+    <div class="steps">
+      <div class="mini">
+        <div class="mg"><div><div class="ms"><i class="c"></i><i></i><i></i></div><div class="mb s"></div></div></div>
+        <div class="cap"><b>1 个组</b> · 和现在一样</div>
+      </div>
+      <div class="mini">
+        <div class="mg"><div><div class="ms"><i class="d"></i><i></i></div><div class="mb s"></div></div><div class="bar"></div><div><div class="ms"><i class="c"></i></div><div class="mb p"></div></div></div>
+        <div class="cap"><b>◫ / ⌘\ / 拖到右半边</b> → 出现右组，焦点在右</div>
+      </div>
+      <div class="mini">
+        <div class="mg"><div><div class="ms"><i class="c"></i><i></i></div><div class="mb s"></div></div></div>
+        <div class="cap"><b>右组最后一个 Tab 关掉</b> → 右组自动消失（VS Code 默认）</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ⑥ rules -->
+  <section class="card">
+    <h2>⑥ 产品逻辑</h2>
+    <table>
+      <tr><th style="width:24%">情况</th><th>行为（括号内为 VS Code 对应行为）</th></tr>
+      <tr><td>焦点组</td><td>点哪个组的 Tab 栏或内容，哪个组就是焦点组。只有焦点组的当前 Tab 有蓝色顶线。快捷键、“适合窗口”快捷键 0、⌘W 都作用于焦点组。（同）</td></tr>
+      <tr><td>从文件树打开文件</td><td>在<b>焦点组</b>打开；该文件已在焦点组则激活它，即使另一组也开着。<kbd>⌘</kbd>+点击 / 右键“在右侧打开”= 在右组打开（没有就新建）。（同 Open to the Side）</td></tr>
+      <tr><td>同一文件在两组</td><td>允许。两份是两个 Tab，缩放、位置、层各自独立、各自记忆。（同）</td></tr>
+      <tr><td>组的数量</td><td><span class="q">待定</span>：建议第一版最多 <b>左右 2 组</b>；VS Code 可以无限拆分及上下拆分。</td></tr>
+      <tr><td>分隔条</td><td>拖动调宽，每组最小 280px；双击分隔条两组均分。（同）</td></tr>
+      <tr><td>窗口变窄</td><td>放不下两组最小宽度时，两组都压到最小宽度，不自动合并、不丢 Tab。</td></tr>
+      <tr><td>切换项目 / 工作区</td><td>组布局属于每个项目自己，切回来原样恢复。</td></tr>
+      <tr><td>重启 App</td><td>恢复组布局、每组的 Tab 和当前 Tab、宽度比例。（同）</td></tr>
+      <tr><td>浏览器 / 安卓 / 远程桌面 Tab</td><td><span class="q">待定</span>：第一版可放在任一组，但<b>同一时刻只显示一个原生视图</b>；两组的当前 Tab 都是网页时，非焦点组显示网页快照和“点击切换到这里”。（VS Code 无此限制，我们受原生视图限制）</td></tr>
+      <tr><td>对话拖到工作台</td><td>落在哪个组就在哪个组打开。</td></tr>
+    </table>
+  </section>
+
+  <section class="row">
+    <div class="card">
+      <h2>⑦ 快捷键（照搬 VS Code）</h2>
+      <table>
+        <tr><td><kbd>⌘\</kbd></td><td>向右拆分当前 Tab</td></tr>
+        <tr><td><kbd>⌘1</kbd> / <kbd>⌘2</kbd></td><td>焦点到第 1 / 第 2 组</td></tr>
+        <tr><td><kbd>⌃⌘→</kbd> / <kbd>⌃⌘←</kbd></td><td>当前 Tab 移到右 / 左组</td></tr>
+        <tr><td><kbd>⌘K</kbd> <kbd>⌘\</kbd></td><td>合并所有组 <span class="q">（可选）</span></td></tr>
+      </table>
+      <p class="note">已核对：这几组键在现有命令系统里都没有被占用，可直接用；也会出现在快捷键设置里，可自定义。</p>
+    </div>
+    <div class="card">
+      <h2>⑧ 需要你确认</h2>
+      <ol>
+        <li>第一版只做<b>左右 2 组</b>，不做 3 组以上和上下拆分，可以吗？</li>
+        <li>◫ 拆分时<b>复制当前 Tab</b>（VS Code 行为），而不是把当前 Tab 搬过去，可以吗？</li>
+        <li>浏览器类 Tab：按 ⑥ 的“同一时刻只显示一个网页”处理，还是第一版干脆不让它们进右组？</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>验收动作（确认后实现时使用）</h3>
+    <ol>
+      <li>打开 power_audio.SchDoc，点 ◫：右边出现第二个组，里面也是这张原理图；两边分别缩放到不同位置，互不影响。</li>
+      <li>把 LCD.PcbDoc 从左组 Tab 栏拖到右组：左原理图、右 PCB；右边选 TOP 层放大，左边不变。</li>
+      <li>在左组点 MCU.schdoc：只换左边；<kbd>⌘2</kbd> 后从文件树打开文件，出现在右组。</li>
+      <li>拖分隔条到 30/70，双击回均分；关掉右组所有 Tab，右组消失回到单组。</li>
+      <li>拆分状态下重启 App 或切换项目再回来，两组、各自 Tab、宽度都恢复；图纸缩放和层在本次运行内保留。</li>
+    </ol>
+  </section>
+</main>
+</body>
+</html>

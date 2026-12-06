@@ -83,6 +83,12 @@ interface WorkbenchContentProps {
   onRetryBrowserNavigation: (url: string) => void
   onCancelBrowserNavigation: () => void
   contentRef: RefObject<HTMLDivElement | null>
+  /** Split view: the Tabs of this group, so each remote desktop is mounted in one group only. */
+  groupTabs?: Tab[]
+  /** Split view: only one group keeps desktops parked from other projects alive. */
+  hostsParkedDesktops?: boolean
+  /** Drawn over the content (split view: the unfocused group's web page picture). */
+  overlay?: React.ReactNode
 }
 
 export function WorkbenchContent({
@@ -96,6 +102,9 @@ export function WorkbenchContent({
   onRetryBrowserNavigation,
   onCancelBrowserNavigation,
   contentRef,
+  groupTabs,
+  hostsParkedDesktops = true,
+  overlay,
 }: WorkbenchContentProps): React.ReactElement {
   const tabs = useTabStore((s) => s.tabs)
   const parkedDesktops = useDesktopKeepAliveStore((s) => s.parked)
@@ -120,9 +129,11 @@ export function WorkbenchContent({
         )}
       >
         {/* One keyed list so a parked desktop keeps its connection when its project returns. */}
-        {mountedDesktopTabs(tabs, parkedDesktops).map((tab) => (
-          <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
-        ))}
+        {mountedDesktopTabs(groupTabs ?? tabs, hostsParkedDesktops ? parkedDesktops : {}).map(
+          (tab) => (
+            <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
+          ),
+        )}
         {(!activeTab || activeTab.type === 'workspace-home') &&
           activeWorkspaceRef.kind !== 'global' && (
             <WorkspaceHome
@@ -276,6 +287,7 @@ export function WorkbenchContent({
           </>
         )}
       </ErrorBoundary>
+      {overlay}
     </div>
   )
 }

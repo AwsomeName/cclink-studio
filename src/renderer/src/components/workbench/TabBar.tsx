@@ -119,6 +119,17 @@ interface TabBarProps {
   browserControlsSlotRef?: (element: HTMLDivElement | null) => void
   /** 正在标签行内编辑网址：挂载点加宽，标签区让出空间。 */
   browserControlsEditing?: boolean
+  /** Split view: only the rightmost group shows the create buttons. */
+  showCreateActions?: boolean
+  /** Split view: ◫ 向右拆分 and the group's ⋯ menu, before the create buttons. */
+  groupActions?: React.ReactNode
+  /** Split view: this group does not have focus; its current Tab is shown but not highlighted. */
+  inactive?: boolean
+  /** A Tab being dragged is over (x, y); null when the drag ends. */
+  onDragPoint?: (tabId: string, x: number, y: number) => void
+  onDragEnd?: () => void
+  /** A Tab was released outside every Tab; return true when the drop was used (no detach). */
+  onDropOutsideTabs?: (tabId: string, x: number, y: number) => boolean
 }
 
 export function TabBar({
@@ -140,9 +151,15 @@ export function TabBar({
   folded,
   browserControlsSlotRef,
   browserControlsEditing = false,
+  showCreateActions = true,
+  groupActions,
+  inactive = false,
+  onDragPoint,
+  onDragEnd,
+  onDropOutsideTabs,
 }: TabBarProps): React.ReactElement {
   const setAgentMode = useUIStore((state) => state.setAgentPanelMode)
-  const layout = tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout
+  const layout = inactive ? undefined : tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout
   useEffect(() => {
     if (layout === 'focus' || layout === 'standard')
       setAgentMode(layout === 'focus' ? 'hidden' : 'right', 'user')
@@ -283,8 +300,9 @@ export function TabBar({
       event.preventDefault()
       const dropTabId = getPointerDropTabId(event.clientX, event.clientY)
       setDragOverId(dropTabId && dropTabId !== drag.tab.id ? dropTabId : null)
+      onDragPoint?.(drag.tab.id, event.clientX, event.clientY)
     },
-    [onDetachDragStart],
+    [onDetachDragStart, onDragPoint],
   )
 
   const finishPointerDrag = useCallback(
@@ -295,22 +313,30 @@ export function TabBar({
       const cancelled = drag.cancelled || pointerCancelled
       const dropTabId = getPointerDropTabId(event.clientX, event.clientY)
       const barBounds = tabBarRef.current?.getBoundingClientRect()
-      const releasedInsideTabBar = Boolean(
-        barBounds &&
-        event.clientX >= barBounds.left &&
-        event.clientX <= barBounds.right &&
-        event.clientY >= barBounds.top &&
-        event.clientY <= barBounds.bottom,
-      )
+      // Another group's strip counts as the Tab bar too (moving a Tab between groups).
+      const releasedInsideTabBar =
+        Boolean(
+          barBounds &&
+          event.clientX >= barBounds.left &&
+          event.clientX <= barBounds.right &&
+          event.clientY >= barBounds.top &&
+          event.clientY <= barBounds.bottom,
+        ) || Boolean(document.elementFromPoint(event.clientX, event.clientY)?.closest('.tab-bar'))
       if (wasDragging) {
         suppressClickTabIdRef.current = drag.tab.id
-        if (drag.tab.type === 'browser' && (cancelled || releasedInsideTabBar)) {
+        onDragEnd?.()
+        const usedOutside =
+          !cancelled &&
+          !(dropTabId && dropTabId !== drag.tab.id) &&
+          Boolean(onDropOutsideTabs?.(drag.tab.id, event.clientX, event.clientY))
+        if (drag.tab.type === 'browser' && (cancelled || releasedInsideTabBar || usedOutside)) {
           onDetachDragCancel(drag.tab.id)
         }
         if (!cancelled && dropTabId && dropTabId !== drag.tab.id) {
           onReorder(drag.tab.id, dropTabId)
         }
         if (
+          !usedOutside &&
           shouldRequestTabDetach({
             tabType: drag.tab.type,
             releasedInsideTabBar,
@@ -325,7 +351,15 @@ export function TabBar({
       }
       resetPointerDrag()
     },
-    [onDetach, onDetachDragCancel, onReorder, resetPointerDrag, tabBarRef],
+    [
+      onDetach,
+      onDetachDragCancel,
+      onDragEnd,
+      onDropOutsideTabs,
+      onReorder,
+      resetPointerDrag,
+      tabBarRef,
+    ],
   )
 
   useEffect(() => {
@@ -335,6 +369,7 @@ export function TabBar({
       drag.cancelled = true
       suppressClickTabIdRef.current = drag.tab.id
       if (drag.tab.type === 'browser') onDetachDragCancel(drag.tab.id)
+      onDragEnd?.()
       if (drag.captureElement.hasPointerCapture(drag.pointerId)) {
         drag.captureElement.releasePointerCapture(drag.pointerId)
       }
@@ -342,7 +377,7 @@ export function TabBar({
     }
     window.addEventListener('keydown', handleDragCancel, true)
     return () => window.removeEventListener('keydown', handleDragCancel, true)
-  }, [onDetachDragCancel, resetPointerDrag])
+  }, [onDetachDragCancel, onDragEnd, resetPointerDrag])
 
   function renderTab(tab: Tab): React.ReactElement {
     const title =
@@ -365,6 +400,17 @@ export function TabBar({
         onPointerMove={handlePointerMove}
         onPointerUp={(event) => finishPointerDrag(event, false)}
         onPointerCancel={(event) => finishPointerDrag(event, true)}
+        onLostPointerCapture={(event) => {
+          // Capture lost mid-drag (window switch, etc.): end the drag without dropping anything.
+          const drag = pointerDragRef.current
+          if (!drag || drag.pointerId !== event.pointerId) return
+          if (drag.dragging) {
+            suppressClickTabIdRef.current = drag.tab.id
+            if (drag.tab.type === 'browser') onDetachDragCancel(drag.tab.id)
+            onDragEnd?.()
+          }
+          resetPointerDrag()
+        }}
         onClick={(event) => {
           if (suppressClickTabIdRef.current === tab.id) {
             suppressClickTabIdRef.current = null
@@ -439,7 +485,7 @@ export function TabBar({
   return (
     <div
       ref={tabBarRef}
-      className={`tab-bar ${conversationDropActive ? 'conversation-drop-target' : ''}${folded ? ' tab-bar-folded' : ''}`}
+      className={`tab-bar ${conversationDropActive ? 'conversation-drop-target' : ''}${folded ? ' tab-bar-folded' : ''}${inactive ? ' tab-bar-group-inactive' : ''}`}
     >
       <div className="tab-strip-shell" ref={shellRef} role="tablist" aria-label="工作台标签">
         {visiblePins.map(renderTab)}
@@ -512,12 +558,15 @@ export function TabBar({
           className={`tab-browser-controls-slot${browserControlsEditing ? ' editing' : ''}`}
         />
       )}
-      <TabCreateActions
-        onNewBrowser={onNewBrowser}
-        onNewDocument={onNewDocument}
-        onNewTerminal={onNewTerminal}
-        onNewDesktop={onNewDesktop}
-      />
+      {groupActions}
+      {showCreateActions && (
+        <TabCreateActions
+          onNewBrowser={onNewBrowser}
+          onNewDocument={onNewDocument}
+          onNewTerminal={onNewTerminal}
+          onNewDesktop={onNewDesktop}
+        />
+      )}
       {conversationDropActive && (
         <div className="conversation-tab-drop-hint" aria-hidden="true">
           松开以在中间 Tab 打开会话

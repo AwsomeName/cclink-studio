@@ -19,7 +19,12 @@ import {
   wheelZoomFactor,
 } from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
-import { recallAltiumView, rememberAltiumView } from './altium-view-memory'
+import {
+  recallAltiumView,
+  rememberAltiumView,
+  trackLiveAltiumView,
+  type AltiumViewMemory,
+} from './altium-view-memory'
 import './altium-preview.css'
 
 /** Optional component picking on a PCB (used by 板子检查 short work). */
@@ -126,24 +131,24 @@ function AltiumDrawing({
   const tabId = menu?.tabId
   useEffect(() => {
     if (!tabId) return
-    return () => {
-      const openTabIds = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
+    const read = (): AltiumViewMemory | null => {
       const state = latest.current
-      // A closed tab, or one still loading or failing, has nothing worth coming back to.
-      rememberAltiumView(
-        tabId,
-        !openTabIds.has(tabId) || state.loading || state.error
-          ? null
-          : {
-              path: state.drawing.path,
-              drawing: state.drawing,
-              selectedLayer: state.selectedLayer,
-              showHidden: state.showHidden,
-              // Leaving mid-guide keeps the view you had before the guide took over.
-              view: state.guideIndex === null ? state.view : beforeGuide.current,
-            },
-        openTabIds,
-      )
+      // One still loading or failing has nothing worth coming back to.
+      if (state.loading || state.error) return null
+      return {
+        path: state.drawing.path,
+        drawing: state.drawing,
+        selectedLayer: state.selectedLayer,
+        showHidden: state.showHidden,
+        // Leaving mid-guide keeps the view you had before the guide took over.
+        view: state.guideIndex === null ? state.view : beforeGuide.current,
+      }
+    }
+    const untrack = trackLiveAltiumView(tabId, read)
+    return () => {
+      untrack()
+      const openTabIds = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
+      rememberAltiumView(tabId, openTabIds.has(tabId) ? read() : null, openTabIds)
     }
   }, [tabId])
   const stops = audioLessons[channel]

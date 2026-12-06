@@ -34,3 +34,22 @@ export function rememberAltiumView(
   if (memory) memories.set(tabId, memory)
   else memories.delete(tabId)
 }
+
+/** What a mounted drawing shows right now, so a copy (◫ 向右拆分) can start from it. */
+const live = new Map<string, () => AltiumViewMemory | null>()
+
+export function trackLiveAltiumView(
+  tabId: string,
+  read: () => AltiumViewMemory | null,
+): () => void {
+  live.set(tabId, read)
+  return () => {
+    if (live.get(tabId) === read) live.delete(tabId)
+  }
+}
+
+/** Start a copied Tab at the same drawing, layer, zoom and position as its source. */
+export function copyAltiumView(fromTabId: string, toTabId: string): void {
+  const memory = live.get(fromTabId)?.() ?? memories.get(fromTabId)
+  if (memory) memories.set(toTabId, memory)
+}
