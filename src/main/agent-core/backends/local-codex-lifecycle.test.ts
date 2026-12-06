@@ -456,3 +456,71 @@ describe('Codex lifecycle and authorization', () => {
     expect(fake.markRunSucceeded).toHaveBeenCalled()
   })
 })
+
+describe('Codex manual context compaction', () => {
+  it('resumes the thread, compacts instead of starting a turn and reports a compact completion', async () => {
+    const { backend, events } = fixture()
+    backend.setSessionId('native-thread')
+    const run = backend.compact('keep the schematic notes', { runId: 'compact-1' })
+    await vi.waitFor(() =>
+      expect(fake.messages.some((m) => m.method === 'thread/compact/start')).toBe(true),
+    )
+    expect(fake.messages.find((m) => m.method === 'thread/resume')?.params).toMatchObject({
+      threadId: 'native-thread',
+    })
+    expect(fake.messages.find((m) => m.method === 'thread/compact/start')?.params).toEqual({
+      threadId: 'native-thread',
+    })
+    expect(fake.messages.some((m) => m.method === 'turn/start')).toBe(false)
+    fake.incoming?.({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 'native-thread',
+        tokenUsage: { modelContextWindow: 258000, last: { totalTokens: 16757 } },
+      },
+    })
+    complete()
+    await run
+    const calls = events.mock.calls as Array<[string, Record<string, unknown>]>
+    expect(calls).toContainEqual([
+      'system',
+      expect.objectContaining({ subtype: 'status', status: 'compacting', operation: 'compact' }),
+    ])
+    expect(calls.at(-1)).toEqual([
+      'complete',
+      expect.objectContaining({ operation: 'compact', is_error: false }),
+    ])
+    expect(
+      calls.some(([, data]) => (data as { event?: { type?: string } }).event?.type === 'session'),
+    ).toBe(false)
+    expect(calls.some(([, data]) => data.subtype === 'context_usage')).toBe(false)
+    expect(await backend.getContextUsage()).toBeNull()
+    expect(backend.getSessionId()).toBe('native-thread')
+    expect(backend.getStatus().connected).toBe(false)
+  })
+
+  it('refuses to compact a conversation without a Codex thread', async () => {
+    const { backend } = fixture()
+    await expect(backend.compact()).rejects.toThrow('还没有可压缩的 Codex 会话')
+    expect(fake.messages).toEqual([])
+  })
+
+  it('surfaces a failed compaction turn and keeps the thread', async () => {
+    const { backend, events } = fixture()
+    backend.setSessionId('native-thread')
+    const run = backend.compact()
+    await vi.waitFor(() =>
+      expect(fake.messages.some((m) => m.method === 'thread/compact/start')).toBe(true),
+    )
+    fake.incoming?.({
+      method: 'turn/completed',
+      params: {
+        threadId: 'native-thread',
+        turn: { id: 'native-turn', status: 'failed', error: { message: 'compact failed' } },
+      },
+    })
+    await expect(run).rejects.toThrow('compact failed')
+    expect(backend.getSessionId()).toBe('native-thread')
+    expect(events.mock.calls.some(([type]) => type === 'complete')).toBe(false)
+  })
+})

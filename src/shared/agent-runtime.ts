@@ -15,6 +15,11 @@ export const DEFAULT_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'claud
 /** Default for new local chats and the preferred engine of automatic tasks. Legacy data remains Claude. */
 export const NEW_LOCAL_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'codex' }
 
+/** Runtimes whose Studio-owned session supports manual context compaction (Claude SDK /compact, Codex thread/compact/start). */
+export function supportsManualCompaction(binding?: AgentRuntimeBinding | null): boolean {
+  return binding?.kind === 'claude-code' || binding?.kind === 'codex'
+}
+
 export function normalizeAgentRuntimeBinding(value: unknown): AgentRuntimeBinding {
   if (!value || typeof value !== 'object') return DEFAULT_AGENT_RUNTIME_BINDING
   const candidate = value as { kind?: unknown; implementationId?: unknown }

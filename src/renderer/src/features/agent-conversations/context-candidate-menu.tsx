@@ -155,34 +155,6 @@ export function SlashCandidateMenu({
   )
 }
 
-/** 只列 Skill 的旧入口（Workbench 对话视图仍在使用）。 */
-export function SkillCandidateMenu({
-  candidates,
-  onPick,
-  ...rest
-}: {
-  candidates: AgentSkillCandidate[]
-  selectedIndex?: number
-  onActiveIndexChange?: (index: number) => void
-  onPick: (candidate: AgentSkillCandidate) => void
-  anchorRef: RefObject<HTMLElement | null>
-  onRequestClose: () => void
-}): React.ReactElement {
-  return (
-    <SlashCandidateMenu
-      {...rest}
-      candidates={candidates.map((skill) => ({
-        kind: 'skill' as const,
-        key: `skill:${skill.skillId}@${skill.version}`,
-        skill,
-      }))}
-      onPick={(candidate) => {
-        if (candidate.kind === 'skill') onPick(candidate.skill)
-      }}
-    />
-  )
-}
-
 function resourceMenuIcon(kind: AgentMountedResourceKind): React.ReactElement {
   switch (kind) {
     case 'browser':

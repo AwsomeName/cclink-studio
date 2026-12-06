@@ -195,6 +195,19 @@ export function findStudioCommand(name: string): StudioAgentCommand | null {
   return STUDIO_AGENT_COMMANDS.find((command) => command.name === normalized) ?? null
 }
 
+/**
+ * 输入框里的 “/命令” 由 Studio 执行时对应的命令：Studio 命令本身，或有 Studio 等价实现的
+ * 原生别名（/clear、/reset → /new）。所有运行环境一致，别名不再透传给后端或被当作正文。
+ */
+export function resolveStudioCommand(name: string): StudioAgentCommand | null {
+  const direct = findStudioCommand(name)
+  if (direct) return direct
+  const redirect = NATIVE_REDIRECTS[normalizeCommandName(name)]
+  return redirect
+    ? (STUDIO_AGENT_COMMANDS.find((command) => command.id === redirect) ?? null)
+    : null
+}
+
 export interface ParsedSlashCommand {
   name: string
   args: string

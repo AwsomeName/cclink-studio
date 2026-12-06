@@ -12,7 +12,7 @@ import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { PermissionMode } from '../../types'
 import type { AgentContextCompactionState } from '../../stores/agent-store'
 import type { AgentRoleRef, AgentRoleSummary } from '@shared/agent-role'
-import type { AgentRuntimeBinding } from '@shared/agent-runtime'
+import { supportsManualCompaction, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { CODEX_DIAGNOSTIC_LABELS, type CodexRuntimeDiagnostic } from '@shared/codex-runtime'
 import {
   IconCheck,
@@ -456,7 +456,7 @@ export function AgentComposerToolbar({
                   <em>
                     {canCompact
                       ? '保留当前会话并生成摘要'
-                      : runtimeBinding.kind === 'claude-code'
+                      : supportsManualCompaction(runtimeBinding)
                         ? '会话启动后可用'
                         : '当前 Agent 暂不支持手动压缩'}
                   </em>

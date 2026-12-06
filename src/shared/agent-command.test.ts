@@ -3,8 +3,10 @@ import {
   classifyClaudeNativeCommand,
   findStudioCommand,
   parseLeadingSlashCommand,
+  resolveStudioCommand,
   toPassthroughClaudeCommands,
 } from './agent-command'
+import { supportsManualCompaction } from './agent-runtime'
 
 describe('agent slash commands (ADR 0032)', () => {
   it('parses only a leading command, never paths or mid-text slashes', () => {
@@ -61,5 +63,23 @@ describe('agent slash commands (ADR 0032)', () => {
   it('finds Studio commands by name', () => {
     expect(findStudioCommand('/New')?.id).toBe('new')
     expect(findStudioCommand('review')).toBeNull()
+  })
+
+  it('runs native aliases with a Studio equivalent as that Studio command', () => {
+    expect(resolveStudioCommand('compact')?.id).toBe('compact')
+    expect(resolveStudioCommand('/clear')?.id).toBe('new')
+    expect(resolveStudioCommand('Reset')?.id).toBe('new')
+    expect(resolveStudioCommand('review')).toBeNull()
+    expect(resolveStudioCommand('mcp')).toBeNull()
+  })
+})
+
+describe('manual compaction support', () => {
+  it('covers Claude Code and Codex, not the text-only or retired ACP runtimes', () => {
+    expect(supportsManualCompaction({ kind: 'claude-code' })).toBe(true)
+    expect(supportsManualCompaction({ kind: 'codex' })).toBe(true)
+    expect(supportsManualCompaction({ kind: 'acp', implementationId: 'agy' })).toBe(false)
+    expect(supportsManualCompaction({ kind: 'acp', implementationId: 'codex-acp' })).toBe(false)
+    expect(supportsManualCompaction(null)).toBe(false)
   })
 })
