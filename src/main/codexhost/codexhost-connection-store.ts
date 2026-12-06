@@ -31,6 +31,8 @@ const connectionSchema = z
     origin: z.string().min(1).max(512),
     token: z.string().min(16).max(512),
     addedAt: z.number().int().nonnegative(),
+    /** The machine's own device id (`manifest.nodeId`): the same computer under another address. */
+    remoteNodeId: z.string().min(1).max(128).optional(),
   })
   .strict()
 
@@ -55,6 +57,7 @@ export interface AddCodexHostConnectionInput {
   name: string
   origin: string
   token: string
+  remoteNodeId?: string
 }
 
 export class CodexHostConnectionStore {
@@ -94,6 +97,7 @@ export class CodexHostConnectionStore {
       origin,
       token,
       addedAt: Date.now(),
+      ...(input.remoteNodeId ? { remoteNodeId: input.remoteNodeId } : {}),
     }
     this.save([...connections, connection])
     return summarize(connection)
@@ -112,6 +116,42 @@ export class CodexHostConnectionStore {
       throw new Error('访问令牌格式无效')
     }
     return this.update(id, (connection) => ({ ...connection, token: trimmed }))
+  }
+
+  /** Main-process only: the saved connection for this machine's device id, if any. */
+  findByRemoteNodeId(remoteNodeId: string): CodexHostConnection | null {
+    return this.load().find((connection) => connection.remoteNodeId === remoteNodeId) ?? null
+  }
+
+  /** Remember the device id once the machine has answered (older records lack it). */
+  setRemoteNodeId(id: string, remoteNodeId: string): void {
+    const current = this.get(id)
+    if (!current || current.remoteNodeId === remoteNodeId) return
+    this.update(id, (connection) => ({ ...connection, remoteNodeId }))
+  }
+
+  /**
+   * Replace address and token in place (new link after the token was regenerated or the machine
+   * was reached another way). Keeps the card's id and name.
+   */
+  replaceConnection(
+    id: string,
+    input: { origin: string; token: string; remoteNodeId?: string },
+  ): CodexHostConnectionSummary {
+    const token = input.token.trim()
+    if (token.length < 16 || token.length > 512 || /\s/.test(token)) {
+      throw new Error('访问令牌格式无效')
+    }
+    const { origin } = parseCodexHostOrigin(input.origin)
+    if (this.load().some((connection) => connection.id !== id && connection.origin === origin)) {
+      throw new Error('这个地址已经属于看板上的另一台机器')
+    }
+    return this.update(id, (connection) => ({
+      ...connection,
+      origin,
+      token,
+      ...(input.remoteNodeId ? { remoteNodeId: input.remoteNodeId } : {}),
+    }))
   }
 
   remove(id: string): boolean {

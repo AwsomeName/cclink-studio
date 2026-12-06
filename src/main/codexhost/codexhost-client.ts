@@ -27,16 +27,27 @@ export type CodexHostErrorCode =
   | 'unreachable'
   | 'timeout'
   | 'auth'
+  /** 401 because a local (loopback-only) token was sent to another address. */
+  | 'local-token-rejected'
+  /** 429: too many failed sign-ins from this address (CodexHost: 10 per minute). */
+  | 'rate-limited'
   | 'incompatible'
   | 'not-ready'
   | 'remote-error'
   | 'protocol'
   | 'cancelled'
 
+export interface CodexHostErrorDetail {
+  /** e.g. `EHOSTUNREACH`; never a URL or token. */
+  networkCode?: string
+  retryAfterSec?: number
+}
+
 export class CodexHostError extends Error {
   constructor(
     readonly code: CodexHostErrorCode,
     message: string,
+    readonly detail: CodexHostErrorDetail = {},
   ) {
     super(message)
     this.name = 'CodexHostError'
@@ -64,6 +75,9 @@ export interface CodexHostRequestOptions {
 
 const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+const MAX_ERROR_BODY_CHARS = 2048
+/** CodexHost counts failed sign-ins per minute and sends no Retry-After. */
+const DEFAULT_RETRY_AFTER_SEC = 60
 
 export class CodexHostClient {
   private readonly fetchImpl: typeof fetch
@@ -141,12 +155,33 @@ export class CodexHostClient {
       if (controller.signal.aborted) {
         throw new CodexHostError('timeout', `连接 CodexHost 超时（${this.timeoutMs / 1000} 秒）`)
       }
-      throw new CodexHostError('unreachable', `无法连接 CodexHost：${describeNetworkError(error)}`)
+      const networkCode = networkCodeOf(error)
+      throw new CodexHostError(
+        'unreachable',
+        `无法连接 CodexHost：${networkCode ?? describeNetworkError(error)}`,
+        networkCode ? { networkCode } : {},
+      )
     } finally {
       clearTimeout(timer)
     }
     if (response.status === 401 || response.status === 403) {
+      // Only matched against known wording; the body itself is never kept or logged.
+      const body = await readErrorBody(response)
+      if (/local token|original local port|web pair/i.test(body)) {
+        throw new CodexHostError(
+          'local-token-rejected',
+          '这是本机令牌，只能在那台电脑本机使用，不能用来跨电脑连接',
+        )
+      }
       throw new CodexHostError('auth', '访问令牌无效或已被重新生成')
+    }
+    if (response.status === 429) {
+      const retryAfterSec = retryAfterOf(response)
+      throw new CodexHostError(
+        'rate-limited',
+        `验证失败次数过多，对方已暂时限流，请约 ${retryAfterSec} 秒后再试`,
+        { retryAfterSec },
+      )
     }
     if (response.status === 404) {
       throw new CodexHostError('incompatible', '该地址不是 CodexHost，或版本不支持客户端通道 v1')
@@ -171,6 +206,28 @@ export class CodexHostClient {
 
 function cancelled(): CodexHostError {
   return new CodexHostError('cancelled', '已取消')
+}
+
+async function readErrorBody(response: Response): Promise<string> {
+  try {
+    return (await response.text()).slice(0, MAX_ERROR_BODY_CHARS)
+  } catch {
+    return ''
+  }
+}
+
+function retryAfterOf(response: Response): number {
+  const value = Number(response.headers.get('retry-after'))
+  return Number.isFinite(value) && value > 0 && value <= 3600
+    ? Math.ceil(value)
+    : DEFAULT_RETRY_AFTER_SEC
+}
+
+function networkCodeOf(error: unknown): string | undefined {
+  const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined
+  return cause && typeof cause.code === 'string' && /^[A-Z_]{2,32}$/.test(cause.code)
+    ? cause.code
+    : undefined
 }
 
 function describeNetworkError(error: unknown): string {

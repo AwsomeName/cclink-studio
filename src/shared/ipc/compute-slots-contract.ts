@@ -20,7 +20,17 @@ const loopbackOriginSchema = z
   .max(64)
   .regex(/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/)
 const nameSchema = z.string().trim().min(1).max(64)
-const tokenSchema = z.string().trim().min(16).max(512).regex(/^\S+$/)
+/** Shape only; the main process does the real parsing and reports problems as a preview. */
+const connectionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('paste'), text: z.string().max(8192) }).strict(),
+  z
+    .object({
+      kind: z.literal('manual'),
+      origin: z.string().max(512),
+      token: z.string().max(512),
+    })
+    .strict(),
+])
 
 function bind<Args extends unknown[], Value>(
   definition: IpcInvokeDefinition<Args, ComputeSlotResult<Value>>,
@@ -40,11 +50,18 @@ export const computeSlotsContracts = {
   getBoard: bind(computeSlotsIpc.getBoard, z.tuple([])),
   refresh: bind(computeSlotsIpc.refresh, z.tuple([refreshSchema])),
   cancel: bind(computeSlotsIpc.cancel, z.tuple([optionalNodeSchema])),
+  previewCodexHostInput: bind(
+    computeSlotsIpc.previewCodexHostInput,
+    z.tuple([z.object({ connection: connectionSchema }).strict()]),
+  ),
   addCodexHost: bind(
     computeSlotsIpc.addCodexHost,
     z.tuple([
       z
-        .object({ name: nameSchema, origin: z.string().trim().min(1).max(512), token: tokenSchema })
+        .object({
+          connection: connectionSchema,
+          name: z.string().trim().max(64).optional(),
+        })
         .strict(),
     ]),
   ),
@@ -52,9 +69,9 @@ export const computeSlotsContracts = {
     computeSlotsIpc.renameNode,
     z.tuple([z.object({ nodeId: nodeIdSchema, name: nameSchema }).strict()]),
   ),
-  updateNodeToken: bind(
-    computeSlotsIpc.updateNodeToken,
-    z.tuple([z.object({ nodeId: nodeIdSchema, token: tokenSchema }).strict()]),
+  updateCodexHostConnection: bind(
+    computeSlotsIpc.updateCodexHostConnection,
+    z.tuple([z.object({ nodeId: nodeIdSchema, connection: connectionSchema }).strict()]),
   ),
   removeNode: bind(
     computeSlotsIpc.removeNode,

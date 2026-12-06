@@ -22,6 +22,11 @@ import {
 } from '../../../features/runtime-quota/runtime-quota-store'
 import { claudeSubscriptionHint } from '../../../features/runtime-quota/quota-view'
 import { LocalCodexHostImportDialog } from '../../../features/runtime-quota/LocalCodexHostImportDialog'
+import {
+  CodexHostConnectionDialog,
+  RemoveMachineDialog,
+  type CodexHostDialogMode,
+} from './CodexHostConnectionDialog'
 import '../../../features/runtime-quota/runtime-quota.css'
 import './compute-slots.css'
 
@@ -44,7 +49,8 @@ export function ComputeSlotsSettings({
   const store = useRuntimeQuotaStore.getState
   const run = useRuntimeQuotaStore((s) => s.run)
   const [filter, setFilter] = useState<Filter>('all')
-  const [adding, setAdding] = useState(false)
+  const [connecting, setConnecting] = useState<CodexHostDialogMode | null>(null)
+  const [removing, setRemoving] = useState<ComputeSlotNode | null>(null)
   const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
@@ -80,7 +86,7 @@ export function ComputeSlotsSettings({
               查看历史 Token 用量 ↗
             </button>
           )}
-          <button onClick={() => setAdding(true)}>＋ 添加机器</button>
+          <button onClick={() => setConnecting({ kind: 'add' })}>＋ 添加机器</button>
           {refreshingAll ? (
             <button onClick={() => store().cancel()}>取消刷新</button>
           ) : (
@@ -112,7 +118,7 @@ export function ComputeSlotsSettings({
           <p key={source.source} className="cs-banner">
             {SOURCE_LABEL[source.source]}：
             {source.state === 'unconfigured'
-              ? '还没有添加机器。点“添加机器”，填入 CodexHost 的地址和访问令牌。'
+              ? '还没有添加机器。点“添加机器”，粘贴另一台电脑 CodexHost 里“复制登录链接”得到的链接。'
               : (source.detail ?? '暂不可用')}
           </p>
         ))}
@@ -152,23 +158,39 @@ export function ComputeSlotsSettings({
           onRefresh={() => void run(node.nodeId, () => api.refresh({ nodeId: node.nodeId }))}
           onCancel={() => store().cancel(node.nodeId)}
           onRename={(name) => run(node.nodeId, () => api.renameNode({ nodeId: node.nodeId, name }))}
-          onUpdateToken={(token) =>
-            run(node.nodeId, () => api.updateNodeToken({ nodeId: node.nodeId, token }))
+          onUpdateConnection={() =>
+            setConnecting({
+              kind: 'update',
+              nodeId: node.nodeId,
+              name: node.name,
+              host: node.endpointSummary.split(' · ')[0],
+            })
           }
-          onRemove={() => void run(node.nodeId, () => api.removeNode({ nodeId: node.nodeId }))}
+          onRemove={() => setRemoving(node)}
         />
       ))}
 
-      {adding && (
-        <AddMachineDialog
-          onClose={() => setAdding(false)}
-          onAdd={async (input) => {
-            const ok = await run('add', () => api.addCodexHost(input))
-            if (ok) setAdding(false)
-            return ok
+      {connecting && (
+        <CodexHostConnectionDialog
+          mode={connecting}
+          localCandidate={candidate}
+          onUseLocalImport={() => {
+            setConnecting(null)
+            setImporting(true)
           }}
-          busy={busy.has('add')}
-          error={error}
+          onSaved={(next) => useRuntimeQuotaStore.setState({ board: next, error: null })}
+          onClose={() => setConnecting(null)}
+        />
+      )}
+      {removing && (
+        <RemoveMachineDialog
+          name={removing.name}
+          busy={busy.has(removing.nodeId)}
+          onClose={() => setRemoving(null)}
+          onConfirm={() => {
+            const nodeId = removing.nodeId
+            void run(nodeId, () => api.removeNode({ nodeId })).then((ok) => ok && setRemoving(null))
+          }}
         />
       )}
       {importing && candidate && (
@@ -197,7 +219,7 @@ function NodeCard(props: {
   onRefresh: () => void
   onCancel: () => void
   onRename: (name: string) => Promise<boolean>
-  onUpdateToken: (token: string) => Promise<boolean>
+  onUpdateConnection: () => void
   onRemove: () => void
 }): React.ReactElement {
   const { node, now, busy } = props
@@ -248,31 +270,19 @@ function NodeCard(props: {
             node.source === 'codexhost' &&
             node.status === 'auth-failed' &&
             props.onImportLocal && <button onClick={props.onImportLocal}>重新读取本机令牌</button>}
-          {node.capabilities.canUpdateAuth && node.status === 'auth-failed' && (
+          {node.capabilities.canUpdateAuth && !node.thisMachine && (
             <button
-              onClick={() => {
-                const token = window.prompt('粘贴这台电脑新的 CodexHost 访问令牌')?.trim()
-                if (token) void props.onUpdateToken(token)
-              }}
+              className={
+                node.status === 'auth-failed' || node.status === 'unreachable'
+                  ? 'cs-primary'
+                  : undefined
+              }
+              onClick={props.onUpdateConnection}
             >
-              更新令牌
+              更新连接
             </button>
           )}
-          {node.capabilities.canRemove && (
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `从看板移除“${node.name}”？只删除 Studio 里保存的地址和令牌，不会影响那台电脑上的 CodexHost。`,
-                  )
-                ) {
-                  props.onRemove()
-                }
-              }}
-            >
-              移除
-            </button>
-          )}
+          {node.capabilities.canRemove && <button onClick={props.onRemove}>移除</button>}
         </div>
       </header>
 
@@ -400,89 +410,6 @@ function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number
           })}
         </div>
       )}
-    </div>
-  )
-}
-
-function AddMachineDialog(props: {
-  onClose: () => void
-  onAdd: (input: { name: string; origin: string; token: string }) => Promise<boolean>
-  busy: boolean
-  error: string | null
-}): React.ReactElement {
-  const [name, setName] = useState('')
-  const [origin, setOrigin] = useState('http://127.0.0.1:')
-  const [token, setToken] = useState('')
-  const [submitted, setSubmitted] = useState(false)
-  const valid = name.trim().length > 0 && origin.trim().length > 0 && token.trim().length >= 16
-  return (
-    <div className="cs-overlay" role="dialog" aria-modal="true" aria-label="添加机器">
-      <form
-        className="cs-dialog"
-        onSubmit={(event) => {
-          event.preventDefault()
-          setSubmitted(true)
-          void props.onAdd({ name: name.trim(), origin: origin.trim(), token: token.trim() })
-        }}
-      >
-        <h3>添加机器</h3>
-        <div className="cs-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected="true">
-            CodexHost
-          </button>
-          <button type="button" role="tab" aria-selected="false" disabled title="下一切片提供">
-            CCLink
-          </button>
-          <button type="button" role="tab" aria-selected="false" disabled title="下一切片提供">
-            SSH / frp
-          </button>
-        </div>
-        <p className="cs-muted cs-small">
-          在那台电脑上运行 <code>codexhost web</code>，从“设置 → 连接设备”复制地址和访问令牌。
-          令牌等于那台电脑的控制权：Studio
-          只把它存在本机权限收紧的文件里，只用来做只读查询，不会显示或写进日志。 公网地址必须是
-          https://。
-        </p>
-        <label>
-          名称
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="书房 Mac"
-            maxLength={64}
-          />
-        </label>
-        <label>
-          地址
-          <input
-            value={origin}
-            onChange={(e) => setOrigin(e.target.value)}
-            placeholder="http://192.168.1.20:4310 或 https://xxx.chost.dev"
-          />
-        </label>
-        <label>
-          访问令牌
-          <input
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-        </label>
-        {submitted && props.error && !props.busy && (
-          <p className="cs-banner cs-banner-bad" role="alert">
-            {props.error}
-          </p>
-        )}
-        <div className="cs-actions cs-dialog-actions">
-          <button type="button" onClick={props.onClose}>
-            取消
-          </button>
-          <button className="cs-primary" type="submit" disabled={!valid || props.busy}>
-            {props.busy ? '正在连接…' : '测试并添加'}
-          </button>
-        </div>
-      </form>
     </div>
   )
 }

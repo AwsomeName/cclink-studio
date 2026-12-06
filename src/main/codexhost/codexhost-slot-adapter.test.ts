@@ -137,47 +137,128 @@ describe('mapCodexHostSnapshot', () => {
   })
 })
 
-describe('CodexHostSlotAdapter.add', () => {
-  async function adapterWith(fetchImpl: typeof fetch) {
+describe('CodexHostSlotAdapter add / update', () => {
+  async function adapterWith(fetchImpl: typeof fetch, platform: NodeJS.Platform = 'darwin') {
     const root = await mkdtemp(join(tmpdir(), 'codexhost-slot-'))
     roots.push(root)
     const store = new CodexHostConnectionStore(root)
-    return { store, adapter: new CodexHostSlotAdapter(store, fetchImpl) }
+    return { store, adapter: new CodexHostSlotAdapter(store, fetchImpl, Date.now, platform) }
   }
+  const manifest = (hostname: string, nodeId?: string) =>
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ version: '0.35.1', hostname, platform: 'darwin', nodeId }), {
+          status: 200,
+        }),
+    )
+  const paste = (text: string) => ({ connection: { kind: 'paste' as const, text } })
+  const LAN_LINK = `http://192.168.1.20:4400/#token=${TOKEN}`
 
-  it('公网明文地址在发出令牌前就被拒绝', async () => {
+  it('公网明文地址在发出令牌前就被拒绝，什么都不保存', async () => {
     const fetchImpl = vi.fn()
     const { adapter, store } = await adapterWith(fetchImpl as unknown as typeof fetch)
-    await expect(
-      adapter.add({ name: 'x', origin: 'http://8.8.8.8:4310', token: TOKEN }),
-    ).rejects.toThrow(/https/)
+    const result = await adapter.add(paste(`http://8.8.8.8:4400/#token=${TOKEN}`))
+    expect(result).toMatchObject({ status: 'failed', failure: { code: 'input' } })
     expect(fetchImpl).not.toHaveBeenCalled()
     expect(store.list()).toEqual([])
   })
 
-  it('令牌无效时不保存；验证通过才保存', async () => {
-    const reject = vi.fn(async () => new Response('{}', { status: 401 }))
-    const first = await adapterWith(reject as unknown as typeof fetch)
-    await expect(
-      first.adapter.add({ name: 'x', origin: 'http://127.0.0.1:4310', token: TOKEN }),
-    ).rejects.toThrow('访问令牌无效')
+  it('粘贴整条链接即可添加；名称留空时用对方主机名，并记住设备标识', async () => {
+    const fetchImpl = manifest('Study-Mac', 'node-1')
+    const { adapter, store } = await adapterWith(fetchImpl as unknown as typeof fetch)
+    const result = await adapter.add(paste(LAN_LINK))
+    expect(result.status).toBe('saved')
+    const [call] = fetchImpl.mock.calls as unknown as [string, RequestInit][]
+    expect(call[0]).toBe('http://192.168.1.20:4400/api/peer/v1/manifest')
+    expect(JSON.stringify(call[0])).not.toContain(TOKEN)
+    expect(store.list()).toEqual([expect.objectContaining({ name: 'Study-Mac' })])
+    expect(store.findByRemoteNodeId('node-1')?.origin).toBe('http://192.168.1.20:4400')
+  })
+
+  it('本机令牌跨机被拒（401 正文）与令牌失效分开报告，均不保存', async () => {
+    const local = vi.fn(
+      async () =>
+        new Response(
+          'authentication required\nA local token only works through a direct connection to the Web service on its original local port.',
+          { status: 401 },
+        ),
+    )
+    const first = await adapterWith(local as unknown as typeof fetch)
+    expect(await first.adapter.add(paste(LAN_LINK))).toMatchObject({
+      status: 'failed',
+      failure: { code: 'local-token-rejected', host: '192.168.1.20:4400' },
+    })
     expect(first.store.list()).toEqual([])
 
-    const accept = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ version: '0.34.0', hostname: 'h', platform: 'darwin' }), {
-          status: 200,
-        }),
-    )
-    const second = await adapterWith(accept as unknown as typeof fetch)
-    const nodeId = await second.adapter.add({
-      name: 'x',
-      origin: 'http://127.0.0.1:4310',
-      token: TOKEN,
+    const stale = vi.fn(async () => new Response('authentication required', { status: 401 }))
+    const second = await adapterWith(stale as unknown as typeof fetch)
+    expect(await second.adapter.add(paste(LAN_LINK))).toMatchObject({
+      status: 'failed',
+      failure: { code: 'auth' },
     })
-    expect(nodeId).toMatch(/^codexhost:/)
-    expect(await second.adapter.listNodes()).toEqual([
-      expect.objectContaining({ nodeId, name: 'x', endpointSummary: '127.0.0.1:4310' }),
-    ])
+  })
+
+  it('429 报告限流秒数；局域网连不上时在 macOS 提示本地网络权限', async () => {
+    const limited = vi.fn(async () => new Response('', { status: 429 }))
+    const first = await adapterWith(limited as unknown as typeof fetch)
+    expect(await first.adapter.add(paste(LAN_LINK))).toMatchObject({
+      status: 'failed',
+      failure: { code: 'rate-limited', retryAfterSec: 60 },
+    })
+
+    const blocked = vi.fn(async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'EHOSTUNREACH' } })
+    })
+    const mac = await adapterWith(blocked as unknown as typeof fetch, 'darwin')
+    expect(await mac.adapter.add(paste(LAN_LINK))).toMatchObject({
+      status: 'failed',
+      failure: { code: 'unreachable', networkCode: 'EHOSTUNREACH', localNetworkHint: true },
+    })
+    const linux = await adapterWith(blocked as unknown as typeof fetch, 'linux')
+    expect(await linux.adapter.add(paste(LAN_LINK))).toMatchObject({
+      failure: { localNetworkHint: false },
+    })
+  })
+
+  it('同一台电脑换了地址（设备标识相同）不新建卡片，返回 duplicate', async () => {
+    const fetchImpl = manifest('Study-Mac', 'node-1')
+    const { adapter, store } = await adapterWith(fetchImpl as unknown as typeof fetch)
+    await adapter.add({ ...paste(LAN_LINK), name: '书房 Mac' })
+    const result = await adapter.add(paste(`https://study.r.chost.dev/#token=${'n'.repeat(43)}`))
+    expect(result).toMatchObject({
+      status: 'duplicate',
+      existing: { name: '书房 Mac', host: '192.168.1.20:4400', thisMachine: false },
+      incoming: { hostname: 'Study-Mac', host: 'study.r.chost.dev', originKind: 'https' },
+    })
+    expect(store.list()).toHaveLength(1)
+  })
+
+  it('更新连接：先验证再覆盖；另一台电脑的链接被拒，原配置不动', async () => {
+    const study = manifest('Study-Mac', 'node-1')
+    const { adapter, store } = await adapterWith(study as unknown as typeof fetch)
+    const added = await adapter.add(paste(LAN_LINK))
+    if (added.status !== 'saved') throw new Error('add failed')
+    const newLink = `https://study.r.chost.dev/#token=${'n'.repeat(43)}`
+    expect(await adapter.updateConnection(added.nodeId, paste(newLink).connection)).toEqual({
+      status: 'saved',
+      nodeId: added.nodeId,
+    })
+    expect(store.list()[0]).toMatchObject({ origin: 'https://study.r.chost.dev' })
+
+    const office = await adapterWith(manifest('Office-Linux', 'node-2') as unknown as typeof fetch)
+    const officeStore = office.store
+    officeStore.add({
+      name: '书房 Mac',
+      origin: 'http://192.168.1.20:4400',
+      token: TOKEN,
+      remoteNodeId: 'node-1',
+    })
+    const id = `codexhost:${officeStore.list()[0].id}`
+    expect(await office.adapter.updateConnection(id, paste(newLink).connection)).toEqual({
+      status: 'other-machine',
+      expectedName: '书房 Mac',
+      incomingHostname: 'Office-Linux',
+    })
+    expect(officeStore.list()[0]).toMatchObject({ origin: 'http://192.168.1.20:4400' })
   })
 })

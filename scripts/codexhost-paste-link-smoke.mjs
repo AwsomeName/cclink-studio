@@ -1,0 +1,323 @@
+// Real Electron acceptance for adding a CodexHost machine by pasting its login link
+// (docs/design/codexhost-paste-link-2026-12-06). Run `npx electron-vite build` first.
+//
+// Uses fake CodexHost servers started here on this computer's LAN address with tokens generated
+// for this run only; no real CodexHost token is read or typed. Disposable Studio profile.
+// Screenshots go to argv[2] (default docs/design/codexhost-paste-link-2026-12-06/acceptance).
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import { mkdtemp, mkdir, writeFile, rm, readFile, stat } from 'node:fs/promises'
+import { networkInterfaces, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron } from 'playwright-core'
+import electronPath from 'electron'
+
+const repository = resolve(import.meta.dirname, '..')
+const evidence = resolve(
+  process.argv[2] ?? join(repository, 'docs/design/codexhost-paste-link-2026-12-06/acceptance'),
+)
+await mkdir(evidence, { recursive: true })
+
+const lanIp = Object.values(networkInterfaces())
+  .flat()
+  .find(
+    (entry) =>
+      entry &&
+      entry.family === 'IPv4' &&
+      !entry.internal &&
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address),
+  )?.address
+assert.ok(lanIp, 'this computer needs a private LAN IPv4 address for the acceptance run')
+
+const remoteToken = randomBytes(32).toString('base64url')
+const localToken = randomBytes(24).toString('base64url')
+const officeToken = randomBytes(32).toString('base64url')
+
+/** Minimal CodexHost Web: manifest + the read-only RPCs the board calls. */
+function fakeCodexHost({ hostname, nodeId, token }) {
+  return createServer((request, response) => {
+    const auth = request.headers.authorization ?? ''
+    const sent = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+    const remote = request.socket.remoteAddress ?? ''
+    const loopback = /^(::ffff:)?127\.|^::1$/.test(remote)
+    if (sent.startsWith('limit')) {
+      response.writeHead(429, { 'content-type': 'text/plain' }).end('too many attempts')
+      return
+    }
+    if (sent === localToken && !loopback) {
+      response
+        .writeHead(401, { 'content-type': 'text/plain' })
+        .end(
+          'authentication required\nA local token only works through a direct connection to the Web service on its original local port. For LAN access or an SSH forward to another port, run codexhost web pair on the host to get a remote access token.',
+        )
+      return
+    }
+    if (sent !== token) {
+      response.writeHead(401, { 'content-type': 'text/plain' }).end('authentication required')
+      return
+    }
+    if (request.method === 'GET' && request.url === '/api/peer/v1/manifest') {
+      response
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ version: '0.35.1', hostname, platform: 'darwin', nodeId }))
+      return
+    }
+    if (request.method === 'POST' && request.url === '/api/ch/v1/rpc') {
+      let body = ''
+      request.on('data', (chunk) => (body += chunk))
+      request.on('end', () => {
+        const { method } = JSON.parse(body)
+        const results = {
+          'codexhost/harness/plugins/list': {
+            plugins: [{ id: 'antigravity', name: 'Antigravity CLI' }],
+          },
+          'codexhost/harness/inspect': { status: 'ready' },
+          'codexhost/harness/accounts/list': {
+            accounts: [
+              {
+                harnessId: 'antigravity',
+                harnessName: 'Antigravity CLI',
+                email: 'tester@example.com',
+                windows: [
+                  {
+                    label: 'Gemini · 5h',
+                    periodType: 'five_hour',
+                    usedPercent: 14,
+                    resetsAt: null,
+                  },
+                ],
+              },
+            ],
+          },
+          'codexhost/account/list': { phase: 'ready', accounts: [], currentAccountId: null },
+          'codexhost/account/refresh': { phase: 'ready', accounts: [], currentAccountId: null },
+        }
+        response
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ result: results[method] ?? {} }))
+      })
+      return
+    }
+    response.writeHead(404).end()
+  })
+}
+
+async function listen(server) {
+  await new Promise((done) => server.listen(0, '0.0.0.0', done))
+  return server.address().port
+}
+
+const study = fakeCodexHost({
+  hostname: 'Fake-Study-Mac',
+  nodeId: 'fake-node-study',
+  token: remoteToken,
+})
+const studyViaRelay = fakeCodexHost({
+  hostname: 'Fake-Study-Mac',
+  nodeId: 'fake-node-study',
+  token: remoteToken,
+})
+const office = fakeCodexHost({
+  hostname: 'Fake-Office-Linux',
+  nodeId: 'fake-node-office',
+  token: officeToken,
+})
+const studyPort = await listen(study)
+const secondPort = await listen(studyViaRelay)
+const officePort = await listen(office)
+const studyLink = `http://${lanIp}:${studyPort}/#token=${remoteToken}`
+const secondLink = `http://${lanIp}:${secondPort}/#token=${remoteToken}`
+const officeLink = `http://${lanIp}:${officePort}/#token=${officeToken}`
+
+const temporary = await mkdtemp(join(tmpdir(), 'studio-codexhost-paste-'))
+const profile = join(temporary, 'profile')
+await mkdir(profile)
+await mkdir(join(temporary, 'documents'))
+await writeFile(
+  join(profile, 'settings.json'),
+  JSON.stringify({ componentSetupPageSeenVersion: 99, startupWorkspaceTarget: 'unfiled' }),
+)
+await writeFile(
+  join(temporary, 'launch.cjs'),
+  `
+const {app} = require('electron');
+app.setPath('documents', ${JSON.stringify(join(temporary, 'documents'))});
+app.setAppPath(${JSON.stringify(repository)});
+require(${JSON.stringify(join(repository, 'out/main/index.js'))});
+`,
+)
+const connectionsFile = join(profile, 'codexhost', 'connections.json')
+const pass = (check) => console.log('PASS', check)
+const guard = setTimeout(() => {
+  console.log('TIMEOUT: acceptance exceeded 240s')
+  process.exit(2)
+}, 240_000)
+guard.unref()
+
+let app
+try {
+  app = await _electron.launch({
+    executablePath: electronPath,
+    args: [join(temporary, 'launch.cjs')],
+    cwd: repository,
+    env: Object.fromEntries(
+      Object.entries({
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '',
+        ELECTRON_RENDERER_URL: '',
+        CCLINK_STUDIO_TEST_USER_DATA_PATH: profile,
+      }).filter(([, value]) => value !== ''),
+    ),
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(30000)
+  await page.setViewportSize?.({ width: 1440, height: 960 })
+  const item = page.locator('[data-status-item="runtime-quota"]')
+  await item.waitFor()
+  const overlay = page.locator('.fixed-space-overlay')
+  if (await overlay.isVisible()) {
+    await overlay.getByRole('button', { name: '关闭首次使用' }).first().click()
+    await overlay.waitFor({ state: 'hidden' })
+  }
+  await item.click()
+  await page.locator('.rq-popover').getByRole('button', { name: '完整看板 ↗' }).click()
+  await page.locator('.compute-slots h2', { hasText: '运行时额度' }).waitFor()
+
+  const dialog = page.locator('.cs-connect-dialog')
+  const textarea = dialog.locator('textarea.cs-paste')
+  const domHasSecret = () =>
+    page.evaluate(
+      (secrets) => secrets.some((secret) => document.documentElement.outerHTML.includes(secret)),
+      [remoteToken, officeToken, localToken],
+    )
+
+  await page.getByRole('button', { name: '＋ 添加机器' }).click()
+  await dialog.waitFor()
+  assert.match(await dialog.innerText(), /去哪复制链接/)
+  assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
+  await page.screenshot({ path: join(evidence, '1-empty.png') })
+  pass('add dialog opens with one paste box and the “去哪复制链接” guide; add is disabled')
+
+  await textarea.fill(`http://127.0.0.1:${studyPort}/?token=${localToken}`)
+  await dialog.locator('.cs-callout', { hasText: '本机登录链接' }).waitFor()
+  assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
+  await page.screenshot({ path: join(evidence, '2-local-link.png') })
+  pass('a local 127.0.0.1/?token= link is refused offline with an explanation')
+
+  await textarea.fill(`http://${lanIp}:${studyPort}/`)
+  await dialog.getByRole('button', { name: '带此地址转去手动填写' }).click()
+  assert.equal(await dialog.locator('input').first().inputValue(), `http://${lanIp}:${studyPort}`)
+  pass('an address without token offers the manual form prefilled with that address')
+  await dialog.getByRole('button', { name: '← 回到粘贴整条链接' }).click()
+
+  await dialog.locator('textarea.cs-paste').fill(studyLink)
+  await dialog.locator('.cs-preview').waitFor()
+  assert.equal(await dialog.locator('textarea.cs-paste').count(), 0)
+  assert.equal(await domHasSecret(), false, 'the token must not stay in the DOM')
+  assert.match(await dialog.innerText(), /局域网明文传输/)
+  assert.match(await dialog.locator('.cs-preview').innerText(), /••••/)
+  assert.equal(await readFile(connectionsFile, 'utf8').catch(() => null), null)
+  await page.screenshot({ path: join(evidence, '3-ready-lan.png') })
+  pass('a LAN link shows a masked preview + plain-HTTP warning; token gone from DOM; nothing saved')
+
+  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await dialog.waitFor({ state: 'hidden', timeout: 30000 })
+  const card = page.locator('.cs-node', { hasText: 'Fake-Study-Mac' })
+  await card.waitFor()
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('.cs-node')].some(
+        (node) =>
+          node.textContent.includes('Fake-Study-Mac') &&
+          node.textContent.includes('te****er@example.com'),
+      ),
+    null,
+    { timeout: 30000 },
+  )
+  const saved = JSON.parse(await readFile(connectionsFile, 'utf8'))
+  assert.equal(saved.connections[0].name, 'Fake-Study-Mac')
+  assert.equal(saved.connections[0].remoteNodeId, 'fake-node-study')
+  assert.equal((await stat(connectionsFile)).mode & 0o777, 0o600)
+  assert.equal(await domHasSecret(), false)
+  await page.screenshot({ path: join(evidence, '4-added.png'), fullPage: true })
+  pass('“测试并添加” verifies, names the card after the host, probes it, stores 0600 with nodeId')
+
+  await page.getByRole('button', { name: '＋ 添加机器' }).click()
+  await dialog.locator('textarea.cs-paste').fill(secondLink)
+  await dialog.locator('.cs-preview').waitFor()
+  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await dialog.locator('.cs-compare').waitFor()
+  await page.screenshot({ path: join(evidence, '5-duplicate.png') })
+  pass('the same computer under another address is recognised by device id (no second card)')
+  await dialog.getByRole('button', { name: '更新为新地址与令牌' }).click()
+  await dialog.waitFor({ state: 'hidden', timeout: 30000 })
+  await page.waitForFunction(
+    (port) => document.querySelector('.compute-slots')?.textContent?.includes(`:${port}`),
+    secondPort,
+  )
+  assert.equal(await page.locator('.cs-node', { hasText: 'Fake-Study-Mac' }).count(), 1)
+  pass('“更新为新地址与令牌” replaces the address in place, still one card')
+
+  await card.getByRole('button', { name: '更新连接' }).click()
+  await dialog.waitFor()
+  await dialog.locator('textarea.cs-paste').fill(officeLink)
+  await dialog.locator('.cs-preview').waitFor()
+  await dialog.getByRole('button', { name: '验证并更新' }).click()
+  await dialog.locator('.cs-callout', { hasText: '这个链接属于另一台电脑' }).waitFor()
+  await page.screenshot({ path: join(evidence, '6-update-other-machine.png') })
+  pass('“更新连接” refuses a link of another computer and changes nothing')
+  await dialog.getByRole('button', { name: '取消' }).click()
+
+  await page.getByRole('button', { name: '＋ 添加机器' }).click()
+  await dialog
+    .locator('textarea.cs-paste')
+    .fill(`http://${lanIp}:${officePort}/#token=${localToken}`)
+  await dialog.locator('.cs-preview').waitFor()
+  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await dialog.locator('.cs-callout', { hasText: '这是本机令牌' }).waitFor()
+  await page.screenshot({ path: join(evidence, '7-error-local-token.png') })
+  pass('a local token sent to another address reports “本机令牌，不能跨电脑” (401)')
+
+  await dialog.getByRole('button', { name: '清除并重新粘贴' }).click()
+  await dialog
+    .locator('textarea.cs-paste')
+    .fill(`http://${lanIp}:${officePort}/#token=limit${randomBytes(16).toString('hex')}`)
+  await dialog.locator('.cs-preview').waitFor()
+  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await dialog.locator('.cs-callout', { hasText: '限流' }).waitFor()
+  assert.match(await dialog.getByRole('button', { name: /秒后可重试/ }).innerText(), /秒后可重试/)
+  await page.screenshot({ path: join(evidence, '8-error-429.png') })
+  pass('429 shows the rate limit and a countdown on the button')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  assert.equal(JSON.parse(await readFile(connectionsFile, 'utf8')).connections.length, 1)
+  pass('failed attempts saved nothing')
+
+  await card.getByRole('button', { name: '移除' }).click()
+  const remove = page.locator('.cs-dialog', { hasText: '移除不会让令牌失效' })
+  await remove.waitFor()
+  await page.screenshot({ path: join(evidence, '9-remove.png') })
+  await remove.getByRole('button', { name: '移除', exact: true }).click()
+  await card.waitFor({ state: 'detached' })
+  assert.equal(JSON.parse(await readFile(connectionsFile, 'utf8')).connections.length, 0)
+  pass('remove explains it does not revoke the token, then deletes the local copy')
+} catch (error) {
+  const page = await app?.firstWindow().catch(() => null)
+  if (page) {
+    await page.screenshot({ path: join(evidence, 'failure.png'), fullPage: true }).catch(() => {})
+    const text = await page
+      .locator('.compute-slots')
+      .innerText()
+      .catch(() => '')
+    console.log(
+      '---- board at failure ----\n' +
+        text.slice(text.indexOf('Fake-Study-Mac') - 20, text.indexOf('Fake-Study-Mac') + 1500),
+    )
+  }
+  throw error
+} finally {
+  await app?.close().catch(() => {})
+  for (const server of [study, studyViaRelay, office]) server.close()
+  await rm(temporary, { recursive: true, force: true })
+  console.log('cleaned', temporary)
+}

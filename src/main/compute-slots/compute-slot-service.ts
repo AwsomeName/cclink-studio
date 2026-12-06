@@ -1,13 +1,16 @@
 import type {
-  AddCodexHostNodeInput,
+  CodexHostConnectionInput,
+  CodexHostInputPreview,
+  CodexHostSaveOutcome,
   ComputeSlotBoard,
   ComputeSlotNode,
   ComputeSlotRefreshScope,
   ComputeSlotSource,
   ComputeSlotSourceStatus,
   LocalCodexHostCandidate,
+  SaveCodexHostConnectionInput,
 } from '../../shared/compute-slots'
-import type { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
+import type { CodexHostSaveResult, CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import {
   discoverLocalCodexHost,
   readLocalCodexHostToken,
@@ -195,30 +198,46 @@ export class ComputeSlotService {
     }
   }
 
-  async addCodexHost(input: AddCodexHostNodeInput): Promise<ComputeSlotBoard> {
+  /** Offline preview of a pasted link; no network, no token in the result. */
+  previewCodexHostInput(connection: CodexHostConnectionInput): CodexHostInputPreview {
+    return this.requireCodexHost().preview(connection)
+  }
+
+  async addCodexHost(input: SaveCodexHostConnectionInput): Promise<CodexHostSaveOutcome> {
     const adapter = this.requireCodexHost()
+    return this.saveCodexHost((signal) => adapter.add(input, signal))
+  }
+
+  async updateCodexHostConnection(
+    nodeId: string,
+    connection: CodexHostConnectionInput,
+  ): Promise<CodexHostSaveOutcome> {
+    const adapter = this.requireCodexHostNode(nodeId)
+    return this.saveCodexHost((signal) => adapter.updateConnection(nodeId, connection, signal))
+  }
+
+  private async saveCodexHost(
+    action: (signal: AbortSignal) => Promise<CodexHostSaveResult>,
+  ): Promise<CodexHostSaveOutcome> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS)
+    let result: CodexHostSaveResult
     try {
-      const nodeId = await adapter.add(input, controller.signal)
-      this.emitChanged()
-      // First probe right after adding, as the design requires; failures stay on the node.
-      return await this.refresh(nodeId)
+      result = await action(controller.signal)
     } finally {
       clearTimeout(timer)
     }
+    if (result.status !== 'saved') return result
+    this.cache.delete(result.nodeId)
+    this.emitChanged()
+    // First probe right after saving; failures stay on the node.
+    return { status: 'saved', nodeId: result.nodeId, board: await this.refresh(result.nodeId) }
   }
 
   async renameNode(nodeId: string, name: string): Promise<ComputeSlotBoard> {
     this.requireCodexHostNode(nodeId).rename(nodeId, name)
     this.emitChanged()
     return this.getBoard()
-  }
-
-  async updateNodeToken(nodeId: string, token: string): Promise<ComputeSlotBoard> {
-    this.requireCodexHostNode(nodeId).updateToken(nodeId, token)
-    this.emitChanged()
-    return this.refresh(nodeId)
   }
 
   async removeNode(nodeId: string): Promise<ComputeSlotBoard> {

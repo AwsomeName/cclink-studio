@@ -1,5 +1,8 @@
 import type {
-  AddCodexHostNodeInput,
+  CodexHostConnectFailure,
+  CodexHostConnectionInput,
+  CodexHostInputPreview,
+  CodexHostSaveOutcome,
   ComputeSlotAccount,
   ComputeSlotErrorCode,
   ComputeSlotNode,
@@ -7,6 +10,7 @@ import type {
   ComputeSlotRuntime,
   ComputeSlotRuntimeStatus,
   ComputeSlotSourceStatus,
+  SaveCodexHostConnectionInput,
 } from '../../shared/compute-slots'
 import {
   failedNode,
@@ -15,8 +19,18 @@ import {
   type ComputeSlotSourceAdapter,
 } from '../compute-slots/source-adapter'
 import { accountLabel, formatPlan } from '../compute-slots/plan-label'
-import { CodexHostClient, CodexHostError, type CodexHostErrorCode } from './codexhost-client'
-import { parseCodexHostOrigin } from './codexhost-origin'
+import {
+  CodexHostClient,
+  CodexHostError,
+  type CodexHostErrorCode,
+  type CodexHostManifest,
+} from './codexhost-client'
+import { parseCodexHostOrigin, type CodexHostOriginKind } from './codexhost-origin'
+import {
+  maskCodexHostToken,
+  parseCodexHostConnection,
+  type ParsedCodexHost,
+} from './codexhost-connection-input'
 import type {
   CodexHostConnectionStore,
   CodexHostConnectionSummary,
@@ -29,6 +43,12 @@ import {
 } from './codexhost-probe'
 
 const NODE_PREFIX = 'codexhost:'
+const MAX_NAME = 64
+
+/** Adapter-level outcome; the service adds the board to `saved`. */
+export type CodexHostSaveResult =
+  | { status: 'saved'; nodeId: string }
+  | Exclude<CodexHostSaveOutcome, { status: 'saved' }>
 
 const CAPABILITIES = {
   canRename: true,
@@ -49,6 +69,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     private readonly store: CodexHostConnectionStore,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   async getSourceStatus(): Promise<ComputeSlotSourceStatus> {
@@ -77,6 +98,14 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
       fetchImpl: this.fetchImpl,
     })
     const snapshot = await probeCodexHost(client, { signal: options.signal, now: this.now })
+    const remoteNodeId = snapshot.machine?.nodeId
+    if (remoteNodeId && connection.remoteNodeId !== remoteNodeId) {
+      try {
+        this.store.setRemoteNodeId(connection.id, remoteNodeId)
+      } catch {
+        // Only used to recognise the same computer later; the probe result stands.
+      }
+    }
     const summary = this.store.list().find((item) => item.id === connection.id)
     return mapCodexHostSnapshot(
       describe(summary ?? { ...connection, originKind: 'https' }),
@@ -84,22 +113,129 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     )
   }
 
-  /** Verifies the address and token with one read-only call before saving anything. */
-  async add(input: AddCodexHostNodeInput, signal?: AbortSignal): Promise<string> {
-    // Validate the address before the token is sent anywhere (no plain HTTP to public hosts).
-    const { origin } = parseCodexHostOrigin(input.origin)
-    if (this.store.list().some((item) => item.origin === origin)) {
-      throw new Error('这个地址已经添加过')
+  /** Offline: what the pasted text would connect to. Never reaches the network. */
+  preview(connection: CodexHostConnectionInput): CodexHostInputPreview {
+    const parsed = parseCodexHostConnection(connection)
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        issue: parsed.issue,
+        message: parsed.message,
+        host: parsed.host,
+        prefillOrigin: parsed.prefillOrigin,
+      }
     }
+    const existing = this.store.list().find((item) => item.origin === parsed.origin)
+    return {
+      ok: true,
+      host: new URL(parsed.origin).host,
+      originKind: parsed.originKind,
+      maskedToken: maskCodexHostToken(parsed.token),
+      tokenLength: parsed.token.length,
+      fromPairJson: parsed.fromPairJson,
+      existing: existing ? { nodeId: `${NODE_PREFIX}${existing.id}`, name: existing.name } : null,
+    }
+  }
+
+  /**
+   * Verifies the link with one read-only `manifest` call, then saves it. Nothing is saved when the
+   * call fails, or when the machine is already on the board (same address or same device id):
+   * that comes back as `duplicate` so the user can update the existing card instead.
+   */
+  async add(
+    input: SaveCodexHostConnectionInput,
+    signal?: AbortSignal,
+  ): Promise<CodexHostSaveResult> {
+    const parsed = parseCodexHostConnection(input.connection)
+    if (!parsed.ok) return inputFailure(parsed.message, parsed.host)
+    const sameOrigin = this.store.list().find((item) => item.origin === parsed.origin)
+    const verified = await this.verify(parsed, signal)
+    if (!verified.ok) return { status: 'failed', failure: verified.failure }
+    const { manifest } = verified
+    const sameMachine =
+      sameOrigin ?? (manifest.nodeId ? this.store.findByRemoteNodeId(manifest.nodeId) : null)
+    if (sameMachine) {
+      return {
+        status: 'duplicate',
+        existing: {
+          nodeId: `${NODE_PREFIX}${sameMachine.id}`,
+          name: sameMachine.name,
+          host: new URL(sameMachine.origin).host,
+          thisMachine: parseCodexHostOrigin(sameMachine.origin).kind === 'loopback',
+        },
+        incoming: {
+          hostname: manifest.hostname,
+          host: new URL(parsed.origin).host,
+          originKind: parsed.originKind,
+        },
+      }
+    }
+    const name = (input.name?.trim() || manifest.hostname).slice(0, MAX_NAME)
+    const saved = this.store.add({
+      name,
+      origin: parsed.origin,
+      token: parsed.token,
+      ...(manifest.nodeId ? { remoteNodeId: manifest.nodeId } : {}),
+    })
+    return { status: 'saved', nodeId: `${NODE_PREFIX}${saved.id}` }
+  }
+
+  /**
+   * New link for a card already on the board. Verifies first; refuses a link of another computer
+   * (device id differs); the old address and token stay until the new ones answered.
+   */
+  async updateConnection(
+    nodeId: string,
+    connection: CodexHostConnectionInput,
+    signal?: AbortSignal,
+  ): Promise<CodexHostSaveResult> {
+    const id = requireConnectionId(nodeId)
+    const current = this.store.get(id)
+    if (!current) throw new Error('找不到这台机器，请刷新看板')
+    const parsed = parseCodexHostConnection(connection)
+    if (!parsed.ok) return inputFailure(parsed.message, parsed.host)
+    const verified = await this.verify(parsed, signal)
+    if (!verified.ok) return { status: 'failed', failure: verified.failure }
+    const { manifest } = verified
+    if (current.remoteNodeId && manifest.nodeId && manifest.nodeId !== current.remoteNodeId) {
+      return {
+        status: 'other-machine',
+        expectedName: current.name,
+        incomingHostname: manifest.hostname,
+      }
+    }
+    this.store.replaceConnection(id, {
+      origin: parsed.origin,
+      token: parsed.token,
+      ...(manifest.nodeId ? { remoteNodeId: manifest.nodeId } : {}),
+    })
+    return { status: 'saved', nodeId }
+  }
+
+  private async verify(
+    parsed: ParsedCodexHost,
+    signal?: AbortSignal,
+  ): Promise<
+    { ok: true; manifest: CodexHostManifest } | { ok: false; failure: CodexHostConnectFailure }
+  > {
     const client = new CodexHostClient({
-      origin,
-      token: input.token.trim(),
+      origin: parsed.origin,
+      token: parsed.token,
       fetchImpl: this.fetchImpl,
     })
-    await client.manifest({ signal }).catch((error: unknown) => {
-      throw new Error(userMessage(error))
-    })
-    return `${NODE_PREFIX}${this.store.add(input).id}`
+    try {
+      return { ok: true, manifest: await client.manifest({ signal }) }
+    } catch (error) {
+      return {
+        ok: false,
+        failure: connectFailure(
+          error,
+          new URL(parsed.origin).host,
+          parsed.originKind,
+          this.platform,
+        ),
+      }
+    }
   }
 
   /** Node id of the connection with this origin, if it is already saved. */
@@ -119,23 +255,25 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     const { origin, kind } = parseCodexHostOrigin(input.origin)
     if (kind !== 'loopback') throw new Error('只能自动接入本机回环地址')
     const client = new CodexHostClient({ origin, token: input.token, fetchImpl: this.fetchImpl })
-    await client.manifest({ signal }).catch((error: unknown) => {
+    const manifest = await client.manifest({ signal }).catch((error: unknown) => {
       throw new Error(userMessage(error))
     })
+    const remoteNodeId = manifest.nodeId ? { remoteNodeId: manifest.nodeId } : {}
     const existing = this.nodeIdForOrigin(origin)
     if (existing) {
-      this.store.updateToken(requireConnectionId(existing), input.token)
+      this.store.replaceConnection(requireConnectionId(existing), {
+        origin,
+        token: input.token,
+        ...remoteNodeId,
+      })
       return existing
     }
-    return `${NODE_PREFIX}${this.store.add({ name: '本机 CodexHost', origin, token: input.token }).id}`
+    const name = '本机 CodexHost'
+    return `${NODE_PREFIX}${this.store.add({ name, origin, token: input.token, ...remoteNodeId }).id}`
   }
 
   rename(nodeId: string, name: string): void {
     this.store.rename(requireConnectionId(nodeId), name)
-  }
-
-  updateToken(nodeId: string, token: string): void {
-    this.store.updateToken(requireConnectionId(nodeId), token)
   }
 
   remove(nodeId: string): boolean {
@@ -286,6 +424,8 @@ export function mapErrorCode(code: CodexHostErrorCode | string | undefined): Com
     case 'not-ready':
       return 'NOT_READY'
     case 'auth':
+    case 'local-token-rejected':
+    case 'rate-limited':
       return 'AUTH_FAILED'
     case 'incompatible':
       return 'INCOMPATIBLE'
@@ -344,6 +484,56 @@ function requireConnectionId(nodeId: string): string {
   const id = connectionIdOf(nodeId)
   if (!id) throw new Error('不是 CodexHost 节点')
   return id
+}
+
+function inputFailure(message: string, host: string | null): CodexHostSaveResult {
+  return {
+    status: 'failed',
+    failure: {
+      code: 'input',
+      message,
+      host,
+      originKind: null,
+      networkCode: null,
+      retryAfterSec: null,
+      localNetworkHint: false,
+    },
+  }
+}
+
+export function connectFailure(
+  error: unknown,
+  host: string,
+  originKind: CodexHostOriginKind,
+  platform: NodeJS.Platform,
+): CodexHostConnectFailure {
+  const known = error instanceof CodexHostError ? error : null
+  const code = known ? failureCode(known.code) : 'other'
+  return {
+    code,
+    message: userMessage(error),
+    host,
+    originKind,
+    networkCode: known?.detail.networkCode ?? null,
+    retryAfterSec: known?.detail.retryAfterSec ?? null,
+    // macOS blocks apps from the LAN until allowed in Privacy & Security → Local Network.
+    localNetworkHint: platform === 'darwin' && originKind === 'lan' && code === 'unreachable',
+  }
+}
+
+function failureCode(code: CodexHostErrorCode): CodexHostConnectFailure['code'] {
+  switch (code) {
+    case 'local-token-rejected':
+    case 'auth':
+    case 'rate-limited':
+    case 'unreachable':
+    case 'timeout':
+    case 'incompatible':
+    case 'not-ready':
+      return code
+    default:
+      return 'other'
+  }
 }
 
 function userMessage(error: unknown): string {

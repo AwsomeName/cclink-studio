@@ -11,9 +11,11 @@ export const computeSlotsApi: ComputeSlotsApiContract = {
   getBoard: () => invokeIpcContract(computeSlotsIpc.getBoard),
   refresh: (input) => invokeIpcContract(computeSlotsIpc.refresh, input),
   cancel: (input) => invokeIpcContract(computeSlotsIpc.cancel, input),
+  previewCodexHostInput: (input) => invokeIpcContract(computeSlotsIpc.previewCodexHostInput, input),
   addCodexHost: (input) => invokeIpcContract(computeSlotsIpc.addCodexHost, input),
   renameNode: (input) => invokeIpcContract(computeSlotsIpc.renameNode, input),
-  updateNodeToken: (input) => invokeIpcContract(computeSlotsIpc.updateNodeToken, input),
+  updateCodexHostConnection: (input) =>
+    invokeIpcContract(computeSlotsIpc.updateCodexHostConnection, input),
   removeNode: (input) => invokeIpcContract(computeSlotsIpc.removeNode, input),
   discoverLocalCodexHost: () => invokeIpcContract(computeSlotsIpc.discoverLocalCodexHost),
   importLocalCodexHost: (input) => invokeIpcContract(computeSlotsIpc.importLocalCodexHost, input),

@@ -44,6 +44,16 @@
 - D3：粘贴后不自动联网，点“添加”才发唯一一次请求；
 - D4：移除改用 Studio 的深色确认弹窗。
 
+## 实现与验收（2026-12-06，按 D1–D4 推荐实现）
+
+用户现在能做的：在“运行时额度 → 添加机器”里粘贴另一台电脑 CodexHost 的登录链接（或 `web pair --json` 输出），看到脱敏预览后一键添加；同一台电脑换地址只会原地更新；卡片上可用同一弹窗“更新连接”；“移除”会说明不收回令牌。
+
+- 主进程：`codexhost-connection-input.ts` 离线解析与脱敏；客户端区分本机令牌 401、令牌失效 401、429（无 `Retry-After` 时按 60 秒）、网络错误码；连接文件新增 `remoteNodeId`，探测与本机导入时回填；`add` 返回 `saved / duplicate / failed`，`updateConnection` 先验证、拒绝别的电脑。
+- IPC：新增 `previewCodexHostInput`、`updateCodexHostConnection`，`addCodexHost` 改收粘贴原文或手动输入，移除 `updateNodeToken`。
+- 界面：`CodexHostConnectionDialog`（添加 / 更新共用）与 `RemoveMachineDialog`，取代原三栏表单、`window.prompt` 更新令牌和 `window.confirm`。
+- 真实 Electron 验收：`node scripts/codexhost-paste-link-smoke.mjs`（先 `npx electron-vite build`）。在本机局域网地址上启动临时模拟 CodexHost（本次生成的测试令牌，不读取、不输入真实令牌），12 项全部通过，截图在 [acceptance/](./acceptance/)。
+- **尚未验收**：真实的另一台电脑（真实 CodexHost、真实令牌、跨机局域网 / Tailscale / 中转）。需要你在另一台电脑上“复制登录链接”，粘进 Studio 走一遍。
+
 ---
 
 > **日期**：2026-12-06 · **角色**：产品设计 · **交付范围**：仅产品逻辑设计与静态交互效果图，不改代码、不改文件。

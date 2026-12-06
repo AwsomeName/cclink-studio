@@ -48,14 +48,22 @@ export function registerComputeSlotsIpc(
       return null
     }),
   )
+  registerTrustedIpcContract(computeSlotsIpc.previewCodexHostInput, guard, (_event, input) =>
+    result(async (service) => service.previewCodexHostInput(input.connection)),
+  )
   registerTrustedIpcContract(computeSlotsIpc.addCodexHost, guard, (_event, input) =>
-    result((service) => service.addCodexHost(input)),
+    result((service) =>
+      service.addCodexHost({
+        connection: input.connection,
+        ...(input.name ? { name: input.name } : {}),
+      }),
+    ),
   )
   registerTrustedIpcContract(computeSlotsIpc.renameNode, guard, (_event, input) =>
     result((service) => service.renameNode(input.nodeId, input.name)),
   )
-  registerTrustedIpcContract(computeSlotsIpc.updateNodeToken, guard, (_event, input) =>
-    result((service) => service.updateNodeToken(input.nodeId, input.token)),
+  registerTrustedIpcContract(computeSlotsIpc.updateCodexHostConnection, guard, (_event, input) =>
+    result((service) => service.updateCodexHostConnection(input.nodeId, input.connection)),
   )
   registerTrustedIpcContract(computeSlotsIpc.removeNode, guard, (_event, input) =>
     result((service) => service.removeNode(input.nodeId)),

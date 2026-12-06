@@ -1,4 +1,7 @@
 import { isIP } from 'node:net'
+import type { CodexHostOriginKind } from '../../shared/compute-slots'
+
+export type { CodexHostOriginKind }
 
 /**
  * Where a CodexHost Web server may be reached with its access token.
@@ -7,7 +10,6 @@ import { isIP } from 'node:net'
  * already private or encrypted below HTTP: loopback, RFC 1918 / unique-local LAN addresses, and the
  * Tailscale CGNAT range (WireGuard). Anything else must use HTTPS (relay, Tailscale Serve, public).
  */
-export type CodexHostOriginKind = 'loopback' | 'lan' | 'tailscale' | 'https'
 
 export interface CodexHostOrigin {
   origin: string

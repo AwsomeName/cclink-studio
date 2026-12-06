@@ -160,11 +160,93 @@ export interface LocalCodexHostCandidate {
   existingNodeId: string | null
 }
 
-export interface AddCodexHostNodeInput {
-  name: string
-  origin: string
-  token: string
+/**
+ * What the user gave to connect a CodexHost machine: the copied login link (or `web pair --json`)
+ * pasted whole, or the address and token typed apart. Parsed only in the main process.
+ */
+export type CodexHostConnectionInput =
+  | { kind: 'paste'; text: string }
+  | { kind: 'manual'; origin: string; token: string }
+
+export type CodexHostOriginKind = 'loopback' | 'lan' | 'tailscale' | 'https'
+
+export type CodexHostInputIssue =
+  | 'empty'
+  /** `127.0.0.1/?token=` or a loopback address: this computer's local token, 401 elsewhere. */
+  | 'local-link'
+  | 'missing-token'
+  | 'token-incomplete'
+  | 'public-http'
+  /** A `chc_` client token (port 4398): no quota methods, not for the board. */
+  | 'client-token'
+  | 'pair-json-mismatch'
+  | 'bare-token'
+  | 'not-a-link'
+  | 'invalid-address'
+
+/** Offline preview of an input: no network, and never the token itself. */
+export type CodexHostInputPreview =
+  | {
+      ok: true
+      host: string
+      originKind: CodexHostOriginKind
+      /** `••••` + the last four characters. */
+      maskedToken: string
+      tokenLength: number
+      fromPairJson: boolean
+      /** A machine on the board with this exact address. */
+      existing: { nodeId: string; name: string } | null
+    }
+  | {
+      ok: false
+      issue: CodexHostInputIssue
+      message: string
+      host: string | null
+      /** Token-free address the manual form may be prefilled with (missing-token only). */
+      prefillOrigin: string | null
+    }
+
+export interface SaveCodexHostConnectionInput {
+  connection: CodexHostConnectionInput
+  /** Optional; defaults to the host name the machine reports. */
+  name?: string
 }
+
+export type CodexHostConnectFailureCode =
+  | 'input'
+  | 'local-token-rejected'
+  | 'auth'
+  | 'rate-limited'
+  | 'unreachable'
+  | 'timeout'
+  | 'incompatible'
+  | 'not-ready'
+  | 'other'
+
+export interface CodexHostConnectFailure {
+  code: CodexHostConnectFailureCode
+  message: string
+  host: string | null
+  originKind: CodexHostOriginKind | null
+  /** Low-level network code such as `EHOSTUNREACH`, when one was reported. */
+  networkCode: string | null
+  retryAfterSec: number | null
+  /** macOS may be blocking Studio from the local network (Privacy & Security → Local Network). */
+  localNetworkHint: boolean
+}
+
+/** Result of adding or updating a CodexHost connection. Nothing is saved unless `saved`. */
+export type CodexHostSaveOutcome =
+  | { status: 'saved'; nodeId: string; board: ComputeSlotBoard }
+  /** The machine answered with the device id of a card already on the board. */
+  | {
+      status: 'duplicate'
+      existing: { nodeId: string; name: string; host: string; thisMachine: boolean }
+      incoming: { hostname: string; host: string; originKind: CodexHostOriginKind }
+    }
+  /** Update refused: the link belongs to a different computer than the card. */
+  | { status: 'other-machine'; expectedName: string; incomingHostname: string }
+  | { status: 'failed'; failure: CodexHostConnectFailure }
 
 /** Node status that means the node answered; partial failures still count as reachable. */
 export function isComputeSlotNodeOnline(status: ComputeSlotNodeStatus): boolean {
