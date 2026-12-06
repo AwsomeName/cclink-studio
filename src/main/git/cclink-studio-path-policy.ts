@@ -8,7 +8,7 @@ const SHARED_TASK_PATH_PATTERN =
 export const CCLINK_STUDIO_EXCLUDE_START = '# BEGIN CCLink Studio managed excludes v2'
 export const CCLINK_STUDIO_EXCLUDE_END = '# END CCLink Studio managed excludes v2'
 
-const CCLINK_STUDIO_EXCLUDE_RULES = [
+export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '/.cclink-studio/*',
   '/.cclink-studio/scheduled-tasks/',
   '/.cclink-studio/scheduled-task-results/',

@@ -2,15 +2,18 @@ import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  PROJECT_SYNC_DELETION_LIMIT,
+  DEFAULT_PROJECT_SYNC_OPTIONS,
   PROJECT_SYNC_MAX_FILE_BYTES,
+  type ProjectSyncOptions,
   type ProjectSyncPreview,
   type ProjectSyncSkippedFile,
 } from '../../shared/git/project-sync'
+import { extraExcludeProblem } from '../../shared/git/git-sync-prefs'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import {
   findForbiddenCclinkStudioPaths,
   updateCclinkStudioExcludeBlock,
+  CCLINK_STUDIO_EXCLUDE_RULES,
 } from './cclink-studio-path-policy'
 import type { ScopedGit, SyncScope } from './sync-diary'
 
@@ -41,12 +44,42 @@ export function literalIgnoreRule(path: string): string {
   return '/' + escaped
 }
 
-export function updateProjectSyncExcludeBlock(current: string, skipped: string[]): string {
+/** Never trust stored options further than ADR 0026 allows. */
+export function clampProjectSyncOptions(
+  options: Partial<ProjectSyncOptions> = {},
+): ProjectSyncOptions {
+  const merged = { ...DEFAULT_PROJECT_SYNC_OPTIONS, ...options }
+  return {
+    maxFileBytes: Math.min(
+      PROJECT_SYNC_MAX_FILE_BYTES,
+      Math.max(1024 * 1024, Math.floor(merged.maxFileBytes) || PROJECT_SYNC_MAX_FILE_BYTES),
+    ),
+    deletionLimit: Math.max(1, Math.min(50, Math.floor(merged.deletionLimit) || 20)),
+    extraExcludes: merged.extraExcludes
+      .map((rule) => rule.trim())
+      .filter((rule) => !extraExcludeProblem(rule))
+      .slice(0, 100),
+    textConflict: merged.textConflict === 'keep-both' ? 'keep-both' : 'ai',
+  }
+}
+
+export function updateProjectSyncExcludeBlock(
+  current: string,
+  skipped: string[],
+  extraExcludes: string[] = [],
+): string {
+  const extras = extraExcludes.filter((rule) => !extraExcludeProblem(rule))
   const block = [
     BLOCK_START,
+    // 项目设置 › Git 同步 › 额外不上传 come first: Studio's own rules below are restated after
+    // them, so a rule like `*.json` or `shared/` can never stop the project settings, company
+    // records, shared tasks or journal from travelling, nor bring private state in.
+    ...extras,
+    ...(extras.length ? ['!/.cclink-studio/', ...CCLINK_STUDIO_EXCLUDE_RULES] : []),
     // Studio's block hides all of .cclink-studio; the project type travels with the project.
     '!/.cclink-studio/workspace-settings.json',
     '!/.cclink-studio/shared/company/',
+    ...(extras.length ? ['!/.cclink-studio/shared/company/**'] : []),
     // Also written by WorkspaceStateService when it first sees `.git`; listing them here keeps
     // that one-time append from racing this block.
     '/.cclink-studio/project.json',
@@ -72,6 +105,7 @@ export function updateProjectSyncExcludeBlock(current: string, skipped: string[]
 export async function classifyUntracked(
   root: string,
   untracked: string[],
+  maxFileBytes = PROJECT_SYNC_MAX_FILE_BYTES,
 ): Promise<ProjectSyncSkippedFile[]> {
   const skipped: ProjectSyncSkippedFile[] = []
   for (const path of untracked) {
@@ -80,7 +114,7 @@ export async function classifyUntracked(
       skipped.push({ path, reason: 'sensitive' })
     else {
       const stat = await lstat(join(root, path)).catch(() => null)
-      if (stat?.isFile() && stat.size > PROJECT_SYNC_MAX_FILE_BYTES)
+      if (stat?.isFile() && stat.size > maxFileBytes)
         skipped.push({ path, reason: 'large', size: stat.size })
     }
   }
@@ -90,16 +124,19 @@ export async function classifyUntracked(
 export function projectScope(
   root: string,
   hooks: Pick<SyncScope, 'beforeCommit' | 'afterUpdate' | 'describeRecordConflict'> = {},
+  rawOptions: Partial<ProjectSyncOptions> = {},
 ): SyncScope {
+  const options = clampProjectSyncOptions(rawOptions)
+  const limitLabel = Math.round(options.maxFileBytes / 1024 / 1024) + ' MB'
   const excludeFile = join(root, '.git', 'info', 'exclude')
   const writeExcludes = async (skipped: string[]) => {
     const current = await readFile(excludeFile, 'utf8').catch(() => '')
-    const next = updateProjectSyncExcludeBlock(current, skipped)
+    const next = updateProjectSyncExcludeBlock(current, skipped, options.extraExcludes)
     if (next !== current) await writeFile(excludeFile, next, 'utf8')
   }
   const tooLarge = async (path: string) => {
     const stat = await lstat(join(root, path)).catch(() => null)
-    return stat?.isFile() && stat.size > PROJECT_SYNC_MAX_FILE_BYTES ? stat.size : 0
+    return stat?.isFile() && stat.size > options.maxFileBytes ? stat.size : 0
   }
   return {
     noun: '项目',
@@ -107,15 +144,16 @@ export function projectScope(
     pathspecs: ['.'],
     shareable: (p) =>
       !findForbiddenCclinkStudioPaths([p]).length && !findSensitiveFiles([p]).length,
-    textConflict: /\.(?:md|markdown|txt)$/i,
-    deletionLimit: PROJECT_SYNC_DELETION_LIMIT,
+    // keep-both: no file counts as text, so every conflict is a local / remote / both choice.
+    textConflict: options.textConflict === 'keep-both' ? /(?!)/ : /\.(?:md|markdown|txt)$/i,
+    deletionLimit: options.deletionLimit,
     fileChoices: true,
     async prepare(git: ScopedGit) {
       await writeExcludes([])
       const untracked = (await git(['ls-files', '--others', '--exclude-standard', '-z']))
         .split('\0')
         .filter(Boolean)
-      const skipped = await classifyUntracked(root, untracked)
+      const skipped = await classifyUntracked(root, untracked, options.maxFileBytes)
       await writeExcludes(skipped.map((s) => s.path))
       return skipped
     },
@@ -124,7 +162,7 @@ export function projectScope(
       for (const path of paths) if (await tooLarge(path)) large.push(path)
       if (large.length)
         throw Error(
-          `已同步过的文件超过 50 MB，不能再上传：${large.slice(0, 3).join('、')}。请把它移出项目或缩小后继续同步。`,
+          `已同步过的文件超过 ${limitLabel}，不能再上传：${large.slice(0, 3).join('、')}。请把它移出项目或缩小后继续同步。`,
         )
     },
     ...hooks,
@@ -142,12 +180,14 @@ export async function previewProjectFiles(
   root: string,
   run: (args: string[]) => Promise<string>,
   hasRepository: boolean,
+  rawOptions: Partial<ProjectSyncOptions> = {},
 ): Promise<Omit<ProjectSyncPreview, 'workspacePath' | 'gitManaged'>> {
+  const options = clampProjectSyncOptions(rawOptions)
   // Read-only: the rules go to a throwaway file instead of the project's own exclude file, so a
   // preview never touches the skipped list the last round recorded.
   const temp = await mkdtemp(join(tmpdir(), 'studio-sync-preview-'))
   const rules = join(temp, 'exclude')
-  await writeFile(rules, updateProjectSyncExcludeBlock('', []))
+  await writeFile(rules, updateProjectSyncExcludeBlock('', [], options.extraExcludes))
   let git = run
   if (!hasRepository) {
     await run(['init', '--quiet', join(temp, 'repo')])
@@ -158,13 +198,30 @@ export async function previewProjectFiles(
     const listed = async (args: string[]) => (await git(args)).split('\0').filter(Boolean)
     const tracked = hasRepository ? await listed(['ls-files', '-z']) : []
     const untracked = await listed(['ls-files', '--others', ...excludes, '-z'])
-    const skipped = await classifyUntracked(root, untracked)
+    const skipped = await classifyUntracked(root, untracked, options.maxFileBytes)
     const left = new Set(skipped.map((s) => s.path))
-    const generated = (
+    const ignored = (
       await listed(['ls-files', '--others', '--ignored', ...excludes, '--directory', '-z'])
-    )
-      .filter((p) => !p.startsWith('.cclink-studio') && !left.has(p.replace(/\/$/, '')))
-      .slice(0, 50)
+    ).filter((p) => !p.startsWith('.cclink-studio') && !left.has(p.replace(/\/$/, '')))
+    // What only the extra rules leave out, listed apart from regenerable output.
+    let excluded: string[] = []
+    if (options.extraExcludes.length) {
+      const baseRules = join(temp, 'exclude-base')
+      await writeFile(baseRules, updateProjectSyncExcludeBlock('', []))
+      const base = new Set(
+        await listed([
+          'ls-files',
+          '--others',
+          '--ignored',
+          '--exclude-from=' + baseRules,
+          '--exclude-per-directory=.gitignore',
+          '--directory',
+          '-z',
+        ]),
+      )
+      excluded = ignored.filter((p) => !base.has(p))
+    }
+    const generated = ignored.filter((p) => !excluded.includes(p)).slice(0, 50)
     const files = [...tracked, ...untracked.filter((p) => !left.has(p) && !p.endsWith('/'))]
     const truncated = files.length > PREVIEW_FILE_LIMIT
     const groups = new Map<string, { files: number; bytes: number }>()
@@ -189,6 +246,9 @@ export async function previewProjectFiles(
       skipped: skipped.slice(0, 200),
       generated,
       truncated,
+      maxFileBytes: options.maxFileBytes,
+      extraExcludes: options.extraExcludes,
+      excluded: excluded.slice(0, 50),
     }
   } finally {
     await rm(temp, { recursive: true, force: true })

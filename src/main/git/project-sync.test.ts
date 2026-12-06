@@ -17,7 +17,11 @@ const state = vi.hoisted(() => ({ home: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => state.home } }))
 import { GitExecutor } from '../git-backup/git-executor'
 import { transferRepository } from './git-transfer'
-import { literalIgnoreRule, updateProjectSyncExcludeBlock } from './project-sync-scope'
+import {
+  clampProjectSyncOptions,
+  literalIgnoreRule,
+  updateProjectSyncExcludeBlock,
+} from './project-sync-scope'
 import { parseGitHubHttpsRepository } from '../../shared/git/project-sync'
 import type { GitTransferInput } from '../../shared/git'
 
@@ -45,7 +49,10 @@ async function twoComputers() {
   const second = join(state.home, 'MacBook Air', '蜗牛眼镜')
   await mkdir(first, { recursive: true })
   await mkdir(join(state.home, 'MacBook Air'), { recursive: true })
-  const context = { runner: new GitExecutor({ isolatedConfig: true }), project: {} }
+  const context: Parameters<typeof transferRepository>[1] = {
+    runner: new GitExecutor({ isolatedConfig: true }),
+    project: {},
+  }
   const sync = (path: string, extra: Partial<GitTransferInput> = {}) =>
     transferRepository(
       { action: 'project-sync', workspacePath: path, url: remote, ...extra },
@@ -187,6 +194,102 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     await truncate(join(first, '视频.mov'), 50 * 1024 * 1024 + 1)
     await expect(sync(first)).rejects.toThrow('超过 50 MB')
   })
+
+  it('follows this computer’s options: extra excludes, smaller file limit, deletion limit', async () => {
+    const { first, second, remote, context, sync } = await twoComputers()
+    context.projectOptions = {
+      extraExcludes: ['exports/', '*.mov'],
+      maxFileBytes: 10 * 1024 * 1024,
+      deletionLimit: 5,
+    }
+    await write(first, 'exports/成片.mp4', 'x')
+    await write(first, '片段.mov', 'x')
+    await write(first, '大图.psd', '')
+    await truncate(join(first, '大图.psd'), 15 * 1024 * 1024)
+    for (let i = 0; i < 6; i++) await write(first, `资料/${i}.md`, String(i))
+    const result = await sync(first)
+    expect(result.skipped).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: '大图.psd', reason: 'large' })]),
+    )
+    const uploaded = (await git(remote, ['ls-tree', '-r', '--name-only', 'main'])).split('\n')
+    expect(uploaded.sort()).toEqual([0, 1, 2, 3, 4, 5].map((i) => `资料/${i}.md`))
+
+    await mkdir(second)
+    await transferRepository({ action: 'clone', url: remote, destination: second }, context)
+    await rm(join(second, '资料'), { recursive: true })
+    await write(second, 'README.md', 'x')
+    await sync(second)
+    const paused = await sync(first)
+    expect(paused.pendingDeletions).toHaveLength(6)
+  })
+
+  it('never lets extra excludes stop the project’s shared Studio files', async () => {
+    const { first, remote, context, sync } = await twoComputers()
+    context.projectOptions = { extraExcludes: ['*.json', 'shared/', '*.md', '.cclink-studio/'] }
+    await write(
+      first,
+      '.cclink-studio/workspace-settings.json',
+      '{"version":1,"name":"x","type":"company"}',
+    )
+    await write(first, '.cclink-studio/shared/company/manifest.json', '{}')
+    await write(first, '.cclink-studio/shared/journal/2026-12-06.md', '日志')
+    await write(first, '.cclink-studio/project.json', '{"id":"x"}')
+    await write(first, '报价/价格.json', '{}')
+    await write(first, '说明.md', 'x')
+    await write(first, '图片.png', 'x')
+    await sync(first)
+    const uploaded = (await git(remote, ['ls-tree', '-r', '--name-only', 'main'])).split('\n')
+    expect(uploaded).toEqual(
+      expect.arrayContaining([
+        '.cclink-studio/workspace-settings.json',
+        '.cclink-studio/shared/company/manifest.json',
+        '.cclink-studio/shared/journal/2026-12-06.md',
+        '图片.png',
+      ]),
+    )
+    for (const left of ['.cclink-studio/project.json', '报价/价格.json', '说明.md'])
+      expect(uploaded).not.toContain(left)
+  })
+
+  it('refuses to move to a repository that holds another project', async () => {
+    const { first, remote, sync } = await twoComputers()
+    await write(first, '稿件.md', '一')
+    await sync(first)
+    const other = join(state.home, 'other.git')
+    await git(state.home, ['init', '--bare', '--initial-branch=main', other])
+    const elsewhere = join(state.home, 'elsewhere')
+    await git(state.home, ['clone', '-q', other, elsewhere])
+    await write(elsewhere, '别的项目.md', 'x')
+    await git(elsewhere, ['add', '.'])
+    await git(elsewhere, ['-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q', '-m', 'x'])
+    await git(elsewhere, ['push', '-q', 'origin', 'main'])
+    await expect(sync(first, { url: other, changeRepository: true })).rejects.toThrow('无关的内容')
+    await expect(readFile(join(first, '别的项目.md'))).rejects.toThrow()
+
+    const empty = join(state.home, 'empty.git')
+    await git(state.home, ['init', '--bare', '--initial-branch=main', empty])
+    await sync(first, { url: empty, changeRepository: true })
+    expect(await git(empty, ['ls-tree', '-r', '--name-only', 'main'])).toContain('稿件.md')
+    expect(remote).toBeTruthy()
+  })
+
+  it('turns a text conflict into a file choice when AI merging is off', async () => {
+    const { first, second, remote, context, sync } = await twoComputers()
+    context.projectOptions = { textConflict: 'keep-both' }
+    await write(first, '稿件.md', '一\n')
+    await sync(first)
+    await mkdir(second)
+    await transferRepository({ action: 'clone', url: remote, destination: second }, context)
+    await write(second, '稿件.md', '二\n')
+    await sync(second)
+    await write(first, '稿件.md', '三\n')
+    const paused = await sync(first)
+    expect(paused.conflict).toBeUndefined()
+    expect(paused.conflictFiles).toEqual([
+      expect.objectContaining({ path: '稿件.md', hasLocal: true, hasRemote: true }),
+    ])
+    expect(await readFile(join(first, '稿件.md'), 'utf8')).toBe('三\n')
+  })
 })
 
 describe('project sync addresses', () => {
@@ -206,6 +309,26 @@ describe('project sync addresses', () => {
       '/Users/me/remote.git',
     ])
       expect(parseGitHubHttpsRepository(bad)).toBeNull()
+  })
+
+  it('never lets stored options exceed ADR 0026', () => {
+    expect(
+      clampProjectSyncOptions({
+        maxFileBytes: 10 ** 12,
+        deletionLimit: 0,
+        extraExcludes: ['exports/', '!/.env', '..'],
+        textConflict: 'x' as 'ai',
+      }),
+    ).toEqual({
+      maxFileBytes: 50 * 1024 * 1024,
+      deletionLimit: 20,
+      extraExcludes: ['exports/'],
+      textConflict: 'ai',
+    })
+    expect(clampProjectSyncOptions({ deletionLimit: 500 }).deletionLimit).toBe(50)
+    const block = updateProjectSyncExcludeBlock('', [], ['exports/', '!/.env'])
+    expect(block).toContain('\nexports/\n')
+    expect(block).not.toContain('!/.env')
   })
 
   it('writes skipped files as literal anchored ignore rules', () => {

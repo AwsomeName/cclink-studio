@@ -80,8 +80,11 @@ describe('My Space sync authentication', () => {
       expect((error as GitBackupError).code).toBe('AUTHENTICATION_FAILED')
       expect((error as Error).message).toMatch(/认证/)
       expect((error as Error).message).toContain('尚未保存 GitHub 用户名和 Token')
-      const line = String(warn.mock.calls.at(-1)?.[0])
+      const lines = warn.mock.calls.map((call) => String(call[0]))
+      const line = lines.find((item) => item.includes('[GitSync] diary-sync failed')) ?? ''
       expect(line).toContain('[GitSync] diary-sync failed')
+      // The sync history records the same failure with its reason code.
+      expect(lines.at(-1)).toContain('原因=AUTHENTICATION_FAILED')
       expect(line).toContain('"authSource":"none"')
       expect(line).toContain('"host":"github.com"')
       expect(line).toContain('could not read Username')
@@ -93,7 +96,7 @@ describe('My Space sync authentication', () => {
         .transfer({ action: 'diary-sync', workspacePath: root })
         .catch((e: unknown) => e)
       expect((savedError as Error).message).toBe('Git 认证失败，请检查账号、Token 或 SSH 权限')
-      expect(String(warn.mock.calls.at(-1)?.[0])).toContain('"authSource":"saved-github"')
+      expect(String(warn.mock.calls.at(-2)?.[0])).toContain('"authSource":"saved-github"')
     } finally {
       warn.mockRestore()
     }

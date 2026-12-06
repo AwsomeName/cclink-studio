@@ -113,7 +113,7 @@ export function ProjectSyncCard({
             {type === 'company' ? '；公司记录（业务、客户与售后、决策）和公司账目' : ''}
           </dd>
           <dt>只在本机</dt>
-          <dd>Agent 会话、网站登录、Token、超过 50 MB 的文件</dd>
+          <dd>Agent 会话、网站登录、Token、超过单文件上限的文件</dd>
         </dl>
         <button className="primary" onClick={() => openProjectSyncSettings(path)}>
           设置同步

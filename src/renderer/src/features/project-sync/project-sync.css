@@ -349,3 +349,57 @@
   border-color: transparent;
   color: #fff;
 }
+.project-sync-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+.project-sync-history ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+.project-sync-history li[data-outcome='failed'] {
+  color: var(--error-color, #d9534f);
+}
+.project-sync-history li[data-outcome='paused'],
+.project-sync-history li[data-outcome='skipped'] {
+  color: var(--warning-color, #b07a12);
+}
+.project-sync-history time {
+  color: var(--text-secondary);
+}
+.project-sync-history footer {
+  margin-top: 4px;
+}
+.git-sync-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+.git-sync-block footer {
+  margin-top: 4px;
+}
+.git-sync-diff {
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--bg-tertiary);
+  padding: 8px;
+  border-radius: 6px;
+  white-space: pre;
+}
+.project-sync-advanced summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.project-sync-panel textarea {
+  font-family: var(--font-mono, monospace);
+}

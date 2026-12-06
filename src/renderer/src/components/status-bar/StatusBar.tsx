@@ -10,6 +10,7 @@ import { RunningWork } from './RunningWork'
 import { EmployeeStatusItem } from '../../features/owner/owner-contacts'
 import { useUIStore } from '../../stores/ui-store'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
+import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
 import {
   useProjectSync,
   useProjectSyncSchedule,
@@ -99,6 +100,10 @@ export function StatusBar(): React.ReactElement {
     s.snapshot && s.snapshot.workspacePath === workspacePath ? s.snapshot.availability : undefined,
   )
   const workspaceKey = workspaceRefKey(activeWorkspaceRef)
+  // A folder that is already a Git repository: optional read-only checks of the upstream.
+  useGitFetchSchedule(
+    gitAvailability === 'available' && !projectSync.snapshot?.remoteUrl ? workspacePath : null,
+  )
 
   useFloatingSurfaceRegistration(showGitDialog)
   useEscapeDismiss(showGitDialog, closeGitDialog)

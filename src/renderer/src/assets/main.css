@@ -11009,6 +11009,15 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   font-size: 11px;
   line-height: 1.45;
 }
+.git-big-change-warning {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 6px 20px 0;
+  color: #fbbf24;
+  font-size: 11px;
+  line-height: 1.45;
+}
 
 .git-status-primary-action {
   width: 100%;

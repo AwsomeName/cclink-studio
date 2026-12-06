@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
-import type { GitRepositorySnapshot } from '@shared/git'
+import { useEffect, useMemo, useState } from 'react'
+import { commitWarningLimits, type GitRepositorySnapshot, type GitSyncPrefs } from '@shared/git'
+import { useGitRemoteState } from '../../features/project-sync/git-remote-updates'
 import { IconCheck, IconCloud } from '../common/Icons'
 import { GitJournalPrompt } from './GitJournalPrompt'
 
@@ -47,7 +48,13 @@ export function GitCommitView({
   const includesUnstaged =
     stageablePaths.length > 0 && selectedStageableCount === stageablePaths.length
   const commitFileCount = new Set([...stagedPaths, ...selectedPaths]).size
+  const prefs = useGitRemoteState(snapshot.workspacePath).prefs
+  const warning = bigChangeWarning(snapshot, selectedPaths, prefs.commitWarning)
+  const [reviewed, setReviewed] = useState(false)
+  const warningKey = warning ? `${snapshot.revision}|${selectedPaths.length}` : ''
+  useEffect(() => setReviewed(false), [warningKey])
   const canCommit =
+    (!warning || reviewed) &&
     commitFileCount > 0 &&
     snapshot.conflictedCount === 0 &&
     operation === null &&
@@ -141,6 +148,21 @@ export function GitCommitView({
         </button>
       </div>
 
+      {warning && (
+        <label className="git-big-change-warning" role="alert">
+          <input
+            type="checkbox"
+            aria-label="我已核对这次大改动"
+            checked={reviewed}
+            disabled={operation !== null}
+            onChange={(event) => setReviewed(event.target.checked)}
+          />
+          <span>
+            这次提交删除 {warning.deletedLines} 行、{warning.deletedFiles}{' '}
+            个文件，超过提醒线。核对变更后勾选「我已核对」再提交。
+          </span>
+        </label>
+      )}
       {snapshot.conflictedCount > 0 && (
         <div className="git-status-error">存在冲突文件，请先在 Terminal 中处理</div>
       )}
@@ -149,6 +171,30 @@ export function GitCommitView({
       )}
     </div>
   )
+}
+
+/**
+ * 提交前大改动提醒（项目设置 › Git 同步 › 本机偏好）。删除行数用 Git 可计算的总删除行数；
+ * 删除文件数只算这次要提交的文件。
+ */
+export function bigChangeWarning(
+  snapshot: GitRepositorySnapshot,
+  selectedPaths: string[],
+  setting: GitSyncPrefs['commitWarning'],
+): { deletedLines: number; deletedFiles: number } | null {
+  const limits = commitWarningLimits(setting)
+  if (!limits) return null
+  const selected = new Set(selectedPaths)
+  // Nothing to commit, nothing to warn about.
+  if (!snapshot.changes.some((change) => change.stagedStatus || selected.has(change.path)))
+    return null
+  const deletedFiles = snapshot.changes.filter(
+    (change) =>
+      change.stagedStatus === 'D' || (selected.has(change.path) && change.unstagedStatus === 'D'),
+  ).length
+  const deletedLines = snapshot.deletions
+  if (deletedLines < limits.lines && deletedFiles < limits.files) return null
+  return { deletedLines, deletedFiles }
 }
 
 export function createDefaultCommitMessage(

@@ -9,4 +9,8 @@ export const gitApi: GitApiContract = {
   commit: (input) => invokeIpcContract(gitIpc.commit, input),
   push: (input) => invokeIpcContract(gitIpc.push, input),
   previewProjectSync: (path) => invokeIpcContract(gitIpc.previewProjectSync, path),
+  listSyncEvents: (path) => invokeIpcContract(gitIpc.listSyncEvents, path),
+  recordSyncSkip: (input) => invokeIpcContract(gitIpc.recordSyncSkip, input),
+  getSyncPrefs: (path) => invokeIpcContract(gitIpc.getSyncPrefs, path),
+  setSyncPrefs: (path, prefs) => invokeIpcContract(gitIpc.setSyncPrefs, path, prefs),
 }

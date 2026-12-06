@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { gitSyncTriggerSchema } from './git-sync-events'
 import type { ProjectSyncConflictFile, ProjectSyncSkippedFile } from './project-sync'
 const bounded = z
   .string()
@@ -36,6 +37,13 @@ export const gitTransferInputSchema = z
      * keeping that backup's GitHub repository (ADR 0026「改为自动同步（沿用原仓库）」).
      */
     adoptBackup: z.boolean().optional(),
+    /**
+     * Project sync: move to a new address. The new repository must be empty or share this
+     * project's history, so two projects are never merged together.
+     */
+    changeRepository: z.boolean().optional(),
+    /** What started this round; recorded in the sync history only. */
+    trigger: gitSyncTriggerSchema.optional(),
     /** Project sync: stop syncing this project on this computer (files and history stay). */
     stop: z.boolean().optional(),
     /** Project sync: the user's answer to a paused round of many incoming deletions. */

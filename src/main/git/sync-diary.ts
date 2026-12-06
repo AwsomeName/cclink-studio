@@ -189,6 +189,15 @@ export async function syncScoped(
         .then((v) => v === a)
         .catch(() => false),
     )
+  if (
+    input.changeRepository &&
+    target &&
+    head &&
+    !(await value(['merge-base', head, target]).catch(() => ''))
+  )
+    throw Error(
+      '新仓库里已有和这个项目无关的内容。为避免把两个项目混在一起，请换一个空的私有仓库，或这个项目原来使用的仓库。',
+    )
   if (target) {
     const incoming = listed(await git(['ls-tree', '-r', '--name-only', '-z', target]))
     if (findForbiddenCclinkStudioPaths(incoming).length)
