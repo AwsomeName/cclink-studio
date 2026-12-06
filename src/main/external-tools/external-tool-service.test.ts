@@ -135,9 +135,11 @@ describe('ExternalToolService', () => {
       toolId: 'blender' as const,
       version: '5.3.0',
       url: 'https://download.blender.org/x.dmg',
+      hosts: ['download.blender.org'],
       sha256: 'a'.repeat(64),
       sizeBytes: 100,
-      appName: 'Blender.app',
+      installedBytes: 100,
+      layout: { kind: 'dmg-app' as const, source: 'Blender.app' },
       teamId: 'T',
     }
     const service = new ExternalToolService({
@@ -207,9 +209,11 @@ describe('ExternalToolService', () => {
           toolId: 'blender',
           version: '5.3.0',
           url: 'https://download.blender.org/x.dmg',
+          hosts: ['download.blender.org'],
           sha256: 'a'.repeat(64),
           sizeBytes: 100,
-          appName: 'Blender.app',
+          installedBytes: 100,
+          layout: { kind: 'dmg-app', source: 'Blender.app' },
           teamId: 'T',
         }),
         install: (_release, signal) =>
@@ -226,6 +230,53 @@ describe('ExternalToolService', () => {
       expect((await service.list()).find((item) => item.id === 'blender')?.install?.phase).toBe(
         'cancelled',
       ),
+    )
+  })
+
+  it('opens the system installer for Git and turns ready once it is installed', async () => {
+    let installed = false
+    const opened: string[] = []
+    const service = new ExternalToolService({
+      probes: probes({
+        git: async () =>
+          installed ? { state: 'ready', version: 'git 2.50' } : { state: 'missing' },
+      }),
+      openWebsite: async () => undefined,
+      systemInstall: async (id) => {
+        opened.push(id)
+      },
+      systemInstallPollMs: 5,
+    })
+    const started = await service.install('git')
+    expect(opened).toEqual(['git'])
+    expect(started.install).toMatchObject({ phase: 'installing' })
+    expect(started.install?.message).toContain('Apple 的安装窗口')
+    installed = true
+    await vi.waitFor(async () =>
+      expect((await service.list()).find((item) => item.id === 'git')).toMatchObject({
+        state: 'ready',
+        install: null,
+      }),
+    )
+
+    // Already installed: no system window at all.
+    await service.install('git')
+    expect(opened).toEqual(['git'])
+  })
+
+  it('stops waiting on the system installer when cancelled', async () => {
+    const service = new ExternalToolService({
+      probes: probes(),
+      openWebsite: async () => undefined,
+      systemInstall: async () => undefined,
+      systemInstallPollMs: 5,
+    })
+    await service.install('git')
+    await service.cancelInstall('git')
+    await vi.waitFor(async () =>
+      expect((await service.list()).find((item) => item.id === 'git')?.install).toMatchObject({
+        phase: 'cancelled',
+      }),
     )
   })
 })

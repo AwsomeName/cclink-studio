@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -169,6 +169,29 @@ describe('MediaRenderService', () => {
     })
     expect(result.success).toBe(false)
     if (!result.success) expect(result.error.code).toBe('MEDIA_PROJECT_RENDER_UNAVAILABLE')
+  })
+
+  it("finds Studio's own FFmpeg, and forgets it once that copy is removed", async () => {
+    const workspacePath = await mkdtemp(join(tmpdir(), 'cclink-render-studio-'))
+    const project = createProject(workspacePath, join(workspacePath, 'missing.png'))
+    const studioFfmpeg = join(workspacePath, 'ffmpeg')
+    await writeFile(studioFfmpeg, '#!/bin/sh\n', { mode: 0o755 })
+    const service = new MediaRenderService(projectService(project), {
+      now: Date.now,
+      studioExecutable: studioFfmpeg,
+      run: async (executable, args) => {
+        if (executable !== studioFfmpeg) throw new Error('not found')
+        if (args.includes('-filters')) return { stdout: ' ... subtitles ...', stderr: '' }
+        if (args.includes('-encoders')) return { stdout: ' ... libx264 ...', stderr: '' }
+        return { stdout: 'ffmpeg version 9.1', stderr: '' }
+      },
+    })
+    const found = await service.getRuntimeStatus()
+    expect(found.success && found.runtime.available).toBe(true)
+
+    await rm(studioFfmpeg)
+    const gone = await service.getRuntimeStatus()
+    expect(gone.success && gone.runtime.available).toBe(false)
   })
 
   it('reconciles an interrupted local render into an explicit retryable failure', async () => {

@@ -9,6 +9,7 @@ import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-b
 import type { AdbBridge } from '../android/adb-bridge'
 import { findBlenderExecutable } from '../cad/blender-locator'
 import { detectFreeCad } from '../cad/freecad-detector'
+import { kicadCliCandidates } from '../cad/kicad-locator'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { ExternalToolProbe, ExternalToolProbeResult } from './external-tool-service'
 
@@ -91,6 +92,16 @@ export function createExternalToolProbes(
         path: status.path,
         detail: status.error?.detail ?? status.error?.message ?? null,
       }
+    },
+    kicad: async (signal) => {
+      const cli = await firstExecutable(kicadCliCandidates())
+      if (!cli) {
+        return {
+          state: 'missing',
+          detail: '应用程序、个人应用程序目录和 Homebrew 中都没有 KiCad（kicad-cli）',
+        }
+      }
+      return { state: 'ready', path: cli, version: await firstLine(cli, ['version'], signal) }
     },
     blender: async (signal) => {
       const blender = await findBlenderExecutable()

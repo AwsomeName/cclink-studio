@@ -194,12 +194,33 @@ export function ExternalToolCard({
             type="button"
             className="settings-secondary-btn external-tool-install-btn"
             disabled={busy !== null || state === 'checking'}
-            title={`下载官方 ${info.name} ${info.oneClickInstall.version}，校验后装到个人“应用程序”文件夹，不需要管理员密码`}
+            title={`下载官方 ${info.name} ${info.oneClickInstall.version}，校验哈希和发布者签名后安装，不需要管理员密码`}
             onClick={() => void runInstall('installExternalTool')}
           >
             {status.install?.phase === 'cancelled' || status.install?.phase === 'failed'
               ? '继续安装'
               : `一键安装（约 ${megabytes(info.oneClickInstall.sizeBytes)}）`}
+          </button>
+        )}
+        {info.systemInstall && installing && (
+          <button
+            type="button"
+            className="settings-secondary-btn"
+            disabled={busy !== null}
+            onClick={() => void runInstall('cancelExternalToolInstall')}
+          >
+            停止等待
+          </button>
+        )}
+        {info.systemInstall && !installing && status && status.state !== 'ready' && (
+          <button
+            type="button"
+            className="settings-secondary-btn external-tool-install-btn"
+            disabled={busy !== null || state === 'checking'}
+            title="打开 Apple 自带的安装窗口，在窗口里确认后安装"
+            onClick={() => void runInstall('installExternalTool')}
+          >
+            {info.systemInstall.label}
           </button>
         )}
         {status?.installedByStudio && !installing && (
@@ -250,8 +271,8 @@ export function ExternalToolCard({
 
 const PHASE_LABEL: Record<ExternalToolInstall['phase'], string> = {
   downloading: '下载中',
-  verifying: '校验 SHA-256、Apple 签名与公证',
-  installing: '复制到个人“应用程序”文件夹',
+  verifying: '校验 SHA-256 与发布者签名',
+  installing: '安装中',
   uninstalling: '移到废纸篓',
   failed: '安装失败',
   cancelled: '已暂停',
@@ -262,7 +283,9 @@ function isActive(install: ExternalToolInstall | null | undefined): boolean {
 }
 
 function megabytes(bytes: number): string {
-  return `${Math.round(bytes / 1024 / 1024)} MB`
+  return bytes >= 1024 ** 3
+    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+    : `${Math.round(bytes / 1024 / 1024)} MB`
 }
 
 function InstallLine({ install }: { install: ExternalToolInstall }): React.ReactElement {

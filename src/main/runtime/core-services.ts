@@ -109,7 +109,11 @@ import { MediaSearchService } from '../media-production/media-search-service'
 import { JimengVideoProvider } from '../media-production/providers/jimeng-video-provider'
 import { VideoGenerationService } from '../media-production/video-generation-service'
 import { registerVideoGenerationIpc } from '../media-production/video-generation-ipc'
-import { MediaRenderService } from '../media-production/media-render-service'
+import {
+  MediaRenderService,
+  mediaRenderDependencies,
+} from '../media-production/media-render-service'
+import { studioFfmpegPath } from '../external-tools/user-app-catalog'
 import { registerMediaRenderIpc } from '../media-production/media-render-ipc'
 import { WorkbenchTabModel } from '../workbench/workbench-tab-model'
 import { registerWorkbenchTabModelIpc } from '../workbench/workbench-tab-model-ipc'
@@ -263,7 +267,10 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     }),
     () => runtime.usageLedgerService,
   )
-  runtime.mediaRenderService = new MediaRenderService(runtime.mediaProjectService)
+  runtime.mediaRenderService = new MediaRenderService(
+    runtime.mediaProjectService,
+    mediaRenderDependencies({ studioExecutable: studioFfmpegPath(app.getPath('userData')) }),
+  )
   console.log('[CCLink Studio] 用量统计服务已初始化')
 }
 

@@ -1,9 +1,21 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from 'node:fs/promises'
+import { homedir, release as osRelease, tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
@@ -11,23 +23,38 @@ import type { ExternalToolId } from '../../shared/external-tools'
 
 const execFileAsync = promisify(execFile)
 
-/** One pinned official build Studio may install into `~/Applications`. */
+/**
+ * What the download holds and where it goes:
+ * - `dmg-app`: one `.app` in a disk image, copied to `~/Applications/<name>`;
+ * - `dmg-folder`: a folder of apps in a disk image (KiCad), copied whole to `~/Applications/<name>`;
+ *   `apps` are the real bundles to check; links beside them must point inside the folder;
+ * - `zip`: command-line tools; `source` inside the archive is copied to `target` under Studio's
+ *   user data directory, and every listed binary must carry the publisher's signature.
+ */
+export type InstallLayout =
+  | { kind: 'dmg-app'; source: string }
+  | { kind: 'dmg-folder'; source: string; apps: string[] }
+  | { kind: 'zip'; source: string; target: string; binaries: string[] }
+
+/** One pinned official build Studio may install. */
 export interface UserAppRelease {
   toolId: ExternalToolId
   version: string
   url: string
+  /** Hosts the URL and each redirect may use; anything else is refused. */
+  hosts: string[]
   sha256: string
   sizeBytes: number
-  /** Name of the single `.app` inside the disk image, and of the installed copy. */
-  appName: string
-  /** Apple Developer Team ID the app must be signed by. */
+  /** Roughly the size once installed, for the free-space check. */
+  installedBytes: number
+  layout: InstallLayout
+  /** Apple Developer Team ID everything installed must be signed by. */
   teamId: string
+  /** Oldest macOS major version the build runs on. */
+  minimumMacos?: number
 }
 
-/** Only official hosts; a URL in the catalog outside this list is refused. */
-const ALLOWED_HOSTS = new Set(['download.blender.org'])
-/** Image + copy + headroom, so a full disk fails before anything is half written. */
-const DISK_SPACE_FACTOR = 3
+const MAX_REDIRECTS = 5
 /** No byte for this long means the download stalled. */
 const STALL_TIMEOUT_MS = 60_000
 
@@ -53,6 +80,8 @@ export type RunCommand = (
 export interface UserAppInstallerOptions {
   /** `userData/external-tools`: partial downloads and install receipts. */
   stateDir: string
+  /** Studio's `userData`; `zip` layouts install below it. */
+  studioDir: string
   applicationsDir?: string
   runCommand?: RunCommand
   fetch?: typeof fetch
@@ -61,15 +90,16 @@ export interface UserAppInstallerOptions {
   trash: (path: string) => Promise<void>
   now?: () => Date
   /** Defaults to this process; tests pass darwin/arm64. */
-  platform?: { os: NodeJS.Platform; arch: string }
+  platform?: { os: NodeJS.Platform; arch: string; macosMajor?: number }
 }
 
 export class InstallError extends Error {}
 
 /**
- * Downloads a pinned official disk image (resuming a partial file), checks its SHA-256, the app's
- * Apple signature, Team ID and Gatekeeper assessment, then copies the app into `~/Applications`.
- * Never asks for a password, never touches a copy the user installed themselves.
+ * Downloads a pinned official build (resuming a partial file), checks its SHA-256, the Apple
+ * signature and Team ID of everything it installs (and the Gatekeeper assessment of apps), then
+ * copies it into place beside a temporary name and renames. Never asks for a password, never
+ * touches a copy the user installed themselves.
  */
 export class UserAppInstaller {
   private readonly applicationsDir: string
@@ -94,7 +124,9 @@ export class UserAppInstaller {
   }
 
   targetPath(release: UserAppRelease): string {
-    return join(this.applicationsDir, release.appName)
+    return release.layout.kind === 'zip'
+      ? join(this.options.studioDir, release.layout.target)
+      : join(this.applicationsDir, basename(release.layout.source))
   }
 
   async readReceipt(toolId: ExternalToolId): Promise<InstallReceipt | null> {
@@ -111,55 +143,76 @@ export class UserAppInstaller {
     signal: AbortSignal,
     onProgress: (progress: InstallProgress) => void,
   ): Promise<InstallReceipt> {
-    const platform = this.options.platform ?? { os: process.platform, arch: process.arch }
+    const platform = this.options.platform ?? {
+      os: process.platform,
+      arch: process.arch,
+      macosMajor: macosMajor(),
+    }
     if (platform.os !== 'darwin' || platform.arch !== 'arm64') {
       throw new InstallError('一键安装目前只支持 Apple 芯片的 macOS，请打开官网手动安装')
+    }
+    if (
+      release.minimumMacos &&
+      platform.macosMajor !== undefined &&
+      platform.macosMajor < release.minimumMacos
+    ) {
+      throw new InstallError(
+        `这个版本需要 macOS ${release.minimumMacos} 或更新，请打开官网下载适合你系统的版本`,
+      )
     }
     const target = this.targetPath(release)
     if (await exists(target)) {
       throw new InstallError(`${target.replace(homedir(), '~')} 已存在，Studio 不会覆盖它`)
     }
-    await mkdir(this.applicationsDir, { recursive: true })
+    const parent = dirname(target)
+    await mkdir(parent, { recursive: true })
     await mkdir(this.downloadsDir(), { recursive: true, mode: 0o700 })
-    const free = await this.freeBytes(this.applicationsDir)
-    if (free < release.sizeBytes * DISK_SPACE_FACTOR) {
-      throw new InstallError(
-        `磁盘空间不足：需要约 ${gb(release.sizeBytes * DISK_SPACE_FACTOR)}，当前可用 ${gb(free)}`,
-      )
+    // Download + unpacked copy + the renamed copy's headroom.
+    const needed = release.sizeBytes + release.installedBytes * 2
+    const free = await this.freeBytes(parent)
+    if (free < needed) {
+      throw new InstallError(`磁盘空间不足：需要约 ${gb(needed)}，当前可用 ${gb(free)}`)
     }
 
-    const image = await this.download(release, signal, onProgress)
+    const archive = await this.download(release, signal, onProgress)
     onProgress({
       phase: 'verifying',
       receivedBytes: release.sizeBytes,
       totalBytes: release.sizeBytes,
     })
-    if ((await sha256(image)) !== release.sha256) {
-      await rm(image, { force: true })
+    if ((await sha256(archive)) !== release.sha256) {
+      await rm(archive, { force: true })
       throw new InstallError('安装包 SHA-256 与官方公布的不一致，已删除，请重试')
     }
     signal.throwIfAborted()
 
-    const mountRoot = await mkdtemp(join(tmpdir(), 'cclink-tool-dmg-'))
-    const mountPoint = join(mountRoot, 'volume')
-    await mkdir(mountPoint, { mode: 0o700 })
+    const scratch = await mkdtemp(join(tmpdir(), 'cclink-tool-'))
+    const unpacked = join(scratch, 'contents')
+    await mkdir(unpacked, { mode: 0o700 })
     let mounted = false
     try {
-      await this.runCommand('/usr/bin/hdiutil', [
-        'attach',
-        '-readonly',
-        '-nobrowse',
-        '-noautoopen',
-        '-mountpoint',
-        mountPoint,
-        image,
-      ]).catch((error) => {
-        throw new InstallError(`无法挂载安装包：${message(error)}`)
-      })
-      mounted = true
-      const app = join(mountPoint, release.appName)
-      if (!(await exists(app))) throw new InstallError(`安装包里没有 ${release.appName}`)
-      await this.verifyApp(app, release)
+      if (release.layout.kind === 'zip') {
+        await this.runCommand('/usr/bin/ditto', ['-x', '-k', archive, unpacked]).catch((error) => {
+          throw new InstallError(`无法解压安装包：${message(error)}`)
+        })
+      } else {
+        await this.runCommand('/usr/bin/hdiutil', [
+          'attach',
+          '-readonly',
+          '-nobrowse',
+          '-noautoopen',
+          '-mountpoint',
+          unpacked,
+          archive,
+        ]).catch((error) => {
+          throw new InstallError(`无法挂载安装包：${message(error)}`)
+        })
+        mounted = true
+      }
+      const source = join(unpacked, release.layout.source)
+      if (!(await exists(source))) {
+        throw new InstallError(`安装包里没有 ${release.layout.source}`)
+      }
 
       onProgress({
         phase: 'installing',
@@ -167,13 +220,15 @@ export class UserAppInstaller {
         totalBytes: release.sizeBytes,
       })
       signal.throwIfAborted()
-      // Copy beside the target, then rename: an interrupted copy never looks like an install.
-      const partial = join(this.applicationsDir, `.${release.appName}.cclink-partial`)
+      // Copy beside the target, verify that copy, then rename: an interrupted or rejected copy
+      // never looks like an install. The pinned SHA-256 already vouches for the image itself, and
+      // checking a large app inside a compressed disk image is many times slower than on disk.
+      const partial = join(parent, `.${basename(target)}.cclink-partial`)
       await rm(partial, { recursive: true, force: true })
       try {
-        await this.runCommand('/usr/bin/ditto', [app, partial])
-        await this.verifyApp(partial, release)
-        if (await exists(target)) throw new InstallError('安装过程中目标位置出现了另一份应用')
+        await this.runCommand('/usr/bin/ditto', [source, partial])
+        await this.verify(partial, release)
+        if (await exists(target)) throw new InstallError('安装过程中目标位置出现了另一份')
         await rename(partial, target)
       } catch (error) {
         await rm(partial, { recursive: true, force: true })
@@ -181,13 +236,13 @@ export class UserAppInstaller {
       }
     } finally {
       if (mounted) {
-        await this.runCommand('/usr/bin/hdiutil', ['detach', mountPoint]).catch(() =>
-          this.runCommand('/usr/bin/hdiutil', ['detach', '-force', mountPoint]).catch(
+        await this.runCommand('/usr/bin/hdiutil', ['detach', unpacked]).catch(() =>
+          this.runCommand('/usr/bin/hdiutil', ['detach', '-force', unpacked]).catch(
             () => undefined,
           ),
         )
       }
-      await rm(mountRoot, { recursive: true, force: true }).catch(() => undefined)
+      await rm(scratch, { recursive: true, force: true }).catch(() => undefined)
     }
 
     const receipt: InstallReceipt = {
@@ -201,7 +256,7 @@ export class UserAppInstaller {
     await writeFile(this.receiptPath(release.toolId), JSON.stringify(receipt, null, 2), {
       mode: 0o600,
     })
-    await rm(image, { force: true })
+    await rm(archive, { force: true })
     return receipt
   }
 
@@ -211,7 +266,11 @@ export class UserAppInstaller {
     if (!receipt) throw new InstallError('没有 Studio 安装的副本；你自己安装的版本请自行卸载')
     if (await exists(receipt.path)) {
       if (await this.isRunning(receipt.path)) {
-        throw new InstallError('应用正在运行，请先退出再卸载')
+        throw new InstallError(
+          toolId === 'adb'
+            ? 'adb 正在运行，请先断开 Android 设备或退出 adb server 再卸载'
+            : '应用正在运行，请先退出再卸载',
+        )
       }
       await this.options.trash(receipt.path)
     }
@@ -223,11 +282,9 @@ export class UserAppInstaller {
     signal: AbortSignal,
     onProgress: (progress: InstallProgress) => void,
   ): Promise<string> {
-    const url = new URL(release.url)
-    if (url.protocol !== 'https:' || !ALLOWED_HOSTS.has(url.hostname)) {
-      throw new InstallError('下载地址不在允许列表')
-    }
-    const image = join(this.downloadsDir(), `${release.toolId}-${release.version}.dmg`)
+    const url = allowedUrl(release.url, release)
+    const extension = release.layout.kind === 'zip' ? 'zip' : 'dmg'
+    const image = join(this.downloadsDir(), `${release.toolId}-${release.version}.${extension}`)
     const partial = `${image}.part`
     if ((await size(image)) === release.sizeBytes) return image
 
@@ -240,8 +297,7 @@ export class UserAppInstaller {
     if (offset < release.sizeBytes) {
       const stall = new AbortController()
       let timer = setTimeout(() => stall.abort(), STALL_TIMEOUT_MS)
-      const response = await this.fetchImpl(url, {
-        redirect: 'error',
+      const response = await this.fetchFollowing(url, release, {
         signal: AbortSignal.any([signal, stall.signal]),
         headers: {
           'user-agent': 'CCLink-Studio-Tool-Installer/1',
@@ -249,7 +305,8 @@ export class UserAppInstaller {
         },
       }).catch((error) => {
         clearTimeout(timer)
-        throw signal.aborted ? error : new InstallError(`下载失败：${message(error)}`)
+        if (signal.aborted || error instanceof InstallError) throw error
+        throw new InstallError(`下载失败：${message(error)}`)
       })
       // A server that ignores the range sends the whole file again: start over.
       if (offset > 0 && response.status === 200) offset = 0
@@ -304,25 +361,87 @@ export class UserAppInstaller {
     return image
   }
 
-  private async verifyApp(app: string, release: UserAppRelease): Promise<void> {
+  /** Follows redirects by hand so every hop stays on the release's own hosts. */
+  private async fetchFollowing(
+    url: URL,
+    release: UserAppRelease,
+    init: { signal: AbortSignal; headers: Record<string, string> },
+  ): Promise<Response> {
+    let current = url
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const response = await this.fetchImpl(current, { ...init, redirect: 'manual' })
+      const location = response.headers.get('location')
+      if (response.status < 300 || response.status >= 400 || !location) return response
+      await response.body?.cancel().catch(() => undefined)
+      current = allowedUrl(new URL(location, current).toString(), release)
+    }
+    throw new InstallError('下载跳转次数过多')
+  }
+
+  private async verify(installed: string, release: UserAppRelease): Promise<void> {
+    const { layout } = release
+    if (layout.kind === 'dmg-app') return this.verifyApp(installed, release.teamId)
+    if (layout.kind === 'dmg-folder') {
+      for (const app of layout.apps) await this.verifyApp(join(installed, app), release.teamId)
+      // Shortcuts beside the apps (KiCad's editors link into KiCad.app) must stay inside the
+      // folder, so everything they open was covered by the checks above.
+      const root = await realpath(installed)
+      for (const entry of await readdir(installed)) {
+        const path = join(installed, entry)
+        if (!(await lstat(path)).isSymbolicLink()) continue
+        const target = await realpath(path).catch(() => null)
+        if (!target?.startsWith(`${root}/`)) {
+          throw new InstallError(`安装包里的 ${entry} 指向目录之外，已拒绝`)
+        }
+      }
+      return
+    }
+    for (const binary of layout.binaries) {
+      await this.verifyBinary(join(installed, binary), release.teamId)
+    }
+  }
+
+  private async verifyApp(app: string, teamId: string): Promise<void> {
+    if (!(await exists(app))) throw new InstallError(`安装包里缺少 ${basename(app)}`)
     try {
       await this.runCommand('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
     } catch (error) {
-      throw new InstallError(`应用签名检查未通过：${message(error)}`)
+      throw new InstallError(`${basename(app)} 签名检查未通过：${message(error)}`)
     }
-    const { stdout, stderr } = await this.runCommand('/usr/bin/codesign', [
-      '-dv',
-      '--verbose=2',
-      app,
-    ])
-    const team = `${stdout}\n${stderr}`.match(/^TeamIdentifier=(\S+)/m)?.[1]
-    if (team !== release.teamId) {
-      throw new InstallError(`应用发布者不符：期望 ${release.teamId}，实际 ${team ?? '未签名'}`)
-    }
+    await this.checkTeam(app, teamId)
     try {
       await this.runCommand('/usr/sbin/spctl', ['--assess', '--type', 'execute', app])
     } catch (error) {
-      throw new InstallError(`未通过 macOS 公证检查：${message(error)}`)
+      throw new InstallError(`${basename(app)} 未通过 macOS 公证检查：${message(error)}`)
+    }
+  }
+
+  /**
+   * Command-line tools: Developer ID signature and Team ID. Gatekeeper does not assess a bare
+   * binary that was not downloaded by a browser (no quarantine), so the pinned SHA-256 and the
+   * signature are what vouch for it.
+   */
+  private async verifyBinary(binary: string, teamId: string): Promise<void> {
+    if (!(await exists(binary))) throw new InstallError(`安装包里缺少 ${basename(binary)}`)
+    try {
+      await this.runCommand('/usr/bin/codesign', ['--verify', '--strict', binary])
+    } catch (error) {
+      throw new InstallError(`${basename(binary)} 签名检查未通过：${message(error)}`)
+    }
+    await this.checkTeam(binary, teamId)
+  }
+
+  private async checkTeam(path: string, teamId: string): Promise<void> {
+    const { stdout, stderr } = await this.runCommand('/usr/bin/codesign', [
+      '-dv',
+      '--verbose=2',
+      path,
+    ])
+    const team = `${stdout}\n${stderr}`.match(/^TeamIdentifier=(\S+)/m)?.[1]
+    if (team !== teamId) {
+      throw new InstallError(
+        `${basename(path)} 发布者不符：期望 ${teamId}，实际 ${team ?? '未签名'}`,
+      )
     }
   }
 
@@ -346,6 +465,21 @@ export class UserAppInstaller {
   private receiptPath(toolId: ExternalToolId): string {
     return join(this.receiptsDir(), `${toolId}.json`)
   }
+}
+
+function allowedUrl(value: string, release: UserAppRelease): URL {
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || !release.hosts.includes(url.hostname)) {
+    throw new InstallError(`下载地址不在允许列表：${url.hostname}`)
+  }
+  return url
+}
+
+/** Darwin 20–24 are macOS 11–15; Darwin 25 is macOS 26. */
+function macosMajor(): number | undefined {
+  if (process.platform !== 'darwin') return undefined
+  const darwin = Number(osRelease().split('.')[0])
+  return darwin >= 25 ? darwin + 1 : darwin - 9
 }
 
 async function exists(path: string): Promise<boolean> {

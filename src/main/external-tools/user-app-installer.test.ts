@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,9 +17,11 @@ function release(overrides: Partial<UserAppRelease> = {}): UserAppRelease {
     toolId: 'blender',
     version: '5.3.0',
     url: 'https://download.blender.org/release/Blender5.3/blender-5.3.0-macos-arm64.dmg',
+    hosts: ['download.blender.org'],
     sha256: createHash('sha256').update(IMAGE).digest('hex'),
     sizeBytes: IMAGE.length,
-    appName: 'Blender.app',
+    installedBytes: 100,
+    layout: { kind: 'dmg-app', source: 'Blender.app' },
     teamId: '68UA947AUU',
     ...overrides,
   }
@@ -28,42 +30,57 @@ function release(overrides: Partial<UserAppRelease> = {}): UserAppRelease {
 let root: string
 let apps: string
 let stateDir: string
+let studioDir: string
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'user-app-installer-'))
   apps = join(root, 'Applications')
-  stateDir = join(root, 'state')
+  studioDir = join(root, 'userData')
+  stateDir = join(studioDir, 'external-tools')
 })
 afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-/** hdiutil "mounts" by creating the app in the mount point; ditto copies a marker file. */
+/** Files the fake disk image or archive "contains", relative to its root. */
+const DMG_FILES = ['Blender.app/Contents/Info.plist']
+
+/** hdiutil "mounts" and ditto "extracts" by writing `files`; a plain ditto copies for real. */
 function commands(
   team = '68UA947AUU',
   overrides: Record<string, () => never> = {},
+  files: string[] = DMG_FILES,
 ): {
   run: RunCommand
   calls: string[][]
 } {
   const calls: string[][] = []
+  const unpack = async (into: string) => {
+    for (const file of files) {
+      // "path -> target" makes a symbolic link, as KiCad's editors are.
+      const [path, link] = file.split(' -> ')
+      if (link) {
+        await mkdir(join(into, path, '..'), { recursive: true })
+        await symlink(link, join(into, path))
+        continue
+      }
+      await mkdir(join(into, file, '..'), { recursive: true })
+      await writeFile(join(into, file), 'payload')
+    }
+  }
   const run: RunCommand = async (executable, args) => {
     calls.push([executable, ...args])
     const name = executable.split('/').pop()!
     if (overrides[name]) overrides[name]()
-    if (name === 'hdiutil' && args[0] === 'attach') {
-      const mount = args[args.indexOf('-mountpoint') + 1]
-      await mkdir(join(mount, 'Blender.app', 'Contents'), { recursive: true })
-      await writeFile(join(mount, 'Blender.app', 'Contents', 'Info.plist'), 'blender')
-    }
-    if (name === 'ditto') {
-      await mkdir(join(args[1], 'Contents'), { recursive: true })
-      await writeFile(join(args[1], 'Contents', 'Info.plist'), 'blender')
-    }
+    if (name === 'hdiutil' && args[0] === 'attach')
+      await unpack(args[args.indexOf('-mountpoint') + 1])
+    if (name === 'ditto' && args[0] === '-x') await unpack(args[3])
+    else if (name === 'ditto')
+      await cp(args[0], args[1], { recursive: true, verbatimSymlinks: true })
     if (name === 'codesign' && args[0] === '-dv') {
       return {
         stdout: '',
-        stderr: `Identifier=org.blenderfoundation.blender\nTeamIdentifier=${team}\n`,
+        stderr: `Identifier=org.example\nTeamIdentifier=${team}\n`,
       }
     }
     if (name === 'ps') return { stdout: '/usr/bin/zsh\n', stderr: '' }
@@ -80,16 +97,22 @@ function serve(body: Buffer, respectRange = true) {
   }) as unknown as typeof fetch
 }
 
-function installer(run: RunCommand, fetchImpl: typeof fetch, free = 10 * 1024 ** 3) {
+function installer(
+  run: RunCommand,
+  fetchImpl: typeof fetch,
+  free = 10 * 1024 ** 3,
+  macosMajor = 26,
+) {
   return new UserAppInstaller({
     stateDir,
+    studioDir,
     applicationsDir: apps,
     runCommand: run,
     fetch: fetchImpl,
     freeBytes: async () => free,
     trash: async (path) => rm(path, { recursive: true, force: true }),
     now: () => new Date('2026-12-06T12:00:00Z'),
-    platform: { os: 'darwin', arch: 'arm64' },
+    platform: { os: 'darwin', arch: 'arm64', macosMajor },
   })
 }
 
@@ -104,7 +127,7 @@ describe('UserAppInstaller', () => {
     )
     expect(receipt).toMatchObject({ path: join(apps, 'Blender.app'), version: '5.3.0' })
     expect(await readFile(join(apps, 'Blender.app', 'Contents', 'Info.plist'), 'utf8')).toBe(
-      'blender',
+      'payload',
     )
     expect(phases).toEqual(expect.arrayContaining(['downloading', 'verifying', 'installing']))
     const tools = calls.map((call) => `${call[0].split('/').pop()} ${call[1]}`)
@@ -217,6 +240,7 @@ describe('UserAppInstaller', () => {
     const running = commands()
     const busy = new UserAppInstaller({
       stateDir,
+      studioDir,
       applicationsDir: apps,
       runCommand: async (executable, args) =>
         executable.endsWith('/ps')
@@ -229,5 +253,128 @@ describe('UserAppInstaller', () => {
     await tool.uninstall('blender')
     await expect(stat(join(apps, 'Blender.app'))).rejects.toThrow()
     expect(await tool.readReceipt('blender')).toBeNull()
+  })
+
+  it('copies a whole folder of apps and checks every one of them', async () => {
+    const folder = release({
+      toolId: 'kicad',
+      version: '10.0.8',
+      layout: { kind: 'dmg-folder', source: 'KiCad', apps: ['KiCad.app', 'PCB Editor.app'] },
+    })
+    // Real KiCad: the editors beside KiCad.app are links into it.
+    const { run, calls } = commands('68UA947AUU', {}, [
+      'KiCad/KiCad.app/Contents/MacOS/kicad-cli',
+      'KiCad/KiCad.app/Contents/Applications/pcbnew.app/Contents/Info.plist',
+      'KiCad/PCB Editor.app -> KiCad.app/Contents/Applications/pcbnew.app',
+      'KiCad/PCB Editor.app/Contents/Info.plist',
+    ])
+    const receipt = await installer(run, serve(IMAGE)).install(
+      folder,
+      new AbortController().signal,
+      () => undefined,
+    )
+    expect(receipt.path).toBe(join(apps, 'KiCad'))
+    expect(
+      await stat(join(apps, 'KiCad', 'KiCad.app', 'Contents', 'MacOS', 'kicad-cli')),
+    ).toBeTruthy()
+    const assessed = calls
+      .filter((c) => c[0].endsWith('spctl'))
+      .map((c) => c.at(-1)!.split('/').pop())
+    // Each app in the copy, before it is renamed into place.
+    expect(assessed).toEqual(['KiCad.app', 'PCB Editor.app'])
+
+    const missingApp = commands('68UA947AUU', {}, ['KiCad/KiCad.app/Contents/Info.plist'])
+    await rm(join(apps, 'KiCad'), { recursive: true })
+    await expect(
+      installer(missingApp.run, serve(IMAGE)).install(
+        folder,
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('缺少 PCB Editor.app')
+  })
+
+  it("unpacks command-line tools into Studio's folder and checks their signature", async () => {
+    const tools = release({
+      toolId: 'adb',
+      version: '37.0.3',
+      url: 'https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip',
+      hosts: ['dl.google.com'],
+      layout: {
+        kind: 'zip',
+        source: 'platform-tools',
+        target: 'android-sdk/platform-tools',
+        binaries: ['adb'],
+      },
+      teamId: 'EQHXZ8M8AV',
+    })
+    const { run, calls } = commands('EQHXZ8M8AV', {}, [
+      'platform-tools/adb',
+      'platform-tools/fastboot',
+    ])
+    const receipt = await installer(run, serve(IMAGE)).install(
+      tools,
+      new AbortController().signal,
+      () => undefined,
+    )
+    expect(receipt.path).toBe(join(studioDir, 'android-sdk', 'platform-tools'))
+    expect(await stat(join(studioDir, 'android-sdk', 'platform-tools', 'adb'))).toBeTruthy()
+    // No disk image, and Gatekeeper does not assess a bare binary.
+    expect(calls.some((c) => c[0].endsWith('hdiutil'))).toBe(false)
+    expect(calls.some((c) => c[0].endsWith('spctl'))).toBe(false)
+    expect(calls).toContainEqual([
+      '/usr/bin/codesign',
+      '--verify',
+      '--strict',
+      join(studioDir, 'android-sdk', '.platform-tools.cclink-partial', 'adb'),
+    ])
+
+    await rm(join(studioDir, 'android-sdk'), { recursive: true })
+    await expect(
+      installer(commands('SOMEONEELSE', {}, ['platform-tools/adb']).run, serve(IMAGE)).install(
+        tools,
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('发布者不符')
+    await expect(stat(join(studioDir, 'android-sdk', 'platform-tools'))).rejects.toThrow()
+  })
+
+  it("follows redirects only within the release's hosts", async () => {
+    const hops = (location: string) =>
+      vi.fn(async (url: URL | RequestInfo, init?: RequestInit) => {
+        expect(init?.redirect).toBe('manual')
+        return String(url).startsWith('https://download.blender.org/')
+          ? new Response(null, { status: 302, headers: { location } })
+          : new Response(new Uint8Array(IMAGE), { status: 200 })
+      }) as unknown as typeof fetch
+    const mirrored = release({ hosts: ['download.blender.org', 'mirror.blender.org'] })
+    await installer(commands().run, hops('https://mirror.blender.org/x.dmg')).install(
+      mirrored,
+      new AbortController().signal,
+      () => undefined,
+    )
+    expect(await stat(join(apps, 'Blender.app'))).toBeTruthy()
+
+    await rm(join(apps, 'Blender.app'), { recursive: true })
+    await expect(
+      installer(commands().run, hops('https://evil.example/x.dmg')).install(
+        mirrored,
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('evil.example')
+  })
+
+  it('refuses a build that needs a newer macOS', async () => {
+    const fetchImpl = serve(IMAGE)
+    await expect(
+      installer(commands().run, fetchImpl, 10 * 1024 ** 3, 14).install(
+        release({ minimumMacos: 15 }),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('macOS 15')
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })

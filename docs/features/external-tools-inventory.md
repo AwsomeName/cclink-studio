@@ -1,6 +1,6 @@
 # 第三方工具盘点与安装入口评估
 
-> 状态：第一刀（检测与引导）与第二刀（Blender 一键安装）均已实现，并在真实 Electron 中验证。
+> 状态：第一刀（检测与引导）、第二刀（Blender 一键安装）、第三刀（Git、FFmpeg、adb、KiCad、FreeCAD）均已实现；真实验收情况见各节。
 > 最后更新：2026-12-06。
 > 关联：[组件管理配置页](component-management-settings.md)、[Runtime 组件与能力插件](runtime-components-and-capability-plugins.md)、
 > ADR 0019（cclink-agent 冻结）、ADR 0022（本地默认 Codex）。
@@ -56,18 +56,22 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 
 ## 分级处理
 
-| 级别           | 适用                       | 操作                                          | 工具                                              | 阶段   |
-| -------------- | -------------------------- | --------------------------------------------- | ------------------------------------------------- | ------ |
-| 1 受管         | Studio 分发、固定哈希      | 现有通道：安装、检查、修复、卸载              | A 类全部                                          | 已有   |
-| 2 用户目录应用 | 官方签名、已公证的桌面应用 | 一键下载官方 DMG，校验后装到 `~/Applications` | Blender（试点）→ FreeCAD、KiCad                   | 第二刀 |
-| 3 检测与引导   | 其余全部                   | 重新检测、选择路径、打开官网、复制安装命令    | FFmpeg、adb、git、Codex、agy；第二刀前的 2 级工具 | 第一刀 |
+| 级别           | 适用                       | 操作                                          | 工具                              | 阶段   |
+| -------------- | -------------------------- | --------------------------------------------- | --------------------------------- | ------ |
+| 1 受管         | Studio 分发、固定哈希      | 现有通道：安装、检查、修复、卸载              | A 类全部                          | 已有   |
+| 2 用户目录应用 | 官方签名、已公证的桌面应用 | 一键下载官方 DMG，校验后装到 `~/Applications` | Blender、FreeCAD、KiCad（整目录） | 二、三 |
+| 2' 命令行工具  | 有 Developer ID 签名的 zip | 一键下载，校验后装到 Studio 的 `userData`     | FFmpeg、adb（ADR 0044）           | 第三刀 |
+| 2'' 系统安装器 | 操作系统自带的安装程序     | 调起系统安装窗口，用户在窗口里确认            | git（Apple 命令行工具）           | 第三刀 |
+| 3 检测与引导   | 其余全部                   | 重新检测、选择路径、打开官网、复制安装命令    | Codex、agy                        | 第一刀 |
 
 ### 第 3 级的边界
 
-- **adb 不做下载托管**：AGENTS.md 把“Android SDK 下载”列为不迁移范围。adb 只检测和引导；
-  如需让 Studio 下载 platform-tools，先提 ADR。
-- **FFmpeg 暂不受管**：要同时带 libx264 和 libass，静态构建来源和许可证需要单独评估。
-- **git**：只检测，不触发 Xcode CLT 安装框；缺失时引导用户自己装。
+- **adb**：[ADR 0044](../decisions/0044-adb-platform-tools-one-click.md) 只对 platform-tools 例外，
+  仍不做 SDK Manager、AVD、模拟器。
+- **FFmpeg**：用 Martin Riedl 的静态构建（同时带 libx264 与 libass，GPL，Developer ID 签名）；
+  Studio 本身是 GPL-3.0，且由用户点击后自行下载，不随包分发。
+- **git**：检测仍不触发 Xcode CLT 安装框；只有用户点“安装 Apple 命令行工具”时才调起。
+- **Codex、agy**：有各自的安装器和账号登录，仍只检测和引导。
 
 ### 第 2 级的约束
 
@@ -162,7 +166,7 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 - “打开官网”和 FreeCAD“选择路径”会弹出系统浏览器、系统文件框，没有自动化验证。
 - Codex、agy 在算力槽（`compute-slots/local-slot-adapter.ts`）里仍有一份独立探测，尚未收敛。
 - Electron 从 Finder 启动时 PATH 较短，只在 PATH 里的工具可能检测不到；与业务现有行为一致。
-- FFmpeg 一旦检测到就由视频模块缓存到重启，卸载后卡片仍显示就绪；与导出功能的现有行为一致。
+- FFmpeg 一旦检测到就由视频模块缓存到重启（第三刀已修：路径不存在时重新检测）。
 
 ## 第二刀：Blender 一键安装
 
@@ -188,9 +192,35 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 卡片停在“未安装”（先清状态后检测的时序问题），已修复并补单测；修复后未再重复 343 MB 的真实下载。
 卸载按钮未在真实应用中点击（用户要求保留 Blender）。
 
+## 第三刀：Git、FFmpeg、adb、KiCad、FreeCAD
+
+用户能做的（设置 > 组件管理 › 外部工具，或业务页里出现的同一张卡片）：
+
+| 工具    | 按钮                  | 版本 / 来源                                                               | 装到                                      | 发布者 Team ID |
+| ------- | --------------------- | ------------------------------------------------------------------------- | ----------------------------------------- | -------------- |
+| Git     | 安装 Apple 命令行工具 | 调起 `xcode-select --install` 的系统窗口，用户在窗口里确认                | 系统（Apple 管理）                        | —              |
+| FFmpeg  | 一键安装（约 27 MB）  | 9.1，ffmpeg.martin-riedl.de，官方页公布 SHA-256                           | `userData/external-tools/ffmpeg`          | `KU3N25YGLU`   |
+| adb     | 一键安装（约 16 MB）  | platform-tools 37.0.3，dl.google.com（SHA-1 与官方仓库元数据一致）        | `userData/android-sdk/platform-tools`     | `EQHXZ8M8AV`   |
+| KiCad   | 一键安装（约 1.3 GB） | 10.0.8 unified，downloads.kicad.org → s3.cern.ch（与 brew cask 哈希一致） | `~/Applications/KiCad`（整目录 7 个应用） | `9FQDHNY6U2`   |
+| FreeCAD | 一键安装（约 578 MB） | 26.3 macOS 15 arm64，GitHub 官方 release（资产 digest）                   | `~/Applications/FreeCAD.app`              | `289DJRF23X`   |
+
+实现要点：
+
+- 安装器支持三种布局：单个 `.app`、整目录应用（KiCad）、zip 命令行工具。每个发布条目写明允许的下载
+  主机，跳转逐跳手动跟随，任一跳出列表即拒绝（GitHub 会跳到 `release-assets.githubusercontent.com`）。
+- 只校验复制出来的副本（改名前）：固定 SHA-256 已证明安装包是官方原件；在压缩 DMG 里对 FreeCAD 做
+  深度签名校验要 5 分半，放到磁盘副本上快得多。应用做 `codesign --deep --strict`、Team ID、`spctl`；
+  命令行工具做 `codesign --strict` 与 Team ID（Gatekeeper 不评估非浏览器下载的裸二进制）。
+- 磁盘预检改为“安装包 + 安装后大小 × 2”；FreeCAD 标注最低 macOS 15，旧系统直接提示去官网。
+- Git：服务先检测，已就绪就不调起系统窗口；调起后每 5 秒重新检测，最多等 60 分钟，可点“停止等待”。
+- 业务侧使用：`AdbBridge` 原本就先找 `userData/android-sdk/platform-tools/adb`；`MediaRenderService`
+  新增 Studio 安装的 FFmpeg 作为候选（排在显式配置之后）。
+- 卸载后检测要能变回“未安装”：`AdbBridge` 和 `MediaRenderService` 原先找到路径后永久缓存，
+  现在用缓存前先确认文件还在（真实验收中发现，已补单测）。
+
 ## 后续
 
-- **第二刀之后**：按同一目录格式推广到 FreeCAD（未公证时转为引导）和 KiCad（整目录拷贝）。
-- **KiCad**：先实现 `.kicad_pcb` / `.kicad_sch` 查看与生产文件导出，再接入一键安装和
-  “用到时”卡片。
+- **KiCad**：实现 `.kicad_pcb` / `.kicad_sch` 查看与 Gerber/BOM 导出，并在那里接入“用到时”卡片。
+- **adb“用到时”卡片**：Android 面板缺 adb 时显示同一张卡片（目前只在设置页）。
+- FFmpeg 卡片就绪时不显示位置（视频模块的状态里没有路径），第一刀遗留。
 - Windows / Linux：只做检测与引导。

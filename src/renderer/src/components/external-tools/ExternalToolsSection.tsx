@@ -51,7 +51,7 @@ export function ExternalToolsSection(): React.ReactElement {
           <strong>外部工具</strong>
           <p className="settings-description">
             {
-              'Studio 会用到、但不随安装包提供的程序。缺少某个工具时只有对应功能不可用；标有“一键安装”的会在征得你点击后装到个人“应用程序”文件夹，其余只检测和引导；Studio 不会替你输入密码。'
+              'Studio 会用到、但不随安装包提供的程序。缺少某个工具时只有对应功能不可用；标有“一键安装”的，在你点击后下载官方版本、校验哈希与发布者签名后安装，其余只检测和引导；Studio 不会替你输入密码。'
             }
           </p>
         </div>

@@ -10,6 +10,7 @@ export const EXTERNAL_TOOL_IDS = [
   'ffmpeg',
   'freecad',
   'blender',
+  'kicad',
   'adb',
 ] as const
 
@@ -26,10 +27,13 @@ export interface ExternalToolInfo {
   /** Studio keeps a user-chosen executable for this tool (only FreeCAD has an owner for it). */
   pathConfigurable: boolean
   /**
-   * Studio can download the official, pinned build and copy it into `~/Applications` (no admin
-   * password). The URL and checksum stay in the main process catalog.
+   * Studio can download the official, pinned build and install it without an admin password
+   * (apps into `~/Applications`, command-line tools into Studio's own folder). The URL, checksum
+   * and publisher stay in the main process catalog.
    */
   oneClickInstall?: { version: string; sizeBytes: number }
+  /** Studio can open the operating system's own installer (Git: Apple's Command Line Tools). */
+  systemInstall?: { label: string }
 }
 
 export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
@@ -55,6 +59,7 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://git-scm.com/downloads',
     installCommand: 'xcode-select --install',
     pathConfigurable: false,
+    systemInstall: { label: '安装 Apple 命令行工具' },
   },
   ffmpeg: {
     id: 'ffmpeg',
@@ -63,6 +68,7 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://ffmpeg.org/download.html',
     installCommand: 'brew install ffmpeg-full',
     pathConfigurable: false,
+    oneClickInstall: { version: '9.1', sizeBytes: 28_623_086 },
   },
   freecad: {
     id: 'freecad',
@@ -71,6 +77,7 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://www.freecad.org/downloads.php',
     installCommand: 'brew install --cask freecad',
     pathConfigurable: true,
+    oneClickInstall: { version: '26.3', sizeBytes: 605_994_537 },
   },
   blender: {
     id: 'blender',
@@ -81,6 +88,15 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     pathConfigurable: false,
     oneClickInstall: { version: '5.3.0', sizeBytes: 359_893_873 },
   },
+  kicad: {
+    id: 'kicad',
+    name: 'KiCad',
+    purpose: '电路板与原理图：查看、检查、导出 Gerber/BOM',
+    website: 'https://www.kicad.org/download/macos/',
+    installCommand: 'brew install --cask kicad',
+    pathConfigurable: false,
+    oneClickInstall: { version: '10.0.8', sizeBytes: 1_405_602_755 },
+  },
   adb: {
     id: 'adb',
     name: 'adb（Android platform-tools）',
@@ -88,6 +104,7 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://developer.android.com/tools/releases/platform-tools',
     installCommand: 'brew install --cask android-platform-tools',
     pathConfigurable: false,
+    oneClickInstall: { version: '37.0.3', sizeBytes: 16_597_626 },
   },
 }
 

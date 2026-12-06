@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import {
+  EXTERNAL_TOOLS,
   EXTERNAL_TOOL_IDS,
   EXTERNAL_TOOL_INSTALL_ACTIVE,
   type ExternalToolId,
@@ -35,6 +36,14 @@ export interface ExternalToolServiceOptions {
   choosePath?: (toolId: ExternalToolId) => Promise<string | null>
   openWebsite: (toolId: ExternalToolId) => Promise<void>
   installer?: ExternalToolInstaller
+  /**
+   * Opens the operating system's own installer for a tool with `systemInstall` (Git: Apple's
+   * Command Line Tools). Resolves once the system window is open; the user finishes it there.
+   */
+  systemInstall?: (toolId: ExternalToolId) => Promise<void>
+  /** How often to re-detect while waiting on a system installer, and for how long. */
+  systemInstallPollMs?: number
+  systemInstallWaitMs?: number
   now?: () => number
   timeoutMs?: number
   home?: string
@@ -83,6 +92,9 @@ export class ExternalToolService {
 
   /** Starts the install in the background and returns at once; progress shows up in list(). */
   async install(id: ExternalToolId): Promise<ExternalToolStatus> {
+    if (EXTERNAL_TOOLS[id].systemInstall && this.options.systemInstall) {
+      return this.startSystemInstall(id, this.options.systemInstall)
+    }
     const installer = this.options.installer
     const release = installer?.release(id)
     if (!installer || !release) throw new Error('这个工具不支持一键安装，请打开官网手动安装')
@@ -138,6 +150,47 @@ export class ExternalToolService {
         })
       })
       .finally(() => this.controllers.delete(id))
+    return this.view(id)
+  }
+
+  /** The system installer runs on its own; Studio only opens it and re-detects until it is done. */
+  private async startSystemInstall(
+    id: ExternalToolId,
+    open: (toolId: ExternalToolId) => Promise<void>,
+  ): Promise<ExternalToolStatus> {
+    if (this.isBusy(id)) return this.view(id)
+    if ((await this.check(id)).state === 'ready') return this.view(id)
+    await open(id)
+    const controller = new AbortController()
+    this.controllers.set(id, controller)
+    this.installs.set(id, {
+      phase: 'installing',
+      percent: null,
+      receivedBytes: 0,
+      totalBytes: null,
+      message: '已打开 Apple 的安装窗口：在窗口里点“安装”，装好后这里会自动变为就绪',
+    })
+    const pollMs = this.options.systemInstallPollMs ?? 5_000
+    const deadline = this.now() + (this.options.systemInstallWaitMs ?? 60 * 60_000)
+    void (async () => {
+      while (!controller.signal.aborted && this.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, pollMs))
+        if (controller.signal.aborted) break
+        if ((await this.check(id).catch(() => null))?.state === 'ready') {
+          this.installs.delete(id)
+          return
+        }
+      }
+      this.installs.set(id, {
+        phase: controller.signal.aborted ? 'cancelled' : 'failed',
+        percent: null,
+        receivedBytes: 0,
+        totalBytes: null,
+        message: controller.signal.aborted
+          ? '已停止等待；装好后点“重新检测”'
+          : '等了 60 分钟仍未检测到，装好后点“重新检测”',
+      })
+    })().finally(() => this.controllers.delete(id))
     return this.view(id)
   }
 
