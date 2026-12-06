@@ -1,4 +1,12 @@
 import { useState, useSyncExternalStore, useRef, useEffect } from 'react'
+import {
+  ComposerFrame,
+  type AgentPanelComposerModel,
+} from '../../components/agent-panel/agent-panel-view'
+import { ConversationMessageRenderer } from '../../components/common/ConversationMessageRenderer'
+import { useConversationScroll } from '../agent-conversations/use-conversation-scroll'
+import { affairChatEntries, affairRunBar, affairWaiting } from './affair-chat'
+import { OwnerAvatar } from './owner-people'
 import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
 import { useAgentStore } from '../../stores/agent-store'
 import {
@@ -45,7 +53,7 @@ import { AgreementDoc } from './owner-agreement'
 import { FlowPanel, HoldBanner, OwnerStatusBar, TierTag } from './owner-flow'
 import { StepDoc, type StepAction } from './owner-step'
 import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
-import { affairSteps, authorization, pendingCount, runtimeName } from './affair-plan'
+import { affairSteps, authorization, runtimeName } from './affair-plan'
 import { currentWorker, sessionStatus } from './owner-status'
 import {
   BOARD,
@@ -56,7 +64,7 @@ import {
   useOwnerShared,
   useOwnerView,
 } from './owner-view-store'
-import { affairTitle, focusOwnerComposer } from './owner-workbench'
+import { focusOwnerComposer, showOwnerConversation } from './owner-workbench'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { openReport } from './owner-quick-actions'
 import { session } from './owner-agent'
@@ -186,7 +194,8 @@ function DirectiveState({ r, from }: { r: NonNullable<Affair['research']>; from:
  */
 export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer' }) {
   const center = part === 'center'
-  const ownerName = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId)?.name) ?? 'Bot'
+  const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
+  const ownerName = owner?.name ?? 'Bot'
   const draft = useOwnerShared((s) => s.drafts[a.id])
   const notice = useOwnerShared((s) => s.notices[a.id] ?? '')
   const text = draft?.text ?? ''
@@ -196,17 +205,14 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     active = useSyncExternalStore(subscribeWork, () => !interrupted(a.id)),
     questionId = useSyncExternalStore(subscribeWork, () => activeQuestion(a.id)),
     queued = useSyncExternalStore(subscribeWork, () => questionQueued(a.id)),
-    bottom = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLTextAreaElement>(null)
+    input = useRef<HTMLTextAreaElement>(null),
+    chatMain = useRef<HTMLDivElement>(null)
   const view = useOwnerView((s) => ownerView(s, a.id))
   const activeDoc = view.tabs.find((t) => tabKey(t) === view.active)
   const { open: openTab, close: closeTab, activate } = useOwnerView.getState()
   // While the Bot answers, its unanswered question is not an interruption.
   const working = active || !!questionId
   const [label, detail] = next(a, working)
-  const title = affairTitle(a)
-  const waitingForReentry = label === '待恢复'
-  const ready = !active && !a.confirmed && r.phase === 'ready' && !!r.plan
   const workerKey = currentWorker(a)
   const workerRun = useAgentStore((s) => s.conversations[session(a, workerKey)]?.activeRunId)
   const workerLoading = useAgentStore((s) => s.conversations[session(a, workerKey)]?.loading)
@@ -220,33 +226,35 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     return binding.kind === 'acp' ? binding.implementationId : binding.kind
   })
   const mine = perms.filter((p) => !!p.conversationId?.startsWith('owner-' + a.id + '-'))
-  const canConfirm = ready && !a.directory?.error && !questionId
-  const resumable = (r.phase === 'error' || waitingForReentry) && !a.directory?.error && !active
-  const needsRecovery = !!a.directory?.error || resumable
-  const deciding =
-    !a.directory?.error && !active && r.phase === 'decide' && !!r.block && !r.proposal
-  const confirmingRevision = !a.directory?.error && !active && !!r.proposal
+  const {
+    canConfirm,
+    waitingForReentry,
+    resumable,
+    needsRecovery,
+    deciding,
+    confirmingRevision,
+    count: waiting,
+  } = affairWaiting(a, { active, questionId, permissions: mine.length })
   const [webState, recheckWeb] = useWebReady(deciding && !!r.block?.proposal?.web)
   const act = (fn: () => Promise<unknown>) => void fn().catch((e) => setNotice(String(e)))
   const needsUpgrade =
     !!a.directory &&
     !a.directory.error &&
     (!a.directory.files.includes('调度.md') || !a.directory.files.includes('事务配置.md'))
-  const waiting = pendingCount(
-    a,
-    canConfirm,
-    mine.length,
-    needsRecovery || deciding || confirmingRevision ? 1 : 0,
-  )
   const steps = affairSteps(a, {
     ownerRuntime: runtimeName(ownerRuntime),
     active,
     workerRun: active && r.phase === 'reading' ? (workerRun ?? undefined) : undefined,
   })
   const tiers = authorization(a).caps
-  useEffect(() => {
-    if (!center) bottom.current?.scrollIntoView({ block: 'nearest' })
-  }, [center, r.chat.length, questionId])
+  const entries = affairChatEntries(a, { id: questionId, queued })
+  const scroll = useConversationScroll(
+    'affair-' + a.id,
+    entries
+      .map((e) => (e.kind === 'message' ? e.message.id + ':' + e.message.rawText.length : e.id))
+      .concat(mine.map((p) => p.id))
+      .join('|'),
+  )
   useEffect(() => {
     if (center) return
     const onFocus = (e: Event) => {
@@ -657,344 +665,384 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         />
       </>
     )
+  const avatar = owner ? <OwnerAvatar p={owner} size={14} /> : undefined
+  const runBar = affairRunBar(a, { active, workerLoading: !!workerLoading, webLimit: webLimit(r) })
+  const composer: AgentPanelComposerModel = {
+    value: text,
+    placeholder:
+      deciding || (r.report?.gaps && !r.proposal)
+        ? '问 Bot 任何问题，或说要怎么改目标…'
+        : a.confirmed
+          ? '问 Bot 任何问题，例如进展或补查原因…'
+          : '问 Bot 任何问题，或调整对象、维度和交付形式…',
+    inputLabel: '和 Bot 沟通',
+    submitLabel: '发送给 Bot',
+    canSubmit: !chatBusy && !a.directory?.error && !!text.trim(),
+    submitting: chatBusy,
+    maxLength: 1500,
+    textareaRef: input,
+    onChange: set,
+    onSubmit: send,
+    stopCapability: { state: 'hidden' },
+    actionBar: {
+      kind: 'simple',
+      hint: chatBusy ? '等 ' + ownerName + ' 答复后再发' : 'Enter 发送 · Shift+Enter 换行',
+    },
+  }
   return (
-    <aside data-owner-officer>
-      <div className="own-officer-head">
-        <h2>Bot</h2>
-        <span className={'own-st ' + (waiting ? 'wait' : 'done')} data-owner-waiting={waiting}>
-          {waiting ? '等你 ' + waiting : '无待办'}
-        </span>
-      </div>
-      <small className="own-officer-sub">{title} · 你说的话会写进事务文件</small>
-      {a.directory?.error && <strong role="status">待保存 · 在下方重试保存文件</strong>}
-      <div className="own-thread">
-        {r.chat.map((m, i) => (
-          <div key={m.questionId ?? i}>
-            <b>{m.who === 'Owner' ? ownerName : m.who}</b>
-            <p>
-              {m.who === 'Owner' && m.text === r.report?.conclusion
-                ? a.directory?.error
-                  ? '引文已核对。原报告待保存，重试时会直接写入这份报告。'
-                  : '调研简报写好了，已核对 ' +
-                    r.report.items.length +
-                    ' 条引文，可展开之前的判断回看补查原因。'
-                : m.text}
-            </p>
-            {m.who === 'Owner' &&
-              m.text === r.report?.conclusion &&
-              !a.directory?.error &&
-              reportFile && (
-                <div className="own-quick">
-                  <button className="own-primary" onClick={() => openReport(a)}>
-                    📄 打开 {reportFile}
-                  </button>
-                </div>
-              )}
-            {m.questionId &&
-              (m.answer ? (
-                <div className="own-answer">
-                  <b>{ownerName}</b>
-                  <ConversationMarkdown source={m.answer} />
-                  <DirectiveState r={r} from={m.questionId} />
-                </div>
-              ) : m.questionId === questionId ? (
-                <small role="status">
-                  {queued ? '对话会话暂不可用，排在 Bot 当前判断之后答复…' : 'Bot 正在答复…'}
-                </small>
-              ) : (
-                <div>
-                  <small>{m.answerError || '上次提问尚未取得答复。'}</small>
-                  <button
-                    disabled={!!questionId}
-                    onClick={() => void converse(a.id, m.text, m.questionId)}
-                  >
-                    重新询问
-                  </button>
-                </div>
-              ))}
-          </div>
-        ))}
-        <div ref={bottom} />
-      </div>
-      {mine.map((p) => (
-        <div key={p.id} className="own-perm" data-owner-permission={p.toolName}>
-          <b>
-            {p.toolName === 'owner_read_local_file'
-              ? 'Bot 想读取一个不在参考目录中的文件'
-              : p.toolName === 'owner_web_more'
-                ? '联网次数已用完（' + (r.web?.used ?? 0) + ' / ' + webLimit(r) + '）'
-                : p.toolName + ' · ' + p.riskLevel}
-          </b>
-          <TierTag t="confirm" />
-          {p.toolName === 'owner_read_local_file' && (
-            <small>只读、仅此文件、仅本事务；60 秒无回应将跳过，其余步骤继续。</small>
+    <aside data-owner-officer className="agent-panel agent-panel-side agent-chat-compact">
+      <div className="agent-conversation-main" ref={chatMain}>
+        <div
+          ref={scroll.listRef}
+          className="agent-messages conversation-copy-surface"
+          data-owner-thread
+          data-agent-landmark="timeline"
+          onScroll={scroll.onScroll}
+          onWheel={scroll.onWheel}
+          onPointerDown={scroll.onPointerDown}
+          onTouchStart={scroll.onTouchStart}
+        >
+          {entries.length === 0 && (
+            <p className="own-chat-empty">在下面告诉 {ownerName} 这件事要做什么。</p>
           )}
-          {p.toolName === 'owner_web_more' ? (
-            <small>
-              追加 {OWNER_WEB_EXTRA} 次，仅本事务。60 秒无回应就停止联网，用已有资料继续。
-            </small>
-          ) : (
-            p.summary.map((s, i) => (
-              <p key={i}>
-                {s.label}：{s.value}
-              </p>
-            ))
-          )}
-          {[false, true].map((v) => (
-            <button
-              key={String(v)}
-              onClick={async () => {
-                try {
-                  await window.cclinkStudio.agent.resolveToolConfirmation(p.id, v, false)
-                  useAgentStore.getState().removePendingConfirmation(p.id)
-                } catch (e) {
-                  setNotice(String(e))
-                }
-              }}
-            >
-              {p.toolName === 'owner_read_local_file'
-                ? v
-                  ? '允许读取'
-                  : '跳过'
-                : p.toolName === 'owner_web_more'
-                  ? v
-                    ? '追加 ' + OWNER_WEB_EXTRA + ' 次'
-                    : '不追加'
-                  : v
-                    ? '仅允许这次'
-                    : '拒绝'}
-            </button>
-          ))}
-        </div>
-      ))}
-      {confirmingRevision && (
-        <div className="own-perm own-act" data-owner-confirm-revision>
-          <b>{r.proposal!.kind === 'goal' ? '确认修订后的约定' : '确认约定修订'}</b>
-          <TierTag t="confirm" />
-          <ProposalDiff a={a} />
-          <small>
-            {sentence(r.proposal!.why)}
-            {r.plan && addedSources(r.plan, r.proposal!.plan).includes('web')
-              ? ' 搜索和读取各算 1 次；搜索词和网址会发给 DeepSeek，由它读取网页；事务目标原文和本地资料不会随搜索发出。'
-              : ''}{' '}
-            确认即授权；已核实的原文和核对结论不重做。
-          </small>
-          <div className="own-card-actions">
-            <button className="own-primary" onClick={() => act(() => confirmAmendment(a.id))}>
-              确认修订并继续
-            </button>
-            <button onClick={() => act(() => withdrawProposal(a.id))}>返回</button>
-          </div>
-        </div>
-      )}
-      {deciding && r.block && (
-        <div className="own-perm own-act" data-owner-decide={r.block.kind}>
-          <b>
-            {r.block.kind === 'rounds'
-              ? '本次派工轮次已用完，等你决定'
-              : r.block.kind === 'request'
-                ? '你的要求超出已确认约定'
-                : '约定的来源不够完成 ' +
-                  r.block.gaps.filter((g) => g.required).length +
-                  ' 项必需结果'}
-          </b>
-          <small>
-            {r.block.kind === 'rounds'
-              ? 'Bot 还想继续查。可以按原来源再查一轮，或从下面选一条路。'
-              : r.block.kind === 'request'
-                ? r.block.reason
-                : '照原来源再跑一遍，结论不会变。从下面选一条路。'}
-          </small>
-          {r.block.kind === 'request' && (
-            <div className="own-option rec">
-              <b>不改约定，按原约定继续</b>
-              <small>放下这条要求，Bot 按当前约定接着做。要改约定就在下面说明怎么改。</small>
-              <button
-                className="own-primary"
-                onClick={() => act(() => continueSameSources(a.id))}
-                data-owner-continue-agreement
-              >
-                按原约定继续
-              </button>
-              <TierTag t="now" />
-            </div>
-          )}
-          {r.block.kind === 'rounds' && (
-            <div className="own-option rec">
-              <b>按原来源再查一轮</b>
-              <small>再派一轮执行会话，可能取得新证据。</small>
-              <button className="own-primary" onClick={() => act(() => continueSameSources(a.id))}>
-                再查一轮
-              </button>
-              <TierTag t="now" />
-            </div>
-          )}
-          {r.block.proposal && (
-            <div className={'own-option' + (r.block.kind === 'sources' ? ' rec' : '')}>
-              <b>扩大来源</b>
-              {r.block.kind === 'sources' && <span className="own-tool">Bot 建议</span>}
-              <small>
-                {[
-                  ...r.block.proposal.repos,
-                  ...(r.block.proposal.folders.length
-                    ? [r.block.proposal.folders.length + ' 个本地目录']
-                    : []),
-                  ...(r.block.proposal.web ? ['公开网页'] : []),
-                ].join('、')}
-                ：{sentence(r.block.proposal.why)}只补缺口，已核实的不重做。
-              </small>
-              {r.block.proposal.web && webState && !webState.ready ? (
-                <>
-                  <small role="status">
-                    本机还不能联网：{webState.reason ?? '联网搜索未启用'}。在 Studio
-                    设置里启用后回到这里。
-                  </small>
-                  <button onClick={recheckWeb}>重新检查</button>
-                </>
-              ) : (
+          {entries.map((e) =>
+            e.kind === 'message' ? (
+              <div key={e.message.id} className={e.answers ? 'own-answer' : 'own-chat-row'}>
+                <ConversationMessageRenderer
+                  message={e.message}
+                  showAuthor
+                  author={{ name: ownerName, avatar }}
+                  detached
+                  conversationId={'affair-chat-' + a.id}
+                  workspaceKey={null}
+                />
+                {e.answers && <DirectiveState r={r} from={e.answers} />}
+                {e.report && reportFile && (
+                  <div className="own-chat-attach">
+                    <button className="own-chat-chip primary" onClick={() => openReport(a)}>
+                      📄 打开 {reportFile}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : e.kind === 'pending' ? (
+              <div key={e.id} className="agent-chat-author own-chat-pending" role="status">
+                {avatar}
+                {e.queued
+                  ? '对话会话暂不可用，排在 ' + ownerName + ' 当前判断之后答复…'
+                  : ownerName + ' 正在答复'}
+                <span className="own-typing" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+            ) : (
+              <div key={e.id} className="own-chat-failed">
+                <small>{e.error}</small>
                 <button
-                  className={r.block.kind === 'sources' ? 'own-primary' : ''}
-                  disabled={!!r.block.proposal.web && !webState}
-                  onClick={() => act(() => proposeSources(a.id))}
+                  className="own-chat-chip"
+                  disabled={!!questionId}
+                  onClick={() => void converse(a.id, e.question, e.questionId)}
                 >
-                  查看约定修订
+                  重新询问
+                </button>
+              </div>
+            ),
+          )}
+        </div>
+        {runBar && (
+          <div className="own-runbar" role="status" data-owner-runbar>
+            <div className="own-runbar-l1">
+              <span className="own-runbar-dot" />
+              <span>
+                {runBar.owner}
+                {workerLoading ? ' · ' + runBar.worker : ''}
+              </span>
+              {workerLoading && (
+                <button
+                  className="own-runbar-link"
+                  onClick={() => showOwnerConversation(a.id, workerKey)}
+                >
+                  查看过程 →
                 </button>
               )}
-              <TierTag t="confirm" />
             </div>
-          )}
-          {r.block.kind !== 'request' && (
-            <div className="own-option">
-              <b>先交付已核实部分</b>
+            {(runBar.latest || runBar.web) && (
+              <div className="own-runbar-l2">
+                {[runBar.latest && '最近：' + runBar.latest, runBar.web]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
+            )}
+          </div>
+        )}
+        <div className="owner-dialog own-affair-cards">
+          {a.directory?.error && <strong role="status">待保存 · 在下方重试保存文件</strong>}
+          {mine.map((p) => (
+            <div key={p.id} className="own-perm" data-owner-permission={p.toolName}>
+              <b>
+                {p.toolName === 'owner_read_local_file'
+                  ? 'Bot 想读取一个不在参考目录中的文件'
+                  : p.toolName === 'owner_web_more'
+                    ? '联网次数已用完（' + (r.web?.used ?? 0) + ' / ' + webLimit(r) + '）'
+                    : p.toolName + ' · ' + p.riskLevel}
+              </b>
+              <TierTag t="confirm" />
+              {p.toolName === 'owner_read_local_file' && (
+                <small>只读、仅此文件、仅本事务；60 秒无回应将跳过，其余步骤继续。</small>
+              )}
+              {p.toolName === 'owner_web_more' ? (
+                <small>
+                  追加 {OWNER_WEB_EXTRA} 次，仅本事务。60 秒无回应就停止联网，用已有资料继续。
+                </small>
+              ) : (
+                p.summary.map((s, i) => (
+                  <p key={i}>
+                    {s.label}：{s.value}
+                  </p>
+                ))
+              )}
+              {[false, true].map((v) => (
+                <button
+                  key={String(v)}
+                  onClick={async () => {
+                    try {
+                      await window.cclinkStudio.agent.resolveToolConfirmation(p.id, v, false)
+                      useAgentStore.getState().removePendingConfirmation(p.id)
+                    } catch (e) {
+                      setNotice(String(e))
+                    }
+                  }}
+                >
+                  {p.toolName === 'owner_read_local_file'
+                    ? v
+                      ? '允许读取'
+                      : '跳过'
+                    : p.toolName === 'owner_web_more'
+                      ? v
+                        ? '追加 ' + OWNER_WEB_EXTRA + ' 次'
+                        : '不追加'
+                      : v
+                        ? '仅允许这次'
+                        : '拒绝'}
+                </button>
+              ))}
+            </div>
+          ))}
+          {confirmingRevision && (
+            <div className="own-perm own-act" data-owner-confirm-revision>
+              <b>{r.proposal!.kind === 'goal' ? '确认修订后的约定' : '确认约定修订'}</b>
+              <TierTag t="confirm" />
+              <ProposalDiff a={a} />
               <small>
-                简报写明哪些结果没完成；事务记为“已交付 · 有缺口”，之后仍可扩大来源补齐。
+                {sentence(r.proposal!.why)}
+                {r.plan && addedSources(r.plan, r.proposal!.plan).includes('web')
+                  ? ' 搜索和读取各算 1 次；搜索词和网址会发给 DeepSeek，由它读取网页；事务目标原文和本地资料不会随搜索发出。'
+                  : ''}{' '}
+                确认即授权；已核实的原文和核对结论不重做。
               </small>
-              <button onClick={() => act(() => deliverPartial(a.id))}>按现有证据交付</button>
-              <TierTag t="confirm" />
+              <div className="own-card-actions">
+                <button className="own-primary" onClick={() => act(() => confirmAmendment(a.id))}>
+                  确认修订并继续
+                </button>
+                <button onClick={() => act(() => withdrawProposal(a.id))}>返回</button>
+              </div>
             </div>
           )}
-          <div className="own-option">
-            <b>改目标</b>
-            <TierTag t="confirm" />
-            <small>
-              在下面告诉 Bot 怎么改，例如“SII 部分先只写成假设”。Bot
-              会提出修订后的约定，你确认后才继续。
-            </small>
-          </div>
-        </div>
-      )}
-      {(needsRecovery || needsUpgrade) && (
-        <div className="own-perm own-act" data-owner-recover>
-          <b>
-            {a.directory?.error
-              ? r.report
-                ? '引文已核对，报告待保存'
-                : '事务文件待保存'
-              : needsRecovery
-                ? waitingForReentry
-                  ? '上次操作中断，未自动重派'
-                  : '运行出错，等你决定怎么继续'
-                : '这件事务缺少配置与调度文档'}
-          </b>
-          <TierTag t="now" />
-          {a.directory?.error && <small>{a.directory.error}</small>}
-          <div className="own-card-actions">
-            {a.directory?.error && (
+          {deciding && r.block && (
+            <div className="own-perm own-act" data-owner-decide={r.block.kind}>
+              <b>
+                {r.block.kind === 'rounds'
+                  ? '本次派工轮次已用完，等你决定'
+                  : r.block.kind === 'request'
+                    ? '你的要求超出已确认约定'
+                    : '约定的来源不够完成 ' +
+                      r.block.gaps.filter((g) => g.required).length +
+                      ' 项必需结果'}
+              </b>
+              <small>
+                {r.block.kind === 'rounds'
+                  ? 'Bot 还想继续查。可以按原来源再查一轮，或从下面选一条路。'
+                  : r.block.kind === 'request'
+                    ? r.block.reason
+                    : '照原来源再跑一遍，结论不会变。从下面选一条路。'}
+              </small>
+              {r.block.kind === 'request' && (
+                <div className="own-option rec">
+                  <b>不改约定，按原约定继续</b>
+                  <small>放下这条要求，Bot 按当前约定接着做。要改约定就在下面说明怎么改。</small>
+                  <button
+                    className="own-primary"
+                    onClick={() => act(() => continueSameSources(a.id))}
+                    data-owner-continue-agreement
+                  >
+                    按原约定继续
+                  </button>
+                  <TierTag t="now" />
+                </div>
+              )}
+              {r.block.kind === 'rounds' && (
+                <div className="own-option rec">
+                  <b>按原来源再查一轮</b>
+                  <small>再派一轮执行会话，可能取得新证据。</small>
+                  <button
+                    className="own-primary"
+                    onClick={() => act(() => continueSameSources(a.id))}
+                  >
+                    再查一轮
+                  </button>
+                  <TierTag t="now" />
+                </div>
+              )}
+              {r.block.proposal && (
+                <div className={'own-option' + (r.block.kind === 'sources' ? ' rec' : '')}>
+                  <b>扩大来源</b>
+                  {r.block.kind === 'sources' && <span className="own-tool">Bot 建议</span>}
+                  <small>
+                    {[
+                      ...r.block.proposal.repos,
+                      ...(r.block.proposal.folders.length
+                        ? [r.block.proposal.folders.length + ' 个本地目录']
+                        : []),
+                      ...(r.block.proposal.web ? ['公开网页'] : []),
+                    ].join('、')}
+                    ：{sentence(r.block.proposal.why)}只补缺口，已核实的不重做。
+                  </small>
+                  {r.block.proposal.web && webState && !webState.ready ? (
+                    <>
+                      <small role="status">
+                        本机还不能联网：{webState.reason ?? '联网搜索未启用'}。在 Studio
+                        设置里启用后回到这里。
+                      </small>
+                      <button onClick={recheckWeb}>重新检查</button>
+                    </>
+                  ) : (
+                    <button
+                      className={r.block.kind === 'sources' ? 'own-primary' : ''}
+                      disabled={!!r.block.proposal.web && !webState}
+                      onClick={() => act(() => proposeSources(a.id))}
+                    >
+                      查看约定修订
+                    </button>
+                  )}
+                  <TierTag t="confirm" />
+                </div>
+              )}
+              {r.block.kind !== 'request' && (
+                <div className="own-option">
+                  <b>先交付已核实部分</b>
+                  <small>
+                    简报写明哪些结果没完成；事务记为“已交付 · 有缺口”，之后仍可扩大来源补齐。
+                  </small>
+                  <button onClick={() => act(() => deliverPartial(a.id))}>按现有证据交付</button>
+                  <TierTag t="confirm" />
+                </div>
+              )}
+              <div className="own-option">
+                <b>改目标</b>
+                <TierTag t="confirm" />
+                <small>
+                  在下面告诉 Bot 怎么改，例如“SII 部分先只写成假设”。Bot
+                  会提出修订后的约定，你确认后才继续。
+                </small>
+              </div>
+            </div>
+          )}
+          {(needsRecovery || needsUpgrade) && (
+            <div className="own-perm own-act" data-owner-recover>
+              <b>
+                {a.directory?.error
+                  ? r.report
+                    ? '引文已核对，报告待保存'
+                    : '事务文件待保存'
+                  : needsRecovery
+                    ? waitingForReentry
+                      ? '上次操作中断，未自动重派'
+                      : '运行出错，等你决定怎么继续'
+                    : '这件事务缺少配置与调度文档'}
+              </b>
+              <TierTag t="now" />
+              {a.directory?.error && <small>{a.directory.error}</small>}
+              <div className="own-card-actions">
+                {a.directory?.error && (
+                  <button
+                    className="own-primary"
+                    onClick={() => void retryDirectory(a.id).catch((e) => setNotice(String(e)))}
+                  >
+                    重试保存文件
+                  </button>
+                )}
+                {a.directory?.error && hasDirectoryConflict(a.id) && (
+                  <button
+                    onClick={() => void useSavedDirectory(a.id).catch((e) => setNotice(String(e)))}
+                  >
+                    放弃本次未保存修改，载入目录版本
+                  </button>
+                )}
+                {resumable && (
+                  <button
+                    className="own-primary"
+                    onClick={() =>
+                      void (a.confirmed
+                        ? research(a.id)
+                        : converse(a.id, '请根据刚才的要求重新提出调研约定。'))
+                    }
+                  >
+                    {unfinishedWorker(r) ? '核对原委托并继续' : '从这里继续'}
+                  </button>
+                )}
+                {resumable && r.phase === 'error' && unfinishedWorker(r) && (
+                  <button onClick={() => void research(a.id, true)}>
+                    结束等待，授权 Bot 重新取证
+                  </button>
+                )}
+                {needsUpgrade && (
+                  <button
+                    onClick={() =>
+                      void window.cclinkStudio.ownerDirectories
+                        .upgrade(a.id, a.directory!.revision)
+                        .then(acceptDirectory)
+                        .catch((e) => setNotice(String(e)))
+                    }
+                  >
+                    补齐配置与调度文档
+                  </button>
+                )}
+                {needsRecovery && (
+                  <CopyOwnerDiagnostics a={a} active={working} workerLoading={!!workerLoading} />
+                )}
+              </div>
+            </div>
+          )}
+          <SkippedCard
+            a={a}
+            busy={active}
+            grant={(skipId) => void grantSkip(a.id, skipId).catch((e) => setNotice(String(e)))}
+            decline={(skipId) => void declineSkip(a.id, skipId).catch((e) => setNotice(String(e)))}
+          />
+          {canConfirm && (
+            <div className="own-perm own-act" data-owner-confirm>
+              <b>确认约定</b>
+              <TierTag t="confirm" />
+              <small>
+                直接做 {tiers.filter((c) => c.tier === 'direct').length} 项 · 先问我{' '}
+                {tiers.filter((c) => c.tier === 'ask').length} 项 · 不做{' '}
+                {tiers.filter((c) => c.tier === 'never').length}{' '}
+                项。确认即授权，约定内的步骤不再逐项问你。
+              </small>
               <button
                 className="own-primary"
-                onClick={() => void retryDirectory(a.id).catch((e) => setNotice(String(e)))}
+                onClick={() => void confirmResearch(a).catch((e) => setNotice(String(e)))}
               >
-                重试保存文件
+                确认约定，开始
               </button>
-            )}
-            {a.directory?.error && hasDirectoryConflict(a.id) && (
-              <button
-                onClick={() => void useSavedDirectory(a.id).catch((e) => setNotice(String(e)))}
-              >
-                放弃本次未保存修改，载入目录版本
-              </button>
-            )}
-            {resumable && (
-              <button
-                className="own-primary"
-                onClick={() =>
-                  void (a.confirmed
-                    ? research(a.id)
-                    : converse(a.id, '请根据刚才的要求重新提出调研约定。'))
-                }
-              >
-                {unfinishedWorker(r) ? '核对原委托并继续' : '从这里继续'}
-              </button>
-            )}
-            {resumable && r.phase === 'error' && unfinishedWorker(r) && (
-              <button onClick={() => void research(a.id, true)}>结束等待，授权 Bot 重新取证</button>
-            )}
-            {needsUpgrade && (
-              <button
-                onClick={() =>
-                  void window.cclinkStudio.ownerDirectories
-                    .upgrade(a.id, a.directory!.revision)
-                    .then(acceptDirectory)
-                    .catch((e) => setNotice(String(e)))
-                }
-              >
-                补齐配置与调度文档
-              </button>
-            )}
-            {needsRecovery && (
-              <CopyOwnerDiagnostics a={a} active={working} workerLoading={!!workerLoading} />
-            )}
-          </div>
+            </div>
+          )}
+          {notice && <p role="status">{notice}</p>}
         </div>
-      )}
-      <SkippedCard
-        a={a}
-        busy={active}
-        grant={(skipId) => void grantSkip(a.id, skipId).catch((e) => setNotice(String(e)))}
-        decline={(skipId) => void declineSkip(a.id, skipId).catch((e) => setNotice(String(e)))}
-      />
-      {canConfirm && (
-        <div className="own-perm own-act" data-owner-confirm>
-          <b>确认约定</b>
-          <TierTag t="confirm" />
-          <small>
-            直接做 {tiers.filter((c) => c.tier === 'direct').length} 项 · 先问我{' '}
-            {tiers.filter((c) => c.tier === 'ask').length} 项 · 不做{' '}
-            {tiers.filter((c) => c.tier === 'never').length}{' '}
-            项。确认即授权，约定内的步骤不再逐项问你。
-          </small>
-          <button
-            className="own-primary"
-            onClick={() => void confirmResearch(a).catch((e) => setNotice(String(e)))}
-          >
-            确认约定，开始
-          </button>
-        </div>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      <textarea
-        ref={input}
-        aria-label="和 Bot 沟通"
-        value={text}
-        maxLength={1500}
-        onChange={(e) => set(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            send()
-          }
-        }}
-        placeholder={
-          deciding || (r.report?.gaps && !r.proposal)
-            ? '问 Bot 任何问题，或说要怎么改目标…'
-            : a.confirmed
-              ? '问 Bot 任何问题，例如进展或补查原因…'
-              : '问 Bot 任何问题，或调整对象、维度和交付形式…'
-        }
-      />
-      <button disabled={chatBusy || !!a.directory?.error || !text.trim()} onClick={send}>
-        {chatBusy ? '等待 Bot 答复' : '发送给 Bot'}
-      </button>
+        <ComposerFrame compact model={composer} mainRef={chatMain} />
+      </div>
     </aside>
   )
 }

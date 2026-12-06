@@ -656,6 +656,11 @@
 .agent-chat-compact .agent-composer-queue-hint {
   margin: 5px 0 0;
 }
+.agent-composer-hint {
+  font-size: 10.5px;
+  color: var(--chat-muted);
+  white-space: nowrap;
+}
 
 .agent-chat-compact .conversation-markdown {
   font-size: 13px;

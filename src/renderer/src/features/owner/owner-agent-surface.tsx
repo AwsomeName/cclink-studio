@@ -1,10 +1,13 @@
-import type { ReactElement } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
 import { useOwners } from './owner-store'
 import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { workerLabel } from './research-model'
+import { workersOf } from '@shared/owner/research'
+import { activeQuestion, interrupted, subscribeWork } from './research-work'
+import { affairPill, affairWaiting } from './affair-chat'
 import {
   affairTitle,
   openOwnerDesk,
@@ -39,11 +42,11 @@ function useOwnerClaim(): ((standard: ReactElement) => ReactElement) | null {
   if (!a.research && mode === 'main') return null
   return (standard) => (
     <div className="owner-host-agent" data-owner-agent={a.id}>
-      <div className="owner-dialog owner-host-agent-strip">
+      <div className="owner-host-agent-strip own-affair-strip-wrap">
         <SessionStrip a={a} mode={mode} view={view} hasConversation={!!parsed} />
       </div>
       {mode === 'main' && view === 'tidy' ? (
-        <div className="owner-dialog owner-host-agent-body">
+        <div className="owner-host-agent-body own-affair-body">
           <ResearchView a={a} key={a.id} part="officer" />
         </div>
       ) : parsed ? (
@@ -69,48 +72,110 @@ function SessionStrip({
   view: 'tidy' | 'raw'
   hasConversation: boolean
 }) {
-  const setView = (v: 'tidy' | 'raw') => {
+  const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
+  const active = useSyncExternalStore(subscribeWork, () => !interrupted(a.id))
+  const questionId = useSyncExternalStore(subscribeWork, () => activeQuestion(a.id))
+  const permissions = useAgentStore(
+    (s) =>
+      s.pendingConfirmations.filter((p) => !!p.conversationId?.startsWith('owner-' + a.id + '-'))
+        .length,
+  )
+  const [menu, setMenu] = useState(false)
+  const more = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: PointerEvent) => {
+      if (!more.current?.contains(e.target as Node)) setMenu(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [menu])
+  const show = (v: 'tidy' | 'raw') => {
+    setMenu(false)
     useOwnerShared.getState().setAgentView(a.id, v)
     showOwnerConversation(a.id, 'main')
   }
-  const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
+  const r = a.research
+  const waiting = r ? affairWaiting(a, { active, questionId, permissions }).count : 0
+  const pill = r ? affairPill(a, active || !!questionId, waiting) : null
+  const tidy = mode === 'main' && view === 'tidy'
+  const workers = r ? workersOf(r).filter((w) => w.key !== mode) : []
   return (
-    <div className="own-agent-strip">
-      {owner && (
-        <div className="own-agent-back">
+    <div className="own-agent-strip own-affair-strip">
+      <div className="own-affair-strip-row">
+        {owner && (
           <button
+            className="own-affair-icon"
             onClick={() => openOwnerDesk(owner.id)}
             title={'回到和' + owner.name + '的主聊天'}
+            aria-label="回主聊天"
             data-back-to-desk={owner.id}
           >
-            ← 回主聊天
+            ←
           </button>
-          <OwnerAvatar p={owner} size={16} />
-          <small>{owner.name} · 这件事的专属对话</small>
-        </div>
-      )}
-      <div className="own-agent-strip-title" title={a.title}>
-        ◈ {affairTitle(a)}
-      </div>
-      {mode !== 'main' && <div className="own-agent-strip-session">执行 {workerLabel(mode)}</div>}
-      {mode === 'main' ? (
-        <div className="own-agent-view" role="group" aria-label="Bot 会话显示方式">
-          <button className={view === 'tidy' ? 'active' : ''} onClick={() => setView('tidy')}>
-            对话
-          </button>
+        )}
+        {owner && <OwnerAvatar p={owner} size={20} />}
+        <b className="own-affair-who">{owner?.name ?? 'Bot'}</b>
+        <small>
+          {mode !== 'main'
+            ? '执行会话 ' + workerLabel(mode)
+            : view === 'raw'
+              ? '原始会话'
+              : '专属对话'}
+        </small>
+        {pill && (
+          <span className={'own-affair-pill ' + pill.tone} data-owner-waiting={waiting}>
+            <i />
+            {pill.label}
+          </span>
+        )}
+        <span className="own-affair-more" ref={more}>
           <button
-            className={view === 'raw' ? 'active' : ''}
-            onClick={() => setView('raw')}
-            title="Studio 和 Bot 之间的原始协议，供查问题"
+            className={'own-affair-icon' + (menu ? ' open' : '')}
+            aria-label="会话菜单"
+            aria-expanded={menu}
+            title="原始会话、执行会话"
+            onClick={() => setMenu(!menu)}
           >
-            原始会话
+            ⋯
           </button>
-          {view === 'raw' && hasConversation && (
-            <small>原始协议，供查问题；在这里发消息会打乱事务流程。</small>
+          {menu && (
+            <div className="own-affair-menu" role="group" aria-label="切换会话">
+              {!tidy && <button onClick={() => show('tidy')}>回到对话</button>}
+              {(mode !== 'main' || view !== 'raw') && (
+                <button onClick={() => show('raw')}>
+                  原始会话 <small>查问题用</small>
+                </button>
+              )}
+              {workers.map((w) => (
+                <button
+                  key={w.key}
+                  onClick={() => {
+                    setMenu(false)
+                    showOwnerConversation(a.id, w.key)
+                  }}
+                >
+                  执行会话 {workerLabel(w.key)} <small>{w.purpose}</small>
+                </button>
+              ))}
+            </div>
           )}
+        </span>
+      </div>
+      <div className="own-affair-title" title={a.title}>
+        {affairTitle(a)}
+      </div>
+      {!tidy && (
+        <div className="own-affair-note">
+          <small>
+            {mode !== 'main'
+              ? '由 Bot 派工的执行会话；要改做法请回到对话。'
+              : hasConversation
+                ? '原始协议，供查问题；在这里发消息会打乱事务流程。'
+                : '原始协议，供查问题。'}
+          </small>
+          <button onClick={() => show('tidy')}>回到对话</button>
         </div>
-      ) : (
-        <small className="own-agent-note">由 Bot 派工的执行会话；要改做法请切回 Bot。</small>
       )}
     </div>
   )

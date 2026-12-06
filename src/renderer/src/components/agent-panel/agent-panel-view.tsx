@@ -212,6 +212,8 @@ export interface AgentPanelComposerModel {
   hint?: string
   value: string
   placeholder: string
+  /** Accessible name of the input when the placeholder alone is not a stable label. */
+  inputLabel?: string
   canSubmit: boolean
   submitting: boolean
   disabled?: boolean
@@ -236,6 +238,11 @@ export interface AgentPanelComposerModel {
   onDrop?: DragEventHandler<HTMLTextAreaElement>
   enhancements?: AgentPanelComposerEnhancements
   actionBar:
+    | {
+        /** Text-only conversation whose runtime and permissions are fixed elsewhere. */
+        kind: 'simple'
+        hint: string
+      }
     | {
         kind: 'local'
         toolbar: Omit<AgentComposerToolbarProps, 'sendButton' | 'canSend'>
@@ -1018,6 +1025,7 @@ export function ComposerFrame({
           <textarea
             ref={model.textareaRef}
             className="agent-input"
+            aria-label={model.inputLabel}
             value={model.value}
             disabled={model.disabled}
             maxLength={model.maxLength}
@@ -1168,6 +1176,19 @@ export function ActionBar({
           canSend={model.canSubmit}
           sendButton={primaryAction}
         />
+      </div>
+    )
+  }
+
+  if (model.actionBar.kind === 'simple') {
+    return (
+      <div className="agent-composer-toolbar" data-agent-landmark="action-bar">
+        <div className="agent-composer-tools">
+          <span className="agent-composer-hint">{model.actionBar.hint}</span>
+        </div>
+        <div className="agent-composer-tools">
+          <span className="agent-composer-send-slot">{primaryAction}</span>
+        </div>
       </div>
     )
   }

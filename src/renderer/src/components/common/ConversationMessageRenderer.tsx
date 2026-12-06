@@ -31,12 +31,21 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   conversationId,
   workspaceKey,
   onOpenFilePath,
+  author,
+  detached = false,
 }: {
   message: AgentMessage
   showAuthor?: boolean
   conversationId: string
   workspaceKey: string | null
   onOpenFilePath?: (path: string) => void
+  /** Who speaks for an assistant message; defaults to 助手 with the robot icon. */
+  author?: { name: string; avatar?: React.ReactNode }
+  /**
+   * The message is a projection of another feature's record, not an Agent store message: the
+   * store-backed context menu and read-aloud are left out, and a zero timestamp shows no time.
+   */
+  detached?: boolean
 }): React.ReactElement {
   const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
   const canRunCommands = useAgentStore((state) => {
@@ -85,6 +94,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
       className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
       tabIndex={0}
       onContextMenu={(event) => {
+        if (detached) return
         event.preventDefault()
         event.stopPropagation()
         useContextMenuStore.getState().show({
@@ -95,7 +105,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         })
       }}
       onKeyDown={(event) => {
-        if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
+        if (detached || !isContextMenuKeyboardEvent(event.nativeEvent)) return
         event.preventDefault()
         useContextMenuStore
           .getState()
@@ -109,14 +119,16 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     >
       {showAuthor && message.role === 'assistant' && (
         <div className="agent-chat-author">
-          <IconRobot size={14} />
-          助手{' '}
-          <time>
-            {new Date(message.timestamp).toLocaleTimeString('zh-CN', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          </time>
+          {author ? (author.avatar ?? <IconRobot size={14} />) : <IconRobot size={14} />}
+          {author?.name ?? '助手'}{' '}
+          {message.timestamp > 0 ? (
+            <time>
+              {new Date(message.timestamp).toLocaleTimeString('zh-CN', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </time>
+          ) : null}
         </div>
       )}
       {copyText && (
@@ -131,7 +143,8 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         </button>
       )}
       {isUserImageMessage && imageList}
-      {!message.isStreaming &&
+      {!detached &&
+        !message.isStreaming &&
         message.content.some((block) => block.type === 'text' && block.text.trim()) && (
           <div className="tts-message-action">
             <TtsButton

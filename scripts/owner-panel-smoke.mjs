@@ -683,7 +683,7 @@ try {
       assert.equal(pending.research.phase, 'done', pending.issue)
       assert.match(await (await rowOf(id)).innerText(), /待保存/)
       await officer()
-        .locator('.own-thread')
+        .locator('[data-owner-thread]')
         .getByText(/原报告待保存/)
         .waitFor()
       assert.equal(await page.getByRole('button', { name: '打开交付物' }).count(), 0)

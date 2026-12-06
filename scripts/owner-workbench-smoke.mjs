@@ -78,12 +78,13 @@ try {
   const agent = page.locator('.owner-host-agent')
   assert(await agent.locator('aside[data-owner-officer]').isVisible(), '右侧没有显示整理后的对话')
   assert(await agent.getByLabel('和 Bot 沟通').isVisible(), '右侧没有 Bot 输入框')
+  await agent.getByRole('button', { name: '会话菜单' }).click()
   await agent.getByRole('button', { name: '原始会话' }).click()
   await page.waitForTimeout(300)
   const rawShown = await agent.locator('.own-agent-standard, .own-agent-empty').count()
   assert(rawShown, '原始会话没有显示')
   await shot('4-raw')
-  await agent.getByRole('button', { name: '对话', exact: true }).click()
+  await agent.getByRole('button', { name: '回到对话' }).click()
   await agent.locator('aside[data-owner-officer]').waitFor()
   step('4 右侧默认整理后的对话；原始会话在开关后面')
 
@@ -159,15 +160,19 @@ try {
   const question = '范围先只看 OpenTitan 一个项目'
   await officer.getByLabel('和 Bot 沟通').fill(question)
   await officer.getByRole('button', { name: '发送给 Bot' }).click()
+  // The answer follows its question as the next row of the conversation.
   const answer = officer
-    .locator('.own-thread > div')
-    .filter({ has: again.getByText(question, { exact: true }) })
-    .locator('.own-answer')
+    .locator('[data-owner-thread] > .own-chat-row')
+    .filter({ hasText: question })
+    .locator('xpath=following-sibling::*[1][contains(@class, "own-answer")]')
     .last()
   await answer.waitFor({ timeout: 180000 })
-  const last = await answer.innerText()
+  const last = await answer.locator('.agent-message-body').innerText()
   // The answer is signed with the responsible Bot's name.
-  assert(last.startsWith('研究员') && last.trim() !== '研究员', '缺少研究员对这条消息的答复')
+  assert(
+    (await answer.locator('.agent-chat-author').innerText()).includes('研究员') && last.trim(),
+    '缺少研究员对这条消息的答复',
+  )
   await again.screenshot({ path: join(root, '9-reply.png') })
   step('9 在右侧 Agent 面板里发消息，Bot 回复', { reply: last.slice(0, 120) })
 
