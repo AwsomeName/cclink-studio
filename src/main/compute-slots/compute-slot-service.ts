@@ -123,7 +123,7 @@ export class ComputeSlotService {
     nodeId?: string,
     scope: ComputeSlotRefreshScope = 'all',
   ): Promise<ComputeSlotBoard> {
-    if (this.disposed) throw new Error('算力位服务已停止')
+    if (this.disposed) throw new Error('运行时额度看板已停止')
     const targets: Array<{ adapter: ComputeSlotSourceAdapter; nodeId: string }> = []
     for (const adapter of this.adapters) {
       for (const descriptor of await adapter.listNodes().catch(() => [])) {

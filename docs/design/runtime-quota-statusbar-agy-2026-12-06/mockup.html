@@ -1,0 +1,1986 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · 状态栏「运行时额度」重设计效果图（v2：本机并排 + 弹层展开 CodexHost）</title>
+<style>
+  /* ====== 对齐 CCLink Studio main.css 的深色 VSCode 变量 ====== */
+  :root {
+    --bg-canvas: #141416;
+    --bg-workbench: #1e1e1e;
+    --bg-sidebar: #252526;
+    --bg-secondary: #2d2d2d;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --bg-statusbar: #007acc;
+
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e6e78;
+    --text-active: #ffffff;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+
+    /* ====== 运行时额度独立语义变量（规避 --bg-tertiary === --bg-secondary） ====== */
+    --rq-popover-bg: #252526;
+    --rq-card-bg: #1e1e1e;
+    --rq-card-border: rgba(255, 255, 255, 0.08);
+    --rq-divider: rgba(255, 255, 255, 0.07);
+    --rq-track: rgba(255, 255, 255, 0.11);
+    --rq-link: #4da3ff;
+
+    --rq-ok: #3fb950;
+    --rq-ok-sb: #7ce8a5;
+    --rq-high: #4da3ff;
+    --rq-high-sb: #8fd0ff;
+    --rq-warn: #e5a00d;
+    --rq-warn-sb-bg: #ebb02a;
+    --rq-warn-sb-fg: #1b1400;
+    --rq-bad: #f14c4c;
+    --rq-bad-sb-bg: #c72e2e;
+    --rq-fail-sb-bg: #9e2a2b;
+    --rq-host: #a371f7;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font: 12px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+    padding: 24px 28px 56px;
+  }
+
+  .page {
+    max-width: 1240px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  /* ====== 顶部页头 ====== */
+  .doc-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .doc-head h1 {
+    margin: 0 0 4px;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-active);
+    letter-spacing: -0.01em;
+  }
+  .doc-head p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .doc-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .doc-tag {
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: #1e2024;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+  .doc-tag.hi {
+    background: rgba(55, 148, 255, 0.14);
+    border-color: rgba(55, 148, 255, 0.36);
+    color: #9ecbff;
+  }
+
+  .section-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .section-hd h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .section-hd span {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  code {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #1c1d20;
+    border: 1px solid var(--border-subtle);
+    padding: 0 4px;
+    border-radius: 3px;
+    color: #e2be8d;
+  }
+
+  /* ====== 区域 1：状态栏条目全状态矩阵 ====== */
+  .sb-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(385px, 1fr));
+    gap: 10px;
+  }
+  .sb-case {
+    background: #1b1c1f;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .sb-case-meta {
+    padding: 8px 11px 7px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sb-case-meta strong {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .sb-case-meta span {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-align: right;
+  }
+
+  /* 真实 22px 蓝底 VSCode 状态栏条 */
+  .sb-strip {
+    height: 22px;
+    background: var(--bg-statusbar);
+    color: rgba(255, 255, 255, 0.92);
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    padding: 0 8px;
+    font-size: 11.5px;
+    user-select: none;
+  }
+  .sb-strip + .sb-strip {
+    border-top: 1px solid rgba(0, 0, 0, 0.25);
+  }
+  .sb-strip-left,
+  .sb-strip-right {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    min-width: 0;
+  }
+  .sb-ghost-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    color: rgba(255, 255, 255, 0.76);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .sb-bp-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.65);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  /* ====== v2 新设计：并排分段状态栏条目 .rq-status ====== */
+  .rq-status {
+    appearance: none;
+    border: 0;
+    margin: 0;
+    height: 22px;
+    padding: 0 6px;
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+    font-size: 11.5px;
+    line-height: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 120ms ease-out;
+  }
+  .rq-status:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .rq-status.is-open {
+    background: rgba(255, 255, 255, 0.2);
+  }
+  .rq-status.rq-mode-muted {
+    color: rgba(255, 255, 255, 0.8);
+  }
+  .rq-status.rq-mode-failed {
+    background: var(--rq-fail-sb-bg);
+    color: #ffffff;
+    font-weight: 500;
+  }
+
+  .rq-icon {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    display: block;
+  }
+  @keyframes rq-spin {
+    to { transform: rotate(360deg); }
+  }
+  .rq-spin {
+    animation: rq-spin 1.05s linear infinite;
+    transform-origin: center;
+  }
+
+  /* 并排各 runtime 分段 */
+  .rq-segs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+  }
+  .rq-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 18px;
+    padding: 0 3px;
+    border-radius: 3px;
+    line-height: 18px;
+  }
+  .rq-seg-sep {
+    width: 1px;
+    height: 10px;
+    background: rgba(255, 255, 255, 0.26);
+    flex: none;
+  }
+  .rq-seg-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex: none;
+    background: rgba(255, 255, 255, 0.45);
+  }
+  .rq-seg-dot.ok { background: var(--rq-ok-sb); }
+  .rq-seg-dot.high { background: var(--rq-high-sb); }
+  .rq-seg-dot.warn { background: #ffd87a; }
+  .rq-seg-dot.bad { background: #ff9c9c; }
+  .rq-seg-dot.host { background: #d4b8ff; }
+
+  .rq-seg-name {
+    color: rgba(255, 255, 255, 0.94);
+  }
+  .rq-seg-period {
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 10.5px;
+  }
+  .rq-seg-val {
+    font-weight: 600;
+    color: #ffffff;
+  }
+  .rq-seg-muted {
+    color: rgba(255, 255, 255, 0.68);
+  }
+  .rq-seg-via {
+    font-size: 9.5px;
+    opacity: 0.75;
+    margin-left: -2px;
+  }
+
+  /* 单段精准告警胶囊（不株连旁边正常运行时） */
+  .rq-seg.level-high {
+    background: rgba(0, 0, 0, 0.28);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+    padding: 0 5px;
+  }
+  .rq-seg.level-tight {
+    background: var(--rq-warn-sb-bg);
+    color: var(--rq-warn-sb-fg);
+    padding: 0 6px;
+    font-weight: 600;
+  }
+  .rq-seg.level-tight .rq-seg-name,
+  .rq-seg.level-tight .rq-seg-val {
+    color: var(--rq-warn-sb-fg);
+  }
+  .rq-seg.level-tight .rq-seg-period {
+    color: rgba(27, 20, 0, 0.72);
+  }
+  .rq-seg.level-tight .rq-seg-dot {
+    background: var(--rq-warn-sb-fg);
+  }
+
+  .rq-seg.level-exhausted {
+    background: var(--rq-bad-sb-bg);
+    color: #ffffff;
+    padding: 0 6px;
+    font-weight: 600;
+  }
+  .rq-seg.level-exhausted .rq-seg-name,
+  .rq-seg.level-exhausted .rq-seg-val {
+    color: #ffffff;
+  }
+  .rq-seg.level-exhausted .rq-seg-period {
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .rq-seg.level-exhausted .rq-seg-dot {
+    background: #ffffff;
+  }
+
+  .rq-seg.level-warn-text .rq-seg-muted {
+    color: #ffe299;
+  }
+
+  /* 尾部折叠 +N / 远端主机轻标 / 失败角标 */
+  .rq-extra-pill {
+    font-size: 10.5px;
+    line-height: 15px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .rq-host-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10.5px;
+    line-height: 16px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.22);
+    color: rgba(255, 255, 255, 0.88);
+    margin-left: 2px;
+  }
+  .rq-warn-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--rq-warn-sb-bg);
+    color: var(--rq-warn-sb-fg);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  /* ====== 区域 2：弹层双景对照展示 ====== */
+  .pop-showcase-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 940px) {
+    .pop-showcase-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .stage-card {
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48);
+    display: flex;
+    flex-direction: column;
+  }
+  .stage-cap {
+    padding: 9px 14px;
+    background: #232428;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .stage-cap strong {
+    font-size: 12.5px;
+    color: var(--text-active);
+  }
+  .stage-cap span {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .mini-tabs {
+    display: inline-flex;
+    background: #18181b;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .mini-tab {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .mini-tab.on {
+    background: var(--bg-active);
+    color: var(--text-active);
+  }
+
+  .stage-backdrop {
+    position: relative;
+    padding: 18px 16px 12px;
+    min-height: 520px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-end;
+    background:
+      linear-gradient(180deg, rgba(30, 30, 30, 0.96), rgba(24, 24, 26, 0.98)),
+      var(--bg-workbench);
+  }
+  .stage-bg-lines {
+    position: absolute;
+    inset: 14px 16px;
+    font: 11.5px/1.8 ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    color: rgba(204, 204, 204, 0.12);
+    pointer-events: none;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* ====== 弹层本体 .rq-popover ====== */
+  .rq-popover {
+    position: relative;
+    z-index: 2;
+    width: 404px;
+    max-width: 100%;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--rq-popover-bg);
+    color: var(--text-primary);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.56);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .rq-popover-body {
+    padding: 10px 12px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .rq-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--rq-divider);
+  }
+  .rq-head-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .rq-head-ts {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .rq-spacer { flex: 1; }
+
+  .rq-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-workbench);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .rq-btn:hover {
+    background: var(--bg-active);
+    color: var(--text-active);
+  }
+  .rq-btn.sm {
+    height: 21px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .rq-btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-secondary);
+  }
+  .rq-btn.ghost:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+  .rq-btn.primary {
+    background: #0e639c;
+    border-color: #1f7cc0;
+    color: #ffffff;
+  }
+  .rq-btn.primary:hover {
+    background: #1177bb;
+  }
+  .rq-btn.icon-only {
+    padding: 0 5px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+  }
+  .rq-btn.icon-only:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+
+  /* 条件横幅 */
+  .rq-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    font-size: 11.5px;
+  }
+  .rq-banner.discovery {
+    background: rgba(163, 113, 247, 0.12);
+    border: 1px solid rgba(163, 113, 247, 0.34);
+    color: #dfd0ff;
+  }
+  .rq-banner.error {
+    background: rgba(241, 76, 76, 0.13);
+    border: 1px solid rgba(241, 76, 76, 0.38);
+    color: #ffb4b4;
+  }
+  .rq-banner-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .rq-banner-sub {
+    display: block;
+    font-size: 10.5px;
+    opacity: 0.78;
+  }
+
+  /* 分区 */
+  .rq-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .rq-section-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .rq-section-hd strong {
+    font-weight: 600;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .rq-section-count {
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+  .rq-src-pill {
+    font-size: 10px;
+    font-weight: 500;
+    padding: 0 5px;
+    line-height: 15px;
+    border-radius: 3px;
+    background: rgba(163, 113, 247, 0.16);
+    color: #d4b8ff;
+  }
+
+  /* 运行时独立卡片 */
+  .rq-card {
+    background: var(--rq-card-bg);
+    border: 1px solid var(--rq-card-border);
+    border-radius: 6px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rq-card.is-tight {
+    border-color: rgba(229, 160, 13, 0.36);
+    box-shadow: inset 3px 0 0 var(--rq-warn);
+    padding-left: 13px;
+  }
+  .rq-card.is-exhausted {
+    border-color: rgba(241, 76, 76, 0.42);
+    box-shadow: inset 3px 0 0 var(--rq-bad);
+    padding-left: 13px;
+  }
+  .rq-card.is-muted {
+    background: rgba(30, 30, 30, 0.72);
+    gap: 5px;
+  }
+  .rq-card.is-offline {
+    opacity: 0.72;
+    border-style: dashed;
+    border-color: rgba(241, 76, 76, 0.35);
+  }
+
+  .rq-card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .rq-card-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: none;
+  }
+  .rq-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--text-muted);
+  }
+  .rq-status-dot.ok { background: var(--rq-ok); }
+  .rq-status-dot.warn { background: var(--rq-warn); }
+  .rq-status-dot.bad { background: var(--rq-bad); }
+
+  .rq-rt-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-active);
+    white-space: nowrap;
+  }
+  .rq-rt-alias {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+
+  .rq-pill {
+    flex: none;
+    padding: 0 6px;
+    height: 17px;
+    line-height: 17px;
+    border-radius: 99px;
+    font-size: 10.5px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .rq-pill.ok { background: rgba(63, 185, 80, 0.14); color: #6ee07f; }
+  .rq-pill.warn { background: rgba(229, 160, 13, 0.18); color: #f4c152; }
+  .rq-pill.bad { background: rgba(241, 76, 76, 0.18); color: #ff8e8e; }
+  .rq-pill.muted { background: rgba(255, 255, 255, 0.08); color: var(--text-secondary); }
+
+  .rq-account {
+    font-size: 11px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    text-align: right;
+  }
+  .rq-plan {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  /* 窗口行 */
+  .rq-windows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rq-win {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rq-win + .rq-win {
+    padding-top: 7px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .rq-win-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .rq-win-name-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .rq-win-name {
+    font-size: 12px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rq-period-tag {
+    flex: none;
+    font-size: 10px;
+    line-height: 15px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-secondary);
+  }
+  .rq-win-pct {
+    flex: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-active);
+    white-space: nowrap;
+  }
+  .rq-win-pct .rq-pct-prefix {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--text-secondary);
+    margin-right: 3px;
+  }
+  .rq-win-pct.is-zero { color: var(--text-secondary); font-weight: 500; }
+  .rq-win-pct.level-high { color: #7cc0ff; }
+  .rq-win-pct.level-tight { color: #f4c152; }
+  .rq-win-pct.level-exhausted { color: #ff8080; }
+  .rq-win-pct.level-stale { color: var(--text-secondary); font-weight: 500; }
+
+  .rq-bar {
+    width: 100%;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--rq-track);
+    overflow: hidden;
+  }
+  .rq-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--rq-ok);
+  }
+  .rq-bar-fill.has-val { min-width: 4px; }
+  .rq-bar-fill.level-high { background: var(--rq-high); }
+  .rq-bar-fill.level-tight { background: var(--rq-warn); }
+  .rq-bar-fill.level-exhausted { background: var(--rq-bad); }
+  .rq-bar-fill.level-stale {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(150, 150, 160, 0.52),
+      rgba(150, 150, 160, 0.52) 4px,
+      rgba(150, 150, 160, 0.25) 4px,
+      rgba(150, 150, 160, 0.25) 8px
+    );
+  }
+
+  .rq-win-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .rq-win-sub .rq-clock { color: var(--text-muted); }
+  .rq-win-sub .rq-stale-tag { color: #d9b468; }
+
+  /* 精简提示与链接 */
+  .rq-compact-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .rq-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--rq-link);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .rq-link:hover { text-decoration: underline; }
+  .rq-help-box {
+    margin-top: 2px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: #25262a;
+    border: 1px solid var(--border-color);
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: none;
+  }
+  .rq-help-box.open { display: block; }
+
+  /* 折叠按钮与远端手风琴 */
+  .rq-fold-btn {
+    width: 100%;
+    text-align: left;
+    border: 1px dashed rgba(255, 255, 255, 0.12);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-secondary);
+    padding: 5px 9px;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .rq-fold-btn:hover {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-primary);
+  }
+  .rq-dup-list {
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .rq-dup-list.open { display: flex; }
+
+  /* 远端 CodexHost 手风琴容器 */
+  .rq-remote-acc {
+    border: 1px solid var(--rq-card-border);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.025);
+    overflow: hidden;
+  }
+  .rq-remote-hd {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 11.5px;
+    padding: 7px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .rq-remote-hd:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .rq-remote-hd-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .rq-remote-body {
+    display: none;
+    padding: 0 8px 8px;
+    flex-direction: column;
+    gap: 7px;
+    border-top: 1px solid var(--rq-divider);
+  }
+  .rq-remote-body.open {
+    display: flex;
+  }
+  .rq-remote-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+  .rq-host-subcard {
+    background: var(--rq-card-bg);
+    border: 1px solid var(--rq-card-border);
+    border-radius: 5px;
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .rq-host-subcard.offline {
+    opacity: 0.72;
+    border-style: dashed;
+    border-color: rgba(241, 76, 76, 0.34);
+  }
+  .rq-host-subhd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .rq-host-subhd strong {
+    color: var(--text-active);
+    font-size: 12px;
+  }
+  .rq-host-mini-row {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr) 54px;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .rq-host-mini-row .lbl {
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rq-host-mini-row .val {
+    text-align: right;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .rq-host-mini-row .val.muted {
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+
+  /* 底栏 */
+  .rq-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--rq-divider);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* 底部总结卡片 */
+  .callout-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+    gap: 10px;
+  }
+  .callout {
+    background: #1b1c1f;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    padding: 10px 12px;
+  }
+  .callout strong {
+    display: block;
+    font-size: 12px;
+    color: var(--text-active);
+    margin-bottom: 3px;
+  }
+  .callout p {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    line-height: 1.55;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- 顶部标题 -->
+  <header class="doc-head">
+    <div>
+      <h1>CCLink Studio · 状态栏「运行时额度」重设计（v2）</h1>
+      <p>状态栏固定序并排本机各 runtime · 点击弹层查看本机完整窗口并原地展开查阅 CodexHost（本机宿主与远端主机）</p>
+    </div>
+    <div class="doc-tags">
+      <span class="doc-tag hi">本机多 runtime 并排</span>
+      <span class="doc-tag hi">单段精准告警胶囊</span>
+      <span class="doc-tag hi">弹层内展开 CodexHost</span>
+      <span class="doc-tag">全宽 6px 凹槽进度条</span>
+    </div>
+  </header>
+
+  <!-- ====== 一、状态栏条目全状态矩阵 ====== -->
+  <section>
+    <div class="section-hd">
+      <h2>一、底部状态栏条目 · 全状态并排对照</h2>
+      <span>全部置于 Studio 真实 22px 蓝底状态栏（<code>--bg-statusbar: #007acc</code>）中核验对比度、宽度与单段高亮效果</span>
+    </div>
+
+    <div class="sb-grid">
+
+      <!-- 1. 正常（本机 3 runtime 并排 · 对齐 current.png） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>1. 正常 · 本机 3 运行时并排（对齐截图）</strong>
+          <span>固定序 Codex / agy / Claude；宽约 205px</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">本地 · cclink-studio</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status" title="本机运行时额度（已用比例）：Codex 每周 已用 6% · agy Gemini 每周 已用 8% · Claude Code API Key 按量计费">
+              <svg class="rq-icon" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.8" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.6" />
+                <path d="M7 2.2A4.8 4.8 0 0 1 11.4 5.1" fill="none" stroke="#7ce8a5" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span class="rq-segs">
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">Codex</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">agy</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-name rq-seg-muted">Claude 按量</span>
+                </span>
+              </span>
+            </button>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 正常 + 同机 Claude 订阅补位 + 远端主机轻标 -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>1b. 正常 · 同机 CodexHost 补位 Claude + 远端标</strong>
+          <span>Claude 槽升级显示订阅水位，尾部 2机 提示可展开</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">本地</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status" title="Codex 每周 6% · agy 每周 8% · Claude 5h 38%（经本机 CodexHost 观测）· 远端主机 2 台在线">
+              <svg class="rq-icon" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.8" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.6" />
+                <path d="M7 2.2A4.8 4.8 0 0 1 11.2 9.4" fill="none" stroke="#7ce8a5" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span class="rq-segs">
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">Codex</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">agy</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot host"></span>
+                  <span class="rq-seg-name">Claude</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">38%</span>
+                </span>
+                <span class="rq-host-chip">2机</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 数量增多与三级窄屏折叠 -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>2. 多运行时上限（&gt;3）与中/窄窗响应式折叠</strong>
+          <span>≥1200px 限 3 项 · 980px 隐按量 · &lt;980px 折单项</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-bp-tag">≥1200px (4项)</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">Codex</span><span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">agy</span><span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-dot host"></span><span class="rq-seg-name">Claude</span><span class="rq-seg-period">5h</span><span class="rq-seg-val">38%</span></span>
+                <span class="rq-extra-pill">+1</span>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-bp-tag">980–1199px</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">Codex</span><span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">agy</span><span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span></span>
+                <span class="rq-extra-pill">+1</span>
+              </span>
+            </button>
+            <span class="sb-bp-tag">| &lt;980px:</span>
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">agy</span><span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span></span>
+                <span class="rq-extra-pill">+2</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. 单段偏高（80–89%） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>3. 单段偏高（80%–89%）</strong>
+          <span>仅超阈值的 Codex 段套深墨胶囊，其余保持平静</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">本地</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg level-high">
+                  <span class="rq-seg-dot high"></span>
+                  <span class="rq-seg-name">Codex</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">86%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">agy</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-name rq-seg-muted">Claude 按量</span>
+                </span>
+              </span>
+            </button>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. 单段接近上限 / 紧张（90–99%） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>4. 单段接近上限 / 紧张（90%–99%）</strong>
+          <span>Codex 琥珀实色胶囊（&gt;9:1），旁边 agy 余量清晰</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">本地</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg level-tight">
+                  <span class="rq-seg-dot"></span>
+                  <span class="rq-seg-name">Codex</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">94%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">agy</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-name rq-seg-muted">Claude 按量</span>
+                </span>
+              </span>
+            </button>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6. 并发告警（紧张 + 正常 + 耗尽 + 远端异常） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>5. 耗尽（100%）与多运行时并发告警</strong>
+          <span>单段独立着红/琥珀，不点弹层即可决策切换 agy</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">本地</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg level-tight">
+                  <span class="rq-seg-name">Codex</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">94%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">agy</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg level-exhausted">
+                  <span class="rq-seg-name">Claude</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">100%</span>
+                </span>
+                <span class="rq-host-chip"><span class="rq-seg-dot bad"></span>2机</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7. 未检查 / 未知 / 局部未登录与过期 -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>6. 未检查 / 未知 / 局部未登录与过期</strong>
+          <span>启动零探测；单运行时异常绝不伪造 0%</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left">
+            <button type="button" class="rq-status rq-mode-muted">
+              <svg class="rq-icon" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.6" stroke-dasharray="3 2.5" />
+              </svg>
+              <span>额度 · 未检查</span>
+            </button>
+          </div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status rq-mode-muted">
+              <svg class="rq-icon" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.6" />
+                <path d="M5 7h4" stroke="rgba(255,255,255,0.72)" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              <span>额度 · 未知</span>
+            </button>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-bp-tag">局部状态</span></div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <span class="rq-segs">
+                <span class="rq-seg level-warn-text"><span class="rq-seg-dot warn"></span><span class="rq-seg-muted">Codex 未登录</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-muted">agy 待刷新</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-muted">Claude 按量</span></span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 8. 刷新中（首次 & 带缓存重刷） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>7. 刷新中（首次检查 / 带缓存重刷）</strong>
+          <span>重刷仅旋转左侧图标，保留各段缓存数值不闪白</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left">
+            <button type="button" class="rq-status rq-mode-muted">
+              <svg class="rq-icon rq-spin" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="1.8" />
+                <path d="M7 2.5A4.5 4.5 0 0 1 11.5 7" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span>额度 · 检查中…</span>
+            </button>
+          </div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status">
+              <svg class="rq-icon rq-spin" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="1.8" />
+                <path d="M7 2.5A4.5 4.5 0 0 1 11.5 7" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span class="rq-segs">
+                <span class="rq-seg"><span class="rq-seg-name">Codex</span><span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-name">agy</span><span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span></span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 9. 刷新失败（无缓存 & 有缓存） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>8. 刷新失败（无缓存 / 有缓存）</strong>
+          <span>无缓存暗红块；有缓存保留读数 + 琥珀 ! 角标</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left">
+            <button type="button" class="rq-status rq-mode-failed">
+              <svg class="rq-icon" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.8" fill="none" stroke="#ffffff" stroke-width="1.5" />
+                <path d="M5.2 5.2l3.6 3.6M8.8 5.2l-3.6 3.6" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              <span>额度 · 刷新失败</span>
+            </button>
+          </div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status" title="上次刷新失败，当前显示 8 分钟前缓存快照">
+              <span class="rq-segs">
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">Codex</span><span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">agy</span><span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span></span>
+                <span class="rq-warn-badge" aria-label="刷新失败">!</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ====== 二、完整弹层并排展示 ====== -->
+  <section>
+    <div class="section-hd">
+      <h2>二、弹出面板 · 本机明细与 CodexHost 展开查阅</h2>
+      <span>左：完全对齐 <code>current.png</code> 真实截图数据 · 右：含紧张/耗尽/过期 + 本机 CodexHost + 远端主机原地展开（可点击交互）</span>
+    </div>
+
+    <div class="pop-showcase-grid">
+
+      <!-- 左侧：A. 常规态（对齐 current.png） -->
+      <div class="stage-card">
+        <div class="stage-cap">
+          <strong>A. 常规态（对齐 current.png 真实数据）</strong>
+          <div class="mini-tabs" role="tablist" aria-label="本机发现条切换">
+            <button type="button" class="mini-tab on" data-left-banner="none">纯本机</button>
+            <button type="button" class="mini-tab" data-left-banner="discovery">发现 CodexHost</button>
+          </div>
+        </div>
+
+        <div class="stage-backdrop">
+          <div class="stage-bg-lines" aria-hidden="true">
+            // v2 状态栏：固定序并排本机直用 runtime<br />
+            // Codex 周6% · agy 周8% · Claude 按量<br />
+            // 点击弹层：查看本机全部子窗口（全宽 6px 凹槽进度条）<br />
+            // 若检测到或已接入 CodexHost，在下方原地展开查阅<br />
+            export function buildLocalStatusSegments(board, now) {<br />
+            &nbsp;&nbsp;// 仅统计非 not-installed 运行时，按固定顺序输出<br />
+            &nbsp;&nbsp;// local 无窗口时允许同机 CodexHost 补位（如 Claude 订阅）<br />
+            }
+          </div>
+
+          <div class="rq-popover" role="dialog" aria-label="运行时额度（常规态）">
+            <div class="rq-popover-body">
+              <header class="rq-head">
+                <span class="rq-head-title">运行时额度</span>
+                <span class="rq-head-ts">更新于 刚刚</span>
+                <span class="rq-spacer"></span>
+                <button type="button" class="rq-btn" title="刷新本机与本机 CodexHost">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
+                    <path d="M13.5 2.8v2.6h-2.6" />
+                  </svg>
+                  刷新
+                </button>
+                <button type="button" class="rq-btn ghost">完整看板 ↗</button>
+              </header>
+
+              <!-- 可选演示：发现本机 CodexHost 条 -->
+              <div class="rq-banner discovery" id="left-discovery" style="display: none;">
+                <div class="rq-banner-text">
+                  检测到本机 CodexHost
+                  <span class="rq-banner-sub">127.0.0.1:4400 · v0.35.1 · 确认后只读接入</span>
+                </div>
+                <button type="button" class="rq-btn primary">一键接入</button>
+                <button type="button" class="rq-btn icon-only" title="暂不提示" aria-label="暂不提示">×</button>
+              </div>
+
+              <!-- 本机直用区 -->
+              <div class="rq-section">
+                <div class="rq-section-hd">
+                  <strong>本机 · Studio 直用</strong>
+                  <span class="rq-section-count">2/3 有数值</span>
+                </div>
+
+                <!-- Codex -->
+                <article class="rq-card">
+                  <div class="rq-card-hd">
+                    <div class="rq-card-id">
+                      <span class="rq-status-dot ok" aria-hidden="true"></span>
+                      <span class="rq-rt-name">Codex</span>
+                      <span class="rq-pill ok">可用</span>
+                    </div>
+                    <span class="rq-account" title="li****cs@gmail.com · Pro 5x">
+                      li****cs@gmail.com · <span class="rq-plan">Pro 5x</span>
+                    </span>
+                  </div>
+                  <div class="rq-windows">
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">全部模型</span>
+                          <span class="rq-period-tag">每周</span>
+                        </div>
+                        <span class="rq-win-pct"><span class="rq-pct-prefix">已用</span>6%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill has-val" style="width: 6%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>6d 19h 后重置</span>
+                        <span class="rq-clock">12/13 20:50</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Antigravity (agy) -->
+                <article class="rq-card">
+                  <div class="rq-card-hd">
+                    <div class="rq-card-id">
+                      <span class="rq-status-dot ok" aria-hidden="true"></span>
+                      <span class="rq-rt-name">Antigravity <span class="rq-rt-alias">agy</span></span>
+                      <span class="rq-pill ok">可用</span>
+                    </div>
+                    <span class="rq-account" title="已登录（未提供账号名）">已登录 · 未提供账号名</span>
+                  </div>
+                  <div class="rq-windows">
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">Gemini Models</span>
+                          <span class="rq-period-tag">每周</span>
+                        </div>
+                        <span class="rq-win-pct"><span class="rq-pct-prefix">已用</span>8%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill has-val" style="width: 8%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>6d 12h 后重置</span>
+                        <span class="rq-clock">12/13 14:17</span>
+                      </div>
+                    </div>
+
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">Gemini Models</span>
+                          <span class="rq-period-tag">5 小时</span>
+                        </div>
+                        <span class="rq-win-pct is-zero"><span class="rq-pct-prefix">已用</span>0%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill" style="width: 0%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>4h 59m 后重置</span>
+                        <span class="rq-clock">12/07 06:33</span>
+                      </div>
+                    </div>
+
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">Claude and GPT models</span>
+                          <span class="rq-period-tag">每周</span>
+                        </div>
+                        <span class="rq-win-pct is-zero"><span class="rq-pct-prefix">已用</span>0%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill" style="width: 0%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>重置时间未知</span>
+                        <span class="rq-clock">—</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Claude Code 精简卡 -->
+                <article class="rq-card is-muted">
+                  <div class="rq-card-hd">
+                    <div class="rq-card-id">
+                      <span class="rq-status-dot" aria-hidden="true"></span>
+                      <span class="rq-rt-name">Claude Code</span>
+                      <span class="rq-pill muted">按量计费</span>
+                    </div>
+                    <span class="rq-account">API Key (deepseek)</span>
+                  </div>
+                  <div class="rq-compact-hint">
+                    <span>订阅额度需经本机 CodexHost 查看</span>
+                    <button type="button" class="rq-link" id="toggle-claude-help">查看方式 ▾</button>
+                  </div>
+                  <div class="rq-help-box" id="claude-help-box">
+                    在终端运行 <code>codexhost web</code> 后刷新即可一键接入本机 CodexHost，只读观测 Claude Pro/Max 订阅额度。
+                  </div>
+                </article>
+              </div>
+
+              <footer class="rq-foot">
+                <button type="button" class="rq-link">历史 Token 用量 ↗</button>
+                <span>仅观测快照 · 非计费依据</span>
+              </footer>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部真实蓝底状态栏锚点 -->
+        <div class="sb-strip">
+          <div class="sb-strip-left">
+            <span class="sb-ghost-item">本地 · cclink-studio</span>
+            <span class="sb-ghost-item">main</span>
+          </div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status is-open" aria-expanded="true">
+              <svg class="rq-icon" viewBox="0 0 14 14" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.8" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.6" />
+                <path d="M7 2.2A4.8 4.8 0 0 1 11.4 5.1" fill="none" stroke="#7ce8a5" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span class="rq-segs">
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">Codex</span><span class="rq-seg-period">周</span><span class="rq-seg-val">6%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-dot ok"></span><span class="rq-seg-name">agy</span><span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span></span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg"><span class="rq-seg-name rq-seg-muted">Claude 按量</span></span>
+              </span>
+            </button>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧：B. 满载 + 本机 CodexHost + 远端主机原地展开 -->
+      <div class="stage-card">
+        <div class="stage-cap">
+          <strong>B. 满载态 + CodexHost 宿主与远端原地展开</strong>
+          <div class="mini-tabs" role="tablist" aria-label="异常横幅切换">
+            <button type="button" class="mini-tab on" data-right-banner="none">正常横幅</button>
+            <button type="button" class="mini-tab" data-right-banner="error">刷新失败保留缓存</button>
+          </div>
+        </div>
+
+        <div class="stage-backdrop">
+          <div class="stage-bg-lines" aria-hidden="true">
+            // 本机 CodexHost：默认展开独有增量（Claude 订阅），折叠同机重复<br />
+            // 远端主机：线上默认折叠手风琴（不拖慢首屏探测），点击原地展开<br />
+            // 展开区内置独立「刷新远端」按钮，离线主机保留上次观测快照
+          </div>
+
+          <div class="rq-popover" role="dialog" aria-label="运行时额度（满载与 CodexHost 展开态）">
+            <div class="rq-popover-body">
+              <header class="rq-head">
+                <span class="rq-head-title">运行时额度</span>
+                <span class="rq-head-ts">更新于 2 分钟前</span>
+                <span class="rq-spacer"></span>
+                <button type="button" class="rq-btn">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
+                    <path d="M13.5 2.8v2.6h-2.6" />
+                  </svg>
+                  刷新
+                </button>
+                <button type="button" class="rq-btn ghost">完整看板 ↗</button>
+              </header>
+
+              <!-- 可切换：刷新失败条（保留缓存） -->
+              <div class="rq-banner error" id="right-error" style="display: none;">
+                <div class="rq-banner-text">
+                  远端主机 GPU-Server 刷新超时（保留 12 分钟前快照）
+                  <span class="rq-banner-sub">错误码：TIMEOUT · 其余本机与在线主机不受影响</span>
+                </div>
+                <button type="button" class="rq-btn sm">重试</button>
+              </div>
+
+              <!-- 区 1：本机 Studio 直用 -->
+              <div class="rq-section">
+                <div class="rq-section-hd">
+                  <strong>本机 · Studio 直用</strong>
+                  <span class="rq-section-count">1 紧张 · 1 待刷新</span>
+                </div>
+
+                <!-- Codex（紧张 + 偏高） -->
+                <article class="rq-card is-tight">
+                  <div class="rq-card-hd">
+                    <div class="rq-card-id">
+                      <span class="rq-status-dot warn" aria-hidden="true"></span>
+                      <span class="rq-rt-name">Codex</span>
+                      <span class="rq-pill warn">紧张</span>
+                    </div>
+                    <span class="rq-account">li****cs@gmail.com · <span class="rq-plan">Pro 5x</span></span>
+                  </div>
+                  <div class="rq-windows">
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">全部模型</span>
+                          <span class="rq-period-tag">5 小时</span>
+                        </div>
+                        <span class="rq-win-pct level-tight"><span class="rq-pct-prefix">已用</span>94%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill level-tight" style="width: 94%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>1h 42m 后重置</span>
+                        <span class="rq-clock">12/06 13:18</span>
+                      </div>
+                    </div>
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">全部模型</span>
+                          <span class="rq-period-tag">每周</span>
+                        </div>
+                        <span class="rq-win-pct level-high"><span class="rq-pct-prefix">已用</span>86%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill level-high" style="width: 86%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>4d 08h 后重置</span>
+                        <span class="rq-clock">12/10 19:40</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Antigravity（含过期窗口） -->
+                <article class="rq-card">
+                  <div class="rq-card-hd">
+                    <div class="rq-card-id">
+                      <span class="rq-status-dot ok" aria-hidden="true"></span>
+                      <span class="rq-rt-name">Antigravity <span class="rq-rt-alias">agy</span></span>
+                      <span class="rq-pill ok">可用</span>
+                    </div>
+                    <span class="rq-account">已登录 · 未提供账号名</span>
+                  </div>
+                  <div class="rq-windows">
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">Gemini Models</span>
+                          <span class="rq-period-tag">每周</span>
+                        </div>
+                        <span class="rq-win-pct"><span class="rq-pct-prefix">已用</span>8%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill has-val" style="width: 8%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>6d 12h 后重置</span>
+                        <span class="rq-clock">12/13 14:17</span>
+                      </div>
+                    </div>
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">Gemini Models</span>
+                          <span class="rq-period-tag">5 小时</span>
+                        </div>
+                        <span class="rq-win-pct level-stale"><span class="rq-pct-prefix">上次</span>42%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill level-stale" style="width: 42%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span class="rq-stale-tag">已过重置点 · 待刷新</span>
+                        <span class="rq-clock">12/06 11:00</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+
+              <!-- 区 2：本机 CodexHost（增量项默认展开，重复项折叠） -->
+              <div class="rq-section">
+                <div class="rq-section-hd">
+                  <strong><span class="rq-src-pill">CodexHost</span> 本机宿主 · 仅经宿主</strong>
+                  <span class="rq-section-count">127.0.0.1:4400</span>
+                </div>
+
+                <article class="rq-card is-exhausted">
+                  <div class="rq-card-hd">
+                    <div class="rq-card-id">
+                      <span class="rq-status-dot bad" aria-hidden="true"></span>
+                      <span class="rq-rt-name">Claude Code</span>
+                      <span class="rq-pill bad">已耗尽</span>
+                    </div>
+                    <span class="rq-account">li****cs@gmail.com · <span class="rq-plan">Max 5x</span></span>
+                  </div>
+                  <div class="rq-windows">
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">全部模型</span>
+                          <span class="rq-period-tag">5 小时</span>
+                        </div>
+                        <span class="rq-win-pct level-exhausted"><span class="rq-pct-prefix">已用</span>100%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill level-exhausted" style="width: 100%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>1h 12m 后重置</span>
+                        <span class="rq-clock">12/06 12:48</span>
+                      </div>
+                    </div>
+                    <div class="rq-win">
+                      <div class="rq-win-top">
+                        <div class="rq-win-name-wrap">
+                          <span class="rq-win-name">全部模型</span>
+                          <span class="rq-period-tag">7 天</span>
+                        </div>
+                        <span class="rq-win-pct"><span class="rq-pct-prefix">已用</span>64%</span>
+                      </div>
+                      <div class="rq-bar" aria-hidden="true">
+                        <span class="rq-bar-fill" style="width: 64%;"></span>
+                      </div>
+                      <div class="rq-win-sub">
+                        <span>3d 21h 后重置</span>
+                        <span class="rq-clock">12/10 08:30</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <button type="button" class="rq-fold-btn" id="toggle-dups" aria-expanded="false">
+                  <span>另有 2 个同机重复运行时（Codex、Antigravity，已在上文显示）</span>
+                  <span id="dups-arrow">▸</span>
+                </button>
+                <div class="rq-dup-list" id="dup-list">
+                  <article class="rq-card is-muted">
+                    <div class="rq-card-hd">
+                      <div class="rq-card-id">
+                        <span class="rq-status-dot warn" aria-hidden="true"></span>
+                        <span class="rq-rt-name">Codex</span>
+                        <span class="rq-pill muted">同机</span>
+                      </div>
+                      <span class="rq-account">5h 94% · 每周 86%</span>
+                    </div>
+                  </article>
+                  <article class="rq-card is-muted">
+                    <div class="rq-card-hd">
+                      <div class="rq-card-id">
+                        <span class="rq-status-dot ok" aria-hidden="true"></span>
+                        <span class="rq-rt-name">Antigravity</span>
+                        <span class="rq-pill muted">同机</span>
+                      </div>
+                      <span class="rq-account">Gemini 每周 8%</span>
+                    </div>
+                  </article>
+                </div>
+              </div>
+
+              <!-- 区 3：远端 CodexHost 主机（线上默认折叠，此处展示展开态且可点击收起） -->
+              <div class="rq-remote-acc">
+                <button type="button" class="rq-remote-hd" id="toggle-remote" aria-expanded="true">
+                  <span class="rq-remote-hd-left">
+                    <span class="rq-src-pill">远端主机</span>
+                    <strong>1/2 在线</strong>
+                    <span class="rq-section-count">· 1 离线（默认折叠，点此展开）</span>
+                  </span>
+                  <span id="remote-arrow">▾</span>
+                </button>
+                <div class="rq-remote-body open" id="remote-body">
+                  <div class="rq-remote-toolbar">
+                    <span>打开弹层不自动扫远端，按需刷新</span>
+                    <button type="button" class="rq-btn sm">刷新远端</button>
+                  </div>
+
+                  <!-- 远端主机 1：在线 -->
+                  <div class="rq-host-subcard">
+                    <div class="rq-host-subhd">
+                      <span class="rq-card-id">
+                        <span class="rq-status-dot ok"></span>
+                        <strong>Mac Studio</strong>
+                        <span class="rq-rt-alias">192.168.1.24</span>
+                      </span>
+                      <span class="rq-section-count">3 分钟前</span>
+                    </div>
+                    <div class="rq-host-mini-row">
+                      <span class="lbl">Codex · 每周</span>
+                      <span class="rq-bar"><span class="rq-bar-fill" style="width: 32%;"></span></span>
+                      <span class="val">已用 32%</span>
+                    </div>
+                    <div class="rq-host-mini-row">
+                      <span class="lbl">agy · 每周</span>
+                      <span class="rq-bar"><span class="rq-bar-fill" style="width: 14%;"></span></span>
+                      <span class="val">已用 14%</span>
+                    </div>
+                  </div>
+
+                  <!-- 远端主机 2：离线保留缓存 -->
+                  <div class="rq-host-subcard offline">
+                    <div class="rq-host-subhd">
+                      <span class="rq-card-id">
+                        <span class="rq-status-dot bad"></span>
+                        <strong>GPU-Server</strong>
+                        <span class="rq-pill bad">不可达</span>
+                      </span>
+                      <span class="rq-section-count">保留 12 分钟前快照</span>
+                    </div>
+                    <div class="rq-host-mini-row">
+                      <span class="lbl">Codex · 5h</span>
+                      <span class="rq-bar"><span class="rq-bar-fill level-stale" style="width: 76%;"></span></span>
+                      <span class="val muted">上次 76%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <footer class="rq-foot">
+                <button type="button" class="rq-link">历史 Token 用量 ↗</button>
+                <span>仅观测快照 · 非计费依据</span>
+              </footer>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部真实蓝底状态栏锚点（并排并发告警态） -->
+        <div class="sb-strip">
+          <div class="sb-strip-left">
+            <span class="sb-ghost-item">本地</span>
+          </div>
+          <div class="sb-strip-right">
+            <button type="button" class="rq-status is-open" aria-expanded="true">
+              <span class="rq-segs">
+                <span class="rq-seg level-tight">
+                  <span class="rq-seg-name">Codex</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">94%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg">
+                  <span class="rq-seg-dot ok"></span>
+                  <span class="rq-seg-name">agy</span>
+                  <span class="rq-seg-period">周</span><span class="rq-seg-val">8%</span>
+                </span>
+                <span class="rq-seg-sep"></span>
+                <span class="rq-seg level-exhausted">
+                  <span class="rq-seg-name">Claude</span>
+                  <span class="rq-seg-period">5h</span><span class="rq-seg-val">100%</span>
+                </span>
+                <span class="rq-host-chip"><span class="rq-seg-dot bad"></span>2机</span>
+              </span>
+            </button>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ====== 三、v2 核心取舍速查 ====== -->
+  <section>
+    <div class="section-hd">
+      <h2>三、v2 方案要点与防失控护栏</h2>
+      <span>兼顾“本机并排肌肉记忆 + 弹层直查 CodexHost”与“蓝底对比度 + 窄屏宽度控制”</span>
+    </div>
+    <div class="callout-grid">
+      <div class="callout">
+        <strong>1. 固定序并排 + 三级折叠</strong>
+        <p>去掉冗余「额度」文字前缀，3 个本机 runtime 并排仅约 205px；超 3 项收进 <code>+N</code>（告警项优先顶替），中窗先隐 <code>按量</code>，窄窗折为最紧单项。</p>
+      </div>
+      <div class="callout">
+        <strong>2. 单段精准胶囊高亮</strong>
+        <p>仅超阈值的单个 runtime 段变色（琥珀 / 绯红实色块），正常段维持蓝底白字。<code>Codex 94%</code> 时一眼看到旁边 <code>agy 周8%</code> 可直接切换。</p>
+      </div>
+      <div class="callout">
+        <strong>3. 同机去重与 Claude 补位</strong>
+        <p>状态栏同机去重不出现双 Codex；当本机 <code>Claude Code</code> 仅配置 API Key 且本机 CodexHost 已观测到订阅时，自动补位显示订阅水位。</p>
+      </div>
+      <div class="callout">
+        <strong>4. 弹层内分层展开 CodexHost</strong>
+        <p>本机 CodexHost 独有增量默认展开、重复项折叠；远端主机默认折叠为手风琴，点击原地展开并可按需点「刷新远端」，绝不拖慢弹层首屏。</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  // 交互 1：展开/收起 Claude Code 紧凑说明
+  const helpBtn = document.getElementById('toggle-claude-help');
+  const helpBox = document.getElementById('claude-help-box');
+  if (helpBtn && helpBox) {
+    helpBtn.addEventListener('click', () => {
+      const open = helpBox.classList.toggle('open');
+      helpBtn.textContent = open ? '收起说明 ▴' : '查看方式 ▾';
+    });
+  }
+
+  // 交互 2：左侧常规弹层切换“纯本机 / 发现本机 CodexHost”
+  const leftDisc = document.getElementById('left-discovery');
+  document.querySelectorAll('[data-left-banner]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-left-banner]').forEach((b) => b.classList.remove('on'));
+      btn.classList.add('on');
+      leftDisc.style.display = btn.getAttribute('data-left-banner') === 'discovery' ? 'flex' : 'none';
+    });
+  });
+
+  // 交互 3：右侧满载弹层切换“正常 / 刷新失败保留缓存”
+  const rightErr = document.getElementById('right-error');
+  document.querySelectorAll('[data-right-banner]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-right-banner]').forEach((b) => b.classList.remove('on'));
+      btn.classList.add('on');
+      rightErr.style.display = btn.getAttribute('data-right-banner') === 'error' ? 'flex' : 'none';
+    });
+  });
+
+  // 交互 4：展开/收起同机重复运行时
+  const dupBtn = document.getElementById('toggle-dups');
+  const dupList = document.getElementById('dup-list');
+  const dupArrow = document.getElementById('dups-arrow');
+  if (dupBtn && dupList && dupArrow) {
+    dupBtn.addEventListener('click', () => {
+      const open = dupList.classList.toggle('open');
+      dupBtn.setAttribute('aria-expanded', String(open));
+      dupArrow.textContent = open ? '▾' : '▸';
+    });
+  }
+
+  // 交互 5：展开/收起远端 CodexHost 主机手风琴
+  const remoteBtn = document.getElementById('toggle-remote');
+  const remoteBody = document.getElementById('remote-body');
+  const remoteArrow = document.getElementById('remote-arrow');
+  if (remoteBtn && remoteBody && remoteArrow) {
+    remoteBtn.addEventListener('click', () => {
+      const open = remoteBody.classList.toggle('open');
+      remoteBtn.setAttribute('aria-expanded', String(open));
+      remoteArrow.textContent = open ? '▾' : '▸';
+    });
+  }
+</script>
+</body>
+</html>

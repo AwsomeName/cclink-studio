@@ -1,4 +1,5 @@
 import { defineIpcCall } from './contract'
+import type { ExternalToolId, ExternalToolStatus } from '../external-tools'
 
 export type ManagedClaudeInstallPhase =
   | 'idle'
@@ -105,6 +106,18 @@ export interface RuntimeComponentsApiContract {
   uninstallRuntimeResource(
     componentId: RuntimeResourceComponentId,
   ): Promise<RuntimeResourceOperationResult>
+  /** Last known status of every external tool; detects once if never checked. */
+  listExternalTools(): Promise<ExternalToolStatus[]>
+  /** Detects one tool again (e.g. after the user installed it). */
+  checkExternalTool(toolId: ExternalToolId): Promise<ExternalToolStatus>
+  /** Lets the user pick the executable in a system dialog; null when cancelled. */
+  chooseExternalToolPath(toolId: ExternalToolId): Promise<ExternalToolStatus | null>
+  openExternalToolWebsite(toolId: ExternalToolId): Promise<void>
+  /** Starts the one-click install in the background; poll listExternalTools for progress. */
+  installExternalTool(toolId: ExternalToolId): Promise<ExternalToolStatus>
+  cancelExternalToolInstall(toolId: ExternalToolId): Promise<ExternalToolStatus>
+  /** Moves the copy Studio installed to the Trash; a copy the user installed is never touched. */
+  uninstallExternalTool(toolId: ExternalToolId): Promise<ExternalToolStatus>
 }
 
 export const runtimeComponentsIpc = {
@@ -142,4 +155,25 @@ export const runtimeComponentsIpc = {
     [componentId: RuntimeResourceComponentId],
     RuntimeResourceOperationResult
   >('runtime-components:uninstallRuntimeResource'),
+  listExternalTools: defineIpcCall<[], ExternalToolStatus[]>(
+    'runtime-components:listExternalTools',
+  ),
+  checkExternalTool: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:checkExternalTool',
+  ),
+  chooseExternalToolPath: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus | null>(
+    'runtime-components:chooseExternalToolPath',
+  ),
+  openExternalToolWebsite: defineIpcCall<[toolId: ExternalToolId], void>(
+    'runtime-components:openExternalToolWebsite',
+  ),
+  installExternalTool: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:installExternalTool',
+  ),
+  cancelExternalToolInstall: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:cancelExternalToolInstall',
+  ),
+  uninstallExternalTool: defineIpcCall<[toolId: ExternalToolId], ExternalToolStatus>(
+    'runtime-components:uninstallExternalTool',
+  ),
 } as const

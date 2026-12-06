@@ -420,6 +420,29 @@ it('moves an affair home only through setHome, on the latest version, touching n
   await store.setHome(affair.id, { kind: 'local', path: '/gone' })
   expect(await store.locateHomes()).toEqual({ [affair.id]: { status: 'missing' } })
 })
+it('pins a slot per work type only through setAgentPin; a save never changes it', async () => {
+  const { service, affair: a } = await setup()
+  const store = service()
+  const created = await store.save(a, 0)
+  const pinned = await store.setAgentPin(a.id, 'research', 'local/codex')
+  expect(pinned.agentPins).toEqual({ research: 'local/codex' })
+  expect(pinned.directory!.revision).toBe(created.directory!.revision + 1)
+  // A stale writer that drops or rewrites the pin cannot change it.
+  const saved = await store.save(
+    { ...pinned, agentPins: { coordinate: 'local/agy' }, title: '改名' },
+    pinned.directory!.revision,
+  )
+  expect(saved.agentPins).toEqual({ research: 'local/codex' })
+  expect(saved.title).toBe('改名')
+  // Slots without Studio tools are refused (ADR 0043 §4).
+  await expect(
+    store.setAgentPin(a.id, 'coordinate', 'codexhost:mac-a/claude-code'),
+  ).rejects.toThrow(/需要 Studio 工具/)
+  const cleared = await store.setAgentPin(a.id, 'research', null)
+  expect(cleared.agentPins).toBeUndefined()
+  const again = await store.setAgentPin(a.id, 'research', null)
+  expect(again.directory!.revision).toBe(cleared.directory!.revision)
+})
 it('recognises its own half-written file in the wording from before the Bot rename', async () => {
   const { service, affair: a } = await setup()
   const store = service(),

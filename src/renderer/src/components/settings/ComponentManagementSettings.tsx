@@ -9,6 +9,7 @@ import type {
 } from '@shared/ipc/runtime-components'
 import { APP_VERSION } from '../../app-metadata'
 import { useSettingsStore } from '../../stores/settings-store'
+import { ExternalToolsSection } from '../external-tools/ExternalToolsSection'
 
 type CapabilityKind = 'Runtime' | '能力插件' | '内容包'
 type InstallationState = 'installed' | 'not-installed' | 'checking' | 'unavailable'
@@ -612,6 +613,7 @@ export function ComponentManagementSettings(): React.ReactElement {
         </table>
       </div>
       {installMessage && <p className="settings-description">{installMessage}</p>}
+      <ExternalToolsSection />
     </section>
   )
 }

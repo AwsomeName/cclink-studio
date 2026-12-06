@@ -70,3 +70,18 @@ describe('AdbBridge.getDiagnostics', () => {
     expect(result.boundSerial).toBe('R5CT1234')
   })
 })
+
+describe('AdbBridge.discoverAdb', () => {
+  beforeEach(() => existsSync.mockReset())
+
+  it("forgets a found adb once it is removed (e.g. Studio's copy was uninstalled)", async () => {
+    const studioAdb = '/studio/android-sdk/platform-tools/adb'
+    let installed = true
+    existsSync.mockImplementation((path) => installed && path === studioAdb)
+    const bridge = new AdbBridge()
+    await expect(bridge.discoverAdb()).resolves.toBe(studioAdb)
+
+    installed = false
+    await expect(bridge.discoverAdb()).rejects.toThrow('未找到 adb')
+  })
+})

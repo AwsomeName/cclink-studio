@@ -73,7 +73,12 @@ import {
   registerOwnerPreferences,
   registerOwnerSources,
 } from '../owner/directory-ipc'
-import { OwnerPreferences, ownerRuntimeReason } from '../owner/owner-preferences'
+import {
+  OwnerPreferences,
+  ownerFixedFailure,
+  ownerRuntimePlan,
+  ownerRuntimeReason,
+} from '../owner/owner-preferences'
 import { registerOwnerWeb } from '../owner/web-evidence'
 import { OWNER_WEB_EXTRA } from '../../shared/ipc/owner-web'
 import { OwnerSourceDirectories } from '../owner/source-directories'
@@ -87,6 +92,7 @@ import { applyWindowZoomLevel } from './window-runtime'
 import { RendererWorkspaceStateFlushCoordinator } from '../workspace/renderer-workspace-state-flush'
 import { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import { registerRuntimeComponentsIpc } from '../runtime-components/runtime-components-ipc'
+import { createStudioExternalToolService } from '../external-tools/studio-external-tools'
 import { CclinkAuthService } from '../cclink-remote/auth-service'
 import { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
 import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
@@ -103,7 +109,11 @@ import { MediaSearchService } from '../media-production/media-search-service'
 import { JimengVideoProvider } from '../media-production/providers/jimeng-video-provider'
 import { VideoGenerationService } from '../media-production/video-generation-service'
 import { registerVideoGenerationIpc } from '../media-production/video-generation-ipc'
-import { MediaRenderService } from '../media-production/media-render-service'
+import {
+  MediaRenderService,
+  mediaRenderDependencies,
+} from '../media-production/media-render-service'
+import { studioFfmpegPath } from '../external-tools/user-app-catalog'
 import { registerMediaRenderIpc } from '../media-production/media-render-ipc'
 import { WorkbenchTabModel } from '../workbench/workbench-tab-model'
 import { registerWorkbenchTabModelIpc } from '../workbench/workbench-tab-model-ipc'
@@ -257,7 +267,10 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     }),
     () => runtime.usageLedgerService,
   )
-  runtime.mediaRenderService = new MediaRenderService(runtime.mediaProjectService)
+  runtime.mediaRenderService = new MediaRenderService(
+    runtime.mediaProjectService,
+    mediaRenderDependencies({ studioExecutable: studioFfmpegPath(app.getPath('userData')) }),
+  )
   console.log('[CCLink Studio] 用量统计服务已初始化')
 }
 
@@ -407,7 +420,7 @@ export async function bootstrapMainProcessServices(
     )
   } catch (error) {
     runtime.computeSlotService = null
-    console.error('[CCLink Studio] 算力位看板初始化失败，其他本地能力继续启动:', error)
+    console.error('[CCLink Studio] 运行时额度看板初始化失败，其他本地能力继续启动:', error)
   }
 
   try {
@@ -500,12 +513,15 @@ export async function bootstrapMainProcessServices(
   console.log('[CCLink Studio] 定时任务 IPC 已注册')
   registerOwnerReadme(
     runtime.trustedRendererGuard,
-    async (type) => {
+    async (type, pinned) => {
       const bridge = runtime.agentBridge
       if (!bridge) return { ok: false, error: 'Agent 服务未就绪' }
+      let plan: ReturnType<typeof ownerRuntimePlan> | undefined
       try {
-        const order = type ? await ownerPreferences.runtimeOrder(type) : undefined
-        const selected = await bridge.selectAgentForNewSession(order)
+        plan = type
+          ? ownerRuntimePlan(type, await ownerPreferences.runtimeOrder(type), pinned)
+          : undefined
+        const selected = await bridge.selectAgentForNewSession(plan?.order)
         const binding = selected.binding
         const kind =
           binding.kind === 'acp'
@@ -514,14 +530,18 @@ export async function bootstrapMainProcessServices(
               : null
             : binding.kind
         if (!kind) return { ok: false, error: '不支持的 Agent：' + binding.kind }
-        console.info('[Owner] 新会话选用 Agent', { type, order, kind, reason: selected.reason })
+        console.info('[Owner] 新会话选用 Agent', { type, plan, kind, reason: selected.reason })
         return {
           ok: true,
           kind,
-          reason: type && order ? ownerRuntimeReason(type, order, kind) : selected.reason,
+          reason: type && plan ? ownerRuntimeReason(type, plan, kind) : selected.reason,
         }
       } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) }
+        const error = e instanceof Error ? e.message : String(e)
+        return {
+          ok: false,
+          error: type && plan?.fixed ? ownerFixedFailure(type, plan, error) : error,
+        }
       }
     },
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
@@ -745,6 +765,12 @@ export async function bootstrapMainProcessServices(
           await bootstrapAgentRuntime(runtime)
         },
       ),
+    externalTools: createStudioExternalToolService({
+      settings: () => runtime.settingsService,
+      mediaRender: () => runtime.mediaRenderService,
+      adbBridge: () => runtime.adbBridge,
+      mainWindow: () => runtime.mainWindow,
+    }),
   })
   console.log('[CCLink Studio] Runtime 组件管理 IPC 已注册')
 

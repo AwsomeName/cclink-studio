@@ -26,7 +26,10 @@ export function registerComputeSlotsIpc(
   ): Promise<ComputeSlotResult<T>> {
     const service = getService()
     if (!service) {
-      return { success: false, error: { code: 'UNAVAILABLE', message: '算力位看板当前不可用。' } }
+      return {
+        success: false,
+        error: { code: 'UNAVAILABLE', message: '运行时额度看板当前不可用。' },
+      }
     }
     try {
       return { success: true, value: await action(service) }

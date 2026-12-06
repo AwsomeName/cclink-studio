@@ -54,7 +54,9 @@ export class AdbBridge {
    * 优先级：CCLink Studio 自管理 SDK → 用户已有 SDK（ANDROID_HOME 等）→ PATH
    */
   async discoverAdb(): Promise<string> {
-    if (this.adbPath) return this.adbPath
+    // A cached path can disappear (e.g. Studio's own copy was uninstalled); then search again.
+    if (this.adbPath && existsSync(this.adbPath)) return this.adbPath
+    this.adbPath = null
 
     for (const candidate of this.getAdbCandidatePaths()) {
       if (existsSync(candidate)) {

@@ -139,6 +139,12 @@ export interface CCLinkStudioAPI {
       id: string,
       home: import('../shared/owner/affair').WorkspaceHome,
     ) => Promise<import('../shared/owner/affair').Affair>
+    /** Pins (slot) or clears (null) the slot one work type of the affair uses (ADR 0043). */
+    setAgentPin: (
+      id: string,
+      type: import('../shared/ipc/owner-preferences').OwnerWorkType,
+      slot: string | null,
+    ) => Promise<import('../shared/owner/affair').Affair>
     locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
     reveal: (id: string) => Promise<void>
     preview: (id: string, name: string) => Promise<string>
@@ -278,6 +284,8 @@ export interface CCLinkStudioAPI {
   ownerResearch: {
     selectAgent: (
       type?: import('../shared/ipc/owner-preferences').OwnerWorkType,
+      /** The slot this affair pinned for the work type (ADR 0043). */
+      pinned?: string | null,
     ) => Promise<import('../shared/ipc/owner-research').OwnerAgentChoice>
     findPaths: (
       repo: string,

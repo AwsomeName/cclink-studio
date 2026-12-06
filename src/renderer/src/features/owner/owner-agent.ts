@@ -28,8 +28,10 @@ export async function prepareSession(
     c = store.conversations[id]
   if (c?.archivedAt) throw Error('关联会话已归档，请先恢复该会话。')
   if (c) return { id }
+  const type = mode === 'main' || mode === 'chat' ? 'coordinate' : 'research'
   const choice = await window.cclinkStudio.ownerResearch.selectAgent(
-    mode === 'main' || mode === 'chat' ? 'coordinate' : 'research',
+    type,
+    a.agentPins?.[type] ?? null,
   )
   if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
   if (useAgentStore.getState().conversations[id]) return { id }

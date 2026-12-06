@@ -1,8 +1,13 @@
-import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { OwnerPreferences, ownerRuntimeReason } from './owner-preferences'
+import {
+  OwnerPreferences,
+  ownerFixedFailure,
+  ownerRuntimePlan,
+  ownerRuntimeReason,
+} from './owner-preferences'
 import { ownerPreferenceUpdate } from '../../shared/ipc/owner-preferences'
 
 describe('OwnerPreferences', () => {
@@ -31,25 +36,70 @@ describe('OwnerPreferences', () => {
     })
   })
 
-  it('keeps a runtime order per work type and explains the choice', async () => {
+  it('keeps a slot order and fixed mode per work type, reading old kinds as local slots', async () => {
     expect((await prefs.get()).runtimes).toEqual({
-      coordinate: ['claude-code', 'codex'],
-      research: ['codex', 'claude-code'],
+      coordinate: ['local/claude-code', 'local/codex'],
+      research: ['local/codex', 'local/claude-code'],
     })
-    const view = await prefs.update({
-      runtimes: { coordinate: ['codex'], research: ['claude-code', 'codex'] },
+    expect((await prefs.get()).runtimeFixed).toEqual({ coordinate: false, research: false })
+    // Old preference files and callers wrote runtime kinds.
+    const view = await prefs.update(
+      ownerPreferenceUpdate.parse({
+        runtimes: { coordinate: ['codex'], research: ['claude-code', 'codex'] },
+      }),
+    )
+    expect(view.runtimes.coordinate).toEqual(['local/codex'])
+    await prefs.update({ runtimeFixed: { coordinate: false, research: true } })
+    expect(await prefs.runtimeOrder('research')).toEqual({
+      slots: ['local/claude-code', 'local/codex'],
+      fixed: true,
     })
-    expect(view.runtimes.coordinate).toEqual(['codex'])
-    expect(await prefs.runtimeOrder('research')).toEqual(['claude-code', 'codex'])
+    // On disk this computer's slots stay runtime kinds, so an older Studio can still read them.
+    const onDisk = JSON.parse(await readFile(join(dir, 'registry', 'preferences.json'), 'utf8'))
+    expect(onDisk.runtimes).toEqual({ coordinate: ['codex'], research: ['claude-code', 'codex'] })
     expect(() =>
-      ownerPreferenceUpdate.parse({ runtimes: { coordinate: ['codex', 'codex'], research: [] } }),
+      ownerPreferenceUpdate.parse({
+        runtimes: { coordinate: ['codex', 'local/codex'], research: [] },
+      }),
     ).toThrow()
-    expect(ownerRuntimeReason('research', ['claude-code', 'codex'], 'claude-code')).toBe(
-      '检索取证首选 Claude Code',
+    // ADR 0043 §4: slots on an external host have no Studio tools and cannot be saved.
+    await expect(
+      prefs.update({
+        runtimes: { coordinate: ['codexhost:mac-a/claude-code'], research: ['local/codex'] },
+      }),
+    ).rejects.toThrow(/需要 Studio 工具/)
+  })
+
+  it('plans fallback, fixed and pinned selection and explains each', () => {
+    const pref = { slots: ['local/claude-code', 'local/codex'], fixed: false }
+    const auto = ownerRuntimePlan('research', pref)
+    expect(auto).toMatchObject({ order: ['claude-code', 'codex'], fixed: false })
+    expect(ownerRuntimeReason('research', auto, 'claude-code')).toBe(
+      '检索取证首选 Claude Code · Studio 内置',
     )
-    expect(ownerRuntimeReason('coordinate', ['claude-code', 'codex'], 'codex')).toBe(
-      '统筹首选 Claude Code 未就绪，按顺序改用 Codex',
+    expect(ownerRuntimeReason('coordinate', auto, 'codex')).toBe(
+      '统筹首选 Claude Code · Studio 内置 未就绪，按顺序改用 Codex · 本机',
     )
+    const fixed = ownerRuntimePlan('research', { ...pref, fixed: true })
+    expect(fixed).toMatchObject({ order: ['claude-code'], fixed: true, pinned: false })
+    expect(ownerFixedFailure('research', fixed, '未配置 Key')).toBe(
+      '检索取证已固定使用 Claude Code · Studio 内置，不回落到其他算力位。它现在不可用：未配置 Key',
+    )
+    const pinned = ownerRuntimePlan('coordinate', pref, 'local/codex')
+    expect(pinned).toMatchObject({ order: ['codex'], fixed: true, pinned: true })
+    expect(ownerRuntimeReason('coordinate', pinned, 'codex')).toBe(
+      '这件交办指定统筹使用 Codex · 本机',
+    )
+    expect(() => ownerRuntimePlan('coordinate', pref, 'codexhost:mac-a/claude-code')).toThrow(
+      /需要 Studio 工具/,
+    )
+    // A fixed first slot that Studio cannot run is refused, not skipped for the next one.
+    expect(() =>
+      ownerRuntimePlan('research', {
+        slots: ['codexhost:mac-a/codex', 'local/codex'],
+        fixed: true,
+      }),
+    ).toThrow(/需要 Studio 工具/)
   })
 
   it('uses a registered output directory and refuses to fall back when it disappears', async () => {

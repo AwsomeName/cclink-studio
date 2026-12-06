@@ -40,7 +40,7 @@ import type { PermissionMode } from '../../types'
 import type { BrowserActionLog, BrowserDownloadRecord, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
 import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
-import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
+import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
 import {
   AGENT_FOLLOW_UP,
   followUpUnavailableReason,
@@ -65,6 +65,7 @@ import {
   STUDIO_AGENT_COMMANDS,
   findStudioCommand,
   parseLeadingSlashCommand,
+  resolveStudioCommand,
   type StudioAgentCommandId,
 } from '@shared/agent-command'
 import {
@@ -1019,8 +1020,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       }),
     [availableSkills, nativeCommands, skillQuery, slashAtStart],
   )
-  const canCompactConversation =
-    activeConversation?.runtimeBinding?.kind === 'claude-code' && Boolean(sessionId) && !loading
+  const compactableRuntime = supportsManualCompaction(activeConversation?.runtimeBinding)
+  const canCompactConversation = compactableRuntime && Boolean(sessionId) && !loading
 
   const runStudioCommand = useCallback(
     (id: StudioAgentCommandId, args: string): void => {
@@ -1038,7 +1039,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         case 'compact':
           if (!canCompactConversation) {
             showToast(
-              activeConversation?.runtimeBinding?.kind !== 'claude-code'
+              !compactableRuntime
                 ? '当前运行环境暂不支持压缩上下文'
                 : loading
                   ? 'Agent 正在响应中，暂时不能压缩上下文'
@@ -1099,7 +1100,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
 
   const handleSubmit = useCallback(async () => {
     const parsed = parseLeadingSlashCommand(input)
-    const studio = parsed ? findStudioCommand(parsed.name) : null
+    const studio = parsed ? resolveStudioCommand(parsed.name) : null
     if (parsed && studio) {
       setResourceQuery(null)
       setSkillQuery(null)

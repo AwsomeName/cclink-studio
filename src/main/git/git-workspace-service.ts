@@ -6,6 +6,14 @@ import {
   type GitTransferSnapshot,
 } from '../../shared/git'
 import { transferRepository } from './git-transfer'
+import { GitSyncEventLog, type GitSyncEventDraft } from './git-sync-event-log'
+import type { GitSyncEvent, GitSyncMode, GitSyncSkipInput } from '../../shared/git/git-sync-events'
+import {
+  GIT_SYNC_PREFS_SECTION,
+  gitSyncPrefsSchema,
+  parseGitSyncPrefs,
+  type GitSyncPrefs,
+} from '../../shared/git/git-sync-prefs'
 import {
   lstat,
   mkdir,
@@ -25,7 +33,7 @@ import {
   markProjectSyncRepository,
   previewProjectFiles,
 } from './project-sync-scope'
-import type { ProjectSyncPreview } from '../../shared/git/project-sync'
+import type { ProjectSyncOptions, ProjectSyncPreview } from '../../shared/git/project-sync'
 import { createHash } from 'node:crypto'
 import type {
   GitChangeEntry,
@@ -89,6 +97,7 @@ export class GitWorkspaceService {
   private readonly transferRunner = new GitExecutor({ isolatedConfig: true })
   private readonly activeOperations = new Set<string>()
   private readonly journalExcludesChecked = new Set<string>()
+  readonly syncEvents: GitSyncEventLog
 
   constructor(
     private readonly workspaceStateService: WorkspaceStateService,
@@ -97,9 +106,167 @@ export class GitWorkspaceService {
     this.runner = options.runner ?? new GitExecutor()
     this.now = options.now ?? (() => new Date())
     this.resolveAuthentication = options.resolveAuthentication ?? (async () => null)
+    this.syncEvents = new GitSyncEventLog(workspaceStateService, this.now)
+  }
+
+  /** Recent sync records: one project's last 10 on this computer, or the process-wide ring. */
+  listSyncEvents(workspacePath: string | null): Promise<GitSyncEvent[]> {
+    return this.syncEvents.list(workspacePath)
+  }
+
+  async getSyncPrefs(workspacePath: string): Promise<GitSyncPrefs> {
+    const saved = (await this.workspaceStateService.getSnapshot(workspacePath)).sections[
+      GIT_SYNC_PREFS_SECTION
+    ]
+    return parseGitSyncPrefs(saved)
+  }
+
+  async setSyncPrefs(workspacePath: string, prefs: GitSyncPrefs): Promise<GitSyncPrefs> {
+    const value = gitSyncPrefsSchema.parse(prefs)
+    await this.workspaceStateService.setSection(workspacePath, GIT_SYNC_PREFS_SECTION, value)
+    return value
+  }
+
+  /** 项目设置 › Git 同步 choices for project sync; clamped again by the scope. */
+  private async projectOptions(root: string): Promise<ProjectSyncOptions> {
+    const prefs = await this.getSyncPrefs(root).catch(() => parseGitSyncPrefs(undefined))
+    return {
+      maxFileBytes: prefs.maxFileMB * 1024 * 1024,
+      deletionLimit: prefs.deletionLimit,
+      extraExcludes: prefs.extraExcludes,
+      textConflict: prefs.textConflict,
+    }
+  }
+
+  /** The upstream's address of the current branch, for saved GitHub HTTPS credentials. */
+  private async upstreamUrl(root: string): Promise<string | null> {
+    try {
+      const upstream = (
+        await this.runner.run(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])
+      ).stdout.trim()
+      const remote = upstream.split('/')[0]
+      if (!remote || remote.startsWith('-')) return null
+      return (
+        (await this.runner.run(root, ['remote', 'get-url', '--', remote])).stdout.trim() || null
+      )
+    } catch {
+      return null
+    }
+  }
+
+  /** A round the renderer skipped before reaching Git (unsaved tabs, waiting for a decision). */
+  async recordSyncSkip(input: GitSyncSkipInput): Promise<void> {
+    await this.syncEvents.record(input.workspacePath, {
+      mode: input.action,
+      action: input.action,
+      trigger: input.trigger,
+      outcome: 'skipped',
+      reasonCode: input.reasonCode,
+      durationMs: 0,
+    })
   }
 
   async shareWorkspaceSettings(path: string): Promise<GitOperationResult> {
+    return this.logOperation(path, 'share-settings', () =>
+      this.shareWorkspaceSettingsUnlogged(path),
+    )
+  }
+
+  async commit(input: GitCommitInput): Promise<GitOperationResult> {
+    return this.logOperation(input.workspacePath, 'commit', () => this.commitUnlogged(input))
+  }
+
+  async push(input: GitPushInput): Promise<GitOperationResult> {
+    return this.logOperation(input.workspacePath, 'push', () => this.pushUnlogged(input))
+  }
+
+  async transfer(raw: GitTransferInput): Promise<GitTransferSnapshot> {
+    const started = Date.now()
+    const mode: GitSyncMode =
+      raw.action === 'project-sync' || (raw.action === 'clone' && raw.projectSync)
+        ? 'project-sync'
+        : raw.action === 'diary-sync'
+          ? 'diary-sync'
+          : raw.action === 'clone'
+            ? 'clone'
+            : 'git-managed'
+    const base = { mode, action: raw.stop ? 'stop' : raw.action, trigger: raw.trigger }
+    try {
+      const result = await this.transferUnlogged(raw)
+      const draft: GitSyncEventDraft = {
+        ...base,
+        outcome: 'succeeded',
+        durationMs: Date.now() - started,
+        branch: result.branch || undefined,
+        repository: result.repository,
+        received: result.received,
+        sent: result.sent,
+        skipped: result.skipped?.length || undefined,
+        conflicts: result.conflictFiles?.length || (result.conflict ? 1 : undefined),
+        pendingDeletions: result.pendingDeletions?.length || undefined,
+      }
+      if (raw.stop) draft.outcome = 'stopped'
+      else if (result.pendingDeletions?.length)
+        Object.assign(draft, { outcome: 'paused', reasonCode: 'DELETION_LIMIT' })
+      else if (result.conflict || result.conflictFiles?.length)
+        Object.assign(draft, { outcome: 'paused', reasonCode: 'CONFLICT' })
+      else if (!result.remoteUrl && (mode === 'diary-sync' || mode === 'project-sync'))
+        Object.assign(draft, { outcome: 'skipped', reasonCode: 'NOT_CONFIGURED' })
+      await this.syncEvents.record(raw.workspacePath ?? result.workspacePath, draft)
+      return result
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await this.syncEvents.record(raw.workspacePath, {
+        ...base,
+        outcome: 'failed',
+        durationMs: Date.now() - started,
+        reasonCode:
+          error instanceof GitBackupError
+            ? error.code
+            : /本身是 Git 仓库/.test(message)
+              ? 'GIT_MANAGED'
+              : /正在同步|已有 Git 操作/.test(message)
+                ? 'ALREADY_RUNNING'
+                : 'GIT_TRANSFER_FAILED',
+        message,
+      })
+      throw error
+    }
+  }
+
+  private async logOperation(
+    workspacePath: string,
+    action: string,
+    run: () => Promise<GitOperationResult>,
+  ): Promise<GitOperationResult> {
+    const started = Date.now()
+    let result: GitOperationResult
+    try {
+      result = await run()
+    } catch (error) {
+      await this.syncEvents.record(workspacePath, {
+        mode: 'git-managed',
+        action,
+        outcome: 'failed',
+        reasonCode: error instanceof GitBackupError ? error.code : 'GIT_COMMAND_FAILED',
+        message: error instanceof Error ? error.message : String(error),
+        durationMs: Date.now() - started,
+      })
+      throw error
+    }
+    await this.syncEvents.record(workspacePath, {
+      mode: 'git-managed',
+      action,
+      outcome: result.success ? 'succeeded' : 'failed',
+      reasonCode: result.success ? undefined : (result.errorCode ?? 'GIT_OPERATION_REJECTED'),
+      message: result.success ? undefined : result.message,
+      durationMs: Date.now() - started,
+      branch: result.snapshot.branch ?? undefined,
+    })
+    return result
+  }
+
+  private async shareWorkspaceSettingsUnlogged(path: string): Promise<GitOperationResult> {
     const snapshot = await this.getSnapshot(path)
     if (snapshot.availability !== 'available' || !snapshot.repositoryRoot)
       return operationFailure(snapshot, snapshot.error || '请先建立 Git 仓库')
@@ -123,7 +290,7 @@ export class GitWorkspaceService {
     }
   }
 
-  async transfer(raw: GitTransferInput): Promise<GitTransferSnapshot> {
+  private async transferUnlogged(raw: GitTransferInput): Promise<GitTransferSnapshot> {
     const input = gitTransferInputSchema.parse(raw)
     let key = 'clone'
     if (input.action !== 'clone') {
@@ -167,10 +334,17 @@ export class GitWorkspaceService {
           }
         diary = settings.diary
       }
+      // Checking a Git repository's remote uses the saved GitHub account for github.com HTTPS.
+      const upstream =
+        !diary && (input.action === 'fetch' || input.action === 'pull')
+          ? await this.upstreamUrl(key)
+          : null
       const authentication = input.token
         ? { username: input.username || 'git', token: input.token }
         : // My Space sync uses the GitHub account saved in Studio settings for github.com HTTPS.
-          (diary && input.url && (await this.resolveAuthentication(input.url))) || undefined
+          (diary && input.url && (await this.resolveAuthentication(input.url))) ||
+          (upstream && (await this.resolveAuthentication(upstream))) ||
+          undefined
       const authSource: TransferAuthSource = input.token
         ? 'one-off'
         : authentication
@@ -220,7 +394,7 @@ export class GitWorkspaceService {
     const synced = hasRepository && (await isProjectSyncRepository(root))
     const run = async (args: string[]) =>
       (await this.transferRunner.run(root, ['-c', 'core.quotepath=false', ...args])).stdout
-    const preview = await previewProjectFiles(root, run, synced)
+    const preview = await previewProjectFiles(root, run, synced, await this.projectOptions(root))
     const company = await this.options.companyPreview?.(root).catch(() => undefined)
     const backupRemoteUrl =
       hasRepository && !synced ? await this.adoptableBackupRemote(root) : undefined
@@ -303,7 +477,13 @@ export class GitWorkspaceService {
       const authentication = await this.resolveAuthentication(url)
       if (!authentication) throw Error('请先在 设置 → API Key 与连接 → GitHub 中保存账号和 Token')
       if (adopting) await markProjectSyncRepository(key)
-      if (requestedUrl && requestedUrl !== saved?.remoteUrl)
+      // Moving an existing project to another repository: the new one must be empty or share
+      // this project's history, and the address is kept only once that round has succeeded, so
+      // a refused repository is never retried by an automatic round.
+      const changing = Boolean(
+        saved?.remoteUrl && parseGitHubHttpsRepository(saved.remoteUrl)?.url !== url,
+      )
+      if (!changing && requestedUrl && requestedUrl !== saved?.remoteUrl)
         await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, {
           ...(saved ?? {}),
           remoteUrl: url,
@@ -312,12 +492,13 @@ export class GitWorkspaceService {
       let result: GitTransferSnapshot
       try {
         result = await transferRepository(
-          { ...input, url },
+          { ...input, url, changeRepository: input.changeRepository || changing },
           {
             runner: this.transferRunner,
             authentication,
             decide: this.options.decide,
             project: (await this.options.projectHooks?.(key)) ?? {},
+            projectOptions: await this.projectOptions(key),
           },
         )
       } catch (error) {
@@ -540,7 +721,7 @@ export class GitWorkspaceService {
     }
   }
 
-  async commit(input: GitCommitInput): Promise<GitOperationResult> {
+  private async commitUnlogged(input: GitCommitInput): Promise<GitOperationResult> {
     let snapshot = await this.getSnapshot(input.workspacePath)
     if (snapshot.availability !== 'available' || !snapshot.repositoryRoot) {
       return operationFailure(snapshot, snapshot.error ?? '当前 Git 仓库不可用')
@@ -720,7 +901,7 @@ export class GitWorkspaceService {
     }
   }
 
-  async push(input: GitPushInput): Promise<GitOperationResult> {
+  private async pushUnlogged(input: GitPushInput): Promise<GitOperationResult> {
     let snapshot = await this.getSnapshot(input.workspacePath)
     if (snapshot.availability !== 'available' || !snapshot.repositoryRoot) {
       return operationFailure(snapshot, snapshot.error ?? '当前 Git 仓库不可用')

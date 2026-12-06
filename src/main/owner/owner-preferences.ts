@@ -5,8 +5,14 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   DEFAULT_WEB_LIMIT,
+  defaultRuntimeFixed,
   defaultRuntimeOrder,
+  ownerRuntimeFixed,
   ownerRuntimeOrder,
+  OWNER_SLOT_NEEDS_STUDIO_TOOLS,
+  ownerSlotKind,
+  type OwnerRuntimeKind,
+  type OwnerSlotId,
   type OwnerPreferenceUpdate,
   type OwnerPreferencesView,
   type OwnerRootPurpose,
@@ -29,9 +35,22 @@ const fileSchema = z.object({
   sources: z.object({ github: z.boolean(), docs: z.boolean(), thirdParty: z.boolean() }),
   reminders: z.object({ topbarCount: z.boolean() }),
   runtimes: ownerRuntimeOrder.optional(),
+  runtimeFixed: ownerRuntimeFixed.optional(),
   webLimit: z.number().int().min(1).max(200).optional(),
 })
 type Prefs = z.infer<typeof fileSchema>
+/**
+ * This computer's slots are written as their runtime kind, the format older Studio versions read
+ * (ADR 0043 §1): going back a version must not make Bot 设置 unreadable.
+ */
+function toFile(p: Prefs) {
+  if (!p.runtimes) return p
+  const kinds = (list: OwnerSlotId[]) => list.map((s) => ownerSlotKind(s) ?? s)
+  return {
+    ...p,
+    runtimes: { coordinate: kinds(p.runtimes.coordinate), research: kinds(p.runtimes.research) },
+  }
+}
 export type OwnerRootRecord = z.infer<typeof rootSchema>
 const defaults = (): Prefs => ({
   version: 1,
@@ -81,7 +100,7 @@ export class OwnerPreferences {
   private async store(p: Prefs) {
     await mkdir(this.registry, { recursive: true, mode: 0o700 })
     const tmp = join(dirname(this.file()), '.owner-prefs-' + randomUUID() + '.tmp')
-    await writeFile(tmp, JSON.stringify(p), { flag: 'wx', mode: 0o600 })
+    await writeFile(tmp, JSON.stringify(toFile(p)), { flag: 'wx', mode: 0o600 })
     try {
       await rename(tmp, this.file())
     } finally {
@@ -134,6 +153,7 @@ export class OwnerPreferences {
       sources: p.sources,
       reminders: p.reminders,
       runtimes: p.runtimes ?? defaultRuntimeOrder(),
+      runtimeFixed: p.runtimeFixed ?? defaultRuntimeFixed(),
       webLimit: p.webLimit ?? DEFAULT_WEB_LIMIT,
     }
   }
@@ -142,9 +162,13 @@ export class OwnerPreferences {
     return this.view(await this.load())
   }
 
-  /** Runtime order for a work type; read fresh for every new session. */
-  async runtimeOrder(type: OwnerWorkType) {
-    return ((await this.load()).runtimes ?? defaultRuntimeOrder())[type]
+  /** Slot order and fixed mode for a work type; read fresh for every new session. */
+  async runtimeOrder(type: OwnerWorkType): Promise<{ slots: OwnerSlotId[]; fixed: boolean }> {
+    const p = await this.load()
+    return {
+      slots: (p.runtimes ?? defaultRuntimeOrder())[type],
+      fixed: (p.runtimeFixed ?? defaultRuntimeFixed())[type],
+    }
   }
 
   /** Where the next affair folder is created. Never falls back silently from a chosen parent. */
@@ -232,7 +256,13 @@ export class OwnerPreferences {
       const p = await this.load()
       if (change.sources) p.sources = change.sources
       if (change.reminders) p.reminders = change.reminders
-      if (change.runtimes) p.runtimes = change.runtimes
+      if (change.runtimes) {
+        // ADR 0043 §4: Bot work needs Studio tools, which only this computer's slots have.
+        for (const slot of [...change.runtimes.coordinate, ...change.runtimes.research])
+          if (!ownerSlotKind(slot)) throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS)
+        p.runtimes = change.runtimes
+      }
+      if (change.runtimeFixed) p.runtimeFixed = change.runtimeFixed
       if (change.webLimit) p.webLimit = change.webLimit
       await this.store(p)
       return this.view(p)
@@ -240,19 +270,50 @@ export class OwnerPreferences {
   }
 }
 
-const runtimeTitle = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  agy: 'Antigravity（agy）',
-} as const
+const runtimeTitle: Record<OwnerRuntimeKind, string> = {
+  'claude-code': 'Claude Code · Studio 内置',
+  codex: 'Codex · 本机',
+  agy: 'Antigravity（agy）· 本机',
+}
+export const ownerSlotTitle = (slot: OwnerSlotId) => {
+  const kind = ownerSlotKind(slot)
+  return kind ? runtimeTitle[kind] : slot
+}
 const workTitle: Record<OwnerWorkType, string> = { coordinate: '统筹', research: '检索取证' }
+/**
+ * Which local runtimes to try, in order, for a new Bot session (ADR 0043). A slot pinned on the
+ * affair, or a fixed work type, is tried alone: when it is not ready the step stops instead of
+ * falling back. Slots Studio cannot run Bot work on are refused, never skipped silently.
+ */
+export function ownerRuntimePlan(
+  type: OwnerWorkType,
+  pref: { slots: readonly OwnerSlotId[]; fixed: boolean },
+  pinned?: OwnerSlotId | null,
+): { order: OwnerRuntimeKind[]; fixed: boolean; pinned: boolean; first: OwnerSlotId } {
+  if (pinned) {
+    const kind = ownerSlotKind(pinned)
+    if (!kind) throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS + '：' + pinned)
+    return { order: [kind], fixed: true, pinned: true, first: pinned }
+  }
+  // A fixed first slot Studio cannot run Bot work on stops here; it is never skipped silently.
+  if (pref.fixed && pref.slots[0] && !ownerSlotKind(pref.slots[0]))
+    throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS + '：' + pref.slots[0])
+  const usable = pref.slots.filter((s) => ownerSlotKind(s))
+  if (!usable.length) throw Error(workTitle[type] + '没有可用的算力位，请在 Bot 设置中重新选择')
+  const order = usable.map((s) => ownerSlotKind(s)!)
+  return pref.fixed
+    ? { order: order.slice(0, 1), fixed: true, pinned: false, first: usable[0] }
+    : { order, fixed: false, pinned: false, first: usable[0] }
+}
 /** Why a new session got this runtime, in the words shown on the roster. */
 export function ownerRuntimeReason(
   type: OwnerWorkType,
-  order: readonly (keyof typeof runtimeTitle)[],
-  chosen: keyof typeof runtimeTitle,
+  plan: { order: readonly OwnerRuntimeKind[]; fixed: boolean; pinned: boolean },
+  chosen: OwnerRuntimeKind,
 ) {
-  const first = order[0]
+  const first = plan.order[0]
+  if (plan.pinned) return '这件交办指定' + workTitle[type] + '使用 ' + runtimeTitle[chosen]
+  if (plan.fixed) return workTitle[type] + '固定使用 ' + runtimeTitle[chosen]
   return chosen === first
     ? workTitle[type] + '首选 ' + runtimeTitle[chosen]
     : workTitle[type] +
@@ -260,4 +321,18 @@ export function ownerRuntimeReason(
         runtimeTitle[first] +
         ' 未就绪，按顺序改用 ' +
         runtimeTitle[chosen]
+}
+/** The error shown when a pinned or fixed slot is not ready; the step stops for the user. */
+export function ownerFixedFailure(
+  type: OwnerWorkType,
+  plan: { pinned: boolean; first: OwnerSlotId },
+  error: string,
+) {
+  return (
+    (plan.pinned ? '这件交办指定' : workTitle[type] + '已固定') +
+    '使用 ' +
+    ownerSlotTitle(plan.first) +
+    '，不回落到其他算力位。它现在不可用：' +
+    error
+  )
 }

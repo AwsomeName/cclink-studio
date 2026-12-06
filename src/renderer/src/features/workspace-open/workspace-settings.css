@@ -75,3 +75,18 @@
   height: 100%;
   overflow: auto;
 }
+.workspace-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.workspace-settings-group h3 {
+  margin: 0;
+}
+.workspace-settings-group .muted {
+  color: var(--text-secondary);
+  font-size: 12px;
+}

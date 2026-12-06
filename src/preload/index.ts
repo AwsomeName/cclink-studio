@@ -242,6 +242,18 @@ const runtimeComponentsApi: RuntimeComponentsApiContract = {
     invokeIpcContract(runtimeComponentsIpc.repairRuntimeResource, componentId),
   uninstallRuntimeResource: (componentId) =>
     invokeIpcContract(runtimeComponentsIpc.uninstallRuntimeResource, componentId),
+  listExternalTools: () => invokeIpcContract(runtimeComponentsIpc.listExternalTools),
+  checkExternalTool: (toolId) => invokeIpcContract(runtimeComponentsIpc.checkExternalTool, toolId),
+  chooseExternalToolPath: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.chooseExternalToolPath, toolId),
+  openExternalToolWebsite: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.openExternalToolWebsite, toolId),
+  installExternalTool: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.installExternalTool, toolId),
+  cancelExternalToolInstall: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.cancelExternalToolInstall, toolId),
+  uninstallExternalTool: (toolId) =>
+    invokeIpcContract(runtimeComponentsIpc.uninstallExternalTool, toolId),
 }
 
 const scheduledTasksApi: ScheduledTasksApiContract = {
@@ -507,6 +519,11 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
     setHome: (id: string, home: import('../shared/owner/affair').WorkspaceHome) =>
       invokeIpcContract(ownerDirectoryIpc.setHome, id, home),
+    setAgentPin: (
+      id: string,
+      type: import('../shared/ipc/owner-preferences').OwnerWorkType,
+      slot: string | null,
+    ) => invokeIpcContract(ownerDirectoryIpc.setAgentPin, id, type, slot),
     locateHomes: () => invokeIpcContract(ownerDirectoryIpc.locateHomes),
     reveal: (id: string) => invokeIpcContract(ownerDirectoryIpc.reveal, id),
     preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
@@ -601,8 +618,10 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerSourceIpc.fileExcerpt, id, grantId, anchor),
   },
   ownerResearch: {
-    selectAgent: (type?: import('../shared/ipc/owner-preferences').OwnerWorkType) =>
-      invokeIpcContract(ownerResearchIpc.selectAgent, type ?? null),
+    selectAgent: (
+      type?: import('../shared/ipc/owner-preferences').OwnerWorkType,
+      pinned?: string | null,
+    ) => invokeIpcContract(ownerResearchIpc.selectAgent, type ?? null, pinned ?? null),
     findPaths: (repo: string, terms: string[], ref: string) =>
       invokeIpcContract(ownerResearchIpc.findPaths, repo, terms, ref),
     readFile: (repo: string, path: string, anchor: string, ref: string) =>

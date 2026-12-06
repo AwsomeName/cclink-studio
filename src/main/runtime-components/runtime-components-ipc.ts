@@ -4,12 +4,15 @@ import {
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
 import type { RuntimeComponentManager } from './runtime-component-manager'
+import type { ExternalToolService } from '../external-tools/external-tool-service'
 
 export interface RuntimeComponentsIpcDependencies {
   beginManagedClaudeMutation?: () => (() => void) | null
   isManagedClaudeSelected?: () => boolean
   /** Runs under the same configuration lock as installation. */
   activateManagedClaude?: (version: string) => Promise<void>
+  /** Detection of third-party programs Studio uses but does not ship. */
+  externalTools?: ExternalToolService
 }
 
 export function registerRuntimeComponentsIpc(
@@ -82,6 +85,43 @@ export function registerRuntimeComponentsIpc(
     runtimeComponentsIpcContracts.uninstallRuntimeResource,
     trustedRendererGuard,
     (_event, componentId) => manager.uninstallRuntimeResource(componentId),
+  )
+  const externalTools = dependencies.externalTools
+  if (!externalTools) return
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.listExternalTools,
+    trustedRendererGuard,
+    () => externalTools.list(),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.checkExternalTool,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.check(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.chooseExternalToolPath,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.choosePath(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.openExternalToolWebsite,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.openWebsite(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.installExternalTool,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.install(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.cancelExternalToolInstall,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.cancelInstall(toolId),
+  )
+  registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.uninstallExternalTool,
+    trustedRendererGuard,
+    (_event, toolId) => externalTools.uninstall(toolId),
   )
 }
 

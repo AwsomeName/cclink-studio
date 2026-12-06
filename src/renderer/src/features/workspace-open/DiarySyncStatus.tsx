@@ -29,10 +29,20 @@ export async function syncDiarySpace(
   if (old.busy || (!manual && (old.snapshot?.conflict || old.authentication))) return
   useSync.setState({ [path]: { ...old, busy: true, error: undefined } })
   try {
-    if (useTabStore.getState().tabs.some((t) => t.dirty))
+    if (useTabStore.getState().tabs.some((t) => t.dirty)) {
+      void window.cclinkStudio.git
+        .recordSyncSkip({
+          workspacePath: path,
+          action: 'diary-sync',
+          trigger: manual ? 'manual' : 'foreground',
+          reasonCode: 'DIRTY_TABS',
+        })
+        .catch(() => {})
       throw Error('有正在编辑的内容，请保存后继续同步。')
+    }
     const result = await window.cclinkStudio.git.transfer({
       action: 'diary-sync',
+      trigger: manual ? 'manual' : undefined,
       workspacePath: path,
       ...options,
       expectedHead: old.snapshot?.head || undefined,

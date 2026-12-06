@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import {
   PROJECT_SYNC_SECTION,
+  type GitSyncTrigger,
   type GitTransferInput,
   type GitTransferSnapshot,
   type ProjectSyncPreview,
@@ -10,6 +11,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+import { loadGitSyncPrefs, useGitRemoteState } from './git-remote-updates'
 
 /** Renderer view of project sync (ADR 0026). The main process owns the state; this mirrors it. */
 export interface ProjectSyncState {
@@ -166,7 +168,7 @@ export async function setupProjectSync(
     }
     patch(path, { busy: false })
   }
-  return runProjectSync(path, true, { url })
+  return runProjectSync(path, true, { url, trigger: 'setup' })
 }
 
 export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncPreview> {
@@ -177,10 +179,23 @@ export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncP
 
 type RoundOptions = Pick<
   GitTransferInput,
-  'url' | 'feedback' | 'resolutions' | 'deletions' | 'adoptBackup'
+  'url' | 'feedback' | 'resolutions' | 'deletions' | 'adoptBackup' | 'trigger' | 'changeRepository'
 >
 
 /** One round. Automatic rounds stay quiet while a decision is waiting for the user. */
+/**
+ * 更换私有仓库地址. A refused new address is the change's own error: the project keeps syncing
+ * with its current repository, so the panel and status bar must not say 同步暂停.
+ */
+export async function changeProjectRepository(path: string, url: string): Promise<string | null> {
+  const before = useStore.getState()[path]?.snapshot?.remoteUrl
+  if (await runProjectSync(path, true, { url, changeRepository: true })) return null
+  const state = useStore.getState()[path]
+  const message = state?.error ?? '更换失败'
+  if (state?.snapshot?.remoteUrl === before) patch(path, { error: undefined, errorCode: undefined })
+  return message
+}
+
 export async function runProjectSync(
   path: string,
   manual = false,
@@ -194,11 +209,21 @@ export async function runProjectSync(
   if (!options.url && !s?.remoteUrl) return false
   patch(path, { busy: true, error: undefined, errorCode: undefined })
   try {
-    if (useTabStore.getState().tabs.some((t) => t.dirty))
+    if (useTabStore.getState().tabs.some((t) => t.dirty)) {
+      void window.cclinkStudio.git
+        .recordSyncSkip({
+          workspacePath: path,
+          action: 'project-sync',
+          trigger: options.trigger ?? (manual ? 'manual' : 'foreground'),
+          reasonCode: 'DIRTY_TABS',
+        })
+        .catch(() => {})
       throw Error('有正在编辑的内容，请保存后继续同步。')
+    }
     const result = await window.cclinkStudio.git.transfer({
       action: 'project-sync',
       workspacePath: path,
+      trigger: manual ? 'manual' : undefined,
       ...options,
       expectedHead: s?.head || undefined,
       expectedTarget: s?.target || undefined,
@@ -241,16 +266,25 @@ export function resumeProjectSyncAfterAccountChange(): void {
       !state.busy &&
       ['AUTHENTICATION_FAILED', 'ACCOUNT_NOT_CONFIGURED'].includes(state.errorCode ?? '')
     )
-      void runProjectSync(path, true)
+      void runProjectSync(path, true, { trigger: 'account-resume' })
 }
 
 /**
- * Same timing as My Space: sync when the project becomes active or the window returns to the
- * foreground, then on every hour while in front. Only the active project syncs.
+ * Default timing (same as My Space): sync when the project becomes active or the window returns to
+ * the foreground, then on every hour while in front. 项目设置 › Git 同步 can make it every 15
+ * minutes, only on entering the project, or manual only. Only the active project syncs.
  */
 export function useProjectSyncSchedule(path: string | null): void {
+  const { prefs, prefsLoaded } = useGitRemoteState(path)
+  const plan = prefs.syncSchedule
+  // Changing 什么时候同步 restarts the timers but is not entering the project again.
+  const enteredPath = useRef<string | null>(null)
   useEffect(() => {
-    if (!path) return
+    if (path) void loadGitSyncPrefs(path)
+    else enteredPath.current = null
+  }, [path])
+  useEffect(() => {
+    if (!path || !prefsLoaded) return
     let timer: number | undefined
     let refreshTimer: number | undefined
     let active = false
@@ -258,27 +292,37 @@ export function useProjectSyncSchedule(path: string | null): void {
     let received = false
     const api = window.cclinkStudio.window
     const cleanup: Array<() => void> = []
-    const round = () => {
-      if (useStore.getState()[path]?.snapshot?.remoteUrl) void runProjectSync(path)
+    const round = (trigger: GitSyncTrigger) => {
+      if (plan === 'manual') return
+      if (useStore.getState()[path]?.snapshot?.remoteUrl)
+        void runProjectSync(path, false, { trigger })
     }
     function schedule() {
+      if (plan !== 'enter-hourly' && plan !== 'enter-15m') return
       const now = new Date()
       const next = new Date(now)
-      next.setHours(now.getHours() + 1, 0, 0, 0)
+      if (plan === 'enter-hourly') next.setHours(now.getHours() + 1, 0, 0, 0)
+      else next.setTime(now.getTime() + 15 * 60_000)
       timer = window.setTimeout(async () => {
         if (disposed || !active) return
         if ((await api.isForeground()) && active && !disposed) {
-          round()
+          round(plan === 'enter-hourly' ? 'hourly' : 'scheduled')
           schedule()
         }
       }, next.getTime() - now.getTime())
     }
+    // The first update after a schedule change is not a return to the foreground either.
+    let restarted = true
     function update(foreground: boolean) {
+      const firstAfterStart = restarted
+      restarted = false
       if (disposed || active === foreground) return
       active = foreground
       window.clearTimeout(timer)
       if (active) {
-        round()
+        if (enteredPath.current !== path) round('workspace-enter')
+        else if (!firstAfterStart && plan === 'enter-hourly') round('foreground')
+        enteredPath.current = path
         schedule()
       }
     }
@@ -319,7 +363,7 @@ export function useProjectSyncSchedule(path: string | null): void {
       void unwatch.then((stop) => stop())
       for (const stop of cleanup) stop()
     }
-  }, [path])
+  }, [path, plan, prefsLoaded])
 }
 
 /**

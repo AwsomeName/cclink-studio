@@ -6,6 +6,25 @@ export const PROJECT_SYNC_MAX_FILE_BYTES = 50 * 1024 * 1024
 /** More incoming deletions than this pause the round until the user decides. */
 export const PROJECT_SYNC_DELETION_LIMIT = 20
 
+/** This computer's choices for one project (项目设置 › Git 同步), always within ADR 0026's limits. */
+export interface ProjectSyncOptions {
+  /** At most PROJECT_SYNC_MAX_FILE_BYTES. */
+  maxFileBytes: number
+  /** At least 1; pausing on many incoming deletions cannot be turned off. */
+  deletionLimit: number
+  /** Extra ignore rules; validated so they can only leave more out. */
+  extraExcludes: string[]
+  /** keep-both: text conflicts are decided like other files, without AI. */
+  textConflict: 'ai' | 'keep-both'
+}
+
+export const DEFAULT_PROJECT_SYNC_OPTIONS: ProjectSyncOptions = {
+  maxFileBytes: PROJECT_SYNC_MAX_FILE_BYTES,
+  deletionLimit: PROJECT_SYNC_DELETION_LIMIT,
+  extraExcludes: [],
+  textConflict: 'ai',
+}
+
 export type ProjectSyncSkipReason = 'large' | 'sensitive' | 'nested-repository'
 
 export interface ProjectSyncSkippedFile {
@@ -48,6 +67,12 @@ export interface ProjectSyncPreview {
   backupRemoteUrl?: string
   /** Truncated after this many files; counts are a lower bound. */
   truncated: boolean
+  /** The single-file limit this preview used. */
+  maxFileBytes?: number
+  /** Extra rules from 项目设置 › Git 同步 that this preview applied. */
+  extraExcludes?: string[]
+  /** Untracked paths left out only because of those extra rules. */
+  excluded?: string[]
 }
 
 export type ProjectSyncFileResolution = 'local' | 'remote' | 'both'

@@ -1,8 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
-import { constants } from 'node:fs'
-import { access, copyFile, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { copyFile, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -15,6 +14,7 @@ import {
 } from '../../../shared/cad/product-shape'
 import type { AuthorizedFileSnapshot, FileService } from '../../fs/file-service'
 import type { CadBackendStatus } from '../../../shared/ipc/cad'
+import { findBlenderExecutable } from '../blender-locator'
 import blenderDriver from './blender.py?raw'
 import freecadDriver from './freecad.py?raw'
 
@@ -46,20 +46,8 @@ export const shapeTools = (Object.keys(schemas) as ShapeCommand[]).map((name) =>
   }
 })
 async function blenderExecutable(): Promise<string> {
-  for (const candidate of [
-    '/Applications/Blender.app/Contents/MacOS/Blender',
-    join(homedir(), 'Applications/Blender.app/Contents/MacOS/Blender'),
-    '/opt/homebrew/bin/blender',
-    '/usr/local/bin/blender',
-    '/usr/bin/blender',
-  ]) {
-    try {
-      await access(candidate, constants.X_OK)
-      return candidate
-    } catch {
-      /* next installation */
-    }
-  }
+  const found = await findBlenderExecutable()
+  if (found) return found
   throw new Error(
     '未找到 Blender。请把 Blender.app 放在「应用程序」或用户 Applications 目录，然后重试。',
   )

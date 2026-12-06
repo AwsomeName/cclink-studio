@@ -1,6 +1,7 @@
 import type { DiagnosticLogSnapshot } from '@shared/diagnostics'
 import { sanitizeDiagnosticText } from '@shared/diagnostics'
 import { APP_VERSION } from '../../app-metadata'
+import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
 import {
   formatContextActionDiagnosticsMarkdown,
@@ -28,42 +29,49 @@ const MAX_LOG_ENTRIES = 100
 export async function collectUnifiedDiagnosticReport(
   input: UnifiedDiagnosticReportInput,
 ): Promise<string> {
-  const [workspaceSection, credentialSection, scheduledTaskSection, mainLogSection, codexSection] =
-    await Promise.all([
-      collectSection('工作台状态', async () => {
-        const diagnostics = await window.cclinkStudio.workspaceState.diagnostics()
-        return formatWorkspaceDiagnosticsMarkdown(diagnostics)
-      }),
-      collectSection('本地凭证', async () => {
-        const status = await window.cclinkStudio.credentials.getStatus()
-        return [
-          `- 状态：${status.status}`,
-          `- 文件：${status.filePath}`,
-          `- 已配置：${status.configuredCount}`,
-          `- 旧版加密文件：${status.legacyEncryptedFiles.length}`,
-          ...(status.message ? [`- 提示：${status.message}`] : []),
-        ].join('\n')
-      }),
-      collectSection('定时任务', async () => {
-        const status = await window.cclinkStudio.scheduledTasks.getRuntimeStatus()
-        return [
-          `- Scheduler：${status.state}`,
-          `- 启动时间：${status.startedAt ?? '未启动'}`,
-          `- 最近 timer：${status.timerDueAt ?? '无'}`,
-          `- 排队数量：${status.queuedCount}`,
-          `- 当前运行：${status.runningRunId ?? '无'}`,
-          `- 已启用任务：${status.enabledCount}`,
-          `- 系统调度配置：${status.systemScheduler}`,
-          ...(status.lastError
-            ? [`- 最近失败：${status.lastError.code} · ${status.lastError.message}`]
-            : []),
-        ].join('\n')
-      }),
-      collectSection('主进程近期框架日志', async () =>
-        formatLogSnapshot(await window.cclinkStudio.diagnostics.getMainLogSnapshot()),
-      ),
-      collectSection('本机 Codex 启动诊断', collectCodexDiagnostic),
-    ])
+  const [
+    workspaceSection,
+    credentialSection,
+    scheduledTaskSection,
+    mainLogSection,
+    codexSection,
+    gitSyncSection,
+  ] = await Promise.all([
+    collectSection('工作台状态', async () => {
+      const diagnostics = await window.cclinkStudio.workspaceState.diagnostics()
+      return formatWorkspaceDiagnosticsMarkdown(diagnostics)
+    }),
+    collectSection('本地凭证', async () => {
+      const status = await window.cclinkStudio.credentials.getStatus()
+      return [
+        `- 状态：${status.status}`,
+        `- 文件：${status.filePath}`,
+        `- 已配置：${status.configuredCount}`,
+        `- 旧版加密文件：${status.legacyEncryptedFiles.length}`,
+        ...(status.message ? [`- 提示：${status.message}`] : []),
+      ].join('\n')
+    }),
+    collectSection('定时任务', async () => {
+      const status = await window.cclinkStudio.scheduledTasks.getRuntimeStatus()
+      return [
+        `- Scheduler：${status.state}`,
+        `- 启动时间：${status.startedAt ?? '未启动'}`,
+        `- 最近 timer：${status.timerDueAt ?? '无'}`,
+        `- 排队数量：${status.queuedCount}`,
+        `- 当前运行：${status.runningRunId ?? '无'}`,
+        `- 已启用任务：${status.enabledCount}`,
+        `- 系统调度配置：${status.systemScheduler}`,
+        ...(status.lastError
+          ? [`- 最近失败：${status.lastError.code} · ${status.lastError.message}`]
+          : []),
+      ].join('\n')
+    }),
+    collectSection('主进程近期框架日志', async () =>
+      formatLogSnapshot(await window.cclinkStudio.diagnostics.getMainLogSnapshot()),
+    ),
+    collectSection('本机 Codex 启动诊断', collectCodexDiagnostic),
+    collectSection(GIT_SYNC_DIAGNOSTIC_TITLE, () => collectGitSyncDiagnostic()),
+  ])
 
   const contextActionSection = collectSyncSection('上下文操作', () =>
     formatContextActionDiagnosticsMarkdown(useContextActionDiagnosticsStore.getState().events),
@@ -91,6 +99,7 @@ export async function collectUnifiedDiagnosticReport(
     credentialSection,
     codexSection,
     scheduledTaskSection,
+    gitSyncSection,
     markdownSection,
     contextActionSection,
     rendererLogSection,

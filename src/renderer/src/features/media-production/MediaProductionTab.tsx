@@ -21,6 +21,7 @@ import type {
 import { useCommandStore } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
+import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { registerMediaProjectDraft } from './media-project-draft-registry'
 import {
   MEDIA_WORKFLOW_STAGES,
@@ -145,10 +146,7 @@ function LegacyMediaProductionTab({ tab }: { tab: Tab }): React.ReactElement {
     }
   }, [])
 
-  useEffect(() => {
-    void window.cclinkStudio.mediaVideo.getProviders().then((result) => {
-      if (result.success) setVideoProviders(result.providers)
-    })
+  const refreshRenderRuntime = useCallback(() => {
     void window.cclinkStudio.mediaRender
       .getRuntimeStatus()
       .then((result) => {
@@ -170,6 +168,13 @@ function LegacyMediaProductionTab({ tab }: { tab: Tab }): React.ReactElement {
         }),
       )
   }, [])
+
+  useEffect(() => {
+    void window.cclinkStudio.mediaVideo.getProviders().then((result) => {
+      if (result.success) setVideoProviders(result.providers)
+    })
+    refreshRenderRuntime()
+  }, [refreshRenderRuntime])
 
   useEffect(() => {
     if (!workspacePath || !projectId) return
@@ -878,13 +883,12 @@ function LegacyMediaProductionTab({ tab }: { tab: Tab }): React.ReactElement {
                     调整声音
                   </button>
                 </p>
-                <p>
-                  {renderRuntime === null
-                    ? '正在检查本地导出环境…'
-                    : renderRuntime.available
-                      ? '本地导出环境可用'
-                      : renderRuntime.reason}
-                </p>
+                {renderRuntime && !renderRuntime.available ? (
+                  // Missing FFmpeg: the same card as 设置 > 组件管理; once found, export is enabled.
+                  <ExternalToolCard toolId="ffmpeg" onReady={refreshRenderRuntime} />
+                ) : (
+                  <p>{renderRuntime === null ? '正在检查本地导出环境…' : '本地导出环境可用'}</p>
+                )}
                 {visualCounts.videos === 0 && visualCounts.images > 0 && (
                   <p>
                     目前全部画面来自图片，成片将使用图片缩放动效。可返回分镜导入录屏或生成动态镜头。

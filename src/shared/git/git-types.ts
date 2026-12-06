@@ -98,4 +98,13 @@ export interface GitApiContract {
   push(input: GitPushInput): Promise<GitOperationResult>
   /** Project sync: what the first / next round would upload (ADR 0026). */
   previewProjectSync(workspacePath: string): Promise<import('./project-sync').ProjectSyncPreview>
+  /** Recent sync records: a project's last 10 on this computer, or all recent when null. */
+  listSyncEvents(workspacePath: string | null): Promise<import('./git-sync-events').GitSyncEvent[]>
+  recordSyncSkip(input: import('./git-sync-events').GitSyncSkipInput): Promise<void>
+  /** This computer's Git sync preferences for one project (never synced). */
+  getSyncPrefs(workspacePath: string): Promise<import('./git-sync-prefs').GitSyncPrefs>
+  setSyncPrefs(
+    workspacePath: string,
+    prefs: import('./git-sync-prefs').GitSyncPrefs,
+  ): Promise<import('./git-sync-prefs').GitSyncPrefs>
 }

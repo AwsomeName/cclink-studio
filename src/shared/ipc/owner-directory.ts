@@ -7,6 +7,12 @@ import {
   type WorkspaceHome,
 } from '../owner/affair'
 import { defineIpcInvoke, defineNoArgsIpc } from './contract'
+import {
+  ownerSlot,
+  ownerWorkTypes,
+  type OwnerSlotId,
+  type OwnerWorkType,
+} from './owner-preferences'
 const id = z.string().uuid()
 export const ownerDirectoryIpc = {
   list: defineNoArgsIpc<{ items: Affair[]; errors: string[] }>('owner-directory:list'),
@@ -41,6 +47,11 @@ export const ownerDirectoryIpc = {
    */
   setHome: defineIpcInvoke<[string, WorkspaceHome], Affair>('owner-directory:set-home', (args) =>
     z.tuple([id, workspaceHome]).parse(args),
+  ),
+  /** Pins (slot) or clears (null) the slot one work type of the affair uses (ADR 0043 §3). */
+  setAgentPin: defineIpcInvoke<[string, OwnerWorkType, OwnerSlotId | null], Affair>(
+    'owner-directory:set-agent-pin',
+    (args) => z.tuple([id, z.enum(ownerWorkTypes), ownerSlot.nullable()]).parse(args),
   ),
   /** Where each affair's home is now, checked on disk by the main process. Keyed by affair id. */
   locateHomes: defineNoArgsIpc<Record<string, HomeLocation>>('owner-directory:locate-homes'),

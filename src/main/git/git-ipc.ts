@@ -75,6 +75,38 @@ export function registerGitIpc(
       return service.previewProjectSync(path)
     },
   )
+  registerTrustedIpcContract(
+    gitIpcContracts.listSyncEvents,
+    trustedRendererGuard,
+    (event, path) => {
+      if (path && fileService && !fileService.canActivateWorkspace(event.sender.id, path))
+        throw Error('请先打开项目')
+      return service.listSyncEvents(path)
+    },
+  )
+  registerTrustedIpcContract(
+    gitIpcContracts.recordSyncSkip,
+    trustedRendererGuard,
+    (event, input) => {
+      if (fileService && !fileService.canActivateWorkspace(event.sender.id, input.workspacePath))
+        throw Error('请先打开项目')
+      return service.recordSyncSkip(input)
+    },
+  )
+  registerTrustedIpcContract(gitIpcContracts.getSyncPrefs, trustedRendererGuard, (event, path) => {
+    if (fileService && !fileService.canActivateWorkspace(event.sender.id, path))
+      throw Error('请先打开项目')
+    return service.getSyncPrefs(path)
+  })
+  registerTrustedIpcContract(
+    gitIpcContracts.setSyncPrefs,
+    trustedRendererGuard,
+    (event, path, prefs) => {
+      if (fileService && !fileService.canActivateWorkspace(event.sender.id, path))
+        throw Error('请先打开项目')
+      return service.setSyncPrefs(path, prefs)
+    },
+  )
   registerTrustedIpcContract(gitIpcContracts.getDiff, trustedRendererGuard, (_event, input) =>
     service.getDiff(input),
   )

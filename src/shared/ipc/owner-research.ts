@@ -1,5 +1,10 @@
 import { defineIpcInvoke } from './contract'
-import { ownerWorkTypes, type OwnerWorkType } from './owner-preferences'
+import {
+  ownerSlot,
+  ownerWorkTypes,
+  type OwnerSlotId,
+  type OwnerWorkType,
+} from './owner-preferences'
 
 // Only public repository coordinates cross this boundary. The main process owns all URLs.
 export const publicRepoPattern = /^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d][a-z\d._-]{0,99}$/i
@@ -34,14 +39,17 @@ export const ownerResearchIpc = {
    * Startup readiness probe for a new Owner session (ADR 0023, ordered by the work type's
    * runtime preference in Owner settings); sends no task content.
    */
-  selectAgent: defineIpcInvoke<[OwnerWorkType | null], OwnerAgentChoice>(
+  selectAgent: defineIpcInvoke<[OwnerWorkType | null, OwnerSlotId | null], OwnerAgentChoice>(
     'owner-research:select-agent',
     (args) => {
       // null keeps the default Codex-first order for callers outside Owner affairs.
       const type = args[0] ?? null
-      if (args.length > 1 || (type !== null && !ownerWorkTypes.includes(type as OwnerWorkType)))
+      if (args.length > 2 || (type !== null && !ownerWorkTypes.includes(type as OwnerWorkType)))
         throw Error('无效的工作类型')
-      return [type as OwnerWorkType | null]
+      // The slot this affair pinned for the work type (ADR 0043 §3); checked again in main.
+      const pinned = args[1] == null ? null : ownerSlot.parse(args[1])
+      if (pinned && type === null) throw Error('指定算力位时必须给出工作类型')
+      return [type as OwnerWorkType | null, pinned]
     },
   ),
   readReadme: defineIpcInvoke<[string], ReadmeResult>(

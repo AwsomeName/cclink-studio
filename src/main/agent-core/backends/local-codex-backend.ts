@@ -106,6 +106,7 @@ export class LocalCodexBackend implements IAgentBackend {
   private usage: ModelUsageObserver | undefined
   private model: string | null = null
   private lastContextUsage: AgentContextUsageSnapshot | null = null
+  private operation: 'message' | 'compact' = 'message'
 
   constructor(
     private readonly toolHost: McpToolHost,
@@ -141,7 +142,25 @@ export class LocalCodexBackend implements IAgentBackend {
   }
 
   async sendMessage(message: string, options: AgentSendOptions = {}): Promise<void> {
+    await this.run(message, options, 'message')
+  }
+
+  /** Manual compaction: resume the same thread, then `thread/compact/start` runs as a turn. */
+  async compact(instructions?: string, options: AgentSendOptions = {}): Promise<void> {
+    if (!this.sessionId) throw new Error('当前会话还没有可压缩的 Codex 会话')
+    // Codex compaction takes no focus hint; the request is still recorded as the run goal.
+    const focus = instructions?.trim()
+    await this.run(focus ? `/compact ${focus}` : '/compact', options, 'compact')
+  }
+
+  private async run(
+    message: string,
+    options: AgentSendOptions,
+    operation: 'message' | 'compact',
+  ): Promise<void> {
     if (this.active || this.destroyed) throw new Error('Codex 当前不可开始新运行')
+    this.operation = operation
+    const preCompactUsage = operation === 'compact' ? this.lastContextUsage : null
     this.active = true
     let resolveRun!: () => void
     this.runDone = new Promise((resolve) => {
@@ -340,12 +359,27 @@ export class LocalCodexBackend implements IAgentBackend {
       } catch {
         console.warn('[ModelUsage] observer unavailable; Agent continues')
       }
-      this.handler?.('system', { type: 'system', subtype: 'init', session_id: this.sessionId })
-      this.emit({
-        type: 'session',
-        sessionId: this.sessionId,
-        state: resumed ? 'resumed' : 'created',
+      const compacting = operation === 'compact'
+      this.handler?.('system', {
+        type: 'system',
+        subtype: 'init',
+        session_id: this.sessionId,
+        ...(compacting ? { operation } : {}),
       })
+      if (compacting)
+        this.handler?.('system', {
+          type: 'system',
+          subtype: 'status',
+          status: 'compacting',
+          session_id: this.sessionId,
+          operation,
+        })
+      else
+        this.emit({
+          type: 'session',
+          sessionId: this.sessionId,
+          state: resumed ? 'resumed' : 'created',
+        })
       const completed = new Promise<void>((resolve, reject) => {
         this.finish = (error) => {
           this.finish = null
@@ -355,11 +389,18 @@ export class LocalCodexBackend implements IAgentBackend {
       })
       // Attach a handler before a transport failure can reject the completion promise.
       void completed.catch(() => undefined)
-      const input: Record<string, unknown>[] = [{ type: 'text', text: message, text_elements: [] }]
-      for (const image of options.images ?? [])
-        input.push({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })
-      const turn = await server.request('turn/start', { threadId: this.sessionId, input })
-      this.turnId = text(record(turn.turn).id)
+      if (compacting) {
+        // Returns {} at once; the compaction turn reports through turn/started and turn/completed.
+        await server.request('thread/compact/start', { threadId: this.sessionId })
+      } else {
+        const input: Record<string, unknown>[] = [
+          { type: 'text', text: message, text_elements: [] },
+        ]
+        for (const image of options.images ?? [])
+          input.push({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })
+        const turn = await server.request('turn/start', { threadId: this.sessionId, input })
+        this.turnId = text(record(turn.turn).id)
+      }
       if (this.cancelled) return
       await completed
       if (!this.cancelled) {
@@ -390,7 +431,28 @@ export class LocalCodexBackend implements IAgentBackend {
       this.runDone = null
       resolveRun()
     }
-    if (succeeded && !this.cancelled)
+    if (succeeded && !this.cancelled && operation === 'compact') {
+      const preTokens = preCompactUsage?.totalTokens
+      this.handler?.('system', {
+        type: 'system',
+        subtype: 'compact_boundary',
+        session_id: this.sessionId,
+        operation,
+        ...(preTokens !== undefined
+          ? {
+              compact_metadata: { trigger: 'manual', pre_tokens: preTokens },
+            }
+          : {}),
+      })
+      this.handler?.('complete', {
+        type: 'result',
+        subtype: 'success',
+        operation,
+        result: '',
+        session_id: this.sessionId,
+        is_error: false,
+      })
+    } else if (succeeded && !this.cancelled)
       this.handler?.('complete', {
         protocol: 'studio-agent-event-v1',
         event: { type: 'complete', sessionId: this.sessionId, text: this.currentText },
@@ -458,7 +520,10 @@ export class LocalCodexBackend implements IAgentBackend {
         } catch {
           console.warn('[ModelUsage] event recording failed; Agent continues')
         }
-        const snapshot = codexContextUsageSnapshot(usage, this.model)
+        // A compaction turn reports the summary request's own usage, not the compacted window;
+        // showing it would make the window look larger after compacting. The next turn reports it.
+        const snapshot =
+          this.operation === 'compact' ? null : codexContextUsageSnapshot(usage, this.model)
         if (snapshot) {
           this.lastContextUsage = snapshot
           this.handler?.('system', {

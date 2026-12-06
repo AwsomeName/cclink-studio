@@ -30,6 +30,8 @@ interface MediaRenderDependencies {
   now: () => number
   run: (executable: string, args: string[]) => Promise<CommandResult>
   configuredExecutable?: string
+  /** Where Studio's one-click install puts FFmpeg; tried right after an explicitly configured one. */
+  studioExecutable?: string
 }
 
 const DEFAULT_DEPENDENCIES: MediaRenderDependencies = {
@@ -45,6 +47,12 @@ const DEFAULT_DEPENDENCIES: MediaRenderDependencies = {
       })
     }),
   configuredExecutable: process.env.CCLINK_FFMPEG_PATH,
+}
+
+export function mediaRenderDependencies(
+  overrides: Partial<MediaRenderDependencies>,
+): MediaRenderDependencies {
+  return { ...DEFAULT_DEPENDENCIES, ...overrides }
 }
 
 interface ResolvedRuntime {
@@ -298,7 +306,13 @@ export class MediaRenderService {
 
   private async resolveRuntime(): Promise<ResolvedRuntime> {
     this.runtimePromise ??= this.detectRuntime()
-    const runtime = await this.runtimePromise
+    let runtime = await this.runtimePromise
+    // A remembered FFmpeg that has since been removed (e.g. Studio's copy uninstalled) is
+    // detected again; `ffmpeg` found through PATH has no path to check and stays remembered.
+    if (runtime.executable?.includes('/') && !(await isExecutable(runtime.executable))) {
+      this.runtimePromise = this.detectRuntime()
+      runtime = await this.runtimePromise
+    }
     // Only a found FFmpeg is kept: installing it later works without restarting Studio.
     if (!runtime.executable) this.runtimePromise = null
     return runtime
@@ -308,6 +322,9 @@ export class MediaRenderService {
     const configured = this.dependencies.configuredExecutable?.trim()
     const candidates = [
       ...(configured ? [{ executable: configured, source: 'configured-path' as const }] : []),
+      ...(this.dependencies.studioExecutable
+        ? [{ executable: this.dependencies.studioExecutable, source: 'configured-path' as const }]
+        : []),
       { executable: 'ffmpeg', source: 'system-path' as const },
       { executable: '/opt/homebrew/bin/ffmpeg', source: 'system-path' as const },
       { executable: '/usr/local/bin/ffmpeg', source: 'system-path' as const },
@@ -674,4 +691,13 @@ function failure(
   recovery?: string,
 ): MediaRenderTaskResult {
   return { success: false, error: { code, message, ...(recovery ? { recovery } : {}) } }
+}
+
+async function isExecutable(path: string): Promise<boolean> {
+  try {
+    await access(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
 }

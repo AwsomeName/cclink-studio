@@ -1,5 +1,5 @@
 /**
- * Host-neutral model for the compute-slot board (设置 → AI 与服务 → 算力位).
+ * Host-neutral model for the compute-slot board (设置 → AI 与服务 → 运行时额度; each entry is a 算力位).
  *
  * Machine → runtime → account → quota window. Every source (local, CCLink, CodexHost, SSH) maps
  * its own protocol into these types inside its adapter; nothing here may name a host protocol.

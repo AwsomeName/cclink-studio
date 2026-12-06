@@ -12,7 +12,6 @@ import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
 import type { ActivityPanel } from '../../types'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
 import { useFixedSpacesStore } from './fixed-spaces-store'
-import type { GitRepositorySnapshot } from '@shared/git'
 import { useEffect, useState } from 'react'
 import {
   workspaceTypeLabels,
@@ -132,21 +131,6 @@ function SidebarPreferences(): React.ReactElement {
 export function WorkspaceSettingsForm(): React.ReactElement {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const snapshot = useWorkspaceStore((s) => s.settingsSnapshot)
-  const [git, setGit] = useState<GitRepositorySnapshot | null>(null)
-  useEffect(() => {
-    let alive = true
-    setGit(null)
-    if (ref.kind === 'local')
-      void window.cclinkStudio.git
-        .getSnapshot(ref.path)
-        .then((value) => {
-          if (alive) setGit(value)
-        })
-        .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [ref, snapshot?.revision])
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   const syncPath = useProjectSyncPath()
   const [draft, setDraft] = useState<WorkspaceSettings | null>(null)
@@ -204,199 +188,191 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   return (
     <section className="workspace-settings-form" aria-label="当前项目设置">
       <h2>项目设置 · {isPersonal ? '我的空间' : snapshot.settings.name}</h2>
-      {isPersonal ? (
-        // My Space: fixed name, type and folder (mockup 23); history is only copied in.
-        <dl className="diary-facts">
-          <dt>名称</dt>
-          <dd>
-            我的空间 <span className="diary-tag">固定</span>
-          </dd>
-          <dt>目录</dt>
-          <dd>
-            {ref.path}{' '}
-            <button
-              onClick={() =>
-                void window.cclinkStudio.fs
-                  .revealPath({ workspacePath: ref.path, targetPath: ref.path })
-                  .catch((e) => setError(String(e)))
-              }
-            >
-              在访达中显示
-            </button>
-          </dd>
-          <dt>日记目录</dt>
-          <dd>{directory}</dd>
-        </dl>
-      ) : (
-        <>
-          <p className="workspace-home-path">{ref.path}</p>
-          <label>
-            显示名称
-            <input
-              aria-label="项目显示名称"
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            />
-          </label>
-          <TypeSelector value={draft.type} onChange={(type) => setDraft({ ...draft, type })} />
-        </>
-      )}
-      {draft.type !== snapshot.settings.type && (
-        <p role="status">
-          保存后首页与侧栏变为{workspaceTypeLabels[draft.type]}
-          类型。原文件、会话和任务继续保留，不自动运行任务。
+      <section className="workspace-settings-group" aria-label="项目基本信息">
+        <h3>项目基本信息</h3>
+        <p className="muted">
+          保存在 .cclink-studio/workspace-settings.json，点“保存项目设置”后生效；不包含下面的 Git
+          同步和本机侧栏。
         </p>
-      )}
-      {draft.type === 'diary' && (
-        <>
-          {!isPersonal && (
+        {isPersonal ? (
+          // My Space: fixed name, type and folder (mockup 23); history is only copied in.
+          <dl className="diary-facts">
+            <dt>名称</dt>
+            <dd>
+              我的空间 <span className="diary-tag">固定</span>
+            </dd>
+            <dt>目录</dt>
+            <dd>
+              {ref.path}{' '}
+              <button
+                onClick={() =>
+                  void window.cclinkStudio.fs
+                    .revealPath({ workspacePath: ref.path, targetPath: ref.path })
+                    .catch((e) => setError(String(e)))
+                }
+              >
+                在访达中显示
+              </button>
+            </dd>
+            <dt>日记目录</dt>
+            <dd>{directory}</dd>
+          </dl>
+        ) : (
+          <>
+            <p className="workspace-home-path">{ref.path}</p>
             <label>
+              显示名称
               <input
-                type="checkbox"
-                checked={useDiary}
-                onChange={(e) => setUseDiary(e.target.checked)}
-              />
-              项目内日记目录（随项目配置保存）
-            </label>
-          )}
-          {useDiary && !isPersonal && (
-            <label>
-              相对目录
-              <input
-                aria-label="项目内日记目录"
-                value={directory}
-                onChange={(e) => setDirectory(e.target.value)}
-              />
-              <small>只记录位置，不创建或移动目录。</small>
-            </label>
-          )}
-          {useDiary && !isPersonal && (
-            <label>
-              计划目录
-              <input value={planDirectory} onChange={(e) => setPlanDirectory(e.target.value)} />
-            </label>
-          )}
-          {useDiary && (
-            <label>
-              日记时区
-              <input
-                aria-label="项目日记时区"
-                value={timezone}
-                onChange={(event) => setTimezone(event.target.value)}
+                aria-label="项目显示名称"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
             </label>
-          )}
-        </>
-      )}
-      {isPersonal && (
-        <div className="workspace-diary-extras">
-          <button
-            onClick={() => {
-              useDiaryNavigation.getState().setPage('导入历史')
-              showWorkspaceHome(ref)
-            }}
-          >
-            从历史导入…
-          </button>
-          <button
-            onClick={() => {
-              useDiaryNavigation.getState().setPage('Git')
-              showWorkspaceHome(ref)
-            }}
-          >
-            同步设置 ›
-          </button>
-        </div>
-      )}
-      {draft.type === 'diary' && (
-        <div className="workspace-diary-extras">
-          <button
-            onClick={() => {
-              const dir = draft.diary?.directory ?? defaultDiaryDirectory
-              const target = `${ref.path}/${dir}/模板/日记模板.md`
-              void window.cclinkStudio.fs
-                .readDir(`${ref.path}/${dir}/模板`)
-                .catch(async () => {
-                  await window.cclinkStudio.fs.mkdir(`${ref.path}/${dir}/模板`)
-                  return []
-                })
-                .then(async (entries) => {
-                  if (!entries.some((entry) => entry.name === '日记模板.md'))
-                    await window.cclinkStudio.fs.writeFile(
-                      target,
-                      '# YYYY-MM-DD 周X\n\n## 昨日总结\n\n## 今日待做\n\n## 强调事项\n\n## 今日打卡\n\n| 时间 | 事项 | 详细记录 |\n| --- | --- | --- |\n',
-                    )
-                  useTabStore.getState().openTab({
-                    type: 'editor',
-                    title: '日记模板.md',
-                    filePath: target,
-                    workspaceRef: ref,
-                    icon: '📄',
+            <TypeSelector value={draft.type} onChange={(type) => setDraft({ ...draft, type })} />
+          </>
+        )}
+        {draft.type !== snapshot.settings.type && (
+          <p role="status">
+            保存后首页与侧栏变为{workspaceTypeLabels[draft.type]}
+            类型。原文件、会话和任务继续保留，不自动运行任务。
+          </p>
+        )}
+        {draft.type === 'diary' && (
+          <>
+            {!isPersonal && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={useDiary}
+                  onChange={(e) => setUseDiary(e.target.checked)}
+                />
+                项目内日记目录（随项目配置保存）
+              </label>
+            )}
+            {useDiary && !isPersonal && (
+              <label>
+                相对目录
+                <input
+                  aria-label="项目内日记目录"
+                  value={directory}
+                  onChange={(e) => setDirectory(e.target.value)}
+                />
+                <small>只记录位置，不创建或移动目录。</small>
+              </label>
+            )}
+            {useDiary && !isPersonal && (
+              <label>
+                计划目录
+                <input value={planDirectory} onChange={(e) => setPlanDirectory(e.target.value)} />
+              </label>
+            )}
+            {useDiary && (
+              <label>
+                日记时区
+                <input
+                  aria-label="项目日记时区"
+                  value={timezone}
+                  onChange={(event) => setTimezone(event.target.value)}
+                />
+              </label>
+            )}
+          </>
+        )}
+        {isPersonal && (
+          <div className="workspace-diary-extras">
+            <button
+              onClick={() => {
+                useDiaryNavigation.getState().setPage('导入历史')
+                showWorkspaceHome(ref)
+              }}
+            >
+              从历史导入…
+            </button>
+            <button
+              onClick={() => {
+                useDiaryNavigation.getState().setPage('Git')
+                showWorkspaceHome(ref)
+              }}
+            >
+              同步设置 ›
+            </button>
+          </div>
+        )}
+        {draft.type === 'diary' && (
+          <div className="workspace-diary-extras">
+            <button
+              onClick={() => {
+                const dir = draft.diary?.directory ?? defaultDiaryDirectory
+                const target = `${ref.path}/${dir}/模板/日记模板.md`
+                void window.cclinkStudio.fs
+                  .readDir(`${ref.path}/${dir}/模板`)
+                  .catch(async () => {
+                    await window.cclinkStudio.fs.mkdir(`${ref.path}/${dir}/模板`)
+                    return []
                   })
+                  .then(async (entries) => {
+                    if (!entries.some((entry) => entry.name === '日记模板.md'))
+                      await window.cclinkStudio.fs.writeFile(
+                        target,
+                        '# YYYY-MM-DD 周X\n\n## 昨日总结\n\n## 今日待做\n\n## 强调事项\n\n## 今日打卡\n\n| 时间 | 事项 | 详细记录 |\n| --- | --- | --- |\n',
+                      )
+                    useTabStore.getState().openTab({
+                      type: 'editor',
+                      title: '日记模板.md',
+                      filePath: target,
+                      workspaceRef: ref,
+                      icon: '📄',
+                    })
+                  })
+                  .catch((e) => setError(String(e)))
+              }}
+            >
+              编辑日记模板
+            </button>
+          </div>
+        )}
+        <p>
+          配置位置：.cclink-studio/workspace-settings.json{' '}
+          <button
+            onClick={() => {
+              void window.cclinkStudio.fs
+                .revealPath({
+                  workspacePath: ref.path,
+                  targetPath: ref.path + '/.cclink-studio/workspace-settings.json',
                 })
                 .catch((e) => setError(String(e)))
             }}
           >
-            编辑日记模板
+            在文件夹中显示
+          </button>
+        </p>
+        {snapshot.error && <p role="alert">{snapshot.error}</p>}
+        {error && <p role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        <div className="workspace-form-actions">
+          <button
+            disabled={busy || !['saved', 'missing'].includes(snapshot.status)}
+            onClick={() => void save()}
+          >
+            保存项目设置
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => void useWorkspaceStore.getState().refreshSettings()}
+          >
+            重新加载
           </button>
         </div>
+      </section>
+      {syncPath === ref.path && (
+        <section className="workspace-settings-group" aria-label="Git 同步设置">
+          <ProjectSyncSettings path={ref.path} />
+        </section>
       )}
-      {syncPath === ref.path && <ProjectSyncSettings path={ref.path} />}
-      <div className="workspace-form-actions"></div>
-      <p>配置位置：.cclink-studio/workspace-settings.json</p>
-      <button
-        onClick={() => {
-          void window.cclinkStudio.fs
-            .revealPath({
-              workspacePath: ref.path,
-              targetPath: ref.path + '/.cclink-studio/workspace-settings.json',
-            })
-            .catch((e) => setError(String(e)))
-        }}
-      >
-        在文件夹中显示项目配置
-      </button>
-      <p>
-        项目设置：{git?.workspaceSettingsTracked ? '已纳入 Git' : '仅在本机'}
-        {git?.changes.some((item) => item.path === '.cclink-studio/workspace-settings.json')
-          ? ' · 配置有未提交变更'
-          : ''}
-        {git?.ahead ? ` · ${git.ahead} 个提交未推送` : ''}
-      </p>
-      <button
-        disabled={busy || git?.availability !== 'available' || snapshot.status !== 'saved'}
-        onClick={() => {
-          setBusy(true)
-          setError('')
-          void window.cclinkStudio.git
-            .shareWorkspaceSettings(ref.path)
-            .then((result) => {
-              if (!result.success) throw Error(result.message)
-              setGit(result.snapshot)
-              setNotice(result.message)
-            })
-            .catch((e) => setError(String(e)))
-            .finally(() => setBusy(false))
-        }}
-      >
-        将项目配置纳入 Git（仅暂存）
-      </button>
-      {snapshot.error && <p role="alert">{snapshot.error}</p>}
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      <div className="workspace-form-actions">
-        <button
-          disabled={busy || !['saved', 'missing'].includes(snapshot.status)}
-          onClick={() => void save()}
-        >
-          保存项目设置
-        </button>
-        <button disabled={busy} onClick={() => void useWorkspaceStore.getState().refreshSettings()}>
-          重新加载
-        </button>
-      </div>
       {isPersonal && <TechDailySettingsSection workspaceRef={ref} />}
-      <SidebarPreferences />
+      <section className="workspace-settings-group" aria-label="本机工作台偏好">
+        <SidebarPreferences />
+      </section>
     </section>
   )
 }

@@ -28,20 +28,31 @@ import {
 import { IconCheck, IconError, IconSend, IconStop, IconTool } from '../common/Icons'
 import { ConversationShell, type ConversationShellBadgeKind } from './ConversationShell'
 import { AgentComposerToolbar } from '../../features/agent-composer/AgentComposerToolbar'
-import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
+import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
+import {
+  STUDIO_AGENT_COMMANDS,
+  findStudioCommand,
+  parseLeadingSlashCommand,
+  resolveStudioCommand,
+  type StudioAgentCommandId,
+} from '@shared/agent-command'
+import { useAgentNativeCommands } from '../../features/agent-conversations/use-agent-commands'
+import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
+import { copyConversationDiagnostics } from '../../features/diagnostics/conversation-diagnostics'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
 import { MountedResourceBar } from '../../features/agent-conversations/mounted-resource-bar'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
 import { getConversationActivity } from '../../features/agent-conversations/activity'
 import {
   ResourceCandidateMenu,
-  SkillCandidateMenu,
+  SlashCandidateMenu,
 } from '../../features/agent-conversations/context-candidate-menu'
 import {
   buildResourceCandidates,
-  buildSkillCandidates,
+  buildSlashCandidates,
   type AgentResourceCandidate,
   type AgentSkillCandidate,
+  type AgentSlashCandidate,
 } from '../../features/agent-conversations/view-model'
 import {
   stripTrailingMentionToken,
@@ -91,6 +102,8 @@ export function WorkbenchAgentConversation({
   const addMountedSkill = useAgentStore((state) => state.addMountedSkill)
   const removeMountedSkill = useAgentStore((state) => state.removeMountedSkill)
   const setRuntimeBinding = useAgentStore((state) => state.setRuntimeBinding)
+  const createConversation = useAgentStore((state) => state.createConversation)
+  const setConversationScope = useAgentStore((state) => state.setScope)
   const tabs = useTabStore((state) => state.tabs)
   const openTab = useTabStore((state) => state.openTab)
   const updateTabTitle = useTabStore((state) => state.updateTabTitle)
@@ -110,6 +123,12 @@ export function WorkbenchAgentConversation({
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const [resourceQuery, setResourceQuery] = useState<string | null>(null)
   const [skillQuery, setSkillQuery] = useState<string | null>(null)
+  /** “/” 出现在输入框开头时才列命令；正文中间的 “/” 只列 Skill（与 Agent 面板一致）。 */
+  const [slashAtStart, setSlashAtStart] = useState(false)
+  const [toolbarMenuRequest, setToolbarMenuRequest] = useState<{
+    menu: 'runtime' | 'permission' | 'context'
+    nonce: number
+  } | null>(null)
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0)
 
   const scrollWorkspaceRef = conversation?.runtime.workspaceRef ?? activeWorkspaceRef
@@ -201,10 +220,27 @@ export function WorkbenchAgentConversation({
       tabs,
     ],
   )
-  const skillCandidates = useMemo(
-    () => buildSkillCandidates(availableSkills, skillQuery ?? ''),
-    [availableSkills, skillQuery],
+  const runtimeBinding = conversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+  const nativeCommands = useAgentNativeCommands(
+    conversationId,
+    runtimeBinding.kind,
+    skillQuery !== null && slashAtStart,
   )
+  const skillCandidates = useMemo(
+    () =>
+      buildSlashCandidates({
+        studioCommands: STUDIO_AGENT_COMMANDS,
+        nativeCommands,
+        skills: availableSkills,
+        query: skillQuery ?? '',
+        includeCommands: slashAtStart,
+      }),
+    [availableSkills, nativeCommands, skillQuery, slashAtStart],
+  )
+  const canCompact =
+    supportsManualCompaction(runtimeBinding) &&
+    Boolean(conversation?.sessionId) &&
+    !conversation?.loading
   const activeMentionKind =
     resourceQuery !== null ? 'resource' : skillQuery !== null ? 'skill' : null
   const activeMentionCount =
@@ -226,6 +262,7 @@ export function WorkbenchAgentConversation({
     const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
     setResourceQuery(match?.[1] === '@' ? match[2] : null)
     setSkillQuery(match?.[1] === '/' ? match[2] : null)
+    setSlashAtStart(match?.[1] === '/' && /^\s*\/[^\s@/]*$/.test(text))
     setMentionSelectedIndex(0)
   }, [])
   const handleInputChange = useCallback(
@@ -330,10 +367,115 @@ export function WorkbenchAgentConversation({
 
   const handleCompactContext = useCallback(
     async (instructions: string) => {
-      await runController.compact(instructions)
+      const result = await runController.compact(instructions)
+      if (result.status === 'failed') showToast(result.error, 'error')
     },
-    [runController],
+    [runController, showToast],
   )
+  const runStudioCommand = useCallback(
+    (id: StudioAgentCommandId, args: string): void => {
+      const current = useAgentStore.getState().conversations[conversationId]
+      if (!current) return
+      switch (id) {
+        case 'new': {
+          const nextId = createConversation({
+            activate: false,
+            runtime: { ...current.runtime },
+            ...(current.runtimeBinding ? { runtimeBinding: current.runtimeBinding } : {}),
+            roleRef: { ...current.configuration.roleRef },
+          })
+          setConversationScope({ ...current.scope }, nextId)
+          if (!openConversationInWorkbench(nextId)) showToast('新会话创建失败', 'error')
+          return
+        }
+        case 'compact':
+          if (!canCompact) {
+            showToast(
+              !supportsManualCompaction(current.runtimeBinding)
+                ? '当前运行环境暂不支持压缩上下文'
+                : current.loading
+                  ? 'Agent 正在响应中，暂时不能压缩上下文'
+                  : '当前对话还没有可压缩的上下文',
+              'error',
+            )
+            return
+          }
+          void handleCompactContext(args)
+          return
+        case 'model':
+        case 'runtime':
+          setToolbarMenuRequest({ menu: 'runtime', nonce: Date.now() })
+          return
+        case 'permission':
+          setToolbarMenuRequest({ menu: 'permission', nonce: Date.now() })
+          return
+        case 'diagnostics': {
+          const activeFilePath =
+            tabs.find((tab) => tab.id === useTabStore.getState().activeTabId)?.filePath ?? null
+          void copyConversationDiagnostics(conversationId, activeFilePath).then(
+            () => showToast('完整诊断日志已复制', 'success'),
+            (error: unknown) => showToast(`复制诊断日志失败: ${String(error)}`, 'error'),
+          )
+          return
+        }
+      }
+    },
+    [
+      canCompact,
+      conversationId,
+      createConversation,
+      handleCompactContext,
+      setConversationScope,
+      showToast,
+      tabs,
+    ],
+  )
+  const handleSlashPick = useCallback(
+    (candidate: AgentSlashCandidate) => {
+      if (candidate.kind === 'skill') {
+        handleMountSkill(candidate.skill)
+        return
+      }
+      setResourceQuery(null)
+      setSkillQuery(null)
+      setMentionSelectedIndex(0)
+      const rest = stripTrailingMentionToken(conversationInput).trim()
+      const studio =
+        candidate.command.source === 'studio' ? findStudioCommand(candidate.command.name) : null
+      if (studio && !studio.argumentHint) {
+        setInput(rest, conversationId)
+        runStudioCommand(studio.id, '')
+        return
+      }
+      // 带参数的命令只补全命令名，由用户补参数后发送。
+      setInput(`/${candidate.command.name} ${rest}`.trimEnd() + ' ', conversationId)
+      requestAnimationFrame(() => inputRef.current?.focus())
+    },
+    [conversationId, conversationInput, handleMountSkill, runStudioCommand, setInput],
+  )
+  const handleSubmit = useCallback(() => {
+    setResourceQuery(null)
+    setSkillQuery(null)
+    const parsed = parseLeadingSlashCommand(conversationInput)
+    const studio = parsed ? resolveStudioCommand(parsed.name) : null
+    if (parsed && studio) {
+      setInput('', conversationId)
+      runStudioCommand(studio.id, parsed.args)
+      return
+    }
+    conversationScroll.followLatest()
+    void runController.send(conversationInput).then((result) => {
+      if (result.status === 'failed') showToast(result.error, 'error')
+    })
+  }, [
+    conversationId,
+    conversationInput,
+    conversationScroll,
+    runController,
+    runStudioCommand,
+    setInput,
+    showToast,
+  ])
   const handleOpenAgentSettings = useCallback(() => {
     openTab({ type: 'settings', title: 'Agent 设置', icon: '⚙️', settingsSection: 'agent' })
   }, [openTab])
@@ -388,7 +530,7 @@ export function WorkbenchAgentConversation({
           if (candidate) handleMountResource(candidate)
         } else {
           const candidate = skillCandidates[mentionSelectedIndex]
-          if (candidate) handleMountSkill(candidate)
+          if (candidate) handleSlashPick(candidate)
         }
         return
       }
@@ -405,10 +547,7 @@ export function WorkbenchAgentConversation({
     if (handleComposerHistoryKeyDown(event)) return
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !contextCompacting) {
       event.preventDefault()
-      setResourceQuery(null)
-      setSkillQuery(null)
-      conversationScroll.followLatest()
-      void runController.send(conversation.input)
+      handleSubmit()
     }
   }
 
@@ -469,11 +608,11 @@ export function WorkbenchAgentConversation({
               />
             )}
             {skillQuery !== null && (
-              <SkillCandidateMenu
+              <SlashCandidateMenu
                 candidates={skillCandidates}
                 selectedIndex={mentionSelectedIndex}
                 onActiveIndexChange={setMentionSelectedIndex}
-                onPick={handleMountSkill}
+                onPick={handleSlashPick}
                 anchorRef={composerRef}
                 onRequestClose={() => setSkillQuery(null)}
               />
@@ -516,7 +655,7 @@ export function WorkbenchAgentConversation({
                   event.preventDefault()
                   void handleAddImages(files)
                 }}
-                placeholder="发送到这个工作会话，@ 挂资源，/ 挂技能。Cmd/Ctrl + Enter 发送。"
+                placeholder="发送到这个工作会话，@ 挂资源，/ 命令或技能。Cmd/Ctrl + Enter 发送。"
               />
               <AgentComposerToolbar
                 roleRef={conversation.configuration.roleRef}
@@ -524,7 +663,7 @@ export function WorkbenchAgentConversation({
                 onRoleChange={(role) => void handleRoleChange(role)}
                 permissionMode={permissionMode}
                 settings={settings}
-                runtimeBinding={conversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING}
+                runtimeBinding={runtimeBinding}
                 canChangeRuntime={canChangeRuntime}
                 onRuntimeChange={(binding) => setRuntimeBinding(binding, conversationId)}
                 loading={conversation.loading || contextCompacting}
@@ -537,12 +676,9 @@ export function WorkbenchAgentConversation({
                 }
                 contextUsage={conversation.contextUsage}
                 contextCompaction={conversation.contextCompaction}
-                canCompact={
-                  conversation.runtimeBinding?.kind === 'claude-code' &&
-                  Boolean(conversation.sessionId) &&
-                  !conversation.loading
-                }
+                canCompact={canCompact}
                 onCompactContext={handleCompactContext}
+                menuRequest={toolbarMenuRequest}
                 onPermissionModeChange={handlePermissionModeChange}
                 onOpenResourceMenu={() => setResourceQuery('')}
                 onOpenSkillMenu={() => setSkillQuery('')}
@@ -562,12 +698,7 @@ export function WorkbenchAgentConversation({
                         Boolean(pendingImages.length && imageUnavailableReason) ||
                         !activeRoleAvailable
                       }
-                      onClick={() => {
-                        setResourceQuery(null)
-                        setSkillQuery(null)
-                        conversationScroll.followLatest()
-                        void runController.send(conversation.input)
-                      }}
+                      onClick={handleSubmit}
                       title="发送"
                     >
                       <IconSend size={16} />

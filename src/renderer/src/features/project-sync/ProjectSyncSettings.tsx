@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  PROJECT_SYNC_SCHEDULE_LABELS,
   parseGitHubHttpsRepository,
   type ProjectSyncFileResolution,
   type ProjectSyncPreview,
@@ -22,6 +23,9 @@ import {
   useProjectSyncDraft,
   useProjectSyncFocus,
 } from './project-sync-view-state'
+import { GitManagedView, SyncHistory } from './GitSyncSections'
+import { ChangeRepository, ProjectSyncOptionsPanel } from './ProjectSyncOptions'
+import { useGitRemoteState } from './git-remote-updates'
 import '../workspace-open/fixed-spaces.css'
 import './project-sync.css'
 
@@ -113,8 +117,16 @@ function ScopePreview({ preview }: { preview: ProjectSyncPreview }): React.React
               <span title={s.path}>{s.path}</span>
               <small>
                 {s.size ? formatBytes(s.size) + ' · ' : ''}
-                {skipReason[s.reason]}
+                {s.reason === 'large' && preview.maxFileBytes
+                  ? `超过 ${Math.round(preview.maxFileBytes / 1024 / 1024)} MB`
+                  : skipReason[s.reason]}
               </small>
+            </li>
+          ))}
+          {(preview.excluded ?? []).slice(0, 8).map((p) => (
+            <li key={'x:' + p}>
+              <span title={p}>{p}</span>
+              <small>你设置的额外不上传</small>
             </li>
           ))}
           {preview.generated.slice(0, 4).map((p) => (
@@ -251,14 +263,13 @@ function SetupView({ path }: { path: string }): React.ReactElement {
         <AdoptBackupOffer path={path} />
       </>
     )
-  if (preview?.gitManaged)
+  if (preview?.gitManaged) return <GitManagedView path={path} />
+  // Wait for the folder check so a Git repository never flashes the setup form.
+  if (!preview && !previewError)
     return (
       <>
-        <h3>这个项目由 Git 管理</h3>
-        <p>
-          这个文件夹本身是 Git 仓库。Studio 不会替你自动提交或推送，请用左下角 Git
-          查看变更、提交并推送。
-        </p>
+        <h3>Git 同步</h3>
+        <p role="status">正在检查这个文件夹…</p>
       </>
     )
   return (
@@ -283,6 +294,10 @@ function SetupView({ path }: { path: string }): React.ReactElement {
           保存时用已保存的 GitHub 账号检查：公开仓库、无权访问的仓库无法保存。仓库只用于这个项目。
         </p>
       )}
+      <details className="project-sync-advanced">
+        <summary>同步时机、额外不上传、上限与冲突处理</summary>
+        <ProjectSyncOptionsPanel path={path} />
+      </details>
       <h4>第一次会上传什么</h4>
       {preview ? (
         <ScopePreview preview={preview} />
@@ -301,7 +316,7 @@ function SetupView({ path }: { path: string }): React.ReactElement {
         </>
       )}
       <p className="project-sync-note">
-        保存后，进入这个项目时、留在前台每个整点自动双向同步，也可随时点“立即同步”。两边改了同一处时会暂停等你决定，不会覆盖任何一份。
+        保存后按“同步时机”自动双向同步（默认进入项目时、留在前台每个整点），也可随时点“立即同步”。两边改了同一处时会暂停等你决定，不会覆盖任何一份。
       </p>
       {error && <p role="alert">{error}</p>}
       {state.error && <p role="alert">{state.error}</p>}
@@ -454,7 +469,7 @@ function openGitHubSettings(): void {
     type: 'settings',
     title: '设置',
     icon: '⚙️',
-    settingsSection: 'connections',
+    settingsSection: 'connections:github',
   })
 }
 
@@ -462,6 +477,7 @@ function StatusView({ path }: { path: string }): React.ReactElement {
   const state = useProjectSync(path)
   const snap = state.snapshot!
   const { preview } = usePreview(path)
+  const { prefs } = useGitRemoteState(path)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState('')
   const publicRepo = state.errorCode === 'REPOSITORY_NOT_PRIVATE'
@@ -506,12 +522,14 @@ function StatusView({ path }: { path: string }): React.ReactElement {
             : '还没有完成过同步'}
         </dd>
         <dt>自动</dt>
-        <dd>进入项目时、留在前台每个整点</dd>
+        <dd>{PROJECT_SYNC_SCHEDULE_LABELS[prefs.syncSchedule]}</dd>
         <dt>账号</dt>
         <dd>设置中已保存的 GitHub 账号</dd>
       </dl>
+      <ChangeRepository path={path} />
       <h4>同步范围</h4>
       {preview ? <ScopePreview preview={preview} /> : <p>正在列出文件…</p>}
+      <ProjectSyncOptionsPanel path={path} />
       {error && <p role="alert">{error}</p>}
       <footer>
         <button
@@ -566,7 +584,7 @@ export function ProjectSyncSettings({ path }: { path: string }): React.ReactElem
     <section ref={ref} id="project-sync" className="project-sync-panel" aria-label="项目同步">
       {!state.loaded ? (
         <>
-          <h3>同步</h3>
+          <h3>Git 同步</h3>
           <p role="status">正在读取同步状态…</p>
         </>
       ) : view === 'setup' ? (
@@ -578,6 +596,7 @@ export function ProjectSyncSettings({ path }: { path: string }): React.ReactElem
       ) : (
         <StatusView path={path} />
       )}
+      {state.loaded && <SyncHistory path={path} />}
     </section>
   )
 }

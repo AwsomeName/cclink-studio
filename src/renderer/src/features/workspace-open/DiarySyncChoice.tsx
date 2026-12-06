@@ -137,7 +137,7 @@ export function DiarySyncChoice({
                     type: 'settings',
                     title: '设置',
                     icon: '⚙️',
-                    settingsSection: 'connections',
+                    settingsSection: 'connections:github',
                   })
                 }
               >

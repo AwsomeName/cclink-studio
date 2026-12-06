@@ -47,6 +47,7 @@ import { agentIpcEvents, type AgentExternalRunEvent } from '../../shared/ipc/age
 import { SessionDiagnosticReferenceStore } from './session-diagnostic-reference-store'
 import type { ClaudeRuntimeProvenance } from '../../shared/claude-runtime'
 import {
+  supportsManualCompaction,
   DEFAULT_AGENT_RUNTIME_BINDING,
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   RETIRED_ACP_MESSAGE,
@@ -734,13 +735,13 @@ export class AgentBridge {
     conversationId: string,
     payload: AgentCompactConversationPayload,
   ): Promise<void> {
-    if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') {
-      throw new Error('当前 Codex 后端暂不支持手动压缩上下文')
+    if (!supportsManualCompaction(this.getConversationRuntimeBinding(conversationId))) {
+      throw new Error('当前 Agent 运行环境暂不支持手动压缩上下文')
     }
     if (this.isBusy(conversationId)) throw new Error('Agent 正在响应中，暂时不能压缩上下文')
     const binding = this.bindConversationConfiguration(conversationId, payload.configuration)
     const sessionId = payload.sessionId.trim()
-    if (!sessionId) throw new Error('当前会话还没有可压缩的 Claude SDK session')
+    if (!sessionId) throw new Error('当前会话还没有可压缩的 Agent 会话')
     const compatibleSessionId = this.resolveRestorableSessionId(
       conversationId,
       sessionId,
@@ -748,9 +749,7 @@ export class AgentBridge {
       payload.workspaceRef ? workspaceRefKey(payload.workspaceRef) : null,
     )
     if (!compatibleSessionId) {
-      throw new Error(
-        '当前 Claude SDK session 与已启用的 Agent 运行时不兼容，请发送新消息开始新会话',
-      )
+      throw new Error('当前 Agent 会话与已启用的运行时不兼容，请发送新消息开始新会话')
     }
     const workspacePath =
       payload.workspaceRef?.kind === 'local'

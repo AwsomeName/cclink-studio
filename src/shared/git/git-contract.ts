@@ -5,6 +5,8 @@ import {
 } from './git-transfer'
 import { bindIpcParser, defineIpcCall } from '../ipc/contract'
 import type { ProjectSyncPreview } from './project-sync'
+import { gitSyncSkipInputSchema, type GitSyncEvent, type GitSyncSkipInput } from './git-sync-events'
+import { gitSyncPrefsSchema, type GitSyncPrefs } from './git-sync-prefs'
 import type {
   GitCommitInput,
   GitDiffRequest,
@@ -25,6 +27,14 @@ export const gitIpc = {
   push: defineIpcCall<[input: GitPushInput], GitOperationResult>('git:push'),
   previewProjectSync: defineIpcCall<[workspacePath: string], ProjectSyncPreview>(
     'git:previewProjectSync',
+  ),
+  listSyncEvents: defineIpcCall<[workspacePath: string | null], GitSyncEvent[]>(
+    'git:listSyncEvents',
+  ),
+  recordSyncSkip: defineIpcCall<[input: GitSyncSkipInput], void>('git:recordSyncSkip'),
+  getSyncPrefs: defineIpcCall<[workspacePath: string], GitSyncPrefs>('git:getSyncPrefs'),
+  setSyncPrefs: defineIpcCall<[workspacePath: string, prefs: GitSyncPrefs], GitSyncPrefs>(
+    'git:setSyncPrefs',
   ),
 } as const
 
@@ -115,6 +125,32 @@ export const gitIpcContracts = {
       throw new Error('项目路径无效')
     return [args[0].trim()]
   }),
+  listSyncEvents: bindIpcParser(gitIpc.listSyncEvents, (args): [workspacePath: string | null] => {
+    if (args.length !== 1) throw new Error('同步记录请求无效')
+    if (args[0] === null) return [null]
+    if (typeof args[0] !== 'string' || !isValidWorkspacePath(args[0]))
+      throw new Error('同步记录请求的项目路径无效')
+    return [args[0].trim()]
+  }),
+  recordSyncSkip: bindIpcParser(gitIpc.recordSyncSkip, (args): [input: GitSyncSkipInput] => {
+    if (args.length !== 1) throw new Error('同步跳过记录无效')
+    const input = gitSyncSkipInputSchema.parse(args[0])
+    if (!isValidWorkspacePath(input.workspacePath)) throw new Error('同步跳过记录的项目路径无效')
+    return [input]
+  }),
+  getSyncPrefs: bindIpcParser(gitIpc.getSyncPrefs, (args): [workspacePath: string] => {
+    if (args.length !== 1 || typeof args[0] !== 'string' || !isValidWorkspacePath(args[0]))
+      throw new Error('同步偏好请求的项目路径无效')
+    return [args[0].trim()]
+  }),
+  setSyncPrefs: bindIpcParser(
+    gitIpc.setSyncPrefs,
+    (args): [workspacePath: string, prefs: GitSyncPrefs] => {
+      if (args.length !== 2 || typeof args[0] !== 'string' || !isValidWorkspacePath(args[0]))
+        throw new Error('同步偏好请求的项目路径无效')
+      return [args[0].trim(), gitSyncPrefsSchema.parse(args[1])]
+    },
+  ),
 } as const
 
 function isValidWorkspacePath(workspacePath: string): boolean {

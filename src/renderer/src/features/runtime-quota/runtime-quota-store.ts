@@ -27,6 +27,8 @@ interface RuntimeQuotaState {
   run(key: string, action: () => Promise<ComputeSlotResult<ComputeSlotBoard>>): Promise<boolean>
   refreshAll(): Promise<boolean>
   refreshThisMachine(): Promise<boolean>
+  /** Probes the given remote CodexHost nodes one by one; never part of an automatic refresh. */
+  refreshNodes(nodeIds: readonly string[]): Promise<void>
   /** Opening a view refreshes only when the last refresh of that kind is older than a minute. */
   refreshIfStale(scope: 'all' | 'this-machine'): void
   cancel(nodeId?: string): void
@@ -107,6 +109,10 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
     refreshThisMachine() {
       set({ lastThisMachineRefreshAt: Date.now() })
       return get().run('this-machine', () => api().refresh({ scope: 'this-machine' }))
+    },
+
+    async refreshNodes(nodeIds) {
+      await Promise.all(nodeIds.map((nodeId) => get().run(nodeId, () => api().refresh({ nodeId }))))
     },
 
     refreshIfStale(scope) {

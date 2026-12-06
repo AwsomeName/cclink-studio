@@ -1,4 +1,5 @@
 import { bindIpcParser, bindNoArgsIpc } from './contract'
+import { isExternalToolId, type ExternalToolId } from '../external-tools'
 import { runtimeComponentsIpc, type RuntimeResourceComponentId } from './runtime-components'
 
 export const runtimeComponentsIpcContracts = {
@@ -24,7 +25,31 @@ export const runtimeComponentsIpcContracts = {
     runtimeComponentsIpc.uninstallRuntimeResource,
     parseRuntimeResourceId,
   ),
+  listExternalTools: bindNoArgsIpc(runtimeComponentsIpc.listExternalTools),
+  checkExternalTool: bindIpcParser(runtimeComponentsIpc.checkExternalTool, parseExternalToolId),
+  chooseExternalToolPath: bindIpcParser(
+    runtimeComponentsIpc.chooseExternalToolPath,
+    parseExternalToolId,
+  ),
+  openExternalToolWebsite: bindIpcParser(
+    runtimeComponentsIpc.openExternalToolWebsite,
+    parseExternalToolId,
+  ),
+  installExternalTool: bindIpcParser(runtimeComponentsIpc.installExternalTool, parseExternalToolId),
+  cancelExternalToolInstall: bindIpcParser(
+    runtimeComponentsIpc.cancelExternalToolInstall,
+    parseExternalToolId,
+  ),
+  uninstallExternalTool: bindIpcParser(
+    runtimeComponentsIpc.uninstallExternalTool,
+    parseExternalToolId,
+  ),
 } as const
+
+function parseExternalToolId(args: unknown[]): [toolId: ExternalToolId] {
+  if (args.length !== 1 || !isExternalToolId(args[0])) throw new Error('外部工具 ID 不在允许目录')
+  return [args[0]]
+}
 
 function parseRuntimeResourceId(args: unknown[]): [componentId: RuntimeResourceComponentId] {
   if (args.length !== 1) throw new Error('Runtime 资源操作需要一个组件 ID')

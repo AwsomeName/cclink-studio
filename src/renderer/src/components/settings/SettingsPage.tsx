@@ -121,7 +121,7 @@ const SETTINGS_SEARCH_INDEX: Array<{
     sectionId: 'compute-slots',
     label: '运行时额度',
     description:
-      '查看本机 Codex、agy、Claude Code 与 CodexHost 的账号和额度用了多少（本机与多机算力位）。',
+      '查看本机 Codex、agy、Claude Code 与 CodexHost 的账号和额度用了多少；每台电脑上的每个 AI 是一个算力位。',
     keywords: [
       'quota',
       'rate limit',

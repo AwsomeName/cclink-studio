@@ -17,6 +17,8 @@ export interface TransferContext {
   diary?: { directory: string; planDirectory?: string }
   /** Project sync (ADR 0026): company export/import hooks around the shared engine. */
   project?: Pick<SyncScope, 'beforeCommit' | 'afterUpdate' | 'describeRecordConflict'>
+  /** 项目设置 › Git 同步: this computer's limits and extra excludes for this project. */
+  projectOptions?: Partial<import('../../shared/git/project-sync').ProjectSyncOptions>
   onDiaryAddress?: (url: string) => Promise<void>
   decide?: (prompt: string) => Promise<string>
   copyRoot?: string
@@ -221,7 +223,14 @@ export async function transferRepository(
   }
   if (input.action === 'project-sync') {
     if (!context.project) throw Error('项目同步尚未就绪')
-    return syncScoped(path, input.url!, input, context, flags, projectScope(path, context.project))
+    return syncScoped(
+      path,
+      input.url!,
+      input,
+      context,
+      flags,
+      projectScope(path, context.project, context.projectOptions),
+    )
   }
   const gitDirectory = join(path, '.git')
   if (!(await lstat(gitDirectory)).isDirectory() || (await realpath(gitDirectory)) !== gitDirectory)
