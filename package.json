@@ -64,6 +64,7 @@
     "smoke:part-tab-real": "node scripts/part-tab-real-smoke.mjs",
     "smoke:work-task-real": "node scripts/work-task-real-smoke.mjs",
     "smoke:owner-workbench-real": "electron-vite build --outDir .cache/diary-build && node scripts/owner-workbench-smoke.mjs",
+    "smoke:owner-new-affair-tab-real": "electron-vite build --outDir .cache/diary-build && node scripts/owner-new-affair-tab-smoke.mjs",
     "smoke:work-task-board-real": "node scripts/work-task-board-smoke.mjs",
     "smoke:work-task-longterm-real": "node scripts/work-task-longterm-smoke.mjs",
     "smoke:browser-host-slot": "node scripts/browser-host-slot-smoke.mjs",
