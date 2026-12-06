@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
+import { isMacPlatform } from '@shared/keybindings'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
@@ -611,7 +612,8 @@ function FileTreeNodeView({
         onClick={(event) => {
           if (!isRenaming) {
             if (isDir) onDirClick(node)
-            else onFileClick(node, event.metaKey || event.ctrlKey)
+            else
+              onFileClick(node, isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey)
           }
         }}
         onFocus={() => setSelectedPath(node.path)}

@@ -474,8 +474,14 @@ export function Workbench({
     return moveTab(tabId, zone.kind === 'split' ? 'right' : zone.side)
   }, [])
 
+  // A file dragged into an editor or a text box keeps doing what it did (insert its path).
   const isFileDrag = (event: DragEvent<HTMLDivElement>): boolean =>
-    event.dataTransfer.types.includes(FILE_TREE_DRAG_TYPE)
+    event.dataTransfer.types.includes(FILE_TREE_DRAG_TYPE) &&
+    !event.defaultPrevented &&
+    !(
+      event.target instanceof Element &&
+      event.target.closest('[contenteditable="true"], textarea, input')
+    )
 
   const handleFileDragOver = (event: DragEvent<HTMLDivElement>): void => {
     if (!isFileDrag(event)) return
@@ -641,7 +647,10 @@ export function Workbench({
       className="workbench"
       onDragOver={(event) => {
         if (isFileDrag(event)) handleFileDragOver(event)
-        else handleConversationDragOver(event)
+        else {
+          if (event.dataTransfer.types.includes(FILE_TREE_DRAG_TYPE)) setDropZone(null)
+          handleConversationDragOver(event)
+        }
       }}
       onDragLeave={(event) => {
         if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget as Node))

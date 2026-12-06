@@ -147,8 +147,8 @@ function AltiumDrawing({
     const untrack = trackLiveAltiumView(tabId, read)
     return () => {
       untrack()
-      const openTabIds = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
-      rememberAltiumView(tabId, openTabIds.has(tabId) ? read() : null, openTabIds)
+      // Kept through Tab and project switches; a Tab the user closed is refused by the memory.
+      rememberAltiumView(tabId, read())
     }
   }, [tabId])
   const stops = audioLessons[channel]

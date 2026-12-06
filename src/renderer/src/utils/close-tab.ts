@@ -9,6 +9,7 @@ import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-dr
 import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
 import { getMediaProjectDraft } from '../features/media-production/media-project-draft-registry'
 import { captureTabsBeforeClose, recordClosedTabs } from '../features/tab-recovery/tab-recovery'
+import { forgetClosedAltiumTab } from '../components/workbench/altium-view-memory'
 import type { TabCloseReason } from '../features/tab-recovery/recently-closed-model'
 
 interface CloseOptions {
@@ -362,7 +363,10 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
 export async function closeTabWithDraftPolicy(tabId: string): Promise<boolean> {
   const capture = captureTabsBeforeClose([tabId], 'close')
   const closed = await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) })
-  if (closed) recordClosedTabs(capture, 1)
+  if (closed) {
+    forgetClosedAltiumTab(tabId)
+    recordClosedTabs(capture, 1)
+  }
   return closed
 }
 
@@ -382,6 +386,7 @@ export async function closeTabsWithDraftPolicy(
         completed = false
         break
       }
+      forgetClosedAltiumTab(tabId)
     }
   } finally {
     recordClosedTabs(capture, tabIds.length)

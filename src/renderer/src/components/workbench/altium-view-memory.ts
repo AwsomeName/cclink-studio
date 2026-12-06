@@ -15,24 +15,35 @@ export interface AltiumViewMemory {
 }
 
 const memories = new Map<string, AltiumViewMemory>()
+/** Tabs the user closed: their views are gone for good (Tab ids are never reused). */
+const closed = new Set<string>()
+/**
+ * Views of Tabs that are merely out of sight (another Tab, another project) are kept; this caps
+ * how many big drawings stay in memory, dropping the least recently left one.
+ */
+export const MAX_REMEMBERED_VIEWS = 16
 
 export function recallAltiumView(tabId: string, path: string): AltiumViewMemory | null {
   const memory = memories.get(tabId)
   return memory && memory.path === path ? memory : null
 }
 
-/**
- * Store (or with `null`, drop) one tab's view. `openTabIds` also drops what closed tabs left
- * behind, so big drawings don't pile up.
- */
-export function rememberAltiumView(
-  tabId: string,
-  memory: AltiumViewMemory | null,
-  openTabIds: ReadonlySet<string>,
-): void {
-  for (const key of memories.keys()) if (!openTabIds.has(key)) memories.delete(key)
-  if (memory) memories.set(tabId, memory)
-  else memories.delete(tabId)
+/** Store (or with `null`, drop) one Tab's view as it is left. */
+export function rememberAltiumView(tabId: string, memory: AltiumViewMemory | null): void {
+  memories.delete(tabId)
+  if (!memory || closed.has(tabId)) return
+  memories.set(tabId, memory)
+  while (memories.size > MAX_REMEMBERED_VIEWS) {
+    const oldest = memories.keys().next().value
+    if (oldest === undefined) break
+    memories.delete(oldest)
+  }
+}
+
+/** The user closed this Tab (not a project switch): forget its view, now and when it unmounts. */
+export function forgetClosedAltiumTab(tabId: string): void {
+  closed.add(tabId)
+  memories.delete(tabId)
 }
 
 /** What a mounted drawing shows right now, so a copy (◫ 向右拆分) can start from it. */
@@ -51,5 +62,5 @@ export function trackLiveAltiumView(
 /** Start a copied Tab at the same drawing, layer, zoom and position as its source. */
 export function copyAltiumView(fromTabId: string, toTabId: string): void {
   const memory = live.get(fromTabId)?.() ?? memories.get(fromTabId)
-  if (memory) memories.set(toTabId, memory)
+  if (memory) rememberAltiumView(toTabId, memory)
 }
