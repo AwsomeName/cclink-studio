@@ -9,7 +9,7 @@ import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-b
 import type { AdbBridge } from '../android/adb-bridge'
 import { findBlenderExecutable } from '../cad/blender-locator'
 import { detectFreeCad } from '../cad/freecad-detector'
-import { findKicadCli } from '../cad/kicad-locator'
+import { resolveKicadCli } from '../cad/kicad-locator'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { ExternalToolProbe, ExternalToolProbeResult } from './external-tool-service'
 
@@ -94,23 +94,26 @@ export function createExternalToolProbes(
       }
     },
     kicad: async (signal) => {
-      const cli = await findKicadCli()
-      if (!cli) {
+      const kicad = await resolveKicadCli(async (cli) => {
+        const version = await firstLine(cli, ['version'], signal)
+        if (!version) throw new Error('无法运行')
+        return version
+      })
+      if (!kicad) {
         return {
           state: 'missing',
           detail: '应用程序、个人应用程序目录和 Homebrew 中都没有 KiCad（kicad-cli）',
         }
       }
-      const version = await firstLine(cli, ['version'], signal)
-      // The viewer runs the same binary; a copy that won't start must not show as ready.
-      if (!version) {
+      // The viewer resolves the same way; only when no copy runs is KiCad shown as unusable.
+      if (kicad.problem !== null) {
         return {
           state: 'unusable',
-          path: cli,
-          detail: '找到了 kicad-cli，但它无法运行，KiCad 可能没装完整；请重新安装',
+          path: kicad.path,
+          detail: '找到了 KiCad，但它无法运行，可能没装完整；点一键安装即可换上一份能用的',
         }
       }
-      return { state: 'ready', path: cli, version }
+      return { state: 'ready', path: kicad.path, version: kicad.version }
     },
     blender: async (signal) => {
       const blender = await findBlenderExecutable()

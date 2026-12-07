@@ -161,8 +161,15 @@ export class UserAppInstaller {
       )
     }
     const target = this.targetPath(release)
-    if (await exists(target)) {
+    // A copy already there that fails the same signature check as a new install is damaged
+    // (half-copied or partly deleted): replace it, moving it to the Trash only once the new copy
+    // has been verified. An intact copy is the user's and is never touched.
+    const replaceDamaged = (await exists(target)) && !(await this.isIntact(target, release))
+    if ((await exists(target)) && !replaceDamaged) {
       throw new InstallError(`${target.replace(homedir(), '~')} 已存在，Studio 不会覆盖它`)
+    }
+    if (replaceDamaged && (await this.isRunning(target))) {
+      throw new InstallError('要替换的旧副本已损坏但仍在运行，请先退出它再安装')
     }
     const parent = dirname(target)
     await mkdir(parent, { recursive: true })
@@ -228,6 +235,7 @@ export class UserAppInstaller {
       try {
         await this.runCommand('/usr/bin/ditto', [source, partial])
         await this.verify(partial, release)
+        if (replaceDamaged && (await exists(target))) await this.options.trash(target)
         if (await exists(target)) throw new InstallError('安装过程中目标位置出现了另一份')
         await rename(partial, target)
       } catch (error) {
@@ -376,6 +384,15 @@ export class UserAppInstaller {
       current = allowedUrl(new URL(location, current).toString(), release)
     }
     throw new InstallError('下载跳转次数过多')
+  }
+
+  private async isIntact(installed: string, release: UserAppRelease): Promise<boolean> {
+    try {
+      await this.verify(installed, release)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private async verify(installed: string, release: UserAppRelease): Promise<void> {

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -220,6 +221,42 @@ describe('UserAppInstaller', () => {
       ),
     ).rejects.toThrow('不会覆盖')
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('replaces a damaged copy at the install location, trashing it only after the new one checks out', async () => {
+    const damaged = join(apps, 'Blender.app')
+    await mkdir(join(damaged, 'Contents'), { recursive: true })
+    await writeFile(join(damaged, 'Contents', 'broken'), 'x')
+    const { run, calls } = commands()
+    const trashed: string[] = []
+    const failDamaged: RunCommand = async (executable, args) => {
+      if (executable.endsWith('codesign') && args[0] === '--verify' && args.at(-1) === damaged) {
+        // Only the copy that was there before is damaged; the new one is checked as a partial.
+        if (existsSync(join(damaged, 'Contents', 'broken')))
+          throw new Error('code has no resources')
+      }
+      return run(executable, args)
+    }
+    const replacing = new UserAppInstaller({
+      stateDir,
+      studioDir,
+      applicationsDir: apps,
+      runCommand: failDamaged,
+      fetch: serve(IMAGE),
+      freeBytes: async () => 10 * 1024 ** 3,
+      trash: async (path) => {
+        trashed.push(path)
+        await rm(path, { recursive: true, force: true })
+      },
+      now: () => new Date('2026-12-06T12:00:00Z'),
+      platform: { os: 'darwin', arch: 'arm64', macosMajor: 26 },
+    })
+    await replacing.install(release(), new AbortController().signal, () => undefined)
+    expect(trashed).toEqual([damaged])
+    expect(existsSync(join(damaged, 'Contents', 'broken'))).toBe(false)
+    expect(await readFile(join(damaged, 'Contents', 'Info.plist'), 'utf8')).toBe('payload')
+    // The new copy was verified before the old one went to the Trash.
+    expect(calls.some((call) => call.at(-1)?.endsWith('.Blender.app.cclink-partial'))).toBe(true)
   })
 
   it('only refuses hosts outside the allow list', async () => {

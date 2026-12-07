@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { zipSync } from 'fflate'
-import { findKicadCli } from '../cad/kicad-locator'
+import { installedKicadClis, resolveKicadCli } from '../cad/kicad-locator'
 import type {
   KicadDrawingPreview,
   KicadExportFile,
@@ -26,7 +26,8 @@ import type {
 export type KicadRun = (cli: string, args: string[]) => Promise<string>
 
 export interface KicadCliOptions {
-  findCli?: () => Promise<string | null>
+  /** Installed `kicad-cli` copies in lookup order; the first that runs is used. */
+  findClis?: () => Promise<string[]>
   run?: KicadRun
   tempRoot?: string
   now?: () => Date
@@ -136,14 +137,14 @@ function stamp(date: Date): string {
  * only ever receives the finished export folder.
  */
 export class KicadCli {
-  private readonly findCli: () => Promise<string | null>
+  private readonly findClis: () => Promise<string[]>
   private readonly run: KicadRun
   private readonly tempRoot: string
   private readonly now: () => Date
   private readonly versions = new Map<string, string>()
 
   constructor(options: KicadCliOptions = {}) {
-    this.findCli = options.findCli ?? (() => findKicadCli())
+    this.findClis = options.findClis ?? (() => installedKicadClis())
     this.run = options.run ?? defaultRun
     this.tempRoot = options.tempRoot ?? tmpdir()
     this.now = options.now ?? (() => new Date())
@@ -154,7 +155,7 @@ export class KicadCli {
     options: KicadRenderOptions = {},
   ): Promise<Omit<KicadDrawingPreview, 'kind' | 'fileName' | 'path'>> {
     const documentKind = extname(sourcePath).toLowerCase() === '.kicad_pcb' ? 'pcb' : 'schematic'
-    const cli = await this.findCli()
+    const resolved = await this.resolve()
     const layers =
       documentKind === 'pcb' ? parseBoardLayers(await readFile(sourcePath, 'utf8')) : []
     const empty: Omit<KicadDrawingPreview, 'kind' | 'fileName' | 'path'> = {
@@ -168,15 +169,15 @@ export class KicadCli {
       sheets: [],
       selectedSheet: 0,
     }
-    if (!cli) return empty
-    let kicadVersion: string
-    try {
-      kicadVersion = await this.version(cli)
-    } catch (error) {
-      // A half-removed or damaged KiCad: offer the same install card as a missing one.
-      const reason = error instanceof Error ? error.message : String(error)
-      return { ...empty, kicadProblem: `找到了 ${cli}，但它无法运行：${reason.slice(0, 300)}` }
+    if (!resolved) return empty
+    if (resolved.problem !== null) {
+      // Only damaged copies: offer the same install card as a missing one.
+      return {
+        ...empty,
+        kicadProblem: `找到了 ${resolved.path}，但它无法运行：${resolved.problem.slice(0, 300)}`,
+      }
     }
+    const { path: cli, version: kicadVersion } = resolved
     return this.withStage(sourcePath, async (staged, work) => {
       if (documentKind === 'pcb') {
         const selected = options.kicadLayer
@@ -250,9 +251,14 @@ export class KicadCli {
    * a new `<board>-生产文件-<time>` folder beside the board. Returns that folder's contents.
    */
   async exportManufacturing(pcbPath: string): Promise<KicadExportResult> {
-    const cli = await this.findCli()
-    if (!cli) throw new KicadMissingError()
-    const kicadVersion = await this.version(cli)
+    const resolved = await this.resolve()
+    if (!resolved) throw new KicadMissingError()
+    if (resolved.problem !== null) {
+      throw new Error(
+        `KiCad 无法运行，请在 KiCad 卡片里重新安装：${resolved.problem.slice(0, 300)}`,
+      )
+    }
+    const { path: cli, version: kicadVersion } = resolved
     const name = basename(pcbPath, extname(pcbPath))
     const target = join(dirname(pcbPath), `${name}-生产文件-${stamp(this.now())}`)
     if (await exists(target)) throw new Error(`导出目录已存在，请一分钟后再试：${target}`)
@@ -344,6 +350,10 @@ export class KicadCli {
         kicadVersion,
       }
     })
+  }
+
+  private async resolve() {
+    return resolveKicadCli((cli) => this.version(cli), await this.findClis())
   }
 
   private async version(cli: string): Promise<string> {

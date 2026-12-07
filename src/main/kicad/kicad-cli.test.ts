@@ -1,11 +1,21 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { unzipSync } from 'fflate'
 import { afterEach, describe, expect, it } from 'vitest'
-import { findKicadCli } from '../cad/kicad-locator'
+import { installedKicadClis, resolveKicadCli } from '../cad/kicad-locator'
 import { KicadCli, parseBoardLayers, stageProject, summarizeDrc } from './kicad-cli'
 
 const dirs: string[] = []
@@ -90,12 +100,69 @@ describe('stageProject', () => {
   })
 })
 
+describe('resolveKicadCli', () => {
+  it('skips a damaged copy that comes first and uses the next one that runs', async () => {
+    const root = await scratch()
+    const broken = join(root, 'system', 'kicad-cli')
+    const working = join(root, 'personal', 'kicad-cli')
+    for (const cli of [broken, working]) {
+      await mkdir(join(cli, '..'), { recursive: true })
+      await writeFile(cli, '')
+      await chmod(cli, 0o755)
+    }
+    const version = async (cli: string) => {
+      if (cli === broken) throw new Error('dyld: Library not loaded')
+      return '10.0.8'
+    }
+    const candidates = [join(root, 'missing', 'kicad-cli'), broken, working]
+    expect(await resolveKicadCli(version, await installedKicadClis(candidates))).toEqual({
+      path: working,
+      version: '10.0.8',
+      problem: null,
+    })
+    // With only the damaged copy, the reason comes back so the card can offer a reinstall.
+    expect(await resolveKicadCli(version, [broken])).toEqual({
+      path: broken,
+      version: null,
+      problem: 'dyld: Library not loaded',
+    })
+    expect(
+      await resolveKicadCli(
+        version,
+        await installedKicadClis([join(root, 'missing', 'kicad-cli')]),
+      ),
+    ).toBeNull()
+  })
+
+  it('renders with the working copy when the first one is damaged', async () => {
+    const root = await scratch()
+    const board = join(root, 'b.kicad_pcb')
+    await writeFile(board, BOARD_HEADER)
+    const used: string[] = []
+    const cli = new KicadCli({
+      findClis: async () => ['/Applications/broken/kicad-cli', '/Users/x/Applications/kicad-cli'],
+      run: async (path, args) => {
+        used.push(`${path} ${args[0]}`)
+        if (path.startsWith('/Applications/')) throw new Error('dyld: Library not loaded')
+        if (args[0] === 'version') return '10.0.8'
+        throw new Error('stop after resolving')
+      },
+    })
+    await expect(cli.render(board)).rejects.toThrow('stop after resolving')
+    expect(used.slice(0, 3)).toEqual([
+      '/Applications/broken/kicad-cli version',
+      '/Users/x/Applications/kicad-cli version',
+      '/Users/x/Applications/kicad-cli pcb',
+    ])
+  })
+})
+
 describe('KicadCli without KiCad', () => {
   it('still lists the board layers and reports KiCad as missing', async () => {
     const root = await scratch()
     const board = join(root, 'b.kicad_pcb')
     await writeFile(board, BOARD_HEADER)
-    const cli = new KicadCli({ findCli: async () => null })
+    const cli = new KicadCli({ findClis: async () => [] })
     const result = await cli.render(board)
     expect(result.missingKicad).toBe(true)
     expect(result.content).toBe('')
@@ -108,7 +175,7 @@ describe('KicadCli without KiCad', () => {
     const board = join(root, 'b.kicad_pcb')
     await writeFile(board, BOARD_HEADER)
     const cli = new KicadCli({
-      findCli: async () => '/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli',
+      findClis: async () => ['/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli'],
       run: async () => {
         throw new Error('dyld: Library not loaded')
       },
@@ -122,14 +189,17 @@ describe('KicadCli without KiCad', () => {
     const root = await scratch()
     const board = join(root, 'b.kicad_pcb')
     await writeFile(board, BOARD_HEADER)
-    const cli = new KicadCli({ findCli: async () => '/bin/kicad-cli', run: async () => '10.0.8' })
+    const cli = new KicadCli({
+      findClis: async () => ['/bin/kicad-cli'],
+      run: async () => '10.0.8',
+    })
     await expect(cli.render(board, { kicadLayer: 'In9.Cu' })).rejects.toThrow('没有 In9.Cu 层')
   })
 })
 
 // The KiCad demo shipped with the app: a real board with a schematic beside it.
 const DEMO = '/Library/Application Support/kicad/demos/pic_programmer'
-const realCli = await findKicadCli()
+const realCli = (await installedKicadClis()).length > 0
 const realDemo = realCli && existsSync(join(DEMO, 'pic_programmer.kicad_pcb'))
 
 describe.skipIf(!realDemo)('KicadCli with the real kicad-cli', () => {
@@ -147,6 +217,17 @@ describe.skipIf(!realDemo)('KicadCli with the real kicad-cli', () => {
     }
     return out
   }
+
+  it('draws with the real KiCad when a damaged copy is found first', async () => {
+    const root = await scratch()
+    const broken = join(root, 'kicad-cli')
+    await writeFile(broken, '#!/bin/sh\necho "dyld: Library not loaded" >&2\nexit 134\n')
+    await chmod(broken, 0o755)
+    const cli = new KicadCli({ findClis: async () => [broken, ...(await installedKicadClis())] })
+    const board = await cli.render(join(DEMO, 'pic_programmer.kicad_pcb'))
+    expect(board.missingKicad).toBe(false)
+    expect(board.kicadVersion).toMatch(/^\d+\.\d+/)
+  }, 60_000)
 
   it('draws the board and schematic and exports manufacturing files without touching the source', async () => {
     const root = await scratch()
