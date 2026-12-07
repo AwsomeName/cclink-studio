@@ -186,16 +186,97 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(useToastStore.getState().type).toBe('error')
   })
 
-  it('does not record agent, terminal or blank browser tabs', async () => {
+  it('records and restores tabs of every other type with their references', async () => {
+    const conversation: Tab = {
+      id: 'chat',
+      type: 'conversation',
+      title: '修复登录',
+      icon: '🤖',
+      workspaceRef: WORKSPACE,
+      conversation: {
+        surface: 'workbench-tab',
+        runtime: { location: 'local', transport: 'local', workspaceRef: WORKSPACE },
+        sessionId: 'session-1',
+      },
+    }
+    const desktop: Tab = {
+      id: 'desk',
+      type: 'remote-desktop',
+      title: '工控机',
+      icon: '🖥',
+      workspaceRef: WORKSPACE,
+      desktopTarget: { deviceId: 'device-1' },
+      desktopView: 'original',
+      dirty: true,
+    }
     useTabStore.setState({
       tabs: [
         home,
+        conversation,
+        desktop,
         { id: 'term', type: 'terminal', title: 'zsh', icon: '>', workspaceRef: WORKSPACE },
+      ],
+      activeTabId: 'chat',
+    })
+    await closeTabsWithDraftPolicy(['chat', 'desk', 'term'], 'close-others')
+
+    const [batch] = useRecentlyClosedStore.getState().batches
+    expect(batch.entries.map((entry) => entry.tabType)).toEqual([
+      'conversation',
+      'remote-desktop',
+      'terminal',
+    ])
+    expect(useToastStore.getState().action?.detail).toContain('3 个 Tab')
+
+    await reopenLastClosedTabs()
+    const tabs = useTabStore.getState().tabs
+    expect(tabs.map((tab) => tab.title)).toEqual(['项目首页', '修复登录', '工控机', 'zsh'])
+    expect(tabs[1].conversation?.sessionId).toBe('session-1')
+    expect(tabs[2].desktopTarget).toEqual({ deviceId: 'device-1' })
+    expect(tabs[2].desktopView).toBe('original')
+    expect(tabs[2].dirty).toBeFalsy()
+    expect(useTabStore.getState().getActiveTab()?.title).toBe('修复登录')
+  })
+
+  it('activates an already open conversation instead of opening it twice', async () => {
+    const conversation: Tab = {
+      id: 'chat',
+      type: 'conversation',
+      title: '修复登录',
+      icon: '🤖',
+      workspaceRef: WORKSPACE,
+      conversation: {
+        surface: 'workbench-tab',
+        runtime: { location: 'local', transport: 'local', workspaceRef: WORKSPACE },
+        sessionId: 'session-1',
+      },
+    }
+    useTabStore.setState({ tabs: [home, conversation], activeTabId: 'chat' })
+    await closeTabWithDraftPolicy('chat')
+    useTabStore.setState({ tabs: [home, { ...conversation, id: 'chat-2' }], activeTabId: 'home' })
+
+    await reopenLastClosedTabs()
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['home', 'chat-2'])
+    expect(useTabStore.getState().activeTabId).toBe('chat-2')
+  })
+
+  it('does not record blank browser tabs or unsaved new scheduled tasks', async () => {
+    useTabStore.setState({
+      tabs: [
+        home,
+        {
+          id: 'task',
+          type: 'scheduled-task',
+          title: '新建定时任务',
+          icon: '⏰',
+          workspaceRef: WORKSPACE,
+          scheduledTask: { taskId: null, draftKey: 'draft' },
+        },
         browserTab('blank', 'about:blank'),
       ],
       activeTabId: 'blank',
     })
-    await closeTabsWithDraftPolicy(['term', 'blank'], 'close-others')
+    await closeTabsWithDraftPolicy(['task', 'blank'], 'close-others')
     expect(useRecentlyClosedStore.getState().batches).toEqual([])
   })
 

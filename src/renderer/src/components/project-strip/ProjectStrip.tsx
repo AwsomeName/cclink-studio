@@ -11,7 +11,7 @@ import {
 import { workspaceStripGroup } from '../../stores/open-projects-store'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { ContextTarget } from '../../features/context-actions/context-target'
-import { localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { localWorkspaceRef, remoteWorkspaceSubtitle, workspaceRefKey } from '@shared/workspace-ref'
 import { getRunningProjectCounts } from '../../features/agent-conversations/project-activity'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
@@ -19,6 +19,7 @@ import {
   IconBuilding,
   IconChevronDown,
   IconCloud,
+  IconMonitor,
   IconHome,
   IconPlus,
   IconProjects,
@@ -393,12 +394,18 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                       className={`project-strip-item ${active ? 'active' : ''}`}
                       {...menuHandlers}
                       data-workspace-key={key}
-                      title={`${pinned ? '已固定 · ' : ''}${ref.endpointName || 'CCLink'} · ${ref.path}`}
+                      title={`${pinned ? '已固定 · ' : ''}${remoteWorkspaceSubtitle(ref)} · ${ref.path}`}
                       aria-current={active ? 'page' : undefined}
                       disabled={workspaceBusy}
                       onClick={() => void activateRemoteProject(ref)}
                     >
-                      {pinned ? <IconBookmark size={13} /> : <IconCloud size={13} />}
+                      {pinned ? (
+                        <IconBookmark size={13} />
+                      ) : ref.transport === 'codexhost' ? (
+                        <IconMonitor size={13} />
+                      ) : (
+                        <IconCloud size={13} />
+                      )}
                       <span className="project-strip-label">
                         {ref.label || getProjectName(ref.path)}
                       </span>
@@ -547,14 +554,18 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                           key={workspaceRefKey(ref)!}
                           type="button"
                           className="project-history-item"
-                          title={`${ref.endpointName || 'CCLink'} · ${ref.path}`}
+                          title={`${remoteWorkspaceSubtitle(ref)} · ${ref.path}`}
                           disabled={workspaceBusy}
                           onClick={() => void openHistoryRemoteProject(ref)}
                         >
-                          <IconCloud size={14} />
+                          {ref.transport === 'codexhost' ? (
+                            <IconMonitor size={14} />
+                          ) : (
+                            <IconCloud size={14} />
+                          )}
                           <span className="project-history-item-main">
                             <span>{ref.label || getProjectName(ref.path)}</span>
-                            <span>远程 · {ref.endpointName || 'CCLink'}</span>
+                            <span>{remoteWorkspaceSubtitle(ref)}</span>
                           </span>
                         </button>
                       ),

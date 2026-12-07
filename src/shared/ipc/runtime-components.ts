@@ -60,6 +60,7 @@ export interface ManagedClaudeRuntimeOperationResult {
 
 export type RuntimeResourceComponentId =
   | 'kokoro-tts-model'
+  | 'xasr-zh-en-model'
   | 'occt-runtime'
   | 'scrcpy-server'
   | 'agent-device-android-helpers'

@@ -52,6 +52,8 @@ function getTerminalCwd(workspaceRef: WorkspaceRef): string | undefined {
 
 function getTerminalRuntime(workspaceRef: WorkspaceRef): TerminalTabRef['runtime'] {
   if (workspaceRef.kind === 'remote') {
+    // ADR 0045: CodexHost workspaces declare no PTY; the Terminal entry stays disabled for them.
+    if (workspaceRef.transport !== 'cclink') throw new Error('CodexHost 不提供终端')
     return {
       location: 'remote',
       transport: workspaceRef.transport,

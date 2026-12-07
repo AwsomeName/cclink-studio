@@ -9,6 +9,7 @@ import {
   type WorkspaceConversationGroups,
 } from '../../features/agent-conversations/local-session-sidebar'
 import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
+import { CodexHostSessionsList } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { AgentPanel } from './AgentPanel'
 import { agentPanelChannels, useActiveChannelId } from './agent-panel-channels'
@@ -194,6 +195,8 @@ function AgentSessionList({
   const activeId = useAgentStore((state) => state.activeConversationId)
   const tabs = useTabStore((state) => state.tabs)
   const agent = useAgentStore.getState()
+  if (workspace.kind === 'remote' && workspace.transport === 'codexhost')
+    return <CodexHostSessionsList />
   if (workspace.kind === 'remote')
     return (
       <RemoteSessionsSidebar

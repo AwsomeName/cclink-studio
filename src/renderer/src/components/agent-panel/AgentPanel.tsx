@@ -81,6 +81,7 @@ import {
   type AgentPanelTimelineItem,
 } from './agent-panel-view'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
+import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
 import {
   agentPanelSurfaces,
@@ -102,6 +103,10 @@ interface AgentPanelProps {
 export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactElement {
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspaceGeneration = useWorkspaceStore((state) => state.generation)
+
+  if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
+    return <CodexHostAgentPanel workspaceRef={activeWorkspaceRef} />
+  }
 
   if (activeWorkspaceRef.kind === 'remote') {
     return (

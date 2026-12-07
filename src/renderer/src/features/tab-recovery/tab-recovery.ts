@@ -3,11 +3,13 @@ import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
+import { reconcileTerminalRuntimeStatuses } from '../../utils/workspace-runtime'
 import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
 import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
 import { draftHasOpenTab, referencedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   captureClosedTabEntry,
+  closedEntryKind,
   describeClosedEntries,
   type ClosedTabBatch,
   type ClosedTabEntry,
@@ -79,15 +81,17 @@ function isStillOpen(tabId: string): boolean {
 export function recordClosedTabs(capture: TabCloseCapture, requestedCount: number): void {
   const closed = [...capture.entries.values()].filter((entry) => !isStillOpen(entry.id))
   if (capture.reason !== 'close') {
-    const browserCount = closed.filter((entry) => entry.tabType === 'browser').length
+    const count = (kind: ReturnType<typeof closedEntryKind>): number =>
+      closed.filter((entry) => closedEntryKind(entry) === kind).length
     recordRendererDiagnosticLog('info', [
       '[TabClose] batch',
       {
         reason: capture.reason,
         requested: requestedCount,
         recorded: closed.length,
-        browser: browserCount,
-        file: closed.length - browserCount,
+        browser: count('网页'),
+        file: count('文件'),
+        other: count('其他'),
         notRestorable: capture.skipped,
         keptActive: useTabStore.getState().activeTabId,
       },
@@ -198,7 +202,34 @@ async function openBrowserEntry(
   return activeTabId()
 }
 
+/**
+ * 按关闭时的引用字段重新打开；同一会话、事务或任务已经开着时，openTab 的去重会直接激活它。
+ * 会话消息、Terminal 进程、事务进度等事实仍由各自的所有者提供，这里只恢复 Tab 本身。
+ */
+function openSnapshotEntry(entry: ClosedTabEntry, context: RestoreContext): string | null {
+  const snapshot = entry.snapshot
+  if (!snapshot) return null
+  const tabStore = useTabStore.getState()
+  const before = new Set(tabStore.tabs.map((tab) => tab.id))
+  tabStore.openTab({
+    ...snapshot,
+    type: entry.tabType,
+    title: entry.title,
+    icon: entry.icon,
+    workspaceRef: context.workspaceRef,
+  })
+  const tabId = activeTabId()
+  if (tabId && !before.has(tabId)) useTabStore.getState().restoreTabFields(tabId, snapshot)
+  return tabId
+}
+
 async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promise<string | null> {
+  if (entry.snapshot) {
+    if (entry.snapshot.filePath && !(await fileExists(entry.snapshot.filePath))) return null
+    const tabId = openSnapshotEntry(entry, context)
+    if (tabId && entry.tabType === 'terminal') void reconcileTerminalRuntimeStatuses()
+    return tabId
+  }
   if (entry.tabType === 'browser') return openBrowserEntry(entry, context)
   if (!entry.filePath || !(await fileExists(entry.filePath))) return null
   useTabStore.getState().openTab({

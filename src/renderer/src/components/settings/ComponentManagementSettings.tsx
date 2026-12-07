@@ -199,6 +199,7 @@ function runtimeResourceRow(
   const awaitingHost = status?.activation === 'awaiting-host'
   const names: Record<RuntimeResourceComponentId, string> = {
     'kokoro-tts-model': 'Kokoro 本地中文/英文朗读',
+    'xasr-zh-en-model': 'X-ASR 本地中英语音识别',
     'occt-runtime': 'OCCT Runtime',
     'scrcpy-server': 'Android scrcpy server',
     'agent-device-android-helpers': 'agent-device Android Helper',
@@ -429,6 +430,13 @@ export function ComponentManagementSettings(): React.ReactElement {
         resourceStatus('kokoro-tts-model'),
         '1.1-zh',
         '中文与英文离线朗读 · 首次下载约 348 MiB',
+        false,
+      ),
+      runtimeResourceRow(
+        'xasr-zh-en-model',
+        resourceStatus('xasr-zh-en-model'),
+        '2026-06-03-int8',
+        '输入框语音输入 · 中英混说离线识别 · 首次下载约 130 MiB',
         false,
       ),
       ...(resourceStatus('proxy-core-mihomo')

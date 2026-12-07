@@ -1,9 +1,11 @@
 /**
- * Read-only HTTP client for one CodexHost Web server (client channel v1, `/api/ch/v1`).
+ * HTTP client for one CodexHost Web server (client channel v1, `/api/ch/v1`, and the peer
+ * workspace-files endpoint).
  *
- * Studio only calls CodexHost over HTTP and never links its (LGPL) code. This first slice is
- * deliberately read-only: the allowlist below is enforced here, so nothing in Studio can start,
- * steer, delete or reconfigure work on that computer through this client.
+ * Studio only calls CodexHost over HTTP and never links its (LGPL) code. Every call goes through
+ * an allowlist enforced here (ADR 0045 §6): read methods, read-only workspace files, and one
+ * scope Thread (`thread/start{cwd}` with nothing else, which never runs an AI). Nothing in Studio
+ * can steer, delete or reconfigure work on that computer through this client.
  */
 export const CODEXHOST_CHANNEL_VERSION = 1
 
@@ -61,6 +63,38 @@ export interface CodexHostManifest {
   nodeId?: string
 }
 
+export interface CodexHostManifestProject {
+  id: string
+  name: string
+  path: string
+  threadIds: string[]
+}
+
+export interface CodexHostManifestDetails extends CodexHostManifest {
+  homeDir?: string
+  epoch?: string
+  /** `capabilities.workspaceFiles`: the Host's file service (dsh) is up. */
+  workspaceFiles: boolean
+  projects: CodexHostManifestProject[]
+}
+
+/** Read-only methods of `/api/peer/v1/workspace-files/rpc` that Studio may call. */
+export const CODEXHOST_WORKSPACE_FILE_METHODS = [
+  'workspaceFiles/list',
+  'workspaceFiles/read',
+  'workspaceFiles/stat',
+] as const
+
+export type CodexHostWorkspaceFileMethod = (typeof CODEXHOST_WORKSPACE_FILE_METHODS)[number]
+
+/** A workspace-files call answered by the Host; `ok: false` carries the Host's own error code. */
+export type CodexHostWorkspaceFileResult =
+  | { ok: true; value: Record<string, unknown> }
+  | { ok: false; code: string; message: string }
+
+const MAX_MANIFEST_PROJECTS = 500
+const MAX_PROJECT_THREAD_IDS = 2000
+
 export interface CodexHostClientOptions {
   origin: string
   token: string
@@ -102,6 +136,99 @@ export class CodexHostClient {
       platform: text(body['platform']) ?? 'unknown',
       ...(text(body['nodeId']) ? { nodeId: text(body['nodeId']) } : {}),
     }
+  }
+
+  /** Manifest with the project list and capabilities, for opening remote workspaces. */
+  async manifestDetails(options: CodexHostRequestOptions = {}): Promise<CodexHostManifestDetails> {
+    const body = record(await this.request('GET', '/api/peer/v1/manifest', undefined, options))
+    const version = text(body['version'])
+    const hostname = text(body['hostname'])
+    if (!version || !hostname) {
+      throw new CodexHostError('incompatible', 'CodexHost 未返回版本或主机名，可能版本过旧')
+    }
+    const capabilities = record(body['capabilities'])
+    const projects = Array.isArray(body['projects']) ? body['projects'] : []
+    return {
+      version,
+      hostname,
+      platform: text(body['platform']) ?? 'unknown',
+      ...(text(body['nodeId']) ? { nodeId: text(body['nodeId']) } : {}),
+      ...(text(body['homeDir']) ? { homeDir: text(body['homeDir']) } : {}),
+      ...(text(body['epoch']) ? { epoch: text(body['epoch']) } : {}),
+      workspaceFiles: Boolean(capabilities['workspaceFiles']),
+      projects: projects.slice(0, MAX_MANIFEST_PROJECTS).flatMap((value) => {
+        const project = record(value)
+        const id = text(project['id'])
+        const path = text(project['path'])
+        if (!id || !path) return []
+        const threadIds = Array.isArray(project['threadIds'])
+          ? project['threadIds']
+              .filter((item): item is string => typeof item === 'string' && item.length > 0)
+              .slice(-MAX_PROJECT_THREAD_IDS)
+          : []
+        return [{ id, name: text(project['name']) ?? path, path, threadIds }]
+      }),
+    }
+  }
+
+  /**
+   * One read-only workspace-files call (ADR 0045 §4). `scopeId` is the Thread whose cwd is the
+   * file root. The Host confines listing but not reads; callers must fence paths themselves.
+   */
+  async workspaceFiles(
+    method: CodexHostWorkspaceFileMethod,
+    scopeId: string,
+    args: Record<string, unknown>,
+    options: CodexHostRequestOptions = {},
+  ): Promise<CodexHostWorkspaceFileResult> {
+    if (!(CODEXHOST_WORKSPACE_FILE_METHODS as readonly string[]).includes(method)) {
+      throw new CodexHostError('protocol', `方法不在文件白名单内：${method}`)
+    }
+    const body = record(
+      await this.request(
+        'POST',
+        '/api/peer/v1/workspace-files/rpc',
+        {
+          type: 'client-request',
+          rpcId: `studio-${Date.now().toString(36)}`,
+          method,
+          payload: { args: { ...args, workspaceFileScopeId: scopeId } },
+        },
+        options,
+      ),
+    )
+    const result = record(body['result'])
+    if (result['ok'] === true) return { ok: true, value: record(result['value']) }
+    const error = record(result['error'] ?? body['error'])
+    return {
+      ok: false,
+      code: text(error['code']) ?? 'unknown',
+      message: text(error['message']) ?? `${method} 失败`,
+    }
+  }
+
+  /**
+   * Creates a Thread on `cwd` to serve only as a file scope (ADR 0045 §4). It sends no model and
+   * no turn, so no AI runs; the Thread is not listed and is not used for chat.
+   */
+  async startScopeThread(cwd: string, options: CodexHostRequestOptions = {}): Promise<string> {
+    const body = record(
+      await this.request(
+        'POST',
+        '/api/ch/v1/rpc',
+        { method: 'thread/start', params: { cwd } },
+        options,
+      ),
+    )
+    if (body['error'] !== undefined) {
+      throw new CodexHostError(
+        'remote-error',
+        text(record(body['error'])['message']) ?? '无法建立文件作用域',
+      )
+    }
+    const id = text(record(record(body['result'])['thread'])['id'])
+    if (!id) throw new CodexHostError('protocol', 'thread/start 响应缺少 thread.id')
+    return id
   }
 
   async call(
@@ -194,13 +321,27 @@ export class CodexHostClient {
       throw new CodexHostError('protocol', 'CodexHost 响应过大')
     }
     if (!response.ok) {
-      throw new CodexHostError('remote-error', `CodexHost 返回 HTTP ${response.status}`)
+      // CodexHost answers bad requests with a JSON-RPC error; keep only its bounded message.
+      const message = response.status === 400 ? errorMessageOf(raw) : undefined
+      throw new CodexHostError(
+        'remote-error',
+        message ? `CodexHost：${message}` : `CodexHost 返回 HTTP ${response.status}`,
+      )
     }
     try {
       return JSON.parse(raw) as unknown
     } catch {
       throw new CodexHostError('protocol', 'CodexHost 响应不是 JSON')
     }
+  }
+}
+
+function errorMessageOf(raw: string): string | undefined {
+  try {
+    const message = text(record(record(JSON.parse(raw))['error'])['message'])
+    return message ? message.slice(0, 300) : undefined
+  } catch {
+    return undefined
   }
 }
 

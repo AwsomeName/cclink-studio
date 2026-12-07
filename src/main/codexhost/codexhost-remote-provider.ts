@@ -1,0 +1,540 @@
+import type { CclinkTreeNode } from '../../shared/cclink'
+import { REMOTE_ERROR_CODE, type RemoteError } from '../../shared/remote-error'
+import type {
+  RemoteCapabilitySet,
+  RemoteDiagnosticReport,
+  RemoteFileMutationResult,
+  RemoteFileReadRequest,
+  RemoteFileReadResult,
+  RemoteFileTreeRequest,
+  RemoteFileTreeResult,
+  RemoteProvider,
+  RemoteStatus,
+} from '../../shared/remote-protocol'
+import type { CodexHostMachine, CodexHostProjectList } from '../../shared/codexhost-workspace'
+import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import {
+  CodexHostClient,
+  CodexHostError,
+  type CodexHostManifestDetails,
+  type CodexHostWorkspaceFileResult,
+} from './codexhost-client'
+import type { CodexHostConnection, CodexHostConnectionSummary } from './codexhost-connection-store'
+import {
+  childPath,
+  isInsideRealRoot,
+  normalizeRoot,
+  realRootFrom,
+  relativeInsideRoot,
+} from './codexhost-path-fence'
+
+/**
+ * RemoteProvider for `transport: 'codexhost'` (ADR 0045).
+ *
+ * Owns the file scope of each CodexHost workspace and the path fence. Files are read-only: the
+ * Host has no write API. Tokens and scope Thread ids never leave this module.
+ */
+
+export const CODEXHOST_REMOTE_CAPABILITIES: RemoteCapabilitySet = {
+  file: { tree: true, read: true, write: false, create: false, rename: false, delete: false },
+  shell: { pty: false },
+  agent: { session: true, stream: true },
+}
+
+const NO_CAPABILITIES: RemoteCapabilitySet = {
+  file: { tree: false, read: false, write: false, create: false, rename: false, delete: false },
+  shell: { pty: false },
+  agent: { session: false, stream: false },
+}
+
+/** Larger text files are not loaded into the read-only viewer. */
+export const CODEXHOST_MAX_TEXT_BYTES = 2 * 1024 * 1024
+const MAX_TREE_ENTRIES = 2000
+const MANIFEST_TTL_MS = 10_000
+const MAX_BORROWED_THREADS = 3
+
+export interface CodexHostConnections {
+  list(): CodexHostConnectionSummary[]
+  get(id: string): CodexHostConnection | null
+}
+
+export interface CodexHostRemoteProviderOptions {
+  connections: CodexHostConnections
+  createClient?: (connection: CodexHostConnection) => CodexHostClient
+  /** Most recently active Studio session Thread of a workspace (ADR 0045 §4, first choice). */
+  studioScopeThread?: (ref: RemoteWorkspaceRef) => string | undefined
+  now?: () => number
+}
+
+type ScopeSource = 'studio' | 'borrowed' | 'scope-thread'
+
+interface WorkspaceScope {
+  threadId: string
+  source: ScopeSource
+  root: string
+  realRoot: string
+}
+
+class ProviderFailure extends Error {
+  constructor(readonly remoteError: RemoteError) {
+    super(remoteError.message)
+  }
+}
+
+export class CodexHostRemoteProvider implements RemoteProvider {
+  readonly transport = 'codexhost' as const
+  private readonly scopes = new Map<string, Promise<WorkspaceScope>>()
+  private readonly manifests = new Map<string, { at: number; value: CodexHostManifestDetails }>()
+  private readonly createClient: (connection: CodexHostConnection) => CodexHostClient
+  private readonly now: () => number
+
+  constructor(private readonly options: CodexHostRemoteProviderOptions) {
+    this.createClient =
+      options.createClient ??
+      ((connection) => new CodexHostClient({ origin: connection.origin, token: connection.token }))
+    this.now = options.now ?? Date.now
+  }
+
+  listMachines(): CodexHostMachine[] {
+    return this.options.connections
+      .list()
+      .map((connection) => ({
+        id: connection.id,
+        name: connection.name,
+        originKind: connection.originKind,
+      }))
+  }
+
+  async listProjects(machineId: string): Promise<CodexHostProjectList> {
+    const connection = this.connection(machineId)
+    const manifest = await this.manifest(connection, true)
+    return {
+      machineId,
+      machineName: connection.name,
+      hostname: manifest.hostname,
+      version: manifest.version,
+      ...(manifest.homeDir ? { homeDir: manifest.homeDir } : {}),
+      filesAvailable: manifest.workspaceFiles,
+      projects: manifest.projects.map((project) => ({
+        name: project.name,
+        path: project.path,
+        threadCount: project.threadIds.length,
+      })),
+    }
+  }
+
+  async getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus> {
+    const base = {
+      ref,
+      workspacePath: ref.path,
+      compatibility: 'unknown' as const,
+      ...(ref.endpointName ? { endpointName: ref.endpointName } : {}),
+    }
+    try {
+      const connection = this.connection(ref.endpointId)
+      const manifest = await this.manifest(connection, false)
+      return {
+        ...base,
+        state: 'online',
+        endpointName: connection.name,
+        agentVersion: manifest.version,
+        runtime: 'codexhost',
+        compatibility: 'compatible',
+        capabilities: manifest.workspaceFiles
+          ? CODEXHOST_REMOTE_CAPABILITIES
+          : { ...CODEXHOST_REMOTE_CAPABILITIES, file: NO_CAPABILITIES.file },
+      }
+    } catch (error) {
+      return {
+        ...base,
+        state: 'offline',
+        capabilities: NO_CAPABILITIES,
+        remoteError: toRemoteError(error),
+      }
+    }
+  }
+
+  async diagnose(ref: RemoteWorkspaceRef): Promise<RemoteDiagnosticReport> {
+    const status = await this.getStatus(ref)
+    const scope = await this.scopes.get(scopeKey(ref))?.catch(() => undefined)
+    return {
+      ref,
+      generatedAt: this.now(),
+      status,
+      checks: [
+        {
+          id: 'codexhost.connection',
+          label: 'CodexHost 连接',
+          status: status.state === 'online' ? 'pass' : 'fail',
+          message:
+            status.state === 'online'
+              ? `已连接，CodexHost ${status.agentVersion ?? ''}`.trim()
+              : (status.remoteError?.message ?? '离线'),
+        },
+        {
+          id: 'codexhost.files',
+          label: '文件服务与作用域',
+          status: !status.capabilities.file.tree ? 'warn' : scope ? 'pass' : 'warn',
+          message: !status.capabilities.file.tree
+            ? '这台电脑的 CodexHost 未启用文件服务'
+            : scope
+              ? `作用域来源：${scope.source}`
+              : '尚未建立文件作用域',
+        },
+      ],
+      recentErrors: [],
+    }
+  }
+
+  async listFileTree(request: RemoteFileTreeRequest): Promise<RemoteFileTreeResult> {
+    try {
+      const directory = request.path ?? request.ref.path
+      const fenced = this.fence(request.ref, directory)
+      const { client, scope } = await this.scoped(request.ref)
+      const result = await this.withScopeRetry(request.ref, scope, (current) =>
+        client.workspaceFiles('workspaceFiles/list', current.threadId, { path: fenced }),
+      )
+      if (!result.ok) throw fileFailure(result)
+      const entries = Array.isArray(result.value['entries']) ? result.value['entries'] : []
+      const base = normalizeRoot(directory) ?? directory
+      const children: CclinkTreeNode[] = []
+      for (const entry of entries.slice(0, MAX_TREE_ENTRIES)) {
+        const item = entry as { name?: unknown; type?: unknown }
+        const name = typeof item.name === 'string' ? item.name : ''
+        // Symlinks are listed as `other`; they could point outside the workspace (§5).
+        if (item.type !== 'file' && item.type !== 'directory') continue
+        const path = childPath(base, name)
+        if (!path) continue
+        children.push({
+          id: path,
+          name,
+          type: item.type,
+          path,
+          modifiedByAgent: false,
+          ...(item.type === 'directory' ? { children: [] } : {}),
+        })
+      }
+      children.sort((left, right) =>
+        left.type === right.type
+          ? left.name.localeCompare(right.name)
+          : left.type === 'directory'
+            ? -1
+            : 1,
+      )
+      return {
+        success: true,
+        workspaceId: request.ref.workspaceId,
+        tree: {
+          id: base,
+          name:
+            base === normalizeRoot(request.ref.path)
+              ? (request.ref.label ?? base)
+              : base.split('/').pop() || base,
+          type: 'directory',
+          path: base,
+          modifiedByAgent: false,
+          children,
+        },
+      }
+    } catch (error) {
+      const remoteError = toRemoteError(error)
+      return { success: false, error: remoteError.message, remoteError }
+    }
+  }
+
+  async readFile(request: RemoteFileReadRequest): Promise<RemoteFileReadResult> {
+    try {
+      const relative = this.fence(request.ref, request.path)
+      if (relative === '.')
+        throw failure(
+          'file-provider',
+          REMOTE_ERROR_CODE.FILE_FAILED,
+          '这是工作空间根目录，不是文件',
+        )
+      const { client, scope } = await this.scoped(request.ref)
+      // Stat first: it returns the resolved path without the content (§5, step 2).
+      const stat = await this.withScopeRetry(request.ref, scope, (current) =>
+        client.workspaceFiles('workspaceFiles/stat', current.threadId, { path: relative }),
+      )
+      if (!stat.ok) throw fileFailure(stat)
+      const current = await this.scoped(request.ref)
+      this.requireInside(current.scope, stat.value['absolutePath'])
+      const bytes = typeof stat.value['bytes'] === 'number' ? stat.value['bytes'] : 0
+      if (bytes > CODEXHOST_MAX_TEXT_BYTES) {
+        throw failure(
+          'file-provider',
+          REMOTE_ERROR_CODE.FILE_TOO_LARGE,
+          `文件有 ${(bytes / 1024 / 1024).toFixed(1)} MB，超过 2 MB，暂不在 Studio 中预览`,
+        )
+      }
+      const read = await client.workspaceFiles('workspaceFiles/read', current.scope.threadId, {
+        path: relative,
+      })
+      if (!read.ok) throw fileFailure(read)
+      // Check again after reading: the file could have been swapped for a symlink in between.
+      this.requireInside(current.scope, read.value['absolutePath'])
+      const content = typeof read.value['text'] === 'string' ? read.value['text'] : ''
+      return {
+        success: true,
+        file: {
+          path: request.path,
+          content,
+          totalLines: content.length === 0 ? 0 : content.split('\n').length,
+          complete: read.value['eof'] !== false,
+        },
+      }
+    } catch (error) {
+      const remoteError = toRemoteError(error)
+      return { success: false, error: remoteError.message, remoteError }
+    }
+  }
+
+  async writeFile(): Promise<RemoteFileMutationResult> {
+    return unsupported()
+  }
+  async createFile(): Promise<RemoteFileMutationResult> {
+    return unsupported()
+  }
+  async renameFile(): Promise<RemoteFileMutationResult> {
+    return unsupported()
+  }
+  async deleteFile(): Promise<RemoteFileMutationResult> {
+    return unsupported()
+  }
+
+  /** Forgets cached scopes and manifests, e.g. after a connection was removed or changed. */
+  reset(machineId?: string): void {
+    for (const key of [...this.scopes.keys()]) {
+      if (!machineId || key.startsWith(`${machineId}\n`)) this.scopes.delete(key)
+    }
+    if (machineId) this.manifests.delete(machineId)
+    else this.manifests.clear()
+  }
+
+  private connection(machineId: string): CodexHostConnection {
+    const connection = this.options.connections.get(machineId)
+    if (!connection) {
+      throw failure(
+        'account',
+        REMOTE_ERROR_CODE.NOT_CONFIGURED,
+        '这台电脑已从「运行时额度」中移除，请重新添加',
+      )
+    }
+    return connection
+  }
+
+  private async manifest(
+    connection: CodexHostConnection,
+    fresh: boolean,
+  ): Promise<CodexHostManifestDetails> {
+    const cached = this.manifests.get(connection.id)
+    if (!fresh && cached && this.now() - cached.at < MANIFEST_TTL_MS) return cached.value
+    const value = await this.createClient(connection).manifestDetails()
+    if (cached && cached.value.epoch !== value.epoch) {
+      // A restarted Host may have dropped scope Threads; they are re-resolved on demand.
+      for (const key of [...this.scopes.keys()]) {
+        if (key.startsWith(`${connection.id}\n`)) this.scopes.delete(key)
+      }
+    }
+    this.manifests.set(connection.id, { at: this.now(), value })
+    return value
+  }
+
+  private fence(ref: RemoteWorkspaceRef, path: string): string {
+    const result = relativeInsideRoot(ref.path, path)
+    if (!result.ok) throw failure('workspace', REMOTE_ERROR_CODE.FILE_FAILED, result.reason)
+    return result.relative
+  }
+
+  private requireInside(scope: WorkspaceScope, resolved: unknown): void {
+    if (typeof resolved !== 'string' || !isInsideRealRoot(scope.realRoot, resolved)) {
+      throw failure(
+        'workspace',
+        REMOTE_ERROR_CODE.FILE_FAILED,
+        '只能查看工作空间以内的文件（这个路径经链接指向了工作空间外）',
+      )
+    }
+  }
+
+  private async scoped(
+    ref: RemoteWorkspaceRef,
+  ): Promise<{ client: CodexHostClient; scope: WorkspaceScope }> {
+    const connection = this.connection(ref.endpointId)
+    const client = this.createClient(connection)
+    const key = scopeKey(ref)
+    let pending = this.scopes.get(key)
+    if (!pending) {
+      pending = this.resolveScope(ref, connection, client)
+      this.scopes.set(key, pending)
+      pending.catch(() => {
+        if (this.scopes.get(key) === pending) this.scopes.delete(key)
+      })
+    }
+    return { client, scope: await pending }
+  }
+
+  /** Re-resolves the scope once when the Host no longer knows the scope Thread (§4). */
+  private async withScopeRetry(
+    ref: RemoteWorkspaceRef,
+    scope: WorkspaceScope,
+    call: (scope: WorkspaceScope) => Promise<CodexHostWorkspaceFileResult>,
+  ): Promise<CodexHostWorkspaceFileResult> {
+    const result = await call(scope)
+    if (result.ok || result.code !== 'gateway/lookup-not-found') return result
+    this.scopes.delete(scopeKey(ref))
+    const { scope: fresh } = await this.scoped(ref)
+    return call(fresh)
+  }
+
+  private async resolveScope(
+    ref: RemoteWorkspaceRef,
+    connection: CodexHostConnection,
+    client: CodexHostClient,
+  ): Promise<WorkspaceScope> {
+    const root = normalizeRoot(ref.path)
+    if (!root)
+      throw failure(
+        'workspace',
+        REMOTE_ERROR_CODE.FILE_FAILED,
+        '仅支持 macOS 或 Linux 上的 CodexHost 工作空间',
+      )
+    const manifest = await this.manifest(connection, false)
+    if (!manifest.workspaceFiles) {
+      throw failure(
+        'file-provider',
+        REMOTE_ERROR_CODE.CAPABILITY_UNAVAILABLE,
+        '这台电脑的 CodexHost 未启用文件服务',
+      )
+    }
+    const candidates: Array<{ threadId: string; source: ScopeSource }> = []
+    const studio = this.options.studioScopeThread?.(ref)
+    if (studio) candidates.push({ threadId: studio, source: 'studio' })
+    const project = manifest.projects.find((item) => normalizeRoot(item.path) === root)
+    for (const threadId of [...(project?.threadIds ?? [])]
+      .reverse()
+      .slice(0, MAX_BORROWED_THREADS)) {
+      candidates.push({ threadId, source: 'borrowed' })
+    }
+    for (const candidate of candidates) {
+      const scope = await this.tryScope(client, root, candidate.threadId, candidate.source)
+      if (scope) return scope
+    }
+    let threadId: string
+    try {
+      threadId = await client.startScopeThread(root)
+    } catch (error) {
+      throw failure(
+        'workspace',
+        REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
+        `远端工作空间路径不存在或不可访问（${error instanceof Error ? error.message : String(error)}）`,
+      )
+    }
+    const scope = await this.tryScope(client, root, threadId, 'scope-thread', true)
+    if (!scope)
+      throw failure(
+        'workspace',
+        REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
+        '远端工作空间路径不存在或不可访问',
+      )
+    return scope
+  }
+
+  /**
+   * Accepts a Thread as scope when its root is this workspace: list the root, then resolve one
+   * regular file to learn the real root (it also absorbs aliases such as macOS `/tmp`).
+   */
+  private async tryScope(
+    client: CodexHostClient,
+    root: string,
+    threadId: string,
+    source: ScopeSource,
+    trustRoot = false,
+  ): Promise<WorkspaceScope | null> {
+    const listed = await client.workspaceFiles('workspaceFiles/list', threadId, { path: '.' })
+    if (!listed.ok) return null
+    const entries = Array.isArray(listed.value['entries']) ? listed.value['entries'] : []
+    const file = entries.find(
+      (entry) =>
+        (entry as { type?: unknown }).type === 'file' &&
+        typeof (entry as { name?: unknown }).name === 'string',
+    ) as { name: string } | undefined
+    if (!file) {
+      // An empty root proves nothing about where it is; only trust a Thread made for this path.
+      return trustRoot || source === 'studio' ? { threadId, source, root, realRoot: root } : null
+    }
+    const stat = await client.workspaceFiles('workspaceFiles/stat', threadId, { path: file.name })
+    const resolved = stat.ok ? stat.value['absolutePath'] : undefined
+    const realRoot = typeof resolved === 'string' ? realRootFrom(resolved, file.name) : null
+    if (!realRoot) return null
+    // The Thread's root must be this workspace, under its own name or its real path.
+    // `realRoot` may carry an alias prefix, e.g. macOS `/private` in front of `/tmp`.
+    if (realRoot !== root && !trustRoot && !realRoot.endsWith(root)) {
+      return null
+    }
+    return { threadId, source, root, realRoot }
+  }
+}
+
+function scopeKey(ref: RemoteWorkspaceRef): string {
+  return `${ref.endpointId}\n${normalizeRoot(ref.path) ?? ref.path}`
+}
+
+function failure(layer: RemoteError['layer'], code: string, message: string): ProviderFailure {
+  return new ProviderFailure({ layer, code, message, retryable: false })
+}
+
+function fileFailure(
+  result: Extract<CodexHostWorkspaceFileResult, { ok: false }>,
+): ProviderFailure {
+  const message =
+    result.code === 'workspace-file/not-found'
+      ? '文件不存在'
+      : result.code === 'workspace-file/outside-workspace'
+        ? '只能查看工作空间以内的文件'
+        : result.code === 'workspace-file/not-regular-file'
+          ? '这是链接或特殊文件，不能在 Studio 中打开'
+          : result.message
+  return failure('file-provider', REMOTE_ERROR_CODE.FILE_FAILED, message)
+}
+
+function unsupported(): RemoteFileMutationResult {
+  const remoteError: RemoteError = {
+    layer: 'file-provider',
+    code: REMOTE_ERROR_CODE.CAPABILITY_UNAVAILABLE,
+    message: 'CodexHost 工作空间是只读的，修改文件请在会话里让 AI 执行',
+    retryable: false,
+  }
+  return { success: false, error: remoteError.message, unavailable: true, remoteError }
+}
+
+function toRemoteError(error: unknown): RemoteError {
+  if (error instanceof ProviderFailure) return error.remoteError
+  if (error instanceof CodexHostError) {
+    const transport =
+      error.code === 'unreachable' || error.code === 'timeout' || error.code === 'not-ready'
+    return {
+      layer:
+        error.code === 'auth' || error.code === 'local-token-rejected'
+          ? 'account'
+          : transport
+            ? 'transport'
+            : 'unknown',
+      code:
+        error.code === 'timeout'
+          ? REMOTE_ERROR_CODE.REQUEST_TIMEOUT
+          : transport
+            ? REMOTE_ERROR_CODE.TRANSPORT_UNAVAILABLE
+            : error.code === 'incompatible'
+              ? REMOTE_ERROR_CODE.PROTOCOL_INCOMPATIBLE
+              : `CODEXHOST_${error.code.toUpperCase().replace(/-/gu, '_')}`,
+      message: error.message,
+      retryable: transport,
+    }
+  }
+  return {
+    layer: 'unknown',
+    code: REMOTE_ERROR_CODE.UNEXPECTED_RESPONSE,
+    message: error instanceof Error ? error.message : String(error),
+    retryable: false,
+  }
+}

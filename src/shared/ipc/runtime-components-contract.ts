@@ -58,6 +58,7 @@ function parseRuntimeResourceId(args: unknown[]): [componentId: RuntimeResourceC
     componentId !== 'occt-runtime' &&
     componentId !== 'scrcpy-server' &&
     componentId !== 'kokoro-tts-model' &&
+    componentId !== 'xasr-zh-en-model' &&
     componentId !== 'agent-device-android-helpers' &&
     componentId !== 'proxy-core-mihomo'
   ) {

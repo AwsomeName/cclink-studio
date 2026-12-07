@@ -99,7 +99,10 @@ export async function openWorkspaceRef(
   let stage: RemoteOpenStage = 'connect'
   let confirmedRef: RemoteWorkspaceRef = ref
   try {
-    if (!options.confirmedRemote) {
+    if (ref.transport === 'codexhost') {
+      // ADR 0045: no CCLink login or realtime. The provider reports offline/unavailable itself,
+      // and an offline CodexHost workspace still opens (its tree shows why it is empty).
+    } else if (!options.confirmedRemote) {
       await useCclinkStore.getState().initialize()
       let state = useCclinkStore.getState()
       if (!state.service?.configured) {

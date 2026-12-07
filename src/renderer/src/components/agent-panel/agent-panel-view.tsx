@@ -44,6 +44,12 @@ import {
   SlashCandidateMenu,
 } from '../../features/agent-conversations/context-candidate-menu'
 import { MountedResourceBar } from '../../features/agent-conversations/mounted-resource-bar'
+import { VoiceInputStrip, VoiceMicButton } from '../../features/voice-input/VoiceInput'
+import { useComposerVoiceInput } from '../../features/voice-input/use-composer-voice-input'
+import {
+  cancelVoiceInput,
+  finishVoiceInput,
+} from '../../features/voice-input/voice-input-controller'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
 import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
@@ -849,6 +855,18 @@ export function ComposerFrame({
   compact?: boolean
 }): ReactElement {
   const composerRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const externalTextareaRef = model.textareaRef
+  const setTextareaRef = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      textareaRef.current = node
+      if (typeof externalTextareaRef === 'function') externalTextareaRef(node)
+      else if (externalTextareaRef)
+        (externalTextareaRef as React.MutableRefObject<HTMLTextAreaElement | null>).current = node
+    },
+    [externalTextareaRef],
+  )
+  const voice = useComposerVoiceInput(textareaRef, model)
   const rendererFocusRequestPendingRef = useRef(false)
   const resolvedMainRef = mainRef as React.RefObject<HTMLDivElement | null>
   // Fixed heights are temporary overrides. Each mount starts in content-sized mode,
@@ -913,6 +931,20 @@ export function ComposerFrame({
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      // 语音输入进行中：Enter 只结束录音并落字，绝不发送；Esc 取消。
+      if (voice.active && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          void finishVoiceInput()
+          return
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          cancelVoiceInput()
+          return
+        }
+      }
       // Modified Enter belongs to the command router, including disabled capabilities.
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
@@ -934,7 +966,7 @@ export function ComposerFrame({
       event.preventDefault()
       if (decision === 'submit') submit()
     },
-    [model, submit],
+    [model, submit, voice.active],
   )
 
   const enhancements = model.enhancements
@@ -1023,7 +1055,7 @@ export function ComposerFrame({
             </div>
           ) : null}
           <textarea
-            ref={model.textareaRef}
+            ref={setTextareaRef}
             className="agent-input"
             aria-label={model.inputLabel}
             value={model.value}
@@ -1039,7 +1071,12 @@ export function ComposerFrame({
             placeholder={model.placeholder}
             rows={2}
           />
-          <ActionBar model={model} submit={submit} />
+          <VoiceInputStrip owner={voice.owner} />
+          <ActionBar
+            model={model}
+            submit={submit}
+            voice={{ owner: voice.owner, toggle: voice.toggle }}
+          />
         </div>
         {model.allowQueueWhileRunning && (model.hint || model.queue?.pauseReason) ? (
           <p className="agent-composer-queue-hint">
@@ -1054,9 +1091,12 @@ export function ComposerFrame({
 export function ActionBar({
   model,
   submit,
+  voice,
 }: {
   model: AgentPanelComposerModel
   submit(): void
+  /** 语音输入（麦克风按钮放在发送左侧）。 */
+  voice?: { owner: string; toggle(): void }
 }): ReactElement {
   const remoteImageInputRef = useRef<HTMLInputElement>(null)
   const [followUpOpen, setFollowUpOpen] = useState(false)
@@ -1115,6 +1155,9 @@ export function ActionBar({
   )
   const primaryAction = (
     <span className="agent-composer-primary-actions">
+      {voice ? (
+        <VoiceMicButton owner={voice.owner} disabled={model.disabled} onToggle={voice.toggle} />
+      ) : null}
       {stopAction}
       {!stopAction || model.allowQueueWhileRunning ? sendAction : null}
       {model.submitting && model.followUps ? (

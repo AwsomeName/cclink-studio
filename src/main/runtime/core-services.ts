@@ -127,6 +127,9 @@ import { WebSearchService } from '../web-search/web-search-service'
 import { registerWebSearchIpc } from '../web-search/web-search-ipc'
 import { CodexHostConnectionStore } from '../codexhost/codexhost-connection-store'
 import { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
+import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
+import { registerCodexHostWorkspaceIpc } from '../codexhost/codexhost-workspace-ipc'
+import { registerRemoteProviderIpc } from '../remote/remote-provider-ipc'
 import { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
 import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
@@ -400,9 +403,12 @@ export async function bootstrapMainProcessServices(
 
   try {
     // Read-only compute-slot board. Construction only reads local config: no probe at startup.
-    const codexHostAdapter = new CodexHostSlotAdapter(
-      new CodexHostConnectionStore(app.getPath('userData')),
-    )
+    const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'))
+    const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
+    // ADR 0045: same connection store; the provider is the only reader of tokens for files.
+    runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
+      connections: codexHostConnections,
+    })
     runtime.computeSlotService = new ComputeSlotService(
       [
         new LocalSlotAdapter(() => ({
@@ -422,6 +428,13 @@ export async function bootstrapMainProcessServices(
     runtime.computeSlotService = null
     console.error('[CCLink Studio] 运行时额度看板初始化失败，其他本地能力继续启动:', error)
   }
+  // Registered even when a provider failed: its own workspaces then report unavailable (ADR 0045).
+  registerCodexHostWorkspaceIpc(() => runtime.codexHostRemoteProvider, runtime.trustedRendererGuard)
+  registerRemoteProviderIpc(
+    (transport) =>
+      transport === 'codexhost' ? runtime.codexHostRemoteProvider : runtime.cclinkRemoteService,
+    runtime.trustedRendererGuard,
+  )
 
   try {
     const credentials = (): NonNullable<typeof runtime.credentialService> => {

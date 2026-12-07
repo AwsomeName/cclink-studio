@@ -3,6 +3,7 @@ import { sanitizeDiagnosticText } from '@shared/diagnostics'
 import { APP_VERSION } from '../../app-metadata'
 import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
+import { collectAndroidDiagnostic } from './android-diagnostic-report'
 import {
   formatContextActionDiagnosticsMarkdown,
   useContextActionDiagnosticsStore,
@@ -35,6 +36,7 @@ export async function collectUnifiedDiagnosticReport(
     scheduledTaskSection,
     mainLogSection,
     codexSection,
+    androidSection,
     gitSyncSection,
   ] = await Promise.all([
     collectSection('工作台状态', async () => {
@@ -70,6 +72,7 @@ export async function collectUnifiedDiagnosticReport(
       formatLogSnapshot(await window.cclinkStudio.diagnostics.getMainLogSnapshot()),
     ),
     collectSection('本机 Codex 启动诊断', collectCodexDiagnostic),
+    collectSection('Android 真机连接', collectAndroidDiagnostic),
     collectSection(GIT_SYNC_DIAGNOSTIC_TITLE, () => collectGitSyncDiagnostic()),
   ])
 
@@ -98,6 +101,7 @@ export async function collectUnifiedDiagnosticReport(
     workspaceSection,
     credentialSection,
     codexSection,
+    androidSection,
     scheduledTaskSection,
     gitSyncSection,
     markdownSection,

@@ -13,6 +13,7 @@ import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
+import { voiceInputIpc } from '../../shared/voice-input'
 import { articlePublishingIpc } from '../../shared/article-publishing/article-publishing'
 import { gitIpc } from '../../shared/git/git-contract'
 import { mediaProjectsIpc } from '../../shared/media-production/media-project-contract'
@@ -189,6 +190,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: localTtsIpc,
     handlerFiles: ['src/main/local-tts/local-tts-runtime.ts'],
     preloadFiles: ['src/preload/local-tts-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'VoiceInput',
+    definitionFile: 'src/shared/voice-input.ts',
+    definitionName: 'voiceInputIpc',
+    definitions: voiceInputIpc,
+    handlerFiles: ['src/main/voice-input/voice-input-runtime.ts'],
+    preloadFiles: ['src/preload/voice-input-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'ModelUsage',

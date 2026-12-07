@@ -505,7 +505,7 @@ async function extractSelectedFiles(
         header.type,
         entryCount,
         expandedBytes,
-        entry.componentId === 'kokoro-tts-model',
+        entry.archiveLimits,
       )
       const file = wanted.get(header.name)
       if (!file) {
@@ -554,12 +554,12 @@ function assertSafeArchiveEntry(
   type: string | null | undefined,
   entryCount: number,
   expandedBytes: number,
-  kokoro = false,
+  limits?: { entries: number; expandedBytes: number },
 ): void {
   const normalized = posix.normalize(name)
   if (
-    entryCount > (kokoro ? 1024 : MAX_ARCHIVE_ENTRIES) ||
-    expandedBytes > (kokoro ? 450 * 1024 * 1024 : MAX_EXPANDED_BYTES) ||
+    entryCount > (limits?.entries ?? MAX_ARCHIVE_ENTRIES) ||
+    expandedBytes > (limits?.expandedBytes ?? MAX_EXPANDED_BYTES) ||
     posix.isAbsolute(name) ||
     normalized === '..' ||
     normalized.startsWith('../') ||

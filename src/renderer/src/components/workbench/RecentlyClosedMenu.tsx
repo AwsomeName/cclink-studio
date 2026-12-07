@@ -13,7 +13,9 @@ import { openDefaultBrowserTab } from '../../features/web-resources/open-default
 import { findOrdinaryBrowserTabByUrl } from '../sidebar/browser-sidebar-view-model'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
 import { restoreClosedBatch } from '../../features/tab-recovery/tab-recovery'
+import { TabTypeIcon } from '../../features/tab-identity/TabIdentityIcon'
 import {
+  closedEntryKind,
   closeReasonLabel,
   type ClosedTabBatch,
   type ClosedTabEntry,
@@ -50,11 +52,26 @@ function projectName(key: string | null): string {
 }
 
 function EntryIcon({ entry }: { entry: ClosedTabEntry }): React.ReactElement {
+  if (entry.snapshot) {
+    return (
+      <span className="recently-closed-entry-icon">
+        <TabTypeIcon
+          tab={{ id: entry.id, type: entry.tabType, title: entry.title, icon: entry.icon }}
+        />
+      </span>
+    )
+  }
   return entry.tabType === 'browser' && !entry.filePath ? (
     <IconGlobe size={13} />
   ) : (
     <IconFile size={12} />
   )
+}
+
+/** 引用文件的 Tab：网页之外按 filePath 打开的，恢复前检查文件是否还在。 */
+function entryFilePath(entry: ClosedTabEntry): string | undefined {
+  if (entry.tabType === 'browser') return undefined
+  return entry.filePath ?? entry.snapshot?.filePath
 }
 
 /** Tab 栏右侧的“最近关闭 / 浏览历史”入口；Tab 栏折叠时也随新建按钮一起出现。 */
@@ -89,9 +106,10 @@ export function RecentlyClosedMenu(): React.ReactElement {
     if (!open) return
     let cancelled = false
     const files = visibleBatches.flatMap((batch) =>
-      batch.entries.flatMap((entry) =>
-        entry.tabType !== 'browser' && entry.filePath ? [entry.filePath] : [],
-      ),
+      batch.entries.flatMap((entry) => {
+        const filePath = entryFilePath(entry)
+        return filePath ? [filePath] : []
+      }),
     )
     void Promise.all(
       [...new Set(files)].map(async (filePath) => {
@@ -153,16 +171,15 @@ export function RecentlyClosedMenu(): React.ReactElement {
   }
 
   const renderEntry = (batch: ClosedTabBatch, entry: ClosedTabEntry, meta: string) => {
-    const missing = Boolean(
-      entry.filePath && entry.tabType !== 'browser' && missingFiles.has(entry.filePath),
-    )
+    const filePath = entryFilePath(entry)
+    const missing = Boolean(filePath && missingFiles.has(filePath))
     return (
       <button
         key={`${batch.id}:${entry.id}`}
         type="button"
         className="recently-closed-entry"
         disabled={missing}
-        title={entry.url ?? entry.filePath}
+        title={entry.url ?? entry.filePath ?? entry.snapshot?.filePath ?? entry.title}
         onClick={() => restore(batch, [entry.id])}
       >
         <EntryIcon entry={entry} />
@@ -219,8 +236,10 @@ export function RecentlyClosedMenu(): React.ReactElement {
         {visibleBatches.length === 0 ? (
           <div className="recently-closed-empty">
             {activeWorkspaceRef.kind === 'local'
-              ? '当前项目还没有关闭过的网页或文件'
-              : '远程项目暂不记录'}
+              ? '当前项目还没有关闭过的 Tab'
+              : activeWorkspaceRef.kind === 'remote'
+                ? '远程项目暂不记录'
+                : '只记录本地项目里关闭的 Tab'}
           </div>
         ) : (
           <div className="recently-closed-list">
@@ -241,7 +260,11 @@ export function RecentlyClosedMenu(): React.ReactElement {
                     </button>
                   </div>
                   {batch.entries.map((entry) =>
-                    renderEntry(batch, entry, entry.tabType === 'browser' ? '网页' : '文件'),
+                    renderEntry(
+                      batch,
+                      entry,
+                      closedEntryKind(entry) === '其他' ? 'Tab' : closedEntryKind(entry),
+                    ),
                   )}
                 </div>
               ) : (

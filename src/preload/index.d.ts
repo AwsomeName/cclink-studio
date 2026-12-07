@@ -7,6 +7,7 @@ import type { DataSourceApiContract } from '../shared/ipc/data-source'
 import type { CompanyAccountsApiContract } from '../shared/ipc/company-accounts'
 import type { WebSearchApiContract } from '../shared/ipc/web-search'
 import type { ComputeSlotsApiContract } from '../shared/ipc/compute-slots'
+import type { CodexHostWorkspaceApiContract } from '../shared/ipc/codexhost-workspace'
 import type { TechDailyApiContract } from '../shared/ipc/techdaily'
 import type { WorkTaskApiContract } from '../shared/ipc/work-task'
 import type { DiagnosticsApiContract } from '../shared/ipc/diagnostics'
@@ -46,6 +47,7 @@ import type {
 export interface CCLinkStudioAPI {
   remoteDesktop: import('../shared/ipc/remote-desktop').DesktopApi
   localTts: import('../shared/local-tts').LocalTtsApi
+  voiceInput: import('../shared/voice-input').VoiceInputApi
   reportWorkbenchBounds: (bounds: BrowserWorkbenchBounds) => void
 
   window: WindowApiContract
@@ -65,6 +67,7 @@ export interface CCLinkStudioAPI {
   companyAccounts: CompanyAccountsApiContract
   webSearch: WebSearchApiContract
   computeSlots: ComputeSlotsApiContract
+  codexHostWorkspace: CodexHostWorkspaceApiContract
   techDaily: TechDailyApiContract
   workTask: WorkTaskApiContract
   companyWorkspace: CompanyWorkspaceApiContract

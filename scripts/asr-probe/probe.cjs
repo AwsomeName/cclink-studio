@@ -194,7 +194,7 @@ function main() {
   const rssAfterLoad = process.memoryUsage().rss
 
   const wavs = readdirSync(audioDir)
-    .filter((f) => /^s\d+\.wav$/.test(f))
+    .filter((f) => f.endsWith('.wav'))
     .sort()
   const items = []
   const all = []

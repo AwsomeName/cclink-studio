@@ -1,13 +1,14 @@
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { WorkspaceCreationForm, WorkspaceGitAcquire } from './WorkspaceSettingsForm'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
+import { remoteWorkspaceSubtitle, workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
   IconChevronRight,
   IconClose,
   IconCloud,
   IconFolder,
+  IconMonitor,
   IconProjects,
 } from '../../components/common/Icons'
 import { useFsStore } from '../../stores/fs-store'
@@ -18,6 +19,7 @@ import {
   cancelWorkspaceRuntimeTransition,
 } from '../../utils/workspace-transition'
 import { CclinkWorkspacePicker } from '../cclink-remote/CclinkPanel'
+import { CodexHostWorkspacePicker } from '../codexhost-workspace/CodexHostWorkspacePicker'
 import { openWorkspaceRef, pickLocalWorkspace } from './workspace-open-controller'
 import { useWorkspaceOpenStore } from './workspace-open-store'
 import { useCommandStore } from '../../stores/command-store'
@@ -47,11 +49,19 @@ export function WorkspaceOpenSurface({
     >
       <div className="workspace-open-header">
         <div>
-          <strong>{step === 'remote' ? '打开 CCLink 远程工作空间' : '打开工作空间'}</strong>
+          <strong>
+            {step === 'remote'
+              ? '打开 CCLink 远程工作空间'
+              : step === 'codexhost'
+                ? '打开 CodexHost 远程工作空间'
+                : '打开工作空间'}
+          </strong>
           <span>
             {step === 'remote'
               ? '登录只用于托管远程服务，本地能力不受影响'
-              : '选择本地文件夹或已配对设备上的远程目录'}
+              : step === 'codexhost'
+                ? '只读查看文件，在会话里让那台电脑上的 AI 干活'
+                : '选择本地文件夹或已配对设备上的远程目录'}
           </span>
         </div>
         <button type="button" onClick={close} title="关闭" aria-label="关闭打开工作空间">
@@ -71,6 +81,13 @@ export function WorkspaceOpenSurface({
         </>
       ) : step === 'sources' ? (
         <WorkspaceSourceChooser onRemote={showRemote} onOpened={close} />
+      ) : step === 'codexhost' ? (
+        <div className="workspace-open-remote-step">
+          <button type="button" className="workspace-open-back" onClick={showSources}>
+            返回来源选择
+          </button>
+          <CodexHostWorkspacePicker onOpened={close} />
+        </div>
       ) : (
         <div className="workspace-open-remote-step">
           <button type="button" className="workspace-open-back" onClick={showSources}>
@@ -228,6 +245,19 @@ function WorkspaceSourceChooser({
           </span>
           <IconChevronRight size={14} />
         </button>
+        <button
+          type="button"
+          className="workspace-open-source-card"
+          disabled={busyKey !== null}
+          onClick={() => useWorkspaceOpenStore.getState().show('codexhost')}
+        >
+          <IconMonitor size={22} />
+          <span>
+            <strong>CodexHost 远程</strong>
+            <small>打开本机或另一台电脑 CodexHost 上的项目</small>
+          </span>
+          <IconChevronRight size={14} />
+        </button>
       </div>
 
       <button
@@ -253,13 +283,19 @@ function WorkspaceSourceChooser({
                 disabled={busyKey !== null}
                 onClick={() => void openRecent(ref)}
                 title={
-                  ref.kind === 'local' ? ref.path : `${ref.endpointName || 'CCLink'} · ${ref.path}`
+                  ref.kind === 'local' ? ref.path : `${remoteWorkspaceSubtitle(ref)} · ${ref.path}`
                 }
               >
-                {remote ? <IconCloud size={14} /> : <IconProjects size={14} />}
+                {!remote ? (
+                  <IconProjects size={14} />
+                ) : ref.transport === 'codexhost' ? (
+                  <IconMonitor size={14} />
+                ) : (
+                  <IconCloud size={14} />
+                )}
                 <span>
                   <strong>{workspaceRefLabel(ref)}</strong>
-                  <small>{remote ? `远程 · ${ref.endpointName || 'CCLink'}` : ref.path}</small>
+                  <small>{remote ? remoteWorkspaceSubtitle(ref) : ref.path}</small>
                 </span>
                 {key === workspaceRefKey(activeWorkspaceRef) && <em>当前</em>}
               </button>

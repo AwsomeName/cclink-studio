@@ -6233,6 +6233,17 @@ body.is-resizing-panels .main-area > div {
   color: var(--text-secondary);
 }
 
+.recently-closed-entry-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.recently-closed-entry-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
 .recently-closed-entry-title {
   flex: 1;
   min-width: 0;
@@ -16094,4 +16105,22 @@ h6.file-preview-office-heading {
 }
 .agent-image-preview-scroll img.actual-size {
   max-width: none;
+}
+
+/* ADR 0045：CodexHost 远程工作空间手填路径 */
+.workspace-open-manual-path {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.workspace-open-manual-path input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
 }

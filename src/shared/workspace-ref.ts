@@ -1,7 +1,8 @@
 /** CCLink Studio 工作空间引用。产品侧称“工作空间”，工程侧继续使用 workspace。 */
 export type WorkspaceRef = LocalWorkspaceRef | RemoteWorkspaceRef | GlobalWorkspaceRef
 
-export type RemoteWorkspaceTransport = 'cclink'
+/** ADR 0009：CCLink；ADR 0045：CodexHost（只读文件 + 外部宿主会话）。 */
+export type RemoteWorkspaceTransport = 'cclink' | 'codexhost'
 
 export interface LocalWorkspaceRef {
   kind: 'local'
@@ -32,8 +33,9 @@ export function globalWorkspaceRef(): GlobalWorkspaceRef {
 
 export function remoteWorkspaceRef(
   input: Omit<RemoteWorkspaceRef, 'kind' | 'transport'>,
+  transport: RemoteWorkspaceTransport = 'cclink',
 ): RemoteWorkspaceRef {
-  return { kind: 'remote', transport: 'cclink', ...input }
+  return { kind: 'remote', transport, ...input }
 }
 
 export function workspaceRefKey(ref: WorkspaceRef): string | null {
@@ -63,8 +65,16 @@ export function workspaceRefSourceLabel(ref: WorkspaceRef): string {
     case 'local':
       return '本地'
     case 'remote':
+      if (ref.transport === 'codexhost') return remoteWorkspaceSubtitle(ref)
       return ref.endpointName ? `远程 · CCLink · ${ref.endpointName}` : '远程 · CCLink'
     case 'global':
       return '系统'
   }
+}
+
+/** Project-strip subtitle: 「远程 · <设备>」 for CCLink, 「CodexHost · <机器>」 for CodexHost. */
+export function remoteWorkspaceSubtitle(ref: RemoteWorkspaceRef): string {
+  return ref.transport === 'codexhost'
+    ? `CodexHost · ${ref.endpointName || '未命名电脑'}`
+    : `远程 · ${ref.endpointName || 'CCLink'}`
 }

@@ -48,4 +48,9 @@ mac:
   identity: '-'
   binaries:
     - Contents/Resources/update-helper/cclink-update-helper
+  # 默认三项 + 麦克风（语音输入）。renderer/utility 子进程同样需要，故 inherit 用同一份。
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: CCLink Studio 用麦克风做本地离线语音输入；录音只在本机内存中识别，不保存、不上传。
 # 不使用 electron-builder 的更新 Provider；公开版本检查由 UpdateService 统一拥有。

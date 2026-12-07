@@ -559,6 +559,30 @@ export function IconStop(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 麦克风（语音输入） */
+export function IconMic(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <rect
+        x="5.75"
+        y="1.75"
+        width="4.5"
+        height="8"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <path
+        d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+    </>,
+  )
+}
+
 /* ====== 通用 ====== */
 
 /** 链接 */

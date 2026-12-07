@@ -7,7 +7,7 @@ import type {
   CclinkTreeNode,
 } from './cclink'
 import type { RemoteError } from './remote-error'
-import type { RemoteWorkspaceRef } from './workspace-ref'
+import type { RemoteWorkspaceRef, RemoteWorkspaceTransport } from './workspace-ref'
 
 export interface RemoteCapabilitySet {
   file: {
@@ -167,7 +167,7 @@ export interface RemoteFileMutationResult {
 }
 
 export interface RemoteProvider {
-  transport: 'cclink'
+  transport: RemoteWorkspaceTransport
   getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus>
   diagnose(ref: RemoteWorkspaceRef, sessionId?: string): Promise<RemoteDiagnosticReport>
   listFileTree(request: RemoteFileTreeRequest): Promise<RemoteFileTreeResult>

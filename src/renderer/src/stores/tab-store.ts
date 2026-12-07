@@ -347,6 +347,19 @@ interface TabState {
   promoteOwnerDraftTab: (id: string, affairId: string, title: string) => boolean
   /** 保存新建事务表单的草稿；null 清除。 */
   setOwnerDraft: (id: string, draft: Tab['ownerDraft'] | null) => void
+  /** 从“最近关闭”恢复：补回 openTab 不接收的展示字段（远程桌面目标、布局、Owner 草稿等）。 */
+  restoreTabFields: (
+    id: string,
+    fields: Pick<
+      Tab,
+      | 'desktopTarget'
+      | 'desktopIdentity'
+      | 'desktopView'
+      | 'workbenchLayout'
+      | 'editorPresentation'
+      | 'ownerDraft'
+    >,
+  ) => void
   /** 新建文章发布页保存后原地绑定唯一持久事务。 */
   updateTabArticlePublishing: (
     id: string,
@@ -980,6 +993,22 @@ export const useTabStore = create<TabState>((set, get) => ({
     })
     return true
   },
+
+  restoreTabFields: (id, fields) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id) return tab
+        const next: Tab = { ...tab }
+        if (fields.desktopTarget) next.desktopTarget = fields.desktopTarget
+        if (fields.desktopView) next.desktopView = fields.desktopView
+        if (fields.workbenchLayout) next.workbenchLayout = fields.workbenchLayout
+        if (fields.editorPresentation) next.editorPresentation = fields.editorPresentation
+        if (fields.ownerDraft) next.ownerDraft = fields.ownerDraft
+        return normalizeDesktopIdentityTab(
+          fields.desktopIdentity ? { ...next, desktopIdentity: fields.desktopIdentity } : next,
+        )
+      }),
+    })),
 
   setOwnerDraft: (id, draft) =>
     set((state) => ({

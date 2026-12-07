@@ -1,6 +1,6 @@
 # ADR 0045：CodexHost 远程工作空间与外部宿主会话
 
-- 状态：proposed（2026-12-07，待用户确认）
+- 状态：accepted（2026-12-07 用户确认；P1 实现中）
 - 日期：2026-12-07
 - 依据：
   - [CodexHost 远程项目完整方案](../design/codexhost-conversation-2026-12-06/remote-project-full.md)

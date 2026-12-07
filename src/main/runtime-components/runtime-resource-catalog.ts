@@ -32,6 +32,8 @@ export interface RuntimeResourceCatalogEntry {
         archiveFormat?: 'tar.bz2' | 'gz'
       }
   files: RuntimeResourceFile[]
+  /** 归档解压上限；缺省为通用小资源上限。只给固定哈希的大模型放宽。 */
+  archiveLimits?: { entries: number; expandedBytes: number }
 }
 
 const OCCT_RUNTIME: RuntimeResourceCatalogEntry = {
@@ -153,6 +155,50 @@ const KOKORO_MODEL: RuntimeResourceCatalogEntry = {
     archiveFormat: 'tar.bz2',
   },
   files: kokoroFiles,
+  archiveLimits: { entries: 1024, expandedBytes: 450 * 1024 * 1024 },
+}
+
+/** 语音输入：X-ASR zh-en 离线 int8（代码与权重 Apache-2.0），见 voice-input Slice 0 实测。 */
+const XASR_PREFIX = 'sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03'
+const XASR_MODEL: RuntimeResourceCatalogEntry = {
+  componentId: 'xasr-zh-en-model',
+  displayName: 'X-ASR 本地中英语音识别',
+  version: '2026-06-03-int8',
+  activation: 'domain-managed',
+  source: {
+    kind: 'direct',
+    url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${XASR_PREFIX}.tar.bz2`,
+    sha256: '5d02c36d7b44e886b7c8f0d8e051f8713acab96c264bb6ef9e718be39a6a2224',
+    size: 136_396_739,
+    archiveFormat: 'tar.bz2',
+  },
+  files: [
+    {
+      archivePath: `${XASR_PREFIX}/encoder-epoch-99-avg-1.int8.onnx`,
+      installedPath: 'encoder.int8.onnx',
+      sha256: '7f6aa62056efd8af9da13e0faa81cd3f284d2fb2e3b63de56fd2dfd3450910dc',
+      size: 161_015_713,
+    },
+    {
+      archivePath: `${XASR_PREFIX}/decoder-epoch-99-avg-1.onnx`,
+      installedPath: 'decoder.onnx',
+      sha256: '72f47405d3c1033bebccbef82f90071e7b4ba3e71b9c986f2b74244b25723aed',
+      size: 11_309_084,
+    },
+    {
+      archivePath: `${XASR_PREFIX}/joiner-epoch-99-avg-1.int8.onnx`,
+      installedPath: 'joiner.int8.onnx',
+      sha256: 'aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3',
+      size: 2_581_422,
+    },
+    {
+      archivePath: `${XASR_PREFIX}/tokens.txt`,
+      installedPath: 'tokens.txt',
+      sha256: 'b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c',
+      size: 58_806,
+    },
+  ],
+  archiveLimits: { entries: 64, expandedBytes: 220 * 1024 * 1024 },
 }
 
 /**
@@ -189,6 +235,7 @@ const ENTRIES: readonly RuntimeResourceCatalogEntry[] = [
   SCRCPY_SERVER,
   AGENT_DEVICE_HELPERS,
   KOKORO_MODEL,
+  XASR_MODEL,
   ...(MIHOMO_PROXY_CORE ? [MIHOMO_PROXY_CORE] : []),
 ]
 

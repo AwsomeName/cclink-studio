@@ -53,14 +53,19 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [pendingMutation, setPendingMutation] = useState<RemoteFilePendingMutation | null>(null)
+  // The tab's own ref keeps its transport (CCLink or CodexHost, ADR 0045).
+  const transport = tab.workspaceRef?.kind === 'remote' ? tab.workspaceRef.transport : 'cclink'
   const ref = useMemo(
     () =>
-      remoteWorkspaceRef({
-        endpointId: remoteFile.serverId,
-        workspaceId: remoteFile.workspaceId,
-        path: remoteFile.workspacePath,
-      }),
-    [remoteFile.serverId, remoteFile.workspaceId, remoteFile.workspacePath],
+      remoteWorkspaceRef(
+        {
+          endpointId: remoteFile.serverId,
+          workspaceId: remoteFile.workspaceId,
+          path: remoteFile.workspacePath,
+        },
+        transport,
+      ),
+    [remoteFile.serverId, remoteFile.workspaceId, remoteFile.workspacePath, transport],
   )
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const sessions = useCclinkStore((state) => state.sessions)
@@ -118,7 +123,11 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
         if (!result.file.complete) {
           throw new Error('远程文件只读取了部分内容，已禁止编辑以避免覆盖完整文件')
         }
-        const draft = await restoreRemoteFileDraft(tab.id, ref, remoteFile.path)
+        // Drafts exist only for writable CCLink files; CodexHost files are read-only.
+        const draft =
+          ref.transport === 'cclink'
+            ? await restoreRemoteFileDraft(tab.id, ref, remoteFile.path)
+            : null
         if (cancelled) return
         if (draft?.path === remoteFile.path) {
           setContent(draft.content)

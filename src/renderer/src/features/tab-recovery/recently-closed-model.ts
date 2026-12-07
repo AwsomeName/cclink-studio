@@ -1,4 +1,4 @@
-import type { Tab } from '../../types'
+import type { Tab, TabType } from '../../types'
 
 /** 工作台状态分区：按项目保存的“最近关闭 Tab”记录。 */
 export const RECENTLY_CLOSED_SECTION = 'recentlyClosedTabs'
@@ -7,10 +7,24 @@ export const MAX_CLOSED_ENTRIES = 100
 
 export type TabCloseReason = 'close' | 'close-others' | 'close-right'
 
+/** 网页和文件之外的 Tab 关闭时保存的引用字段；恢复时按原字段重新打开。 */
+export type ClosedTabSnapshot = Omit<
+  Tab,
+  | 'id'
+  | 'type'
+  | 'title'
+  | 'icon'
+  | 'workspaceRef'
+  | 'dirty'
+  | 'initialContent'
+  | 'restore'
+  | 'pinned'
+>
+
 export interface ClosedTabEntry {
   /** 关闭前的 Tab ID，仅用于批次内去重和诊断。 */
   id: string
-  tabType: 'browser' | 'editor' | 'file-preview' | 'model'
+  tabType: TabType
   title: string
   icon: string
   /** 浏览器 Tab 关闭时停留的网址。 */
@@ -21,6 +35,8 @@ export interface ClosedTabEntry {
   webResourceDraftRef?: { draftId: string }
   editorPresentation?: Tab['editorPresentation']
   pinned?: boolean
+  /** 网页和文件之外的 Tab：Agent 会话、Terminal、事务、远程桌面等的引用字段。 */
+  snapshot?: ClosedTabSnapshot
   /** 关闭前在 Tab 栏中的位置。 */
   index: number
 }
@@ -39,20 +55,81 @@ export interface RecentlyClosedSection {
   batches: ClosedTabBatch[]
 }
 
-const RESTORABLE_TYPES = new Set<ClosedTabEntry['tabType']>([
+/** 按网址或文件路径恢复的 Tab 类型。 */
+const URL_OR_FILE_TYPES = new Set<TabType>(['browser', 'editor', 'file-preview', 'model'])
+
+/**
+ * 不进最近关闭：项目首页不可关闭；设置不是项目 Tab；远程文件的修改由远程会话拥有；
+ * 尚未保存的新建定时任务和尚未选定事务的文章发布页，Tab 持久化同样不恢复。
+ */
+const NOT_RECORDED_TYPES = new Set<TabType>(['workspace-home', 'settings', 'remote-file'])
+
+const TAB_TYPES = new Set<TabType>([
+  'workspace-home',
   'browser',
   'editor',
+  'settings',
+  'preview',
   'file-preview',
+  'remote-desktop',
+  'android',
   'model',
+  'product-shape',
+  'part',
+  'conversation',
+  'remote-conversation',
+  'hardware-gerber',
+  'terminal',
+  'terminal-record',
+  'data-source-query',
+  'data-source-result',
+  'scheduled-task',
+  'web-resource',
+  'web-affair',
+  'article-publishing',
+  'agent-role',
+  'remote-file',
+  'media-production',
+  'company-accounts',
+  'company-workspace',
+  'work-task',
+  'owner',
 ])
+
+function isSnapshotType(type: TabType): boolean {
+  return TAB_TYPES.has(type) && !URL_OR_FILE_TYPES.has(type) && !NOT_RECORDED_TYPES.has(type)
+}
+
+function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boolean {
+  if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
+  if (type === 'article-publishing') return Boolean(snapshot.articlePublishing?.affairId)
+  return true
+}
+
+function captureSnapshot(tab: Tab): ClosedTabSnapshot {
+  const {
+    id: _id,
+    type: _type,
+    title: _title,
+    icon: _icon,
+    workspaceRef: _workspaceRef,
+    dirty: _dirty,
+    initialContent: _initialContent,
+    restore: _restore,
+    pinned: _pinned,
+    ...snapshot
+  } = tab
+  // 只保留可序列化的引用字段，与工作台状态持久化 Tab 的方式一致。
+  return JSON.parse(JSON.stringify(snapshot)) as ClosedTabSnapshot
+}
 
 function isBlankUrl(url: string | undefined): boolean {
   return !url || url === 'about:blank'
 }
 
 /**
- * 把将要关闭的 Tab 转成可恢复记录。只记录本地项目里的网页和文件 Tab：
- * Agent 会话、Terminal、设置、项目首页等不进入“最近关闭”。
+ * 把将要关闭的 Tab 转成可恢复记录。只记录本地项目里的 Tab：网页按网址、文件按路径，
+ * 其余类型（Agent 会话、Terminal、事务、远程桌面等）保存引用字段；项目首页和设置不记录。
  */
 export function captureClosedTabEntry(
   tab: Tab,
@@ -60,9 +137,22 @@ export function captureClosedTabEntry(
   currentUrl: string | undefined,
   pageTitle?: string | null,
 ): ClosedTabEntry | null {
-  if (!RESTORABLE_TYPES.has(tab.type as ClosedTabEntry['tabType'])) return null
   if (tab.workspaceRef?.kind !== 'local') return null
-  const tabType = tab.type as ClosedTabEntry['tabType']
+  const tabType = tab.type
+  if (isSnapshotType(tabType)) {
+    const snapshot = captureSnapshot(tab)
+    if (!isRestorableSnapshot(tabType, snapshot)) return null
+    return {
+      id: tab.id,
+      tabType,
+      title: tab.title,
+      icon: tab.icon,
+      snapshot,
+      ...(tab.pinned ? { pinned: true } : {}),
+      index,
+    }
+  }
+  if (!URL_OR_FILE_TYPES.has(tabType)) return null
   if (tabType !== 'browser' && !tab.filePath) return null
   const url = tabType === 'browser' ? (currentUrl ?? tab.initialUrl) : undefined
   if (tabType === 'browser' && !tab.filePath && isBlankUrl(url)) return null
@@ -127,9 +217,24 @@ function normalizeEntry(value: unknown): ClosedTabEntry | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<ClosedTabEntry>
   if (typeof raw.id !== 'string' || !raw.id) return null
-  if (!raw.tabType || !RESTORABLE_TYPES.has(raw.tabType)) return null
+  if (!raw.tabType || !TAB_TYPES.has(raw.tabType)) return null
   if (typeof raw.title !== 'string' || typeof raw.icon !== 'string') return null
   if (typeof raw.index !== 'number' || !Number.isFinite(raw.index)) return null
+  if (isSnapshotType(raw.tabType)) {
+    const snapshot = raw.snapshot
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null
+    if (!isRestorableSnapshot(raw.tabType, snapshot)) return null
+    return {
+      id: raw.id,
+      tabType: raw.tabType,
+      title: raw.title,
+      icon: raw.icon,
+      snapshot,
+      ...(raw.pinned === true ? { pinned: true } : {}),
+      index: Math.max(0, Math.floor(raw.index)),
+    }
+  }
+  if (!URL_OR_FILE_TYPES.has(raw.tabType)) return null
   if (raw.tabType !== 'browser' && typeof raw.filePath !== 'string') return null
   if (raw.tabType === 'browser' && typeof raw.url !== 'string' && typeof raw.filePath !== 'string')
     return null
@@ -196,15 +301,24 @@ export function closeReasonLabel(reason: TabCloseReason): string {
   return '关闭 Tab'
 }
 
+export type ClosedEntryKind = '网页' | '文件' | '其他'
+
+export function closedEntryKind(entry: ClosedTabEntry): ClosedEntryKind {
+  if (entry.snapshot) return '其他'
+  return entry.tabType === 'browser' ? '网页' : '文件'
+}
+
 /** “6 个 Tab（4 个网页、2 个文件）” */
 export function describeClosedEntries(entries: ClosedTabEntry[]): string {
-  const browserCount = entries.filter((entry) => entry.tabType === 'browser').length
-  const fileCount = entries.length - browserCount
-  const parts = [
-    browserCount > 0 ? `${browserCount} 个网页` : null,
-    fileCount > 0 ? `${fileCount} 个文件` : null,
-  ].filter(Boolean)
-  return parts.length > 1
-    ? `${entries.length} 个 Tab（${parts.join('、')}）`
-    : `${entries.length} 个${browserCount > 0 ? '网页' : '文件'}`
+  const counts = new Map<ClosedEntryKind, number>()
+  for (const entry of entries) {
+    const kind = closedEntryKind(entry)
+    counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  const parts = (['网页', '文件', '其他'] as const).flatMap((kind) =>
+    counts.get(kind) ? [`${counts.get(kind)} 个${kind === '其他' ? '其他 Tab' : kind}`] : [],
+  )
+  if (parts.length > 1) return `${entries.length} 个 Tab（${parts.join('、')}）`
+  const only = [...counts.keys()][0]
+  return `${entries.length} 个${only === '其他' || !only ? ' Tab' : only}`
 }

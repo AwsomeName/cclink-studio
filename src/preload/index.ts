@@ -17,6 +17,7 @@ import {
 import { contextBridge, ipcRenderer } from 'electron'
 import { desktopApi } from './remote-desktop-api'
 import { localTtsApi } from './local-tts-api'
+import { voiceInputApi } from './voice-input-api'
 import {
   authIpc,
   authIpcEvents,
@@ -56,6 +57,7 @@ import { dataSourceApi } from './data-source-api'
 import { companyAccountsApi } from './company-accounts-api'
 import { webSearchApi } from './web-search-api'
 import { computeSlotsApi } from './compute-slots-api'
+import { codexHostWorkspaceIpc } from '../shared/ipc/codexhost-workspace'
 import { techDailyApi } from './techdaily-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
@@ -456,6 +458,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   gitBackup: gitBackupApi,
   remoteDesktop: desktopApi,
   localTts: localTtsApi,
+  voiceInput: voiceInputApi,
 
   hardware: hardwareApi,
 
@@ -474,6 +477,11 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   companyAccounts: companyAccountsApi,
   webSearch: webSearchApi,
   computeSlots: computeSlotsApi,
+  codexHostWorkspace: {
+    listMachines: () => invokeIpcContract(codexHostWorkspaceIpc.listMachines),
+    listProjects: (input: { machineId: string }) =>
+      invokeIpcContract(codexHostWorkspaceIpc.listProjects, input),
+  },
   techDaily: techDailyApi,
   workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,

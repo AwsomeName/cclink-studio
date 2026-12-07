@@ -1,6 +1,7 @@
 import { createCompanyWorkspaceRuntime } from '../company-workspace/company-workspace-runtime'
 import { createDesktopRuntime } from '../remote-desktop/desktop-runtime'
 import { createLocalTtsRuntime } from '../local-tts/local-tts-runtime'
+import { createVoiceInputRuntime } from '../voice-input/voice-input-runtime'
 import type { CclinkStudioRuntimeState } from './app-runtime'
 import { ServiceRegistry } from './service-registry'
 import { createWindowRuntime, destroyWindowRuntime } from './window-runtime'
@@ -55,6 +56,7 @@ export function createRuntimeServiceRegistry(
   })
   registry.register(createCompanyWorkspaceRuntime(runtime))
   registry.register(createLocalTtsRuntime(runtime))
+  registry.register(createVoiceInputRuntime(runtime))
   registry.register(createDesktopRuntime(runtime))
   registry.register({
     name: 'automation-runtime',

@@ -340,53 +340,8 @@ export function registerCclinkRemoteIpc(
     (_event, input) => service.respondPermission(input),
   )
 
-  registerTrustedIpcContract(
-    bindIpcParser(remoteIpc.getStatus, (args) => z.tuple([cclinkRemoteRefSchema]).parse(args)),
-    guard,
-    (_event, ref) => service.getStatus(ref),
-  )
-  registerTrustedIpcContract(
-    bindIpcParser(remoteIpc.diagnose, (args) =>
-      z.tuple([cclinkRemoteRefSchema, z.union([idSchema, z.undefined()])]).parse(args),
-    ),
-    guard,
-    (_event, ref, sessionId) => service.diagnose(ref, sessionId),
-  )
-  registerTrustedIpcContract(
-    bindIpcParser(remoteIpc.listFileTree, (args) =>
-      z
-        .tuple([
-          z
-            .object({
-              ref: cclinkRemoteRefSchema,
-              path: cclinkRemotePathSchema.optional(),
-              depth: z.number().int().min(0).max(3).optional(),
-            })
-            .strict(),
-        ])
-        .parse(args),
-    ),
-    guard,
-    (_event, request) => service.listFileTree(request),
-  )
-  registerTrustedIpcContract(
-    bindIpcParser(remoteIpc.readFile, (args) =>
-      z
-        .tuple([
-          z
-            .object({
-              ref: cclinkRemoteRefSchema,
-              path: cclinkRemotePathSchema,
-              startLine: z.number().int().min(1).max(10_000_000).optional(),
-              endLine: z.number().int().min(1).max(10_000_000).optional(),
-            })
-            .strict(),
-        ])
-        .parse(args),
-    ),
-    guard,
-    (_event, request) => service.readFile(request),
-  )
+  // remote:getStatus/diagnose/listFileTree/readFile are routed by transport in
+  // ../remote/remote-provider-ipc.ts (ADR 0045); CCLink is one of its providers.
   registerTrustedIpcContract(
     bindIpcParser(remoteIpc.writeFile, (args) =>
       z.tuple([cclinkRemoteWriteFileInputSchema]).parse(args),

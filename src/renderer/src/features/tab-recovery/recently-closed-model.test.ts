@@ -68,4 +68,36 @@ describe('recently closed model', () => {
     )
     expect(describeClosedEntries([entry('a'), entry('b')])).toBe('2 个网页')
   })
+
+  it('keeps snapshots of other tab types across a restart', () => {
+    const terminal: ClosedTabEntry = {
+      id: 't',
+      tabType: 'terminal',
+      title: 'zsh',
+      icon: '>',
+      snapshot: { terminalRecord: undefined },
+      index: 2,
+    }
+    const restored = normalizeRecentlyClosedSection(
+      JSON.parse(
+        JSON.stringify(
+          serializeRecentlyClosed([
+            {
+              id: 'a',
+              reason: 'close',
+              closedAt: 1,
+              activeTabIdBefore: null,
+              entries: [
+                terminal,
+                { ...terminal, id: 'no-snapshot', snapshot: undefined },
+                { ...terminal, id: 'home', tabType: 'workspace-home' },
+              ],
+            },
+          ]),
+        ),
+      ),
+    )
+    expect(restored[0].entries.map((item) => item.id)).toEqual(['t'])
+    expect(describeClosedEntries([terminal, entry('a')])).toBe('2 个 Tab（1 个网页、1 个其他 Tab）')
+  })
 })

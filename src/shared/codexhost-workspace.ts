@@ -1,0 +1,31 @@
+import type { CodexHostOriginKind } from './compute-slots'
+
+/** Renderer-safe shapes for opening CodexHost remote workspaces (ADR 0045). Never tokens. */
+
+export type CodexHostWorkspaceResult<T> =
+  | { success: true; value: T }
+  | { success: false; error: { code: string; message: string } }
+
+export interface CodexHostMachine {
+  /** Connection id from 设置 → 运行时额度; becomes `RemoteWorkspaceRef.endpointId`. */
+  id: string
+  name: string
+  originKind: CodexHostOriginKind
+}
+
+export interface CodexHostProjectSummary {
+  name: string
+  path: string
+  threadCount: number
+}
+
+export interface CodexHostProjectList {
+  machineId: string
+  machineName: string
+  hostname: string
+  version: string
+  homeDir?: string
+  /** `false` when the Host's file service is down: the workspace still opens, without files. */
+  filesAvailable: boolean
+  projects: CodexHostProjectSummary[]
+}

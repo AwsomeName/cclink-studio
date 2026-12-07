@@ -29,6 +29,13 @@ export function RemoteFileTree({
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<CclinkTreeNode | null>(null)
   const [capabilities, setCapabilities] = useState<RemoteCapabilitySet | null>(null)
+  // ADR 0045: a provider that cannot write at all hides the write actions instead of greying them.
+  const readOnly =
+    capabilities !== null &&
+    !capabilities.file.write &&
+    !capabilities.file.create &&
+    !capabilities.file.rename &&
+    !capabilities.file.delete
   const [diagnostic, setDiagnostic] = useState<RemoteDiagnosticReport | null>(null)
   const sessions = useCclinkStore((state) => state.sessions)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
@@ -276,26 +283,33 @@ export function RemoteFileTree({
           诊断
         </button>
       </div>
-      <div className="remote-tree-actions">
-        <button disabled={!capabilities?.file.create} onClick={() => void createEntry('file')}>
-          新建文件
-        </button>
-        <button disabled={!capabilities?.file.create} onClick={() => void createEntry('directory')}>
-          新建目录
-        </button>
-        <button
-          disabled={!selected || !capabilities?.file.rename}
-          onClick={() => void renameSelected()}
-        >
-          重命名
-        </button>
-        <button
-          disabled={!selected || !capabilities?.file.delete}
-          onClick={() => void deleteSelected()}
-        >
-          删除
-        </button>
-      </div>
+      {readOnly ? (
+        <div className="cclink-inline-notice">只读 · 修改文件请在会话里让 AI 执行</div>
+      ) : (
+        <div className="remote-tree-actions">
+          <button disabled={!capabilities?.file.create} onClick={() => void createEntry('file')}>
+            新建文件
+          </button>
+          <button
+            disabled={!capabilities?.file.create}
+            onClick={() => void createEntry('directory')}
+          >
+            新建目录
+          </button>
+          <button
+            disabled={!selected || !capabilities?.file.rename}
+            onClick={() => void renameSelected()}
+          >
+            重命名
+          </button>
+          <button
+            disabled={!selected || !capabilities?.file.delete}
+            onClick={() => void deleteSelected()}
+          >
+            删除
+          </button>
+        </div>
+      )}
       {loading && <div className="cclink-panel-state">正在读取远程文件树…</div>}
       {error && <div className="cclink-inline-notice error">{error}</div>}
       {diagnostic && (

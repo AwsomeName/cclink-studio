@@ -175,7 +175,12 @@ export function Sidebar(): React.ReactElement {
 
   const openNewTerminal = useCallback((): void => {
     if (activeWorkspaceRef.kind === 'remote' && remoteTerminalAvailable !== true) {
-      showToast('当前 Agent 未声明远程 Workspace PTY 能力', 'error')
+      showToast(
+        activeWorkspaceRef.transport === 'codexhost'
+          ? 'CodexHost 不提供终端'
+          : '当前 Agent 未声明远程 Workspace PTY 能力',
+        'error',
+      )
       return
     }
     const draft = buildTerminalTabDraft(activeWorkspaceRef)
@@ -275,7 +280,9 @@ export function Sidebar(): React.ReactElement {
               disabled={activeWorkspaceRef.kind === 'remote' && remoteTerminalAvailable !== true}
               title={
                 activeWorkspaceRef.kind === 'remote' && remoteTerminalAvailable !== true
-                  ? '当前 Agent 未提供远程 Workspace PTY'
+                  ? activeWorkspaceRef.transport === 'codexhost'
+                    ? 'CodexHost 不提供终端'
+                    : '当前 Agent 未提供远程 Workspace PTY'
                   : '新建 Terminal'
               }
               aria-label="新建 Terminal"

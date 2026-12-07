@@ -11,7 +11,8 @@ export function installRemoteConversationRestore(): () => void {
   const restore = (): void => {
     const currentGeneration = ++generation
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
-    if (ref.kind !== 'remote') return
+    // CodexHost sessions are restored by their own service, never through CCLink (ADR 0045).
+    if (ref.kind !== 'remote' || ref.transport !== 'cclink') return
 
     void useCclinkStore
       .getState()

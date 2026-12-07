@@ -1,0 +1,310 @@
+import { create } from 'zustand'
+import type { RuntimeResourceStatus } from '@shared/ipc/runtime-components'
+import type { VoiceInputApi, VoiceSegment } from '@shared/voice-input'
+import { MicCaptureError, startMicCapture, type MicCapture } from './mic-capture'
+
+/** 语音文字要插到哪里。由输入框提供；renderer 不保存识别状态，只保存“插到哪”。 */
+export interface VoiceInputSink {
+  /** 返回 false 表示输入框已经不在了（被关闭）。 */
+  insert(text: string): { inserted: boolean; truncated: boolean }
+}
+
+export type VoiceNoticeAction = 'install' | 'settings' | 'copy'
+
+export interface VoiceNotice {
+  owner: string
+  tone: 'info' | 'error'
+  message: string
+  action?: VoiceNoticeAction
+  /** action 为 copy 时要复制的文字。 */
+  text?: string
+}
+
+export interface VoiceInputState {
+  owner: string | null
+  phase: 'idle' | 'starting' | 'listening' | 'finishing'
+  engineReady: boolean
+  startedAt: number
+  level: number
+  notice: VoiceNotice | null
+  resource: RuntimeResourceStatus | null
+}
+
+export const useVoiceInputStore = create<VoiceInputState>(() => ({
+  owner: null,
+  phase: 'idle',
+  engineReady: false,
+  startedAt: 0,
+  level: 0,
+  notice: null,
+  resource: null,
+}))
+
+const MODEL_SIZE_HINT = '约 130 MiB'
+
+interface Active {
+  owner: string
+  sessionId: string
+  sink: VoiceInputSink
+  capture: MicCapture | null
+  seq: number
+  chain: Promise<void>
+  ended: boolean
+  orphan: string
+}
+
+let active: Active | null = null
+let installPoll: ReturnType<typeof setInterval> | null = null
+let apiOverride: VoiceInputApi | null = null
+let captureOverride: typeof startMicCapture | null = null
+
+function api(): VoiceInputApi {
+  return apiOverride ?? window.cclinkStudio.voiceInput
+}
+
+/** 测试注入。 */
+export function setVoiceInputTestHooks(hooks: {
+  api?: VoiceInputApi | null
+  capture?: typeof startMicCapture | null
+}): void {
+  apiOverride = hooks.api ?? null
+  captureOverride = hooks.capture ?? null
+}
+
+function notify(notice: VoiceNotice | null): void {
+  useVoiceInputStore.setState({ notice })
+}
+
+export function dismissVoiceNotice(owner: string): void {
+  if (useVoiceInputStore.getState().notice?.owner === owner) notify(null)
+}
+
+function deliver(current: Active, segments: VoiceSegment[]): void {
+  for (const segment of segments) {
+    const result = current.sink.insert(segment.text)
+    if (!result.inserted) current.orphan += segment.text
+    else if (result.truncated)
+      notify({
+        owner: current.owner,
+        tone: 'error',
+        message: '输入框已达字数上限，超出部分没有插入。',
+      })
+  }
+}
+
+function teardown(current: Active): void {
+  current.ended = true
+  current.capture?.stop()
+  current.capture = null
+  if (active === current) active = null
+  useVoiceInputStore.setState({ owner: null, phase: 'idle', engineReady: false, level: 0 })
+  if (current.orphan)
+    notify({
+      owner: current.owner,
+      tone: 'info',
+      message: '原输入框已关闭，识别结果没有插入。',
+      action: 'copy',
+      text: current.orphan,
+    })
+}
+
+function handleChunk(current: Active, pcm: Uint8Array): void {
+  if (current.ended) return
+  const seq = current.seq++
+  current.chain = current.chain.then(async () => {
+    if (current.ended) return
+    const result = await api().push(current.sessionId, seq, pcm)
+    deliver(current, result.segments)
+    if (current.ended) return
+    if (result.ok) {
+      if (result.engine === 'ready' && !useVoiceInputStore.getState().engineReady)
+        useVoiceInputStore.setState({ engineReady: true })
+      if (result.warning) notify({ owner: current.owner, tone: 'info', message: result.warning })
+      return
+    }
+    if (result.error.code === 'MAX_DURATION') {
+      notify({ owner: current.owner, tone: 'info', message: '已达单次 3 分钟上限，文字已插入。' })
+      void finishVoiceInput()
+      return
+    }
+    if (result.error.code !== 'STALE_SESSION')
+      notify({ owner: current.owner, tone: 'error', message: result.error.message })
+    teardown(current)
+  })
+  current.chain = current.chain.catch(() => {
+    if (current.ended) return
+    notify({
+      owner: current.owner,
+      tone: 'error',
+      message: '语音输入连接中断，已输入的内容不受影响。',
+    })
+    void api()
+      .cancel(current.sessionId)
+      .catch(() => undefined)
+    teardown(current)
+  })
+}
+
+/** 点麦克风：没在录就开始，正在给这个输入框录就结束。 */
+export async function toggleVoiceInput(owner: string, sink: VoiceInputSink): Promise<void> {
+  if (active?.owner === owner) {
+    await finishVoiceInput()
+    return
+  }
+  if (useVoiceInputStore.getState().phase === 'starting') return
+  // 正在给别的输入框录：先把那边落完字，再给这个输入框开麦（不串台）。
+  if (active) await finishVoiceInput()
+  await startVoiceInput(owner, sink)
+}
+
+async function startVoiceInput(owner: string, sink: VoiceInputSink): Promise<void> {
+  notify(null)
+  useVoiceInputStore.setState({ owner, phase: 'starting', engineReady: false, level: 0 })
+  const reset = () => useVoiceInputStore.setState({ owner: null, phase: 'idle', level: 0 })
+  let started
+  try {
+    started = await api().start()
+  } catch {
+    reset()
+    notify({ owner, tone: 'error', message: '语音输入服务暂不可用，请重试。' })
+    return
+  }
+  if (!started.ok) {
+    reset()
+    if (started.error.code === 'NEEDS_MODEL') {
+      await refreshVoiceResource()
+      notify({
+        owner,
+        tone: 'info',
+        message: `首次使用需要下载本地语音识别模型（${MODEL_SIZE_HINT}）。录音只在本机识别，不上传，免登录可用。`,
+        action: 'install',
+      })
+    } else notify({ owner, tone: 'error', message: started.error.message })
+    return
+  }
+  const current: Active = {
+    owner,
+    sessionId: started.sessionId,
+    sink,
+    capture: null,
+    seq: 0,
+    chain: Promise.resolve(),
+    ended: false,
+    orphan: '',
+  }
+  active = current
+  try {
+    const capture = await (captureOverride ?? startMicCapture)({
+      onChunk: (pcm) => handleChunk(current, pcm),
+      onLevel: (level) => {
+        if (!current.ended) useVoiceInputStore.setState({ level })
+      },
+    })
+    if (current.ended) {
+      capture.stop()
+      return
+    }
+    current.capture = capture
+  } catch (error) {
+    void api()
+      .cancel(current.sessionId)
+      .catch(() => undefined)
+    teardown(current)
+    const capture = error instanceof MicCaptureError ? error : null
+    notify({
+      owner,
+      tone: 'error',
+      message: capture?.message ?? '麦克风启动失败，请重试。',
+      ...(capture?.kind === 'denied' ? { action: 'settings' as const } : {}),
+    })
+    return
+  }
+  useVoiceInputStore.setState({ phase: 'listening', startedAt: Date.now() })
+}
+
+/** 完成：立即关麦，等最后一句识别完落字。永不发送。 */
+export async function finishVoiceInput(): Promise<void> {
+  const current = active
+  if (!current || current.ended) return
+  useVoiceInputStore.setState({ phase: 'finishing', level: 0 })
+  current.capture?.stop()
+  current.capture = null
+  await current.chain
+  if (current.ended) return
+  try {
+    const result = await api().finish(current.sessionId)
+    deliver(current, result.segments)
+    if (!result.ok) {
+      if (result.error.code !== 'STALE_SESSION')
+        notify({ owner: current.owner, tone: 'error', message: result.error.message })
+    } else if (result.warning)
+      notify({ owner: current.owner, tone: 'info', message: result.warning })
+  } catch {
+    notify({
+      owner: current.owner,
+      tone: 'error',
+      message: '最后一句识别失败，已输入的内容不受影响。',
+    })
+  }
+  teardown(current)
+}
+
+/** 取消：立即关麦，丢弃还没识别的音频；已经落进输入框的句子保留。 */
+export function cancelVoiceInput(): void {
+  const current = active
+  if (!current || current.ended) return
+  teardown(current)
+  void api()
+    .cancel(current.sessionId)
+    .catch(() => undefined)
+  notify({ owner: current.owner, tone: 'info', message: '已取消当前语音输入。' })
+}
+
+export async function refreshVoiceResource(): Promise<RuntimeResourceStatus | null> {
+  const status = await api().status()
+  useVoiceInputStore.setState({ resource: status.resource })
+  return status.resource
+}
+
+export async function installVoiceModel(owner: string): Promise<void> {
+  const result = await api().install()
+  if (!result.ok) {
+    notify({ owner, tone: 'error', message: result.error.message })
+    return
+  }
+  if (installPoll) clearInterval(installPoll)
+  const startedAt = Date.now()
+  let seenBusy = false
+  const poll = async () => {
+    const resource = await refreshVoiceResource().catch(() => null)
+    const busy =
+      resource && ['checking', 'downloading', 'verifying', 'installing'].includes(resource.phase)
+    if (busy) {
+      seenBusy = true
+      return
+    }
+    // 安装是后台启动的：刚点完时状态可能还没变成下载中。
+    if (!seenBusy && resource?.health !== 'healthy' && Date.now() - startedAt < 5_000) return
+    if (installPoll) clearInterval(installPoll)
+    installPoll = null
+    if (resource?.health === 'healthy')
+      // 安装完成后不自动开麦，避免突然打开麦克风。
+      notify({ owner, tone: 'info', message: '语音模型已就绪，点击麦克风开始。' })
+    else
+      notify({
+        owner,
+        tone: 'error',
+        message: resource?.failure?.message ?? '语音模型安装失败，请重试。',
+        action: 'install',
+      })
+  }
+  notify({ owner, tone: 'info', message: '正在下载本地语音识别模型…' })
+  installPoll = setInterval(() => void poll(), 800)
+  await poll()
+}
+
+export function openMicrophoneSettings(): void {
+  void api()
+    .openMicrophoneSettings()
+    .catch(() => undefined)
+}

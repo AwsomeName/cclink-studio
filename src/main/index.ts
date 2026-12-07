@@ -21,6 +21,7 @@ import {
 import { parseTerminalBrowserOpenUrl } from './terminal/terminal-browser-launcher'
 import { installMainDiagnosticCapture } from './diagnostics/main-diagnostic-log'
 import { networkProxyController } from './network/network-proxy'
+import { installMediaPermissionPolicy } from './security/media-permission-policy'
 
 installMainDiagnosticCapture()
 
@@ -76,6 +77,12 @@ function startMainApplication(): void {
   networkProxyController.installSessionTracking(app)
 
   const runtime = createRuntimeState(!app.isPackaged)
+  installMediaPermissionPolicy(app, {
+    mainWebContentsId: () => {
+      const window = runtime.mainWindow
+      return window && !window.isDestroyed() ? window.webContents.id : null
+    },
+  })
   const windowOptions = {
     preloadPath: join(__dirname, '../preload/index.js'),
     auxiliaryPreloadPath: join(__dirname, '../preload/auxiliary.js'),

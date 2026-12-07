@@ -1,0 +1,215 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import type { CodexHostClient, CodexHostWorkspaceFileResult } from './codexhost-client'
+import type { CodexHostConnection } from './codexhost-connection-store'
+import { CodexHostRemoteProvider } from './codexhost-remote-provider'
+
+const MACHINE = '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11'
+const connection: CodexHostConnection = {
+  id: MACHINE,
+  name: 'Mac',
+  origin: 'http://127.0.0.1:4410',
+  token: 'secret-token-never-returned-0000',
+  addedAt: 1,
+}
+const ref: RemoteWorkspaceRef = {
+  kind: 'remote',
+  transport: 'codexhost',
+  endpointId: MACHINE,
+  workspaceId: '/w/proj',
+  path: '/w/proj',
+  label: 'proj',
+}
+
+type Files = Record<
+  string,
+  Record<string, (args: Record<string, unknown>) => CodexHostWorkspaceFileResult>
+>
+
+function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFiles?: boolean }) {
+  const scopeThreads: string[] = []
+  const client = {
+    manifestDetails: vi.fn(async () => ({
+      version: '0.37.1',
+      hostname: 'mac',
+      platform: 'darwin',
+      epoch: 'e1',
+      workspaceFiles: options.workspaceFiles ?? true,
+      projects: [{ id: 'p', name: 'proj', path: '/w/proj', threadIds: options.threadIds ?? [] }],
+    })),
+    workspaceFiles: vi.fn(
+      async (method: string, scopeId: string, args: Record<string, unknown>) => {
+        const handler = options.files[scopeId]?.[method]
+        return handler
+          ? handler(args)
+          : ({ ok: false, code: 'gateway/lookup-not-found', message: 'unavailable' } as const)
+      },
+    ),
+    startScopeThread: vi.fn(async () => {
+      const id = `scope-${scopeThreads.length + 1}`
+      scopeThreads.push(id)
+      return id
+    }),
+  }
+  return client
+}
+
+function provider(client: ReturnType<typeof fakeClient>) {
+  return new CodexHostRemoteProvider({
+    connections: {
+      list: () => [
+        { id: MACHINE, name: 'Mac', origin: connection.origin, originKind: 'loopback', addedAt: 1 },
+      ],
+      get: (id) => (id === MACHINE ? connection : null),
+    },
+    createClient: () => client as unknown as CodexHostClient,
+  })
+}
+
+const rootListing = (): CodexHostWorkspaceFileResult => ({
+  ok: true,
+  value: {
+    entries: [
+      { name: 'in.txt', type: 'file' },
+      { name: 'src', type: 'directory' },
+      { name: 'dirlink', type: 'other' },
+    ],
+  },
+})
+
+describe('CodexHostRemoteProvider', () => {
+  it('borrows a historical Thread whose root is the workspace and hides symlinks', async () => {
+    const client = fakeClient({
+      threadIds: ['old', 'recent'],
+      files: {
+        recent: {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: '/w/proj/in.txt', bytes: 3 },
+          }),
+        },
+      },
+    })
+    const tree = await provider(client).listFileTree({ ref, path: '/w/proj', depth: 1 })
+    expect(tree.success).toBe(true)
+    expect(tree.tree?.children?.map((node) => node.path)).toEqual(['/w/proj/src', '/w/proj/in.txt'])
+    expect(client.startScopeThread).not.toHaveBeenCalled()
+  })
+
+  it('creates a scope Thread when nothing can be borrowed', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': () => ({ ok: true, value: { absolutePath: '/w/proj/in.txt' } }),
+        },
+      },
+    })
+    const tree = await provider(client).listFileTree({ ref })
+    expect(tree.success).toBe(true)
+    expect(client.startScopeThread).toHaveBeenCalledWith('/w/proj')
+  })
+
+  it('refuses a file that resolves outside the workspace before reading it', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': (args) => ({
+            ok: true,
+            value: {
+              absolutePath: args['path'] === 'in.txt' ? '/w/proj/in.txt' : '/w/outside/secret.txt',
+              bytes: 7,
+            },
+          }),
+          'workspaceFiles/read': () => ({
+            ok: true,
+            value: { absolutePath: '/w/outside/secret.txt', text: 'SECRET' },
+          }),
+        },
+      },
+    })
+    const result = await provider(client).readFile({ ref, path: '/w/proj/dirlink/secret.txt' })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('工作空间以内')
+    expect(client.workspaceFiles).not.toHaveBeenCalledWith(
+      'workspaceFiles/read',
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
+  it('refuses paths outside the workspace without asking the Host', async () => {
+    const client = fakeClient({ files: {} })
+    const result = await provider(client).readFile({ ref, path: '/w/proj/../outside/secret.txt' })
+    expect(result.success).toBe(false)
+    expect(client.workspaceFiles).not.toHaveBeenCalled()
+  })
+
+  it('reads a text file inside the workspace', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': (args) => ({
+            ok: true,
+            value: { absolutePath: `/w/proj/${String(args['path'])}`, bytes: 6 },
+          }),
+          'workspaceFiles/read': () => ({
+            ok: true,
+            value: { absolutePath: '/w/proj/in.txt', text: 'a\nb', eof: true },
+          }),
+        },
+      },
+    })
+    const result = await provider(client).readFile({ ref, path: '/w/proj/in.txt' })
+    expect(result).toMatchObject({
+      success: true,
+      file: { content: 'a\nb', totalLines: 2, complete: true },
+    })
+  })
+
+  it('makes a new scope Thread after the Host forgot the old one', async () => {
+    let forgotten = false
+    const scopeFiles = {
+      'workspaceFiles/list': rootListing,
+      'workspaceFiles/stat': () =>
+        ({ ok: true, value: { absolutePath: '/w/proj/in.txt' } }) as const,
+    }
+    const client = fakeClient({ files: { 'scope-1': scopeFiles, 'scope-2': scopeFiles } })
+    const original = client.workspaceFiles.getMockImplementation()!
+    client.workspaceFiles.mockImplementation(async (method, scopeId, args) =>
+      forgotten && scopeId === 'scope-1'
+        ? { ok: false, code: 'gateway/lookup-not-found', message: 'unavailable' }
+        : original(method, scopeId, args),
+    )
+    const instance = provider(client)
+    expect((await instance.listFileTree({ ref })).success).toBe(true)
+    forgotten = true
+    expect((await instance.listFileTree({ ref })).success).toBe(true)
+    expect(client.startScopeThread).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports read-only capabilities and never exposes the token', async () => {
+    const client = fakeClient({ files: {} })
+    const status = await provider(client).getStatus(ref)
+    expect(status.state).toBe('online')
+    expect(status.capabilities.file).toMatchObject({
+      tree: true,
+      read: true,
+      write: false,
+      delete: false,
+    })
+    expect(status.capabilities.shell.pty).toBe(false)
+    expect(JSON.stringify(status)).not.toContain(connection.token)
+    const projects = await provider(client).listProjects(MACHINE)
+    expect(JSON.stringify(projects)).not.toContain(connection.token)
+    expect(projects.projects).toEqual([{ name: 'proj', path: '/w/proj', threadCount: 0 }])
+  })
+
+  it('writes are refused as unsupported', async () => {
+    const result = await provider(fakeClient({ files: {} })).writeFile()
+    expect(result).toMatchObject({ success: false, unavailable: true })
+  })
+})

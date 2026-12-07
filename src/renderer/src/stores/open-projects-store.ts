@@ -108,7 +108,8 @@ function normalizeRemoteWorkspaceRefs(refs: unknown): RemoteWorkspaceRef[] {
   if (!Array.isArray(refs)) return []
   const seen = new Set<string>()
   return refs.filter((ref): ref is RemoteWorkspaceRef => {
-    if (!ref || ref.kind !== 'remote' || ref.transport !== 'cclink') return false
+    if (!ref || ref.kind !== 'remote') return false
+    if (ref.transport !== 'cclink' && ref.transport !== 'codexhost') return false
     if (
       ![ref.endpointId, ref.workspaceId, ref.path].every(
         (item) => typeof item === 'string' && item.length > 0 && item.length <= 4096,

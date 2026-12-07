@@ -17,6 +17,7 @@ import {
 } from '../../features/project-sync/project-sync-view-state'
 import { useEffect } from 'react'
 import { TtsStatusPlayer } from '../../features/local-tts/TtsStatusPlayer'
+import { VoiceInputStatusItem } from '../../features/voice-input/VoiceInput'
 import {
   useFsStore,
   useTabStore,
@@ -201,6 +202,7 @@ export function StatusBar(): React.ReactElement {
             />
           )}
           <TtsStatusPlayer />
+          <VoiceInputStatusItem />
 
           {activeTab?.type === 'remote-desktop' && <RemoteDesktopStatusItem tab={activeTab} />}
 

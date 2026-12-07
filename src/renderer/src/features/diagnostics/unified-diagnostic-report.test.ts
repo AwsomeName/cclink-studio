@@ -78,6 +78,18 @@ describe('collectUnifiedDiagnosticReport', () => {
             systemScheduler: 'none',
           }),
         },
+        android: {
+          getDiagnostics: vi.fn().mockResolvedValue({
+            adbPath: '/Users/alice/Library/Android/sdk/platform-tools/adb',
+            searchedPaths: [],
+            serverReachable: true,
+            devices: [],
+            boundSerial: null,
+            activeSerial: null,
+            activeSource: null,
+          }),
+        },
+        agent: { getCapabilities: vi.fn().mockResolvedValue([]) },
       },
     })
     recordRendererDiagnosticLog('warn', ['renderer warning'])
@@ -98,6 +110,8 @@ describe('collectUnifiedDiagnosticReport', () => {
     })
 
     expect(report).toContain('## 本机 Codex 启动诊断')
+    expect(report).toContain('## Android 真机连接')
+    expect(report).toContain('adb 正常，但没有检测到设备')
     expect(report).toContain('未登录 ChatGPT')
     expect(report).toContain('CODEX_AUTH_REQUIRED')
     expect(report).toContain('~/Applications/Codex.app/codex')

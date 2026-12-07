@@ -20,7 +20,14 @@ function arg(name) {
   return i >= 0 ? process.argv[i + 1] : undefined
 }
 
-const sentences = JSON.parse(readFileSync(join(__dirname, 'sentences.json'), 'utf8'))
+// --refs 换成其他参考集（如公开语料）；没有列术语的句子，加 --auto-terms 时把参考里的英文词都当术语。
+const autoTerms = process.argv.includes('--auto-terms')
+const sentences = JSON.parse(
+  readFileSync(arg('refs') ?? join(__dirname, 'sentences.json'), 'utf8'),
+).map((s) => ({
+  ...s,
+  terms: s.terms?.length ? s.terms : autoTerms ? (s.text.match(/[A-Za-z][A-Za-z']*/g) ?? []) : [],
+}))
 const DIGITS = '零一二三四五六七八九'
 
 function normalize(text) {
@@ -72,13 +79,15 @@ function squash(text) {
 function score(ref, hyp) {
   const r = tokens(ref.text)
   const h = tokens(hyp ?? '')
-  const mer = editDistance(r, h) / r.length
+  const errors = editDistance(r, h)
+  const mer = errors / r.length
   const missed = ref.terms.filter((t) => !squash(hyp ?? '').includes(squash(t)))
-  return { mer, missed, usable: mer <= 0.1 && missed.length === 0 }
+  return { mer, errors, refLen: r.length, missed, usable: mer <= 0.1 && missed.length === 0 }
 }
 
 function summarize(name, hypById, meta = '') {
-  let merSum = 0
+  let errSum = 0
+  let refSum = 0
   let usable = 0
   let termTotal = 0
   let termHit = 0
@@ -86,7 +95,8 @@ function summarize(name, hypById, meta = '') {
   for (const s of sentences) {
     const hyp = hypById[s.id]
     const r = score(s, hyp)
-    merSum += r.mer
+    errSum += r.errors
+    refSum += r.refLen
     usable += r.usable ? 1 : 0
     termTotal += s.terms.length
     termHit += s.terms.length - r.missed.length
@@ -95,7 +105,7 @@ function summarize(name, hypById, meta = '') {
   return {
     name,
     meta,
-    avgMer: merSum / sentences.length,
+    mer: errSum / refSum,
     usable,
     termHit,
     termTotal,
@@ -124,26 +134,27 @@ if (dictation) {
     const [id, ...rest] = line.split('\t')
     if (id && rest.length) byId[id.trim()] = rest.join('\t').trim()
   }
-  reports.push(summarize('macOS 系统听写', byId))
+  reports.push(summarize(arg('dictation-label') ?? 'macOS 系统听写', byId))
 }
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`
-console.log('| 方案 | 可用句数 | 平均 MER | 术语命中 | 性能 |')
+console.log('| 方案 | 可用句数 | MER（总） | 术语命中 | 性能 |')
 console.log('| --- | ---: | ---: | ---: | --- |')
 for (const r of reports) {
   console.log(
-    `| ${r.name} | ${r.usable}/${sentences.length} | ${pct(r.avgMer)} | ${r.termHit}/${r.termTotal} | ${r.meta} |`,
+    `| ${r.name} | ${r.usable}/${sentences.length} | ${pct(r.mer)} | ${r.termHit}/${r.termTotal} | ${r.meta} |`,
   )
 }
 console.log('')
-for (const r of reports) {
-  console.log(`### ${r.name}\n`)
-  console.log('| 句 | MER | 漏/错术语 | 识别结果 |')
-  console.log('| --- | ---: | --- | --- |')
-  for (const row of r.rows) {
-    console.log(
-      `| ${row.id}${row.usable ? '' : ' ✗'} | ${pct(row.mer)} | ${row.missed.join('、')} | ${(row.hyp ?? '（缺）').replace(/\|/g, '\\|')} |`,
-    )
+if (!process.argv.includes('--no-detail'))
+  for (const r of reports) {
+    console.log(`### ${r.name}\n`)
+    console.log('| 句 | MER | 漏/错术语 | 识别结果 |')
+    console.log('| --- | ---: | --- | --- |')
+    for (const row of r.rows) {
+      console.log(
+        `| ${row.id}${row.usable ? '' : ' ✗'} | ${pct(row.mer)} | ${row.missed.join('、')} | ${(row.hyp ?? '（缺）').replace(/\|/g, '\\|')} |`,
+      )
+    }
+    console.log('')
   }
-  console.log('')
-}
