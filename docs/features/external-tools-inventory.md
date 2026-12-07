@@ -218,6 +218,22 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 - 卸载后检测要能变回“未安装”：`AdbBridge` 和 `MediaRenderService` 原先找到路径后永久缓存，
   现在用缓存前先确认文件还在（真实验收中发现，已补单测）。
 
+真实验收（2026-12-06，隔离 userData 的真实 Electron；三个下载经用户同意，验收后卸载）：
+
+- **adb**：卡片“未安装”→ 一键安装（下载、校验、安装）→“就绪 · Android Debug Bridge 1.0.41 · 由 Studio 安装在
+  …/android-sdk/platform-tools”→ 卸载 → 回到“未安装”。首轮发现卸载后仍显示就绪（`AdbBridge` 缓存），修复后重跑通过。
+- **FFmpeg**：用 `sandbox-exec` 只对测试进程隐藏 ffmpeg-full，卡片“不可用”→ 一键安装 →“就绪 · ffmpeg 9.1”
+  → 卸载 → 回到“不可用”（系统里只剩不带字幕滤镜的 FFmpeg）。
+- **FreeCAD**：预置已下载的前 538 MB，Studio 真实续传最后 40 MB → 校验 → `~/Applications/FreeCAD.app`；
+  公证通过、无隔离属性，`freecadcmd --version` 返回 26.3.0；重启后卡片“就绪 · 由 Studio 安装在…”，点“卸载”回到“未安装”。
+  安装过程中因改源码触发了开发模式重启，脚本未能连续走完，安装本身完整（收据、签名均正确）。
+- **KiCad**：本机已用 brew 装在 `/Applications/KiCad`，卡片直接就绪，不提供安装。安装链路用 brew 缓存的同一官方 DMG
+  在临时目录里真实运行安装器（挂载、校验、复制、校验）：2 分 16 秒，`kicad-cli version` 返回 10.0.8，卸载成功。
+  首轮发现 6 个编辑器是指向 `KiCad.app` 内部的符号链接，`--strict` 与 `spctl` 会拒绝，已改为只校验真实应用并要求链接留在目录内。
+  未经过 Studio 自己下载 1.3 GB 的环节。
+- **Git**：本机已装，卡片就绪；调起系统安装窗口的分支只有单测覆盖（已确认 `xcode-select --install` 在已安装时的提示能被识别）。
+- 设置页 8 张卡片与本机一致；伪造的工具 ID 仍被主进程拒绝。
+
 ## 后续
 
 - **KiCad**：实现 `.kicad_pcb` / `.kicad_sch` 查看与 Gerber/BOM 导出，并在那里接入“用到时”卡片。
