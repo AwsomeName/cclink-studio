@@ -40,3 +40,18 @@
 - 跨机：Studio 通过网络连接另一台机器的 CodexHost（本次只测了 127.0.0.1）。
 - 外部 Harness 的审批与提问交互（agy 本次只做了纯文本）。
 - Studio 内的任何用户可见能力：以上都是协议层实测，Studio 尚未实现。
+
+## 补测：远程项目的文件作用域（2026-12-07）
+
+环境与上文相同（CodexHost 0.37.1，隔离安装，127.0.0.1:4410）。目的：确认[远程项目完整方案](../design/codexhost-conversation-2026-12-06/remote-project-full.md)里的文件树能不能在打开项目时就显示。
+
+| #   | 场景                                        | 结果                                                                                                                                                    | 对 Studio 的要求                                               |
+| --- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| 13  | manifest 能力                               | 常规安装就带 `capabilities.workspaceFiles:1`，另有 `officePreview:1`                                                                                    | 文件服务默认可用，缺失时按降级处理                             |
+| 14  | 借用 manifest 项目下的历史 threadId         | `snapshot` 给出的 `thread.cwd` 等于项目路径；`workspaceFiles/list{path:'.'}` 列出 41 项，`read` 成功。CodexHost 完全退出再启动后仍然可用                | 有历史会话的项目，打开即可显示文件树                           |
+| 15  | `workspaceFiles/list` 的路径                | 必须传 `path`：`'.'` 表示根目录，子目录用相对路径；`'/'` 返回 `outside-workspace`；读文件可以读根目录以外的文件（如 `/etc/hosts`）                      | Studio 在主进程限制只读项目路径以内的文件                      |
+| 16  | 只建 Thread 不发消息（`thread/start{cwd}`） | 立刻可以作为文件作用域，能列目录、读文件；`thread/list`（包括按 cwd 过滤）里**看不到**它；`~/.codex/sessions` 下也没有留下记录                          | 可以当作看文件的临时钥匙，不会出现在会话列表里                 |
+| 17  | 空 Thread 在 Host 重启后                    | 只要 Web 服务进程还在，文件作用域仍然可用（Web 缓存了 cwd）；但 `thread/read` 返回 not loaded，`turn/start` 返回 `no rollout found`，**不能再拿来对话** | 空 Thread 只用来看文件，不拿来承接对话                         |
+| 18  | 空 Thread 在 CodexHost 完全退出后           | 文件作用域返回 `gateway/lookup-not-found`；历史 Thread 不受影响                                                                                         | 收到 lookup-not-found 时重新建一个空 Thread 就能恢复，用户无感 |
+
+说明：「列表里看不到」是用 `thread/list` 验证的，CodexHost Web 的会话列表也来自同一个来源；没有打开 Web 界面逐一核对。

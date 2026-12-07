@@ -6,6 +6,7 @@
 > 还不能在 Studio 里和 CodexHost 的 Agent 对话，Bot 也不能使用 CodexHost 算力位（ADR 0043 §4）。
 > 设计图：`docs/design/codexhost-runtime-2026-12-03/mockup.html`
 > 对话产品逻辑（2026-12-06，agy 设计、Claude 核对，待拍板）：`docs/design/codexhost-conversation-2026-12-06/README.md`，与本文冲突处以它为准。
+> 远程项目 + 项目内对话（当前方案，已定、未开工）：`docs/design/codexhost-conversation-2026-12-06/remote-project-full.md`；`slice-2-remote-project.md` 与独立频道方案 `slice-1.md` 已被替代。
 
 ## 1. 目标与定位
 
@@ -48,10 +49,10 @@ v1 不包括：远程 CodexHost（中转、Tailscale 地址）、浏览和导入
 
 CodexHost 对外提供两套接口：
 
-| 接口                                  | 粒度                                   | 结论                                   |
-| ------------------------------------- | -------------------------------------- | -------------------------------------- |
-| 外部客户端 API（`:4398` `/v1/*`）     | 委派任务；事件只有完成通知，不含内容   | 太粗，桌面对话面板无法逐条显示执行过程 |
-| 客户端通道 v1（Web 网关 `/api/ch/v1`） | 快照 + 游标 + 事件 + 审批/提问交互     | **采用**，它自家 Android 和多机互联在用 |
+| 接口                                   | 粒度                                 | 结论                                    |
+| -------------------------------------- | ------------------------------------ | --------------------------------------- |
+| 外部客户端 API（`:4398` `/v1/*`）      | 委派任务；事件只有完成通知，不含内容 | 太粗，桌面对话面板无法逐条显示执行过程  |
+| 客户端通道 v1（Web 网关 `/api/ch/v1`） | 快照 + 游标 + 事件 + 审批/提问交互   | **采用**，它自家 Android 和多机互联在用 |
 
 客户端通道的工作方式：
 
@@ -64,26 +65,26 @@ CodexHost 对外提供两套接口：
 
 v1 只允许调用以下方法（白名单，在主进程强制执行）：
 
-| 用途             | 方法                                                              |
-| ---------------- | ----------------------------------------------------------------- |
-| 握手、可用 Agent | `codexhost/harness/plugins/list`、`codexhost/harness/inspect`     |
-| 新建会话         | `thread/start`（`cwd` = 当前本地工作空间路径，指定 Harness）      |
-| 发送、续聊       | `turn/start`                                                      |
-| 停止             | `turn/interrupt`                                                  |
-| 读取快照         | `snapshot` 路由；更早的 Turn 用 `thread/turns/list` 翻页          |
-| 审批与提问       | `respond` 路由，`epoch` 取自快照，防止 Host 重启后答错请求        |
+| 用途             | 方法                                                          |
+| ---------------- | ------------------------------------------------------------- |
+| 握手、可用 Agent | `codexhost/harness/plugins/list`、`codexhost/harness/inspect` |
+| 新建会话         | `thread/start`（`cwd` = 当前本地工作空间路径，指定 Harness）  |
+| 发送、续聊       | `turn/start`                                                  |
+| 停止             | `turn/interrupt`                                              |
+| 读取快照         | `snapshot` 路由；更早的 Turn 用 `thread/turns/list` 翻页      |
+| 审批与提问       | `respond` 路由，`epoch` 取自快照，防止 Host 重启后答错请求    |
 
 除此之外的 100 多个方法一律拒绝，例如删除 Thread、改 Host 设置、更新、账号导入和遥测。
 
 ## 4. 状态所有者
 
-| 事实                                       | 唯一 owner                                  | 持久化                                                  |
-| ------------------------------------------ | ------------------------------------------- | ------------------------------------------------------- |
-| Thread、Turn、历史、待处理审批、Agent 进程 | CodexHost Host                              | CodexHost 自己的数据目录                                |
-| 连接配置（地址、令牌）                     | 主进程 `CodexHostConnectionStore`           | `userData/codexhost/connections.json`，权限 0600        |
-| 会话绑定 `{hostId, harnessId, threadId}`   | Studio conversation 的 runtime binding      | 现有会话格式，新增 `kind: 'codexhost'`                  |
-| 对话内容的显示                             | 由快照投影；只缓存最后一份快照用于离线展示  | 缓存标记为过期快照，不作为权威历史                      |
-| SSE 连接、重连、游标                       | 主进程 `CodexHostClient`                    | 不持久化                                                |
+| 事实                                       | 唯一 owner                                 | 持久化                                           |
+| ------------------------------------------ | ------------------------------------------ | ------------------------------------------------ |
+| Thread、Turn、历史、待处理审批、Agent 进程 | CodexHost Host                             | CodexHost 自己的数据目录                         |
+| 连接配置（地址、令牌）                     | 主进程 `CodexHostConnectionStore`          | `userData/codexhost/connections.json`，权限 0600 |
+| 会话绑定 `{hostId, harnessId, threadId}`   | Studio conversation 的 runtime binding     | 现有会话格式，新增 `kind: 'codexhost'`           |
+| 对话内容的显示                             | 由快照投影；只缓存最后一份快照用于离线展示 | 缓存标记为过期快照，不作为权威历史               |
+| SSE 连接、重连、游标                       | 主进程 `CodexHostClient`                   | 不持久化                                         |
 
 与现有约束的冲突：架构文档规定 Studio AgentRuntime 是本地 Thread/run 的唯一运行事实源。
 CodexHost 会话的 Turn 状态由 CodexHost 拥有，Studio 不能为它写 run 终态。因此实现前必须先
@@ -116,13 +117,13 @@ CodexHost”，终态一律读取 CodexHost Turn 的状态，不得按计时或�
 
 ## 7. 失败降级
 
-| 情况                                      | 表现                                                     |
-| ----------------------------------------- | -------------------------------------------------------- |
-| 未配置                                    | Runtime 菜单的 CodexHost 分组显示“去设置连接”            |
-| CodexHost 未运行 / 连接被拒绝             | `unavailable`，分组置灰，已绑定会话显示“未连接”          |
-| 令牌无效（401）                           | `failed: auth`，提示重新粘贴令牌                         |
-| 通道版本不是 1，或白名单方法不存在        | `failed: incompatible`，提示 CodexHost 版本，禁止发送    |
-| 某个 Harness 不可用                       | 该条目置灰，显示 CodexHost 返回的原因                    |
+| 情况                               | 表现                                                  |
+| ---------------------------------- | ----------------------------------------------------- |
+| 未配置                             | Runtime 菜单的 CodexHost 分组显示“去设置连接”         |
+| CodexHost 未运行 / 连接被拒绝      | `unavailable`，分组置灰，已绑定会话显示“未连接”       |
+| 令牌无效（401）                    | `failed: auth`，提示重新粘贴令牌                      |
+| 通道版本不是 1，或白名单方法不存在 | `failed: incompatible`，提示 CodexHost 版本，禁止发送 |
+| 某个 Harness 不可用                | 该条目置灰，显示 CodexHost 返回的原因                 |
 
 以上任何一种情况，都只影响 CodexHost 相关入口，不影响其余 Runtime 和本地能力。
 
