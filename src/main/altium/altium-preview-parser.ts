@@ -21,6 +21,7 @@ import {
 } from '../../shared/altium-preview'
 import { preparePcbDimensionsForPreview } from './altium-preview-dimensions'
 import { sheetComponents } from './altium-sheet-components'
+import { prepareSheetTexts } from './altium-sheet-texts'
 
 // The lesson's pin groups and sheet coordinates were audited on these exact source bytes.
 const AUDIO_LESSON_SHA256 = 'e71428d95facf7eb41dae384337c79cf5d2e46dce6e3759126db5f23dc8bef77'
@@ -122,7 +123,7 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
           }
         })()
       : undefined
-  const svg = schematic
+  const serialized = schematic
     ? serializeAltiumSheetToSvg(document, {
         documentName: job.fileName,
         title: job.fileName,
@@ -134,6 +135,8 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
         showHidden: job.options?.altiumShowHidden,
         ...(crop ? { viewBox: crop, margin: 0 } : {}),
       })
+  const sheet = schematic ? prepareSheetTexts(document, serialized, warnings) : undefined
+  const svg = sheet?.svg ?? serialized
   if (Buffer.byteLength(svg) > 16 * 1024 * 1024)
     throw new Error('预览图超过 16 MB，请用专业软件查看')
   const counts = schematic
@@ -189,5 +192,6 @@ export function parseAltiumPreview(job: AltiumPreviewJob): ParsedAltiumPreview {
     counts,
     warnings: [...warnings].slice(0, 30),
     ...(board ? { board } : {}),
+    ...(sheet ? { texts: sheet.texts } : {}),
   }
 }
