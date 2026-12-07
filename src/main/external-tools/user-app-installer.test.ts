@@ -232,8 +232,11 @@ describe('UserAppInstaller', () => {
     const failDamaged: RunCommand = async (executable, args) => {
       if (executable.endsWith('codesign') && args[0] === '--verify' && args.at(-1) === damaged) {
         // Only the copy that was there before is damaged; the new one is checked as a partial.
-        if (existsSync(join(damaged, 'Contents', 'broken')))
-          throw new Error('code has no resources')
+        if (existsSync(join(damaged, 'Contents', 'broken'))) {
+          throw Object.assign(new Error('Command failed: codesign'), {
+            stderr: `${damaged}: a sealed resource is missing or invalid\n`,
+          })
+        }
       }
       return run(executable, args)
     }
@@ -257,6 +260,43 @@ describe('UserAppInstaller', () => {
     expect(await readFile(join(damaged, 'Contents', 'Info.plist'), 'utf8')).toBe('payload')
     // The new copy was verified before the old one went to the Trash.
     expect(calls.some((call) => call.at(-1)?.endsWith('.Blender.app.cclink-partial'))).toBe(true)
+  })
+
+  it("never trashes the user's own copy that is unsigned or from another publisher", async () => {
+    const existing = join(apps, 'Blender.app')
+    await mkdir(join(existing, 'Contents'), { recursive: true })
+    await writeFile(join(existing, 'Contents', 'mine'), 'x')
+    const trashed: string[] = []
+    for (const [stderr, team] of [
+      [`${existing}: code object is not signed at all\n`, '68UA947AUU'],
+      [null, 'OTHERTEAM1'],
+    ] as const) {
+      const { run } = commands(team)
+      const fetchImpl = serve(IMAGE)
+      const own = new UserAppInstaller({
+        stateDir,
+        studioDir,
+        applicationsDir: apps,
+        runCommand: async (executable, args) => {
+          if (stderr && executable.endsWith('codesign') && args[0] === '--verify') {
+            throw Object.assign(new Error('Command failed: codesign'), { stderr })
+          }
+          return run(executable, args)
+        },
+        fetch: fetchImpl,
+        freeBytes: async () => 10 * 1024 ** 3,
+        trash: async (path) => {
+          trashed.push(path)
+        },
+        platform: { os: 'darwin', arch: 'arm64', macosMajor: 26 },
+      })
+      await expect(
+        own.install(release(), new AbortController().signal, () => undefined),
+      ).rejects.toThrow('不会覆盖')
+      expect(fetchImpl).not.toHaveBeenCalled()
+    }
+    expect(trashed).toEqual([])
+    expect(existsSync(join(existing, 'Contents', 'mine'))).toBe(true)
   })
 
   it('only refuses hosts outside the allow list', async () => {

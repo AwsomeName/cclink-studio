@@ -14,7 +14,7 @@ import {
 } from '../../../shared/cad/product-shape'
 import type { AuthorizedFileSnapshot, FileService } from '../../fs/file-service'
 import type { CadBackendStatus } from '../../../shared/ipc/cad'
-import { findBlenderExecutable } from '../blender-locator'
+import { resolveBlender } from '../blender-locator'
 import blenderDriver from './blender.py?raw'
 import freecadDriver from './freecad.py?raw'
 
@@ -46,8 +46,13 @@ export const shapeTools = (Object.keys(schemas) as ShapeCommand[]).map((name) =>
   }
 })
 async function blenderExecutable(): Promise<string> {
-  const found = await findBlenderExecutable()
-  if (found) return found
+  const found = await resolveBlender()
+  if (found?.problem === null) return found.path
+  if (found) {
+    throw new Error(
+      `找到了 Blender（${found.path}），但它无法运行，可能没装完整。请在设置的 Blender 卡片里一键重新安装。`,
+    )
+  }
   throw new Error(
     '未找到 Blender。请把 Blender.app 放在「应用程序」或用户 Applications 目录，然后重试。',
   )

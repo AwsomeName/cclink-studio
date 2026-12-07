@@ -161,10 +161,11 @@ export class UserAppInstaller {
       )
     }
     const target = this.targetPath(release)
-    // A copy already there that fails the same signature check as a new install is damaged
+    // A copy already there whose signature says files are missing or changed is damaged
     // (half-copied or partly deleted): replace it, moving it to the Trash only once the new copy
-    // has been verified. An intact copy is the user's and is never touched.
-    const replaceDamaged = (await exists(target)) && !(await this.isIntact(target, release))
+    // has been verified. Anything else there (intact, unsigned, another publisher's or an older
+    // build) is the user's and is never touched.
+    const replaceDamaged = (await exists(target)) && (await this.isDamaged(target, release))
     if ((await exists(target)) && !replaceDamaged) {
       throw new InstallError(`${target.replace(homedir(), '~')} 已存在，Studio 不会覆盖它`)
     }
@@ -386,13 +387,37 @@ export class UserAppInstaller {
     throw new InstallError('下载跳转次数过多')
   }
 
-  private async isIntact(installed: string, release: UserAppRelease): Promise<boolean> {
-    try {
-      await this.verify(installed, release)
-      return true
-    } catch {
-      return false
+  /**
+   * True only when codesign itself reports a signed copy whose sealed files are missing or were
+   * changed. Studio's own command-line tool folder (`zip` layouts) is damaged whenever its tools
+   * fail their check, since nothing else lives there.
+   */
+  private async isDamaged(installed: string, release: UserAppRelease): Promise<boolean> {
+    const { layout } = release
+    if (layout.kind === 'zip') {
+      try {
+        await this.verify(installed, release)
+        return false
+      } catch {
+        return true
+      }
     }
+    const apps =
+      layout.kind === 'dmg-app' ? [installed] : layout.apps.map((app) => join(installed, app))
+    for (const app of apps) {
+      if (!(await exists(app))) continue
+      try {
+        await this.runCommand('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
+      } catch (error) {
+        const stderr = (error as { stderr?: unknown }).stderr
+        if (
+          DAMAGED_SIGNATURE.test(`${message(error)}\n${typeof stderr === 'string' ? stderr : ''}`)
+        ) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   private async verify(installed: string, release: UserAppRelease): Promise<void> {
@@ -483,6 +508,10 @@ export class UserAppInstaller {
     return join(this.receiptsDir(), `${toolId}.json`)
   }
 }
+
+/** codesign's wording for a signed bundle whose files were removed, added or changed. */
+const DAMAGED_SIGNATURE =
+  /sealed resource is missing or invalid|file (?:added|modified|missing)|code or signature have been modified|no resources but signature indicates/i
 
 function allowedUrl(value: string, release: UserAppRelease): URL {
   const url = new URL(value)

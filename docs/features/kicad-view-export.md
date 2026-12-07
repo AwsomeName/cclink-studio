@@ -24,8 +24,9 @@
 - 本地免登录、离线可用；出图、导出都由用户本机的官方 `kicad-cli` 完成，Studio 不自己解析或生成 Gerber。
   找 `kicad-cli` 与设置页卡片共用 `resolveKicadCli()`（`/Applications`、`~/Applications`、Homebrew），
   按顺序实跑 `version`，用第一份能运行的；装坏的副本不会挡住后面能用的那份，两边结论一致。
-- 一键安装的目标位置（`~/Applications/KiCad`）已有副本时：签名检查通过的视为用户自己的，不覆盖；
-  签名检查不通过（缺文件、装了一半）的视为损坏，新副本校验通过后把旧的移到废纸篓再换上。
+- 一键安装的目标位置（`~/Applications/KiCad`）已有副本时：只有 `codesign` 明确报告文件缺失或被改动
+  （装了一半、被删了一部分）才视为损坏，新副本校验通过后把旧的移到废纸篓再换上；未签名、其他发布者
+  或旧版本的副本一律视为用户自己的，不覆盖。Blender、FreeCAD 的查找和安装同样适用。
   `/Applications` 下的副本 Studio 从不改动。
 - `kicad-cli` 每次运行都会在工程旁写 `.kicad_prl`。所以主进程先把工程目录里的 KiCad 设计文件
   （`.kicad_pcb/.kicad_sch/.kicad_pro/.kicad_dru/.kicad_wks` 与库表，最多 3 层子目录、400 个文件、512 MB；

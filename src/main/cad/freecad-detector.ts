@@ -5,6 +5,7 @@ import { delimiter } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { CadBackendStatus, CadConversionError } from '../../shared/ipc/cad'
+import { executableCandidates, firstRunnableCopy } from './runnable-copy'
 
 const execFileAsync = promisify(execFile)
 
@@ -78,6 +79,18 @@ async function readFreeCadVersion(path: string): Promise<string | undefined> {
   }
 }
 
+/** Rejects when the copy can't run; the parsed version line, or '' when it prints none. */
+async function runFreeCadVersion(path: string): Promise<string> {
+  const { stdout, stderr } = await execFileAsync(path, ['--version'], { timeout: 30_000 })
+  return (
+    `${stdout}\n${stderr}`
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => /^FreeCAD(?:Cmd)?\s/i.test(line))
+      ?.slice(0, 256) ?? ''
+  )
+}
+
 function notFoundError(detail?: string): CadConversionError {
   return {
     code: 'backend-not-found',
@@ -109,15 +122,33 @@ export async function detectFreeCad(configuredPath?: string): Promise<CadBackend
     }
   }
 
-  for (const candidate of KNOWN_FREECAD_PATHS) {
-    if (await canExecute(candidate)) {
-      return {
-        kind: 'local-freecad',
-        available: true,
-        path: candidate,
-        version: await readFreeCadVersion(candidate),
-        source: 'known-path',
-      }
+  // The first copy that runs, so a damaged /Applications copy never hides a working one in
+  // ~/Applications (where one-click install puts it).
+  const known = await firstRunnableCopy(
+    await executableCandidates(KNOWN_FREECAD_PATHS),
+    runFreeCadVersion,
+  )
+  if (known?.problem === null) {
+    return {
+      kind: 'local-freecad',
+      available: true,
+      path: known.path,
+      version: known.version || undefined,
+      source: 'known-path',
+    }
+  }
+  if (known) {
+    return {
+      kind: 'local-freecad',
+      available: false,
+      path: known.path,
+      source: 'known-path',
+      error: {
+        code: 'backend-not-found',
+        message: '找到了 FreeCAD，但它无法运行。',
+        detail: `可能没装完整；点一键安装即可换上一份能用的。${known.problem.split('\n')[0].slice(0, 200)}`,
+        retryable: true,
+      },
     }
   }
 

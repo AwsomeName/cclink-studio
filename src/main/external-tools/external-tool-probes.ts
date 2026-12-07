@@ -7,7 +7,7 @@ import type { ExternalToolId } from '../../shared/external-tools'
 import { resolveCodexExecutable } from '../agent-core/backends/codex-app-server'
 import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-backend'
 import type { AdbBridge } from '../android/adb-bridge'
-import { findBlenderExecutable } from '../cad/blender-locator'
+import { resolveBlender } from '../cad/blender-locator'
 import { detectFreeCad } from '../cad/freecad-detector'
 import { resolveKicadCli } from '../cad/kicad-locator'
 import type { MediaRenderService } from '../media-production/media-render-service'
@@ -88,7 +88,8 @@ export function createExternalToolProbes(
       const status = await detectFreeCad(deps.freecadPath())
       if (status.available) return { state: 'ready', path: status.path, version: status.version }
       return {
-        state: status.source === 'configured' ? 'unusable' : 'missing',
+        // A configured path, or a copy found that won't run: installed but unusable.
+        state: status.path ? 'unusable' : 'missing',
         path: status.path,
         detail: status.error?.detail ?? status.error?.message ?? null,
       }
@@ -115,18 +116,22 @@ export function createExternalToolProbes(
       }
       return { state: 'ready', path: kicad.path, version: kicad.version }
     },
-    blender: async (signal) => {
-      const blender = await findBlenderExecutable()
+    blender: async () => {
+      const blender = await resolveBlender()
       if (!blender)
         return {
           state: 'missing',
           detail: '应用程序、个人应用程序目录和 Homebrew 中都没有 Blender',
         }
-      return {
-        state: 'ready',
-        path: blender,
-        version: await firstLine(blender, ['--version'], signal),
+      // Modelling resolves the same way; only when no copy runs is Blender unusable.
+      if (blender.problem !== null) {
+        return {
+          state: 'unusable',
+          path: blender.path,
+          detail: '找到了 Blender，但它无法运行，可能没装完整；点一键安装即可换上一份能用的',
+        }
       }
+      return { state: 'ready', path: blender.path, version: blender.version }
     },
     adb: async (signal) => {
       let adb: string
