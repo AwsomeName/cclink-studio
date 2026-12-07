@@ -1,22 +1,86 @@
 [
-  { "id": "s01", "text": "帮我看一下 BrowserManager 切换 tab 的时候为什么缩放会变小，先给结论，不要改代码。", "terms": ["BrowserManager", "tab"] },
-  { "id": "s02", "text": "把 Agent 面板里的发送按钮挪到右边，然后跑一下 pnpm typecheck。", "terms": ["Agent", "pnpm", "typecheck"] },
-  { "id": "s03", "text": "这个 PR 的 CI 挂了，你去看一下 GitHub Actions 的日志，找出失败的原因。", "terms": ["PR", "CI", "GitHub Actions"] },
-  { "id": "s04", "text": "用 Playwright 打开博客园的登录页，截个图给我看看。", "terms": ["Playwright"] },
-  { "id": "s05", "text": "在 Electron 主进程里加一个 setPermissionRequestHandler，只允许主窗口使用麦克风。", "terms": ["Electron", "setPermissionRequestHandler"] },
-  { "id": "s06", "text": "帮我写一个 React 组件，用 Zustand 管理状态，样式放在单独的 CSS 文件里。", "terms": ["React", "Zustand", "CSS"] },
-  { "id": "s07", "text": "把 TypeScript 的 strict 模式打开，然后修掉所有新出现的类型错误。", "terms": ["TypeScript", "strict"] },
-  { "id": "s08", "text": "检查一下 IPC 契约有没有重复注册，顺便看看 preload 暴露了哪些接口。", "terms": ["IPC", "preload"] },
-  { "id": "s09", "text": "远程 Agent 断线以后 PTY 没有重新 attach，帮我复现一下这个问题。", "terms": ["Agent", "PTY", "attach"] },
-  { "id": "s10", "text": "给 Claude Code 和 Codex 各开一个会话，让它们分别审查这次改动。", "terms": ["Claude Code", "Codex"] },
-  { "id": "s11", "text": "这个 MCP 工具返回的 JSON 太大了，帮我在服务端做一下截断。", "terms": ["MCP", "JSON"] },
-  { "id": "s12", "text": "用 git rebase 把这三个提交合成一个，提交信息写中文。", "terms": ["git rebase"] },
-  { "id": "s13", "text": "把 Markdown 编辑器换成 Tiptap 以后，撤销和重做有没有问题？", "terms": ["Markdown", "Tiptap"] },
-  { "id": "s14", "text": "在 Android 真机上通过 ADB 装一下这个 APK，然后打开设置页面。", "terms": ["Android", "ADB", "APK"] },
+  {
+    "id": "s01",
+    "text": "帮我看一下 BrowserManager 切换 tab 的时候为什么缩放会变小，先给结论，不要改代码。",
+    "terms": ["BrowserManager", "tab"]
+  },
+  {
+    "id": "s02",
+    "text": "把 Agent 面板里的发送按钮挪到右边，然后跑一下 pnpm typecheck。",
+    "terms": ["Agent", "pnpm", "typecheck"]
+  },
+  {
+    "id": "s03",
+    "text": "这个 PR 的 CI 挂了，你去看一下 GitHub Actions 的日志，找出失败的原因。",
+    "terms": ["PR", "CI", "GitHub Actions"]
+  },
+  {
+    "id": "s04",
+    "text": "用 Playwright 打开博客园的登录页，截个图给我看看。",
+    "terms": ["Playwright"]
+  },
+  {
+    "id": "s05",
+    "text": "在 Electron 主进程里加一个 setPermissionRequestHandler，只允许主窗口使用麦克风。",
+    "terms": ["Electron", "setPermissionRequestHandler"]
+  },
+  {
+    "id": "s06",
+    "text": "帮我写一个 React 组件，用 Zustand 管理状态，样式放在单独的 CSS 文件里。",
+    "terms": ["React", "Zustand", "CSS"]
+  },
+  {
+    "id": "s07",
+    "text": "把 TypeScript 的 strict 模式打开，然后修掉所有新出现的类型错误。",
+    "terms": ["TypeScript", "strict"]
+  },
+  {
+    "id": "s08",
+    "text": "检查一下 IPC 契约有没有重复注册，顺便看看 preload 暴露了哪些接口。",
+    "terms": ["IPC", "preload"]
+  },
+  {
+    "id": "s09",
+    "text": "远程 Agent 断线以后 PTY 没有重新 attach，帮我复现一下这个问题。",
+    "terms": ["Agent", "PTY", "attach"]
+  },
+  {
+    "id": "s10",
+    "text": "给 Claude Code 和 Codex 各开一个会话，让它们分别审查这次改动。",
+    "terms": ["Claude Code", "Codex"]
+  },
+  {
+    "id": "s11",
+    "text": "这个 MCP 工具返回的 JSON 太大了，帮我在服务端做一下截断。",
+    "terms": ["MCP", "JSON"]
+  },
+  {
+    "id": "s12",
+    "text": "用 git rebase 把这三个提交合成一个，提交信息写中文。",
+    "terms": ["git rebase"]
+  },
+  {
+    "id": "s13",
+    "text": "把 Markdown 编辑器换成 Tiptap 以后，撤销和重做有没有问题？",
+    "terms": ["Markdown", "Tiptap"]
+  },
+  {
+    "id": "s14",
+    "text": "在 Android 真机上通过 ADB 装一下这个 APK，然后打开设置页面。",
+    "terms": ["Android", "ADB", "APK"]
+  },
   { "id": "s15", "text": "帮我查一下数据源里昨天新增的用户数量，只用只读查询。", "terms": [] },
   { "id": "s16", "text": "今天下午先别发版，等 CI 全绿以后再执行正式发布脚本。", "terms": ["CI"] },
-  { "id": "s17", "text": "把 Kokoro 朗读的默认语速调慢一点，再试听一下效果。", "terms": ["Kokoro"] },
+  {
+    "id": "s17",
+    "text": "把 Kokoro 朗读的默认语速调慢一点，再试听一下效果。",
+    "terms": ["Kokoro"]
+  },
   { "id": "s18", "text": "这个 API 的超时时间太短了，改成可以在设置里配置。", "terms": ["API"] },
-  { "id": "s19", "text": "看一下 WebContentsView 的 bounds 是不是和 pane 的宽度对不上。", "terms": ["WebContentsView", "bounds", "pane"] },
+  {
+    "id": "s19",
+    "text": "看一下 WebContentsView 的 bounds 是不是和 pane 的宽度对不上。",
+    "terms": ["WebContentsView", "bounds", "pane"]
+  },
   { "id": "s20", "text": "帮我整理一份周报，把这周合并的 PR 按功能分类列出来。", "terms": ["PR"] }
 ]
