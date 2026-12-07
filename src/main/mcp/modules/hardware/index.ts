@@ -90,6 +90,26 @@ const HARDWARE_TOOL_DEFINITIONS: ToolDefinition[] = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
+  {
+    name: 'hardware_read_schematic_netlist',
+    description:
+      '读取 Altium 原理图（.SchDoc）本页的结构化事实：每个元件的位号、Comment、封装、可见参数，每个引脚所接网络，每条网络的全部引脚，以及图纸上的注释文字（如输出电压公式）。数据直接取自源文件字段，不受图面文字重叠影响；只读，不修改文件。核对分压、滤波、连接关系或注释是否与实际位号一致时使用。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspacePath: {
+          type: 'string',
+          description: '本地工作空间路径。',
+        },
+        filePath: {
+          type: 'string',
+          description: '原理图 .SchDoc 的绝对路径，必须位于 workspacePath 内。',
+        },
+      },
+      required: ['workspacePath', 'filePath'],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  },
 ]
 
 export class HardwareToolModule implements ToolModule {
@@ -117,6 +137,11 @@ export class HardwareToolModule implements ToolModule {
         if (!packagePath) throw new Error('缺少 packagePath')
         if (!entry) throw new Error('缺少 entry')
         return this.hardwareService.readGerberLayerGeometry(workspacePath, packagePath, entry)
+      }
+      case 'hardware_read_schematic_netlist': {
+        const filePath = typeof params.filePath === 'string' ? params.filePath : ''
+        if (!filePath) throw new Error('缺少 filePath')
+        return this.hardwareService.readSchematicNetlist(workspacePath, filePath)
       }
       default:
         throw new Error(`未知硬件工具: ${toolName}`)

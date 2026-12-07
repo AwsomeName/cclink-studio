@@ -45,6 +45,18 @@ export interface AltiumSheetText {
   owner?: AltiumSheetTextOwner
 }
 
+/** One electrically connected net on a schematic sheet (this sheet only). */
+export interface AltiumSheetNet {
+  /** Net label or power port name; unlabeled nets are named after their first pin (NetR10_2). */
+  name: string
+  named: boolean
+  /** Further labels on the same net. */
+  aliases?: string[]
+  pins: Array<{ designator: string; pin: string; name?: string }>
+  /** Wire segments in SVG units, flattened as x1, y1, x2, y2, … */
+  segments: number[]
+}
+
 export interface AltiumDrawingPreview {
   kind: 'altium-drawing'
   documentKind: 'schematic' | 'pcb'
@@ -62,6 +74,8 @@ export interface AltiumDrawingPreview {
   board?: { width: number; height: number; components: AltiumBoardComponent[] }
   /** Schematic only: every drawn text, for finding and explaining overlaps. */
   texts?: AltiumSheetText[]
+  /** Schematic only: this sheet's connectivity, for highlighting and searching nets. */
+  nets?: AltiumSheetNet[]
 }
 
 export interface AltiumProjectPreview {
@@ -81,3 +95,5 @@ export type AltiumPreview = AltiumDrawingPreview | AltiumProjectPreview
 export const ALTIUM_MAX_FILE_BYTES = 32 * 1024 * 1024
 export const ALTIUM_MAX_BOARD_COMPONENTS = 5_000
 export const ALTIUM_MAX_SHEET_TEXTS = 20_000
+export const ALTIUM_MAX_SHEET_NETS = 5_000
+export const ALTIUM_MAX_SHEET_NET_SEGMENTS = 50_000
