@@ -7,6 +7,7 @@ export const gitApi: GitApiContract = {
   getSnapshot: (workspacePath) => invokeIpcContract(gitIpc.getSnapshot, workspacePath),
   getDiff: (input) => invokeIpcContract(gitIpc.getDiff, input),
   commit: (input) => invokeIpcContract(gitIpc.commit, input),
+  sync: (input) => invokeIpcContract(gitIpc.sync, input),
   push: (input) => invokeIpcContract(gitIpc.push, input),
   previewProjectSync: (path) => invokeIpcContract(gitIpc.previewProjectSync, path),
   listSyncEvents: (path) => invokeIpcContract(gitIpc.listSyncEvents, path),

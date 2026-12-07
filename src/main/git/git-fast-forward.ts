@@ -86,8 +86,21 @@ export async function fastForwardIfClean(
   } catch {
     return { outcome: 'blocked', head, target, reason: '本地有未上传提交或与远端分叉' }
   }
-  await run(['merge', '--ff-only', '--no-edit', target])
+  await run(fastForwardArgs(target))
   return { outcome: 'updated', head: target, target }
+}
+
+export function fastForwardArgs(target: string): string[] {
+  return [
+    'merge',
+    '--ff-only',
+    '--no-edit',
+    '--no-autostash',
+    '--no-overwrite-ignore',
+    '--no-squash',
+    '--commit',
+    target,
+  ]
 }
 
 /** Read remote filenames for deduplication without moving HEAD or writing diary content. */

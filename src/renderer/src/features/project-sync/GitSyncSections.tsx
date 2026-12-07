@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { sanitizeDiagnosticText } from '@shared/diagnostics'
 import {
   GIT_COMMIT_WARNING_LABELS,
   GIT_FETCH_INTERVAL_LABELS,
@@ -15,9 +14,7 @@ import {
 import { workspaceSettingsPath } from '@shared/workspace-settings'
 import { useGitStore } from '../../stores/git-store'
 import { useTabStore } from '../../stores/tab-store'
-import { useToastStore } from '../../components/common/Toast'
-import { copyTextToClipboard } from '../../utils/clipboard'
-import { collectGitSyncDiagnostic } from '../diagnostics/git-sync-diagnostic-report'
+import { copyGitSyncDiagnostic } from '../diagnostics/git-sync-diagnostic-report'
 import { useProjectSync } from './project-sync-view-state'
 import {
   checkRemoteUpdates,
@@ -341,6 +338,7 @@ function describeEvent(event: GitSyncEvent): string {
 function actionLabel(action: string): string {
   return (
     {
+      sync: '一键同步',
       'project-sync': '同步',
       'diary-sync': '同步',
       'share-settings': '暂存项目配置',
@@ -407,21 +405,7 @@ export function SyncHistory({ path }: { path: string }): React.ReactElement {
         >
           查看排查日志
         </button>
-        <button
-          onClick={() => {
-            const toast = useToastStore.getState().show
-            void collectGitSyncDiagnostic(path)
-              .then((body) =>
-                copyTextToClipboard(
-                  sanitizeDiagnosticText(`# Git 与项目同步诊断\n\n${body}`, 40_000),
-                ),
-              )
-              .then(() => toast('同步诊断已复制', 'success'))
-              .catch((e) => toast(`复制失败：${e instanceof Error ? e.message : e}`, 'error'))
-          }}
-        >
-          复制同步诊断
-        </button>
+        <button onClick={() => void copyGitSyncDiagnostic(path)}>复制同步诊断</button>
       </footer>
     </div>
   )

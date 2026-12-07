@@ -4,6 +4,7 @@ import type {
   GitDiffRequest,
   GitDiffResult,
   GitOperationResult,
+  GitSyncInput,
   GitRepositorySnapshot,
 } from '@shared/git'
 
@@ -15,7 +16,10 @@ interface GitState {
   selectedDiff: GitDiffRequest | null
   diff: GitDiffResult | null
   diffLoading: boolean
-  operation: 'commit' | 'push' | null
+  operation: 'commit' | 'push' | 'sync' | null
+  syncIntent: boolean
+  syncResult: GitOperationResult | null
+  sync: (commit?: GitSyncInput['commit']) => Promise<void>
   operationError: string | null
   operationDialogOpen: boolean
   operationDialogTab: 'changes' | 'commit'
@@ -28,7 +32,7 @@ interface GitState {
   refresh: () => Promise<void>
   loadDiff: (path: string, area: GitChangeArea) => Promise<void>
   clearDiff: () => void
-  openOperationDialog: (tab: 'changes' | 'commit') => void
+  openOperationDialog: (tab: 'changes' | 'commit', syncIntent?: boolean) => void
   closeOperationDialog: () => void
   setOperationDialogTab: (tab: 'changes' | 'commit') => void
   setCommitMessage: (message: string) => void
@@ -58,6 +62,8 @@ export const useGitStore = create<GitState>((set, get) => ({
   diff: null,
   diffLoading: false,
   operation: null,
+  syncIntent: false,
+  syncResult: null,
   operationError: null,
   operationDialogOpen: false,
   operationDialogTab: 'changes',
@@ -92,7 +98,7 @@ export const useGitStore = create<GitState>((set, get) => ({
       error: null,
       ...(changed ? { snapshot: null } : {}),
       ...(changed ? { selectedDiff: null, diff: null, diffLoading: false } : {}),
-      ...(changed ? { operation: null, operationError: null } : {}),
+      ...(changed ? { operation: null, operationError: null, syncResult: null } : {}),
       ...(changed ? emptyOperationDialogState() : {}),
     })
     await loadSnapshot(workspacePath, generation, set, get)
@@ -102,9 +108,27 @@ export const useGitStore = create<GitState>((set, get) => ({
     const workspacePath = get().workspacePath
     if (!workspacePath) return
     const generation = ++loadGeneration
-    diffGeneration += 1
-    set({ loading: true, error: null, selectedDiff: null, diff: null, diffLoading: false })
+    const selected = get().selectedDiff
+    set({ loading: true, error: null })
     await loadSnapshot(workspacePath, generation, set, get)
+    if (
+      !selected ||
+      generation !== loadGeneration ||
+      selected !== get().selectedDiff ||
+      get().error
+    )
+      return
+    const entry = get().snapshot?.changes.find((change) => change.path === selected.path)
+    const exists =
+      entry &&
+      {
+        staged: entry.stagedStatus,
+        unstaged: entry.unstagedStatus,
+        conflicted: entry.conflicted,
+        untracked: entry.untracked,
+      }[selected.area]
+    if (exists) await get().loadDiff(selected.path, selected.area)
+    else get().clearDiff()
   },
 
   loadDiff: async (path, area) => {
@@ -112,7 +136,10 @@ export const useGitStore = create<GitState>((set, get) => ({
     if (!workspacePath) return
     const generation = ++diffGeneration
     const input: GitDiffRequest = { workspacePath, path, area }
-    set({ selectedDiff: input, diff: null, diffLoading: true })
+    const previous = get().diff
+    const keep =
+      previous?.workspacePath === workspacePath && previous.path === path && previous.area === area
+    set({ selectedDiff: input, diff: keep ? previous : null, diffLoading: !keep })
     try {
       const diff = await window.cclinkStudio.git.getDiff(input)
       if (
@@ -144,7 +171,7 @@ export const useGitStore = create<GitState>((set, get) => ({
     set({ selectedDiff: null, diff: null, diffLoading: false })
   },
 
-  openOperationDialog: (tab) => {
+  openOperationDialog: (tab, syncIntent = false) => {
     const { workspacePath, snapshot } = get()
     if (!workspacePath || !snapshot || snapshot.availability !== 'available') return
     const stageablePaths = snapshot.changes
@@ -152,6 +179,7 @@ export const useGitStore = create<GitState>((set, get) => ({
       .map((change) => change.path)
     set({
       operationDialogOpen: true,
+      syncIntent,
       operationDialogTab: tab,
       operationDialogWorkspacePath: workspacePath,
       operationDialogBaselineRevision: snapshot.revision,
@@ -222,6 +250,28 @@ export const useGitStore = create<GitState>((set, get) => ({
     }
   },
 
+  sync: async (commit) => {
+    const { workspacePath, snapshot, operation } = get()
+    if (!workspacePath || !snapshot || operation) return
+    set({ operation: 'sync', operationError: null, syncResult: null })
+    try {
+      const result = await window.cclinkStudio.git.sync({
+        workspacePath,
+        expectedRevision: snapshot.revision,
+        commit,
+      })
+      if (get().workspacePath !== workspacePath) return
+      loadGeneration += 1
+      set({ snapshot: result.snapshot, loading: false, syncResult: result, operation: null })
+    } catch (error) {
+      if (get().workspacePath === workspacePath)
+        set({
+          operation: null,
+          operationError: error instanceof Error ? error.message : '同步失败',
+        })
+    }
+  },
+
   push: async () => {
     const { workspacePath, snapshot, operation } = get()
     if (
@@ -257,6 +307,7 @@ export const useGitStore = create<GitState>((set, get) => ({
 
 function emptyOperationDialogState(): Pick<
   GitState,
+  | 'syncIntent'
   | 'operationDialogOpen'
   | 'operationDialogTab'
   | 'operationDialogWorkspacePath'
@@ -266,6 +317,7 @@ function emptyOperationDialogState(): Pick<
   | 'operationNotice'
 > {
   return {
+    syncIntent: false,
     operationDialogOpen: false,
     operationDialogTab: 'changes',
     operationDialogWorkspacePath: null,

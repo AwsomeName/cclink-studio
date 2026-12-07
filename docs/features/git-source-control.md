@@ -1,8 +1,8 @@
 # Git 状态与提交推送
 
-> 状态：G1-G3、统一操作窗口与“已有 upstream 的显式 Push”已通过自动化真实 App smoke；G4 远程关联/Fetch、G5 收敛待完成
+> 状态：已有 HTTPS 上游的本地分支支持显式检查、提交确认与一键同步。首次关联和旧备份入口收敛仍在范围外。
 >
-> 最后更新：2026-11-17
+> 最后更新：2026-12-07
 >
 > 开发计划：`docs/features/git-source-control-development-plan.md`
 >
@@ -12,12 +12,12 @@
 
 “我的空间 → Git”已在同一个 GitWorkspaceService 增加新目录 Clone、显式 Fetch、文件与正文差异审阅、受保护的新副本更新及确认连接。旧工作文件不改写；未提交内容、分叉、过期预览会阻止快捷更新。认证使用本次 HTTPS Token 或明确的 SSH 私钥，不调用系统钥匙串。来源映射仍由 WorkspaceStateService 拥有。
 
-真实 Electron + 本地 Git 远程验收见 [个人日记验收](../testing/personal-diary.md)。这项增量不等于通用状态栏入口的 G4/G5 全部完成；原地 Pull、复杂合并和统一远程配置迁移仍未交付。
+真实 Electron + 本地 Git 远程验收见 [个人日记验收](../testing/personal-diary.md)。当前通用底栏行为见第 6 节。
 
 ## 1. 结论
 
 CCLink Studio 把当前本地工作空间的 Git 状态放在左下角状态栏，而不是新增一个长期占用
-Activity Bar 的一级面板。状态栏只展示最常用的分支、变更数量和已知行数变化；点击后向上
+Activity Bar 的一级面板。状态栏展示分支、变更数量、已知行数以及领先与落后的提交数；点击后向上
 展开小型 Git 状态浮层。浮层只负责事实摘要和入口，变更/Diff、提交与 Push 统一进入一个
 尺寸稳定的 Git 操作窗口。
 
@@ -39,13 +39,13 @@ Git
 变更                    25  +1420 -196
 仓库                    cclink-studio
 分支                    main
-上游                    origin/main · 本机已知同步
+上游                    origin/main · ↑1 ↓2    [检查远端]
 
-[提交或推送]
+[提交并同步…]   [仅提交…]
+[同步设置与记录…]
 ```
 
-这不是完整 Git 客户端。首版只形成“看见状态和 Diff → 明确选择并提交 → 显式 Push”的本地
-纵向闭环，不做自动 Pull、Merge、Rebase、Force Push、冲突解决器或分支管理器。
+用户可以只提交、只检查远端，或显式同步。分叉合并与失败处理遵循 [ADR 0046](../decisions/0046-git-one-click-sync.md)。
 
 ## 2. 用户端到端验收目标
 
@@ -57,7 +57,7 @@ Git
 4. 用户点击“变更”或“提交…”，小浮层关闭，统一 Git 操作窗口打开。
 5. 用户在同一窗口看到 staged、unstaged、untracked、conflicted 分组与只读 Diff，选择本次
    文件、填写提交信息，并明确选择“提交”“提交并推送”或“推送已有提交”。
-6. 提交成功后状态重新对账；存在上游且本地领先时，主操作变为“推送”。
+6. 仅提交后重读状态；有上游时可点击一键同步。
 7. 用户显式点击 Push，成功后 ahead 归零；失败时本地提交保持存在且错误可复制。
 8. 切换工作空间后只显示目标工作空间的 Git 状态，旧异步结果不得覆盖新工作空间。
 9. 非 Git、本机无 Git、远程工作空间、仓库根位于工作空间外、detached HEAD、冲突和远程
@@ -73,7 +73,7 @@ Git
 - 点击 Git 状态打开向上浮层，查看仓库、分支、upstream 和本机已知 ahead/behind，并手动刷新。
 - 从“变更”查看 staged、unstaged、untracked、conflicted 分组，并打开有大小/行数上限的只读
   Diff；二进制、冲突和超限内容明确降级。
-- 状态摘要与写操作分层：小浮层只看事实，统一 Git 操作窗口承载变更、Diff、提交和 Push。
+- 底栏浮层显示同步状态并可发起同步；变更、Diff 和提交确认复用统一 Git 操作窗口。
 - 点关闭或按 Esc 会直接关闭窗口并清理本次提交草稿；刷新后状态变化会停止写操作并要求接受
   最新状态，切换工作空间也会清理旧项目草稿。
 - 保留已有 staged 内容，明确勾选要加入的完整 unstaged/untracked 文件，填写正常提交信息并
@@ -93,12 +93,11 @@ Git
 ### 3.2 用户现在还不能做什么
 
 - 从新 Git 入口初始化仓库、填写远程地址、创建 GitHub 私有仓库或设置首次 upstream。
-- 在通用状态栏入口显式 Fetch；个人日记入口已经支持显式检查远程更新。
-- 在 Studio 内执行 Pull、Merge、Rebase、分支管理或冲突解决。
+- 在底栏同步 SSH 上游、切换分支、执行 Rebase 或手工解决冲突。
 - 完成旧侧栏备份卡片和兼容状态 owner 的 G5 收敛。
 
 现有手动备份文档仍描述 G5 前保留的兼容建仓能力。新入口已经形成“查看 → Diff → 选择 →
-commit → 已配置 upstream Push”的纵向闭环，但远程关联、显式 Fetch 和旧入口收敛尚未完成，
+commit → 已配置 upstream Push”的纵向闭环，但首次远程关联和旧入口收敛尚未完成，
 不得把当前阶段写成统一 Git 首版全部交付。
 
 ## 4. 信息架构
@@ -131,9 +130,8 @@ Git 状态段可通过鼠标、Enter 或 Space 打开浮层。浮层至少包含
 - 仓库：仓库根目录名；悬停可见脱敏后的本地路径。
 - 分支：当前分支、unborn 或 detached 状态。
 - 上游：remote/branch、ahead/behind 和远程状态更新时间。
-- 主操作：根据当前状态显示“提交…”“推送”“提交或推送”或禁用原因；点击后进入统一窗口，
-  浮层本身不承载提交表单或 Push 进度。
-- 次级操作：刷新、复制 Git 诊断；未配置远程时提供“关联远程仓库”。
+- 主操作根据工作区显示「一键同步」或「提交并同步…」。用户可选择「仅提交…」。
+- 「刷新本机」与上游行的「检查远端」分别执行本机读取和显式 fetch。「同步设置与记录…」打开项目设置的 Git 同步区域。
 
 浮层关闭后不持久化临时选择或错误正文。再次打开时从主进程重新取得事实快照。浮层外部点击
 可以关闭浮层，但不能关闭已经打开的 Git 操作窗口或丢弃提交草稿。
@@ -202,24 +200,21 @@ Commit 或 Push 执行期间禁止关闭。工作空间切换不能把旧草稿�
 - 打开浮层不默认发起网络请求，避免状态栏成为持续后台联网和凭证提示入口。
 - 没有 upstream 时显示“未设置上游”，不得显示“已同步”。
 
-## 6. “提交或推送”状态机
+## 6. 底栏一键同步
 
-| 当前状态                           | 主操作与结果                                |
-| ---------------------------------- | ------------------------------------------- |
-| 有冲突                             | 禁用提交和 Push，显示冲突文件数             |
-| detached HEAD                      | 禁用快捷提交和 Push，提示先在 Terminal 处理 |
-| 有 staged/unstaged/untracked 变更  | 显示“提交…”并打开统一 Git 操作窗口          |
-| 工作区干净且本地 ahead > 0         | 显示“推送”                                  |
-| 有变更且本地已有未 Push 提交       | 显示“提交或推送”，进入后分别提供提交和 Push |
-| 工作区干净且 ahead = 0、behind = 0 | 显示“没有待提交或推送内容”                  |
-| 没有 remote/upstream               | 允许本地提交，Push 区域显示“关联远程仓库”   |
-| behind > 0 且 ahead = 0            | 不自动 Pull；提示远程有新提交               |
-| ahead > 0 且 behind > 0            | 禁止快捷 Push；提示历史已分叉并保留本地提交 |
-| Git 缺失、仓库不可读或写操作进行中 | 禁用相关动作并显示稳定错误                  |
+底栏用 ↑ 和 ↓ 显示本机记录的领先与落后提交数。点击「刷新本机」重读快照；点击上游行「检查远端」才发起 fetch，并显示最近成功检查时间。重新聚焦会刷新当前 Diff，继续显示仍存在的选中文件。
 
-“提交或推送”是状态入口，不是一次点击后暗中执行多步写操作的按钮。提交和 Push 都必须让用户
-知道即将发生的动作；不会在提交成功后默认自动 Push，除非用户在确认面板中明确选择“提交并
-推送”。
+| 当前状态 | 用户操作及结果 |
+| --- | --- |
+| 干净，有 HTTPS 上游 | 点击「一键同步」。重新 fetch，落后时快进，分叉时 merge，向上游执行非强制 push，最后重读快照。 |
+| 有未提交内容 | 点击「提交并同步…」，在原确认窗核对文件、信息和大改动提醒。确认后在同一仓库锁内提交并同步。也可「仅提交…」。 |
+| 合并冲突 | 显示冲突路径，自动 abort 并核验回滚。若本轮已确认提交，该提交仍在。 |
+| 推送被拒绝 | 显示已保留的本地结果与推送失败原因。处理网络或认证问题后点「重试一键同步」。 |
+| 无上游、detached、已有冲突 | 暂停同步，提示具体原因。 |
+| SSH 上游 | 按钮旁提示「SSH 上游请在 Terminal 同步」。 |
+| 已开启项目同步 | 继续使用原项目同步入口。 |
+
+「同步设置与记录…」打开项目设置中的 Git 同步区域。进行阶段、结果及错误取自主进程，最近操作保存在本机同步记录中。
 
 ## 7. 提交流程
 
@@ -254,10 +249,10 @@ Commit 或 Push 执行期间禁止关闭。工作空间切换不能把旧草稿�
 - 首版只 Push 当前 HEAD 到明确显示的 upstream/目标分支，不 Force Push、不删除远程 ref。
 - 没有 remote 时可以输入完整 HTTPS/SSH 地址，或复用现有 GitHub 账号按名称创建私有仓库。
 - GitHub HTTPS 可以复用统一 `CredentialService` 中的 `git:github` Token 和受控
-  `GIT_ASKPASS`；SSH 继续使用用户本机 SSH Agent，不读取或托管私钥。
+  `GIT_ASKPASS`。底栏遇到 SSH 上游时提示在 Terminal 同步。
 - 认证、离线、non-fast-forward、远程分叉或大文件拒绝时保留本地提交，返回脱敏错误。
 - Push 成功后重新读取 HEAD、upstream 和 ahead/behind；不能只把 renderer 数字减一。
-- Pull、Merge、Rebase、冲突解决和 Force Push 留给 Terminal，首版只给出可复制诊断。
+- 显式同步时可在 Studio 内快进或合并。冲突文件列在底栏浮层中，手工解决由用户在 Terminal 完成。
 
 ## 9. 与现有手动备份的收敛关系
 
@@ -340,8 +335,8 @@ renderer 不能持久化 Git 运行事实，也不能通过文件监听推断 co
 
 首版不做：
 
-- 自动 Commit、自动 Push、退出时同步或定时同步。
-- 自动 Pull、Merge、Rebase、Cherry-pick、Reset 或 Force Push。
+- 静默提交、后台拉取或推送、退出时双向同步。
+- Rebase、autostash、Cherry-pick、Reset 或 Force Push。
 - 分支创建、切换、删除和图形提交历史。
 - PR 状态、比较分支、代码评审和 GitHub Issues。
 - 行级/hunk 级暂存、冲突编辑器和 blame。
@@ -366,3 +361,34 @@ Agent 正常状态和“编辑器”标签可以删除，但 Agent 连接失败�
 当前最该补齐的失败验证是 Commit 成功/Push 失败的部分成功路径。统一操作窗口关闭保持单步，
 不为可重新填写的临时草稿增加二次确认。完成后再补齐 G4 的显式 Fetch、远程关联和真实
 HTTPS/SSH 失败验收；旧建仓入口不能重新成为 Git 状态事实源。
+
+## 2026-12-07 底栏一键同步验收
+
+在真实 Electron 工作台中，通过「打开已有项目」打开一个测试克隆。上游为仅监听本机的 HTTPS Git 服务和裸仓库，另一个克隆负责产生远端提交。下列操作已通过。
+
+| 操作 | 核验结果 |
+| --- | --- |
+| 展开 Git，点「刷新本机」，再点「检查远端」 | 刷新期间 HTTPS 请求数保持不变。检查后出现 ↓1 和上次检查时间，本地 HEAD 保持原值。 |
+| 点「一键同步」，再在两端分别提交不同文件后点底栏 ↑1 ↓1 | 第一次快进到远端原提交；第二次生成 merge，其两个父提交分别等于原本地和原远端 HEAD。两次均显示进行状态，结束后裸仓库和本地 HEAD 相同、领先与落后均为零。[分叉](../testing/git-one-click-sync/diverged.png) · [进行中](../testing/git-one-click-sync/progress.png) |
+| 删除 600 行、打开 Diff，切走再回到 Studio，随后点「提交并同步…」 | Diff 内容保留。勾选「我已核对这次大改动」前确认按钮禁用，本地 HEAD 保持原值。确认后先产生带指定信息的提交，再合并另一端新增的附录并推送。[提交确认](../testing/git-one-click-sync/confirm.png) |
+| 让 HTTPS 服务在推送阶段返回 401，恢复后点「重试一键同步」 | 本地保留刚合并的提交，裸仓库仍处于推送前的位置。重试后裸仓库指向同一个本地 HEAD。[推送失败](../testing/git-one-click-sync/push-failed.png) |
+| 在两端对「说明.md」的同一行提交不同内容 | 浮层列出文件名。自动 abort 后本地 HEAD 与原值相同，文件保留本地版本，索引和工作区干净，MERGE_HEAD 已清除。[冲突回滚](../testing/git-one-click-sync/conflict.png) |
+| 换成 SSH 上游，再打开「同步设置与记录…」 | 两个网络动作均不可用，底栏给出 Terminal 提示；项目设置显示真实成功与失败记录。[SSH](../testing/git-one-click-sync/ssh.png) · [同步记录](../testing/git-one-click-sync/history.png) |
+| 重新打开带有既存「项目同步」配置的验收项目 | 底栏显示原项目同步入口。直接调用手动同步也由主进程拒绝。 |
+
+在仓库根目录执行以下命令可重跑验收。脚本使用临时 home、测试证书和独立工作目录，退出时回收。测试覆盖本机 HTTPS 和推送阶段的认证拒绝；真实 GitHub 账号与公网链路未参与本次验收。
+
+```sh
+pnpm exec electron-vite build --outDir .cache/git-one-click-build
+DIARY_BUILD=.cache/git-one-click-build node scripts/git-one-click-sync-smoke.mjs
+```
+
+「上次检查」取当前 Studio 进程成功检查该上游的时间；重启后可在项目设置查看历史操作。配置了不同 fetch URL 和 push URL 的仓库会提示在 Terminal 核对上游。
+
+工程验证通过 `pnpm typecheck`、`pnpm lint` 及以下受影响测试，共 25 个测试文件、107 个用例。主进程测试包含快进、双亲合并、冲突回滚、推送失败与重试，以及上游含 Studio 本机数据时在合并前停止。
+
+```sh
+pnpm exec vitest run src/main/git src/shared/git src/renderer/src/stores/git-store.test.ts \
+  src/renderer/src/components/status-bar src/renderer/src/features/project-sync \
+  src/main/ipc/ipc-contract.test.ts --testTimeout=30000 --maxWorkers=1
+```

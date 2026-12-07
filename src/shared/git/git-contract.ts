@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import {
   gitTransferInputSchema,
   type GitTransferInput,
@@ -8,6 +9,7 @@ import type { ProjectSyncPreview } from './project-sync'
 import { gitSyncSkipInputSchema, type GitSyncEvent, type GitSyncSkipInput } from './git-sync-events'
 import { gitSyncPrefsSchema, type GitSyncPrefs } from './git-sync-prefs'
 import type {
+  GitSyncInput,
   GitCommitInput,
   GitDiffRequest,
   GitDiffResult,
@@ -15,6 +17,33 @@ import type {
   GitPushInput,
   GitRepositorySnapshot,
 } from './git-types'
+
+const syncInputSchema = z
+  .object({
+    workspacePath: z.string().refine(isValidWorkspacePath),
+    expectedRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    commit: z
+      .object({
+        message: z
+          .string()
+          .trim()
+          .min(1)
+          .max(1000)
+          .refine((v) => !v.includes('\0')),
+        pathsToStage: z
+          .array(
+            z
+              .string()
+              .min(1)
+              .max(4096)
+              .refine((v) => !v.includes('\0')),
+          )
+          .max(2000),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
 
 export const gitIpc = {
   shareWorkspaceSettings: defineIpcCall<[string], GitOperationResult>('git:shareWorkspaceSettings'),
@@ -24,6 +53,7 @@ export const gitIpc = {
   ),
   getDiff: defineIpcCall<[input: GitDiffRequest], GitDiffResult>('git:getDiff'),
   commit: defineIpcCall<[input: GitCommitInput], GitOperationResult>('git:commit'),
+  sync: defineIpcCall<[GitSyncInput], GitOperationResult>('git:sync'),
   push: defineIpcCall<[input: GitPushInput], GitOperationResult>('git:push'),
   previewProjectSync: defineIpcCall<[workspacePath: string], ProjectSyncPreview>(
     'git:previewProjectSync',
@@ -104,6 +134,10 @@ export const gitIpcContracts = {
       throw new Error('Git 提交请求无效')
     }
     return [{ ...input, message, pathsToStage: [...new Set(input.pathsToStage)] } as GitCommitInput]
+  }),
+  sync: bindIpcParser(gitIpc.sync, (args): [GitSyncInput] => {
+    if (args.length !== 1) throw Error('同步请求无效')
+    return [syncInputSchema.parse(args[0])]
   }),
   push: bindIpcParser(gitIpc.push, (args): [input: GitPushInput] => {
     if (args.length !== 1 || !args[0] || typeof args[0] !== 'object') {
