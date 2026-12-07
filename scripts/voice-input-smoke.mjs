@@ -123,6 +123,16 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.waitForSelector('.main-window')
+  await waitFor(
+    () =>
+      page.evaluate(async () => {
+        const { useFsStore } = await import('/src/stores/fs-store.ts')
+        const fs = useFsStore.getState()
+        return !fs.loading && !fs.switchingPath && Boolean(fs.workspacePath)
+      }),
+    'initial workspace',
+  )
+  await sleep(1500)
   await page.evaluate(async () => {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setAgentPanelMode('right')
@@ -224,7 +234,19 @@ try {
   assert.equal((await status()).activeSessionId, null)
   check('cancel stops the mic and the main-process session')
 
-  // 5. 内嵌网页不能拿到麦克风。
+  // 5. 录音中收起 Agent 面板（输入框卸载）：立即关麦，主进程会话结束。
+  await mic.click()
+  await waitFor(async () => (await voiceState()).phase === 'listening', 'listening 3', 15000)
+  await page.evaluate(async () => {
+    const { useUIStore } = await import('/src/stores/ui-store.ts')
+    useUIStore.getState().setAgentPanelMode('hidden')
+  })
+  await waitFor(async () => (await voiceState()).phase === 'idle', 'release on unmount', 30000)
+  assert.equal((await status()).activeSessionId, null)
+  await shot('04-panel-closed')
+  check('closing the composer while recording stops the mic and ends the session')
+
+  // 6. 内嵌网页不能拿到麦克风。
   await page.evaluate(async (url) => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     useTabStore
@@ -257,7 +279,8 @@ try {
   const asr = log.split('\n').filter((l) => l.includes('[LocalASR]'))
   console.log(asr.slice(0, 12).join('\n'))
   assert(asr.length > 0, 'engine diagnostics logged')
-  for (const term of expectTerms) assert(!squash(asr.join('\n')).includes(term), 'logs carry no transcript')
+  for (const term of expectTerms)
+    assert(!squash(asr.join('\n')).includes(term), 'logs carry no transcript')
   check('[LocalASR] diagnostics present and contain no recognised text')
   assert.deepEqual(errors, [])
   console.log(`\nALL ${checks.length} CHECKS PASSED. Screenshots: ${runDir}`)
