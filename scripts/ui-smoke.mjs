@@ -2281,7 +2281,8 @@ async function main() {
       await trigger.waitFor({ state: 'visible', timeout: 10_000 })
       await trigger.click()
       const popover = page.locator('.git-status-popover')
-      await popover.getByRole('button', { name: '提交…', exact: true }).click()
+      const commitOnly = popover.getByRole('button', { name: '仅提交…', exact: true })
+      await commitOnly.click()
       const dialog = page.locator('.git-operation-dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
       await waitForAsyncFunction(
@@ -2313,10 +2314,7 @@ async function main() {
       await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden', timeout: 10_000 })
       await trigger.click()
-      await page
-        .locator('.git-status-popover')
-        .getByRole('button', { name: '提交…', exact: true })
-        .click()
+      await commitOnly.click()
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
       assert(
         (await commitView.getByPlaceholder('提交信息（留空将自动生成）').inputValue()) === '',
@@ -2364,10 +2362,7 @@ async function main() {
         await useGitStore.getState().refresh()
       })
       await trigger.click()
-      await page
-        .locator('.git-status-popover')
-        .getByRole('button', { name: '提交…', exact: true })
-        .click()
+      await commitOnly.click()
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
       await commitView.getByRole('button', { name: '提交并推送', exact: true }).click()
       await dialog
