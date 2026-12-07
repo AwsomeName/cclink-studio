@@ -24,10 +24,9 @@
 - 本地免登录、离线可用；出图、导出都由用户本机的官方 `kicad-cli` 完成，Studio 不自己解析或生成 Gerber。
   找 `kicad-cli` 与设置页卡片共用 `resolveKicadCli()`（`/Applications`、`~/Applications`、Homebrew），
   按顺序实跑 `version`，用第一份能运行的；装坏的副本不会挡住后面能用的那份，两边结论一致。
-- 一键安装的目标位置（`~/Applications/KiCad`）已有副本时：只有它跑不起来、且不是其他发布者签名的
-  （装了一半、缺库），才视为损坏；新副本校验通过后、移走前再复查一次，再把旧的移到废纸篓换上。
-  能运行的副本（哪怕里面被加过文件）和其他发布者的副本一律不动。Blender、FreeCAD 同样适用。
-  `/Applications` 下的副本 Studio 从不改动。
+- 一键安装的目标位置（`~/Applications/KiCad`）已有副本时：只有它很快就跑失败、且不是其他发布者或
+  本地签名的（装了一半、缺库），才视为损坏；新副本校验通过后、移走前再复查一次，再把旧的移到废纸篓换上。
+  能运行的、检查超过 40 秒的、指向别处的链接一律不动。规则详见 `external-tools-inventory.md`。
 - `kicad-cli` 每次运行都会在工程旁写 `.kicad_prl`。所以主进程先把工程目录里的 KiCad 设计文件
   （`.kicad_pcb/.kicad_sch/.kicad_pro/.kicad_dru/.kicad_wks` 与库表，最多 3 层子目录、400 个文件、512 MB；
   跳过隐藏目录、符号链接、`node_modules` 和以往导出）复制到临时目录再运行，结束即删除。
@@ -60,14 +59,18 @@
   已改为卡片同样实跑 `kicad-cli version`，失败即“不可用”；复测两边一致，卡片给出一键安装。通过。
 
 - 装坏副本挡路（2026-12-07，按 agy 评审返工后）：
-  - 真实 Studio：沙箱让 `/Applications/KiCad` 缺库跑不起来，临时主目录 `~/Applications` 放一份 APFS 克隆。
+  - 真实 Studio：沙箱让 `/Applications/KiCad` 缺库跑不起来，临时主目录 `~/Applications` 放一份 APFS 克隆
+    （第二轮用刚克隆、从未启动过的副本，首次运行约 14.6 秒，40 秒上限内通过）。
     KiCad 卡片“就绪”且路径指向后者，`pic_programmer.kicad_pcb` 正常出图（由 KiCad 10.0.8 出图）；
     只放一份缺库 Blender 时 Blender 卡片“不可用”并提示一键安装。通过。
   - 真实安装器（真实 hdiutil/ditto/codesign/spctl，用本机 Blender 5.3.0 打的本地 DMG 代替下载）：
     缺 `libtbb` 跑不起来的副本、只拷了一半的副本都被替换，新副本 `--version` 为 Blender 5.3.0；
     能运行但被加了文件的副本（codesign 报 sealed resource 缺失）和其他发布者的 App 均原样保留。通过。
-  - 单测覆盖：下载期间目标被修好则停止且不动它；安装阶段取消不移走旧副本；检测可中断、同一文件只跑一次、
-    结果只缓存 30 秒。
+  - 真实 codesign：本地（ad-hoc）签名且跑不起来的副本、指向不存在磁盘的链接，都在下载前被拒绝。
+  - 单测覆盖：下载期间目标被修好则停止且不动它；安装阶段取消不移走旧副本；检查超时不替换；检测可中断、
+    同一文件只跑一次、结果只缓存 30 秒且安装/卸载后作废；FreeCAD 已知位置坏时回退到 PATH 里能用的副本，
+    只有 PATH 里有坏副本时报“不可用”而非“未找到”。
 
 未覆盖：用户自己的真实 KiCad 板子（目前样本是 Altium）；在真实界面里点一键安装并联网下载完成替换
-（安装器本身已用真实命令验证，`shell.trashItem` 由卸载验收覆盖）；真实 FreeCAD 二进制（本机未安装）。
+（安装器本身已用真实命令验证，`shell.trashItem` 由卸载验收覆盖）；真实 FreeCAD 二进制（本机未安装，
+FreeCAD 只有代码和单测，未经真实程序验收）。

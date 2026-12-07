@@ -333,6 +333,73 @@ describe('UserAppInstaller', () => {
     expect(existsSync(join(apps, '.Blender.app.cclink-partial'))).toBe(false)
   })
 
+  it('never replaces a copy whose check times out, or a self-signed one, or a dangling link', async () => {
+    const trashed: string[] = []
+    const existing = join(apps, 'Blender.app')
+    await mkdir(join(existing, 'Contents', 'MacOS'), { recursive: true })
+    await writeFile(join(existing, 'Contents', 'MacOS', 'Blender'), '')
+    const { run } = commands()
+    // Still starting after 40 s (a first launch being scanned): not known to be damaged.
+    const slow: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('/Blender')) {
+        throw Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGKILL' })
+      }
+      return run(executable, args, options)
+    }
+    const fetchImpl = serve(IMAGE)
+    await expect(
+      replacing(slow, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('超过 40 秒')
+    // Won't run and carries an ad-hoc signature: someone built it themselves.
+    const adhoc: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('/Blender')) throw new Error('dyld: Library not loaded')
+      if (executable.endsWith('codesign') && args[0] === '-dv') {
+        return { stdout: '', stderr: 'Signature=adhoc\nTeamIdentifier=not set\n' }
+      }
+      return run(executable, args, options)
+    }
+    await expect(
+      replacing(adhoc, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('本地签名（没有发布者）')
+    // A link to a drive that is no longer there: refused before downloading anything.
+    await rm(existing, { recursive: true })
+    await symlink(join(root, 'unplugged-drive', 'Blender.app'), existing)
+    await expect(
+      replacing(run, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('指向别处的链接')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(trashed).toEqual([])
+  })
+
+  it('reports a self-signed download as 本地签名 rather than a publisher called "not"', async () => {
+    const { run } = commands()
+    const adhoc: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('codesign') && args[0] === '-dv') {
+        return { stdout: '', stderr: 'TeamIdentifier=not set\n' }
+      }
+      return run(executable, args, options)
+    }
+    await expect(
+      installer(adhoc, serve(IMAGE)).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('实际 本地签名')
+  })
+
   it('only refuses hosts outside the allow list', async () => {
     await expect(
       installer(commands().run, serve(IMAGE)).install(
