@@ -7470,6 +7470,12 @@ body.is-resizing-panels .main-area > div {
   border: 0;
 }
 
+.agent-panel-activity-heading .agent-panel-activity-dismiss {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+}
+
 .agent-panel-activity-actions button {
   padding: 3px 7px;
   border: 1px solid var(--border-color);

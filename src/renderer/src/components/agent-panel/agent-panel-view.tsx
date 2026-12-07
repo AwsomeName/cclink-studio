@@ -575,10 +575,7 @@ function ActivityCard({ model }: { model: AgentPanelActivityModel }): ReactEleme
         <strong title={model.title}>{model.title}</strong>
         <span>{model.status}</span>
         {model.onDismiss ? (
-          <span
-            className="agent-panel-activity-actions"
-            style={{ padding: 0, border: 0, flexShrink: 0 }}
-          >
+          <span className="agent-panel-activity-actions agent-panel-activity-dismiss">
             <button
               type="button"
               aria-label={dismissLabel}
