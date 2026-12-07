@@ -415,3 +415,21 @@ StatusBar 左侧: [工作区] [Git] [朗读] [● 录音中 00:14 ■ ✕]  ... 
 | **内存与性能风险**       | **Kokoro TTS（~600 MiB）+ 本地 ASR（~300–600 MiB）同时常驻导致 16 GB 机器内存吃紧**                                           | 长时间运行变卡或被系统压杀。                                                                                                                                                                                                           | ASR worker 设 **空闲 5 分钟自动退出释放内存**（复用类似 TTS 的 lease + 懒启动），并在 Slice 0 实测冷启动耗时与峰值 RSS。                                  |
 | **下载可用性风险**       | **200+ MB 模型源（如 GitHub Release）在国内网络环境下下载慢或中断**                                                           | 首次点击体验卡死在下载页。                                                                                                                                                                                                             | 复用 `runtime-resource-manager` 的代理感知（走 Studio 已配置的网络代理）、分片/校验与可取消重试，并在国内网络环境实测下载耗时。                           |
 | **安全回归风险**         | **新加 `setPermissionRequestHandler` 若误按 session 而非 `webContents.id` 放行，会导致无 profile 网页标签顺带获得麦克风权限** | 严重隐私漏洞。                                                                                                                                                                                                                         | 必须同时做单元测试 + 正式包真人验收第 7 条（内嵌网页申请麦克风必须返回拒绝且系统橙灯不亮）。                                                              |
+
+## Slice 1 真实 Electron 验收（2026-12-07）
+
+脚本：`CCLINK_VOICE_FAKE_MIC_WAV=<16 kHz wav> node scripts/voice-input-smoke.mjs`。
+音源用 WAV 播放成 MediaStream 顶替 `getUserMedia`（Electron 43 的
+`--use-fake-device-for-media-stream` 在 macOS 上 `getUserMedia` 永不返回，裸 Electron 同样复现）；
+AudioWorklet → IPC → utilityProcess → X-ASR 全部是真实链路。8 项通过：
+
+- 免登录可用；首次点麦克风提示下载且不开麦；
+- 真实下载 136 MB、SHA-256 校验、解压，装完不自动开麦；
+- 录音中逐句插入光标处（第一句约 9.9 s，即说完+0.7 s 停顿后落字），原有文字保留；
+- 「完成」结束主进程会话、文字留在框里不发送；「取消」关麦并结束会话；
+- 录音中收起 Agent 面板（输入框卸载）立即关麦、结束会话；插不进去的文字转到底栏「复制」；
+- 内嵌网页 `getUserMedia` 得到 NotAllowedError；`[LocalASR]` 日志不含识别文本。
+
+未验证：真实麦克风与 macOS 麦克风授权弹窗（本机从 Claude 进程树启动的开发版 Electron
+被系统拒绝真麦克风，走「打开系统麦克风设置」降级）；签名包的 `audio-input` entitlement
+与 `NSMicrophoneUsageDescription` 只能在正式发布包里确认。
