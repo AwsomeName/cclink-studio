@@ -163,6 +163,36 @@ export function VoiceInputStatusItem(): ReactElement | null {
   const phase = useVoiceInputStore((state) => state.phase)
   const startedAt = useVoiceInputStore((state) => state.startedAt)
   const elapsed = useElapsed(startedAt, phase === 'listening')
+  const orphan = useVoiceInputStore((state) =>
+    state.notice?.action === 'copy' ? state.notice : null,
+  )
+  if (orphan?.text && (!owner || phase === 'idle')) {
+    // 原输入框已不在了：底栏是唯一还看得到的地方，在这里给出复制入口。
+    const text = orphan.text
+    return (
+      <span className="status-bar-item voice-status" role="status" aria-label="语音输入结果待复制">
+        <span>语音文字未插入</span>
+        <button
+          type="button"
+          title={text}
+          onClick={() => {
+            void navigator.clipboard.writeText(text).catch(() => undefined)
+            dismissVoiceNotice(orphan.owner)
+          }}
+        >
+          复制
+        </button>
+        <button
+          type="button"
+          title="丢弃"
+          aria-label="丢弃语音文字"
+          onClick={() => dismissVoiceNotice(orphan.owner)}
+        >
+          <IconClose size={10} />
+        </button>
+      </span>
+    )
+  }
   if (!owner || phase === 'idle') return null
   return (
     <span className="status-bar-item voice-status" role="status" aria-label="语音输入录音中">

@@ -1,6 +1,6 @@
-import { useCallback, useId, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useRef, type RefObject } from 'react'
 import { joinInsertion } from '@shared/voice-input-text'
-import { toggleVoiceInput, useVoiceInputStore } from './voice-input-controller'
+import { releaseVoiceOwner, toggleVoiceInput, useVoiceInputStore } from './voice-input-controller'
 
 export interface VoiceTextareaModel {
   onChange(value: string): void
@@ -57,6 +57,7 @@ export function useComposerVoiceInput(
   const modelRef = useRef(model)
   modelRef.current = model
   const active = useVoiceInputStore((state) => state.owner === owner && state.phase !== 'idle')
+  useEffect(() => () => releaseVoiceOwner(owner), [owner])
   const toggle = useCallback(() => {
     const textarea = textareaRef.current
     // 点按钮开始时把焦点还给文本框：恢复用户原来的光标，后续插入可以撤销。

@@ -249,6 +249,23 @@ export async function finishVoiceInput(): Promise<void> {
   teardown(current)
 }
 
+/**
+ * 录音所属的输入框被卸载（切换会话、布局重排、关闭面板）：立即关麦。
+ * 还在打开麦克风就直接取消；已经在听就按「完成」处理，插不进去的文字经底栏提示复制。
+ */
+export function releaseVoiceOwner(owner: string): void {
+  const current = active
+  if (!current || current.ended || current.owner !== owner) return
+  if (useVoiceInputStore.getState().phase === 'starting') {
+    teardown(current)
+    void api()
+      .cancel(current.sessionId)
+      .catch(() => undefined)
+    return
+  }
+  void finishVoiceInput()
+}
+
 /** 取消：立即关麦，丢弃还没识别的音频；已经落进输入框的句子保留。 */
 export function cancelVoiceInput(): void {
   const current = active

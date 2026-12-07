@@ -96,13 +96,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   }
 
   listMachines(): CodexHostMachine[] {
-    return this.options.connections
-      .list()
-      .map((connection) => ({
-        id: connection.id,
-        name: connection.name,
-        originKind: connection.originKind,
-      }))
+    return this.options.connections.list().map((connection) => ({
+      id: connection.id,
+      name: connection.name,
+      originKind: connection.originKind,
+    }))
   }
 
   async listProjects(machineId: string): Promise<CodexHostProjectList> {
