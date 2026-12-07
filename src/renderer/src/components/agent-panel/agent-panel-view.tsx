@@ -114,6 +114,8 @@ export interface AgentPanelActivityModel {
   status: string
   tone: 'info' | 'warning' | 'error' | 'success'
   detail?: string
+  dismissLabel?: string
+  onDismiss?(): void
   rows: Array<{
     id: string
     label: string
@@ -565,11 +567,28 @@ function ActivityCard({ model }: { model: AgentPanelActivityModel }): ReactEleme
       </div>
     ) : null
 
+  const dismissLabel = model.dismissLabel || '关闭'
+
   return (
     <div className={`agent-panel-activity ${model.tone}`}>
       <div className="agent-panel-activity-heading">
         <strong title={model.title}>{model.title}</strong>
         <span>{model.status}</span>
+        {model.onDismiss ? (
+          <span
+            className="agent-panel-activity-actions"
+            style={{ padding: 0, border: 0, flexShrink: 0 }}
+          >
+            <button
+              type="button"
+              aria-label={dismissLabel}
+              data-activity-dismiss=""
+              onClick={model.onDismiss}
+            >
+              {dismissLabel}
+            </button>
+          </span>
+        ) : null}
       </div>
       {model.detail ? <p>{model.detail}</p> : null}
       {model.rows.length > 0 ? (

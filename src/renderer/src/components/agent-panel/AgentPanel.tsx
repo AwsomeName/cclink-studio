@@ -37,7 +37,7 @@ import {
   type AgentSkillCandidate,
 } from '../../features/agent-conversations/view-model'
 import type { PermissionMode } from '../../types'
-import type { BrowserActionLog, BrowserDownloadRecord, BrowserTaskRun } from '@shared/ipc/browser'
+import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
 import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
 import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
@@ -95,6 +95,18 @@ import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
 } from '../../features/agent-conversations/browser-task-binding'
+import {
+  canDismissBrowserTask,
+  dismissBrowserTask,
+  downloadStatusLabel,
+  getBrowserDownloadActions,
+  getBrowserTaskCardActions,
+  selectDisplayedBrowserTaskDownloads,
+  selectVisibleBrowserTask,
+  useDismissedBrowserTaskIds,
+  type BrowserDownloadActionId,
+  type BrowserTaskCardActionId,
+} from '../../features/agent-conversations/browser-task-visibility'
 
 interface AgentPanelProps {
   variant?: 'center' | 'side'
@@ -823,26 +835,81 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     destructive: '破坏性',
   }
 
-  const activeBrowserTask = useMemo(() => {
-    // A visible Browser Tab is the execution scene. Never render another conversation's
-    // BrowserTask over it merely because that conversation remains selected in the panel.
-    if (activeBrowserTab) {
-      const tasks = Object.values(browserTasks)
-        .filter((task) => task.tabId === activeBrowserTab.id)
-        .sort((a, b) => b.startedAt - a.startedAt)
-      return tasks.find((task) => !isFinalBrowserTaskStatus(task.status)) ?? tasks[0] ?? null
-    }
-    return activeConversationBrowserTask
-  }, [activeBrowserTab, activeConversationBrowserTask, browserTasks])
+  const activeConversation = conversations[activeConversationId]
+  const dismissedBrowserTaskIds = useDismissedBrowserTaskIds()
+  const activeBrowserTask = useMemo(
+    () =>
+      // A visible Browser Tab is the execution scene. Never render another conversation's
+      // BrowserTask over it merely because that conversation remains selected in the panel;
+      // terminal tasks from other conversations are hidden, while running/paused ones stay visible.
+      selectVisibleBrowserTask({
+        tasks: Object.values(browserTasks),
+        activeBrowserTabId,
+        activeConversationBrowserTask,
+        activeConversationId,
+        conversation: activeConversation,
+        downloadsById: browserDownloads,
+        dismissedTaskIds: dismissedBrowserTaskIds,
+      }),
+    [
+      activeBrowserTabId,
+      activeConversation,
+      activeConversationBrowserTask,
+      activeConversationId,
+      browserDownloads,
+      browserTasks,
+      dismissedBrowserTaskIds,
+    ],
+  )
   const activeBrowserTaskLogs = activeBrowserTask
     ? (browserActionLogs[activeBrowserTask.id] ?? []).slice(-5)
     : []
   const activeBrowserTaskDownloads = activeBrowserTask
-    ? activeBrowserTask.downloadIds
-        .map((downloadId) => browserDownloads[downloadId])
-        .filter(Boolean)
-        .slice(-3)
+    ? selectDisplayedBrowserTaskDownloads(activeBrowserTask, browserDownloads, 3)
     : []
+  const runBrowserDownloadAction = useCallback(
+    (downloadId: string, actionId: BrowserDownloadActionId, label: string): void => {
+      const invoke = (): Promise<unknown> => {
+        switch (actionId) {
+          case 'open':
+            return window.cclinkStudio.browser.openDownload(downloadId)
+          case 'reveal':
+            return window.cclinkStudio.browser.revealDownload(downloadId)
+          case 'keep':
+            return window.cclinkStudio.browser.keepDownloadToWorkspace(downloadId)
+          case 'save-as':
+            return window.cclinkStudio.browser.saveDownloadAs(downloadId)
+          case 'discard':
+            return window.cclinkStudio.browser.discardDownload(downloadId)
+          case 'cancel':
+            return window.cclinkStudio.browser.cancelDownload(downloadId)
+        }
+      }
+      void invoke().catch((error: unknown) => {
+        showToast(
+          `${label}失败: ${error instanceof Error ? error.message : String(error)}`,
+          'error',
+        )
+      })
+    },
+    [showToast],
+  )
+  const runBrowserTaskAction = useCallback(
+    (taskId: string, actionId: BrowserTaskCardActionId): void => {
+      switch (actionId) {
+        case 'pause':
+          void window.cclinkStudio.browser.pauseTask(taskId)
+          return
+        case 'resume':
+          void window.cclinkStudio.browser.resumeTask(taskId)
+          return
+        case 'cancel':
+          void window.cclinkStudio.browser.cancelTask(taskId)
+          return
+      }
+    },
+    [],
+  )
   const browserActivities: AgentPanelActivityModel[] = activeBrowserTask
     ? [
         {
@@ -860,6 +927,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
           detail: activeBrowserTask.errorMessage
             ? `${activeBrowserTask.failureReason ?? 'unknown'} · ${activeBrowserTask.errorMessage}`
             : undefined,
+          onDismiss: canDismissBrowserTask(activeBrowserTask, browserDownloads)
+            ? () => dismissBrowserTask(activeBrowserTask.id)
+            : undefined,
           rows: [
             ...activeBrowserTaskLogs.map((log) => ({
               id: `log:${log.id}`,
@@ -871,95 +941,20 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               id: `download:${download.id}`,
               label: download.suggestedFilename,
               detail: downloadStatusLabel(download),
-              actions:
-                download.retention === 'discarded'
-                  ? []
-                  : [
-                      {
-                        id: 'open',
-                        label: '打开',
-                        disabled: download.fileMissing,
-                        onInvoke: () => void window.cclinkStudio.browser.openDownload(download.id),
-                      },
-                      {
-                        id: 'reveal',
-                        label: '定位',
-                        disabled: download.fileMissing,
-                        onInvoke: () =>
-                          void window.cclinkStudio.browser.revealDownload(download.id),
-                      },
-                      ...(download.retention === 'temporary'
-                        ? [
-                            {
-                              id: 'keep',
-                              label: '保留',
-                              disabled: download.fileMissing,
-                              onInvoke: () =>
-                                void window.cclinkStudio.browser.keepDownloadToWorkspace(
-                                  download.id,
-                                ),
-                            },
-                          ]
-                        : []),
-                      {
-                        id: 'save-as',
-                        label: '另存为',
-                        disabled: download.fileMissing,
-                        onInvoke: () =>
-                          void window.cclinkStudio.browser.saveDownloadAs(download.id),
-                      },
-                      ...(download.retention === 'temporary'
-                        ? [
-                            {
-                              id: 'discard',
-                              label: '丢弃',
-                              tone: 'danger' as const,
-                              onInvoke: () =>
-                                void window.cclinkStudio.browser.discardDownload(download.id),
-                            },
-                          ]
-                        : []),
-                    ],
+              actions: getBrowserDownloadActions(download).map((action) => ({
+                ...action,
+                onInvoke: () => runBrowserDownloadAction(download.id, action.id, action.label),
+              })),
             })),
           ],
-          actions: [
-            ...(activeBrowserTask.status === 'running'
-              ? [
-                  {
-                    id: 'pause',
-                    label: '暂停',
-                    onInvoke: () =>
-                      void window.cclinkStudio.browser.pauseTask(activeBrowserTask.id),
-                  },
-                ]
-              : []),
-            ...(activeBrowserTask.status === 'paused' && !activeBrowserTask.correlation?.affairId
-              ? [
-                  {
-                    id: 'resume',
-                    label: '继续',
-                    onInvoke: () =>
-                      void window.cclinkStudio.browser.resumeTask(activeBrowserTask.id),
-                  },
-                ]
-              : []),
-            ...(activeBrowserTask.status === 'running' || activeBrowserTask.status === 'paused'
-              ? [
-                  {
-                    id: 'cancel',
-                    label: '终止',
-                    tone: 'danger' as const,
-                    onInvoke: () =>
-                      void window.cclinkStudio.browser.cancelTask(activeBrowserTask.id),
-                  },
-                ]
-              : []),
-          ],
+          actions: getBrowserTaskCardActions(activeBrowserTask).map((action) => ({
+            ...action,
+            onInvoke: () => runBrowserTaskAction(activeBrowserTask.id, action.id),
+          })),
         },
       ]
     : []
   const workspaceName = useMemo(() => workspaceRefLabel(activeWorkspaceRef), [activeWorkspaceRef])
-  const activeConversation = conversations[activeConversationId]
   const canChangeRuntime = canChangeConversationRuntime(activeConversation)
   const mountedResources = activeConversation?.mountedResources ?? []
   const pendingImages = activeConversation?.pendingImages ?? []
@@ -1567,10 +1562,6 @@ async function copyTextToClipboard(text: string): Promise<void> {
   if (!ok) throw new Error('clipboard unavailable')
 }
 
-function isFinalBrowserTaskStatus(status: BrowserTaskRun['status']): boolean {
-  return status === 'completed' || status === 'failed' || status === 'cancelled'
-}
-
 function browserTaskStatusMeta(status: BrowserTaskRun['status']): { label: string; color: string } {
   switch (status) {
     case 'running':
@@ -1603,22 +1594,4 @@ function formatBrowserTaskDuration(startedAt: number, endedAt?: number): string 
   const duration = Math.max(0, (endedAt ?? Date.now()) - startedAt)
   if (duration < 1_000) return `${duration}ms`
   return `${(duration / 1_000).toFixed(duration < 10_000 ? 1 : 0)}s`
-}
-
-function downloadStatusLabel(download: BrowserDownloadRecord): string {
-  if (download.fileMissing) return '已丢失'
-  if (download.retention === 'discarded') return '已丢弃'
-  if (download.retention === 'kept') return '已保留'
-  switch (download.status) {
-    case 'pending':
-      return '等待中'
-    case 'downloading':
-      return '下载中'
-    case 'completed':
-      return '临时'
-    case 'failed':
-      return '失败'
-    case 'cancelled':
-      return '已取消'
-  }
 }

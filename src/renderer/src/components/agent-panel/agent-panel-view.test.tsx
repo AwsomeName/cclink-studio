@@ -3,9 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   AgentPanelView,
+  NoticePermissionArea,
   agentPanelMessageRevision,
   isAgentComposerCandidateSelectionKey,
   resolveAgentComposerKeyDecision,
+  type AgentPanelActivityModel,
   type AgentPanelViewModel,
 } from './agent-panel-view'
 
@@ -180,7 +182,75 @@ describe('AgentPanelView product contract', () => {
     expect(html.match(/<button[^>]+data-agent-action="stop"[^>]*>/u)?.[0]).not.toContain('disabled')
     expect(html.match(/<button[^>]+data-agent-action="send"[^>]*>/u)?.[0]).toContain('disabled')
   })
+
+  it('renders the activity card dismiss button only when onDismiss is provided and invokes it on click', () => {
+    const onDismiss = vi.fn()
+    const dismissableActivity: AgentPanelActivityModel = {
+      id: 'browser-task:task-1',
+      title: '下载报表',
+      status: '已完成',
+      tone: 'success',
+      onDismiss,
+      rows: [],
+      actions: [],
+    }
+    const activeActivity: AgentPanelActivityModel = {
+      id: 'browser-task:task-2',
+      title: '正在填写表单',
+      status: '运行中',
+      tone: 'info',
+      rows: [],
+      actions: [],
+    }
+
+    const withDismiss = model('local', 'messages')
+    withDismiss.activities = [dismissableActivity]
+    const withDismissHtml = renderToStaticMarkup(<AgentPanelView model={withDismiss} />)
+    expect(withDismissHtml).toContain('data-activity-dismiss=""')
+    expect(withDismissHtml).toContain('>关闭</button>')
+
+    const withoutDismiss = model('local', 'messages')
+    withoutDismiss.activities = [activeActivity]
+    const withoutDismissHtml = renderToStaticMarkup(<AgentPanelView model={withoutDismiss} />)
+    expect(withoutDismissHtml).not.toContain('data-activity-dismiss')
+    expect(withoutDismissHtml).not.toContain('>关闭</button>')
+
+    const tree = NoticePermissionArea({
+      notices: [],
+      activities: [dismissableActivity],
+      permissions: [],
+    })
+    const dismissButton = findElement(
+      tree,
+      (el) => el.type === 'button' && 'data-activity-dismiss' in el.props,
+    )
+    expect(dismissButton).not.toBeNull()
+    ;(dismissButton!.props as { onClick: () => void }).onClick()
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
 })
+
+function findElement(
+  node: React.ReactNode,
+  predicate: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+): React.ReactElement<Record<string, unknown>> | null {
+  if (!node || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = findElement(child, predicate)
+      if (match) return match
+    }
+    return null
+  }
+  if (!React.isValidElement(node)) return null
+  const element = node as React.ReactElement<Record<string, unknown>>
+  if (typeof element.type === 'function') {
+    const fn = element.type as (props: Record<string, unknown>) => React.ReactNode
+    return findElement(fn(element.props), predicate)
+  }
+  if (predicate(element)) return element
+  return findElement(element.props.children as React.ReactNode, predicate)
+}
 
 function model(
   runtime: 'local' | 'remote',
