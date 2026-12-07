@@ -255,18 +255,17 @@ describe('UserAppInstaller', () => {
     expect(await tool.readReceipt('blender')).toBeNull()
   })
 
-  it('copies a whole folder of apps and checks every one of them', async () => {
+  it('copies a whole folder of apps, checks the real apps and keeps links inside', async () => {
     const folder = release({
       toolId: 'kicad',
       version: '10.0.8',
-      layout: { kind: 'dmg-folder', source: 'KiCad', apps: ['KiCad.app', 'PCB Editor.app'] },
+      layout: { kind: 'dmg-folder', source: 'KiCad', apps: ['KiCad.app'] },
     })
     // Real KiCad: the editors beside KiCad.app are links into it.
     const { run, calls } = commands('68UA947AUU', {}, [
       'KiCad/KiCad.app/Contents/MacOS/kicad-cli',
       'KiCad/KiCad.app/Contents/Applications/pcbnew.app/Contents/Info.plist',
       'KiCad/PCB Editor.app -> KiCad.app/Contents/Applications/pcbnew.app',
-      'KiCad/PCB Editor.app/Contents/Info.plist',
     ])
     const receipt = await installer(run, serve(IMAGE)).install(
       folder,
@@ -274,24 +273,35 @@ describe('UserAppInstaller', () => {
       () => undefined,
     )
     expect(receipt.path).toBe(join(apps, 'KiCad'))
-    expect(
-      await stat(join(apps, 'KiCad', 'KiCad.app', 'Contents', 'MacOS', 'kicad-cli')),
-    ).toBeTruthy()
+    expect(await stat(join(apps, 'KiCad', 'PCB Editor.app', 'Contents', 'Info.plist'))).toBeTruthy()
     const assessed = calls
       .filter((c) => c[0].endsWith('spctl'))
       .map((c) => c.at(-1)!.split('/').pop())
-    // Each app in the copy, before it is renamed into place.
-    expect(assessed).toEqual(['KiCad.app', 'PCB Editor.app'])
+    // The copy's real app, before it is renamed into place.
+    expect(assessed).toEqual(['KiCad.app'])
 
-    const missingApp = commands('68UA947AUU', {}, ['KiCad/KiCad.app/Contents/Info.plist'])
     await rm(join(apps, 'KiCad'), { recursive: true })
+    const escaping = commands('68UA947AUU', {}, [
+      'KiCad/KiCad.app/Contents/MacOS/kicad-cli',
+      'KiCad/Helper.app -> /System/Applications/Calculator.app',
+    ])
+    await expect(
+      installer(escaping.run, serve(IMAGE)).install(
+        folder,
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('Helper.app 指向目录之外')
+    await expect(stat(join(apps, 'KiCad'))).rejects.toThrow()
+
+    const missingApp = commands('68UA947AUU', {}, ['KiCad/README.txt'])
     await expect(
       installer(missingApp.run, serve(IMAGE)).install(
         folder,
         new AbortController().signal,
         () => undefined,
       ),
-    ).rejects.toThrow('缺少 PCB Editor.app')
+    ).rejects.toThrow('缺少 KiCad.app')
   })
 
   it("unpacks command-line tools into Studio's folder and checks their signature", async () => {
