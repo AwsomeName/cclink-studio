@@ -55,3 +55,17 @@
 | 18  | 空 Thread 在 CodexHost 完全退出后           | 文件作用域返回 `gateway/lookup-not-found`；历史 Thread 不受影响                                                                                         | 收到 lookup-not-found 时重新建一个空 Thread 就能恢复，用户无感 |
 
 说明：「列表里看不到」是用 `thread/list` 验证的，CodexHost Web 的会话列表也来自同一个来源；没有打开 Web 界面逐一核对。
+
+## 补测：符号链接（2026-12-07）
+
+在测试项目里放一个指向外部文件夹的链接 `dirlink`、一个指向外部文件的链接 `filelink`，用临时钥匙作为作用域测试：
+
+| #   | 场景                             | 结果                                                                     |
+| --- | -------------------------------- | ------------------------------------------------------------------------ |
+| 19  | 列出根目录                       | 两个链接都显示为 `type:'other'`                                          |
+| 20  | 列出 `dirlink`                   | 拒绝，返回 `outside-workspace`                                           |
+| 21  | 读取或 stat `dirlink/secret.txt` | **成功**，读出外部文件内容；返回的 `absolutePath` 是解析后的外部真实路径 |
+| 22  | 读取或 stat `filelink`           | 拒绝，返回 `not-regular-file`（is a symlink）                            |
+| 23  | 读取 `../outside/secret.txt`     | **成功**，读出外部文件                                                   |
+
+结论：CodexHost 的列目录有边界，读文件没有。Studio 在主进程先调 `stat`、核对解析后的真实路径，再读取，读完再核对一次（见 [ADR 0045](../decisions/0045-codexhost-remote-workspace.md) §5）。测试后已删除安装目录、数据目录、测试文件和 `~/.codexhost`。
