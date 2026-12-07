@@ -42,6 +42,10 @@ describe('workbench IPC schemas', () => {
       'cclink://agent-1/workspace-1',
     )
     expect(() => workspaceStateWorkspaceKeySchema.parse('https://example.com/workspace')).toThrow()
+    expect(workspaceStateWorkspaceKeySchema.parse('codexhost://m-1/%2FUsers%2Fa%2Fproj')).toBe(
+      'codexhost://m-1/%2FUsers%2Fa%2Fproj',
+    )
+    expect(() => workspaceStateWorkspaceKeySchema.parse('ftp://m-1/x')).toThrow()
     expect(() => workspaceStateWorkspaceKeySchema.parse('cclink://agent-1')).toThrow()
   })
 

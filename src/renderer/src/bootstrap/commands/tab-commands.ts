@@ -50,6 +50,12 @@ export function createTabCommands(): Command[] {
       id: 'terminal.newTab',
       label: '新建 Terminal',
       category: 'Terminal',
+      enabled: () => {
+        const ref = useWorkspaceStore.getState().activeWorkspaceRef
+        return ref.kind === 'remote' && ref.transport === 'codexhost'
+          ? { enabled: false, reason: 'CodexHost 不提供终端，请在会话里让 AI 执行命令' }
+          : true
+      },
       action: () => {
         const draft = buildTerminalTabDraft(useWorkspaceStore.getState().activeWorkspaceRef)
         useTabStore.getState().openTab(draft)

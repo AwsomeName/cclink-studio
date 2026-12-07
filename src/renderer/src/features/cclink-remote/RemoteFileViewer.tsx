@@ -74,6 +74,8 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
   const dirty = content !== null && savedContent !== null && content !== savedContent
   const writable =
     status?.state === 'online' && status.capabilities.file.write && Boolean(sha256) && complete
+  // CodexHost workspaces are read-only (ADR 0045): no editing, no save button.
+  const readOnlyWorkspace = status ? !status.capabilities.file.write : false
 
   useEffect(() => {
     updateTabDirty(tab.id, dirty)
@@ -274,14 +276,16 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
           >
             <IconRefresh size={14} />
           </button>
-          <button
-            type="button"
-            title="保存到远程设备"
-            disabled={loading || !dirty || !writable}
-            onClick={() => void save()}
-          >
-            保存
-          </button>
+          {!readOnlyWorkspace && (
+            <button
+              type="button"
+              title="保存到远程设备"
+              disabled={loading || !dirty || !writable}
+              onClick={() => void save()}
+            >
+              保存
+            </button>
+          )}
         </div>
       </div>
       {loading && <div className="remote-file-state">正在读取远程文件…</div>}
@@ -295,6 +299,7 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
           aria-label={`${tab.title} 源码`}
           value={content}
           disabled={loading}
+          readOnly={readOnlyWorkspace}
           onChange={(event) => {
             setContent(event.target.value)
             setPendingMutation(null)

@@ -10,6 +10,7 @@ import { ownerRuntimeIpc } from '../../shared/ipc/owner-runtime'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
 import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
+import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
@@ -308,7 +309,10 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/ipc/remote.ts',
     definitionName: 'remoteIpc',
     definitions: remoteIpc,
-    handlerFiles: ['src/main/cclink-remote/cclink-remote-ipc.ts'],
+    handlerFiles: [
+      'src/main/cclink-remote/cclink-remote-ipc.ts',
+      'src/main/remote/remote-provider-ipc.ts',
+    ],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
@@ -382,6 +386,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: computeSlotsIpc,
     handlerFiles: ['src/main/compute-slots/compute-slots-ipc.ts'],
     preloadFiles: ['src/preload/compute-slots-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'CodexHost Workspace',
+    definitionFile: 'src/shared/ipc/codexhost-workspace.ts',
+    definitionName: 'codexHostWorkspaceIpc',
+    definitions: codexHostWorkspaceIpc,
+    handlerFiles: ['src/main/codexhost/codexhost-workspace-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'TechDaily',

@@ -27,7 +27,7 @@ function requestedWorkspaceRef(workspaceKey: string | null): WorkspaceRef | null
     .getState()
     .openRemoteWorkspaceRefs.find((ref) => workspaceRefKey(ref) === workspaceKey)
   if (remoteRef) return remoteRef
-  if (workspaceKey.startsWith('cclink://')) return null
+  if (/^(?:cclink|codexhost):\/\//u.test(workspaceKey)) return null
   return localWorkspaceRef(workspaceKey)
 }
 

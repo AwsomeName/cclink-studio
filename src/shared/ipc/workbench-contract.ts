@@ -114,7 +114,7 @@ const remoteWorkspaceKeySchema = z
   .trim()
   .min(1)
   .max(1_024)
-  .regex(/^cclink:\/\/[^/\s]+\/[^/\s]+$/u, '远程工作空间键无效')
+  .regex(/^(?:cclink|codexhost):\/\/[^/\s]+\/[^/\s]+$/u, '远程工作空间键无效')
 export const workspaceStateWorkspaceKeySchema = z
   .union([absolutePathSchema, remoteWorkspaceKeySchema])
   .nullable()
