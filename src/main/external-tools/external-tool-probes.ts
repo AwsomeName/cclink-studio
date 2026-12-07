@@ -9,7 +9,7 @@ import { AGY_PROFILE, probeAcpRuntime } from '../agent-core/backends/local-acp-b
 import type { AdbBridge } from '../android/adb-bridge'
 import { findBlenderExecutable } from '../cad/blender-locator'
 import { detectFreeCad } from '../cad/freecad-detector'
-import { kicadCliCandidates } from '../cad/kicad-locator'
+import { findKicadCli } from '../cad/kicad-locator'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { ExternalToolProbe, ExternalToolProbeResult } from './external-tool-service'
 
@@ -94,14 +94,23 @@ export function createExternalToolProbes(
       }
     },
     kicad: async (signal) => {
-      const cli = await firstExecutable(kicadCliCandidates())
+      const cli = await findKicadCli()
       if (!cli) {
         return {
           state: 'missing',
           detail: '应用程序、个人应用程序目录和 Homebrew 中都没有 KiCad（kicad-cli）',
         }
       }
-      return { state: 'ready', path: cli, version: await firstLine(cli, ['version'], signal) }
+      const version = await firstLine(cli, ['version'], signal)
+      // The viewer runs the same binary; a copy that won't start must not show as ready.
+      if (!version) {
+        return {
+          state: 'unusable',
+          path: cli,
+          detail: '找到了 kicad-cli，但它无法运行，KiCad 可能没装完整；请重新安装',
+        }
+      }
+      return { state: 'ready', path: cli, version }
     },
     blender: async (signal) => {
       const blender = await findBlenderExecutable()

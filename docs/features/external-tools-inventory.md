@@ -236,7 +236,7 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 
 ## 后续
 
-- **KiCad**：实现 `.kicad_pcb` / `.kicad_sch` 查看与 Gerber/BOM 导出，并在那里接入“用到时”卡片。
+- **KiCad**：~~实现 `.kicad_pcb` / `.kicad_sch` 查看与 Gerber/BOM 导出，并在那里接入“用到时”卡片~~ 已完成，见 [KiCad 查看与生产文件导出](kicad-view-export.md)。
 - **adb“用到时”卡片**：Android 面板缺 adb 时显示同一张卡片（目前只在设置页）。
 - FFmpeg 卡片就绪时不显示位置（视频模块的状态里没有路径），第一刀遗留。
 - Windows / Linux：只做检测与引导。

@@ -1,3 +1,4 @@
+import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,4 +12,17 @@ export function kicadCliCandidates(): string[] {
     '/usr/local/bin/kicad-cli',
     '/usr/bin/kicad-cli',
   ]
+}
+
+/** The first runnable `kicad-cli`; the settings card and the KiCad viewer both use this. */
+export async function findKicadCli(candidates = kicadCliCandidates()): Promise<string | null> {
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // Try the next place.
+    }
+  }
+  return null
 }

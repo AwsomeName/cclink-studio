@@ -20,6 +20,13 @@ export const fsRenderOptionsSchema = z
       .max(128)
       .regex(/^[\w .-]+$/)
       .optional(),
+    kicadLayer: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[\w.]+$/)
+      .optional(),
+    kicadSheet: z.number().int().min(0).max(255).optional(),
   })
   .strict()
 

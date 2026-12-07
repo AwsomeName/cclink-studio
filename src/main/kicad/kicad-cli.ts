@@ -1,0 +1,466 @@
+import { execFile } from 'node:child_process'
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, extname, join, relative } from 'node:path'
+import { zipSync } from 'fflate'
+import { findKicadCli } from '../cad/kicad-locator'
+import type {
+  KicadDrawingPreview,
+  KicadExportFile,
+  KicadExportResult,
+  KicadLayer,
+  KicadRenderOptions,
+} from '../../shared/kicad-preview'
+
+/** Runs `kicad-cli` and resolves with its combined output; rejects on a non-zero exit. */
+export type KicadRun = (cli: string, args: string[]) => Promise<string>
+
+export interface KicadCliOptions {
+  findCli?: () => Promise<string | null>
+  run?: KicadRun
+  tempRoot?: string
+  now?: () => Date
+}
+
+const RUN_TIMEOUT_MS = 180_000
+const MAX_SVG_BYTES = 48 * 1024 * 1024
+const MAX_SHEETS = 256
+const STAGE_MAX_FILES = 400
+const STAGE_MAX_BYTES = 512 * 1024 * 1024
+const STAGE_MAX_DEPTH = 3
+const STAGED_EXTENSIONS = new Set([
+  '.kicad_pcb',
+  '.kicad_sch',
+  '.kicad_pro',
+  '.kicad_dru',
+  '.kicad_wks',
+])
+const STAGED_NAMES = new Set(['sym-lib-table', 'fp-lib-table'])
+const VIEW_SILK_LAYERS = ['B.SilkS', 'F.SilkS']
+const FAB_EXTRA_LAYERS = [
+  'F.Mask',
+  'B.Mask',
+  'F.SilkS',
+  'B.SilkS',
+  'F.Paste',
+  'B.Paste',
+  'Edge.Cuts',
+]
+
+export class KicadMissingError extends Error {
+  constructor() {
+    super('KICAD_MISSING: 这台电脑上没有 KiCad（kicad-cli）')
+  }
+}
+
+const defaultRun: KicadRun = (cli, args) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      cli,
+      args,
+      { timeout: RUN_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        const output = `${stdout}\n${stderr}`
+        if (error) {
+          const tail = output.trim().split('\n').slice(-6).join('\n')
+          reject(
+            new Error(`kicad-cli ${args.slice(0, 3).join(' ')} 失败：${tail || error.message}`),
+          )
+        } else resolve(output)
+      },
+    )
+  })
+
+/**
+ * The board's layer table: `(0 "F.Cu" signal "top_layer")`. Only the first top-level `(layers`
+ * block is read; footprints and pads carry their own `(layers ...)` lists later in the file.
+ */
+export function parseBoardLayers(text: string): KicadLayer[] {
+  const start = text.indexOf('(layers')
+  if (start < 0) return []
+  let depth = 0
+  let quoted = false
+  let end = text.length
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (char === '"' && text[index - 1] !== '\\') quoted = !quoted
+    if (quoted) continue
+    if (char === '(') depth += 1
+    else if (char === ')' && --depth === 0) {
+      end = index
+      break
+    }
+  }
+  const block = text.slice(start + '(layers'.length, end)
+  const layers: KicadLayer[] = []
+  for (const match of block.matchAll(/\(\s*\d+\s+"([^"]+)"\s+\w+(?:\s+"([^"]*)")?\s*\)/g)) {
+    layers.push({ name: match[1], label: match[2] || match[1] })
+  }
+  return layers
+}
+
+function copperLayers(layers: KicadLayer[]): string[] {
+  const copper = layers.filter((layer) => layer.name.endsWith('.Cu')).map((layer) => layer.name)
+  // Back first so the front ends up on top in the plotted picture.
+  return [
+    ...copper.filter((name) => name === 'B.Cu'),
+    ...copper.filter((name) => name.startsWith('In')).reverse(),
+    ...copper.filter((name) => name === 'F.Cu'),
+  ]
+}
+
+function present(layers: KicadLayer[], wanted: string[]): string[] {
+  const names = new Set(layers.map((layer) => layer.name))
+  return wanted.filter((name) => names.has(name))
+}
+
+/** Stamp for an export folder name, local time, minute precision. */
+function stamp(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
+}
+
+/**
+ * Wraps the official `kicad-cli`. Every command runs on a temporary copy of the project's KiCad
+ * files, because `kicad-cli` writes a `.kicad_prl` beside whatever it opens; the user's folder
+ * only ever receives the finished export folder.
+ */
+export class KicadCli {
+  private readonly findCli: () => Promise<string | null>
+  private readonly run: KicadRun
+  private readonly tempRoot: string
+  private readonly now: () => Date
+  private readonly versions = new Map<string, string>()
+
+  constructor(options: KicadCliOptions = {}) {
+    this.findCli = options.findCli ?? (() => findKicadCli())
+    this.run = options.run ?? defaultRun
+    this.tempRoot = options.tempRoot ?? tmpdir()
+    this.now = options.now ?? (() => new Date())
+  }
+
+  async render(
+    sourcePath: string,
+    options: KicadRenderOptions = {},
+  ): Promise<Omit<KicadDrawingPreview, 'kind' | 'fileName' | 'path'>> {
+    const documentKind = extname(sourcePath).toLowerCase() === '.kicad_pcb' ? 'pcb' : 'schematic'
+    const cli = await this.findCli()
+    const layers =
+      documentKind === 'pcb' ? parseBoardLayers(await readFile(sourcePath, 'utf8')) : []
+    const empty: Omit<KicadDrawingPreview, 'kind' | 'fileName' | 'path'> = {
+      documentKind,
+      content: '',
+      missingKicad: true,
+      kicadProblem: null,
+      kicadVersion: null,
+      layers,
+      selectedLayer: null,
+      sheets: [],
+      selectedSheet: 0,
+    }
+    if (!cli) return empty
+    let kicadVersion: string
+    try {
+      kicadVersion = await this.version(cli)
+    } catch (error) {
+      // A half-removed or damaged KiCad: offer the same install card as a missing one.
+      const reason = error instanceof Error ? error.message : String(error)
+      return { ...empty, kicadProblem: `找到了 ${cli}，但它无法运行：${reason.slice(0, 300)}` }
+    }
+    return this.withStage(sourcePath, async (staged, work) => {
+      if (documentKind === 'pcb') {
+        const selected = options.kicadLayer
+        if (selected && !layers.some((layer) => layer.name === selected)) {
+          throw new Error(`这块板子没有 ${selected} 层`)
+        }
+        const plotted = selected
+          ? [selected]
+          : [
+              ...present(layers, ['Edge.Cuts']),
+              ...copperLayers(layers),
+              ...present(layers, VIEW_SILK_LAYERS),
+            ]
+        if (plotted.length === 0) throw new Error('板子文件里没有可显示的图层')
+        const output = join(work, 'board.svg')
+        await this.run(cli, [
+          'pcb',
+          'export',
+          'svg',
+          '--mode-single',
+          '--page-size-mode',
+          '2',
+          '--exclude-drawing-sheet',
+          '-l',
+          plotted.join(','),
+          '-o',
+          output,
+          staged,
+        ])
+        return {
+          ...empty,
+          missingKicad: false,
+          kicadVersion,
+          content: await this.readSvg(output),
+          selectedLayer: selected ?? null,
+        }
+      }
+      const outDir = join(work, 'sheets')
+      const log = await this.run(cli, ['sch', 'export', 'svg', '-o', outDir, staged])
+      const plotted = [...log.matchAll(/Plotted to '([^']+\.svg)'/g)].map((match) => match[1])
+      const files = plotted.length
+        ? plotted
+        : (await readdir(outDir))
+            .filter((name) => name.endsWith('.svg'))
+            .sort()
+            .map((name) => join(outDir, name))
+      if (files.length === 0) throw new Error('KiCad 没有输出任何原理图页')
+      const root = basename(staged, extname(staged))
+      const sheets = files.slice(0, MAX_SHEETS).map((file) => {
+        const name = basename(file, '.svg')
+        return name === root
+          ? '主图'
+          : name.startsWith(`${root}-`)
+            ? name.slice(root.length + 1)
+            : name
+      })
+      const selectedSheet = Math.min(Math.max(0, options.kicadSheet ?? 0), sheets.length - 1)
+      return {
+        ...empty,
+        missingKicad: false,
+        kicadVersion,
+        content: await this.readSvg(files[selectedSheet]),
+        sheets,
+        selectedSheet,
+      }
+    })
+  }
+
+  /**
+   * Gerber + drill (zipped for the board house), BOM, pick-and-place and a DRC report, written to
+   * a new `<board>-生产文件-<time>` folder beside the board. Returns that folder's contents.
+   */
+  async exportManufacturing(pcbPath: string): Promise<KicadExportResult> {
+    const cli = await this.findCli()
+    if (!cli) throw new KicadMissingError()
+    const kicadVersion = await this.version(cli)
+    const name = basename(pcbPath, extname(pcbPath))
+    const target = join(dirname(pcbPath), `${name}-生产文件-${stamp(this.now())}`)
+    if (await exists(target)) throw new Error(`导出目录已存在，请一分钟后再试：${target}`)
+    const layers = parseBoardLayers(await readFile(pcbPath, 'utf8'))
+    const fab = [...copperLayers(layers), ...present(layers, FAB_EXTRA_LAYERS)]
+    if (!fab.some((layer) => layer.endsWith('.Cu')))
+      throw new Error('板子文件里没有铜层，无法导出 Gerber')
+    if (!fab.includes('Edge.Cuts')) throw new Error('板子没有板框层（Edge.Cuts），板厂无法确定外形')
+
+    return this.withStage(pcbPath, async (staged, work) => {
+      const out = join(work, 'export')
+      const gerberDir = join(out, 'gerber')
+      await mkdir(gerberDir, { recursive: true })
+      await this.run(cli, [
+        'pcb',
+        'export',
+        'gerbers',
+        '--check-zones',
+        '-l',
+        fab.join(','),
+        '-o',
+        `${gerberDir}/`,
+        staged,
+      ])
+      await this.run(cli, [
+        'pcb',
+        'export',
+        'drill',
+        '--excellon-separate-th',
+        '-o',
+        `${gerberDir}/`,
+        staged,
+      ])
+      const zipName = `${name}-gerber.zip`
+      const entries: Record<string, Uint8Array> = {}
+      for (const file of (await readdir(gerberDir)).sort()) {
+        entries[file] = await readFile(join(gerberDir, file))
+      }
+      if (Object.keys(entries).length === 0) throw new Error('KiCad 没有输出 Gerber 文件')
+      await writeFile(join(out, zipName), zipSync(entries, { level: 6 }))
+
+      const positions = `${name}-坐标.csv`
+      await this.run(cli, [
+        'pcb',
+        'export',
+        'pos',
+        '--format',
+        'csv',
+        '--units',
+        'mm',
+        '--side',
+        'both',
+        '--exclude-dnp',
+        '-o',
+        join(out, positions),
+        staged,
+      ])
+
+      const schematic = join(dirname(staged), `${name}.kicad_sch`)
+      let bom: string | null = null
+      if (await exists(schematic)) {
+        bom = `${name}-BOM.csv`
+        await this.run(cli, ['sch', 'export', 'bom', '-o', join(out, bom), schematic])
+      }
+
+      const drcName = `${name}-DRC.json`
+      await this.run(cli, [
+        'pcb',
+        'drc',
+        '--format',
+        'json',
+        '--units',
+        'mm',
+        '-o',
+        join(out, drcName),
+        staged,
+      ])
+      const drc = summarizeDrc(await readFile(join(out, drcName), 'utf8'))
+
+      const files = await listFiles(out)
+      await moveDirectory(out, target)
+      return {
+        folder: target,
+        zipPath: join(target, zipName),
+        files,
+        bomPath: bom ? join(target, bom) : null,
+        positionsPath: join(target, positions),
+        drc: { ...drc, reportPath: join(target, drcName) },
+        kicadVersion,
+      }
+    })
+  }
+
+  private async version(cli: string): Promise<string> {
+    let version = this.versions.get(cli)
+    if (!version) {
+      version = (await this.run(cli, ['version'])).trim().split('\n')[0]?.trim() || '未知版本'
+      this.versions.set(cli, version)
+    }
+    return version
+  }
+
+  private async readSvg(file: string): Promise<string> {
+    const size = (await stat(file)).size
+    if (size > MAX_SVG_BYTES)
+      throw new Error(`图纸太大（${Math.round(size / 1048576)} MB），请用 KiCad 打开`)
+    return (await readFile(file)).toString('base64')
+  }
+
+  /** Copies the project's KiCad files into a fresh temporary folder, runs `task`, then removes it. */
+  private async withStage<T>(
+    sourcePath: string,
+    task: (staged: string, work: string) => Promise<T>,
+  ): Promise<T> {
+    const work = await mkdtemp(join(this.tempRoot, 'cclink-kicad-'))
+    try {
+      const projectDir = join(work, 'project')
+      await stageProject(dirname(sourcePath), projectDir, basename(sourcePath))
+      return await task(join(projectDir, basename(sourcePath)), work)
+    } finally {
+      await rm(work, { recursive: true, force: true })
+    }
+  }
+}
+
+/**
+ * Copies KiCad design files (not libraries, caches, VCS or earlier exports) from `sourceDir`,
+ * keeping sub-folders for hierarchical sheets. Links are skipped so nothing outside is pulled in.
+ */
+export async function stageProject(
+  sourceDir: string,
+  targetDir: string,
+  mainFile: string,
+): Promise<void> {
+  let files = 0
+  let bytes = 0
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      const source = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (depth < STAGE_MAX_DEPTH && !entry.name.includes('-生产文件-'))
+          await walk(source, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const wanted =
+        STAGED_EXTENSIONS.has(extname(entry.name).toLowerCase()) || STAGED_NAMES.has(entry.name)
+      if (!wanted) continue
+      const size = (await stat(source)).size
+      files += 1
+      bytes += size
+      if (files > STAGE_MAX_FILES || bytes > STAGE_MAX_BYTES) {
+        throw new Error('工程目录里的 KiCad 文件太多，请把板子放在单独的文件夹里再打开')
+      }
+      const target = join(targetDir, relative(sourceDir, source))
+      await mkdir(dirname(target), { recursive: true })
+      await cp(source, target)
+    }
+  }
+  await mkdir(targetDir, { recursive: true })
+  await walk(sourceDir, 0)
+  if (!(await exists(join(targetDir, mainFile)))) throw new Error(`没有找到 ${mainFile}`)
+}
+
+export function summarizeDrc(json: string): {
+  errors: number
+  warnings: number
+  unconnected: number
+} {
+  const report = JSON.parse(json) as {
+    violations?: Array<{ severity?: string }>
+    unconnected_items?: unknown[]
+    schematic_parity?: Array<{ severity?: string }>
+  }
+  const all = [...(report.violations ?? []), ...(report.schematic_parity ?? [])]
+  return {
+    errors: all.filter((item) => item.severity === 'error').length,
+    warnings: all.filter((item) => item.severity === 'warning').length,
+    unconnected: report.unconnected_items?.length ?? 0,
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function listFiles(root: string, dir = root): Promise<KicadExportFile[]> {
+  const files: KicadExportFile[] = []
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) files.push(...(await listFiles(root, path)))
+    else files.push({ name: relative(root, path), bytes: (await stat(path)).size })
+  }
+  return files.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Rename when the temp folder shares a volume with the board, otherwise copy then delete. */
+async function moveDirectory(from: string, to: string): Promise<void> {
+  try {
+    await rename(from, to)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+    await cp(from, to, { recursive: true, errorOnExist: true, force: false })
+  }
+}

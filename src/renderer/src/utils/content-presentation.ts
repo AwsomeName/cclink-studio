@@ -1,6 +1,7 @@
 import type { Tab } from '../types'
 import { isHtmlFilePath } from './html-files'
 import { isAltiumFileExtension } from '@shared/file-types'
+import { isKicadFileExtension } from '@shared/kicad-preview'
 
 export function isMarkdownPath(path?: string): boolean {
   return !path || /\.(md|markdown)$/i.test(path)
@@ -59,7 +60,9 @@ export function contentPresentation(tab: Tab): {
     }
   if (
     tab.type === 'hardware-gerber' ||
-    (tab.type === 'file-preview' && isAltiumFileExtension(tab.filePath?.match(/\.[^.]+$/)?.[0]))
+    (tab.type === 'file-preview' &&
+      (isAltiumFileExtension(tab.filePath?.match(/\.[^.]+$/)?.[0]) ||
+        isKicadFileExtension(tab.filePath?.match(/\.[^.]+$/)?.[0])))
   )
     return {
       label: '电路',

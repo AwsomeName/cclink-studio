@@ -1,0 +1,48 @@
+.kicad-preview .altium-stage.kicad-paper {
+  background: #f5f4ef;
+}
+.kicad-preview .altium-stage.kicad-paper .altium-stage-message {
+  color: #333;
+}
+.kicad-missing {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+}
+.kicad-missing p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.kicad-export-summary {
+  margin: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 12px;
+}
+.kicad-export-summary.error {
+  border-color: var(--error-color, #d9534f);
+}
+.kicad-export-summary ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.kicad-export-summary li {
+  margin: 2px 0;
+}
+.kicad-export-summary .kicad-drc-bad {
+  color: var(--error-color, #d9534f);
+}
+.kicad-export-actions {
+  display: flex;
+  gap: 8px;
+}
+.kicad-missing .kicad-problem {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

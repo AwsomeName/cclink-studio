@@ -20,6 +20,7 @@ import {
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PdfPreview } from './PdfPreview'
 import { AltiumPreview } from './AltiumPreview'
+import { KicadPreview } from './KicadPreview'
 import { recallAltiumView } from './altium-view-memory'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { shouldUseLegacyReadFallback } from '../../utils/file-preview-errors'
@@ -140,6 +141,10 @@ export function FilePreview({
         menu={{ tabId, workspaceKey }}
       />
     )
+  }
+
+  if (result.kind === 'kicad-drawing' || result.kind === 'kicad-project') {
+    return <KicadPreview key={filePath} result={result} onOpenExternal={openExternal} />
   }
 
   if (result.kind === 'spreadsheet-preview') {

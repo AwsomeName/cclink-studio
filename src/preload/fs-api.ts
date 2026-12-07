@@ -17,6 +17,7 @@ export const fsApi: FsApiContract = {
   readFile: (filePath) => invokeIpcContract(fsIpc.readFile, filePath),
   readTextDocument: (filePath) => invokeIpcContract(fsIpc.readTextDocument, filePath),
   renderFile: (filePath, options) => invokeIpcContract(fsIpc.renderFile, filePath, options),
+  exportKicadManufacturing: (pcbPath) => invokeIpcContract(fsIpc.exportKicadManufacturing, pcbPath),
   writeFile: (filePath, content) => invokeIpcContract(fsIpc.writeFile, filePath, content),
   createFile: (filePath) => invokeIpcContract(fsIpc.createFile, filePath),
   saveTextDocument: (input) => invokeIpcContract(fsIpc.saveTextDocument, input),

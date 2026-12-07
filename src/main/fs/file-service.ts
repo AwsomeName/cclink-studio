@@ -45,6 +45,7 @@ import type {
   FsCopyEntryResult,
   FsExtractZipResult,
   FsOfficePreviewBlock,
+  FsRenderOptions,
   FsRenderResult,
   FsSaveTextDocumentResult,
   FsSearchWorkspaceInput,
@@ -56,12 +57,15 @@ import { MarkdownDocumentService } from './markdown-document-service'
 import { FileRelocationJournal } from './file-relocation-journal'
 import { LinkedDirectoryGrants, type LinkedDirectoryGrant } from './linked-directory-grants'
 import { linkAuthRequiredMessage } from '../../shared/linked-directory-access'
-import {
-  ALTIUM_MAX_FILE_BYTES,
-  type AltiumRenderOptions,
-  type AltiumProjectPreview,
-} from '../../shared/altium-preview'
+import { ALTIUM_MAX_FILE_BYTES, type AltiumProjectPreview } from '../../shared/altium-preview'
 import { renderAltiumPreview } from '../altium/altium-preview'
+import { KicadCli } from '../kicad/kicad-cli'
+import {
+  isKicadFileExtension,
+  KICAD_MAX_FILE_BYTES,
+  type KicadExportResult,
+  type KicadProjectPreview,
+} from '../../shared/kicad-preview'
 import { buildXlsxPreview, isXlsxPreviewEntry } from './xlsx-preview'
 
 const MAX_INLINE_VIDEO_BYTES = 300 * 1024 * 1024
@@ -105,6 +109,8 @@ export interface FileServiceOptions {
   now?: () => number
   relocationJournalPath?: string
   linkedDirectoryGrantsPath?: string
+  /** Runs KiCad's own `kicad-cli` for KiCad previews and manufacturing export. */
+  kicad?: KicadCli
 }
 
 export interface AuthorizedFileSnapshot {
@@ -144,9 +150,11 @@ export class FileService {
   private readonly relocationJournal: FileRelocationJournal | null
   private readonly linkedDirectories: LinkedDirectoryGrants
   private readonly pendingLinkApprovals = new Set<string>()
+  private readonly kicad: KicadCli
 
   constructor(options: FileServiceOptions) {
     this.getActiveWorkspace = options.getActiveWorkspace
+    this.kicad = options.kicad ?? new KicadCli()
     this.now = options.now ?? Date.now
     this.linkedDirectories = new LinkedDirectoryGrants(options.linkedDirectoryGrantsPath)
     this.markdownDocuments = new MarkdownDocumentService((filePath) => this.validatePath(filePath))
@@ -880,6 +888,17 @@ export class FileService {
     return { content: buffer.toString('utf-8'), encoding: 'utf-8' }
   }
 
+  /** Manufacturing files for a KiCad board, written to a new folder beside it. */
+  async exportKicadManufacturing(pcbPath: string): Promise<KicadExportResult> {
+    const safe = await this.validatePath(pcbPath, 'read')
+    if (extname(safe).toLowerCase() !== '.kicad_pcb') {
+      throw new Error('只有 KiCad 电路板文件（.kicad_pcb）可以导出生产文件')
+    }
+    await this.readAuthorizedFile(safe, KICAD_MAX_FILE_BYTES)
+    await this.validatePath(dirname(safe), 'write')
+    return this.kicad.exportManufacturing(safe)
+  }
+
   async readTextDocument(filePath: string): Promise<FsTextDocumentSnapshot> {
     assertNotAltiumText(filePath)
     const { path: safe, buffer, fileStat } = await this.readAuthorizedFile(filePath)
@@ -887,10 +906,35 @@ export class FileService {
   }
 
   /** 渲染只读文件预览。渲染进程只消费结构化结果，不直接读取本机文件。 */
-  async renderFile(filePath: string, options?: AltiumRenderOptions): Promise<FsRenderResult> {
+  async renderFile(filePath: string, options?: FsRenderOptions): Promise<FsRenderResult> {
     const safe = await this.validatePath(filePath)
     const ext = extname(safe).toLowerCase()
     const parsed = parse(safe)
+
+    if (isKicadFileExtension(ext)) {
+      await this.readAuthorizedFile(safe, KICAD_MAX_FILE_BYTES)
+      // kicad-cli reads sibling sheets and project settings, so the whole folder must be readable.
+      await this.validatePath(parsed.dir, 'read')
+      if (ext === '.kicad_pro') {
+        const documents: KicadProjectPreview['documents'] = []
+        for (const entry of await readdir(parsed.dir, { withFileTypes: true })) {
+          const kind = extname(entry.name).toLowerCase()
+          if (!entry.isFile() || (kind !== '.kicad_pcb' && kind !== '.kicad_sch')) continue
+          documents.push({
+            name: entry.name,
+            path: join(parsed.dir, entry.name),
+            documentKind: kind === '.kicad_pcb' ? 'pcb' : 'schematic',
+          })
+        }
+        // The project's own board and root sheet first, then the other sheets.
+        const rank = (name: string): number => (parse(name).name === parsed.name ? 0 : 1)
+        documents.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
+        return { kind: 'kicad-project', fileName: parsed.base, path: safe, documents }
+      }
+      const drawing = await this.kicad.render(safe, options)
+      await this.validatePath(safe, 'read')
+      return { kind: 'kicad-drawing', fileName: parsed.base, path: safe, ...drawing }
+    }
 
     if (isAltiumFileExtension(ext)) {
       const { buffer } = await this.readAuthorizedFile(safe, ALTIUM_MAX_FILE_BYTES)

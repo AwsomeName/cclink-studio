@@ -1,5 +1,8 @@
 import { defineIpcCall } from './contract'
 import type { AltiumPreview, AltiumRenderOptions } from '../altium-preview'
+import type { KicadExportResult, KicadPreview, KicadRenderOptions } from '../kicad-preview'
+
+export type FsRenderOptions = AltiumRenderOptions & KicadRenderOptions
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
 
 export interface FsDirEntry {
@@ -166,6 +169,7 @@ export interface FsTrashMarkdownDocumentResult {
 
 export type FsRenderResult =
   | AltiumPreview
+  | KicadPreview
   | {
       kind: 'image'
       content: string
@@ -326,7 +330,9 @@ export interface FsApiContract {
   listPendingFileRelocations: (workspacePath: string) => Promise<FsFileRelocationJournalEntry[]>
   readFile: (filePath: string) => Promise<FsReadResult>
   readTextDocument: (filePath: string) => Promise<FsTextDocumentSnapshot>
-  renderFile: (filePath: string, options?: AltiumRenderOptions) => Promise<FsRenderResult>
+  renderFile: (filePath: string, options?: FsRenderOptions) => Promise<FsRenderResult>
+  /** Gerber/drill zip, BOM, positions and DRC for a `.kicad_pcb`, into a new folder beside it. */
+  exportKicadManufacturing: (pcbPath: string) => Promise<KicadExportResult>
   writeFile: (filePath: string, content: string) => Promise<void>
   createFile: (filePath: string) => Promise<void>
   saveTextDocument: (input: FsSaveTextDocumentInput) => Promise<FsSaveTextDocumentResult>
@@ -368,7 +374,10 @@ export const fsIpc = {
   ),
   readFile: defineIpcCall<[string], FsReadResult>('fs:readFile'),
   readTextDocument: defineIpcCall<[string], FsTextDocumentSnapshot>('fs:readTextDocument'),
-  renderFile: defineIpcCall<[string, AltiumRenderOptions?], FsRenderResult>('fs:renderFile'),
+  renderFile: defineIpcCall<[string, FsRenderOptions?], FsRenderResult>('fs:renderFile'),
+  exportKicadManufacturing: defineIpcCall<[string], KicadExportResult>(
+    'fs:exportKicadManufacturing',
+  ),
   writeFile: defineIpcCall<[string, string], void>('fs:writeFile'),
   createFile: defineIpcCall<[string], void>('fs:createFile'),
   saveTextDocument: defineIpcCall<[FsSaveTextDocumentInput], FsSaveTextDocumentResult>(

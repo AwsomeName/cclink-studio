@@ -7,7 +7,7 @@ import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
 import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import { fsIpcContracts as fsIpc } from '../../shared/ipc/fs-contract'
 import { fsIpcEvents, type FsWatchDirEvent } from '../../shared/ipc/fs'
-import type { AltiumRenderOptions } from '../../shared/altium-preview'
+import type { FsRenderOptions } from '../../shared/ipc/fs'
 
 /**
  * 注册文件系统相关的 IPC 处理器
@@ -90,8 +90,12 @@ export function registerFsIpc(
   })
 
   // 渲染只读文件预览
-  handle(fsIpc.renderFile, async (_event, filePath, options?: AltiumRenderOptions) => {
+  handle(fsIpc.renderFile, async (_event, filePath, options?: FsRenderOptions) => {
     return fs.renderFile(filePath, options)
+  })
+
+  handle(fsIpc.exportKicadManufacturing, async (_event, pcbPath) => {
+    return fs.exportKicadManufacturing(pcbPath)
   })
 
   // 写入文件

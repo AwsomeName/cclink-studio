@@ -69,6 +69,7 @@ export const fsIpcContracts = {
     }
     return ipcArgs(fsPathSchema.parse(args[0]), fsRenderOptionsSchema.optional().parse(args[1]))
   }),
+  exportKicadManufacturing: bindPath(fsIpc.exportKicadManufacturing),
   writeFile: bindIpcParser(fsIpc.writeFile, (args) => {
     requireArgs(args, 2, fsIpc.writeFile.channel)
     return ipcArgs(fsPathSchema.parse(args[0]), fsTextContentSchema.parse(args[1]))

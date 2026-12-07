@@ -8,6 +8,7 @@ import {
   isModelFileExtension as isSharedModelFileExtension,
   isOfficeFileExtension,
 } from '@shared/file-types'
+import { isKicadFileExtension } from '@shared/kicad-preview'
 
 export function isModelFileExtension(extension?: string): boolean {
   return isSharedModelFileExtension(extension)
@@ -17,6 +18,7 @@ export function getTabTypeForFile(extension?: string): TabType {
   const normalizedExtension = (extension ?? '').toLowerCase()
   if (
     isAltiumFileExtension(extension) ||
+    isKicadFileExtension(extension) ||
     isImageFileExtension(extension) ||
     normalizedExtension === '.pdf' ||
     isOfficeFileExtension(extension) ||
