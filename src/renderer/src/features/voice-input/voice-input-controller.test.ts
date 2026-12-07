@@ -1,11 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { VoiceInputApi } from '@shared/voice-input'
 import {
+  cancelVoiceInput,
+  registerVoiceInputTarget,
   releaseVoiceOwner,
   setVoiceInputTestHooks,
   toggleVoiceInput,
+  toggleVoiceInputByShortcut,
+  touchVoiceInputTarget,
   useVoiceInputStore,
+  VOICE_SILENCE_TIMEOUT_MS,
+  type VoiceInputTarget,
 } from './voice-input-controller'
+import type { MicCaptureHandlers } from './mic-capture'
+import { useTtsStore } from '../local-tts/tts-controller'
+import { attachVoiceTtsExclusion } from './voice-tts-exclusion'
 
 const SESSION = '11111111-1111-4111-8111-111111111111'
 
@@ -21,7 +30,23 @@ function fakeApi(lastSentence: string): VoiceInputApi {
   } as unknown as VoiceInputApi
 }
 
-afterEach(() => {
+function target(owner: string, opts: { focused?: boolean; available?: boolean } = {}) {
+  const t: VoiceInputTarget & { focus: ReturnType<typeof vi.fn> } = {
+    owner,
+    sink: { insert: vi.fn(() => ({ inserted: true, truncated: false })) },
+    available: () => opts.available ?? true,
+    focused: () => opts.focused ?? false,
+    focus: vi.fn(),
+  }
+  return t
+}
+
+const cleanups: Array<() => void> = []
+afterEach(async () => {
+  cancelVoiceInput()
+  await new Promise((r) => setTimeout(r, 0))
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  vi.useRealTimers()
   setVoiceInputTestHooks({})
   useVoiceInputStore.setState({ owner: null, phase: 'idle', notice: null })
 })
@@ -65,5 +90,91 @@ describe('voice input controller', () => {
     expect(stop).toHaveBeenCalled()
     expect(useVoiceInputStore.getState().phase).toBe('idle')
     expect(api.finish).not.toHaveBeenCalled()
+  })
+})
+
+describe('voice input shortcut', () => {
+  it('records into the focused box first, otherwise the most recently used one', async () => {
+    setVoiceInputTestHooks({ api: fakeApi('x'), capture: async () => ({ stop: vi.fn() }) })
+    const older = target('older')
+    const recent = target('recent')
+    const hidden = target('hidden', { available: false })
+    cleanups.push(registerVoiceInputTarget(older), registerVoiceInputTarget(recent))
+    cleanups.push(registerVoiceInputTarget(hidden))
+    touchVoiceInputTarget('older')
+    await new Promise((r) => setTimeout(r, 2))
+    touchVoiceInputTarget('recent')
+    touchVoiceInputTarget('hidden')
+    const open = vi.fn()
+    await toggleVoiceInputByShortcut(open)
+    expect(useVoiceInputStore.getState().owner).toBe('recent')
+    expect(recent.focus).toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+
+    // 再按一次：完成，不开新会话。
+    await toggleVoiceInputByShortcut(open)
+    expect(useVoiceInputStore.getState().phase).toBe('idle')
+
+    const focused = target('focused', { focused: true })
+    cleanups.push(registerVoiceInputTarget(focused))
+    await toggleVoiceInputByShortcut(open)
+    expect(useVoiceInputStore.getState().owner).toBe('focused')
+    expect(focused.focus).not.toHaveBeenCalled()
+  })
+
+  it('opens the Agent composer when no box is on screen', async () => {
+    setVoiceInputTestHooks({ api: fakeApi('x'), capture: async () => ({ stop: vi.fn() }) })
+    const later = target('agent-composer')
+    const open = vi.fn(() => cleanups.push(registerVoiceInputTarget(later)))
+    await toggleVoiceInputByShortcut(open, async () => undefined)
+    expect(open).toHaveBeenCalledOnce()
+    expect(useVoiceInputStore.getState().owner).toBe('agent-composer')
+  })
+})
+
+describe('voice input silence timeout', () => {
+  it('finishes by itself after a minute without speech', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const api = fakeApi('最后')
+    let handlers: MicCaptureHandlers | null = null
+    setVoiceInputTestHooks({
+      api,
+      capture: async (h) => {
+        handlers = h
+        return { stop: vi.fn() }
+      },
+    })
+    await toggleVoiceInput('box-s', { insert: vi.fn(() => ({ inserted: true, truncated: false })) })
+    const h = handlers as unknown as MicCaptureHandlers
+    vi.setSystemTime(Date.now() + VOICE_SILENCE_TIMEOUT_MS - 5000)
+    h.onLevel(0.5)
+    h.onChunk(new Uint8Array(3200))
+    vi.setSystemTime(Date.now() + VOICE_SILENCE_TIMEOUT_MS - 1000)
+    h.onChunk(new Uint8Array(3200))
+    expect(api.finish).not.toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + 2000)
+    h.onChunk(new Uint8Array(3200))
+    await vi.waitFor(() => expect(useVoiceInputStore.getState().phase).toBe('idle'))
+    expect(api.finish).toHaveBeenCalled()
+    expect(useVoiceInputStore.getState().notice?.message).toContain('没有听到说话')
+  })
+})
+
+describe('voice input and read-aloud', () => {
+  it('pauses read-aloud when the mic opens, and leaves idle TTS alone', async () => {
+    setVoiceInputTestHooks({ api: fakeApi('x'), capture: async () => ({ stop: vi.fn() }) })
+    const pause = vi.fn()
+    cleanups.push(attachVoiceTtsExclusion(pause))
+    useTtsStore.setState({ snapshot: { phase: 'playing' } as never })
+    await toggleVoiceInput('box-t', { insert: vi.fn() })
+    expect(pause).toHaveBeenCalledOnce()
+    releaseVoiceOwner('box-t')
+    await vi.waitFor(() => expect(useVoiceInputStore.getState().phase).toBe('idle'))
+    useTtsStore.setState({ snapshot: { phase: 'paused' } as never })
+    await toggleVoiceInput('box-t', { insert: vi.fn() })
+    expect(pause).toHaveBeenCalledOnce()
+    releaseVoiceOwner('box-t')
+    await vi.waitFor(() => expect(useVoiceInputStore.getState().phase).toBe('idle'))
+    useTtsStore.setState({ snapshot: null })
   })
 })

@@ -41,6 +41,44 @@ export const useVoiceInputStore = create<VoiceInputState>(() => ({
 }))
 
 const MODEL_SIZE_HINT = '约 130 MiB'
+/** 一直没听到说话就自动结束，免得忘了关麦。 */
+export const VOICE_SILENCE_TIMEOUT_MS = 60_000
+/** 电平（rms×8，0–1）高于此值算有人在说话。 */
+const VOICED_LEVEL = 0.08
+
+/** 能接收语音文字的输入框。快捷键按“当前焦点 → 最近用过”选择目标。 */
+export interface VoiceInputTarget {
+  owner: string
+  sink: VoiceInputSink
+  /** 输入框还在页面上、可编辑。 */
+  available(): boolean
+  focused(): boolean
+  focus(): void
+}
+
+const targets = new Map<string, { target: VoiceInputTarget; usedAt: number }>()
+
+export function registerVoiceInputTarget(target: VoiceInputTarget): () => void {
+  targets.set(target.owner, { target, usedAt: targets.get(target.owner)?.usedAt ?? 0 })
+  return () => {
+    if (targets.get(target.owner)?.target === target) targets.delete(target.owner)
+  }
+}
+
+export function touchVoiceInputTarget(owner: string): void {
+  const entry = targets.get(owner)
+  if (entry) entry.usedAt = Date.now()
+}
+
+function pickTarget(): VoiceInputTarget | null {
+  let best: { target: VoiceInputTarget; usedAt: number } | null = null
+  for (const entry of targets.values()) {
+    if (!entry.target.available()) continue
+    if (entry.target.focused()) return entry.target
+    if (!best || entry.usedAt > best.usedAt) best = entry
+  }
+  return best?.target ?? null
+}
 
 interface Active {
   owner: string
@@ -51,6 +89,7 @@ interface Active {
   chain: Promise<void>
   ended: boolean
   orphan: string
+  lastVoiceAt: number
 }
 
 let active: Active | null = null
@@ -110,10 +149,24 @@ function teardown(current: Active): void {
 
 function handleChunk(current: Active, pcm: Uint8Array): void {
   if (current.ended) return
+  if (
+    current.capture &&
+    useVoiceInputStore.getState().phase === 'listening' &&
+    Date.now() - current.lastVoiceAt >= VOICE_SILENCE_TIMEOUT_MS
+  ) {
+    notify({
+      owner: current.owner,
+      tone: 'info',
+      message: `${VOICE_SILENCE_TIMEOUT_MS / 1000} 秒没有听到说话，已自动结束录音。`,
+    })
+    void finishVoiceInput()
+    return
+  }
   const seq = current.seq++
   current.chain = current.chain.then(async () => {
     if (current.ended) return
     const result = await api().push(current.sessionId, seq, pcm)
+    if (result.segments.length) current.lastVoiceAt = Date.now()
     deliver(current, result.segments)
     if (current.ended) return
     if (result.ok) {
@@ -191,13 +244,16 @@ async function startVoiceInput(owner: string, sink: VoiceInputSink): Promise<voi
     chain: Promise.resolve(),
     ended: false,
     orphan: '',
+    lastVoiceAt: Date.now(),
   }
   active = current
   try {
     const capture = await (captureOverride ?? startMicCapture)({
       onChunk: (pcm) => handleChunk(current, pcm),
       onLevel: (level) => {
-        if (!current.ended) useVoiceInputStore.setState({ level })
+        if (current.ended) return
+        if (level >= VOICED_LEVEL) current.lastVoiceAt = Date.now()
+        useVoiceInputStore.setState({ level })
       },
     })
     if (current.ended) {
@@ -247,6 +303,32 @@ export async function finishVoiceInput(): Promise<void> {
     })
   }
   teardown(current)
+}
+
+/**
+ * 快捷键：正在录就完成；否则给当前聚焦（或最近用过）的输入框开麦。
+ * 页面上没有可用输入框时，先打开 Agent 对话并聚焦它的输入框。
+ */
+export async function toggleVoiceInputByShortcut(
+  openComposer: () => void,
+  waitFrame: () => Promise<void> = () => new Promise((r) => requestAnimationFrame(() => r())),
+): Promise<void> {
+  if (active && !active.ended) {
+    if (useVoiceInputStore.getState().phase === 'listening') await finishVoiceInput()
+    return
+  }
+  let target = pickTarget()
+  if (!target) {
+    openComposer()
+    for (let i = 0; i < 10 && !target; i++) {
+      await waitFrame()
+      target = pickTarget()
+    }
+  }
+  if (!target) return
+  if (!target.focused()) target.focus()
+  touchVoiceInputTarget(target.owner)
+  await toggleVoiceInput(target.owner, target.sink)
 }
 
 /**

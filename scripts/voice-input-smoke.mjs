@@ -246,7 +246,36 @@ try {
   await shot('04-panel-closed')
   check('closing the composer while recording stops the mic and ends the session')
 
-  // 6. 内嵌网页不能拿到麦克风。
+  // 6. 快捷键 ⌘⇧M：焦点不在输入框时也能给最近用过的 Agent 输入框开麦；
+  //    之后一直不说话，60 秒静音自动结束。
+  await page.evaluate(async () => {
+    const { useUIStore } = await import('/src/stores/ui-store.ts')
+    useUIStore.getState().setAgentPanelMode('right')
+  })
+  await textarea.waitFor()
+  await textarea.fill('')
+  await page.locator('.status-bar').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Meta+Shift+M')
+  await waitFor(async () => (await voiceState()).phase === 'listening', 'shortcut listening', 15000)
+  await waitFor(async () => squash(await inputValue()).includes('pnpm'), 'shortcut text', 60000)
+  check('⌘⇧M starts recording into the Agent composer from anywhere in the workbench')
+  const silentFrom = Date.now()
+  const auto = await waitFor(
+    async () => {
+      const v = await voiceState()
+      return v.phase === 'idle' && v
+    },
+    'silence auto-finish',
+    120000,
+  )
+  console.log('AUTO FINISH after', Date.now() - silentFrom, 'ms:', auto.notice?.message)
+  assert.match(auto.notice?.message ?? '', /没有听到说话/)
+  assert.equal((await status()).activeSessionId, null)
+  assert(squash(await inputValue()).includes('日志'), 'last sentence kept')
+  await shot('05-silence-finish')
+  check('60 s without speech finishes automatically and keeps the text')
+
+  // 7. 内嵌网页不能拿到麦克风。
   await page.evaluate(async (url) => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     useTabStore

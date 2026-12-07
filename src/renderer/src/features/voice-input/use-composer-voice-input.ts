@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useId, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, type RefObject } from 'react'
 import { joinInsertion } from '@shared/voice-input-text'
-import { releaseVoiceOwner, toggleVoiceInput, useVoiceInputStore } from './voice-input-controller'
+import {
+  registerVoiceInputTarget,
+  releaseVoiceOwner,
+  toggleVoiceInput,
+  touchVoiceInputTarget,
+  useVoiceInputStore,
+  type VoiceInputSink,
+} from './voice-input-controller'
 
 export interface VoiceTextareaModel {
   onChange(value: string): void
@@ -57,14 +64,40 @@ export function useComposerVoiceInput(
   const modelRef = useRef(model)
   modelRef.current = model
   const active = useVoiceInputStore((state) => state.owner === owner && state.phase !== 'idle')
-  useEffect(() => () => releaseVoiceOwner(owner), [owner])
+  const sink = useMemo<VoiceInputSink>(
+    () => ({ insert: (text) => insertIntoTextarea(textareaRef.current, text, modelRef.current) }),
+    [textareaRef],
+  )
+  useEffect(() => {
+    const unregister = registerVoiceInputTarget({
+      owner,
+      sink,
+      available: () => {
+        const textarea = textareaRef.current
+        return Boolean(textarea?.isConnected && !textarea.disabled && textarea.offsetParent)
+      },
+      focused: () => {
+        const textarea = textareaRef.current
+        return Boolean(textarea && textarea.ownerDocument.activeElement === textarea)
+      },
+      focus: () => textareaRef.current?.focus(),
+    })
+    const textarea = textareaRef.current
+    const onFocus = (): void => touchVoiceInputTarget(owner)
+    textarea?.addEventListener('focus', onFocus)
+    if (textarea && textarea.ownerDocument.activeElement === textarea) onFocus()
+    return () => {
+      textarea?.removeEventListener('focus', onFocus)
+      unregister()
+      releaseVoiceOwner(owner)
+    }
+  }, [owner, sink, textareaRef])
   const toggle = useCallback(() => {
     const textarea = textareaRef.current
     // 点按钮开始时把焦点还给文本框：恢复用户原来的光标，后续插入可以撤销。
     if (textarea && textarea.ownerDocument.activeElement !== textarea) textarea.focus()
-    void toggleVoiceInput(owner, {
-      insert: (text) => insertIntoTextarea(textareaRef.current, text, modelRef.current),
-    })
-  }, [owner, textareaRef])
+    touchVoiceInputTarget(owner)
+    void toggleVoiceInput(owner, sink)
+  }, [owner, sink, textareaRef])
   return { owner, active, toggle }
 }

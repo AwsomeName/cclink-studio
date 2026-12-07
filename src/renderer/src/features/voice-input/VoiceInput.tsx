@@ -8,6 +8,7 @@ import {
   openMicrophoneSettings,
   useVoiceInputStore,
 } from './voice-input-controller'
+import { attachVoiceTtsExclusion } from './voice-tts-exclusion'
 import './voice-input.css'
 
 function useElapsed(startedAt: number, running: boolean): string {
@@ -159,6 +160,7 @@ export function VoiceInputStrip({ owner }: { owner: string }): ReactElement | nu
 
 /** 底栏全局录音指示：任何页面都能看到并停止。 */
 export function VoiceInputStatusItem(): ReactElement | null {
+  useEffect(() => attachVoiceTtsExclusion(), [])
   const owner = useVoiceInputStore((state) => state.owner)
   const phase = useVoiceInputStore((state) => state.phase)
   const startedAt = useVoiceInputStore((state) => state.startedAt)
