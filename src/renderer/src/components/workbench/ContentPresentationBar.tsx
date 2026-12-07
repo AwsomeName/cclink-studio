@@ -8,7 +8,7 @@ import './content-presentation.css'
 
 export function ContentPresentationBar({ tab }: { tab?: Tab }): React.ReactElement | null {
   const presentation = tab ? contentPresentation(tab) : null
-  if (!tab || !presentation) return null
+  if (!tab || !presentation || presentation.options.length < 2) return null
   return (
     <div className="content-presentation-bar" role="region" aria-label="当前内容版面">
       <strong>{presentation.label}</strong>

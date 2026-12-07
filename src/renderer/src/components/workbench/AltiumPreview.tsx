@@ -11,13 +11,8 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { AudioGuidePanel, AudioOverlay } from './AltiumAudioGuide'
-import {
-  ZOOM_SENSITIVITY_MAX,
-  ZOOM_SENSITIVITY_MIN,
-  loadZoomSensitivity,
-  saveZoomSensitivity,
-  wheelZoomFactor,
-} from './altium-zoom'
+import { DrawingStatusBar, DrawingToolbar } from './DrawingToolbar'
+import { loadZoomSensitivity, saveZoomSensitivity, wheelZoomFactor } from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import {
   recallAltiumView,
@@ -51,15 +46,14 @@ export function AltiumPreview({ result, onOpenExternal, board, menu }: Props): R
   if (result.kind === 'altium-project') {
     return (
       <div className="file-preview altium-preview" data-testid="altium-project">
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName} · 工程 · 只读</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <button type="button" onClick={onOpenExternal}>
-            系统打开
-          </button>
-        </div>
+        <DrawingToolbar
+          docKind="project"
+          fileName={result.fileName}
+          filePath={result.path}
+          badgeTypeLabel="工程"
+          onOpenExternal={onOpenExternal}
+          openExternalLabel="系统打开"
+        />
         <div className="altium-project-documents">
           <p>选择原理图或 PCB 查看图纸。</p>
           {result.documents.length === 0 && <p>此工程没有图纸引用。</p>}
@@ -385,106 +379,81 @@ function AltiumDrawing({
     // Only a new focus request moves the view.
   }, [picking?.focusKey])
 
+  const countsSummary = drawing.counts
+    .map((count) => `${count.label} ${count.value.toLocaleString()}`)
+    .join(' · ')
+
   return (
     <div
       className="file-preview altium-preview"
       data-testid="altium-drawing"
       data-kind={drawing.documentKind}
     >
-      <div className="file-preview-toolbar">
-        <div>
-          <div className="file-preview-title">
-            {initial.fileName} · {drawing.documentKind === 'pcb' ? 'PCB' : '原理图'} · 只读
-          </div>
-          <div className="file-preview-path">{initial.path}</div>
-        </div>
-        <div className="file-preview-toolbar-actions">
-          <button type="button" disabled={loading} onClick={() => void loadLayer(selectedLayer)}>
-            重新加载
-          </button>
-          <button type="button" onClick={onOpenExternal}>
-            系统打开
-          </button>
-        </div>
-      </div>
-      <div className="altium-controls">
-        {drawing.documentKind === 'pcb' && (
-          <label>
-            PCB 层{' '}
-            <select
-              aria-label="PCB 层"
-              value={selectedLayer}
-              disabled={loading}
-              onChange={(event) => void loadLayer(event.target.value)}
-            >
-              <option value="">全部层</option>
-              {drawing.layers.map((layer) => (
-                <option key={layer} value={layer}>
-                  {layer}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label>
-          <input
-            type="checkbox"
-            checked={showHidden}
-            disabled={loading}
-            onChange={(event) => void loadLayer(selectedLayer, event.target.checked)}
-          />
-          显示隐藏文字
-        </label>
-        {overlaps.clusters.length > 0 && (
-          <label title="只标出原图里互相压住的文字，不移动任何文字">
-            <input
-              type="checkbox"
-              checked={showOverlaps}
-              onChange={(event) => {
-                setShowOverlaps(event.target.checked)
-                if (!event.target.checked) openCluster(null)
-              }}
-            />
-            标出重叠文字（{overlaps.clusters.length} 处）
-          </label>
-        )}
-        <label
-          className="altium-sensitivity"
-          title={`滚轮和触控板缩放的快慢，${initial.documentKind === 'pcb' ? 'PCB' : '原理图'}单独记住`}
-        >
-          缩放灵敏度
-          <input
-            type="range"
-            aria-label="缩放灵敏度"
-            min={ZOOM_SENSITIVITY_MIN}
-            max={ZOOM_SENSITIVITY_MAX}
-            step={0.05}
-            value={sensitivity}
-            onChange={(event) => changeSensitivity(Number(event.target.value))}
-          />
-          <output>{Math.round(sensitivity * 100)}%</output>
-        </label>
-        <button type="button" aria-label="缩小图纸" onClick={() => zoom(1 / 1.25)}>
-          −
-        </button>
-        <output aria-label="图纸缩放">{Math.round(view.scale * 100)}%</output>
-        <button type="button" aria-label="放大图纸" onClick={() => zoom(1.25)}>
-          +
-        </button>
-        <button type="button" onClick={fit}>
-          适合窗口
-        </button>
-        {supported && guideIndex === null && (
-          <button type="button" onClick={openGuide}>
-            定位 U9 · 带我读图
-          </button>
-        )}
-        <span className="altium-counts">
-          {drawing.counts
-            .map((count) => `${count.label} ${count.value.toLocaleString()}`)
-            .join(' · ')}
-        </span>
-      </div>
+      <DrawingToolbar
+        docKind={drawing.documentKind === 'pcb' ? 'pcb' : 'schematic'}
+        fileName={initial.fileName}
+        filePath={initial.path}
+        badgeTypeLabel={drawing.documentKind === 'pcb' ? 'PCB' : '原理图'}
+        contextSelect={
+          drawing.documentKind === 'pcb'
+            ? {
+                prefixLabel: '层',
+                ariaLabel: 'PCB 层',
+                value: selectedLayer,
+                disabled: loading,
+                options: [
+                  { value: '', label: '全部层' },
+                  ...drawing.layers.map((layer) => ({ value: layer, label: layer })),
+                ],
+                onChange: (value) => void loadLayer(value),
+              }
+            : undefined
+        }
+        zoom={{
+          scale: view.scale,
+          onZoomIn: () => zoom(1.25),
+          onZoomOut: () => zoom(1 / 1.25),
+          onFit: fit,
+        }}
+        primaryAction={
+          supported && guideIndex === null
+            ? {
+                label: '定位 U9 · 带我读图',
+                title: '定位 U9 · 带我读图',
+                variant: 'accent',
+                icon: 'sparkle',
+                onClick: openGuide,
+              }
+            : undefined
+        }
+        onReload={() => void loadLayer(selectedLayer)}
+        reloadDisabled={loading}
+        onOpenExternal={onOpenExternal}
+        openExternalLabel="系统打开"
+        hiddenTextOption={{
+          checked: showHidden,
+          disabled: loading,
+          onChange: (checked) => void loadLayer(selectedLayer, checked),
+        }}
+        overlapTextOption={
+          overlaps.clusters.length > 0
+            ? {
+                count: overlaps.clusters.length,
+                checked: showOverlaps,
+                onChange: (checked) => {
+                  setShowOverlaps(checked)
+                  if (!checked) openCluster(null)
+                },
+              }
+            : undefined
+        }
+        sensitivityOption={{
+          value: sensitivity,
+          hint: `滚轮与触控板缩放快慢，${initial.documentKind === 'pcb' ? 'PCB' : '原理图'}单独记住`,
+          onChange: changeSensitivity,
+        }}
+        metaSummary={countsSummary}
+      />
       <div
         className="altium-stage"
         ref={stage}
@@ -806,11 +775,11 @@ function AltiumDrawing({
           </ul>
         </details>
       )}
-      <div className="altium-footer">
-        滚轮缩放 · 拖动平移 · 0 适合窗口
-        {picking && !board ? ' · 点元件选中，右键发送到会话' : ''} ·
-        只读预览，不执行电气规则或制造检查
-      </div>
+      <DrawingStatusBar
+        leftText={countsSummary}
+        statusPill={showHidden ? '已显示隐藏文字' : undefined}
+        rightText={`0 适合窗口${picking && !board ? ' · 点元件选中，右键发送到会话' : ''} · 只读预览，不执行电气规则或制造检查`}
+      />
     </div>
   )
 }
