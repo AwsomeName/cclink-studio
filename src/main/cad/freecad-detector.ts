@@ -1,29 +1,41 @@
 import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
+import { access, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { CadBackendStatus, CadConversionError } from '../../shared/ipc/cad'
-import { executableCandidates, firstRunnableCopy } from './runnable-copy'
+import {
+  COPY_CHECK_TIMEOUT_MS,
+  executableCandidates,
+  firstRunnableCopy,
+  RunnableCopyCache,
+  type CopyVersion,
+} from './runnable-copy'
 
 const execFileAsync = promisify(execFile)
 
-const KNOWN_FREECAD_PATHS = [
-  '/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd',
-  '/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd',
-  '/Applications/FreeCAD.app/Contents/Resources/bin/FreeCADCmd',
-  '/Applications/FreeCAD.app/Contents/MacOS/FreeCAD',
-  // A copy dragged into the user's own Applications folder (no admin password needed).
-  `${homedir()}/Applications/FreeCAD.app/Contents/MacOS/FreeCADCmd`,
-  `${homedir()}/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd`,
-  `${homedir()}/Applications/FreeCAD.app/Contents/Resources/bin/FreeCADCmd`,
-  `${homedir()}/Applications/FreeCAD.app/Contents/MacOS/FreeCAD`,
-  '/opt/homebrew/bin/FreeCADCmd',
-  '/opt/homebrew/bin/freecadcmd',
-  '/usr/local/bin/FreeCADCmd',
-  '/usr/local/bin/freecadcmd',
+/** Inside one FreeCAD.app, the headless binaries Studio runs with `-c`, GUI binary last. */
+const APP_BINARIES = [
+  'Contents/Resources/bin/freecadcmd',
+  'Contents/Resources/bin/FreeCADCmd',
+  'Contents/MacOS/FreeCADCmd',
+  'Contents/MacOS/FreeCAD',
 ]
+
+/**
+ * Each place FreeCAD may be installed, as a list of binaries in preference order. Only one binary
+ * per place is tried, so a damaged FreeCAD.app is run once, not once per binary inside it.
+ */
+function knownFreeCadPlaces(): string[][] {
+  return [
+    ...['/Applications', join(homedir(), 'Applications')].map((root) =>
+      APP_BINARIES.map((binary) => join(root, 'FreeCAD.app', binary)),
+    ),
+    ['/opt/homebrew/bin/FreeCADCmd', '/opt/homebrew/bin/freecadcmd'],
+    ['/usr/local/bin/FreeCADCmd', '/usr/local/bin/freecadcmd'],
+  ]
+}
 
 function expandHome(path: string): string {
   if (path === '~') return homedir()
@@ -65,23 +77,16 @@ async function findWithShell(): Promise<string | null> {
   }
 }
 
-async function readFreeCadVersion(path: string): Promise<string | undefined> {
-  try {
-    const { stdout, stderr } = await execFileAsync(path, ['--version'], { timeout: 8000 })
-    const text = `${stdout}\n${stderr}`.trim()
-    return text
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => /^FreeCAD(?:Cmd)?\s/i.test(line))
-      ?.slice(0, 256)
-  } catch {
-    return undefined
-  }
-}
-
-/** Rejects when the copy can't run; the parsed version line, or '' when it prints none. */
-async function runFreeCadVersion(path: string): Promise<string> {
-  const { stdout, stderr } = await execFileAsync(path, ['--version'], { timeout: 30_000 })
+/**
+ * Rejects when the copy can't run or exits non-zero; resolves to the bounded `FreeCAD …` version
+ * line, or '' when it prints none (other output may carry environment noise and is dropped).
+ */
+const freeCadVersion: CopyVersion = async (path, signal) => {
+  const { stdout, stderr } = await execFileAsync(path, ['--version'], {
+    timeout: COPY_CHECK_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+    signal,
+  })
   return (
     `${stdout}\n${stderr}`
       .split('\n')
@@ -90,6 +95,9 @@ async function runFreeCadVersion(path: string): Promise<string> {
       ?.slice(0, 256) ?? ''
   )
 }
+
+/** Conversions and modelling check at most every 30 s; the settings card checks afresh. */
+const featureCache = new RunnableCopyCache()
 
 function notFoundError(detail?: string): CadConversionError {
   return {
@@ -100,16 +108,50 @@ function notFoundError(detail?: string): CadConversionError {
   }
 }
 
-export async function detectFreeCad(configuredPath?: string): Promise<CadBackendStatus> {
+function cannotRunError(problem: string): CadConversionError {
+  return {
+    code: 'backend-not-found',
+    message: '找到了 FreeCAD，但它无法运行。',
+    detail: `可能没装完整；点一键安装即可换上一份能用的。${problem.split('\n')[0].slice(0, 200)}`,
+    retryable: true,
+  }
+}
+
+export interface DetectFreeCadOptions {
+  signal?: AbortSignal
+  /** Skip the 30 s memory of earlier checks (the settings card always does). */
+  fresh?: boolean
+}
+
+/**
+ * The first FreeCAD that runs: the configured path when there is one, otherwise the known
+ * install places in order, then the login shell's PATH. A damaged copy never hides a working one
+ * later in that order; when none runs, the first damaged copy is reported as unusable.
+ */
+export async function detectFreeCad(
+  configuredPath?: string,
+  options: DetectFreeCadOptions = {},
+): Promise<CadBackendStatus> {
+  const check = { signal: options.signal, cache: options.fresh ? undefined : featureCache }
   const configured = configuredPath?.trim()
   if (configured) {
     const path = expandHome(configured)
-    if (await canExecute(path)) {
+    if (!(await canExecute(path))) {
+      return {
+        kind: 'local-freecad',
+        available: false,
+        path,
+        source: 'configured',
+        error: notFoundError(`配置的 FreeCAD 路径不可执行或不存在: ${path}`),
+      }
+    }
+    const copy = await firstRunnableCopy([path], freeCadVersion, check)
+    if (copy?.problem === null) {
       return {
         kind: 'local-freecad',
         available: true,
         path,
-        version: await readFreeCadVersion(path),
+        version: copy.version || undefined,
         source: 'configured',
       }
     }
@@ -118,16 +160,16 @@ export async function detectFreeCad(configuredPath?: string): Promise<CadBackend
       available: false,
       path,
       source: 'configured',
-      error: notFoundError(`配置的 FreeCAD 路径不可执行或不存在: ${path}`),
+      error: cannotRunError(copy?.problem ?? ''),
     }
   }
 
-  // The first copy that runs, so a damaged /Applications copy never hides a working one in
-  // ~/Applications (where one-click install puts it).
-  const known = await firstRunnableCopy(
-    await executableCandidates(KNOWN_FREECAD_PATHS),
-    runFreeCadVersion,
-  )
+  const places: string[] = []
+  for (const binaries of knownFreeCadPlaces()) {
+    const [first] = await executableCandidates(binaries)
+    if (first) places.push(first)
+  }
+  const known = await firstRunnableCopy(await executableCandidates(places), freeCadVersion, check)
   if (known?.problem === null) {
     return {
       kind: 'local-freecad',
@@ -137,32 +179,37 @@ export async function detectFreeCad(configuredPath?: string): Promise<CadBackend
       source: 'known-path',
     }
   }
+
+  // Conda, Nix or a custom PATH can still provide a working FreeCADCmd.
+  const shellPath = await findWithShell()
+  if (shellPath && (await canExecute(shellPath))) {
+    const sameAsDamaged =
+      known &&
+      (await realpath(shellPath).catch(() => shellPath)) ===
+        (await realpath(known.path).catch(() => known.path))
+    if (!sameAsDamaged) {
+      const shell = await firstRunnableCopy([shellPath], freeCadVersion, check)
+      if (shell?.problem === null) {
+        return {
+          kind: 'local-freecad',
+          available: true,
+          path: shellPath,
+          version: shell.version || undefined,
+          source: 'shell-path',
+        }
+      }
+    }
+  }
+
   if (known) {
     return {
       kind: 'local-freecad',
       available: false,
       path: known.path,
       source: 'known-path',
-      error: {
-        code: 'backend-not-found',
-        message: '找到了 FreeCAD，但它无法运行。',
-        detail: `可能没装完整；点一键安装即可换上一份能用的。${known.problem.split('\n')[0].slice(0, 200)}`,
-        retryable: true,
-      },
+      error: cannotRunError(known.problem ?? ''),
     }
   }
-
-  const shellPath = await findWithShell()
-  if (shellPath && (await canExecute(shellPath))) {
-    return {
-      kind: 'local-freecad',
-      available: true,
-      path: shellPath,
-      version: await readFreeCadVersion(shellPath),
-      source: 'shell-path',
-    }
-  }
-
   return {
     kind: 'local-freecad',
     available: false,

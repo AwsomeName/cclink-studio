@@ -192,8 +192,12 @@ export class ProductShapeService {
       let outputName: string
       if ('wallMm' in input) {
         const backend = await this.backend()
-        if (!backend.available || !backend.path)
-          throw new Error('未找到 FreeCAD，请安装或在设置中填写 FreeCADCmd 路径；子版已保留')
+        if (!backend.available || !backend.path) {
+          const reason = backend.error
+            ? `${backend.error.message}${backend.error.detail ? ` ${backend.error.detail}` : ''}`
+            : '未找到 FreeCAD，请安装或在设置中填写 FreeCADCmd 路径。'
+          throw new Error(`${reason}子版已保留`)
+        }
         await run(
           backend.path,
           ['-c'],

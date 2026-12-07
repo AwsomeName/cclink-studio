@@ -52,6 +52,11 @@ export interface UserAppRelease {
   teamId: string
   /** Oldest macOS major version the build runs on. */
   minimumMacos?: number
+  /**
+   * How to tell whether a copy already at the install location still runs: the first of `paths`
+   * (relative to that location) that exists is run with `args`.
+   */
+  runCheck: { paths: string[]; args: string[] }
 }
 
 const MAX_REDIRECTS = 5
@@ -75,6 +80,7 @@ export interface InstallReceipt {
 export type RunCommand = (
   executable: string,
   args: string[],
+  options?: { timeout?: number; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string }>
 
 export interface UserAppInstallerOptions {
@@ -112,7 +118,13 @@ export class UserAppInstaller {
     this.applicationsDir = options.applicationsDir ?? join(homedir(), 'Applications')
     this.runCommand =
       options.runCommand ??
-      ((executable, args) => execFileAsync(executable, args, { maxBuffer: 4 * 1024 * 1024 }))
+      ((executable, args, options) =>
+        execFileAsync(executable, args, {
+          maxBuffer: 4 * 1024 * 1024,
+          timeout: options?.timeout,
+          killSignal: 'SIGKILL',
+          signal: options?.signal,
+        }))
     this.fetchImpl = options.fetch ?? fetch
     this.freeBytes =
       options.freeBytes ??
@@ -161,17 +173,14 @@ export class UserAppInstaller {
       )
     }
     const target = this.targetPath(release)
-    // A copy already there whose signature says files are missing or changed is damaged
-    // (half-copied or partly deleted): replace it, moving it to the Trash only once the new copy
-    // has been verified. Anything else there (intact, unsigned, another publisher's or an older
-    // build) is the user's and is never touched.
-    const replaceDamaged = (await exists(target)) && (await this.isDamaged(target, release))
-    if ((await exists(target)) && !replaceDamaged) {
-      throw new InstallError(`${target.replace(homedir(), '~')} 已存在，Studio 不会覆盖它`)
-    }
-    if (replaceDamaged && (await this.isRunning(target))) {
-      throw new InstallError('要替换的旧副本已损坏但仍在运行，请先退出它再安装')
-    }
+    // A copy already at the install location is replaced only when it no longer runs and isn't
+    // another publisher's (a half-copied or partly deleted install). Anything that runs, or that
+    // someone else signed, is the user's and is never touched. Checked again just before the
+    // swap, since a download can take minutes.
+    const replaceDamaged = (await exists(target))
+      ? await this.assessExisting(target, release, signal)
+      : false
+    if (replaceDamaged) await this.refuseIfRunning(target)
     const parent = dirname(target)
     await mkdir(parent, { recursive: true })
     await mkdir(this.downloadsDir(), { recursive: true, mode: 0o700 })
@@ -235,10 +244,31 @@ export class UserAppInstaller {
       await rm(partial, { recursive: true, force: true })
       try {
         await this.runCommand('/usr/bin/ditto', [source, partial])
+        signal.throwIfAborted()
         await this.verify(partial, release)
-        if (replaceDamaged && (await exists(target))) await this.options.trash(target)
-        if (await exists(target)) throw new InstallError('安装过程中目标位置出现了另一份')
-        await rename(partial, target)
+        signal.throwIfAborted()
+        if (await exists(target)) {
+          if (!replaceDamaged || !(await this.assessExisting(target, release, signal))) {
+            throw new InstallError('安装过程中目标位置出现了另一份，已停止，没有改动它')
+          }
+          await this.refuseIfRunning(target)
+          signal.throwIfAborted()
+          await this.options.trash(target).catch((error) => {
+            throw new InstallError(`无法把损坏的旧副本移到废纸篓，没有改动它：${message(error)}`)
+          })
+          console.info('[ExternalToolInstall]', {
+            toolId: release.toolId,
+            action: 'trashed-damaged-copy',
+            path: target,
+          })
+        }
+        await rename(partial, target).catch((error) => {
+          throw new InstallError(
+            replaceDamaged
+              ? `新副本没能放到位：${message(error)}；损坏的旧副本在废纸篓里，可以放回`
+              : `新副本没能放到位：${message(error)}`,
+          )
+        })
       } catch (error) {
         await rm(partial, { recursive: true, force: true })
         throw error
@@ -388,36 +418,67 @@ export class UserAppInstaller {
   }
 
   /**
-   * True only when codesign itself reports a signed copy whose sealed files are missing or were
-   * changed. Studio's own command-line tool folder (`zip` layouts) is damaged whenever its tools
-   * fail their check, since nothing else lives there.
+   * For a copy already at the install location: true when it is damaged and may be replaced,
+   * otherwise throws why it is left alone (it runs, or another publisher signed it).
    */
-  private async isDamaged(installed: string, release: UserAppRelease): Promise<boolean> {
-    const { layout } = release
-    if (layout.kind === 'zip') {
+  private async assessExisting(
+    installed: string,
+    release: UserAppRelease,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const shown = installed.replace(homedir(), '~')
+    for (const relative of release.runCheck.paths) {
+      const executable = join(installed, relative)
+      if (!(await exists(executable))) continue
       try {
-        await this.verify(installed, release)
-        return false
-      } catch {
-        return true
-      }
-    }
-    const apps =
-      layout.kind === 'dmg-app' ? [installed] : layout.apps.map((app) => join(installed, app))
-    for (const app of apps) {
-      if (!(await exists(app))) continue
-      try {
-        await this.runCommand('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
+        await this.runCommand(executable, release.runCheck.args, { timeout: 15_000, signal })
+        throw new InstallError(`${shown} 已有一份能运行的副本，Studio 不会覆盖它`)
       } catch (error) {
-        const stderr = (error as { stderr?: unknown }).stderr
-        if (
-          DAMAGED_SIGNATURE.test(`${message(error)}\n${typeof stderr === 'string' ? stderr : ''}`)
-        ) {
-          return true
-        }
+        if (error instanceof InstallError) throw error
+        signal.throwIfAborted()
+        break
       }
     }
-    return false
+    const { layout } = release
+    const signed =
+      layout.kind === 'zip'
+        ? layout.binaries.map((binary) => join(installed, binary))
+        : layout.kind === 'dmg-app'
+          ? [installed]
+          : layout.apps.map((app) => join(installed, app))
+    for (const path of signed) {
+      if (!(await exists(path))) continue
+      const team = await this.teamOf(path)
+      if (team && team !== release.teamId) {
+        throw new InstallError(`${shown} 是其他发布者（${team}）的副本，Studio 不会覆盖它`)
+      }
+    }
+    console.info('[ExternalToolInstall]', {
+      toolId: release.toolId,
+      action: 'damaged-copy-found',
+      path: installed,
+    })
+    return true
+  }
+
+  private async refuseIfRunning(installed: string): Promise<void> {
+    if (await this.isRunning(installed)) {
+      throw new InstallError('要替换的旧副本已损坏但仍在运行，请先退出它再安装')
+    }
+  }
+
+  /** The signing Team ID, or null when unsigned or unreadable (a half-copied bundle). */
+  private async teamOf(path: string): Promise<string | null> {
+    try {
+      const { stdout, stderr } = await this.runCommand('/usr/bin/codesign', [
+        '-dv',
+        '--verbose=2',
+        path,
+      ])
+      return `${stdout}\n${stderr}`.match(/^TeamIdentifier=(\S+)/m)?.[1] ?? null
+    } catch {
+      return null
+    }
   }
 
   private async verify(installed: string, release: UserAppRelease): Promise<void> {
@@ -488,9 +549,12 @@ export class UserAppInstaller {
   }
 
   private async isRunning(appPath: string): Promise<boolean> {
+    const paths = new Set([appPath, await realpath(appPath).catch(() => appPath)])
     try {
       const { stdout } = await this.runCommand('/bin/ps', ['-axo', 'comm='])
-      return stdout.split('\n').some((line) => line.startsWith(`${appPath}/`))
+      return stdout
+        .split('\n')
+        .some((line) => [...paths].some((path) => line.startsWith(`${path}/`)))
     } catch {
       return false
     }
@@ -508,10 +572,6 @@ export class UserAppInstaller {
     return join(this.receiptsDir(), `${toolId}.json`)
   }
 }
-
-/** codesign's wording for a signed bundle whose files were removed, added or changed. */
-const DAMAGED_SIGNATURE =
-  /sealed resource is missing or invalid|file (?:added|modified|missing)|code or signature have been modified|no resources but signature indicates/i
 
 function allowedUrl(value: string, release: UserAppRelease): URL {
   const url = new URL(value)

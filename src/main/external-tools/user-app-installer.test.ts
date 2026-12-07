@@ -24,6 +24,7 @@ function release(overrides: Partial<UserAppRelease> = {}): UserAppRelease {
     installedBytes: 100,
     layout: { kind: 'dmg-app', source: 'Blender.app' },
     teamId: '68UA947AUU',
+    runCheck: { paths: ['Contents/MacOS/Blender'], args: ['--version'] },
     ...overrides,
   }
 }
@@ -203,7 +204,7 @@ describe('UserAppInstaller', () => {
     expect(calls.some((call) => call[0].endsWith('hdiutil') && call[1] === 'detach')).toBe(true)
   })
 
-  it('refuses before downloading when the disk is too full or the app already exists', async () => {
+  it('refuses before downloading when the disk is too full or a working copy is there', async () => {
     const fetchImpl = serve(IMAGE)
     await expect(
       installer(commands().run, fetchImpl, 10).install(
@@ -212,40 +213,38 @@ describe('UserAppInstaller', () => {
         () => undefined,
       ),
     ).rejects.toThrow('磁盘空间不足')
-    await mkdir(join(apps, 'Blender.app'), { recursive: true })
+    // The fake runs any executable successfully, so this copy "runs".
+    await mkdir(join(apps, 'Blender.app', 'Contents', 'MacOS'), { recursive: true })
+    await writeFile(join(apps, 'Blender.app', 'Contents', 'MacOS', 'Blender'), '')
     await expect(
       installer(commands().run, fetchImpl).install(
         release(),
         new AbortController().signal,
         () => undefined,
       ),
-    ).rejects.toThrow('不会覆盖')
+    ).rejects.toThrow('能运行的副本，Studio 不会覆盖它')
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('replaces a damaged copy at the install location, trashing it only after the new one checks out', async () => {
+  /** A Blender.app that was only half copied: no main executable, so it can't run. */
+  async function halfCopied(): Promise<string> {
     const damaged = join(apps, 'Blender.app')
     await mkdir(join(damaged, 'Contents'), { recursive: true })
     await writeFile(join(damaged, 'Contents', 'broken'), 'x')
-    const { run, calls } = commands()
-    const trashed: string[] = []
-    const failDamaged: RunCommand = async (executable, args) => {
-      if (executable.endsWith('codesign') && args[0] === '--verify' && args.at(-1) === damaged) {
-        // Only the copy that was there before is damaged; the new one is checked as a partial.
-        if (existsSync(join(damaged, 'Contents', 'broken'))) {
-          throw Object.assign(new Error('Command failed: codesign'), {
-            stderr: `${damaged}: a sealed resource is missing or invalid\n`,
-          })
-        }
-      }
-      return run(executable, args)
-    }
-    const replacing = new UserAppInstaller({
+    return damaged
+  }
+
+  function replacing(
+    run: RunCommand,
+    trashed: string[],
+    fetchImpl: typeof fetch = serve(IMAGE),
+  ): UserAppInstaller {
+    return new UserAppInstaller({
       stateDir,
       studioDir,
       applicationsDir: apps,
-      runCommand: failDamaged,
-      fetch: serve(IMAGE),
+      runCommand: run,
+      fetch: fetchImpl,
       freeBytes: async () => 10 * 1024 ** 3,
       trash: async (path) => {
         trashed.push(path)
@@ -254,49 +253,84 @@ describe('UserAppInstaller', () => {
       now: () => new Date('2026-12-06T12:00:00Z'),
       platform: { os: 'darwin', arch: 'arm64', macosMajor: 26 },
     })
-    await replacing.install(release(), new AbortController().signal, () => undefined)
+  }
+
+  it('replaces a copy that cannot run, trashing it only after the new one checks out', async () => {
+    const damaged = await halfCopied()
+    const { run, calls } = commands()
+    const trashed: string[] = []
+    await replacing(run, trashed).install(release(), new AbortController().signal, () => undefined)
     expect(trashed).toEqual([damaged])
     expect(existsSync(join(damaged, 'Contents', 'broken'))).toBe(false)
     expect(await readFile(join(damaged, 'Contents', 'Info.plist'), 'utf8')).toBe('payload')
-    // The new copy was verified before the old one went to the Trash.
+    // The new copy was verified (as the partial) before the old one went to the Trash.
     expect(calls.some((call) => call.at(-1)?.endsWith('.Blender.app.cclink-partial'))).toBe(true)
   })
 
-  it("never trashes the user's own copy that is unsigned or from another publisher", async () => {
+  it('never trashes a copy that runs or that another publisher signed', async () => {
     const existing = join(apps, 'Blender.app')
-    await mkdir(join(existing, 'Contents'), { recursive: true })
+    await mkdir(join(existing, 'Contents', 'MacOS'), { recursive: true })
     await writeFile(join(existing, 'Contents', 'mine'), 'x')
     const trashed: string[] = []
-    for (const [stderr, team] of [
-      [`${existing}: code object is not signed at all\n`, '68UA947AUU'],
-      [null, 'OTHERTEAM1'],
-    ] as const) {
-      const { run } = commands(team)
-      const fetchImpl = serve(IMAGE)
-      const own = new UserAppInstaller({
-        stateDir,
-        studioDir,
-        applicationsDir: apps,
-        runCommand: async (executable, args) => {
-          if (stderr && executable.endsWith('codesign') && args[0] === '--verify') {
-            throw Object.assign(new Error('Command failed: codesign'), { stderr })
-          }
-          return run(executable, args)
-        },
-        fetch: fetchImpl,
-        freeBytes: async () => 10 * 1024 ** 3,
-        trash: async (path) => {
-          trashed.push(path)
-        },
-        platform: { os: 'darwin', arch: 'arm64', macosMajor: 26 },
-      })
-      await expect(
-        own.install(release(), new AbortController().signal, () => undefined),
-      ).rejects.toThrow('不会覆盖')
-      expect(fetchImpl).not.toHaveBeenCalled()
+    // Runs, even though its files were changed (an add-on written into the bundle).
+    await writeFile(join(existing, 'Contents', 'MacOS', 'Blender'), '')
+    await expect(
+      replacing(commands().run, trashed).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('能运行的副本')
+    // Won't run, but another publisher signed it.
+    const { run } = commands('OTHERTEAM1')
+    const fails: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('/Blender')) throw new Error('dyld: Library not loaded')
+      return run(executable, args, options)
     }
+    await expect(
+      replacing(fails, trashed).install(release(), new AbortController().signal, () => undefined),
+    ).rejects.toThrow('其他发布者（OTHERTEAM1）')
     expect(trashed).toEqual([])
     expect(existsSync(join(existing, 'Contents', 'mine'))).toBe(true)
+  })
+
+  it('leaves the target alone when it was fixed while downloading', async () => {
+    const damaged = await halfCopied()
+    const trashed: string[] = []
+    const download = serve(IMAGE)
+    const fixesDuringDownload = (async (url: URL | RequestInfo, init?: RequestInit) => {
+      await mkdir(join(damaged, 'Contents', 'MacOS'), { recursive: true })
+      await writeFile(join(damaged, 'Contents', 'MacOS', 'Blender'), '')
+      return download(url, init)
+    }) as typeof fetch
+    await expect(
+      replacing(commands().run, trashed, fixesDuringDownload).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('能运行的副本')
+    expect(trashed).toEqual([])
+    expect(existsSync(join(damaged, 'Contents', 'broken'))).toBe(true)
+    expect(existsSync(join(apps, '.Blender.app.cclink-partial'))).toBe(false)
+  })
+
+  it('stops without touching the old copy when cancelled while installing', async () => {
+    const damaged = await halfCopied()
+    const trashed: string[] = []
+    const controller = new AbortController()
+    const { run } = commands()
+    const cancelsAfterCopy: RunCommand = async (executable, args, options) => {
+      const result = await run(executable, args, options)
+      if (executable.endsWith('ditto') && args[0] !== '-x') controller.abort()
+      return result
+    }
+    await expect(
+      replacing(cancelsAfterCopy, trashed).install(release(), controller.signal, () => undefined),
+    ).rejects.toThrow()
+    expect(trashed).toEqual([])
+    expect(existsSync(join(damaged, 'Contents', 'broken'))).toBe(true)
+    expect(existsSync(join(apps, '.Blender.app.cclink-partial'))).toBe(false)
   })
 
   it('only refuses hosts outside the allow list', async () => {

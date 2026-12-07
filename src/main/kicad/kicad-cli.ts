@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { zipSync } from 'fflate'
 import { installedKicadClis, resolveKicadCli } from '../cad/kicad-locator'
+import { COPY_CHECK_TIMEOUT_MS, RunnableCopyCache } from '../cad/runnable-copy'
 import type {
   KicadDrawingPreview,
   KicadExportFile,
@@ -23,7 +24,7 @@ import type {
 } from '../../shared/kicad-preview'
 
 /** Runs `kicad-cli` and resolves with its combined output; rejects on a non-zero exit. */
-export type KicadRun = (cli: string, args: string[]) => Promise<string>
+export type KicadRun = (cli: string, args: string[], timeoutMs?: number) => Promise<string>
 
 export interface KicadCliOptions {
   /** Installed `kicad-cli` copies in lookup order; the first that runs is used. */
@@ -64,12 +65,12 @@ export class KicadMissingError extends Error {
   }
 }
 
-const defaultRun: KicadRun = (cli, args) =>
+const defaultRun: KicadRun = (cli, args, timeoutMs = RUN_TIMEOUT_MS) =>
   new Promise((resolve, reject) => {
     execFile(
       cli,
       args,
-      { timeout: RUN_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+      { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         const output = `${stdout}\n${stderr}`
         if (error) {
@@ -141,7 +142,8 @@ export class KicadCli {
   private readonly run: KicadRun
   private readonly tempRoot: string
   private readonly now: () => Date
-  private readonly versions = new Map<string, string>()
+  /** Which copies ran in the last 30 s, so a damaged one isn't relaunched on every layer switch. */
+  private readonly copies = new RunnableCopyCache()
 
   constructor(options: KicadCliOptions = {}) {
     this.findClis = options.findClis ?? (() => installedKicadClis())
@@ -353,16 +355,15 @@ export class KicadCli {
   }
 
   private async resolve() {
-    return resolveKicadCli((cli) => this.version(cli), await this.findClis())
+    return resolveKicadCli((cli) => this.version(cli), {
+      installed: await this.findClis(),
+      cache: this.copies,
+    })
   }
 
   private async version(cli: string): Promise<string> {
-    let version = this.versions.get(cli)
-    if (!version) {
-      version = (await this.run(cli, ['version'])).trim().split('\n')[0]?.trim() || '未知版本'
-      this.versions.set(cli, version)
-    }
-    return version
+    const output = await this.run(cli, ['version'], COPY_CHECK_TIMEOUT_MS)
+    return output.trim().split('\n')[0]?.trim() || '未知版本'
   }
 
   private async readSvg(file: string): Promise<string> {

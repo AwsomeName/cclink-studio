@@ -46,6 +46,21 @@ describe('detectFreeCad', () => {
     expect(JSON.stringify(status)).not.toContain('must-not-leak')
   })
 
+  it('reports a configured FreeCAD that will not run as unavailable, with the reason', async () => {
+    const freeCadPath = join(tempDir, 'FreeCADCmd-broken')
+    await writeFile(
+      freeCadPath,
+      '#!/bin/sh\necho "dyld: Library not loaded" >&2\nexit 134\n',
+      'utf-8',
+    )
+    await chmod(freeCadPath, 0o755)
+
+    const status = await detectFreeCad(freeCadPath, { fresh: true })
+
+    expect(status).toMatchObject({ available: false, path: freeCadPath, source: 'configured' })
+    expect(status.error?.message).toContain('无法运行')
+  })
+
   it('rejects a configured path that is missing', async () => {
     const freeCadPath = join(tempDir, 'missing-FreeCADCmd')
 

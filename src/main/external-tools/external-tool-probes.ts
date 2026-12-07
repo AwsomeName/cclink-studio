@@ -10,6 +10,7 @@ import type { AdbBridge } from '../android/adb-bridge'
 import { resolveBlender } from '../cad/blender-locator'
 import { detectFreeCad } from '../cad/freecad-detector'
 import { resolveKicadCli } from '../cad/kicad-locator'
+import { firstOutputLine } from '../cad/runnable-copy'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { ExternalToolProbe, ExternalToolProbeResult } from './external-tool-service'
 
@@ -84,8 +85,8 @@ export function createExternalToolProbes(
         (await firstExecutable(['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg']))
       return { state: plain ? 'unusable' : 'missing', path: plain, detail: runtime.reason ?? null }
     },
-    freecad: async () => {
-      const status = await detectFreeCad(deps.freecadPath())
+    freecad: async (signal) => {
+      const status = await detectFreeCad(deps.freecadPath(), { signal, fresh: true })
       if (status.available) return { state: 'ready', path: status.path, version: status.version }
       return {
         // A configured path, or a copy found that won't run: installed but unusable.
@@ -95,11 +96,10 @@ export function createExternalToolProbes(
       }
     },
     kicad: async (signal) => {
-      const kicad = await resolveKicadCli(async (cli) => {
-        const version = await firstLine(cli, ['version'], signal)
-        if (!version) throw new Error('无法运行')
-        return version
-      })
+      const kicad = await resolveKicadCli(
+        async (cli) => (await firstOutputLine(cli, ['version'], signal)) || '未知版本',
+        { signal },
+      )
       if (!kicad) {
         return {
           state: 'missing',
@@ -116,8 +116,8 @@ export function createExternalToolProbes(
       }
       return { state: 'ready', path: kicad.path, version: kicad.version }
     },
-    blender: async () => {
-      const blender = await resolveBlender()
+    blender: async (signal) => {
+      const blender = await resolveBlender({ signal, fresh: true })
       if (!blender)
         return {
           state: 'missing',

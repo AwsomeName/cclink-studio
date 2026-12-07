@@ -141,6 +141,7 @@ describe('ExternalToolService', () => {
       installedBytes: 100,
       layout: { kind: 'dmg-app' as const, source: 'Blender.app' },
       teamId: 'T',
+      runCheck: { paths: ['Contents/MacOS/Blender'], args: ['--version'] },
     }
     const service = new ExternalToolService({
       probes: probes({
@@ -214,6 +215,7 @@ describe('ExternalToolService', () => {
           sizeBytes: 100,
           installedBytes: 100,
           layout: { kind: 'dmg-app', source: 'Blender.app' },
+          runCheck: { paths: ['Contents/MacOS/Blender'], args: ['--version'] },
           teamId: 'T',
         }),
         install: (_release, signal) =>

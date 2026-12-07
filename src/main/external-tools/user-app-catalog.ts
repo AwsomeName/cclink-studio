@@ -26,6 +26,7 @@ const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
     layout: { kind: 'dmg-app', source: 'Blender.app' },
     // Stichting Blender Foundation; checked on the installed app 2026-12-06.
     teamId: '68UA947AUU',
+    runCheck: { paths: ['Contents/MacOS/Blender'], args: ['--version'] },
   },
   freecad: {
     toolId: 'freecad',
@@ -41,6 +42,10 @@ const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
     teamId: '289DJRF23X',
     // The macOS 11 build is a separate download; Studio offers the macOS 15 one only.
     minimumMacos: 15,
+    runCheck: {
+      paths: ['Contents/Resources/bin/freecadcmd', 'Contents/MacOS/FreeCADCmd'],
+      args: ['--version'],
+    },
   },
   kicad: {
     toolId: 'kicad',
@@ -60,6 +65,7 @@ const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
     },
     // KiCad Services Corporation.
     teamId: '9FQDHNY6U2',
+    runCheck: { paths: ['KiCad.app/Contents/MacOS/kicad-cli'], args: ['version'] },
   },
   ffmpeg: {
     toolId: 'ffmpeg',
@@ -74,6 +80,7 @@ const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
     layout: { kind: 'zip', source: '.', target: 'external-tools/ffmpeg', binaries: ['ffmpeg'] },
     // Martin Riedl.
     teamId: 'KU3N25YGLU',
+    runCheck: { paths: ['ffmpeg'], args: ['-version'] },
   },
   adb: {
     toolId: 'adb',
@@ -93,6 +100,7 @@ const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
     },
     // Google LLC.
     teamId: 'EQHXZ8M8AV',
+    runCheck: { paths: ['adb'], args: ['version'] },
   },
 }
 

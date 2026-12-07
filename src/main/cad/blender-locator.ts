@@ -1,10 +1,13 @@
-import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { executableCandidates, firstRunnableCopy, type RunnableCopy } from './runnable-copy'
-
-const execFileAsync = promisify(execFile)
+import {
+  executableCandidates,
+  firstOutputLine,
+  firstRunnableCopy,
+  RunnableCopyCache,
+  type CopyVersion,
+  type RunnableCopy,
+} from './runnable-copy'
 
 export function blenderCandidates(): string[] {
   return [
@@ -16,35 +19,27 @@ export function blenderCandidates(): string[] {
   ]
 }
 
-const versions = new Map<string, string>()
+const blenderVersion: CopyVersion = async (path, signal) =>
+  (await firstOutputLine(path, ['--version'], signal)) || '未知版本'
 
-/** First line of `blender --version`; successes are remembered, failures retried next time. */
-async function blenderVersion(path: string): Promise<string> {
-  const known = versions.get(path)
-  if (known) return known
-  // A cold first launch (Gatekeeper, Python start-up) can take several seconds.
-  const { stdout, stderr } = await execFileAsync(path, ['--version'], { timeout: 30_000 })
-  const line =
-    `${stdout}\n${stderr}`
-      .split('\n')
-      .map((text) => text.trim())
-      .find(Boolean) ?? '未知版本'
-  versions.set(path, line)
-  return line
-}
+/** Modelling checks at most every 30 s; the settings card always checks afresh. */
+const modellingCache = new RunnableCopyCache()
 
 /**
  * The first Blender that runs, so a damaged copy in /Applications never hides a working one in
  * ~/Applications. The settings card and product-shape modelling both use this.
  */
 export async function resolveBlender(
-  installed?: string[],
-  version: (path: string) => Promise<string> = blenderVersion,
+  options: {
+    signal?: AbortSignal
+    fresh?: boolean
+    installed?: string[]
+    version?: CopyVersion
+  } = {},
 ): Promise<RunnableCopy | null> {
-  return firstRunnableCopy(installed ?? (await executableCandidates(blenderCandidates())), version)
-}
-
-export async function findBlenderExecutable(): Promise<string | null> {
-  const blender = await resolveBlender()
-  return blender?.problem === null ? blender.path : null
+  return firstRunnableCopy(
+    options.installed ?? (await executableCandidates(blenderCandidates())),
+    options.version ?? blenderVersion,
+    { signal: options.signal, cache: options.fresh ? undefined : modellingCache },
+  )
 }

@@ -1,6 +1,12 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { executableCandidates, firstRunnableCopy, type RunnableCopy } from './runnable-copy'
+import {
+  executableCandidates,
+  firstRunnableCopy,
+  type CopyVersion,
+  type RunnableCopy,
+  type RunnableCopyCache,
+} from './runnable-copy'
 
 /** `kicad-cli` from the official app (system or personal Applications), Homebrew, or Linux. */
 export function kicadCliCandidates(): string[] {
@@ -22,13 +28,12 @@ export function installedKicadClis(candidates = kicadCliCandidates()): Promise<s
 export type KicadCliResolution = RunnableCopy
 
 /**
- * The first `kicad-cli` that actually runs; see {@link firstRunnableCopy}. The settings card and
- * the KiCad viewer both use this, so they always agree. `installed` defaults to
- * {@link installedKicadClis}.
+ * The first `kicad-cli` that actually runs; see `firstRunnableCopy`. The settings card and the
+ * KiCad viewer both use this, so they agree. `installed` defaults to {@link installedKicadClis}.
  */
 export async function resolveKicadCli(
-  version: (cli: string) => Promise<string>,
-  installed?: string[],
+  version: CopyVersion,
+  options: { installed?: string[]; signal?: AbortSignal; cache?: RunnableCopyCache } = {},
 ): Promise<KicadCliResolution | null> {
-  return firstRunnableCopy(installed ?? (await installedKicadClis()), version)
+  return firstRunnableCopy(options.installed ?? (await installedKicadClis()), version, options)
 }

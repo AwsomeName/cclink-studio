@@ -115,22 +115,23 @@ describe('resolveKicadCli', () => {
       return '10.0.8'
     }
     const candidates = [join(root, 'missing', 'kicad-cli'), broken, working]
-    expect(await resolveKicadCli(version, await installedKicadClis(candidates))).toEqual({
+    expect(
+      await resolveKicadCli(version, { installed: await installedKicadClis(candidates) }),
+    ).toEqual({
       path: working,
       version: '10.0.8',
       problem: null,
     })
     // With only the damaged copy, the reason comes back so the card can offer a reinstall.
-    expect(await resolveKicadCli(version, [broken])).toEqual({
+    expect(await resolveKicadCli(version, { installed: [broken] })).toEqual({
       path: broken,
       version: null,
       problem: 'dyld: Library not loaded',
     })
     expect(
-      await resolveKicadCli(
-        version,
-        await installedKicadClis([join(root, 'missing', 'kicad-cli')]),
-      ),
+      await resolveKicadCli(version, {
+        installed: await installedKicadClis([join(root, 'missing', 'kicad-cli')]),
+      }),
     ).toBeNull()
   })
 
