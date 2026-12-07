@@ -1,4 +1,5 @@
 import type { Command } from '../../stores/command-store'
+import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { focusAgentComposer } from '../markdown/markdown-navigation'
 import { toggleVoiceInputByShortcut } from './voice-input-controller'
@@ -25,6 +26,18 @@ export function createVoiceInputCommands(): Command[] {
         defaultBindings: [{ code: 'KeyM', modifiers: ['primary', 'shift'] }],
       },
       action: () => toggleVoiceInputByShortcut(openAgentComposer),
+    },
+    {
+      id: 'voiceInput.openSettings',
+      label: '语音输入设置：麦克风与自动结束',
+      category: '输入',
+      action: () =>
+        useTabStore.getState().openTab({
+          type: 'settings',
+          title: '语音输入',
+          icon: '⚙️',
+          settingsSection: 'voice-input',
+        }),
     },
   ]
 }

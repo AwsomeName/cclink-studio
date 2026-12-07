@@ -84,7 +84,7 @@ const voiceState = () =>
     return { phase: s.phase, owner: s.owner, notice: s.notice, engineReady: s.engineReady }
   })
 const squash = (text) => text.toLowerCase().replace(/\s+/g, '')
-const inputValue = () => page.locator('textarea.agent-input').first().inputValue()
+const inputValue = () => page.locator('textarea.agent-input:visible').first().inputValue()
 
 try {
   const fd = openSync(logFile, 'w')
@@ -137,9 +137,9 @@ try {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setAgentPanelMode('right')
   })
-  const textarea = page.locator('textarea.agent-input').first()
+  const textarea = page.locator('textarea.agent-input:visible').first()
   await textarea.waitFor()
-  const mic = page.locator('[data-agent-action="voice-input"]').first()
+  const mic = page.locator('[data-agent-action="voice-input"]:visible').first()
   await textarea.fill('先说明：')
   check('local workbench and Agent composer usable without login')
 
@@ -246,6 +246,41 @@ try {
   await shot('04-panel-closed')
   check('closing the composer while recording stops the mic and ends the session')
 
+  // 6. 设置页：能找到「语音输入」分区，设备列表、麦克风测试、自动结束都在；改成 30 秒。
+  await page.evaluate(async () => {
+    const { useCommandStore } = await import('/src/stores/command-store.ts')
+    await useCommandStore
+      .getState()
+      .executeCommand('voiceInput.openSettings', { source: 'palette' })
+  })
+  const silenceSelect = page.locator('#voice-input-silence')
+  await silenceSelect.waitFor()
+  const deviceOptions = await page.locator('#voice-input-device option').allTextContents()
+  console.log('DEVICE OPTIONS', JSON.stringify(deviceOptions))
+  assert.equal(deviceOptions[0], '跟随系统默认')
+  await page.getByRole('button', { name: '开始测试', exact: true }).click()
+  const testText = await waitFor(
+    async () => {
+      const t = await page.locator('.voice-settings [role=status]').first().textContent()
+      return t && !t.startsWith('打开所选麦克风') && !t.startsWith('请说几句话') && t
+    },
+    'mic test result',
+    15000,
+  )
+  console.log('MIC TEST →', testText)
+  await silenceSelect.selectOption('30')
+  await waitFor(
+    () =>
+      page.evaluate(
+        async () =>
+          (await window.cclinkStudio.settings.getAll()).voiceInputSilenceTimeoutSec === 30,
+      ),
+    'silence setting saved',
+  )
+  await shot('05-settings')
+  check('voice settings section: device list, mic test result, silence timeout saved')
+  await page.getByRole('button', { name: '返回工作台', exact: true }).click()
+
   // 6. 快捷键 ⌘⇧M：焦点不在输入框时也能给最近用过的 Agent 输入框开麦；
   //    之后一直不说话，60 秒静音自动结束。
   await page.evaluate(async () => {
@@ -269,11 +304,11 @@ try {
     120000,
   )
   console.log('AUTO FINISH after', Date.now() - silentFrom, 'ms:', auto.notice?.message)
-  assert.match(auto.notice?.message ?? '', /没有听到说话/)
+  assert.match(auto.notice?.message ?? '', /30 秒没有听到说话/)
   assert.equal((await status()).activeSessionId, null)
   assert(squash(await inputValue()).includes('日志'), 'last sentence kept')
-  await shot('05-silence-finish')
-  check('60 s without speech finishes automatically and keeps the text')
+  await shot('06-silence-finish')
+  check('silence timeout from settings (30 s) finishes automatically and keeps the text')
 
   // 7. 内嵌网页不能拿到麦克风。
   await page.evaluate(async (url) => {

@@ -4,6 +4,7 @@ import {
   cancelVoiceInput,
   registerVoiceInputTarget,
   releaseVoiceOwner,
+  setVoiceInputPreferences,
   setVoiceInputTestHooks,
   toggleVoiceInput,
   toggleVoiceInputByShortcut,
@@ -47,6 +48,7 @@ afterEach(async () => {
   await new Promise((r) => setTimeout(r, 0))
   for (const cleanup of cleanups.splice(0)) cleanup()
   vi.useRealTimers()
+  setVoiceInputPreferences(() => ({ deviceId: '', silenceTimeoutMs: VOICE_SILENCE_TIMEOUT_MS }))
   setVoiceInputTestHooks({})
   useVoiceInputStore.setState({ owner: null, phase: 'idle', notice: null })
 })
@@ -176,5 +178,58 @@ describe('voice input and read-aloud', () => {
     releaseVoiceOwner('box-t')
     await vi.waitFor(() => expect(useVoiceInputStore.getState().phase).toBe('idle'))
     useTtsStore.setState({ snapshot: null })
+  })
+})
+
+describe('voice input preferences', () => {
+  it('opens the chosen device and says so when it had to fall back', async () => {
+    const capture = vi.fn(async () => ({ stop: vi.fn(), fellBack: true }))
+    setVoiceInputTestHooks({ api: fakeApi('x'), capture })
+    setVoiceInputPreferences(() => ({ deviceId: 'usb-mic', silenceTimeoutMs: 60_000 }))
+    await toggleVoiceInput('box-p', { insert: vi.fn() })
+    expect(capture).toHaveBeenCalledWith(expect.anything(), { deviceId: 'usb-mic' })
+    expect(useVoiceInputStore.getState().phase).toBe('listening')
+    expect(useVoiceInputStore.getState().notice?.message).toContain('系统默认麦克风')
+  })
+
+  it('never auto-finishes when the silence timeout is off', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const api = fakeApi('x')
+    let handlers: MicCaptureHandlers | null = null
+    setVoiceInputTestHooks({
+      api,
+      capture: async (h) => {
+        handlers = h
+        return { stop: vi.fn() }
+      },
+    })
+    setVoiceInputPreferences(() => ({ deviceId: '', silenceTimeoutMs: 0 }))
+    await toggleVoiceInput('box-q', { insert: vi.fn() })
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    ;(handlers as unknown as MicCaptureHandlers).onChunk(new Uint8Array(3200))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(api.finish).not.toHaveBeenCalled()
+    expect(useVoiceInputStore.getState().phase).toBe('listening')
+  })
+
+  it('uses the configured timeout in the message', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const api = fakeApi('x')
+    let handlers: MicCaptureHandlers | null = null
+    setVoiceInputTestHooks({
+      api,
+      capture: async (h) => {
+        handlers = h
+        return { stop: vi.fn() }
+      },
+    })
+    setVoiceInputPreferences(() => ({ deviceId: '', silenceTimeoutMs: 30_000 }))
+    await toggleVoiceInput('box-r', {
+      insert: vi.fn(() => ({ inserted: true, truncated: false })),
+    })
+    vi.setSystemTime(Date.now() + 31_000)
+    ;(handlers as unknown as MicCaptureHandlers).onChunk(new Uint8Array(3200))
+    await vi.waitFor(() => expect(useVoiceInputStore.getState().phase).toBe('idle'))
+    expect(useVoiceInputStore.getState().notice?.message).toContain('30 秒')
   })
 })

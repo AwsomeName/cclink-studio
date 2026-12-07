@@ -32,6 +32,7 @@ import {
   IconDatabase,
   IconGlobe,
   IconKeyboard,
+  IconMic,
   IconLink,
   IconMonitor,
   IconPaintbrush,
@@ -41,6 +42,7 @@ import {
   IconTool,
 } from '../common/Icons'
 import { Toggle } from '../common/Toggle'
+import { VoiceInputSettings } from '../../features/voice-input/VoiceInputSettings'
 import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
 import { ComponentManagementSettings } from './ComponentManagementSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
@@ -74,6 +76,7 @@ type SettingsSectionId =
   | 'git-backup'
   | 'cad'
   | 'shortcuts'
+  | 'voice-input'
   | 'about'
 type AppSettingKey = Extract<keyof AppSettings, string>
 
@@ -90,6 +93,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'appearance', label: '外观', group: '通用', icon: IconPaintbrush },
   { id: 'editor', label: '编辑器', group: '通用', icon: IconFile },
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
+  { id: 'voice-input', label: '语音输入', group: '通用', icon: IconMic },
   { id: 'connections', label: 'API Key 与连接', group: 'AI 与服务', icon: IconLink },
   { id: 'agent-capabilities', label: 'Agent 行为与工具', group: 'AI 与服务', icon: IconRobot },
   { id: 'compute-slots', label: '运行时额度', group: 'AI 与服务', icon: IconMonitor },
@@ -214,6 +218,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
     label: '编辑器',
     description: '配置编辑器字体、字号、换行和隐藏文件显示。',
     keywords: ['editor', 'markdown', 'file', '编辑器', '文件'],
+  },
+  {
+    sectionId: 'voice-input',
+    label: '语音输入',
+    description: '选择麦克风并测试，设置没说话多久自动结束录音。',
+    keywords: ['voice', 'mic', 'microphone', 'dictation', '语音', '麦克风', '听写', '录音'],
   },
   {
     sectionId: 'shortcuts',
@@ -1594,6 +1604,18 @@ export function SettingsPage({
               </div>
             </div>
           </section>
+        )}
+
+        {activeSection === 'voice-input' && (
+          <VoiceInputSettings
+            settings={settings}
+            update={update}
+            renderRow={(settingKey, children) => (
+              <SettingsRow settingKey={settingKey} settings={settings} onReset={resetOne}>
+                {children}
+              </SettingsRow>
+            )}
+          />
         )}
 
         {activeSection === 'shortcuts' && (
