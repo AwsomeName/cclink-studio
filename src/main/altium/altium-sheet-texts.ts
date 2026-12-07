@@ -159,8 +159,10 @@ export function prepareSheetTexts(
           width = 0
           for (const char of text) width += (char.codePointAt(0)! < 0x80 ? 0.5 : 1) * size
         }
+        let listed: number | undefined
         if (text && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(size)) {
           if (texts.length < ALTIUM_MAX_SHEET_TEXTS) {
+            listed = texts.length
             const own = attribute(attributes, 'data-record')
             let owner: AltiumSheetTextOwner | undefined
             if (own === '34' || own === '41') owner = owners?.texts.get(`${text}@${pointKey(x, y)}`)
@@ -183,13 +185,15 @@ export function prepareSheetTexts(
             })
           } else truncated = true
         }
-        if (font.family === rawFamily && width === undefined) return whole
+        if (font.family === rawFamily && width === undefined && listed === undefined) return whole
         let next = attributes.replace(
           /\sfont-family="[^"]*"/,
           ` font-family="${escapeAttribute(font.family)}"`,
         )
         if (width !== undefined && !/\stextLength=/.test(next))
           next += ` textLength="${+width.toFixed(3)}" lengthAdjust="spacingAndGlyphs"`
+        // Lets a read-only view move this exact text without re-parsing the sheet.
+        if (listed !== undefined) next = ` data-text="${listed}"${next}`
         return `<text${next}>${body}</text>`
       },
     )

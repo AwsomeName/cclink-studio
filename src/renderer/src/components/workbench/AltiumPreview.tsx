@@ -21,6 +21,7 @@ import {
   type AltiumViewMemory,
 } from './altium-view-memory'
 import { canvasMeasure, describeOwner, findOverlapClusters } from './altium-text-overlaps'
+import { AltiumTidyLeaders, AltiumTidySwitch, useAltiumTidy } from './AltiumTidyView'
 import './altium-preview.css'
 
 /** Optional component picking on a PCB (used by 板子检查 short work). */
@@ -123,10 +124,22 @@ function AltiumDrawing({
   const [showOverlaps, setShowOverlaps] = useState(false)
   const [clusterIndex, setClusterIndex] = useState<number | null>(null)
   const [hoverMember, setHoverMember] = useState<number | null>(null)
+  // 整理文字（只读）: off by default; the Tab remembers its own choice.
+  const [tidy, setTidy] = useState(remembered?.tidy ?? false)
+  const [markTidyOverlaps, setMarkTidyOverlaps] = useState(true)
   const [channel, setChannel] = useState<AudioChannel>('left')
   const beforeGuide = useRef(view)
-  const latest = useRef({ drawing, selectedLayer, showHidden, view, guideIndex, loading, error })
-  latest.current = { drawing, selectedLayer, showHidden, view, guideIndex, loading, error }
+  const latest = useRef({
+    drawing,
+    selectedLayer,
+    showHidden,
+    view,
+    guideIndex,
+    loading,
+    error,
+    tidy,
+  })
+  latest.current = { drawing, selectedLayer, showHidden, view, guideIndex, loading, error, tidy }
   const tabId = menu?.tabId
   useEffect(() => {
     if (!tabId) return
@@ -139,6 +152,7 @@ function AltiumDrawing({
         drawing: state.drawing,
         selectedLayer: state.selectedLayer,
         showHidden: state.showHidden,
+        tidy: state.tidy,
         // Leaving mid-guide keeps the view you had before the guide took over.
         view: state.guideIndex === null ? state.view : beforeGuide.current,
       }
@@ -269,13 +283,23 @@ function AltiumDrawing({
   const fit = (): void => setView({ scale: 1, x: 0, y: 0 })
 
   const geometry = drawing.board
-  const overlaps = useMemo(
+  const originalOverlaps = useMemo(
     () =>
       drawing.texts && !loading && !error
         ? findOverlapClusters(drawing.texts, canvasMeasure())
         : { boxes: [], clusters: [] },
     [drawing.texts, loading, error],
   )
+  const tidyView = useAltiumTidy(drawing, tidy && !loading && !error, originalOverlaps.boxes)
+  const overlaps = useMemo(
+    () =>
+      tidyView.result?.moves.length && tidyView.texts
+        ? findOverlapClusters(tidyView.texts, canvasMeasure())
+        : originalOverlaps,
+    [tidyView.result, tidyView.texts, originalOverlaps],
+  )
+  const marksVisible = tidyView.result ? markTidyOverlaps : showOverlaps
+  const changeMarks = tidyView.result ? setMarkTidyOverlaps : setShowOverlaps
   const cluster = clusterIndex === null ? undefined : overlaps.clusters[clusterIndex]
   const clusterAt = (element: EventTarget | null): number | null => {
     const raw =
@@ -287,7 +311,7 @@ function AltiumDrawing({
   const openCluster = (index: number | null): void => {
     setClusterIndex(index)
     setHoverMember(null)
-    if (index !== null) setShowOverlaps(true)
+    if (index !== null) changeMarks(true)
   }
   // Bring the open overlap into view, zoomed in enough to read it.
   useEffect(() => {
@@ -439,9 +463,9 @@ function AltiumDrawing({
           overlaps.clusters.length > 0
             ? {
                 count: overlaps.clusters.length,
-                checked: showOverlaps,
+                checked: marksVisible,
                 onChange: (checked) => {
-                  setShowOverlaps(checked)
+                  changeMarks(checked)
                   if (!checked) openCluster(null)
                 },
               }
@@ -570,7 +594,7 @@ function AltiumDrawing({
             <img
               alt={`${initial.fileName} ${selectedLayer || '全部层'}只读图纸`}
               draggable={false}
-              src={`data:image/svg+xml;base64,${drawing.content}`}
+              src={`data:image/svg+xml;base64,${tidyView.content}`}
               onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
               style={{ transform }}
             />
@@ -619,7 +643,35 @@ function AltiumDrawing({
                 })}
               </svg>
             )}
-            {showOverlaps && geometry && overlaps.clusters.length > 0 && (
+            {tidyView.result && tidyView.texts && geometry && (
+              <AltiumTidyLeaders
+                result={tidyView.result}
+                texts={tidyView.texts}
+                boxes={overlaps.boxes}
+                selected={picking?.selected ?? null}
+                width={geometry.width}
+                height={geometry.height}
+                transform={transform}
+                zoom={view.scale}
+              />
+            )}
+            {drawing.documentKind === 'schematic' && (
+              <AltiumTidySwitch
+                overlapCount={overlaps.clusters.length}
+                tidy={tidy}
+                result={tidyView.result}
+                places={{
+                  before: originalOverlaps.clusters.length,
+                  after: overlaps.clusters.length,
+                }}
+                layoutStatus={tidyView.status}
+                onChange={(next) => {
+                  setTidy(next)
+                  openCluster(null)
+                }}
+              />
+            )}
+            {marksVisible && geometry && overlaps.clusters.length > 0 && (
               <svg
                 className="altium-overlaps"
                 viewBox={`0 0 ${geometry.width} ${geometry.height}`}
@@ -714,7 +766,11 @@ function AltiumDrawing({
               重叠 {clusterIndex! + 1} / {overlaps.clusters.length} · {cluster.members.length}{' '}
               段文字压在一起
             </strong>
-            <span>原图排版，未移动任何文字；移到一行上可看它属于哪个元件</span>
+            <span>
+              {tidyView.result
+                ? '此处文字保留原位，移到一行上可查看归属'
+                : '原图排版，未移动任何文字；移到一行上可看它属于哪个元件'}
+            </span>
           </div>
           <ul>
             {cluster.members.map((member) => {

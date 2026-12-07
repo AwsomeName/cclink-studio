@@ -1,0 +1,63 @@
+/* 整理文字（只读）: leaders back to parts, and the corner switch. */
+.altium-tidy-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+  pointer-events: none;
+}
+.altium-tidy-leaders line {
+  stroke: #8c8c8c;
+  stroke-opacity: 0.8;
+  stroke-width: calc(1px * var(--tidy-px, 1));
+  stroke-dasharray: calc(4px * var(--tidy-px, 1)) calc(3px * var(--tidy-px, 1));
+  vector-effect: non-scaling-stroke;
+}
+.altium-tidy-switch {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 20px);
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  font-size: 12px;
+  cursor: default;
+}
+.altium-tidy-switch span {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.altium-tidy-switch button {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: 1px solid #fa8c16;
+  border-radius: 4px;
+  background: rgba(250, 140, 22, 0.12);
+  color: inherit;
+  cursor: pointer;
+}
+.altium-tidy-switch.on button {
+  border-color: var(--border-color);
+  background: transparent;
+}
+
+.altium-tidy-leaders .selected line,
+.altium-tidy-leaders .selected rect {
+  stroke: #087e84;
+  stroke-opacity: 1;
+  stroke-width: calc(2px * var(--tidy-px, 1));
+  vector-effect: non-scaling-stroke;
+}
+.altium-tidy-leaders .selected rect {
+  fill: rgba(19, 194, 194, 0.12);
+}
