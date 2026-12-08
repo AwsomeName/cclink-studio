@@ -585,6 +585,8 @@ function rewriteDocumentReferences(
     const next =
       normalizeRelativePath(relative(dirname(targetPath), absoluteTarget)) ||
       basename(absoluteTarget)
+    // Keep the author's spelling (e.g. unencoded Chinese names) when the link still resolves.
+    if (next === normalizeRelativePath(decoded)) return destination
     return `${encodeMarkdownPath(next)}${suffix}`
   })
 }

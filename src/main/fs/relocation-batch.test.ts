@@ -120,6 +120,15 @@ it('moves managed Markdown assets including empty folders, preserving unmanaged 
   expect(await readFile(path('.assets/note/legacy.png'), 'utf8')).toBe('old')
   expect(await readFile(path('sub/new.assets/x.png'), 'utf8')).toBe('img')
 })
+it('keeps Markdown bytes unchanged when a move into another folder leaves asset links valid', async () => {
+  const original = '# 方案\n\n![示意](方案.assets/diagram.png)\n'
+  await mkdir(path('方案.assets'))
+  await writeFile(path('方案.md'), original)
+  await writeFile(path('方案.assets/diagram.png'), 'img')
+  await run([move('方案.md', '文档/方案.md')])
+  expect(await readFile(path('文档/方案.md'), 'utf8')).toBe(original)
+  expect(await readFile(path('文档/方案.assets/diagram.png'), 'utf8')).toBe('img')
+})
 it('detects a target created after preflight and restores exact Markdown bytes and directories', async () => {
   const original = '![pic](note.assets/x.png)\r\n'
   await mkdir(path('note.assets'))
