@@ -1,5 +1,6 @@
 import { ownerDeskConversation } from '@shared/owner/profile'
 import type { Command } from '../../../stores/command-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useToastStore } from '../../../components/common/Toast'
 import { resolveAffairMenuIds } from '../../owner/owner-affair-context-surface'
@@ -9,6 +10,9 @@ import { StaleContextTargetError } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
 const commandId = 'ownerAffair.sendToConversation'
+const remoteReason = '远程会话暂不支持挂载本地交办引用'
+const isRemote = () => useWorkspaceStore.getState().activeWorkspaceRef.kind === 'remote'
+
 export const ownerAffairCommands: Command[] = [
   {
     id: commandId,
@@ -20,13 +24,22 @@ export const ownerAffairCommands: Command[] = [
       target?.kind === 'owner-affair'
         ? `发送到当前会话（${target.affairIds.length} 件交办）`
         : '发送到当前会话',
-    enabled: () =>
-      !!useAgentStore.getState().activeConversationId || { enabled: false, reason: '请先打开会话' },
+    enabled: () => {
+      if (isRemote()) return { enabled: false, reason: remoteReason }
+      return (
+        !!useAgentStore.getState().activeConversationId || {
+          enabled: false,
+          reason: '请先打开会话',
+        }
+      )
+    },
     action: async (context) => {
       const target = context?.target
       if (target?.kind !== 'owner-affair') return
+      if (isRemote()) throw new StaleContextTargetError(remoteReason)
       const conversationId = useAgentStore.getState().activeConversationId
       const ids = await resolveAffairMenuIds(target)
+      if (isRemote()) throw new StaleContextTargetError(remoteReason)
       const toast = useToastStore.getState()
       if (useAgentStore.getState().activeConversationId !== conversationId) {
         throw new StaleContextTargetError('当前会话已切换，请重新选择交办')

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { remoteWorkspaceRef } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useCommandStore } from '../../../stores/command-store'
 import { useToastStore } from '../../../components/common/Toast'
@@ -10,6 +12,9 @@ import { ownerAffairCommands } from './owner-affair-context-actions'
 
 const command = ownerAffairCommands[0]
 const get = vi.fn<(id: string) => Promise<Affair>>()
+const initialWorkspace = useWorkspaceStore.getState()
+const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'test', path: '/remote' })
+const remoteReason = '远程会话暂不支持挂载本地交办引用'
 const initialAgent = useAgentStore.getState()
 const initialOwners = useOwners.getState()
 const initialCommands = useCommandStore.getState()
@@ -46,6 +51,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   unregister()
+  useWorkspaceStore.setState(initialWorkspace, true)
   useOwners.setState(initialOwners, true)
   useAgentStore.setState(initialAgent, true)
   useCommandStore.setState(initialCommands, true)
@@ -93,4 +99,21 @@ it('respects the existing sending boundary of a different Bot desk', async () =>
   useAgentStore.setState({ activeConversationId: 'owner-desk-other' })
   await execute(target())
   expect(useToastStore.getState().message).toContain('4 件不属于当前 Bot')
+})
+
+it('disables sending local affairs from a remote workspace and rejects a direct invocation', async () => {
+  useWorkspaceStore.setState({ activeWorkspaceRef: remote })
+  const t = target()
+  expect(await execute(t)).toEqual({ ok: false, reason: 'disabled', message: remoteReason })
+  await expect(command.action({ source: 'context-menu', target: t })).rejects.toThrow(remoteReason)
+  expect(get).not.toHaveBeenCalled()
+  expect(useAgentStore.getState().conversations).toBe(initialAgent.conversations)
+})
+
+it('rejects a switch to a remote workspace while the selected affairs are being read', async () => {
+  const pending = execute(target())
+  expect(get).toHaveBeenCalled()
+  useWorkspaceStore.setState({ activeWorkspaceRef: remote })
+  expect(await pending).toEqual({ ok: false, reason: 'stale-target', message: remoteReason })
+  expect(useAgentStore.getState().conversations).toBe(initialAgent.conversations)
 })

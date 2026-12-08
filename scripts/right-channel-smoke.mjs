@@ -295,6 +295,17 @@ try {
   assert(!(await remotePanel.locator('[data-owner-contact]').count()), '远程项目列出了本机 Bot')
   step('打开离线 CodexHost 项目，仍可进入 Bot 面板查看原因，新建保持禁用')
 
+  await page.locator('[data-project-nav-button]').click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  const handoffs = page.locator('.own-exec-tree')
+  await handoffs.getByRole('button', { name: '全部', exact: true }).click()
+  await handoffs.locator('[data-select-affair]').first().click({ button: 'right' })
+  const send = page.getByRole('menuitem', { name: '发送到当前会话（1 件交办）' })
+  await send.waitFor()
+  assert(await send.isDisabled(), '远程项目仍能挂载本地交办')
+  assert((await send.getAttribute('title')) === '远程会话暂不支持挂载本地交办引用', '禁用原因不符')
+  step('远程项目在交办「全部」右键可见禁用原因')
+
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))
   await s.close()

@@ -48,7 +48,7 @@ export function useAffairSelection(rows: Row[], view: string) {
   useEffect(() => {
     if (!selected.length) return
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') clear()
+      if (e.key === 'Escape' && !e.repeat && !useContextMenuStore.getState().open) clear()
     }
     window.addEventListener('keydown', escape, true)
     return () => window.removeEventListener('keydown', escape, true)

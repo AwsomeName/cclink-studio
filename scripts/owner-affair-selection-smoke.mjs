@@ -173,6 +173,9 @@ try {
     await page.keyboard.press('ContextMenu')
     await send(3).waitFor()
     await page.keyboard.press('Escape')
+    await send(3).waitFor({ state: 'hidden' })
+    assert.equal(await selected(tree).count(), 3)
+    await page.keyboard.press('Escape')
     assert.equal(await selected(tree).count(), 0)
   }
   await tree
@@ -181,13 +184,14 @@ try {
     .click({ modifiers: ['ControlOrMeta'] })
   await page.locator('[data-home-tab]').first().click()
   assert.equal(await selected(tree).count(), 0)
-  console.log('✓ 本项目 / 全部均支持多选和菜单键，Esc 和切换工作台 Tab 清空选择')
+  console.log(
+    '✓ 本项目 / 全部均支持多选和菜单键，首次 Esc 关菜单、再次 Esc 清选区，切换工作台 Tab 清空选择',
+  )
   // Simulate a reassignment in another window after this menu captured four ids.
   const rows = tree.locator('[data-select-affair]')
   await rows.first().click({ button: 'right' })
   await send(1).waitFor()
   await page.keyboard.press('Escape')
-  await rows.first().click({ modifiers: ['ControlOrMeta'] })
   await rows.last().click({ modifiers: ['Shift'] })
   await rows.first().click({ button: 'right' })
   await send(4).waitFor()
