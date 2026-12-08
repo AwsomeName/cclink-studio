@@ -295,6 +295,8 @@ async function startVoiceInput(owner: string, sink: VoiceInputSink): Promise<voi
       return
     }
     current.capture = capture
+    // 从麦克风真正打开算起：用户在系统授权弹窗上停留再久，也不会一开就被判成没说话。
+    current.lastVoiceAt = Date.now()
     if (capture.fellBack)
       notify({
         owner,

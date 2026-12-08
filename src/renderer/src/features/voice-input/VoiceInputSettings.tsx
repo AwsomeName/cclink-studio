@@ -72,12 +72,15 @@ export function VoiceInputSettings({
     setStatus(await window.cclinkStudio.voiceInput.status().catch(() => null))
   }, [])
 
+  const mounted = useRef(true)
   useEffect(() => {
+    mounted.current = true
     void refresh()
     const onChange = (): void => void refresh()
     navigator.mediaDevices.addEventListener('devicechange', onChange)
     return () => {
       navigator.mediaDevices.removeEventListener('devicechange', onChange)
+      mounted.current = false
       stopTest.current?.()
     }
   }, [refresh])
@@ -96,6 +99,11 @@ export function VoiceInputSettings({
       const failure = error instanceof MicCaptureError ? error : describeCaptureError(error)
       setTest({ phase: 'error', message: failure.message, denied: failure.kind === 'denied' })
       void refresh()
+      return
+    }
+    // 授权弹窗期间离开了设置页：立刻关掉刚打开的麦克风。
+    if (!mounted.current) {
+      stream.getTracks().forEach((track) => track.stop())
       return
     }
     // 授权之后设备名才拿得到。

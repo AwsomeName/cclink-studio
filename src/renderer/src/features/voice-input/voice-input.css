@@ -62,6 +62,14 @@
   text-overflow: ellipsis;
 }
 
+.voice-strip-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #6b7280);
+}
+
 .voice-strip-actions {
   margin-left: auto;
   display: flex;

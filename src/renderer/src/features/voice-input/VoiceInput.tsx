@@ -95,6 +95,7 @@ export function VoiceInputStrip({ owner }: { owner: string }): ReactElement | nu
       <div className="voice-strip recording" role="status" aria-live="polite">
         <span className={`voice-dot ${state.phase === 'listening' ? 'live' : ''}`} />
         <span className="voice-strip-label">{label}</span>
+        {notice ? <span className="voice-strip-note">{notice.message}</span> : null}
         {state.phase === 'listening' ? <LevelBars level={state.level} /> : null}
         {state.phase === 'listening' ? <span className="voice-time">{elapsed}</span> : null}
         <span className="voice-strip-actions">

@@ -232,4 +232,30 @@ describe('voice input preferences', () => {
     await vi.waitFor(() => expect(useVoiceInputStore.getState().phase).toBe('idle'))
     expect(useVoiceInputStore.getState().notice?.message).toContain('30 秒')
   })
+
+  it('counts silence from when the mic actually opened, not from the permission prompt', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const api = fakeApi('x')
+    let handlers: MicCaptureHandlers | null = null
+    let open: () => void = () => undefined
+    setVoiceInputTestHooks({
+      api,
+      capture: (h) =>
+        new Promise((resolve) => {
+          handlers = h
+          open = () => resolve({ stop: vi.fn() })
+        }),
+    })
+    setVoiceInputPreferences(() => ({ deviceId: '', silenceTimeoutMs: 30_000 }))
+    const starting = toggleVoiceInput('box-u', { insert: vi.fn() })
+    await vi.waitFor(() => expect(handlers).not.toBeNull())
+    // 用户在系统授权弹窗上犹豫了 45 秒。
+    vi.setSystemTime(Date.now() + 45_000)
+    open()
+    await starting
+    ;(handlers as unknown as MicCaptureHandlers).onChunk(new Uint8Array(3200))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(api.finish).not.toHaveBeenCalled()
+    expect(useVoiceInputStore.getState().phase).toBe('listening')
+  })
 })
