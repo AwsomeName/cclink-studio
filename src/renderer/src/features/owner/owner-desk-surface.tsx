@@ -1,3 +1,4 @@
+import { useAffairSelection } from './use-affair-selection'
 import { useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { AgentPanelHeaderOverride } from '../../components/agent-panel/agent-panel-view'
@@ -91,8 +92,13 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
   const red = asks.filter((x) => x.ask!.tone === 'red')
   const news = asks.filter((x) => x.ask!.tone === 'gray' && Date.now() - x.a.updated < RECENT_MS)
   const count = red.length + news.length + habits.length
-  if (!count) return null
   const shown = open ?? red.length > 0
+  const visible = shown ? [...red, ...news] : []
+  const selection = useAffairSelection(
+    visible.map(({ a }) => a),
+    p.id,
+  )
+  if (!count) return null
   return (
     <div className="own-desk-asks" data-desk-asks={red.length}>
       <button className="own-desk-asks-head" aria-expanded={shown} onClick={() => setOpen(!shown)}>
@@ -102,8 +108,14 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
       </button>
       {shown && (
         <div className="own-desk-asks-list">
-          {[...red, ...news].map(({ a, ask }) => (
-            <div key={a.id} className={'own-desk-ask ' + ask!.tone} data-desk-ask={a.id}>
+          {visible.map(({ a, ask }) => (
+            <div
+              key={a.id}
+              className={'own-desk-ask ' + ask!.tone}
+              data-desk-ask={a.id}
+              {...selection.row(a.id)}
+            >
+              {selection.checkbox(a)}
               <button className="own-desk-ask-title" onClick={openAffair(a)} title="打开交办页">
                 📌 {affairTitle(a)} ›
               </button>

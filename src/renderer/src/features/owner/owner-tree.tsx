@@ -1,3 +1,4 @@
+import { useAffairSelection, type AffairSelection } from './use-affair-selection'
 import { AffairClaim } from './affair-claim'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTabStore } from '../../stores/tab-store'
@@ -36,6 +37,7 @@ function AffairRow({
   depth,
   expanded,
   toggle,
+  selection,
   currentAffair,
   notify,
   action,
@@ -45,6 +47,7 @@ function AffairRow({
   depth: number
   expanded: boolean
   toggle: () => void
+  selection: AffairSelection
   currentAffair: string | null
   notify: (m: string) => void
   action?: React.ReactNode
@@ -60,39 +63,42 @@ function AffairRow({
       : next(a, running)
   return (
     <div role="treeitem" aria-expanded={expanded} data-owner-row={a.id}>
-      <div
-        className={'own-tree-row' + (currentAffair === a.id ? ' current' : '')}
-        style={{ paddingLeft: 6 + depth * 12 }}
-        onClick={() => {
-          openOwnerAffair(a.id)
-          if (!expanded) toggle()
-        }}
-        title={a.title}
-      >
-        <button
-          className="own-tree-twisty"
-          aria-label={expanded ? '折叠' : '展开'}
-          onClick={(e) => {
-            e.stopPropagation()
-            toggle()
+      <div {...selection.row(a.id)}>
+        {selection.checkbox(a)}
+        <div
+          className={'own-tree-row' + (currentAffair === a.id ? ' current' : '')}
+          style={{ paddingLeft: 20 + depth * 12 }}
+          onClick={() => {
+            openOwnerAffair(a.id)
+            if (!expanded) toggle()
           }}
+          title={a.title}
         >
-          {expanded ? '▾' : '▸'}
-        </button>
-        <span className={'own-tree-dot ' + tone(a, running)} aria-hidden />
-        <span className="own-tree-kind" aria-hidden>
-          ◈
-        </span>
-        <span className="own-tree-name">{affairTitle(a)}</span>
-        {action}
+          <button
+            className="own-tree-twisty"
+            aria-label={expanded ? '折叠' : '展开'}
+            onClick={(e) => {
+              e.stopPropagation()
+              toggle()
+            }}
+          >
+            {expanded ? '▾' : '▸'}
+          </button>
+          <span className={'own-tree-dot ' + tone(a, running)} aria-hidden />
+          <span className="own-tree-kind" aria-hidden>
+            ◈
+          </span>
+          <span className="own-tree-name">{affairTitle(a)}</span>
+          {action}
+        </div>
+        <small
+          className={'own-tree-state ' + tone(a, running)}
+          style={{ paddingLeft: 30 + depth * 12 }}
+        >
+          {state}
+          {meta ? ' · ' + meta : ''}
+        </small>
       </div>
-      <small
-        className={'own-tree-state ' + tone(a, running)}
-        style={{ paddingLeft: 30 + depth * 12 }}
-      >
-        {state}
-        {meta ? ' · ' + meta : ''}
-      </small>
       {expanded && (
         <div style={{ paddingLeft: depth * 12 }}>
           <OwnerAffairChildren
@@ -191,6 +197,12 @@ export function OwnerTreeSection() {
     const key = handoffGroup(a, active.has(a.id), owner)
     grouped.set(key, [...(grouped.get(key) ?? []), a])
   }
+  const visible = showAll
+    ? []
+    : HANDOFF_GROUPS.flatMap((g) =>
+        (openGroups[g.key] ?? !g.folded) ? (grouped.get(g.key) ?? []) : [],
+      )
+  const selection = useAffairSelection(visible, showAll ? 'all' : 'project')
   return (
     <div className="owner-dialog own-exec-tree" aria-label="交办">
       <div className="own-tree-group-head">
@@ -271,6 +283,7 @@ export function OwnerTreeSection() {
                       <AffairRow
                         key={a.id}
                         a={a}
+                        selection={selection}
                         depth={0}
                         expanded={!!openAffairs[a.id]}
                         toggle={() => toggleAffair(a.id)}

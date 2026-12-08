@@ -64,7 +64,10 @@ import {
   type ConversationRuntimeAdapterStatus,
 } from '../../utils/conversation-runtime-adapter'
 import { createConversationRunController } from '../../features/agent-conversations/conversation-run-controller'
-import { AGENT_FOCUS_COMPOSER_EVENT } from '../../features/markdown/markdown-navigation'
+import {
+  AGENT_FOCUS_COMPOSER_EVENT,
+  composerFocusMatches,
+} from '../../features/markdown/markdown-navigation'
 import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
 import { useToastStore } from '../common/Toast'
@@ -142,10 +145,12 @@ export function WorkbenchAgentConversation({
   )
 
   useEffect(() => {
-    const focusComposer = (): void => inputRef.current?.focus()
+    const focusComposer = (event: Event): void => {
+      if (composerFocusMatches(event, conversationId)) inputRef.current?.focus()
+    }
     window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focusComposer)
     return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focusComposer)
-  }, [])
+  }, [conversationId])
 
   useEffect(() => {
     if (!conversation) return

@@ -1,0 +1,69 @@
+import { ownerDeskConversation } from '@shared/owner/profile'
+import type { Command } from '../../../stores/command-store'
+import { useAgentStore } from '../../../stores/agent-store'
+import { useToastStore } from '../../../components/common/Toast'
+import { resolveAffairMenuIds } from '../../owner/owner-affair-context-surface'
+import { mountAffairReferences } from '../../owner/owner-workbench'
+import { useContextActionDiagnosticsStore } from '../context-action-diagnostics'
+import { StaleContextTargetError } from '../context-target'
+import type { MenuContribution } from '../menu-contribution-registry'
+
+const commandId = 'ownerAffair.sendToConversation'
+export const ownerAffairCommands: Command[] = [
+  {
+    id: commandId,
+    label: '发送到当前会话',
+    category: '交办',
+    contextOnly: true,
+    visible: ({ target }) => target?.kind === 'owner-affair',
+    contextLabel: ({ target }) =>
+      target?.kind === 'owner-affair'
+        ? `发送到当前会话（${target.affairIds.length} 件交办）`
+        : '发送到当前会话',
+    enabled: () =>
+      !!useAgentStore.getState().activeConversationId || { enabled: false, reason: '请先打开会话' },
+    action: async (context) => {
+      const target = context?.target
+      if (target?.kind !== 'owner-affair') return
+      const conversationId = useAgentStore.getState().activeConversationId
+      const ids = await resolveAffairMenuIds(target)
+      const toast = useToastStore.getState()
+      if (useAgentStore.getState().activeConversationId !== conversationId) {
+        throw new StaleContextTargetError('当前会话已切换，请重新选择交办')
+      }
+      const valid = ids.filter(
+        (id) =>
+          !conversationId.startsWith('owner-desk-') ||
+          (target.ownersAtOpen[id] &&
+            ownerDeskConversation(target.ownersAtOpen[id]) === conversationId),
+      )
+      if (valid.length) mountAffairReferences(valid, conversationId)
+      const messages = []
+      if (valid.length) messages.push(`当前会话已挂载 ${valid.length} 件交办`)
+      if (ids.length !== target.affairIds.length) {
+        const message = `${target.affairIds.length - ids.length} 件交办已删除、改派、不可见或无法读取，已跳过`
+        if (!ids.length) throw new StaleContextTargetError(message)
+        useContextActionDiagnosticsStore
+          .getState()
+          .record({ kind: 'stale-target', targetKind: target.kind, commandId, message })
+        messages.push(message)
+      }
+      if (valid.length < ids.length)
+        messages.push(`${ids.length - valid.length} 件不属于当前 Bot，已跳过`)
+      toast.show(
+        messages.join('；'),
+        valid.length === target.affairIds.length ? 'success' : 'warning',
+      )
+    },
+  },
+]
+export const ownerAffairContributions: MenuContribution[] = [
+  {
+    id: 'owner-affair.send',
+    targetKinds: ['owner-affair'],
+    commandId,
+    group: '40-copy',
+    order: 10,
+    icon: '↗',
+  },
+]

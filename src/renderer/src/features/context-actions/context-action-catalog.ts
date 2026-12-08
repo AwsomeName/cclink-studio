@@ -1,4 +1,8 @@
 import {
+  ownerAffairCommands,
+  ownerAffairContributions,
+} from './domains/owner-affair-context-actions'
+import {
   messageImageCommands,
   messageImageContributions,
 } from './domains/message-image-context-actions'
@@ -64,6 +68,7 @@ import {
 } from './domains/altium-context-actions'
 
 export const contextActionCommands = [
+  ...ownerAffairCommands,
   ...createTtsCommands(),
   ...createTabContextCommands(),
   ...createEditorGroupCommands(),
@@ -86,6 +91,7 @@ export const contextActionCommands = [
 ]
 
 export const contextActionContributions = [
+  ...ownerAffairContributions,
   ...ttsMenuContributions,
   ...tabMenuContributions,
   ...editorGroupMenuContributions,

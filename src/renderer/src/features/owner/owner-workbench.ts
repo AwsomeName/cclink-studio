@@ -15,7 +15,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { recheckHomes } from './home-locations'
 import { useOwnerView } from './owner-view-store'
 import type { Affair } from './affair'
-import { focusAgentComposer } from '../markdown/markdown-navigation'
+import { focusConversationComposer } from '../markdown/markdown-navigation'
 import { projectConversationGroups } from '../agent-conversations/local-session-sidebar'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 
@@ -80,8 +80,8 @@ export function finishNewAffair(draftTabId: string, affairId: string): void {
   }
 }
 
-/** Reveal the selected desk even when the current tab used the focus layout. */
-function revealOwnerChat(): void {
+/** Reveal the active conversation even when the current tab used the focus layout. */
+function revealCurrentChat(): void {
   const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
   if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
     setTabLayout(activeTabId, 'standard')
@@ -155,16 +155,25 @@ export async function discussAffair(affairId: string): Promise<void> {
     useOwners.getState().items.find((a) => a.id === affairId)?.ownerId !== ownerId
   )
     return
-  agent.addMountedResource(
-    {
-      id: 'owner-affair:' + affairId,
-      kind: 'owner-affair',
-      label: '交办引用',
-      ref: { type: 'owner-affair', affairId },
-    },
-    id,
-  )
-  requestAnimationFrame(focusAgentComposer)
+  mountAffairReferences([affairId], id)
+}
+
+export function mountAffairReferences(affairIds: string[], conversationId: string): void {
+  const agent = useAgentStore.getState()
+  if (agent.activeConversationId !== conversationId) return
+  for (const affairId of affairIds) {
+    agent.addMountedResource(
+      {
+        id: 'owner-affair:' + affairId,
+        kind: 'owner-affair',
+        label: '交办引用',
+        ref: { type: 'owner-affair', affairId },
+      },
+      conversationId,
+    )
+  }
+  revealCurrentChat()
+  requestAnimationFrame(() => focusConversationComposer(conversationId))
 }
 
 /** Opens an Owner's board (ADR 0038): its affairs, what waits for you, and its description. */
@@ -212,7 +221,7 @@ export async function openOwnerDesk(ownerId: string): Promise<string | undefined
     await useAgentStore.getState().bindOwnerDesk(id, path, (p?.name ?? 'Bot') + ' · 主聊天')
     if (request !== deskRequest || !isActive()) return
     useAgentStore.getState().switchConversation(id)
-    revealOwnerChat()
+    revealCurrentChat()
     return id
   } catch (e) {
     if (request === deskRequest)

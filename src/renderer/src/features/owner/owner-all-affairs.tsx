@@ -1,3 +1,4 @@
+import { useAffairSelection } from './use-affair-selection'
 import { useState, useSyncExternalStore } from 'react'
 import { useOwners } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
@@ -28,6 +29,10 @@ export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.
   const groups = homeGroups(affairs, locations)
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
+  const selection = useAffairSelection(
+    groups.flatMap((group) => group.items),
+    'all',
+  )
   if (!affairs.length) return <small className="own-side-note">还没有交办。</small>
   return (
     <div className="own-contact-list own-all-affairs" role="list" aria-label="全部交办">
@@ -65,17 +70,19 @@ export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.
               const owner = profiles.find((p) => p.id === a.ownerId)
               const badge = affairBadge(a, active.has(a.id), owner)
               const row = (
-                <button
-                  key={a.id}
-                  type="button"
-                  className="own-home-row"
-                  data-all-affair={a.id}
-                  onClick={openAffair(a)}
-                  title={affairTitle(a)}
-                >
-                  <span>{affairTitle(a)}</span>
-                  <small className={'own-badge ' + badge.tone}>{badge.text}</small>
-                </button>
+                <div key={a.id} className="own-all-affair-choice" {...selection.row(a.id)}>
+                  {selection.checkbox(a)}
+                  <button
+                    type="button"
+                    className="own-home-row"
+                    data-all-affair={a.id}
+                    onClick={openAffair(a)}
+                    title={affairTitle(a)}
+                  >
+                    <span>{affairTitle(a)}</span>
+                    <small className={'own-badge ' + badge.tone}>{badge.text}</small>
+                  </button>
+                </div>
               )
               // A project that cannot be found: 改归属 right on the row (ADR 0042 §2.7).
               return g.missing ? (

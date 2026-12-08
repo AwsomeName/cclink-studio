@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import {
+  StaleContextTargetError,
   targetMatchesWorkspace,
   type CommandContext,
 } from '../features/context-actions/context-target'
@@ -224,7 +225,7 @@ export const useCommandStore = create<CommandState>((set, get) => ({
     } catch (error) {
       return fail({
         ok: false,
-        reason: 'failed',
+        reason: error instanceof StaleContextTargetError ? 'stale-target' : 'failed',
         message: error instanceof Error ? error.message : String(error),
       })
     }

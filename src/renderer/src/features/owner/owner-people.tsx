@@ -1,3 +1,5 @@
+import { AffairBoardSelection } from './affair-board-selection'
+import { useAffairSelection } from './use-affair-selection'
 import { sameHome } from '@shared/owner/affair'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
@@ -343,7 +345,6 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       .then(setDescription)
       .catch((e) => setDescription('读取失败：' + String(e)))
   }, [tab, p])
-  if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
   const waiting = byUpdate.filter((a) => blockedOnYou(a, active.has(a.id)))
   const open = byUpdate.filter(
@@ -352,6 +353,11 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const delivered = byUpdate
     .filter((a) => !waiting.includes(a) && groupOf(a, active.has(a.id)) === 'done')
     .slice(0, 6)
+  const selection = useAffairSelection(
+    p ? [...waiting, ...open, ...delivered] : [],
+    ownerId + '/' + tab,
+  )
+  if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
   const pausable = affairs.some((a) => a.directory && !a.paused && a.research?.phase !== 'done')
   const paused = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
   const role = p.roleRef ? '角色 · v' + p.roleRef.version : null
@@ -370,7 +376,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       {list.length ? (
         <div className="own-card-grid">
           {list.map((a) => (
-            <AffairCard key={a.id} a={a} owner={p} />
+            <AffairCard key={a.id} a={a} owner={p} selection={selection} />
           ))}
         </div>
       ) : (
@@ -454,9 +460,11 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             ))}
           </section>
         )}
-        {section('等你定', waiting, '现在没有卡住等你的事。', 'wait')}
-        {section('进行中', open, '没有进行中的事。', 'open')}
-        {!!delivered.length && section('最近交付', delivered, '', 'done')}
+        <AffairBoardSelection key={selection.surfaceId} selection={selection}>
+          {section('等你定', waiting, '现在没有卡住等你的事。', 'wait')}
+          {section('进行中', open, '没有进行中的事。', 'open')}
+          {!!delivered.length && section('最近交付', delivered, '', 'done')}
+        </AffairBoardSelection>
       </div>
       <div className="own-people-bottom">
         <div className="own-people-tabs" role="tablist" aria-label="记忆与描述">

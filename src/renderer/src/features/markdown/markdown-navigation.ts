@@ -58,3 +58,11 @@ export function openFileRangeResource(resource: AgentMountedResource): void {
 export function focusAgentComposer(): void {
   window.dispatchEvent(new Event(AGENT_FOCUS_COMPOSER_EVENT))
 }
+
+export function focusConversationComposer(conversationId: string): void {
+  window.dispatchEvent(new CustomEvent(AGENT_FOCUS_COMPOSER_EVENT, { detail: conversationId }))
+}
+
+export function composerFocusMatches(event: Event, conversationId?: string): boolean {
+  return !(event instanceof CustomEvent) || event.detail === conversationId
+}

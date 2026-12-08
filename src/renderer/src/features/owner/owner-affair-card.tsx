@@ -1,3 +1,4 @@
+import type { AffairSelection } from './use-affair-selection'
 import { useSyncExternalStore } from 'react'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { OWNER_MAX_ACTIVE } from '@shared/owner/research-work-core'
@@ -30,7 +31,15 @@ export function affairBadge(a: Affair, running: boolean, owner?: OwnerProfile): 
   return { text: running ? '进行中' : next(a, running)[0], tone: 'blue' }
 }
 
-export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
+export function AffairCard({
+  a,
+  owner,
+  selection,
+}: {
+  a: Affair
+  owner?: OwnerProfile
+  selection: AffairSelection
+}) {
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const running = active.has(a.id)
   const badge = affairBadge(a, running, owner)
@@ -46,13 +55,17 @@ export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
       className={'own-card-affair ' + badge.tone}
       data-affair-card={a.id}
       role="button"
-      tabIndex={0}
-      onClick={openAffair(a)}
+      {...selection.row(a.id)}
+      onClick={() => {
+        const text = window.getSelection()
+        if (!text || text.isCollapsed) openAffair(a)()
+      }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') openAffair(a)()
+        if (e.currentTarget === e.target && e.key === 'Enter') openAffair(a)()
       }}
       title="打开交办页"
     >
+      {selection.checkbox(a)}
       <div className="own-card-affair-head">
         <span className="own-card-affair-kind" aria-hidden>
           ◈

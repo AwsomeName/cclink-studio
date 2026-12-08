@@ -52,7 +52,10 @@ import { collectUnifiedDiagnosticReport } from '../../features/diagnostics/unifi
 import { recordConversationNavigation } from '../../features/diagnostics/conversation-context-diagnostics'
 import { APP_VERSION } from '../../app-metadata'
 import { useToastStore } from '../common/Toast'
-import { AGENT_FOCUS_COMPOSER_EVENT } from '../../features/markdown/markdown-navigation'
+import {
+  AGENT_FOCUS_COMPOSER_EVENT,
+  composerFocusMatches,
+} from '../../features/markdown/markdown-navigation'
 import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { useAgentRoles } from '../../features/agent-profiles/use-agent-profiles'
 import { useAgentSkills } from '../../features/agent-skills/use-agent-skills'
@@ -459,10 +462,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   }, [loadSettings])
 
   useEffect(() => {
-    const focusComposer = (): void => inputRef.current?.focus()
+    const focusComposer = (event: Event): void => {
+      if (composerFocusMatches(event, activeConversationId)) inputRef.current?.focus()
+    }
     window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focusComposer)
     return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focusComposer)
-  }, [])
+  }, [activeConversationId])
 
   const handleSend = useCallback(async () => {
     setPicker(null)
