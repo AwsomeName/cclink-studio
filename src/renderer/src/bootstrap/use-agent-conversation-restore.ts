@@ -20,6 +20,11 @@ export function collectRestorableAgentSessions(
 }> {
   return conversationOrder.flatMap((conversationId) => {
     const conversation = conversations[conversationId]
+    if (
+      conversationId.startsWith('owner-desk-') &&
+      conversation?.runtime.workspaceRef?.kind !== 'local'
+    )
+      return []
     return conversation?.sessionId &&
       conversation.sessionCompatibilityFingerprint &&
       !conversation.archivedAt

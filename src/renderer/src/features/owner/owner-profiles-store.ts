@@ -1,3 +1,4 @@
+import type { WorkspaceHome } from '@shared/owner/affair'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeForPath } from './affair-home'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -15,7 +16,7 @@ type State = {
   /** Owner to preselect in the next "new affair" form (set when starting from an Owner). */
   preselect: string | null
   load: () => Promise<void>
-  create: (input: OwnerProfileInput) => Promise<OwnerProfile>
+  create: (input: OwnerProfileInput, claimHome?: WorkspaceHome) => Promise<OwnerProfile>
   update: (id: string, input: OwnerProfileInput) => Promise<OwnerProfile>
   setStatus: (id: string, status: OwnerProfile['status']) => Promise<OwnerProfile>
   setPreselect: (id: string | null) => void
@@ -37,7 +38,7 @@ export const useOwnerProfiles = create<State>((set, get) => ({
       set({ error: 'Bot 档案读取失败：' + String(e), loaded: true })
     }
   },
-  create: async (input) => {
+  create: async (input, claimHome) => {
     const active = useWorkspaceStore.getState().activeWorkspaceRef
     const home =
       active.kind === 'local'
@@ -45,7 +46,7 @@ export const useOwnerProfiles = create<State>((set, get) => ({
         : active
     const p = await window.cclinkStudio.ownerProfiles.create({
       ...input,
-      workspaceHome: home.kind === 'global' ? { kind: 'personal' } : home,
+      workspaceHome: claimHome ?? (home.kind === 'global' ? { kind: 'personal' } : home),
     })
     if ('code' in p) throw Object.assign(Error(p.error), { code: p.code })
     set({ items: put(get().items, p) })

@@ -174,6 +174,32 @@ try {
   await openPanel(page, 'Bot')
   assert(!(await contacts.getByText(/待指派/).count()), '待指派出现在 Bot 列表里')
   await openPanel(page, '交办')
+  // Claiming from 全部 in another project must switch first and must not create an empty Bot.
+  const elsewhere = join(s.home, '别的项目')
+  await mkdir(elsewhere, { recursive: true })
+  await s.pickDirectory(elsewhere)
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${elsewhere}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  if (!(await tree.isVisible())) await openPanel(page, '交办')
+  await tree.getByRole('button', { name: '全部', exact: true }).click()
+  const switchToClaim = tree.getByRole('button', { name: '切到「我的空间」再认领' })
+  await switchToClaim.waitFor()
+  assert(!(await tree.getByLabel('认领 芯片资料引用范围').count()), '跨项目仍能新建 Bot 认领')
+  const botCount = () =>
+    page.evaluate(async () => (await window.cclinkStudio.ownerProfiles.list()).items.length)
+  const beforeSwitch = await botCount()
+  await switchToClaim.click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${space}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  if (!(await tree.isVisible())) await openPanel(page, '交办')
+  await legacy.waitFor()
+  assert((await botCount()) === beforeSwitch, '仅切换项目创建了额外 Bot')
   await shot('5-legacy-assign')
   await legacy.getByLabel('认领 芯片资料引用范围').selectOption(ownerId)
   await tree
@@ -192,9 +218,7 @@ try {
   // 5b. An affair whose home is another project is not in this project's 交办; its Bot's board
   // still shows it.
   // Homes are real project folders: the main process records their real path and project id.
-  const elsewhere = join(s.home, '别的项目'),
-    doomed = join(s.home, '会被删的项目')
-  await mkdir(elsewhere, { recursive: true })
+  const doomed = join(s.home, '会被删的项目')
   await mkdir(doomed, { recursive: true })
   const make = async (title, path) => {
     await s.pickDirectory(path)
@@ -249,6 +273,18 @@ try {
     stored.path === elsewhere && stored.projectId && stored.label === '别的项目',
     '归属没有按真实路径和项目编号保存：' + JSON.stringify(stored),
   )
+  const rejected = await page.evaluate(
+    async ({ id, bot }) => {
+      const affair = await window.cclinkStudio.ownerDirectories.get(id)
+      return window.cclinkStudio.ownerDirectories.assign(id, bot, affair.directory.revision)
+    },
+    { id: elsewhereId, bot: ownerId },
+  )
+  assert(
+    rejected.code === 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
+    'renderer 没有收到跨项目改派错误码',
+  )
+  step('5c 全部交办跨项目认领先切项目，Bot 数量不变；renderer 收到跨项目改派错误码')
   // Selecting the first Bot from a different project must switch back to its own project.
   await openPanel(page, 'Bot')
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()

@@ -1,3 +1,5 @@
+import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
+import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useAgentStore } from '../stores/agent-store'
 import { collectRestorableAgentSessions } from './use-agent-conversation-restore'
@@ -47,6 +49,27 @@ describe('collectRestorableAgentSessions', () => {
         }),
       },
     ])
+  })
+
+  it('defers non-local Bot desks to the upgrade while still restoring local desks and ordinary global sessions', () => {
+    const store = useAgentStore.getState()
+    const remote = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'ws', path: '/remote' })
+    for (const [id, ref] of [
+      ['owner-desk-global', { kind: 'global' }],
+      ['owner-desk-remote', remote],
+      ['owner-desk-unbound', undefined],
+      ['owner-desk-local', { kind: 'local', path: '/biology' }],
+      ['ordinary-global', { kind: 'global' }],
+    ] as const) {
+      store.createConversation({ id, runtime: ref && createConversationRuntimeForWorkspace(ref) })
+      store.setSessionId('native-' + id, id, sessionCompatibilityFingerprint)
+    }
+    const state = useAgentStore.getState()
+    const ids = collectRestorableAgentSessions(state.conversations, state.conversationOrder).map(
+      (s) => s.conversationId,
+    )
+    expect(ids.sort()).toEqual(['ordinary-global', 'owner-desk-local'])
+    expect(state.conversations['owner-desk-global'].sessionId).toBe('native-owner-desk-global')
   })
 
   it('does not restore a legacy session that has no compatibility provenance', () => {

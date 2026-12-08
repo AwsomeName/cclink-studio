@@ -1,6 +1,8 @@
 import { useState, useSyncExternalStore } from 'react'
 import { useOwners } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
+import type { Affair } from './affair'
+import { legacyState } from './owner-status'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { affairTitle } from './owner-workbench'
 import { homeGroups } from './affair-home'
@@ -14,7 +16,7 @@ import './owner.css'
  * 交办 · 全部 (ADR 0042 §3; shown in the project's 交办): every affair once, grouped by its home, including closed projects,
  * projects that cannot be found, and old affairs (My Space). A summary, not a second home.
  */
-export function AllAffairs() {
+export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.ReactNode }) {
   const [error, setError] = useState('')
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const affairs = useOwners((s) => s.items)
@@ -55,6 +57,11 @@ export function AllAffairs() {
               <div key={a.id} className="own-home-row-lost" data-home-lost={a.id}>
                 {row}
                 <HomeSelect a={a} onError={setError} compact />
+              </div>
+            ) : legacyState(a, active.has(a.id)) === 'assign' ? (
+              <div key={a.id} className="own-home-row-actions">
+                {row}
+                {renderClaim(a)}
               </div>
             ) : (
               row

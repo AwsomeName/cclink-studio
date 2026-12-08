@@ -1,8 +1,8 @@
-import { sameHome } from '@shared/owner/affair'
+import { AffairClaim } from './affair-claim'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
-import { useOwners, loadDirectories, acceptDirectory } from './owner-store'
+import { useOwners, loadDirectories } from './owner-store'
 import { activeWork, queuedWork, subscribeWork } from './research-work'
 import { OWNER_MAX_ACTIVE } from '@shared/owner/research-work-core'
 import { groupOf, legacyState, waitsForMe } from './owner-status'
@@ -19,7 +19,6 @@ import {
 import { useOwnerShared } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { workerLabel } from './research-model'
-import { createBotNow } from './bot-create'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
@@ -155,62 +154,6 @@ function AffairRow({
   )
 }
 
-/** Claims a legacy affair for an active Owner (ADR 0038 §7). */
-function Claim({
-  a,
-  owners,
-  notify,
-}: {
-  a: Affair
-  owners: OwnerProfile[]
-  notify: (m: string) => void
-}) {
-  const [busy, setBusy] = useState(false)
-  if (!a.directory) return null
-  return (
-    <select
-      className="own-tree-claim"
-      aria-label={'认领 ' + affairTitle(a)}
-      value=""
-      disabled={busy}
-      onClick={(e) => e.stopPropagation()}
-      onChange={async (e) => {
-        const ownerId = e.target.value
-        if (!ownerId) return
-        setBusy(true)
-        try {
-          // 新建 Bot is one click: a generated name and avatar, then it claims this affair.
-          const owner =
-            ownerId === '__new' ? await createBotNow() : owners.find((p) => p.id === ownerId)
-          acceptDirectory(
-            await window.cclinkStudio.ownerDirectories.assign(
-              a.id,
-              owner?.id ?? ownerId,
-              a.directory!.revision,
-            ),
-          )
-          notify('已认领给 ' + (owner?.name ?? 'Bot'))
-        } catch (err) {
-          notify('认领失败：' + (err instanceof Error ? err.message : String(err)))
-          await loadDirectories()
-        } finally {
-          setBusy(false)
-        }
-      }}
-    >
-      <option value="">认领给…</option>
-      {owners
-        .filter((p) => sameHome(a.workspaceHome, p.workspaceHome))
-        .map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      <option value="__new">＋ 新建 Bot</option>
-    </select>
-  )
-}
-
 type HandoffGroup = 'wait' | 'active' | 'assign' | 'stopped' | 'done' | 'archived'
 const HANDOFF_GROUPS: Array<{ key: HandoffGroup; label: string; hint?: string; folded?: boolean }> =
   [
@@ -277,6 +220,16 @@ export function OwnerTreeSection() {
   const currentAffair =
     current?.affairId ?? parseOwnerConversation(currentConversation)?.affairId ?? null
   const usable = activeOwners(profiles)
+  const renderClaim = (a: Affair) => (
+    <AffairClaim
+      a={a}
+      owners={usable}
+      workspace={workspace}
+      spaces={spaces}
+      at={at[a.id]}
+      notify={setNotice}
+    />
+  )
   const toggleAffair = (id: string) => setOpenAffairs((v) => ({ ...v, [id]: !v[id] }))
   const grouped = new Map<HandoffGroup, Affair[]>()
   for (const a of [...items].sort((x, y) => y.updated - x.updated)) {
@@ -328,7 +281,7 @@ export function OwnerTreeSection() {
         </small>
       )}
       {showAll ? (
-        <AllAffairs />
+        <AllAffairs renderClaim={renderClaim} />
       ) : (
         <div className="own-tree-list" role="tree" aria-label="交办">
           {!items.length && (
@@ -375,9 +328,7 @@ export function OwnerTreeSection() {
                           (scope.length ? '涉及 ' + scope.join('、') : '未涉及项目')
                         }
                         action={
-                          g.key === 'assign' || g.key === 'archived' ? (
-                            <Claim a={a} owners={usable} notify={setNotice} />
-                          ) : undefined
+                          g.key === 'assign' || g.key === 'archived' ? renderClaim(a) : undefined
                         }
                       />
                     )

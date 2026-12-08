@@ -1,3 +1,4 @@
+import type { WorkspaceHome } from '@shared/owner/affair'
 import { OWNER_COLORS, type OwnerProfile, type OwnerProfileInput } from '@shared/owner/profile'
 import { useOwnerProfiles } from './owner-profiles-store'
 
@@ -26,16 +27,19 @@ export function nextBotIdentity(
 export const NEEDS_MY_SPACE = '新建 Bot 前要先设置「我的空间」：Bot 和它的交办记录都保存在那里。'
 
 /** Creates a Bot immediately with a generated name and avatar. Errors read as plain sentences. */
-export async function createBotNow(): Promise<OwnerProfile> {
+export async function createBotNow(claimHome?: WorkspaceHome): Promise<OwnerProfile> {
   try {
     const store = useOwnerProfiles.getState()
     if (!store.loaded) await store.load()
-    return await useOwnerProfiles.getState().create({
-      ...nextBotIdentity(useOwnerProfiles.getState().items),
-      roleRef: null,
-      duty: '',
-      level: 'full',
-    })
+    return await useOwnerProfiles.getState().create(
+      {
+        ...nextBotIdentity(useOwnerProfiles.getState().items),
+        roleRef: null,
+        duty: '',
+        level: 'full',
+      },
+      claimHome,
+    )
   } catch (e) {
     const message = (e instanceof Error ? e.message : String(e)).replace(
       /^Error invoking remote method '[^']+':\s*(Error:\s*)?/i,

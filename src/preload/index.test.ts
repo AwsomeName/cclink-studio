@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 const exposeInMainWorld = vi.fn()
 const ipcRenderer = {
@@ -15,13 +15,11 @@ vi.mock('electron', () => ({
 }))
 
 describe('preload API surface', () => {
-  beforeEach(() => {
-    exposeInMainWorld.mockClear()
+  beforeAll(async () => {
+    await import('./index')
   })
 
   it('exposes the stable workbench capabilities without retired renderer channels', async () => {
-    await import('./index')
-
     expect(exposeInMainWorld).toHaveBeenCalledOnce()
     const [name, api] = exposeInMainWorld.mock.calls[0] as [string, Record<string, unknown>]
     expect(name).toBe('cclinkStudio')
@@ -83,5 +81,17 @@ describe('preload API surface', () => {
         setEnabled: expect.any(Function),
       }),
     )
+  })
+  it('returns the structured cross-project assignment failure through the exposed API', async () => {
+    const api = exposeInMainWorld.mock.calls[0][1] as import('./index.d').CCLinkStudioAPI
+    const failure = {
+      code: 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
+      error: '请选择交办所在项目的 Bot',
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce(failure)
+    const affair = crypto.randomUUID()
+    const owner = crypto.randomUUID()
+    await expect(api.ownerDirectories.assign(affair, owner, 4)).resolves.toEqual(failure)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('owner-directory:assign', affair, owner, 4)
   })
 })

@@ -140,7 +140,7 @@ export interface CCLinkStudioAPI {
       id: string,
       ownerId: string,
       revision: number,
-    ) => Promise<import('../shared/owner/affair').Affair>
+    ) => Promise<import('../shared/ipc/owner-directory').OwnerAssignResult>
     setHome: (
       id: string,
       home: import('../shared/owner/affair').WorkspaceHome,

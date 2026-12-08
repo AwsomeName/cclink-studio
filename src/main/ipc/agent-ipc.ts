@@ -91,7 +91,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
         ? input.sessionCompatibilityFingerprint
         : undefined,
     configuration,
-    workspaceRef: normalizeWorkspaceRef(input.workspaceRef),
+    workspaceRef: input.workspaceRef,
     continuity: normalizeContinuity(input.continuity),
   }
 }
@@ -143,44 +143,6 @@ function normalizeContinuity(value: unknown): AgentConversationContinuity | unde
       })
     : []
   return recentMessages.length > 0 || tasks.length > 0 ? { recentMessages, tasks } : undefined
-}
-
-function normalizeWorkspaceRef(value: unknown): WorkspaceRef | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const candidate = value as {
-    kind?: unknown
-    transport?: unknown
-    endpointId?: unknown
-    workspaceId?: unknown
-    path?: unknown
-    label?: unknown
-    endpointName?: unknown
-  }
-  if (candidate.kind === 'global') return { kind: 'global' }
-  if (candidate.kind === 'local' && typeof candidate.path === 'string') {
-    const path = candidate.path.trim()
-    return path ? { kind: 'local', path } : undefined
-  }
-  if (
-    candidate.kind === 'remote' &&
-    candidate.transport === 'cclink' &&
-    typeof candidate.endpointId === 'string' &&
-    typeof candidate.workspaceId === 'string' &&
-    typeof candidate.path === 'string'
-  ) {
-    return {
-      kind: 'remote',
-      transport: 'cclink',
-      endpointId: candidate.endpointId.trim(),
-      workspaceId: candidate.workspaceId.trim(),
-      path: candidate.path.trim(),
-      ...(typeof candidate.label === 'string' ? { label: candidate.label } : {}),
-      ...(typeof candidate.endpointName === 'string'
-        ? { endpointName: candidate.endpointName }
-        : {}),
-    }
-  }
-  return undefined
 }
 
 async function bindTrustedConversationWorkspace(
@@ -308,7 +270,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (payload.workspaceRef?.kind === 'remote') {
       return {
         success: false,
-        error: '远程工作区不能交给本地 Agent IPC 执行；请从 CCLink 远程会话面板发送。',
+        error: '远程工作区不能交给本地 Agent IPC 执行；请从该项目的远程会话面板发送。',
       }
     }
     if (

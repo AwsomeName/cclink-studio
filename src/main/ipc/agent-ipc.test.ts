@@ -302,28 +302,31 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
   })
 
-  it('accepts a bounded remote workspace ref but does not pass it to the local Agent', async () => {
-    const deps = createDeps()
-    registerAgentIpc(deps as never)
+  it.each(['cclink', 'codexhost'] as const)(
+    'keeps a %s workspace out of the local Agent',
+    async (transport) => {
+      const deps = createDeps()
+      registerAgentIpc(deps as never)
 
-    await expect(
-      mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, 'conversation-1', {
-        message: '总结项目',
-        workspaceRef: {
-          kind: 'remote',
-          transport: 'cclink',
-          endpointId: 'agent-1',
-          workspaceId: 'workspace-1',
-          path: '/srv/project',
-          label: 'project',
-        },
-      }),
-    ).resolves.toEqual({
-      success: false,
-      error: '远程工作区不能交给本地 Agent IPC 执行；请从 CCLink 远程会话面板发送。',
-    })
-    expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
-  })
+      await expect(
+        mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, 'conversation-1', {
+          message: '总结项目',
+          workspaceRef: {
+            kind: 'remote',
+            transport,
+            endpointId: 'agent-1',
+            workspaceId: 'workspace-1',
+            path: '/srv/project',
+            label: 'project',
+          },
+        }),
+      ).resolves.toEqual({
+        success: false,
+        error: '远程工作区不能交给本地 Agent IPC 执行；请从该项目的远程会话面板发送。',
+      })
+      expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
+    },
+  )
 
   it('does not compact a remote conversation through the local Agent', async () => {
     const deps = createDeps()

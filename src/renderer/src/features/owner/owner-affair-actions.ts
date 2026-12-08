@@ -29,6 +29,15 @@ export async function resumeAffair(a: Affair): Promise<Affair> {
   return saved
 }
 
+export async function assignAffair(id: string, ownerId: string, revision: number): Promise<Affair> {
+  const result = await window.cclinkStudio.ownerDirectories.assign(id, ownerId, revision)
+  if (!('code' in result)) return acceptDirectory(result)
+  switch (result.code) {
+    case 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN':
+      throw Object.assign(Error('请选择交办所在项目的 Bot'), { code: result.code })
+  }
+}
+
 /**
  * Hands the affair to another Owner: stop the current one (runs in flight end, so their late
  * receipts change nothing), record the new primary Owner, then continue unless you had paused it.
@@ -37,9 +46,7 @@ export async function reassignAffair(a: Affair, ownerId: string): Promise<Affair
   if (!a.directory) throw Error('这件事务没有事务目录，不能改派')
   const userPaused = !!a.paused?.reason.startsWith(PAUSED_BY_USER)
   const paused = a.paused ? a : await pauseAffair(a, '正在改派')
-  const assigned = acceptDirectory(
-    await window.cclinkStudio.ownerDirectories.assign(a.id, ownerId, paused.directory!.revision),
-  )
+  const assigned = await assignAffair(a.id, ownerId, paused.directory!.revision)
   await freshCoordination(a.id)
   return userPaused ? assigned : resumeAffair(assigned)
 }

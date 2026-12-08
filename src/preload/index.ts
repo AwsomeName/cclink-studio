@@ -526,11 +526,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     },
     setPaused: (id: string, reason: string | null) =>
       invokeIpcContract(ownerDirectoryIpc.setPaused, id, reason),
-    assign: async (id: string, ownerId: string, revision: number) => {
-      const result = await invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision)
-      if ('code' in result) throw Object.assign(Error(result.error), { code: result.code })
-      return result
-    },
+    assign: (id: string, ownerId: string, revision: number) =>
+      invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
     setHome: (id: string, home: import('../shared/owner/affair').WorkspaceHome) =>
       invokeIpcContract(ownerDirectoryIpc.setHome, id, home),
     setAgentPin: (

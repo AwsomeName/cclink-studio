@@ -2402,12 +2402,14 @@
 .own-home-row small {
   color: var(--text-secondary);
 }
+.own-home-row-actions,
 .own-home-row-lost {
   display: flex;
   align-items: center;
   gap: 4px;
   padding-right: 10px;
 }
+.own-home-row-actions > .own-home-row,
 .own-home-row-lost > .own-home-row {
   flex: 1;
   min-width: 0;

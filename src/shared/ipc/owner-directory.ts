@@ -13,6 +13,10 @@ import {
   type OwnerSlotId,
   type OwnerWorkType,
 } from './owner-preferences'
+export type OwnerAssignResult =
+  | Affair
+  | { code: 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'; error: string }
+
 const id = z.string().uuid()
 export const ownerDirectoryIpc = {
   list: defineNoArgsIpc<{ items: Affair[]; errors: string[] }>('owner-directory:list'),
@@ -32,10 +36,10 @@ export const ownerDirectoryIpc = {
   upgrade: defineIpcInvoke<[string, number], Affair>('owner-directory:upgrade', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),
-  assign: defineIpcInvoke<
-    [string, string, number],
-    Affair | { code: 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'; error: string }
-  >('owner-directory:assign', (args) => z.tuple([id, id, z.number().int().positive()]).parse(args)),
+  assign: defineIpcInvoke<[string, string, number], OwnerAssignResult>(
+    'owner-directory:assign',
+    (args) => z.tuple([id, id, z.number().int().positive()]).parse(args),
+  ),
   /** reason: pause the Owner on this affair; null: resume. Pausing stops runs in flight. */
   setPaused: defineIpcInvoke<[string, string | null], Affair>(
     'owner-directory:set-paused',
