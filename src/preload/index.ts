@@ -537,6 +537,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     get: (id: string) => invokeIpcContract(ownerDirectoryIpc.get, id),
     save: (a: import('../shared/owner/affair').Affair, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.save, a, revision),
+    pickWriteDirectory: (id: string) => invokeIpcContract(ownerDirectoryIpc.pickWriteDirectory, id),
     confirm: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.confirm, id, revision),
     amend: (id: string, revision: number) =>

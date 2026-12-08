@@ -34,6 +34,10 @@ export interface ToolDefinition {
 
 /** 单轮 MCP 调用的宿主归属；工具不得用当前可见项目覆盖这里的来源。 */
 export interface ToolExecutionContext {
+  /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
+  ownerExecutionId?: string
+  /** Present only in a local Codex Bot tool session. Never supplied over renderer IPC. */
+  runOwnerCommand?: (command: string) => Promise<unknown>
   conversationId?: string
   workspaceKey?: string | null
   /** 宿主在启动 Agent run 时固定的工作空间；模型不能通过工具参数覆盖。 */
@@ -41,6 +45,8 @@ export interface ToolExecutionContext {
     | {
         kind: 'local'
         rootPath: string
+        /** Canonical constraints on a single broker-authorized editor mutation. */
+        writeBoundary?: { root: string; protectedPaths: string[] }
         workspaceKey: string
       }
     | {

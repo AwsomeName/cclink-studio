@@ -19,7 +19,7 @@ const roleRef = z
 export const OWNER_LEVELS = ['full', 'delegate', 'edits', 'ask'] as const
 export const ownerLevel = z.enum(OWNER_LEVELS)
 export type OwnerLevel = z.infer<typeof ownerLevel>
-/** ADR 0041 levels. Slice 1 stores and shows them; they take effect in slice 2. */
+/** User-managed levels applied by the main-process authorization broker (ADR 0041). */
 export const OWNER_LEVEL_LABELS: Record<OwnerLevel, string> = {
   full: '完全访问',
   delegate: 'Bot 代批',

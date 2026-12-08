@@ -23,6 +23,7 @@ export function registerOwnerDirectories(
   /** Every affair record a command saved, so the Owner runtime's cache stays current. */
   saved: (a: Affair) => void = () => {},
   initialProfiles?: Promise<unknown>,
+  pickWriteDirectory?: (id: string) => Promise<string | null>,
 ) {
   const keep = async (job: Promise<Affair>) => {
     const a = await job
@@ -43,6 +44,11 @@ export function registerOwnerDirectories(
     if (!revision && !a.ownerId) throw Error('新交办需要选择负责 Bot')
     return keep(service.save(a, revision))
   })
+  registerTrustedIpcContract(
+    ownerDirectoryIpc.pickWriteDirectory,
+    guard,
+    (_e, id) => pickWriteDirectory?.(id) ?? null,
+  )
   registerTrustedIpcContract(ownerDirectoryIpc.confirm, guard, (_e, id, revision) =>
     keep(service.confirm(id, revision)),
   )

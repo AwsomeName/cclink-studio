@@ -1,0 +1,85 @@
+import { realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { sameHome } from '../../shared/owner/affair'
+import { parseOwnerConversation } from '../../shared/owner/profile'
+import type { OwnerToolAuthority } from '../agent-core/tools/owner-tool-policy'
+import type { ToolExecutionContext } from '../agent-core/tools/types'
+import type { AffairDirectoryService } from './affair-directory'
+import type { OwnerProfileService } from './owner-profiles'
+import { resolveWritableSubdirs } from './owner-write-directories'
+
+export async function ownerToolAuthority(
+  context: ToolExecutionContext,
+  profiles: OwnerProfileService,
+  affairs: AffairDirectoryService,
+  personal: () => Promise<string>,
+  userData: string,
+): Promise<OwnerToolAuthority> {
+  const id = context.conversationId ?? ''
+  const session = parseOwnerConversation(id)
+  if (!session && !id.startsWith('owner-desk-')) throw Error('无效的 Bot 会话')
+  const identity = context.ownerSession
+  if (!identity || identity.affairId !== (session?.affairId ?? null))
+    throw Error('当前运行缺少匹配的 Bot 身份')
+  if (!session && (id !== 'owner-desk-' + identity.ownerId || !context.ownerDeskFiles))
+    throw Error('主聊天缺少所属 Bot 的文件授权')
+  const memoryOnly = !!session && !context.ownerExecutionId
+  if (
+    context.ownerExecutionId &&
+    (!session || !/^[a-z]$/.test(session.mode) || identity.ownerId !== context.ownerExecutionId)
+  )
+    throw Error('执行会话的调度身份不符')
+  const ownerId = z.string().uuid().parse(identity.ownerId)
+  const profile = await profiles.get(ownerId)
+  if (profile?.status !== 'active') throw Error('Bot 已停用或不存在')
+  const project = await realpath(await profiles.deskPath(ownerId))
+  const a = session ? await affairs.read(z.string().uuid().parse(session.affairId)) : undefined
+  if (a && (a.ownerId !== ownerId || !a.directory || a.directory.error))
+    throw Error('交办的负责 Bot 或目录已变化')
+  if (
+    a &&
+    !memoryOnly &&
+    (!a.confirmed ||
+      a.paused ||
+      a.research?.phase === 'done' ||
+      !sameHome(profile.workspaceHome, a.workspaceHome))
+  )
+    throw Error('执行会话的负责 Bot 或已确认约定已变化')
+  const cwd = a?.directory?.path ?? project
+  if (
+    !memoryOnly &&
+    (context.trustedWorkspace?.kind !== 'local' ||
+      (await realpath(context.trustedWorkspace.rootPath)) !== cwd)
+  )
+    throw Error('当前运行未绑定到负责 Bot 的项目或交办目录')
+  const protectedPaths = [
+    await realpath(userData),
+    join(await realpath(await personal()), 'Owner'),
+    ...(await affairs.registeredFolders(a?.id)),
+  ]
+  if (a?.directory)
+    protectedPaths.push(
+      ...['.owner.json', '事务配置.md', '调度.md', ...a.directory.files].map((name) =>
+        join(cwd, name),
+      ),
+    )
+  return {
+    ownerId,
+    level: profile.level,
+    project,
+    cwd,
+    affairId: a?.id,
+    deskFiles: context.ownerDeskFiles,
+    memoryOnly,
+    writable: memoryOnly
+      ? []
+      : [cwd, ...(await resolveWritableSubdirs(project, a?.writableSubdirs ?? []))],
+    protected: protectedPaths,
+    externalEvidence: !!(
+      a?.research?.docs.length ||
+      a?.research?.web?.searches.length ||
+      a?.research?.files?.length
+    ),
+  }
+}

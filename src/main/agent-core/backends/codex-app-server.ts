@@ -183,7 +183,10 @@ export class CodexAppServer {
       '进程握手和本地 ChatGPT 文件登录检查通过；尚未验证模型网络请求或账号额度。'
   }
 
-  async start(cwd: string): Promise<void> {
+  async start(
+    cwd: string,
+    commandProfile?: { id: string; filesystem: Record<string, 'read' | 'write' | 'deny'> },
+  ): Promise<void> {
     const candidates = codexExecutableCandidates()
     this.diagnostic.searchedPaths = candidates
       .slice(0, 100)
@@ -206,6 +209,21 @@ export class CodexAppServer {
       '-c',
       'analytics.enabled=false',
     ]
+    if (commandProfile) {
+      // Standalone command/exec resolves profiles from the app-server's startup config,
+      // independently of thread/start. Pass one TOML table as argv, never through a shell.
+      const filesystem = Object.entries(commandProfile.filesystem)
+        .map(([key, value]) => JSON.stringify(key) + ' = ' + JSON.stringify(value))
+        .join(', ')
+      args.push(
+        '-c',
+        'default_permissions=":read-only"',
+        '-c',
+        'permissions.' + commandProfile.id + '.filesystem={' + filesystem + '}',
+        '-c',
+        'permissions.' + commandProfile.id + '.network.enabled=false',
+      )
+    }
     for (const feature of [
       'apps',
       'plugins',

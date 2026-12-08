@@ -27,6 +27,10 @@ export const ownerDirectoryIpc = {
   save: defineIpcInvoke<[Affair, number], Affair>('owner-directory:save', (args) =>
     z.tuple([affair, z.number().int().nonnegative()]).parse(args),
   ),
+  pickWriteDirectory: defineIpcInvoke<[string], string | null>(
+    'owner-directory:pick-write-directory',
+    (args) => z.tuple([id]).parse(args),
+  ),
   confirm: defineIpcInvoke<[string, number], Affair>('owner-directory:confirm', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),

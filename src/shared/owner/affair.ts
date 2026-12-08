@@ -86,6 +86,18 @@ export const agentPins = z
   .object({ coordinate: ownerSlot.optional(), research: ownerSlot.optional() })
   .strict()
 export type AgentPins = z.infer<typeof agentPins>
+/** Stored relative to the Bot's immutable project; a missing field grants only the affair folder. */
+export const projectSubdir = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(
+    (path) =>
+      path
+        .split('/')
+        .every((part) => part && part !== '.' && part !== '..' && !/[\\:\x00-\x1f]/u.test(part)),
+    '请选择项目内的子目录',
+  )
 export const affair = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(120),
@@ -123,12 +135,14 @@ export const affair = z.object({
    * changes it. Existing sessions keep their runtime.
    */
   agentPins: agentPins.optional(),
+  writableSubdirs: z.array(projectSubdir).max(16).optional(),
 })
 export const directoryInfo = z.object({
   path: z.string(),
   revision: z.number().int().positive(),
   files: z.array(z.string()),
   reportFile: z.string().optional(),
+  autoApprovals: z.array(z.string().max(500)).max(20).optional(),
   error: z.string().optional(),
 })
 export type DirectoryInfo = z.infer<typeof directoryInfo>

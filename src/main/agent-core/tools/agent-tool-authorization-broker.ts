@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
   PermissionMode,
   ToolAnnotations,
@@ -6,7 +7,13 @@ import type {
 } from './types.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor } from './work-task-write-policy.js'
-import { ownerAffairConflicts, pauseOwnerAffair } from './owner-affair-write-guard.js'
+import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { ownerToolPlan } from './owner-tool-policy'
+import {
+  ownerWriteHost,
+  ownerAffairConflicts,
+  pauseOwnerAffair,
+} from './owner-affair-write-guard.js'
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
@@ -39,6 +46,7 @@ export interface ToolPermissionController {
 export interface ToolAuthorizationResult {
   behavior: 'allow' | 'deny'
   reason?: string
+  editorAccess?: { root: string; protectedPaths: string[] }
   confirmationGranted?: boolean
 }
 
@@ -141,6 +149,8 @@ const SDK_COMMAND_TOOLS = new Set(['Bash'])
  * PermissionManager 只负责用户交互和会话内 Always 记忆，不能决定安全下限。
  */
 export class AgentToolAuthorizationBroker {
+  // Run-scoped evidence only; transport caches and conversation resumes never grant permissions.
+  private readonly externalReads = new Set<string>()
   private readonly sdkAuthorizations = new Map<string, CachedSdkAuthorization>()
 
   constructor(private readonly permissionController: ToolPermissionController) {}
@@ -201,26 +211,36 @@ export class AgentToolAuthorizationBroker {
       request.annotations,
     )
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
-    const ownerGate = await this.ownerAffairGate(request.context, request.toolName, request.params)
+    const ownerGate = isOwnerConversationId(request.context.conversationId)
+      ? null
+      : await this.ownerAffairGate(request.context, request.toolName, request.params)
     if (ownerGate) return ownerGate
 
     if (request.context.scheduledTaskPolicy) {
-      return request.annotations.readOnlyHint && !request.annotations.destructiveHint
-        ? { behavior: 'allow' }
-        : {
-            behavior: 'deny',
-            reason: '定时任务授权链只允许既有只读工具',
-          }
+      if (!request.annotations.readOnlyHint || request.annotations.destructiveHint)
+        return { behavior: 'deny', reason: '定时任务授权链只允许既有只读工具' }
+      if (!isOwnerConversationId(request.context.conversationId)) return { behavior: 'allow' }
     }
 
-    const plan = this.planConfirmation({
-      toolName: request.toolName,
-      params: request.params,
-      annotations: request.annotations,
-      executionPolicy: request.executionPolicy,
-    })
-    if (plan.allowed) return { behavior: 'allow' }
+    return this.authorizeLocal(request)
+  }
 
+  private async authorizeLocal(
+    request: InternalToolAuthorizationRequest,
+    fallbackReason?: string,
+  ): Promise<ToolAuthorizationResult> {
+    const { context, toolName, params, annotations, executionPolicy } = request
+    if (!annotations) return this.authorizeUnavailableTool(toolName)
+    const plan = this.planConfirmation({
+      toolName,
+      params,
+      annotations,
+      executionPolicy,
+      fallbackReason,
+    })
+    if (isOwnerConversationId(context.conversationId))
+      return this.authorizeOwner(request, annotations, plan)
+    if (plan.allowed) return { behavior: 'allow' }
     const approved = await this.permissionController.requestConfirmation({
       conversationId: request.context.conversationId,
       runId: request.context.agentRunId ?? undefined,
@@ -248,6 +268,104 @@ export class AgentToolAuthorizationBroker {
     return approved
       ? { behavior: 'allow', confirmationGranted: true }
       : { behavior: 'deny', reason: `用户拒绝了操作: ${request.toolName}` }
+  }
+
+  private async authorizeOwner(
+    request: InternalToolAuthorizationRequest,
+    annotations: ToolAnnotations,
+    plan: ConfirmationPlan,
+  ): Promise<ToolAuthorizationResult> {
+    const { context, toolName, params, executionPolicy } = request
+    const host = ownerWriteHost()
+    if (!host?.authority) return { behavior: 'deny', reason: 'Bot 授权服务尚未就绪' }
+    try {
+      const authority = await host.authority(context)
+      const runKey = context.conversationId + '/' + context.agentRunId
+      const read = annotations.readOnlyHint && !annotations.destructiveHint
+      const owner = await ownerToolPlan(authority, toolName, params, read)
+      const fileAccess =
+        !read && toolName.startsWith('editor_')
+          ? {
+              editorAccess: {
+                root: owner.editorRoot ?? authority.cwd,
+                protectedPaths: authority.protected,
+              },
+            }
+          : {}
+      if (owner.deny) return { behavior: 'deny', reason: owner.deny }
+      // ADR 0041 changes the ordinary deletion floor only for a worker with an exact
+      // in-agreement target, full level and Studio auto. Product guards still apply.
+      const workerAuto =
+        authority.affairId &&
+        authority.level === 'full' &&
+        this.currentMode() === 'auto' &&
+        owner.summary &&
+        deleteKillReasonFor(toolName, params) !== null &&
+        (toolName === 'Bash' || toolName === 'owner_command') &&
+        !executionPolicy?.requireConfirmation
+      const mode = this.currentMode()
+      const studioAsks = mode === 'strict' || (mode === 'categorized' && !read)
+      const levelAsks =
+        authority.level === 'ask' ||
+        authority.level === 'delegate' ||
+        (authority.level === 'edits' && !read)
+      const reason = owner.confirm ?? (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
+      if (studioAsks || (!plan.allowed && !workerAuto) || reason) {
+        const approved = await this.permissionController.requestConfirmation({
+          conversationId: context.conversationId,
+          runId: context.agentRunId ?? undefined,
+          workspaceRoot: authority.cwd,
+          toolName,
+          params,
+          riskLevel: plan.riskLevel,
+          summary: executionPolicy?.summary,
+          guard: reason ?? plan.guard,
+          reason: reason ?? plan.reason,
+          allowAlways: false,
+        })
+        if (!approved) return { behavior: 'deny', reason: '用户拒绝了操作：' + toolName }
+        const latest = await host.authority(context)
+        const check = await ownerToolPlan(latest, toolName, params, read)
+        if (
+          check.deny ||
+          latest.ownerId !== authority.ownerId ||
+          latest.cwd !== authority.cwd ||
+          check.editorRoot !== owner.editorRoot
+        )
+          return {
+            behavior: 'deny',
+            reason: check.deny ?? '等待确认期间 Bot 的授权已变化，请重新操作',
+          }
+        if (read || owner.mayReadExternal) this.rememberExternalRead(runKey)
+        return {
+          behavior: 'allow',
+          confirmationGranted: true,
+          ...fileAccess,
+        }
+      }
+      if (!read && authority.level === 'full') {
+        const evidence =
+          authority.externalEvidence || this.externalReads.has(runKey)
+            ? '已传入资料或允许读取'
+            : '未发现已登记的外来资料'
+        const text =
+          'owner:' +
+          authority.ownerId +
+          ' · full · ' +
+          (owner.summary ?? toolName) +
+          ' · 约定范围及 Studio 模式允许自动执行 · 外来内容：' +
+          evidence
+        if (!host.audit) throw Error('缺少自动放行审计')
+        await host.audit(authority, text)
+      }
+      if (read || owner.mayReadExternal) this.rememberExternalRead(runKey)
+      return { behavior: 'allow', ...fileAccess }
+    } catch (error) {
+      return {
+        behavior: 'deny',
+        reason: error instanceof Error ? error.message : '无法读取当前 Bot 授权',
+      }
+    }
   }
 
   authorizeUnavailableTool(toolName: string): ToolAuthorizationResult {
@@ -292,6 +410,9 @@ export class AgentToolAuthorizationBroker {
       request.context.agentRunId ?? '',
       request.toolName,
       request.authorizationId,
+      ...(isOwnerConversationId(request.context.conversationId)
+        ? [createHash('sha256').update(JSON.stringify(request.params)).digest('hex')]
+        : []),
     ].join('\u0000')
     const cached = this.sdkAuthorizations.get(cacheKey)
     if (cached && cached.expiresAt > now) return cached.decision
@@ -309,7 +430,9 @@ export class AgentToolAuthorizationBroker {
 
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
-    const ownerGate = await this.ownerAffairGate(request.context, request.toolName, request.params)
+    const ownerGate = isOwnerConversationId(request.context.conversationId)
+      ? null
+      : await this.ownerAffairGate(request.context, request.toolName, request.params)
     if (ownerGate) return ownerGate
 
     if (request.toolName.startsWith('mcp__cclink_studio__')) {
@@ -325,7 +448,8 @@ export class AgentToolAuthorizationBroker {
 
     // 内置 WebFetch 只读抓取在所有权限模式下直接放行，不按 URL 逐次确认。
     // 仅匹配 SDK 精确工具名；同名外部 MCP 仍遵循上面的默认拒绝策略。
-    if (request.toolName === 'WebFetch') return { behavior: 'allow' }
+    if (request.toolName === 'WebFetch' && !isOwnerConversationId(request.context.conversationId))
+      return { behavior: 'allow' }
 
     // Bash 按命令内容判定删除/终止类（ADR 0020）：命中才映射为 destructive 注解。
     const deleteKillReason = deleteKillReasonFor(request.toolName, request.params)
@@ -336,31 +460,7 @@ export class AgentToolAuthorizationBroker {
         reason: `SDK 工具 ${request.toolName} 没有登记安全分类，已默认拒绝`,
       }
     }
-    const plan = this.planConfirmation({
-      toolName: request.toolName,
-      params: request.params,
-      annotations,
-      executionPolicy: null,
-      ...(request.reason ? { fallbackReason: request.reason } : {}),
-    })
-    if (plan.allowed) return { behavior: 'allow' }
-
-    const approved = await this.permissionController.requestConfirmation({
-      conversationId: request.context.conversationId,
-      runId: request.context.agentRunId ?? undefined,
-      toolName: request.toolName,
-      params: request.params,
-      ...(request.context.trustedWorkspace?.kind === 'local'
-        ? { workspaceRoot: request.context.trustedWorkspace.rootPath }
-        : {}),
-      riskLevel: plan.riskLevel,
-      ...(plan.reason ? { reason: plan.reason } : {}),
-      ...(plan.guard ? { guard: plan.guard } : {}),
-      ...(plan.allowAlways === false ? { allowAlways: false } : {}),
-    })
-    return approved
-      ? { behavior: 'allow', confirmationGranted: true }
-      : { behavior: 'deny', reason: `用户拒绝了操作: ${request.toolName}` }
+    return this.authorizeLocal({ ...request, annotations, executionPolicy: null }, request.reason)
   }
 
   /**
@@ -449,6 +549,12 @@ export class AgentToolAuthorizationBroker {
         ? { allowAlways: false as const }
         : {}),
     }
+  }
+
+  private rememberExternalRead(key: string) {
+    this.externalReads.add(key)
+    if (this.externalReads.size > 2048)
+      this.externalReads.delete(this.externalReads.values().next().value!)
   }
 
   private pruneSdkAuthorizations(now: number): void {

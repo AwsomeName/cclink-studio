@@ -47,16 +47,12 @@ export function OwnerAvatar({ p, size = 18 }: { p: Pick<OwnerProfile, 'avatar'>;
   )
 }
 
-/**
- * Permission levels take effect in slice 2 (ADR 0041). Until then they are not shown at all, so no
- * one reads a visible safety control that does not yet act (docs/design/owner-im-2026-12-04 Q5).
- */
-const LEVELS_VISIBLE = false
+const LEVELS_VISIBLE = true
 
 const LEVEL_NOTES: Record<OwnerLevel, string> = {
-  full: '可以直接运行脚本、远程执行、删除事务目录里的文件，不再逐个问你；每一次都留记录，可以一键降级。',
-  delegate: '本来要问你的，先由 Bot 判断并写理由；你同时看到同一张卡，你先答就以你为准。',
-  edits: '改事务里的文件不问你，运行命令要问。',
+  full: '按 Studio 权限模式在约定范围内写入；允许自动运行的脚本和范围内删除会记录审计。',
+  delegate: '代批尚未开放，当前逐项询问用户。',
+  edits: '按 Studio 分类模式执行，只读自动放行，写入需要确认。',
   ask: '每个需要权限的动作都问你。',
 }
 
@@ -163,9 +159,7 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
         </label>
         {LEVELS_VISIBLE && (
           <fieldset className="own-people-levels">
-            <legend>
-              权限级别 · 只有你能改 <span className="own-tag">第二刀启用</span>
-            </legend>
+            <legend>权限级别 · 只有你能改</legend>
             {OWNER_LEVELS.map((l) => (
               <label key={l} className={level === l ? 'chosen' : ''}>
                 <input
@@ -182,8 +176,7 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
               </label>
             ))}
             <small className="own-people-floor">
-              级别先保存下来，第二刀才生效；在此之前，Bot 的会话仍按现有权限规则运行。
-              任何级别都会停下来问你：付款、验证码 / 扫码 /
+              命令的路径检查不是 OS 级沙箱。 任何级别都会停下来问你：付款、验证码 / 扫码 /
               签名、账号与权限变更、没在约定里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
             </small>
           </fieldset>
@@ -395,7 +388,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
               {role && <span className="own-tag own-tag-role">{role}</span>}
               <BotRuntimeBadge profile={p} />
               {LEVELS_VISIBLE && (
-                <span className="own-tag" title="第二刀启用">
+                <span className="own-tag" title="当前权限级别">
                   {OWNER_LEVEL_LABELS[p.level]}
                 </span>
               )}
@@ -487,7 +480,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           ))}
         </div>
         <div className="own-people-pane">
-          {tab === 'audit' && <LevelPane p={p} setError={setError} />}
+          {tab === 'audit' && <LevelPane p={p} affairs={affairs} setError={setError} />}
           {tab === 'memory' && <MemoryList ownerId={p.id} />}
           {tab === 'description' && (
             <>
@@ -619,7 +612,7 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
               LEVELS_VISIBLE &&
               OWNER_LEVELS.indexOf(target.level) < OWNER_LEVELS.indexOf(owner?.level ?? 'ask')
             const consequence = higher
-              ? `改派给${target.name}，以后按“${OWNER_LEVEL_LABELS[target.level]}”运行（第二刀启用）？`
+              ? `改派给${target.name}，以后按“${OWNER_LEVEL_LABELS[target.level]}”运行？`
               : `改派给${target.name}？`
             if (
               !window.confirm(
@@ -729,11 +722,20 @@ function MemoryList({ ownerId }: { ownerId: string }) {
   )
 }
 
-/**
- * 代批与放行: the Owner's permission level, which only you change (ADR 0041). Slice 1 stores it;
- * it takes effect in slice 2, and the records of automatic approvals appear here then.
- */
-function LevelPane({ p, setError }: { p: OwnerProfile; setError: (e: string) => void }) {
+function LevelPane({
+  p,
+  affairs,
+  setError,
+}: {
+  p: OwnerProfile
+  affairs: Affair[]
+  setError: (e: string) => void
+}) {
+  const audit = affairs.flatMap((a) =>
+    (a.directory?.autoApprovals ?? [])
+      .filter((line) => line.startsWith('owner:' + p.id + ' ·'))
+      .map((line) => a.title + ' · ' + line),
+  )
   const update = useOwnerProfiles((s) => s.update)
   const setLevel = (level: OwnerLevel) =>
     void update(p.id, {
@@ -746,9 +748,7 @@ function LevelPane({ p, setError }: { p: OwnerProfile; setError: (e: string) => 
   return (
     <div className="own-level-pane">
       <div className="own-people-desc-bar">
-        <span>
-          权限级别 <span className="own-tag">第二刀启用</span>
-        </span>
+        <span>权限级别</span>
         <select
           aria-label="权限级别"
           value={p.level}
@@ -764,10 +764,10 @@ function LevelPane({ p, setError }: { p: OwnerProfile; setError: (e: string) => 
           一键降到逐项确认
         </button>
       </div>
-      <small className="own-side-note">
-        {LEVEL_NOTES[p.level]} 在第二刀启用前，Bot
-        的会话仍按现有权限规则运行；代批和自动放行的记录届时出现在这里。
-      </small>
+      <small className="own-side-note">{LEVEL_NOTES[p.level]}</small>
+      {audit.map((line, i) => (
+        <p key={i}>{line}</p>
+      ))}
     </div>
   )
 }

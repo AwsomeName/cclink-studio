@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Affair } from './affair'
 import type { AffairStep } from './affair-plan'
 import { AuthorizationCard, ProposalDiff, RosterCard, SessionsCard } from './owner-board'
+import { acceptDirectory } from './owner-store'
 import { TierTag } from './owner-flow'
 
 /**
@@ -78,7 +79,8 @@ export function AgreementDoc({
               <div>
                 <b>约定 v1 草稿 · 确认后才会开始执行</b>
                 <small>
-                  确认即授权：下面“直接做”的事不再逐项问你。想改哪一节，点它旁边的“改”或在本页的交办沟通里说。
+                  确认后按下面的范围执行，具体操作仍受 Studio 权限模式和 Bot
+                  级别约束。想改哪一节，点它旁边的“改”或在本页的交办沟通里说。
                 </small>
               </div>
               <div className="own-card-actions">
@@ -158,6 +160,7 @@ export function AgreementDoc({
           {section(
             '授权',
             <>
+              {a.directory && a.ownerId && <WriteScope key={a.id} a={a} busy={busy} />}
               <AuthorizationCard a={a} />
               {!a.confirmed && sourceGrants > (plan.folders ?? []).length && (
                 <small>
@@ -194,5 +197,46 @@ export function AgreementDoc({
         </>
       )}
     </section>
+  )
+}
+
+function WriteScope({ a, busy }: { a: Affair; busy: boolean }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const dirs = a.writableSubdirs ?? []
+  async function change(remove?: string) {
+    setSaving(true)
+    setError('')
+    try {
+      const api = window.cclinkStudio.ownerDirectories
+      const picked = remove ? null : await api.pickWriteDirectory(a.id)
+      const next = remove
+        ? dirs.filter((d) => d !== remove)
+        : [...new Set([...dirs, ...(picked ? [picked] : [])])]
+      if (next.length !== dirs.length)
+        acceptDirectory(await api.save({ ...a, writableSubdirs: next }, a.directory!.revision))
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <fieldset disabled={saving || busy || a.confirmed}>
+      <legend>执行会话可写目录</legend>
+      <div>交办目录 · {a.directory!.path}</div>
+      {dirs.map((dir) => (
+        <label key={dir}>
+          <input type="checkbox" checked onChange={() => void change(dir)} />
+          所在项目 / {dir}
+        </label>
+      ))}
+      {!a.confirmed && (
+        <button disabled={dirs.length >= 16} onClick={() => void change()}>
+          选择项目子目录
+        </button>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
   )
 }

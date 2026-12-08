@@ -28,6 +28,7 @@ import {
   type WorkspaceHome,
 } from '../../shared/owner/affair'
 import { electedHome, MIGRATION_PAUSE } from './owner-home-migration'
+import { resolveWritableSubdirs } from './owner-write-directories'
 import type { AffairHomes } from './affair-homes'
 import {
   OWNER_SLOT_NEEDS_STUDIO_TOOLS,
@@ -46,7 +47,9 @@ const journalSchema = z.object({
   revision: z.number().int().positive(),
   pending: z.boolean(),
   record: affair,
-  history: z.array(z.object({ at: z.number(), text: z.string() })),
+  history: z.array(
+    z.object({ at: z.number(), text: z.string(), ownerApproval: z.literal(true).optional() }),
+  ),
   hashes: z.record(z.string(), z.string()),
 })
 type Journal = z.infer<typeof journalSchema>
@@ -78,6 +81,12 @@ function validateUpdate(a: AffairRecord, before?: AffairRecord, mode: Mode = 'up
   const prev = before?.research
   if (a.confirmed !== (before?.confirmed || mode === 'confirm' || false))
     throw Error('需先确认当前版本的范围和交付物')
+  if (
+    a.confirmed &&
+    (sameHome(a.workspaceHome, before?.workspaceHome) || a.writableSubdirs?.length) &&
+    !same(a.writableSubdirs ?? [], before?.writableSubdirs ?? [])
+  )
+    throw Error('已确认的交办写入范围不能由普通更新或来源修订改写')
   if (mode === 'amend') {
     // Only the revision the user confirmed may replace the plan, and it is recorded once.
     if (!before?.confirmed || !prev || proposalProblem(prev) || a.goal !== before.goal)
@@ -266,6 +275,10 @@ export class AffairDirectoryService {
         revision: j.revision,
         files: Object.keys(files).filter((name) => Object.hasOwn(j.hashes, name)),
         reportFile: reportFile && Object.hasOwn(j.hashes, reportFile) ? reportFile : undefined,
+        autoApprovals: j.history
+          .filter((e) => e.ownerApproval)
+          .slice(-20)
+          .map((e) => e.text),
         error,
       },
     }
@@ -438,7 +451,7 @@ export class AffairDirectoryService {
         .catch(() => undefined)
       if (old && (old.pending || old.revision !== revision))
         throw Error('事务版本已变化，请恢复或重新打开')
-      if (old) validateUpdate(record, old.record)
+      if (old) validateUpdate({ ...record, workspaceHome: old.record.workspaceHome }, old.record)
       if (old && (record.ownerId ?? null) !== (old.record.ownerId ?? null))
         throw Error('主负责 Bot 只能通过认领或改派修改')
       // Pausing belongs to the user; a stale writer must not lift or set it.
@@ -484,6 +497,11 @@ export class AffairDirectoryService {
       const record = j.record,
         r = record.research!
       if (record.confirmed || !r.plan || r.phase !== 'ready') throw Error('没有等待确认的调研约定')
+      if (record.writableSubdirs?.length) {
+        const home = await this.homes?.locate(homeOrPersonal(record.workspaceHome))
+        if (!record.ownerId || !home?.path) throw Error('找不到负责 Bot 所在项目')
+        await resolveWritableSubdirs(home.path, record.writableSubdirs)
+      }
       record.confirmed = true
       record.updated = Date.now()
       r.phase = 'checking'
@@ -588,7 +606,11 @@ export class AffairDirectoryService {
         throw Error('只有原项目找不到的交办可以修复归属')
       const next = await this.homes.normalize(home)
       if (sameHome(j.record.workspaceHome, next)) return this.view(path, j)
-      const record = { ...structuredClone(j.record), workspaceHome: next }
+      const record = {
+        ...structuredClone(j.record),
+        workspaceHome: next,
+        writableSubdirs: undefined,
+      }
       if (record.ownerId && !affairDelivered(record)) {
         record.paused = { at: Date.now(), reason: '归属已修复，请指派给所在项目的 Bot' }
       }
@@ -636,6 +658,20 @@ export class AffairDirectoryService {
     }
     return found
   }
+  /** Only registry bindings are needed to protect other affairs, including a temporarily
+   * unavailable folder. Do not parse every report or block all Bots on a damaged report. */
+  async registeredFolders(except?: string) {
+    const ids = await readdir(this.registry).catch((e) => {
+      if (missing(e)) return []
+      throw e
+    })
+    return Promise.all(
+      ids
+        .filter((id) => id !== except && z.string().uuid().safeParse(id).success)
+        .map(async (id) => (await this.binding(id)).path),
+    )
+  }
+
   /** Affair folders an Owner is responsible for and actively advancing (not paused, not done). */
   async engaged(): Promise<Array<{ id: string; title: string; ownerId: string; path: string }>> {
     const { items } = await this.list()
@@ -651,6 +687,30 @@ export class AffairDirectoryService {
           !a.directory.error,
       )
       .map((a) => ({ id: a.id, title: a.title, ownerId: a.ownerId!, path: a.directory!.path }))
+  }
+  /** An authorization receipt belongs to the journal, outside the editable research record.
+   * Keeping the agreement revision allows concurrent workers to return their original receipts. */
+  recordApproval(id: string, ownerId: string, text: string, memoryOnly = false) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const journal = await this.load(path, id)
+      if (
+        journal.pending ||
+        (await this.intent(id)) ||
+        journal.record.ownerId !== ownerId ||
+        (!memoryOnly && (journal.record.paused || !journal.record.confirmed))
+      )
+        throw Error('交办已变化，未记录自动放行')
+      journal.history.push({ at: Date.now(), text, ownerApproval: true })
+      journal.pending = true
+      journal.version = 2
+      const body = JSON.stringify(journal)
+      if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务审计记录已达到保存上限')
+      await atomic(join(path, '.owner.json'), body)
+      const saved = await this.flush(path, journal)
+      if (saved.directory?.error) throw Error(saved.directory.error)
+      return saved
+    })
   }
   /** Adds a line to the affair's record without changing anything else (for example who edited it). */
   note(id: string, text: string) {

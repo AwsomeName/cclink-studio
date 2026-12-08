@@ -52,6 +52,8 @@ export function configurationDocument(a: AffairRecord, path: string, revision: n
             (r.proposal.kind === 'goal' ? '调整目标：' : '扩大来源：') + r.proposal.why,
           ]
         : []),
+      '## 执行会话可写目录',
+      [path, ...(a.writableSubdirs ?? []).map((d) => '所在项目 / ' + d)].join('\n'),
       '## 实际保存位置',
       path,
     ].join('\n\n') + '\n'

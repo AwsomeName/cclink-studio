@@ -15,7 +15,21 @@ const context = (conversationId: string) => ({
 })
 function setup(approved: boolean) {
   const pause = vi.fn(async () => {})
-  setOwnerAffairWriteHost({ engaged: async () => [affair], pause })
+  setOwnerAffairWriteHost({
+    authority: async () => ({
+      ownerId: 'bot',
+      level: 'full',
+      cwd: affair.path,
+      project: '/space',
+      affairId: affair.id,
+      writable: [affair.path],
+      protected: [],
+      externalEvidence: false,
+    }),
+    audit: async () => {},
+    engaged: async () => [affair],
+    pause,
+  })
   const requestConfirmation = vi.fn(async () => approved)
   const broker = new AgentToolAuthorizationBroker({
     needsConfirmation: vi.fn(() => false),
@@ -79,9 +93,11 @@ describe('先提示暂停 (ADR 0039)', () => {
   it('does not ask the affair’s own Owner sessions or writes elsewhere', async () => {
     const { broker, requestConfirmation } = setup(false)
     await expect(
-      broker.authorizeSdkTool({
-        toolName: 'Write',
-        params: { file_path: '/space/Owner 事务/Ibex/简报.md' },
+      broker.authorizeInternalTool({
+        toolName: 'editor_write',
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        executionPolicy: null,
+        params: { filePath: '/space/Owner 事务/Ibex/简报.md' },
         context: context('owner-aff-1-a'),
       }),
     ).resolves.toMatchObject({ behavior: 'allow' })

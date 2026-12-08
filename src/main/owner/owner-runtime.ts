@@ -12,6 +12,7 @@ import {
 import type { OwnerAgentKind, OwnerWorkPort } from '../../shared/owner/research-work-port'
 import { parseOwnerConversation } from '../../shared/owner/profile'
 import { OWNER_MEMORY_TOOLS } from '../mcp/modules/owner-memory'
+import { workerEditorTools } from '../agent-core/tools/owner-tool-policy'
 import type { Affair } from '../../shared/owner/affair'
 import { ownerDirectoryIpc, ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerSourceIpc } from '../../shared/ipc/owner-source'
@@ -232,7 +233,11 @@ export class OwnerRuntime {
         conversation: (a, mode) => 'owner-' + a.id + '-' + mode,
         prepare: async (a, mode) => {
           const id = 'owner-' + a.id + '-' + mode
-          if (this.knownKind(a, mode, id)) return { id }
+          const known = this.knownKind(a, mode, id)
+          if (known) {
+            this.kinds[id] = known
+            return { id }
+          }
           const type = mode === 'main' || mode === 'chat' ? 'coordinate' : 'research'
           const choice = await call(ownerResearchIpc.selectAgent, type, a.agentPins?.[type] ?? null)
           if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
@@ -259,10 +264,33 @@ export class OwnerRuntime {
             const coordinator = parsed?.mode === 'main' || parsed?.mode === 'chat'
             const notes =
               session && coordinator ? await this.deps.identity.notes(session, text) : null
+            const worker = parsed && /^[a-z]$/.test(parsed.mode) ? affair : null
+            const writable =
+              worker?.ownerId &&
+              worker.confirmed &&
+              worker.directory &&
+              !worker.directory.error &&
+              !worker.paused &&
+              kind !== 'agy'
+            const project = writable
+              ? await this.deps.profiles.deskPath(worker.ownerId!)
+              : undefined
+            const tools =
+              session && kind !== 'agy'
+                ? [...OWNER_MEMORY_TOOLS, ...(writable ? workerEditorTools : [])]
+                : []
             await b.startStudioRun({
               conversationId: id,
               title,
-              text,
+              text: writable
+                ? text +
+                  '\n本轮可写目录：' +
+                  [
+                    worker.directory!.path,
+                    ...(worker.writableSubdirs ?? []).map((dir) => join(project!, dir)),
+                  ].join('、') +
+                  '。项目子目录使用绝对路径。'
+                : text,
               origin: 'owner',
               context: {
                 runId,
@@ -270,10 +298,13 @@ export class OwnerRuntime {
                   kind === 'agy' ? { kind: 'acp', implementationId: 'agy' } : { kind },
                 ownerSession: session,
                 ownerNotes: notes ?? undefined,
-                allowedTools:
-                  session && kind !== 'agy'
-                    ? OWNER_MEMORY_TOOLS.map((t) => 'mcp__cclink_studio__' + t)
-                    : [],
+                ...(writable
+                  ? {
+                      ownerExecutionId: worker.ownerId!,
+                      workspaceRef: { kind: 'local' as const, path: worker.directory!.path },
+                    }
+                  : {}),
+                allowedTools: tools.map((name) => 'mcp__cclink_studio__' + name),
                 disableBuiltinTools: true,
               },
             })

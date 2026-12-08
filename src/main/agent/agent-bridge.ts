@@ -363,7 +363,9 @@ export class AgentBridge {
     // process last verified for it instead of silently starting a fresh one.
     const live = this.runtime.getStatus(input.conversationId).sessionId
     const stored =
-      input.context?.sessionId === undefined && !live && !input.context?.workspaceRef
+      input.context?.sessionId === undefined &&
+      !live &&
+      (!input.context?.workspaceRef || input.context.ownerExecutionId)
         ? this.runtimeStateStore.getSession(input.conversationId)
         : null
     const trusted =
@@ -372,7 +374,7 @@ export class AgentBridge {
         input.conversationId,
         stored.sessionId,
         stored.compatibilityFingerprint,
-        null,
+        input.context?.workspaceRef ? workspaceRefKey(input.context.workspaceRef) : null,
       )
         ? stored
         : null
@@ -568,6 +570,7 @@ export class AgentBridge {
           continuity: context?.continuity,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
+          ownerExecutionId: context?.ownerExecutionId,
           ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
         },

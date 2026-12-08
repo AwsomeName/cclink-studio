@@ -1,4 +1,6 @@
 import { deskPathAccess, deskContainsProtected } from '../../owner/owner-desk-files'
+import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { workerMcpTool } from '../tools/owner-tool-policy'
 import { backendWorkspacePath } from './workspace-path'
 import { editorMoveSchema } from '../../../shared/ipc/editor-schema'
 import { spawnClaudeProcess } from '../runtime/claude-process-launch'
@@ -594,6 +596,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? { articlePublishingPolicy: options.articlePublishingPolicy }
         : {}),
       ...(options?.imageResearchPolicy ? { imageResearchPolicy: options.imageResearchPolicy } : {}),
+      ownerExecutionId: options?.ownerExecutionId,
       ...(options?.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'claude-code',
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
@@ -650,7 +653,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           },
         },
       }),
-      env: this.buildProcessEnv(),
+      env: {
+        ...this.buildProcessEnv(),
+        ...(isOwnerConversationId(options?.conversationId)
+          ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' }
+          : {}),
+      },
       settingSources: [],
       spawnClaudeCodeProcess: (options) =>
         spawnClaudeProcess(options, (data) => {
@@ -707,7 +715,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
     sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS]
     if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
-      sdkOptions.tools = noTools || options.ownerSession?.affairId ? [] : ['WebFetch']
+      sdkOptions.tools = options.ownerExecutionId
+        ? !options.forceVisibleBrowser && this.scope.kind === 'all'
+          ? ['Bash']
+          : []
+        : noTools || options.ownerSession?.affairId
+          ? []
+          : ['WebFetch']
       sdkOptions.disallowedTools.push(...VISIBLE_BROWSER_DISALLOWED_TOOLS)
     }
 
@@ -810,7 +824,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }
 
       let authorizedInput = asToolInput(input.tool_input)
-      if (workspaceRoot) {
+      // The worker MCP handler validates the affair root and explicit project grants at
+      // execution time. The SDK's single-cwd gate cannot represent both.
+      const workerEditor =
+        toolExecutionContext.ownerExecutionId &&
+        input.tool_name.startsWith('mcp__cclink_studio__') &&
+        workerMcpTool(input.tool_name)
+      if (workspaceRoot && !workerEditor) {
         const pathPolicy = await resolveWorkspaceToolInput(
           input.tool_name,
           input.tool_input,

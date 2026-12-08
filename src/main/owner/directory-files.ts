@@ -29,7 +29,7 @@ export const shortName = (value: string) =>
     .slice(0, 45)
     .join('')
     .replace(/^[. ]+|[. ]+$/g, '') || '调研'
-export type History = { at: number; text: string }[]
+export type History = { at: number; text: string; ownerApproval?: true }[]
 export function additions(before: AffairRecord | undefined, next: AffairRecord) {
   const r = next.research!
   const prev = before?.research
@@ -230,7 +230,14 @@ export function directoryFiles(
       .join('\n\n') + '\n'
   if (format === 2) {
     files[configurationFile] = configurationDocument(a, path, revision)
-    files[scheduleFile] = scheduleDocument(a, revision)
+    const audit = history.filter((e) => e.ownerApproval)
+    files[scheduleFile] =
+      scheduleDocument(a, revision) +
+      (audit.length
+        ? '\n## 自动放行记录\n\n' +
+          audit.map((e) => '- ' + new Date(e.at).toISOString() + ' ' + e.text).join('\n') +
+          '\n'
+        : '')
   }
   return { files, reportFile }
 }

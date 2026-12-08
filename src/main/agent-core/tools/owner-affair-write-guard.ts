@@ -18,6 +18,10 @@ export interface EngagedOwnerAffair {
   path: string
 }
 export interface OwnerAffairWriteHost {
+  authority?(
+    context: ToolExecutionContext,
+  ): Promise<import('./owner-tool-policy').OwnerToolAuthority>
+  audit?(authority: import('./owner-tool-policy').OwnerToolAuthority, text: string): Promise<void>
   engaged(): Promise<EngagedOwnerAffair[]>
   /** Pauses the affair's Owner and records who is about to change which files (ADR 0038 §6). */
   pause(affairId: string, change: { conversationId: string; paths: string[] }): Promise<void>
@@ -44,9 +48,13 @@ export function setOwnerAffairWriteHost(next: OwnerAffairWriteHost | null): void
   cache = null
 }
 
+export function ownerWriteHost() {
+  return host
+}
+
 const bare = (toolName: string) => toolName.replace(/^mcp__cclink_studio__/, '')
 
-function targetPaths(toolName: string, params: Record<string, unknown>): string[] {
+export function targetPaths(toolName: string, params: Record<string, unknown>): string[] {
   const name = bare(toolName)
   if (name === CODEX_FILE_CHANGE) {
     const changes = Array.isArray(params.changes) ? params.changes : []

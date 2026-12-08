@@ -112,6 +112,7 @@ export interface FileAccessContext {
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
+    writeBoundary?: { root: string; protectedPaths: string[] }
   }
 }
 
@@ -287,6 +288,15 @@ export class FileService {
       throw new Error('OUTSIDE_WORKSPACE: 当前操作没有可信本地工作空间或文件选择器授权')
     }
     const canonical = await canonicalizeExistingOrParent(resolved)
+    const boundary = context?.trustedWorkspace?.writeBoundary
+    if (boundary && intent === 'write') {
+      const fold = (path: string) => path.normalize('NFC').toLowerCase()
+      if (
+        !isPathWithin(boundary.root, canonical) ||
+        boundary.protectedPaths.some((p) => isPathWithin(fold(p), fold(canonical)))
+      )
+        throw Error('OUTSIDE_WORKSPACE: 实际写入目标不符合本次 Bot 授权')
+    }
     if (context?.ownerDeskFiles) {
       const desk = context.ownerDeskFiles
       const allowed = (path: string) => {

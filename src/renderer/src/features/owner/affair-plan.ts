@@ -18,7 +18,7 @@ export type Tier = 'direct' | 'ask' | 'never'
 export type Capability = { name: string; scope: string; tier: Tier; locked?: boolean }
 export const TIER_LABEL: Record<Tier, string> = { direct: '直接做', ask: '先问我', never: '不做' }
 export const TIER_HINT: Record<Tier, string> = {
-  direct: '确认约定后，不再逐项问你',
+  direct: '按约定、Studio 权限模式和 Bot 级别执行',
   ask: '运行到这里在交办页问你；60 秒无回应就跳过这一步，其余继续',
   never: '这件事里不会做',
 }
@@ -46,7 +46,17 @@ export function authorization(a: Affair): { caps: Capability[]; unused: string[]
           },
         ]
       : []),
-    { name: '写事务目录', scope: '本事务目录', tier: 'direct', locked: true },
+    {
+      name: '写事务目录',
+      scope: ['本事务目录', ...(a.writableSubdirs ?? []).map((dir) => '所在项目 / ' + dir)].join(
+        '、',
+      ),
+      tier: 'direct',
+      locked: true,
+    },
+    ...(a.ownerId
+      ? [{ name: '命令越界或影响不明', scope: '每次由你确认', tier: 'ask' as const, locked: true }]
+      : []),
     ...(plan?.web
       ? [
           {
@@ -72,7 +82,10 @@ export function authorization(a: Affair): { caps: Capability[]; unused: string[]
       locked: true,
     })
   caps.push({ name: '对外发布或发送', scope: '任何内容', tier: 'never', locked: true })
-  return { caps, unused: ['网站账号', '运行命令', ...(plan?.web ? [] : ['公开网页'])] }
+  return {
+    caps,
+    unused: ['网站账号', ...(a.ownerId ? [] : ['运行命令']), ...(plan?.web ? [] : ['公开网页'])],
+  }
 }
 
 export const runtimeName = (kind?: string) =>

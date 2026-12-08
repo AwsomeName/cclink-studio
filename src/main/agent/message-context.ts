@@ -11,6 +11,8 @@ import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 
 export interface AgentSendMessageContext {
   /** Studio-owned task only. Never accepted from renderer IPC. */
+  /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
+  ownerExecutionId?: string
   automaticRuntime?: boolean
   ownerNotes?: import('../../shared/owner/memory').MemoryInjection
   ownerSession?: import('../owner/owner-identity-context').OwnerSession

@@ -127,6 +127,7 @@ export interface CCLinkStudioAPI {
       a: import('../shared/owner/affair').Affair,
       revision: number,
     ) => Promise<import('../shared/owner/affair').Affair>
+    pickWriteDirectory: (id: string) => Promise<string | null>
     confirm: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     amend: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     upgrade: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>

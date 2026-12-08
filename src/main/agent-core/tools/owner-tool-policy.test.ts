@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { AgentToolAuthorizationBroker } from './agent-tool-authorization-broker'
+import { setOwnerAffairWriteHost } from './owner-affair-write-guard'
+import { type OwnerToolAuthority } from './owner-tool-policy'
+import type { PermissionMode } from './types'
+import type { OwnerLevel } from '../../../shared/owner/profile'
+
+let root: string
+let auth: OwnerToolAuthority
+let mode: PermissionMode
+const confirmation = vi.fn(async () => false)
+const audit = vi.fn(async () => {})
+const broker = new AgentToolAuthorizationBroker({
+  getMode: () => mode,
+  needsConfirmation: () => false,
+  requestConfirmation: confirmation,
+})
+const context = { conversationId: 'owner-task-a', agentRunId: 'r' }
+const bash = (command: string, cwd?: string) =>
+  broker.authorizeSdkTool({ context, toolName: 'Bash', params: { command, cwd } })
+const write = (filePath: string) =>
+  broker.authorizeInternalTool({
+    context,
+    toolName: 'editor_write',
+    params: { filePath, content: 'x' },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    executionPolicy: null,
+  })
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'bot-policy-')))
+  const project = join(root, 'project'),
+    cwd = join(root, 'affair'),
+    selected = join(project, 'notes')
+  await mkdir(cwd)
+  await mkdir(selected, { recursive: true })
+  auth = {
+    ownerId: 'bot',
+    level: 'full',
+    project,
+    cwd,
+    affairId: 'task',
+    writable: [cwd, selected],
+    protected: [join(cwd, '.owner.json')],
+    externalEvidence: false,
+  }
+  mode = 'auto'
+  confirmation.mockClear()
+  audit.mockClear()
+  setOwnerAffairWriteHost({
+    engaged: async () => [],
+    pause: async () => {},
+    authority: async () => auth,
+    audit,
+  })
+})
+afterEach(async () => {
+  setOwnerAffairWriteHost(null)
+  await rm(root, { recursive: true, force: true })
+})
+it.each<OwnerLevel>(['full', 'ask', 'edits', 'delegate'])(
+  'holds command escapes at level %s, including reads and redirects',
+  async (level) => {
+    auth.level = level
+    for (const command of [
+      'cat ../secret',
+      'ls /tmp',
+      'echo value >../secret',
+      'cat "' + root + '/a file"',
+      'ls --directory=/tmp',
+    ]) {
+      expect((await bash(command)).behavior).toBe('deny')
+      expect(confirmation).toHaveBeenLastCalledWith(
+        expect.objectContaining({ allowAlways: false, guard: expect.stringContaining('路径') }),
+      )
+    }
+    expect((await bash('touch x', root)).behavior).toBe('deny')
+    expect(audit).not.toHaveBeenCalled()
+  },
+)
+it('keeps the Studio and Bot limits and reserves automatic local deletion for full workers in auto', async () => {
+  expect((await bash("rm 'my scratch'")).behavior).toBe('allow')
+  expect(audit).toHaveBeenCalledOnce()
+  mode = 'auto-except-destructive'
+  expect((await bash('rm scratch')).behavior).toBe('deny')
+  mode = 'auto'
+  auth.affairId = undefined
+  expect((await bash('rm scratch')).behavior).toBe('deny')
+  mode = 'strict'
+  expect((await write(join(auth.cwd, 'x.md'))).behavior).toBe('deny')
+  mode = 'auto'
+  auth.level = 'edits'
+  expect((await write(join(auth.cwd, 'x.md'))).behavior).toBe('deny')
+  auth.level = 'ask'
+  expect(
+    (
+      await broker.authorizeSdkTool({
+        context,
+        toolName: 'WebFetch',
+        params: { url: 'https://example.org' },
+      })
+    ).behavior,
+  ).toBe('deny')
+})
+it('checks real destinations, held approvals and the complete mkdir batch', async () => {
+  const selected = auth.writable[1]
+  expect(await write(join(selected, 'new.md'))).toMatchObject({
+    behavior: 'allow',
+    editorAccess: { root: selected },
+  })
+  await symlink(root, join(selected, 'link'))
+  expect((await write(join(selected, 'link', 'escape.md'))).behavior).toBe('deny')
+  const before = confirmation.mock.calls.length
+  expect((await write(join(auth.cwd, '.owner.json'))).behavior).toBe('deny')
+  expect(confirmation).toHaveBeenCalledTimes(before)
+  expect(
+    (
+      await broker.authorizeInternalTool({
+        context,
+        toolName: 'editor_mkdir',
+        params: { paths: [join(selected, 'new'), join(root, 'outside')] },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        executionPolicy: null,
+      })
+    ).behavior,
+  ).toBe('deny')
+  auth.level = 'ask'
+  confirmation.mockImplementationOnce(async () => {
+    auth.writable = [auth.cwd]
+    return true
+  })
+  expect((await write(join(selected, 'suspended.md'))).behavior).toBe('deny')
+})
+it('requires the audit receipt before returning an automatic grant', async () => {
+  audit.mockRejectedValueOnce(Error('审计未保存'))
+  expect(await write(join(auth.cwd, 'file.md'))).toEqual({ behavior: 'deny', reason: '审计未保存' })
+})

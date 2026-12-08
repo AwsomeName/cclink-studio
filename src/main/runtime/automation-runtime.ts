@@ -1,3 +1,4 @@
+import { ownerCodexCommand } from '../agent-core/tools/owner-codex-command'
 import { VideoToolModule } from '../mcp/modules/video'
 import { discoverCdpPort } from '../cdp/cdp-port-discovery'
 import { PlaywrightBridge } from '../playwright/playwright-bridge'
@@ -53,6 +54,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
   try {
     runtime.toolHost = new McpToolHost(runtime.permissionManager)
+    runtime.toolHost.registerModule(ownerCodexCommand)
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null

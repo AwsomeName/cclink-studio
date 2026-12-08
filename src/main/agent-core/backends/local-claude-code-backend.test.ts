@@ -1293,6 +1293,47 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
+  it('routes worker project writes to ToolHost and keeps native Bash on the authorization hook', async () => {
+    const { backend, authorizeSdkTool } = createBackendFixture()
+    const write = 'mcp__cclink_studio__editor_write'
+    await backend.sendMessage('交办', {
+      conversationId: 'owner-task-a',
+      ownerExecutionId: 'bot',
+      disableBuiltinTools: true,
+      allowedTools: [write],
+    })
+    const options = getLastQueryParams().options
+    expect(options.tools).toEqual(['Bash'])
+    expect(options.allowedTools).toEqual([write])
+    const hook = options.hooks.PreToolUse[0].hooks[0]
+    await expect(
+      hook(
+        {
+          hook_event_name: 'PreToolUse',
+          tool_name: write,
+          tool_input: { filePath: '/project/notes/new.md', content: 'x' },
+        },
+        'worker-write',
+        {},
+      ),
+    ).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } })
+    authorizeSdkTool.mockResolvedValueOnce({ behavior: 'deny', reason: '越界路径被用户拒绝' })
+    await expect(
+      hook(
+        {
+          hook_event_name: 'PreToolUse',
+          tool_name: 'Bash',
+          tool_input: { command: 'cat ../file' },
+        },
+        'worker-shell',
+        {},
+      ),
+    ).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    expect(authorizeSdkTool).toHaveBeenLastCalledWith(
+      expect.objectContaining({ context: expect.objectContaining({ ownerExecutionId: 'bot' }) }),
+    )
+  })
+
   it('routes SDK canUseTool and PreToolUse through the shared authorization broker', async () => {
     const { backend, authorizeSdkTool } = createBackendFixture()
     authorizeSdkTool.mockResolvedValue({

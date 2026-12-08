@@ -108,6 +108,8 @@ export interface AgentSendOptions {
   /** UI 保存的最近对话与任务状态，用于长会话压缩或进程恢复后的连续性兜底。 */
   continuity?: import('../../../shared/ipc/agent').AgentConversationContinuity
   /** 宿主强制的精确 MCP allowlist；只供非交互式受限 origin 使用。 */
+  /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
+  ownerExecutionId?: string
   allowedTools?: string[]
   /** 禁用 Claude Code 内置工具，只保留免确认的只读 WebFetch。 */
   disableBuiltinTools?: boolean

@@ -63,6 +63,8 @@ import { NoopUpdateProvider } from '../update/noop-update-provider'
 import { UpdateService } from '../update/update-service'
 import { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 import { registerScheduledTaskIpc } from '../scheduled-task/scheduled-task-ipc'
+import { ownerToolAuthority } from '../owner/owner-tool-authority'
+import { selectedProjectSubdir } from '../owner/owner-write-directories'
 import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-guard'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { OwnerRuntime } from '../owner/owner-runtime'
@@ -588,11 +590,12 @@ export async function bootstrapMainProcessServices(
     if (!spaces.personal) throw Error('请先设置个人空间目录')
     return spaces.personal.workspacePath
   }
-  const pickDirectory = async (title: string, buttonLabel: string) => {
+  const pickDirectory = async (title: string, buttonLabel: string, defaultPath?: string) => {
     const window = runtime.mainWindow
     const options = {
       title,
       buttonLabel,
+      defaultPath,
       properties: ['openDirectory' as const, 'createDirectory' as const],
     }
     const result =
@@ -749,8 +752,37 @@ export async function bootstrapMainProcessServices(
     stopOwnerAffairRuns,
     keepOwnerCache,
     ownerProfiles.list(),
+    async (id) => {
+      const a = await ownerAffairs.read(id)
+      if (a.confirmed || !a.ownerId) throw Error('只能为负责 Bot 的交办草稿选择可写子目录')
+      const root = await ownerProfiles.deskPath(a.ownerId)
+      const picked = await pickDirectory('选择 Bot 所在项目内的可写子目录', '加入约定', root)
+      return picked ? selectedProjectSubdir(root, picked) : null
+    },
   )
   setOwnerAffairWriteHost({
+    authority: (context) =>
+      ownerToolAuthority(
+        context,
+        ownerProfiles,
+        ownerAffairs,
+        personalSpace,
+        app.getPath('userData'),
+      ),
+    audit: async (authority, text) => {
+      if (authority.affairId) {
+        keepOwnerCache(
+          await ownerAffairs.recordApproval(
+            authority.affairId,
+            authority.ownerId,
+            text,
+            authority.memoryOnly,
+          ),
+        )
+        runtime.mainWindow?.webContents.send(ownerDirectoryIpcEvents.changed, authority.affairId)
+      }
+      console.log('[OwnerAuthorization]', text)
+    },
     engaged: async () => {
       const [affairs, { items: owners }] = await Promise.all([
         ownerAffairs.engaged(),

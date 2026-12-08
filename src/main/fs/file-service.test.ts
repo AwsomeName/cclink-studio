@@ -51,6 +51,28 @@ function createFileService(): FileService {
   return new FileService({ getActiveWorkspace: () => tempDir })
 }
 
+it('keeps the canonical Bot write boundary when an approved directory becomes a link', async () => {
+  const service = createFileService()
+  const root = await realpath(tempDir)
+  const picked = join(root, 'picked')
+  const elsewhere = join(root, 'elsewhere')
+  await mkdir(picked)
+  await mkdir(elsewhere)
+  const access = {
+    trustedWorkspace: {
+      kind: 'local' as const,
+      rootPath: picked,
+      writeBoundary: { root: picked, protectedPaths: [] },
+    },
+  }
+  await rename(picked, join(root, 'original'))
+  await symlink(elsewhere, picked)
+  await expect(
+    service.withAccess(access, () => service.mkdirEntries({ paths: ['new'] })),
+  ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  expect(await readdir(elsewhere)).toEqual([])
+})
+
 describe('linked directories in the local file tree', () => {
   async function fixture() {
     const workspace = join(tempDir, 'project')

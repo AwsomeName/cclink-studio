@@ -1,7 +1,8 @@
 import { deskPathAccess } from '../../owner/owner-desk-files'
 import { randomUUID } from 'node:crypto'
+import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { backendWorkspacePath } from './workspace-path'
-import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { resolve, relative, isAbsolute, sep, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { McpToolHost } from '../tools/tool-host'
 import type { ToolExecutionContext } from '../tools/types'
@@ -181,7 +182,16 @@ export class LocalCodexBackend implements IAgentBackend {
     const global = options.resourceContext?.workspace.ref.kind === 'global'
     this.cwd = resolve(workspacePath || tmpdir())
     const unattendedReads = this.toolHost.allowsUnattendedNativeReads()
+    const bot = isOwnerConversationId(options.conversationId)
+    const brokeredCommand =
+      bot &&
+      !global &&
+      this.scope.kind === 'all' &&
+      !options.forceVisibleBrowser &&
+      (!options.disableBuiltinTools || !!options.ownerExecutionId) &&
+      unattendedReads
     this.nativeToolsAllowed =
+      !bot &&
       !global &&
       this.scope.kind === 'all' &&
       !options.forceVisibleBrowser &&
@@ -190,13 +200,17 @@ export class LocalCodexBackend implements IAgentBackend {
     const workspaceKey = options?.resourceContext
       ? options.resourceContext.workspace.key
       : (options?.workspacePath?.trim() ?? null)
+    const allowed =
+      options.ownerExecutionId && brokeredCommand && options.allowedTools
+        ? [...options.allowedTools, 'owner_command']
+        : options.allowedTools
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
       ownerAllowedTools: options?.ownerSession?.affairId
-        ? (options.allowedTools?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
+        ? (allowed?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
         : undefined,
       ownerSession: options.ownerSession,
       ownerDeskFiles: options.ownerDeskFiles,
@@ -206,6 +220,7 @@ export class LocalCodexBackend implements IAgentBackend {
       scheduledTaskPolicy: options.scheduledTaskPolicy,
       articlePublishingPolicy: options.articlePublishingPolicy,
       imageResearchPolicy: options.imageResearchPolicy,
+      ownerExecutionId: options.ownerExecutionId,
       ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'codex',
       ...(options.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
@@ -215,6 +230,56 @@ export class LocalCodexBackend implements IAgentBackend {
       (error) => this.finish?.(error),
     )
     this.server = server
+    const desk = options.ownerDeskFiles
+    const commandProfile =
+      brokeredCommand && desk
+        ? {
+            id: 'studio-command-' + randomUUID(),
+            filesystem: {
+              ':minimal': 'read',
+              [desk.workspace]: 'write',
+              ...Object.fromEntries(
+                ['.git', '.agents', '.codex', '.aws'].map((dir) => [
+                  join(desk.workspace, dir),
+                  'read',
+                ]),
+              ),
+              ...Object.fromEntries(desk.readRoots.map((root) => [root, 'read'])),
+              ...Object.fromEntries(desk.deniedRoots.map((root) => [root, 'deny'])),
+            } as Record<string, 'read' | 'write' | 'deny'>,
+          }
+        : undefined
+    if (brokeredCommand) {
+      this.context.runOwnerCommand = async (command) => {
+        if (
+          this.server !== server ||
+          !this.active ||
+          this.cancelled ||
+          !this.toolHost.allowsUnattendedNativeReads()
+        )
+          throw Error('原生命令运行已结束或 Studio 权限已变化')
+        return server.request('command/exec', {
+          command:
+            process.platform === 'win32'
+              ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
+              : ['/bin/bash', '--noprofile', '--norc', '-c', command],
+          cwd: this.cwd,
+          timeoutMs: 50_000,
+          outputBytesCap: 32_768,
+          ...(commandProfile
+            ? { permissionProfile: commandProfile.id }
+            : {
+                sandboxPolicy: {
+                  type: 'workspaceWrite',
+                  writableRoots: [],
+                  networkAccess: false,
+                  excludeTmpdirEnvVar: true,
+                  excludeSlashTmp: true,
+                },
+              }),
+        })
+      }
+    }
     server.recordNativeTools({
       allowed: this.nativeToolsAllowed,
       scopeAll: this.scope.kind === 'all',
@@ -223,7 +288,7 @@ export class LocalCodexBackend implements IAgentBackend {
       unattendedReads,
     })
     try {
-      await server.start(this.cwd)
+      await server.start(this.cwd, commandProfile)
       const account = await server.request('account/read', { refreshToken: false })
       server.recordAccount(account)
       assertNativeChatgptConfiguration(account, {})
@@ -244,7 +309,6 @@ export class LocalCodexBackend implements IAgentBackend {
         ]),
       )
       config.mcp_servers = mcpServers
-      const allowed = options.allowedTools
       const noTools = options.disableBuiltinTools && allowed?.length === 0
       if (!noTools) this.sessionToken = this.toolHost.createToolSession(this.context)
       const tools = filterToolsByScope(
@@ -276,7 +340,6 @@ export class LocalCodexBackend implements IAgentBackend {
       config['sandbox_workspace_write.writable_roots'] = []
       config['sandbox_workspace_write.exclude_tmpdir_env_var'] = true
       config['sandbox_workspace_write.exclude_slash_tmp'] = true
-      const desk = options.ownerDeskFiles
       // Named profiles distinguish read grants from runtimeWorkspaceRoots (writable on resume).
       const profileId = 'studio-owner-' + randomUUID()
       if (desk) {
@@ -311,9 +374,11 @@ export class LocalCodexBackend implements IAgentBackend {
         developerInstructions: [
           global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
           '所有浏览器、编辑器、Android、数据源和任务操作使用 cclink_studio MCP 工具，遵守工具授权，不创建其他自动化或定时任务。',
-          this.nativeToolsAllowed
-            ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
-            : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。',
+          brokeredCommand
+            ? '命令统一使用 owner_command，由 Studio 授权后在本轮 Codex 沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
+            : this.nativeToolsAllowed
+              ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
+              : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。',
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',

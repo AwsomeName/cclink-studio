@@ -510,11 +510,19 @@ export class McpToolHost {
 
       // 执行工具
       if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
-      const result = await module.execute(
-        toolName,
-        args,
-        authorization.confirmationGranted ? { ...context, confirmationGranted: true } : context,
-      )
+      const result = await module.execute(toolName, args, {
+        ...context,
+        ...(authorization.confirmationGranted ? { confirmationGranted: true } : {}),
+        ...(authorization.editorAccess && context.trustedWorkspace?.kind === 'local'
+          ? {
+              trustedWorkspace: {
+                ...context.trustedWorkspace,
+                rootPath: authorization.editorAccess.root,
+                writeBoundary: authorization.editorAccess,
+              },
+            }
+          : {}),
+      })
       if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
       // Browser screenshots are visual evidence. Serializing the PNG as JSON text
       // makes clients truncate it and leaves the Agent unable to inspect the page.

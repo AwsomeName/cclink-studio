@@ -632,3 +632,36 @@ it('ends a live project grant before creating a new private affair in a custom p
   expect(active).toBe(false)
   expect(created.directory?.path).toBe(join(project, 'Ibex'))
 })
+
+it('keeps a confirmed write scope immutable and audit receipts across concurrent ordinary saves and restart', async () => {
+  const { dir, affair: a } = await setup()
+  const home = { kind: 'local' as const, path: dir }
+  const service = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => home,
+      {
+        normalize: async () => home,
+        locate: async () => ({ status: 'here', path: dir }),
+      },
+    )
+  const store = service()
+  await mkdir(join(dir, 'notes'))
+  a.ownerId = randomUUID()
+  a.writableSubdirs = ['notes']
+  await store.save(a, 0)
+  const revision = await confirmPlan(store, a, 'owner/repo')
+  await expect(store.save({ ...a, writableSubdirs: ['elsewhere'] }, revision)).rejects.toThrow(
+    '写入范围',
+  )
+  await Promise.all([
+    store.recordApproval(a.id, a.ownerId, '权限审计回执'),
+    store.save(a, revision),
+  ])
+  const latest = await service().read(a.id)
+  expect(latest.writableSubdirs).toEqual(['notes'])
+  expect(latest.directory?.autoApprovals).toEqual(['权限审计回执'])
+  expect(await store.preview(a.id, '调度.md')).toContain('权限审计回执')
+})
