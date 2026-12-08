@@ -19,7 +19,7 @@ export type Capability = { name: string; scope: string; tier: Tier; locked?: boo
 export const TIER_LABEL: Record<Tier, string> = { direct: '直接做', ask: '先问我', never: '不做' }
 export const TIER_HINT: Record<Tier, string> = {
   direct: '确认约定后，不再逐项问你',
-  ask: '运行到这里在右侧问你；60 秒无回应就跳过这一步，其余继续',
+  ask: '运行到这里在交办页问你；60 秒无回应就跳过这一步，其余继续',
   never: '这件事里不会做',
 }
 

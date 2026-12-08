@@ -115,6 +115,9 @@ function normalizeResources(resources?: AgentSendResource[]): AgentSendResource[
         ...(resource.detail ? { detail: truncate(resource.detail) } : {}),
         ref: {
           type: resource.ref.type,
+          ...(resource.kind === 'owner-affair'
+            ? { affairId: resource.ref.affairId, affair: resource.ref.affair }
+            : {}),
           ...(resource.ref.path ? { path: truncate(resource.ref.path) } : {}),
           ...(resource.ref.tabId ? { tabId: truncate(resource.ref.tabId) } : {}),
           ...(resource.ref.workspaceKey !== undefined

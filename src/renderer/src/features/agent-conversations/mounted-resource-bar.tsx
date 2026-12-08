@@ -1,3 +1,4 @@
+import { useOwners } from '../owner/owner-store'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import type { AgentSkillSummary } from '@shared/agent-skill'
 import type { AgentMountedResource, AgentMountedResourceKind, AgentMountedSkill } from '../../types'
@@ -78,7 +79,7 @@ export function isResourceClusterEscape(event: KeyboardEvent<HTMLDivElement>): b
 }
 
 export function MountedResourceBar({
-  resources,
+  resources: mounted,
   onRemove,
   onOpen,
   compact = false,
@@ -87,6 +88,16 @@ export function MountedResourceBar({
   onRemoveSkill,
   onOpenResourceMenu,
 }: MountedResourceBarProps): ReactElement {
+  const affairs = useOwners((s) =>
+    mounted.some((item) => item.kind === 'owner-affair') ? s.items : null,
+  )
+  const resources = affairs
+    ? mounted.map((item) => {
+        if (item.kind !== 'owner-affair') return item
+        const affair = affairs.find((a) => a.id === item.ref.affairId)
+        return { ...item, label: '交办：' + (affair?.title ?? item.ref.affairId) }
+      })
+    : mounted
   if (!compact) {
     return (
       <div className="agent-resource-bar" title="当前会话已挂载资源">

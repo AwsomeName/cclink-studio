@@ -1,3 +1,5 @@
+import { affairStatus } from '../../shared/owner/affair-status'
+import { homeLabel, homeOrPersonal } from '../../shared/owner/affair'
 import {
   applyNetworkRouting,
   getProxyCoreService,
@@ -1124,6 +1126,21 @@ export async function bootstrapMainProcessServices(
     getMcpClientMgr: () => runtime.mcpClientMgr,
     getCapabilities: () => getAgentCapabilities(runtime),
     getToolModules: () => getAgentToolModules(runtime),
+    resolveAffairReference: async (id, conversationId) => {
+      const a = await ownerAffairs.read(id)
+      if (conversationId.startsWith('owner-desk-') && conversationId !== 'owner-desk-' + a.ownerId)
+        throw Error('交办负责人已变化，请重新打开交办页并选择负责 Bot 的主聊天')
+      const profile = a.ownerId ? await ownerProfiles.get(a.ownerId) : undefined
+      const work = ownerRuntime?.work.snapshot()
+      const active = !!work && (work.busy.includes(id) || !!work.answering[id])
+      return {
+        title: a.title,
+        status: a.paused?.reason ?? affairStatus(a, active)[0],
+        ownerId: a.ownerId ?? null,
+        ownerName: profile?.name ?? '待指派',
+        homeLabel: homeLabel(homeOrPersonal(a.workspaceHome)),
+      }
+    },
     ownerDeskPath: (id) => ownerProfiles.deskPath(id),
     getActiveLocalWorkspace: () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
     resolveLocalWorkspace: (workspacePath) =>

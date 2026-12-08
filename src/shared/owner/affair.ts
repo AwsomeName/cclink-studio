@@ -1,4 +1,4 @@
-import { workspaceRefKey, type RemoteWorkspaceRef } from '../workspace-ref'
+import { workspaceRefLabel, workspaceRefKey, type RemoteWorkspaceRef } from '../workspace-ref'
 import { anyRemoteWorkspaceRefSchema } from '../ipc/remote-workspace-ref-schema'
 import { researchSchema } from './research'
 import { z } from 'zod'
@@ -39,6 +39,18 @@ const onDeviceHome = z.discriminatedUnion('kind', [
 ])
 export const workspaceHome = z.union([onDeviceHome, anyRemoteWorkspaceRefSchema])
 export type WorkspaceHome = z.infer<typeof onDeviceHome> | RemoteWorkspaceRef
+
+export function homeLabel(home: WorkspaceHome): string {
+  if (home.kind === 'remote') return workspaceRefLabel(home)
+  switch (home.kind) {
+    case 'personal':
+      return '我的空间'
+    case 'company':
+      return home.label ? '我的公司 · ' + home.label : '我的公司'
+    case 'local':
+      return home.label ?? workspaceRefLabel({ kind: 'local', path: home.path })
+  }
+}
 
 export function homeKey(home: WorkspaceHome): string {
   switch (home.kind) {

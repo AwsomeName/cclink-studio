@@ -4,11 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import {
-  clearClaimOverRemote,
-  registerAgentPanelSurface,
-  useClaimOverRemote,
-} from './agent-panel-surfaces'
+import { registerAgentPanelSurface } from './agent-panel-surfaces'
 
 vi.mock('../../features/cclink-remote/remote-agent-controller', () => ({
   RemoteAgentController: () => <div data-remote-conversation="" />,
@@ -28,7 +24,6 @@ registerAgentPanelSurface({
 })
 
 const remote = remoteWorkspaceRef({ endpointId: 'mac-mini', workspaceId: 'ws-1', path: '/srv/p' })
-const remoteKey = 'cclink://mac-mini/ws-1'
 const agentState = useAgentStore.getState()
 const workspaceState = useWorkspaceStore.getState()
 
@@ -55,7 +50,6 @@ afterEach(() => {
     .forEach((restore) => restore())
   useAgentStore.setState(agentState, true)
   useWorkspaceStore.setState(workspaceState, true)
-  clearClaimOverRemote()
 })
 
 function show(activeConversationId: string): string {
@@ -70,31 +64,6 @@ describe('AgentPanel in a remote project', () => {
     expect(html).toContain('data-remote-conversation')
     expect(html).not.toContain('data-bot-chat')
     expect(html).not.toMatch(/<div class="agent-workspace-chat" hidden/u)
-  })
-
-  it('shows an opened Bot chat over it and keeps the remote conversation mounted, hidden', () => {
-    put(useWorkspaceStore, { activeWorkspaceRef: remote })
-    put(useClaimOverRemote, {
-      pin: { workspaceKey: remoteKey, conversationId: 'owner-desk-bot-1' },
-    })
-    const html = show('owner-desk-bot-1')
-    expect(html).toContain('data-bot-chat')
-    expect(html).toContain('回到远程会话')
-    expect(html).toMatch(
-      /<div class="agent-workspace-chat" hidden="" inert="">.*data-remote-conversation/u,
-    )
-  })
-
-  it('goes back to the remote conversation for another conversation or project', () => {
-    put(useWorkspaceStore, { activeWorkspaceRef: remote })
-    put(useClaimOverRemote, {
-      pin: { workspaceKey: remoteKey, conversationId: 'owner-desk-bot-1' },
-    })
-    expect(show('plain')).not.toContain('data-bot-chat')
-    put(useClaimOverRemote, {
-      pin: { workspaceKey: 'cclink://mac-mini/other', conversationId: 'owner-desk-bot-1' },
-    })
-    expect(show('owner-desk-bot-1')).not.toContain('data-bot-chat')
   })
 
   it('needs no pin in a local project', () => {

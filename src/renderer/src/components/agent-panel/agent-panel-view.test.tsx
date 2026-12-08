@@ -159,6 +159,16 @@ describe('AgentPanelView product contract', () => {
     },
   )
 
+  it('keeps only text and send controls in the simple affair composer', () => {
+    const view = model('local', 'idle')
+    view.composer.actionBar = { kind: 'simple', hint: '文字补充' }
+    view.composer.maxLength = 1500
+    const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+    expect(html).toMatch(/maxLength="1500"/i)
+    expect(html).toContain('data-agent-action="send"')
+    expect(html).not.toMatch(/data-agent-action="(?:voice-input|addContext)"/)
+  })
+
   it('shows image upload progress and exposes a dedicated cancel action', () => {
     const uploadModel = model('remote', 'running')
     uploadModel.composer.uploadProgress = { label: '正在上传第 1/2 张图片', percent: 42 }

@@ -9,7 +9,7 @@ import { activeWork, subscribeWork } from './research-work'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { affairTitle, openOwnerBoard } from './owner-workbench'
 import { affairAsk, openAffair, QuickActions } from './owner-quick-actions'
-import { HabitChip, OwnerAvatar } from './owner-people'
+import { BotRuntimeBadge, HabitChip, OwnerAvatar } from './owner-people'
 import './owner.css'
 
 // An employee's main chat in the Agent panel (docs/design/owner-im-2026-12-04 §3, §4): who you
@@ -37,7 +37,7 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                 <div className="own-desk-who">
                   <b>{p.name}</b>
                   <small>
-                    {p.status === 'disabled' ? '已停用' : '已启用'} · 所在项目：
+                    <BotRuntimeBadge profile={p} /> · 所在项目：
                     {homeLabel(p.workspaceHome)}
                   </small>
                 </div>
@@ -104,7 +104,7 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
         <div className="own-desk-asks-list">
           {[...red, ...news].map(({ a, ask }) => (
             <div key={a.id} className={'own-desk-ask ' + ask!.tone} data-desk-ask={a.id}>
-              <button className="own-desk-ask-title" onClick={openAffair(a)} title="进专属对话">
+              <button className="own-desk-ask-title" onClick={openAffair(a)} title="打开交办页">
                 📌 {affairTitle(a)} ›
               </button>
               <b>{ask!.title}</b>

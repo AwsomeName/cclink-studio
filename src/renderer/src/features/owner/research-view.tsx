@@ -64,7 +64,7 @@ import {
   useOwnerShared,
   useOwnerView,
 } from './owner-view-store'
-import { focusOwnerComposer, showOwnerConversation } from './owner-workbench'
+import { showAffairProcess } from './affair-process-record'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { openReport } from './owner-quick-actions'
 import { session } from './owner-agent'
@@ -187,11 +187,7 @@ function DirectiveState({ r, from }: { r: NonNullable<Affair['research']>; from:
     </small>
   )
 }
-/**
- * One affair, shown in two places: `center` is its workbench Tab (agreement, documents, steps, flow
- * and status line); `officer` is its Owner conversation inside Studio's Agent panel. Both derive
- * the same state from the affair; the unsent text and notices are shared through useOwnerShared.
- */
+/** Agreement and bounded text discussion in the same affair Tab. */
 export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer' }) {
   const center = part === 'center'
   const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
@@ -263,15 +259,18 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     window.addEventListener(OWNER_FOCUS_COMPOSER, onFocus)
     return () => window.removeEventListener(OWNER_FOCUS_COMPOSER, onFocus)
   }, [center, a.id])
+  function focusOwnerComposer(affairId: string) {
+    window.dispatchEvent(new CustomEvent(OWNER_FOCUS_COMPOSER, { detail: affairId }))
+  }
   const chatBusy = !!questionId
   function openFile(name: string, line?: number) {
     openTab(a.id, { kind: 'affair', name, line })
   }
   function send() {
     const t = text.trim()
-    if (chatBusy || !t) return
+    if (chatBusy || !t || t.length > 1500 || a.directory?.error) return
     set('')
-    void converse(a.id, t)
+    act(() => converse(a.id, t))
   }
   const flow = flowSteps(a, steps)
   const lanes = flowLanes(a, flow)
@@ -598,7 +597,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
                     : a.issue || detail}
               </b>
               <button className="own-link" onClick={() => focusOwnerComposer(a.id)}>
-                在右侧 Bot 会话里处理 →
+                在交办页处理 ↓
               </button>
             </div>
           )}
@@ -762,7 +761,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
               {workerLoading && (
                 <button
                   className="own-runbar-link"
-                  onClick={() => showOwnerConversation(a.id, workerKey)}
+                  onClick={() => showAffairProcess(a.id, workerKey)}
                 >
                   查看过程 →
                 </button>

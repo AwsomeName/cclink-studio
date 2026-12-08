@@ -1,7 +1,6 @@
 import { AffairClaim } from './affair-claim'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTabStore } from '../../stores/tab-store'
-import { useAgentStore } from '../../stores/agent-store'
 import { useOwners, loadDirectories } from './owner-store'
 import { activeWork, queuedWork, subscribeWork } from './research-work'
 import { OWNER_MAX_ACTIVE } from '@shared/owner/research-work-core'
@@ -14,12 +13,9 @@ import {
   showAllAffairs,
   openOwnerAffair,
   openOwnerHome,
-  parseOwnerConversation,
-  showOwnerConversation,
 } from './owner-workbench'
 import { useOwnerShared, useOwnerView } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
-import { workerLabel } from './research-model'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
@@ -35,49 +31,12 @@ function tone(a: Affair, active: boolean): string {
   return group === 'done' ? 'done' : a.confirmed ? 'run' : 'draft'
 }
 
-/** The affair's conversations: the Owner's coordination and its execution sessions. */
-function AffairSessions({ a, current }: { a: Affair; current: string | null }) {
-  const prefix = 'owner-' + a.id + '-'
-  const modes = useAgentStore((s) =>
-    s.conversationOrder
-      .filter((id) => id.startsWith(prefix))
-      .map((id) => id.slice(prefix.length))
-      .filter((m) => m === 'main' || /^[a-z]$/.test(m))
-      .sort((x, y) => (x === 'main' ? -1 : y === 'main' ? 1 : x.localeCompare(y)))
-      .join(','),
-  )
-  const list = modes ? modes.split(',') : []
-  if (!list.length) return null
-  return (
-    <div role="group" aria-label="这件事务的会话">
-      {list.map((m) => (
-        <div
-          key={m}
-          role="treeitem"
-          className={'own-tree-row own-tree-session' + (current === prefix + m ? ' current' : '')}
-          onClick={() => showOwnerConversation(a.id, m)}
-          data-owner-session={prefix + m}
-        >
-          <span className="own-tree-twisty" aria-hidden />
-          <span className="own-tree-session-icon" aria-hidden>
-            ☰
-          </span>
-          <span className="own-tree-name">
-            {m === 'main' ? '协调对话' : '执行 ' + workerLabel(m)}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 function AffairRow({
   a,
   depth,
   expanded,
   toggle,
   currentAffair,
-  currentConversation,
   notify,
   action,
   meta,
@@ -87,7 +46,6 @@ function AffairRow({
   expanded: boolean
   toggle: () => void
   currentAffair: string | null
-  currentConversation: string | null
   notify: (m: string) => void
   action?: React.ReactNode
   /** Second line: the responsible employee and the agreed scope. */
@@ -137,7 +95,6 @@ function AffairRow({
       </small>
       {expanded && (
         <div style={{ paddingLeft: depth * 12 }}>
-          <AffairSessions a={a} current={currentConversation} />
           <OwnerAffairChildren
             a={a}
             notify={(m) => {
@@ -188,7 +145,7 @@ export function affairScope(a: Affair): string[] {
 /**
  * 交办 (docs/design/owner-im-2026-12-04 §9): only things an AI employee is responsible for, plus
  * legacy affairs waiting to be assigned. Grouped by what they need, each row naming its employee
- * and its agreed scope. Expanding a row shows its conversations and documents.
+ * and its agreed scope. Expanding a row shows its documents.
  */
 export function OwnerTreeSection() {
   const active = useSyncExternalStore(subscribeWork, activeWork)
@@ -202,7 +159,6 @@ export function OwnerTreeSection() {
   const error = useOwners((s) => s.error)
   const profiles = useOwnerProfiles((s) => s.items)
   const loadProfiles = useOwnerProfiles((s) => s.load)
-  const currentConversation = useAgentStore((s) => s.activeConversationId)
   const [openAffairs, setOpenAffairs] = useState<Record<string, boolean>>({})
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [notice, setNotice] = useState('')
@@ -216,8 +172,7 @@ export function OwnerTreeSection() {
     const tab = s.tabs.find((t) => t.id === s.activeTabId)
     return tab?.type === 'owner' ? (tab.ownerAffair ?? null) : null
   })
-  const currentAffair =
-    current?.affairId ?? parseOwnerConversation(currentConversation)?.affairId ?? null
+  const currentAffair = current?.affairId ?? null
   const usable = activeOwners(profiles)
   const renderClaim = (a: Affair) => (
     <AffairClaim
@@ -320,7 +275,6 @@ export function OwnerTreeSection() {
                         expanded={!!openAffairs[a.id]}
                         toggle={() => toggleAffair(a.id)}
                         currentAffair={currentAffair}
-                        currentConversation={currentConversation}
                         notify={setNotice}
                         meta={
                           (owner ? owner.name : '待指派') +

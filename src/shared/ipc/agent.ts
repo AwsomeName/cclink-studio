@@ -59,6 +59,7 @@ export type AgentSendResourceKind =
   | 'saved-query'
   | 'data-query'
   | 'data-record'
+  | 'owner-affair'
 
 export interface AgentSendResource {
   id: string
@@ -67,6 +68,15 @@ export interface AgentSendResource {
   detail?: string
   ref: {
     type: AgentSendResourceKind
+    affairId?: string
+    /** Resolved from the affair directory when sending, never accepted from the renderer. */
+    affair?: {
+      title: string
+      status: string
+      ownerId: string | null
+      ownerName: string
+      homeLabel: string
+    }
     path?: string
     tabId?: string
     workspaceKey?: string | null

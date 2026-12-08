@@ -4,29 +4,24 @@ import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 vi.mock('../workspace-open/workspace-open-controller', () => ({ openWorkspaceRef: vi.fn() }))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
-import { ownerDeskConversation } from '@shared/owner/profile'
+import { ownerDeskConversation, parseOwnerConversation } from '@shared/owner/profile'
 import {
   affairTitle,
+  discussAffair,
   finishNewAffair,
   openOwnerAffair,
   openOwnerDesk,
   openOwnerHome,
-  parseOwnerConversation,
-  showOwnerConversation,
+  restoreAffairSelection,
   showAllAffairs,
 } from './owner-workbench'
 import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useOwners } from './owner-store'
 import { useOwnerView } from './owner-view-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import {
-  claimPinnedNow,
-  clearClaimOverRemote,
-  useClaimOverRemote,
-} from '../../components/agent-panel/agent-panel-surfaces'
-
 describe('Owner in the workbench', () => {
   it('opens all affairs from another panel or Studio settings for this workspace visit', () => {
     const app = useAppPageStore.getState()
@@ -79,9 +74,11 @@ describe('opening a Bot shows it in the Agent panel', () => {
   const tabState = useTabStore.getState()
   const uiState = useUIStore.getState()
   const workspaceState = useWorkspaceStore.getState()
+  const owners = useOwners.getState()
 
   beforeEach(() => {
     vi.stubGlobal('window', {
+      dispatchEvent: vi.fn(),
       cclinkStudio: {
         ownerProfiles: { deskPath: async () => '/biology' },
         agent: { resetSession: vi.fn(async () => {}) },
@@ -96,14 +93,13 @@ describe('opening a Bot shows it in the Agent panel', () => {
       return ref
     })
     vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn())
-    clearClaimOverRemote()
   })
   afterEach(() => {
     useAgentStore.setState(agentState, true)
     useTabStore.setState(tabState, true)
     useUIStore.setState(uiState, true)
     useWorkspaceStore.setState(workspaceState, true)
-    clearClaimOverRemote()
+    useOwners.setState(owners, true)
     vi.unstubAllGlobals()
   })
 
@@ -182,29 +178,57 @@ describe('opening a Bot shows it in the Agent panel', () => {
     expect(useUIStore.getState().agentContentMode).toBe('chat')
   })
 
-  it('follows an affair whose conversation appears while pinned, without pinning on its own', () => {
-    useWorkspaceStore.setState({ activeWorkspaceRef: remote })
-    const affair = '2c1e7f4a-1111-4222-8333-444455556666'
-    // The Tab following its affair (reveal: false) does not cover the remote conversation.
-    useAgentStore
-      .getState()
-      .createConversation({ id: 'owner-' + affair + '-main', activate: false })
-    showOwnerConversation(affair, 'main', { reveal: false })
-    expect(claimPinnedNow()).toBe(false)
-
-    // Shown on request, then re-selected by the Tab: still shown.
-    useAgentStore.getState().createConversation({ id: 'plain', activate: true })
-    showOwnerConversation(affair, 'main')
-    expect(claimPinnedNow()).toBe(true)
-    useAgentStore.getState().createConversation({ id: 'owner-' + affair + '-b', activate: true })
-    expect(claimPinnedNow()).toBe(false)
-    useAgentStore.getState().switchConversation('owner-' + affair + '-main')
-    useClaimOverRemote.setState({
-      pin: { workspaceKey: 'cclink://mac-mini/ws-1', conversationId: 'owner-' + affair + '-main' },
+  it('mounts the affair id on its desk without sending, copying its summary or replacing the draft', async () => {
+    const id = crypto.randomUUID()
+    const ownerId = crypto.randomUUID()
+    useOwners.setState({
+      items: [
+        {
+          id,
+          ownerId,
+          title: '芯片',
+          goal: '芯片调研',
+          sources: [],
+          updated: 1,
+          confirmed: false,
+          attempt: null,
+          run: null,
+          issue: '',
+          result: null,
+          method: null,
+        },
+      ],
     })
-    showOwnerConversation(affair, 'b', { reveal: false })
-    expect(useAgentStore.getState().activeConversationId).toBe('owner-' + affair + '-b')
-    expect(claimPinnedNow()).toBe(true)
+    await openOwnerDesk(ownerId)
+    const deskId = ownerDeskConversation(ownerId)
+    useAgentStore.getState().setInput('未发送草稿', deskId)
+    const before = useAgentStore.getState().conversations[deskId]
+    await discussAffair(id)
+    await discussAffair(id)
+    const after = useAgentStore.getState().conversations[deskId]
+    expect(useAgentStore.getState().activeConversationId).toBe(deskId)
+    expect(after.messages).toEqual(before.messages)
+    expect(after.input).toBe(before.input)
+    expect(after.mountedResources).toEqual([
+      {
+        id: 'owner-affair:' + id,
+        kind: 'owner-affair',
+        label: '交办引用',
+        ref: { type: 'owner-affair', affairId: id },
+      },
+    ])
+  })
+
+  it('moves a restored affair selection to its Tab and returns to a project conversation', () => {
+    const affair = '2c1e7f4a-1111-4222-8333-444455556666'
+    const id = 'owner-' + affair + '-b'
+    useAgentStore.getState().createConversation({ id, activate: true })
+    restoreAffairSelection(id, useWorkspaceStore.getState().activeWorkspaceRef)
+    expect(useAgentStore.getState().activeConversationId).not.toBe(id)
+    expect(
+      useTabStore.getState().tabs.find((t) => t.id === useTabStore.getState().activeTabId)
+        ?.ownerAffair,
+    ).toEqual({ affairId: affair })
   })
 })
 
@@ -217,14 +241,12 @@ describe('新建事务 becomes the affair Tab in place', () => {
   beforeEach(() => {
     vi.stubGlobal('window', { cclinkStudio: preloadStub() })
     vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn())
-    clearClaimOverRemote()
     useTabStore.getState().openTab({ type: 'preview', title: 'Preview', icon: 'P' })
   })
   afterEach(() => {
     useTabStore.setState(tabState, true)
     useUIStore.setState(uiState, true)
     useAgentStore.setState(agentState, true)
-    clearClaimOverRemote()
     vi.unstubAllGlobals()
   })
 
@@ -241,7 +263,7 @@ describe('新建事务 becomes the affair Tab in place', () => {
     expect(ownerTabs()).toHaveLength(3)
   })
 
-  it('turns the form Tab into the affair Tab at the same place and shows its conversation', () => {
+  it('turns the form Tab into the affair Tab at the same place without opening the Agent panel', () => {
     openOwnerHome('new')
     const draftId = useTabStore.getState().activeTabId!
     useTabStore.getState().openTab({ type: 'preview', title: 'Later', icon: 'P', forceNew: true })
@@ -256,7 +278,7 @@ describe('新建事务 becomes the affair Tab in place', () => {
     expect(tabs[index].ownerAffair).toEqual({ affairId: affair })
     expect(tabs[index].title).toBe('交办')
     expect(ownerTabs()).toHaveLength(1)
-    expect(useUIStore.getState().agentPanelMode).toBe('right')
+    expect(useUIStore.getState().agentPanelMode).toBe('hidden')
     // Opening the affair again finds this Tab.
     openOwnerAffair(affair)
     expect(ownerTabs()).toHaveLength(1)

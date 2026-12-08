@@ -12,7 +12,8 @@ import { useOwners } from './owner-store'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import type { MemoryEntry } from '@shared/owner/memory'
 import { activeWork, subscribeWork } from './research-work'
-import { groupOf, waitsForMe } from './owner-status'
+import { blockedOnYou, useBotRuntimeState } from './owner-signals'
+import { groupOf } from './owner-status'
 import { AffairCard } from './owner-affair-card'
 import { newAffairFor, openOwnerBoard } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
@@ -305,6 +306,15 @@ async function resumeEmployee(ownerId: string) {
     if (a.ownerId === ownerId && a.paused?.reason.startsWith(PAUSED_BY_USER)) await resumeAffair(a)
 }
 
+export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
+  const state = useBotRuntimeState(profile)
+  return (
+    <span className="own-tag" data-bot-state={state.kind}>
+      {state.label}
+    </span>
+  )
+}
+
 /**
  * An employee's board (docs/design/owner-im-2026-12-04 §5): one card per affair, grouped by what
  * it needs, so its state, blocker, sources and files show without opening it. Memory and the
@@ -336,7 +346,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   }, [tab, p])
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
-  const waiting = byUpdate.filter((a) => !a.paused && waitsForMe(a, active.has(a.id)))
+  const waiting = byUpdate.filter((a) => blockedOnYou(a, active.has(a.id)))
   const open = byUpdate.filter(
     (a) => !waiting.includes(a) && groupOf(a, active.has(a.id)) !== 'done',
   )
@@ -378,7 +388,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             <h1>
               {p.name} 的看板
               {role && <span className="own-tag own-tag-role">{role}</span>}
-              {p.status === 'disabled' && <span className="own-tag">已停用</span>}
+              <BotRuntimeBadge profile={p} />
               {LEVELS_VISIBLE && (
                 <span className="own-tag" title="第二刀启用">
                   {OWNER_LEVEL_LABELS[p.level]}
@@ -398,17 +408,24 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
               </button>
             )}
             {p.status === 'active' && (pausable || paused) && (
-              <button
-                disabled={busy}
-                title={
-                  pausable
-                    ? '暂停他手上所有没做完的事：不派新工作，正在跑的也停下。新交给他的事照常开始。'
-                    : '恢复你暂停的事，他会先核对，不重做已做完的部分。'
-                }
-                onClick={() => run(() => (pausable ? pauseEmployee(p.id) : resumeEmployee(p.id)))}
-              >
-                {pausable ? '❚❚ 暂停他' : '▶ 恢复他'}
-              </button>
+              <details className="own-desk-menu">
+                <summary aria-label="看板更多操作">⋯</summary>
+                <div>
+                  <button
+                    disabled={busy}
+                    title={
+                      pausable
+                        ? '暂停他手上所有没做完的事：不派新工作，正在跑的也停下。新交给他的事照常开始。'
+                        : '恢复你暂停的事，他会先核对，不重做已做完的部分。'
+                    }
+                    onClick={() =>
+                      run(() => (pausable ? pauseEmployee(p.id) : resumeEmployee(p.id)))
+                    }
+                  >
+                    {pausable ? '暂停名下全部交办' : '恢复名下已暂停交办'}
+                  </button>
+                </div>
+              </details>
             )}
             <button
               className="own-quiet"

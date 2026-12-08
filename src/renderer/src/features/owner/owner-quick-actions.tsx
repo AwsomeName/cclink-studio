@@ -13,6 +13,7 @@ import {
   research,
   unfinishedWorker,
 } from './research-work'
+import { blockedOnYou } from './owner-signals'
 import { openOwnerAffair } from './owner-workbench'
 import { useOwnerView } from './owner-view-store'
 
@@ -34,7 +35,7 @@ export type AffairAsk = {
   actions: QuickAction[]
 }
 
-/** Opens the affair: its detail in the middle and its own conversation on the right. */
+/** Opens the affair: its detail in the middle. */
 export const openAffair = (a: Pick<Affair, 'id'>) => () => openOwnerAffair(a.id)
 /** Opens the affair and, inside it, its deliverable. */
 export function openReport(a: Affair): void {
@@ -48,7 +49,10 @@ const fileName = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 export function affairAsk(a: Affair, running: boolean): AffairAsk | null {
   const [state, detail] = next(a, running)
   const look = { label: '去看看', run: openAffair(a) }
-  if (a.paused) return null
+  if (a.paused)
+    return blockedOnYou(a, running)
+      ? { tone: 'red', title: state, detail: a.paused.reason, actions: [look] }
+      : null
   if (a.directory?.error)
     return { tone: 'red', title: '文件待保存', detail, actions: [{ ...look, label: '去处理' }] }
   const r = a.research

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Owner affairs in a real Electron window, on the current workbench (ADR 0042): affairs are listed
 // in the project's 交办 in the left column, each opens as a Tab in the middle, and the affair's
-// conversation with its Bot is on the right. Expanding an affair in 交办 shows its documents and
+// text discussion and read-only protocol are in that Tab. Expanding an affair in 交办 shows its documents and
 // read-only folders; Bot 设置 sits at the foot of 交办. Isolated home and profile.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-panel-smoke.mjs [mode]
 // Modes:
 //   (none)            earlier 摘录 record: confirm → partially supply → restart → finish → export
-//   --agent           … then the same with execution session A and the affair's main chat
+//   --agent           … then the same with execution session A and its read-only record
 //   --v2              compose → Bot 设置 → hand over at a chosen location → agreement →
 //                     diagnostics → grant → 等你处理 → save conflict
 //   --interruption    drafting interrupted by a restart → resume by hand → agreement ready
@@ -44,7 +44,7 @@ const botButton = async () => {
   if (!(await button.isVisible())) await page.locator('[data-project-nav-button]').click()
   return button
 }
-// The agreement in the middle and the conversation on the right both offer 确认约定，开始;
+// Both the agreement and the text discussion offer 确认约定，开始;
 // the smoke confirms on the agreement itself.
 const confirmAgreement = () => page.locator('.owner-host-tab [data-owner-confirm-doc]')
 /** Back to the affair's agreement, the fixed first tab in the middle. */
@@ -53,7 +53,7 @@ const showAgreement = () =>
     .locator('.owner-host-tab .own-tabs')
     .getByRole('tab', { name: /^§ 约定/ })
     .click()
-const officer = () => page.locator('.owner-host-agent aside[data-owner-officer]')
+const officer = () => page.locator('.owner-host-tab aside[data-owner-officer]')
 const state = () =>
   page.evaluate(async () => (await window.cclinkStudio.ownerDirectories.list()).items[0])
 
@@ -431,7 +431,7 @@ try {
       const f0 = await failed()
       await page.waitForFunction(
         ([n, f0]) => {
-          const box = document.querySelector('.owner-host-agent aside[data-owner-officer]')
+          const box = document.querySelector('.owner-host-tab aside[data-owner-officer]')
           if (!box) return false
           return (
             box.querySelectorAll('.own-answer').length > n ||
@@ -459,7 +459,7 @@ try {
     try {
       await page.waitForFunction(
         () =>
-          document.querySelectorAll('.owner-host-agent aside[data-owner-officer] .own-answer')
+          document.querySelectorAll('.owner-host-tab aside[data-owner-officer] .own-answer')
             .length > 0,
         null,
         { timeout: 300000 },
@@ -603,8 +603,7 @@ try {
     assert.deepEqual(await page.evaluate(() => [...window.ownerSmokeRuns]), [])
     assert.match(await readFile(join(folder, '事务配置.md'), 'utf8'), /待确认草案/)
     assert.match(await readFile(join(folder, '调度.md'), 'utf8'), /尚未派工/)
-    // The affair's documents are listed under it in 交办 and open in its Tab; the conversation
-    // with its Bot stays on the right.
+    // Both the selected document and the text discussion are in the affair Tab.
     const side = (await openAffair(id)).locator('.own-side')
     await side.getByRole('button', { name: '事务配置.md', exact: true }).click()
     await page.getByRole('heading', { name: '事务配置.md', exact: true }).waitFor()
@@ -903,25 +902,14 @@ try {
       console.log('Agent result:', await page.locator('.own-call').innerText())
       assert.match(await page.locator('.own-call small').innerText(), /已交付/)
       console.log('PASS native Agent result verified')
-      const chat = page.locator('.own-detail aside')
-      await chat
-        .getByRole('textbox', { name: '询问 Bot' })
-        .fill('用一句话说明这份简报引用了几份材料。')
-      await chat.getByRole('button', { name: '发送给 Bot', exact: true }).click()
-      await page.waitForFunction(
-        () =>
-          [...document.querySelectorAll('.own-detail aside .own-thread div')].some(
-            (el) =>
-              el.querySelector('b')?.textContent === 'Bot' &&
-              el.querySelector('p')?.textContent?.trim(),
-          ),
-        null,
-        { timeout: 95000 },
-      )
-      await chat.getByRole('button', { name: '发送给 Bot', exact: true }).waitFor()
+      const record = page.locator('.own-detail aside .own-affair-process')
+      await record.locator('summary').click()
+      await record.getByLabel('选择记录').selectOption('a')
+      await record.locator('pre').first().waitFor()
+      assert.equal(await record.locator('textarea, [contenteditable=true]').count(), 0)
       if (process.env.OWNER_SCREENSHOT)
         await page.screenshot({ path: process.env.OWNER_SCREENSHOT })
-      console.log('PASS independent main chat replied with the affair context')
+      console.log('PASS execution transcript is read-only inside the affair Tab')
     }
   }
   ok = true

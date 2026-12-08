@@ -11,6 +11,20 @@ import {
 } from './payload'
 
 describe('buildAgentSendPayload', () => {
+  it('accepts only the id on a mounted affair, never a path or a renderer-provided summary', () => {
+    const affairId = '3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c'
+    const accepts = (ref: object, kind = 'owner-affair') =>
+      agentSendMessageInputSchema.safeParse({
+        message: '讨论',
+        resources: [{ id: 'owner-affair:' + affairId, kind, label: '交办引用', ref }],
+      }).success
+    const ref = { type: 'owner-affair', affairId }
+    expect(accepts(ref)).toBe(true)
+    expect(accepts({ ...ref, path: '/another/project' })).toBe(false)
+    expect(accepts({ ...ref, affair: { status: '已交付' } })).toBe(false)
+    expect(accepts(ref, 'file')).toBe(false)
+    expect(accepts({ ...ref, affairId: '../outside' })).toBe(false)
+  })
   it('sends browser resources with absent optional fields through the strict IPC schema', () => {
     const conversation = createAgentConversationState('publishing-followup')
     conversation.mountedResources = [

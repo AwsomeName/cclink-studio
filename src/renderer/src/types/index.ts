@@ -80,21 +80,7 @@ export type ConversationTransport = 'local'
 
 export type ConversationBackend = 'cclink-studio-agent' | 'codex' | 'claude-code' | 'custom'
 
-export type AgentMountedResourceKind =
-  | 'file'
-  | 'image'
-  | 'file-range'
-  | 'folder'
-  | 'tab'
-  | 'browser'
-  | 'android'
-  | 'terminal'
-  | 'artifact'
-  | 'project'
-  | 'data-source'
-  | 'saved-query'
-  | 'data-query'
-  | 'data-record'
+export type AgentMountedResourceKind = import('@shared/ipc/agent').AgentSendResourceKind
 
 /** 会话已挂载资源：M3 先作为前端会话状态，M5 再进入发送协议。 */
 export interface AgentMountedResource {
@@ -106,6 +92,7 @@ export interface AgentMountedResource {
   previewDataUrl?: string
   ref: {
     type: AgentMountedResourceKind
+    affairId?: string
     path?: string
     tabId?: string
     workspaceKey?: string | null

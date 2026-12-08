@@ -13,7 +13,7 @@ import { PAUSED_BY_USER, resumeAffair } from './owner-affair-actions'
 
 // One card per affair on an employee's board (docs/design/owner-im-2026-12-04 §5): its state,
 // what it is stuck on with the buttons that unstick it, the sources it touches, and the files it
-// produced. Clicking the card opens the affair in the middle and its own conversation on the right.
+// produced. Clicking the card opens the affair in the middle.
 
 type Badge = { text: string; tone: 'red' | 'blue' | 'green' | 'gray' }
 
@@ -51,7 +51,7 @@ export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
       onKeyDown={(e) => {
         if (e.key === 'Enter') openAffair(a)()
       }}
-      title="打开这件事，右边切到它的专属对话"
+      title="打开交办页"
     >
       <div className="own-card-affair-head">
         <span className="own-card-affair-kind" aria-hidden>
@@ -109,7 +109,7 @@ export function AffairCard({ a, owner }: { a: Affair; owner?: OwnerProfile }) {
       <div className="own-card-affair-foot">
         <small>{meta}</small>
         <span className="own-flex" />
-        <small className="own-card-affair-go">进专属对话 →</small>
+        <small className="own-card-affair-go">打开交办 →</small>
       </div>
     </article>
   )

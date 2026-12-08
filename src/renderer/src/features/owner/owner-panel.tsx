@@ -1,4 +1,5 @@
 import { ResearchView } from './research-view'
+import { AffairProcessRecord } from './affair-process-record'
 import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
 import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
 import { AffairHomeBar } from './affair-home-bar'
@@ -9,7 +10,7 @@ import { activeWork, subscribeWork } from './research-work'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useOwners, loadDirectories } from './owner-store'
 import { brief, next, verify, type Affair } from './affair'
-import { dispatch, ensureSession, reconcile, session } from './owner-agent'
+import { dispatch, reconcile, session } from './owner-agent'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
@@ -18,18 +19,15 @@ import {
   finishNewAffair,
   openOwnerAffair,
   openOwnerHome,
-  showOwnerConversation,
+  discussAffair,
   type OwnerHomeView,
 } from './owner-workbench'
 import './owner.css'
 
 function Inspector({ a, back }: { a: Affair; back: () => void }) {
   const save = useOwners((s) => s.save),
-    [note, setNote] = useState(''),
-    [prompt, setPrompt] = useState(''),
-    [sending, setSending] = useState(false)
-  const main = useAgentStore((s) => s.conversations[session(a, 'main')]),
-    worker = useAgentStore((s) => s.conversations[session(a, 'a')]),
+    [note, setNote] = useState('')
+  const worker = useAgentStore((s) => s.conversations[session(a, 'a')]),
     permissions = useAgentStore((s) => s.pendingConfirmations)
   const [draft, setDraft] = useState(a.sources.map((s) => s.text)),
     [status, action] = next(a)
@@ -57,37 +55,14 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
       setNote(String(e))
     }
   }
-  const msgs = main?.messages.filter((m) => m.id !== 'welcome') ?? []
-  async function send() {
-    if (!prompt.trim() || sending || main?.loading) return
-    setSending(true)
-    try {
-      const id = ensureSession(a, 'main'),
-        r = await controller({ conversationId: id }).send(
-          '你是这件事务的 Bot。回答用户的问题；不要声称已执行看板上未发生的动作。事务事实：' +
-            JSON.stringify({
-              title: a.title,
-              goal: a.goal,
-              state: next(a),
-              sources: a.sources.map((s) => ({ name: s.name, received: !!s.text })),
-              report: brief(a),
-            }) +
-            '\n用户：' +
-            prompt.trim(),
-        )
-      if (r.status === 'accepted') setPrompt('')
-      else setNote(r.status === 'failed' ? r.error : r.status)
-    } catch (e) {
-      setNote(String(e))
-    } finally {
-      setSending(false)
-    }
-  }
   return (
     <>
       <article>
         <button onClick={back}>‹ 我的事务</button>
         <h1>{a.title}</h1>
+        <button disabled={!a.ownerId} onClick={() => void discussAffair(a.id)}>
+          在主聊天中讨论
+        </button>
         <p>{a.goal}</p>
         <div className="own-call">
           <small>{worker?.loading && a.attempt ? '进行中' : status}</small>
@@ -198,21 +173,6 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
             )}
           </div>
         )}
-        {(a.run || worker) && (
-          <details>
-            <summary>执行会话 A · {worker?.runStatus ?? '查询记录'}</summary>
-            <p>
-              {worker?.title}　{a.run}
-            </p>
-            {worker?.messages
-              .filter((m) => m.id !== 'welcome')
-              .map((m) => (
-                <pre key={m.id}>
-                  {m.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')}
-                </pre>
-              ))}
-          </details>
-        )}
         {a.result && (
           <section>
             <h3>摘录简报</h3>
@@ -242,23 +202,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
         )}
       </article>
       <aside>
-        <h2>Bot 主对话</h2>
-        <small>仅关联「{a.title}」</small>
-        <div className="own-thread">
-          <p className="own-sys">事务看板：{action}</p>
-          {msgs.map((m) => (
-            <div key={m.id}>
-              <b>{m.role === 'user' ? '你' : m.role === 'assistant' ? 'Bot' : '运行提示'}</b>
-              <p>
-                {m.content
-                  .flatMap((b) => (b.type === 'text' ? [b.text] : []))
-                  .join('\n')
-                  .split('\n用户：')
-                  .pop()}
-              </p>
-            </div>
-          ))}
-        </div>
+        <AffairProcessRecord a={a} />
         {permissions
           .filter(
             (r) => r.conversationId === session(a, 'main') || r.conversationId === session(a, 'a'),
@@ -289,21 +233,6 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
             </div>
           ))}
         {note && <p role="alert">{note}</p>}
-        <textarea
-          aria-label="询问 Bot"
-          maxLength={2000}
-          placeholder="询问这件事务的 Bot…"
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-        />
-        <button
-          disabled={!prompt.trim() || sending || main?.loading}
-          onClick={() => {
-            void send()
-          }}
-        >
-          {main?.loading ? 'Bot 正在回复' : '发送给 Bot'}
-        </button>
       </aside>
     </>
   )
@@ -373,14 +302,6 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     },
     [tabId],
   )
-  // Like 短工作: whenever an affair's Tab is shown (also after a restart, and once its Owner
-  // conversation is restored), the Agent panel follows it. A panel you closed stays closed.
-  const mainExists = useAgentStore((s) =>
-    affairId ? !!s.conversations[session({ id: affairId }, 'main')] : false,
-  )
-  useEffect(() => {
-    if (affairId) showOwnerConversation(affairId, 'main', { reveal: false })
-  }, [affairId, mainExists])
   const setSel = (id: string) => openOwnerAffair(id)
   if (tab.ownerAffair?.ownerId)
     return (
@@ -400,11 +321,24 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
       {affairId ? (
         a ? (
           a.research ? (
-            <div className="own-detail own-work own-tab-work">
+            <div className="own-affair-page" key={a.id}>
+              <div className="own-owner-bar">
+                <b>{a.title}</b>
+                <button disabled={!a.ownerId} onClick={() => void discussAffair(a.id)}>
+                  在主聊天中讨论
+                </button>
+              </div>
               <AffairOwnerBar a={a} />
               <AffairHomeBar a={a} />
               <AffairSlotBar a={a} />
-              <ResearchView a={a} key={a.id} part="center" />
+              <div className="own-detail own-work own-tab-work">
+                <ResearchView a={a} part="center" />
+              </div>
+              <section className="own-affair-discussion" aria-label="交办沟通">
+                <h3>交办沟通</h3>
+                <ResearchView a={a} part="officer" />
+              </section>
+              <AffairProcessRecord a={a} />
             </div>
           ) : (
             <div className="own-detail">

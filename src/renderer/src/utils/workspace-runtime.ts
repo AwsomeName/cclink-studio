@@ -1,3 +1,4 @@
+import { restoreAffairSelection } from '../features/owner/owner-workbench'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
@@ -102,6 +103,10 @@ export function hydrateRuntimeSections(
         workspaceRef,
         merge: true,
       })
+      restoreAffairSelection(
+        (sections.agentConversations as { activeConversationId?: unknown })?.activeConversationId,
+        workspaceRef,
+      )
     }
   } finally {
     endWorkspaceStateRestore()

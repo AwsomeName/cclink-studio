@@ -20,6 +20,7 @@ import type {
   AgentCapabilityStatus,
   AgentConversationContinuity,
   AgentSendMessageInput,
+  AgentSendResource,
   AgentSendMessagePayload,
   AgentToolModuleStatus,
 } from '../../shared/ipc/agent'
@@ -54,6 +55,10 @@ interface AgentIpcDeps {
   getCapabilities?: () => AgentCapabilityStatus[]
   getToolModules?: () => AgentToolModuleStatus[]
   getActiveLocalWorkspace: () => ActiveLocalWorkspaceSnapshot
+  resolveAffairReference: (
+    affairId: string,
+    conversationId: string,
+  ) => Promise<NonNullable<AgentSendResource['ref']['affair']>>
   ownerDeskPath: (ownerId: string) => Promise<string>
   resolveLocalWorkspace: (workspacePath: string) => Promise<WorkspaceStateResolveResult>
   setToolModuleEnabled?: (
@@ -289,6 +294,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     }
     const resolvedConversationId =
       typeof conversationId === 'string' ? conversationId : 'agent-default'
+    let resources = payload.resources
     let trustedWorkspaceRef: WorkspaceRef
     try {
       trustedWorkspaceRef = await bindTrustedConversationWorkspace(
@@ -297,6 +303,20 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         resolvedConversationId,
         payload.workspaceRef,
       )
+      if (resources?.some((r) => r.kind === 'owner-affair'))
+        resources = await Promise.all(
+          resources.map(async (r) => {
+            if (r.kind !== 'owner-affair') return r
+            const affairId = r.ref.affairId!
+            const affair = await deps.resolveAffairReference(affairId, resolvedConversationId)
+            return {
+              id: 'owner-affair:' + affairId,
+              kind: r.kind,
+              label: '交办：' + affair.title,
+              ref: { type: r.kind, affairId, affair },
+            }
+          }),
+        )
     } catch (error) {
       return {
         success: false,
@@ -313,7 +333,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
         runId: payload.runId,
         runtimeBinding: payload.runtimeBinding,
-        resources: payload.resources,
+        resources,
         skills: payload.skills,
         images: payload.images,
         sessionId: payload.sessionId,

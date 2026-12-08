@@ -1,5 +1,5 @@
-import { homeKey } from '@shared/owner/affair'
-export { homeKey }
+import { homeKey, homeLabel } from '@shared/owner/affair'
+export { homeKey, homeLabel }
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
 import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
@@ -37,18 +37,6 @@ export function homeMatches(
 ): boolean {
   if (home.kind === 'remote') return active.kind === 'remote' && homeKey(home) === homeKey(active)
   return active.kind === 'local' && active.path === homePath(home, spaces, at)
-}
-
-export function homeLabel(home: WorkspaceHome): string {
-  if (home.kind === 'remote') return workspaceRefLabel(home)
-  switch (home.kind) {
-    case 'personal':
-      return '我的空间'
-    case 'company':
-      return home.label ? '我的公司 · ' + home.label : '我的公司'
-    case 'local':
-      return home.label ?? folderName(home.path)
-  }
 }
 
 /**

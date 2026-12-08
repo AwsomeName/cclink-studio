@@ -28,6 +28,7 @@ export interface WorkspaceBootstrapDeps {
   }
   hydrateBrowserTabs: (value: unknown) => void
   hydrateTabs: (value: unknown, ref: WorkspaceRef) => void
+  restoreAffairSelection?: (id: unknown, ref: WorkspaceRef) => void
   hydrateRecentlyClosedTabs?: (value: unknown, ref: WorkspaceRef) => void
   hydrateEditorDrafts: (value: unknown) => void
   hydrateFileTree: (value: unknown) => void
@@ -146,6 +147,8 @@ export async function restoreWorkspaceState(
       workspaceRef,
       merge: true,
     })
+    const saved = sections.agentConversations as { activeConversationId?: unknown } | undefined
+    deps.restoreAffairSelection?.(saved?.activeConversationId, workspaceRef)
     const hydratedConversationSummary = summarizeWorkspaceConversationSnapshot(
       deps.getHydratedAgentConversations?.() ?? scopedAgentSnapshot.value,
     )

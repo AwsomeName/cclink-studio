@@ -1894,6 +1894,31 @@
 .owner-dialog.owner-host-tab {
   height: 100%;
 }
+.own-affair-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.own-affair-page .own-tab-work {
+  height: clamp(360px, 74%, 720px);
+}
+.own-affair-discussion {
+  display: flex;
+  flex-direction: column;
+  height: clamp(320px, 65%, 640px);
+}
+.own-affair-discussion h3,
+.own-affair-process {
+  padding: 8px 14px;
+}
+.own-affair-discussion > aside {
+  flex: 1;
+  min-height: 0;
+}
+.own-affair-process pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .own-detail.own-work.own-tab-work {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -1902,7 +1927,7 @@
   opacity: 0.72;
 }
 
-/* Studio's Agent panel: the affair's conversations. */
+/* Bot desk in Studio's Agent panel. */
 .owner-host-agent {
   flex: 1;
   width: 100%;
@@ -1918,11 +1943,6 @@
   flex: none;
   background: transparent;
 }
-.owner-dialog.owner-host-agent-body {
-  flex: 1;
-  min-height: 0;
-  background: transparent;
-}
 .own-agent-strip {
   flex-shrink: 0;
   padding: 8px 12px;
@@ -1930,37 +1950,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-.own-agent-strip-title {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.own-agent-sessions,
-.own-agent-view {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-.owner-dialog .own-agent-sessions button {
-  border-radius: 10px;
-  padding: 1px 10px;
-  font-size: 12px;
-}
-.owner-dialog .own-agent-sessions button.active,
-.owner-dialog .own-agent-view button.active {
-  border-color: var(--accent-color, #3794ff);
-  color: var(--accent-color, #3794ff);
-}
-.owner-dialog .own-agent-view button {
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-.own-agent-view small,
-.own-agent-note {
-  font-size: 11.5px;
 }
 .own-agent-standard {
   flex: 1;
@@ -2080,15 +2069,10 @@
 .own-tree-row.disabled {
   opacity: 0.55;
 }
-.own-tree-kind,
-.own-tree-session-icon {
+.own-tree-kind {
   flex: none;
   font-size: 11px;
   color: var(--text-secondary);
-}
-.own-tree-session {
-  padding-left: 26px;
-  font-size: 12.5px;
 }
 .own-tree-badge {
   flex: none;
@@ -2110,10 +2094,6 @@
   color: var(--text-primary);
   border: 1px solid var(--border-color, #3c3c3c);
   border-radius: 3px;
-}
-.own-agent-strip-session {
-  font-size: 12px;
-  color: var(--text-secondary);
 }
 .own-people-form {
   max-width: 640px;
@@ -2892,181 +2872,6 @@
   cursor: pointer;
 }
 
-/* ===== Affair conversation on the shared conversation look (docs/design/bot-affair-chat-2026-12-06) ===== */
-.own-affair-strip-wrap {
-  flex: none;
-}
-.own-agent-strip.own-affair-strip {
-  padding: 8px 12px 8px 8px;
-  gap: 3px;
-  border-bottom: 1px solid var(--chat-line);
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-}
-.own-affair-strip-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 24px;
-}
-.own-affair-strip button {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.own-affair-icon {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--chat-muted) !important;
-  font-size: 15px;
-  line-height: 24px;
-}
-.own-affair-icon:hover,
-.own-affair-icon.open {
-  background: var(--chat-surface);
-  color: var(--chat-ink) !important;
-}
-.own-affair-who {
-  font-size: 13px;
-  font-weight: 630;
-  white-space: nowrap;
-}
-.own-affair-strip-row > small {
-  font-size: 11.5px;
-  color: var(--chat-muted);
-  white-space: nowrap;
-}
-.own-affair-pill {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  border-radius: 9px;
-  font-size: 11px;
-  line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.own-affair-pill > i {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.own-affair-pill.blue {
-  color: var(--chat-blue);
-  background: color-mix(in srgb, var(--chat-blue) 14%, transparent);
-}
-.own-affair-pill.blue > i {
-  animation: own-affair-pulse 1.4s infinite;
-}
-.own-affair-pill.amber {
-  color: var(--chat-amber);
-  background: color-mix(in srgb, var(--chat-amber) 16%, transparent);
-}
-.own-affair-pill.green {
-  color: #7cc8a0;
-  background: color-mix(in srgb, #7cc8a0 15%, transparent);
-}
-[data-theme='light'] .own-affair-pill.green {
-  color: #2f7a45;
-}
-.own-affair-pill.gray {
-  color: var(--chat-muted);
-  background: var(--chat-surface);
-}
-.own-affair-strip-row > .own-affair-pill + .own-affair-more,
-.own-affair-strip-row > .own-affair-more {
-  position: relative;
-}
-.own-affair-strip-row > small + .own-affair-more {
-  margin-left: auto;
-}
-.own-affair-menu {
-  position: absolute;
-  right: 0;
-  top: 28px;
-  z-index: 20;
-  width: 220px;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  background: var(--chat-bg);
-  border: 1px solid var(--chat-line);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
-}
-.own-affair-menu button {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
-  padding: 5px 9px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  text-align: left;
-  font-size: 12px;
-}
-.own-affair-menu button:hover {
-  background: var(--chat-surface);
-}
-.own-affair-menu small {
-  min-width: 0;
-  text-align: right;
-  color: var(--chat-muted);
-  font-size: 10.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.own-affair-title {
-  margin-left: 31px;
-  font-size: 12.5px;
-  color: var(--chat-body);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.own-affair-note {
-  margin-left: 31px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.own-affair-note small {
-  flex: 1;
-  font-size: 11px;
-  color: var(--chat-muted);
-}
-.own-affair-note button {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid var(--chat-line);
-  border-radius: 5px;
-  background: var(--chat-surface);
-  font-size: 11.5px;
-}
-.own-affair-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.own-affair-body > aside[data-owner-officer] {
-  flex: 1;
-  min-height: 0;
-  border: 0;
-}
 aside[data-owner-officer] .own-chat-row,
 aside[data-owner-officer] .own-answer {
   display: flex;

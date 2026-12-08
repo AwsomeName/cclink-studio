@@ -12,11 +12,7 @@ import {
 } from '../../stores'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
 import { isOwnerConversationId } from '../../../../shared/owner/profile'
-import {
-  workspaceRefKey,
-  workspaceRefLabel,
-  type RemoteWorkspaceRef,
-} from '../../../../shared/workspace-ref'
+import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import { useImageImport } from '../../features/agent-conversations/use-image-import'
 import {
   stripTrailingMentionToken,
@@ -83,13 +79,7 @@ import {
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
-import {
-  agentPanelSurfaces,
-  clearClaimOverRemote,
-  isClaimPinned,
-  useClaimOverRemote,
-} from './agent-panel-surfaces'
-import { useCclinkStore } from '../../stores/cclink-store'
+import { agentPanelSurfaces } from './agent-panel-surfaces'
 import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
@@ -147,7 +137,8 @@ export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactEl
 
   if (activeWorkspaceRef.kind === 'remote') {
     return (
-      <ClaimableRemoteAgentPanel
+      <RemoteAgentController
+        key={workspaceRefKey(activeWorkspaceRef) + '::' + workspaceGeneration}
         workspaceRef={activeWorkspaceRef}
         workspaceGeneration={workspaceGeneration}
         variant={variant}
@@ -176,75 +167,6 @@ function ClaimedLocalAgentPanel({ variant = 'side' }: AgentPanelProps): React.Re
   const render = useRegisteredClaim()
   const standard = <LocalAgentPanelController variant={variant} />
   return render ? render(standard) : standard
-}
-
-/**
- * A CCLink remote project's panel. Opening an affair here can still pin its local surface over
- * the remote conversation (see `pinClaimOverRemote`). Bot desks open in their bound local project.
- * The remote conversation stays mounted and connected underneath, only hidden, and comes back when
- * the user returns to it, picks another remote session, or switches away from the claimed one.
- */
-function ClaimableRemoteAgentPanel({
-  workspaceRef,
-  workspaceGeneration,
-  variant = 'side',
-}: AgentPanelProps & {
-  workspaceRef: RemoteWorkspaceRef
-  workspaceGeneration: number
-}): React.ReactElement {
-  const workspaceKey = workspaceRefKey(workspaceRef)
-  const render = useRegisteredClaim()
-  const activeConversationId = useAgentStore((s) => s.activeConversationId)
-  const pin = useClaimOverRemote((s) => s.pin)
-  const shown = render && isClaimPinned(pin, workspaceKey, activeConversationId) ? render : null
-  const selectedRemoteSessionId = useCclinkStore((s) => s.selectedSessionId)
-  const previousRemoteSessionId = useRef(selectedRemoteSessionId)
-  useEffect(() => {
-    const previous = previousRemoteSessionId.current
-    previousRemoteSessionId.current = selectedRemoteSessionId
-    // Loading the first session is not a choice; picking another remote session is.
-    if (previous && previous !== selectedRemoteSessionId) clearClaimOverRemote()
-  }, [selectedRemoteSessionId])
-
-  return (
-    <>
-      {/* Same element in both states, so the remote controller is never remounted. */}
-      <div className="agent-workspace-chat" hidden={!!shown} inert={!!shown}>
-        <RemoteAgentController
-          key={`${workspaceKey}::${workspaceGeneration}`}
-          workspaceRef={workspaceRef}
-          workspaceGeneration={workspaceGeneration}
-          variant={variant}
-        />
-      </div>
-      {shown && (
-        <div
-          data-agent-claim-over-remote={workspaceKey}
-          style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '4px 10px',
-              fontSize: 12,
-              color: 'var(--text-secondary)',
-              borderBottom: '1px solid var(--border-color)',
-            }}
-          >
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              「{workspaceRefLabel(workspaceRef)}」的远程会话仍在后台
-            </span>
-            <button type="button" onClick={clearClaimOverRemote} data-back-to-remote>
-              回到远程会话
-            </button>
-          </div>
-          {shown(<LocalAgentPanelController variant={variant} />)}
-        </div>
-      )}
-    </>
-  )
 }
 
 function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React.ReactElement {

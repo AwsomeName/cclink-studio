@@ -7,6 +7,9 @@ import { activeWork, subscribeWork } from './research-work'
 import { groupOf, waitsForMe } from './owner-status'
 import { homeMatches, homeOf } from './affair-home'
 import { useHomeLocations } from './home-locations'
+import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
+import { useAgentStore } from '../../stores/agent-store'
+import { PAUSED_OWNER_DISABLED } from './owner-affair-actions'
 import type { Affair } from './affair'
 
 // The project Bot and 交办 entries share a count. The status bar aggregates across projects.
@@ -15,15 +18,63 @@ import type { Affair } from './affair'
 export const RECENT_DELIVERY_MS = 2 * 24 * 3600 * 1000
 
 /**
- * Blocked on you: needs your decision and is not paused. Affairs of a disabled Bot still count;
+ * Pausing the Bot keeps unresolved decisions visible. User-paused affairs and
  * legacy affairs still waiting for a responsible Bot do not.
  */
 export const blockedOnYou = (a: Affair, running: boolean): boolean =>
-  !!a.ownerId && !a.paused && waitsForMe(a, running)
+  !!a.ownerId && (!a.paused || a.paused.reason === PAUSED_OWNER_DISABLED) && waitsForMe(a, running)
 
 /** Delivered recently: something to read when free. */
 export const recentlyDelivered = (a: Affair, running: boolean, now = Date.now()): boolean =>
   !!a.ownerId && groupOf(a, running) === 'done' && now - a.updated < RECENT_DELIVERY_MS
+
+const runtimeLabels = {
+  disabled: '已停用',
+  waiting: '等你处理',
+  working: '忙碌中',
+  paused: '已暂停',
+  idle: '空闲',
+} as const
+
+export function deriveBotRuntimeState(
+  profile: Pick<OwnerProfile, 'id' | 'status'>,
+  affairs: Affair[],
+  activeAffairIds: ReadonlySet<string>,
+  deskRunning: boolean,
+  pendingMemories: number,
+) {
+  const mine = affairs.filter((a) => a.ownerId === profile.id)
+  const blocked = mine.filter((a) => blockedOnYou(a, activeAffairIds.has(a.id)))
+  const waiting = blocked.sort((a, b) => b.updated - a.updated)[0]
+  const running = deskRunning || mine.some((a) => activeAffairIds.has(a.id))
+  const kind =
+    profile.status === 'disabled'
+      ? 'disabled'
+      : waiting
+        ? 'waiting'
+        : running
+          ? 'working'
+          : mine.some((a) => a.paused)
+            ? 'paused'
+            : 'idle'
+  return {
+    kind,
+    label: runtimeLabels[kind],
+    red: blocked.length,
+    gray: pendingMemories > 0,
+    waiting,
+  }
+}
+
+export function useBotRuntimeState(profile: OwnerProfile) {
+  const affairs = useOwners((s) => s.items)
+  const active = useSyncExternalStore(subscribeWork, activeWork, activeWork)
+  const running = useAgentStore(
+    (s) => !!s.conversations[ownerDeskConversation(profile.id)]?.loading,
+  )
+  const pending = useOwnerMemory((s) => pendingMemory(s.entries[profile.id]).length)
+  return deriveBotRuntimeState(profile, affairs, active, running, pending)
+}
 
 /** Red count across every project, including closed ones. */
 export function useBotRedTotal(): number {

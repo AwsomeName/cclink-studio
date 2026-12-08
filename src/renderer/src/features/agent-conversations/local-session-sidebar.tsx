@@ -10,7 +10,6 @@ import {
 } from '../../stores/workspace-store'
 import { conversationBusyStatus } from './conversation-state'
 import { ConversationTitleEditor } from './conversation-title-editor'
-import { agentPanelSurfaces } from '../../components/agent-panel/agent-panel-surfaces'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { getConversationActivity } from './activity'
@@ -147,7 +146,6 @@ export async function openProjectConversation(
     useAgentStore.getState().activeConversationId !== conversation.id
   )
     return
-  for (const surface of agentPanelSurfaces()) surface.leave?.()
   revealConversation()
 }
 

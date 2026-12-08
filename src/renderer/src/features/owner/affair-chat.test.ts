@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Affair } from './affair'
 import { freshResearch } from './research-model'
-import { affairChatEntries, affairPill, affairRunBar, affairWaiting } from './affair-chat'
+import { affairChatEntries, affairRunBar, affairWaiting } from './affair-chat'
 
 const Q = '22222222-2222-4222-8222-222222222222'
 const base = (patch: Partial<Affair> = {}, research = {}): Affair => ({
@@ -81,28 +81,20 @@ describe('affair chat projection', () => {
   })
 })
 
-describe('affair strip status', () => {
+describe('affair decisions and progress', () => {
   const idle = { active: false, questionId: null, permissions: 0 }
 
-  it('puts what waits on you before work in progress', () => {
+  it('counts outstanding agreement and permission decisions', () => {
     const ready = base({}, { plan, phase: 'ready' })
     const waiting = affairWaiting(ready, idle)
     expect(waiting.canConfirm).toBe(true)
-    expect(affairPill(ready, false, waiting.count)).toEqual({ tone: 'amber', label: '等你 1' })
+    expect(waiting.count).toBe(1)
     const permission = affairWaiting(base({ confirmed: true }, { plan, phase: 'reading' }), {
       ...idle,
       active: true,
       permissions: 1,
     })
-    expect(affairPill(base(), true, permission.count)).toEqual({ tone: 'amber', label: '等你 1' })
-  })
-
-  it('never shows a green no-todo badge while the Bot works', () => {
-    const reading = base({ confirmed: true }, { plan, phase: 'reading' })
-    const count = affairWaiting(reading, { ...idle, active: true }).count
-    expect(affairPill(reading, true, count)).toEqual({ tone: 'blue', label: '进行中' })
-    const done = base({ confirmed: true }, { plan, phase: 'done' })
-    expect(affairPill(done, false, 0).tone).toBe('green')
+    expect(permission.count).toBe(1)
   })
 
   it('shows the run bar only while the affair runs', () => {

@@ -157,6 +157,55 @@ describe('registerAgentIpc', () => {
     )
   })
 
+  it('resolves affair ids on each send and rejects stale references before starting a run', async () => {
+    const deps = createDeps()
+    const id = '3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c'
+    const summary = {
+      title: '新标题',
+      status: '待你决定',
+      ownerId: 'bot',
+      ownerName: '研究员',
+      homeLabel: '我的空间',
+    }
+    const resolveAffairReference = vi
+      .fn()
+      .mockResolvedValueOnce(summary)
+      .mockRejectedValueOnce(Error('交办已改派'))
+    registerAgentIpc({ ...deps, resolveAffairReference } as never)
+    const input = {
+      message: '讨论',
+      workspaceRef: { kind: 'local', path: '/tmp/project' },
+      resources: [
+        {
+          id: 'old',
+          kind: 'owner-affair',
+          label: '过期标题',
+          detail: '过期摘要',
+          ref: { type: 'owner-affair', affairId: id },
+        },
+      ],
+    }
+    const send = () =>
+      mockIpcMain.handlers.get('agent:sendMessage')!({ sender: 'trusted' }, 'chat', input)
+    await expect(send()).resolves.toMatchObject({ success: true })
+    expect(deps.agentBridge.sendMessage).toHaveBeenCalledWith(
+      '讨论',
+      'chat',
+      expect.objectContaining({
+        resources: [
+          {
+            id: 'owner-affair:' + id,
+            label: '交办：新标题',
+            kind: 'owner-affair',
+            ref: { type: 'owner-affair', affairId: id, affair: summary },
+          },
+        ],
+      }),
+    )
+    await expect(send()).resolves.toEqual({ success: false, error: '交办已改派' })
+    expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects mismatched Bot desk bindings before calling the backend', async () => {
     const deps = createDeps()
     registerAgentIpc({ ...deps, ownerDeskPath: async () => '/tmp/biology' } as never)

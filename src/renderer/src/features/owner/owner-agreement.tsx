@@ -69,7 +69,7 @@ export function AgreementDoc({
       </div>
       {!plan ? (
         <p className="own-agree-empty">
-          Bot 正在把你的要求整理成目标、交付物和授权；需要补充时会在右侧问你。
+          Bot 正在把你的要求整理成目标、交付物和授权；需要补充时会在本页的交办沟通里问你。
         </p>
       ) : (
         <>
@@ -78,7 +78,7 @@ export function AgreementDoc({
               <div>
                 <b>约定 v1 草稿 · 确认后才会开始执行</b>
                 <small>
-                  确认即授权：下面“直接做”的事不再逐项问你。想改哪一节，点它旁边的“改”或在右侧说。
+                  确认即授权：下面“直接做”的事不再逐项问你。想改哪一节，点它旁边的“改”或在本页的交办沟通里说。
                 </small>
               </div>
               <div className="own-card-actions">
@@ -160,7 +160,9 @@ export function AgreementDoc({
             <>
               <AuthorizationCard a={a} />
               {!a.confirmed && sourceGrants > (plan.folders ?? []).length && (
-                <small>另有已授权的本地目录未列入约定；需要使用时，在右侧告诉 Bot 加入。</small>
+                <small>
+                  另有已授权的本地目录未列入约定；需要使用时，在本页的交办沟通里告诉 Bot 加入。
+                </small>
               )}
             </>,
             '扩大授权一律要你确认',

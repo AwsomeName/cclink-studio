@@ -3,8 +3,6 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useOwners } from './owner-store'
 import { activeWork, subscribeWork } from './research-work'
-import { groupOf, waitsForMe } from './owner-status'
-import type { Affair } from './affair'
 import {
   affairTitle,
   newAffairFor,
@@ -14,35 +12,15 @@ import {
 } from './owner-workbench'
 import { createBotNow } from './bot-create'
 import { BotCreateError } from './bot-create-error'
-import { useBotGrayTotal, useBotRedTotal } from './owner-signals'
+import { deriveBotRuntimeState, useBotGrayTotal, useBotRedTotal } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
-import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
+import { ownerDeskConversation } from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeForPath } from './affair-home'
 import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
-import { PAUSED_BY_USER } from './owner-affair-actions'
 import './owner.css'
-
-/** Red: an affair blocked on the user. Gray: news to read when free (a memory to confirm). */
-export function employeeSignals(
-  p: Pick<OwnerProfile, 'id'>,
-  affairs: Affair[],
-  active: ReadonlySet<string>,
-  pendingMemories: number,
-): { red: number; gray: boolean; waiting?: Affair; working?: Affair } {
-  const mine = affairs.filter((a) => a.ownerId === p.id && !a.paused)
-  const blocked = mine.filter((a) => waitsForMe(a, active.has(a.id)))
-  return {
-    red: blocked.length,
-    gray: pendingMemories > 0,
-    waiting: blocked.sort((x, y) => y.updated - x.updated)[0],
-    working: mine
-      .filter((a) => groupOf(a, active.has(a.id)) === 'active')
-      .sort((x, y) => y.updated - x.updated)[0],
-  }
-}
 
 /** The verified project at click time is still the target if navigation races with creation. */
 async function createAndOpen(home: WorkspaceHome, setError: (e: string) => void): Promise<void> {
@@ -124,8 +102,18 @@ export function BotListPanel() {
   useEffect(() => {
     for (const p of projectBots) void useOwnerMemory.getState().load(p.id)
   }, [projectBots])
+  const conversations = useAgentStore((s) => s.conversations)
   const rows = projectBots
-    .map((p) => ({ p, s: employeeSignals(p, affairs, active, pendingMemory(memory[p.id]).length) }))
+    .map((p) => ({
+      p,
+      s: deriveBotRuntimeState(
+        p,
+        affairs,
+        active,
+        !!conversations[ownerDeskConversation(p.id)]?.loading,
+        pendingMemory(memory[p.id]).length,
+      ),
+    }))
     .sort(
       (x, y) =>
         Number(x.p.status === 'disabled') - Number(y.p.status === 'disabled') ||
@@ -150,19 +138,8 @@ export function BotListPanel() {
         {!reason &&
           rows.map(({ p, s }) => {
             const current = currentConversation === ownerDeskConversation(p.id)
-            const paused = affairs.filter(
-              (a) => a.ownerId === p.id && a.paused?.reason.startsWith(PAUSED_BY_USER),
-            ).length
             const preview =
-              p.status === 'disabled'
-                ? '已停用'
-                : s.waiting
-                  ? '等你：' + affairTitle(s.waiting)
-                  : s.working
-                    ? '在做：' + affairTitle(s.working)
-                    : paused
-                      ? '你暂停了 ' + paused + ' 件 · 在看板里恢复'
-                      : p.duty || '空闲'
+              s.kind === 'waiting' && s.waiting ? s.label + '：' + affairTitle(s.waiting) : s.label
             return (
               <div
                 key={p.id}
@@ -183,7 +160,7 @@ export function BotListPanel() {
                     {preview}
                   </small>
                 </span>
-                {p.status !== 'disabled' && s.red > 0 ? (
+                {s.red > 0 ? (
                   <span className="own-contact-red" aria-label={s.red + ' 件卡住，等你处理'}>
                     {s.red}
                   </span>

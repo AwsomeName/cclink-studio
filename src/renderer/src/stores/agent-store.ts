@@ -1,4 +1,4 @@
-import { isOwnerConversationId } from '@shared/owner/profile'
+import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
 import {
   recoverFailedImageDraft,
   restoreFailedDraft,
@@ -143,6 +143,7 @@ interface AgentState {
   deleteConversation: (id: string) => Promise<void>
   markCompletionViewed: (id: string) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
+  loadAffairHistory: (affairId: string) => Promise<void>
   bindOwnerDesk: (id: string, path: string, title: string) => Promise<void>
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
   setRuntimeBinding: (binding: AgentRuntimeBinding, conversationId?: string) => boolean
@@ -831,6 +832,27 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
+  loadAffairHistory: async (affairId) => {
+    // Isolated coordination and execution transcripts live in the global history on disk.
+    const ownerKey = getWorkspaceStateOwnerKey()
+    const saved = await window.cclinkStudio.workspaceState.get(null, ownerKey)
+    if (getWorkspaceStateOwnerKey() !== ownerKey) return
+    const history = normalizeConversationSnapshot(saved.sections.agentConversations)
+    if (!history) return
+    set((state) => {
+      const ids = history.conversationOrder.filter(
+        (id) => parseOwnerConversation(id)?.affairId === affairId && !state.conversations[id],
+      )
+      if (!ids.length) return state
+      return {
+        conversations: {
+          ...state.conversations,
+          ...Object.fromEntries(ids.map((id) => [id, history.conversations[id]])),
+        },
+        conversationOrder: [...state.conversationOrder, ...ids],
+      }
+    })
+  },
   bindOwnerDesk: async (id, path, title) => {
     const runtime = createConversationRuntimeForWorkspace({ kind: 'local', path })
     let previous = get().conversations[id]

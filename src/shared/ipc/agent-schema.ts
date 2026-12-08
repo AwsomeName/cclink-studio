@@ -143,7 +143,9 @@ const resourceRefSchema = z
       'saved-query',
       'data-query',
       'data-record',
+      'owner-affair',
     ]),
+    affairId: z.string().uuid().optional(),
     path: boundedTextSchema(32_768).optional(),
     tabId: boundedIdentifierSchema().optional(),
     workspaceKey: boundedTextSchema(32_768).nullable().optional(),
@@ -190,6 +192,18 @@ const resourcesSchema = z
   )
   .max(100)
   .and(boundedJsonValueSchema(MAX_RESOURCE_PAYLOAD_BYTES, 'Agent 资源'))
+  .refine(
+    (resources) =>
+      resources.every((resource) => {
+        if (resource.kind !== 'owner-affair' && resource.ref.type !== 'owner-affair') return true
+        return (
+          resource.kind === resource.ref.type &&
+          !!resource.ref.affairId &&
+          Object.keys(resource.ref).every((key) => key === 'type' || key === 'affairId')
+        )
+      }),
+    '交办引用只接受事务编号',
+  )
 
 const skillsSchema = agentSkillRefsSchema
 

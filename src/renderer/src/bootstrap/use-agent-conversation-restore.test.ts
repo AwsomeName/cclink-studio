@@ -59,6 +59,8 @@ describe('collectRestorableAgentSessions', () => {
       ['owner-desk-remote', remote],
       ['owner-desk-unbound', undefined],
       ['owner-desk-local', { kind: 'local', path: '/biology' }],
+      ['owner-old-chat', { kind: 'global' }],
+      ['owner-old-b', { kind: 'global' }],
       ['ordinary-global', { kind: 'global' }],
     ] as const) {
       store.createConversation({ id, runtime: ref && createConversationRuntimeForWorkspace(ref) })

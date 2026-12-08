@@ -125,7 +125,7 @@ export function AffairHomeBar({ a }: { a: Affair }) {
             : notRead
               ? '约定不会读「' +
                 homeTitle(home, at) +
-                '」的文件：归属不给读取权限。要用就在右侧告诉 Bot 把它加入约定。'
+                '」的文件：归属不给读取权限。要用就在交办页告诉 Bot 把它加入约定。'
               : '只决定出现在哪个项目的交办里，不给 Bot 读这个项目的权限；能读什么看约定。'}
       </small>
       {error && (

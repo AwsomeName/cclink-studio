@@ -358,19 +358,21 @@ try {
   await affairCard.locator('[data-affair-home]').getByText('我的空间').waitFor()
   await page.locator('[data-employee-status]').waitFor()
   await shot('7b-board-cards')
-  await board.getByRole('button', { name: '❚❚ 暂停他' }).click()
+  await board.getByLabel('看板更多操作').click()
+  await board.getByRole('button', { name: '暂停名下全部交办' }).click()
   await affairCard.getByText('你暂停了').waitFor()
-  await board.getByRole('button', { name: '▶ 恢复他' }).click()
+  await board.getByRole('button', { name: '恢复名下已暂停交办' }).click()
   await affairCard.getByText('你暂停了').waitFor({ state: 'hidden' })
   await affairCard.click()
-  const back = page.locator(`[data-back-to-desk="${ownerId}"]`)
+  const back = page.getByRole('button', { name: '在主聊天中讨论' })
   await back.waitFor()
+  await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
   await shot('7c-affair-chat')
   await back.click()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
   await shot('7d-desk')
   step(
-    '7b 看板是一件事一张卡（状态、涉及、产出）；“暂停他/恢复他”管住他手上的事；点卡片进专属对话，“← 回主聊天”回到员工主聊天；状态栏有红点/灰点计数',
+    '7b 看板是一件事一张卡（状态、涉及、产出）；从更多操作暂停或恢复名下交办；点卡片只开交办页，可带引用回主聊天；状态栏有红点/灰点计数',
   )
 
   // 7e. 交办 · 全部 in the project's 交办: every affair once, grouped by home. A project deleted

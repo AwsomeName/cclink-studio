@@ -1,6 +1,6 @@
 export { affair, material, receipt, type Affair } from '@shared/owner/affair'
 import { receipt, type Affair } from '@shared/owner/affair'
-import { researchStatus } from './research-model'
+export { affairStatus as next } from '@shared/owner/affair-status'
 import { z } from 'zod'
 export function verify(a: Affair, data: unknown) {
   const parsed = z.array(receipt).safeParse(data)
@@ -12,20 +12,6 @@ export function verify(a: Affair, data: unknown) {
       throw Error('「' + s.name + '」的引文与原文不符，未交付。')
     return hit
   })
-}
-export function next(a: Affair, active = false) {
-  if (a.directory?.error) return ['待保存', a.directory.error]
-  if (a.research)
-    return a.research.phase === 'error' && a.issue
-      ? ['需要处理', a.issue]
-      : researchStatus(a.research, active)
-  if (!a.confirmed) return ['等我确认', '确认目标、资料清单与交付标准']
-  const missing = a.sources.filter((s) => !s.text.trim())
-  if (missing.length) return ['等我提供资料', '缺：' + missing.map((s) => s.name).join('、')]
-  if (a.result) return ['已交付', a.sources.length + ' 条引文已核对，可查看简报']
-  if (a.issue) return ['需要处理', a.issue]
-  if (a.attempt) return ['核对执行状态', '按本次委托核对会话 A 的回执']
-  return ['待整理', '材料齐全，可以开始整理']
 }
 export function brief(a: Affair) {
   return a.result

@@ -1,9 +1,9 @@
 import type { AgentMessage } from '../../types'
 import { next, type Affair } from './affair'
 import { pendingCount } from './affair-plan'
-import { groupOf, statusChips } from './owner-status'
+import { statusChips } from './owner-status'
 
-// The affair conversation shown in the Agent panel (docs/design/bot-affair-chat-2026-12-06).
+// The text discussion shown in the affair Tab (docs/design/bot-affair-chat-2026-12-06).
 // The affair record stays the only owner of the chat; these are read-only projections into the
 // shapes Studio's conversation components draw. Nothing here is written to the Agent store.
 
@@ -97,17 +97,6 @@ export function affairWaiting(
       needsRecovery || deciding || confirmingRevision ? 1 : 0,
     ),
   }
-}
-
-export type AffairPill = { tone: 'amber' | 'blue' | 'green' | 'gray'; label: string }
-
-/** The strip's one status: what waits on you first, then whether the Bot is working. */
-export function affairPill(a: Affair, working: boolean, waiting: number): AffairPill {
-  if (waiting > 0) return { tone: 'amber', label: '等你 ' + waiting }
-  if (working) return { tone: 'blue', label: '进行中' }
-  const [state] = next(a, false)
-  if (groupOf(a, false) === 'done') return { tone: 'green', label: state }
-  return { tone: 'gray', label: state === '进行中' ? '已停下' : state }
 }
 
 /**

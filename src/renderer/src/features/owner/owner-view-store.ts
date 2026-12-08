@@ -80,39 +80,20 @@ export const useOwnerView = create<State>((set) => {
   }
 })
 
-/**
- * View state shared by the two places an affair now shows in: its workbench Tab (center) and its
- * Owner conversation in the Agent panel. Both read the same draft so "改" in the center fills the
- * Agent panel's input. Nothing here is an affair fact.
- */
+/** Draft text and notices for the affair Tab. */
 type Shared = {
   /** Unsent text for the Owner conversation, and the affair revision it was written against. */
   drafts: Record<string, { text: string; version?: number }>
   notices: Record<string, string>
-  /** What the Agent panel shows for an affair's Owner conversation. */
-  agentView: Record<string, 'tidy' | 'raw'>
-  /**
-   * The affair the Agent panel shows while its Owner conversation does not exist yet. Kept only
-   * while the active conversation is still the one that was active when this was set, so picking
-   * any other conversation in the panel releases it.
-   */
-  focus: { affairId: string; whileConversation: string } | null
   setDraft: (affairId: string, text: string, version?: number) => void
   setNotice: (affairId: string, notice: string) => void
-  setAgentView: (affairId: string, view: 'tidy' | 'raw') => void
-  setFocus: (focus: Shared['focus']) => void
 }
 export const useOwnerShared = create<Shared>((set) => ({
   drafts: {},
   notices: {},
-  agentView: {},
-  focus: null,
   setDraft: (affairId, text, version) =>
     set((s) => ({ drafts: { ...s.drafts, [affairId]: { text, version } } })),
   setNotice: (affairId, notice) => set((s) => ({ notices: { ...s.notices, [affairId]: notice } })),
-  setAgentView: (affairId, view) =>
-    set((s) => ({ agentView: { ...s.agentView, [affairId]: view } })),
-  setFocus: (focus) => set({ focus }),
 }))
-/** Asks the Owner conversation in the Agent panel to focus its input. */
+/** Focus the bounded text input within the affair Tab. */
 export const OWNER_FOCUS_COMPOSER = 'cclink-owner-focus-composer'

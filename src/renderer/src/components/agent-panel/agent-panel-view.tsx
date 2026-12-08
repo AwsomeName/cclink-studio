@@ -1201,13 +1201,13 @@ export function ComposerFrame({
             placeholder={model.placeholder}
             rows={2}
           />
-          <VoiceInputStrip owner={voice.owner} />
+          {model.actionBar.kind !== 'simple' && <VoiceInputStrip owner={voice.owner} />}
           <ActionBar
             toolbarMenu={toolbarMenu}
             compact={compact}
             model={model}
             submit={submit}
-            voice={{ owner: voice.owner, toggle: voice.toggle }}
+            voice={model.actionBar.kind === 'simple' ? undefined : voice}
           />
         </div>
         {model.allowQueueWhileRunning && (model.hint || model.queue?.pauseReason) ? (

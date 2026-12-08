@@ -1,3 +1,4 @@
+import { parseOwnerConversation } from '@shared/owner/profile'
 import { useEffect, useRef } from 'react'
 import { useAgentStore, type AgentConversationState } from '../stores/agent-store'
 import type { AgentConversationConfiguration, AgentSkillRef } from '@shared/agent-role'
@@ -19,6 +20,8 @@ export function collectRestorableAgentSessions(
   workspaceRef?: WorkspaceRef
 }> {
   return conversationOrder.flatMap((conversationId) => {
+    // Reading a transcript in the affair Tab must not reattach a native coordination or worker session.
+    if (parseOwnerConversation(conversationId)) return []
     const conversation = conversations[conversationId]
     if (
       conversationId.startsWith('owner-desk-') &&
