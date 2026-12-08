@@ -36,20 +36,7 @@ export function homeMatches(
   at?: HomeLocation,
 ): boolean {
   if (home.kind === 'remote') return active.kind === 'remote' && homeKey(home) === homeKey(active)
-  if (active.kind !== 'local') return false
-  if (home.kind !== 'personal' && at) return at.status !== 'missing' && active.path === at.path
-  switch (home.kind) {
-    case 'personal':
-      return !!spaces?.personal && active.path === spaces.personal.workspacePath
-    case 'company':
-      return (
-        !!spaces?.company &&
-        spaces.company.projectId === home.projectId &&
-        active.path === spaces.company.workspacePath
-      )
-    case 'local':
-      return active.path === home.path
-  }
+  return active.kind === 'local' && active.path === homePath(home, spaces, at)
 }
 
 export function homeLabel(home: WorkspaceHome): string {
@@ -129,8 +116,8 @@ export function homePath(
   at?: HomeLocation,
 ): string | undefined {
   if (home.kind === 'remote') return undefined
-  if (home.kind === 'personal') return spaces?.personal?.workspacePath
   if (at) return at.status === 'missing' ? undefined : at.path
+  if (home.kind === 'personal') return spaces?.personal?.workspacePath
   if (home.kind === 'company')
     return spaces?.company?.projectId === home.projectId ? spaces.company.workspacePath : undefined
   return home.path

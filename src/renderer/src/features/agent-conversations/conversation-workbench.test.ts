@@ -60,6 +60,16 @@ describe('conversation workbench view', () => {
     expect(useAgentStore.getState().conversations['thread-1']).toBeDefined()
   })
 
+  it.each(['owner-desk-test', 'owner-task-main', 'owner-task-a'])(
+    'rejects opening %s as an ordinary Tab',
+    (id) => {
+      const conversation = createAgentConversationState(id, { workspaceRef })
+      useAgentStore.setState({ conversations: { [id]: conversation } })
+      expect(openConversationInWorkbench(id)).toBe(false)
+      expect(useTabStore.getState().tabs).toEqual([])
+    },
+  )
+
   it('rejects missing or archived threads', () => {
     useAgentStore.setState((state) => ({
       conversations: {

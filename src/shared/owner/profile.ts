@@ -68,6 +68,6 @@ export const ownerDeskConversation = (ownerId: string) => 'owner-desk-' + ownerI
 
 /**
  * Bot desks belong to the profile's project. Affair coordination and execution sessions keep
- * their existing scope. Both are presented by the Bot channel.
+ * their existing scope. Both have dedicated navigation outside ordinary project sessions.
  */
 export const isOwnerConversationId = (id: string | null | undefined) => !!id?.startsWith('owner-')

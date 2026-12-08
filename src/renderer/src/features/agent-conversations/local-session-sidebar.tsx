@@ -49,7 +49,7 @@ export interface WorkspaceConversationGroups {
   closed: AgentConversationState[]
 }
 
-export function getWorkspaceConversationGroups(
+export function projectConversationGroups(
   conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
   conversations: ReturnType<typeof useAgentStore.getState>['conversations'],
   workspaceRef: WorkspaceRef,
@@ -58,7 +58,7 @@ export function getWorkspaceConversationGroups(
   const ordered = conversationOrder
     .flatMap((id, orderIndex) => {
       const conversation = conversations[id]
-      return conversation ? [{ conversation, orderIndex }] : []
+      return conversation && !isOwnerConversationId(id) ? [{ conversation, orderIndex }] : []
     })
     .sort(
       (a, b) => b.conversation.createdAt - a.conversation.createdAt || b.orderIndex - a.orderIndex,
@@ -71,21 +71,6 @@ export function getWorkspaceConversationGroups(
   return {
     current: scoped.filter((conversation) => !conversation.archivedAt),
     closed: scoped.filter((conversation) => conversation.archivedAt),
-  }
-}
-
-/**
- * 本项目会话列表只放临时对话。Bot 主聊天和交办的专属对话从项目左栏进入。
- */
-export function projectConversationGroups(
-  conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
-  conversations: ReturnType<typeof useAgentStore.getState>['conversations'],
-  workspaceRef: WorkspaceRef,
-): WorkspaceConversationGroups {
-  const groups = getWorkspaceConversationGroups(conversationOrder, conversations, workspaceRef)
-  return {
-    current: groups.current.filter((c) => !isOwnerConversationId(c.id)),
-    closed: groups.closed.filter((c) => !isOwnerConversationId(c.id)),
   }
 }
 
@@ -127,7 +112,11 @@ export async function openProjectConversation(
   revealConversation: () => void,
 ): Promise<void> {
   const target = captureActiveWorkspaceTarget()
-  if (workspaceRefKey(target.ref) !== conversationWorkspaceKey(conversation)) return
+  if (
+    isOwnerConversationId(conversation.id) ||
+    workspaceRefKey(target.ref) !== conversationWorkspaceKey(conversation)
+  )
+    return
   const trace = (event: 'row-click' | 'selection-result' | 'restore-failed'): void => {
     const state = useAgentStore.getState()
     recordConversationNavigation(

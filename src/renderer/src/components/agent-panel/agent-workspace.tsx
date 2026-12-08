@@ -12,7 +12,6 @@ import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessio
 import { CodexHostSessionsList } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { AgentPanel } from './AgentPanel'
-import { agentPanelChannels, useActiveChannelId } from './agent-panel-channels'
 import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
 import './agent-workspace.css'
 
@@ -41,12 +40,10 @@ export function AgentWorkspace({
   const pending = useAgentStore((state) => state.pendingConfirmations)
   const groups = projectConversationGroups(order, conversations, workspace)
   const byStatus = conversationsByActivity(groups.current, activeId, pending)
-  const channelId = useActiveChannelId()
   const active = conversations[activeId]
   useEffect(() => {
     if (
       !listVisible &&
-      !channelId &&
       workspace.kind !== 'remote' &&
       active?.runStatus === 'completed' &&
       active.lastRunEventAt &&
@@ -54,14 +51,13 @@ export function AgentWorkspace({
     ) {
       useAgentStore.getState().markCompletionViewed(active.id)
     }
-  }, [listVisible, channelId, workspace, active])
+  }, [listVisible, workspace, active])
   useLayoutEffect(() => {
     if (listVisible && scrollRef.current)
       scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(workspaceKey) ?? 0)
   }, [workspaceKey, listVisible, filter])
-  const channel = agentPanelChannels().find((item) => item.id === channelId)
   const otherSessionCounts =
-    variant === 'side' && !listVisible && !channel && workspace.kind !== 'remote'
+    variant === 'side' && !listVisible && workspace.kind !== 'remote'
       ? SESSION_ACTIVITY_LABELS.map((label) => ({ label, count: byStatus[label].length })).filter(
           ({ count }) => count > 0,
         )
@@ -75,7 +71,6 @@ export function AgentWorkspace({
     <div
       className={'agent-workspace' + (variant === 'center' ? ' agent-workspace-center' : '')}
       data-agent-navigation={listVisible ? 'list' : 'chat'}
-      data-agent-channel={channelId ?? 'session'}
     >
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>
@@ -83,17 +78,7 @@ export function AgentWorkspace({
             <AgentPanel variant={variant} />
           </OtherSessionCounts.Provider>
         </div>
-        {listVisible && channel && (
-          <nav
-            className="agent-navigation-list agent-channel-list"
-            aria-label={channel.label + ' 列表'}
-            data-agent-channel-list={channel.id}
-            style={{ width: '100%' }}
-          >
-            <channel.List />
-          </nav>
-        )}
-        {listVisible && !channel && (
+        {listVisible && (
           <nav className="agent-navigation-list" aria-label="会话列表" style={{ width: '100%' }}>
             <div className="agent-navigation-list-heading">
               {workspace.kind === 'remote' ? (

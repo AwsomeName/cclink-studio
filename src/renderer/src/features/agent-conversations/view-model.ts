@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import type { DataSourceConfig, SavedDataQuery } from '@shared/ipc/data-source'
 import {
@@ -193,7 +194,12 @@ export function buildAssistantPanelSessionGroups({
   const summaries = conversationOrder
     .flatMap((id) => {
       const conversation = conversations[id]
-      if (!conversation || conversation.surface !== 'assistant-panel' || conversation.archivedAt) {
+      if (
+        !conversation ||
+        isOwnerConversationId(id) ||
+        conversation.surface !== 'assistant-panel' ||
+        conversation.archivedAt
+      ) {
         return []
       }
       return [
@@ -253,7 +259,12 @@ export function buildArchivedAssistantPanelSessions({
   return conversationOrder
     .flatMap((id) => {
       const conversation = conversations[id]
-      if (!conversation || conversation.surface !== 'assistant-panel' || !conversation.archivedAt) {
+      if (
+        !conversation ||
+        isOwnerConversationId(id) ||
+        conversation.surface !== 'assistant-panel' ||
+        !conversation.archivedAt
+      ) {
         return []
       }
       return [
@@ -287,6 +298,7 @@ export function buildAssistantPanelSessionStats({
     .filter(
       (conversation): conversation is AgentConversationState =>
         Boolean(conversation) &&
+        !isOwnerConversationId(conversation.id) &&
         conversation.surface === 'assistant-panel' &&
         !conversation.archivedAt,
     )
@@ -316,7 +328,8 @@ export function buildProjectAssistantSessions({
   const summaries = conversationOrder
     .flatMap((id) => {
       const conversation = conversations[id]
-      if (!conversation || conversation.surface !== 'assistant-panel') return []
+      if (!conversation || isOwnerConversationId(id) || conversation.surface !== 'assistant-panel')
+        return []
       const conversationKey = conversation.runtime.workspaceRef
         ? workspaceRefKey(conversation.runtime.workspaceRef)
         : null
@@ -419,7 +432,7 @@ function buildQuickThreadSummaries({
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const summaries = conversationOrder.flatMap((id, orderIndex) => {
     const conversation = conversations[id]
-    if (!conversation) return []
+    if (!conversation || isOwnerConversationId(id)) return []
     const isActive = id === activeConversationId
     if (Boolean(conversation.archivedAt) !== archived) return []
 

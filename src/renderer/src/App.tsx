@@ -51,11 +51,6 @@ import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onb
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-agent-surface'
 import './features/owner/owner-desk-surface'
-import { AgentChannelSwitch } from './components/agent-panel/agent-channel-switch'
-import {
-  agentPanelChannels,
-  useActiveChannelId,
-} from './components/agent-panel/agent-panel-channels'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
@@ -101,7 +96,7 @@ function MainLayout(): React.ReactElement {
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = activePanel === 'workspace-home' || activePanel === 'company-workspace'
-  // 顶栏「项目导览」三态：在导览时收起，在子面板或 Bot 列表时返回导览，收着时展开。
+  // 顶栏「项目导览」三态：在导览时收起，在子面板时返回导览，收着时展开。
   const projectNavLabel =
     appPage === 'workbench' && sidebarVisible && showNavigation
       ? '收起项目导览'
@@ -148,8 +143,6 @@ function MainLayout(): React.ReactElement {
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
   const agentCollapsible = !agentInCenter || tabs.length > 0
   const otherConversationsWaiting = useOtherConversationsWaiting()
-  const activeChannelId = useActiveChannelId()
-  const channelCreate = agentPanelChannels().find((item) => item.id === activeChannelId)?.create
   function revealChatLayout(): void {
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
@@ -391,16 +384,6 @@ function MainLayout(): React.ReactElement {
             <IconSettings size={16} />
           </button>
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
-            <AgentChannelSwitch
-              othersWaiting={otherConversationsWaiting}
-              reveal={() => {
-                revealChatLayout()
-                const ui = useUIStore.getState()
-                if (ui.agentPanelMode !== 'hidden') return
-                if (ui.agentContentMode === 'list') ui.showAgentSessions()
-                else ui.showAgentChat()
-              }}
-            />
             <button
               type="button"
               className="app-topbar-icon app-topbar-conversation-list"
@@ -420,16 +403,10 @@ function MainLayout(): React.ReactElement {
             <button
               type="button"
               className="app-topbar-icon app-topbar-new"
-              title={channelCreate?.label ?? '新建会话'}
-              aria-label={channelCreate?.label ?? '新建会话'}
-              data-new-in-channel={activeChannelId ?? 'session'}
+              title="新建会话"
+              aria-label="新建会话"
               onClick={async () => {
                 revealChatLayout()
-                // 在「Bot」里新建的是 Bot（docs/design/right-channel-switch-2026-12-05）。
-                if (channelCreate) {
-                  await channelCreate.run()
-                  return
-                }
                 const result = await executeCommand('agent.newConversation', {
                   source: 'toolbar',
                   target: {

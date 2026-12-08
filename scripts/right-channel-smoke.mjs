@@ -47,6 +47,11 @@ try {
   )
   await header.getByText('已启用 · 所在项目：我的空间').waitFor()
   await header.getByLabel('Bot 主聊天菜单').click()
+  await header.locator('.own-desk-menu span[title]').waitFor()
+  assert(
+    (await header.locator('.own-desk-menu span[title]').innerText()).trim(),
+    '运行状态没有标签',
+  )
   await header.getByRole('button', { name: '复制完整诊断日志' }).click({ trial: true })
   assert(!(await header.getByText('历史备注').count()), '默认标题被当成历史备注')
   await shot('1-bot-header')
@@ -117,9 +122,26 @@ try {
   const board = page.locator('[data-owner-board]')
   await board.getByRole('button', { name: '改名字和头像' }).click()
   await page.getByLabel('Bot 名字').fill('改名后的 Bot')
+  // Record even a brief removal of the already verified Bot row during the profile refresh.
+  await list.evaluate((el, id) => {
+    const selector = '[data-owner-contact="' + id + '"]'
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.removedNodes) {
+          if (node instanceof Element && (node.matches(selector) || node.querySelector(selector)))
+            el.dataset.lostVerifiedBot = 'true'
+        }
+    })
+    observer.observe(el, { subtree: true, childList: true })
+  }, oldId)
   await board.getByRole('button', { name: '保存' }).click()
   await header.getByText('改名后的 Bot', { exact: true }).waitFor()
   await header.getByText('主管', { exact: true }).waitFor()
+  await list
+    .locator('[data-owner-contact="' + oldId + '"]')
+    .getByText('改名后的 Bot', { exact: true })
+    .waitFor()
+  assert(!(await list.getAttribute('data-lost-verified-bot')), '同一项目更新档案时 Bot 行闪烁')
   await shot('2-historical-note')
   step('升级旧 global 主聊天后标题和备注在菜单中可读，看板改名只更新 Bot 名')
 
@@ -150,7 +172,12 @@ try {
   const botEntry = page.getByRole('button', { name: 'Bot', exact: true })
   await botEntry.getByRole('status', { name: '本项目 1 件交办卡住，等你处理' }).waitFor()
   const total = page.locator('[data-employee-status]').getByText('卡住等处理：1')
-  await total.waitFor()
+  await total.click()
+  await page
+    .getByRole('group', { name: '交办范围' })
+    .getByRole('button', { name: '全部', exact: true, pressed: true })
+    .waitFor()
+  await page.locator('[data-all-affair]').getByText('等待确认').waitFor()
   const path = join(s.home, '本地项目')
   await mkdir(path)
   await s.pickDirectory(path)
@@ -161,11 +188,38 @@ try {
     .waitFor()
   await openBots()
   await list.getByText('本项目还没有 Bot。').waitFor()
-  await nav.click()
+  await list.getByRole('button', { name: '新建 Bot' }).click()
+  await desk.waitFor()
+  const botName = await desk.locator('.own-desk-who b').innerText()
+  await page.locator('.app-topbar-new').click()
+  await workspace.locator('.conversation-edit-title').waitFor()
+  await page.locator('[data-home-tab]').first().click()
+  const recent = page
+    .locator('.workspace-home section')
+    .filter({ has: page.getByRole('heading', { name: '最近会话' }) })
+  await recent.getByRole('button').first().waitFor()
+  assert(!(await recent.innerText()).includes(botName + ' · 主聊天'), '项目首页列出了 Bot 主聊天')
+  step('项目首页最近会话保留普通对话，排除本项目 Bot 主聊天')
+  if ((await nav.getAttribute('aria-pressed')) !== 'true') await nav.click()
   await botEntry.waitFor()
   assert(!(await botEntry.getByRole('status').count()), '另一个项目的交办计入了 Bot 红点')
   await total.waitFor()
-  step('切换项目后 Bot 红点只计本项目，状态栏仍显示跨项目总数')
+  await total.click()
+  await page
+    .getByRole('group', { name: '交办范围' })
+    .getByRole('button', { name: '全部', exact: true, pressed: true })
+    .waitFor()
+  await page.locator('[data-all-affair]').getByText('等待确认').waitFor()
+  await page.getByRole('button', { name: '切到「我的空间」', exact: true }).click()
+  await page
+    .getByRole('button', { name: '我的空间', exact: true })
+    .and(page.locator('[aria-current="page"]'))
+    .waitFor()
+  await page.locator(`.project-strip-item[data-project-path="${path}"]`).click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${path}"][aria-current="page"]`)
+    .waitFor()
+  step('当前项目有或没有卡住交办，状态栏均打开全部交办，可切到归属项目')
   await openBots()
   const offline = path + '-offline'
   await rename(path, offline)

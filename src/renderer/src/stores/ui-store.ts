@@ -392,7 +392,7 @@ export function isProjectNavPanel(panel: ActivityPanel): boolean {
   return panel === 'workspace-home' || panel === 'company-workspace'
 }
 
-/** 左栏此刻正显示项目导览（不含 Bot 列表与 files/browser 等子面板）。 */
+/** 左栏此刻正显示项目导览（不含项目子面板）。 */
 export function isViewingProjectNav(
   state: Pick<UIState, 'sidebarVisible' | 'activePanel'>,
 ): boolean {

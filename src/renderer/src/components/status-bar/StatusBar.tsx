@@ -9,7 +9,7 @@ import { useDiaryNavigation } from '../../features/workspace-open/personal-diary
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { RunningWork } from './RunningWork'
 import { EmployeeStatusItem } from '../../features/owner/owner-contacts'
-import { useUIStore } from '../../stores/ui-store'
+import { showAllAffairs } from '../../features/owner/owner-workbench'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
 import {
@@ -152,7 +152,7 @@ export function StatusBar(): React.ReactElement {
       <div className="status-bar">
         <div className="status-bar-left">
           <RunningWork />
-          <EmployeeStatusItem open={() => useUIStore.getState().showPanel('bots')} />
+          <EmployeeStatusItem open={showAllAffairs} />
           {switchingPath && (
             <span
               className="status-bar-item status-bar-workspace-switch"

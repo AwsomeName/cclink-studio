@@ -46,6 +46,7 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                   <summary aria-label="Bot 主聊天菜单">⋯</summary>
                   <div>
                     <span>{header.runtimeLabel}</span>
+                    <span title={header.status.detail}>{header.status.label}</span>
                     {header.diagnostics.state !== 'hidden' && (
                       <button
                         type="button"

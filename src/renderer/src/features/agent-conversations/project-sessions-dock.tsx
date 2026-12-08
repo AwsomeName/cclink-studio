@@ -10,7 +10,6 @@ import {
   IconSearch,
 } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
-import { showSessionChannel } from '../../components/agent-panel/agent-panel-channels'
 import {
   conversationActivityBadge,
   conversationRowActions,
@@ -133,7 +132,6 @@ export function ProjectSessionsDock({
   const open = (conversation: AgentConversationState) =>
     openProjectConversation(conversation, () => {
       revealChatLayout()
-      showSessionChannel()
       useUIStore.getState().showAgentChat()
     })
   const draggedHeight = (y: number) => {

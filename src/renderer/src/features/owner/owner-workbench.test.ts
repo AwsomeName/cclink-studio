@@ -13,9 +13,12 @@ import {
   openOwnerHome,
   parseOwnerConversation,
   showOwnerConversation,
+  showAllAffairs,
 } from './owner-workbench'
 import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useOwnerView } from './owner-view-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import {
@@ -25,6 +28,25 @@ import {
 } from '../../components/agent-panel/agent-panel-surfaces'
 
 describe('Owner in the workbench', () => {
+  it('opens all affairs from another panel or Studio settings for this workspace visit', () => {
+    const app = useAppPageStore.getState()
+    const ui = useUIStore.getState()
+    try {
+      app.openSettings()
+      ui.showPanel('bots')
+      showAllAffairs()
+      expect(useAppPageStore.getState().page).toBe('workbench')
+      expect(useUIStore.getState()).toMatchObject({ activePanel: 'handoffs', sidebarVisible: true })
+      expect(useOwnerView.getState().allAffairsGeneration).toBe(
+        useWorkspaceStore.getState().generation,
+      )
+    } finally {
+      useAppPageStore.setState(app, true)
+      useUIStore.setState(ui, true)
+      useOwnerView.getState().setAllAffairsGeneration(null)
+    }
+  })
+
   it('reads the affair and session from an Owner conversation id', () => {
     const id = '2c1e7f4a-1111-4222-8333-444455556666'
     expect(parseOwnerConversation('owner-' + id + '-main')).toEqual({ affairId: id, mode: 'main' })

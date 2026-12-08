@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -67,7 +68,8 @@ export function readRemoteConversationDragData(
 
 export function openConversationInWorkbench(conversationId: string): boolean {
   const conversation = useAgentStore.getState().conversations[conversationId]
-  if (!conversation || conversation.archivedAt) return false
+  if (!conversation || conversation.archivedAt || isOwnerConversationId(conversationId))
+    return false
 
   useTabStore.getState().openTab({
     type: 'conversation',

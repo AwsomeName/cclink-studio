@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
 import {
   recoverFailedImageDraft,
   restoreFailedDraft,
@@ -439,6 +440,7 @@ function findWorkspaceFallbackConversation(
     const candidate = conversations[item]
     if (!candidate) return false
     return (
+      !isOwnerConversationId(item) &&
       !candidate.archivedAt &&
       candidate.surface === 'assistant-panel' &&
       conversationWorkspaceKey(candidate) === workspaceKey
@@ -907,15 +909,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         return { conversations }
       }
 
-      const fallbackId = [...state.conversationOrder]
-        .reverse()
-        .find(
-          (item) =>
-            item !== id &&
-            conversations[item]?.surface === 'assistant-panel' &&
-            !conversations[item]?.archivedAt &&
-            conversationWorkspaceKey(conversations[item]) === conversationWorkspaceKey(promoted),
-        )
+      const fallbackId = findWorkspaceFallbackConversation(
+        state.conversationOrder,
+        conversations,
+        promoted,
+      )
       const fallback = fallbackId ? conversations[fallbackId] : null
       if (fallback) {
         return {

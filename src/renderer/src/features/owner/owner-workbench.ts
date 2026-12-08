@@ -7,7 +7,9 @@ import { ownerDeskConversation } from '@shared/owner/profile'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
-import { OWNER_FOCUS_COMPOSER, useOwnerShared } from './owner-view-store'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { recheckHomes } from './home-locations'
+import { OWNER_FOCUS_COMPOSER, useOwnerShared, useOwnerView } from './owner-view-store'
 import type { Affair } from './affair'
 import type { OwnerSessionMode } from './owner-agent'
 import {
@@ -34,6 +36,13 @@ export function parseOwnerConversation(
 ): { affairId: string; mode: OwnerSessionMode } | null {
   const match = id ? OWNER_CONVERSATION.exec(id) : null
   return match ? { affairId: match[1], mode: match[2] } : null
+}
+
+export function showAllAffairs(): void {
+  useOwnerView.getState().setAllAffairsGeneration(useWorkspaceStore.getState().generation)
+  useAppPageStore.getState().showWorkbench()
+  useUIStore.getState().showPanel('handoffs')
+  recheckHomes()
 }
 
 export function openOwnerHome(view: OwnerHomeView): void {

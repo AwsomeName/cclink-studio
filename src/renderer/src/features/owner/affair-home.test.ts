@@ -53,6 +53,16 @@ describe('affair home (ADR 0042)', () => {
     expect(options.map((o) => o.kind)).toEqual(['personal', 'company', 'local'])
   })
 
+  it('uses the verified personal path even when the fixed-space projection is stale', () => {
+    const home = { kind: 'personal' } as const
+    const at = { status: 'here', path: '/new/personal' } as const
+    expect(homeMatches(home, local(at.path), null, at)).toBe(true)
+    expect(homeMatches(home, local('/me/我的空间'), spaces, at)).toBe(false)
+    expect(homeMatches(home, local('/me/我的空间'), spaces, { status: 'here' })).toBe(false)
+    expect(homeMatches(home, local('/me/我的空间'), spaces, { status: 'missing' })).toBe(false)
+    expect(homeMatches(home, local('/me/我的空间'), spaces)).toBe(true)
+  })
+
   it('follows a moved project and lists a missing one under no project', () => {
     const site = { kind: 'local' as const, path: '/work/site', projectId: 'p-site', label: 'site' }
     const moved = { status: 'moved' as const, path: '/work/site-2' }

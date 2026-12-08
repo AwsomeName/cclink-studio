@@ -408,7 +408,7 @@ function ProjectSidebarContent({
         <ArticlePublishingSidebar workspaceRef={activeWorkspaceRef} />
       )}
 
-      {activePanel === 'bots' && <BotListPanel />}
+      {activePanel === 'bots' && <BotListPanel key={workspaceRefKey(activeWorkspaceRef)} />}
       {activePanel === 'handoffs' && <OwnerTreeSection />}
       {activePanel === 'agent-roles' && <AgentRolesSidebar />}
     </>

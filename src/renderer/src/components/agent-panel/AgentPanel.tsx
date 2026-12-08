@@ -90,7 +90,6 @@ import {
   useClaimOverRemote,
 } from './agent-panel-surfaces'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { isFeatureConversation } from './agent-panel-channels'
 import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
@@ -489,7 +488,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         : `article-publishing:${activePublishingAffairId}:${conversationId}`
     if (focusedTabConversationRef.current === bindingKey) return
     // Keep a feature conversation open when the user changes the workbench Tab.
-    if (isFeatureConversation(activeConversationId)) return
+    if (isOwnerConversationId(activeConversationId)) return
     const conversation = conversations[conversationId]
     if (!conversation) {
       createConversation({
@@ -832,7 +831,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       active &&
       !active.archivedAt &&
       (allQuickThreads.some((thread) => thread.id === activeConversationId) ||
-        // Owner conversations are global and live in the left tree; keep them in any workspace.
+        // A desk or affair opened from its own entry stays active outside the quick list.
         isOwnerConversationId(activeConversationId))
     ) {
       return

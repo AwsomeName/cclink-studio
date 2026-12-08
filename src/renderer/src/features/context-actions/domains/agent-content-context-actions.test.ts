@@ -36,6 +36,23 @@ afterEach(() => {
 })
 
 describe('Agent content context actions', () => {
+  it.each(['owner-desk-test', 'owner-task-main'])(
+    'keeps the ordinary open commands off %s',
+    (conversationId) => {
+      const conversation = createAgentConversationState(conversationId, { workspaceRef })
+      useAgentStore.setState({ conversations: { [conversationId]: conversation } })
+      const context = {
+        source: 'palette' as const,
+        target: { kind: 'thread' as const, workspaceKey: workspaceRef.path, conversationId },
+      }
+      for (const id of ['agent.openConversation', 'agent.openConversationInWorkbench']) {
+        const command = createThreadContextCommands().find((c) => c.id === id)!
+        expect(command.visible?.(context)).toBe(false)
+        expect(() => command.action(context)).toThrow()
+      }
+    },
+  )
+
   it('stops only the run id captured by the thread target', async () => {
     const abort = vi.fn().mockResolvedValue({
       accepted: true,

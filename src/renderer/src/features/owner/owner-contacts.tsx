@@ -63,8 +63,6 @@ export function BotListPanel() {
   const profiles = useOwnerProfiles((s) => s.items)
   const [error, setError] = useState('')
   const [check, setCheck] = useState<{
-    workspace: typeof workspace
-    profiles: typeof profiles
     locations: Record<string, HomeLocation>
     reason?: string
   }>()
@@ -81,8 +79,6 @@ export function BotListPanel() {
         ])
         if (request === generation)
           setCheck({
-            workspace,
-            profiles,
             locations,
             reason: project.valid
               ? undefined
@@ -90,7 +86,7 @@ export function BotListPanel() {
           })
       } catch (e) {
         if (request === generation)
-          setCheck({ workspace, profiles, locations: {}, reason: '项目归属核验失败：' + String(e) })
+          setCheck({ locations: {}, reason: '项目归属核验失败：' + String(e) })
       }
     }
     void refresh()
@@ -100,23 +96,22 @@ export function BotListPanel() {
       window.removeEventListener('focus', refresh)
     }
   }, [workspace, profiles])
-  const verified = check?.workspace === workspace && check.profiles === profiles ? check : undefined
   const reason =
     workspace.kind === 'remote'
       ? '远程项目暂不支持运行本地 Bot。Bot 需要本机项目目录作为工作目录。'
       : workspace.kind === 'global'
         ? '请先打开项目，再创建 Bot。'
-        : !verified
+        : !check
           ? '正在核验项目目录…'
-          : verified.reason
+          : check.reason
   const projectBots = useMemo(
     () =>
       profiles.filter(
         (p) =>
-          verified?.locations[p.id] &&
-          homeMatches(p.workspaceHome, workspace, spaces, verified.locations[p.id]),
+          check?.locations[p.id] &&
+          homeMatches(p.workspaceHome, workspace, spaces, check.locations[p.id]),
       ),
-    [verified, profiles, workspace, spaces],
+    [check, profiles, workspace, spaces],
   )
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const affairs = useOwners((s) => s.items)
@@ -247,7 +242,7 @@ export function EmployeeStatusItem({ open }: { open: () => void }) {
       type="button"
       className="status-bar-item status-bar-employees"
       onClick={open}
-      title="打开 Bot 列表"
+      title="查看所有项目的交办"
       data-employee-status={red + ':' + gray}
     >
       <span className={'status-bar-dot' + (red ? ' red' : '')} aria-hidden />

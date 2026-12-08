@@ -2,7 +2,7 @@
 
 > ADR 0047 将 Bot 实例绑定到项目。项目左栏「工作 → Bot」打开本项目实例，右栏「会话列表」只列本项目临时对话。见[右栏会话导航](right-agent-conversation-navigation.md)。
 
-> 当前产品规格。最后更新：2026-08-13。
+> 当前产品规格。最后更新：2026-12-08。
 
 ## 结论
 
@@ -223,7 +223,7 @@ Workbench 是 Thread 的深度工作视图：
 方案：
 
 - 启用 `sessions` Activity 和既有 `SessionsSidebarView`。
-- 复用 `getWorkspaceConversationGroups`，保持当前工作空间、未绑定和已关闭分组。
+- 复用 `projectConversationGroups`，保持当前工作空间、未绑定和已关闭分组。
 - `+` 新建 Thread 并绑定当前工作空间；无工作空间时进入未归档。
 - 删除 Agent Panel 的 Quick Switcher、展开状态和独立宽度拖拽状态。
 

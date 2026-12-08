@@ -626,11 +626,17 @@ describe('useAgentStore', () => {
         },
       })
 
+      const desk = useAgentStore.getState().createConversation({
+        id: 'owner-desk-b',
+        activate: false,
+        runtime: useAgentStore.getState().conversations[projectB].runtime,
+      })
       await useAgentStore.getState().archiveConversation(projectB)
 
       const state = useAgentStore.getState()
       const fallback = state.conversations[state.activeConversationId]
       expect(state.activeConversationId).not.toBe(projectA)
+      expect(state.activeConversationId).not.toBe(desk)
       expect(fallback.runtime.workspaceRef).toEqual(localWorkspaceRef('/workspace/b'))
       expect(fallback.archivedAt).toBeNull()
     })

@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { conversationNeedsAttention } from '../../features/agent-conversations/project-activity'
 import { inspectWorkspaceWork } from '../../features/running-work/workspace-work'
@@ -36,7 +37,9 @@ export function RunningWork(): React.ReactElement {
   const [revision, setRevision] = useState(0)
   const anchor = useRef<HTMLButtonElement>(null)
   const conversations = useAgentStore((state) => state.conversations)
-  const running = Object.values(conversations).filter(conversationNeedsAttention)
+  const running = Object.values(conversations).filter(
+    (c) => !isOwnerConversationId(c.id) && conversationNeedsAttention(c),
+  )
   const label = running.length ? `进行中的工作 · ${running.length} 个会话` : '进行中的工作'
   useEffect(() => {
     if (!open) return

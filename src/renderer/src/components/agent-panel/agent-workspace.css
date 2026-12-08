@@ -293,13 +293,6 @@
   --chat-green-border: rgba(35, 122, 82, 0.34);
   --chat-green-ink: #1b6342;
 }
-.agent-channel-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: auto;
-}
-
 .agent-list-filters {
   display: flex;
   gap: 6px;

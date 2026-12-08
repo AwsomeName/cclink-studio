@@ -11,21 +11,21 @@ import { OwnerAffairChildren } from './owner-sidebar'
 import {
   affairTitle,
   newAffairFor,
+  showAllAffairs,
   openOwnerAffair,
   openOwnerHome,
   parseOwnerConversation,
   showOwnerConversation,
 } from './owner-workbench'
-import { useOwnerShared } from './owner-view-store'
+import { useOwnerShared, useOwnerView } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { workerLabel } from './research-model'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeOf } from './affair-home'
-import { recheckHomes, useHomeLocations } from './home-locations'
+import { useHomeLocations } from './home-locations'
 import { AllAffairs } from './owner-all-affairs'
-import { workspaceRefKey } from '@shared/workspace-ref'
 import './owner.css'
 
 /** Status dot tone from the affair's group, like the 短工作 tree. */
@@ -207,9 +207,8 @@ export function OwnerTreeSection() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({})
   const [notice, setNotice] = useState('')
   // 本项目 | 全部: a passing view. Another project opens on 本项目 again.
-  const workspaceKey = workspaceRefKey(workspace) ?? 'global'
-  const [allFor, setAllFor] = useState<string | null>(null)
-  const showAll = allFor === workspaceKey
+  const generation = useWorkspaceStore((s) => s.generation)
+  const showAll = useOwnerView((s) => s.allAffairsGeneration === generation)
   useEffect(() => {
     void loadProfiles()
   }, [loadProfiles])
@@ -241,7 +240,11 @@ export function OwnerTreeSection() {
     <div className="owner-dialog own-exec-tree" aria-label="交办">
       <div className="own-tree-group-head">
         <div className="own-scope-tabs" role="group" aria-label="交办范围">
-          <button type="button" aria-pressed={!showAll} onClick={() => setAllFor(null)}>
+          <button
+            type="button"
+            aria-pressed={!showAll}
+            onClick={() => useOwnerView.getState().setAllAffairsGeneration(null)}
+          >
             本项目
           </button>
           <button
@@ -249,10 +252,7 @@ export function OwnerTreeSection() {
             aria-pressed={showAll}
             data-all-affairs
             title="所有项目的交办，按归属分组"
-            onClick={() => {
-              setAllFor(workspaceKey)
-              recheckHomes()
-            }}
+            onClick={showAllAffairs}
           >
             全部
           </button>

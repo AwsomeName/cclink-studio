@@ -255,7 +255,7 @@ export function IconPanelLeft(p: IconProps = defaults): React.ReactElement {
   )
 }
 
-/** 左栏框 + 左向小箭头：顶栏「项目导览」在子面板或 Bot 列表时表示「返回项目导览」。 */
+/** 左栏框 + 左向小箭头：顶栏「项目导览」在子面板时表示「返回项目导览」。 */
 export function IconPanelLeftBack(p: IconProps = defaults): React.ReactElement {
   return I(
     p,

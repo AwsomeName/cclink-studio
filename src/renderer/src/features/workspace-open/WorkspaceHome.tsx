@@ -14,6 +14,7 @@ import { useFsStore } from '../../stores/fs-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
+import { projectConversationGroups } from '../agent-conversations/local-session-sidebar'
 import { openConversationInWorkbench } from '../agent-conversations/conversation-workbench'
 import './fixed-spaces.css'
 import { ProjectSyncCard, ProjectSyncChoiceBanner } from '../project-sync/ProjectSyncCard'
@@ -67,6 +68,7 @@ function HomeContent(): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const tabs = useTabStore((state) => state.tabs)
   const conversations = useAgentStore((state) => state.conversations)
+  const order = useAgentStore((state) => state.conversationOrder)
   const key = workspaceRefKey(ref)
   const isFixedPersonal = ref.kind === 'local' && ref.path === spaces?.personal?.workspacePath
   // An unconfirmed My Space (e.g. bound via "use current workspace") always gets the diary home,
@@ -79,15 +81,7 @@ function HomeContent(): React.ReactElement {
     .filter((tab) => tab.type === 'editor' && workspaceRefKey(tab.workspaceRef ?? ref) === key)
     .slice(-6)
     .reverse()
-  const chats = Object.values(conversations)
-    .filter(
-      (chat) =>
-        !chat.archivedAt &&
-        chat.runtime.workspaceRef &&
-        workspaceRefKey(chat.runtime.workspaceRef) === key,
-    )
-    .slice(-5)
-    .reverse()
+  const chats = projectConversationGroups(order, conversations, ref).current.slice(0, 5)
   const page = useProjectHomeNavigation((state) => state.page)
   const execute = (id: string): void => {
     void useCommandStore

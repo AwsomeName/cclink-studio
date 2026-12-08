@@ -14,12 +14,40 @@ import {
   buildSessionDetail,
   createConversationRuntimeForWorkspace,
 } from './view-model'
-import { getWorkspaceConversationGroups } from './local-session-sidebar'
+import { projectConversationGroups } from './local-session-sidebar'
 
 const now = new Date(2026, 6, 14, 12, 0, 0).getTime()
 const workspace: WorkspaceRef = { kind: 'local', path: '/Users/apple/project' }
 
 describe('agent conversation view model', () => {
+  it('excludes project-bound Bot desks and affair chats from session lists, counts and shortcuts', () => {
+    const conversations = Object.fromEntries(
+      ['ordinary', 'owner-desk-test', 'owner-task-main', 'owner-task-a'].map((id) => [
+        id,
+        conversation({ id, title: id, archivedAt: id === 'owner-task-a' ? now : null }),
+      ]),
+    )
+    const input = {
+      conversations,
+      conversationOrder: Object.keys(conversations),
+      activeConversationId: 'owner-desk-test',
+      activeWorkspaceRef: workspace,
+      now,
+    }
+    expect(projectConversationGroups(input.conversationOrder, conversations, workspace)).toEqual({
+      current: [conversations.ordinary],
+      closed: [],
+    })
+    expect(buildQuickThreadList(input).map((c) => c.id)).toEqual(['ordinary'])
+    expect(buildArchivedQuickThreadList(input)).toEqual([])
+    expect(buildProjectAssistantSessions(input).active.map((c) => c.id)).toEqual(['ordinary'])
+    expect(
+      buildAssistantPanelSessionGroups(input).flatMap((g) => g.sessions.map((c) => c.id)),
+    ).toEqual(['ordinary'])
+    expect(buildArchivedAssistantPanelSessions(input)).toEqual([])
+    expect(buildAssistantPanelSessionStats(input).total).toBe(1)
+  })
+
   it('groups assistant panel sessions and keeps active session first', () => {
     const conversations = {
       active: conversation({
@@ -168,15 +196,15 @@ describe('agent conversation view model', () => {
       global: conversation({ id: 'global', title: '未归档会话', workspaceRef: { kind: 'global' } }),
     }
     const order = Object.keys(all)
-    const groups = getWorkspaceConversationGroups(order, all, workspace)
+    const groups = projectConversationGroups(order, all, workspace)
 
     expect(groups.current.map((item) => item.id)).toEqual(['assistant', 'current'])
     expect(groups.closed.map((item) => item.id)).toEqual(['closed'])
-    const globalGroups = getWorkspaceConversationGroups(order, all, { kind: 'global' })
+    const globalGroups = projectConversationGroups(order, all, { kind: 'global' })
     expect(globalGroups.current.map((item) => item.id)).toEqual(['global', 'unbound'])
     expect(globalGroups.closed.map((item) => item.id)).toEqual(['archivedUnbound'])
     for (const ref of [workspace, { kind: 'global' } as const]) {
-      const listed = getWorkspaceConversationGroups(order, all, ref).current
+      const listed = projectConversationGroups(order, all, ref).current
       const selectable = buildQuickThreadList({
         conversations: all,
         conversationOrder: order,
@@ -206,8 +234,8 @@ describe('agent conversation view model', () => {
       }),
     }
 
-    const initial = getWorkspaceConversationGroups(['older', 'newer'], conversations, workspace)
-    const afterOlderUpdates = getWorkspaceConversationGroups(
+    const initial = projectConversationGroups(['older', 'newer'], conversations, workspace)
+    const afterOlderUpdates = projectConversationGroups(
       ['older', 'newer'],
       {
         ...conversations,
@@ -236,7 +264,7 @@ describe('agent conversation view model', () => {
       }),
     }
 
-    const groups = getWorkspaceConversationGroups(['first', 'second'], conversations, workspace)
+    const groups = projectConversationGroups(['first', 'second'], conversations, workspace)
 
     expect(groups.current.map((item) => item.id)).toEqual(['second', 'first'])
   })

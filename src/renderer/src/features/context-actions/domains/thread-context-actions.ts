@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
@@ -24,6 +25,11 @@ function currentThread(context?: CommandContext) {
   return id ? useAgentStore.getState().conversations[id] : undefined
 }
 
+function canOpenProjectThread(context?: CommandContext): boolean {
+  const thread = currentThread(context)
+  return !!thread && !thread.archivedAt && !isOwnerConversationId(thread.id)
+}
+
 export function createThreadContextCommands(): Command[] {
   return [
     {
@@ -31,10 +37,10 @@ export function createThreadContextCommands(): Command[] {
       label: '打开会话',
       contextOnly: true,
       category: '会话',
-      visible: (context) => Boolean(currentThread(context) && !currentThread(context)?.archivedAt),
+      visible: canOpenProjectThread,
       action: (context) => {
         const id = threadId(context)
-        if (!id || !currentThread(context)) throw new Error('会话已不存在')
+        if (!id || !canOpenProjectThread(context)) throw new Error('请选择已打开的项目临时会话')
         useAgentStore.getState().switchConversation(id)
         useUIStore.getState().showAgentChat()
         requestAnimationFrame(focusAgentComposer)
@@ -59,7 +65,7 @@ export function createThreadContextCommands(): Command[] {
       label: '在中间 Tab 打开',
       contextOnly: true,
       category: '会话',
-      visible: (context) => Boolean(currentThread(context) && !currentThread(context)?.archivedAt),
+      visible: canOpenProjectThread,
       action: (context) => {
         const id = threadId(context)
         if (!id || !openConversationInWorkbench(id)) throw new Error('会话已不存在或已关闭')
