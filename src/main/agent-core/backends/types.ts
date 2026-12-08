@@ -89,6 +89,8 @@ export interface IAgentBackend {
 export interface AgentSendOptions {
   /** 用户原始消息，用于工具任务标题。 */
   agentGoal?: string
+  ownerSession?: import('../../owner/owner-identity-context').OwnerSession
+  ownerDeskFiles?: import('../../owner/owner-identity-context').OwnerDeskFiles
   /** 当前消息所属会话，用于把 MCP 工具确认等运行态回传到正确会话。 */
   conversationId?: string
   /** 当前发送对应的运行实例，由 renderer 创建并贯穿事件链。 */

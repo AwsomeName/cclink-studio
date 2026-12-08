@@ -92,7 +92,7 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
   const red = asks.filter((x) => x.ask!.tone === 'red')
   const news = asks.filter((x) => x.ask!.tone === 'gray' && Date.now() - x.a.updated < RECENT_MS)
   const count = red.length + news.length + habits.length
-  const shown = open ?? red.length > 0
+  const shown = open ?? (red.length > 0 || habits.length > 0)
   const visible = shown ? [...red, ...news] : []
   const selection = useAffairSelection(
     visible.map(({ a }) => a),

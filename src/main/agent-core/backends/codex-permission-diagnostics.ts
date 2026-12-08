@@ -32,12 +32,22 @@ export function codexPermissionFacts(
     Array.isArray(paths)
       ? paths.filter((path) => typeof path === 'string' && resolve(path) === resolve(cwd)).length
       : 0
+  const deskProfile =
+    requested &&
+    typeof value.permissions === 'string' &&
+    value.permissions.startsWith('studio-owner-') &&
+    config['permissions.' + value.permissions]
+  const requestedSandbox = deskProfile
+    ? config['features.shell_tool'] === true
+      ? 'workspace-write'
+      : 'read-only'
+    : value.sandbox
   return {
     modelProvider: label(value.modelProvider, ['openai']),
     approvalPolicy: label(value.approvalPolicy, ['untrusted', 'on-failure', 'on-request', 'never']),
     approvalsReviewer: label(value.approvalsReviewer, ['user', 'guardian']),
     sandboxType: requested
-      ? label(value.sandbox, ['workspace-write', 'read-only'])
+      ? label(requestedSandbox, ['workspace-write', 'read-only'])
       : label(sandbox.type, ['workspaceWrite', 'readOnly', 'dangerFullAccess', 'externalSandbox']),
     networkAccess: flag(
       requested ? config['sandbox_workspace_write.network_access'] : sandbox.networkAccess,

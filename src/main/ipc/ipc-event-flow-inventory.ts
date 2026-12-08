@@ -4,6 +4,7 @@ import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-t
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
+import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerRuntimeIpcEvents } from '../../shared/ipc/owner-runtime'
 import { webAffairsIpcEvents } from '../../shared/web-affairs/web-affair'
@@ -407,6 +408,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     definitionName: 'ownerDirectoryIpcEvents',
     direction: 'main-to-renderer',
     producerFiles: ['src/main/runtime/core-services.ts', 'src/main/owner/owner-runtime.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['changed'],
+    definitions: ownerMemoryIpcEvents,
+    owner: 'OwnerMemory',
+    definitionFile: 'src/shared/ipc/owner-memory.ts',
+    definitionName: 'ownerMemoryIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
     bridgeFiles: ['src/preload/index.ts'],
     consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
     payloadBoundary: 'bounded-preload-parser',

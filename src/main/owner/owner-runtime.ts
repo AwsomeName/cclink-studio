@@ -10,6 +10,8 @@ import {
   type OwnerWork,
 } from '../../shared/owner/research-work-core'
 import type { OwnerAgentKind, OwnerWorkPort } from '../../shared/owner/research-work-port'
+import { parseOwnerConversation } from '../../shared/owner/profile'
+import { OWNER_MEMORY_TOOLS } from '../mcp/modules/owner-memory'
 import type { Affair } from '../../shared/owner/affair'
 import { ownerDirectoryIpc, ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerSourceIpc } from '../../shared/ipc/owner-source'
@@ -33,6 +35,7 @@ const sessionsSchema = z.object({ version: z.literal(1), kinds: z.record(z.strin
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'interrupted'])
 
 export interface OwnerRuntimeDeps {
+  identity: Pick<import('./owner-identity-context').OwnerIdentityContext, 'notes'>
   affairs: AffairDirectoryService
   profiles: OwnerProfileService
   bridge: () => AgentBridge | null
@@ -223,7 +226,6 @@ export class OwnerRuntime {
       },
       ownerPreferences: { get: () => call(ownerPreferencesIpc.get) },
       ownerMemory: {
-        inject: (...a) => call(ownerMemoryIpc.inject, ...a),
         propose: (...a) => call(ownerMemoryIpc.propose, ...a),
       },
       agent: {
@@ -249,6 +251,14 @@ export class OwnerRuntime {
           const runId = 'run-' + randomUUID()
           this.watched.add(id + '\0' + runId)
           try {
+            const parsed = parseOwnerConversation(id)
+            const affair = parsed ? await this.deps.affairs.read(parsed.affairId) : null
+            const session = affair?.ownerId
+              ? { ownerId: affair.ownerId, affairId: affair.id }
+              : undefined
+            const coordinator = parsed?.mode === 'main' || parsed?.mode === 'chat'
+            const notes =
+              session && coordinator ? await this.deps.identity.notes(session, text) : null
             await b.startStudioRun({
               conversationId: id,
               title,
@@ -258,11 +268,16 @@ export class OwnerRuntime {
                 runId,
                 runtimeBinding:
                   kind === 'agy' ? { kind: 'acp', implementationId: 'agy' } : { kind },
-                allowedTools: [],
+                ownerSession: session,
+                ownerNotes: notes ?? undefined,
+                allowedTools:
+                  session && kind !== 'agy'
+                    ? OWNER_MEMORY_TOOLS.map((t) => 'mcp__cclink_studio__' + t)
+                    : [],
                 disableBuiltinTools: true,
               },
             })
-            return { status: 'accepted', runId }
+            return { status: 'accepted', runId, memoryUsed: notes?.used }
           } catch (e) {
             this.watched.delete(id + '\0' + runId)
             return { status: 'failed', error: e instanceof Error ? e.message : String(e) }

@@ -168,6 +168,12 @@ export class AgentRuntimeStateStore {
     )
   }
 
+  activeRuns(): AgentRuntimeRunRecord[] {
+    return [...this.runs.values()]
+      .filter((run) => !isTerminal(run.status))
+      .map((run) => structuredClone(run))
+  }
+
   getActiveRun(conversationId: string): AgentRuntimeRunRecord | null {
     const active = [...this.runs.values()].find(
       (record) => record.conversationId === conversationId && !isTerminal(record.status),

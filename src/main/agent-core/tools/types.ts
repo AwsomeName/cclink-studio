@@ -55,6 +55,10 @@ export interface ToolExecutionContext {
   agentRunId?: string | null
   /** 当前用户目标，只在主进程的短期 MCP session 内使用。 */
   agentGoal?: string
+  /** Exact Studio tools available to a restricted Bot affair run (bare names). */
+  ownerAllowedTools?: string[]
+  ownerSession?: import('../../owner/owner-identity-context').OwnerSession
+  ownerDeskFiles?: import('../../owner/owner-identity-context').OwnerDeskFiles
   scheduledTaskPolicy?: {
     origin: 'scheduled-task'
     taskId: string

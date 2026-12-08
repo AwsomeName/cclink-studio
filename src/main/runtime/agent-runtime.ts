@@ -223,7 +223,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         (globalThis as { __cclinkSmoke?: unknown }).__cclinkSmoke = {
           agentBridge: runtime.agentBridge,
         }
-      if (runtime.ownerDeskContext) runtime.agentBridge.setOwnerDeskHook(runtime.ownerDeskContext)
+      if (runtime.ownerIdentity) runtime.agentBridge.setOwnerIdentity(runtime.ownerIdentity)
       if (runtime.workTaskAgentBinding) {
         runtime.agentBridge.setWorkTaskHook(runtime.workTaskAgentBinding)
         runtime.workTaskAgentBinding.setRunCanceller(

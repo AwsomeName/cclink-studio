@@ -472,6 +472,10 @@ export class McpToolHost {
       }
     }
 
+    if (context.ownerAllowedTools && !context.ownerAllowedTools.includes(toolName)) {
+      return { content: [{ type: 'text', text: '此交办会话未获准使用该工具' }], isError: true }
+    }
+
     if (module.isVisible && !module.isVisible(context)) {
       return {
         content: [{ type: 'text' as const, text: `工具 "${toolName}" 在这个任务中不可用` }],
@@ -558,7 +562,11 @@ export class McpToolHost {
     for (const module of this.modules.values()) {
       if (this.disabledModules.has(module.name)) continue
       if (module.isVisible && !module.isVisible(context)) continue
-      visible.push(...module.tools)
+      visible.push(
+        ...module.tools.filter(
+          (tool) => !context.ownerAllowedTools || context.ownerAllowedTools.includes(tool.name),
+        ),
+      )
     }
     return visible
   }

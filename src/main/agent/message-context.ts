@@ -12,6 +12,8 @@ import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 export interface AgentSendMessageContext {
   /** Studio-owned task only. Never accepted from renderer IPC. */
   automaticRuntime?: boolean
+  ownerNotes?: import('../../shared/owner/memory').MemoryInjection
+  ownerSession?: import('../owner/owner-identity-context').OwnerSession
   runtimeBinding?: AgentRuntimeBinding
   resources?: AgentSendResource[]
   skills?: AgentSkillRef[]

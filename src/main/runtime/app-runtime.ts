@@ -144,7 +144,8 @@ export interface CclinkStudioRuntimeState {
   scheduledTaskService: ScheduledTaskService | null
   diaryChangeTracker: DiaryChangeTracker | null
   workTaskAgentBinding: import('../work-task/work-task-agent-binding').WorkTaskAgentBinding | null
-  ownerDeskContext: import('../owner/owner-desk-context').OwnerDeskContext | null
+  ownerMemoryTools: import('../mcp/modules/owner-memory').OwnerMemoryTools | null
+  ownerIdentity: import('../owner/owner-identity-context').OwnerIdentityContext | null
   publishingTaskFollower:
     | import('../work-task/publishing-task-follower').PublishingTaskFollower
     | null
@@ -236,7 +237,8 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     scheduledTaskService: null,
     diaryChangeTracker: null,
     workTaskAgentBinding: null,
-    ownerDeskContext: null,
+    ownerIdentity: null,
+    ownerMemoryTools: null,
     publishingTaskFollower: null,
     mediaProjectService: null,
     mediaAssetService: null,

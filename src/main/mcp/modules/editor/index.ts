@@ -315,12 +315,12 @@ export class EditorToolModule implements ToolModule {
       throw new Error('OUTSIDE_WORKSPACE: 需要可信本地工作空间')
     const root = context.trustedWorkspace.rootPath
     const facts = await this.fileAccess.withAccess(
-      { trustedWorkspace: context.trustedWorkspace },
+      { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
       () => this.fileAccess.moveSummaryFacts?.(params),
     )
     const summary = summarizeToolConfirmation(toolName, params, root, facts)
     const reason = await this.fileAccess.withAccess(
-      { trustedWorkspace: context.trustedWorkspace },
+      { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
       () => this.fileAccess.moveConfirmationReason!(params),
     )
     return reason
@@ -494,6 +494,9 @@ export class EditorToolModule implements ToolModule {
       else editorMkdirSchema.parse(params)
     }
     params = withProjectRelativePaths(params, context)
+    const desk = context?.ownerDeskFiles
+    if (desk && (toolName === 'editor_read' || toolName === 'editor_save') && !params.filePath)
+      throw Error('Bot 文件操作需要明确的项目路径')
     const operation = async (): Promise<unknown> => {
       const action = toolName.replace(/^editor_/, '')
       switch (action) {
@@ -519,7 +522,10 @@ export class EditorToolModule implements ToolModule {
       }
     }
     return this.fileAccess.withAccess
-      ? this.fileAccess.withAccess({ trustedWorkspace: context?.trustedWorkspace }, operation)
+      ? this.fileAccess.withAccess(
+          { trustedWorkspace: context?.trustedWorkspace, ownerDeskFiles: context?.ownerDeskFiles },
+          operation,
+        )
       : operation()
   }
 

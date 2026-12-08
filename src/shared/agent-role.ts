@@ -115,6 +115,7 @@ export interface AgentConversationConfigurationEvent {
 }
 
 export interface AgentRunConfigurationReceipt {
+  ownerMemoryUsed?: import('./owner/memory').MemoryInjection['used']
   conversationId: string
   runId: string
   roleRef: AgentRoleRef

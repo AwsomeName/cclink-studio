@@ -1,3 +1,4 @@
+import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import {
   cp,
@@ -106,6 +107,7 @@ const SEARCH_IGNORED_DIRECTORIES = new Set([
 const DEFAULT_SEARCH_RESULT_LIMIT = 200
 
 export interface FileAccessContext {
+  ownerDeskFiles?: import('../owner/owner-identity-context').OwnerDeskFiles
   rendererId?: number
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
@@ -285,6 +287,16 @@ export class FileService {
       throw new Error('OUTSIDE_WORKSPACE: 当前操作没有可信本地工作空间或文件选择器授权')
     }
     const canonical = await canonicalizeExistingOrParent(resolved)
+    if (context?.ownerDeskFiles) {
+      const desk = context.ownerDeskFiles
+      const allowed = (path: string) => {
+        const access = deskPathAccess(desk, path)
+        return intent === 'write' ? access === 'write' : access !== 'deny'
+      }
+      if (!allowed(resolved) || !allowed(canonical))
+        throw Error('OUTSIDE_WORKSPACE: Bot 只能写本项目，只能读取自己的交办目录')
+      return canonicalResult ? canonical : resolved
+    }
     if (trustedRoot && !pickerCapability) {
       const canonicalRoot = await realpath(trustedRoot)
       if (
@@ -726,10 +738,12 @@ export class FileService {
     if (root && safe !== resolve(root)) await this.assertNoDirectoryCycle(root, safe)
     const directory = await this.validatePath(safe, 'workspace-browse', true)
     const entries = await readdir(directory, { withFileTypes: true })
+    const desk = this.accessContexts.getStore()?.ownerDeskFiles
 
     return (
       await Promise.all(
         entries
+          .filter((e) => !desk || deskPathAccess(desk, join(directory, e.name)) !== 'deny')
           .filter((e) => options?.showHiddenFiles || !e.name.startsWith('.'))
           .map(async (e): Promise<DirEntry> => {
             const path = join(safe, e.name)
@@ -852,6 +866,13 @@ export class FileService {
     } else {
       canonical = await this.validatePath(path, 'write', true)
     }
+    const desk = this.accessContexts.getStore()?.ownerDeskFiles
+    if (
+      entry &&
+      desk &&
+      (deskPathAccess(desk, canonical) !== 'write' || deskContainsProtected(desk, canonical))
+    )
+      throw Error('不能搬移或覆盖 Bot 交办目录及其上级目录')
     if (
       [path, canonical].some((value) =>
         value.split(sep).some((part) => part.toLowerCase() === '.git'),

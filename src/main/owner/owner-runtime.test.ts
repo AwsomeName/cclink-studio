@@ -21,7 +21,11 @@ function setup() {
     getRunStatus: vi.fn((id: string, runId: string) => runs.get(id + runId) ?? null),
   }
   const runtime = new OwnerRuntime({
-    affairs: { list: async () => ({ items: [], errors: [] }) } as never,
+    identity: { notes: async () => ({ text: '身份笔记', used: [] }) },
+    affairs: {
+      read: async () => ({ id: 'a', ownerId: 'b' }),
+      list: async () => ({ items: [], errors: [] }),
+    } as never,
     profiles: { list: async () => ({ items: [] }) } as never,
     bridge: () => bridge as never,
     window: () => null,
@@ -43,7 +47,15 @@ describe('OwnerRuntime agent port', () => {
       expect.objectContaining({
         conversationId: 'owner-a-main',
         origin: 'owner',
-        context: expect.objectContaining({ disableBuiltinTools: true, allowedTools: [] }),
+        context: expect.objectContaining({
+          disableBuiltinTools: true,
+          ownerNotes: { text: '身份笔记', used: [] },
+          ownerSession: { ownerId: 'b', affairId: 'a' },
+          allowedTools: [
+            'mcp__cclink_studio__owner_memory_search',
+            'mcp__cclink_studio__owner_memory_propose',
+          ],
+        }),
       }),
     )
     expect(port.agent.replies('owner-a-main', runId)).toBeNull()

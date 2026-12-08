@@ -460,6 +460,7 @@ describe('AgentBridge main-process Claude session trust', () => {
           (key) => runtime.forgetAffairSessions(key),
         )
         const runtime: OwnerRuntime = new OwnerRuntime({
+          identity: { notes: async () => ({ text: '', used: [] }) },
           affairs,
           profiles: {} as never,
           window: () => null,

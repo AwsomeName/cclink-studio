@@ -761,6 +761,39 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
   })
 
+  it('opens only assigned affair roots for reads, including when affairs live inside the project', async () => {
+    const { backend } = createBackendFixture(undefined, '/project')
+    const own = '/project/affairs/mine'
+    await backend.sendMessage('查交办', {
+      ownerDeskFiles: {
+        workspace: '/project',
+        readRoots: [own],
+        deniedRoots: ['/project/affairs'],
+      },
+    })
+    const options = getLastQueryParams().options
+    expect(options.additionalDirectories).toEqual(['/project', own])
+    const hook = options.hooks.PreToolUse[0].hooks[0]
+    for (const [tool, path, decision] of [
+      ['Read', own + '/report', 'allow'],
+      ['Write', own + '/report', 'deny'],
+      ['Read', '/project/affairs/other/report', 'deny'],
+      ['Write', '/project/local', 'allow'],
+    ]) {
+      const result = await hook(
+        {
+          hook_event_name: 'PreToolUse',
+          tool_name: tool,
+          tool_input: { file_path: path },
+          tool_use_id: path + tool,
+        },
+        path + tool,
+        { signal: new AbortController().signal },
+      )
+      expect(result.hookSpecificOutput?.permissionDecision).toBe(decision)
+    }
+  })
+
   it('blocks relative file and editor paths that escape the conversation workspace', async () => {
     const rootPath = await mkdtemp(join(tmpdir(), 'cclink-workspace-relative-escape-'))
     const workspacePath = join(rootPath, 'workspace')

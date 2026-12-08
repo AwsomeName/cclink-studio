@@ -39,6 +39,7 @@ export class OwnerMemoryService {
     private readonly folder: (ownerId: string) => Promise<string>,
     private readonly now: () => number = Date.now,
     private readonly forgetRuleSessions?: (ownerId: string) => Promise<void>,
+    private readonly changed?: (ownerId: string) => void,
   ) {}
   private serial<T>(fn: () => Promise<T>) {
     const job = this.tail.then(fn, fn)
@@ -88,6 +89,7 @@ export class OwnerMemoryService {
     })
     if (mirrored && mirrored !== data.mirrorHash)
       await this.writeAtomic(ownerId, { ...data, mirrorHash: mirrored })
+    this.changed?.(ownerId)
   }
   /** The readable copy; the user reads it, Studio's records stay in userData. */
   private async mirror(ownerId: string, data: MemoryFile): Promise<string | null> {

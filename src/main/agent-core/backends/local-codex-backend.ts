@@ -1,3 +1,5 @@
+import { deskPathAccess } from '../../owner/owner-desk-files'
+import { randomUUID } from 'node:crypto'
 import { backendWorkspacePath } from './workspace-path'
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -59,6 +61,7 @@ export function codexContextUsageSnapshot(
 export async function codexPatchStaysInWorkspace(
   changes: Record<string, unknown>[],
   cwd: string,
+  desk?: ToolExecutionContext['ownerDeskFiles'],
 ): Promise<boolean> {
   if (!changes.length) return false
   try {
@@ -71,6 +74,7 @@ export async function codexPatchStaysInWorkspace(
       for (const path of paths) {
         if (typeof path !== 'string' || !path.trim()) return false
         const target = await resolveProjectedSymlinkTarget(resolve(cwd, path))
+        if (desk && deskPathAccess(desk, target) !== 'write') return false
         const rel = relative(root, target)
         if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
       }
@@ -191,6 +195,11 @@ export class LocalCodexBackend implements IAgentBackend {
       agentRunId: options.runId,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
+      ownerAllowedTools: options?.ownerSession?.affairId
+        ? (options.allowedTools?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
+        : undefined,
+      ownerSession: options.ownerSession,
+      ownerDeskFiles: options.ownerDeskFiles,
       trustedWorkspace: workspacePath
         ? { kind: 'local', rootPath: this.cwd, workspaceKey: workspaceKey ?? this.cwd }
         : { kind: 'global', workspaceKey: null },
@@ -267,6 +276,26 @@ export class LocalCodexBackend implements IAgentBackend {
       config['sandbox_workspace_write.writable_roots'] = []
       config['sandbox_workspace_write.exclude_tmpdir_env_var'] = true
       config['sandbox_workspace_write.exclude_slash_tmp'] = true
+      const desk = options.ownerDeskFiles
+      // Named profiles distinguish read grants from runtimeWorkspaceRoots (writable on resume).
+      const profileId = 'studio-owner-' + randomUUID()
+      if (desk) {
+        config['permissions.' + profileId] = {
+          filesystem: {
+            ':minimal': 'read',
+            ':workspace_roots': {
+              '.': this.nativeToolsAllowed ? 'write' : 'read',
+              '.git': 'read',
+              '.agents': 'read',
+              '.codex': 'read',
+              '.aws': 'read',
+            },
+            ...Object.fromEntries(desk.readRoots.map((root) => [root, 'read'])),
+            ...Object.fromEntries(desk.deniedRoots.map((root) => [root, 'deny'])),
+          },
+          network: { enabled: false },
+        }
+      }
       const params = {
         cwd: this.cwd,
         // Resume otherwise inherits persisted roots and can re-add writable directories
@@ -275,7 +304,9 @@ export class LocalCodexBackend implements IAgentBackend {
         modelProvider: 'openai',
         approvalPolicy: 'untrusted',
         approvalsReviewer: 'user',
-        sandbox: this.nativeToolsAllowed ? 'workspace-write' : 'read-only',
+        ...(desk
+          ? { permissions: profileId }
+          : { sandbox: this.nativeToolsAllowed ? 'workspace-write' : 'read-only' }),
         config,
         developerInstructions: [
           global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
@@ -286,7 +317,10 @@ export class LocalCodexBackend implements IAgentBackend {
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
-          '文件操作限当前工作空间及用户显式挂载的资源。网页操作必须使用 Studio 可视浏览器；验证码、支付及人工专属操作暂停请用户处理。',
+          (desk
+            ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
+            : '文件操作限当前工作空间及用户显式挂载的资源。') +
+            '网页操作必须使用 Studio 可视浏览器；验证码、支付及人工专属操作暂停请用户处理。',
           '需要澄清时用普通文本向用户说明。不能改变沙箱、申请持久权限、绕过拒绝或调用其他 MCP。',
           '当前作用域：' + JSON.stringify(this.scope),
           options.agentProfile?.systemInstructions ?? '',
@@ -311,6 +345,21 @@ export class LocalCodexBackend implements IAgentBackend {
         )
       server.recordValidation('permissions')
       assertCodexPermissionBoundary(response, this.nativeToolsAllowed)
+      if (
+        desk &&
+        (record(response.activePermissionProfile).id !== profileId ||
+          !Array.isArray(response.runtimeWorkspaceRoots) ||
+          response.runtimeWorkspaceRoots.length !== 1 ||
+          response.runtimeWorkspaceRoots[0] !== this.cwd ||
+          response.cwd !== this.cwd)
+      ) {
+        throw new CodexRuntimeError(
+          'CODEX_PERMISSION_BOUNDARY_MISMATCH',
+          'Codex 未采用本轮 Bot 文件权限，已停止。',
+          'run-failed',
+          'thread',
+        )
+      }
       server.recordValidation('session-id')
       const establishedSessionId = text(record(response.thread).id)
       if (!establishedSessionId)
@@ -621,12 +670,15 @@ export class LocalCodexBackend implements IAgentBackend {
     let toolName: string
     let input: Record<string, unknown>
     if (method === 'item/commandExecution/requestApproval') {
-      if (!text(params.command)) return { decision: 'decline' }
+      // A native command approval can escalate the filesystem grant. The desk keeps its
+      // sandboxed commands and brokered project file tools; it cannot approve escalation.
+      if (!text(params.command) || this.context.ownerDeskFiles) return { decision: 'decline' }
       toolName = 'Bash'
       input = { command: params.command, cwd: params.cwd }
     } else if (method === 'item/fileChange/requestApproval') {
       const changes = Array.isArray(item.changes) ? item.changes.map(record) : []
-      if (!(await codexPatchStaysInWorkspace(changes, this.cwd))) return { decision: 'decline' }
+      if (!(await codexPatchStaysInWorkspace(changes, this.cwd, this.context.ownerDeskFiles)))
+        return { decision: 'decline' }
       const deleted = changes.some((change) => record(change.kind).type === 'delete')
       const result = await this.toolHost.authorizeClassifiedTool({
         toolName: 'Codex 文件修改',
@@ -638,7 +690,7 @@ export class LocalCodexBackend implements IAgentBackend {
         decision:
           !this.cancelled &&
           result.behavior === 'allow' &&
-          (await codexPatchStaysInWorkspace(changes, this.cwd))
+          (await codexPatchStaysInWorkspace(changes, this.cwd, this.context.ownerDeskFiles))
             ? 'accept'
             : 'decline',
       }

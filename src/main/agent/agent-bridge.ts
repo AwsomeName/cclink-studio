@@ -326,13 +326,10 @@ export class AgentBridge {
     this.workTaskHook = hook
   }
 
-  /** An employee's main chat carries its identity and confirmed memory (owner-desk-<id>). */
-  private ownerDeskHook: {
-    contextFor(conversationId: string, message: string): Promise<string | null>
-  } | null = null
-
-  setOwnerDeskHook(hook: AgentBridge['ownerDeskHook']): void {
-    this.ownerDeskHook = hook
+  private ownerIdentity: import('../owner/owner-identity-context').OwnerIdentityContext | null =
+    null
+  setOwnerIdentity(context: NonNullable<AgentBridge['ownerIdentity']>): void {
+    this.ownerIdentity = context
   }
 
   /**
@@ -411,6 +408,8 @@ export class AgentBridge {
     if (activeRun) {
       throw new Error(`Agent 当前 Thread 已有活动任务: ${activeRun.runId}`)
     }
+    if (conversationId.startsWith('owner-desk-') && !this.ownerIdentity)
+      throw Error('Bot 身份服务尚未就绪')
     const requestedRuntime = context?.automaticRuntime
       ? this.automaticTaskBinding(conversationId)
       : context?.runtimeBinding
@@ -432,9 +431,11 @@ export class AgentBridge {
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
     let workTaskRunId: string | null = null
-    const preparation = context?.automaticRuntime
-      ? this.createRunPreparation(conversationId, runId)
-      : null
+    let ownerNotes = context?.ownerNotes
+    const preparation =
+      context?.automaticRuntime || conversationId.startsWith('owner-desk-')
+        ? this.createRunPreparation(conversationId, runId)
+        : null
     try {
       const startedRun = await this.runtimeStateStore.beginRun({
         conversationId,
@@ -447,7 +448,7 @@ export class AgentBridge {
           .catch((error) => console.warn('[AgentBridge] 运行前改动快照失败:', error))
       // Publish canonical ownership before probing or streaming.
       this.forwardRunStatus(startedRun)
-      if (preparation) {
+      if (preparation && context?.automaticRuntime) {
         await this.prepareTaskRuntime(
           conversationId,
           preparation,
@@ -485,17 +486,27 @@ export class AgentBridge {
           context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
       })
       if (workTask) workTaskRunId = runId
-      // Never blocks the turn: without it the chat works as an ordinary conversation.
-      const deskContext =
-        workTask || !this.ownerDeskHook
-          ? null
-          : await this.ownerDeskHook.contextFor(conversationId, message).catch((error) => {
-              console.warn('[AgentBridge] 员工身份与记忆未带上:', error)
-              return null
-            })
-      const studioContext = workTask?.contextText ?? deskContext ?? null
+      const desk = await this.ownerIdentity?.desk(
+        conversationId,
+        context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+      )
+      const ownerSession = desk?.session ?? context?.ownerSession
+      if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message)
+      const studioContext =
+        workTask?.contextText ??
+        (desk && ownerNotes
+          ? [
+              ownerNotes.text,
+              '主聊天可通过 owner_memory_propose 提议长期习惯，用户确认后生效。可用 owner_memory_search 查找其他记忆。',
+              ...(desk.files.readRoots.length
+                ? ['名下可只读查阅的交办目录：', ...desk.files.readRoots]
+                : []),
+            ].join('\n')
+          : ownerNotes?.text)
       const sendPlan = this.resolveSendPlan(conversationId, context)
-      const noTools = context?.disableBuiltinTools && context.allowedTools?.length === 0
+      const noTools =
+        context?.disableBuiltinTools &&
+        (context.allowedTools?.length === 0 || ownerSession?.affairId)
       if (sendPlan.options.forceVisibleBrowser && noTools)
         throw new Error('纯文本回合不能绑定浏览器操作目标，请先移除该目标。')
       if (sendPlan.options.forceVisibleBrowser) {
@@ -548,6 +559,8 @@ export class AgentBridge {
         {
           ...sendPlan.options,
           agentGoal: message,
+          ownerSession,
+          ownerDeskFiles: desk?.files,
           runId,
           images: context?.images,
           workspacePath: resourceContext.workspace.rootPath ?? undefined,
@@ -590,6 +603,7 @@ export class AgentBridge {
       configurationRevision: binding.configuration.revision,
       configurationFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
       runtimeSessionMode,
+      ...(ownerNotes ? { ownerMemoryUsed: ownerNotes.used } : {}),
       skills: resolvedSkills.map((skill) => ({
         ref: { skillId: skill.skillId, version: skill.version },
         contentHash: skill.contentHash,
@@ -777,10 +791,12 @@ export class AgentBridge {
       workspaceKey,
     })
     try {
+      const desk = await this.ownerIdentity?.desk(conversationId, workspacePath)
       this.runtime.restoreConversation(conversationId, compatibleSessionId)
       await this.runtime.compactConversation(conversationId, payload.instructions, {
         runId,
         workspacePath,
+        ownerDeskFiles: desk?.files,
         resourceContext:
           payload.workspaceRef?.kind === 'global'
             ? await buildAgentResourceContext({
@@ -977,6 +993,16 @@ export class AgentBridge {
       this.cancellingRuns.set(key, cancellation)
     }
     return { accepted: true, run: cancelling }
+  }
+
+  /** Native read grants last for one run. Drain that run before the directory changes hands. */
+  async releaseOwnerDesk(conversationId: string): Promise<void> {
+    const active = this.runtimeStateStore.getActiveRun(conversationId)
+    if (!active) return
+    const result = await this.abort(conversationId, active.runId)
+    if (!result.accepted && this.runtimeStateStore.getActiveRun(conversationId))
+      throw Error('主聊天仍在使用交办目录，请结束本轮再改派')
+    await this.cancellingRuns.get(conversationId + '\0' + active.runId)
   }
 
   getRunStatus(conversationId: string, runId: string): AgentRuntimeRunRecord | null {

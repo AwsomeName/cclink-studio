@@ -8,7 +8,11 @@ import { ownerSourceIpc } from '../shared/ipc/owner-source'
 import { ownerWebIpc } from '../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../shared/ipc/owner-preferences'
 import { ownerProfileIpc } from '../shared/ipc/owner-profile'
-import { ownerMemoryIpc } from '../shared/ipc/owner-memory'
+import {
+  ownerMemoryIpc,
+  ownerMemoryIpcEvents,
+  parseMemoryOwnerId,
+} from '../shared/ipc/owner-memory'
 import {
   ownerRuntimeIpc,
   ownerRuntimeIpcEvents,
@@ -607,6 +611,14 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     },
   },
   ownerMemory: {
+    onChanged: (callback: (id: string) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        const id = parseMemoryOwnerId(value)
+        if (id) callback(id)
+      }
+      ipcRenderer.on(ownerMemoryIpcEvents.changed, handler)
+      return () => ipcRenderer.removeListener(ownerMemoryIpcEvents.changed, handler)
+    },
     list: (ownerId: string) => invokeIpcContract(ownerMemoryIpc.list, ownerId),
     propose: (ownerId: string, proposal: import('../shared/owner/memory').MemoryProposal) =>
       invokeIpcContract(ownerMemoryIpc.propose, ownerId, proposal),

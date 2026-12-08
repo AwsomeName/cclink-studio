@@ -1,3 +1,4 @@
+import { withinDeskRoot } from './owner-desk-files'
 import { constants } from 'node:fs'
 import {
   mkdir,
@@ -136,6 +137,13 @@ export class CrossWorkspaceReassignError extends Error {
   }
 }
 
+/** A running backend has an OS-level grant that must end before this binding can change. */
+class ActiveDeskGrant extends Error {
+  constructor(readonly owners: string[]) {
+    super('主聊天已开始新回合，目录仍在使用，请重试')
+  }
+}
+
 export class AffairDirectoryService {
   private tail: Promise<unknown> = Promise.resolve()
   private readonly unsaved = new Map<string, Intent>()
@@ -145,12 +153,17 @@ export class AffairDirectoryService {
     private readonly registry: string,
     private readonly personal: () => Promise<string>,
     /** Owner settings may choose another parent; when absent, 我的空间/Owner 事务 is used. */
-    private readonly parent?: () => Promise<{ path: string }>,
+    private readonly parent?: () => Promise<{ path: string; custom?: boolean }>,
     /** The immutable home of an active Bot; absent for missing or disabled Bots. */
     private readonly activeOwnerHome?: (id: string) => Promise<WorkspaceHome | undefined>,
     /** Checks and locates affair homes (ADR 0042); without it homes are stored as given. */
     private readonly homes?: AffairHomes,
     private readonly forgetSessions?: (affairId: string) => Promise<void>,
+    private readonly deskRuns?: {
+      running(): Array<{ ownerId: string; workspace: string }>
+      active(ownerId: string): boolean
+      release(ownerId: string): Promise<void>
+    },
   ) {}
   private async checkOwner(ownerId: string | null | undefined) {
     if (!ownerId) return
@@ -164,11 +177,35 @@ export class AffairDirectoryService {
     this.tail = job.catch(() => {})
     return job
   }
+  private async changeBinding<T>(fn: () => Promise<T>) {
+    try {
+      return await this.serial(fn)
+    } catch (error) {
+      if (!(error instanceof ActiveDeskGrant) || !this.deskRuns) throw error
+      // An in-flight tool may itself be waiting on the directory queue. Drain outside it, then
+      // recheck revision, owner and active grants under the same lock as the filesystem change.
+      await Promise.all(error.owners.map((id) => this.deskRuns!.release(id)))
+      return this.serial(fn)
+    }
+  }
   private async bind(j: Journal) {
     const a = j.record
-    const root = this.parent
-      ? (await this.parent()).path
-      : join(await realpath(await this.personal()), 'Owner 事务')
+    const parent = await this.parent?.()
+    const root = parent?.path ?? join(await realpath(await this.personal()), 'Owner 事务')
+    // Default output is already protected in every desk's sandbox. A custom parent can be
+    // inside a live writable project or one of its readable affairs.
+    const running = parent?.custom ? this.deskRuns?.running() : undefined
+    if (running?.length) {
+      const { items } = await this.listRecords()
+      const affected = running.filter(
+        ({ ownerId, workspace }) =>
+          withinDeskRoot(workspace, root) ||
+          items.some(
+            (a) => a.ownerId === ownerId && a.directory && withinDeskRoot(a.directory.path, root),
+          ),
+      )
+      if (affected.length) throw new ActiveDeskGrant(affected.map((desk) => desk.ownerId))
+    }
     await directory(root)
     const title = shortName(a.title.split(/[，。；！？]/u)[0])
     await mkdir(this.registry, { recursive: true, mode: 0o700 })
@@ -369,7 +406,7 @@ export class AffairDirectoryService {
   async save(a: AffairRecord, revision: number) {
     // Profile lookup can migrate affairs. Always finish it before entering the directory queue.
     const ownerHome = revision === 0 ? await this.checkOwner(a.ownerId) : undefined
-    return this.serial(async () => {
+    return this.changeBinding(async () => {
       if (!a.research) throw Error('当前仅支持调研事务目录')
       const record = affair.parse({ ...a, updated: Date.now() })
       directoryFiles(record, [], '', revision + 1)
@@ -472,13 +509,15 @@ export class AffairDirectoryService {
   /** Sets the primary responsible Owner: claiming a legacy affair, or (slice 1 P3) reassigning. */
   async assign(id: string, ownerId: string, revision: number) {
     const home = await this.checkOwner(ownerId)
-    return this.serial(async () => {
+    return this.changeBinding(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
       if (j.revision !== revision || j.pending || (await this.intent(id)))
         throw Error('事务版本已变化，请重新查看')
       if (!sameHome(j.record.workspaceHome, home)) throw new CrossWorkspaceReassignError()
       if (j.record.ownerId === ownerId) return this.view(path, j)
+      if (j.record.ownerId && this.deskRuns?.active(j.record.ownerId))
+        throw new ActiveDeskGrant([j.record.ownerId])
       // Complete the durable reset before exposing the new owner (including after a crash).
       await this.forgetSessions?.(id)
       const record = { ...structuredClone(j.record), ownerId, updated: Date.now() }
@@ -698,7 +737,26 @@ export class AffairDirectoryService {
       return homes
     })
   }
-  private async listRecords() {
+  /** Failed or pending journals cannot grant a desk access, even inside its project. */
+  deskFolders(ownerId: string) {
+    return this.serial(async () => {
+      const readRoots: string[] = []
+      const deniedRoots: string[] = []
+      const { items } = await this.listRecords(async (id) => {
+        // A broken journal still has its independently recorded folder binding. If that too is
+        // unreadable we cannot locate the protected folder and must fail closed.
+        deniedRoots.push((await this.binding(id)).path)
+      })
+      for (const a of items) {
+        if (!a.directory) continue
+        const roots = a.ownerId === ownerId && !a.directory.error ? readRoots : deniedRoots
+        roots.push(a.directory.path)
+      }
+      return { readRoots, deniedRoots }
+    })
+  }
+
+  private async listRecords(unavailable?: (id: string) => Promise<void>) {
     const items: Affair[] = [],
       errors: string[] = []
     const ids = await readdir(this.registry).catch((e) => {
@@ -722,6 +780,7 @@ export class AffairDirectoryService {
         const j = await this.load(path, id)
         items.push(this.view(path, j, j.pending ? '上次文件保存中断，请重试保存' : undefined))
       } catch (e) {
+        await unavailable?.(id)
         errors.push(String(e))
       }
     }

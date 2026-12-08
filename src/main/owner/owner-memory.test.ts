@@ -108,16 +108,59 @@ it('keeps a 记忆.md the user edited and accepts facts that merely mention a li
 it('keeps the active rule when its session reset fails and retries safely', async () => {
   const { dir, folder } = await setup()
   const reset = vi.fn(async () => {}).mockRejectedValueOnce(Error('持久化失败'))
-  const memory = new OwnerMemoryService(join(dir, 'owners'), async () => folder, Date.now, reset)
+  const changed = vi.fn()
+  const memory = new OwnerMemoryService(
+    join(dir, 'owners'),
+    async () => folder,
+    Date.now,
+    reset,
+    changed,
+  )
   const proposal = { kind: 'rule', text: '先列结论', trust: 'user', source } as const
   const pending = await memory.propose(owner, proposal)
   await memory.remove(owner, pending.id)
   const active = await memory.propose(owner, proposal)
   await memory.confirm(owner, active.id)
+  changed.mockClear()
   await expect(memory.remove(owner, active.id)).rejects.toThrow('持久化失败')
+  expect(changed).not.toHaveBeenCalled()
   expect((await memory.inject(owner, '')).used.map((m) => m.id)).toEqual([active.id])
   await memory.remove(owner, active.id)
   await memory.remove(owner, active.id)
   expect(reset).toHaveBeenCalledTimes(2)
+  expect(changed.mock.calls).toEqual([[owner]])
   expect((await memory.inject(owner, '')).used).toEqual([])
+})
+
+it('binds MCP proposals to the issued session, checks current assignment and rejects forged sources', async () => {
+  const { memory } = await setup()
+  const { OwnerMemoryTools } = await import('../mcp/modules/owner-memory')
+  let assigned = true
+  const module = new OwnerMemoryTools(memory, async () => assigned)
+  const session = { ownerId: owner, affairId: randomUUID() }
+  const context = { ownerSession: session, agentRunId: 'run-test' }
+  const text = '交付先列三条结论'
+  expect(module.isVisible({})).toBe(false)
+  await expect(module.execute('owner_memory_search', { query: '三条' }, {})).rejects.toThrow()
+  await expect(
+    module.execute('owner_memory_propose', { kind: 'fact', text, trust: 'user' }, context),
+  ).rejects.toThrow()
+  const pending = await module.execute('owner_memory_propose', { kind: 'rule', text }, context)
+  expect(pending).toMatchObject({
+    status: 'pending',
+    source: { affairId: session.affairId, note: 'run-test' },
+  })
+  await expect(module.execute('owner_memory_search', { query: '三条' }, context)).resolves.toEqual(
+    [],
+  )
+  await memory.confirm(owner, 'M-1')
+  await expect(module.execute('owner_memory_search', { query: '三条' }, context)).resolves.toEqual([
+    { id: 'M-1', version: 1, kind: 'rule', text },
+  ])
+  assigned = false
+  await expect(module.execute('owner_memory_search', { query: '三条' }, context)).rejects.toThrow()
+  await expect(
+    module.execute('owner_memory_propose', { kind: 'rule', text: '新增' }, context),
+  ).rejects.toThrow()
+  expect(await memory.list(owner)).toHaveLength(1)
 })

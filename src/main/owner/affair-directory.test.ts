@@ -1,8 +1,17 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, rename } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+  rename,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { AffairRecord, HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
 import { AffairDirectoryService } from './affair-directory'
 
@@ -532,4 +541,94 @@ it('restores only the pauses owned by the disabled profile after restart', async
   expect((await restarted.read(affair.id)).paused).toBeNull()
   expect(await restarted.read(manual.id)).toEqual(original)
   expect((await restarted.read(other.id)).paused?.reason).toBe('负责人已停用，待改派')
+})
+
+it('drains the old desk read grant before transferring the directory, and refuses a racing new run', async () => {
+  const { dir, affair } = await setup()
+  const first = randomUUID(),
+    next = randomUUID()
+  const home = { kind: 'personal' } as const
+  let active = true
+  let startAnother = true
+  const forgetSessions = vi.fn(async (id: string) => {
+    expect(id).toBe(affair.id)
+    expect(active).toBe(false)
+  })
+  const service: AffairDirectoryService = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => home,
+    undefined,
+    forgetSessions,
+    {
+      running: () => [],
+      active: (id) => active && id === first,
+      release: async (id) => {
+        expect(id).toBe(first)
+        expect((await service.read(affair.id)).ownerId).toBe(first)
+        active = startAnother
+      },
+    },
+  )
+  const saved = await service.save({ ...affair, ownerId: first, workspaceHome: home }, 0)
+  const revision = saved.directory!.revision
+  await expect(service.assign(affair.id, next, revision)).rejects.toThrow('新回合')
+  expect(forgetSessions).not.toHaveBeenCalled()
+  expect((await service.read(affair.id)).ownerId).toBe(first)
+  startAnother = false
+  forgetSessions.mockRejectedValueOnce(Error('会话未清除'))
+  await expect(service.assign(affair.id, next, revision)).rejects.toThrow('会话未清除')
+  expect(active).toBe(false)
+  expect((await service.read(affair.id)).ownerId).toBe(first)
+  expect((await service.assign(affair.id, next, revision)).ownerId).toBe(next)
+  expect(forgetSessions).toHaveBeenCalledTimes(2)
+  expect((await service.deskFolders(first)).deniedRoots).toContain(saved.directory!.path)
+  expect((await service.deskFolders(next)).readRoots).toContain(saved.directory!.path)
+})
+
+it('keeps a damaged peer journal outside desk grants without hiding healthy reports', async () => {
+  const { dir, affair } = await setup()
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => ({ kind: 'personal' }),
+  )
+  const ownerId = randomUUID()
+  const own = await store.save({ ...affair, ownerId }, 0)
+  const other = await store.save({ ...affair, id: randomUUID(), ownerId: randomUUID() }, 0)
+  const peer = other.directory!.path
+  await writeFile(join(peer, '.owner.json'), 'invalid journal')
+  expect(await store.deskFolders(ownerId)).toEqual({
+    readRoots: [own.directory!.path],
+    deniedRoots: [peer],
+  })
+})
+
+it('ends a live project grant before creating a new private affair in a custom project folder', async () => {
+  const { dir, affair } = await setup()
+  const project = await realpath(dir)
+  const oldOwner = randomUUID()
+  let active = true
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    async () => ({ path: project, custom: true }),
+    undefined,
+    undefined,
+    undefined,
+    {
+      running: () => (active ? [{ ownerId: oldOwner, workspace: project }] : []),
+      active: () => active,
+      release: async (id) => {
+        expect(id).toBe(oldOwner)
+        expect(await readdir(project)).toEqual([])
+        active = false
+      },
+    },
+  )
+  const created = await store.save(affair, 0)
+  expect(active).toBe(false)
+  expect(created.directory?.path).toBe(join(project, 'Ibex'))
 })

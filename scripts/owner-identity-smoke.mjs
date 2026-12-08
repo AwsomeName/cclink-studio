@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { join, delimiter } from 'node:path'
+import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
+
+const root = await makeRoot('.cclink-owner-identity-')
+const s = await makeHome(root, 'identity')
+try {
+  const bin = join(root, 'bin')
+  await mkdir(bin)
+  await writeFile(
+    join(bin, 'codex'),
+    '#!' +
+      process.execPath +
+      '\n' +
+      (await readFile(new URL('./fixtures/owner-identity-codex.cjs', import.meta.url), 'utf8')),
+    { mode: 0o700 },
+  )
+  const page = await s.launch({ CODEX_HOME: root, PATH: bin + delimiter + process.env.PATH })
+  const space = await firstUse(s)
+  const rule = '以后交付先列三条结论'
+  const fixture = await page.evaluate(async () => {
+    const { ownerProfiles, ownerDirectories } = window.cclinkStudio
+    const make = (name) =>
+      ownerProfiles.create({
+        name,
+        workspaceHome: { kind: 'personal' },
+        duty: '只用一手资料',
+        roleRef: { roleId: 'fact-checker', version: 1 },
+        avatar: { glyph: '研', color: 'blue' },
+        level: 'ask',
+      })
+    const a = await make('研究员'),
+      b = await make('设计员')
+    const affair = (ownerId, title) =>
+      ownerDirectories.save(
+        {
+          id: crypto.randomUUID(),
+          ownerId,
+          title,
+          goal: title,
+          sources: [],
+          confirmed: false,
+          updated: Date.now(),
+          attempt: null,
+          run: null,
+          issue: '',
+          method: null,
+          result: null,
+          research: { phase: 'draft', plan: null, docs: [], report: null, chat: [], log: [] },
+        },
+        0,
+      )
+    return {
+      owner: a.id,
+      folder: a.folder,
+      otherOwner: b.id,
+      own: (await affair(a.id, '资料甲')).directory.path,
+      other: (await affair(b.id, '资料乙')).directory.path,
+    }
+  })
+  for (const [dir, content] of [
+    [fixture.own, '自己的汇报'],
+    [fixture.other, '其他汇报'],
+  ])
+    await writeFile(join(dir, 'sample.md'), content)
+  await symlink(join(fixture.other, 'sample.md'), join(fixture.own, 'link.md'))
+  await writeFile(join(root, 'scenario.json'), JSON.stringify({ ...fixture, rule }))
+  await page.reload()
+  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await page.locator('[data-owner-contact="' + fixture.owner + '"]').click()
+  const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').last()
+  await input.fill(rule)
+  await input.press('Enter')
+  await page.getByText('想记住的习惯，你确认了才算数', { exact: true }).waitFor({ timeout: 60000 })
+  const memories = () =>
+    page.evaluate((id) => window.cclinkStudio.ownerMemory.list(id), fixture.owner)
+  assert.equal((await memories())[0].status, 'pending')
+  await page.getByRole('button', { name: '记住：' + rule, exact: true }).click()
+  await page.waitForFunction(
+    async (id) => (await window.cclinkStudio.ownerMemory.list(id))[0]?.status === 'active',
+    fixture.owner,
+  )
+  assert.equal(await readFile(join(fixture.own, 'sample.md'), 'utf8'), '自己的汇报')
+  await writeFile(join(space, 'Owner', fixture.folder, '描述.md'), '改后的说明')
+  const checkRun = async (conversationId, message) => {
+    const runId = 'run-' + crypto.randomUUID()
+    const sent = await page.evaluate(
+      ({ conversationId, message, runId, space }) =>
+        window.cclinkStudio.agent.sendMessage(conversationId, {
+          message,
+          runId,
+          runtimeBinding: { kind: 'codex' },
+          workspaceRef: { kind: 'local', path: space },
+        }),
+      { conversationId, message, runId, space },
+    )
+    assert.ok(sent.success, sent.error)
+    const terminal = await page.waitForFunction(
+      async ({ conversationId, runId }) => {
+        const run = await window.cclinkStudio.agent.getRunStatus(conversationId, runId)
+        return ['succeeded', 'failed', 'cancelled'].includes(run?.status) && run.status
+      },
+      { conversationId, runId },
+    )
+    assert.equal(await terminal.jsonValue(), 'succeeded')
+  }
+  await checkRun('identity-smoke-ordinary', '普通工具检查')
+  await checkRun('owner-desk-' + fixture.owner, '复核当前说明')
+  const result = await page.evaluate(async (id) => {
+    const api = window.cclinkStudio
+    const a = await api.ownerDirectories.save(
+      {
+        id: crypto.randomUUID(),
+        ownerId: id,
+        title: '新交办',
+        goal: '核对资料',
+        sources: [],
+        confirmed: false,
+        updated: Date.now(),
+        attempt: null,
+        run: null,
+        issue: '',
+        method: null,
+        result: null,
+        research: { phase: 'draft', plan: null, docs: [], report: null, chat: [], log: [] },
+      },
+      0,
+    )
+    await api.ownerRuntime.converse(a.id, '如何交付？', null)
+    return (await api.ownerDirectories.get(a.id)).research
+  }, fixture.owner)
+  assert.equal(result.chat.at(-1)?.answer, '三条结论优先', JSON.stringify(result.chat))
+  assert.ok(result.log.some((line) => line.includes('M-1 v1')))
+  console.log('PASS 主聊天 MCP 提议、确认卡、名下交办只读和新交办身份与记忆回执（本地协议夹具）')
+} catch (e) {
+  console.error(
+    await readFile(join(root, 'fixture-errors'), 'utf8').catch(() => ''),
+    await s.page
+      ?.locator('body')
+      .innerText()
+      .catch(() => ''),
+  )
+  throw e
+} finally {
+  await s.close()
+  await rm(root, { recursive: true, force: true })
+}

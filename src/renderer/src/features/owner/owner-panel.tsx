@@ -249,15 +249,11 @@ export function OwnerBackground() {
   useEffect(() => {
     void loadDirectories()
     void useOwnerProfiles.getState().load()
-    // The main process paused an affair (for example before a conversation edits it).
-    // The main process saved an affair (the Owner runtime advancing it, or a pause).
-    return window.cclinkStudio.ownerDirectories.onChanged(
-      (id) =>
-        void refreshAffair(id).then(() => {
-          // A reply may have proposed a memory; its card shows on the affair and the board.
-          const ownerId = useOwners.getState().items.find((a) => a.id === id)?.ownerId
-          if (ownerId) void useOwnerMemory.getState().load(ownerId)
-        }),
+    return window.cclinkStudio.ownerDirectories.onChanged((id) => void refreshAffair(id))
+  }, [])
+  useEffect(() => {
+    return window.cclinkStudio.ownerMemory.onChanged(
+      (id) => void useOwnerMemory.getState().load(id),
     )
   }, [])
   useEffect(() => {

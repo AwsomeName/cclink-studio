@@ -67,7 +67,10 @@ import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { OwnerRuntime } from '../owner/owner-runtime'
 import { OwnerProfileService } from '../owner/owner-profiles'
-import { OwnerDeskContext } from '../owner/owner-desk-context'
+import { withinDeskRoot } from '../owner/owner-desk-files'
+import { OwnerIdentityContext } from '../owner/owner-identity-context'
+import { OwnerMemoryTools } from '../mcp/modules/owner-memory'
+import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
 import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { OwnerMemoryService } from '../owner/owner-memory'
 import { AffairDirectoryService } from '../owner/affair-directory'
@@ -628,14 +631,12 @@ export async function bootstrapMainProcessServices(
     (id) => ownerProfiles.location(id),
     Date.now,
     (id) => ownerRuntime.forgetOwnerSessions(id),
+    (id) => {
+      if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
+        runtime.mainWindow.webContents.send(ownerMemoryIpcEvents.changed, id)
+    },
   )
   registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
-  runtime.ownerDeskContext = new OwnerDeskContext({
-    profile: (id) => ownerProfiles.get(id),
-    description: (id) => ownerProfiles.description(id),
-    memory: (id, query) => ownerMemory.inject(id, query),
-  })
-  runtime.agentBridge?.setOwnerDeskHook(runtime.ownerDeskContext)
   const ownerAffairs = new AffairDirectoryService(
     ownerRegistry,
     personalSpace,
@@ -646,7 +647,63 @@ export async function bootstrapMainProcessServices(
     },
     homes,
     (id) => ownerRuntime.forgetAffairSessions(id),
+    {
+      running: () =>
+        (runtime.agentRuntimeStateStore?.activeRuns() ?? []).flatMap((run) =>
+          run.conversationId.startsWith('owner-desk-') && run.workspaceKey
+            ? [
+                {
+                  ownerId: run.conversationId.slice('owner-desk-'.length),
+                  workspace: run.workspaceKey,
+                },
+              ]
+            : [],
+        ),
+      active: (id) => !!runtime.agentRuntimeStateStore?.getActiveRun('owner-desk-' + id),
+      release: async (id) => runtime.agentBridge?.releaseOwnerDesk('owner-desk-' + id),
+    },
   )
+  runtime.ownerIdentity = new OwnerIdentityContext({
+    profile: (id) => ownerProfiles.get(id),
+    description: (id) => ownerProfiles.description(id),
+    memory: (id, query) => ownerMemory.inject(id, query),
+    role: (ref) => {
+      try {
+        const registry = runtime.agentRoleRegistry
+        if (!registry) return undefined
+        const role = registry.resolve(ref)
+        return [
+          role.label,
+          registry.buildSystemInstructions(role),
+          ...(role.boundaries ?? []),
+        ].join('\n')
+      } catch {
+        return undefined
+      }
+    },
+    deskFiles: async (id) => {
+      const [workspace, folders, personal] = await Promise.all([
+        ownerProfiles.deskPath(id),
+        ownerAffairs.deskFolders(id),
+        personalSpace(),
+      ])
+      const privateRoots = [join(personal, 'Owner'), app.getPath('userData')]
+      return {
+        workspace,
+        readRoots: folders.readRoots.filter(
+          (path) => !privateRoots.some((root) => withinDeskRoot(root, path)),
+        ),
+        deniedRoots: [...folders.deniedRoots, join(personal, 'Owner 事务'), ...privateRoots],
+      }
+    },
+  })
+  runtime.agentBridge?.setOwnerIdentity(runtime.ownerIdentity)
+  runtime.ownerMemoryTools = new OwnerMemoryTools(ownerMemory, async ({ ownerId, affairId }) => {
+    if ((await ownerProfiles.get(ownerId))?.status !== 'active') return false
+    if (!affairId) return true
+    const affair = await ownerAffairs.read(affairId)
+    return affair.ownerId === ownerId && !affair.directory?.error
+  })
   ownerSources = new OwnerSourceDirectories(
     ownerRegistry,
     ownerAffairs,
@@ -667,6 +724,7 @@ export async function bootstrapMainProcessServices(
     )
   }
   const ownerRuntime: OwnerRuntime = new OwnerRuntime({
+    identity: runtime.ownerIdentity,
     affairs: ownerAffairs,
     profiles: ownerProfiles,
     bridge: () => runtime.agentBridge ?? null,

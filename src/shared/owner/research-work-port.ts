@@ -14,7 +14,7 @@ type Calls<T, K extends keyof T> = { [P in K]: Call<T[P]> }
 
 export type OwnerAgentKind = 'codex' | 'claude-code' | 'agy'
 export type OwnerSendResult =
-  | { status: 'accepted'; runId: string }
+  | { status: 'accepted'; runId: string; memoryUsed?: import('./memory').MemoryInjection['used'] }
   | { status: 'ignored'; reason: string }
   | { status: 'failed'; error: string }
 
@@ -45,7 +45,7 @@ export interface OwnerWorkPort {
   ownerResearch: Calls<typeof ownerResearchIpc, 'findPaths' | 'readFile'>
   ownerWeb: Calls<typeof ownerWebIpc, 'status' | 'search' | 'fetch' | 'more'>
   ownerPreferences: Calls<typeof ownerPreferencesIpc, 'get'>
-  ownerMemory: Calls<typeof ownerMemoryIpc, 'inject' | 'propose'>
+  ownerMemory: Calls<typeof ownerMemoryIpc, 'propose'>
   agent: {
     /** The conversation id of an affair's session ('main', 'chat' or an execution letter). */
     conversation(a: Pick<Affair, 'id'>, mode: string): string

@@ -27,3 +27,6 @@ export const ownerMemoryIpc = {
     z.tuple([ownerId, z.string().max(4000)]).parse(args),
   ),
 }
+
+export const ownerMemoryIpcEvents = { changed: 'owner-memory:changed' } as const
+export const parseMemoryOwnerId = (value: unknown) => ownerId.safeParse(value).data

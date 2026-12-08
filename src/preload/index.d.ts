@@ -195,6 +195,7 @@ export interface CCLinkStudioAPI {
     ) => () => void
   }
   ownerMemory: {
+    onChanged(callback: (ownerId: string) => void): () => void
     list: (ownerId: string) => Promise<import('../shared/owner/memory').MemoryEntry[]>
     propose: (
       ownerId: string,
