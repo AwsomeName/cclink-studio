@@ -32,7 +32,7 @@ async function turn(p, turnId) {
   let reply
   if (!ticket && studio.enabled) {
     const ask = prompt.includes('DESK_ASK')
-    if (!ask) await call('owner_command', { command: 'pwd' })
+    await call('owner_command', { command: 'ls .' }, ask)
     await call(
       'editor_write',
       { filePath: '主聊天.md', content: ask ? 'must not overwrite' : 'desk write verified' },
@@ -68,6 +68,8 @@ async function turn(p, turnId) {
       throw Error('Worker received a memory tool')
     await call('owner_memory_search', { query: '三条' }, true)
     await call('owner_command', { command: 'pwd' })
+    await call('editor_write', { filePath: 'report.sh', content: 'printf ok' })
+    await call('owner_command', { command: 'sh report.sh' }, true)
     await call('editor_mkdir', { paths: ['新建目录'] })
     await call('editor_write', { filePath: '新建目录/简报.md', content: 'affair write verified' })
     await call('editor_mkdir', { paths: [join(project, '授权', '子目录')] })
@@ -133,23 +135,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.method === 'mcpServerStatus/list')
     result = { data: studio?.enabled ? [{ name: 'cclink_studio', tools: {} }] : [] }
   if (m.method === 'command/exec') {
-    if (
-      p.cwd !== cwd ||
-      p.command.at(-1) !== 'pwd' ||
-      (deskProfile
-        ? !!p.sandboxPolicy ||
-          !p.permissionProfile ||
-          !process.argv.some((arg) =>
-            arg.startsWith('permissions.' + p.permissionProfile + '.filesystem='),
-          )
-        : p.sandboxPolicy.type !== 'workspaceWrite' ||
-          p.sandboxPolicy.networkAccess ||
-          p.sandboxPolicy.writableRoots.length ||
-          !p.sandboxPolicy.excludeTmpdirEnvVar ||
-          !p.sandboxPolicy.excludeSlashTmp)
+    const table = process.argv.find((arg) =>
+      arg.startsWith('permissions.' + p.permissionProfile + '.filesystem='),
     )
-      throw Error('Unexpected native command or sandbox')
-    result = { exitCode: 0, stdout: cwd, stderr: '' }
+    if (!table || p.sandboxPolicy) throw Error('Missing mandatory native command profile')
+    if (p.command.includes('studio-sandbox-check')) {
+      const isWorker = p.command.at(-1) === join(p.cwd, '.owner.json')
+      if (
+        isWorker &&
+        ![join(p.cwd, '.owner.json'), join(p.cwd, '调度.md')].every((path) =>
+          table.includes(JSON.stringify(path) + ' = "deny"'),
+        )
+      )
+        throw Error('Worker metadata not protected')
+      // Negative attestation exercises the actual broker after an allowed editor write.
+      result = { exitCode: isWorker ? 1 : 0, stdout: isWorker ? '' : 'studio-isolated', stderr: '' }
+    } else {
+      if (!deskProfile || p.cwd !== cwd || p.command.at(-1) !== 'ls .')
+        throw Error('Unexpected script execution')
+      result = { exitCode: 0, stdout: cwd, stderr: '' }
+    }
   }
   if (m.method === 'turn/start') {
     const turnId = randomUUID()

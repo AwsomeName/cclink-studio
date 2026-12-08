@@ -1,3 +1,4 @@
+import * as commandSandbox from './owner-command-sandbox'
 import { buildAgentResourceContext } from '../../agent/resource-context'
 import { DEFAULT_SETTINGS } from '../../settings/types'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1323,6 +1324,63 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
+  it.each([true, false])(
+    'configures worker Bash for sandbox availability %s without treating settings as attestation',
+    async (available) => {
+      const protectedPaths = [
+        '/test/userData',
+        '/test/Owner',
+        '/test/peer',
+        '/test/work/.owner.json',
+        '/test/work/调度.md',
+      ]
+      const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable').mockResolvedValue(available)
+      const boundary = vi.spyOn(commandSandbox, 'ownerCommandBoundary').mockResolvedValue({
+        ownerId: 'bot',
+        level: 'full',
+        project: '/test',
+        cwd: '/test/work',
+        affairId: 'task',
+        writable: ['/test/work'],
+        protected: protectedPaths,
+        externalEvidence: false,
+      })
+      try {
+        const { backend, authorizeSdkTool } = createBackendFixture()
+        await backend.sendMessage('交办', {
+          conversationId: 'owner-task-a',
+          ownerExecutionId: 'bot',
+          disableBuiltinTools: true,
+          allowedTools: ['mcp__cclink_studio__editor_write'],
+        })
+        const options = getLastQueryParams().options
+        if (available)
+          expect(options.sandbox).toMatchObject({
+            enabled: true,
+            failIfUnavailable: true,
+            allowUnsandboxedCommands: false,
+            filesystem: { denyRead: protectedPaths, denyWrite: protectedPaths },
+          })
+        else expect(options.sandbox).toBeUndefined()
+        await options.hooks.PreToolUse[0].hooks[0](
+          {
+            hook_event_name: 'PreToolUse',
+            tool_name: 'Bash',
+            tool_input: { command: 'node report.js' },
+          },
+          'script',
+          {},
+        )
+        const context = authorizeSdkTool.mock.calls.at(-1)?.[0]?.context
+        expect(context).toBeDefined()
+        expect(context.ownerVerifiedCommandScope).toBeUndefined()
+        if (!available) expect(context.ownerCommandNeedsConfirmation).toBe(true)
+      } finally {
+        probe.mockRestore()
+        boundary.mockRestore()
+      }
+    },
+  )
   it('routes worker project writes to ToolHost and keeps native Bash on the authorization hook', async () => {
     const { backend, authorizeSdkTool } = createBackendFixture()
     const write = 'mcp__cclink_studio__editor_write'

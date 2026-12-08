@@ -137,3 +137,40 @@ it('requires the audit receipt before returning an automatic grant', async () =>
   audit.mockRejectedValueOnce(Error('审计未保存'))
   expect(await write(join(auth.cwd, 'file.md'))).toEqual({ behavior: 'deny', reason: '审计未保存' })
 })
+
+it.each(['node', 'python', 'python3', 'bash', 'sh'])(
+  'requires a fresh user decision for %s even after a full worker may write the script',
+  async (program) => {
+    expect((await write(join(auth.cwd, 'report-script'))).behavior).toBe('allow')
+    const command = program + ' report-script'
+    expect((await bash(command)).behavior).toBe('deny')
+    expect(confirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowAlways: false,
+        reason: expect.stringContaining('系统沙箱'),
+      }),
+    )
+    confirmation.mockResolvedValueOnce(true)
+    expect(await bash(command)).toMatchObject({ behavior: 'allow', confirmationGranted: true })
+    expect((await bash(command)).behavior).toBe('deny')
+    auth.scriptSandboxVerified = true
+    expect((await bash(command)).behavior).toBe('allow')
+  },
+)
+
+it('uses desk and protected boundaries before confirmation, while allowing directory listings', async () => {
+  const own = join(root, 'own')
+  const peer = join(root, 'peer')
+  auth.deskFiles = { workspace: auth.cwd, readRoots: [own], deniedRoots: [peer] }
+  auth.protected.push(own, peer)
+  expect((await bash('ls .')).behavior).toBe('allow')
+  expect((await bash('cat ' + join(own, 'report.md'))).behavior).toBe('allow')
+  for (const cmd of [
+    'rm .',
+    'cat ' + join(peer, 'report.md'),
+    'touch ' + join(own, 'draft'),
+    'cat .owner.json',
+  ])
+    expect((await bash(cmd)).behavior).toBe('deny')
+  expect(confirmation).not.toHaveBeenCalled()
+})

@@ -1,3 +1,8 @@
+import {
+  codexCommandProfile,
+  ownerCommandBoundary,
+  verifyCodexCommandSandbox,
+} from './owner-command-sandbox'
 import { deskPathAccess } from '../../owner/owner-desk-files'
 import { randomUUID } from 'node:crypto'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
@@ -188,8 +193,7 @@ export class LocalCodexBackend implements IAgentBackend {
       !global &&
       this.scope.kind === 'all' &&
       !options.forceVisibleBrowser &&
-      (!options.disableBuiltinTools || !!options.ownerExecutionId) &&
-      unattendedReads
+      (!options.disableBuiltinTools || !!options.ownerExecutionId)
     this.nativeToolsAllowed =
       !bot &&
       !global &&
@@ -231,64 +235,45 @@ export class LocalCodexBackend implements IAgentBackend {
     )
     this.server = server
     const desk = options.ownerDeskFiles
-    const commandProfile =
-      brokeredCommand && desk
-        ? {
-            id: 'studio-command-' + randomUUID(),
-            filesystem: {
-              ':minimal': 'read',
-              [desk.workspace]: 'write',
-              ...Object.fromEntries(
-                ['.git', '.agents', '.codex', '.aws'].map((dir) => [
-                  join(desk.workspace, dir),
-                  'read',
-                ]),
-              ),
-              ...Object.fromEntries(desk.readRoots.map((root) => [root, 'read'])),
-              ...Object.fromEntries(desk.deniedRoots.map((root) => [root, 'deny'])),
-            } as Record<string, 'read' | 'write' | 'deny'>,
-          }
-        : undefined
-    if (brokeredCommand) {
-      this.context.runOwnerCommand = async (command) => {
-        if (
-          this.server !== server ||
-          !this.active ||
-          this.cancelled ||
-          !this.toolHost.allowsUnattendedNativeReads()
-        )
-          throw Error('原生命令运行已结束或 Studio 权限已变化')
-        return server.request('command/exec', {
-          command:
-            process.platform === 'win32'
-              ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
-              : ['/bin/bash', '--noprofile', '--norc', '-c', command],
-          cwd: this.cwd,
-          timeoutMs: 50_000,
-          outputBytesCap: 32_768,
-          ...(commandProfile
-            ? { permissionProfile: commandProfile.id }
-            : {
-                sandboxPolicy: {
-                  type: 'workspaceWrite',
-                  writableRoots: [],
-                  networkAccess: false,
-                  excludeTmpdirEnvVar: true,
-                  excludeSlashTmp: true,
-                },
-              }),
-        })
-      }
-    }
-    server.recordNativeTools({
-      allowed: this.nativeToolsAllowed,
-      scopeAll: this.scope.kind === 'all',
-      forceVisibleBrowser: Boolean(options.forceVisibleBrowser),
-      disableBuiltinTools: Boolean(options.disableBuiltinTools),
-      unattendedReads,
-    })
     try {
+      const authority = brokeredCommand ? await ownerCommandBoundary(this.context) : undefined
+      const commandProfile = codexCommandProfile(authority)
+      if (brokeredCommand && commandProfile) {
+        this.context.runOwnerCommand = async (command) => {
+          if (this.server !== server || !this.active || this.cancelled)
+            throw Error('原生命令运行已结束')
+          return server.request('command/exec', {
+            command:
+              process.platform === 'win32'
+                ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
+                : ['/bin/bash', '--noprofile', '--norc', '-c', command],
+            cwd: this.cwd,
+            timeoutMs: 50_000,
+            outputBytesCap: 32_768,
+            permissionProfile: commandProfile.id,
+          })
+        }
+      }
+      server.recordNativeTools({
+        allowed: this.nativeToolsAllowed,
+        scopeAll: this.scope.kind === 'all',
+        forceVisibleBrowser: Boolean(options.forceVisibleBrowser),
+        disableBuiltinTools: Boolean(options.disableBuiltinTools),
+        unattendedReads,
+      })
       await server.start(this.cwd, commandProfile)
+      if (commandProfile && authority) {
+        const protectedPath = desk ? desk.deniedRoots.at(-1) : join(this.cwd, '.owner.json')
+        if (
+          protectedPath &&
+          (await verifyCodexCommandSandbox(server, commandProfile.id, this.cwd, protectedPath))
+        )
+          this.context.ownerVerifiedCommandScope = {
+            protected: authority.protected,
+            writable: authority.writable,
+          }
+        else this.context.ownerCommandNeedsConfirmation = true
+      }
       const account = await server.request('account/read', { refreshToken: false })
       server.recordAccount(account)
       assertNativeChatgptConfiguration(account, {})

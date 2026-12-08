@@ -64,6 +64,10 @@ export async function ownerToolAuthority(
         join(cwd, name),
       ),
     )
+  const writable = memoryOnly
+    ? []
+    : [cwd, ...(await resolveWritableSubdirs(project, a?.writableSubdirs ?? []))]
+  const verified = context.ownerVerifiedCommandScope
   return {
     ownerId,
     level: profile.level,
@@ -72,9 +76,12 @@ export async function ownerToolAuthority(
     affairId: a?.id,
     deskFiles: context.ownerDeskFiles,
     memoryOnly,
-    writable: memoryOnly
-      ? []
-      : [cwd, ...(await resolveWritableSubdirs(project, a?.writableSubdirs ?? []))],
+    commandNeedsConfirmation: context.ownerCommandNeedsConfirmation,
+    scriptSandboxVerified:
+      !!verified &&
+      protectedPaths.every((root) => verified.protected.includes(root)) &&
+      verified.writable.every((root) => writable.includes(root)),
+    writable,
     protected: protectedPaths,
     externalEvidence: !!(
       a?.research?.docs.length ||

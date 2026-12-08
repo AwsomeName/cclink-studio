@@ -1,3 +1,8 @@
+import {
+  claudeSandboxAvailable,
+  commandWritableRoots,
+  ownerCommandBoundary,
+} from './owner-command-sandbox'
 import { deskPathAccess, deskContainsProtected } from '../../owner/owner-desk-files'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { workerMcpTool } from '../tools/owner-tool-policy'
@@ -624,6 +629,26 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       agentBackend: 'claude-code',
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
+    const workerBoundary = options?.ownerExecutionId
+      ? await ownerCommandBoundary(toolExecutionContext)
+      : undefined
+    const sandboxFiles = options?.ownerDeskFiles
+      ? {
+          denyRead: options.ownerDeskFiles.deniedRoots,
+          allowRead: options.ownerDeskFiles.readRoots,
+          denyWrite: [...options.ownerDeskFiles.deniedRoots, ...options.ownerDeskFiles.readRoots],
+        }
+      : workerBoundary && (await claudeSandboxAvailable())
+        ? {
+            denyRead: workerBoundary.protected,
+            denyWrite: workerBoundary.protected,
+            allowWrite: commandWritableRoots(workerBoundary),
+          }
+        : undefined
+    if (options?.ownerExecutionId && !sandboxFiles)
+      toolExecutionContext.ownerCommandNeedsConfirmation = true
+    // SDK settings request enforcement. The SDK does not attest its Bash process to
+    // the broker, so interpreter calls keep their one-shot prompt on this backend.
     const noTools = options?.disableBuiltinTools === true && options.allowedTools?.length === 0
     const mcpServers: Record<string, McpServerConfig> = Object.create(null)
     if (!noTools) {
@@ -662,17 +687,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       additionalDirectories: workspacePath
         ? [workspacePath, ...(options?.ownerDeskFiles?.readRoots ?? [])]
         : [],
-      ...(options?.ownerDeskFiles && {
+      ...(sandboxFiles && {
         sandbox: {
           enabled: true,
           failIfUnavailable: true,
           allowUnsandboxedCommands: false,
           autoAllowBashIfSandboxed: false,
-          filesystem: {
-            denyRead: options.ownerDeskFiles.deniedRoots,
-            allowRead: options.ownerDeskFiles.readRoots,
-            denyWrite: [...options.ownerDeskFiles.deniedRoots, ...options.ownerDeskFiles.readRoots],
-          },
+          filesystem: sandboxFiles,
         },
       }),
       env: {

@@ -17,6 +17,8 @@ export interface OwnerToolAuthority {
   protected: string[]
   deskFiles?: OwnerDeskFiles
   memoryOnly?: boolean
+  commandNeedsConfirmation?: boolean
+  scriptSandboxVerified?: boolean
   externalEvidence: boolean
 }
 
@@ -49,63 +51,52 @@ async function commandPlan(
   // operators, expansion and directory changes can change how later operands are resolved.
   if (params.dangerouslyDisableSandbox || params.run_in_background)
     return { deny: 'Bot 命令不能申请取消沙箱或脱离当前运行' }
-  if (process.platform === 'win32') return { confirm: externalReason, mayReadExternal: true }
   const command = params.command
   if (typeof command !== 'string' || !command.trim())
     return { confirm: externalReason, mayReadExternal: true }
   // Accept whole quoted literal operands (project names often contain spaces). Any other
   // shell syntax stays on the human path; never normalize away a traversal through a link.
   const literals = command.trim().match(/'[^']*'|"[^"]*"|[^ '"\t\r\n]+/gu) ?? []
-  if (literals.join(' ') !== command.trim())
-    return { confirm: externalReason, mayReadExternal: true }
   const words = literals.map((word) => (/^['"]/.test(word) ? word.slice(1, -1) : word))
-  if (words.some((word) => !/^[\p{L}\p{N} ._/@+-]+$/u.test(word)))
-    return { confirm: externalReason, mayReadExternal: true }
-  const program = words.shift()!
+  const program = words.shift() ?? ''
+  const interpreter = ['python', 'python3', 'node', 'bash', 'sh'].includes(program)
+  const readProgram = ['pwd', 'ls', 'cat', 'head', 'tail', 'wc'].includes(program)
+  const literalPath =
+    process.platform === 'win32' ? /^[\p{L}\p{N} ._/@+:\\-]+$/u : /^[\p{L}\p{N} ._/@+-]+$/u
+  const simple =
+    literals.join(' ') === command.trim() &&
+    !/[\r\n]/u.test(command) &&
+    words.every(
+      (word) =>
+        literalPath.test(word) &&
+        (!word.startsWith('-') || (!interpreter && /^-(?:[rfpahl]+|[0-9]+)$/.test(word))),
+    )
+  const cwd = typeof params.cwd === 'string' ? resolve(auth.cwd, params.cwd) : auth.cwd
+  const paths = words.filter((word) => !word.startsWith('-') && literalPath.test(word))
+  const reading = simple && readProgram
+  const listing = reading && (program === 'ls' || program === 'pwd')
+  let outside = words.some((word) => word.split('/').includes('..'))
+  // Inspect every target before asking. An ordinary out-of-scope operand in a batch
+  // cannot turn a later protected target into a one-shot grant.
+  for (const [index, operand] of [cwd, ...paths.map((word) => resolve(cwd, word))].entries()) {
+    const path = await resolveProjectedSymlinkTarget(operand)
+    const access = auth.deskFiles && deskPathAccess(auth.deskFiles, path)
+    if (access === 'deny' || (access === 'read' && !reading)) return { deny: protectedReason }
+    if (access === 'read') continue
+    if (touchesProtected(auth, path, index > 0 && !listing)) return { deny: protectedReason }
+    if (!containsPath(auth.cwd, path) || !auth.writable.some((root) => containsPath(root, path)))
+      outside = true
+  }
   if (
-    ![
-      'pwd',
-      'ls',
-      'cat',
-      'head',
-      'tail',
-      'wc',
-      'mkdir',
-      'touch',
-      'rm',
-      'rmdir',
-      'python',
-      'python3',
-      'node',
-      'bash',
-      'sh',
-    ].includes(program) ||
-    (['python', 'python3', 'node', 'bash', 'sh'].includes(program) &&
-      words.some((word) => word.startsWith('-'))) ||
-    words.some((word) => word.split('/').includes('..')) ||
-    /[\r\n]/u.test(command) ||
-    words.some((word) => word.startsWith('-') && !/^-(?:[rfpahl]+|[0-9]+)$/.test(word))
+    process.platform === 'win32' ||
+    outside ||
+    !simple ||
+    (!paths.length && !listing) ||
+    (!readProgram && !interpreter && !['mkdir', 'touch', 'rm', 'rmdir'].includes(program))
   )
     return { confirm: externalReason, mayReadExternal: true }
-  const cwd = typeof params.cwd === 'string' ? resolve(auth.cwd, params.cwd) : auth.cwd
-  if (!containsPath(auth.cwd, await resolveProjectedSymlinkTarget(cwd)))
-    return { confirm: '命令工作目录超出工作区：' + cwd, mayReadExternal: true }
-  const paths = words.filter((word) => !word.startsWith('-'))
-  // Without an operand the shell/interpreter could consume input from elsewhere.
-  if (!paths.length && !['pwd', 'ls'].includes(program))
-    return { confirm: externalReason, mayReadExternal: true }
-  for (const word of paths) {
-    const path = await resolveProjectedSymlinkTarget(resolve(cwd, word))
-    if (!containsPath(auth.cwd, path) || !auth.writable.some((root) => containsPath(root, path)))
-      return { confirm: '命令路径超出工作区或约定：' + path, mayReadExternal: true }
-    if (
-      auth.deskFiles &&
-      deskPathAccess(auth.deskFiles, path) === 'read' &&
-      ['ls', 'cat', 'head', 'tail', 'wc'].includes(program)
-    )
-      continue
-    if (touchesProtected(auth, path)) return { deny: protectedReason }
-  }
+  if (auth.commandNeedsConfirmation || (interpreter && !auth.scriptSandboxVerified))
+    return { confirm: '未验证本轮系统沙箱，运行命令需要逐次确认', mayReadExternal: true }
   return {
     summary: [program, ...paths.map((p) => basename(p))].join(' ').slice(0, 120),
     mayReadExternal: !['rm', 'rmdir', 'mkdir', 'touch', 'pwd'].includes(program),
@@ -114,12 +105,12 @@ async function commandPlan(
 
 // Compare conservatively on case-insensitive volumes too. Moving an ancestor changes the
 // protected entry just as surely as writing the entry itself.
-function touchesProtected(auth: OwnerToolAuthority, path: string) {
+function touchesProtected(auth: OwnerToolAuthority, path: string, includeAncestors = true) {
   const normalized = (value: string) => value.normalize('NFC').toLowerCase()
   return auth.protected.some(
     (entry) =>
       containsPath(normalized(entry), normalized(path)) ||
-      containsPath(normalized(path), normalized(entry)),
+      (includeAncestors && containsPath(normalized(path), normalized(entry))),
   )
 }
 

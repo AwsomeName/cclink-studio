@@ -36,7 +36,10 @@ export interface ToolDefinition {
 export interface ToolExecutionContext {
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
   ownerExecutionId?: string
-  /** Present only in a local Codex Bot tool session. Never supplied over renderer IPC. */
+  /** Main-process command evidence for this run only. Never accepted from IPC or tool inputs. */
+  ownerCommandNeedsConfirmation?: boolean
+  ownerVerifiedCommandScope?: { protected: readonly string[]; writable: readonly string[] }
+  /** Present only in a local Codex Bot tool session. */
   runOwnerCommand?: (command: string) => Promise<unknown>
   conversationId?: string
   workspaceKey?: string | null

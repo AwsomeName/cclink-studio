@@ -111,7 +111,7 @@ try {
   const cards = await page.evaluate(() => window.__ownerWriteCards)
   assert.deepEqual(
     cards.map((c) => c.toolName),
-    ['editor_write', 'owner_command'],
+    ['owner_command', 'editor_write', 'owner_command'],
   )
   assert.ok(
     cards.every((c) => c.allowAlways === false && c.conversationId === 'owner-' + a.id + '-a'),
@@ -149,6 +149,7 @@ try {
   await board.getByLabel('权限级别').selectOption('delegate')
   await board.getByText(/代批尚未开放/).waitFor()
   await contact.click()
+  await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
   await send('DESK_ASK')
   assert.equal(await readFile(join(project, '主聊天.md'), 'utf8'), 'desk write verified')
   const deskCards = await page.evaluate(() =>
@@ -156,9 +157,9 @@ try {
   )
   assert.deepEqual(
     deskCards.map((c) => c.toolName),
-    ['owner_command', 'editor_write', 'owner_command'],
+    ['owner_command', 'editor_write'],
   )
-  console.log('✓ 主聊天的项目写入、命令越界确认、看板调级和代批降级均生效')
+  console.log('✓ 主聊天的项目写入、越界硬拒、strict 命令逐次确认和看板调级均生效')
 } catch (e) {
   if (s.page) console.error((await s.page.locator('body').innerText()).slice(-2500))
   throw e
