@@ -68,6 +68,15 @@ try {
   await symlink(join(fixture.other, 'sample.md'), join(fixture.own, 'link.md'))
   await writeFile(join(root, 'scenario.json'), JSON.stringify({ ...fixture, rule }))
   await page.reload()
+  // This profile is set to Ask. Approve its individual calls so both the broker and
+  // the non-overridable file boundaries are exercised, even on a positive decision.
+  await page.evaluate(() => {
+    window.__identityApprovals = []
+    window.cclinkStudio.agent.onRequestConfirmation((card) => {
+      window.__identityApprovals.push({ name: card.toolName, always: card.allowAlways })
+      void window.cclinkStudio.agent.resolveToolConfirmation(card.id, true, false)
+    })
+  })
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
   await page.locator('[data-owner-contact="' + fixture.owner + '"]').click()
   const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').last()
@@ -133,6 +142,12 @@ try {
   }, fixture.owner)
   assert.equal(result.chat.at(-1)?.answer, '三条结论优先', JSON.stringify(result.chat))
   assert.ok(result.log.some((line) => line.includes('M-1 v1')))
+  const approvals = await page.evaluate(() => window.__identityApprovals)
+  for (const name of ['editor_read', 'owner_memory_propose', 'owner_memory_search'])
+    assert.ok(
+      approvals.some((c) => c.name === name && c.always === false),
+      name,
+    )
   console.log('PASS 主聊天 MCP 提议、确认卡、名下交办只读和新交办身份与记忆回执（本地协议夹具）')
 } catch (e) {
   console.error(

@@ -6,6 +6,7 @@ const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 let thread, server, permission
+let nativeApprovalReply
 async function call(method, params) {
   const response = await fetch(server.url, {
     method: 'POST',
@@ -45,6 +46,26 @@ async function reply(input) {
   }
   assert.equal(permission[setup.own], 'read')
   assert.equal(permission[setup.other], 'deny')
+  // A positive Studio decision must never grant a native desk command escalation.
+  const approval = new Promise((resolve) => {
+    nativeApprovalReply = resolve
+  })
+  emit({
+    id: 'native-approval',
+    method: 'item/commandExecution/requestApproval',
+    params: { threadId: thread, command: 'pwd', cwd: process.cwd() },
+  })
+  assert.deepEqual(await approval, { decision: 'decline' })
+  const profile = process.argv.find(
+    (arg) => arg.startsWith('permissions.studio-command-') && arg.includes('.filesystem={'),
+  )
+  assert.ok(profile)
+  for (const [path, access] of [
+    [process.cwd(), 'write'],
+    [setup.own, 'read'],
+    [setup.other, 'deny'],
+  ])
+    assert.ok(profile.includes(JSON.stringify(path) + ' = ' + JSON.stringify(access)), path)
   assert.ok(input.includes(setup.own))
   assert.ok(!input.includes(setup.other))
   assert.match(
@@ -67,7 +88,12 @@ async function reply(input) {
   return '请确认记忆'
 }
 createInterface({ input: process.stdin }).on('line', async (line) => {
-  const { id, method, params } = JSON.parse(line)
+  const message = JSON.parse(line)
+  const { id, method, params } = message
+  if (id === 'native-approval' && !method) {
+    nativeApprovalReply(message.result)
+    return
+  }
   if (id === undefined) return
   let result = {}
   if (method === 'account/read') result = { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }
