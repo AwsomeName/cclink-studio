@@ -122,7 +122,7 @@ try {
   await header.getByLabel('Bot 主聊天菜单').click()
   await header.getByRole('button', { name: '看板' }).click()
   const board = page.locator('[data-owner-board]')
-  await board.getByRole('button', { name: '改名字和头像' }).click()
+  await board.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('改名后的 Bot')
   // Record even a brief removal of the already verified Bot row during the profile refresh.
   await list.evaluate((el, id) => {

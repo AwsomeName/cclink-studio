@@ -1,9 +1,12 @@
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
+  MAX_DESCRIPTION_BYTES,
+  type OwnerDescriptionSaveResult,
+  type OwnerDescriptionSnapshot,
   ownerProfile,
   ownerProfileInput,
   ownerCreateInput,
@@ -14,6 +17,7 @@ import {
 } from '../../shared/owner/profile'
 
 import type { HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
+import { agentRoleRefsEqual, type AgentRoleRef } from '../../shared/agent-role'
 import type { AffairHomes } from './affair-homes'
 
 const legacyFile = z.object({
@@ -25,7 +29,37 @@ type ProfilesFile = z.infer<typeof fileSchema>
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT'
 export const PERSONAL_OWNER_FOLDER = 'Owner'
 export const DESCRIPTION_FILE = '描述.md'
-const MAX_DESCRIPTION_BYTES = 64 * 1024
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+async function readDescription(path: string): Promise<OwnerDescriptionSnapshot> {
+  const handle = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  ).catch((e) => {
+    throw Error(missing(e) ? '描述文件不存在：' + path : String(e))
+  })
+  try {
+    const st = await handle.stat()
+    if (!st.isFile()) throw Error('描述文件不是普通文件')
+    if (st.size > MAX_DESCRIPTION_BYTES) throw Error('描述文件过大（上限 64 KB）')
+    // Bound the read even if an external editor is appending to the open file.
+    const bytes = Buffer.alloc(MAX_DESCRIPTION_BYTES + 1)
+    let size = 0
+    while (size < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, size, bytes.length - size)
+      if (!bytesRead) break
+      size += bytesRead
+    }
+    if (size > MAX_DESCRIPTION_BYTES) throw Error('描述文件过大（上限 64 KB）')
+    const data = bytes.subarray(0, size)
+    return {
+      content: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data),
+      hash: digest(data),
+    }
+  } finally {
+    await handle.close()
+  }
+}
 
 export function descriptionTemplate(p: Pick<OwnerProfile, 'name' | 'duty'>): string {
   return [
@@ -50,7 +84,7 @@ export function descriptionTemplate(p: Pick<OwnerProfile, 'name' | 'duty'>): str
 /**
  * Owner profiles (ADR 0038), the single writer of `userData/owners/profiles.json`. Each Owner also
  * gets a readable folder `我的空间/Owner/<名字>/` holding 描述.md, which belongs to the user:
- * it is written once from the template and never overwritten here. Permissions live only in the
+ * only explicit user saves may replace it after checking the disk revision. Permissions live only in the
  * profile file, never in the readable files.
  */
 export class OwnerProfileService {
@@ -61,6 +95,7 @@ export class OwnerProfileService {
     private readonly homes: AffairHomes,
     private readonly migrate: (ids: string[]) => Promise<Map<string, WorkspaceHome>>,
     private readonly activeWorkspace: () => { workspacePath: string | null; generation: number },
+    private readonly isSelectableRole: (ref: AgentRoleRef) => boolean,
     private readonly now: () => number = Date.now,
   ) {}
   private serial<T>(fn: () => Promise<T>) {
@@ -184,15 +219,20 @@ export class OwnerProfileService {
       return profile
     })
   }
+  private checkRole(ref: OwnerProfile['roleRef']) {
+    if (ref && !this.isSelectableRole(ref)) throw Error('所选角色版本不可用，请重新选择类型')
+  }
   /** Changes profile fields only; 描述.md stays as the user wrote it. */
   update(id: string, input: OwnerProfileInput): Promise<OwnerProfile> {
     return this.serial(async () => {
       const data = await this.load()
       const current = data.items.find((p) => p.id === id)
       if (!current) throw Error('Bot 不存在')
+      const fields = ownerProfileInput.parse(input)
+      if (!agentRoleRefsEqual(fields.roleRef, current.roleRef)) this.checkRole(fields.roleRef)
       const next = ownerProfile.parse({
         ...current,
-        ...ownerProfileInput.parse(input),
+        ...fields,
         updatedAt: this.now(),
       })
       await this.store({ version: 1, items: data.items.map((p) => (p.id === id ? next : p)) })
@@ -242,18 +282,54 @@ export class OwnerProfileService {
     if (!p) throw Error('Bot 不存在')
     return join(await this.root(), p.folder)
   }
+  private async descriptionPath(id: string): Promise<string> {
+    const p = (await this.load()).items.find((item) => item.id === id)
+    if (!p) throw Error('Bot 不存在')
+    const root = await this.root()
+    const folder = join(root, p.folder)
+    if (
+      basename(p.folder) !== p.folder ||
+      p.folder === '.' ||
+      p.folder === '..' ||
+      !(await lstat(root)).isDirectory() ||
+      !(await lstat(folder)).isDirectory()
+    )
+      throw Error('Bot 资料目录不是普通目录')
+    return join(folder, DESCRIPTION_FILE)
+  }
+  descriptionSnapshot(id: string): Promise<OwnerDescriptionSnapshot> {
+    return this.serial(async () => readDescription(await this.descriptionPath(id)))
+  }
   async description(id: string): Promise<string> {
-    const path = join(await this.location(id), DESCRIPTION_FILE)
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch((e) => {
-      throw Error(missing(e) ? '描述文件不存在：' + path : String(e))
+    return (await this.descriptionSnapshot(id)).content
+  }
+  saveDescription(
+    id: string,
+    content: string,
+    expectedHash: string,
+  ): Promise<OwnerDescriptionSaveResult> {
+    return this.serial(async () => {
+      if (Buffer.byteLength(content) > MAX_DESCRIPTION_BYTES)
+        throw Error('描述文件过大（上限 64 KB）')
+      const path = await this.descriptionPath(id)
+      const tmp = join(dirname(path), '.description-' + randomUUID() + '.tmp')
+      const bytes = Buffer.from(content)
+      const stage = await open(tmp, 'wx', 0o600)
+      try {
+        try {
+          await stage.writeFile(bytes)
+        } finally {
+          await stage.close()
+        }
+        const current = await readDescription(path)
+        if (current.hash !== expectedHash) return { status: 'conflict', current }
+        await rename(tmp, path)
+        return { status: 'saved', hash: digest(bytes) }
+      } finally {
+        await unlink(tmp).catch((e) => {
+          if (!missing(e)) throw e
+        })
+      }
     })
-    try {
-      const st = await handle.stat()
-      if (!st.isFile()) throw Error('描述文件不是普通文件')
-      if (st.size > MAX_DESCRIPTION_BYTES) throw Error('描述文件过大（上限 64 KB）')
-      return await handle.readFile('utf8')
-    } finally {
-      await handle.close()
-    }
   }
 }

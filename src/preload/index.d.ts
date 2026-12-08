@@ -176,6 +176,14 @@ export interface CCLinkStudioAPI {
     ) => Promise<import('../shared/owner/profile').OwnerProfile>
     reveal: (id: string) => Promise<void>
     description: (id: string) => Promise<string>
+    descriptionSnapshot: (
+      id: string,
+    ) => Promise<import('../shared/owner/profile').OwnerDescriptionSnapshot>
+    saveDescription: (
+      id: string,
+      content: string,
+      expectedHash: string,
+    ) => Promise<import('../shared/owner/profile').OwnerDescriptionSaveResult>
   }
   ownerRuntime: {
     snapshot: () => Promise<import('../shared/owner/research-work-core').OwnerWorkSnapshot>

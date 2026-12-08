@@ -26,9 +26,7 @@ import './owner.css'
 async function createAndOpen(home: WorkspaceHome, setError: (e: string) => void): Promise<void> {
   try {
     const profile = await createBotNow(home)
-    useToastStore
-      .getState()
-      .show('已新建「' + profile.name + '」，在它的看板里可以改名字和头像', 'info')
+    useToastStore.getState().show('已新建「' + profile.name + '」，可以在看板里编辑资料', 'info')
     await openOwnerDesk(profile.id)
   } catch (e) {
     setError(e instanceof Error ? e.message : String(e))

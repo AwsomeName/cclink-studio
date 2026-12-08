@@ -2175,8 +2175,10 @@
   flex-direction: column;
   min-height: 0;
   flex: 1;
+  overflow-y: auto;
 }
 .own-people-top {
+  min-height: 120px;
   flex: 1;
   overflow: auto;
   padding: 14px 24px;
@@ -2243,8 +2245,6 @@
 }
 .own-people-bottom {
   flex: none;
-  height: 220px;
-  border-top: 1px solid var(--border-color, #3c3c3c);
   display: flex;
   flex-direction: column;
 }
@@ -2279,7 +2279,17 @@
   align-items: center;
   margin-bottom: 6px;
 }
-.own-people-desc {
+.own-description-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.own-description-editor .own-people-desc-bar {
+  flex-wrap: wrap;
+}
+.owner-dialog textarea.own-people-desc {
+  flex: 1 0 60px;
+  resize: none;
   white-space: pre-wrap;
   font:
     12px/1.6 ui-monospace,

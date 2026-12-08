@@ -580,6 +580,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerProfileIpc.setStatus, id, status),
     reveal: (id: string) => invokeIpcContract(ownerProfileIpc.reveal, id),
     description: (id: string) => invokeIpcContract(ownerProfileIpc.description, id),
+    descriptionSnapshot: (id: string) => invokeIpcContract(ownerProfileIpc.descriptionSnapshot, id),
+    saveDescription: (id: string, content: string, expectedHash: string) =>
+      invokeIpcContract(ownerProfileIpc.saveDescription, id, content, expectedHash),
   },
   ownerRuntime: {
     snapshot: () => invokeIpcContract(ownerRuntimeIpc.snapshot),

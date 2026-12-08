@@ -35,6 +35,14 @@ export function registerOwnerProfiles(
   registerTrustedIpcContract(ownerProfileIpc.description, guard, (_e, id) =>
     service.description(id),
   )
+  registerTrustedIpcContract(ownerProfileIpc.descriptionSnapshot, guard, (_e, id) =>
+    service.descriptionSnapshot(id),
+  )
+  registerTrustedIpcContract(
+    ownerProfileIpc.saveDescription,
+    guard,
+    (_e, id, content, expectedHash) => service.saveDescription(id, content, expectedHash),
+  )
   registerTrustedIpcContract(ownerProfileIpc.reveal, guard, async (_e, id) => {
     const error = await shell.openPath(await service.location(id))
     if (error) throw Error(error)

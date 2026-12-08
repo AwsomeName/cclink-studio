@@ -628,6 +628,12 @@ export async function bootstrapMainProcessServices(
     homes,
     (ids) => ownerAffairs.migrateOwnerHomes(ids),
     () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
+    (ref) =>
+      runtime.agentRoleRegistry
+        ?.list()
+        .some(
+          (role) => !role.archived && role.roleId === ref.roleId && role.version === ref.version,
+        ) ?? false,
   )
   const ownerMemory = new OwnerMemoryService(
     join(app.getPath('userData'), 'owners'),

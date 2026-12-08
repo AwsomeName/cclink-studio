@@ -16,6 +16,15 @@ const roleRef = z
     version: z.number().int().positive().max(1_000_000),
   })
   .strict()
+export const MAX_DESCRIPTION_BYTES = 64 * 1024
+export interface OwnerDescriptionSnapshot {
+  content: string
+  hash: string
+}
+export type OwnerDescriptionSaveResult =
+  | { status: 'saved'; hash: string }
+  | { status: 'conflict'; current: OwnerDescriptionSnapshot }
+
 export const OWNER_LEVELS = ['full', 'delegate', 'edits', 'ask'] as const
 export const ownerLevel = z.enum(OWNER_LEVELS)
 export type OwnerLevel = z.infer<typeof ownerLevel>

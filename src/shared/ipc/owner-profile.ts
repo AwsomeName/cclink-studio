@@ -1,6 +1,9 @@
 import type { HomeLocation } from '../owner/affair'
 import { z } from 'zod'
 import {
+  MAX_DESCRIPTION_BYTES,
+  type OwnerDescriptionSnapshot,
+  type OwnerDescriptionSaveResult,
   ownerProfileInput,
   ownerCreateInput,
   type OwnerCreateInput,
@@ -36,5 +39,31 @@ export const ownerProfileIpc = {
   /** Reads 描述.md as the user may have edited it. */
   description: defineIpcInvoke<[string], string>('owner-profile:description', (args) =>
     z.tuple([id]).parse(args),
+  ),
+  descriptionSnapshot: defineIpcInvoke<[string], OwnerDescriptionSnapshot>(
+    'owner-profile:description-snapshot',
+    (args) => z.tuple([id]).parse(args),
+  ),
+  saveDescription: defineIpcInvoke<[string, string, string], OwnerDescriptionSaveResult>(
+    'owner-profile:save-description',
+    (args) =>
+      z
+        .tuple([
+          id,
+          z
+            .string()
+            .max(MAX_DESCRIPTION_BYTES)
+            .refine(
+              (s) =>
+                s.length <= MAX_DESCRIPTION_BYTES &&
+                new TextEncoder().encode(s).length <= MAX_DESCRIPTION_BYTES,
+              '描述文件过大（上限 64 KB）',
+            ),
+          z
+            .string()
+            .length(64)
+            .regex(/^[0-9a-f]{64}$/),
+        ])
+        .parse(args),
   ),
 }

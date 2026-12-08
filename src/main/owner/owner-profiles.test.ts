@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile, rename, symlink, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -6,6 +6,8 @@ import { afterEach, expect, it } from 'vitest'
 import type { AffairRecord, WorkspaceHome } from '../../shared/owner/affair'
 import type { OwnerCreateInput } from '../../shared/owner/profile'
 import { AffairDirectoryService } from './affair-directory'
+import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
+import { MAX_DESCRIPTION_BYTES } from '../../shared/owner/profile'
 import { OwnerProfileService } from './owner-profiles'
 
 const dirs: string[] = []
@@ -22,6 +24,7 @@ async function setup() {
     { normalize: async (h) => h, locate: async () => ({ status: 'here', path: dir }) },
     (ids) => affairs.migrateOwnerHomes(ids),
     () => ({ workspacePath: dir, generation: 0 }),
+    (ref) => ref.roleId === 'research' && ref.version === 2,
   )
   return { dir, profiles }
 }
@@ -52,6 +55,84 @@ it('creates Owners with their own readable folder and never overwrites the user�
     ['研究员', 'ask'],
     ['研究员', 'full'],
   ])
+})
+
+it('serializes saves and requires a fresh disk hash even for a conflict overwrite', async () => {
+  const { dir, profiles } = await setup()
+  const p = await profiles.create(input)
+  const path = join(dir, 'Owner', p.folder, '描述.md')
+  const original = await profiles.descriptionSnapshot(p.id)
+  const inode = (await stat(path)).ino
+  const [first, second] = await Promise.all([
+    profiles.saveDescription(p.id, 'first', original.hash),
+    profiles.saveDescription(p.id, 'second', original.hash),
+  ])
+  expect(first.status).toBe('saved')
+  expect((await stat(path)).ino).not.toBe(inode)
+  expect(second).toMatchObject({ status: 'conflict', current: { content: 'first' } })
+  const seen = await profiles.descriptionSnapshot(p.id)
+  await writeFile(path, 'external')
+  const conflict = await profiles.saveDescription(p.id, 'second', seen.hash)
+  expect(conflict).toMatchObject({ status: 'conflict', current: { content: 'external' } })
+  if (conflict.status !== 'conflict') throw Error('Expected external change')
+  await writeFile(path, 'external again')
+  const retry = await profiles.saveDescription(p.id, 'second', conflict.current.hash)
+  expect(retry).toMatchObject({ status: 'conflict', current: { content: 'external again' } })
+  expect(await readFile(path, 'utf8')).toBe('external again')
+  if (retry.status !== 'conflict') throw Error('Expected second external change')
+  expect((await profiles.saveDescription(p.id, '', retry.current.hash)).status).toBe('saved')
+  expect(await readFile(path, 'utf8')).toBe('')
+})
+
+it('enforces the UTF-8 byte ceiling in the service and IPC, including the exact boundary', async () => {
+  const { profiles } = await setup()
+  const p = await profiles.create(input)
+  const original = await profiles.descriptionSnapshot(p.id)
+  const limit = '研'.repeat(Math.floor(MAX_DESCRIPTION_BYTES / 3)) + 'a'
+  const args = [p.id, limit, original.hash]
+  expect(ownerProfileIpc.saveDescription.parseArgs(args)).toEqual(args)
+  expect(() =>
+    ownerProfileIpc.saveDescription.parseArgs([p.id, limit + 'a', original.hash]),
+  ).toThrow()
+  expect(() => ownerProfileIpc.saveDescription.parseArgs([p.id, '', null])).toThrow()
+  expect(() =>
+    ownerProfileIpc.saveDescription.parseArgs(['../elsewhere', '', original.hash]),
+  ).toThrow()
+  await expect(profiles.saveDescription(p.id, limit + 'a', original.hash)).rejects.toThrow('64 KB')
+  expect((await profiles.saveDescription(p.id, limit, original.hash)).status).toBe('saved')
+  expect(await profiles.description(p.id)).toBe(limit)
+})
+
+it('rejects symlinked descriptions and owner folders before replacing a file', async () => {
+  const { dir, profiles } = await setup()
+  const p = await profiles.create(input)
+  const folder = join(dir, 'Owner', p.folder)
+  const file = join(folder, '描述.md')
+  const snapshot = await profiles.descriptionSnapshot(p.id)
+  const moved = join(dir, 'external')
+  await rename(folder, moved)
+  await symlink(moved, folder)
+  await expect(profiles.saveDescription(p.id, 'local', snapshot.hash)).rejects.toThrow()
+  await rm(folder)
+  await rename(moved, folder)
+  await rename(file, moved)
+  await symlink(moved, file)
+  await expect(profiles.saveDescription(p.id, 'local', snapshot.hash)).rejects.toThrow()
+  expect(await readFile(moved, 'utf8')).toBe(snapshot.content)
+})
+
+it('updates only the role reference and rejects an unavailable version', async () => {
+  const { profiles } = await setup()
+  const p = await profiles.create(input)
+  const description = await profiles.description(p.id)
+  const roleRef = { roleId: 'research', version: 2 }
+  const updated = await profiles.update(p.id, { ...input, roleRef })
+  expect(updated).toEqual({ ...p, updatedAt: updated.updatedAt, roleRef })
+  await expect(
+    profiles.update(p.id, { ...input, roleRef: { ...roleRef, version: 3 } }),
+  ).rejects.toThrow('角色版本不可用')
+  expect(await profiles.get(p.id)).toEqual(updated)
+  expect(await profiles.description(p.id)).toBe(description)
 })
 
 it('keeps an unreadable profiles file instead of replacing it', async () => {

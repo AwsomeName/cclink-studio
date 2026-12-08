@@ -69,7 +69,7 @@ try {
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
   assert(!(await page.getByText('第二刀启用').count()), '还没生效的权限级别仍然显示')
-  await board.getByRole('button', { name: '改名字和头像' }).click()
+  await board.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('研究员')
   await page.getByLabel('头像文字').fill('研')
   const swatch = await page

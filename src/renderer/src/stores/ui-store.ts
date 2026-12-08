@@ -58,6 +58,7 @@ export interface WorkspaceLayoutSnapshot {
   /** null follows the panel default (collapsed on the diary overview). */
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
+  ownerBoardBottomHeight: number
   /** Agent 面板宽度 (px) */
   agentPanelWidth: number
   agentContentMode: AgentContentMode
@@ -93,6 +94,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   resetAgentLayout: () => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
+  setOwnerBoardBottomHeight: (height: number) => void
   setSidebarWidth: (width: number) => void
   setAgentPanelWidth: (width: number) => void
   setAgentListWidth: (width: number) => void
@@ -135,6 +137,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarWidth: 250,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
+  ownerBoardBottomHeight: 220,
   agentPanelWidth: 350,
   agentContentMode: 'chat',
   agentListWidth: DEFAULT_AGENT_LIST_WIDTH,
@@ -230,10 +233,12 @@ function normalizeWidth(value: unknown, min: number, max: number, fallback: numb
 
 export const MIN_LEFT_SESSIONS_HEIGHT = 120
 
-function normalizeSessionsHeight(value: unknown): number {
+export const MIN_OWNER_BOARD_BOTTOM_HEIGHT = 120
+
+function normalizePaneHeight(value: unknown, min: number, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(MIN_LEFT_SESSIONS_HEIGHT, Math.round(value))
-    : UI_DEFAULTS.leftSessionsHeight
+    ? Math.max(min, Math.round(value))
+    : fallback
 }
 
 /** 缺失快照和非法字段都从默认值恢复，绝不继承上一工作空间的布局。 */
@@ -257,7 +262,16 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
     agentPanelVisible: agentVisibleFromMode(mode),
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
-    leftSessionsHeight: normalizeSessionsHeight(parsed.leftSessionsHeight),
+    leftSessionsHeight: normalizePaneHeight(
+      parsed.leftSessionsHeight,
+      MIN_LEFT_SESSIONS_HEIGHT,
+      UI_DEFAULTS.leftSessionsHeight,
+    ),
+    ownerBoardBottomHeight: normalizePaneHeight(
+      parsed.ownerBoardBottomHeight,
+      MIN_OWNER_BOARD_BOTTOM_HEIGHT,
+      UI_DEFAULTS.ownerBoardBottomHeight,
+    ),
     sidebarWidth: normalizeWidth(
       parsed.sidebarWidth,
       MIN_SIDEBAR_WIDTH,
@@ -508,7 +522,22 @@ export const useUIStore = create<UIState>((set) => ({
       agentDrawerOpen: false,
     }),
   setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
-  setLeftSessionsHeight: (height) => set({ leftSessionsHeight: normalizeSessionsHeight(height) }),
+  setLeftSessionsHeight: (height) =>
+    set({
+      leftSessionsHeight: normalizePaneHeight(
+        height,
+        MIN_LEFT_SESSIONS_HEIGHT,
+        UI_DEFAULTS.leftSessionsHeight,
+      ),
+    }),
+  setOwnerBoardBottomHeight: (height) =>
+    set({
+      ownerBoardBottomHeight: normalizePaneHeight(
+        height,
+        MIN_OWNER_BOARD_BOTTOM_HEIGHT,
+        UI_DEFAULTS.ownerBoardBottomHeight,
+      ),
+    }),
   setSidebarWidth: (width) =>
     set({
       sidebarWidth: normalizeWidth(

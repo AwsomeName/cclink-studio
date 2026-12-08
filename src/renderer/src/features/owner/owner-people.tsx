@@ -1,3 +1,6 @@
+import { OwnerRoleSelect } from './owner-role-select'
+import { OwnerBoardBottom } from './owner-board-bottom'
+import { OwnerDescriptionEditor } from './owner-description-editor'
 import { AffairBoardSelection } from './affair-board-selection'
 import { useAffairSelection } from './use-affair-selection'
 import { sameHome } from '@shared/owner/affair'
@@ -200,6 +203,7 @@ function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
   const [name, setName] = useState(p.name)
   const [glyph, setGlyph] = useState(p.avatar.glyph)
   const [color, setColor] = useState(p.avatar.color)
+  const [roleRef, setRoleRef] = useState(p.roleRef)
   const [duty, setDuty] = useState(p.duty)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -212,7 +216,7 @@ function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
       await update(p.id, {
         name: name.trim(),
         avatar: { glyph: shownGlyph, color },
-        roleRef: p.roleRef,
+        roleRef,
         duty: duty.trim(),
         level: p.level,
       })
@@ -228,7 +232,7 @@ function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
     }
   }
   return (
-    <section className="own-people-form own-profile-edit" aria-label="改名字和头像">
+    <section className="own-people-form own-profile-edit" aria-label="编辑资料">
       <label>
         名字
         <input
@@ -264,6 +268,7 @@ function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
           />
         ))}
       </div>
+      <OwnerRoleSelect value={roleRef} onChange={setRoleRef} />
       <label>
         一句话职责
         <input
@@ -327,17 +332,9 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   useEffect(() => {
     void useOwnerMemory.getState().load(ownerId)
   }, [ownerId])
-  const [description, setDescription] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
-  useEffect(() => {
-    if (tab !== 'description' || !p) return
-    void window.cclinkStudio.ownerProfiles
-      .description(p.id)
-      .then(setDescription)
-      .catch((e) => setDescription('读取失败：' + String(e)))
-  }, [tab, p])
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
   const waiting = byUpdate.filter((a) => blockedOnYou(a, active.has(a.id)))
   const open = byUpdate.filter(
@@ -430,7 +427,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
               aria-expanded={editing}
               onClick={() => setEditing(!editing)}
             >
-              改名字和头像
+              编辑资料
             </button>
             <button
               className="own-quiet"
@@ -459,7 +456,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           {!!delivered.length && section('最近交付', delivered, '', 'done')}
         </AffairBoardSelection>
       </div>
-      <div className="own-people-bottom">
+      <OwnerBoardBottom key={p.id}>
         <div className="own-people-tabs" role="tablist" aria-label="记忆与描述">
           {(
             [
@@ -482,25 +479,9 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
         <div className="own-people-pane">
           {tab === 'audit' && <LevelPane p={p} affairs={affairs} setError={setError} />}
           {tab === 'memory' && <MemoryList ownerId={p.id} />}
-          {tab === 'description' && (
-            <>
-              <div className="own-people-desc-bar">
-                <small>描述.md 由你维护，可以直接在访达里改；Bot 只能提议修改。</small>
-                <button
-                  onClick={() =>
-                    void window.cclinkStudio.ownerProfiles
-                      .reveal(p.id)
-                      .catch((e) => setError(String(e)))
-                  }
-                >
-                  在访达中显示
-                </button>
-              </div>
-              <pre className="own-people-desc">{description ?? '读取中…'}</pre>
-            </>
-          )}
+          <OwnerDescriptionEditor key={p.id} ownerId={p.id} visible={tab === 'description'} />
         </div>
-      </div>
+      </OwnerBoardBottom>
     </div>
   )
 }
