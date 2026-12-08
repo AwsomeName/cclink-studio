@@ -130,4 +130,22 @@ describe('LocalSlotAdapter', () => {
     ])
     expect(await adapter.probeNode('other', { signal: new AbortController().signal })).toBeNull()
   })
+
+  it('探测被中止时抛错，交由服务保留上一次结果，而不是返回空的失败快照', async () => {
+    const controller = new AbortController()
+    const adapter = new LocalSlotAdapter(
+      () => ({ apiKeyConfigured: true, provider: 'anthropic' }),
+      {
+        agy: async () => ready('antigravity'),
+        codex: (signal) =>
+          new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(new Error('aborted'))),
+          ),
+      },
+      () => 10,
+    )
+    const pending = adapter.probeNode('local', { signal: controller.signal })
+    controller.abort()
+    await expect(pending).rejects.toThrow('已取消')
+  })
 })

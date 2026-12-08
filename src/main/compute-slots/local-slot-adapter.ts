@@ -92,6 +92,9 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       settle('Antigravity（agy）', 'antigravity', this.probes.agy(options.signal)),
       Promise.resolve(this.probes.claude()),
     ])
+    // Cancelled or timed out: the per-runtime failures say nothing new about the quotas. Throw so
+    // the service keeps the previous snapshot instead of caching empty failed runtimes.
+    if (options.signal.aborted) throw new Error('本机额度探测已取消')
     const probedAt = this.now()
     const failed = runtimes.filter((runtime) => runtime.status === 'probe-failed')
     return {

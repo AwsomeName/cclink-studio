@@ -1,0 +1,1738 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · 底栏运行时额度 v3 设计稿与交互原型</title>
+<style>
+  :root {
+    --bg-canvas: #141416;
+    --bg-workbench: #1e1e1e;
+    --bg-sidebar: #252526;
+    --bg-secondary: #2d2d2d;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --bg-statusbar: #007acc;
+
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e6e78;
+    --text-active: #ffffff;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+
+    --rq-popover-bg: #252526;
+    --rq-card-bg: #1e1e1e;
+    --rq-card-border: rgba(255, 255, 255, 0.08);
+    --rq-divider: rgba(255, 255, 255, 0.07);
+    --rq-track: rgba(255, 255, 255, 0.11);
+    --rq-link: #4da3ff;
+
+    --rq-ok: #3fb950;
+    --rq-high: #4da3ff;
+    --rq-warn: #e5a00d;
+    --rq-warn-sb-bg: #ebb02a;
+    --rq-warn-sb-fg: #1b1400;
+    --rq-bad: #f14c4c;
+    --rq-bad-sb-bg: #c72e2e;
+    --rq-fail-sb-bg: #9e2a2b;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font: 12px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+    padding: 22px 26px 64px;
+  }
+
+  /* 全局周期短标开关 */
+  body.hide-period .rq-period-short {
+    display: none;
+  }
+
+  .page {
+    max-width: 1260px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  /* ====== 顶部页头与实时切换栏 ====== */
+  .doc-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .doc-head h1 {
+    margin: 0 0 4px;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-active);
+    letter-spacing: -0.01em;
+  }
+  .doc-head p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #1b1c1f;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+  }
+  .ctrl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctrl-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .seg-switch {
+    display: inline-flex;
+    background: #131417;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-switch button {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 120ms, color 120ms;
+  }
+  .seg-switch button.on {
+    background: #0e639c;
+    color: #ffffff;
+    font-weight: 500;
+  }
+  .ctrl-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--border-subtle);
+  }
+  .ctrl-note {
+    margin-left: auto;
+    font-size: 11px;
+    color: #9ecbff;
+  }
+
+  .section-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 11px;
+  }
+  .section-hd h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .section-hd span {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  code {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #1c1d20;
+    border: 1px solid var(--border-subtle);
+    padding: 0 4px;
+    border-radius: 3px;
+    color: #e2be8d;
+  }
+
+  /* ====== 区域 1：图标候选对比台 ====== */
+  .icon-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 920px) {
+    .icon-compare-grid { grid-template-columns: 1fr; }
+  }
+  .icon-card {
+    background: #1b1c1f;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .icon-card.recommended {
+    border-color: rgba(77, 163, 255, 0.45);
+    box-shadow: inset 0 1px 0 rgba(77, 163, 255, 0.25);
+  }
+  .icon-card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .icon-card-hd strong {
+    font-size: 13px;
+    color: var(--text-active);
+  }
+  .badge {
+    font-size: 10.5px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    font-weight: 500;
+  }
+  .badge.rec {
+    background: rgba(63, 185, 80, 0.16);
+    color: #7ee787;
+    border: 1px solid rgba(63, 185, 80, 0.35);
+  }
+  .badge.warn {
+    background: rgba(229, 160, 13, 0.16);
+    color: #f4c152;
+    border: 1px solid rgba(229, 160, 13, 0.35);
+  }
+  .glyph-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .glyph-box {
+    background: #141518;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 9px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    text-align: center;
+  }
+  .glyph-big {
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: #1e2025;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+  }
+  .glyph-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .glyph-desc {
+    font-size: 10px;
+    color: var(--text-secondary);
+    line-height: 1.3;
+  }
+  .swatch-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: var(--bg-statusbar);
+    color: #ffffff;
+  }
+  .swatch-label {
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.78);
+    margin-right: 4px;
+  }
+  .icon-pros {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .icon-pros strong { color: var(--text-primary); }
+
+  /* ====== 区域 2：状态栏全状态矩阵 ====== */
+  .sb-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(390px, 1fr));
+    gap: 10px;
+  }
+  .sb-case {
+    background: #1b1c1f;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .sb-case.span-2 {
+    grid-column: 1 / -1;
+  }
+  .sb-case-meta {
+    padding: 8px 11px 7px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sb-case-meta strong {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .sb-case-meta span {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-align: right;
+  }
+  .sb-case-foot {
+    padding: 6px 11px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: #17181b;
+  }
+
+  /* 真实 22px 蓝底 VSCode 状态栏 */
+  .sb-strip {
+    height: 22px;
+    background: var(--bg-statusbar);
+    color: rgba(255, 255, 255, 0.94);
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    padding: 0 8px;
+    font-size: 11.5px;
+    user-select: none;
+  }
+  .sb-strip + .sb-strip {
+    border-top: 1px solid rgba(0, 0, 0, 0.28);
+  }
+  .sb-strip-left,
+  .sb-strip-right {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    min-width: 0;
+  }
+  .sb-ghost-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    color: rgba(255, 255, 255, 0.74);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .sb-bp-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.72);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(0, 0, 0, 0.16);
+  }
+
+  /* ====== v3 状态栏条目（方案 A 双热区 & 方案 B1 单热区） ====== */
+  .rq-group {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    height: 22px;
+  }
+  .rq-group.is-failed-full {
+    background: var(--rq-fail-sb-bg);
+  }
+  .rq-refresh-btn,
+  .rq-trigger-btn {
+    appearance: none;
+    border: 0;
+    margin: 0;
+    height: 22px;
+    background: transparent;
+    color: #ffffff;
+    font: inherit;
+    font-size: 11.5px;
+    line-height: 22px;
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 110ms ease-out;
+  }
+  .rq-refresh-btn {
+    width: 19px;
+    padding: 0;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.78);
+  }
+  .rq-refresh-btn:hover {
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+  }
+  .rq-trigger-btn {
+    padding: 0 6px 0 4px;
+    gap: 4px;
+  }
+  .rq-trigger-btn.solo {
+    padding: 0 6px;
+  }
+  .rq-trigger-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .rq-trigger-btn.is-open {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .rq-trigger-btn.is-muted {
+    color: rgba(255, 255, 255, 0.8);
+  }
+
+  /* 零水平位移的底部 2px 刷新进度细线 */
+  .rq-group.is-refreshing::after {
+    content: '';
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0.95) 50%,
+      rgba(255, 255, 255, 0.1) 100%
+    );
+    background-size: 60% 100%;
+    animation: rq-slide 1.05s linear infinite;
+    pointer-events: none;
+  }
+  .rq-group.is-refreshing .rq-rt-icon {
+    animation: rq-breathe 1.1s ease-in-out infinite;
+  }
+  @keyframes rq-slide {
+    0% { background-position: -80% 0; }
+    100% { background-position: 180% 0; }
+  }
+  @keyframes rq-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.52; }
+  }
+  @keyframes rq-spin {
+    to { transform: rotate(360deg); }
+  }
+  .rq-spin {
+    animation: rq-spin 0.9s linear infinite;
+    transform-origin: center;
+  }
+
+  /* 运行时分段 */
+  .rq-segs {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 100%;
+  }
+  .rq-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 17px;
+    padding: 0 3px;
+    border-radius: 3px;
+    line-height: 17px;
+    color: #ffffff;
+  }
+  .rq-rt-icon {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    display: block;
+  }
+  .rq-period-short {
+    font-size: 10px;
+    font-weight: 400;
+    opacity: 0.72;
+    margin-right: -1px;
+  }
+  .rq-val {
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .rq-reset-inline {
+    font-size: 10.5px;
+    font-weight: 500;
+    opacity: 0.9;
+    margin-left: 1px;
+  }
+  .rq-via-tag {
+    font-size: 9px;
+    line-height: 12px;
+    padding: 0 2.5px;
+    border: 1px solid rgba(255, 255, 255, 0.48);
+    border-radius: 2px;
+    opacity: 0.85;
+  }
+
+  /* 单段精准告警胶囊 */
+  .rq-seg.level-high {
+    background: rgba(0, 0, 0, 0.28);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+    padding: 0 5px;
+  }
+  .rq-seg.level-tight {
+    background: var(--rq-warn-sb-bg);
+    color: var(--rq-warn-sb-fg);
+    padding: 0 5px;
+  }
+  .rq-seg.level-tight .rq-period-short {
+    color: var(--rq-warn-sb-fg);
+    opacity: 0.74;
+  }
+  .rq-seg.level-exhausted {
+    background: var(--rq-bad-sb-bg);
+    color: #ffffff;
+    padding: 0 5px;
+  }
+  .rq-seg.level-exhausted .rq-period-short {
+    opacity: 0.86;
+  }
+
+  /* 非数值 / 异常单段（绝不伪造 0%/100%） */
+  .rq-seg.state-payg,
+  .rq-seg.state-unknown {
+    color: rgba(255, 255, 255, 0.66);
+  }
+  .rq-seg.state-payg .rq-val,
+  .rq-seg.state-unknown .rq-val {
+    font-size: 10.5px;
+    font-weight: 400;
+  }
+  .rq-seg.state-unauth {
+    color: #ffe299;
+    border: 1px dashed rgba(255, 226, 153, 0.5);
+    padding: 0 4px;
+  }
+  .rq-seg.state-unauth .rq-val {
+    font-size: 10.5px;
+    font-weight: 500;
+  }
+  .rq-seg.state-stale {
+    color: rgba(255, 255, 255, 0.78);
+  }
+  .rq-seg.state-stale .rq-val {
+    font-size: 10.5px;
+    font-weight: 400;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.55);
+    line-height: 13px;
+  }
+  .rq-seg.state-probe-failed {
+    background: var(--rq-fail-sb-bg);
+    color: #ffffff;
+    padding: 0 4px;
+  }
+  .rq-seg.state-probe-failed .rq-val {
+    font-weight: 700;
+    font-size: 11px;
+  }
+
+  .rq-more-pill {
+    font-size: 10.5px;
+    line-height: 15px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .rq-host-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    line-height: 15px;
+    padding: 0 4px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .rq-host-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #ffd36b;
+  }
+  .rq-warn-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--rq-warn-sb-bg);
+    color: var(--rq-warn-sb-fg);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  /* ====== 区域 3：交互沙盒与展开弹层 ====== */
+  .sandbox-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .sandbox-grid { grid-template-columns: 1fr; }
+  }
+  .stage-card {
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+  }
+  .stage-cap {
+    padding: 10px 14px;
+    background: #232428;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .stage-cap strong {
+    font-size: 12.5px;
+    color: var(--text-active);
+  }
+  .stage-cap .sub {
+    display: block;
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+  }
+
+  .stage-viewport {
+    position: relative;
+    min-height: 455px;
+    padding: 16px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-end;
+    background: linear-gradient(180deg, rgba(30, 30, 30, 0.96), rgba(22, 22, 24, 0.99));
+  }
+  .stage-bg-code {
+    position: absolute;
+    inset: 14px 16px;
+    font: 11px/1.75 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(204, 204, 204, 0.11);
+    pointer-events: none;
+    overflow: hidden;
+    user-select: none;
+  }
+  .stage-hint-pill {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    z-index: 1;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: rgba(14, 99, 156, 0.22);
+    border: 1px solid rgba(77, 163, 255, 0.35);
+    color: #b7dcff;
+    font-size: 11px;
+  }
+
+  /* 弹层 */
+  .rq-popover {
+    position: relative;
+    z-index: 3;
+    width: 392px;
+    max-width: 100%;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--rq-popover-bg);
+    color: var(--text-primary);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .rq-popover.hidden {
+    display: none;
+  }
+  .rq-pop-body {
+    padding: 10px 12px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rq-pop-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--rq-divider);
+  }
+  .rq-pop-head strong {
+    font-size: 13px;
+    color: var(--text-active);
+  }
+  .rq-pop-ts {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .rq-spacer { flex: 1; }
+  .rq-btn {
+    height: 23px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-workbench);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .rq-btn:hover { background: var(--bg-active); color: var(--text-active); }
+
+  .rq-sec-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+  .rq-card {
+    background: var(--rq-card-bg);
+    border: 1px solid var(--rq-card-border);
+    border-left: 3px solid var(--border-color);
+    border-radius: 6px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .rq-card.tight { border-left-color: #ebb02a; }
+  .rq-card.exhausted { border-left-color: #c72e2e; }
+  .rq-card-hd {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .rq-card-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--text-active);
+    flex: none;
+  }
+  .rq-card-name {
+    font-weight: 600;
+    color: var(--text-active);
+    font-size: 12px;
+  }
+  .rq-pill {
+    font-size: 10px;
+    padding: 0 6px;
+    line-height: 16px;
+    border-radius: 99px;
+    background: rgba(63, 185, 80, 0.14);
+    color: #6ee07f;
+  }
+  .rq-pill.muted {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+  }
+  .rq-pill.urgent {
+    background: rgba(77, 163, 255, 0.16);
+    color: #8cc8ff;
+  }
+  .rq-account {
+    margin-left: auto;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+  .rq-win {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .rq-win + .rq-win {
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .rq-win-top,
+  .rq-win-bot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .rq-win-bot {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+  .rq-tag-mini {
+    font-size: 9.5px;
+    padding: 0 4px;
+    line-height: 14px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+    margin-left: 4px;
+  }
+  .rq-tag-mini.picked {
+    background: rgba(77, 163, 255, 0.2);
+    color: #9ecbff;
+  }
+  .rq-bar {
+    height: 6px;
+    border-radius: 99px;
+    background: var(--rq-track);
+    overflow: hidden;
+  }
+  .rq-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: 99px;
+    background: var(--rq-ok);
+  }
+  .rq-bar-fill.high { background: var(--rq-high); }
+  .rq-bar-fill.warn { background: var(--rq-warn); }
+  .rq-bar-fill.bad { background: var(--rq-bad); }
+  .rq-accordion {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .rq-accordion:hover { background: var(--bg-hover); }
+  .rq-pop-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 6px;
+    border-top: 1px solid var(--rq-divider);
+    font-size: 11px;
+  }
+  .rq-link {
+    color: var(--rq-link);
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  /* 交互事件日志 */
+  .event-log {
+    padding: 8px 12px;
+    background: #16171a;
+    border-top: 1px solid var(--border-subtle);
+    font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--text-secondary);
+    min-height: 76px;
+    max-height: 92px;
+    overflow-y: auto;
+  }
+  .event-log .ev-hi { color: #7ee787; }
+  .event-log .ev-warn { color: #f4c152; }
+  .event-log .ev-dim { color: #6e6e78; }
+</style>
+</head>
+<body>
+
+<!-- 隐藏 SVG 符号表：两套图标候选（B 自绘异构几何字形 vs A 官方品牌标单色简化版） -->
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <!-- ====== 候选 B（推荐）：自绘异构几何单色字形 ====== -->
+  <!-- Codex: 封闭六边形 + 内部终端 > -->
+  <symbol id="ico-b-codex" viewBox="0 0 16 16">
+    <path d="M8 1.6L13.5 4.8V11.2L8 14.4L2.5 11.2V4.8Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" />
+    <path d="M6.4 5.6L9.9 8L6.4 10.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+  </symbol>
+  <!-- Antigravity (agy): 向上尖角反重力折翼 Λ + 悬浮星核 + 底弧 -->
+  <symbol id="ico-b-agy" viewBox="0 0 16 16">
+    <path d="M3.1 12.1L8 2.4L12.9 12.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M5.4 13.4Q8 11.7 10.6 13.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+    <circle cx="8" cy="8.7" r="1.2" fill="currentColor" />
+  </symbol>
+  <!-- Claude: 实心凹面四芒星 + 右上微伴星 -->
+  <symbol id="ico-b-claude" viewBox="0 0 16 16">
+    <path d="M7.2 2.1C7.55 6.0 8.5 7.95 12.3 8.5C8.5 9.05 7.55 11.0 7.2 14.8C6.85 11.0 5.9 9.05 2.1 8.5C5.9 7.95 6.85 6.0 7.2 2.1Z" fill="currentColor" />
+    <path d="M12.6 1.7C12.75 2.9 13.1 3.45 14.3 3.6C13.1 3.75 12.75 4.3 12.6 5.5C12.45 4.3 12.1 3.75 10.9 3.6C12.1 3.45 12.45 2.9 12.6 1.7Z" fill="currentColor" />
+  </symbol>
+
+  <!-- ====== 候选 A（对比基准）：官方品牌标单色简化版 ====== -->
+  <!-- OpenAI 风格六瓣结（13px 下细节易粘连且与 Claude 皆为圆星） -->
+  <symbol id="ico-a-codex" viewBox="0 0 16 16">
+    <g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="8" cy="4.4" r="2.4" />
+      <circle cx="11.1" cy="6.2" r="2.4" />
+      <circle cx="11.1" cy="9.8" r="2.4" />
+      <circle cx="8" cy="11.6" r="2.4" />
+      <circle cx="4.9" cy="9.8" r="2.4" />
+      <circle cx="4.9" cy="6.2" r="2.4" />
+    </g>
+  </symbol>
+  <!-- Antigravity 风格粗体拱形 A -->
+  <symbol id="ico-a-agy" viewBox="0 0 16 16">
+    <path d="M8 2.2L13.4 13.5H10.6L9.4 10.7C8.5 9.9 7.5 9.9 6.6 10.7L5.4 13.5H2.6L8 2.2ZM8 5.9L6.8 8.7C7.6 8.3 8.4 8.3 9.2 8.7L8 5.9Z" fill="currentColor" fill-rule="evenodd" />
+  </symbol>
+  <!-- Anthropic/Claude 风格 8 射线太阳星芒 -->
+  <symbol id="ico-a-claude" viewBox="0 0 16 16">
+    <g stroke="currentColor" stroke-width="1.45" stroke-linecap="round">
+      <path d="M8 2.1V5.2M8 10.8V13.9M2.1 8H5.2M10.8 8H13.9M3.8 3.8L6.0 6.0M10.0 10.0L12.2 12.2M12.2 3.8L10.0 6.0M6.0 10.0L3.8 12.2" />
+    </g>
+    <circle cx="8" cy="8" r="1.45" fill="currentColor" />
+  </symbol>
+
+  <!-- 第 4+ 未知运行时兜底首字微标（如 Gemini -> G） -->
+  <symbol id="ico-fallback-g" viewBox="0 0 16 16">
+    <rect x="1.8" y="1.8" width="12.4" height="12.4" rx="3" fill="none" stroke="currentColor" stroke-width="1.35" />
+    <text x="8" y="11.2" text-anchor="middle" font-size="8.8" font-weight="700" font-family="-apple-system,sans-serif" fill="currentColor">G</text>
+  </symbol>
+
+  <!-- 通用刷新图标 ↻ 与 虚线空环 -->
+  <symbol id="ico-refresh" viewBox="0 0 16 16">
+    <path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+    <path d="M12.1 2.1V4.8H9.4" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+  </symbol>
+  <symbol id="ico-dashed" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.2" />
+  </symbol>
+</svg>
+
+<div class="page">
+  <!-- 页头 -->
+  <header class="doc-head">
+    <div>
+      <h1>底栏运行时额度 · v3 设计评估与交互原型</h1>
+      <p>图标化降噪 · 三层迫切度选窗 · 方案 A（双热区拆分）vs 方案 B1（220ms 延迟单/双击）实景对照</p>
+    </div>
+  </header>
+
+  <!-- 全局实时对比控制器 -->
+  <div class="controls-bar">
+    <div class="ctrl-group">
+      <span class="ctrl-label">全页图标方案：</span>
+      <div class="seg-switch" id="icon-switch">
+        <button type="button" data-icon-set="b" class="on">方案 B · 自绘异构字形（推荐）</button>
+        <button type="button" data-icon-set="a">方案 A · 官方标单色简化版</button>
+      </div>
+    </div>
+    <span class="ctrl-sep"></span>
+    <div class="ctrl-group">
+      <span class="ctrl-label">周期短标：</span>
+      <div class="seg-switch" id="period-switch">
+        <button type="button" data-period="show" class="on">保留周/5h（推荐）</button>
+        <button type="button" data-period="hide">极简纯数字</button>
+      </div>
+    </div>
+    <span class="ctrl-note">提示：切换开关会同步更新下方全部状态栏与弹层图标</span>
+  </div>
+
+  <!-- ====== 区域 1：两套图标候选对比 ====== -->
+  <section>
+    <div class="section-hd">
+      <h2>一、图标候选对比（32px 结构解剖 + 13px 蓝底/琥珀/绯红实测）</h2>
+      <span>目标：13×13px 单色 <code>currentColor</code>，高对比可辨识，无 GPL 商标冲突，支持第 4+ 运行时兜底</span>
+    </div>
+
+    <div class="icon-compare-grid">
+      <!-- 候选 B：自绘异构几何字形 -->
+      <div class="icon-card recommended">
+        <div class="icon-card-hd">
+          <strong>候选 B：自绘异构几何单色字形</strong>
+          <span class="badge rec">推荐 · 轮廓零撞形 / GPL 安全</span>
+        </div>
+        <div class="glyph-row">
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-b-codex" /></svg></span>
+            <span class="glyph-name">Codex</span>
+            <span class="glyph-desc">封闭六边形 + 终端 <code>&gt;</code></span>
+          </div>
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-b-agy" /></svg></span>
+            <span class="glyph-name">agy</span>
+            <span class="glyph-desc">向上尖角折翼 + 浮弧</span>
+          </div>
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-b-claude" /></svg></span>
+            <span class="glyph-name">Claude</span>
+            <span class="glyph-desc">凹面四芒星 + 伴星</span>
+          </div>
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-fallback-g" /></svg></span>
+            <span class="glyph-name">第 4 运行时</span>
+            <span class="glyph-desc">圆角方框首字母兜底</span>
+          </div>
+        </div>
+        <!-- 真实 13px 各色胶囊实测 -->
+        <div class="swatch-strip">
+          <span class="swatch-label">13px 实测：</span>
+          <span class="rq-seg"><svg class="rq-rt-icon"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">23%</span></span>
+          <span class="rq-seg level-high"><svg class="rq-rt-icon"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">85%</span></span>
+          <span class="rq-seg level-tight"><svg class="rq-rt-icon"><use href="#ico-b-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+          <span class="rq-seg level-exhausted"><svg class="rq-rt-icon"><use href="#ico-b-claude" /></svg><span class="rq-period-short">5h</span><span class="rq-val">100%</span></span>
+        </div>
+        <ul class="icon-pros">
+          <li><strong>拓扑完全互斥</strong>：多边形（Codex）vs 向上三角翼（agy）vs 十字星芒（Claude），余光即可分辨。</li>
+          <li><strong>法律零风险</strong>：100% 原创几何路径，与 GPL-3.0-only 开源分发完全兼容，与 <code>Icons.tsx</code> 同套 16×16 规范。</li>
+        </ul>
+      </div>
+
+      <!-- 候选 A：官方品牌标单色简化版 -->
+      <div class="icon-card">
+        <div class="icon-card-hd">
+          <strong>候选 A：官方品牌标单色简化版</strong>
+          <span class="badge warn">对照基准 · 商标风险 + 13px 易撞形</span>
+        </div>
+        <div class="glyph-row">
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-a-codex" /></svg></span>
+            <span class="glyph-name">Codex</span>
+            <span class="glyph-desc">六瓣缠绕圆结</span>
+          </div>
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-a-agy" /></svg></span>
+            <span class="glyph-name">agy</span>
+            <span class="glyph-desc">粗体拱形 A</span>
+          </div>
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-a-claude" /></svg></span>
+            <span class="glyph-name">Claude</span>
+            <span class="glyph-desc">八射线太阳星</span>
+          </div>
+          <div class="glyph-box">
+            <span class="glyph-big"><svg width="22" height="22"><use href="#ico-fallback-g" /></svg></span>
+            <span class="glyph-name">第 4 运行时</span>
+            <span class="glyph-desc">圆角方框首字母兜底</span>
+          </div>
+        </div>
+        <div class="swatch-strip">
+          <span class="swatch-label">13px 实测：</span>
+          <span class="rq-seg"><svg class="rq-rt-icon"><use href="#ico-a-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">23%</span></span>
+          <span class="rq-seg level-high"><svg class="rq-rt-icon"><use href="#ico-a-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">85%</span></span>
+          <span class="rq-seg level-tight"><svg class="rq-rt-icon"><use href="#ico-a-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+          <span class="rq-seg level-exhausted"><svg class="rq-rt-icon"><use href="#ico-a-claude" /></svg><span class="rq-period-short">5h</span><span class="rq-val">100%</span></span>
+        </div>
+        <ul class="icon-pros">
+          <li><strong>13px 轮廓撞车</strong>：请对比上方 13px 实测，Codex（六瓣圆结）与 Claude（八芒圆星）在蓝/琥珀/红底上均呈圆形放射花瓣，极易看混。</li>
+          <li><strong>开源商标风险</strong>：第三方商标不可按 GPL 自由修改再分发，且 Antigravity 品牌标可能继续演进。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 区域 2：状态栏全状态矩阵 ====== -->
+  <section>
+    <div class="section-hd">
+      <h2>二、状态栏全状态矩阵（22px <code>#007acc</code> 蓝底 · 方案 A 双热区布局）</h2>
+      <span>图标化后三槽宽约 <code>164px</code>，比 v2 文字版（<code>~232px</code>）净省约 <code>68px</code>；移除冗余 <code>QuotaGauge</code></span>
+    </div>
+
+    <div class="sb-grid">
+      <!-- 1. 正常并排 -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>1. 正常并排（宽窗 ≥1080px）</strong>
+          <span>含 API Key 按量 + 远端主机轻标</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">main</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn" title="刷新本机运行时额度"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn" title="运行时额度（点击展开详情）">
+                <span class="rq-segs">
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">23%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+                <span class="rq-host-chip">2机</span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">框架日志</span>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 迫切度选窗示例 -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>2. 迫切度选窗：周 60% 胜过即将重置的 5h 85%</strong>
+          <span>5h 剩 10m（35.7 分）vs 周剩 5d（49.7 分）</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">main</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">60%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-period-short">5h</span><span class="rq-val">18%</span><span class="rq-via-tag">宿</span></span>
+                </span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+        <div class="sb-case-foot">同时演示 Claude 经本机 CodexHost 补位订阅额度（极简 <code>宿</code> 角标）。</div>
+      </div>
+
+      <!-- 3. 单段偏高（80–89%） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>3. 单段偏高（80–89%）</strong>
+          <span>仅 agy 套深墨胶囊，不株连正常项</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">main</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">23%</span></span>
+                  <span class="rq-seg level-high"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">85%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. 单段紧张（90–99%）与耗尽（100%+倒计时） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>4. 单段紧张（琥珀）+ 单段耗尽（绯红含倒计时）</strong>
+          <span>对比度 &gt;9:1 / &gt;5.7:1；主耗尽段直接带重置倒计时</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">main</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg level-tight"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg level-exhausted"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-period-short">5h</span><span class="rq-val">100%</span><span class="rq-reset-inline">·12m</span></span>
+                </span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. 异常态合集（无文字模式，绝不伪造 0%/100%） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>5. 异常态：未登录 / 待刷 / 探针失败 / 未知</strong>
+          <span>绝不填 0% 或 ∞，语义互斥无歧义</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">异常态示例 A</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg state-unauth"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-val">未登录</span></span>
+                  <span class="rq-seg state-stale"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-val">待刷</span></span>
+                  <span class="rq-seg state-probe-failed"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">!</span></span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">单运行时未知（非 API Key）</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg state-unknown"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-val">—</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6. 冷启动 / 首次检查中 / 全部未知 -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>6. 冷启动未检查 / 首次检查中 / 全部未知</strong>
+          <span>严守启动零探测</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">冷启动</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn is-muted">
+                <svg width="12" height="12"><use href="#ico-dashed" /></svg><span>未检查</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">首次检查中（无缓存）</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group is-refreshing">
+              <button type="button" class="rq-refresh-btn" title="取消刷新"><svg class="rq-spin" width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn is-muted"><span>检查中…</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7. 带缓存刷新中（零水平位移） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>7. 带缓存刷新中（零位移、不闪白）</strong>
+          <span>左 ↻ 原地旋转 + 底 2px 进度线 + 图标轻呼吸</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">刷新中点 ↻ 可取消</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group is-refreshing">
+              <button type="button" class="rq-refresh-btn" title="取消刷新"><svg class="rq-spin" width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">23%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">框架日志</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 8. 刷新失败（有缓存 vs 无缓存） -->
+      <div class="sb-case">
+        <div class="sb-case-meta">
+          <strong>8. 刷新失败（保留缓存 + [!] vs 无缓存红块）</strong>
+          <span>失败绝不清空已观测快照</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">有缓存失败</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val">23%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+                <span class="rq-warn-badge">!</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">无缓存失败</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group is-failed-full">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn"><span>! 刷新失败</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 9. 窄窗三级折叠对照（跨两列） -->
+      <div class="sb-case span-2">
+        <div class="sb-case-meta">
+          <strong>9. 窄窗三级折叠规则（断点随图标化下调：1080px / 880px）</strong>
+          <span>同一数据：Codex 5h 94%（最紧）· agy 5h 32% · Claude 按量 · 第 4 项 Gemini 15% · 2 台远端主机（1 离线）</span>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-bp-tag">宽窗 ≥1080px</span><span class="sb-ghost-item">main · 12:30</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg level-tight"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+                <span class="rq-more-pill">+1</span>
+                <span class="rq-host-chip">2机<span class="rq-host-dot"></span></span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">框架日志</span>
+            <span class="sb-ghost-item">检查更新</span>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-bp-tag">中窗 880–1079px</span><span class="sb-ghost-item">隐藏按量与远端轻标，收进 +2</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg level-tight"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                </span>
+                <span class="rq-more-pill">+2</span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">框架日志</span>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-bp-tag">窄窗 &lt;880px</span><span class="sb-ghost-item">仅留最紧主槽 + +3（总宽 ~98px）</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group">
+              <button type="button" class="rq-refresh-btn"><svg width="11" height="11"><use href="#ico-refresh" /></svg></button>
+              <button type="button" class="rq-trigger-btn">
+                <span class="rq-segs">
+                  <span class="rq-seg level-tight"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+                </span>
+                <span class="rq-more-pill">+3</span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====== 区域 3：交互沙盒（方案 A vs 方案 B1）与弹层示意 ====== -->
+  <section>
+    <div class="section-hd">
+      <h2>三、交互方案可操作沙盒 + 展开弹层示意</h2>
+      <span>直接点击下方两个模拟状态栏体验手感差异；弹层卡片标题附同款 14px 运行时图标，强化图标认知记忆</span>
+    </div>
+
+    <div class="sandbox-grid">
+      <!-- 沙盒 A：推荐方案（双热区拆分） -->
+      <div class="stage-card">
+        <div class="stage-cap">
+          <div>
+            <strong>方案 A（推荐）：左侧 ↻ 单击刷新/取消 + 右侧额度区单击展开/收起</strong>
+            <span class="sub">0ms 响应 · 零误触 CLI 探针 · 100% 符合 VSCode 惯例与键盘无障碍</span>
+          </div>
+          <span class="badge rec">推荐</span>
+        </div>
+
+        <div class="stage-viewport">
+          <div class="stage-bg-code">
+export function compareWindowsByUrgency(a, b, now) {<br/>
+&nbsp;&nbsp;const ta = urgencyTier(a, now), tb = urgencyTier(b, now);<br/>
+&nbsp;&nbsp;if (ta !== tb) return tb - ta;<br/>
+&nbsp;&nbsp;if (ta === 3) return lockoutMs(b, now) - lockoutMs(a, now);<br/>
+&nbsp;&nbsp;const diff = urgencyScore(b, now) - urgencyScore(a, now);<br/>
+&nbsp;&nbsp;return Math.abs(diff) &gt;= 0.5 ? diff : fallbackTieBreak(a, b);<br/>
+}
+          </div>
+          <div class="stage-hint-pill">试试点底栏左侧 ↻（刷 1.4s，中途再点可取消）或点右侧图标区开合弹层</div>
+
+          <!-- 默认展开展示弹层效果 -->
+          <div class="rq-popover" id="pop-a">
+            <div class="rq-pop-body">
+              <div class="rq-pop-head">
+                <strong>运行时额度</strong>
+                <span class="rq-pop-ts" id="pop-a-ts">更新于 刚刚</span>
+                <span class="rq-spacer"></span>
+                <button type="button" class="rq-btn" id="pop-a-refresh">↻ 刷新</button>
+                <button type="button" class="rq-btn">完整看板 ↗</button>
+              </div>
+
+              <div class="rq-sec-title"><span>本机 · Studio 直用</span></div>
+
+              <!-- Codex 卡：演示 5h 85% (10m) vs 周 60% (5d) -->
+              <div class="rq-card">
+                <div class="rq-card-hd">
+                  <svg class="rq-card-icon" data-rt="codex"><use href="#ico-b-codex" /></svg>
+                  <span class="rq-card-name">Codex</span>
+                  <span class="rq-pill">正常</span>
+                  <span class="rq-account">zh****@gmail.com · Pro</span>
+                </div>
+                <div class="rq-win">
+                  <div class="rq-win-top">
+                    <span>每周<span class="rq-tag-mini picked">底栏主显 · 迫切分 49.7</span></span>
+                    <strong>已用 60%</strong>
+                  </div>
+                  <div class="rq-bar"><span class="rq-bar-fill" style="width:60%"></span></div>
+                  <div class="rq-win-bot"><span>5d0h 后重置</span><span>12/12 22:10</span></div>
+                </div>
+                <div class="rq-win">
+                  <div class="rq-win-top">
+                    <span>5 小时<span class="rq-tag-mini">即将回血 · 35.7</span></span>
+                    <strong style="color:#7cc0ff">已用 85%</strong>
+                  </div>
+                  <div class="rq-bar"><span class="rq-bar-fill high" style="width:85%"></span></div>
+                  <div class="rq-win-bot"><span>10m 后重置（即将恢复）</span><span>22:20</span></div>
+                </div>
+              </div>
+
+              <!-- agy 卡 -->
+              <div class="rq-card">
+                <div class="rq-card-hd">
+                  <svg class="rq-card-icon" data-rt="agy"><use href="#ico-b-agy" /></svg>
+                  <span class="rq-card-name">Antigravity（agy）</span>
+                  <span class="rq-pill">正常</span>
+                  <span class="rq-account">已登录</span>
+                </div>
+                <div class="rq-win">
+                  <div class="rq-win-top">
+                    <span>Claude / GPT-OSS<span class="rq-tag-mini">5 小时</span></span>
+                    <strong>已用 32%</strong>
+                  </div>
+                  <div class="rq-bar"><span class="rq-bar-fill" style="width:32%"></span></div>
+                  <div class="rq-win-bot"><span>3h10m 后重置</span><span>01:20</span></div>
+                </div>
+              </div>
+
+              <!-- Claude 卡 -->
+              <div class="rq-card">
+                <div class="rq-card-hd">
+                  <svg class="rq-card-icon" data-rt="claude"><use href="#ico-b-claude" /></svg>
+                  <span class="rq-card-name">Claude Code</span>
+                  <span class="rq-pill muted">按量计费</span>
+                  <span class="rq-account">API Key</span>
+                </div>
+                <div class="rq-win-bot"><span>仅用 Studio API Key，无订阅窗口 · 订阅额度见本机 CodexHost</span></div>
+              </div>
+
+              <button type="button" class="rq-accordion" id="acc-remote-a">
+                <span>远端主机 · 1/2 在线 · 1 离线</span>
+                <span>▸</span>
+              </button>
+
+              <div class="rq-pop-foot">
+                <span class="rq-link">历史 Token 用量 ↗</span>
+                <span class="rq-pop-ts">仅观测快照 · 非计费依据</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 模拟底部状态栏（方案 A） -->
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">main</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group" id="group-a">
+              <button type="button" class="rq-refresh-btn" id="btn-a-refresh" title="刷新本机运行时额度（刷新中点击可取消）">
+                <svg id="spin-a" width="11" height="11"><use href="#ico-refresh" /></svg>
+              </button>
+              <button type="button" class="rq-trigger-btn is-open" id="btn-a-toggle" title="运行时额度（点击展开/收起详情）">
+                <span class="rq-segs">
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">周</span><span class="rq-val" id="val-a-codex">60%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+                <span class="rq-host-chip">2机</span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+
+        <div class="event-log" id="log-a">
+          <div><span class="ev-dim">[方案 A 就绪]</span> 点左键 <code>↻</code> 立即刷新/取消，点右侧区立即开合弹层。</div>
+        </div>
+      </div>
+
+      <!-- 沙盒 B1：备选方案（单按钮 220ms 延迟单/双击） -->
+      <div class="stage-card">
+        <div class="stage-cap">
+          <div>
+            <strong>方案 B1（备选）：单按钮 220ms 延迟判定（单击刷新 · 双击展开 · 展开时单击收起）</strong>
+            <span class="sub">省 18px 但单击有 220ms 延迟；键盘 Enter/Space 映射弹层防锁死</span>
+          </div>
+          <span class="badge warn">备选</span>
+        </div>
+
+        <div class="stage-viewport">
+          <div class="stage-bg-code">
+// 单按钮 220ms 状态机（防双击展开时误拉起 CLI 探针）<br/>
+if (open) { setOpen(false); return; } // 0ms 收起，绝不刷新<br/>
+timer = setTimeout(() =&gt; {<br/>
+&nbsp;&nbsp;refreshing ? cancel() : refreshThisMachine();<br/>
+}, 220);<br/>
+onDoubleClick = () =&gt; { clearTimeout(timer); setOpen(true); };
+          </div>
+          <div class="stage-hint-pill">试试单击底栏（观察 220ms 延迟）与双击底栏展开弹层，展开后再单击 0ms 收起</div>
+
+          <div class="rq-popover hidden" id="pop-b">
+            <div class="rq-pop-body">
+              <div class="rq-pop-head">
+                <strong>运行时额度</strong>
+                <span class="rq-pop-ts" id="pop-b-ts">更新于 刚刚</span>
+                <span class="rq-spacer"></span>
+                <button type="button" class="rq-btn" id="pop-b-refresh">↻ 刷新</button>
+                <button type="button" class="rq-btn">完整看板 ↗</button>
+              </div>
+              <div class="rq-sec-title"><span>本机 · Studio 直用</span></div>
+              <div class="rq-card tight">
+                <div class="rq-card-hd">
+                  <svg class="rq-card-icon" data-rt="codex"><use href="#ico-b-codex" /></svg>
+                  <span class="rq-card-name">Codex</span>
+                  <span class="rq-pill" style="background:rgba(229,160,13,0.18);color:#f4c152">紧张</span>
+                  <span class="rq-account">zh****@gmail.com · Pro</span>
+                </div>
+                <div class="rq-win">
+                  <div class="rq-win-top">
+                    <span>5 小时<span class="rq-tag-mini picked">Layer 2 撞墙预警</span></span>
+                    <strong style="color:#f4c152">已用 94%</strong>
+                  </div>
+                  <div class="rq-bar"><span class="rq-bar-fill warn" style="width:94%"></span></div>
+                  <div class="rq-win-bot"><span>1h45m 后重置</span><span>23:55</span></div>
+                </div>
+              </div>
+              <div class="rq-card">
+                <div class="rq-card-hd">
+                  <svg class="rq-card-icon" data-rt="agy"><use href="#ico-b-agy" /></svg>
+                  <span class="rq-card-name">Antigravity（agy）</span>
+                  <span class="rq-pill">正常</span>
+                  <span class="rq-account">已登录</span>
+                </div>
+                <div class="rq-win">
+                  <div class="rq-win-top">
+                    <span>Claude / GPT-OSS<span class="rq-tag-mini">5 小时</span></span>
+                    <strong>已用 32%</strong>
+                  </div>
+                  <div class="rq-bar"><span class="rq-bar-fill" style="width:32%"></span></div>
+                  <div class="rq-win-bot"><span>3h10m 后重置</span><span>01:20</span></div>
+                </div>
+              </div>
+              <div class="rq-pop-foot">
+                <span class="rq-link">历史 Token 用量 ↗</span>
+                <span class="rq-pop-ts">展开时单击底栏 → 立即收起且不刷新</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 模拟底部状态栏（方案 B1 单按钮） -->
+        <div class="sb-strip">
+          <div class="sb-strip-left"><span class="sb-ghost-item">main</span></div>
+          <div class="sb-strip-right">
+            <div class="rq-group" id="group-b">
+              <button type="button" class="rq-trigger-btn solo" id="btn-b-solo" title="运行时额度（单击刷新 · 双击展开详情）">
+                <span class="rq-segs">
+                  <span class="rq-seg level-tight"><svg class="rq-rt-icon" data-rt="codex"><use href="#ico-b-codex" /></svg><span class="rq-period-short">5h</span><span class="rq-val">94%</span></span>
+                  <span class="rq-seg"><svg class="rq-rt-icon" data-rt="agy"><use href="#ico-b-agy" /></svg><span class="rq-period-short">5h</span><span class="rq-val">32%</span></span>
+                  <span class="rq-seg state-payg"><svg class="rq-rt-icon" data-rt="claude"><use href="#ico-b-claude" /></svg><span class="rq-val">按量</span></span>
+                </span>
+                <span class="rq-host-chip">2机</span>
+              </button>
+            </div>
+            <span class="sb-ghost-item">v0.2.0</span>
+          </div>
+        </div>
+
+        <div class="event-log" id="log-b">
+          <div><span class="ev-dim">[方案 B1 就绪]</span> 单击等待 <code>220ms</code> 后刷新/取消；双击取消计时并展开弹层；展开时单击 <code>0ms</code> 收起。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  // 1. 全页图标候选切换（B 自绘异构字形 vs A 官方标单色版）
+  const iconSwitch = document.getElementById('icon-switch');
+  iconSwitch.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-icon-set]');
+    if (!btn) return;
+    const set = btn.dataset.iconSet;
+    iconSwitch.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+    document.querySelectorAll('svg[data-rt]').forEach((svg) => {
+      const rt = svg.dataset.rt;
+      const use = svg.querySelector('use');
+      if (use) use.setAttribute('href', `#ico-${set}-${rt}`);
+    });
+  });
+
+  // 2. 周期短标切换
+  const periodSwitch = document.getElementById('period-switch');
+  periodSwitch.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-period]');
+    if (!btn) return;
+    periodSwitch.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+    document.body.classList.toggle('hide-period', btn.dataset.period === 'hide');
+  });
+
+  function appendLog(el, html) {
+    const row = document.createElement('div');
+    const t = new Date().toTimeString().slice(0, 8);
+    row.innerHTML = `<span class="ev-dim">[${t}]</span> ${html}`;
+    el.prepend(row);
+  }
+
+  // 3. 沙盒 A（双热区拆分）
+  let aOpen = true;
+  let aTimer = null;
+  const groupA = document.getElementById('group-a');
+  const spinA = document.getElementById('spin-a');
+  const btnARefresh = document.getElementById('btn-a-refresh');
+  const btnAToggle = document.getElementById('btn-a-toggle');
+  const popA = document.getElementById('pop-a');
+  const popATs = document.getElementById('pop-a-ts');
+  const popARefresh = document.getElementById('pop-a-refresh');
+  const logA = document.getElementById('log-a');
+
+  function toggleRefreshA() {
+    if (aTimer) {
+      clearTimeout(aTimer);
+      aTimer = null;
+      groupA.classList.remove('is-refreshing');
+      spinA.classList.remove('rq-spin');
+      popARefresh.textContent = '↻ 刷新';
+      appendLog(logA, '<span class="ev-warn">0ms 取消探测</span> → 调用 cancel()，保留旧快照不闪白。');
+      return;
+    }
+    groupA.classList.add('is-refreshing');
+    spinA.classList.add('rq-spin');
+    popARefresh.textContent = '取消';
+    popATs.textContent = '正在检查…';
+    appendLog(logA, '<span class="ev-hi">0ms 触发 refreshThisMachine()</span>（仅本机，不弹出面板）。');
+    aTimer = setTimeout(() => {
+      aTimer = null;
+      groupA.classList.remove('is-refreshing');
+      spinA.classList.remove('rq-spin');
+      popARefresh.textContent = '↻ 刷新';
+      popATs.textContent = '更新于 刚刚';
+      appendLog(logA, '<span class="ev-hi">探测完成</span>（1.4s）→ 状态栏零水平位移更新。');
+    }, 1400);
+  }
+
+  btnARefresh.addEventListener('click', toggleRefreshA);
+  popARefresh.addEventListener('click', toggleRefreshA);
+  btnAToggle.addEventListener('click', () => {
+    aOpen = !aOpen;
+    popA.classList.toggle('hidden', !aOpen);
+    btnAToggle.classList.toggle('is-open', aOpen);
+    appendLog(
+      logA,
+      aOpen
+        ? '<span class="ev-hi">0ms 展开弹层</span> → 走 60s refreshIfStale，不重复拉起 CLI。'
+        : '<span class="ev-dim">0ms 收起弹层</span> → 绝不触发刷新。'
+    );
+  });
+
+  // 4. 沙盒 B1（单按钮 220ms 延迟状态机）
+  let bOpen = false;
+  let bRefreshTimer = null;
+  let bClickTimer = null;
+  const groupB = document.getElementById('group-b');
+  const btnBSolo = document.getElementById('btn-b-solo');
+  const popB = document.getElementById('pop-b');
+  const popBTs = document.getElementById('pop-b-ts');
+  const popBRefresh = document.getElementById('pop-b-refresh');
+  const logB = document.getElementById('log-b');
+
+  function triggerRefreshB() {
+    if (bRefreshTimer) {
+      clearTimeout(bRefreshTimer);
+      bRefreshTimer = null;
+      groupB.classList.remove('is-refreshing');
+      popBRefresh.textContent = '↻ 刷新';
+      appendLog(logB, '<span class="ev-warn">220ms 后取消探测</span> → 调用 cancel()，保留缓存。');
+      return;
+    }
+    groupB.classList.add('is-refreshing');
+    popBRefresh.textContent = '取消';
+    popBTs.textContent = '正在检查…';
+    appendLog(logB, '<span class="ev-hi">220ms 窗口结束 → 触发 refreshThisMachine()</span>（底部 2px 细线指示）。');
+    bRefreshTimer = setTimeout(() => {
+      bRefreshTimer = null;
+      groupB.classList.remove('is-refreshing');
+      popBRefresh.textContent = '↻ 刷新';
+      popBTs.textContent = '更新于 刚刚';
+      appendLog(logB, '<span class="ev-hi">探测完成</span>（1.4s）。');
+    }, 1400);
+  }
+
+  popBRefresh.addEventListener('click', triggerRefreshB);
+  btnBSolo.addEventListener('click', (e) => {
+    if (bOpen) {
+      bOpen = false;
+      popB.classList.add('hidden');
+      btnBSolo.classList.remove('is-open');
+      appendLog(logB, '<span class="ev-dim">展开态单击 → 0ms 立即收起</span>（跳过计时，绝不刷新）。');
+      return;
+    }
+    if (e.detail === 1) {
+      clearTimeout(bClickTimer);
+      appendLog(logB, '<span class="ev-warn">收到单击</span> → 等待 220ms 判定是否双击…');
+      bClickTimer = setTimeout(() => {
+        bClickTimer = null;
+        triggerRefreshB();
+      }, 220);
+    }
+  });
+  btnBSolo.addEventListener('dblclick', () => {
+    if (bClickTimer) {
+      clearTimeout(bClickTimer);
+      bClickTimer = null;
+    }
+    if (!bOpen) {
+      bOpen = true;
+      popB.classList.remove('hidden');
+      btnBSolo.classList.add('is-open');
+      appendLog(logB, '<span class="ev-hi">双击拦截成功</span> → 取消待发刷新，展开弹层（走 60s refreshIfStale）。');
+    }
+  });
+})();
+</script>
+</body>
+</html>

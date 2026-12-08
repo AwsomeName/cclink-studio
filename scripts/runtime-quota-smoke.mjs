@@ -60,7 +60,7 @@ try {
   const item = page.locator('[data-status-item="runtime-quota"]')
   await item.waitFor()
   await page.waitForTimeout(4000)
-  assert.match(await item.innerText(), /额度 · 未检查/)
+  assert.match(await item.innerText(), /未检查/)
   const pid = app.process().pid
   const rows = execSync('ps -A -o pid=,ppid=,command=')
     .toString()
@@ -81,7 +81,7 @@ try {
       tree.has(Number(child)) && /app-server|agy usage|agy --version/.test(command),
   )
   assert.equal(probes.length, 0, 'startup must not start codex app-server or agy usage')
-  pass('startup: status bar shows “额度 · 未检查” and no probe process was started')
+  pass('startup: status bar shows “未检查” and no probe process was started')
   await page.screenshot({ path: join(evidence, '1-startup.png') })
 
   const overlay = page.locator('.fixed-space-overlay')

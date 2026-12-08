@@ -1,6 +1,7 @@
 import type {
   ComputeSlotBoard,
   ComputeSlotNode,
+  ComputeSlotPeriodType,
   ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
   LocalCodexHostCandidate,
@@ -42,33 +43,15 @@ export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): bool
   return Number.isFinite(time) && time <= now
 }
 
-interface RankedWindow {
-  node: ComputeSlotNode
-  runtime: ComputeSlotRuntime
-  window: ComputeSlotQuotaWindow
-  used: number
+const PERIOD_DURATION_MS: Record<ComputeSlotPeriodType, number | null> = {
+  five_hour: 5 * 60 * 60_000,
+  weekly: 7 * 24 * 60 * 60_000,
+  seven_day: 7 * 24 * 60 * 60_000,
+  monthly: 30 * 24 * 60 * 60_000,
+  unknown: null,
 }
 
-/** The fullest current window across the board, or null when none reported a value. */
-export function tightestWindow(board: ComputeSlotBoard, now: number): RankedWindow | null {
-  let best: RankedWindow | null = null
-  for (const node of board.nodes) {
-    for (const runtime of node.runtimes) {
-      if (runtime.status === 'node-offline') continue
-      for (const account of runtime.accounts) {
-        for (const window of account.windows) {
-          if (window.usedPercent === null || isWindowStale(window, now)) continue
-          if (!best || window.usedPercent > best.used) {
-            best = { node, runtime, window, used: window.usedPercent }
-          }
-        }
-      }
-    }
-  }
-  return best
-}
-
-const PERIOD_RANK: Record<ComputeSlotQuotaWindow['periodType'], number> = {
+const SHORT_PERIOD_RANK: Record<ComputeSlotPeriodType, number> = {
   five_hour: 0,
   weekly: 1,
   seven_day: 1,
@@ -76,12 +59,92 @@ const PERIOD_RANK: Record<ComputeSlotQuotaWindow['periodType'], number> = {
   unknown: 3,
 }
 
+const LONG_PERIOD_RANK: Record<ComputeSlotPeriodType, number> = {
+  monthly: 0,
+  weekly: 1,
+  seven_day: 1,
+  five_hour: 2,
+  unknown: 3,
+}
+
+const COOLING_OFF_MS = 15 * 60_000
+const URGENCY_BASE_WEIGHT = 0.4
+const URGENCY_TIME_WEIGHT = 0.6
+const SCORE_TIE_EPSILON = 0.5
+
 const RUNTIME_ORDER = ['codex', 'antigravity', 'claude-code']
 
 /** At most this many runtimes sit side by side in the status bar; the rest become `+N`. */
 export const MAX_STATUS_SEGMENTS = 3
 
-/** Picks one window per runtime: fullest, then shorter period, then the nearer reset. */
+function windowTimeLeftMs(window: ComputeSlotQuotaWindow, now: number): number | null {
+  if (!window.resetsAt) return null
+  const resetTime = Date.parse(window.resetsAt)
+  if (!Number.isFinite(resetTime) || resetTime <= now) return null
+  return resetTime - now
+}
+
+interface WindowUrgencyMetrics {
+  used: number
+  timeLeftMs: number | null
+  tier: 1 | 2 | 3
+  score: number
+}
+
+function windowUrgencyMetrics(window: ComputeSlotQuotaWindow, now: number): WindowUrgencyMetrics {
+  const used = window.usedPercent ?? 0
+  const timeLeftMs = windowTimeLeftMs(window, now)
+  const durationMs = PERIOD_DURATION_MS[window.periodType]
+  const r =
+    timeLeftMs !== null && durationMs !== null
+      ? Math.min(1, Math.max(0, timeLeftMs / durationMs))
+      : 0.5
+  const coolingOff = timeLeftMs !== null && timeLeftMs <= COOLING_OFF_MS
+  const tier: 1 | 2 | 3 = used >= 100 ? 3 : used >= 90 && !coolingOff ? 2 : 1
+  const score = used * (URGENCY_BASE_WEIGHT + URGENCY_TIME_WEIGHT * r)
+  return { used, timeLeftMs, tier, score }
+}
+
+/**
+ * Three-tier urgency comparator (< 0 means `a` is more urgent than `b`).
+ * Layer 3 (exhausted) prefers longer remaining lockout; Layer 2 (>= 90% and > 15m left) and
+ * Layer 1 compete by time-weighted score `used * (0.4 + 0.6 * r)`.
+ */
+export function compareWindowsByUrgency(
+  a: ComputeSlotQuotaWindow,
+  b: ComputeSlotQuotaWindow,
+  now: number,
+): number {
+  if (a.usedPercent === null && b.usedPercent === null) return 0
+  if (a.usedPercent === null) return 1
+  if (b.usedPercent === null) return -1
+
+  const ma = windowUrgencyMetrics(a, now)
+  const mb = windowUrgencyMetrics(b, now)
+  if (ma.tier !== mb.tier) return mb.tier - ma.tier
+
+  if (ma.tier === 3) {
+    if (ma.timeLeftMs !== null && mb.timeLeftMs !== null) {
+      return mb.timeLeftMs - ma.timeLeftMs
+    }
+    if (ma.timeLeftMs !== null && mb.timeLeftMs === null) return -1
+    if (ma.timeLeftMs === null && mb.timeLeftMs !== null) return 1
+    return LONG_PERIOD_RANK[a.periodType] - LONG_PERIOD_RANK[b.periodType]
+  }
+
+  if (Math.abs(ma.score - mb.score) >= SCORE_TIE_EPSILON) {
+    return mb.score - ma.score
+  }
+  if (ma.used !== mb.used) return mb.used - ma.used
+  const periodDiff = SHORT_PERIOD_RANK[a.periodType] - SHORT_PERIOD_RANK[b.periodType]
+  if (periodDiff !== 0) return periodDiff
+  if (ma.timeLeftMs !== null && mb.timeLeftMs !== null) return ma.timeLeftMs - mb.timeLeftMs
+  if (ma.timeLeftMs !== null) return -1
+  if (mb.timeLeftMs !== null) return 1
+  return 0
+}
+
+/** Picks one window per runtime by three-tier urgency; skips null and stale windows. */
 export function representativeWindow(
   runtime: ComputeSlotRuntime,
   now: number,
@@ -90,20 +153,10 @@ export function representativeWindow(
   for (const account of runtime.accounts) {
     for (const window of account.windows) {
       if (window.usedPercent === null || isWindowStale(window, now)) continue
-      if (!best || compareWindows(window, best) < 0) best = window
+      if (!best || compareWindowsByUrgency(window, best, now) < 0) best = window
     }
   }
   return best
-}
-
-function compareWindows(a: ComputeSlotQuotaWindow, b: ComputeSlotQuotaWindow): number {
-  const used = (b.usedPercent ?? -1) - (a.usedPercent ?? -1)
-  if (used !== 0) return used
-  const period = PERIOD_RANK[a.periodType] - PERIOD_RANK[b.periodType]
-  if (period !== 0) return period
-  const ta = a.resetsAt ? Date.parse(a.resetsAt) : Number.POSITIVE_INFINITY
-  const tb = b.resetsAt ? Date.parse(b.resetsAt) : Number.POSITIVE_INFINITY
-  return ta - tb
 }
 
 /** Compact countdown for the status bar, e.g. `1h12m`; null when unknown or already passed. */
@@ -140,6 +193,9 @@ export interface QuotaSegment {
   level: QuotaLevel | 'none'
   /** Period plus percentage (`周8%`), or a word that is never a number (`按量`, `未登录`). */
   text: string
+  /** What the icon-only status bar prints: `text`, shortened for non-numeric states (`待刷`, `!`, `—`). */
+  short: string
+  period: string
   used: number | null
   /** The value came from CodexHost on this computer because Studio itself has none. */
   viaLocalHost: boolean
@@ -154,10 +210,8 @@ export interface QuotaStatusSummary {
   segments: QuotaSegment[]
   /** Local runtimes left out of `segments`. */
   overflow: number
-  /** Index in `segments` of the fullest one (kept when the window is narrow), or -1. */
-  primary: number
-  /** Highest used value among the shown segments, for the gauge icon. */
-  gauge: number | null
+  /** The narrow window keeps the most urgent local runtime, even if it overflowed at full width. */
+  primary: QuotaSegment | null
   remote: { online: number; total: number; issue: boolean }
   /** Whole-entry label for `aria-label` and the plain fallback text. */
   label: string
@@ -176,6 +230,8 @@ function fallbackText(runtime: ComputeSlotRuntime, now: number): string {
   return '未知'
 }
 
+const SHORT_FALLBACK: Record<string, string> = { 待刷新: '待刷', 失败: '!', 未知: '—' }
+
 function runtimeOrder(a: ComputeSlotRuntime, b: ComputeSlotRuntime): number {
   const ia = RUNTIME_ORDER.indexOf(a.runtimeId)
   const ib = RUNTIME_ORDER.indexOf(b.runtimeId)
@@ -183,11 +239,16 @@ function runtimeOrder(a: ComputeSlotRuntime, b: ComputeSlotRuntime): number {
   return a.name.localeCompare(b.name)
 }
 
+interface BuiltSegment {
+  segment: QuotaSegment
+  window: ComputeSlotQuotaWindow | null
+}
+
 function buildSegment(
   runtime: ComputeSlotRuntime,
   hosts: ComputeSlotNode[],
   now: number,
-): QuotaSegment {
+): BuiltSegment {
   const shortName = shortRuntimeName(runtime)
   let window = representativeWindow(runtime, now)
   let via: ComputeSlotNode | null = null
@@ -195,7 +256,7 @@ function buildSegment(
     for (const host of hosts) {
       const same = host.runtimes.find((item) => item.runtimeId === runtime.runtimeId)
       const found = same ? representativeWindow(same, now) : null
-      if (found && (!window || compareWindows(found, window) < 0)) {
+      if (found && (!window || compareWindowsByUrgency(found, window, now) < 0)) {
         window = found
         via = host
       }
@@ -204,36 +265,60 @@ function buildSegment(
   if (!window || window.usedPercent === null) {
     const text = fallbackText(runtime, now)
     return {
-      runtimeId: runtime.runtimeId,
-      shortName,
-      level: 'none',
-      text,
-      used: null,
-      viaLocalHost: false,
-      resetShort: null,
-      title: `${runtime.name}：${text === '按量' ? 'API Key 按量计费，没有额度窗口' : text}`,
+      window: null,
+      segment: {
+        runtimeId: runtime.runtimeId,
+        shortName,
+        level: 'none',
+        text,
+        short: SHORT_FALLBACK[text] ?? text,
+        period: '',
+        used: null,
+        viaLocalHost: false,
+        resetShort: null,
+        title: `${runtime.name}：${text === '按量' ? 'API Key 按量计费，没有额度窗口' : text}`,
+      },
     }
   }
   const used = window.usedPercent
   const level = quotaLevel(used)
-  const scope = window.scope ? `${window.scope} · ` : ''
+  const scope = window.scope && !window.label.includes(window.scope) ? `${window.scope} · ` : ''
+  const countdown = shortCountdown(window.resetsAt, now)
+  const text = `${SHORT_PERIOD[window.periodType]}${used}%`
   return {
-    runtimeId: runtime.runtimeId,
-    shortName,
-    level,
-    text: `${SHORT_PERIOD[window.periodType]}${used}%`,
-    used,
-    viaLocalHost: via !== null,
-    resetShort: level === 'exhausted' ? shortCountdown(window.resetsAt, now) : null,
-    title:
-      `${runtime.name}：${scope}${window.label} 已用 ${used}%` +
-      (via ? `（经${via.name}观测）` : ''),
+    window,
+    segment: {
+      runtimeId: runtime.runtimeId,
+      shortName,
+      level,
+      text,
+      short: text,
+      period: SHORT_PERIOD[window.periodType],
+      used,
+      viaLocalHost: via !== null,
+      resetShort: level === 'exhausted' ? countdown : null,
+      title:
+        `${runtime.name}：${scope}${window.label} 已用 ${used}%` +
+        (countdown ? `（${countdown} 后重置）` : '') +
+        (via ? `（经${via.name}观测）` : ''),
+    },
   }
+}
+
+/** Index of the most urgent built segment, or -1 when none has a value. */
+function mostUrgent(built: BuiltSegment[], now: number): number {
+  let best = -1
+  built.forEach((item, index) => {
+    if (!item.window) return
+    const top = best === -1 ? null : built[best].window
+    if (!top || compareWindowsByUrgency(item.window, top, now) < 0) best = index
+  })
+  return best
 }
 
 /**
  * Status bar summary: this computer's runtimes side by side in a fixed order, one window each.
- * Runtimes at 90 % or more are never hidden behind `+N`.
+ * Tier 3 and tier 2 alarms claim the available slots before regular windows.
  */
 export function quotaStatusSummary(
   board: ComputeSlotBoard | null,
@@ -253,25 +338,25 @@ export function quotaStatusSummary(
         ),
     ),
   }
-  const probing = nodes.some((node) => node.status === 'probing')
+  const probing = nodes.some((node) => node.thisMachine && node.status === 'probing')
   if (!local || local.probedAt === null) {
     return {
       mode: 'unchecked',
       segments: [],
       overflow: 0,
-      primary: -1,
-      gauge: null,
+      primary: null,
       remote,
       label: probing ? '额度 · 检查中' : '额度 · 未检查',
-      title: '运行时额度：还没有检查。点击查看本机 Codex、agy、Claude Code 和 CodexHost 的额度',
+      title: probing ? '正在检查本机额度' : '还没有检查本机额度',
     }
   }
   const hosts = nodes.filter((node) => node.source !== 'local' && node.thisMachine)
-  const all = local.runtimes
+  const built = local.runtimes
     .filter((runtime) => runtime.status !== 'not-installed')
     .slice()
     .sort(runtimeOrder)
     .map((runtime) => buildSegment(runtime, hosts, now))
+  const all = built.map((item) => item.segment)
   if (
     all.length === 0 ||
     all.every((segment) => segment.level === 'none' && segment.text === '未知')
@@ -280,39 +365,42 @@ export function quotaStatusSummary(
       mode: 'unknown',
       segments: [],
       overflow: 0,
-      primary: -1,
-      gauge: null,
+      primary: null,
       remote,
       label: '额度 · 未知',
-      title: '运行时额度：已检查，但没有读到任何额度百分比',
+      title: '已检查，但没有读到任何额度百分比',
     }
   }
-  // Alarms first claim slots, then the fixed order fills the rest; display keeps fixed order.
-  const alarm = (segment: QuotaSegment) => (segment.used ?? 0) >= 90
-  const chosen = new Set<QuotaSegment>(all.filter(alarm).slice(0, MAX_STATUS_SEGMENTS))
-  for (const segment of all) {
+  // Alarms claim slots first, most urgent first; the fixed order fills the rest and the
+  // display keeps the fixed order.
+  const alarms = built
+    .filter(
+      (item): item is BuiltSegment & { window: ComputeSlotQuotaWindow } =>
+        item.window !== null && windowUrgencyMetrics(item.window, now).tier >= 2,
+    )
+    .sort((a, b) => compareWindowsByUrgency(a.window, b.window, now))
+  const chosen = new Set<BuiltSegment>(alarms.slice(0, MAX_STATUS_SEGMENTS))
+  for (const item of built) {
     if (chosen.size >= MAX_STATUS_SEGMENTS) break
-    chosen.add(segment)
+    chosen.add(item)
   }
-  const segments = all.filter((segment) => chosen.has(segment))
-  let primary = -1
-  segments.forEach((segment, index) => {
-    if (segment.used === null) return
-    if (primary === -1 || segment.used > (segments[primary].used ?? -1)) primary = index
-  })
-  const gauge = primary === -1 ? null : segments[primary].used
-  const label = `额度 · ${segments.map((segment) => `${segment.shortName} ${segment.text}`).join(' · ')}`
+  const primary = built[Math.max(0, mostUrgent(built, now))].segment
+  const segments = built
+    .filter((item) => chosen.has(item))
+    .map(({ segment }) =>
+      segment !== primary && segment.resetShort ? { ...segment, resetShort: null } : segment,
+    )
+  const label = `额度 · ${all.map((segment) => `${segment.shortName} ${segment.text}`).join(' · ')}`
   const lines = all.map((segment) => segment.title)
   if (remote.total > 0) lines.push(`远端主机：${remote.online}/${remote.total} 在线（点开查看）`)
   return {
     mode: 'segments',
     segments,
     overflow: all.length - segments.length,
-    primary: primary === -1 ? 0 : primary,
-    gauge,
+    primary,
     remote,
     label,
-    title: `运行时额度（已用比例）\n${lines.join('\n')}`,
+    title: lines.join('\n'),
   }
 }
 

@@ -8,6 +8,7 @@ import {
 } from '../../components/settings/compute-slots/compute-slots-view'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { LocalCodexHostImportDialog } from './LocalCodexHostImportDialog'
+import { RuntimeIcon } from './RuntimeIcon'
 import {
   claudeSubscriptionHint,
   formatResetParts,
@@ -15,13 +16,29 @@ import {
   popoverSections,
   quotaLevel,
   quotaStatusSummary,
+  shortRuntimeName,
   type QuotaSegment,
   type QuotaStatusSummary,
 } from './quota-view'
 import { shouldOfferLocalImport, useRuntimeQuotaStore } from './runtime-quota-store'
 import './runtime-quota.css'
 
-/** Status bar entry: this computer's runtimes side by side; click for the popover. */
+/** A full-board or remote refresh can run concurrently. Cancel only probes on this machine. */
+function cancelThisMachine(): void {
+  const { board, cancel } = useRuntimeQuotaStore.getState()
+  if (!board) {
+    cancel('local')
+    return
+  }
+  for (const node of board.nodes) {
+    if (node.thisMachine) cancel(node.nodeId)
+  }
+}
+
+/**
+ * Status bar entry: a refresh key, then this computer's runtimes side by side as icon + value.
+ * The refresh key probes this computer without opening anything; the runtimes toggle the popover.
+ */
 export function QuotaStatusItem(): React.ReactElement {
   const board = useRuntimeQuotaStore((s) => s.board)
   const load = useRuntimeQuotaStore((s) => s.load)
@@ -31,7 +48,7 @@ export function QuotaStatusItem(): React.ReactElement {
   const [open, setOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const anchorRef = useRef<HTMLButtonElement>(null)
+  const anchorRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     // Reads the in-memory snapshot only; startup never probes.
@@ -45,39 +62,68 @@ export function QuotaStatusItem(): React.ReactElement {
     busy.has('this-machine') ||
     busy.has('*') ||
     (board?.nodes.some((node) => node.thisMachine && node.status === 'probing') ?? false)
-  const failed = !!error && summary.mode !== 'segments'
+  const refreshError = refreshing ? null : error
+  const failed = !!refreshError && summary.mode !== 'segments'
+  const store = useRuntimeQuotaStore.getState
+  const onRefresh = () => {
+    if (refreshing) cancelThisMachine()
+    else void store().refreshThisMachine()
+  }
+  const refreshLabel = refreshing ? '取消刷新本机运行时额度' : '刷新本机运行时额度'
   return (
     <>
-      <button
+      <div
         ref={anchorRef}
-        type="button"
-        className={`status-bar-item rq-status rq-mode-${failed ? 'failed' : summary.mode}`}
-        title={error ? `${summary.title}\n刷新失败：${error}` : summary.title}
-        aria-label={failed ? '额度 · 刷新失败' : summary.label}
-        aria-expanded={open}
-        data-status-item="runtime-quota"
-        onClick={() => setOpen((value) => !value)}
+        className={`rq-status rq-mode-${failed ? 'failed' : summary.mode}${refreshing ? ' rq-refreshing' : ''}`}
       >
-        <QuotaGauge
-          used={summary.gauge}
-          spinning={refreshing}
-          empty={summary.mode !== 'segments'}
-        />
-        {failed ? (
-          <span className="status-bar-text">额度 · 刷新失败</span>
-        ) : summary.mode === 'segments' ? (
-          <StatusSegments summary={summary} />
-        ) : (
-          <span className="status-bar-text">
-            {refreshing && summary.mode === 'unchecked' ? '额度 · 检查中…' : summary.label}
-          </span>
-        )}
-        {error && !failed && (
-          <span className="rq-warn-mark" aria-hidden="true">
-            !
-          </span>
-        )}
-      </button>
+        <button
+          type="button"
+          className="status-bar-item rq-refresh-btn"
+          title={refreshLabel}
+          aria-label={refreshLabel}
+          onClick={onRefresh}
+        >
+          <RefreshGlyph spinning={refreshing} />
+        </button>
+        <button
+          type="button"
+          className="status-bar-item rq-trigger-btn"
+          data-status-item="runtime-quota"
+          title={`运行时额度（已用比例 · 点击${open ? '收起' : '展开'}详情）\n${summary.title}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
+          aria-label={
+            failed
+              ? '运行时额度 · 刷新失败'
+              : refreshing && summary.mode === 'unchecked'
+                ? '运行时额度 · 检查中'
+                : summary.label
+          }
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-busy={refreshing}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {failed ? (
+            <span className="status-bar-text rq-failed-text">
+              <span aria-hidden="true">!</span>刷新失败
+            </span>
+          ) : summary.mode === 'segments' ? (
+            <StatusSegments summary={summary} />
+          ) : (
+            <span className="status-bar-text rq-placeholder">
+              {summary.mode === 'unknown' && <span aria-hidden="true">—</span>}
+              {summary.mode === 'unchecked' && !refreshing && (
+                <span className="rq-unchecked-ring" aria-hidden="true" />
+              )}
+              {summary.mode === 'unknown' ? '额度未知' : refreshing ? '检查中…' : '未检查'}
+            </span>
+          )}
+          {refreshError && !failed && (
+            <span className="rq-warn-mark" aria-hidden="true">
+              !
+            </span>
+          )}
+        </button>
+      </div>
       <FloatingSurface
         anchorRef={anchorRef}
         open={open}
@@ -118,65 +164,46 @@ export function QuotaStatusItem(): React.ReactElement {
   )
 }
 
-/** 12px ring filled to the fullest shown value; spins while refreshing. */
-function QuotaGauge(props: {
-  used: number | null
-  spinning: boolean
-  empty: boolean
-}): React.ReactElement {
-  const circumference = 2 * Math.PI * 4.5
-  const filled = props.used === null ? 0 : Math.max(0.06, Math.min(1, props.used / 100))
+/** 12px circular arrow; spins in place while this computer is being probed. */
+function RefreshGlyph({ spinning }: { spinning: boolean }): React.ReactElement {
   return (
     <svg
-      className={`rq-gauge${props.spinning ? ' rq-spin' : ''}${props.empty ? ' rq-gauge-empty' : ''}`}
+      className={`rq-refresh-glyph${spinning ? ' rq-spin' : ''}`}
       width="12"
       height="12"
-      viewBox="0 0 12 12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <circle className="rq-gauge-track" cx="6" cy="6" r="4.5" />
-      {props.spinning ? (
-        <circle
-          className="rq-gauge-arc"
-          cx="6"
-          cy="6"
-          r="4.5"
-          strokeDasharray={`${circumference * 0.3} ${circumference}`}
-        />
-      ) : (
-        props.used !== null && (
-          <circle
-            className={`rq-gauge-arc rq-level-${quotaLevel(props.used)}`}
-            cx="6"
-            cy="6"
-            r="4.5"
-            strokeDasharray={`${circumference * filled} ${circumference}`}
-            transform="rotate(-90 6 6)"
-          />
-        )
-      )}
+      <path d="M13 8A5 5 0 1 1 11.5 4.4" />
+      <path d="M12.2 1.8V4.9H9.1" />
     </svg>
   )
 }
 
 function StatusSegments({ summary }: { summary: QuotaStatusSummary }): React.ReactElement {
   const { segments, overflow, primary, remote } = summary
-  const nonNumericShown = segments.filter((segment) => segment.used === null).length
+  const midOverflow =
+    overflow + segments.filter(foldsAtMediumWidth).length + Number(remote.total > 0)
+  const primaryInOverflow =
+    primary && !segments.some((segment) => segment.runtimeId === primary.runtimeId)
   return (
     <span className="rq-segments">
-      {segments.map((segment, index) => (
+      {segments.map((segment) => (
         <StatusSegment
           key={segment.runtimeId}
           segment={segment}
-          primary={index === primary}
-          first={index === 0}
+          primary={segment.runtimeId === primary?.runtimeId}
         />
       ))}
+      {primaryInOverflow && <StatusSegment segment={primary} primary narrowOnly />}
       {/* Each width shows its own count of what it folded away. */}
       {overflow > 0 && <span className="rq-more rq-more-wide">+{overflow}</span>}
-      {overflow + nonNumericShown > 0 && (
-        <span className="rq-more rq-more-mid">+{overflow + nonNumericShown}</span>
-      )}
+      {midOverflow > 0 && <span className="rq-more rq-more-mid">+{midOverflow}</span>}
       {segments.length + overflow > 1 && (
         <span className="rq-more rq-more-narrow">+{segments.length + overflow - 1}</span>
       )}
@@ -189,29 +216,49 @@ function StatusSegments({ summary }: { summary: QuotaStatusSummary }): React.Rea
   )
 }
 
+function foldsAtMediumWidth(segment: QuotaSegment): boolean {
+  const state = STATE_CLASS[segment.text]
+  return state === 'payg' || state === 'unknown'
+}
+
 function StatusSegment(props: {
   segment: QuotaSegment
   primary: boolean
-  first: boolean
+  narrowOnly?: boolean
 }): React.ReactElement {
   const { segment } = props
+  const numeric = segment.used !== null
   const classes = [
     'rq-seg',
     `rq-seg-level-${segment.level}`,
-    segment.used === null ? 'rq-seg-nonnumeric' : '',
+    numeric ? '' : 'rq-seg-nonnumeric',
+    numeric ? '' : `rq-seg-state-${STATE_CLASS[segment.text] ?? 'other'}`,
     props.primary ? 'rq-seg-primary' : '',
-    props.first ? 'rq-seg-first' : '',
+    props.narrowOnly ? 'rq-seg-narrow-only' : '',
+    foldsAtMediumWidth(segment) ? 'rq-seg-fold-mid' : '',
   ]
     .filter(Boolean)
     .join(' ')
   return (
     <span className={classes}>
-      <span className="rq-seg-name">{segment.shortName}</span>
-      <span className="rq-seg-value">{segment.text}</span>
-      {segment.viaLocalHost && <span className="rq-seg-via">宿主</span>}
-      {segment.resetShort && <span className="rq-seg-reset">· {segment.resetShort}</span>}
+      <RuntimeIcon runtimeId={segment.runtimeId} name={segment.shortName} />
+      <span className="rq-seg-value">
+        {segment.period && <span className="rq-seg-period">{segment.period}</span>}
+        {numeric ? `${segment.used}%` : segment.short}
+      </span>
+      {segment.viaLocalHost && <span className="rq-seg-via">宿</span>}
+      {segment.resetShort && <span className="rq-seg-reset">·{segment.resetShort}</span>}
     </span>
   )
+}
+
+const STATE_CLASS: Record<string, string> = {
+  按量: 'payg',
+  未登录: 'signed-out',
+  待刷新: 'stale',
+  失败: 'failed',
+  未知: 'unknown',
+  未检查: 'unknown',
 }
 
 function QuotaPopover({
@@ -265,7 +312,7 @@ function QuotaPopover({
         </span>
         <span className="rq-spacer" />
         {refreshing ? (
-          <button type="button" onClick={() => store().cancel()}>
+          <button type="button" onClick={cancelThisMachine}>
             取消
           </button>
         ) : (
@@ -460,6 +507,7 @@ function RuntimeCard(props: {
   return (
     <div className={`rq-card rq-card-level-${cardLevel}`}>
       <div className="rq-runtime-head">
+        <RuntimeIcon runtimeId={runtime.runtimeId} name={shortRuntimeName(runtime)} size={14} />
         <strong>{runtime.name}</strong>
         <span className={`rq-pill rq-tone-${status.tone}`}>{status.label}</span>
         <span className="rq-spacer" />

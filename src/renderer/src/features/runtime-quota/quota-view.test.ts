@@ -7,10 +7,12 @@ import type {
 } from '@shared/compute-slots'
 import {
   claudeSubscriptionHint,
+  compareWindowsByUrgency,
   popoverSections,
   formatResetParts,
   quotaStatusSummary,
   quotaLevel,
+  representativeWindow,
   runtimeQuotaLine,
 } from './quota-view'
 
@@ -30,6 +32,16 @@ function window(
     observedAt: NOW,
     ...overrides,
   }
+}
+
+const afterMinutes = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
+
+function timedWindow(
+  periodType: ComputeSlotQuotaWindow['periodType'],
+  used: number,
+  minutes: number | null,
+): ComputeSlotQuotaWindow {
+  return window(used, { periodType, resetsAt: minutes === null ? null : afterMinutes(minutes) })
 }
 
 function runtime(
@@ -111,6 +123,102 @@ describe('quotaLevel', () => {
   })
 })
 
+describe('representativeWindow', () => {
+  const day = 24 * 60
+  it.each([
+    [85, 10, 60, 5 * day, 'weekly'],
+    [85, 180, 60, 5 * day, 'five_hour'],
+    [92, 25, 60, 5 * day, 'five_hour'],
+    [92, 8, 60, 5 * day, 'weekly'],
+    [92, 8, 20, 5 * day, 'five_hour'],
+    [75, 60, 1, 7 * day - 60, 'five_hour'],
+    [100, 12, 100, 4 * day, 'weekly'],
+    [40, null, 55, null, 'weekly'],
+    [90, 15, 89, 7 * day, 'weekly'],
+    [90, 16, 89, 7 * day, 'five_hour'],
+  ] as const)('5h %i%%（%s 分钟）对周 %i%%（%s 分钟）选 %s', (a, aTime, b, bTime, period) => {
+    const windows = [timedWindow('five_hour', a, aTime), timedWindow('weekly', b, bTime)]
+    for (const pair of [windows, windows.slice().reverse()]) {
+      expect(representativeWindow(runtime('codex', 'Codex', pair), NOW)?.periodType).toBe(period)
+    }
+  })
+
+  it('没有有效重置时间或周期时采用 r=0.5，80% 的分数夹在 55 和 57 之间', () => {
+    for (const sample of [
+      timedWindow('weekly', 80, null),
+      window(80, { resetsAt: 'invalid' }),
+      timedWindow('unknown', 80, 5),
+    ]) {
+      expect(compareWindowsByUrgency(sample, timedWindow('five_hour', 55, 300), NOW)).toBeLessThan(
+        0,
+      )
+      expect(
+        compareWindowsByUrgency(sample, timedWindow('five_hour', 57, 300), NOW),
+      ).toBeGreaterThan(0)
+    }
+  })
+
+  it('耗尽优先；已知锁定时间优先，均未知时长周期优先', () => {
+    const ordered = [
+      timedWindow('five_hour', 100, 1),
+      timedWindow('monthly', 100, null),
+      timedWindow('seven_day', 100, null),
+      timedWindow('five_hour', 100, null),
+      timedWindow('weekly', 99, null),
+    ]
+    expect(
+      ordered
+        .slice()
+        .reverse()
+        .sort((a, b) => compareWindowsByUrgency(a, b, NOW)),
+    ).toEqual(ordered)
+  })
+
+  it('两个已知耗尽窗口同时解锁时平手', () => {
+    expect(
+      compareWindowsByUrgency(
+        timedWindow('weekly', 100, 15),
+        timedWindow('five_hour', 100, 15),
+        NOW,
+      ),
+    ).toBe(0)
+  })
+
+  it('同层分差小于 0.5 时按百分比、短周期、近重置点依次打破平手', () => {
+    // The longer window scores 56.2, only 0.2 more than the five-hour window.
+    expect(
+      compareWindowsByUrgency(
+        timedWindow('five_hour', 80, 150),
+        timedWindow('weekly', 56.2, 7 * day),
+        NOW,
+      ),
+    ).toBeLessThan(0)
+    expect(
+      compareWindowsByUrgency(
+        timedWindow('five_hour', 80, 150),
+        timedWindow('weekly', 80, 3.5 * day),
+        NOW,
+      ),
+    ).toBeLessThan(0)
+    expect(
+      compareWindowsByUrgency(
+        timedWindow('five_hour', 80, 150),
+        timedWindow('five_hour', 80, 151),
+        NOW,
+      ),
+    ).toBeLessThan(0)
+  })
+
+  it('过期、刚到重置点和空百分比的窗口均跳过', () => {
+    const current = window(3)
+    const invalid = [timedWindow('weekly', 100, -1), timedWindow('five_hour', 100, 0), window(null)]
+    expect(representativeWindow(runtime('codex', 'Codex', [...invalid, current]), NOW)).toBe(
+      current,
+    )
+    expect(representativeWindow(runtime('codex', 'Codex', invalid), NOW)).toBeNull()
+  })
+})
+
 describe('quotaStatusSummary', () => {
   it('从未探测时显示未检查，不显示 0%', () => {
     const unprobed = board([node('local', [], { probedAt: null, status: 'not-probed' })])
@@ -154,11 +262,11 @@ describe('quotaStatusSummary', () => {
       'Claude 按量',
     ])
     expect(summary.segments[2]).toMatchObject({ level: 'none', used: null })
-    expect(summary.segments[summary.primary].shortName).toBe('agy')
+    expect(summary.primary?.shortName).toBe('agy')
     expect(summary.overflow).toBe(0)
   })
 
-  it('同百分比时短周期优先；已过重置点的不算，只剩旧值时显示待刷新', () => {
+  it('同分同百分比时短周期优先；已过重置点的不算，只剩旧值时显示待刷新', () => {
     const value = board([
       node('local', [
         runtime('codex', 'Codex', [window(0, { periodType: 'weekly', label: '每周' }), window(0)]),
@@ -185,7 +293,7 @@ describe('quotaStatusSummary', () => {
     expect(summary.remote).toEqual({ online: 0, total: 1, issue: true })
   })
 
-  it('超过 3 个时折叠成 +N，但 90% 以上的不会被藏起来', () => {
+  it('第四个运行时的 tier 2 告警优先占槽，最终按固定序显示', () => {
     const value = board([
       node('local', [
         runtime('codex', 'Codex', [window(10)]),
@@ -197,7 +305,103 @@ describe('quotaStatusSummary', () => {
     const summary = quotaStatusSummary(value, NOW)
     expect(summary.segments.map((s) => s.shortName)).toEqual(['Codex', 'agy', 'Pi'])
     expect(summary.overflow).toBe(1)
-    expect(summary.segments[summary.primary].level).toBe('tight')
+    expect(summary.primary?.level).toBe('tight')
+  })
+
+  it('多个运行时耗尽时仅主段带倒计时，其余时长仍可在 tooltip 查看', () => {
+    const summary = quotaStatusSummary(
+      board([
+        node('local', [
+          runtime('codex', 'Codex', [timedWindow('five_hour', 100, 12)]),
+          runtime('antigravity', 'agy', [timedWindow('weekly', 100, 4 * 1440)]),
+          runtime('claude-code', 'Claude Code', [timedWindow('monthly', 100, null)]),
+        ]),
+      ]),
+      NOW,
+    )
+    expect(summary.primary).toMatchObject({ runtimeId: 'antigravity', resetShort: '4d0h' })
+    expect(summary.segments.map((s) => s.resetShort)).toEqual([null, '4d0h', null])
+    expect(summary.segments[0].title).toContain('12m 后重置')
+  })
+
+  it('第四个运行时将在 15 分钟内重置时按固定顺序折叠，窄窗仍选全体最迫切的一项', () => {
+    const summary = quotaStatusSummary(
+      board([
+        node('local', [
+          runtime('pi', 'Pi', [timedWindow('five_hour', 99, 15)]),
+          runtime('claude-code', 'Claude Code', [window(1)]),
+          runtime('antigravity', 'agy', [window(2)]),
+          runtime('codex', 'Codex', [window(3)]),
+        ]),
+      ]),
+      NOW,
+    )
+    expect(summary.segments.map((s) => s.runtimeId)).toEqual([
+      'codex',
+      'antigravity',
+      'claude-code',
+    ])
+    expect(summary.overflow).toBe(1)
+    expect(summary.primary?.runtimeId).toBe('pi')
+  })
+
+  it('四个告警争三个槽时按迫切分取舍，再按运行时固定序展示', () => {
+    const summary = quotaStatusSummary(
+      board([
+        node('local', [
+          runtime('codex', 'Codex', [timedWindow('five_hour', 91, 300)]),
+          runtime('antigravity', 'agy', [timedWindow('five_hour', 99, 20)]),
+          runtime('claude-code', 'Claude Code', [timedWindow('five_hour', 100, 10)]),
+          runtime('pi', 'Pi', [timedWindow('five_hour', 95, 300)]),
+        ]),
+      ]),
+      NOW,
+    )
+    expect(summary.segments.map((s) => s.runtimeId)).toEqual(['codex', 'claude-code', 'pi'])
+    expect(summary.primary?.runtimeId).toBe('claude-code')
+  })
+
+  it('本机多个 CodexHost 补位共用迫切度排序，并保留实际选中来源', () => {
+    const summary = quotaStatusSummary(
+      board([
+        node('local', [runtime('codex', 'Codex', [])]),
+        node('codexhost:a', [runtime('codex', 'Codex', [timedWindow('five_hour', 85, 10)])]),
+        node('codexhost:b', [runtime('codex', 'Codex', [timedWindow('weekly', 60, 5 * 1440)])]),
+      ]),
+      NOW,
+    )
+    expect(summary.primary).toMatchObject({ viaLocalHost: true, text: '周60%', period: '周' })
+    expect(summary.primary?.title).toContain('codexhost:b')
+  })
+
+  it.each([
+    ['待刷新', '待刷', runtime('pi', 'Pi', [timedWindow('five_hour', 100, 0)])],
+    ['失败', '!', runtime('pi', 'Pi', [], { status: 'probe-failed' })],
+    ['未知', '—', runtime('pi', 'Pi', [window(null)])],
+    [
+      '按量',
+      '按量',
+      runtime('pi', 'Pi', [], {
+        accounts: [{ ...runtime('pi', 'Pi', []).accounts[0], authState: 'api-key' }],
+      }),
+    ],
+    ['未登录', '未登录', runtime('pi', 'Pi', [], { status: 'not-logged-in' })],
+  ] as const)('非数值状态 %s 显示 %s，保留完整原因且不填百分比', (full, short, item) => {
+    const summary = quotaStatusSummary(
+      board([node('local', [runtime('codex', 'Codex', [window(1)]), item])]),
+      NOW,
+    )
+    const segment = summary.segments[1]
+    expect(segment).toMatchObject({
+      level: 'none',
+      text: full,
+      short,
+      period: '',
+      used: null,
+      resetShort: null,
+    })
+    expect(segment.title).not.toMatch(/0%|100%/)
+    expect(summary.label).toContain(full)
   })
 
   it('全部未知时显示未知', () => {
