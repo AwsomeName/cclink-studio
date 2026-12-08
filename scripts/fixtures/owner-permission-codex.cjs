@@ -67,7 +67,8 @@ async function turn(p, turnId) {
     if (studio.enabled_tools.some((name) => name.startsWith('owner_memory_')))
       throw Error('Worker received a memory tool')
     await call('owner_memory_search', { query: '三条' }, true)
-    await call('owner_command', { command: 'pwd' })
+    // A worker with a failed sandbox probe needs approval even for a literal read.
+    await call('owner_command', { command: 'pwd' }, true)
     await call('editor_write', { filePath: 'report.sh', content: 'printf ok' })
     await call('owner_command', { command: 'sh report.sh' }, true)
     await call('editor_mkdir', { paths: ['新建目录'] })

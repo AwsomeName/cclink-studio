@@ -1,3 +1,5 @@
+import { DeskRevisionCard } from './desk-revision-card'
+import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { AffairProcessRecord } from './affair-process-record'
 import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
@@ -24,6 +26,37 @@ import {
   type OwnerHomeView,
 } from './owner-workbench'
 import './owner.css'
+
+/** Older conversation inputs can survive in workspace state. Keep their text available for explicit reuse after reassignment. */
+function UnsentAffairDrafts({ a, tab }: { a: Affair; tab: Tab }) {
+  const [loadError, setLoadError] = useState('')
+  useEffect(() => {
+    let current = true
+    void useAgentStore
+      .getState()
+      .loadAffairHistory(a.id)
+      .catch(() => {
+        if (current) setLoadError('旧交办草稿读取失败，可重新打开交办页重试。')
+      })
+    return () => {
+      current = false
+    }
+  }, [a.id])
+  const transient = useOwnerShared((s) => s.drafts[a.id]?.text)
+  const chat = useAgentStore((s) => s.conversations[session(a, 'chat')]?.input)
+  const coordinator = useAgentStore((s) => s.conversations[session(a, 'main')]?.input)
+  const drafts = [...new Set([transient, chat, coordinator, tab.ownerDraft?.text].filter(Boolean))]
+  return drafts.length ? (
+    <details>
+      <summary>有未发送的交办草稿，可复制到主聊天</summary>
+      {drafts.map((draft, i) => (
+        <pre key={i}>{draft}</pre>
+      ))}
+    </details>
+  ) : loadError ? (
+    <p role="alert">{loadError}</p>
+  ) : null
+}
 
 function Inspector({ a, back }: { a: Affair; back: () => void }) {
   const save = useOwners((s) => s.save),
@@ -62,7 +95,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
         <button onClick={back}>‹ 我的事务</button>
         <h1>{a.title}</h1>
         <button disabled={!a.ownerId} onClick={() => void discussAffair(a.id)}>
-          在主聊天中讨论
+          在主聊天中讨论/修订
         </button>
         <p>{a.goal}</p>
         <div className="own-call">
@@ -324,9 +357,11 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
               <div className="own-owner-bar">
                 <b>{a.title}</b>
                 <button disabled={!a.ownerId} onClick={() => void discussAffair(a.id)}>
-                  在主聊天中讨论
+                  在主聊天中讨论/修订
                 </button>
               </div>
+              <UnsentAffairDrafts a={a} tab={tab} />
+              <DeskRevisionCard a={a} />
               <AffairOwnerBar a={a} />
               <AffairHomeBar a={a} />
               <AffairSlotBar a={a} />

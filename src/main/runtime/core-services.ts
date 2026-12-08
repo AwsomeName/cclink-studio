@@ -1,6 +1,6 @@
 import { BuiltinAgentRoleRegistry } from '../agent/agent-profile-registry'
 import { affairStatus } from '../../shared/owner/affair-status'
-import { homeLabel, homeOrPersonal } from '../../shared/owner/affair'
+import { homeLabel, homeOrPersonal, sameHome } from '../../shared/owner/affair'
 import {
   applyNetworkRouting,
   getProxyCoreService,
@@ -72,6 +72,7 @@ import { OwnerRuntime } from '../owner/owner-runtime'
 import { OwnerProfileService } from '../owner/owner-profiles'
 import { canonicalDeskFiles } from '../owner/owner-desk-files'
 import { OwnerIdentityContext } from '../owner/owner-identity-context'
+import { OwnerAffairTools } from '../mcp/modules/owner-affair'
 import { OwnerMemoryTools } from '../mcp/modules/owner-memory'
 import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
 import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
@@ -678,6 +679,18 @@ export async function bootstrapMainProcessServices(
         await runtime.agentBridge.releaseOwnerDesk('owner-desk-' + id)
       },
     },
+    {
+      privateRoots: async () => {
+        const personal = await personalSpace()
+        return [join(personal, 'Owner'), join(personal, 'Owner 事务'), app.getPath('userData')]
+      },
+      workActive: (id) =>
+        !ownerRuntime.work.interrupted(id) ||
+        !!ownerRuntime.work.activeQuestion(id) ||
+        (runtime.agentRuntimeStateStore?.activeRuns() ?? []).some((run) =>
+          run.conversationId.startsWith('owner-' + id + '-'),
+        ),
+    },
   )
   runtime.ownerIdentity = new OwnerIdentityContext({
     profile: (id) => ownerProfiles.get(id),
@@ -739,6 +752,25 @@ export async function bootstrapMainProcessServices(
     window: () => runtime.mainWindow ?? null,
     sessionsFile: join(app.getPath('userData'), 'owners', 'sessions.json'),
   })
+  runtime.ownerAffairTools = new OwnerAffairTools(
+    ownerAffairs,
+    (a) => ownerRuntime.saved(a, true),
+    async (title, context) =>
+      (await runtime.permissionManager?.requestConfirmation({
+        conversationId: context.conversationId,
+        runId: context.agentRunId ?? undefined,
+        toolName: 'owner_affair_propose_revision',
+        params: {},
+        riskLevel: 'write',
+        allowAlways: false,
+        guard: '先暂停「' + title + '」并提交修订提议？',
+        summary: [{ label: '操作', value: '停止在途执行；修订内容仍须在交办页采纳。' }],
+      })) === true,
+    async (id) => {
+      await stopOwnerAffairRuns(id)
+      await ownerRuntime.waitForPausedWork(id)
+    },
+  )
   ownerRuntime.register(runtime.trustedRendererGuard)
   void ownerRuntime.ready().catch((e) => console.warn('[OwnerRuntime] 初始化读取失败', e))
   const keepOwnerCache = (a: import('../../shared/owner/affair').Affair) => ownerRuntime.saved(a)
@@ -1235,6 +1267,11 @@ export async function bootstrapMainProcessServices(
       if (conversationId.startsWith('owner-desk-') && conversationId !== 'owner-desk-' + a.ownerId)
         throw Error('交办负责人已变化，请重新打开交办页并选择负责 Bot 的主聊天')
       const profile = a.ownerId ? await ownerProfiles.get(a.ownerId) : undefined
+      if (
+        conversationId.startsWith('owner-desk-') &&
+        (!profile || !sameHome(profile.workspaceHome, a.workspaceHome))
+      )
+        throw Error('这件交办不在负责 Bot 所在项目')
       const work = ownerRuntime.work.snapshot()
       const active = work.busy.includes(id) || !!work.answering[id]
       return {

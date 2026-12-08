@@ -18,10 +18,49 @@ async function call(method, params) {
   return result.result
 }
 const tool = (name, args) => call('tools/call', { name, arguments: args })
-async function reply(input) {
+async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
   const listed = (await call('tools/list', {})).tools.map((t) => t.name)
+  if (setup.revisionSmoke) {
+    if (input.includes('你是本事务 Bot')) {
+      assert.ok(!listed.includes('owner_affair_list'))
+      assert.ok((await tool('owner_affair_read', { affairId: setup.id })).isError)
+      // Keep this real coordinating run in flight until the user's pause cancels it.
+      appendFileSync(join(process.env.CODEX_HOME, 'coordinator-started'), thread)
+      return new Promise(() => {})
+    }
+    if (input.includes('按图修订'))
+      assert.ok(parts.some((part) => part.type === 'image' && part.url.startsWith('data:image/')))
+    assert.ok(listed.includes('owner_affair_propose_revision'))
+    const list = JSON.parse((await tool('owner_affair_list', {})).content[0].text)
+    assert.deepEqual(
+      list.items.map((a) => a.id),
+      [setup.id],
+    )
+    assert.ok((await tool('owner_affair_read', { affairId: setup.peer })).isError)
+    const own = JSON.parse(
+      (await tool('owner_affair_read', { affairId: setup.id })).content[0].text,
+    )
+    if (input.includes('名下进展')) return own.title + '，' + own.status
+    assert.ok(input.includes(setup.id), 'missing mounted affair')
+    const replacement = input.includes('另一个版本') ? '第三版图表' : '附图表'
+    const response = await tool('owner_affair_propose_revision', {
+      affairId: setup.id,
+      revision: own.revision,
+      changes: {
+        edits: [{ field: 'outcome', index: 2, text: replacement }],
+        ...(input.includes('另一个版本') ? { remove: ['输出'] } : { add: ['输出'] }),
+        note: '按图说明',
+      },
+    })
+    if (response.isError) {
+      assert.match(response.content[0].text, /owner_running/)
+      return '请先在交办页暂停'
+    }
+    return '请在交办页核对' + replacement
+  }
   if (input.includes('普通工具检查')) {
+    assert.ok(!listed.includes('owner_affair_list'))
     assert.ok(!listed.includes('owner_memory_search'))
     assert.ok((await tool('owner_memory_propose', { kind: 'rule', text: '普通会话' })).isError)
     return '普通会话通过'
@@ -126,7 +165,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     const turnId = randomUUID()
     emit({ id, result: { turn: { id: turnId } } })
     try {
-      const delta = await reply(params.input[0].text)
+      const delta = await reply(params.input[0].text, params.input)
       emit({
         method: 'item/agentMessage/delta',
         params: { threadId: thread, turnId, itemId: 'reply', delta },

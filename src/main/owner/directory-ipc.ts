@@ -52,6 +52,12 @@ export function registerOwnerDirectories(
   registerTrustedIpcContract(ownerDirectoryIpc.confirm, guard, (_e, id, revision) =>
     keep(service.confirm(id, revision)),
   )
+  registerTrustedIpcContract(
+    ownerDirectoryIpc.decideDeskRevision,
+    guard,
+    (_e, id, proposal, revision, accept) =>
+      keep(service.decideDeskRevision(id, proposal, revision, accept)),
+  )
   registerTrustedIpcContract(ownerDirectoryIpc.amend, guard, (_e, id, revision) =>
     keep(service.amend(id, revision)),
   )

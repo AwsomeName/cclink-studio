@@ -1,9 +1,4 @@
-import { OWNER_CONVERSE_MAX_LENGTH } from '@shared/ipc/owner-runtime'
 import { useState, useSyncExternalStore, useRef, useEffect } from 'react'
-import {
-  ComposerFrame,
-  type AgentPanelComposerModel,
-} from '../../components/agent-panel/agent-panel-view'
 import { ConversationMessageRenderer } from '../../components/common/ConversationMessageRenderer'
 import { useConversationScroll } from '../agent-conversations/use-conversation-scroll'
 import { affairChatEntries, affairRunBar, affairWaiting } from './affair-chat'
@@ -58,13 +53,13 @@ import { affairSteps, authorization, runtimeName } from './affair-plan'
 import { currentWorker, sessionStatus } from './owner-status'
 import {
   BOARD,
-  OWNER_FOCUS_COMPOSER,
   ownerView,
   tabKey,
   tabTitle,
   useOwnerShared,
   useOwnerView,
 } from './owner-view-store'
+import { discussAffair } from './owner-workbench'
 import { showAffairProcess } from './affair-process-record'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { openReport } from './owner-quick-actions'
@@ -193,17 +188,12 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   const center = part === 'center'
   const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
   const ownerName = owner?.name ?? 'Bot'
-  const draft = useOwnerShared((s) => s.drafts[a.id])
   const notice = useOwnerShared((s) => s.notices[a.id] ?? '')
-  const text = draft?.text ?? ''
-  const set = (value: string) => useOwnerShared.getState().setDraft(a.id, value)
   const setNotice = (value: string) => useOwnerShared.getState().setNotice(a.id, value)
   const r = a.research!,
     active = useSyncExternalStore(subscribeWork, () => !interrupted(a.id)),
     questionId = useSyncExternalStore(subscribeWork, () => activeQuestion(a.id)),
-    queued = useSyncExternalStore(subscribeWork, () => questionQueued(a.id)),
-    input = useRef<HTMLTextAreaElement>(null),
-    chatMain = useRef<HTMLDivElement>(null)
+    queued = useSyncExternalStore(subscribeWork, () => questionQueued(a.id))
   const view = useOwnerView((s) => ownerView(s, a.id))
   const activeDoc = view.tabs.find((t) => tabKey(t) === view.active)
   const { open: openTab, close: closeTab, activate } = useOwnerView.getState()
@@ -252,26 +242,8 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
       .concat(mine.map((p) => p.id))
       .join('|'),
   )
-  useEffect(() => {
-    if (center) return
-    const onFocus = (e: Event) => {
-      if ((e as CustomEvent).detail === a.id) input.current?.focus()
-    }
-    window.addEventListener(OWNER_FOCUS_COMPOSER, onFocus)
-    return () => window.removeEventListener(OWNER_FOCUS_COMPOSER, onFocus)
-  }, [center, a.id])
-  function focusOwnerComposer(affairId: string) {
-    window.dispatchEvent(new CustomEvent(OWNER_FOCUS_COMPOSER, { detail: affairId }))
-  }
-  const chatBusy = !!questionId
   function openFile(name: string, line?: number) {
     openTab(a.id, { kind: 'affair', name, line })
-  }
-  function send() {
-    const t = text.trim()
-    if (chatBusy || !t || t.length > OWNER_CONVERSE_MAX_LENGTH || a.directory?.error) return
-    set('')
-    act(() => converse(a.id, t))
   }
   const flow = flowSteps(a, steps)
   const lanes = flowLanes(a, flow)
@@ -291,8 +263,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   const held = holdingNow ? flow.find((s) => s.holdUntil) : undefined
   const heldId = held && decisionOf(held.key)?.id
   function ask(prefix: string) {
-    set(prefix)
-    focusOwnerComposer(a.id)
+    void discussAffair(a.id, prefix)
   }
   function openStep(s: { key: string; title: string }) {
     openTab(a.id, { kind: 'step', key: s.key, title: s.title })
@@ -597,7 +568,12 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
                     ? '上次操作中断，未自动重派'
                     : a.issue || detail}
               </b>
-              <button className="own-link" onClick={() => focusOwnerComposer(a.id)}>
+              <button
+                className="own-link"
+                onClick={() =>
+                  document.querySelector('[data-owner-officer]')?.scrollIntoView({ block: 'start' })
+                }
+              >
                 在交办页处理 ↓
               </button>
             </div>
@@ -660,38 +636,16 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           openWaiting={() => {
             if (!a.confirmed || r.proposal) activate(a.id, BOARD)
             else if (focus) openStep(focus)
-            focusOwnerComposer(a.id)
+            document.querySelector('[data-owner-officer]')?.scrollIntoView({ block: 'start' })
           }}
         />
       </>
     )
   const avatar = owner ? <OwnerAvatar p={owner} size={14} /> : undefined
   const runBar = affairRunBar(a, { active, workerLoading: !!workerLoading, webLimit: webLimit(r) })
-  const composer: AgentPanelComposerModel = {
-    value: text,
-    placeholder:
-      deciding || (r.report?.gaps && !r.proposal)
-        ? '问 Bot 任何问题，或说要怎么改目标…'
-        : a.confirmed
-          ? '问 Bot 任何问题，例如进展或补查原因…'
-          : '问 Bot 任何问题，或调整对象、维度和交付形式…',
-    inputLabel: '和 Bot 沟通',
-    submitLabel: '发送给 Bot',
-    canSubmit: !chatBusy && !a.directory?.error && !!text.trim(),
-    submitting: chatBusy,
-    maxLength: OWNER_CONVERSE_MAX_LENGTH,
-    textareaRef: input,
-    onChange: set,
-    onSubmit: send,
-    stopCapability: { state: 'hidden' },
-    actionBar: {
-      kind: 'simple',
-      hint: chatBusy ? '等 ' + ownerName + ' 答复后再发' : 'Enter 发送 · Shift+Enter 换行',
-    },
-  }
   return (
     <aside data-owner-officer className="agent-panel agent-panel-side agent-chat-compact">
-      <div className="agent-conversation-main" ref={chatMain}>
+      <div className="agent-conversation-main">
         <div
           ref={scroll.listRef}
           className="agent-messages conversation-copy-surface"
@@ -703,7 +657,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           onTouchStart={scroll.onTouchStart}
         >
           {entries.length === 0 && (
-            <p className="own-chat-empty">在下面告诉 {ownerName} 这件事要做什么。</p>
+            <p className="own-chat-empty">在主聊天中与 {ownerName} 讨论这件交办。</p>
           )}
           {entries.map((e) =>
             e.kind === 'message' ? (
@@ -1041,7 +995,6 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
           )}
           {notice && <p role="status">{notice}</p>}
         </div>
-        <ComposerFrame compact model={composer} mainRef={chatMain} />
       </div>
     </aside>
   )

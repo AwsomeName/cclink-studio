@@ -540,6 +540,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     pickWriteDirectory: (id: string) => invokeIpcContract(ownerDirectoryIpc.pickWriteDirectory, id),
     confirm: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.confirm, id, revision),
+    decideDeskRevision: (id: string, proposal: string, revision: number, accept: boolean) =>
+      invokeIpcContract(ownerDirectoryIpc.decideDeskRevision, id, proposal, revision, accept),
     amend: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.amend, id, revision),
     upgrade: (id: string, revision: number) =>

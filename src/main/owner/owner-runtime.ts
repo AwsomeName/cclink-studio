@@ -97,6 +97,23 @@ export class OwnerRuntime {
     this.cache.set(a.id, a)
     if (notify) this.notifyAffair(a.id)
   }
+  /** A cancelled agent run may still be recording its terminal receipt in the research loop. */
+  async waitForPausedWork(id: string): Promise<void> {
+    const idle = () => this.work.interrupted(id) && !this.work.activeQuestion(id)
+    if (idle()) return
+    await new Promise<void>((resolve, reject) => {
+      const unsubscribe = this.work.subscribeWork(() => {
+        if (!idle()) return
+        unsubscribe()
+        clearTimeout(timeout)
+        resolve()
+      })
+      const timeout = setTimeout(() => {
+        unsubscribe()
+        reject(Error('owner_running：已请求暂停，待在途操作结束后请重新提议'))
+      }, 10000)
+    })
+  }
   dispose(): void {
     this.unsubscribe?.()
     this.unsubscribe = null

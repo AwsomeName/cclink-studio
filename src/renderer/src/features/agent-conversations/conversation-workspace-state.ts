@@ -57,6 +57,13 @@ export function resetAgentWorkspaceActiveConversationMemoryForTests(): void {
   activeConversationByWorkspace.clear()
 }
 
+// These retired composers are now read-only. Keep an older unsent draft available on the
+// affair tab across hydration and subsequent workspace saves until the user can recover it.
+function legacyAffairInput(id: string, input: unknown): string {
+  const mode = parseOwnerConversation(id)?.mode
+  return (mode === 'main' || mode === 'chat') && typeof input === 'string' ? input : ''
+}
+
 export function normalizeConversationSnapshot(
   value: unknown,
   workspaceRef?: WorkspaceRef,
@@ -179,7 +186,7 @@ export function normalizeConversationSnapshot(
       streamingMessageId: awaitingRuntimeReconciliation
         ? (conversation.streamingMessageId ?? null)
         : null,
-      input: '',
+      input: legacyAffairInput(id, conversation.input),
       messages: Array.isArray(conversation.messages)
         ? conversation.messages.map((message) => {
             const derivedRawText = deriveAgentMessageRawText(message.content)
@@ -443,7 +450,7 @@ export function buildAgentConversationWorkspaceSnapshot(
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,
-      input: '',
+      input: legacyAffairInput(id, conversation.input),
       pendingImages: [],
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,

@@ -69,3 +69,18 @@ export function deskContainsProtected(files: OwnerDeskFiles, path: string) {
     (root) => comparisonPath(path) !== comparisonPath(root) && withinDeskRoot(path, root),
   )
 }
+
+// Compare conservatively on case-insensitive volumes too. Moving an ancestor changes the
+// protected entry just as surely as writing the entry itself.
+export function overlapsProtectedOwnerPath(
+  roots: readonly string[],
+  path: string,
+  includeAncestors = true,
+) {
+  const normalized = (value: string) => value.normalize('NFC').toLowerCase()
+  return roots.some(
+    (entry) =>
+      withinDeskRoot(normalized(entry), normalized(path)) ||
+      (includeAncestors && withinDeskRoot(normalized(path), normalized(entry))),
+  )
+}

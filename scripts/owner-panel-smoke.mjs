@@ -424,8 +424,11 @@ try {
     const answers = () => officer().locator('.own-answer').count()
     const ask = async (q) => {
       const n = await answers()
-      await officer().getByLabel('和 Bot 沟通').fill(q)
-      await officer().getByRole('button', { name: '发送给 Bot', exact: true }).click()
+      const affairId = (await state()).id
+      const answerJob = page.evaluate(
+        ({ id, text }) => window.cclinkStudio.ownerRuntime.converse(id, text, null),
+        { id: affairId, text: q },
+      )
       const t0 = Date.now()
       const failed = () => officer().getByRole('button', { name: '重新询问' }).count()
       const f0 = await failed()
@@ -446,6 +449,7 @@ try {
         const st = await state()
         throw Error('答复失败：' + st.research.chat.findLast((m) => m.answerError)?.answerError)
       }
+      await answerJob
       const text = await officer().locator('.own-answer').nth(n).innerText()
       console.log(
         '问：' + q + '（' + Math.round((Date.now() - t0) / 1000) + 's）\n答：',
@@ -664,13 +668,17 @@ try {
     const beforeQuestion = await state()
     assert.match(await readFile(join(folder, '事务配置.md'), 'utf8'), /已确认的约定/)
     const question = '为什么选择这些资料？目前还有哪些结论需要核对？'
-    await officer().getByLabel('和 Bot 沟通').fill(question)
-    await officer().getByRole('button', { name: '发送给 Bot', exact: true }).click()
+    const affairId = (await state()).id
+    const answerJob = page.evaluate(
+      ({ id, text }) => window.cclinkStudio.ownerRuntime.converse(id, text, null),
+      { id: affairId, text: question },
+    )
     await snap('adaptive-02-followup')
     // Leave for the Bot list and come back through 交办: the answer is kept with the affair.
     await (await botButton()).click()
     await openAffair(id)
     await officer().locator('.own-answer').first().waitFor({ timeout: 240000 })
+    await answerJob
     const answer = await officer().locator('.own-answer p').first().innerText()
     assert.match(answer, /Ibex|取指|寄存器|流水线|RTL/i)
     assert.deepEqual((await state()).research.plan, beforeQuestion.research.plan)
@@ -800,7 +808,7 @@ try {
     await page.getByRole('heading', { name: sourceFile, exact: true }).waitFor()
     await snap('05-rtl-line')
     console.log('引用打开', sourceFile, 'L' + line, excerpt)
-    assert.ok(await officer().getByLabel('和 Bot 沟通').isVisible())
+    assert.equal(await officer().getByLabel('和 Bot 沟通').count(), 0)
     await click('返回报告')
     await page.getByRole('heading', { name: done.directory.reportFile, exact: true }).waitFor()
     await click('关闭 ' + done.directory.reportFile.split('/').pop())

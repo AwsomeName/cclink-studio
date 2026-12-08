@@ -501,6 +501,7 @@ export class AgentBridge {
         (desk && ownerNotes
           ? [
               ownerNotes.text,
+              '名下交办进展使用 owner_affair_list/read 查询；讨论修订时按交办引用读取最新版本，用 owner_affair_propose_revision 生成交办页确认卡，用户采纳后才生效。',
               '主聊天可通过 owner_memory_propose 提议长期习惯，用户确认后生效。可用 owner_memory_search 查找其他记忆。',
               ...(desk.files.readRoots.length
                 ? ['名下可只读查阅的交办目录：', ...desk.files.readRoots]
@@ -530,6 +531,9 @@ export class AgentBridge {
         playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
         settings: legacyPath ? { ...settings, lastWorkspacePath: legacyPath } : settings,
       })
+      // Desk identity has already resolved the bound project. Keep its physical path in
+      // the tool context while preserving the workspace key used for browser/session routing.
+      if (desk) resourceContext.workspace.rootPath = desk.files.workspace
       preparation?.controller.signal.throwIfAborted()
       const browserTask = this.startBrowserTaskIfNeeded(
         conversationId,

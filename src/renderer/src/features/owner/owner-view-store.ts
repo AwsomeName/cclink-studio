@@ -95,5 +95,3 @@ export const useOwnerShared = create<Shared>((set) => ({
     set((s) => ({ drafts: { ...s.drafts, [affairId]: { text, version } } })),
   setNotice: (affairId, notice) => set((s) => ({ notices: { ...s.notices, [affairId]: notice } })),
 }))
-/** Focus the bounded text input within the affair Tab. */
-export const OWNER_FOCUS_COMPOSER = 'cclink-owner-focus-composer'

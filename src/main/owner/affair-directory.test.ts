@@ -7,6 +7,7 @@ import {
   rm,
   writeFile,
   rename,
+  symlink,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -692,4 +693,124 @@ it('leaves the last committed journal and log intact when an audit projection co
   await expect(
     store.recordApproval(affair.id, affair.ownerId, 'accepted receipt'),
   ).resolves.toMatchObject({ directory: { autoApprovals: ['accepted receipt'] } })
+})
+
+it('keeps revision proposals scoped, versioned, expiring and separate from ordinary saves', async () => {
+  const { affair, dir } = await setup()
+  const ownerId = randomUUID(),
+    peer = randomUUID()
+  let home: WorkspaceHome = { kind: 'personal' }
+  let busy = false
+  const store = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => home,
+      undefined,
+      undefined,
+      undefined,
+      { workActive: () => busy, privateRoots: async () => [] },
+    )
+  const service = store()
+  affair.research!.phase = 'ready'
+  affair.research!.plan = { scope: '来源', output: '旧交付', repos: ['test/test'] }
+  const a = await service.save({ ...affair, ownerId }, 0)
+  const changes = { edits: [{ field: 'output' as const, text: '新交付' }] }
+  const propose = (revision: number) =>
+    service.proposeDeskRevision(ownerId, a.id, revision, changes, [a.directory!.path])
+  busy = true
+  await expect(propose(1)).rejects.toThrow('owner_running')
+  busy = false
+  expect((await service.deskSummaries(peer, [a.directory!.path])).items).toEqual([])
+  await expect(
+    service.proposeDeskRevision(peer, a.id, 1, changes, [a.directory!.path]),
+  ).rejects.toThrow('名下')
+  home = { kind: 'local', path: dir }
+  expect((await service.deskSummaries(ownerId, [a.directory!.path])).items).toEqual([])
+  await expect(propose(1)).rejects.toThrow('名下')
+  home = { kind: 'personal' }
+  await expect(service.proposeDeskRevision(ownerId, a.id, 1, changes, [])).rejects.toThrow('名下')
+  const original = await readFile(join(a.directory!.path, '事务配置.md'), 'utf8')
+  const pending = (await propose(1)).directory!
+  expect(await readFile(join(a.directory!.path, '事务配置.md'), 'utf8')).toBe(original)
+  expect((await store().read(a.id)).directory!.deskRevision).toEqual(pending.deskRevision)
+  await expect(propose(pending.revision)).rejects.toThrow('先处理')
+  const stale = await service.save(a, pending.revision)
+  await expect(
+    service.decideDeskRevision(a.id, pending.deskRevision!.id, stale.directory!.revision, true),
+  ).rejects.toThrow('失效')
+  const fresh = (await propose(stale.directory!.revision)).directory!
+  await expect(
+    service.decideDeskRevision(a.id, pending.deskRevision!.id, fresh.revision, false),
+  ).rejects.toThrow('已变化')
+  const time = vi.spyOn(Date, 'now').mockReturnValue(fresh.deskRevision!.expiresAt)
+  try {
+    await expect(
+      service.decideDeskRevision(a.id, fresh.deskRevision!.id, fresh.revision, true),
+    ).rejects.toThrow('失效')
+  } finally {
+    time.mockRestore()
+  }
+  const assigned = await service.assign(a.id, peer, fresh.revision)
+  expect(assigned.directory!.deskRevision).toBeUndefined()
+  expect(assigned.research!.plan!.output).toBe('旧交付')
+})
+
+it('checks project paths again at adoption and recovers a partially written adoption exactly once', async () => {
+  const { affair, dir } = await setup(),
+    project = await realpath(dir)
+  const ownerId = randomUUID(),
+    home = { kind: 'local' as const, path: project }
+  const privateAlias = join(project, 'profile-alias')
+  const make = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => home,
+      { normalize: async () => home, locate: async () => ({ status: 'here', path: project }) },
+      undefined,
+      undefined,
+      { workActive: () => false, privateRoots: async () => [privateAlias] },
+    )
+  const service = make()
+  const a = await service.save({ ...affair, ownerId }, 0)
+  await confirmPlan(service, a, 'test/test')
+  const paused = await service.setPaused(a.id, '你暂停了')
+  await mkdir(join(project, 'out'))
+  const changes = { add: ['out'], note: '保存到 out' }
+  const rev = paused.directory!.revision
+  await expect(
+    service.proposeDeskRevision(ownerId, a.id, rev, { add: ['../escape'] }, [a.directory!.path]),
+  ).rejects.toThrow()
+  await expect(
+    service.proposeDeskRevision(ownerId, a.id, rev, { add: ['Owner 事务'] }, [a.directory!.path]),
+  ).rejects.toThrow('受保护')
+  const pending = (
+    await service.proposeDeskRevision(ownerId, a.id, rev, changes, [a.directory!.path])
+  ).directory!
+  await rename(join(project, 'out'), join(project, 'moved'))
+  await symlink(tmpdir(), join(project, 'out'))
+  const accept = () =>
+    service.decideDeskRevision(a.id, pending.deskRevision!.id, pending.revision, true)
+  await expect(accept()).rejects.toThrow('符号链接')
+  expect((await service.read(a.id)).writableSubdirs).toBeUndefined()
+  await rm(join(project, 'out'))
+  await rename(join(project, 'moved'), join(project, 'out'))
+  await symlink(join(project, 'out'), privateAlias, 'dir')
+  await expect(accept()).rejects.toThrow('受保护')
+  expect((await service.read(a.id)).writableSubdirs).toBeUndefined()
+  await rm(privateAlias)
+  const schedule = join(pending.path, '调度.md')
+  const savedText = await readFile(schedule, 'utf8')
+  await writeFile(schedule, '用户的修改')
+  expect((await accept()).directory!.error).toContain('其他修改')
+  await writeFile(schedule, savedText)
+  const recovered = await make().retry(a.id)
+  expect(recovered.directory!.error).toBeUndefined()
+  expect(recovered.directory!.deskRevision).toBeUndefined()
+  expect(recovered.writableSubdirs).toEqual(['out'])
+  expect((await readFile(schedule, 'utf8')).match(/由主聊天提议、用户确认/g)).toHaveLength(1)
+  await expect(accept()).rejects.toThrow('版本')
 })

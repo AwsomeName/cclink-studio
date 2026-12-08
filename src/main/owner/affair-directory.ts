@@ -1,4 +1,7 @@
-import { withinDeskRoot } from './owner-desk-files'
+import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
+import { deskRevision, revisedAgreement, type DeskChanges } from '../../shared/owner/desk-revision'
+import { affairStatus } from '../../shared/owner/affair-status'
+import { withinDeskRoot, overlapsProtectedOwnerPath } from './owner-desk-files'
 import { constants } from 'node:fs'
 import {
   mkdir,
@@ -43,12 +46,18 @@ import { additions, directoryFiles, shortName } from './directory-files'
 import { configurationFile, scheduleFile } from './affair-documents'
 
 const journalSchema = z.object({
+  deskRevision: deskRevision.optional(),
   version: z.union([z.literal(1), z.literal(2)]),
   revision: z.number().int().positive(),
   pending: z.boolean(),
   record: affair,
   history: z.array(
-    z.object({ at: z.number(), text: z.string(), ownerApproval: z.literal(true).optional() }),
+    z.object({
+      at: z.number(),
+      text: z.string(),
+      ownerApproval: z.literal(true).optional(),
+      deskApproval: z.literal(true).optional(),
+    }),
   ),
   hashes: z.record(z.string(), z.string()),
 })
@@ -139,6 +148,12 @@ async function directory(path: string) {
   if (!(await lstat(path)).isDirectory()) throw Error('需要在此创建目录，请先移走同名文件：' + path)
   if ((await realpath(path)) !== path) throw Error('目录位置已改变：' + path)
 }
+export class DeskRevisionNeedsPause extends Error {
+  constructor(readonly title: string) {
+    super('owner_running：请先暂停「' + title + '」，待在途回合结束后再修订')
+  }
+}
+
 export class CrossWorkspaceReassignError extends Error {
   readonly code = 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'
   constructor() {
@@ -172,6 +187,10 @@ export class AffairDirectoryService {
       running(): Array<{ ownerId: string; workspace: string }>
       active(ownerId: string): boolean
       release(ownerId: string): Promise<void>
+    },
+    private readonly deskPolicy?: {
+      workActive(id: string): boolean
+      privateRoots(): Promise<string[]>
     },
   ) {}
   private async checkOwner(ownerId: string | null | undefined) {
@@ -273,6 +292,7 @@ export class AffairDirectoryService {
       directory: {
         path,
         revision: j.revision,
+        deskRevision: j.deskRevision,
         files: Object.keys(files).filter((name) => Object.hasOwn(j.hashes, name)),
         reportFile: reportFile && Object.hasOwn(j.hashes, reportFile) ? reportFile : undefined,
         autoApprovals: j.history
@@ -353,6 +373,11 @@ export class AffairDirectoryService {
     return {
       version: 2,
       record,
+      deskRevision:
+        old?.record.ownerId === record.ownerId &&
+        sameHome(old?.record.workspaceHome, record.workspaceHome)
+          ? old?.deskRevision
+          : undefined,
       revision: (old?.revision ?? 0) + 1,
       history: [...(old?.history ?? []), ...additions(old?.record, record)],
       pending: true,
@@ -531,6 +556,188 @@ export class AffairDirectoryService {
       return this.stage(path, { revision, record, action: 'amend' })
     })
   }
+  async deskSummaries(ownerId: string, readRoots: readonly string[], id?: string, offset = 0) {
+    const home = await this.checkOwner(ownerId)
+    const roots = new Set(readRoots)
+    if (id && !roots.has(await this.location(id).catch(() => '')))
+      throw Error('名下没有这件可读取的交办')
+    const affairs = id
+      ? [await this.read(id).catch(() => undefined)]
+      : (await this.serial(() => this.listRecords(undefined, roots))).items
+    const mine = affairs
+      .filter(
+        (a): a is Affair =>
+          !!a &&
+          a.ownerId === ownerId &&
+          sameHome(home, a.workspaceHome) &&
+          !!a.directory &&
+          !a.directory.error,
+      )
+      .sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
+    if (id && !mine.length) throw Error('名下没有这件可读取的交办')
+    const items = mine.slice(offset, offset + 30).map((a) => {
+      const [status, detail] = affairStatus(a, this.deskPolicy?.workActive(a.id))
+      const directory = a.directory!
+      const output =
+        directory.reportFile ??
+        directory.files
+          .filter((file) => file.startsWith('交付物/') || file.startsWith('资料/'))
+          .at(-1)
+      return {
+        id: a.id,
+        title: a.title,
+        revision: directory.revision,
+        status: a.paused ? '已暂停' : status,
+        waitingFor: directory.deskRevision
+          ? directory.deskRevision.revision !== directory.revision ||
+            directory.deskRevision.expiresAt <= Date.now()
+            ? '主聊天修订提议已失效，可重新提议或丢弃'
+            : '采纳或拒绝主聊天修订提议'
+          : (a.paused?.reason ??
+            (status === '进行中' || status === '已交付' ? null : detail.slice(0, 400))),
+        latestOutput: output ? join(directory.path, output) : null,
+      }
+    })
+    return { items, nextOffset: offset + items.length < mine.length ? offset + items.length : null }
+  }
+
+  private async checkedDeskJournal(
+    id: string,
+    revision: number,
+    ownerId: string,
+    home: WorkspaceHome | undefined,
+    readRoots?: readonly string[],
+  ) {
+    const unavailable = () => {
+      throw Error('名下没有这件可修订的交办')
+    }
+    const path = await this.location(id).catch(unavailable)
+    if (readRoots && !readRoots.includes(path)) unavailable()
+    const j = await this.load(path, id).catch(unavailable)
+    if (j.record.ownerId !== ownerId || !home || !sameHome(home, j.record.workspaceHome))
+      throw Error('名下没有这件可修订的交办')
+    if (j.pending || (await this.intent(id)) || j.revision !== revision)
+      throw Error('交办版本已变化，请重新读取')
+    return { path, j }
+  }
+  private async checkDeskChanges(record: AffairRecord, changes: DeskChanges) {
+    const r = record.research!
+    if (!r.plan || r.proposal) throw Error('请先完成当前约定草案或处理已有来源修订')
+    const revised = revisedAgreement(r.plan, record.writableSubdirs ?? [], changes)
+    if (revised.writable.length) {
+      const home = await this.homes?.locate(homeOrPersonal(record.workspaceHome))
+      if (!home?.path || (home.status !== 'here' && home.status !== 'moved'))
+        throw Error('找不到负责 Bot 所在项目')
+      const paths = await resolveWritableSubdirs(home.path, revised.writable)
+      if (changes.add?.length) {
+        const protectedRoots = await Promise.all(
+          [
+            this.registry,
+            ...(await this.registeredFolders()),
+            ...((await this.deskPolicy?.privateRoots()) ?? []),
+          ].map((path) => resolveProjectedSymlinkTarget(path)),
+        )
+        for (const dir of changes.add) {
+          if (overlapsProtectedOwnerPath(protectedRoots, paths[revised.writable.indexOf(dir)]))
+            throw Error('可写范围不能包含受保护的 Bot 档案、Studio 数据或交办目录')
+        }
+      }
+    }
+    if (
+      this.deskPolicy?.workActive(record.id) ||
+      (record.confirmed && !record.paused && r.phase !== 'done' && r.phase !== 'decide')
+    )
+      throw new DeskRevisionNeedsPause(record.title)
+    return revised
+  }
+  private async saveDeskJournal(path: string, j: Journal, agreementChanged: boolean) {
+    // A pending suggestion is journal metadata. Adding or discarding it must not invalidate a
+    // runtime receipt, change the live agreement, or rewrite any user-facing document.
+    if (agreementChanged) {
+      j.version = 2
+      j.revision++
+      j.pending = true
+      j.record.updated = Date.now()
+      directoryFiles(j.record, j.history, path, j.revision)
+    }
+    const body = JSON.stringify(j)
+    if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
+    await atomic(join(path, '.owner.json'), body)
+    return agreementChanged ? this.flush(path, j) : this.view(path, j)
+  }
+  async proposeDeskRevision(
+    ownerId: string,
+    id: string,
+    revision: number,
+    changes: DeskChanges,
+    readRoots: readonly string[],
+  ) {
+    const home = await this.checkOwner(ownerId)
+    return this.serial(async () => {
+      const { path, j } = await this.checkedDeskJournal(id, revision, ownerId, home, readRoots)
+      if (
+        j.deskRevision &&
+        j.deskRevision.expiresAt > Date.now() &&
+        j.deskRevision.revision === j.revision
+      )
+        throw Error('请用户先处理当前修订提议')
+      await this.checkDeskChanges(j.record, changes)
+      j.deskRevision = deskRevision.parse({
+        id: randomUUID(),
+        revision,
+        expiresAt: Date.now() + 86400000,
+        changes,
+      })
+      return this.saveDeskJournal(path, j, false)
+    })
+  }
+  async decideDeskRevision(id: string, proposalId: string, revision: number, accept: boolean) {
+    const { ownerId, workspaceHome } = await this.read(id)
+    if (!ownerId) throw Error('交办尚未指派')
+    const home = accept ? await this.checkOwner(ownerId) : homeOrPersonal(workspaceHome)
+    return this.serial(async () => {
+      const { path, j } = await this.checkedDeskJournal(id, revision, ownerId, home)
+      const proposal = j.deskRevision
+      if (!proposal || proposal.id !== proposalId) throw Error('修订提议已变化')
+      if (accept) {
+        if (proposal.revision !== revision || proposal.expiresAt <= Date.now())
+          throw Error('修订提议已失效，请在主聊天重新提议')
+        const revised = await this.checkDeskChanges(j.record, proposal.changes)
+        const r = j.record.research!
+        r.plan = revised.plan
+        j.record.writableSubdirs = revised.writable
+        const at = Date.now()
+        const text =
+          '由主聊天提议、用户确认：' +
+          revised.rows
+            .map((row) => row.label + ' ' + (row.before || '无') + ' → ' + (row.after || '无'))
+            .join('；')
+        r.log = [...r.log, text].slice(-60)
+        j.history.push({ at, text, deskApproval: true })
+        if (j.record.confirmed) {
+          j.record.issue = ''
+          const previousDispatch = r.decisions?.at(-1)
+          if (previousDispatch?.workerTicket || previousDispatch?.workerRunId)
+            previousDispatch.collectionClosed = true
+          r.amendments = [
+            ...(r.amendments ?? []),
+            { at, kind: 'goal' as const, text: text.slice(0, 900) },
+          ].slice(-20)
+          if (r.report) r.superseded = r.report
+          r.report = null
+          r.draft = null
+          delete r.block
+          r.phase = 'checking'
+        }
+        r.chat = [
+          ...r.chat,
+          { who: '你' as const, text: ('已确认修订。' + (proposal.changes.note ?? '')).trim() },
+        ].slice(-100)
+      }
+      delete j.deskRevision
+      return this.saveDeskJournal(path, j, accept)
+    })
+  }
   /** Sets the primary responsible Owner: claiming a legacy affair, or (slice 1 P3) reassigning. */
   async assign(id: string, ownerId: string, revision: number) {
     const home = await this.checkOwner(ownerId)
@@ -553,12 +760,18 @@ export class AffairDirectoryService {
    * Pauses (reason given) or resumes (null) the Owner on this affair. A user action, so it applies
    * to the latest saved version instead of failing on a version race.
    */
-  async setPaused(id: string, reason: string | null) {
+  async setPaused(
+    id: string,
+    reason: string | null,
+    expected?: { ownerId: string; revision: number },
+  ) {
     const resuming = reason === null ? await this.read(id) : undefined
     const ownerHome = resuming ? await this.checkOwner(resuming.ownerId) : undefined
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
+      if (expected && (j.record.ownerId !== expected.ownerId || j.revision !== expected.revision))
+        throw Error('等待暂停确认时交办已变化，请重新读取')
       if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
       if (
         resuming &&
@@ -804,7 +1017,8 @@ export class AffairDirectoryService {
     })
   }
   /** Failed or pending journals cannot grant a desk access, even inside its project. */
-  deskFolders(ownerId: string) {
+  async deskFolders(ownerId: string) {
+    const home = await this.checkOwner(ownerId)
     return this.serial(async () => {
       const readRoots: string[] = []
       const deniedRoots: string[] = []
@@ -815,14 +1029,20 @@ export class AffairDirectoryService {
       })
       for (const a of items) {
         if (!a.directory) continue
-        const roots = a.ownerId === ownerId && !a.directory.error ? readRoots : deniedRoots
+        const roots =
+          a.ownerId === ownerId && sameHome(home, a.workspaceHome) && !a.directory.error
+            ? readRoots
+            : deniedRoots
         roots.push(a.directory.path)
       }
       return { readRoots, deniedRoots }
     })
   }
 
-  private async listRecords(unavailable?: (id: string) => Promise<void>) {
+  private async listRecords(
+    unavailable?: (id: string) => Promise<void>,
+    roots?: ReadonlySet<string>,
+  ) {
     const items: Affair[] = [],
       errors: string[] = []
     const ids = await readdir(this.registry).catch((e) => {
@@ -831,6 +1051,7 @@ export class AffairDirectoryService {
     })
     for (const id of ids.filter((id) => z.string().uuid().safeParse(id).success)) {
       try {
+        if (roots && !roots.has((await this.binding(id)).path)) continue
         const intent = await this.intent(id)
         if (intent) {
           items.push(

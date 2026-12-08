@@ -63,6 +63,7 @@
     "smoke:cad-script-real": "node scripts/cad-script-real-smoke.mjs",
     "smoke:part-tab-real": "node scripts/part-tab-real-smoke.mjs",
     "smoke:work-task-real": "node scripts/work-task-real-smoke.mjs",
+    "smoke:owner-affair-revision-real": "electron-vite build --outDir .cache/diary-build && node scripts/owner-affair-revision-smoke.mjs",
     "smoke:owner-identity-real": "electron-vite build --outDir .cache/diary-build && node scripts/owner-identity-smoke.mjs",
     "smoke:owner-profile-edit-real": "electron-vite build --outDir .cache/diary-build && node scripts/owner-profile-edit-smoke.mjs",
     "smoke:owner-affair-selection-real": "electron-vite build --outDir .cache/diary-build && node scripts/owner-affair-selection-smoke.mjs",

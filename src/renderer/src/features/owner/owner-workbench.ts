@@ -144,7 +144,7 @@ export async function restoreStartupAffairSelection(savedId: unknown, workspace:
 }
 
 /** Attach by id only. A failed or superseded desk open must never attach to another chat. */
-export async function discussAffair(affairId: string): Promise<void> {
+export async function discussAffair(affairId: string, prefix = ''): Promise<void> {
   const ownerId = useOwners.getState().items.find((a) => a.id === affairId)?.ownerId
   if (!ownerId) return
   const id = await openOwnerDesk(ownerId)
@@ -155,6 +155,8 @@ export async function discussAffair(affairId: string): Promise<void> {
     useOwners.getState().items.find((a) => a.id === affairId)?.ownerId !== ownerId
   )
     return
+  if (prefix)
+    agent.setInput([agent.conversations[id]?.input, prefix].filter(Boolean).join('\n'), id)
   mountAffairReferences([affairId], id)
 }
 

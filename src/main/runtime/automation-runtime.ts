@@ -124,6 +124,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     )
   }
 
+  if (runtime.ownerAffairTools) runtime.toolHost.registerModule(runtime.ownerAffairTools)
   if (runtime.ownerMemoryTools) runtime.toolHost.registerModule(runtime.ownerMemoryTools)
 
   if (runtime.editorModule) {

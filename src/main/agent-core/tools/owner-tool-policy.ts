@@ -1,5 +1,6 @@
-import { deskPathAccess } from '../../owner/owner-desk-files'
+import { deskPathAccess, overlapsProtectedOwnerPath } from '../../owner/owner-desk-files'
 import type { OwnerDeskFiles } from '../../owner/owner-identity-context'
+import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
 import { OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { OwnerLevel } from '../../../shared/owner/profile'
@@ -83,7 +84,8 @@ async function commandPlan(
     const access = auth.deskFiles && deskPathAccess(auth.deskFiles, path)
     if (access === 'deny' || (access === 'read' && !reading)) return { deny: protectedReason }
     if (access === 'read') continue
-    if (touchesProtected(auth, path, index > 0 && !listing)) return { deny: protectedReason }
+    if (overlapsProtectedOwnerPath(auth.protected, path, index > 0 && !listing))
+      return { deny: protectedReason }
     if (!containsPath(auth.cwd, path) || !auth.writable.some((root) => containsPath(root, path)))
       outside = true
   }
@@ -103,17 +105,6 @@ async function commandPlan(
   }
 }
 
-// Compare conservatively on case-insensitive volumes too. Moving an ancestor changes the
-// protected entry just as surely as writing the entry itself.
-function touchesProtected(auth: OwnerToolAuthority, path: string, includeAncestors = true) {
-  const normalized = (value: string) => value.normalize('NFC').toLowerCase()
-  return auth.protected.some(
-    (entry) =>
-      containsPath(normalized(entry), normalized(path)) ||
-      (includeAncestors && containsPath(normalized(path), normalized(entry))),
-  )
-}
-
 export async function ownerToolPlan(
   auth: OwnerToolAuthority,
   name: string,
@@ -128,13 +119,18 @@ export async function ownerToolPlan(
   if (auth.affairId && !workerMcpTool(name) && name !== 'Bash')
     return { deny: '执行会话只开放约定的文件写工具及可逐次授权的命令工具' }
   if (name === 'Bash') return commandPlan(auth, params)
+  if (OWNER_AFFAIR_TOOLS.some((tool) => tool === name))
+    return auth.deskFiles && deskPathAccess(auth.deskFiles, auth.cwd) === 'write'
+      ? { summary: name }
+      : { deny: '仅负责 Bot 的项目主聊天可使用交办工具' }
   if (read) return {}
   const paths = targetPaths(name, params)
   if (!paths.length) return { confirm: '操作的目标或对外影响需要你逐次确认' }
   const targets = await Promise.all(
     paths.map((p) => resolveProjectedSymlinkTarget(resolve(auth.cwd, p.trim()))),
   )
-  if (targets.some((p) => touchesProtected(auth, p))) return { deny: protectedReason }
+  if (targets.some((p) => overlapsProtectedOwnerPath(auth.protected, p)))
+    return { deny: protectedReason }
   // A worker's cwd is the affair folder. A project subdirectory is an additional, exact
   // FileService root for this call only. Never switch roots for relative operands.
   const root = auth.writable.find((root) => targets.every((path) => containsPath(root, path)))

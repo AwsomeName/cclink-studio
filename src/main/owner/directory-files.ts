@@ -29,7 +29,7 @@ export const shortName = (value: string) =>
     .slice(0, 45)
     .join('')
     .replace(/^[. ]+|[. ]+$/g, '') || '调研'
-export type History = { at: number; text: string; ownerApproval?: true }[]
+export type History = { at: number; text: string; deskApproval?: true; ownerApproval?: true }[]
 export function additions(before: AffairRecord | undefined, next: AffairRecord) {
   const r = next.research!
   const prev = before?.research
@@ -194,7 +194,8 @@ export function directoryFiles(
   // A partial delivery replaced by a revision stays readable next to the new one.
   if (r.superseded) {
     const { file, body } = render(r.superseded, false)
-    files[file.replace(/\.md$/, '（有缺口版）.md')] = body
+    const suffix = r.superseded.gaps?.length ? '（有缺口版）.md' : '（修订前）.md'
+    files[file.replace(/\.md$/, suffix)] = body
   }
   const [status, detail] = researchStatus(r, true)
   // Version 1 files keep their original wording (from before Owner was called Bot in the UI), so
@@ -233,6 +234,10 @@ export function directoryFiles(
     const audit = history.filter((e) => e.ownerApproval)
     files[scheduleFile] =
       scheduleDocument(a, revision) +
+      history
+        .filter((e) => e.deskApproval)
+        .map((e) => '\n- ' + new Date(e.at).toISOString() + ' ' + e.text + '\n')
+        .join('') +
       (audit.length
         ? '\n## 自动放行记录\n\n' +
           audit.map((e) => '- ' + new Date(e.at).toISOString() + ' ' + e.text).join('\n') +

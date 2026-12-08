@@ -85,11 +85,7 @@ try {
   step('3 侧栏切换交办只换中间 Tab，右侧保留负责 Bot 主聊天', { ownerTabs })
 
   const agent = page.locator('.owner-host-tab')
-  assert(await agent.getByLabel('和 Bot 沟通').isVisible(), '中间缺少文字补充框')
-  assert(
-    (await agent.getByLabel('和 Bot 沟通').getAttribute('maxlength')) === '1500',
-    '文字补充缺少上限',
-  )
+  assert(!(await agent.getByLabel('和 Bot 沟通').count()), '交办页仍有旧补充框')
   assert(
     !(await agent.locator('[data-agent-action="voice-input"], input[type=file]').count()),
     '交办页出现多模态输入',
@@ -103,7 +99,7 @@ try {
   assert(!(await tree.locator('[data-owner-session]').count()), '会话仍在左栏树中')
   await shot('4-read-only-record')
   step('4 整理视图与只读过程记录都在交办页')
-  // Editing an agreement focuses its bounded text composer in the same Tab.
+  // Editing an agreement appends to the responsible desk draft.
   // Owner drafts the agreement first; its sections get a “改” button once the draft exists.
   const edit = page
     .locator('.owner-host-tab')
@@ -112,14 +108,17 @@ try {
   await edit.waitFor({ timeout: 180000 })
   await edit.click()
   await page.waitForTimeout(300)
-  const draft = await agent.getByLabel('和 Bot 沟通').inputValue()
-  assert(draft.startsWith('改约定'), '“改”没有填进交办页输入框：' + draft)
+  const draft = await deskInput.inputValue()
   assert(
-    await agent.getByLabel('和 Bot 沟通').evaluate((el) => el === document.activeElement),
-    '交办页输入框没有获得焦点',
+    draft.startsWith('留在主聊天的草稿') && draft.includes('改约定'),
+    '“改”没有保留原主聊天草稿：' + draft,
   )
-  await agent.getByLabel('和 Bot 沟通').fill('')
-  step('5 中间“改”聚焦交办页的文字补充框', { draft })
+  assert(
+    await deskInput.evaluate((el) => el === document.activeElement),
+    '主聊天输入框没有获得焦点',
+  )
+  await deskInput.fill('')
+  step('5 中间“改”聚焦负责 Bot 的主聊天并保留原草稿', { draft })
 
   // 6. Files panel in the activity bar: center and right stay.
   const currentId = ids[1]
@@ -180,6 +179,7 @@ try {
     )?.sections.agentConversations
   const global = globalChat(state)
   assert(global, '缺少落在 global 快照的交办过程记录')
+  global.conversations[legacy].input = '旧交办未发送的修订意见'
   global.activeConversationId = legacy
   await writeFile(stateFile, JSON.stringify(state))
 
@@ -203,27 +203,9 @@ try {
   await shot('8-after-restart')
   step('8 从 global 恢复交办到新 Tab，显示交办标题、迁移提示和落盘的过程记录')
 
-  // Text supplements from the Tab still go through the affair coordination flow.
-  const officer = again.locator('.owner-host-tab aside[data-owner-officer]')
-  await officer.waitFor({ timeout: 20000 })
-  const question = '范围先只看 OpenTitan 一个项目'
-  await officer.getByLabel('和 Bot 沟通').fill(question)
-  await officer.getByRole('button', { name: '发送给 Bot' }).click()
-  // The answer follows its question as the next row of the conversation.
-  const answer = officer
-    .locator('[data-owner-thread] > .own-chat-row')
-    .filter({ hasText: question })
-    .locator('xpath=following-sibling::*[1][contains(@class, "own-answer")]')
-    .last()
-  await answer.waitFor({ timeout: 180000 })
-  const last = await answer.locator('.agent-message-body').innerText()
-  // The answer is signed with the responsible Bot's name.
-  assert(
-    (await answer.locator('.agent-chat-author').innerText()).includes('研究员') && last.trim(),
-    '缺少研究员对这条消息的答复',
-  )
-  await again.screenshot({ path: join(root, '9-reply.png') })
-  step('9 交办页提交纯文字补充，收到负责 Bot 答复', { reply: last.slice(0, 120) })
+  await again.getByText('有未发送的交办草稿，可复制到主聊天', { exact: true }).click()
+  await again.getByText('旧交办未发送的修订意见', { exact: true }).waitFor()
+  step('9 重启后可查看未发送的旧草稿')
 
   await s.close()
   const saved = globalChat(JSON.parse(await readFile(stateFile, 'utf8')))

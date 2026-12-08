@@ -111,7 +111,7 @@ try {
   const cards = await page.evaluate(() => window.__ownerWriteCards)
   assert.deepEqual(
     cards.map((c) => c.toolName),
-    ['owner_command', 'editor_write', 'owner_command'],
+    ['owner_command', 'owner_command', 'editor_write', 'owner_command'],
   )
   assert.ok(
     cards.every((c) => c.allowAlways === false && c.conversationId === 'owner-' + a.id + '-a'),

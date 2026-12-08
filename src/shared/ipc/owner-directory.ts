@@ -34,6 +34,10 @@ export const ownerDirectoryIpc = {
   confirm: defineIpcInvoke<[string, number], Affair>('owner-directory:confirm', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),
+  decideDeskRevision: defineIpcInvoke<[string, string, number, boolean], Affair>(
+    'owner-directory:decide-desk-revision',
+    (args) => z.tuple([id, id, z.number().int().positive(), z.boolean()]).parse(args),
+  ),
   amend: defineIpcInvoke<[string, number], Affair>('owner-directory:amend', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),

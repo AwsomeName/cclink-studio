@@ -287,7 +287,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   /** 动态构建工具上下文 prompt（按当前作用域聚焦：只列该域工具 + 该域状态/约定） */
-  private buildToolContextPrompt(options?: AgentSendOptions): string {
+  private buildToolContextPrompt(
+    context: ToolExecutionContext,
+    options?: AgentSendOptions,
+  ): string {
     const scope = this.scope
     const forceVisibleBrowser = options?.forceVisibleBrowser === true
     const page = this.playwrightBridge.getPage()
@@ -295,15 +298,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const currentUrl = page?.url() ?? 'about:blank'
 
     // 按作用域过滤工具表（all = 全部；其余只列该域）
-    const scopedTools = filterToolsByScope(
-      this.toolHost.getToolsVisibleTo({
-        agentBackend: 'claude-code',
-        conversationId: options?.conversationId,
-        ownerSession: options?.ownerSession,
-        ...(forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
-      }),
-      scope,
-    ).filter((tool) => !(forceVisibleBrowser && DISALLOWED_TOOL_NAMES.has(tool.name)))
+    const scopedTools = filterToolsByScope(this.toolHost.getToolsVisibleTo(context), scope).filter(
+      (tool) => !(forceVisibleBrowser && DISALLOWED_TOOL_NAMES.has(tool.name)),
+    )
 
     const toolLines = scopedTools.map((tool: ToolDefinition) => {
       const params = Object.entries(tool.inputSchema.properties ?? {})
@@ -750,7 +747,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       systemPrompt: {
         type: 'preset',
         preset: 'claude_code',
-        append: this.buildToolContextPrompt(options),
+        append: this.buildToolContextPrompt(toolExecutionContext, options),
       },
       settings: { skillOverrides: { loop: 'off' } },
       ...(this.modelName ? { model: this.modelName } : {}),
