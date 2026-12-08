@@ -456,3 +456,20 @@ export const EDITOR_WRITE_GUIDANCE =
 - ❌ **不自动保存用户编辑器中的未保存修改**（遇 `EDITOR_SESSION_DIRTY` 一律停止）。
 - ❌ **不新建独立 `fs` MCP 模块、不新建第二套 Tab/文件树/Journal 状态所有者、不新建批量确认专用 UI 组件**。
 - ❌ **不开放给定时任务与当前短工作模式，不覆盖远程工作空间（`RemoteProvider`）**。
+
+---
+
+## 10. 验收记录（2026-12-08）
+
+用真实 Electron 应用、隔离 profile 和合成 12 项工作区，由真实默认 Agent（本机 Codex）执行 `scripts/agent-file-move-real-smoke.mjs`（需先 `electron-vite build`）：
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| AC-1 批量整理 | 通过 | Agent 先 `editor_list` 再一次 `editor_move` 归类 11 个文件到 5 个子目录；全部文件 SHA-256 前后一致，`方案.assets` 随迁 |
+| AC-2 标签页跟随 | 通过 | 已打开的 `方案.md` 跟随新路径，`Cmd+S` 写入新路径，旧路径未复活 |
+| AC-3 未保存拒绝 | 通过（需关闭 Markdown 自动保存制造未保存状态） | 返回 `EDITOR_SESSION_DIRTY`，文件未改名，Agent 停止并提示保存 |
+| AC-4 不覆盖 | 通过 | 返回 `EEXIST`，目标原内容与源文件均不变 |
+| AC-6 批量确认 | 通过 | `auto-except-destructive` 下弹一次确认卡，列前 8 条映射，仅「允许 / 拒绝」 |
+| AC-5 边界、AC-7 回滚与重启恢复、AC-8 跨工作空间切换 | 仅单测覆盖，未做真实应用验收 | `src/main/fs/relocation-batch.test.ts` 等 |
+
+验收中发现并修复：移动 Markdown 时即使相对路径未变也会把资源链接改写成百分号编码（文件树拖拽同样受影响）。
