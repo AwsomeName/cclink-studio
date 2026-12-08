@@ -2,7 +2,12 @@ import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { executableCandidates, firstRunnableCopy, RunnableCopyCache } from './runnable-copy'
+import {
+  executableCandidates,
+  firstRunnableCopy,
+  forgetRunnableCopies,
+  RunnableCopyCache,
+} from './runnable-copy'
 
 let root = ''
 beforeEach(async () => {
@@ -62,5 +67,19 @@ describe('firstRunnableCopy', () => {
     now = 31_000
     await check()
     expect(runs).toBe(4)
+  })
+
+  it('forgets everything after an install or uninstall changed a copy', async () => {
+    const cache = new RunnableCopyCache()
+    let broken = true
+    const version = async () => {
+      if (broken) throw new Error('dyld')
+      return '1.0'
+    }
+    expect((await firstRunnableCopy(['/app'], version, { cache }))?.problem).toBe('dyld')
+    broken = false
+    expect((await firstRunnableCopy(['/app'], version, { cache }))?.problem).toBe('dyld')
+    forgetRunnableCopies()
+    expect((await firstRunnableCopy(['/app'], version, { cache }))?.version).toBe('1.0')
   })
 })

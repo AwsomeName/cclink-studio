@@ -183,6 +183,44 @@ try {
   await item.click()
   await page.locator('.rq-popover').getByRole('button', { name: '完整看板 ↗' }).click()
   await page.locator('.compute-slots h2', { hasText: '运行时额度' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /添加机器|添加主机/ }).count(), 0)
+  await page
+    .locator('.cs-banner', { hasText: '还没有接入其他电脑的 CodexHost 主机' })
+    .getByRole('button', { name: '去远程设备与主机添加 ↗' })
+    .click()
+  await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
+  await page.locator('.cs-hosts h3', { hasText: 'CodexHost 主机' }).waitFor()
+  await page.locator('.cs-hosts', { hasText: '还没有添加其他电脑' }).waitFor()
+  assert.ok(
+    await page
+      .locator('.cs-hosts')
+      .getByRole('button', { name: /^(检查连接|正在检查…)$/ })
+      .isVisible(),
+  )
+  assert.ok(
+    await page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' }).isVisible(),
+  )
+  pass('运行时额度 has no add button; its empty notice opens 设置 → 远程设备与主机')
+
+  const search = page.getByPlaceholder('搜索设置')
+  for (const [query, section] of [
+    ['远程主机', '远程设备与主机'],
+    ['添加电脑', '远程设备与主机'],
+    ['CodexHost', '远程设备与主机'],
+    ['添加远程主机', '远程设备与主机'],
+    ['远程连接', '远程设备与主机'],
+    ['接入', '远程设备与主机'],
+    ['额度', '运行时额度'],
+  ]) {
+    await search.fill(query)
+    const first = page.locator('.settings-search-result').first()
+    await first.waitFor()
+    assert.match(await first.innerText(), new RegExp(section), `search “${query}”`)
+  }
+  await search.fill('')
+  pass(
+    'settings search: 远程主机 / 添加电脑 / CodexHost lead to 远程设备与主机, 额度 to 运行时额度',
+  )
 
   const dialog = page.locator('.cs-connect-dialog')
   const textarea = dialog.locator('textarea.cs-paste')
@@ -192,7 +230,7 @@ try {
       [remoteToken, officeToken, localToken],
     )
 
-  await page.getByRole('button', { name: '＋ 添加机器' }).click()
+  await page.getByRole('button', { name: '＋ 添加主机' }).click()
   await dialog.waitFor()
   assert.match(await dialog.innerText(), /去哪复制链接/)
   assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
@@ -202,8 +240,10 @@ try {
   await textarea.fill(`http://127.0.0.1:${studyPort}/?token=${localToken}`)
   await dialog.locator('.cs-callout', { hasText: '本机登录链接' }).waitFor()
   assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
+  assert.equal(await textarea.inputValue(), '', 'a refused link with a token is cleared')
+  assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '2-local-link.png') })
-  pass('a local 127.0.0.1/?token= link is refused offline with an explanation')
+  pass('a local 127.0.0.1/?token= link is refused offline with an explanation; the box is cleared')
 
   await textarea.fill(`http://${lanIp}:${studyPort}/`)
   await dialog.getByRole('button', { name: '带此地址转去手动填写' }).click()
@@ -223,8 +263,10 @@ try {
 
   await dialog.getByRole('button', { name: '测试并添加' }).click()
   await dialog.waitFor({ state: 'hidden', timeout: 30000 })
-  const card = page.locator('.cs-node', { hasText: 'Fake-Study-Mac' })
+  const card = page.locator('.cs-hosts .cs-node', { hasText: 'Fake-Study-Mac' })
   await card.waitFor()
+  await page.getByRole('button', { name: '查看运行时额度 ↗' }).click()
+  await page.locator('.compute-slots h2', { hasText: '运行时额度' }).waitFor()
   await page.waitForFunction(
     () =>
       [...document.querySelectorAll('.cs-node')].some(
@@ -242,8 +284,11 @@ try {
   assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '4-added.png'), fullPage: true })
   pass('“测试并添加” verifies, names the card after the host, probes it, stores 0600 with nodeId')
+  await page.getByRole('button', { name: '管理远程主机 ↗' }).click()
+  await card.waitFor()
+  pass('the new host shows on 远程设备与主机 and its quota on 运行时额度, linked both ways')
 
-  await page.getByRole('button', { name: '＋ 添加机器' }).click()
+  await page.getByRole('button', { name: '＋ 添加主机' }).click()
   await dialog.locator('textarea.cs-paste').fill(secondLink)
   await dialog.locator('.cs-preview').waitFor()
   await dialog.getByRole('button', { name: '测试并添加' }).click()
@@ -253,10 +298,10 @@ try {
   await dialog.getByRole('button', { name: '更新为新地址与令牌' }).click()
   await dialog.waitFor({ state: 'hidden', timeout: 30000 })
   await page.waitForFunction(
-    (port) => document.querySelector('.compute-slots')?.textContent?.includes(`:${port}`),
+    (port) => document.querySelector('.cs-hosts')?.textContent?.includes(`:${port}`),
     secondPort,
   )
-  assert.equal(await page.locator('.cs-node', { hasText: 'Fake-Study-Mac' }).count(), 1)
+  assert.equal(await page.locator('.cs-hosts .cs-node', { hasText: 'Fake-Study-Mac' }).count(), 1)
   pass('“更新为新地址与令牌” replaces the address in place, still one card')
 
   await card.getByRole('button', { name: '更新连接' }).click()
@@ -269,7 +314,7 @@ try {
   pass('“更新连接” refuses a link of another computer and changes nothing')
   await dialog.getByRole('button', { name: '取消' }).click()
 
-  await page.getByRole('button', { name: '＋ 添加机器' }).click()
+  await page.getByRole('button', { name: '＋ 添加主机' }).click()
   await dialog
     .locator('textarea.cs-paste')
     .fill(`http://${lanIp}:${officePort}/#token=${localToken}`)
@@ -301,12 +346,22 @@ try {
   await card.waitFor({ state: 'detached' })
   assert.equal(JSON.parse(await readFile(connectionsFile, 'utf8')).connections.length, 0)
   pass('remove explains it does not revoke the token, then deletes the local copy')
+
+  await page.getByRole('button', { name: '返回工作台' }).click()
+  await page.getByRole('button', { name: '新建或打开项目' }).click()
+  await page.getByRole('button', { name: /CodexHost 远程/ }).click()
+  await page.getByText('先在「设置 → 远程设备与主机」一键接入本机 CodexHost').waitFor()
+  await page.getByRole('button', { name: '去添加主机' }).click()
+  await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
+  await page.getByRole('button', { name: '＋ 添加主机' }).waitFor()
+  await page.screenshot({ path: join(evidence, '10-picker-to-hosts.png') })
+  pass('with no computer, the CodexHost workspace picker’s “去添加主机” opens 远程设备与主机')
 } catch (error) {
   const page = await app?.firstWindow().catch(() => null)
   if (page) {
     await page.screenshot({ path: join(evidence, 'failure.png'), fullPage: true }).catch(() => {})
     const text = await page
-      .locator('.compute-slots')
+      .locator('.settings-content')
       .innerText()
       .catch(() => '')
     console.log(

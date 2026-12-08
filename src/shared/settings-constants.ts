@@ -180,6 +180,13 @@ export interface AppSettings {
   /** 是否显示行号 */
   editorLineNumbers: boolean
 
+  // ─── 语音输入 ───
+
+  /** 录音用的麦克风 deviceId；空串＝跟随系统默认。不可用时自动退回系统默认。 */
+  voiceInputDeviceId: string
+  /** 一直没听到说话多少秒后自动结束；0＝不自动结束（仍受单次 3 分钟上限约束）。 */
+  voiceInputSilenceTimeoutSec: number
+
   // ─── 外观增强 ───
 
   /** 应用缩放级别（Electron webFrame zoom level, 0 = 100%） */
@@ -322,6 +329,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorWordWrap: true,
   markdownAutoSave: true,
   editorLineNumbers: true,
+
+  // 语音输入
+  voiceInputDeviceId: '',
+  voiceInputSilenceTimeoutSec: 60,
 
   // 外观
   appZoomLevel: 0,

@@ -36,7 +36,7 @@ export function LocalCodexHostImportDialog(props: {
             令牌只保存在 Studio 数据目录里权限为 0600 的文件中，不显示、不写日志、不进钥匙串。
           </li>
           <li>Studio 只用它调用只读接口查看 Agent、账号和额度，不派活、不登录或登出任何账号。</li>
-          <li>之后随时可以在“运行时额度”看板里移除这台机器。</li>
+          <li>之后随时可以在「设置 → 远程设备与主机」移除这台机器。</li>
         </ul>
         {props.error && !props.busy && (
           <p className="rq-error" role="alert">

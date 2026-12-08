@@ -5,8 +5,12 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
-/** Per copy; a healthy Blender or KiCad answers in about a second. */
-export const COPY_CHECK_TIMEOUT_MS = 15_000
+/**
+ * Per copy. A warm Blender or KiCad answers in about a second, and a damaged one fails at once,
+ * but the first launch of a freshly copied KiCad (macOS scanning its 5 GB bundle) measured 14.6 s;
+ * the external-tools probe allows 100 s, so a hung copy still leaves room for the next one.
+ */
+export const COPY_CHECK_TIMEOUT_MS = 40_000
 
 export type RunnableCopy =
   | { path: string; version: string; problem: null }
@@ -35,13 +39,23 @@ export async function executableCandidates(candidates: string[]): Promise<string
   return found
 }
 
+let generation = 0
+
+/** Drops every remembered check, e.g. after a one-click install or uninstall changed a copy. */
+export function forgetRunnableCopies(): void {
+  generation += 1
+}
+
 /**
  * Short-lived memory of which copies ran, so switching layers or repeating a modelling step does
  * not relaunch a damaged copy each time. It only saves work: the external-tools probe always
  * checks afresh, and anything older than the TTL is checked again.
  */
 export class RunnableCopyCache {
-  private readonly entries = new Map<string, { at: number; result: RunnableCopy }>()
+  private readonly entries = new Map<
+    string,
+    { at: number; generation: number; result: RunnableCopy }
+  >()
 
   constructor(
     private readonly ttlMs = 30_000,
@@ -50,12 +64,12 @@ export class RunnableCopyCache {
 
   get(path: string): RunnableCopy | null {
     const entry = this.entries.get(path)
-    if (!entry || this.now() - entry.at > this.ttlMs) return null
+    if (!entry || entry.generation !== generation || this.now() - entry.at > this.ttlMs) return null
     return entry.result
   }
 
   set(path: string, result: RunnableCopy): void {
-    this.entries.set(path, { at: this.now(), result })
+    this.entries.set(path, { at: this.now(), generation, result })
   }
 }
 

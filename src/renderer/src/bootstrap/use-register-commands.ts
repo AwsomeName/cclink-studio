@@ -4,6 +4,7 @@ import { useCommandStore } from '../stores/command-store'
 import { useTabStore } from '../stores/tab-store'
 import { useUIStore } from '../stores/ui-store'
 import { createAgentCommands } from './commands/agent-commands'
+import { createVoiceInputCommands } from '../features/voice-input/voice-input-commands'
 import { createBrowserCommands } from './commands/browser-commands'
 import { createDiagnosticsCommands } from './commands/diagnostics-commands'
 import { createFileCommands } from './commands/file-commands'
@@ -43,6 +44,7 @@ export function useRegisterCommands(): void {
       ...createFileCommands(),
       ...createSettingsCommands(),
       ...createAgentCommands(),
+      ...createVoiceInputCommands(),
       ...createBrowserCommands(),
       ...createDiagnosticsCommands(),
       ...createWindowCommands(),

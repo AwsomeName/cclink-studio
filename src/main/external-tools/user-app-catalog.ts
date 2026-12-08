@@ -43,7 +43,13 @@ const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
     // The macOS 11 build is a separate download; Studio offers the macOS 15 one only.
     minimumMacos: 15,
     runCheck: {
-      paths: ['Contents/Resources/bin/freecadcmd', 'Contents/MacOS/FreeCADCmd'],
+      // Same order as the FreeCAD detector: headless binaries first, the GUI one last.
+      paths: [
+        'Contents/Resources/bin/freecadcmd',
+        'Contents/Resources/bin/FreeCADCmd',
+        'Contents/MacOS/FreeCADCmd',
+        'Contents/MacOS/FreeCAD',
+      ],
       args: ['--version'],
     },
   },

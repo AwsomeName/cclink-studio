@@ -48,21 +48,49 @@ export function describeCaptureError(error: unknown): MicCaptureError {
   return new MicCaptureError('failed', '麦克风启动失败，请重试。')
 }
 
-export async function startMicCapture(handlers: MicCaptureHandlers): Promise<MicCapture> {
-  let stream: MediaStream
+const AUDIO_PROCESSING = {
+  channelCount: 1,
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+} as const
+
+/**
+ * 打开麦克风。指定了设备但它已不在（拔掉、换了蓝牙）时退回系统默认，并通过
+ * `fellBack` 告诉调用方，免得用户以为在用外接麦其实在用内置麦。
+ */
+export async function openMicStream(
+  deviceId: string,
+): Promise<{ stream: MediaStream; fellBack: boolean }> {
+  if (deviceId) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { ...AUDIO_PROCESSING, deviceId: { exact: deviceId } },
+        video: false,
+      })
+      return { stream, fellBack: false }
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : ''
+      if (name !== 'OverconstrainedError' && name !== 'NotFoundError')
+        throw describeCaptureError(error)
+    }
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: AUDIO_PROCESSING,
       video: false,
     })
+    return { stream, fellBack: Boolean(deviceId) }
   } catch (error) {
     throw describeCaptureError(error)
   }
+}
+
+export async function startMicCapture(
+  handlers: MicCaptureHandlers,
+  options: { deviceId?: string } = {},
+): Promise<MicCapture & { fellBack: boolean }> {
+  const { stream, fellBack } = await openMicStream(options.deviceId ?? '')
   let context: AudioContext | null = null
   const stop = (): void => {
     for (const track of stream.getTracks()) track.stop()
@@ -88,5 +116,5 @@ export async function startMicCapture(handlers: MicCaptureHandlers): Promise<Mic
     stop()
     throw new MicCaptureError('failed', '麦克风音频处理启动失败，请重试。')
   }
-  return { stop }
+  return { stop, fellBack }
 }

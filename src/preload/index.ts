@@ -57,7 +57,12 @@ import { dataSourceApi } from './data-source-api'
 import { companyAccountsApi } from './company-accounts-api'
 import { webSearchApi } from './web-search-api'
 import { computeSlotsApi } from './compute-slots-api'
-import { codexHostWorkspaceIpc } from '../shared/ipc/codexhost-workspace'
+import {
+  codexHostWorkspaceIpc,
+  codexHostWorkspaceIpcEvents,
+  type CodexHostWorkspaceApiContract,
+} from '../shared/ipc/codexhost-workspace'
+import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
 import { techDailyApi } from './techdaily-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
@@ -487,7 +492,23 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     listMachines: () => invokeIpcContract(codexHostWorkspaceIpc.listMachines),
     listProjects: (input: { machineId: string }) =>
       invokeIpcContract(codexHostWorkspaceIpc.listProjects, input),
-  },
+    listSessions: (input) => invokeIpcContract(codexHostWorkspaceIpc.listSessions, input),
+    watch: (input) => invokeIpcContract(codexHostWorkspaceIpc.watch, input),
+    setChatEnabled: (input) => invokeIpcContract(codexHostWorkspaceIpc.setChatEnabled, input),
+    createSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.createSession, input),
+    sendMessage: (input) => invokeIpcContract(codexHostWorkspaceIpc.sendMessage, input),
+    readSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.readSession, input),
+    interrupt: (input) => invokeIpcContract(codexHostWorkspaceIpc.interrupt, input),
+    respond: (input) => invokeIpcContract(codexHostWorkspaceIpc.respond, input),
+    onSessionChanged: (callback) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const parsed = parseCodexHostSessionChangedEvent(value)
+        if (parsed) callback(parsed)
+      }
+      ipcRenderer.on(codexHostWorkspaceIpcEvents.sessionChanged, handler)
+      return () => ipcRenderer.removeListener(codexHostWorkspaceIpcEvents.sessionChanged, handler)
+    },
+  } satisfies CodexHostWorkspaceApiContract,
   techDaily: techDailyApi,
   workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,

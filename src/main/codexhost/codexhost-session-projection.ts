@@ -1,0 +1,179 @@
+import type {
+  CodexHostInteractionView,
+  CodexHostInterruptReason,
+  CodexHostItemView,
+  CodexHostTurnState,
+  CodexHostTurnView,
+} from '../../shared/codexhost-session'
+import { record, text } from './codexhost-client'
+
+/**
+ * Turns a CodexHost snapshot (`/api/ch/v1/snapshot`, an absolute state) into what the renderer
+ * shows. Only display fields are copied: no paths of other Threads, no tokens, no raw bodies.
+ */
+
+const MAX_TEXT = 64_000
+const MAX_OUTPUT = 8_000
+const NATIVE_APPROVALS = new Set([
+  'item/commandExecution/requestApproval',
+  'item/fileChange/requestApproval',
+])
+
+export interface ProjectedSnapshot {
+  epoch?: string
+  activeTurnId?: string
+  turns: CodexHostTurnView[]
+  interactions: CodexHostInteractionView[]
+  /** Native approval method of each pending request, for answering it. */
+  requestMethods: Map<string, string>
+}
+
+export interface ProjectionHints {
+  /** Turns Studio itself asked to stop, or denied an approval in. */
+  reasons: Map<string, CodexHostInterruptReason>
+  /** Turns Studio is stopping right now. */
+  stopping: Set<string>
+}
+
+export function projectSnapshot(snapshot: Record<string, unknown>, hints: ProjectionHints) {
+  const cursor = record(snapshot['cursor'])
+  const interactions: CodexHostInteractionView[] = []
+  const requestMethods = new Map<string, string>()
+  const waitingTurns = new Set<string>()
+  for (const raw of Array.isArray(snapshot['interactions']) ? snapshot['interactions'] : []) {
+    const entry = record(raw)
+    const requestId = text(entry['requestId'])
+    if (!requestId || entry['kind'] !== 'approval') continue
+    const interaction = record(entry['interaction'])
+    const method = text(record(entry['request'])['method']) ?? ''
+    const turnId = text(record(interaction['subject'])['turnId'])
+    if (turnId) waitingTurns.add(turnId)
+    requestMethods.set(requestId, method)
+    interactions.push({
+      requestId,
+      ...(turnId ? { turnId } : {}),
+      title: clip(text(interaction['title']) ?? '请求审批', 500),
+      description: clip(
+        typeof interaction['description'] === 'string' ? interaction['description'] : '',
+        MAX_TEXT,
+      ),
+      native: NATIVE_APPROVALS.has(method),
+      actions: (Array.isArray(interaction['actions']) ? interaction['actions'] : [])
+        .map((action) => record(action))
+        .filter((action) => text(action['id']))
+        .map((action) => ({
+          id: text(action['id'])!,
+          label: clip(text(action['label']) ?? text(action['id'])!, 80),
+          effect: text(action['effect']) ?? '',
+          // Only Codex's `cancel` ends the turn; `decline` refuses this step and lets it go on.
+          stopsTurn: NATIVE_APPROVALS.has(method) && text(action['id']) === 'cancel',
+        })),
+    })
+  }
+
+  const rawTurns = (
+    Array.isArray(record(snapshot['turnsPage'])['data'])
+      ? (record(snapshot['turnsPage'])['data'] as unknown[])
+      : []
+  ).map(record)
+  // Oldest first; CodexHost pages are not guaranteed to be ordered for display.
+  rawTurns.sort((a, b) => numberOf(a['startedAt']) - numberOf(b['startedAt']))
+  const turns = rawTurns
+    .filter((turn) => text(turn['id']))
+    .map((turn): CodexHostTurnView => {
+      const id = text(turn['id'])!
+      const state = turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
+      const reason = state === 'interrupted' ? hints.reasons.get(id) : undefined
+      const error = text(record(turn['error'])['message']) ?? text(turn['error'])
+      return {
+        id,
+        state,
+        ...(reason ? { interruptReason: reason } : {}),
+        ...(state === 'failed' && error ? { error: clip(error, 500) } : {}),
+        items: (Array.isArray(turn['items']) ? turn['items'] : [])
+          .map((item) => projectItem(record(item)))
+          .filter((item): item is CodexHostItemView => item !== null),
+      }
+    })
+
+  const activeTurnId = text(snapshot['activeTurnId'])
+  return {
+    ...(text(cursor['epoch']) ? { epoch: text(cursor['epoch'])! } : {}),
+    ...(activeTurnId ? { activeTurnId } : {}),
+    turns,
+    interactions,
+    requestMethods,
+  } satisfies ProjectedSnapshot
+}
+
+function turnState(
+  turn: Record<string, unknown>,
+  waiting: boolean,
+  stopping: boolean,
+): CodexHostTurnState {
+  const status = text(turn['status'])
+  if (status === 'inProgress')
+    return stopping ? 'stopping' : waiting ? 'waiting-approval' : 'running'
+  // An explicit unknown outcome wins over every Desktop-compatible status: CodexHost could not
+  // tell how the turn ended, so it is neither a success nor a known interruption or failure.
+  if (text(record(turn['codexhostTurnOutcome'])['status']) === 'unknown') return 'unknown'
+  if (status === 'interrupted') return 'interrupted'
+  if (status === 'failed') return 'failed'
+  if (status === 'completed') return 'completed'
+  return 'unknown'
+}
+
+function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
+  const id = text(item['id']) ?? ''
+  switch (item['type']) {
+    case 'userMessage': {
+      const content = Array.isArray(item['content']) ? item['content'] : []
+      const value = content
+        .map((part) => record(part))
+        .filter((part) => part['type'] === 'text' && typeof part['text'] === 'string')
+        .map((part) => part['text'] as string)
+        .join('\n')
+      return { kind: 'user', id, text: clip(value, MAX_TEXT) }
+    }
+    case 'agentMessage':
+      return typeof item['text'] === 'string' && item['text'].trim()
+        ? { kind: 'assistant', id, text: clip(item['text'], MAX_TEXT) }
+        : null
+    case 'commandExecution':
+      return {
+        kind: 'command',
+        id,
+        command: clip(text(item['command']) ?? '', 2000),
+        status: text(item['status']) ?? '',
+        ...(typeof item['exitCode'] === 'number' ? { exitCode: item['exitCode'] } : {}),
+        ...(typeof item['aggregatedOutput'] === 'string' && item['aggregatedOutput']
+          ? { output: clip(item['aggregatedOutput'], MAX_OUTPUT) }
+          : {}),
+      }
+    case 'fileChange':
+      return {
+        kind: 'file-change',
+        id,
+        paths: (Array.isArray(item['changes']) ? item['changes'] : [])
+          .map((change) => text(record(change)['path']))
+          .filter((path): path is string => Boolean(path))
+          .slice(0, 50),
+        status: text(item['status']) ?? '',
+      }
+    case 'reasoning':
+    case 'contextCompaction':
+      return null
+    default:
+      return typeof item['type'] === 'string'
+        ? { kind: 'other', id, label: clip(item['type'], 80) }
+        : null
+  }
+}
+
+function numberOf(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER
+}
+
+function clip(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value
+}

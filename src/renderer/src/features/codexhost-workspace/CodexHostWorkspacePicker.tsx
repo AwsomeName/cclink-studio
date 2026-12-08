@@ -94,16 +94,16 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
     return (
       <div className="workspace-open-content">
         <div className="cclink-panel-state">
-          <strong>还没有添加 CodexHost 电脑</strong>
-          <span>先在「设置 → 运行时额度」导入本机 CodexHost，或粘贴另一台电脑的登录链接。</span>
+          <strong>还没有添加 CodexHost 主机</strong>
+          <span>先在「设置 → 远程设备与主机」一键接入本机 CodexHost，或添加另一台电脑。</span>
           <button
             type="button"
             onClick={() => {
               onOpened()
-              useAppPageStore.getState().openSettings('compute-slots')
+              useAppPageStore.getState().openSettings('remote-devices')
             }}
           >
-            去运行时额度添加
+            去添加主机
           </button>
         </div>
         {error && <div className="workspace-open-error">{error}</div>}

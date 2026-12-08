@@ -333,6 +333,118 @@ describe('UserAppInstaller', () => {
     expect(existsSync(join(apps, '.Blender.app.cclink-partial'))).toBe(false)
   })
 
+  it('never replaces a copy whose check times out, or a self-signed one, or a dangling link', async () => {
+    const trashed: string[] = []
+    const existing = join(apps, 'Blender.app')
+    await mkdir(join(existing, 'Contents', 'MacOS'), { recursive: true })
+    await writeFile(join(existing, 'Contents', 'MacOS', 'Blender'), '')
+    const { run } = commands()
+    // Still starting after 40 s (a first launch being scanned): not known to be damaged.
+    const slow: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('/Blender')) {
+        throw Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGKILL' })
+      }
+      return run(executable, args, options)
+    }
+    const fetchImpl = serve(IMAGE)
+    await expect(
+      replacing(slow, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('超过 40 秒')
+    // Won't run and carries an ad-hoc signature: someone built it themselves.
+    const adhoc: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('/Blender')) throw new Error('dyld: Library not loaded')
+      if (executable.endsWith('codesign') && args[0] === '-dv') {
+        return { stdout: '', stderr: 'Signature=adhoc\nTeamIdentifier=not set\n' }
+      }
+      return run(executable, args, options)
+    }
+    await expect(
+      replacing(adhoc, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('本地签名（没有发布者）')
+    // A link to a drive that is no longer there: refused before downloading anything.
+    await rm(existing, { recursive: true })
+    await symlink(join(root, 'unplugged-drive', 'Blender.app'), existing)
+    await expect(
+      replacing(run, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('指向别处的链接')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(trashed).toEqual([])
+  })
+
+  it("only replaces a damaged install, never a file or a folder of the user's own", async () => {
+    const trashed: string[] = []
+    const fetchImpl = serve(IMAGE)
+    const { run } = commands()
+    // A plain file where Blender.app would go.
+    await mkdir(apps, { recursive: true })
+    await writeFile(join(apps, 'Blender.app'), 'notes')
+    await expect(
+      replacing(run, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('不是一个文件夹')
+    const kicad = release({
+      toolId: 'kicad',
+      version: '10.0.8',
+      layout: { kind: 'dmg-folder', source: 'KiCad', apps: ['KiCad.app'] },
+      runCheck: { paths: ['KiCad.app/Contents/MacOS/kicad-cli'], args: ['version'] },
+    })
+    // The user's own folder called KiCad, with no KiCad.app in it.
+    await mkdir(join(apps, 'KiCad', 'projects'), { recursive: true })
+    await expect(
+      replacing(run, trashed, fetchImpl).install(
+        kicad,
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('里没有 KiCad.app')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(trashed).toEqual([])
+
+    // A half-copied KiCad (the app is there but kicad-cli is not) is replaced.
+    await rm(join(apps, 'KiCad'), { recursive: true })
+    await mkdir(join(apps, 'KiCad', 'KiCad.app', 'Contents'), { recursive: true })
+    const files = commands('68UA947AUU', {}, ['KiCad/KiCad.app/Contents/MacOS/kicad-cli'])
+    const receipt = await replacing(files.run, trashed).install(
+      kicad,
+      new AbortController().signal,
+      () => undefined,
+    )
+    expect(receipt.path).toBe(join(apps, 'KiCad'))
+    expect(trashed).toEqual([join(apps, 'KiCad')])
+  })
+
+  it('reports a self-signed download as 本地签名 rather than a publisher called "not"', async () => {
+    const { run } = commands()
+    const adhoc: RunCommand = async (executable, args, options) => {
+      if (executable.endsWith('codesign') && args[0] === '-dv') {
+        return { stdout: '', stderr: 'TeamIdentifier=not set\n' }
+      }
+      return run(executable, args, options)
+    }
+    await expect(
+      installer(adhoc, serve(IMAGE)).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('实际 本地签名')
+  })
+
   it('only refuses hosts outside the allow list', async () => {
     await expect(
       installer(commands().run, serve(IMAGE)).install(

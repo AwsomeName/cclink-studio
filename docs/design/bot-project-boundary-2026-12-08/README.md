@@ -2,7 +2,7 @@
 
 > 状态：v2 设计收敛稿（基于 2026-12-08 用户拍板“Bot 实例绑定项目空间、类型 ≠ 实例”；未写业务代码，未改既有文档）。  
 > 上一轮（已作废的跨项目独立目录方案 + Claude 核对意见）保留于 [`v1-README.md`](./v1-README.md) 与 [`v1-mockup.html`](./v1-mockup.html)。  
-> 配套 ADR 草案：[`docs/decisions/0047-bot-instance-bound-to-project.md`](../../decisions/0047-bot-instance-bound-to-project.md)（`proposed`）。  
+> 配套 ADR 草案：[`docs/decisions/0048-bot-instance-bound-to-project.md`](../../decisions/0048-bot-instance-bound-to-project.md)（`proposed`）。
 > 交互效果图：直接用浏览器打开 [`mockup.html`](./mockup.html)（含 5 个可切换场景、真实拖拽框选、右键发送到当前会话、可拖拽高度的记忆/描述面板）。
 
 ---

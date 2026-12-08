@@ -19,6 +19,7 @@ import { basename, dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
+import { COPY_CHECK_TIMEOUT_MS, forgetRunnableCopies } from '../cad/runnable-copy'
 import type { ExternalToolId } from '../../shared/external-tools'
 
 const execFileAsync = promisify(execFile)
@@ -177,7 +178,7 @@ export class UserAppInstaller {
     // another publisher's (a half-copied or partly deleted install). Anything that runs, or that
     // someone else signed, is the user's and is never touched. Checked again just before the
     // swap, since a download can take minutes.
-    const replaceDamaged = (await exists(target))
+    const replaceDamaged = (await present(target))
       ? await this.assessExisting(target, release, signal)
       : false
     if (replaceDamaged) await this.refuseIfRunning(target)
@@ -247,7 +248,8 @@ export class UserAppInstaller {
         signal.throwIfAborted()
         await this.verify(partial, release)
         signal.throwIfAborted()
-        if (await exists(target)) {
+        let trashedOld = false
+        if (await present(target)) {
           if (!replaceDamaged || !(await this.assessExisting(target, release, signal))) {
             throw new InstallError('安装过程中目标位置出现了另一份，已停止，没有改动它')
           }
@@ -256,6 +258,7 @@ export class UserAppInstaller {
           await this.options.trash(target).catch((error) => {
             throw new InstallError(`无法把损坏的旧副本移到废纸篓，没有改动它：${message(error)}`)
           })
+          trashedOld = true
           console.info('[ExternalToolInstall]', {
             toolId: release.toolId,
             action: 'trashed-damaged-copy',
@@ -264,11 +267,12 @@ export class UserAppInstaller {
         }
         await rename(partial, target).catch((error) => {
           throw new InstallError(
-            replaceDamaged
+            trashedOld
               ? `新副本没能放到位：${message(error)}；损坏的旧副本在废纸篓里，可以放回`
               : `新副本没能放到位：${message(error)}`,
           )
         })
+        forgetRunnableCopies()
       } catch (error) {
         await rm(partial, { recursive: true, force: true })
         throw error
@@ -314,6 +318,7 @@ export class UserAppInstaller {
       await this.options.trash(receipt.path)
     }
     await rm(this.receiptPath(toolId), { force: true })
+    forgetRunnableCopies()
   }
 
   private async download(
@@ -427,19 +432,47 @@ export class UserAppInstaller {
     signal: AbortSignal,
   ): Promise<boolean> {
     const shown = installed.replace(homedir(), '~')
-    for (const relative of release.runCheck.paths) {
-      const executable = join(installed, relative)
-      if (!(await exists(executable))) continue
+    const entry = await lstat(installed)
+    if (entry.isSymbolicLink()) {
+      throw new InstallError(`${shown} 是一个指向别处的链接，Studio 不会替换它；请先把它移走`)
+    }
+    if (!entry.isDirectory()) {
+      throw new InstallError(`${shown} 不是一个文件夹，Studio 不会替换它；请先把它移走`)
+    }
+    const { layout } = release
+    // A folder layout (KiCad) only counts as a broken install when the app is in it, even
+    // half-copied; a folder of the user's own that happens to share the name is never replaced.
+    if (layout.kind === 'dmg-folder') {
+      const apps = await Promise.all(layout.apps.map((app) => exists(join(installed, app))))
+      if (!apps.some(Boolean)) {
+        throw new InstallError(
+          `${shown} 里没有 ${layout.apps.join('、')}，不像是装出来的副本，Studio 不会替换它；请先把它移走`,
+        )
+      }
+    }
+    const executable = await firstExisting(
+      release.runCheck.paths.map((relative) => join(installed, relative)),
+    )
+    if (executable) {
       try {
-        await this.runCommand(executable, release.runCheck.args, { timeout: 15_000, signal })
+        await this.runCommand(executable, release.runCheck.args, {
+          timeout: COPY_CHECK_TIMEOUT_MS,
+          signal,
+        })
         throw new InstallError(`${shown} 已有一份能运行的副本，Studio 不会覆盖它`)
       } catch (error) {
         if (error instanceof InstallError) throw error
         signal.throwIfAborted()
-        break
+        // A damaged copy fails at once; one still going after 40 s (a first launch being
+        // scanned, a busy disk) may be fine, so it is never treated as damaged.
+        const failure = error as { killed?: boolean; code?: unknown }
+        if (failure.killed || failure.code === 'ETIMEDOUT') {
+          throw new InstallError(
+            `${shown} 检查超过 40 秒还没结束，无法确认它是否损坏，Studio 不会覆盖它；请稍后重试`,
+          )
+        }
       }
     }
-    const { layout } = release
     const signed =
       layout.kind === 'zip'
         ? layout.binaries.map((binary) => join(installed, binary))
@@ -449,6 +482,9 @@ export class UserAppInstaller {
     for (const path of signed) {
       if (!(await exists(path))) continue
       const team = await this.teamOf(path)
+      if (team === LOCALLY_SIGNED) {
+        throw new InstallError(`${shown} 是本地签名（没有发布者）的副本，Studio 不会覆盖它`)
+      }
       if (team && team !== release.teamId) {
         throw new InstallError(`${shown} 是其他发布者（${team}）的副本，Studio 不会覆盖它`)
       }
@@ -467,7 +503,10 @@ export class UserAppInstaller {
     }
   }
 
-  /** The signing Team ID, or null when unsigned or unreadable (a half-copied bundle). */
+  /**
+   * The signing Team ID; {@link LOCALLY_SIGNED} for an ad-hoc or self-built signature; null when
+   * unsigned or unreadable (a half-copied bundle).
+   */
   private async teamOf(path: string): Promise<string | null> {
     try {
       const { stdout, stderr } = await this.runCommand('/usr/bin/codesign', [
@@ -475,7 +514,7 @@ export class UserAppInstaller {
         '--verbose=2',
         path,
       ])
-      return `${stdout}\n${stderr}`.match(/^TeamIdentifier=(\S+)/m)?.[1] ?? null
+      return teamIdentifier(`${stdout}\n${stderr}`)
     } catch {
       return null
     }
@@ -540,11 +579,10 @@ export class UserAppInstaller {
       '--verbose=2',
       path,
     ])
-    const team = `${stdout}\n${stderr}`.match(/^TeamIdentifier=(\S+)/m)?.[1]
+    const team = teamIdentifier(`${stdout}\n${stderr}`)
     if (team !== teamId) {
-      throw new InstallError(
-        `${basename(path)} 发布者不符：期望 ${teamId}，实际 ${team ?? '未签名'}`,
-      )
+      const actual = team === LOCALLY_SIGNED ? '本地签名' : (team ?? '未签名')
+      throw new InstallError(`${basename(path)} 发布者不符：期望 ${teamId}，实际 ${actual}`)
     }
   }
 
@@ -586,6 +624,28 @@ function macosMajor(): number | undefined {
   if (process.platform !== 'darwin') return undefined
   const darwin = Number(osRelease().split('.')[0])
   return darwin >= 25 ? darwin + 1 : darwin - 9
+}
+
+const LOCALLY_SIGNED = 'not set'
+
+/** `TeamIdentifier=…` from `codesign -dv`; "not set" for ad-hoc and self-built signatures. */
+function teamIdentifier(output: string): string | null {
+  return output.match(/^TeamIdentifier=(.+)$/m)?.[1]?.trim() || null
+}
+
+/** Whether anything is at `path`, a dangling link included. */
+async function present(path: string): Promise<boolean> {
+  try {
+    await lstat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function firstExisting(paths: string[]): Promise<string | null> {
+  for (const path of paths) if (await exists(path)) return path
+  return null
 }
 
 async function exists(path: string): Promise<boolean> {

@@ -86,12 +86,17 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
   同意许可的 DMG 不自动处理，转为引导。
 - **拷贝**：用 `ditto` 保留符号链接和签名；目标应用正在运行时拒绝覆盖。
 - **卸载**：只卸载有 Studio 安装收据的副本，需二次确认；用户自己装的版本不动。
-- **装坏的副本**（2026-12-07）：KiCad、Blender、FreeCAD 的检测按顺序实跑每份副本（同一文件只跑一次，
-  可随检测超时中断），用第一份能运行的；`/Applications` 里装坏的副本不会挡住 `~/Applications` 里能用的，
-  FreeCAD 已知位置都坏时仍会查登录 shell 的 PATH。设置卡片每次实测，业务入口最多复用 30 秒内的结论。
-  安装目标位置已有副本时，只有“跑不起来且不是其他发布者签名的”才视为损坏；新副本校验通过后、
-  移走前再复查一次（期间被修好、正在运行或安装被取消都会停止），再把旧的移到废纸篓，并写诊断日志
-  `[ExternalToolInstall]`。`/Applications` 下的副本 Studio 从不改动。
+- **装坏的副本**（2026-12-07，经 agy 两轮评审）：KiCad、Blender、FreeCAD 的检测按顺序实跑每份副本
+  （同一文件只跑一次，单份最多 40 秒，可随检测超时中断），用第一份能运行的；`/Applications` 里装坏的副本
+  不会挡住 `~/Applications` 里能用的。FreeCAD 已知位置都坏时再查登录 shell 自己的 PATH，按顺序试遍所有匹配（前面一份坏的
+  不会挡住后面 Conda/Nix 里能用的；不把 `/Applications/FreeCAD.app` 拼在前面，同一个 App 只试一次）。设置卡片每次实测，业务入口最多复用
+  30 秒内的结论，一键安装或卸载后立即作废。
+  安装目标位置已有副本时，只有“很快就跑失败、且既不是其他发布者也不是本地签名”的才视为损坏；
+  检查超过 40 秒、指向别处的链接、不是文件夹的、能运行的副本一律不动；KiCad 这类整文件夹安装，
+  文件夹里没有 `KiCad.app` 时视为用户自己的同名文件夹，也不动（有 `KiCad.app` 但装了一半的照常替换）。新副本校验通过后、移走前再复查一次
+  （期间被修好、正在运行或安装被取消都会停止），再把旧的移到废纸篓，并写诊断日志 `[ExternalToolInstall]`。
+  `/Applications` 下的副本 Studio 从不改动。实测：刚复制、从未启动过的 KiCad 首次运行要 14.6 秒
+  （macOS 扫描 5 GB 程序包），所以单份上限定为 40 秒。
 - **下载**：现有通道已支持 Kokoro 这类数百 MB 资源（解压上限对 Kokoro 特判为 450 MB），
   但缺断点续传、磁盘空间预检和下载主机白名单；GB 级应用要先补这三项。
 - **逐个应用差异**：
@@ -151,7 +156,7 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 - 统一检测：`src/main/external-tools/`，由 `ExternalToolService` 持有最近一次结果；每个工具复用业务自己的
   检测函数（`detectFreeCad`、`findBlenderExecutable`、`MediaRenderService.getRuntimeStatus`、
   `AdbBridge.discoverAdb`、`resolveCodexExecutable`、`probeAcpRuntime`），所以卡片与业务结论一致。
-  检测 Git 前先查 `xcode-select -p`，不会弹出命令行工具安装框。单个工具检测上限 45 秒，超时记为不可用。
+  检测 Git 前先查 `xcode-select -p`，不会弹出命令行工具安装框。单个工具检测上限 100 秒（每份副本最多 40 秒，前一份卡住时仍有余量检查后一份），超时记为不可用。
 - IPC：挂在现有 `runtimeComponents` 契约下，只接受目录内的工具 ID；官网地址和安装命令写在
   `src/shared/external-tools.ts`，renderer 不能传 URL 或命令。路径显示为 `~/...`。
 - 设置 > 组件管理底部新增“外部工具”，七张卡片；FreeCAD 支持“选择路径”（写入现有 `freecadPath` 设置，

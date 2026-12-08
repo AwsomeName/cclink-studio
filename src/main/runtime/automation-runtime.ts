@@ -8,6 +8,8 @@ import { registerEditorIpc } from '../ipc/editor-ipc'
 import { MeshyToolModule } from '../mcp/modules/meshy'
 import { ImageGenerationToolModule } from '../mcp/modules/image-generation'
 import { WebSearchToolModule } from '../mcp/modules/web-search'
+import { AgyToolModule } from '../mcp/modules/agy'
+import { AgyDelegationService } from '../agent/agy-delegation-service'
 import { HardwareToolModule } from '../mcp/modules/hardware'
 import { CadToolModule } from '../mcp/modules/cad'
 import { AndroidToolModule } from '../mcp/modules/android'
@@ -27,6 +29,7 @@ const browserCdpRecoverySmokeHandlers = new WeakMap<
   CclinkStudioRuntimeState,
   (message: unknown) => void
 >()
+const agyDelegationServices = new WeakMap<CclinkStudioRuntimeState, AgyDelegationService>()
 
 export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
   if (
@@ -178,6 +181,15 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     }
   }
 
+  try {
+    const agyDelegationService = new AgyDelegationService()
+    runtime.toolHost.registerModule(new AgyToolModule(agyDelegationService))
+    agyDelegationServices.set(runtime, agyDelegationService)
+    console.log('[CCLink Studio] agy MCP 工具模块已注册')
+  } catch (error) {
+    console.error('[CCLink Studio] agy MCP 工具模块注册失败:', error)
+  }
+
   // AI 视频短工作（W5b）: storyboard edits go through the video project service.
   if (runtime.toolHost && runtime.mediaProjectService && runtime.mediaAssetService) {
     try {
@@ -276,6 +288,9 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
 export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
   unregisterBrowserCdpRecoverySmoke(runtime)
+  const agyDelegationService = agyDelegationServices.get(runtime)
+  agyDelegationServices.delete(runtime)
+  await runShutdownStep('AgyDelegationService', () => agyDelegationService?.dispose())
   await runShutdownStep('EditorModule', () => runtime.editorModule?.destroy())
   await runShutdownStep('AgentDeviceManager', () => runtime.agentDeviceManager?.destroy())
   runtime.cclinkRemoteService?.setToolAuthorizationHost(null)

@@ -93,3 +93,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0044-adb-platform-tools-one-click.md`：accepted；用户点击后可一键安装 Google 官方 platform-tools 固定版本到 `userData/android-sdk/platform-tools`（固定 SHA-256 与签名 Team ID 校验，AdbBridge 原本就优先查这里）；只对 platform-tools 例外，仍不做 SDK Manager、AVD、模拟器和托管设备；只卸载 Studio 安装的副本。
 - `0045-codexhost-remote-workspace.md`：accepted（P1 实现中）；`RemoteWorkspaceRef` 新增 `codexhost` transport，以机器 id 加规范化路径为身份；渲染层按 `RemoteCapabilitySet` 而不是 transport 分支（CodexHost 只读、无 PTY）；文件作用域按 Studio 会话、匹配路径的历史 Thread、隐藏的临时钥匙依次选取；主进程强制路径围栏（先 stat 校验解析后的真实路径再读，读后复核），防止 `..` 与指向外部的文件夹符号链接；方法按机器分层放行，对话开关打开后才能发消息、停止和应答；CodexHost 会话由主进程 `CodexHostSessionService` 投影，不进 agent store、不是 `AgentRuntimeBinding`；扩展 ADR 0009，不修改 0043。
 - [0046 底栏 Git 一键同步](0046-git-one-click-sync.md) 已接受。用户显式同步 HTTPS 上游，分叉时合并，冲突时中止合并并保留本地提交。
+- `0047-agy-delegation-project-folder.md`：accepted；会话 Agent 经固定工具 `agy_delegate` 委派本机 agy，授权范围为发起会话所在的本地项目根目录（主进程按 `WorkspaceRef` 解析）；项目内读取照常，改/删/移动全部路径在根目录内才放行，项目外一律拒绝；`edit` 模式可在项目根目录下运行命令（用户接受命令可越出项目的残余风险），`review` 模式只读；修订 0030，只对会话委派用途生效。
+- [0048 Bot 实例绑定项目空间](0048-bot-instance-bound-to-project.md) 已接受。Bot 实例归属一个项目空间，交办沿用该实例的项目归属。

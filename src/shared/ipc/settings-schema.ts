@@ -63,6 +63,8 @@ const settingsUpdateSchema = z
     editorWordWrap: z.boolean(),
     markdownAutoSave: z.boolean(),
     editorLineNumbers: z.boolean(),
+    voiceInputDeviceId: z.string().max(512),
+    voiceInputSilenceTimeoutSec: z.number().finite().int().min(0).max(600),
     clockTimeZone: z.enum(CLOCK_TIME_ZONES),
     appZoomLevel: z.number().finite().min(APP_ZOOM_LEVEL_MIN).max(APP_ZOOM_LEVEL_MAX),
     recentWorkspacePaths: z.array(pathString).max(100),

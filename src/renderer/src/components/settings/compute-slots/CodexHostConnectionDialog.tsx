@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type {
   CodexHostConnectFailure,
   CodexHostConnectionInput,
+  CodexHostInputIssue,
   CodexHostInputPreview,
   CodexHostOriginKind,
   CodexHostSaveOutcome,
@@ -34,6 +35,18 @@ type Outcome = Exclude<CodexHostSaveOutcome, { status: 'saved' }> | null
  * it) and is cleared on close. Parsing, masking, verifying and saving happen in the main process;
  * nothing is sent to the machine until the user presses the button.
  */
+/**
+ * Refusals of a pasted text that contains a whole token: the text is cleared from the box.
+ * `token-incomplete` is left alone so a link being typed in is not wiped half-way.
+ */
+const CARRIES_TOKEN = new Set<CodexHostInputIssue>([
+  'local-link',
+  'public-http',
+  'client-token',
+  'pair-json-mismatch',
+  'bare-token',
+])
+
 export function CodexHostConnectionDialog(props: {
   mode: CodexHostDialogMode
   localCandidate: LocalCodexHostCandidate | null
@@ -97,12 +110,16 @@ export function CodexHostConnectionDialog(props: {
           return
         }
         setError(null)
-        setPreview(result.value)
-        if (result.value.ok && input.kind === 'paste') {
+        const next = result.value
+        setPreview(next)
+        if (next.ok && input.kind === 'paste') {
           // Recognised: keep the text out of the DOM from now on.
           pastedRef.current = input.text
           setDraft('')
           setShowGuide(false)
+        } else if (!next.ok && input.kind === 'paste' && CARRIES_TOKEN.has(next.issue)) {
+          // Refused, but the text holds a token: clear it and keep only the reason on screen.
+          setDraft('')
         }
       })
     }, PREVIEW_DELAY_MS)
@@ -192,7 +209,7 @@ export function CodexHostConnectionDialog(props: {
   const ready = preview?.ok === true
   const existing = ready && !updating ? preview.existing : null
   const waitSec = Math.max(0, Math.ceil((blockedUntil - now) / 1000))
-  const title = updating ? `更新连接 · ${mode.name}` : '添加机器'
+  const title = updating ? `更新连接 · ${mode.name}` : '添加主机'
 
   return (
     <div className="cs-overlay" role="dialog" aria-modal="true" aria-label={title}>
@@ -660,7 +677,7 @@ export function RemoveMachineDialog(props: {
   return (
     <div className="cs-overlay" role="dialog" aria-modal="true" aria-label={`移除 ${props.name}`}>
       <div className="cs-dialog">
-        <h3>从看板移除“{props.name}”？</h3>
+        <h3>移除主机“{props.name}”？</h3>
         <ul className="cs-remove-notes">
           <li>
             会立即删除 Studio 本机保存的这台电脑的地址和远程访问令牌，不会停止或修改那台电脑上的

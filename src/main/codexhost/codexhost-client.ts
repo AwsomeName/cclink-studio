@@ -25,6 +25,18 @@ export const CODEXHOST_READ_METHODS = [
 
 export type CodexHostReadMethod = (typeof CODEXHOST_READ_METHODS)[number]
 
+/**
+ * Methods that make an AI run on that computer (ADR 0045 §6). Only `CodexHostSessionService`
+ * calls them, and only after the user turned on chat for that machine.
+ */
+export const CODEXHOST_CHAT_METHODS = ['thread/start', 'turn/start', 'turn/interrupt'] as const
+export type CodexHostChatMethod = (typeof CODEXHOST_CHAT_METHODS)[number]
+
+export interface CodexHostEventCursor {
+  epoch: string
+  sequence: number
+}
+
 export type CodexHostErrorCode =
   | 'unreachable'
   | 'timeout'
@@ -229,6 +241,102 @@ export class CodexHostClient {
     const id = text(record(record(body['result'])['thread'])['id'])
     if (!id) throw new CodexHostError('protocol', 'thread/start 响应缺少 thread.id')
     return id
+  }
+
+  /** Conversation write methods; the caller enforces the per-machine chat switch. */
+  async chat(
+    method: CodexHostChatMethod,
+    params: Record<string, unknown>,
+    options: CodexHostRequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    if (!(CODEXHOST_CHAT_METHODS as readonly string[]).includes(method)) {
+      throw new CodexHostError('protocol', `方法不在对话白名单内：${method}`)
+    }
+    const body = record(await this.request('POST', '/api/ch/v1/rpc', { method, params }, options))
+    if (body['error'] !== undefined) {
+      throw new CodexHostError(
+        'remote-error',
+        text(record(body['error'])['message']) ?? `${method} 调用失败`,
+      )
+    }
+    return record(body['result'])
+  }
+
+  /** Absolute state of one Thread (`/api/ch/v1/snapshot`). */
+  async snapshot(
+    threadId: string,
+    options: CodexHostRequestOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const body = record(
+      await this.request(
+        'POST',
+        '/api/ch/v1/snapshot',
+        { threadId, truncateToolOutput: true },
+        options,
+      ),
+    )
+    if (body['error'] !== undefined) {
+      throw new CodexHostError(
+        'remote-error',
+        text(record(body['error'])['message']) ?? '读取会话失败',
+      )
+    }
+    return record(body['result'])
+  }
+
+  /** Answers a pending approval; the caller enforces the chat switch. */
+  async respond(
+    input: { epoch: string; threadId: string; requestId: string; result: unknown },
+    options: CodexHostRequestOptions = {},
+  ): Promise<void> {
+    const body = record(await this.request('POST', '/api/ch/v1/respond', input, options))
+    if (body['error'] !== undefined) {
+      throw new CodexHostError(
+        'remote-error',
+        text(record(body['error'])['message']) ?? '提交审批失败',
+      )
+    }
+  }
+
+  /**
+   * Opens the change-notification stream (`application/x-ndjson`). The stream has no overall
+   * timeout; the caller aborts it through `signal`.
+   */
+  async openEvents(
+    cursor: CodexHostEventCursor | undefined,
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const query = cursor
+      ? `?epoch=${encodeURIComponent(cursor.epoch)}&after=${cursor.sequence}`
+      : ''
+    let response: Response
+    try {
+      response = await this.fetchImpl(`${this.options.origin}/api/ch/v1/events${query}`, {
+        headers: { Authorization: `Bearer ${this.options.token}`, Accept: 'application/x-ndjson' },
+        redirect: 'error',
+        signal,
+      })
+    } catch (error) {
+      if (signal.aborted) throw cancelled()
+      const networkCode = networkCodeOf(error)
+      throw new CodexHostError(
+        'unreachable',
+        `无法连接 CodexHost：${networkCode ?? describeNetworkError(error)}`,
+        networkCode ? { networkCode } : {},
+      )
+    }
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel().catch(() => {})
+      throw new CodexHostError('auth', '访问令牌无效或已被重新生成')
+    }
+    if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => {})
+      throw new CodexHostError(
+        response.status === 503 ? 'not-ready' : 'remote-error',
+        `CodexHost 事件流不可用（HTTP ${response.status}）`,
+      )
+    }
+    return response.body
   }
 
   async call(

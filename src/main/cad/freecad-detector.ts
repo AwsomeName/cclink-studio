@@ -52,28 +52,36 @@ async function canExecute(path: string): Promise<boolean> {
   }
 }
 
-async function findWithShell(): Promise<string | null> {
+/**
+ * Every FreeCAD binary on the user's login-shell PATH (Conda, Nix, a custom install), in PATH
+ * order, headless binaries first. All matches are returned, not just the first, so a damaged
+ * Homebrew copy early in PATH does not hide a working one later. Nothing is put ahead of that
+ * PATH: the known install places were already tried.
+ */
+async function findWithShell(signal?: AbortSignal): Promise<string[]> {
   try {
     const { stdout } = await execFileAsync(
       '/bin/zsh',
-      ['-lc', 'command -v FreeCADCmd || command -v freecadcmd || command -v FreeCAD'],
+      // `whence -pa` lists each name's matches in every PATH directory; `true` keeps the exit
+      // status clean when some names are missing.
+      ['-lc', 'whence -pa FreeCADCmd freecadcmd FreeCAD; true'],
       {
         timeout: 5000,
+        killSignal: 'SIGKILL',
+        signal,
         env: {
           ...process.env,
-          PATH: [
-            '/Applications/FreeCAD.app/Contents/MacOS',
-            '/opt/homebrew/bin',
-            '/usr/local/bin',
-            `${homedir()}/.local/bin`,
-            process.env.PATH ?? '',
-          ].join(delimiter),
+          PATH: [process.env.PATH ?? '', `${homedir()}/.local/bin`].join(delimiter),
         },
       },
     )
-    return stdout.trim() || null
+    return stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('/'))
+      .slice(0, 16)
   } catch {
-    return null
+    return []
   }
 }
 
@@ -180,34 +188,40 @@ export async function detectFreeCad(
     }
   }
 
-  // Conda, Nix or a custom PATH can still provide a working FreeCADCmd.
-  const shellPath = await findWithShell()
-  if (shellPath && (await canExecute(shellPath))) {
-    const sameAsDamaged =
-      known &&
-      (await realpath(shellPath).catch(() => shellPath)) ===
-        (await realpath(known.path).catch(() => known.path))
-    if (!sameAsDamaged) {
-      const shell = await firstRunnableCopy([shellPath], freeCadVersion, check)
-      if (shell?.problem === null) {
-        return {
-          kind: 'local-freecad',
-          available: true,
-          path: shellPath,
-          version: shell.version || undefined,
-          source: 'shell-path',
-        }
-      }
+  // Conda, Nix or a custom PATH can still provide a working FreeCADCmd. Skip anything inside a
+  // place already tried, so a damaged FreeCAD.app is not run a second time through another binary.
+  const tried = await Promise.all(places.map((place) => realpath(place).catch(() => place)))
+  const appRoot = (path: string): string => path.match(/^(.*?\.app)\//)?.[1] ?? path
+  // Also one binary per FreeCAD.app found on PATH, so a damaged app there is run only once.
+  const triedRoots = tried.map(appRoot)
+  const shellPaths: string[] = []
+  for (const path of await executableCandidates(await findWithShell(options.signal))) {
+    const real = await realpath(path).catch(() => path)
+    if (triedRoots.some((root) => real === root || real.startsWith(`${root}/`))) continue
+    triedRoots.push(appRoot(real))
+    shellPaths.push(path)
+  }
+  const shell = await firstRunnableCopy(shellPaths, freeCadVersion, check)
+  if (shell?.problem === null) {
+    return {
+      kind: 'local-freecad',
+      available: true,
+      path: shell.path,
+      version: shell.version || undefined,
+      source: 'shell-path',
     }
   }
+  const shellFailure = shell ? { path: shell.path, problem: shell.problem } : null
 
-  if (known) {
+  const damaged =
+    known?.problem != null ? { path: known.path, problem: known.problem } : shellFailure
+  if (damaged) {
     return {
       kind: 'local-freecad',
       available: false,
-      path: known.path,
-      source: 'known-path',
-      error: cannotRunError(known.problem ?? ''),
+      path: damaged.path,
+      source: known ? 'known-path' : 'shell-path',
+      error: cannotRunError(damaged.problem),
     }
   }
   return {

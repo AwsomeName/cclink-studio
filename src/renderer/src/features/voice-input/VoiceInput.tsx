@@ -6,8 +6,13 @@ import {
   finishVoiceInput,
   installVoiceModel,
   openMicrophoneSettings,
+  setVoiceInputPreferences,
   useVoiceInputStore,
 } from './voice-input-controller'
+import { useSettingsStore } from '../../stores/settings-store'
+import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
+import { VOICE_INPUT_TOGGLE_COMMAND } from './voice-input-commands'
+import { attachVoiceTtsExclusion } from './voice-tts-exclusion'
 import './voice-input.css'
 
 function useElapsed(startedAt: number, running: boolean): string {
@@ -47,6 +52,7 @@ export function VoiceMicButton({
 }): ReactElement {
   const mine = useVoiceInputStore((state) => state.owner === owner && state.phase !== 'idle')
   const label = mine ? '停止语音输入' : '语音输入'
+  const shortcut = useCommandShortcutLabel(VOICE_INPUT_TOGGLE_COMMAND)
   return (
     <button
       type="button"
@@ -55,7 +61,7 @@ export function VoiceMicButton({
       onMouseDown={(event) => event.preventDefault()}
       onClick={onToggle}
       disabled={disabled}
-      title={label}
+      title={shortcut ? `${label}（${shortcut}）` : label}
       aria-label={label}
       aria-pressed={mine}
     >
@@ -89,6 +95,7 @@ export function VoiceInputStrip({ owner }: { owner: string }): ReactElement | nu
       <div className="voice-strip recording" role="status" aria-live="polite">
         <span className={`voice-dot ${state.phase === 'listening' ? 'live' : ''}`} />
         <span className="voice-strip-label">{label}</span>
+        {notice ? <span className="voice-strip-note">{notice.message}</span> : null}
         {state.phase === 'listening' ? <LevelBars level={state.level} /> : null}
         {state.phase === 'listening' ? <span className="voice-time">{elapsed}</span> : null}
         <span className="voice-strip-actions">
@@ -159,6 +166,16 @@ export function VoiceInputStrip({ owner }: { owner: string }): ReactElement | nu
 
 /** 底栏全局录音指示：任何页面都能看到并停止。 */
 export function VoiceInputStatusItem(): ReactElement | null {
+  useEffect(() => attachVoiceTtsExclusion(), [])
+  useEffect(() => {
+    setVoiceInputPreferences(() => {
+      const settings = useSettingsStore.getState().settings
+      return {
+        deviceId: settings.voiceInputDeviceId ?? '',
+        silenceTimeoutMs: (settings.voiceInputSilenceTimeoutSec ?? 60) * 1000,
+      }
+    })
+  }, [])
   const owner = useVoiceInputStore((state) => state.owner)
   const phase = useVoiceInputStore((state) => state.phase)
   const startedAt = useVoiceInputStore((state) => state.startedAt)
