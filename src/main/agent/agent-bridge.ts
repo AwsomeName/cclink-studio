@@ -196,6 +196,7 @@ export class AgentBridge {
   private readonly runtimeStateStore: AgentRuntimeStateStore
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
+  private readonly ownerRoleChanges = new Set<string>()
   /** Probe resources only; execution status remains owned by runtimeStateStore. */
   private readonly preparingRuns = new Map<string, AgentRunPreparation>()
   private readonly runtimeEpoch = Date.now()
@@ -401,6 +402,7 @@ export class AgentBridge {
     conversationId = DEFAULT_CONVERSATION_ID,
     context?: AgentSendMessageContext,
   ): Promise<AgentRunConfigurationReceipt> {
+    this.checkOwnerRoleChange(conversationId)
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
     }
@@ -1112,6 +1114,7 @@ export class AgentBridge {
     runtimeBinding?: AgentRuntimeBinding,
     workspaceKey: string | null = null,
   ): void {
+    this.checkOwnerRoleChange(conversationId)
     if (this.preparingRuns.has(conversationId))
       throw new Error('Agent 正在启动，不能恢复或切换会话')
     const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
@@ -1172,6 +1175,22 @@ export class AgentBridge {
       throw new Error(`请使用 Studio 的 /${decision.studioCommand}，不直接透传 /${parsed.name}`)
     }
     if (decision.kind === 'blocked') throw new Error(decision.reason)
+  }
+
+  private checkOwnerRoleChange(conversationId: string): void {
+    if (this.ownerRoleChanges.has(conversationId)) throw Error('Bot 类型正在切换，请稍后重试')
+  }
+
+  /** Keep these specific native sessions closed until the new profile is on disk. */
+  async withClosedOwnerSessions<T>(ids: string[], commit: () => Promise<T>): Promise<T> {
+    for (const id of ids) this.checkOwnerRoleChange(id)
+    for (const id of ids) this.ownerRoleChanges.add(id)
+    try {
+      for (const id of ids) await this.closeConversation(id)
+      return await commit()
+    } finally {
+      for (const id of ids) this.ownerRoleChanges.delete(id)
+    }
   }
 
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */

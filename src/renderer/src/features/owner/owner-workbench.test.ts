@@ -20,6 +20,8 @@ import {
 import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useOwners } from './owner-store'
+import { useOwnerProfiles } from './owner-profiles-store'
+import type { OwnerProfile } from '@shared/owner/profile'
 import { useOwnerView } from './owner-view-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -126,6 +128,47 @@ describe('opening a Bot shows it in the Agent panel', () => {
     expect(current.messages.map((m) => m.rawText)).toContain('旧记录')
     expect(buildAgentSendPayload('pwd', current).continuity).toBeUndefined()
     expect(window.cclinkStudio.agent.resetSession).toHaveBeenCalledWith(desk)
+  })
+
+  it('sends the next desk message without the retired native session after a successful role switch', async () => {
+    const profile: OwnerProfile = {
+      id: 'bot',
+      name: '研究员',
+      avatar: { glyph: '研', color: 'blue' },
+      duty: '',
+      level: 'ask',
+      roleRef: null,
+      status: 'active',
+      workspaceHome: { kind: 'personal' },
+      folder: '研究员',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const roleRef = { roleId: 'fact-checker', version: 1 }
+    window.cclinkStudio.ownerProfiles.update = vi.fn().mockResolvedValue({ ...profile, roleRef })
+    const previous = useOwnerProfiles.getState()
+    try {
+      const id = ownerDeskConversation(profile.id)
+      const agent = useAgentStore.getState()
+      agent.createConversation({
+        id,
+        activate: false,
+        runtime: createConversationRuntimeForWorkspace({ kind: 'local', path: '/biology' }),
+      })
+      agent.addUserMessage('可见历史', id)
+      agent.setSessionId('retired-native', id, 'a'.repeat(64))
+      useOwnerProfiles.setState({ items: [profile] })
+      await previous.update(profile.id, { ...profile, roleRef })
+      const desk = useAgentStore.getState().conversations[id]
+      expect(desk.sessionId).toBeNull()
+      expect(buildAgentSendPayload('继续', desk)).toMatchObject({
+        sessionId: null,
+        sessionCompatibilityFingerprint: null,
+      })
+      expect(desk.messages.map((m) => m.rawText)).toContain('可见历史')
+    } finally {
+      useOwnerProfiles.setState(previous, true)
+    }
   })
 
   it('recovers a disk-only global desk and copies its history before removing the source', async () => {

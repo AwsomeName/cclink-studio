@@ -2,9 +2,9 @@ import { mkdtemp, readFile, realpath, rm, writeFile, rename, symlink, stat } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { AffairRecord, WorkspaceHome } from '../../shared/owner/affair'
-import type { OwnerCreateInput } from '../../shared/owner/profile'
+import type { OwnerCreateInput, OwnerProfile } from '../../shared/owner/profile'
 import { AffairDirectoryService } from './affair-directory'
 import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
 import { MAX_DESCRIPTION_BYTES } from '../../shared/owner/profile'
@@ -18,6 +18,7 @@ async function setup() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'owner-profiles-')))
   dirs.push(dir)
   const affairs = new AffairDirectoryService(join(dir, 'index'), async () => dir)
+  const resetRoleSessions = vi.fn((_id: string, commit: () => Promise<OwnerProfile>) => commit())
   const profiles = new OwnerProfileService(
     join(dir, 'owners'),
     async () => dir,
@@ -25,8 +26,9 @@ async function setup() {
     (ids) => affairs.migrateOwnerHomes(ids),
     () => ({ workspacePath: dir, generation: 0 }),
     (ref) => ref.roleId === 'research' && ref.version === 2,
+    resetRoleSessions,
   )
-  return { dir, profiles }
+  return { dir, profiles, resetRoleSessions }
 }
 const input: OwnerCreateInput = {
   workspaceHome: { kind: 'personal' },
@@ -133,6 +135,35 @@ it('updates only the role reference and rejects an unavailable version', async (
   ).rejects.toThrow('角色版本不可用')
   expect(await profiles.get(p.id)).toEqual(updated)
   expect(await profiles.description(p.id)).toBe(description)
+})
+
+it('validates the role before creating a Bot folder or profile', async () => {
+  const { dir, profiles } = await setup()
+  await expect(
+    profiles.create({ ...input, roleRef: { roleId: 'missing', version: 1 } }),
+  ).rejects.toThrow('角色版本不可用')
+  await expect(stat(join(dir, 'Owner'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await profiles.list()).items).toEqual([])
+})
+
+it('only changes the role after its native sessions have been cleared', async () => {
+  const { profiles, resetRoleSessions } = await setup()
+  const p = await profiles.create({ ...input, roleRef: { roleId: 'research', version: 2 } })
+  await profiles.update(p.id, { ...p, duty: 'edited' })
+  expect(resetRoleSessions).not.toHaveBeenCalled()
+  resetRoleSessions.mockRejectedValueOnce(Error('session reset failed'))
+  await expect(profiles.update(p.id, { ...p, roleRef: null })).rejects.toThrow(
+    'session reset failed',
+  )
+  expect((await profiles.get(p.id))?.roleRef).toEqual(p.roleRef)
+  resetRoleSessions.mockImplementationOnce(async (id, commit) => {
+    // A preparing run can finish its profile read while its native session is drained.
+    expect((await profiles.get(id))?.roleRef).toEqual(p.roleRef)
+    return commit()
+  })
+  await profiles.update(p.id, { ...p, roleRef: null })
+  expect(resetRoleSessions).toHaveBeenLastCalledWith(p.id, expect.any(Function))
+  expect((await profiles.get(p.id))?.roleRef).toBeNull()
 })
 
 it('keeps an unreadable profiles file instead of replacing it', async () => {

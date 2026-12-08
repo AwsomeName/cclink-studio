@@ -10,7 +10,7 @@ import {
   type OwnerWork,
 } from '../../shared/owner/research-work-core'
 import type { OwnerAgentKind, OwnerWorkPort } from '../../shared/owner/research-work-port'
-import { parseOwnerConversation } from '../../shared/owner/profile'
+import { ownerDeskConversation, parseOwnerConversation } from '../../shared/owner/profile'
 import { OWNER_MEMORY_TOOLS } from '../mcp/modules/owner-memory'
 import { workerEditorTools } from '../agent-core/tools/owner-tool-policy'
 import type { Affair } from '../../shared/owner/affair'
@@ -111,6 +111,19 @@ export class OwnerRuntime {
         bridge.closeConversation('owner-' + affairId + '-' + mode),
       ),
     )
+  }
+
+  async changeRole<T>(ownerId: string, commit: () => Promise<T>): Promise<T> {
+    const bridge = this.deps.bridge()
+    if (!bridge) throw Error('Agent 服务未就绪，无法清除原角色的会话')
+    const { items, errors } = await this.deps.affairs.list()
+    if (errors.length) throw Error(errors.join('；'))
+    const ids = [ownerDeskConversation(ownerId)]
+    for (const affair of items) {
+      if (affair.ownerId !== ownerId) continue
+      ids.push('owner-' + affair.id + '-main', 'owner-' + affair.id + '-chat')
+    }
+    return bridge.withClosedOwnerSessions(ids, commit)
   }
 
   async forgetOwnerSessions(ownerId: string): Promise<void> {

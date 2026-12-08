@@ -419,7 +419,7 @@ describe('AgentBridge main-process Claude session trust', () => {
     await bridge.destroy()
   })
 
-  it.each(['reassign', 'revoke-rule'])(
+  it.each(['reassign', 'revoke-rule', 'change-role'])(
     'starts a fresh Studio run after a cold %s',
     async (operation) => {
       const directory = await mkdtemp(join(tmpdir(), 'owner-cold-session-'))
@@ -488,6 +488,13 @@ describe('AgentBridge main-process Claude session trust', () => {
         )
         if (operation === 'reassign') {
           await affairs.assign(id, randomUUID(), record.directory!.revision)
+        } else if (operation === 'change-role') {
+          await runtime.changeRole(ownerId, async () => {
+            await expect(start(cold)).rejects.toThrow('Bot 类型正在切换')
+            await expect(cold.sendMessage('继续', 'owner-desk-' + ownerId)).rejects.toThrow(
+              'Bot 类型正在切换',
+            )
+          })
         } else {
           const memory = new OwnerMemoryService(
             join(directory, 'memory'),
@@ -506,10 +513,13 @@ describe('AgentBridge main-process Claude session trust', () => {
         }
         const disk = new AgentRuntimeStateStore(file)
         await disk.load()
-        for (const mode of ['main', 'chat', 'b'])
+        if (operation === 'change-role') {
+          expect(disk.getSession('owner-' + id + '-b')?.sessionId).toBe('old-session')
+        }
+        for (const mode of operation === 'change-role' ? ['main', 'chat'] : ['main', 'chat', 'b'])
           expect(disk.getSession('owner-' + id + '-' + mode)).toBeNull()
         expect(disk.getSession(desk)?.sessionId ?? null).toBe(
-          operation === 'revoke-rule' ? null : 'old-session',
+          operation === 'revoke-rule' || operation === 'change-role' ? null : 'old-session',
         )
         expect(disk.getSession('unrelated')?.sessionId).toBe('old-session')
         queryMock.mockImplementation(() => createMockQuery('new-session'))

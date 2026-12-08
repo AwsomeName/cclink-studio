@@ -1,4 +1,5 @@
 import { LEVEL_NOTES } from './new-bot-options'
+import { useAgentRoles } from '../agent-profiles/use-agent-profiles'
 import { OwnerRoleSelect } from './owner-role-select'
 import { OwnerBoardBottom } from './owner-board-bottom'
 import { OwnerDescriptionEditor } from './owner-description-editor'
@@ -13,7 +14,7 @@ import {
   type OwnerLevel,
   type OwnerProfile,
 } from '@shared/owner/profile'
-import type { AgentRoleSummary } from '@shared/agent-role'
+import { agentRoleRefsEqual, type AgentRoleSummary } from '@shared/agent-role'
 import { useOwners } from './owner-store'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import type { MemoryEntry } from '@shared/owner/memory'
@@ -314,6 +315,7 @@ export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
  * description sit below. Affair facts are read from the affairs; nothing is copied here.
  */
 export function OwnerBoard({ ownerId }: { ownerId: string }) {
+  const { roles } = useAgentRoles()
   const active = useSyncExternalStore(subscribeWork, activeWork)
   const profiles = useOwnerProfiles((s) => s.items)
   const loaded = useOwnerProfiles((s) => s.loaded)
@@ -344,7 +346,11 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
   const pausable = affairs.some((a) => a.directory && !a.paused && a.research?.phase !== 'done')
   const paused = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
-  const role = p.roleRef ? '角色 · v' + p.roleRef.version : null
+  const role = p.roleRef
+    ? (roles.find((r) => agentRoleRefsEqual(r, p.roleRef))?.label ?? p.roleRef.roleId) +
+      ' · v' +
+      p.roleRef.version
+    : null
   const run = (fn: () => Promise<unknown>) => {
     setBusy(true)
     setError('')

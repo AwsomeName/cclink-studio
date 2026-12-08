@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { agentRoleRefsEqual, type AgentRoleRef, type AgentRoleSummary } from '@shared/agent-role'
+import { useAgentRoles } from '../agent-profiles/use-agent-profiles'
+import { agentRoleRefsEqual, type AgentRoleRef } from '@shared/agent-role'
 
 const keyOf = (r: AgentRoleRef | null) => (r ? r.roleId + '@' + r.version : '')
 
@@ -10,14 +10,7 @@ export function OwnerRoleSelect({
   value: AgentRoleRef | null
   onChange: (ref: AgentRoleRef | null) => void
 }) {
-  const [roles, setRoles] = useState<AgentRoleSummary[]>([])
-  const [error, setError] = useState('')
-  useEffect(() => {
-    void window.cclinkStudio.agent
-      .listRoles()
-      .then(setRoles)
-      .catch((e) => setError(String(e)))
-  }, [])
+  const { roles, error } = useAgentRoles()
   const selected = roles.find((r) => agentRoleRefsEqual(r, value))
   return (
     <label>

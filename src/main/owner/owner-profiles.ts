@@ -96,6 +96,10 @@ export class OwnerProfileService {
     private readonly migrate: (ids: string[]) => Promise<Map<string, WorkspaceHome>>,
     private readonly activeWorkspace: () => { workspacePath: string | null; generation: number },
     private readonly isSelectableRole: (ref: AgentRoleRef) => boolean,
+    private readonly changeRole: (
+      id: string,
+      commit: () => Promise<OwnerProfile>,
+    ) => Promise<OwnerProfile>,
     private readonly now: () => number = Date.now,
   ) {}
   private serial<T>(fn: () => Promise<T>) {
@@ -188,6 +192,7 @@ export class OwnerProfileService {
     return this.serial(async () => {
       const data = await this.load()
       const fields = ownerCreateInput.parse(input)
+      this.checkRole(fields.roleRef)
       if (
         fields.workspaceHome.kind === 'local' &&
         (await realpath(fields.workspaceHome.path)) !== active.workspacePath
@@ -223,21 +228,27 @@ export class OwnerProfileService {
     if (ref && !this.isSelectableRole(ref)) throw Error('所选角色版本不可用，请重新选择类型')
   }
   /** Changes profile fields only; 描述.md stays as the user wrote it. */
-  update(id: string, input: OwnerProfileInput): Promise<OwnerProfile> {
-    return this.serial(async () => {
-      const data = await this.load()
-      const current = data.items.find((p) => p.id === id)
-      if (!current) throw Error('Bot 不存在')
-      const fields = ownerProfileInput.parse(input)
-      if (!agentRoleRefsEqual(fields.roleRef, current.roleRef)) this.checkRole(fields.roleRef)
-      const next = ownerProfile.parse({
-        ...current,
-        ...fields,
-        updatedAt: this.now(),
+  async update(id: string, input: OwnerProfileInput): Promise<OwnerProfile> {
+    const fields = ownerProfileInput.parse(input)
+    const before = await this.get(id)
+    if (!before) throw Error('Bot 不存在')
+    const changingRole = !agentRoleRefsEqual(fields.roleRef, before.roleRef)
+    const commit = () =>
+      this.serial(async () => {
+        const data = await this.load()
+        const current = data.items.find((p) => p.id === id)
+        if (!current) throw Error('Bot 不存在')
+        if (!agentRoleRefsEqual(current.roleRef, before.roleRef))
+          throw Error('Bot 类型已变化，请重新打开编辑资料')
+        if (changingRole) this.checkRole(fields.roleRef)
+        const next = ownerProfile.parse({ ...current, ...fields, updatedAt: this.now() })
+        await this.store({ version: 1, items: data.items.map((p) => (p.id === id ? next : p)) })
+        return next
       })
-      await this.store({ version: 1, items: data.items.map((p) => (p.id === id ? next : p)) })
-      return next
-    })
+    if (!changingRole) return commit()
+    this.checkRole(fields.roleRef)
+    // A run being drained may itself be awaiting get()/description() on the profile queue.
+    return this.changeRole(id, commit)
   }
   setStatus(
     id: string,

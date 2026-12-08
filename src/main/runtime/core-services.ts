@@ -1,3 +1,4 @@
+import { BuiltinAgentRoleRegistry } from '../agent/agent-profile-registry'
 import { affairStatus } from '../../shared/owner/affair-status'
 import { homeLabel, homeOrPersonal } from '../../shared/owner/affair'
 import {
@@ -622,6 +623,8 @@ export async function bootstrapMainProcessServices(
     projectId: (path) => runtime.workspaceStateService!.getLocalProjectId(path),
     find: (path, projectId) => runtime.workspaceStateService!.locateProject(path, projectId),
   })
+  const builtinRoles = new BuiltinAgentRoleRegistry()
+  const ownerRoles = () => runtime.agentRoleRegistry ?? builtinRoles
   const ownerProfiles: OwnerProfileService = new OwnerProfileService(
     join(app.getPath('userData'), 'owners'),
     personalSpace,
@@ -629,11 +632,12 @@ export async function bootstrapMainProcessServices(
     (ids) => ownerAffairs.migrateOwnerHomes(ids),
     () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
     (ref) =>
-      runtime.agentRoleRegistry
-        ?.list()
+      ownerRoles()
+        .list()
         .some(
           (role) => !role.archived && role.roleId === ref.roleId && role.version === ref.version,
-        ) ?? false,
+        ),
+    (id, commit) => ownerRuntime.changeRole(id, commit),
   )
   const ownerMemory = new OwnerMemoryService(
     join(app.getPath('userData'), 'owners'),
@@ -681,8 +685,7 @@ export async function bootstrapMainProcessServices(
     memory: (id, query) => ownerMemory.inject(id, query),
     role: (ref) => {
       try {
-        const registry = runtime.agentRoleRegistry
-        if (!registry) return undefined
+        const registry = ownerRoles()
         const role = registry.resolve(ref)
         return [
           role.label,

@@ -1,9 +1,15 @@
+import { agentRoleRefsEqual } from '@shared/agent-role'
+import { useAgentStore } from '../../stores/agent-store'
 import type { WorkspaceHome } from '@shared/owner/affair'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeForPath } from './affair-home'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { create } from 'zustand'
-import type { OwnerProfile, OwnerProfileInput } from '@shared/owner/profile'
+import {
+  ownerDeskConversation,
+  type OwnerProfile,
+  type OwnerProfileInput,
+} from '@shared/owner/profile'
 
 /**
  * Renderer projection of Owner profiles (ADR 0038). The main process's OwnerProfileService is the
@@ -53,7 +59,16 @@ export const useOwnerProfiles = create<State>((set, get) => ({
     return p
   },
   update: async (id, input) => {
+    const previous = get().items.find((item) => item.id === id)
     const p = await window.cclinkStudio.ownerProfiles.update(id, input)
+    const desk = ownerDeskConversation(id)
+    const agent = useAgentStore.getState()
+    if (
+      previous &&
+      !agentRoleRefsEqual(previous.roleRef, p.roleRef) &&
+      agent.conversations[desk]?.sessionId
+    )
+      agent.setSessionId(null, desk)
     set({ items: put(get().items, p) })
     return p
   },
