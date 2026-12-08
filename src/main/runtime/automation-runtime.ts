@@ -66,17 +66,11 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       const cdpPort = await discoverCdpPort()
       console.log(`[CCLink Studio] CDP 端口: ${cdpPort}`)
 
-      // Finish recovery before installing either Electron or Playwright download callbacks.
       await runtime.browserDownloadStore?.load()
-      runtime.playwrightBridge = new PlaywrightBridge(
-        runtime.browserDownloadStore,
-        runtime.browserTaskRuntime,
-        {
-          ready: () => runtime.capabilities.ready('browser'),
-          failed: (error) => runtime.capabilities.failed('browser', error),
-        },
-        (tabId) => runtime.browserManager?.getViewWorkspaceKey(tabId),
-      )
+      runtime.playwrightBridge = new PlaywrightBridge(runtime.browserDownloadStore, {
+        ready: () => runtime.capabilities.ready('browser'),
+        failed: (error) => runtime.capabilities.failed('browser', error),
+      })
       await runtime.playwrightBridge.connect(cdpPort)
       console.log('[CCLink Studio] Playwright 已连接')
 

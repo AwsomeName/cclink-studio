@@ -244,112 +244,6 @@ describe('PlaywrightBridge diagnostics', () => {
     expect(bridge.getPageBindingIdentity('tab')).toBeNull()
   })
 
-  it.each(['/task-space', null])(
-    'records the task or tab workspace in the Playwright fallback (%s)',
-    async (workspaceKey) => {
-      const store = {
-        startDownload: vi.fn().mockResolvedValue({ targetPath: '/tmp/fake' }),
-        completeDownload: vi.fn(),
-      }
-      const task = {
-        getActiveTaskForTab: () => ({ id: 'task', correlation: { workspaceKey } }),
-        addDownload: vi.fn(),
-      }
-      const bridge = new PlaywrightBridge(store as never, task as never, null, () => '/tab-space')
-      const page = fakePage('https://example.test', 'Example')
-      bridge.registerPage(page, 'tab')
-      await bridge['captureDownload'](page, {
-        url: () => 'https://example.test/file',
-        suggestedFilename: () => 'file',
-        saveAs: vi.fn(),
-      } as never)
-      expect(store.startDownload).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceKey: workspaceKey ?? '/tab-space', taskRunId: 'task' }),
-      )
-    },
-  )
-
-  it('uses the Electron Session as the authoritative download lifecycle for a claimed tab', async () => {
-    const downloadStore = {
-      startDownloadNow: vi.fn().mockReturnValue({
-        record: { id: 'electron-download' },
-        targetPath: '/tmp/agent-downloads/file.txt',
-      }),
-      completeDownload: vi.fn(),
-      failDownload: vi.fn(),
-      attachCancelHandle: vi.fn(),
-      updateProgress: vi.fn(),
-    }
-    const releaseCancel = vi.fn()
-    downloadStore.attachCancelHandle.mockReturnValue(releaseCancel)
-    const taskRuntime = {
-      getActiveTaskForTab: vi
-        .fn()
-        .mockReturnValue({ id: 'task-a', correlation: { workspaceKey: '/task-space' } }),
-      addDownload: vi.fn(),
-    }
-    const electronSession = {
-      on: vi.fn(),
-      removeListener: vi.fn(),
-    }
-    const webContents = { id: 42, session: electronSession, isDestroyed: () => false }
-    const page = fakePage('https://example.com', 'Example')
-    const bridge = new PlaywrightBridge(downloadStore as any, taskRuntime as any)
-    ;(bridge as any).context = { pages: () => [page], on: vi.fn(), removeListener: vi.fn() }
-    ;(bridge as any).browser = {
-      contexts: () => [(bridge as any).context],
-      isConnected: () => true,
-      close: vi.fn().mockResolvedValue(undefined),
-    }
-    bridge.registerPage(page, 'detached-tab')
-
-    await bridge.claimPageForView('detached-tab', webContents as any, 'https://example.com')
-
-    const handler = electronSession.on.mock.calls.find(([event]) => event === 'will-download')?.[1]
-    expect(handler).toBeTypeOf('function')
-    const item = {
-      getFilename: () => 'file.txt',
-      getURL: () => 'https://example.com/file.txt',
-      setSavePath: vi.fn(),
-      once: vi.fn(),
-      on: vi.fn(),
-      cancel: vi.fn(),
-      getReceivedBytes: () => 512,
-      getTotalBytes: () => 1024,
-    }
-    handler({}, item, webContents)
-
-    const cancel = downloadStore.attachCancelHandle.mock.calls[0]?.[1]
-    cancel()
-    expect(item.cancel).toHaveBeenCalledTimes(1)
-    const updated = item.on.mock.calls.find(([event]) => event === 'updated')?.[1]
-    updated()
-    expect(downloadStore.updateProgress).toHaveBeenCalledWith(expect.any(String), 512, 1024)
-
-    expect(downloadStore.startDownloadNow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        trigger: 'agent',
-        taskRunId: 'task-a',
-        workspaceKey: '/task-space',
-        tabId: 'detached-tab',
-        sourceUrl: 'https://example.com/file.txt',
-        suggestedFilename: 'file.txt',
-      }),
-    )
-    expect(item.setSavePath).toHaveBeenCalledWith('/tmp/agent-downloads/file.txt')
-    const done = item.once.mock.calls.find(([event]) => event === 'done')?.[1]
-    done({}, 'completed')
-    expect(releaseCancel).toHaveBeenCalledTimes(1)
-    expect(downloadStore.completeDownload).toHaveBeenCalledWith(
-      expect.any(String),
-      '/tmp/agent-downloads/file.txt',
-    )
-    expect(taskRuntime.addDownload).toHaveBeenCalledWith('task-a', expect.any(String))
-
-    await bridge.disconnect()
-    expect(electronSession.removeListener).toHaveBeenCalledWith('will-download', handler)
-  })
-
   it('uses one bounded native CDP connection for concurrent recovery requests', async () => {
     const browser = fakeBrowser([])
     const connect = vi
@@ -361,6 +255,7 @@ describe('PlaywrightBridge diagnostics', () => {
 
     expect(connect).toHaveBeenCalledTimes(1)
     expect(connect).toHaveBeenCalledWith('http://127.0.0.1:9333', {
+      noDefaults: true,
       headers: { Connection: 'keep-alive' },
       timeout: 5_000,
     })

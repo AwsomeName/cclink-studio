@@ -187,7 +187,31 @@ export interface BrowserActionLogChangedPayload {
   log: BrowserActionLog
 }
 
+export interface SaveImageRequest {
+  sourceUrl: string
+  suggestedTitle?: string
+  workspaceKey: string | null
+  destination: 'downloads' | 'save-as'
+  sourceTabId?: string
+}
+
+export type ImageSaveErrorCode =
+  | 'referer_or_auth_blocked'
+  | 'not_image'
+  | 'too_large'
+  | 'cancelled'
+  | 'timeout'
+  | 'network'
+  | 'filesystem'
+  | 'invalid_source'
+export type ImageSaveResult =
+  | { success: true; download: BrowserDownloadRecord }
+  | { success: false; errorCode: ImageSaveErrorCode; errorMessage: string }
+
 export interface BrowserDownloadRecord {
+  imageDestination?: SaveImageRequest['destination']
+  imageDirectoryLabel?: string
+  imageErrorCode?: ImageSaveErrorCode
   id: string
   trigger: 'user' | 'agent'
   retention: 'temporary' | 'kept' | 'discarded'
@@ -721,6 +745,9 @@ export interface BrowserContext {
   profileId: string | null
   pageUrl: string
   selectionText: string
+  x: number
+  y: number
+  hasImageContents: boolean
   linkUrl: string | null
   srcUrl: string | null
   isEditable: boolean
@@ -825,6 +852,10 @@ export interface BrowserApiContract {
   onTaskChanged: (callback: (payload: BrowserTaskChangedPayload) => void) => () => void
   onActionLogChanged: (callback: (payload: BrowserActionLogChangedPayload) => void) => () => void
 
+  copyOpenImage: (request: Pick<SaveImageRequest, 'sourceUrl' | 'workspaceKey'>) => Promise<boolean>
+  onImageCopied: (callback: (kind: 'image' | 'path' | 'url') => void) => () => void
+  saveImage: (request: SaveImageRequest) => Promise<ImageSaveResult>
+  readImageForClipboard: (downloadId: string) => Promise<{ base64: string; mimeType: string }>
   listDownloads: () => Promise<BrowserDownloadRecord[]>
   getDownload: (downloadId: string) => Promise<BrowserDownloadRecord | null>
   keepDownloadToWorkspace: (downloadId: string) => Promise<BrowserDownloadRecord>
@@ -837,6 +868,9 @@ export interface BrowserApiContract {
 }
 
 export const browserIpc = {
+  copyOpenImage: defineIpcCall<[Pick<SaveImageRequest, 'workspaceKey' | 'sourceUrl'>], boolean>(
+    'browser:copyOpenImage',
+  ),
   createView: defineIpcCall<
     [tabId: string, initialUrl?: string, opts?: BrowserCreateViewOptions],
     void
@@ -904,6 +938,10 @@ export const browserTaskIpc = {
 } as const
 
 export const browserDownloadIpc = {
+  saveImage: defineIpcCall<[SaveImageRequest], ImageSaveResult>('browserDownload:saveImage'),
+  readImageForClipboard: defineIpcCall<[string], { base64: string; mimeType: string }>(
+    'browserDownload:readImageForClipboard',
+  ),
   list: defineIpcCall<[], BrowserDownloadRecord[]>('browserDownload:list'),
   get: defineIpcCall<[string], BrowserDownloadRecord | null>('browserDownload:get'),
   keepToWorkspace: defineIpcCall<[string], BrowserDownloadRecord>(
@@ -928,6 +966,7 @@ export const browserIpcEvents = {
   viewStateChanged: 'browser:viewStateChanged',
   taskChanged: 'browserTask:changed',
   actionLogChanged: 'browserActionLog:changed',
+  imageCopied: 'browser:imageCopied',
   downloadChanged: 'browserDownload:changed',
   findShortcutTriggered: 'browser:findShortcutTriggered',
   findResult: 'browser:findResult',

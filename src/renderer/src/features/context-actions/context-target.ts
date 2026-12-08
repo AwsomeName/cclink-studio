@@ -86,6 +86,7 @@ export type ContextTarget =
       selectionText: string
       status: string
     }
+  | { kind: 'message-image'; workspaceKey: string | null; src: string; title: string }
   | {
       kind: 'image-preview'
       workspaceKey: string | null
@@ -186,6 +187,7 @@ export const CONTEXT_TARGET_KINDS = [
   'editor',
   'terminal',
   'image-preview',
+  'message-image',
   'altium-drawing',
   'data-source',
   'data-collection',

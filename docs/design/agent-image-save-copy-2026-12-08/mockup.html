@@ -1,0 +1,2120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — Agent 图片保存位置 / 右键保存 / Cmd+C 设计效果图</title>
+<style>
+  :root {
+    --bg-titlebar: #323233;
+    --bg-activitybar: #333333;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-agent: #252526;
+    --bg-statusbar: #007acc;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-toolbar: #252526;
+    --bg-input: #3c3c3c;
+    --bg-secondary: #2d2d2d;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e6e6e;
+    --text-active: #ffffff;
+    --accent: #007acc;
+    --accent-hover: #1a8ad4;
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+    --green: #4ec9b0;
+    --green-bg: rgba(78, 201, 176, 0.14);
+    --green-border: rgba(78, 201, 176, 0.35);
+    --amber: #dcdcaa;
+    --amber-bg: rgba(220, 220, 170, 0.12);
+    --amber-border: rgba(220, 220, 170, 0.35);
+    --red: #f48771;
+    --red-bg: rgba(244, 135, 113, 0.14);
+    --red-border: rgba(244, 135, 113, 0.35);
+    --blue-bg: rgba(0, 122, 204, 0.18);
+    --blue-border: rgba(26, 138, 212, 0.45);
+    --menu-bg: #252526;
+    --menu-border: #454545;
+    --shadow-overlay: 0 10px 30px rgba(0, 0, 0, 0.58);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #141415;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Top Review Header ── */
+  .review-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(24, 24, 26, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-color);
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .review-title-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .review-badge {
+    background: var(--blue-bg);
+    color: #5bb8ff;
+    border: 1px solid var(--blue-border);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .review-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-active);
+  }
+  .review-sub {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .review-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .review-nav a, .review-nav button {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms;
+  }
+  .review-nav a:hover, .review-nav button:hover {
+    background: var(--bg-active);
+    border-color: #555;
+    color: var(--text-active);
+  }
+  .review-nav button.primary {
+    background: var(--accent);
+    border-color: var(--accent-hover);
+    color: #fff;
+  }
+  .review-nav button.primary:hover {
+    background: var(--accent-hover);
+  }
+
+  /* ── Page Container ── */
+  .page {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 20px 24px 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-active);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .section-hint {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* ── Interactive Studio Workbench Frame ── */
+  .studio-window {
+    background: var(--bg-workbench);
+    border: 1px solid #444;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  /* Titlebar */
+  .studio-titlebar {
+    height: 38px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 10px;
+    user-select: none;
+  }
+  .traffic-lights {
+    display: flex;
+    gap: 7px;
+    margin-right: 6px;
+  }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.red { background: #ff5f56; }
+  .tl.yellow { background: #ffbd2e; }
+  .tl.green { background: #27c93f; }
+
+  .workspace-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+  }
+  .ws-pill {
+    padding: 4px 10px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .ws-pill.active {
+    background: #1e1e1e;
+    color: var(--text-active);
+    border: 1px solid #454545;
+  }
+  .titlebar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .pill-btn {
+    padding: 3px 9px;
+    border-radius: 4px;
+    background: var(--bg-active);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+  }
+
+  /* Main Body */
+  .studio-body {
+    display: grid;
+    grid-template-columns: 148px 1fr 430px;
+    min-height: 610px;
+    position: relative;
+  }
+  @media (max-width: 1120px) {
+    .studio-body {
+      grid-template-columns: 1fr 390px;
+    }
+    .studio-sidebar { display: none; }
+  }
+
+  /* Left Sidebar */
+  .studio-sidebar {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    user-select: none;
+  }
+  .sidebar-section {
+    font-size: 10px;
+    color: var(--text-muted);
+    padding: 10px 8px 4px;
+    letter-spacing: 0.04em;
+  }
+  .sidebar-item {
+    padding: 5px 8px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .sidebar-item.active {
+    background: var(--bg-active);
+    color: var(--text-active);
+  }
+
+  /* Center Browser Workbench */
+  .studio-workbench {
+    background: #111112;
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    position: relative;
+  }
+  .browser-tabs {
+    height: 34px;
+    background: var(--bg-tab);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .btab {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 5px 5px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    background: transparent;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .btab.active {
+    background: var(--bg-workbench);
+    color: var(--text-active);
+    border: 1px solid var(--border-color);
+    border-bottom-color: var(--bg-workbench);
+  }
+  .browser-toolbar {
+    height: 36px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .url-bar {
+    flex: 1;
+    height: 25px;
+    background: #1b1b1c;
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .url-bar strong { color: var(--text-primary); font-weight: 500; }
+  .toolbar-icon-btn {
+    position: relative;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 4px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .toolbar-icon-btn:hover, .toolbar-icon-btn.active {
+    background: var(--bg-active);
+    border-color: var(--border-color);
+  }
+  .download-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #3794ff;
+    box-shadow: 0 0 0 2px var(--bg-toolbar);
+  }
+
+  /* Browser Image Stage */
+  .browser-stage {
+    flex: 1;
+    background: #0d0d0e;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    padding: 20px;
+    outline: none;
+  }
+  .browser-stage:focus {
+    box-shadow: inset 0 0 0 2px rgba(0, 122, 204, 0.55);
+  }
+  .stage-shortcut-hint {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+    background: rgba(30, 30, 30, 0.86);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 11px;
+    padding: 4px 9px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-active);
+    background: #333;
+    border: 1px solid #555;
+    border-radius: 3px;
+    box-shadow: inset 0 -1px 0 #222;
+  }
+
+  /* Stylized Blade Runner Image Poster */
+  .blade-runner-img {
+    width: 248px;
+    border-radius: 3px;
+    overflow: hidden;
+    border: 1px solid #2c353a;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+    cursor: context-menu;
+    user-select: none;
+    position: relative;
+  }
+  .br-frame {
+    height: 92px;
+    position: relative;
+    overflow: hidden;
+  }
+  .br-frame.top {
+    background:
+      radial-gradient(circle at 62% 38%, rgba(122, 198, 212, 0.42), transparent 55%),
+      linear-gradient(135deg, #0d222b 0%, #244854 45%, #122731 100%);
+  }
+  .br-frame.bottom {
+    background:
+      radial-gradient(circle at 46% 52%, rgba(92, 162, 178, 0.35), transparent 55%),
+      linear-gradient(155deg, #0a1b22 0%, #1d3c47 50%, #091318 100%);
+  }
+  .br-rain {
+    position: absolute;
+    inset: 0;
+    background-image: repeating-linear-gradient(
+      102deg,
+      transparent 0px,
+      transparent 11px,
+      rgba(175, 226, 240, 0.14) 11px,
+      rgba(175, 226, 240, 0.14) 12px
+    );
+  }
+  .br-face-silhouette {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: rgba(210, 240, 248, 0.72);
+    letter-spacing: 0.08em;
+  }
+  .br-subtitles {
+    background: #050607;
+    padding: 12px 10px;
+    text-align: center;
+    line-height: 1.55;
+  }
+  .br-zh {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f2f2f2;
+    letter-spacing: 0.03em;
+  }
+  .br-en {
+    font-size: 8.5px;
+    color: #8f9aa0;
+    margin-bottom: 5px;
+    font-style: italic;
+  }
+
+  /* Native-style Browser Context Menu */
+  .context-menu {
+    background: var(--menu-bg);
+    border: 1px solid var(--menu-border);
+    border-radius: 7px;
+    padding: 5px;
+    min-width: 224px;
+    box-shadow: var(--shadow-overlay);
+    user-select: none;
+    font-size: 12px;
+  }
+  .context-menu.native-macos {
+    background: rgba(38, 38, 41, 0.96);
+    backdrop-filter: blur(18px);
+    border-color: rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+  }
+  .ctx-header {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    padding: 3px 9px 5px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .ctx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 9px;
+    border-radius: 4px;
+    color: var(--text-primary);
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+  }
+  .ctx-item:hover:not(:disabled) {
+    background: var(--accent);
+    color: #fff;
+  }
+  .ctx-item:hover:not(:disabled) .ctx-shortcut,
+  .ctx-item:hover:not(:disabled) .tag-new {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.4);
+  }
+  .ctx-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .ctx-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .ctx-shortcut {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .ctx-disabled-reason {
+    font-size: 10px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .ctx-sep {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.1);
+    margin: 4px 6px;
+  }
+  .tag-new {
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--green-bg);
+    color: var(--green);
+    border: 1px solid var(--green-border);
+  }
+  .tag-removed {
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--amber-bg);
+    color: var(--amber);
+    border: 1px solid var(--amber-border);
+  }
+
+  /* Floating interactive menu inside workbench */
+  .floating-menu {
+    position: absolute;
+    z-index: 30;
+  }
+  .hidden { display: none !important; }
+
+  /* Browser Download Popover */
+  .downloads-popover {
+    position: absolute;
+    top: 72px;
+    right: 12px;
+    width: 315px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--menu-border);
+    border-radius: 8px;
+    box-shadow: var(--shadow-overlay);
+    z-index: 25;
+    overflow: hidden;
+  }
+  .dp-head {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+    color: var(--text-active);
+    font-size: 12px;
+  }
+  .dp-item {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .dp-name {
+    color: var(--text-active);
+    font-size: 12px;
+    font-weight: 500;
+    word-break: break-all;
+  }
+  .dp-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    word-break: break-all;
+  }
+  .dp-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+
+  /* Right Agent Panel */
+  .studio-agent {
+    background: var(--bg-agent);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    position: relative;
+  }
+  .agent-header {
+    height: 36px;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--text-active);
+    font-weight: 500;
+  }
+  .agent-messages {
+    flex: 1;
+    padding: 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .msg-user {
+    align-self: flex-end;
+    background: #333538;
+    border: 1px solid #44474b;
+    color: var(--text-active);
+    padding: 8px 11px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    max-width: 88%;
+  }
+  .msg-assistant {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .msg-author {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .msg-tool-summary {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .msg-text {
+    color: var(--text-primary);
+    font-size: 12.5px;
+  }
+
+  /* ── Message Image Resource Card (KEY COMPONENT) ── */
+  .img-card {
+    background: #1d1e20;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    transition: border-color 140ms, box-shadow 140ms, background 140ms;
+    outline: none;
+    position: relative;
+  }
+  .img-card:hover {
+    border-color: #525257;
+    background: #202225;
+  }
+  .img-card:focus, .img-card.selected {
+    border-color: var(--accent-hover);
+    box-shadow: 0 0 0 2px rgba(0, 122, 204, 0.28);
+  }
+  .img-card-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .img-thumb {
+    width: 56px;
+    height: 56px;
+    border-radius: 6px;
+    flex-shrink: 0;
+    border: 1px solid #3c3c40;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #14171a;
+    position: relative;
+  }
+  .img-thumb.saved-thumb {
+    background:
+      linear-gradient(180deg, #1b3d48 0%, #090b0d 38%, #090b0d 64%, #15313a 100%);
+    flex-direction: column;
+    gap: 2px;
+    font-size: 7px;
+    color: #d8eef3;
+    text-align: center;
+    padding: 3px;
+  }
+  .img-thumb.missing-thumb {
+    background: #231919;
+    border-color: var(--red-border);
+    color: var(--red);
+  }
+  .img-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .img-title {
+    color: var(--text-active);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .img-status-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+  }
+  .status-pill.unsaved {
+    background: var(--amber-bg);
+    color: var(--amber);
+    border: 1px solid var(--amber-border);
+  }
+  .status-pill.saved {
+    background: var(--green-bg);
+    color: var(--green);
+    border: 1px solid var(--green-border);
+  }
+  .status-pill.missing {
+    background: var(--red-bg);
+    color: var(--red);
+    border: 1px solid var(--red-border);
+  }
+  .img-domain {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+  .img-path {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: #9cdcfe;
+    background: rgba(156, 220, 254, 0.07);
+    border: 1px solid rgba(156, 220, 254, 0.16);
+    border-radius: 4px;
+    padding: 2px 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .img-path.missing {
+    color: var(--red);
+    background: var(--red-bg);
+    border-color: var(--red-border);
+    text-decoration: line-through;
+  }
+  .img-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 8px;
+  }
+  .mini-btn {
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 110ms, border-color 110ms;
+  }
+  .mini-btn:hover {
+    background: var(--bg-active);
+    border-color: #585858;
+    color: var(--text-active);
+  }
+  .mini-btn.primary {
+    background: var(--accent);
+    border-color: var(--accent-hover);
+    color: #fff;
+    font-weight: 500;
+  }
+  .mini-btn.primary:hover {
+    background: var(--accent-hover);
+  }
+  .mini-btn.subtle {
+    margin-left: auto;
+    color: var(--text-secondary);
+    background: transparent;
+    border-color: transparent;
+    padding: 0 6px;
+  }
+  .mini-btn.subtle:hover {
+    background: var(--bg-active);
+    color: var(--text-active);
+  }
+  .source-link-line {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .source-link-line a {
+    color: #4daafc;
+    text-decoration: none;
+  }
+
+  /* Agent Composer */
+  .agent-composer {
+    border-top: 1px solid var(--border-subtle);
+    padding: 10px 12px;
+    background: #212123;
+  }
+  .composer-box {
+    background: #1b1b1d;
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+    padding: 8px 10px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* Toast Banner */
+  .studio-toast-layer {
+    position: absolute;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 35;
+    pointer-events: none;
+  }
+  .toast-bar {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #232629;
+    border: 1px solid #49525a;
+    border-left: 3px solid var(--green);
+    color: var(--text-active);
+    padding: 8px 12px;
+    border-radius: 7px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    font-size: 12px;
+    max-width: 720px;
+  }
+  .toast-bar.info { border-left-color: #3794ff; }
+  .toast-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .toast-sub {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+  .toast-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 4px;
+  }
+  .toast-btn {
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: var(--text-active);
+    border-radius: 4px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .toast-btn:hover {
+    background: var(--accent);
+    border-color: var(--accent-hover);
+  }
+  .toast-close {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 13px;
+    padding: 2px 4px;
+  }
+
+  /* Statusbar */
+  .studio-statusbar {
+    height: 24px;
+    background: var(--bg-statusbar);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    font-size: 11px;
+    user-select: none;
+  }
+  .sb-group { display: flex; align-items: center; gap: 14px; }
+
+  /* ── Spec Panels Below Workbench ── */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 980px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  }
+  .spec-card {
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .spec-card h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-active);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .spec-desc {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* Old vs New comparison */
+  .old-chip-demo {
+    display: inline-block;
+    padding: 4px 10px;
+    background: #2b2b2e;
+    border: 1px solid #3c3c40;
+    border-radius: 5px;
+    color: #9e9ea6;
+    font-size: 12px;
+  }
+
+  /* Table */
+  .spec-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .spec-table th, .spec-table td {
+    text-align: left;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+  }
+  .spec-table th {
+    color: var(--text-secondary);
+    font-weight: 600;
+    background: #202022;
+    font-size: 11.5px;
+  }
+  .spec-table tr:last-child td { border-bottom: none; }
+
+  /* Open Questions Interactive Decision Cards */
+  .oq-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px;
+  }
+  .oq-card {
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .oq-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-active);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .oq-id {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--blue-bg);
+    color: #5bb8ff;
+    border: 1px solid var(--blue-border);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .oq-options {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .oq-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: #1d1e20;
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-primary);
+    transition: border-color 120ms, background 120ms;
+  }
+  .oq-option:hover {
+    border-color: #555;
+  }
+  .oq-option.picked {
+    border-color: var(--accent-hover);
+    background: rgba(0, 122, 204, 0.14);
+  }
+  .oq-option input { margin-top: 2px; accent-color: var(--accent); }
+  .rec-tag {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--green-bg);
+    color: var(--green);
+    border: 1px solid var(--green-border);
+    margin-left: 4px;
+  }
+  .oq-reason {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 8px;
+  }
+  .callout-warn {
+    background: rgba(220, 220, 170, 0.08);
+    border: 1px solid var(--amber-border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #e6e6bd;
+  }
+</style>
+</head>
+<body>
+
+<header class="review-header">
+  <div class="review-title-group">
+    <span class="review-badge">设计稿 · 只设计不改代码</span>
+    <div>
+      <div class="review-title">Agent 找到的图片：保存位置 / 右键保存 / Cmd+C 复制</div>
+      <div class="review-sub">CCLink Studio 深色工作台交互原型 · 2026-12-08</div>
+    </div>
+  </div>
+  <nav class="review-nav">
+    <a href="#sec-workbench">1. 交互工作台</a>
+    <a href="#sec-cards">2. 卡片三态 &amp; 右键</a>
+    <a href="#sec-browser-menu">3. 浏览器右键对比</a>
+    <a href="#sec-shortcuts">4. Cmd+C 语义</a>
+    <a href="#sec-questions">5. 待拍板问题 (5)</a>
+    <button type="button" class="primary" id="btn-demo-save">演示：一键保存图片</button>
+    <button type="button" id="btn-demo-reset">重置为未保存</button>
+  </nav>
+</header>
+
+<main class="page">
+
+  <!-- =================================================================== -->
+  <!-- SECTION 1: INTERACTIVE WORKBENCH PROTOTYPE                           -->
+  <!-- =================================================================== -->
+  <section id="sec-workbench">
+    <div class="section-head">
+      <h2><span class="section-num">1</span>工作台交互原型（可直接点击、右键、按 ⌘C / ⌥⌘C 体验）</h2>
+      <span class="section-hint">提示：在左侧图片或右侧消息卡片上<strong>右键</strong>打开菜单；选中卡片或图片页后按 <kbd>⌘C</kbd> / <kbd>⌥⌘C</kbd> 查看剪贴板反馈</span>
+    </div>
+
+    <div class="studio-window" id="studio-window">
+      <!-- Titlebar -->
+      <div class="studio-titlebar">
+        <div class="traffic-lights">
+          <span class="tl red"></span><span class="tl yellow"></span><span class="tl green"></span>
+        </div>
+        <div class="workspace-strip">
+          <span class="ws-pill">air-app</span>
+          <span class="ws-pill active">研发日记</span>
+          <span class="ws-pill">桌面机器人</span>
+          <span class="ws-pill">neu-risk</span>
+          <span class="ws-pill">临时项目</span>
+          <span class="ws-pill">Downloads</span>
+        </div>
+        <div class="titlebar-right">
+          <span class="pill-btn">会话</span>
+          <span class="pill-btn">Bot</span>
+        </div>
+      </div>
+
+      <!-- 3-column Body -->
+      <div class="studio-body">
+        <!-- Sidebar -->
+        <aside class="studio-sidebar">
+          <div class="sidebar-item">今天</div>
+          <div class="sidebar-item active">日记</div>
+          <div class="sidebar-item">科技日报</div>
+          <div class="sidebar-item">计划</div>
+          <div class="sidebar-item">事务</div>
+          <div class="sidebar-section">工作</div>
+          <div class="sidebar-item">交办</div>
+          <div class="sidebar-item">文件</div>
+          <div class="sidebar-section">工作模式</div>
+          <div class="sidebar-item">写作</div>
+          <div class="sidebar-item">文章发布</div>
+          <div class="sidebar-item">视频创作</div>
+          <div class="sidebar-item">产品造型</div>
+          <div class="sidebar-item">硬件生产</div>
+        </aside>
+
+        <!-- Center Browser Pane -->
+        <div class="studio-workbench">
+          <div class="browser-tabs">
+            <div class="btab">《银翼杀手 雨中泪…</div>
+            <div class="btab active">🖼 银翼杀手-罗伊临终独白.jpg</div>
+          </div>
+          <div class="browser-toolbar">
+            <button type="button" class="toolbar-icon-btn" title="后退">←</button>
+            <button type="button" class="toolbar-icon-btn" title="前进">→</button>
+            <button type="button" class="toolbar-icon-btn" title="刷新">↻</button>
+            <div class="url-bar" title="https://img1.baidu.com/it/u=3404750680,3323511159&fm=253&fmt=auto">
+              <span>🔒</span>
+              <strong>img1.baidu.com</strong><span>/it/u=3404750680,3323511159&amp;fm=253…</span>
+            </div>
+            <button type="button" class="toolbar-icon-btn" id="btn-downloads-toggle" title="浏览器下载（BrowserDownloadStore）">
+              ⬇ <span id="dl-count-label">下载</span>
+              <span class="download-dot hidden" id="dl-unseen-dot"></span>
+            </button>
+          </div>
+
+          <!-- Downloads Popover -->
+          <div class="downloads-popover hidden" id="downloads-popover">
+            <div class="dp-head">
+              <span>下载（BrowserDownloadStore）</span>
+              <button type="button" class="toast-close" id="btn-close-dp">✕</button>
+            </div>
+            <div id="dp-content">
+              <div class="dp-item">
+                <span class="dp-meta">暂无本次保存记录。点击右侧「保存图片」或在左侧图片右键保存试试。</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Image Document Stage -->
+          <div class="browser-stage" id="browser-stage" tabindex="0" title="聚焦此图片页后可按 Cmd+C 复制位图，右键打开浏览器原生菜单">
+            <div class="stage-shortcut-hint">
+              独立图片页已聚焦时：<kbd>⌘C</kbd> 复制位图 · <kbd>⌥⌘C</kbd> 复制路径/地址 · <strong>右键</strong>保存图片
+            </div>
+
+            <div class="blade-runner-img" id="browser-image">
+              <div class="br-frame top">
+                <div class="br-rain"></div>
+                <div class="br-face-silhouette">[ Roy Batty · 雨夜特写 ]</div>
+              </div>
+              <div class="br-subtitles">
+                <div class="br-zh">我所见过的…</div>
+                <div class="br-en">I've seen things you people wouldn't believe.</div>
+                <div class="br-zh">我目睹战舰在猎户星座的端沿起火燃烧</div>
+                <div class="br-en">Attack ships on fire off the shoulder of Orion.</div>
+                <div class="br-zh">我看着C射线在唐怀瑟之门附近的黑暗中闪耀</div>
+                <div class="br-en">I watched C-beams glitter in the dark near the Tannhäuser Gate.</div>
+                <div class="br-zh">所有这些时刻终将流失在时光中</div>
+                <div class="br-en">All those moments will be lost in time,</div>
+                <div class="br-zh">一如眼泪，消失在雨中</div>
+                <div class="br-en">like tears in rain.</div>
+                <div class="br-zh">死亡的时刻到了</div>
+                <div class="br-en">Time to die.</div>
+              </div>
+              <div class="br-frame bottom">
+                <div class="br-rain"></div>
+                <div class="br-face-silhouette">[ 低头垂眸 · 1982 ]</div>
+              </div>
+            </div>
+
+            <!-- Interactive Native Browser Context Menu -->
+            <div class="context-menu native-macos floating-menu hidden" id="live-browser-menu" role="menu">
+              <div class="ctx-header">
+                <span>浏览器原生菜单（主进程适配）</span>
+                <span>WebContentsView</span>
+              </div>
+              <button type="button" class="ctx-item" data-bact="back" disabled><span class="ctx-left">后退</span></button>
+              <button type="button" class="ctx-item" data-bact="reload"><span class="ctx-left">刷新</span></button>
+              <div class="ctx-sep"></div>
+              <button type="button" class="ctx-item" data-bact="save-image">
+                <span class="ctx-left">保存图片 <span class="tag-new">新增</span></span>
+                <span class="ctx-shortcut">~/Downloads</span>
+              </button>
+              <button type="button" class="ctx-item" data-bact="save-image-as">
+                <span class="ctx-left">图片另存为… <span class="tag-new">新增</span></span>
+              </button>
+              <div class="ctx-sep"></div>
+              <button type="button" class="ctx-item" data-bact="copy-image">
+                <span class="ctx-left">复制图片 <span class="tag-new">新增</span></span>
+                <span class="ctx-shortcut">⌘C</span>
+              </button>
+              <button type="button" class="ctx-item" data-bact="copy-url">
+                <span class="ctx-left">复制图片地址</span>
+              </button>
+              <button type="button" class="ctx-item hidden" id="live-bmenu-reveal" data-bact="reveal-saved">
+                <span class="ctx-left">在 Finder 中显示已保存图片 <span class="tag-new">新增</span></span>
+              </button>
+              <button type="button" class="ctx-item hidden" id="live-bmenu-copypath" data-bact="copy-saved-path">
+                <span class="ctx-left">复制已保存路径 <span class="tag-new">新增</span></span>
+                <span class="ctx-shortcut">⌥⌘C</span>
+              </button>
+              <div class="ctx-sep"></div>
+              <button type="button" class="ctx-item" data-bact="send-agent">
+                <span class="ctx-left">将图片挂到 Agent</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Agent Panel -->
+        <aside class="studio-agent">
+          <div class="agent-header">
+            <span>银翼杀手雨中泪截图</span>
+            <span style="font-size: 11px; color: var(--text-secondary);">本机 Codex · 研发日记</span>
+          </div>
+
+          <div class="agent-messages">
+            <div class="msg-user">第一部，里面仿生人死的时候，他说了一段话，我想找国内的那段话的截图</div>
+
+            <div class="msg-assistant">
+              <div class="msg-author">🤖 助手 · 21:13</div>
+              <div class="msg-tool-summary">🔧 执行过程 · 2 个动作 · 2 完成 · 浏览器导航、截取页面</div>
+              <div class="msg-text">找到了，就是罗伊临终的“雨中泪”独白。这张是带中英字幕的完整独白拼接图：</div>
+
+              <!-- LIVE INTERACTIVE MESSAGE IMAGE CARD -->
+              <div class="img-card" id="live-msg-card" tabindex="0" aria-label="图片资源卡片：银翼杀手罗伊临终独白">
+                <div class="img-card-top">
+                  <div class="img-thumb" id="live-card-thumb" title="点击打开预览">
+                    <span style="font-size: 22px;">🖼</span>
+                  </div>
+                  <div class="img-info">
+                    <div class="img-title">《银翼杀手》罗伊临终独白，中英字幕拼接图</div>
+                    <div class="img-status-row">
+                      <span class="status-pill unsaved" id="live-card-badge">● 未保存 · 在线链接</span>
+                      <span class="img-domain" id="live-card-meta">img1.baidu.com</span>
+                    </div>
+                    <div class="img-path hidden" id="live-card-path" title="/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg">
+                      ~/Downloads/银翼杀手-罗伊临终独白.jpg
+                    </div>
+                  </div>
+                </div>
+                <div class="img-card-actions" id="live-card-actions">
+                  <!-- Populated dynamically based on saved state -->
+                </div>
+              </div>
+
+              <div class="source-link-line">
+                来源：<a href="javascript:void(0)" onclick="showToast('在浏览器中打开来源页：豆瓣影评', '', [], 'info')">豆瓣影评</a>
+                · <span style="color: var(--text-muted);">点击卡片获焦后可用 ⌘C / ⌥⌘C 或右键</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Card Context Menu (Unified ContextMenuHost) -->
+          <div class="context-menu floating-menu hidden" id="live-card-menu" role="menu">
+            <div class="ctx-header">
+              <span>统一菜单 · target: message-image</span>
+              <span>ContextMenuHost</span>
+            </div>
+            <button type="button" class="ctx-item" data-cact="preview">
+              <span class="ctx-left" id="cmenu-preview-label">在浏览器新 Tab 打开</span>
+            </button>
+            <button type="button" class="ctx-item" id="cmenu-reveal" data-cact="reveal">
+              <span class="ctx-left">在 Finder 中显示</span>
+              <span class="ctx-disabled-reason" id="cmenu-reveal-reason">尚未保存</span>
+            </button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" id="cmenu-save" data-cact="save">
+              <span class="ctx-left">保存图片到 Downloads</span>
+            </button>
+            <button type="button" class="ctx-item" data-cact="save-ws">
+              <span class="ctx-left">保存到当前工作空间（研发日记）</span>
+            </button>
+            <button type="button" class="ctx-item" data-cact="save-as">
+              <span class="ctx-left">另存为…</span>
+            </button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" data-cact="copy-image">
+              <span class="ctx-left">复制图片</span>
+              <span class="ctx-shortcut">⌘C</span>
+            </button>
+            <button type="button" class="ctx-item" id="cmenu-copypath" data-cact="copy-path">
+              <span class="ctx-left">复制文件路径</span>
+              <span class="ctx-shortcut" id="cmenu-copypath-hint">⌥⌘C</span>
+            </button>
+            <button type="button" class="ctx-item" data-cact="copy-url">
+              <span class="ctx-left">复制图片地址</span>
+            </button>
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" data-cact="quote">
+              <span class="ctx-left">挂到输入框继续追问</span>
+            </button>
+          </div>
+
+          <div class="agent-composer">
+            <div class="composer-box">
+              <span>输入消息或拖拽图片…</span>
+              <span style="font-size: 11px;">⌘↵ 发送</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Toast Feedback Layer -->
+      <div class="studio-toast-layer" id="toast-layer">
+        <div class="toast-bar hidden" id="studio-toast" role="status">
+          <span id="toast-icon">✅</span>
+          <div class="toast-msg">
+            <span id="toast-title">已保存图片：银翼杀手-罗伊临终独白.jpg</span>
+            <span class="toast-sub" id="toast-sub">~/Downloads/银翼杀手-罗伊临终独白.jpg</span>
+          </div>
+          <div class="toast-actions" id="toast-actions"></div>
+          <button type="button" class="toast-close" id="toast-close" title="关闭">✕</button>
+        </div>
+      </div>
+
+      <!-- Status Bar -->
+      <div class="studio-statusbar">
+        <div class="sb-group">
+          <span>本地 · 研发日记</span>
+          <span>AI 就绪</span>
+          <span id="sb-url">img1.baidu.com/it/u=3404750680…</span>
+        </div>
+        <div class="sb-group">
+          <span>2026/12/08 21:13</span>
+          <span>CCLink Studio 开源版</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- SECTION 2: THREE STATES OF MESSAGE IMAGE CARD + STATIC CONTEXT MENU -->
+  <!-- =================================================================== -->
+  <section id="sec-cards">
+    <div class="section-head">
+      <h2><span class="section-num">2</span>会话消息图片资源卡片：三态规范 + 统一右键菜单 + 保存后反馈</h2>
+      <span class="section-hint">真实文件事实驱动状态（绝不按 Agent 文案自述标“已保存”）；核心按钮常驻可见，右键菜单复用同一组 commandId</span>
+    </div>
+
+    <div class="grid-3">
+      <!-- State 1: Unsaved -->
+      <div class="spec-card">
+        <h3>
+          <span>状态 A：仅在线链接（未保存）</span>
+          <span class="status-pill unsaved">默认找图态</span>
+        </h3>
+        <p class="spec-desc">取代现状中不可点击的灰色条 <span class="old-chip-demo">图片：《银翼杀手》…</span>。诚实告知“未落盘”，主操作是一键「保存图片」。</p>
+        <div class="img-card">
+          <div class="img-card-top">
+            <div class="img-thumb"><span style="font-size: 22px;">🖼</span></div>
+            <div class="img-info">
+              <div class="img-title">《银翼杀手》罗伊临终独白，中英字幕拼接图</div>
+              <div class="img-status-row">
+                <span class="status-pill unsaved">● 未保存 · 在线链接</span>
+                <span class="img-domain">img1.baidu.com</span>
+              </div>
+            </div>
+          </div>
+          <div class="img-card-actions">
+            <button type="button" class="mini-btn primary" onclick="triggerDemoSave('~/Downloads')">⬇ 保存图片</button>
+            <button type="button" class="mini-btn">↗ 在浏览器打开</button>
+            <button type="button" class="mini-btn">🔗 复制地址</button>
+            <button type="button" class="mini-btn subtle" title="更多操作">⋯</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- State 2: Saved -->
+      <div class="spec-card">
+        <h3>
+          <span>状态 B：已保存到本地（已核验）</span>
+          <span class="status-pill saved">真实文件存在</span>
+        </h3>
+        <p class="spec-desc">保存后（无论从卡片还是浏览器右键触发）同步翻转；清晰显示可读路径、大小与缩略图，一键复制位图/路径或打开 Finder。</p>
+        <div class="img-card selected">
+          <div class="img-card-top">
+            <div class="img-thumb saved-thumb">
+              <span style="opacity: 0.7;">BLADE</span>
+              <span style="font-weight: 700;">一如眼泪</span>
+              <span style="opacity: 0.7;">消失在雨中</span>
+            </div>
+            <div class="img-info">
+              <div class="img-title">银翼杀手-罗伊临终独白.jpg</div>
+              <div class="img-status-row">
+                <span class="status-pill saved">✓ 已保存</span>
+                <span class="img-domain">184 KB · 800×1420</span>
+              </div>
+              <div class="img-path" title="/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg">~/Downloads/银翼杀手-罗伊临终独白.jpg</div>
+            </div>
+          </div>
+          <div class="img-card-actions">
+            <button type="button" class="mini-btn" onclick="demoCopyBitmap()">⧉ 复制图片</button>
+            <button type="button" class="mini-btn" onclick="demoCopyPath()">📋 复制路径</button>
+            <button type="button" class="mini-btn" onclick="demoReveal()">📂 Finder</button>
+            <button type="button" class="mini-btn subtle" title="在工作台大图预览">🔍</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- State 3: File Missing -->
+      <div class="spec-card">
+        <h3>
+          <span>状态 C：文件已移动或删除</span>
+          <span class="status-pill missing">fileMissing</span>
+        </h3>
+        <p class="spec-desc">主进程 <code>BrowserDownloadStore</code> 核验发现磁盘文件已不存在时，诚实标红并禁用 Finder 定位，保留原 URL 时可一键重新保存。</p>
+        <div class="img-card">
+          <div class="img-card-top">
+            <div class="img-thumb missing-thumb"><span style="font-size: 20px;">⚠</span></div>
+            <div class="img-info">
+              <div class="img-title">银翼杀手-罗伊临终独白.jpg</div>
+              <div class="img-status-row">
+                <span class="status-pill missing">! 文件已移动或删除</span>
+              </div>
+              <div class="img-path missing">~/Downloads/银翼杀手-罗伊临终独白.jpg</div>
+            </div>
+          </div>
+          <div class="img-card-actions">
+            <button type="button" class="mini-btn primary" onclick="triggerDemoSave('~/Downloads')">↻ 重新保存</button>
+            <button type="button" class="mini-btn">↗ 原链接打开</button>
+            <button type="button" class="mini-btn">🔗 复制地址</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card Context Menu + Toast Spec side by side -->
+    <div class="grid-2" style="margin-top: 16px;">
+      <div class="spec-card">
+        <h3>
+          <span>图片资源卡片右键菜单（统一 ContextMenuHost）</span>
+          <span style="font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono);">kind: 'message-image'</span>
+        </h3>
+        <p class="spec-desc">注册在全局 Command Registry 与 Menu Contribution Registry；未保存态自动禁用「在 Finder 中显示」与「复制文件路径」并标明原因。</p>
+        <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+          <!-- Saved state menu -->
+          <div class="context-menu" style="flex: 1; min-width: 230px;">
+            <div class="ctx-header"><span>已保存态菜单</span><span>8 项</span></div>
+            <div class="ctx-item"><span class="ctx-left">🔍 在工作台预览大图</span></div>
+            <div class="ctx-item"><span class="ctx-left">📂 在 Finder 中显示</span></div>
+            <div class="ctx-sep"></div>
+            <div class="ctx-item"><span class="ctx-left">📁 保存到当前工作空间</span></div>
+            <div class="ctx-item"><span class="ctx-left">💾 另存为…</span></div>
+            <div class="ctx-sep"></div>
+            <div class="ctx-item"><span class="ctx-left">⧉ 复制图片</span><span class="ctx-shortcut">⌘C</span></div>
+            <div class="ctx-item"><span class="ctx-left">📋 复制文件路径</span><span class="ctx-shortcut">⌥⌘C</span></div>
+            <div class="ctx-item"><span class="ctx-left">🔗 复制图片地址</span></div>
+            <div class="ctx-sep"></div>
+            <div class="ctx-item"><span class="ctx-left">↩ 挂到输入框继续追问</span></div>
+          </div>
+          <!-- Unsaved state menu -->
+          <div class="context-menu" style="flex: 1; min-width: 230px;">
+            <div class="ctx-header"><span>未保存态菜单</span><span>禁用项附原因</span></div>
+            <div class="ctx-item"><span class="ctx-left">↗ 在浏览器新 Tab 打开</span></div>
+            <button type="button" class="ctx-item" disabled><span class="ctx-left">📂 在 Finder 中显示</span><span class="ctx-disabled-reason">尚未保存</span></button>
+            <div class="ctx-sep"></div>
+            <div class="ctx-item"><span class="ctx-left">⬇ 保存图片到 Downloads</span></div>
+            <div class="ctx-item"><span class="ctx-left">📁 保存到当前工作空间</span></div>
+            <div class="ctx-item"><span class="ctx-left">💾 另存为…</span></div>
+            <div class="ctx-sep"></div>
+            <div class="ctx-item"><span class="ctx-left">⧉ 复制图片</span><span class="ctx-shortcut">⌘C</span></div>
+            <button type="button" class="ctx-item" disabled><span class="ctx-left">📋 复制文件路径</span><span class="ctx-disabled-reason">请先保存</span></button>
+            <div class="ctx-item"><span class="ctx-left">🔗 复制图片地址</span><span class="ctx-shortcut">⌥⌘C</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="spec-card">
+        <h3>
+          <span>保存成功后的反馈（Toast 双按钮 + 下载气泡同步）</span>
+          <span style="font-size: 11px; color: var(--green);">6s 自动收起 · 可手动关</span>
+        </h3>
+        <p class="spec-desc">无论用户从浏览器图片 Tab 还是 Agent 消息卡片保存，均由主进程 <code>BrowserDownloadStore</code> 广播 <code>browserDownload:changed</code> 统一触发反馈，绝不静默落盘。</p>
+
+        <!-- Static Toast Preview 1 -->
+        <div class="toast-bar" style="max-width: 100%;">
+          <span>✅</span>
+          <div class="toast-msg">
+            <span>已保存图片：银翼杀手-罗伊临终独白.jpg</span>
+            <span class="toast-sub">~/Downloads/银翼杀手-罗伊临终独白.jpg（184 KB）</span>
+          </div>
+          <div class="toast-actions">
+            <button type="button" class="toast-btn" onclick="demoReveal()">在 Finder 中显示</button>
+            <button type="button" class="toast-btn" onclick="demoCopyPath()">复制路径</button>
+          </div>
+          <button type="button" class="toast-close">✕</button>
+        </div>
+
+        <!-- Static Toast Preview 2 (Error Fallback) -->
+        <div class="toast-bar" style="max-width: 100%; border-left-color: var(--red);">
+          <span>❌</span>
+          <div class="toast-msg">
+            <span>保存失败：目标网站限制直接下载（403 防盗链）</span>
+            <span class="toast-sub">建议先在浏览器标签页打开该图片，再右键“保存图片”</span>
+          </div>
+          <div class="toast-actions">
+            <button type="button" class="toast-btn">在浏览器打开</button>
+          </div>
+          <button type="button" class="toast-close">✕</button>
+        </div>
+
+        <!-- Download Popover Preview -->
+        <div style="background: #1d1e20; border: 1px solid var(--border-color); border-radius: 6px; padding: 10px 12px;">
+          <div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 6px;">同步记入浏览器工具栏 ⬇ 下载气泡（<code>BrowserDownloadsMenu</code>）：</div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <div>
+              <div style="color: var(--text-active); font-size: 12px; font-weight: 500;">银翼杀手-罗伊临终独白.jpg</div>
+              <div style="font-size: 11px; color: var(--green); font-family: var(--font-mono);">已完成 · ~/Downloads · 184 KB</div>
+            </div>
+            <div style="display: flex; gap: 5px;">
+              <button type="button" class="mini-btn">打开</button>
+              <button type="button" class="mini-btn" onclick="demoReveal()">在访达中显示</button>
+              <button type="button" class="mini-btn" onclick="demoCopyPath()">复制路径</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- SECTION 3: BROWSER CONTEXT MENU BEFORE / AFTER                      -->
+  <!-- =================================================================== -->
+  <section id="sec-browser-menu">
+    <div class="section-head">
+      <h2><span class="section-num">3</span>内嵌浏览器图片右键菜单：现状 vs 新设计</h2>
+      <span class="section-hint">文件：<code>src/main/browser/browser-context-menu.ts</code>（主进程原生菜单，无 DOM 注入、无 CDP；<code>copyImageAt(x,y)</code> 天然绕开防盗链）</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="spec-card">
+        <h3><span>现状（缺失保存与复制位图）</span><span style="font-size: 11px; color: var(--red);">仅 3 项图片操作</span></h3>
+        <div class="context-menu native-macos" style="max-width: 280px;">
+          <button type="button" class="ctx-item" disabled><span class="ctx-left">后退</span></button>
+          <button type="button" class="ctx-item" disabled><span class="ctx-left">前进</span></button>
+          <div class="ctx-item"><span class="ctx-left">刷新</span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="ctx-left">在新 Tab 打开图片</span><span class="tag-removed">当前已是该图</span></div>
+          <div class="ctx-item"><span class="ctx-left">复制图片地址</span></div>
+          <div class="ctx-item"><span class="ctx-left">将图片挂到 Agent</span></div>
+        </div>
+        <p class="spec-desc">用户点开 <code>img1.baidu.com</code> 图片 Tab 后无路可走：不能保存、不能另存、不能复制图片，甚至还会看到多余的“在新 Tab 打开图片”。</p>
+      </div>
+
+      <div class="spec-card">
+        <h3><span>新设计（完整落盘与剪贴板出口）</span><span style="font-size: 11px; color: var(--green);">复用 BrowserDownloadStore</span></h3>
+        <div class="context-menu native-macos" style="max-width: 340px;">
+          <button type="button" class="ctx-item" disabled><span class="ctx-left">后退</span></button>
+          <button type="button" class="ctx-item" disabled><span class="ctx-left">前进</span></button>
+          <div class="ctx-item"><span class="ctx-left">刷新</span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="ctx-left">保存图片 <span class="tag-new">新增</span></span><span class="ctx-shortcut">~/Downloads</span></div>
+          <div class="ctx-item"><span class="ctx-left">图片另存为… <span class="tag-new">新增</span></span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="ctx-left">复制图片 <span class="tag-new">新增</span></span><span class="ctx-shortcut">⌘C</span></div>
+          <div class="ctx-item"><span class="ctx-left">复制图片地址</span></div>
+          <div class="ctx-item"><span class="ctx-left">在 Finder 中显示已保存图片 <span class="tag-new">已存时显示</span></span></div>
+          <div class="ctx-item"><span class="ctx-left">复制已保存路径 <span class="tag-new">已存时显示</span></span><span class="ctx-shortcut">⌥⌘C</span></div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item"><span class="ctx-left">将图片挂到 Agent</span></div>
+        </div>
+        <p class="spec-desc">注：当浏览普通网页内嵌 <code>&lt;img&gt;</code>（<code>pageUrl !== srcUrl</code>）时仍保留「在新 Tab 打开图片」；已在独立图片 Tab 中则自动隐藏以减少噪音。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- SECTION 4: CMD+C SEMANTICS                                          -->
+  <!-- =================================================================== -->
+  <section id="sec-shortcuts">
+    <div class="section-head">
+      <h2><span class="section-num">4</span>Cmd+C 与 Option+Cmd+C 剪贴板语义说明</h2>
+      <span class="section-hint">核心原则：绝不劫持文本选区；位图与路径分通道触发，避免微信/飞书误把路径当文本贴出</span>
+    </div>
+
+    <div class="spec-card">
+      <table class="spec-table">
+        <thead>
+          <tr>
+            <th style="width: 24%;">当前焦点 / 状态</th>
+            <th style="width: 26%;"><kbd>⌘C</kbd> / <kbd>Ctrl+C</kbd> 行为</th>
+            <th style="width: 26%;"><kbd>⌥⌘C</kbd> / <kbd>Alt+Shift+C</kbd> 行为</th>
+            <th style="width: 24%;">Toast 提示</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>任意位置存在文本选区</strong></td>
+            <td>复制选中文本（系统默认，100% 优先，绝不拦截）</td>
+            <td>不拦截</td>
+            <td>无额外干扰</td>
+          </tr>
+          <tr>
+            <td><strong>Browser 独立图片 Tab</strong><br><span style="color: var(--text-secondary);">如 <code>img1.baidu.com/...</code></span></td>
+            <td><strong>复制图片位图</strong>（Chromium 直接解码转系统兼容位图，支持 WebP/JPEG/PNG）</td>
+            <td>已有本地保存记录 → <strong>复制本地文件路径</strong>；否则 → <strong>复制图片地址</strong></td>
+            <td><code>已复制图片（按 ⌘S 保存到本地）</code></td>
+          </tr>
+          <tr>
+            <td><strong>工作台图片预览 Tab</strong><br><span style="color: var(--text-secondary);"><code>FilePreview.tsx</code>（已有）</span></td>
+            <td><strong>复制图片位图</strong>（复用现有 <code>imagePreview.copyImage</code>）</td>
+            <td><strong>复制本地文件路径</strong>（新增，对齐 Finder 肌肉记忆）</td>
+            <td><code>图片已复制</code> / <code>已复制文件路径</code></td>
+          </tr>
+          <tr>
+            <td><strong>Agent 消息图片卡片（已保存）</strong><br><span style="color: var(--text-secondary);">点击卡片选中获焦</span></td>
+            <td><strong>复制图片位图</strong>（本地读取并自动转 PNG，直接粘贴到聊天/文档）</td>
+            <td><strong>复制本地文件路径</strong>（直接粘贴到终端/代码/Markdown）</td>
+            <td><code>已复制图片（按 ⌥⌘C 复制路径）</code></td>
+          </tr>
+          <tr>
+            <td><strong>Agent 消息图片卡片（未保存）</strong><br><span style="color: var(--text-secondary);">仅在线 URL，未落盘</span></td>
+            <td>不静默失败：若已在浏览器打开则尝试复制位图；否则明确提示“尚未保存，已复制图片地址”并引导保存</td>
+            <td><strong>复制图片地址</strong></td>
+            <td><code>图片尚未保存，已复制图片地址</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout-warn">
+        <strong>为什么不在 <code>Cmd+C</code> 时同时把「图片位图 + 文件路径文本」一起塞进剪贴板？</strong><br />
+        在 macOS 与 Windows 上，微信、飞书、Notion、Slack 和许多富文本编辑器遇到剪贴板同时存在 <code>text/plain</code> 和 <code>image/png</code> 时，会<strong>优先粘贴成纯文本路径</strong>，导致用户想贴图却贴出一串 <code>/Users/apple/Downloads/xxx.jpg</code>。因此用 <kbd>⌘C</kbd> 专职复制位图、<kbd>⌥⌘C</kbd> + 卡片「复制路径」按钮专职复制路径，心智最干净且与现有 <code>FilePreview.tsx</code> 完全一致。
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- SECTION 5: OPEN QUESTIONS FOR USER DECISION                         -->
+  <!-- =================================================================== -->
+  <section id="sec-questions">
+    <div class="section-head">
+      <h2><span class="section-num">5</span>待用户拍板的开放问题（可点击勾选偏好）</h2>
+      <span class="section-hint">已预选推荐默认值，确认后即可按 Phase 1 最小纵向闭环进入实现</span>
+    </div>
+
+    <div class="oq-grid">
+      <!-- Q1 -->
+      <div class="oq-card">
+        <div class="oq-title"><span class="oq-id">Q1</span>默认保存位置放在哪里？</div>
+        <div class="oq-options">
+          <label class="oq-option picked">
+            <input type="radio" name="q1" checked />
+            <span><strong>系统 <code>~/Downloads</code></strong> <span class="rec-tag">推荐</span><br /><small style="color: var(--text-secondary);">不污染 Git 仓库、与浏览器习惯和现有下载一致；菜单另提供「保存到当前工作空间」和「另存为…」。</small></span>
+          </label>
+          <label class="oq-option">
+            <input type="radio" name="q1" />
+            <span><strong>当前工作空间 <code>assets/images/</code></strong><br /><small style="color: var(--text-secondary);">无本地工作空间时回退 <code>~/Downloads</code>（注意会在 Git 仓库产生未跟踪图片）。</small></span>
+          </label>
+          <label class="oq-option">
+            <input type="radio" name="q1" />
+            <span><strong>每次点击保存都弹系统保存框</strong><br /><small style="color: var(--text-secondary);">路径最可控，但每次多一步弹窗确认。</small></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Q2 -->
+      <div class="oq-card">
+        <div class="oq-title"><span class="oq-id">Q2</span>Agent 找到图片时，是否自动下载落盘？</div>
+        <div class="oq-options">
+          <label class="oq-option picked">
+            <input type="radio" name="q2" checked />
+            <span><strong>默认不自动落盘，消息卡片一键保存</strong> <span class="rec-tag">推荐</span><br /><small style="color: var(--text-secondary);">避免搜索试错产生垃圾文件；仅当用户明确说“下载/保存”时 Agent 才落盘。</small></span>
+          </label>
+          <label class="oq-option">
+            <input type="radio" name="q2" />
+            <span><strong>自动先存进受控临时区（7 天自动清理）</strong><br /><small style="color: var(--text-secondary);">用户点“保留”再转正式目录，但会增加每次找图的网络与磁盘开销。</small></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Q3 -->
+      <div class="oq-card">
+        <div class="oq-title"><span class="oq-id">Q3</span>已保存图片卡片按 <code>Cmd+C</code> 默认复制什么？</div>
+        <div class="oq-options">
+          <label class="oq-option picked">
+            <input type="radio" name="q3" checked />
+            <span><strong>复制图片位图</strong>（<code>⌥⌘C</code> + 按钮复制路径） <span class="rec-tag">推荐</span><br /><small style="color: var(--text-secondary);">与工作台现有 <code>FilePreview</code> 及 macOS 预览保持 100% 一致。</small></span>
+          </label>
+          <label class="oq-option">
+            <input type="radio" name="q3" />
+            <span><strong>复制本地文件路径</strong>（<code>⌥⌘C</code> + 按钮复制位图）<br /><small style="color: var(--text-secondary);">更偏向终端/Markdown 贴路径场景，但会与工作台图片预览快捷键分裂。</small></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Q4 -->
+      <div class="oq-card">
+        <div class="oq-title"><span class="oq-id">Q4</span>未保存的远程图片卡片是否自动显示缩略图？</div>
+        <div class="oq-options">
+          <label class="oq-option picked">
+            <input type="radio" name="q4" checked />
+            <span><strong>Phase 1 先展示占位图标，保存后再显缩略图</strong> <span class="rec-tag">推荐</span><br /><small style="color: var(--text-secondary);">零意外外联、不泄露 Referer、不踩防盗链裂图；Phase 2 由主进程受控代理拉取缩略图。</small></span>
+          </label>
+          <label class="oq-option">
+            <input type="radio" name="q4" />
+            <span><strong>Phase 1 即通过主进程代理自动拉取缩略图</strong><br /><small style="color: var(--text-secondary);">所见即所得更直观，但增加第一刀复杂度和网络依赖。</small></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Q5 -->
+      <div class="oq-card">
+        <div class="oq-title"><span class="oq-id">Q5</span>保存 <code>.webp</code> 图片时是否保留原格式？</div>
+        <div class="oq-options">
+          <label class="oq-option picked">
+            <input type="radio" name="q5" checked />
+            <span><strong>保存保留 <code>.webp</code> 原格式，复制剪贴板时转 PNG</strong> <span class="rec-tag">推荐</span><br /><small style="color: var(--text-secondary);">磁盘零重编码损耗，剪贴板兼容微信/Keynote/所有编辑器。</small></span>
+          </label>
+          <label class="oq-option">
+            <input type="radio" name="q5" />
+            <span><strong>保存时自动将 <code>.webp</code> 转存为 <code>.png</code> / <code>.jpg</code></strong><br /><small style="color: var(--text-secondary);">方便旧软件直接发原图，但文件体积变大且有二次压缩损耗。</small></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  // ── Interactive Prototype State ──
+  const state = {
+    saved: false,
+    savedPath: '~/Downloads/银翼杀手-罗伊临终独白.jpg',
+    absPath: '/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg',
+    fileSize: '184 KB · 800×1420',
+    sourceUrl: 'https://img1.baidu.com/it/u=3404750680,3323511159&fm=253&fmt=auto',
+  };
+
+  const liveCard = document.getElementById('live-msg-card');
+  const liveThumb = document.getElementById('live-card-thumb');
+  const liveBadge = document.getElementById('live-card-badge');
+  const liveMeta = document.getElementById('live-card-meta');
+  const livePath = document.getElementById('live-card-path');
+  const liveActions = document.getElementById('live-card-actions');
+
+  const browserStage = document.getElementById('browser-stage');
+  const browserImage = document.getElementById('browser-image');
+  const liveBrowserMenu = document.getElementById('live-browser-menu');
+  const liveCardMenu = document.getElementById('live-card-menu');
+
+  const dlToggleBtn = document.getElementById('btn-downloads-toggle');
+  const dlPopover = document.getElementById('downloads-popover');
+  const dlUnseenDot = document.getElementById('dl-unseen-dot');
+  const dpContent = document.getElementById('dp-content');
+
+  const toastEl = document.getElementById('studio-toast');
+  const toastIcon = document.getElementById('toast-icon');
+  const toastTitle = document.getElementById('toast-title');
+  const toastSub = document.getElementById('toast-sub');
+  const toastActions = document.getElementById('toast-actions');
+  let toastTimer = null;
+
+  function showToast(title, sub, actions = [], type = 'success') {
+    if (toastTimer) clearTimeout(toastTimer);
+    toastEl.className = 'toast-bar' + (type === 'info' ? ' info' : '');
+    toastIcon.textContent = type === 'info' ? 'ℹ️' : '✅';
+    toastTitle.textContent = title;
+    toastSub.textContent = sub || '';
+    toastSub.classList.toggle('hidden', !sub);
+    toastActions.innerHTML = '';
+    actions.forEach((act) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-btn';
+      btn.textContent = act.label;
+      btn.onclick = () => act.run();
+      toastActions.appendChild(btn);
+    });
+    toastEl.classList.remove('hidden');
+    toastTimer = setTimeout(() => toastEl.classList.add('hidden'), actions.length ? 6500 : 3500);
+  }
+
+  document.getElementById('toast-close').onclick = () => toastEl.classList.add('hidden');
+
+  function closeMenus() {
+    liveBrowserMenu.classList.add('hidden');
+    liveCardMenu.classList.add('hidden');
+  }
+
+  function renderLiveState() {
+    if (state.saved) {
+      liveThumb.className = 'img-thumb saved-thumb';
+      liveThumb.innerHTML = '<span style="opacity:.7">BLADE</span><span style="font-weight:700">一如眼泪</span><span style="opacity:.7">消失在雨中</span>';
+      liveBadge.className = 'status-pill saved';
+      liveBadge.textContent = '✓ 已保存';
+      liveMeta.textContent = state.fileSize;
+      livePath.textContent = state.savedPath;
+      livePath.title = state.absPath;
+      livePath.classList.remove('hidden');
+      liveActions.innerHTML = `
+        <button type="button" class="mini-btn" onclick="demoCopyBitmap()">⧉ 复制图片</button>
+        <button type="button" class="mini-btn" onclick="demoCopyPath()">📋 复制路径</button>
+        <button type="button" class="mini-btn" onclick="demoReveal()">📂 Finder</button>
+        <button type="button" class="mini-btn subtle" id="btn-card-more" title="右键菜单">⋯</button>
+      `;
+      document.getElementById('live-bmenu-reveal').classList.remove('hidden');
+      document.getElementById('live-bmenu-copypath').classList.remove('hidden');
+
+      document.getElementById('cmenu-preview-label').textContent = '在工作台预览大图';
+      document.getElementById('cmenu-reveal').disabled = false;
+      document.getElementById('cmenu-reveal-reason').textContent = '';
+      document.getElementById('cmenu-save').classList.add('hidden');
+      document.getElementById('cmenu-copypath').disabled = false;
+      document.getElementById('cmenu-copypath-hint').textContent = '⌥⌘C';
+
+      dpContent.innerHTML = `
+        <div class="dp-item">
+          <div class="dp-name">银翼杀手-罗伊临终独白.jpg</div>
+          <div class="dp-meta" style="color: var(--green);">已完成 · ${state.savedPath} · 184 KB</div>
+          <div class="dp-actions">
+            <button type="button" class="mini-btn" onclick="demoOpenPreview()">打开</button>
+            <button type="button" class="mini-btn" onclick="demoReveal()">在访达中显示</button>
+            <button type="button" class="mini-btn" onclick="demoCopyPath()">复制路径</button>
+          </div>
+        </div>
+      `;
+    } else {
+      liveThumb.className = 'img-thumb';
+      liveThumb.innerHTML = '<span style="font-size:22px;">🖼</span>';
+      liveBadge.className = 'status-pill unsaved';
+      liveBadge.textContent = '● 未保存 · 在线链接';
+      liveMeta.textContent = 'img1.baidu.com';
+      livePath.classList.add('hidden');
+      liveActions.innerHTML = `
+        <button type="button" class="mini-btn primary" onclick="triggerDemoSave('~/Downloads')">⬇ 保存图片</button>
+        <button type="button" class="mini-btn" onclick="demoOpenBrowser()">↗ 打开</button>
+        <button type="button" class="mini-btn" onclick="demoCopyUrl()">🔗 复制地址</button>
+        <button type="button" class="mini-btn subtle" id="btn-card-more" title="右键菜单">⋯</button>
+      `;
+      document.getElementById('live-bmenu-reveal').classList.add('hidden');
+      document.getElementById('live-bmenu-copypath').classList.add('hidden');
+
+      document.getElementById('cmenu-preview-label').textContent = '在浏览器新 Tab 打开';
+      document.getElementById('cmenu-reveal').disabled = true;
+      document.getElementById('cmenu-reveal-reason').textContent = '尚未保存';
+      document.getElementById('cmenu-save').classList.remove('hidden');
+      document.getElementById('cmenu-copypath').disabled = true;
+      document.getElementById('cmenu-copypath-hint').textContent = '请先保存';
+
+      dpContent.innerHTML = `
+        <div class="dp-item">
+          <span class="dp-meta">暂无本次保存记录。点击右侧「保存图片」或在左侧图片右键保存试试。</span>
+        </div>
+      `;
+    }
+    const moreBtn = document.getElementById('btn-card-more');
+    if (moreBtn) {
+      moreBtn.onclick = (e) => {
+        e.stopPropagation();
+        openCardMenuAt(liveCard.offsetLeft + 140, liveCard.offsetTop + 115);
+      };
+    }
+  }
+
+  function triggerDemoSave(dirLabel) {
+    closeMenus();
+    state.saved = true;
+    if (dirLabel === 'workspace') {
+      state.savedPath = '研发日记/.cclink-studio/downloads/银翼杀手-罗伊临终独白.jpg';
+      state.absPath = '/Users/apple/研发日记/.cclink-studio/downloads/银翼杀手-罗伊临终独白.jpg';
+    } else if (dirLabel === 'save-as') {
+      state.savedPath = '~/Desktop/blade-runner-tears.jpg';
+      state.absPath = '/Users/apple/Desktop/blade-runner-tears.jpg';
+    } else {
+      state.savedPath = '~/Downloads/银翼杀手-罗伊临终独白.jpg';
+      state.absPath = '/Users/apple/Downloads/银翼杀手-罗伊临终独白.jpg';
+    }
+    dlUnseenDot.classList.remove('hidden');
+    renderLiveState();
+    showToast(
+      '已保存图片：银翼杀手-罗伊临终独白.jpg',
+      state.savedPath,
+      [
+        { label: '在 Finder 中显示', run: demoReveal },
+        { label: '复制路径', run: demoCopyPath },
+      ],
+      'success'
+    );
+  }
+
+  function demoReveal() {
+    showToast('已在 Finder 中高亮显示文件', state.absPath, [], 'info');
+  }
+  function demoCopyPath() {
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(state.absPath).catch(() => {});
+    showToast('已复制文件路径', state.absPath, [], 'success');
+  }
+  function demoCopyBitmap() {
+    showToast('已复制图片位图（PNG）', '可直接 ⌘V 粘贴到微信、飞书、文档或输入框（按 ⌥⌘C 复制路径）', [], 'success');
+  }
+  function demoCopyUrl() {
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(state.sourceUrl).catch(() => {});
+    showToast('已复制图片地址', state.sourceUrl, [], 'info');
+  }
+  function demoOpenBrowser() {
+    browserStage.focus();
+    showToast('已在左侧浏览器 Tab 聚焦该图片', '可在图片上右键保存或按 ⌘C 复制位图', [], 'info');
+  }
+  function demoOpenPreview() {
+    showToast('在工作台 FilePreview 标签页打开本地图片预览', state.savedPath, [], 'info');
+  }
+
+  // Browser Image right-click
+  browserImage.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenus();
+    const rect = browserStage.getBoundingClientRect();
+    const x = Math.min(e.clientX - rect.left, rect.width - 250);
+    const y = Math.min(e.clientY - rect.top, rect.height - 290);
+    liveBrowserMenu.style.left = Math.max(12, x) + 'px';
+    liveBrowserMenu.style.top = Math.max(12, y) + 'px';
+    liveBrowserMenu.classList.remove('hidden');
+  });
+
+  // Agent Card right-click
+  function openCardMenuAt(x, y) {
+    closeMenus();
+    liveCardMenu.style.left = Math.max(12, Math.min(x, 175)) + 'px';
+    liveCardMenu.style.top = Math.max(48, Math.min(y, 260)) + 'px';
+    liveCardMenu.classList.remove('hidden');
+  }
+  liveCard.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    liveCard.focus();
+    const panelRect = liveCard.closest('.studio-agent').getBoundingClientRect();
+    openCardMenuAt(e.clientX - panelRect.left, e.clientY - panelRect.top);
+  });
+
+  // Browser menu actions
+  liveBrowserMenu.addEventListener('click', (e) => {
+    const item = e.target.closest('.ctx-item');
+    if (!item || item.disabled) return;
+    const act = item.dataset.bact;
+    closeMenus();
+    if (act === 'save-image') triggerDemoSave('~/Downloads');
+    else if (act === 'save-image-as') triggerDemoSave('save-as');
+    else if (act === 'copy-image') demoCopyBitmap();
+    else if (act === 'copy-url') demoCopyUrl();
+    else if (act === 'reveal-saved') demoReveal();
+    else if (act === 'copy-saved-path') demoCopyPath();
+    else if (act === 'send-agent') showToast('已将图片挂到 Agent 输入框（未自动发送）', '', [], 'info');
+    else if (act === 'reload') showToast('已刷新当前图片页', '', [], 'info');
+  });
+
+  // Card menu actions
+  liveCardMenu.addEventListener('click', (e) => {
+    const item = e.target.closest('.ctx-item');
+    if (!item || item.disabled) return;
+    const act = item.dataset.cact;
+    closeMenus();
+    if (act === 'preview') state.saved ? demoOpenPreview() : demoOpenBrowser();
+    else if (act === 'reveal') demoReveal();
+    else if (act === 'save') triggerDemoSave('~/Downloads');
+    else if (act === 'save-ws') triggerDemoSave('workspace');
+    else if (act === 'save-as') triggerDemoSave('save-as');
+    else if (act === 'copy-image') state.saved ? demoCopyBitmap() : showToast('图片尚未保存，已复制图片地址', '点击「保存图片」后可直接复制位图和路径', [], 'info');
+    else if (act === 'copy-path') demoCopyPath();
+    else if (act === 'copy-url') demoCopyUrl();
+    else if (act === 'quote') showToast('已将图片引用挂到输入框（未自动发送）', '', [], 'info');
+  });
+
+  // Keyboard shortcuts demo when card or browser stage focused
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeMenus();
+      dlPopover.classList.add('hidden');
+      return;
+    }
+    const sel = window.getSelection()?.toString();
+    if (sel) return; // Never hijack text selection!
+    const isCmdOrCtrl = e.metaKey || e.ctrlKey;
+    if (!isCmdOrCtrl || e.key.toLowerCase() !== 'c') return;
+
+    const inBrowser = document.activeElement === browserStage;
+    const inCard = document.activeElement === liveCard;
+    if (!inBrowser && !inCard) return;
+
+    e.preventDefault();
+    if (e.altKey) {
+      // Option+Cmd+C -> Copy path or URL
+      if (state.saved) demoCopyPath();
+      else demoCopyUrl();
+    } else {
+      // Cmd+C -> Copy image bitmap
+      if (inBrowser || state.saved) demoCopyBitmap();
+      else showToast('图片尚未保存，已复制图片地址', '点击「保存图片」后可直接复制位图和文件路径', [], 'info');
+    }
+  });
+
+  // Downloads popover toggle
+  dlToggleBtn.onclick = (e) => {
+    e.stopPropagation();
+    dlUnseenDot.classList.add('hidden');
+    dlPopover.classList.toggle('hidden');
+  };
+  document.getElementById('btn-close-dp').onclick = () => dlPopover.classList.add('hidden');
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.context-menu')) closeMenus();
+    if (!e.target.closest('.downloads-popover') && !e.target.closest('#btn-downloads-toggle')) {
+      dlPopover.classList.add('hidden');
+    }
+  });
+
+  // Header demo buttons
+  document.getElementById('btn-demo-save').onclick = () => triggerDemoSave('~/Downloads');
+  document.getElementById('btn-demo-reset').onclick = () => {
+    state.saved = false;
+    dlUnseenDot.classList.add('hidden');
+    toastEl.classList.add('hidden');
+    renderLiveState();
+  };
+
+  // Open question radio visual selection
+  document.querySelectorAll('.oq-option input').forEach((input) => {
+    input.addEventListener('change', () => {
+      const group = input.closest('.oq-options');
+      group.querySelectorAll('.oq-option').forEach((el) => el.classList.remove('picked'));
+      input.closest('.oq-option').classList.add('picked');
+    });
+  });
+
+  renderLiveState();
+</script>
+</body>
+</html>

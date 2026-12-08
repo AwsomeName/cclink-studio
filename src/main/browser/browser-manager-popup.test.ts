@@ -4,6 +4,8 @@ const electronMocks = vi.hoisted(() => {
   type Listener = (...args: any[]) => void
 
   const makeSession = () => ({
+    on: vi.fn(),
+    removeListener: vi.fn(),
     cookies: {
       on: vi.fn(),
       flushStore: vi.fn().mockResolvedValue(undefined),
@@ -214,6 +216,19 @@ describe('BrowserManager popup adoption', () => {
     })
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
+
+  it('binds manual downloads as soon as a view exists and releases the last shared session without CDP', async () => {
+    const manager = new BrowserManager(electronMocks.mainWindow as never)
+    manager.attachDownloads({} as never, {} as never)
+    await manager.createView('first', 'https://example.test/')
+    await manager.createView('second', 'https://example.test/')
+    const session = electronMocks.createdViews[0].webContents.session
+    expect(session.on.mock.calls.filter(([event]) => event === 'will-download')).toHaveLength(1)
+    manager.destroyView('first')
+    expect(session.removeListener).not.toHaveBeenCalled()
+    manager.destroy()
+    expect(session.removeListener).toHaveBeenCalledWith('will-download', expect.any(Function))
+  })
 
   it('selects the ordinary environment for an Agent even when an account Tab is active', async () => {
     const manager = new BrowserManager(electronMocks.mainWindow as never)

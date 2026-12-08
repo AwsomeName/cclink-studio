@@ -22,6 +22,8 @@ describe('image preview context actions', () => {
     unregister.push(
       registerImagePreviewContextSurface('image-tab', {
         copyImage,
+        copyPath: vi.fn(),
+        reveal: vi.fn(),
       } satisfies ImagePreviewContextSurface),
     )
     const command = createImagePreviewContextCommands().find(

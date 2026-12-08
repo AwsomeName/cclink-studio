@@ -10,6 +10,7 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/App.tsx',
   'src/renderer/src/components/activity-bar/ActivityBar.tsx',
   'src/renderer/src/components/common/ConversationMessageRenderer.tsx',
+  'src/renderer/src/components/common/MessageImageCard.tsx',
   'src/renderer/src/components/common/ResizeHandle.tsx',
   'src/renderer/src/components/data-sources/DataSourceQueryTab.tsx',
   'src/renderer/src/components/data-sources/DataSourcesPanel.tsx',

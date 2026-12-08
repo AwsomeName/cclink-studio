@@ -1,5 +1,5 @@
 import { app, screen } from 'electron'
-import { BrowserManager } from '../browser/browser-manager'
+import { BrowserManager, MAIN_BROWSER_HOST_ID } from '../browser/browser-manager'
 import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 import { BrowserDownloadStore } from '../browser/browser-download-store'
 import { BrowserAuthProcessService } from '../browser/browser-auth-process-service'
@@ -241,9 +241,14 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
   runtime.browserDownloadStore = new BrowserDownloadStore(
     mainWindow,
     (workspaceKey) => resolveDownloadWorkspace(runtime.workspaceStateService, workspaceKey),
-    (tabId, channel, payload) =>
-      runtime.browserManager?.sendToTabOwner(tabId, channel, payload) ?? false,
+    (tabId, channel, payload) => {
+      const manager = runtime.browserManager
+      const sent = manager?.sendToTabOwner(tabId, channel, payload)
+      // The main workbench also projects downloads started in a detached browser.
+      return Boolean(sent && manager?.getViewOwnerWindowId(tabId) === MAIN_BROWSER_HOST_ID)
+    },
   )
+  runtime.browserManager.attachDownloads(runtime.browserDownloadStore, runtime.browserTaskRuntime)
   void runtime.browserDownloadStore
     .load()
     .catch((error) => console.error('[CCLink Studio] Browser 下载状态加载失败:', error))

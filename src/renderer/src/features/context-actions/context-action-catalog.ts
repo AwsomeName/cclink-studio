@@ -1,3 +1,7 @@
+import {
+  messageImageCommands,
+  messageImageContributions,
+} from './domains/message-image-context-actions'
 import { createTabContextCommands, tabMenuContributions } from './domains/tab-context-actions'
 import {
   createEditorGroupCommands,
@@ -76,6 +80,7 @@ export const contextActionCommands = [
   ...createProductionContextCommands(),
   ...createAndroidContextCommands(),
   ...createSettingsContextCommands(),
+  ...messageImageCommands,
   ...createImagePreviewContextCommands(),
   ...createAltiumContextCommands(),
 ]
@@ -97,6 +102,7 @@ export const contextActionContributions = [
   ...productionMenuContributions,
   ...androidMenuContributions,
   ...settingsMenuContributions,
+  ...messageImageContributions,
   ...imagePreviewMenuContributions,
   ...altiumMenuContributions,
 ]

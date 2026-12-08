@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type Token from 'markdown-it/lib/token.mjs'
 import { openHttpUrlInNewBrowserTab } from '../../features/browser/browser-link-navigation'
 import { copyTextToClipboard } from '../../utils/clipboard'
+import { MessageImageCard } from './MessageImageCard'
 import { IconClipboard } from './Icons'
 import { useToastStore } from './Toast'
 import {
@@ -40,6 +41,7 @@ const containerTags = new Map<string, keyof React.JSX.IntrinsicElements>([
 
 export function ConversationMarkdown({
   source,
+  workspaceKey,
   resolveLocalLink,
   onOpenFilePath,
   commandContext,
@@ -47,6 +49,7 @@ export function ConversationMarkdown({
   partLinkBudget,
 }: {
   source: string
+  workspaceKey?: string | null
   resolveLocalLink?: (href: string) => (() => void) | undefined
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
@@ -62,10 +65,10 @@ export function ConversationMarkdown({
         onOpenFilePath,
         resolveLocalLink,
         commandContext,
-        partLinkEnv:
-          partLinkEnv && partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined,
+        partLinkEnv: partLinkEnv && partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined,
         partLinkBudget: effectiveBudget,
         source,
+        workspaceKey,
       })}
     </div>
   )
@@ -93,6 +96,7 @@ interface ConversationMarkdownRenderOptions {
   partLinkEnv?: ConversationAltiumPartEnv
   partLinkBudget: { remaining: number }
   source: string
+  workspaceKey?: string | null
 }
 
 function renderTokens(tokens: Token[], options: ConversationMarkdownRenderOptions): ReactNode[] {
@@ -112,7 +116,18 @@ function renderTokens(tokens: Token[], options: ConversationMarkdownRenderOption
         token.type === 'link_open'
           ? { ...options, onOpenFilePath: undefined, partLinkEnv: undefined }
           : options
-      const children = renderTokens(tokens.slice(index + 1, closeIndex), childOptions)
+      const nested = tokens.slice(index + 1, closeIndex)
+      if (token.type === 'link_open' && nested.some((child) => child.type === 'image')) {
+        nodes.push(
+          <span key={index}>
+            {renderTokens(nested, childOptions)}
+            {renderContainerToken(token, ['打开链接'], index, options)}
+          </span>,
+        )
+        index = closeIndex
+        continue
+      }
+      const children = renderTokens(nested, childOptions)
       nodes.push(renderContainerToken(token, children, index, options))
       index = closeIndex
       continue
@@ -269,14 +284,7 @@ function renderLeafToken(
         )
         if (match) {
           options.partLinkBudget.remaining--
-          return (
-            <AltiumPartLink
-              key={key}
-              text={token.content}
-              match={match}
-              isInlineCode
-            />
-          )
+          return <AltiumPartLink key={key} text={token.content} match={match} isInlineCode />
         }
       }
       return <code key={key}>{token.content}</code>
@@ -301,9 +309,12 @@ function renderLeafToken(
       return <hr key={key} />
     case 'image':
       return (
-        <span className="conversation-markdown-image-alt" key={key}>
-          图片：{token.content || '未命名图片'}
-        </span>
+        <MessageImageCard
+          key={key}
+          src={token.attrGet('src') ?? ''}
+          title={token.content.trim() || token.attrGet('title')?.trim() || ''}
+          workspaceKey={options.workspaceKey}
+        />
       )
     case 'html_block':
     case 'html_inline':

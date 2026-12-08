@@ -3,16 +3,15 @@ import {
   type Browser,
   type BrowserContext,
   type Page,
-  type Download,
   type ConsoleMessage,
   type Request,
   type Response,
   type Dialog,
 } from 'playwright-core'
 import { randomUUID } from 'node:crypto'
-import type { DownloadItem, Session, WebContents } from 'electron'
+import type { WebContents } from 'electron'
 import type { BrowserDownloadStore } from '../browser/browser-download-store'
-import type { BrowserTaskRuntime } from '../browser/browser-task-runtime'
+import type { BrowserDownloadRecord } from '../../shared/ipc/browser'
 import type { BrowserPageDiagnosticSummary } from '../../shared/ipc/browser'
 
 /**
@@ -151,35 +150,16 @@ export class PlaywrightBridge {
   private dialogAutoAction: 'accept' | 'dismiss' | null = 'accept'
   /** 对话框自动输入文本（prompt 场景） */
   private dialogAutoText: string | null = null
-  /** 待处理下载：downloadId → Download */
-  private downloads: Map<string, Download> = new Map()
-  /** Download 对象 → downloadId，避免 page.on('download') 与 waitForDownload 生成重复记录 */
-  private downloadIds = new WeakMap<Download, string>()
   /** 已安装监听器的页面，避免 claim/register 重复绑定 */
   private listenedPages = new WeakSet<Page>()
   /** 已安装对话框守卫的页面（含工作台 renderer 等非自动化页面）。 */
   private dialogGuardedPages = new WeakSet<Page>()
   /** 已安装 popup 监听器的 CDP Context；账号 Profile 可能在运行时增加多个 Context。 */
   private observedContexts = new WeakSet<BrowserContext>()
-  /** Electron WebContents → 逻辑 Tab；Session 下载事件以此确定 owner。 */
-  private electronTabByWebContentsId = new Map<number, string>()
   private electronWebContentsIdByTab = new Map<string, number>()
-  /** 每个 Electron Session 只安装一个权威下载监听器。 */
-  private electronDownloadSessionHandlers = new Map<
-    Session,
-    (event: Electron.Event, item: DownloadItem, webContents: WebContents) => void
-  >()
-  /** Electron 下载记录先于 Playwright download 事件创建；按 Tab 排队完成 ID 关联。 */
-  private pendingElectronDownloads = new Map<
-    string,
-    Array<{ id: string; url: string; filename: string }>
-  >()
-
   constructor(
     private readonly browserDownloadStore?: BrowserDownloadStore | null,
-    private readonly browserTaskRuntime?: BrowserTaskRuntime | null,
     private readonly connectionObserver?: PlaywrightBridgeConnectionObserver | null,
-    private readonly getTabWorkspaceKey?: (tabId: string) => string | null | undefined,
   ) {}
 
   /**
@@ -259,6 +239,8 @@ export class PlaywrightBridge {
 
     try {
       const browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.cdpPort}`, {
+        // Preserve Electron's per-item save path on initial attach and reconnect.
+        noDefaults: true,
         headers: { Connection: 'keep-alive' },
         timeout: CDP_CONNECT_TIMEOUT_MS,
       })
@@ -327,8 +309,6 @@ export class PlaywrightBridge {
     this.consoleLogs = []
     this.networkLog = []
     this.routeHandlers.clear()
-    this.downloads.clear()
-    this.downloadIds = new WeakMap<Download, string>()
     this.activeTabId = null
     this.page = null
     this.context = null
@@ -521,55 +501,7 @@ export class PlaywrightBridge {
       }
     })
 
-    // 下载事件
-    listen('download', (download: Download) => {
-      if (generation !== this.connectionGeneration || this.stopping) return
-      void this.captureDownload(page, download)
-    })
     this.pageListenerDisposers.set(page, disposers)
-  }
-
-  private async captureDownload(page: Page, download: Download): Promise<string> {
-    const tabId = this.getTabIdForPage(page) ?? this.activeTabId ?? 'unbound'
-    const pending = this.takePendingElectronDownload(
-      tabId,
-      download.url(),
-      download.suggestedFilename(),
-    )
-    const downloadId = this.registerDownload(download, pending?.id)
-
-    console.log(
-      `[CCLink Studio] 下载已捕获: id=${downloadId}, filename=${download.suggestedFilename()}`,
-    )
-
-    // Electron Session 是真实文件落盘和完成状态的事实源。没有 Store（例如独立单测）时，
-    // Playwright 仍保留 Download 引用供 wait/info/save 工具使用。
-    if (!this.browserDownloadStore || pending) {
-      return downloadId
-    }
-
-    // 兜底：极早期未 claim 的页面没有 Electron Tab 映射时，保留旧的 Playwright 保存路径。
-    const task = this.browserTaskRuntime?.getActiveTaskForTab(tabId)
-    try {
-      const { targetPath } = await this.browserDownloadStore.startDownload({
-        id: downloadId,
-        trigger: task ? 'agent' : 'user',
-        taskRunId: task?.id,
-        tabId,
-        workspaceKey: task?.correlation?.workspaceKey ?? this.getTabWorkspaceKey?.(tabId) ?? null,
-        sourceUrl: download.url(),
-        suggestedFilename: download.suggestedFilename(),
-      })
-      if (task) {
-        this.browserTaskRuntime?.addDownload(task.id, downloadId)
-      }
-      await download.saveAs(targetPath)
-      this.browserDownloadStore.completeDownload(downloadId, targetPath)
-    } catch (error) {
-      this.browserDownloadStore.failDownload(downloadId, error)
-    }
-
-    return downloadId
   }
 
   // ── 基础访问方法（向后兼容） ──────────────────
@@ -701,7 +633,7 @@ export class PlaywrightBridge {
     expectedUrl: string | undefined,
     allowEmptyContextReconnect: boolean,
   ): Promise<Page> {
-    this.bindElectronDownloadOwner(tabId, webContents)
+    this.electronWebContentsIdByTab.set(tabId, webContents.id)
     await this.ensureConnected('claim_preflight')
     const generation = this.connectionGeneration
     const pending = this.viewClaims.get(tabId)
@@ -887,14 +819,7 @@ export class PlaywrightBridge {
     this.pages.delete(tabId)
     this.pageBindings.delete(tabId)
     this.claimedViewTabIds.delete(tabId)
-    const webContentsId = this.electronWebContentsIdByTab.get(tabId)
-    if (webContentsId !== undefined) {
-      this.electronWebContentsIdByTab.delete(tabId)
-      if (this.electronTabByWebContentsId.get(webContentsId) === tabId) {
-        this.electronTabByWebContentsId.delete(webContentsId)
-      }
-    }
-    this.pendingElectronDownloads.delete(tabId)
+    this.electronWebContentsIdByTab.delete(tabId)
     if (this.activeTabId === tabId) {
       const remaining = Array.from(this.pages.keys())
       this.activeTabId = remaining.length > 0 ? remaining[0] : null
@@ -1134,110 +1059,38 @@ export class PlaywrightBridge {
 
   // ── 下载管理 ──────────────────────────────
 
-  /**
-   * 存储下载引用
-   */
-  registerDownload(download: Download, preferredId?: string): string {
-    const existing = this.downloadIds.get(download)
-    if (existing) return existing
-    const downloadId = preferredId || randomUUID()
-    this.downloadIds.set(download, downloadId)
-    this.downloads.set(downloadId, download)
-    return downloadId
-  }
-
-  storeDownload(downloadId: string, download: Download): string {
-    return this.registerDownload(download, downloadId)
-  }
-
-  /**
-   * 获取下载引用
-   */
-  getDownload(downloadId: string): Download | undefined {
-    return this.downloads.get(downloadId)
-  }
-
-  markDownloadSavedAs(downloadId: string, path: string): void {
-    this.browserDownloadStore?.markDownloadSavedAs(downloadId, path)
-  }
-
-  private bindElectronDownloadOwner(tabId: string, webContents: WebContents): void {
-    const previousWebContentsId = this.electronWebContentsIdByTab.get(tabId)
-    if (previousWebContentsId !== undefined && previousWebContentsId !== webContents.id) {
-      this.electronTabByWebContentsId.delete(previousWebContentsId)
+  async waitForDownload(page: Page, timeout: number): Promise<BrowserDownloadRecord> {
+    const tabId = this.getTabIdForPage(page)
+    if (!tabId || !this.browserDownloadStore) throw new Error('下载 Tab 不可用')
+    const controller = new AbortController()
+    const onClose = (): void => controller.abort(new Error('下载 Tab 已关闭'))
+    page.once('close', onClose)
+    const timer =
+      timeout > 0
+        ? setTimeout(() => controller.abort(new Error('等待下载超时')), timeout)
+        : undefined
+    try {
+      return await this.browserDownloadStore.waitForNativeDownload(tabId, controller.signal)
+    } catch (error) {
+      throw controller.signal.reason ?? error
+    } finally {
+      clearTimeout(timer)
+      page.off('close', onClose)
     }
-    this.electronWebContentsIdByTab.set(tabId, webContents.id)
-    this.electronTabByWebContentsId.set(webContents.id, tabId)
-
-    if (!this.browserDownloadStore) return
-    const electronSession = webContents.session
-    if (this.electronDownloadSessionHandlers.has(electronSession)) return
-
-    const handler = (
-      _event: Electron.Event,
-      item: DownloadItem,
-      sourceWebContents: WebContents,
-    ): void => {
-      const ownerTabId = this.electronTabByWebContentsId.get(sourceWebContents.id)
-      if (!ownerTabId) return
-      const task = this.browserTaskRuntime?.getActiveTaskForTab(ownerTabId)
-      const downloadId = randomUUID()
-      const filename = item.getFilename()
-      const url = item.getURL()
-      const { targetPath } = this.browserDownloadStore!.startDownloadNow({
-        id: downloadId,
-        trigger: task ? 'agent' : 'user',
-        taskRunId: task?.id,
-        tabId: ownerTabId,
-        workspaceKey:
-          task?.correlation?.workspaceKey ?? this.getTabWorkspaceKey?.(ownerTabId) ?? null,
-        sourceUrl: url,
-        suggestedFilename: filename,
-      })
-      if (task) this.browserTaskRuntime?.addDownload(task.id, downloadId)
-      const pending = this.pendingElectronDownloads.get(ownerTabId) ?? []
-      pending.push({ id: downloadId, url, filename })
-      this.pendingElectronDownloads.set(ownerTabId, pending)
-      item.setSavePath(targetPath)
-      const releaseCancel = this.browserDownloadStore!.attachCancelHandle(downloadId, () =>
-        item.cancel(),
-      )
-      item.on('updated', () => {
-        this.browserDownloadStore?.updateProgress(
-          downloadId,
-          item.getReceivedBytes(),
-          item.getTotalBytes(),
-        )
-      })
-      item.once('done', (_doneEvent, state) => {
-        releaseCancel()
-        if (state === 'completed') {
-          this.browserDownloadStore?.completeDownload(downloadId, targetPath)
-        } else {
-          this.browserDownloadStore?.failDownload(
-            downloadId,
-            new Error(`Electron 下载${state === 'cancelled' ? '已取消' : '已中断'}`),
-            state === 'cancelled' ? 'cancelled' : 'failed',
-          )
-        }
-      })
-    }
-    electronSession.on('will-download', handler)
-    this.electronDownloadSessionHandlers.set(electronSession, handler)
   }
 
-  private takePendingElectronDownload(
-    tabId: string,
-    url: string,
-    filename: string,
-  ): { id: string; url: string; filename: string } | null {
-    const pending = this.pendingElectronDownloads.get(tabId)
-    if (!pending?.length) return null
-    const index = pending.findIndex((entry) => entry.url === url && entry.filename === filename)
-    if (index < 0) return null
-    const [matched] = pending.splice(index, 1)
-    if (pending.length === 0) this.pendingElectronDownloads.delete(tabId)
-    return matched ?? null
+  getDownload(page: Page, id: string): BrowserDownloadRecord {
+    const record = this.browserDownloadStore?.getDownload(id)
+    if (!record || record.imageDestination || record.tabId !== this.getTabIdForPage(page))
+      throw new Error(`下载不存在: ${id}`)
+    return record
+  }
+
+  async saveDownload(page: Page, id: string, path: string): Promise<BrowserDownloadRecord> {
+    this.getDownload(page, id)
+    const store = this.browserDownloadStore!
+    await store.waitForDownloadCompletion(id)
+    return store.saveDownloadAs(id, path)
   }
 
   // ── 生命周期 ──────────────────────────────
@@ -1255,14 +1108,7 @@ export class PlaywrightBridge {
     this.reconnectPromise = null
     this.reconnectedCallbacks.clear()
 
-    // Electron Session 下载监听器属于 Bridge 生命周期，在 App 停止时对称释放。
-    for (const [electronSession, handler] of this.electronDownloadSessionHandlers) {
-      electronSession.removeListener('will-download', handler)
-    }
-    this.electronDownloadSessionHandlers.clear()
-    this.electronTabByWebContentsId.clear()
     this.electronWebContentsIdByTab.clear()
-    this.pendingElectronDownloads.clear()
     this.dialogAutoAction = null
     this.dialogAutoText = null
     this.cdpPort = null

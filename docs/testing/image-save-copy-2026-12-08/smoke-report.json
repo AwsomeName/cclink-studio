@@ -1,0 +1,590 @@
+{
+  "startedAt": "2026-12-08T13:41:38.904Z",
+  "runDir": "/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-image-save-copy-7CsTlT",
+  "workspace": "/Users/apple/.cclink-studio-image-save-copy-smoke-lZrw9Z",
+  "rendererOrigin": "http://localhost:46873",
+  "downloadsReaddirProbe": {
+    "ok": false,
+    "errorCode": "EPERM"
+  },
+  "systemEvents": {
+    "allowed": false,
+    "error": "40:97: execution error: Not authorized to send Apple events to System Events. (-1743)"
+  },
+  "checks": [
+    {
+      "id": "1.1",
+      "title": "未保存消息图片卡片展示、图标占位与不自动下载（含真实本地 Agent 产出）",
+      "status": "PASS",
+      "verificationKind": "真实UI渲染验证",
+      "detail": {
+        "realAgentAttempt": {
+          "attempted": true,
+          "succeeded": true,
+          "renderedCard": true
+        },
+        "unsavedState": {
+          "status": "未保存 · 在线链接",
+          "dataState": "online",
+          "location": "127.0.0.1",
+          "thumb": "🖼",
+          "imgCount": 0,
+          "buttons": ["保存图片", "在浏览器打开", "复制地址"]
+        },
+        "storeDownloadsBeforeClick": 0,
+        "screenshot": "01-cards-unsaved.png"
+      },
+      "at": "2026-12-08T13:42:00.697Z"
+    },
+    {
+      "id": "1.2",
+      "title": "卡片一键保存（PNG / 重名-1 / WebP / 无扩展名图床 / 实网 URL）→ ~/Downloads + Toast + 复制路径",
+      "status": "PASS",
+      "verificationKind": "真实UI点击验证",
+      "detail": {
+        "savePng": {
+          "url": "http://127.0.0.1:54895/assets/cclink-smoke-blue-panel.png",
+          "toast": {
+            "type": "success",
+            "message": "已保存：cclink-smoke-blue-panel.png（~/Downloads）",
+            "actions": ["在 Finder 中显示", "复制路径"]
+          },
+          "record": {
+            "id": "aed5a9d1-d921-4ac3-bd0f-8920f7b2c5e7",
+            "status": "completed",
+            "savedPath": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+            "suggestedFilename": "cclink-smoke-blue-panel.png",
+            "imageErrorCode": null,
+            "errorMessage": null,
+            "receivedBytes": 177
+          },
+          "fileExists": true,
+          "magic": {
+            "size": 177,
+            "magicHex": "89504e470d0a1a0a0000000d"
+          }
+        },
+        "saveDup": {
+          "url": "http://127.0.0.1:54895/dup/cclink-smoke-blue-panel.png",
+          "toast": {
+            "type": "success",
+            "message": "已保存：cclink-smoke-blue-panel-1.png（~/Downloads）",
+            "actions": ["在 Finder 中显示", "复制路径"]
+          },
+          "record": {
+            "id": "42742ef2-0250-40a3-be59-192b2a783308",
+            "status": "completed",
+            "savedPath": "/Users/apple/Downloads/cclink-smoke-blue-panel-1.png",
+            "suggestedFilename": "cclink-smoke-blue-panel-1.png",
+            "imageErrorCode": null,
+            "errorMessage": null,
+            "receivedBytes": 177
+          },
+          "fileExists": true,
+          "magic": {
+            "size": 177,
+            "magicHex": "89504e470d0a1a0a0000000d"
+          }
+        },
+        "saveWebp": {
+          "url": "http://127.0.0.1:54895/assets/cclink-smoke-webp-banner.webp",
+          "toast": {
+            "type": "success",
+            "message": "已保存：cclink-smoke-webp-banner.webp（~/Downloads）",
+            "actions": ["在 Finder 中显示", "复制路径"]
+          },
+          "record": {
+            "id": "d18b4aa3-13b0-4cf2-a6cf-b39e130306a5",
+            "status": "completed",
+            "savedPath": "/Users/apple/Downloads/cclink-smoke-webp-banner.webp",
+            "suggestedFilename": "cclink-smoke-webp-banner.webp",
+            "imageErrorCode": null,
+            "errorMessage": null,
+            "receivedBytes": 44
+          },
+          "fileExists": true,
+          "magic": {
+            "size": 44,
+            "magicHex": "524946462400000057454250"
+          }
+        },
+        "saveExtless": {
+          "url": "http://127.0.0.1:54895/it/u=3404750680,3323511159&fm=253&fmt=auto&app=138&f=JPEG",
+          "toast": {
+            "type": "success",
+            "message": "已保存：银翼杀手雨中独白.jpg（~/Downloads）",
+            "actions": ["在 Finder 中显示", "复制路径"]
+          },
+          "record": {
+            "id": "1c511112-67a6-4677-a02f-a042e501f093",
+            "status": "completed",
+            "savedPath": "/Users/apple/Downloads/银翼杀手雨中独白.jpg",
+            "suggestedFilename": "银翼杀手雨中独白.jpg",
+            "imageErrorCode": null,
+            "errorMessage": null,
+            "receivedBytes": 247
+          },
+          "fileExists": true,
+          "magic": {
+            "size": 247,
+            "magicHex": "ffd8ffe000104a4649460001"
+          }
+        },
+        "saveRealNet": {
+          "url": "https://www.baidu.com/img/flexible/logo/pc/result.png",
+          "toast": {
+            "type": "success",
+            "message": "已保存：result.png（~/Downloads）",
+            "actions": ["在 Finder 中显示", "复制路径"]
+          },
+          "record": {
+            "id": "31db86f9-67eb-4fe1-9276-427ea8171fe2",
+            "status": "completed",
+            "savedPath": "/Users/apple/Downloads/result.png",
+            "suggestedFilename": "result.png",
+            "imageErrorCode": null,
+            "errorMessage": null,
+            "receivedBytes": 6617
+          },
+          "fileExists": true,
+          "magic": {
+            "size": 6617,
+            "magicHex": "89504e470d0a1a0a0000000d"
+          }
+        },
+        "toastCopyPathCheck": {
+          "pasted": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+          "matches": true
+        },
+        "screenshot": "02-card-save-png-result.png"
+      },
+      "at": "2026-12-08T13:42:03.955Z"
+    },
+    {
+      "id": "5",
+      "title": "Playwright 解耦：手动下载记入 BrowserDownloadStore / 下载气泡且不重复记账两条",
+      "status": "PASS",
+      "verificationKind": "真实UI点击验证",
+      "detail": {
+        "normalPageTabId": "tab-4-1796737331162",
+        "manualFileContent": "CCLink Studio manual download smoke payload 2026-12-08\n",
+        "manualDownloadCount": 1,
+        "manualRecord": {
+          "id": "20a86961-26fc-4338-a6f0-7776611750e4",
+          "trigger": "user",
+          "retention": "kept",
+          "tabId": "tab-4-1796737331162",
+          "workspaceKey": "/Users/apple/.cclink-studio-image-save-copy-smoke-lZrw9Z",
+          "sourceUrl": "http://127.0.0.1:54895/manual-download.txt",
+          "suggestedFilename": "cclink-smoke-manual-download.txt",
+          "savedPath": "/Users/apple/Downloads/cclink-smoke-manual-download.txt",
+          "status": "completed",
+          "createdAt": 1796737333992,
+          "receivedBytes": 55,
+          "totalBytes": 55,
+          "completedAt": 1796737334009,
+          "fileMissing": false,
+          "cancellable": false
+        },
+        "manualFileExists": true,
+        "dlBtnVisible": true,
+        "popoverItemCount": 7,
+        "popoverItems": [
+          {
+            "name": "cclink-smoke-manual-download.txt",
+            "status": "已完成",
+            "title": "http://127.0.0.1:54895/manual-download.txt"
+          },
+          {
+            "name": "cclink-smoke-direct-tab.png",
+            "status": "已完成",
+            "title": "http://127.0.0.1:54895/assets/cclink-smoke-direct-tab.png"
+          },
+          {
+            "name": "result.png",
+            "status": "已完成",
+            "title": "https://www.baidu.com/img/flexible/logo/pc/result.png"
+          },
+          {
+            "name": "银翼杀手雨中独白.jpg",
+            "status": "已完成",
+            "title": "http://127.0.0.1:54895/it/u=3404750680,3323511159&fm=253&fmt=auto&app=138&f=JPEG"
+          },
+          {
+            "name": "cclink-smoke-webp-banner.webp",
+            "status": "已完成",
+            "title": "http://127.0.0.1:54895/assets/cclink-smoke-webp-banner.webp"
+          },
+          {
+            "name": "cclink-smoke-blue-panel-1.png",
+            "status": "已完成",
+            "title": "http://127.0.0.1:54895/dup/cclink-smoke-blue-panel.png"
+          },
+          {
+            "name": "cclink-smoke-blue-panel.png",
+            "status": "已完成",
+            "title": "http://127.0.0.1:54895/assets/cclink-smoke-blue-panel.png"
+          }
+        ],
+        "totalStoreRecords": 7,
+        "screenshot": "06-downloads-popover.png"
+      },
+      "at": "2026-12-08T13:42:14.477Z"
+    },
+    {
+      "id": "2",
+      "title": "浏览器独立图片 Tab 与普通网页 <img> 原生右键触发 + 等价保存链路",
+      "status": "PARTIAL",
+      "verificationKind": "真实 UI 右键触发与等价保存 IPC；原生菜单项与系统对话框待人工点击",
+      "detail": {
+        "directPngDims": {
+          "contentType": "image/png",
+          "isImg": true,
+          "naturalWidth": 64,
+          "naturalHeight": 64
+        },
+        "directMenuTriggered": true,
+        "pageImgMenuTriggered": true,
+        "directSaveRes": {
+          "success": true,
+          "download": {
+            "id": "7a6db859-232d-4aa2-939e-6c5431612d0c",
+            "tabId": "tab-2-1796737324242",
+            "trigger": "user",
+            "retention": "kept",
+            "workspaceKey": "/Users/apple/.cclink-studio-image-save-copy-smoke-lZrw9Z",
+            "sourceUrl": "http://127.0.0.1:54895/assets/cclink-smoke-direct-tab.png",
+            "suggestedFilename": "cclink-smoke-direct-tab.png",
+            "imageDestination": "downloads",
+            "status": "completed",
+            "createdAt": 1796737328198,
+            "receivedBytes": 177,
+            "totalBytes": 177,
+            "savedPath": "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
+            "completedAt": 1796737328202
+          }
+        },
+        "systemEvents": {
+          "allowed": false,
+          "error": "40:97: execution error: Not authorized to send Apple events to System Events. (-1743)"
+        },
+        "screenshots": ["04-browser-direct-image-tab.png", "05-browser-normal-page.png"]
+      },
+      "at": "2026-12-08T13:42:16.034Z"
+    },
+    {
+      "id": "3.2",
+      "title": "独立图片 Tab（PNG/WebP）⌘C 位图、⌥⌘C 地址/路径与普通网页选区 ⌘C",
+      "status": "PASS",
+      "verificationKind": "真实UI键盘验证",
+      "detail": {
+        "clipDirectPngCmdC": "«class PNGf», 326, «class HTML», 92, «class AVIF», 517, «class 8BPS», 4080, GIF picture, 568, «class jp2 », 3406, JPEG picture, 799, TIFF picture, 15692, «class BMP », 12342, «class TPIC», 274",
+        "toastDirectPngCmdC": "已复制图片",
+        "clipDirectWebpCmdC": "«class PNGf», 326, «class HTML», 93, «class AVIF», 517, «class 8BPS», 4080, GIF picture, 568, «class jp2 », 3406, JPEG picture, 799, TIFF picture, 15692, «class BMP », 12342, «class TPIC», 274",
+        "directWebpDims": {
+          "contentType": "image/webp",
+          "naturalWidth": 64,
+          "naturalHeight": 64
+        },
+        "pastedDirectPngUrl": "http://127.0.0.1:54895/assets/cclink-smoke-direct-tab.png",
+        "pastedDirectPngSavedPath": "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
+        "expectedSavedPath": "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
+        "pastedWebText": "CCLink Studio 图片验收可选中文本 20261208",
+        "clipWebTextInfo": "«class HTML», 628, «class utf8», 50, «class ut16», 66, string, 14, Unicode text, 64",
+        "copiedEvents": [
+          {
+            "kind": "image",
+            "at": 1796737326740
+          },
+          {
+            "kind": "url",
+            "at": 1796737327673
+          },
+          {
+            "kind": "image",
+            "at": 1796737330230
+          },
+          {
+            "kind": "path",
+            "at": 1796737335483
+          }
+        ]
+      },
+      "at": "2026-12-08T13:42:16.038Z"
+    },
+    {
+      "id": "6",
+      "title": "消息图片卡片统一右键菜单（未保存/已保存项、Escape 关闭与菜单执行）",
+      "status": "PASS",
+      "verificationKind": "真实UI点击验证",
+      "detail": {
+        "savedViaWillDownloadFallback": false,
+        "unsavedMenuItems": [
+          {
+            "label": "保存图片",
+            "disabled": false
+          },
+          {
+            "label": "图片另存为…",
+            "disabled": false
+          },
+          {
+            "label": "在浏览器打开",
+            "disabled": false
+          },
+          {
+            "label": "复制图片",
+            "disabled": false
+          },
+          {
+            "label": "复制路径请先保存图片",
+            "disabled": true
+          },
+          {
+            "label": "复制图片地址",
+            "disabled": false
+          },
+          {
+            "label": "在 Finder 中显示请先保存图片",
+            "disabled": true
+          }
+        ],
+        "savedMenuItems": [
+          {
+            "label": "保存图片",
+            "disabled": false
+          },
+          {
+            "label": "图片另存为…",
+            "disabled": false
+          },
+          {
+            "label": "在浏览器打开",
+            "disabled": false
+          },
+          {
+            "label": "复制图片",
+            "disabled": false
+          },
+          {
+            "label": "复制路径",
+            "disabled": false
+          },
+          {
+            "label": "复制图片地址",
+            "disabled": false
+          },
+          {
+            "label": "在 Finder 中显示",
+            "disabled": false
+          }
+        ],
+        "escapeClosedBoth": true,
+        "pastedFromContextMenu": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+        "expectedPngPath": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+        "screenshots": ["03-card-context-menu-unsaved.png", "08-card-context-menu-saved.png"]
+      },
+      "at": "2026-12-08T13:42:16.950Z"
+    },
+    {
+      "id": "3.1",
+      "title": "消息卡片复制图片按钮、聚焦 ⌘C 位图（含 WebP）、⌥⌘C 路径与会话文本选区 ⌘C",
+      "status": "PASS",
+      "verificationKind": "真实UI键盘/点击验证",
+      "detail": {
+        "savedViaWillDownloadFallback": false,
+        "pngSavedCardState": {
+          "status": "已保存",
+          "dataState": "saved",
+          "location": "/Users/apple/Downloads/cclink-smoke-blue-panel.png · 1 KB",
+          "buttons": ["在浏览器打开", "复制图片", "复制路径", "在 Finder 中显示", "预览"]
+        },
+        "activeIsPngCard": true,
+        "clipPngBtn": "«class PNGf», 326, «class AVIF», 517, «class 8BPS», 4080, GIF picture, 568, «class jp2 », 3406, JPEG picture, 799, TIFF picture, 15692, «class BMP », 12342, «class TPIC», 274",
+        "clipWebpBtn": "«class PNGf», 291, «class AVIF», 517, «class 8BPS», 5498, GIF picture, 568, «class jp2 », 3459, JPEG picture, 799, TIFF picture, 19804, «class BMP », 16522, «class TPIC», 338",
+        "clipPngCardCmdC": "«class PNGf», 326, «class AVIF», 517, «class 8BPS», 4080, GIF picture, 568, «class jp2 », 3406, JPEG picture, 799, TIFF picture, 15692, «class BMP », 12342, «class TPIC», 274",
+        "pastedPngCardOptCmdC": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+        "expectedPngPath": "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+        "webpShortcut": {
+          "focused": true,
+          "documentFocused": true,
+          "selectedText": "",
+          "toast": "已复制图片（按 ⌥⌘C 复制路径）"
+        },
+        "clipWebpCardCmdC": "«class PNGf», 291, «class AVIF», 517, «class 8BPS», 5498, GIF picture, 568, «class jp2 », 3459, JPEG picture, 799, TIFF picture, 19804, «class BMP », 16522, «class TPIC», 338",
+        "pastedUnsavedCmdC": "http://127.0.0.1:54895/forbidden.jpg",
+        "selectedAgentText": "这里是一段可拖选的会话正文文本_AGENT_SELECT_TEST。",
+        "pastedAgentText": "这里是一段可拖选的会话正文文本_AGENT_SELECT_TEST。",
+        "clipAgentTextInfo": "«class utf8», 66, «class ut16», 70, string, 0, Unicode text, 68",
+        "screenshot": "07-card-saved-state.png"
+      },
+      "at": "2026-12-08T13:42:23.359Z"
+    },
+    {
+      "id": "4.1",
+      "title": "降级：已保存文件移走后显示「文件已移动或删除」并支持「重新保存」",
+      "status": "PASS",
+      "verificationKind": "真实UI点击验证",
+      "detail": {
+        "missingDetected": true,
+        "resaveWorked": true,
+        "missingState": {
+          "status": "文件已移动或删除",
+          "dataState": "missing",
+          "buttons": ["重新保存", "在浏览器打开", "复制地址"]
+        },
+        "resaveOutcome": {
+          "toast": {
+            "type": "success",
+            "message": "已保存：cclink-smoke-blue-panel.png（~/Downloads）",
+            "actions": ["在 Finder 中显示", "复制路径"]
+          },
+          "cardAfterResave": {
+            "status": "已保存",
+            "dataState": "saved"
+          }
+        },
+        "screenshot": "09-degraded-file-missing.png"
+      },
+      "at": "2026-12-08T13:42:25.402Z"
+    },
+    {
+      "id": "4.2",
+      "title": "降级：HTML 伪图片、伪造 MIME 与 403 地址拒绝保存、提示清楚且无文件/临时目录残留",
+      "status": "PASS",
+      "verificationKind": "真实UI点击验证",
+      "detail": {
+        "fakeHtmlToast": {
+          "type": "error",
+          "message": "链接返回的内容不是有效图片，可能是网页、登录页或已过期",
+          "actions": []
+        },
+        "spoofedToast": {
+          "type": "error",
+          "message": "链接返回的内容不是有效图片，可能是网页、登录页或已过期",
+          "actions": []
+        },
+        "forbiddenToast": {
+          "type": "error",
+          "message": "该网站限制直接保存，请在浏览器打开图片后右键保存",
+          "actions": ["在浏览器打开"]
+        },
+        "toastLayouts": [
+          {
+            "width": 324,
+            "textWidth": 324,
+            "height": 17,
+            "textHeight": 17,
+            "visible": true
+          },
+          {
+            "width": 324,
+            "textWidth": 324,
+            "height": 17,
+            "textHeight": 17,
+            "visible": true
+          },
+          {
+            "width": 288,
+            "textWidth": 288,
+            "height": 17,
+            "textHeight": 17,
+            "visible": true
+          }
+        ],
+        "unexpectedAfterFail": [],
+        "stagingLeftovers": [],
+        "downloadsReaddirChecked": false,
+        "failedRecords": [
+          {
+            "sourceUrl": "http://127.0.0.1:54895/forbidden.jpg",
+            "status": "failed",
+            "savedPath": null,
+            "imageErrorCode": "referer_or_auth_blocked",
+            "errorMessage": "该网站限制直接保存，请在浏览器打开图片后右键保存"
+          },
+          {
+            "sourceUrl": "http://127.0.0.1:54895/spoofed-mime.jpg",
+            "status": "failed",
+            "savedPath": null,
+            "imageErrorCode": "not_image",
+            "errorMessage": "链接返回的内容不是有效图片，可能是网页、登录页或已过期"
+          },
+          {
+            "sourceUrl": "http://127.0.0.1:54895/fake-image.jpg",
+            "status": "failed",
+            "savedPath": null,
+            "imageErrorCode": "not_image",
+            "errorMessage": "链接返回的内容不是有效图片，可能是网页、登录页或已过期"
+          }
+        ],
+        "failCardsStillOnline": [
+          {
+            "label": "图片：伪图片HTML",
+            "state": "online",
+            "status": "未保存 · 在线链接"
+          },
+          {
+            "label": "图片：伪造MIME图",
+            "state": "online",
+            "status": "未保存 · 在线链接"
+          },
+          {
+            "label": "图片：防盗链403图",
+            "state": "online",
+            "status": "未保存 · 在线链接"
+          }
+        ],
+        "screenshots": ["10-degraded-html-fake-image.png", "11-degraded-403-forbidden.png"]
+      },
+      "at": "2026-12-08T13:42:25.402Z"
+    }
+  ],
+  "screenshots": [
+    "01-cards-unsaved.png",
+    "02-card-save-png-result.png",
+    "03-card-context-menu-unsaved.png",
+    "04-browser-direct-image-tab.png",
+    "05-browser-normal-page.png",
+    "06-downloads-popover.png",
+    "07-card-saved-state.png",
+    "08-card-context-menu-saved.png",
+    "09-degraded-file-missing.png",
+    "10-degraded-html-fake-image.png",
+    "11-degraded-403-forbidden.png"
+  ],
+  "browserImageLogs": [
+    "[BrowserImage] save {\n  downloadId: 'aed5a9d1-d921-4ac3-bd0f-8920f7b2c5e7',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/assets/cclink-smoke-blue-panel.png',\n  detectedMime: 'image/png',\n  byteLength: 177,\n  errorCode: undefined,\n  elapsedMs: 22\n}",
+    "[BrowserImage] save {\n  downloadId: '42742ef2-0250-40a3-be59-192b2a783308',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/dup/cclink-smoke-blue-panel.png',\n  detectedMime: 'image/png',\n  byteLength: 177,\n  errorCode: undefined,\n  elapsedMs: 59\n}",
+    "[BrowserImage] save {\n  downloadId: 'd18b4aa3-13b0-4cf2-a6cf-b39e130306a5',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/assets/cclink-smoke-webp-banner.webp',\n  detectedMime: 'image/webp',\n  byteLength: 44,\n  errorCode: undefined,\n  elapsedMs: 24\n}",
+    "[BrowserImage] save {\n  downloadId: '1c511112-67a6-4677-a02f-a042e501f093',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/it/u=3404750680,3323511159&fm=253&fmt=auto&app=138&f=JPEG',\n  detectedMime: 'image/jpeg',\n  byteLength: 247,\n  errorCode: undefined,\n  elapsedMs: 4\n}",
+    "[BrowserImage] save {\n  downloadId: '31db86f9-67eb-4fe1-9276-427ea8171fe2',\n  sourceKind: 'message-card',\n  url: 'https://www.baidu.com/img/flexible/logo/pc/result.png',\n  detectedMime: 'image/png',\n  byteLength: 6617,\n  errorCode: undefined,\n  elapsedMs: 1798\n}",
+    "[BrowserImage] save {\n  downloadId: '7a6db859-232d-4aa2-939e-6c5431612d0c',\n  sourceKind: 'browser-native',\n  url: 'http://127.0.0.1:54895/assets/cclink-smoke-direct-tab.png',\n  detectedMime: 'image/png',\n  byteLength: 177,\n  errorCode: undefined,\n  elapsedMs: 5\n}",
+    "[BrowserImage] save {\n  downloadId: 'd29c0ad3-5861-4856-9e29-5bd01caebb15',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/assets/cclink-smoke-blue-panel.png',\n  detectedMime: 'image/png',\n  byteLength: 177,\n  errorCode: undefined,\n  elapsedMs: 9\n}",
+    "[BrowserImage] save {\n  downloadId: '360ff379-7ab7-4271-808c-f919f1efad43',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/fake-image.jpg',\n  detectedMime: undefined,\n  byteLength: 0,\n  errorCode: 'not_image',\n  elapsedMs: 2\n}",
+    "[BrowserImage] save {\n  downloadId: 'b36e0b67-df9e-4f58-b516-579bb4dca1e0',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/spoofed-mime.jpg',\n  detectedMime: undefined,\n  byteLength: 64,\n  errorCode: 'not_image',\n  elapsedMs: 52\n}",
+    "[BrowserImage] save {\n  downloadId: '2c8f0f9b-a654-409e-acb1-51e969e177c3',\n  sourceKind: 'message-card',\n  url: 'http://127.0.0.1:54895/forbidden.jpg',\n  detectedMime: undefined,\n  byteLength: 0,\n  errorCode: 'referer_or_auth_blocked',\n  elapsedMs: 2\n}"
+  ],
+  "cleanup": {
+    "deletedDownloads": [
+      "/Users/apple/Downloads/cclink-smoke-blue-panel-1.png",
+      "/Users/apple/Downloads/cclink-smoke-blue-panel.png",
+      "/Users/apple/Downloads/cclink-smoke-direct-tab.png",
+      "/Users/apple/Downloads/cclink-smoke-manual-download.txt",
+      "/Users/apple/Downloads/cclink-smoke-webp-banner.webp",
+      "/Users/apple/Downloads/result.png",
+      "/Users/apple/Downloads/银翼杀手雨中独白.jpg"
+    ],
+    "remainingTestDownloads": [],
+    "tempDirsRemoved": true,
+    "leftoverStagingDirs": "unreadable-via-shell-readdir-EPERM"
+  },
+  "serverOrigin": "http://127.0.0.1:54895",
+  "realAgentAttempt": {
+    "attempted": true,
+    "succeeded": true,
+    "renderedCard": true
+  },
+  "finishedAt": "2026-12-08T13:42:25.403Z",
+  "ok": false
+}

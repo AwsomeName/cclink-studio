@@ -168,6 +168,16 @@ export const browserApi: BrowserApiContract = {
     ipcRenderer.on(browserIpcEvents.actionLogChanged, handler)
     return () => ipcRenderer.removeListener(browserIpcEvents.actionLogChanged, handler)
   },
+  copyOpenImage: (request) => invokeIpcContract(browserIpc.copyOpenImage, request),
+  onImageCopied: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, kind: unknown) => {
+      if (kind === 'image' || kind === 'path' || kind === 'url') callback(kind)
+    }
+    ipcRenderer.on(browserIpcEvents.imageCopied, handler)
+    return () => ipcRenderer.removeListener(browserIpcEvents.imageCopied, handler)
+  },
+  saveImage: (request) => invokeIpcContract(browserDownloadIpc.saveImage, request),
+  readImageForClipboard: (id) => invokeIpcContract(browserDownloadIpc.readImageForClipboard, id),
   listDownloads: () => invokeIpcContract(browserDownloadIpc.list),
   getDownload: (downloadId) => invokeIpcContract(browserDownloadIpc.get, downloadId),
   keepDownloadToWorkspace: (downloadId) =>

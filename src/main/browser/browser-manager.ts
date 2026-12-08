@@ -1,5 +1,8 @@
 import { networkProxyController } from '../network/network-proxy'
 import {
+  app,
+  clipboard,
+  dialog,
   BaseWindow,
   BrowserWindow,
   WebContentsView,
@@ -11,6 +14,13 @@ import {
   type WebContents,
   type WindowOpenHandlerResponse,
 } from 'electron'
+import { saveBrowserImage } from './save-browser-image'
+import { copyDocumentImage, isImageDocument, IMAGE_DOCUMENT_WORLD } from './browser-image-shortcuts'
+import { saveImageRequestSchema } from '../../shared/ipc/browser-schema'
+import type { SaveImageRequest, ImageSaveResult } from '../../shared/ipc/browser'
+import { BrowserSessionDownloads } from './browser-session-downloads'
+import type { BrowserDownloadStore } from './browser-download-store'
+import type { BrowserTaskRuntime } from './browser-task-runtime'
 import { randomUUID } from 'node:crypto'
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
 import type { BrowserInstanceStore } from '../persistence/browser-instance-store'
@@ -202,6 +212,7 @@ function stableFitWidthMeasurement(
  * 每个窗口同一时刻只有一个视图 attach（由该 host 的 activeViewId 标记），其余保持 warm。
  */
 interface ViewEntry {
+  releaseDownloads?: () => void
   view: WebContentsView
   /** 当前 native host；移动时只改 owner，不重建 View/WebContents。 */
   ownerWindowId: string
@@ -285,7 +296,7 @@ interface BrowserViewHost {
   nativeProtectedTop: number
 }
 
-const MAIN_BROWSER_HOST_ID = 'main'
+export const MAIN_BROWSER_HOST_ID = 'main'
 
 function browserInputToKeyChord(input: Input): KeyChord | null {
   if (!input.code) return null
@@ -355,6 +366,13 @@ export class BrowserManager {
       errorMessage?: string
     }
   >()
+  private sessionDownloads?: BrowserSessionDownloads
+  private downloadStore?: BrowserDownloadStore
+  attachDownloads(store: BrowserDownloadStore, tasks: BrowserTaskRuntime): void {
+    this.downloadStore = store
+    this.sessionDownloads = new BrowserSessionDownloads(store, tasks)
+  }
+
   private readonly sessionDiagnostics = new BrowserSessionDiagnostics()
   private browserAuthRequestHandler: ((request: BrowserAuthRequest) => void) | null = null
   private readonly browserAuthRequests = new Map<string, BrowserAuthRequest>()
@@ -954,6 +972,23 @@ export class BrowserManager {
   /** 普通工作台 View 与网页 popup 共用同一套安全、导航和自动化监听。 */
   private installViewListeners(tabId: string, entry: ViewEntry): void {
     const wc = entry.view.webContents
+    if (this.sessionDownloads) {
+      const tabSession = wc.session
+      this.sessionDownloads.bind(wc, { tabId, workspaceKey: entry.workspaceKey })
+      entry.releaseDownloads = () => this.sessionDownloads?.release(wc, tabSession)
+    }
+    let imageDocumentUrl: string | undefined
+    let imageNavigation = 0
+    wc.on('dom-ready', () => {
+      const url = wc.getURL()
+      const generation = imageNavigation
+      void isImageDocument(wc)
+        .then((image) => {
+          if (image && generation === imageNavigation && !wc.isDestroyed() && wc.getURL() === url)
+            imageDocumentUrl = url
+        })
+        .catch(() => undefined)
+    })
     const sendShortcutHelpInput = (phase: 'start' | 'cancel' | 'release'): void => {
       const host = this.hostForEntry(entry)
       if (
@@ -1025,6 +1060,35 @@ export class BrowserManager {
         ownerHost?.activeViewId !== tabId ||
         ownerHost.workspaceKey !== entry.workspaceKey
       ) {
+        return
+      }
+      if (
+        imageDocumentUrl &&
+        imageDocumentUrl === wc.getURL() &&
+        input.code === 'KeyC' &&
+        (input.meta || input.control) &&
+        !input.shift
+      ) {
+        const generation = imageNavigation
+        event.preventDefault()
+        const valid = () =>
+          generation === imageNavigation &&
+          this.views.get(tabId) === entry &&
+          this.hostForEntry(entry)?.activeViewId === tabId &&
+          wc.isFocused()
+        void copyDocumentImage(
+          wc,
+          valid,
+          input.alt
+            ? () =>
+                this.downloadStore?.findSavedImage(wc.getURL(), entry.workspaceKey)?.savedPath ??
+                wc.getURL()
+            : undefined,
+        )
+          .then((kind) => {
+            if (kind) this.win()?.webContents.send(browserIpcEvents.imageCopied, kind)
+          })
+          .catch(() => undefined)
         return
       }
       const chord = browserInputToKeyChord(input)
@@ -1152,6 +1216,8 @@ export class BrowserManager {
     wc.setWindowOpenHandler((details) => this.handleWindowOpen(tabId, entry, details))
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      imageDocumentUrl = undefined
+      imageNavigation++
       entry.httpAuthNavigationOrigin = resolveBrowserHttpAuthOrigin(url)
       entry.httpAuthRequestId = undefined
       this.beginFitNavigation(tabId, entry)
@@ -1376,6 +1442,93 @@ export class BrowserManager {
     return view.webContents
   }
 
+  private imageDocumentViews(url: string, workspaceKey: string | null): ViewEntry[] {
+    return [...this.views.values()].filter(
+      (entry) =>
+        entry.workspaceKey === workspaceKey &&
+        !entry.view.webContents.isDestroyed() &&
+        entry.view.webContents.getURL() === url,
+    )
+  }
+
+  async copyOpenImage(url: string, workspaceKey: string | null): Promise<boolean> {
+    const matches = this.imageDocumentViews(url, workspaceKey)
+    if (matches.length !== 1 || this.getHostWorkspaceKey(MAIN_BROWSER_HOST_ID) !== workspaceKey)
+      return false
+    const wc = matches[0].view.webContents
+    const valid = () =>
+      !wc.isDestroyed() &&
+      wc.getURL() === url &&
+      this.getHostWorkspaceKey(MAIN_BROWSER_HOST_ID) === workspaceKey
+    return (await copyDocumentImage(wc, valid, undefined, false)) === 'image'
+  }
+
+  async saveImage(request: SaveImageRequest, nativeSource?: WebContents): Promise<ImageSaveResult> {
+    const invalid = (errorMessage: string): ImageSaveResult => ({
+      success: false,
+      errorCode: 'invalid_source',
+      errorMessage,
+    })
+    if (!this.downloadStore || !saveImageRequestSchema.safeParse(request).success)
+      return invalid('图片地址或下载服务不可用')
+    if (!nativeSource && this.getHostWorkspaceKey(MAIN_BROWSER_HOST_ID) !== request.workspaceKey)
+      return invalid('工作空间已切换')
+    // Without explicit provenance only use a single exact document match in this workspace.
+    const matches = this.imageDocumentViews(request.sourceUrl, request.workspaceKey)
+    const source = request.sourceTabId
+      ? this.views.get(request.sourceTabId)
+      : matches.length === 1
+        ? matches[0]
+        : undefined
+    if (
+      request.sourceTabId &&
+      (!source ||
+        source.workspaceKey !== request.workspaceKey ||
+        (!nativeSource && source.view.webContents.getURL() !== request.sourceUrl))
+    )
+      return invalid('来源标签页已变化')
+    const wc = nativeSource ?? source?.view.webContents
+    const ses = wc?.session ?? session.defaultSession
+    let page = wc?.getURL()
+    if (wc && page === request.sourceUrl) {
+      // A direct image tab may have been opened from a gallery with hotlink protection.
+      const referringPage: unknown = await wc
+        .executeJavaScriptInIsolatedWorld(IMAGE_DOCUMENT_WORLD, [{ code: 'document.referrer' }])
+        .catch(() => undefined)
+      if (typeof referringPage === 'string' && /^https?:\/\//i.test(referringPage))
+        page = referringPage
+    }
+    const referrer = page && /^https?:\/\//i.test(page) ? new URL(page) : undefined
+    return saveBrowserImage(this.downloadStore, request, {
+      downloads: app.getPath('downloads'),
+      fetch: (signal) => {
+        const headers = new Headers()
+        const url = new URL(request.sourceUrl)
+        if (wc && !wc.isDestroyed()) headers.set('User-Agent', wc.getUserAgent())
+        if (referrer && !(referrer.protocol === 'https:' && url.protocol === 'http:'))
+          headers.set(
+            'Referer',
+            referrer.origin === url.origin ? referrer.href.split('#')[0] : referrer.origin + '/',
+          )
+        // Chromium enforces unsafe-redirect checks (including HTTP to file/data).
+        return ses.fetch(url.href, {
+          signal,
+          headers,
+          redirect: 'follow',
+          credentials: 'include',
+          bypassCustomProtocolHandlers: true,
+        })
+      },
+      choosePath: async (defaultPath) => {
+        const result = await dialog.showSaveDialog({
+          defaultPath,
+          properties: ['createDirectory', 'showOverwriteConfirmation'],
+        })
+        return result.canceled ? undefined : result.filePath
+      },
+    })
+  }
+
   private openContextMenu(tabId: string, entry: ViewEntry, params: ContextMenuParams): void {
     const host = this.hostForEntry(entry)
     const win = host?.rendererWindow
@@ -1403,12 +1556,42 @@ export class BrowserManager {
       return Boolean(
         current === entry &&
         current.contextMenuToken === token &&
+        (current.view.webContents.getURL() || current.url || 'about:blank') === context.pageUrl &&
         host.workspaceKey === entry.workspaceKey &&
         host.activeViewId === tabId &&
         current.profileId === context.profileId,
       )
     }
+    const srcUrl = context.srcUrl
+    const saved = srcUrl && this.downloadStore?.findSavedImage(srcUrl, entry.workspaceKey)
     showBrowserContextMenu(win, {
+      saveImage:
+        this.downloadStore && srcUrl
+          ? (destination) => {
+              void this.saveImage(
+                {
+                  sourceUrl: srcUrl,
+                  sourceTabId: tabId,
+                  workspaceKey: entry.workspaceKey,
+                  destination,
+                },
+                entry.view.webContents,
+              )
+            }
+          : undefined,
+      savedImage: saved
+        ? {
+            reveal: () => {
+              const record = this.downloadStore?.getDownload(saved.id)
+              if (record?.savedPath && !record.fileMissing)
+                this.downloadStore?.revealDownload(record.id)
+            },
+            copyPath: () => {
+              const record = this.downloadStore?.getDownload(saved.id)
+              if (record?.savedPath && !record.fileMissing) clipboard.writeText(record.savedPath)
+            },
+          }
+        : undefined,
       context,
       webContents: entry.view.webContents,
       validate,
@@ -1644,6 +1827,7 @@ export class BrowserManager {
         // 窗口可能已销毁，忽略
       }
     }
+    entry.releaseDownloads?.()
     this.views.delete(tabId)
     this.browserAuthRequests.delete(tabId)
     this.lastHttpAuthByTab.delete(tabId)
@@ -1834,7 +2018,7 @@ export class BrowserManager {
     return this.hosts.get(windowId)?.activeViewId ?? null
   }
 
-  getHostWorkspaceKey(windowId: string): string | null | undefined {
+  getHostWorkspaceKey(windowId = MAIN_BROWSER_HOST_ID): string | null | undefined {
     return this.hosts.get(windowId)?.workspaceKey
   }
 

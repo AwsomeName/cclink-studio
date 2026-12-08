@@ -1,3 +1,7 @@
+import { EventEmitter } from 'node:events'
+import type { Page } from 'playwright-core'
+import { PlaywrightBridge } from '../playwright/playwright-bridge'
+import { executePlaywrightAction } from '../playwright/playwright-actions'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -470,3 +474,48 @@ async function readPersistedDownloads(): Promise<unknown[]> {
   }
   throw lastError
 }
+
+it('serves Agent wait/info/save from one native download, even when save starts before completion', async () => {
+  const { store } = createStore()
+  await store.load()
+  const bridge = new PlaywrightBridge(store)
+  const page = new EventEmitter() as unknown as Page
+  bridge.registerPage(page, 'agent-tab')
+  const call = (type: string, params = {}) =>
+    executePlaywrightAction(page, { type, ...params }, bridge)
+  const waiting = call('waitForDownload', { timeout: 1000 })
+  const options = {
+    id: 'native',
+    trigger: 'agent' as const,
+    tabId: 'agent-tab',
+    workspaceKey: workspaceDir,
+    sourceUrl: 'https://example.test/file',
+    suggestedFilename: 'file.txt',
+  }
+  const { targetPath } = store.startDownloadNow(options)
+  const expected = { suggestedFilename: 'file.txt', url: options.sourceUrl }
+  expect(await waiting).toEqual({ downloadId: 'native', ...expected })
+  expect(await call('downloadInfo', { downloadId: 'native' })).toEqual(expected)
+  const other = new EventEmitter() as unknown as Page
+  bridge.registerPage(other, 'other-tab')
+  await expect(
+    executePlaywrightAction(other, { type: 'downloadInfo', downloadId: 'native' }, bridge),
+  ).rejects.toThrow('下载不存在')
+  const path = join(workspaceDir, 'saved.txt')
+  const saving = call('saveDownload', { downloadId: 'native', path })
+  await writeFile(targetPath, 'native bytes')
+  store.completeDownload('native', targetPath)
+  expect(await saving).toEqual({ saved: path, filename: 'file.txt' })
+  expect(await readFile(path, 'utf8')).toBe('native bytes')
+  expect(store.listDownloads()).toHaveLength(1)
+  expect(store.getDownload('native')).toMatchObject({
+    retention: 'kept',
+    savedPath: path,
+    fileMissing: false,
+  })
+  store.startDownloadNow({ ...options, id: 'cancel' })
+  const cancelled = call('saveDownload', { downloadId: 'cancel', path })
+  store.failDownload('cancel', new Error('下载已取消'), 'cancelled')
+  await expect(cancelled).rejects.toThrow('下载已取消')
+  await expect(call('waitForDownload', { timeout: 5 })).rejects.toThrow('超时')
+})

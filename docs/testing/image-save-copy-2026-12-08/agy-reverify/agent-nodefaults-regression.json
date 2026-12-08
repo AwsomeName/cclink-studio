@@ -1,0 +1,216 @@
+{
+  "startedAt": "2026-12-08T13:54:42.482Z",
+  "pageUrl": "http://127.0.0.1:55450/agent-browser-regression.html",
+  "saveTarget": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt",
+  "workspace": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno",
+  "runDir": "/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-nodefaults-reg-LzJqkl",
+  "confirmationsApproved": 0,
+  "agentComplete": true,
+  "agentErrors": [],
+  "agentReply": "我会在当前标签页按顺序操作，先读取提交结果并截图，再触发下载、核对文件名并保存。已完成提交、截图和下载保存。\n\n- `#result` 文本为 `ACCEPTED:NODEFAULTS_OK_2026|focusEvents=1|inputEvents=1|hasFocus=true`\n- `browser_download_info` 返回的文件名为 `cclink-agent-regression.txt`\n- 保存路径为 [/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt](/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt)",
+  "toolCalls": [
+    {
+      "action": "start",
+      "name": "browser_navigate",
+      "status": "inProgress",
+      "input": {
+        "url": "http://127.0.0.1:55450/agent-browser-regression.html"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_navigate",
+      "status": "completed",
+      "input": {
+        "url": "http://127.0.0.1:55450/agent-browser-regression.html"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"tabId\\\": \\\"tab-2-1796738095246\\\",\\n  \\\"url\\\": \\\"http://127.0.0.1:55450/agent-browser-regression.html\\\",\\n  \\\"title\\\": \\\"Agent Browser noDefaults Regression\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_fill",
+      "status": "inProgress",
+      "input": {
+        "selector": "#note-input",
+        "value": "NODEFAULTS_OK_2026"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_fill",
+      "status": "completed",
+      "input": {
+        "selector": "#note-input",
+        "value": "NODEFAULTS_OK_2026"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"filled\\\": \\\"#note-input\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_click",
+      "status": "inProgress",
+      "input": {
+        "selector": "#submit-btn"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_click",
+      "status": "completed",
+      "input": {
+        "selector": "#submit-btn"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"clicked\\\": \\\"#submit-btn\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_extract",
+      "status": "inProgress",
+      "input": {
+        "selector": "#result"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_extract",
+      "status": "completed",
+      "input": {
+        "selector": "#result"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"text\\\": \\\"ACCEPTED:NODEFAULTS_OK_2026|focusEvents=1|inputEvents=1|hasFocus=true\\\",\\n  \\\"textLength\\\": 69,\\n  \\\"truncated\\\": false\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_screenshot",
+      "status": "inProgress",
+      "input": {},
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_screenshot",
+      "status": "completed",
+      "input": {},
+      "outputPreview": "{\"content\":[{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAABtAAAAYsCAIAAAAQ8144AAABLGlDQ1BfAAB4nJWQPUsDQRCGH0NA1DSiooXFlWnUJGI+UAsTNWiZKES7y+UIYhKPy4n2af0R1naCjQipbawEKxEbe0Gwje/dFReQFJlhdp59d9jdGYgtIYunoN3x3Eq5aNROTo3JTybkgZlW12G0qer3Lax9XWF8m2rYXUv5W+G5elxXNsTzzZCvfa6HfOPzled44luf3aNKSfwgTjaHuD7EluP69e/irXbr0or+TcLuHFeVa4plylzIm7SwWaPKOWeYohR7FM"
+    },
+    {
+      "action": "start",
+      "name": "browser_click",
+      "status": "inProgress",
+      "input": {
+        "selector": "#delayed-dl-btn"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_click",
+      "status": "completed",
+      "input": {
+        "selector": "#delayed-dl-btn"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"clicked\\\": \\\"#delayed-dl-btn\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_wait_for_download",
+      "status": "inProgress",
+      "input": {
+        "timeout": 30000
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_wait_for_download",
+      "status": "completed",
+      "input": {
+        "timeout": 30000
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"downloadId\\\": \\\"99e96501-9641-4f76-a44b-69932bf24159\\\",\\n  \\\"suggestedFilename\\\": \\\"cclink-agent-regression.txt\\\",\\n  \\\"url\\\": \\\"http://127.0.0.1:55450/agent-download.txt\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_download_info",
+      "status": "inProgress",
+      "input": {
+        "downloadId": "99e96501-9641-4f76-a44b-69932bf24159"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_download_info",
+      "status": "completed",
+      "input": {
+        "downloadId": "99e96501-9641-4f76-a44b-69932bf24159"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"suggestedFilename\\\": \\\"cclink-agent-regression.txt\\\",\\n  \\\"url\\\": \\\"http://127.0.0.1:55450/agent-download.txt\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    },
+    {
+      "action": "start",
+      "name": "browser_save_download",
+      "status": "inProgress",
+      "input": {
+        "downloadId": "99e96501-9641-4f76-a44b-69932bf24159",
+        "path": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt"
+      },
+      "outputPreview": null
+    },
+    {
+      "action": "update",
+      "name": "browser_save_download",
+      "status": "completed",
+      "input": {
+        "downloadId": "99e96501-9641-4f76-a44b-69932bf24159",
+        "path": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt"
+      },
+      "outputPreview": "{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"saved\\\": \\\"/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt\\\",\\n  \\\"filename\\\": \\\"cclink-agent-regression.txt\\\"\\n}\"}],\"structuredContent\":null,\"_meta\":null}"
+    }
+  ],
+  "webResultText": "ACCEPTED:NODEFAULTS_OK_2026|focusEvents=1|inputEvents=1|hasFocus=true",
+  "webDiag": {
+    "initialHasFocus": true,
+    "focusEvents": 1,
+    "hasFocusOnFocus": [
+      true
+    ],
+    "inputEvents": 1,
+    "keydownEvents": 0,
+    "matchesFocusPseudoOnFocus": [
+      true
+    ],
+    "submitCount": 1,
+    "dlClicks": 1,
+    "finalHasFocus": true,
+    "inputValue": "NODEFAULTS_OK_2026"
+  },
+  "savedExists": true,
+  "savedContentMatches": true,
+  "savedContent": "CCLink Agent download regression OK 2026-12-08\n",
+  "downloads": [
+    {
+      "id": "99e96501-9641-4f76-a44b-69932bf24159",
+      "trigger": "agent",
+      "retention": "kept",
+      "taskRunId": "238e32a4-2f46-414e-96d9-40cbf70dbdc6",
+      "tabId": "tab-2-1796738095246",
+      "workspaceKey": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno",
+      "sourceUrl": "http://127.0.0.1:55450/agent-download.txt",
+      "suggestedFilename": "cclink-agent-regression.txt",
+      "savedPath": "/Users/apple/.cclink-studio-nodefaults-reg-UweUno/saved-by-agent.txt",
+      "status": "completed",
+      "createdAt": 1796738125008,
+      "receivedBytes": 47,
+      "totalBytes": 47,
+      "completedAt": 1796738125010,
+      "fileMissing": false,
+      "cancellable": false
+    }
+  ],
+  "unexpectedInUserDownloads": false
+}

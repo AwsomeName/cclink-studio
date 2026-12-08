@@ -653,33 +653,26 @@ export async function executePlaywrightAction(
     // ── 文件下载 ──────────────────────────────
 
     case 'waitForDownload': {
-      const activePage = bridge!.getActivePage()!
-      const download = await activePage.waitForEvent('download', {
-        timeout: action.timeout ?? 30000,
-      })
-      const downloadId = bridge!.storeDownload('', download)
+      const record = await bridge!.waitForDownload(page!, action.timeout ?? 30000)
       return {
-        downloadId,
-        suggestedFilename: download.suggestedFilename(),
-        url: download.url(),
+        downloadId: record.id,
+        suggestedFilename: record.suggestedFilename,
+        url: record.sourceUrl,
       }
     }
 
     case 'downloadInfo': {
-      const download = bridge!.getDownload(action.downloadId as string)
-      if (!download) throw new Error(`下载不存在: ${action.downloadId}`)
-      return {
-        suggestedFilename: download.suggestedFilename(),
-        url: download.url(),
-      }
+      const record = bridge!.getDownload(page!, action.downloadId as string)
+      return { suggestedFilename: record.suggestedFilename, url: record.sourceUrl }
     }
 
     case 'saveDownload': {
-      const download = bridge!.getDownload(action.downloadId as string)
-      if (!download) throw new Error(`下载不存在: ${action.downloadId}`)
-      await download.saveAs(action.path as string)
-      bridge!.markDownloadSavedAs(action.downloadId as string, action.path as string)
-      return { saved: action.path, filename: download.suggestedFilename() }
+      const record = await bridge!.saveDownload(
+        page!,
+        action.downloadId as string,
+        action.path as string,
+      )
+      return { saved: record.savedPath, filename: record.suggestedFilename }
     }
 
     // ── iframe / Frame ──────────────────────────────

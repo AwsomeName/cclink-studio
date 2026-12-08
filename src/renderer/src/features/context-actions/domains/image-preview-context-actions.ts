@@ -11,38 +11,44 @@ function imagePreviewTarget(context?: CommandContext): ImagePreviewTarget | null
 }
 
 export function createImagePreviewContextCommands(): Command[] {
-  return [
-    {
-      id: 'imagePreview.copyImage',
-      label: '复制图片',
-      shortcut: 'Cmd/Ctrl+C',
-      contextOnly: true,
-      category: '图片',
-      visible: (context) => Boolean(imagePreviewTarget(context)),
-      enabled: (context) => {
-        const target = imagePreviewTarget(context)
-        return target && getImagePreviewContextSurface(target.tabId)
-          ? true
-          : { enabled: false, reason: '图片预览尚未就绪' }
-      },
-      action: async (context) => {
-        const target = imagePreviewTarget(context)
-        const surface = target ? getImagePreviewContextSurface(target.tabId) : undefined
-        if (!surface) throw new Error('图片预览尚未就绪')
-        await surface.copyImage()
-        useToastStore.getState().show('图片已复制', 'success')
-      },
+  return previewActions.map(({ id, label, shortcut }) => ({
+    id: 'imagePreview.' + id,
+    label,
+    shortcut,
+    contextOnly: true,
+    category: '图片',
+    visible: (context) => Boolean(imagePreviewTarget(context)),
+    enabled: (context) => {
+      const target = imagePreviewTarget(context)
+      return target && getImagePreviewContextSurface(target.tabId)
+        ? true
+        : { enabled: false, reason: '图片预览尚未就绪' }
     },
-  ]
+    action: async (context) => {
+      const target = imagePreviewTarget(context)
+      const surface = target && getImagePreviewContextSurface(target.tabId)
+      if (!surface) throw new Error('图片预览尚未就绪')
+      await surface[id]()
+      if (id !== 'reveal')
+        useToastStore
+          .getState()
+          .show(id === 'copyImage' ? '图片已复制' : '已复制文件路径', 'success')
+    },
+  }))
 }
 
-export const imagePreviewMenuContributions: MenuContribution[] = [
-  {
-    id: 'image-preview.copy',
+const previewActions = [
+  { id: 'copyImage', label: '复制图片', shortcut: 'Cmd/Ctrl+C' },
+  { id: 'copyPath', label: '复制路径', shortcut: '⌥⌘C' },
+  { id: 'reveal', label: '在 Finder 中显示', shortcut: undefined },
+] as const
+
+export const imagePreviewMenuContributions: MenuContribution[] = previewActions.map(
+  ({ id }, order) => ({
+    id: 'image-preview.' + id,
     targetKinds: ['image-preview'],
     group: '40-copy',
-    order: 10,
-    commandId: 'imagePreview.copyImage',
-    icon: '⧉',
-  },
-]
+    order,
+    commandId: 'imagePreview.' + id,
+  }),
+)

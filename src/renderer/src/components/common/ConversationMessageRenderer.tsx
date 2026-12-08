@@ -194,6 +194,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         {units.map((unit, index) => (
           <ContentRenderUnitRenderer
             key={index}
+            workspaceKey={workspaceKey}
             unit={unit}
             isStreaming={message.isStreaming === true}
             renderMarkdown={message.role === 'assistant'}
@@ -299,6 +300,7 @@ function ContentRenderUnitRenderer({
   unit,
   isStreaming,
   renderMarkdown,
+  workspaceKey,
   onOpenFilePath,
   commandContext,
   partLinkEnv,
@@ -306,6 +308,7 @@ function ContentRenderUnitRenderer({
 }: {
   unit: ContentRenderUnit
   isStreaming: boolean
+  workspaceKey?: string | null
   renderMarkdown: boolean
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
@@ -321,6 +324,7 @@ function ContentRenderUnitRenderer({
 
   return (
     <ContentBlockRenderer
+      workspaceKey={workspaceKey}
       block={unit.block}
       renderMarkdown={renderMarkdown}
       onOpenFilePath={onOpenFilePath}
@@ -334,12 +338,14 @@ function ContentRenderUnitRenderer({
 export function ContentBlockRenderer({
   block,
   renderMarkdown = false,
+  workspaceKey,
   onOpenFilePath,
   commandContext,
   partLinkEnv,
   partLinkBudget,
 }: {
   block: ContentBlock
+  workspaceKey?: string | null
   renderMarkdown?: boolean
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
@@ -352,6 +358,7 @@ export function ContentBlockRenderer({
         return (
           <ConversationMarkdown
             source={block.text}
+            workspaceKey={workspaceKey}
             onOpenFilePath={onOpenFilePath}
             commandContext={commandContext}
             partLinkEnv={partLinkEnv}

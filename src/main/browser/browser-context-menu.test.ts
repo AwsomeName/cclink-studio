@@ -165,3 +165,46 @@ describe('browser context menu', () => {
     expect(requestOpenTab).not.toHaveBeenCalled()
   })
 })
+
+it('offers checked image actions and omits open-image on the direct image document', () => {
+  const url = 'https://example.com/image'
+  const context = normalizeBrowserContext(
+    { tabId: 't', workspaceKey: null, profileId: null },
+    url,
+    { mediaType: 'image', srcURL: url, x: 16, y: 32, hasImageContents: true },
+  )!
+  const wc = { ...webContents(), copyImageAt: vi.fn() }
+  const saveImage = vi.fn()
+  const savedImage = { reveal: vi.fn(), copyPath: vi.fn() }
+  const options = {
+    context,
+    webContents: wc as never,
+    validate: () => true,
+    requestOpenTab: vi.fn(),
+    requestAgentMount: vi.fn(),
+    saveImage,
+    savedImage,
+  }
+  const menu = buildBrowserContextMenuTemplate(options)
+  expect(menu.map((i) => i.id)).not.toContain('open-image')
+  for (const id of [
+    'save-image',
+    'save-image-as',
+    'copy-image',
+    'reveal-saved-image',
+    'copy-saved-image-path',
+  ])
+    menu.find((i) => i.id === id)!.click!({} as never, {} as never, {} as never)
+  expect(saveImage.mock.calls).toEqual([['downloads'], ['save-as']])
+  expect(wc.copyImageAt).toHaveBeenCalledWith(16, 32)
+  expect(savedImage.reveal).toHaveBeenCalledOnce()
+  expect(savedImage.copyPath).toHaveBeenCalledOnce()
+  const embedded = buildBrowserContextMenuTemplate({
+    ...options,
+    savedImage: undefined,
+    context: { ...context, pageUrl: 'https://example.com/', hasImageContents: false },
+  })
+  expect(embedded.find((i) => i.id === 'copy-image')?.enabled).toBe(false)
+  expect(embedded.map((i) => i.id)).toContain('open-image')
+  expect(embedded.map((i) => i.id)).not.toContain('copy-saved-image-path')
+})

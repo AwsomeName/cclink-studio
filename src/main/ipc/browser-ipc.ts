@@ -1,3 +1,4 @@
+import { readImageForClipboard } from '../browser/browser-image-file'
 import { dialog, type IpcMainInvokeEvent } from 'electron'
 import type { BrowserManager } from '../browser/browser-manager'
 import type { BrowserInstanceStore } from '../persistence/browser-instance-store'
@@ -282,6 +283,20 @@ export function registerBrowserIpc(
     return taskRuntime.listActionLogs(taskRunId)
   })
 
+  handle(browserIpcContracts.copyOpenImage, (_event, { sourceUrl, workspaceKey }) =>
+    browserManager.copyOpenImage(sourceUrl, workspaceKey),
+  )
+  handle(browserDownloadIpcContracts.saveImage, (_event, request) =>
+    browserManager.saveImage(request),
+  )
+  handle(browserDownloadIpcContracts.readImageForClipboard, async (_event, id) => {
+    if (!downloadStore) throw new Error('浏览器下载存储未初始化')
+    await downloadStore.load()
+    const record = downloadStore.getDownload(id)
+    if (!record || browserManager.getHostWorkspaceKey() !== record.workspaceKey)
+      throw new Error('下载记录不属于当前工作空间')
+    return readImageForClipboard(record)
+  })
   handle(browserDownloadIpcContracts.list, async () => {
     if (!downloadStore) return []
     await downloadStore.load()

@@ -1,12 +1,16 @@
+import { EventEmitter, once } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { app, shell } from 'electron'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
 import { constants, existsSync, mkdirSync } from 'node:fs'
 import { copyFile, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import {
   browserIpcEvents,
   type BrowserDownloadChangedPayload,
   type BrowserDownloadRecord,
+  type SaveImageRequest,
+  type ImageSaveErrorCode,
 } from '../../shared/ipc/browser'
 
 import {
@@ -35,6 +39,7 @@ export class BrowserDownloadStore {
   private loaded = false
   private readonly handling = new Set<string>()
   private pendingSave: Promise<void> = Promise.resolve()
+  private readonly nativeEvents = new EventEmitter()
   /** 仍在进行的 Electron DownloadItem 的取消句柄；不持久化，进程重启后自然失效。 */
   private readonly cancelHandles = new Map<string, () => void>()
   private readonly progressEmitAt = new Map<string, number>()
@@ -46,6 +51,51 @@ export class BrowserDownloadStore {
     ) => string | null | undefined | Promise<string | null | undefined>,
     private readonly sendToTabOwner?: (tabId: string, channel: string, payload: unknown) => boolean,
   ) {}
+
+  beginImage(id: string, request: SaveImageRequest): void {
+    const record: BrowserDownloadRecord = {
+      id,
+      tabId: request.sourceTabId ?? 'message-image',
+      trigger: 'user',
+      retention: 'kept',
+      workspaceKey: request.workspaceKey,
+      sourceUrl: request.sourceUrl,
+      suggestedFilename: request.suggestedTitle || '图片',
+      imageDestination: request.destination,
+      status: 'downloading',
+      createdAt: Date.now(),
+    }
+    this.downloads.set(id, record)
+    this.emitDownloadChanged(record)
+    this.persistSoon()
+  }
+
+  reserveImagePath(id: string, path: string): boolean {
+    for (const other of this.downloads.values()) {
+      if (other.id !== id && other.status === 'downloading' && other.savedPath === path)
+        return false
+    }
+    this.requireDownload(id).savedPath = path
+    return true
+  }
+
+  findSavedImage(
+    sourceUrl: string,
+    workspaceKey: string | null,
+  ): BrowserDownloadRecord | undefined {
+    const records = Array.from(this.downloads.values()).reverse()
+    for (const record of records) {
+      if (
+        record.workspaceKey === workspaceKey &&
+        record.sourceUrl === sourceUrl &&
+        record.status === 'completed' &&
+        record.savedPath &&
+        !this.serializeRecord(record).fileMissing
+      )
+        return record
+    }
+    return undefined
+  }
 
   load(): Promise<void> {
     return (this.loading ??= this.restoreDownloads())
@@ -137,7 +187,19 @@ export class BrowserDownloadStore {
     this.downloads.set(record.id, record)
     this.emitDownloadChanged(record)
     this.persistSoon()
+    this.nativeEvents.emit(`start:${record.tabId}`, { ...record })
     return { record: { ...record }, targetPath }
+  }
+
+  async waitForNativeDownload(tabId: string, signal: AbortSignal): Promise<BrowserDownloadRecord> {
+    const [record] = await once(this.nativeEvents, `start:${tabId}`, { signal })
+    return record
+  }
+
+  async waitForDownloadCompletion(id: string): Promise<void> {
+    const record = this.requireDownload(id)
+    if (record.status === 'downloading') await once(this.nativeEvents, `done:${id}`)
+    if (record.status !== 'completed') throw new Error(record.errorMessage || '下载没有完成')
   }
 
   /** 由真实下载源（Electron DownloadItem）登记取消能力；下载结束时调用返回的释放函数。 */
@@ -178,6 +240,7 @@ export class BrowserDownloadStore {
   completeDownload(id: string, path: string): BrowserDownloadRecord {
     const record = this.requireDownload(id)
     record.status = 'completed'
+    if (record.imageDestination) record.suggestedFilename = basename(path)
     record.completedAt = Date.now()
     if (record.trigger === 'agent') {
       record.tempPath = path
@@ -204,9 +267,14 @@ export class BrowserDownloadStore {
     id: string,
     error: unknown,
     status: 'failed' | 'cancelled' = 'failed',
+    imageErrorCode?: ImageSaveErrorCode,
   ): BrowserDownloadRecord {
     const record = this.requireDownload(id)
     record.status = status
+    if (imageErrorCode) {
+      record.imageErrorCode = imageErrorCode
+      delete record.savedPath
+    }
     record.errorMessage = error instanceof Error ? error.message : String(error)
     this.emitDownloadChanged(record)
     this.persistSoon()
@@ -388,6 +456,12 @@ export class BrowserDownloadStore {
     const path = this.resolveReadablePath(record)
     return {
       ...record,
+      ...(record.imageDestination && path && record.status === 'completed'
+        ? {
+            imageDirectoryLabel:
+              dirname(path) === join(homedir(), 'Downloads') ? '~/Downloads' : dirname(path),
+          }
+        : {}),
       fileMissing: Boolean(
         record.status === 'completed' &&
         record.retention !== 'discarded' &&
@@ -399,6 +473,7 @@ export class BrowserDownloadStore {
   }
 
   private emitDownloadChanged(record: BrowserDownloadRecord): void {
+    if (record.status !== 'downloading') this.nativeEvents.emit(`done:${record.id}`)
     if (this.mainWindow.isDestroyed()) return
     const payload: BrowserDownloadChangedPayload = { download: this.serializeRecord(record) }
     if (this.sendToTabOwner?.(record.tabId, browserIpcEvents.downloadChanged, payload)) return
@@ -432,7 +507,7 @@ export class BrowserDownloadStore {
   }
 }
 
-function sanitizeFilename(filename: string): string {
+export function sanitizeFilename(filename: string): string {
   const safe = basename(filename)
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     .trim()

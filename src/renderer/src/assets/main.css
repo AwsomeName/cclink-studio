@@ -5887,7 +5887,11 @@ body.is-resizing-panels .main-area > div {
   flex: 0 0 var(--tab-overflow-width);
 }
 .tab-strip.fade-right {
-  mask-image: linear-gradient(to right, black calc(100% - var(--tab-overflow-width) - 16px), transparent calc(100% - var(--tab-overflow-width)));
+  mask-image: linear-gradient(
+    to right,
+    black calc(100% - var(--tab-overflow-width) - 16px),
+    transparent calc(100% - var(--tab-overflow-width))
+  );
 }
 
 .tab-overflow-trigger {
@@ -9538,13 +9542,83 @@ body.is-resizing-panels .main-area > div {
   font-weight: 600;
 }
 
-.conversation-markdown-image-alt {
+.message-image-card {
   display: inline-flex;
-  padding: 2px 6px;
-  border: 1px dashed var(--border-color);
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  vertical-align: middle;
+  font-size: 12px;
+}
+.message-image-card:focus-visible,
+.message-image-card:focus-within {
+  outline: 1px solid var(--accent);
+}
+.message-image-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.message-image-thumb {
+  display: grid;
+  place-items: center;
+  flex: 0 0 56px;
+  height: 56px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 22px;
+}
+.message-image-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.message-image-status {
   border-radius: 4px;
+  padding: 0 4px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+}
+.message-image-status[data-state='saved'] {
+  color: var(--success-color, #438b59);
+}
+.message-image-status[data-state='missing'] {
+  color: var(--error-color, #be5959);
+}
+.message-image-location {
   color: var(--text-secondary);
   font-size: 11px;
+}
+.message-image-card img {
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}
+.message-image-buttons {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.message-image-buttons button {
+  padding: 2px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.message-image-buttons .message-image-save {
+  background: var(--accent);
+  color: white;
 }
 
 .content-thinking {
@@ -10861,6 +10935,39 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
    ellipsis while it is shown (10 seconds), and the status bar stays one line. */
 .status-bar-center:has(> .toast-with-action) {
   min-width: min(260px, 40cqi);
+}
+
+.status-bar-center:has(> .toast .toast-action + .toast-action) {
+  min-width: min(450px, 55cqi);
+}
+
+/* Let the error itself size the center column and grow the bar when it wraps. */
+.status-bar:has(.toast-error) {
+  height: auto;
+  flex-shrink: 0;
+}
+
+.status-bar-center:has(> .toast-error) {
+  min-width: 0;
+  max-width: 80cqi;
+}
+
+.status-bar-center:has(> .toast-error) > .status-bar-clock {
+  display: none;
+}
+
+.status-bar-center > .toast-error {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: fit-content;
+  animation: none;
+  min-height: var(--statusbar-height);
+}
+
+.toast-error .toast-message {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @container statusbar (max-width: 1100px) {

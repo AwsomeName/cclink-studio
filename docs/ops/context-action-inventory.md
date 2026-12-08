@@ -8,10 +8,10 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 当前维护门禁统计：
 
-- Renderer context-menu owner：21 个组件文件（含 1 个仅隔离右键冒泡的控件文件）。
+- Renderer context-menu owner：23 个组件文件（含 1 个仅隔离右键冒泡的控件文件）。
 - Browser 原生菜单 owner：1 个主进程文件。
 - ContextMenu Store owner：1 个。
-- 结构化 `ContextTarget`：22 种，全部有 contribution 覆盖。
+- 结构化 `ContextTarget`：25 种，全部有 contribution 覆盖。
 
 `pnpm verify:context-actions` 使用 TypeScript AST 校验 owner 文件；catalog 单元测试校验 command/contribution 唯一性、owner、分组、顺序和 target 覆盖。新增区域必须同时更新本库存和源码门禁。
 
@@ -38,12 +38,13 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | Source 编辑器   | `editor`                        | `SourceTextEditor.tsx`                                         | 输入、选区、链接和图片命令                 |
 | Markdown 编辑器 | `editor` / `markdown-selection` | `WorkbenchContent.tsx`                                         | 复用编辑器 surface，不创建独立菜单         |
 | Altium 图纸预览 | `altium-drawing` | `AltiumPreview.tsx` | 通过统一菜单复制元件信息，或将元件、图纸挂载到会话 |
-| 图片预览        | `image-preview`                 | `FilePreview.tsx`                                              | 复制位图；右键、快捷键和工具栏复用同一命令 |
+| Agent 消息图片 | `message-image` | `MessageImageCard.tsx` | 保存、另存为、打开、复制位图/地址/已保存路径、Finder 定位 |
+| 图片预览        | `image-preview`                 | `FilePreview.tsx`                                              | 复制位图、复制路径和 Finder 定位；右键、快捷键和工具栏复用同一命令 |
 | Terminal        | `terminal`                      | `WorkbenchContent.tsx`                                         | 复制、粘贴、查找、清屏、挂载和生命周期     |
 | Agent Thread    | `thread`                        | `local-session-sidebar.tsx` / `session-sidebar-primitives.tsx` / `ConversationQuickSwitcher.tsx` | 切换、在 Workbench 打开、重命名、停止、诊断和关闭             |
 | Agent Message   | `message`                       | `ConversationMessageRenderer.tsx`                              | 复制、Markdown、引用到 Composer            |
 | Agent 文本选区  | `conversation-selection`        | `use-conversation-selection-menu.ts`                           | 只复制选区                                 |
-| Browser 页面    | bounded native context          | `src/main/browser/browser-context-menu.ts`                     | Electron 原生菜单；不注入页面、不使用 CDP  |
+| Browser 页面    | bounded native context          | `src/main/browser/browser-context-menu.ts`                     | Electron 原生菜单；图片可保存、另存为、复制位图或地址，并可定位已保存文件、复制路径  |
 
 ## 领域模块
 

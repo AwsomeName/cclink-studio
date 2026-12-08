@@ -1,3 +1,4 @@
+import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
 import { useGitStore } from '../../stores/git-store'
 import {
   DiarySyncStatus,
@@ -57,6 +58,7 @@ import { RemoteDesktopStatusItem } from '../../features/remote-desktop/desktop-c
 import { QuotaStatusItem } from '../../features/runtime-quota/QuotaStatusItem'
 
 export function StatusBar(): React.ReactElement {
+  useImageDownloadNotifications()
   const activeTab = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   const currentUrl = useBrowserStore((s) =>
     activeTab?.type === 'browser' ? s.tabs[activeTab.id]?.url : undefined,

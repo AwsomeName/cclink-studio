@@ -3,6 +3,8 @@ import { bindIpcParser, ipcArgs } from './contract'
 import { browserDownloadIpc, browserIpc, browserTaskIpc } from './browser'
 import {
   browserCreateViewOptionsSchema,
+  saveImageRequestSchema,
+  imageDocumentRequestSchema,
   browserHistoryLimitSchema,
   browserFindRequestSchema,
   browserFindShortcutSyncSchema,
@@ -51,6 +53,10 @@ function bindOptionalIdentifier<Result>(definition: IpcInvokeDefinition<[string 
 }
 
 export const browserIpcContracts = {
+  copyOpenImage: bindBrowserParser(browserIpc.copyOpenImage, (args) => {
+    requireArgs(args, 1, browserIpc.copyOpenImage.channel)
+    return ipcArgs(imageDocumentRequestSchema.parse(args[0]))
+  }),
   createView: bindBrowserParser(browserIpc.createView, (args) => {
     if (args.length < 1 || args.length > 3) {
       throw new Error(`IPC ${browserIpc.createView.channel} 需要 1 至 3 个参数`)
@@ -143,6 +149,11 @@ export const browserTaskIpcContracts = {
 } as const
 
 export const browserDownloadIpcContracts = {
+  saveImage: bindBrowserParser(browserDownloadIpc.saveImage, (args) => {
+    requireArgs(args, 1, browserDownloadIpc.saveImage.channel)
+    return ipcArgs(saveImageRequestSchema.parse(args[0]))
+  }),
+  readImageForClipboard: bindIdentifier(browserDownloadIpc.readImageForClipboard),
   list: bindNoArgs(browserDownloadIpc.list),
   get: bindIdentifier(browserDownloadIpc.get),
   keepToWorkspace: bindIdentifier(browserDownloadIpc.keepToWorkspace),

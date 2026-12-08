@@ -17,6 +17,7 @@ import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
+import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PdfPreview } from './PdfPreview'
 import { AltiumPreview } from './AltiumPreview'
@@ -85,9 +86,20 @@ export function FilePreview({
   useEffect(() => {
     if (!imageResult) return
     return registerImagePreviewContextSurface(tabId, {
+      copyPath: async () => {
+        const stat = await window.cclinkStudio.fs.stat(imageResult.path)
+        await copyTextToClipboard(stat.path)
+      },
+      reveal: async () => {
+        if (!workspaceKey) throw new Error('当前图片没有本地工作空间')
+        await window.cclinkStudio.fs.revealPath({
+          workspacePath: workspaceKey,
+          targetPath: imageResult.path,
+        })
+      },
       copyImage: () => copyBase64ImageToClipboard(imageResult.content, imageResult.mimeType),
     })
-  }, [imageResult, tabId])
+  }, [imageResult, tabId, workspaceKey])
 
   const imageTarget = useCallback(
     () => ({
@@ -99,13 +111,19 @@ export function FilePreview({
     [filePath, tabId, workspaceKey],
   )
 
-  const copyImage = useCallback(async (): Promise<void> => {
-    const result = await executeCommand('imagePreview.copyImage', {
-      source: 'shortcut',
-      target: imageTarget(),
-    })
-    if (!result.ok) showToast(result.message ?? '图片复制失败', 'error')
-  }, [executeCommand, imageTarget, showToast])
+  const imageAction = useCallback(
+    async (
+      action: 'copyImage' | 'copyPath' | 'reveal',
+      source: 'toolbar' | 'shortcut' = 'toolbar',
+    ): Promise<void> => {
+      const result = await executeCommand('imagePreview.' + action, {
+        source,
+        target: imageTarget(),
+      })
+      if (!result.ok) showToast(result.message ?? '图片操作失败', 'error')
+    },
+    [executeCommand, imageTarget, showToast],
+  )
 
   if (state.status === 'loading') {
     return (
@@ -162,9 +180,15 @@ export function FilePreview({
             <div className="file-preview-path">{result.path}</div>
           </div>
           <div className="file-preview-toolbar-actions">
-            <button type="button" onClick={() => void copyImage()} title="复制图片">
+            <button type="button" onClick={() => void imageAction('copyImage')} title="复制图片">
               <IconClipboard size={13} />
               复制图片
+            </button>
+            <button type="button" onClick={() => void imageAction('copyPath')}>
+              复制路径
+            </button>
+            <button type="button" onClick={() => void imageAction('reveal')}>
+              在 Finder 中显示
             </button>
             <button type="button" onClick={openExternal}>
               系统打开
@@ -178,7 +202,7 @@ export function FilePreview({
           onPointerDown={(event) => event.currentTarget.focus({ preventScroll: true })}
           onCopy={(event) => {
             event.preventDefault()
-            void copyImage()
+            void imageAction('copyImage', 'shortcut')
           }}
           onContextMenu={(event) => {
             event.preventDefault()
@@ -191,6 +215,16 @@ export function FilePreview({
             })
           }}
           onKeyDown={(event) => {
+            if (
+              (event.metaKey || event.ctrlKey) &&
+              event.altKey &&
+              !event.shiftKey &&
+              event.code === 'KeyC'
+            ) {
+              event.preventDefault()
+              void imageAction('copyPath', 'shortcut')
+              return
+            }
             if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
             event.preventDefault()
             showContextMenu(buildKeyboardContextMenuInput(imageTarget(), event.currentTarget))

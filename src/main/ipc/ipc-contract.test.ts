@@ -594,7 +594,7 @@ describe('IPC invoke contracts', () => {
     expect(Object.keys(browserIpcContracts)).toEqual(Object.keys(browserIpc))
     expect(Object.keys(browserTaskIpcContracts)).toEqual(Object.keys(browserTaskIpc))
     expect(Object.keys(browserDownloadIpcContracts)).toEqual(Object.keys(browserDownloadIpc))
-    expect(Object.keys(browserIpcEvents)).toHaveLength(15)
+    expect(Object.keys(browserIpcEvents)).toHaveLength(16)
 
     expect(browserIpcContracts.createView.parseArgs(['tab-1'])).toEqual([
       'tab-1',
@@ -617,6 +617,22 @@ describe('IPC invoke contracts', () => {
     expect(() => browserIpcContracts.navigate.parseArgs(['tab-1', 'javascript:alert(1)'])).toThrow()
     expect(() => browserIpcContracts.setZoom.parseArgs(['tab-1', 4])).toThrow()
     expect(() => browserTaskIpcContracts.start.parseArgs(['tab-1', '   '])).toThrow()
+    const image = {
+      workspaceKey: null,
+      sourceUrl: 'https://example.test/image',
+      destination: 'downloads',
+    }
+    expect(browserDownloadIpcContracts.saveImage.parseArgs([image])).toEqual([image])
+    for (const invalid of [
+      { sourceUrl: 'file:///etc/passwd' },
+      { sourceUrl: 'https://user:pwd@example.test/image' },
+      { destination: 'workspace' },
+      { targetPath: '/tmp/image' },
+    ]) {
+      expect(() =>
+        browserDownloadIpcContracts.saveImage.parseArgs([{ ...image, ...invalid }]),
+      ).toThrow()
+    }
     expect(() => browserDownloadIpcContracts.get.parseArgs(['id', 'extra'])).toThrow()
   })
 

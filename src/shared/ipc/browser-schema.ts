@@ -201,6 +201,27 @@ const browserContextTextSchema = z
   .max(MAX_CONTEXT_TEXT_LENGTH)
   .refine((value) => !value.includes('\0'), '包含非法控制字符')
 
+export const imageDocumentRequestSchema = z
+  .object({
+    sourceUrl: browserUrlSchema.refine((value) => {
+      if (!/^https?:\/\//i.test(value) || /[\0\r\n]/.test(value)) return false
+      try {
+        const url = new URL(value)
+        return !url.username && !url.password
+      } catch {
+        return false
+      }
+    }, '仅支持 HTTP(S) 图片地址'),
+    workspaceKey: browserWorkspaceKeySchema,
+  })
+  .strict()
+
+export const saveImageRequestSchema = imageDocumentRequestSchema.extend({
+  suggestedTitle: boundedString(512).optional(),
+  destination: z.enum(['downloads', 'save-as']),
+  sourceTabId: browserIdentifierSchema.optional(),
+})
+
 export const browserContextSchema = z
   .object({
     workspaceKey: browserWorkspaceKeySchema,
@@ -208,6 +229,9 @@ export const browserContextSchema = z
     profileId: browserProfileIdSchema,
     pageUrl: browserUrlSchema,
     selectionText: browserContextTextSchema,
+    x: z.number().int().min(0).max(131072).default(0),
+    y: z.number().int().min(0).max(131072).default(0),
+    hasImageContents: z.boolean().default(false),
     linkUrl: browserContextUrlSchema,
     srcUrl: browserContextUrlSchema,
     isEditable: z.boolean(),

@@ -4,7 +4,11 @@ import type {
   BrowserContextAgentRequest,
   BrowserOpenTabRequest,
 } from '../../shared/ipc/browser'
-import { browserContextSchema, browserUrlSchema } from '../../shared/ipc/browser-schema'
+import {
+  browserContextSchema,
+  browserUrlSchema,
+  imageDocumentRequestSchema,
+} from '../../shared/ipc/browser-schema'
 
 const MAX_CONTEXT_TEXT_LENGTH = 8_000
 
@@ -21,6 +25,11 @@ export type BrowserContextActionId =
   | 'select-all'
   | 'copy-selection'
   | 'copy-link'
+  | 'save-image'
+  | 'save-image-as'
+  | 'copy-image'
+  | 'reveal-saved-image'
+  | 'copy-saved-image-path'
   | 'copy-image-url'
   | 'open-link'
   | 'open-image'
@@ -42,6 +51,8 @@ interface BrowserContextMenuOptions {
   validate: () => boolean
   requestOpenTab: (request: BrowserOpenTabRequest) => void
   requestAgentMount: (request: BrowserContextAgentRequest) => void
+  saveImage?: (destination: 'downloads' | 'save-as') => void
+  savedImage?: { reveal: () => void; copyPath: () => void }
   requestReadSelection?: () => void
 }
 
@@ -65,6 +76,9 @@ export function normalizeBrowserContext(
   binding: BrowserContextMenuBinding,
   pageUrl: string,
   params: {
+    x?: number
+    y?: number
+    hasImageContents?: boolean
     selectionText?: string
     linkURL?: string
     srcURL?: string
@@ -76,6 +90,9 @@ export function normalizeBrowserContext(
   const selectionText = boundedText(params.selectionText ?? '')
   const candidate = {
     ...binding,
+    x: params.x ?? 0,
+    y: params.y ?? 0,
+    hasImageContents: params.hasImageContents === true,
     pageUrl,
     selectionText,
     // ADR 0013：isolated world 会在右键纯文本 URL 时只选中该 URL。
@@ -110,6 +127,8 @@ export function buildBrowserContextMenuTemplate({
   requestOpenTab,
   requestAgentMount,
   requestReadSelection,
+  saveImage,
+  savedImage,
 }: BrowserContextMenuOptions): MenuItemConstructorOptions[] {
   const run =
     (action: () => void): (() => void) =>
@@ -227,12 +246,33 @@ export function buildBrowserContextMenuTemplate({
   }
 
   if (context.mediaType === 'image' && context.srcUrl) {
-    template.push(
-      separator(),
-      {
+    template.push(separator())
+    if (context.srcUrl !== context.pageUrl)
+      template.push({
         id: 'open-image',
         label: '在新 Tab 打开图片',
         click: run(() => open(context.srcUrl!)),
+      })
+    if (saveImage && imageDocumentRequestSchema.shape.sourceUrl.safeParse(context.srcUrl).success)
+      template.push(
+        { id: 'save-image', label: '保存图片', click: run(() => saveImage('downloads')) },
+        { id: 'save-image-as', label: '图片另存为…', click: run(() => saveImage('save-as')) },
+      )
+    if (savedImage)
+      template.push(
+        {
+          id: 'reveal-saved-image',
+          label: '在 Finder 中显示已保存图片',
+          click: run(savedImage.reveal),
+        },
+        { id: 'copy-saved-image-path', label: '复制已保存路径', click: run(savedImage.copyPath) },
+      )
+    template.push(
+      {
+        id: 'copy-image',
+        label: '复制图片',
+        enabled: context.hasImageContents,
+        click: run(() => webContents.copyImageAt(context.x, context.y)),
       },
       {
         id: 'copy-image-url',
