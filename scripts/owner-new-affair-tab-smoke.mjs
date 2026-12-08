@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Real Electron acceptance for 新建事务 becoming the affair's Tab in place: isolated home and
 // profile, real main process. The draft survives Tab switches and a restart; submitting turns the
-// same Tab (same id and place) into the affair's Tab, shows the Bot conversation even when the
-// Agent panel was hidden, and the promoted Tab is what a restart brings back.
+// same Tab (same id and place) into the affair's Tab, and a restart restores it. A hidden chat
+// stays hidden until the user explicitly attaches the new affair to its composer.
 //   pnpm smoke:owner-new-affair-tab-real
 // Set DIARY_BUILD to use a build elsewhere. Pass --keep to keep the artifacts folder.
 import { rm, writeFile } from 'node:fs/promises'
@@ -109,16 +109,21 @@ try {
   assert(promoted.label?.startsWith('帮我调研开源芯片项目'), '转正后标题不对：' + promoted.label)
   assert(!after.some((tab) => tab.label === '新建事务'), '提交后还留着“新建事务”Tab')
   assert(after.length === before.length, `Tab 数从 ${before.length} 变成 ${after.length}`)
-  await s.page.waitForFunction(
-    () =>
-      document
-        .querySelector('button[aria-label="收起会话"], button[aria-label="当前会话"]')
-        ?.getAttribute('aria-pressed') === 'true',
-    null,
-    { timeout: 10000 },
+  assert(!(await chatShown()), '仅提交交办就展开了右侧会话')
+  await openHandover()
+  const affairId = await s.page
+    .locator('.owner-host-tab [data-owner-id]')
+    .getAttribute('data-owner-id')
+  const row = s.page.locator(`[data-owner-row="${affairId}"]`)
+  await row.locator('.own-tree-row').click({ button: 'right' })
+  await s.page.getByRole('menuitem', { name: '发送到当前会话（1 件交办）', exact: true }).click()
+  await s.page.locator('.agent-resource-chip').filter({ hasText: promoted.label }).waitFor()
+  await s.page.waitForFunction(() =>
+    document.activeElement?.matches('[data-agent-panel-runtime="local"] textarea'),
   )
+  assert(await chatShown(), '引用已挂载但会话面板仍收起')
   await shot('5-promoted')
-  step('4 面板收起时提交：原 Tab 原位转正、没有残留表单、Agent 面板自动打开', {
+  step('4 提交后原 Tab 原位转正，右键挂载引用后展开会话并聚焦输入框', {
     index,
     title: promoted.label,
   })
