@@ -1376,8 +1376,8 @@ export function compareWindowsByUrgency(a, b, now) {<br/>
 &nbsp;&nbsp;const ta = urgencyTier(a, now), tb = urgencyTier(b, now);<br/>
 &nbsp;&nbsp;if (ta !== tb) return tb - ta;<br/>
 &nbsp;&nbsp;if (ta === 3) return lockoutMs(b, now) - lockoutMs(a, now);<br/>
-&nbsp;&nbsp;const diff = urgencyScore(b, now) - urgencyScore(a, now);<br/>
-&nbsp;&nbsp;return Math.abs(diff) &gt;= 0.5 ? diff : fallbackTieBreak(a, b);<br/>
+&nbsp;&nbsp;const band = w =&gt; Math.floor(urgencyScore(w, now) / 0.5);<br/>
+&nbsp;&nbsp;return band(b) - band(a) || fallbackTieBreak(a, b);<br/>
 }
           </div>
           <div class="stage-hint-pill">试试点底栏左侧 ↻（刷 1.4s，中途再点可取消）或点右侧图标区开合弹层</div>

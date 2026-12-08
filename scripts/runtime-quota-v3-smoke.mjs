@@ -27,7 +27,16 @@ await writeFile(
 await writeFile(
   join(temporary, 'launch.cjs'),
   `
-const {app} = require('electron');
+const {app, ipcMain} = require('electron');
+const handle = ipcMain.handle.bind(ipcMain);
+globalThis.quotaCalls = { refresh: 0, cancel: 0 };
+ipcMain.handle = (channel, handler) => {
+  if (!['compute-slots:refresh','compute-slots:cancel'].includes(channel)) return handle(channel, handler);
+  return handle(channel, (...args) => {
+    globalThis.quotaCalls[channel.split(':')[1]]++;
+    return handler(...args);
+  });
+};
 app.setPath('documents', ${JSON.stringify(join(temporary, 'documents'))});
 app.setAppPath(${JSON.stringify(repository)});
 require(${JSON.stringify(join(repository, 'out/main/index.js'))});
@@ -61,6 +70,8 @@ try {
   const refresh = page.locator('.rq-refresh-btn')
   const trigger = page.locator('[data-status-item="runtime-quota"]')
   const popover = page.locator('.rq-popover')
+  const calls = () => app.evaluate(() => globalThis.quotaCalls)
+  const cancelKey = page.getByRole('button', { name: '取消刷新本机运行时额度', exact: true })
   await trigger.waitFor()
   await page.waitForTimeout(3000)
   const overlay = page.locator('.fixed-space-overlay')
@@ -70,12 +81,13 @@ try {
   }
   assert.match(await trigger.innerText(), /未检查/)
   assert.equal(await page.locator('.rq-gauge').count(), 0, 'gauge ring removed')
+  assert.deepEqual(await calls(), { refresh: 0, cancel: 0 })
   pass('startup: ↻ + “未检查”, no gauge ring')
   await bar.screenshot({ path: join(evidence, '1-bar-unchecked.png') })
 
   // ↻ refreshes this machine without opening the popover.
   await refresh.click()
-  await page.waitForTimeout(300)
+  await cancelKey.waitFor()
   assert.equal(await popover.isVisible(), false, '↻ must not open the popover')
   assert.equal(await refresh.getAttribute('aria-label'), '取消刷新本机运行时额度')
   pass('↻ starts a refresh; popover stays closed; key turns into cancel')
@@ -86,7 +98,7 @@ try {
     null,
     { timeout: 90000 },
   )
-  const icons = await page.locator('.rq-seg .rq-runtime-icon').count()
+  const icons = await page.locator('.rq-seg:visible .rq-runtime-icon').count()
   const values = await trigger.innerText()
   console.log(
     'bar after refresh:',
@@ -103,10 +115,18 @@ try {
   await bar.screenshot({ path: join(evidence, '2-bar-after-refresh.png') })
   await shot('2-window-after-refresh.png')
 
-  // Cancel mid-refresh keeps the previous values.
+  // Compare the observation itself: a live countdown can tick during cancellation.
+  const localObservation = () =>
+    page.evaluate(async () => {
+      const result = await window.cclinkStudio.computeSlots.getBoard()
+      if (!result.success) throw new Error(result.error.message)
+      const local = result.value.nodes.find((node) => node.source === 'local')
+      return { observedAt: local.observedAt, runtimes: local.runtimes }
+    })
+  const cached = await localObservation()
+  const beforeCancel = await calls()
   await refresh.click()
-  await page.waitForTimeout(400)
-  await refresh.click()
+  await cancelKey.click()
   await page.waitForFunction(
     () =>
       document.querySelector('.rq-refresh-btn')?.getAttribute('aria-label') ===
@@ -114,14 +134,10 @@ try {
     null,
     { timeout: 30000 },
   )
-  await page.waitForTimeout(500)
-  const afterCancel = await trigger.innerText()
-  console.log('bar after cancel:', JSON.stringify(afterCancel))
-  assert.equal(
-    afterCancel.replace(/\s+/g, ' ').trim(),
-    values.replace(/\s+/g, ' ').trim(),
-    'cancel keeps previous values',
-  )
+  const afterCancel = await calls()
+  assert.equal(afterCancel.refresh, beforeCancel.refresh + 1)
+  assert.ok(afterCancel.cancel > beforeCancel.cancel, 'cancel must reach an active probe')
+  assert.deepEqual(await localObservation(), cached)
   pass('cancelling mid-refresh keeps the previous values')
 
   // Click toggles the popover; clicking again closes it without refreshing.
@@ -132,14 +148,13 @@ try {
   await shot('3-popover-open.png')
   const cardIcons = await popover.locator('.rq-runtime-head .rq-runtime-icon').count()
   assert.ok(cardIcons >= 1, 'popover cards carry icons')
-  const busyBefore = await refresh.getAttribute('aria-label')
+  const beforeClose = await calls()
   await trigger.click()
   await popover.waitFor({ state: 'hidden' })
   await page.waitForTimeout(300)
   assert.equal(await popover.isVisible(), false, 'second click closes and it stays closed')
-  pass(
-    `click opens popover (cards with icons), second click closes it; refresh key was “${busyBefore}”`,
-  )
+  assert.deepEqual(await calls(), beforeClose, 'closing must not issue a refresh or cancel')
+  pass('click opens popover; second click closes without another probe')
 
   // ↻ while the popover is open neither closes it.
   await trigger.click()
@@ -152,33 +167,60 @@ try {
     { timeout: 90000 },
   )
   await refresh.click()
-  await page.waitForTimeout(400)
+  await cancelKey.waitFor()
   assert.equal(await popover.isVisible(), true, '↻ keeps the popover open')
   pass('↻ with the popover open keeps it open')
-  await refresh.click() // cancel
+  await cancelKey.click()
   await page.keyboard.press('Escape')
   await popover.waitFor({ state: 'hidden' })
 
-  // Keyboard: Enter on the trigger opens.
-  await trigger.focus()
-  await page.keyboard.press('Enter')
+  for (const key of ['Enter', 'Space']) {
+    await trigger.focus()
+    await page.keyboard.press(key)
+    await popover.waitFor()
+    await page.keyboard.press('Tab')
+    assert.ok(
+      await popover.evaluate((el) => el.contains(document.activeElement)),
+      'Tab enters dialog controls',
+    )
+    await page.keyboard.press('Escape')
+    await popover.waitFor({ state: 'hidden' })
+    assert.ok(
+      await trigger.evaluate((el) => el === document.activeElement),
+      'Esc restores trigger focus',
+    )
+  }
+  await trigger.click()
   await popover.waitFor()
-  await page.keyboard.press('Escape')
+  await page.locator('.status-bar').click({ position: { x: 1, y: 1 } })
   await popover.waitFor({ state: 'hidden' })
-  pass('keyboard Enter opens, Esc closes')
+  pass('keyboard entry, Escape focus return and outside dismissal')
 
-  for (const width of [1000, 860]) {
+  for (const width of [1280, 1080, 1079, 1000, 880, 879, 860]) {
     await app.evaluate(
-      ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 800),
+      ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800),
       width,
     )
-    await page.waitForTimeout(800)
+    await page.waitForFunction((w) => window.innerWidth === w, width)
+    const wide = trigger.locator('.rq-seg:not(.rq-seg-narrow-only)')
+    const cheap = wide.filter({
+      has: page.locator('.rq-seg-value', { hasText: /^(按量|—|未检查)$/ }),
+    })
+    const expected =
+      width >= 1080
+        ? await wide.count()
+        : width < 880
+          ? 1
+          : (await wide.count()) - (await cheap.count())
     const visible = await page.locator('.rq-seg:visible').count()
+    assert.equal(visible, expected, `visible runs at ${width}px`)
+    if (width < 880) assert.equal(await trigger.locator('.rq-seg-primary:visible').count(), 1)
     console.log(
       `width ${width}: visible segments ${visible}, text`,
       JSON.stringify((await trigger.innerText()).replace(/\s+/g, ' ')),
     )
-    await bar.screenshot({ path: join(evidence, `4-bar-${width}.png`) })
+    if (width === 1000 || width === 860)
+      await bar.screenshot({ path: join(evidence, `4-bar-${width}.png`) })
   }
   pass('narrow widths captured')
 } finally {

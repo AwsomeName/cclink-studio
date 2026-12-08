@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   LocalSlotAdapter,
   localClaudeRuntime,
@@ -6,6 +6,7 @@ import {
   parseCodexRateLimits,
   validResetTime,
 } from './local-slot-adapter'
+import { ComputeSlotService, RUN_SETTLED_REFRESH_INTERVAL_MS } from './compute-slot-service'
 import type { ComputeSlotRuntime } from '../../shared/compute-slots'
 
 const AGY_OUTPUT = [
@@ -147,5 +148,83 @@ describe('LocalSlotAdapter', () => {
     const pending = adapter.probeNode('local', { signal: controller.signal })
     controller.abort()
     await expect(pending).rejects.toThrow('已取消')
+  })
+
+  it('服务区分首次手动取消、全量刷新超时、带缓存超时与 Run 后重试', async () => {
+    vi.useFakeTimers()
+    const snapshot = {
+      ...ready('codex'),
+      accounts: [
+        {
+          ...localClaudeRuntime({ apiKeyConfigured: true, provider: 'test' }, 10).accounts[0],
+          windows: parseCodexRateLimits({ primary: { usedPercent: 42 } }, 10),
+        },
+      ],
+    }
+    let stalled = true
+    const codex = vi.fn(async (signal: AbortSignal) => {
+      if (!stalled) return snapshot
+      return new Promise<ComputeSlotRuntime>((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason)),
+      )
+    })
+    const adapter = new LocalSlotAdapter(() => ({ apiKeyConfigured: true, provider: 'test' }), {
+      agy: async () => ready('antigravity'),
+      codex,
+    })
+    const service = new ComputeSlotService([adapter], null)
+    try {
+      const cancelled = service.refresh('local')
+      await vi.advanceTimersByTimeAsync(0)
+      service.cancel('local')
+      expect((await cancelled).nodes[0]).toMatchObject({ status: 'not-probed', probedAt: null })
+      service.noteAgentRunSettled()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(codex).toHaveBeenCalledTimes(1)
+
+      const firstTimeout = service.refresh()
+      await vi.advanceTimersByTimeAsync(20_000)
+      const full = await firstTimeout
+      expect(full.refreshedAt).toBe(Date.now())
+      expect(full.nodes[0]).toMatchObject({
+        status: 'timeout',
+        errorCode: 'TIMEOUT',
+        detail: '本机运行时额度探测超时',
+        probedAt: Date.now(),
+        observedAt: null,
+      })
+      stalled = false
+      const observed = (await service.refresh('local')).nodes[0]
+      stalled = true
+      const interrupted = service.refresh('local')
+      await vi.advanceTimersByTimeAsync(0)
+      service.cancel('local')
+      expect((await interrupted).nodes[0]).toEqual(observed)
+      const withCache = service.refresh('local')
+      await vi.advanceTimersByTimeAsync(20_000)
+      const timedOut = (await withCache).nodes[0]
+      expect(timedOut).toMatchObject({
+        status: 'timeout',
+        errorCode: 'TIMEOUT',
+        probedAt: Date.now(),
+        observedAt: observed.observedAt,
+      })
+      expect(timedOut.runtimes[0].accounts[0].windows[0].usedPercent).toBe(42)
+      stalled = false
+      service.noteAgentRunSettled()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(codex).toHaveBeenCalledTimes(5)
+      await vi.advanceTimersByTimeAsync(RUN_SETTLED_REFRESH_INTERVAL_MS)
+      service.noteAgentRunSettled()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(codex).toHaveBeenCalledTimes(6)
+      expect((await service.getBoard()).nodes[0]).toMatchObject({
+        status: 'online',
+        errorCode: null,
+      })
+    } finally {
+      await service.dispose()
+      vi.useRealTimers()
+    }
   })
 })

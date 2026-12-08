@@ -70,7 +70,7 @@ const LONG_PERIOD_RANK: Record<ComputeSlotPeriodType, number> = {
 const COOLING_OFF_MS = 15 * 60_000
 const URGENCY_BASE_WEIGHT = 0.4
 const URGENCY_TIME_WEIGHT = 0.6
-const SCORE_TIE_EPSILON = 0.5
+const SCORE_BUCKET_SIZE = 0.5
 
 const RUNTIME_ORDER = ['codex', 'antigravity', 'claude-code']
 
@@ -132,9 +132,10 @@ export function compareWindowsByUrgency(
     return LONG_PERIOD_RANK[a.periodType] - LONG_PERIOD_RANK[b.periodType]
   }
 
-  if (Math.abs(ma.score - mb.score) >= SCORE_TIE_EPSILON) {
-    return mb.score - ma.score
-  }
+  // Pairwise epsilon ties can cycle. Fixed half-point bands define a transitive order.
+  const bandDiff =
+    Math.floor(mb.score / SCORE_BUCKET_SIZE) - Math.floor(ma.score / SCORE_BUCKET_SIZE)
+  if (bandDiff !== 0) return bandDiff
   if (ma.used !== mb.used) return mb.used - ma.used
   const periodDiff = SHORT_PERIOD_RANK[a.periodType] - SHORT_PERIOD_RANK[b.periodType]
   if (periodDiff !== 0) return periodDiff
@@ -316,6 +317,16 @@ function mostUrgent(built: BuiltSegment[], now: number): number {
   return best
 }
 
+export function isThisMachineRefreshing(
+  board: ComputeSlotBoard | null,
+  busy: ReadonlySet<string>,
+): boolean {
+  return (
+    busy.has('this-machine') ||
+    !!board?.nodes.some((node) => node.thisMachine && node.status === 'probing')
+  )
+}
+
 /**
  * Status bar summary: this computer's runtimes side by side in a fixed order, one window each.
  * Tier 3 and tier 2 alarms claim the available slots before regular windows.
@@ -350,7 +361,9 @@ export function quotaStatusSummary(
       title: probing ? '正在检查本机额度' : '还没有检查本机额度',
     }
   }
-  const hosts = nodes.filter((node) => node.source !== 'local' && node.thisMachine)
+  const hosts = nodes.filter(
+    (node) => node.source === 'codexhost' && node.thisMachine && node.online,
+  )
   const built = local.runtimes
     .filter((runtime) => runtime.status !== 'not-installed')
     .slice()

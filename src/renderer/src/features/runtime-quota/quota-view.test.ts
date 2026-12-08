@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type {
   ComputeSlotBoard,
   ComputeSlotNode,
@@ -10,12 +12,17 @@ import {
   compareWindowsByUrgency,
   popoverSections,
   formatResetParts,
+  isThisMachineRefreshing,
   quotaStatusSummary,
   quotaLevel,
   representativeWindow,
   runtimeQuotaLine,
 } from './quota-view'
 
+import { QuotaStatusItem, cancelThisMachine } from './QuotaStatusItem'
+import * as quotaStore from './runtime-quota-store'
+
+const { useRuntimeQuotaStore } = quotaStore
 const NOW = Date.parse('2026-12-06T12:00:00Z')
 
 function window(
@@ -184,7 +191,35 @@ describe('representativeWindow', () => {
     ).toBe(0)
   })
 
-  it('同层分差小于 0.5 时按百分比、短周期、近重置点依次打破平手', () => {
+  it('56.00、56.28、56.64 三窗口满足反对称与传递性，六种输入排列选出同一代表', () => {
+    const a = timedWindow('five_hour', 80, 150)
+    const b = timedWindow('five_hour', 70, 202)
+    const c = timedWindow('five_hour', 60, 272)
+    const compare = (x: ComputeSlotQuotaWindow, y: ComputeSlotQuotaWindow) =>
+      compareWindowsByUrgency(x, y, NOW)
+    for (const [x, y] of [
+      [c, a],
+      [a, b],
+      [c, b],
+    ]) {
+      expect(compare(x, x)).toBe(0)
+      expect(compare(x, y)).toBeLessThan(0)
+      expect(compare(y, x)).toBeGreaterThan(0)
+    }
+    for (const list of [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ]) {
+      expect(representativeWindow(runtime('codex', 'Codex', list), NOW)).toBe(c)
+      expect(list.slice().sort(compare)).toEqual([c, a, b])
+    }
+  })
+
+  it('同层同一半分区间内按百分比、短周期、近重置点依次打破平手', () => {
     // The longer window scores 56.2, only 0.2 more than the five-hour window.
     expect(
       compareWindowsByUrgency(
@@ -404,6 +439,32 @@ describe('quotaStatusSummary', () => {
     expect(summary.label).toContain(full)
   })
 
+  it('同机离线宿主保留的旧窗口和异机窗口都不能覆盖本机读数', () => {
+    const staleHost = node(
+      'codexhost:near',
+      [runtime('codex', 'Codex', [window(100)], { status: 'node-offline' })],
+      { online: false },
+    )
+    const far = node('codexhost:far', [runtime('codex', 'Codex', [window(99)])], {
+      thisMachine: false,
+    })
+    const direct = node('local', [runtime('codex', 'Codex', [], { status: 'not-logged-in' })])
+    expect(quotaStatusSummary(board([direct, staleHost, far]), NOW).primary).toMatchObject({
+      short: '未登录',
+      viaLocalHost: false,
+    })
+    const goodHost = {
+      ...staleHost,
+      online: true,
+      runtimes: [runtime('codex', 'Codex', [window(100)])],
+    }
+    const directValue = node('local', [runtime('codex', 'Codex', [window(1)])])
+    expect(quotaStatusSummary(board([directValue, goodHost]), NOW).primary).toMatchObject({
+      used: 1,
+      viaLocalHost: false,
+    })
+  })
+
   it('全部未知时显示未知', () => {
     const unknown = board([node('local', [runtime('codex', 'Codex', [window(null)])])])
     expect(quotaStatusSummary(unknown, NOW)).toMatchObject({
@@ -482,5 +543,84 @@ describe('claudeSubscriptionHint', () => {
       node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(10)])]),
     ])
     expect(claudeSubscriptionHint(observed, null).text).toContain('见下方')
+  })
+})
+
+describe('本机刷新与取消的范围', () => {
+  const local = node('local', [], { status: 'probing' })
+  const near = node('codexhost:near', [], { status: 'probing' })
+  const far = node('codexhost:far', [], { status: 'probing', thisMachine: false })
+  it('全量只剩远端时允许刷新本机；独立远端刷新也不点亮本机按钮', () => {
+    for (const busy of [new Set(['*']), new Set([far.nodeId])]) {
+      expect(isThisMachineRefreshing(board([far]), busy)).toBe(false)
+      expect(isThisMachineRefreshing(board([local, far]), busy)).toBe(true)
+    }
+    expect(isThisMachineRefreshing(null, new Set(['this-machine']))).toBe(true)
+  })
+  it.each(['*', 'this-machine'])(
+    '取消 %s 时只取消实际开始的本机探针，覆盖迟到的快照和排队的宿主',
+    (scope) => {
+      const previous = useRuntimeQuotaStore.getState()
+      const cancel = vi.fn()
+      useRuntimeQuotaStore.setState({ board: null, busy: new Set([scope]), cancel })
+      const stop = cancelThisMachine()
+      try {
+        expect(cancel).not.toHaveBeenCalled()
+        useRuntimeQuotaStore.setState({ board: board([far, local]) })
+        useRuntimeQuotaStore.setState({ board: board([far, local, near]) })
+        expect(cancel.mock.calls).toEqual([['local'], ['codexhost:near']])
+        useRuntimeQuotaStore.setState({ busy: new Set() })
+        useRuntimeQuotaStore.setState({
+          board: board([node('codexhost:next', [], { status: 'probing' })]),
+          busy: new Set([scope]),
+        })
+        expect(cancel).toHaveBeenCalledTimes(2)
+      } finally {
+        stop()
+        useRuntimeQuotaStore.setState(previous)
+      }
+    },
+  )
+})
+
+describe('底栏错误提示', () => {
+  it.each([
+    [false, null],
+    [true, null],
+    [true, '读取额度失败'],
+  ] as const)('刷新在途仍显示错误；有缓存=%s，IPC 错误=%s', (cached, error) => {
+    const run = runtime('codex', 'Codex', [window(42, { resetsAt: null })])
+    const local = node('local', cached ? [run] : [], {
+      status: error ? 'online' : 'timeout',
+      online: !!error,
+      errorCode: error ? null : 'TIMEOUT',
+      detail: error ? null : '本机额度探测超时',
+    })
+    const state = {
+      ...useRuntimeQuotaStore.getState(),
+      error,
+      board: board([local]),
+      busy: new Set(['this-machine']),
+    }
+    const hook = vi
+      .spyOn(quotaStore, 'useRuntimeQuotaStore')
+      .mockImplementation((selector) => selector(state))
+    vi.stubGlobal('React', React)
+    try {
+      const html = renderToStaticMarkup(React.createElement(QuotaStatusItem))
+      const reason = error ?? '本机额度探测超时'
+      expect(html.match(/title="运行时额度[^"]*"/)?.[0]).toContain(`刷新失败：${reason}`)
+      expect(html.match(/aria-label="[^"]*刷新失败[^"]*"/)?.[0]).toContain(`刷新失败：${reason}`)
+      expect(html).toContain('aria-busy="true"')
+      if (cached) {
+        expect(html).toContain('42%')
+        expect(html).toContain('rq-warn-mark')
+      } else {
+        expect(html).toContain('rq-mode-failed')
+      }
+    } finally {
+      hook.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -266,7 +266,10 @@ export class ComputeSlotService {
     const existing = this.inFlight.get(nodeId)
     if (existing) return existing.promise
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS)
+    const timer = setTimeout(
+      () => controller.abort(new DOMException('节点探测超时', 'TimeoutError')),
+      NODE_TIMEOUT_MS,
+    )
     const promise = adapter
       .probeNode(nodeId, { signal: controller.signal })
       .catch((error: unknown) => {

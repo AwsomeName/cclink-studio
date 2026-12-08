@@ -52,7 +52,7 @@
   - **三层硬优先级（先比层，同层比 `urgencyScore`）**：
     1. **Layer 3 — 已耗尽（`usedPercent >= 100`）**：正在阻断。同层内**剩余锁死时间更长（`resetsAt` 更晚）优先**（`周 100% · 4d` 胜过 `5h 100% · 12m`），缺失 `resetsAt` 次之，仍平手按长周期优先。
     2. **Layer 2 — 即时撞墙预警（`90 <= usedPercent < 100` 且非即将回血）**：除非 `resetsAt` 有效且剩余时间 **`≤ 15 分钟`**（进入回血豁免，降入 Layer 1），否则 `≥90%` 的临近硬顶窗口优先于 `<90%` 窗口，避免用户下一句对话突然撞墙却没看到琥珀告警。
-    3. **Layer 1 — 常规与速率竞争（`usedPercent < 90`，以及剩余 `≤ 15 分钟` 的 `90–99%`）**：按 `urgencyScore = usedPercent × (0.4 + 0.6 × r)` 降序；差值 `< 0.5` 视作平手，再按 `usedPercent` 降序 → 短周期优先 → `resetsAt` 更近优先。
+    3. **Layer 1 — 常规与速率竞争（`usedPercent < 90`，以及剩余 `≤ 15 分钟` 的 `90–99%`）**：按 `urgencyScore = usedPercent × (0.4 + 0.6 × r)` 降序；落在同一半分区间（如 `[56, 56.5)`）视作平手，再按 `usedPercent` 降序 → 短周期优先 → `resetsAt` 更近优先。
   - **关键边界验算**：
 
 | 对比窗口 A | 对比窗口 B | 现行规则选出 | v3 规则选出 | 计算依据 |
@@ -156,7 +156,7 @@ const PERIOD_DURATION_MS: Record<ComputeSlotPeriodType, number | null> = {
 const COOLING_OFF_MS = 15 * 60_000
 const URGENCY_BASE_WEIGHT = 0.4
 const URGENCY_TIME_WEIGHT = 0.6
-const SCORE_TIE_EPSILON = 0.5
+const SCORE_BUCKET_SIZE = 0.5
 ```
 
 1. **过滤**：排除 `usedPercent === null` 或 `isWindowStale(window, now)` 的窗口。
@@ -169,7 +169,7 @@ const SCORE_TIE_EPSILON = 0.5
    - **tier**：`used >= 100` → `3`；`used >= 90 && !coolingOff` → `2`；其余 → `1`。`tier` 高者胜。
    - **同为 tier 3（皆耗尽）**：`timeLeftMs` 更大者胜（已知优先于未知，均为 `null` 时按**长周期优先**：`monthly > weekly/seven_day > five_hour > unknown`）。
    - **同为 tier 2 或 tier 1**：
-     1. 若 `|scoreA - scoreB| >= 0.5`，`score` 高者胜；
+     1. 先比 `Math.floor(score / SCORE_BUCKET_SIZE)`，区间高者胜；固定分界保证三窗口比较可传递；
      2. 否则 `usedPercent` 高者胜；
      3. 否则短周期优先（`five_hour < weekly/seven_day < monthly < unknown`）；
      4. 否则 `resetsAt` 更近者胜（已知优先于未知）。

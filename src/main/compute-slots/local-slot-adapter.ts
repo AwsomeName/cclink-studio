@@ -17,6 +17,7 @@ import {
   buildAcpEnvironment,
   resolveAcpExecutable,
 } from '../agent-core/backends/local-acp-backend'
+import { failedNode } from './source-adapter'
 import type {
   ComputeSlotNodeDescriptor,
   ComputeSlotProbeOptions,
@@ -92,9 +93,19 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       settle('Antigravity（agy）', 'antigravity', this.probes.agy(options.signal)),
       Promise.resolve(this.probes.claude()),
     ])
-    // Cancelled or timed out: the per-runtime failures say nothing new about the quotas. Throw so
-    // the service keeps the previous snapshot instead of caching empty failed runtimes.
-    if (options.signal.aborted) throw new Error('本机额度探测已取消')
+    if (options.signal.aborted) {
+      if (options.signal.reason?.name === 'TimeoutError') {
+        return failedNode(
+          DESCRIPTOR,
+          'local',
+          'timeout',
+          'TIMEOUT',
+          '本机运行时额度探测超时',
+          this.now(),
+        )
+      }
+      throw new Error('本机额度探测已取消')
+    }
     const probedAt = this.now()
     const failed = runtimes.filter((runtime) => runtime.status === 'probe-failed')
     return {

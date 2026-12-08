@@ -13,6 +13,7 @@ import {
   claudeSubscriptionHint,
   formatResetParts,
   isWindowStale,
+  isThisMachineRefreshing,
   popoverSections,
   quotaLevel,
   quotaStatusSummary,
@@ -24,15 +25,26 @@ import { shouldOfferLocalImport, useRuntimeQuotaStore } from './runtime-quota-st
 import './runtime-quota.css'
 
 /** A full-board or remote refresh can run concurrently. Cancel only probes on this machine. */
-function cancelThisMachine(): void {
-  const { board, cancel } = useRuntimeQuotaStore.getState()
-  if (!board) {
-    cancel('local')
-    return
+export function cancelThisMachine(): () => void {
+  const store = useRuntimeQuotaStore
+  const initial = store.getState()
+  const scope = initial.busy.has('this-machine') ? 'this-machine' : '*'
+  const sent = new Set<string>()
+  const cancelProbes = (state: typeof initial) => {
+    for (const node of state.board?.nodes ?? []) {
+      if (!node.thisMachine || node.status !== 'probing' || sent.has(node.nodeId)) continue
+      sent.add(node.nodeId)
+      state.cancel(node.nodeId)
+    }
   }
-  for (const node of board.nodes) {
-    if (node.thisMachine) cancel(node.nodeId)
-  }
+  // Enumeration and queued probes can begin after the click (including before the first board).
+  const unsubscribe = store.subscribe((state) => {
+    if (!state.busy.has(scope)) unsubscribe()
+    else cancelProbes(state)
+  })
+  cancelProbes(initial)
+  if (!initial.busy.has(scope)) unsubscribe()
+  return unsubscribe
 }
 
 /**
@@ -48,26 +60,37 @@ export function QuotaStatusItem(): React.ReactElement {
   const [open, setOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  const cancelSubscription = useRef<(() => void) | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const anchorRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     // Reads the in-memory snapshot only; startup never probes.
     void load()
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearInterval(timer)
+      cancelSubscription.current?.()
+    }
   }, [load])
 
   const summary = quotaStatusSummary(board, now)
-  const refreshing =
-    busy.has('this-machine') ||
-    busy.has('*') ||
-    (board?.nodes.some((node) => node.thisMachine && node.status === 'probing') ?? false)
-  const refreshError = refreshing ? null : error
+  const refreshing = isThisMachineRefreshing(board, busy)
+  const local = board?.nodes.find((node) => node.source === 'local')
+  const refreshError = error ?? (local?.errorCode === 'TIMEOUT' ? local.detail : null)
   const failed = !!refreshError && summary.mode !== 'segments'
+  const firstProbe = refreshing && summary.mode === 'unchecked'
+  const statusLabel = failed ? '运行时额度' : firstProbe ? '运行时额度 · 检查中' : summary.label
+  const statusTitle = firstProbe ? '正在检查本机额度' : summary.title
   const store = useRuntimeQuotaStore.getState
   const onRefresh = () => {
-    if (refreshing) cancelThisMachine()
-    else void store().refreshThisMachine()
+    if (refreshing) {
+      cancelSubscription.current?.()
+      cancelSubscription.current = cancelThisMachine()
+    } else {
+      void store().refreshThisMachine()
+    }
   }
   const refreshLabel = refreshing ? '取消刷新本机运行时额度' : '刷新本机运行时额度'
   return (
@@ -88,15 +111,10 @@ export function QuotaStatusItem(): React.ReactElement {
         <button
           type="button"
           className="status-bar-item rq-trigger-btn"
+          ref={triggerRef}
           data-status-item="runtime-quota"
-          title={`运行时额度（已用比例 · 点击${open ? '收起' : '展开'}详情）\n${summary.title}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
-          aria-label={
-            failed
-              ? '运行时额度 · 刷新失败'
-              : refreshing && summary.mode === 'unchecked'
-                ? '运行时额度 · 检查中'
-                : summary.label
-          }
+          title={`运行时额度（已用比例 · 点击${open ? '收起' : '展开'}详情）\n${statusTitle}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
+          aria-label={`${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
           aria-expanded={open}
           aria-haspopup="dialog"
           aria-busy={refreshing}
@@ -129,11 +147,18 @@ export function QuotaStatusItem(): React.ReactElement {
         open={open}
         placement="top-end"
         className="rq-popover"
-        role="dialog"
-        onRequestClose={() => setOpen(false)}
+        initialFocusRef={bodyRef}
+        onRequestClose={() => {
+          if (bodyRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+          setOpen(false)
+        }}
       >
         {open && (
           <QuotaPopover
+            bodyRef={bodyRef}
+            refreshing={refreshing}
+            refreshError={refreshError}
+            onRefresh={onRefresh}
             onClose={() => setOpen(false)}
             onImport={() => {
               setOpen(false)
@@ -262,18 +287,24 @@ const STATE_CLASS: Record<string, string> = {
 }
 
 function QuotaPopover({
+  bodyRef,
+  refreshing,
+  refreshError,
+  onRefresh,
   onClose,
   onImport,
 }: {
+  bodyRef: React.RefObject<HTMLDivElement | null>
+  refreshing: boolean
+  refreshError: string | null
+  onRefresh: () => void
   onClose: () => void
   onImport: () => void
 }): React.ReactElement {
   const board = useRuntimeQuotaStore((s) => s.board)
   const busy = useRuntimeQuotaStore((s) => s.busy)
-  const error = useRuntimeQuotaStore((s) => s.error)
   const candidate = useRuntimeQuotaStore((s) => s.candidate)
   const dismissed = useRuntimeQuotaStore((s) => s.dismissedOrigins)
-  const lastRefresh = useRuntimeQuotaStore((s) => s.lastThisMachineRefreshAt)
   const store = useRuntimeQuotaStore.getState
   const [showDuplicates, setShowDuplicates] = useState(false)
   const [showRemote, setShowRemote] = useState(false)
@@ -285,10 +316,6 @@ function QuotaPopover({
   }, [store])
 
   const sections = popoverSections(board)
-  const refreshing =
-    busy.has('this-machine') ||
-    busy.has('*') ||
-    (board?.nodes.some((node) => node.thisMachine && node.status === 'probing') ?? false)
   const remoteBusy = sections.remote.nodes.some(
     (node) => busy.has(node.nodeId) || node.status === 'probing',
   )
@@ -300,35 +327,37 @@ function QuotaPopover({
   }
 
   return (
-    <div className="rq-popover-body">
+    <div
+      className="rq-popover-body"
+      ref={bodyRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-label="运行时额度"
+    >
       <header className="rq-head">
         <strong>运行时额度</strong>
         <span className="rq-muted">
           {refreshing
             ? '正在检查…'
-            : lastRefresh
-              ? `更新于 ${formatRelative(lastRefresh, now)}`
-              : '未检查'}
+            : sections.local?.observedAt
+              ? `更新于 ${formatRelative(sections.local.observedAt, now)}`
+              : sections.local?.probedAt != null
+                ? '已检查 · 暂无快照'
+                : '未检查'}
         </span>
         <span className="rq-spacer" />
-        {refreshing ? (
-          <button type="button" onClick={cancelThisMachine}>
-            取消
-          </button>
-        ) : (
-          <button type="button" onClick={() => void store().refreshThisMachine()}>
-            ↻ 刷新
-          </button>
-        )}
+        <button type="button" onClick={onRefresh}>
+          {refreshing ? '取消' : '↻ 刷新'}
+        </button>
         <button type="button" onClick={() => openBoard('compute-slots')}>
           完整看板 ↗
         </button>
       </header>
 
-      {error && (
+      {refreshError && (
         <div className="rq-error" role="alert">
-          <span>刷新失败：{error}</span>
-          <button type="button" onClick={() => void store().refreshThisMachine()}>
+          <span>刷新失败：{refreshError}</span>
+          <button type="button" onClick={onRefresh} disabled={refreshing}>
             重试
           </button>
         </div>
