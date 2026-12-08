@@ -1,0 +1,1656 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · Bot 实例绑定项目空间 v2 交互效果图（2026-12-08）</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111316;
+    --chrome: #181b1f;
+    --rail: #14171b;
+    --panel: #1b1f24;
+    --surface: #23282e;
+    --surface-2: #2b3139;
+    --surface-hover: #323a44;
+    --line: #2f3640;
+    --line-strong: #414b57;
+    --ink: #eef1f4;
+    --body: #cfd6dd;
+    --muted: #8f9ca7;
+    --dim: #68737e;
+    --blue: #6cb8f4;
+    --blue-bg: rgba(108, 184, 244, 0.14);
+    --blue-line: rgba(108, 184, 244, 0.44);
+    --green: #7bd093;
+    --green-bg: rgba(123, 208, 147, 0.14);
+    --amber: #e4b879;
+    --amber-bg: rgba(228, 184, 121, 0.15);
+    --red: #ec6d75;
+    --red-bg: rgba(236, 109, 117, 0.16);
+    --purple: #b795f6;
+    --purple-bg: rgba(183, 149, 246, 0.16);
+    --teal: #6bd1cc;
+    --teal-bg: rgba(107, 209, 204, 0.14);
+    --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font: 13px/1.5 var(--font);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  /* ===== Top Preview Switcher ===== */
+  .demo-bar {
+    height: 40px; background: #0d0f12; border-bottom: 1px solid #252b33;
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px;
+  }
+  .demo-title {
+    font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .demo-title .badge {
+    font-size: 10px; font-weight: 650; padding: 1px 6px; border-radius: 4px;
+    background: var(--green-bg); color: var(--green); border: 1px solid rgba(123,208,147,0.4);
+  }
+  .scene-tabs { display: flex; gap: 4px; overflow-x: auto; }
+  .scene-btn {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    padding: 4px 9px; border-radius: 5px; cursor: pointer; font: inherit; white-space: nowrap;
+  }
+  .scene-btn:hover { background: var(--surface); color: var(--ink); }
+  .scene-btn.active { background: var(--surface-2); color: var(--ink); border-color: var(--blue-line); }
+  .demo-right { margin-left: auto; display: flex; gap: 6px; }
+  .demo-toggle {
+    border: 1px solid var(--line); background: var(--surface); color: var(--body);
+    padding: 3px 9px; border-radius: 5px; cursor: pointer; font-size: 11.5px;
+  }
+  .demo-toggle.active { border-color: var(--amber); color: var(--amber); background: var(--amber-bg); }
+
+  /* ===== App Shell ===== */
+  .app-shell { height: calc(100vh - 40px); display: flex; flex-direction: column; }
+
+  /* ===== Studio TopBar (Clean: NO top-left Bot button!) ===== */
+  .topbar {
+    height: 38px; flex: none; background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  }
+  .tb-left, .tb-right { display: flex; align-items: center; gap: 4px; flex: none; }
+  .tb-sep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 4px; }
+  .tb-btn {
+    height: 26px; padding: 0 8px; border-radius: 5px;
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 5px; font: 12px/1 var(--font); cursor: pointer;
+  }
+  .tb-btn:hover { background: var(--surface); color: var(--ink); }
+  .tb-btn.active { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+
+  .project-strip {
+    flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; height: 38px; overflow-x: auto;
+  }
+  .proj-tab {
+    height: 38px; padding: 0 11px; border: none; background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 6px; font: 12px/1 var(--font);
+    cursor: pointer; position: relative; white-space: nowrap;
+  }
+  .proj-tab:hover { color: var(--ink); background: rgba(255,255,255,0.03); }
+  .proj-tab.active { color: var(--ink); background: var(--panel); font-weight: 550; }
+  .proj-tab.active::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--blue);
+  }
+  .proj-tab.remote.active::before { background: var(--purple); }
+  .proj-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .proj-dot.remote { background: var(--purple); }
+  .proj-sub { font-size: 10px; color: var(--dim); }
+
+  /* ===== Workspace 3-Column ===== */
+  .workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+  /* Project Left Nav Rail + List */
+  .left-nav-rail {
+    width: 54px; flex: none; background: var(--rail); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; align-items: center; padding: 8px 4px; gap: 4px;
+  }
+  .rail-group {
+    font-size: 9.5px; color: var(--dim); margin: 6px 0 2px; text-align: center;
+  }
+  .rail-item {
+    width: 44px; padding: 6px 2px; border-radius: 6px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    font: 10.5px/1 var(--font); position: relative;
+  }
+  .rail-item:hover { background: var(--surface); color: var(--ink); }
+  .rail-item.active { background: var(--surface-2); color: var(--ink); border-color: var(--blue-line); }
+  .rail-item .ico { font-size: 14px; line-height: 1; }
+  .rail-badge {
+    position: absolute; top: 2px; right: 3px;
+    min-width: 14px; height: 14px; padding: 0 4px; border-radius: 99px;
+    background: var(--red); color: #111; font-size: 9.5px; font-weight: 750;
+    display: grid; place-items: center;
+  }
+
+  .sidebar {
+    width: 248px; flex: none; background: var(--chrome); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .sb-head {
+    padding: 10px 11px 8px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .sb-head b { font-size: 12.5px; }
+  .sb-head .sb-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-head .spacer { flex: 1; }
+  .sb-icon-btn {
+    width: 24px; height: 24px; border-radius: 5px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 14px;
+  }
+  .sb-icon-btn:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
+  .sb-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .sb-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
+  .sb-scope-pill {
+    margin-bottom: 8px; padding: 6px 8px; border-radius: 6px;
+    background: rgba(123, 208, 147, 0.08); border: 1px solid rgba(123, 208, 147, 0.25);
+    color: var(--body); font-size: 11px; line-height: 1.45;
+  }
+  .sb-scope-pill.remote {
+    background: var(--purple-bg); border-color: rgba(183, 149, 246, 0.35);
+  }
+  .sb-scope-pill strong { color: var(--green); }
+  .sb-scope-pill.remote strong { color: var(--purple); }
+  .sb-sec {
+    font-size: 10.5px; font-weight: 650; color: var(--muted); padding: 6px 4px 4px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  .bot-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 7px;
+    cursor: pointer; border: 1px solid transparent; margin-bottom: 4px;
+  }
+  .bot-row:hover { background: var(--surface); }
+  .bot-row.active { background: var(--surface-2); border-color: var(--blue-line); }
+  .bot-row.disabled { opacity: 0.78; }
+  .avatar {
+    width: 28px; height: 28px; border-radius: 50%; flex: none;
+    display: grid; place-items: center; font-weight: 650; font-size: 12px; color: #fff; position: relative;
+  }
+  .avatar.sm { width: 22px; height: 22px; font-size: 10.5px; }
+  .avatar.lg { width: 38px; height: 38px; font-size: 15px; }
+  .avatar.blue { background: #366fa8; }
+  .avatar.purple { background: #7451b0; }
+  .avatar.green { background: #2f7d57; }
+  .avatar.amber { background: #9b6c2c; }
+  .avatar.gray { background: #56606b; }
+  .status-ring {
+    position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%;
+    border: 2px solid var(--chrome);
+  }
+  .status-ring.working { background: var(--blue); }
+  .status-ring.waiting { background: var(--red); }
+  .status-ring.idle { background: var(--green); }
+  .status-ring.disabled { background: var(--dim); }
+
+  .bot-row-main { flex: 1; min-width: 0; }
+  .bot-row-top { display: flex; align-items: center; gap: 5px; }
+  .bot-row-name { font-weight: 600; font-size: 12.5px; color: var(--ink); }
+  .role-chip {
+    font-size: 10px; padding: 0 5px; border-radius: 4px;
+    background: var(--purple-bg); color: var(--purple); border: 1px solid rgba(183,149,246,0.3);
+    white-space: nowrap;
+  }
+  .bot-row-sub {
+    font-size: 11px; color: var(--muted); margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bot-row-sub.urgent { color: var(--red); }
+  .bot-row-sub.working { color: var(--blue); }
+
+  .red-pill {
+    min-width: 16px; height: 16px; padding: 0 5px; border-radius: 99px;
+    background: var(--red); color: #111; font-size: 10.5px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+  }
+  .mini-btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--body);
+    border-radius: 4px; padding: 2px 6px; font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .mini-btn:hover { background: var(--surface-hover); color: var(--ink); }
+  .mini-btn.primary { background: var(--blue); color: #0e141a; border-color: transparent; font-weight: 600; }
+
+  .affair-row-sb {
+    padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; cursor: pointer;
+    margin-bottom: 4px; background: rgba(255,255,255,0.015);
+  }
+  .affair-row-sb:hover { background: var(--surface); }
+  .affair-row-sb.selected { background: var(--blue-bg); border-color: var(--blue-line); }
+  .affair-row-sb .t { font-size: 12px; font-weight: 550; color: var(--ink); display: flex; align-items: center; gap: 5px; }
+  .affair-row-sb .m { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .sb-footer {
+    padding: 8px; border-top: 1px solid var(--line); display: flex; gap: 6px;
+  }
+  .sb-footer-btn {
+    flex: 1; height: 27px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--body); cursor: pointer; font-size: 11.5px;
+  }
+  .sb-footer-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+  .sb-footer-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ===== Center Workbench ===== */
+  .workbench {
+    flex: 1; min-width: 0; background: var(--panel);
+    display: flex; flex-direction: column; min-height: 0; position: relative;
+  }
+  .tabbar {
+    height: 34px; flex: none; background: var(--chrome); border-bottom: 1px solid var(--line);
+    display: flex; align-items: stretch; gap: 1px; padding: 0 6px; overflow-x: auto;
+  }
+  .wb-tab {
+    padding: 0 11px; border: none; background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 6px; font: 12px/1 var(--font);
+    cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap;
+  }
+  .wb-tab.active { background: var(--panel); color: var(--ink); border-bottom-color: var(--blue); }
+  .wb-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .wb-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 22px; position: relative; }
+
+  /* Callout */
+  .callout {
+    display: none; margin-bottom: 12px; padding: 9px 12px; border-radius: 8px;
+    background: rgba(228, 184, 121, 0.1); border: 1px dashed rgba(228, 184, 121, 0.55);
+    color: var(--body); font-size: 12px; line-height: 1.55;
+  }
+  body.show-notes .callout { display: block; }
+  .callout b { color: var(--amber); }
+
+  /* Migration Banner */
+  .mig-banner {
+    margin-bottom: 14px; padding: 11px 13px; border-radius: 8px;
+    background: rgba(108, 184, 244, 0.09); border: 1px solid var(--blue-line);
+    font-size: 12px; line-height: 1.55;
+  }
+  .mig-banner-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .mig-list { margin: 6px 0 0; padding-left: 16px; color: var(--body); }
+  .mig-list li { margin: 4px 0; }
+
+  /* Board Header */
+  .board-head {
+    display: flex; align-items: flex-start; gap: 12px; padding-bottom: 12px;
+    border-bottom: 1px solid var(--line); margin-bottom: 12px;
+  }
+  .board-head-info { flex: 1; min-width: 0; }
+  .board-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .board-title-row h1 { margin: 0; font-size: 16.5px; font-weight: 650; }
+  .status-badge {
+    font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 99px;
+    display: inline-flex; align-items: center; gap: 5px; font-weight: 550; white-space: nowrap;
+  }
+  .status-badge i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .status-badge.waiting { background: var(--red-bg); color: var(--red); }
+  .status-badge.working { background: var(--blue-bg); color: var(--blue); }
+  .status-badge.working i { animation: pulse 1.4s infinite; }
+  .status-badge.idle { background: var(--green-bg); color: var(--green); }
+  .status-badge.disabled { background: var(--surface-2); color: var(--muted); }
+  .status-badge.amber { background: var(--amber-bg); color: var(--amber); }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+
+  .board-meta { margin-top: 5px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .scope-pill {
+    font-size: 11px; padding: 2px 7px; border-radius: 5px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--body);
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .scope-pill.local { background: var(--green-bg); border-color: rgba(123,208,147,0.35); color: var(--green); }
+  .scope-pill.warn { background: var(--amber-bg); border-color: rgba(228,184,121,0.38); color: var(--amber); }
+  .scope-pill.remote { background: var(--purple-bg); border-color: rgba(183,149,246,0.38); color: var(--purple); }
+
+  .btn {
+    height: 27px; padding: 0 10px; border-radius: 6px;
+    border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+    font: 12px/1 var(--font); cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.primary { background: var(--blue); color: #0e141a; border-color: transparent; font-weight: 600; }
+
+  .select-bar {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 7px;
+    margin-bottom: 12px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; color: var(--muted);
+  }
+  .select-bar.has-sel { background: var(--blue-bg); border-color: var(--blue-line); color: var(--ink); }
+
+  .sec-title { font-size: 12px; font-weight: 650; color: var(--muted); margin: 12px 0 8px; }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(256px, 1fr)); gap: 10px; }
+  .affair-card {
+    background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--blue);
+    border-radius: 8px; padding: 10px 11px; cursor: pointer; position: relative;
+  }
+  .affair-card.red { border-left-color: var(--red); }
+  .affair-card.green { border-left-color: var(--green); }
+  .affair-card.amber { border-left-color: var(--amber); }
+  .affair-card:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .affair-card.selected {
+    background: rgba(108, 184, 244, 0.13); border-color: var(--blue);
+    box-shadow: 0 0 0 1px rgba(108, 184, 244, 0.35);
+  }
+  .card-check {
+    position: absolute; top: 9px; left: 9px; width: 16px; height: 16px; border-radius: 4px;
+    border: 1px solid var(--line-strong); background: var(--panel);
+    display: grid; place-items: center; font-size: 10px; color: transparent; opacity: 0;
+  }
+  .affair-card:hover .card-check, .affair-card.selected .card-check { opacity: 1; }
+  .affair-card.selected .card-check { background: var(--blue); border-color: var(--blue); color: #0e141a; font-weight: 800; }
+  .card-head { display: flex; align-items: center; gap: 6px; padding-left: 18px; }
+  .card-head b { font-size: 12.5px; color: var(--ink); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-kv { display: flex; align-items: center; gap: 6px; font-size: 11px; margin-top: 6px; flex-wrap: wrap; }
+  .card-kv .k { color: var(--dim); width: 46px; flex: none; }
+  .chip {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 4px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--body);
+  }
+  .chip.write { border-color: rgba(123,208,147,0.38); color: var(--green); background: var(--green-bg); }
+  .card-foot {
+    margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,0.05);
+    display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted);
+  }
+
+  /* Resizable Bottom Drawer (Gap 3 & Gap 4!) */
+  .resize-handle {
+    height: 7px; flex: none; cursor: ns-resize; background: var(--chrome);
+    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .resize-handle::after {
+    content: ''; width: 34px; height: 3px; border-radius: 2px; background: var(--line-strong);
+  }
+  .resize-handle:hover::after { background: var(--blue); }
+  .board-bottom {
+    flex: none; background: var(--chrome); display: flex; flex-direction: column; min-height: 120px; max-height: 55vh;
+  }
+  .bottom-tabs {
+    display: flex; align-items: center; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid var(--line);
+  }
+  .btab {
+    padding: 5px 10px; border: none; background: transparent; color: var(--muted);
+    font: 12px/1 var(--font); cursor: pointer; border-bottom: 2px solid transparent;
+  }
+  .btab.active { color: var(--ink); border-bottom-color: var(--blue); font-weight: 550; }
+  .bottom-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px; font-size: 12px; }
+  .desc-editor {
+    width: 100%; min-height: 92px; padding: 8px 10px; border-radius: 6px;
+    background: var(--panel); border: 1px solid var(--line-strong); color: var(--ink);
+    font: 12px/1.55 var(--mono); resize: vertical; outline: none; user-select: text;
+  }
+  .desc-editor:focus { border-color: var(--blue); }
+
+  /* Center Affair Tab (Option C1!) */
+  .affair-hero {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 13px 14px; margin-bottom: 12px;
+  }
+  .affair-hero-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .affair-hero h2 { margin: 0; font-size: 15px; }
+  .panel-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; margin-bottom: 11px;
+  }
+  .panel-card h3 { margin: 0 0 7px; font-size: 13px; display: flex; align-items: center; gap: 7px; }
+  .rd-log {
+    font: 11.5px/1.6 var(--mono); color: var(--muted);
+    background: #121519; padding: 9px 10px; border-radius: 6px; border: 1px solid var(--line);
+    white-space: pre-wrap;
+  }
+
+  /* Remote Unavailable Card */
+  .empty-card {
+    max-width: 560px; margin: 28px auto; padding: 18px 20px; border-radius: 10px;
+    background: var(--surface); border: 1px solid rgba(183,149,246,0.35);
+  }
+  .empty-card h2 { margin: 0 0 8px; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
+  .empty-card p { margin: 0 0 10px; color: var(--body); font-size: 12.5px; line-height: 1.65; }
+
+  /* ===== Right Panel: Always Bot's Unique Main Chat (Single-Layer Header!) ===== */
+  .agent-panel {
+    width: 396px; flex: none; background: #171a1e; border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0; position: relative;
+  }
+  .ap-head {
+    padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--chrome);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .ap-head-row1 { display: flex; align-items: center; gap: 7px; }
+  .ap-name { font-weight: 650; font-size: 13.5px; color: var(--ink); }
+  .ap-head-row2 { display: flex; align-items: center; gap: 6px; padding-left: 29px; flex-wrap: wrap; }
+  .ap-menu-wrap { margin-left: auto; display: flex; gap: 4px; position: relative; }
+  .popover {
+    position: absolute; top: 28px; right: 0; width: 235px; z-index: 40;
+    background: #232830; border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45); display: none;
+  }
+  .popover.open { display: block; }
+  .pop-meta { padding: 4px 7px 6px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+  .pop-sep { height: 1px; background: var(--line); margin: 4px 2px; }
+  .pop-item {
+    width: 100%; border: none; background: transparent; color: var(--body); padding: 6px 8px;
+    border-radius: 5px; text-align: left; cursor: pointer; font: 12px/1.3 var(--font);
+    display: flex; justify-content: space-between;
+  }
+  .pop-item:hover { background: var(--surface-hover); color: var(--ink); }
+
+  .asks-strip { border-bottom: 1px solid var(--line); background: rgba(236,109,117,0.05); }
+  .asks-toggle {
+    width: 100%; border: none; background: transparent; color: var(--ink);
+    padding: 7px 12px; display: flex; align-items: center; gap: 6px;
+    font: 12px/1 var(--font); font-weight: 550; cursor: pointer;
+  }
+  .asks-list { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+  .ask-item {
+    padding: 8px 9px; border-radius: 6px; background: var(--surface);
+    border: 1px solid var(--line); border-left: 3px solid var(--red); font-size: 12px;
+  }
+  .ask-link {
+    border: none; background: none; color: var(--blue); padding: 0;
+    font: 12px/1.3 var(--font); font-weight: 600; cursor: pointer; text-align: left;
+  }
+  .ask-link:hover { text-decoration: underline; }
+
+  .timeline {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 13px 13px 10px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .sys-divider { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--dim); }
+  .sys-divider::before, .sys-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+  .msg-u {
+    align-self: flex-end; max-width: 86%; padding: 8px 10px;
+    border-radius: 10px 10px 3px 10px; background: #27303a; border: 1px solid #354250; font-size: 12.5px;
+  }
+  .msg-a { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--body); }
+  .msg-author { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .msg-author b { color: var(--ink); }
+  .msg-box {
+    padding: 8px 10px; border-radius: 7px; background: var(--surface);
+    border: 1px solid var(--line); border-left: 3px solid var(--green); font-size: 12px; line-height: 1.55;
+  }
+  .msg-box code, code {
+    font: 11px var(--mono); background: var(--surface-2); color: var(--teal); padding: 1px 4px; border-radius: 3px;
+  }
+
+  /* Full Native Composer (proving Gap 2 is solved by Option C1!) */
+  .composer-wrap { padding: 8px 10px 10px; border-top: 1px solid var(--line); background: var(--chrome); }
+  .mounted-bar { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 6px; }
+  .ref-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 5px;
+    background: var(--blue-bg); border: 1px solid var(--blue-line); color: var(--ink); font-size: 11px;
+  }
+  .ref-chip .st { color: var(--amber); font-size: 10px; }
+  .ref-chip button { border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; }
+  .composer-box { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; }
+  .composer-input {
+    width: 100%; border: none; background: transparent; color: var(--ink);
+    font: 12.5px/1.5 var(--font); resize: none; outline: none; min-height: 40px; user-select: text;
+  }
+  .composer-tools {
+    display: flex; align-items: center; gap: 4px; margin-top: 5px;
+  }
+  .ct-btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+    border-radius: 5px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+  }
+  .ct-btn:hover { color: var(--ink); background: var(--surface-hover); }
+  .send-btn {
+    margin-left: auto; width: 26px; height: 26px; border-radius: 6px; border: none;
+    background: var(--blue); color: #0e141a; font-weight: 700; cursor: pointer;
+  }
+
+  /* ===== Status Bar + Global Pending Popover ===== */
+  .statusbar {
+    height: 24px; flex: none; background: #14171b; border-top: 1px solid var(--line);
+    display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 11px; color: var(--muted);
+    position: relative;
+  }
+  .sb-item { display: inline-flex; align-items: center; gap: 5px; background: none; border: none; color: inherit; font: inherit; padding: 0; }
+  .sb-item.clickable { cursor: pointer; }
+  .sb-item.clickable:hover { color: var(--ink); text-decoration: underline; }
+  .sb-item.urgent { color: var(--red); font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .dot.red { background: var(--red); }
+  .dot.gray { background: var(--muted); }
+  .dot.green { background: var(--green); }
+  .dot.purple { background: var(--purple); }
+
+  .global-pop {
+    position: fixed; left: 160px; bottom: 28px; width: 340px; z-index: 90;
+    background: #22272f; border: 1px solid var(--line-strong); border-radius: 9px; padding: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55); display: none;
+  }
+  .global-pop.open { display: block; }
+  .gp-row {
+    width: 100%; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    border-radius: 6px; padding: 7px 9px; margin-top: 6px; text-align: left; cursor: pointer;
+    font: 12px/1.4 var(--font); display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .gp-row:hover { background: var(--surface-hover); border-color: var(--blue-line); }
+
+  /* Marquee & Context Menu & Toast */
+  .marquee {
+    position: fixed; pointer-events: none; z-index: 60;
+    border: 1px solid var(--blue); background: rgba(108, 184, 244, 0.16); border-radius: 3px; display: none;
+  }
+  .ctx-menu {
+    position: fixed; z-index: 100; min-width: 232px;
+    background: #232830; border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55); display: none;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-header {
+    padding: 4px 8px 6px; font-size: 10.5px; color: var(--muted);
+    border-bottom: 1px solid var(--line); margin-bottom: 4px; display: flex; justify-content: space-between;
+  }
+  .ctx-item {
+    width: 100%; border: none; background: transparent; color: var(--ink); padding: 6px 8px;
+    border-radius: 5px; cursor: pointer; font: 12px/1.3 var(--font);
+    display: flex; align-items: center; gap: 8px; text-align: left;
+  }
+  .ctx-item:hover { background: #2f5b88; color: #fff; }
+  .ctx-item.primary-act { color: var(--blue); font-weight: 600; }
+  .ctx-item.primary-act:hover { color: #fff; }
+  .ctx-sep { height: 1px; background: var(--line); margin: 4px 2px; }
+
+  .toast {
+    position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%);
+    background: #232a33; border: 1px solid var(--blue-line); color: var(--ink);
+    padding: 8px 14px; border-radius: 8px; font-size: 12px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45); opacity: 0; pointer-events: none; transition: opacity .18s; z-index: 120;
+  }
+  .toast.show { opacity: 1; }
+
+  .table {
+    width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 7px; overflow: hidden;
+  }
+  .table th, .table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  .table th { background: var(--chrome); color: var(--muted); font-size: 11px; }
+  .table tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body class="show-notes">
+
+<!-- Top Preview Switcher -->
+<div class="demo-bar">
+  <div class="demo-title">
+    <span>Bot 实例绑定项目空间 · v2 交互效果图</span>
+    <span class="badge">ADR 0047</span>
+  </div>
+  <div class="scene-tabs">
+    <button class="scene-btn active" data-scene="s1">1. 项目左栏 Bot 列表 + 单层头主聊天</button>
+    <button class="scene-btn" data-scene="s2">2. 选项 C1：中间交办 Tab + 右栏永驻主聊天</button>
+    <button class="scene-btn" data-scene="s3">3. 看板框选右键 + 编辑描述/可拖面板</button>
+    <button class="scene-btn" data-scene="s4">4. 远程项目「暂不可用」显式降级</button>
+    <button class="scene-btn" data-scene="s5">5. 老 Bot 自动安家 &amp; 少数派交办迁移</button>
+  </div>
+  <div class="demo-right">
+    <button class="demo-toggle active" id="toggleNotesBtn">✦ 设计说明：开</button>
+  </div>
+</div>
+
+<div class="app-shell">
+  <!-- Studio TopBar: NO top-left Bot button! -->
+  <header class="topbar">
+    <div class="tb-left">
+      <button class="tb-btn active" title="收起 / 展开左栏 (⌘B) — 顶栏左端已移除全局 Bot 按钮">◧</button>
+      <div class="tb-sep"></div>
+    </div>
+
+    <nav class="project-strip" id="projectStrip">
+      <button class="proj-tab" data-proj="personal">我的空间</button>
+      <button class="proj-tab active" data-proj="robot"><span class="proj-dot"></span>桌面机器人项目</button>
+      <button class="proj-tab" data-proj="bio"><span class="proj-dot"></span>甲状腺生信</button>
+      <button class="proj-tab remote" data-proj="remote-fw"><span class="proj-dot remote"></span>robot-firmware <span class="proj-sub">远程 · mac-mini</span></button>
+      <button class="tb-btn" title="打开或新建项目">＋</button>
+    </nav>
+
+    <div class="tb-right">
+      <div class="tb-sep"></div>
+      <button class="tb-btn" title="Studio 设置">⚙</button>
+      <button class="tb-btn" id="toggleChatTargetBtn" title="在右栏切换：本项目普通会话 / 当前 Bot 主聊天">☰ 切换右栏会话</button>
+      <button class="tb-btn" title="新建本项目普通会话">＋</button>
+      <button class="tb-btn active" title="显示 / 收起右栏">◨</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- Left Activity Rail (Project-Scoped!) -->
+    <nav class="left-nav-rail" aria-label="项目导览">
+      <div class="rail-group">工作</div>
+      <button class="rail-item" data-rail="files"><span class="ico">📁</span><span>文件</span></button>
+      <button class="rail-item active" data-rail="bots" id="railBots">
+        <span class="ico">◉</span><span>Bot</span>
+        <span class="rail-badge" id="railBotRed">1</span>
+      </button>
+      <button class="rail-item" data-rail="handoffs" id="railHandoffs">
+        <span class="ico">◈</span><span>交办</span>
+        <span class="rail-badge" id="railAffairRed">1</span>
+      </button>
+      <button class="rail-item" data-rail="browser"><span class="ico">🌐</span><span>浏览器</span></button>
+      <div class="rail-group">资源</div>
+      <button class="rail-item" data-rail="roles" title="全局类型/角色模板（与 Bot 实例分离）"><span class="ico">🎭</span><span>角色</span></button>
+    </nav>
+
+    <!-- Left Sidebar Content (Strictly Project-Scoped!) -->
+    <aside class="sidebar" id="sidebar"></aside>
+
+    <!-- Center Workbench -->
+    <main class="workbench">
+      <div class="tabbar" id="tabbar"></div>
+      <div class="wb-main" id="wbMain"></div>
+    </main>
+
+    <!-- Right Agent Panel: Always Bot's Unique Main Chat (or Project Ordinary Chat) -->
+    <aside class="agent-panel" id="agentPanel"></aside>
+  </div>
+
+  <!-- Status Bar (Global Red Summary as Cross-Project Safety Net) -->
+  <footer class="statusbar">
+    <span class="sb-item" id="sbProjText"><span class="dot green"></span>当前项目：桌面机器人项目</span>
+    <button class="sb-item clickable urgent" id="globalRedBtn" title="点击查看跨项目/已关闭项目的全部卡住交办">
+      <span class="dot red"></span>全部项目卡住等处理：2 ▴
+    </button>
+    <span class="sb-item"><span class="dot gray"></span>有空再看：1</span>
+    <span style="margin-left:auto; color:var(--dim);">支持：切项目看隔离 · 拖拽框选卡片右键 · 拖动记忆/描述面板高度</span>
+  </footer>
+</div>
+
+<!-- Global Pending Popover (from Status Bar) -->
+<div class="global-pop" id="globalPop">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <b style="font-size:12.5px;">全部项目卡住等处理（2）</b>
+    <span style="font-size:10.5px; color:var(--muted);">点选将切换到对应项目</span>
+  </div>
+  <button class="gp-row" data-jump-proj="robot" data-jump-affair="aff-servo">
+    <div>
+      <div><b>桌面机器人项目</b> · 舵机调研员</div>
+      <div style="font-size:11px; color:var(--red);">等你定：串口总线舵机选型与 BOM 对比</div>
+    </div>
+    <span class="mini-btn">当前项目</span>
+  </button>
+  <button class="gp-row" data-jump-proj="bio" data-jump-affair="aff-bio-1">
+    <div>
+      <div><b>甲状腺生信</b> · 小研（其他项目）</div>
+      <div style="font-size:11px; color:var(--red);">等你定：甲状腺乳头状癌生信调研</div>
+    </div>
+    <span class="mini-btn primary">切过去 →</span>
+  </button>
+</div>
+
+<div class="marquee" id="marquee"></div>
+<div class="ctx-menu" id="ctxMenu" role="menu"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const PROJECTS = {
+    robot: { id: 'robot', name: '桌面机器人项目', kind: 'local', path: '/Users/apple/Desktop/robot-project' },
+    bio: { id: 'bio', name: '甲状腺生信', kind: 'local', path: '/Users/apple/Desktop/thyroid-bio' },
+    personal: { id: 'personal', name: '我的空间', kind: 'personal', path: '/Users/apple/我的空间' },
+    'remote-fw': {
+      id: 'remote-fw', name: 'robot-firmware', kind: 'remote',
+      transport: 'cclink', endpointId: 'mac-mini-01', workspaceId: 'ws_9f2a8c',
+      endpointName: 'mac-mini', path: '/Users/dev/robot-firmware',
+    },
+  };
+
+  const BOTS = [
+    {
+      id: 'servo', projectId: 'robot', name: '舵机调研员', glyph: '舵', color: 'blue',
+      roleLabel: '调研员 · v3', roleId: 'researcher', level: 'full', status: 'waiting',
+      statusText: '等你定 · 1', red: 1,
+      duty: '负责本项目关节舵机方案调研、协议验证与 BOM 选型',
+      desc: '# 舵机调研员\n\n## 职责\n- 聚焦桌面机器人关节舵机（ST3215 / Dynamixel / 足式舵机）的扭矩、总线协议与成本对比。\n\n## 工作方式\n- 报告直接写入本项目 `hardware/servo/reports/`。\n- 采购下单前必须请我拍板。',
+    },
+    {
+      id: 'bom', projectId: 'robot', name: '结构与 BOM 助理', glyph: '结', color: 'green',
+      roleLabel: '硬件助理 · v1', roleId: 'hw-assistant', level: 'edits', status: 'working',
+      statusText: '忙碌中（主聊天运行中）', red: 0,
+      duty: '整理本项目结构件清单与立创采购表格',
+      desc: '# 结构与 BOM 助理\n\n## 职责\n- 维护本项目 `hardware/bom/` 下的物料表格。',
+    },
+    {
+      id: 'xiaoyan', projectId: 'bio', name: '小研', glyph: '研', color: 'purple',
+      roleLabel: '调研员 · v3', roleId: 'researcher', level: 'full', status: 'waiting',
+      statusText: '等你定 · 1', red: 1,
+      duty: '甲状腺乳头状癌单细胞文献与 TCGA 数据调研',
+      desc: '# 小研\n\n## 职责\n- 专注甲状腺生信项目的单细胞转录组与临床队列调研。\n- 交付一律采用中文对照表并附原始文献出处。',
+    },
+    {
+      id: 'bio-old', projectId: 'bio', name: '旧文献周报 Bot', glyph: '周', color: 'gray',
+      roleLabel: '简报编辑 · v2', roleId: 'brief-editor', level: 'ask', status: 'disabled',
+      statusText: '已停用', red: 0,
+      duty: '每周文献速递（已停用）',
+      desc: '# 旧文献周报 Bot\n已停用，保留历史记录。',
+    },
+    {
+      id: 'personal-note', projectId: 'personal', name: '个人资料整理员', glyph: '整', color: 'amber',
+      roleLabel: '知识整理 · v1', roleId: 'organizer', level: 'edits', status: 'idle',
+      statusText: '空闲', red: 0,
+      duty: '整理我的空间里的日记与跨项目笔记',
+      desc: '# 个人资料整理员\n仅负责「我的空间」里的个人笔记整理。',
+    },
+  ];
+
+  const AFFAIRS = [
+    {
+      id: 'aff-servo', projectId: 'robot', ownerId: 'servo',
+      title: '串口总线舵机选型与 BOM 对比',
+      tone: 'red', badge: '等你定', section: 'wait',
+      writeScope: '可写：hardware/servo/reports/ + 事务产出目录',
+      askTitle: '需要确认：是否将 ST3215 方案写入 hardware/servo/reports/选型对比.md？',
+      meta: '执行会话 A 已核对 12 条参数出处 · 8 分钟前',
+    },
+    {
+      id: 'aff-ctrl', projectId: 'robot', ownerId: 'servo',
+      title: 'RS485 vs TTL 舵机控制板延迟实测整理',
+      tone: 'blue', badge: '进行中', section: 'open',
+      writeScope: '只读：hardware/servo/logs/',
+      askTitle: null,
+      meta: '执行会话 B 整理中 · 2 分钟前',
+    },
+    {
+      id: 'aff-doly', projectId: 'robot', ownerId: 'servo',
+      title: 'Doly 与 ElectronBot 开源机械臂关节拆解',
+      tone: 'green', badge: '✓ 已交付', section: 'done',
+      writeScope: '只读：docs/references/',
+      askTitle: null,
+      meta: '16 / 16 条引文已核验 · 昨天',
+    },
+    {
+      id: 'aff-mig-orphan', projectId: 'robot', ownerId: null, migratedFrom: '小研（已安家至 甲状腺生信）',
+      title: '桌面机器人开源四条路线初筛（历史少数派交办）',
+      tone: 'amber', badge: '待指派（迁移）', section: 'assign',
+      writeScope: '归属本项目 · 记录与产物完整保留',
+      askTitle: '原负责 Bot「小研」已自动安家至「甲状腺生信」，此件留在「桌面机器人项目」待指派',
+      meta: '已暂停 · 历史署名保留：小研',
+    },
+    {
+      id: 'aff-bio-1', projectId: 'bio', ownerId: 'xiaoyan',
+      title: '甲状腺乳头状癌单细胞生信调研',
+      tone: 'red', badge: '等你定', section: 'wait',
+      writeScope: '可写：reports/thca/ + 事务产出目录',
+      askTitle: '来源不够：缺 TCGA-THCA 临床分期对照表',
+      meta: '已核实 14 份证据 · 12 分钟前',
+    },
+  ];
+
+  const state = {
+    scene: 's1',
+    projectId: 'robot',
+    rail: 'bots', // 'bots' | 'handoffs'
+    activeBotId: 'servo',
+    centerView: 'board', // 'board' | 'affair' | 'remote' | 'migration'
+    activeAffairId: 'aff-servo',
+    rightTarget: 'bot', // 'bot' | 'project-chat'
+    selectedAffairs: new Set(['aff-servo', 'aff-ctrl']),
+    mountedRefs: [],
+    bottomTab: 'desc', // 'memory' | 'desc' | 'level'
+    bottomHeight: 196,
+    asksOpen: true,
+    menuOpen: false,
+    globalPopOpen: false,
+    migrationClaimed: false,
+  };
+
+  const sidebarEl = document.getElementById('sidebar');
+  const tabbarEl = document.getElementById('tabbar');
+  const wbMainEl = document.getElementById('wbMain');
+  const agentPanelEl = document.getElementById('agentPanel');
+  const ctxMenuEl = document.getElementById('ctxMenu');
+  const marqueeEl = document.getElementById('marquee');
+  const toastEl = document.getElementById('toast');
+  const globalPopEl = document.getElementById('globalPop');
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2900);
+  }
+
+  function currentProject() { return PROJECTS[state.projectId]; }
+  function projectBots(pid = state.projectId) { return BOTS.filter((b) => b.projectId === pid); }
+  function currentBot() {
+    const list = projectBots();
+    return list.find((b) => b.id === state.activeBotId) || list[0] || null;
+  }
+
+  function switchProject(pid) {
+    state.projectId = pid;
+    const p = PROJECTS[pid];
+    if (p.kind === 'remote') {
+      state.centerView = 'remote';
+      state.rightTarget = 'project-chat';
+      state.scene = 's4';
+    } else {
+      const bots = projectBots(pid);
+      state.activeBotId = bots[0]?.id || null;
+      state.rightTarget = bots[0] ? 'bot' : 'project-chat';
+      if (state.centerView === 'remote') state.centerView = 'board';
+    }
+    state.selectedAffairs.clear();
+    renderAll();
+  }
+
+  function renderAll() {
+    document.querySelectorAll('.scene-btn').forEach((b) => b.classList.toggle('active', b.dataset.scene === state.scene));
+    document.querySelectorAll('.proj-tab').forEach((t) => t.classList.toggle('active', t.dataset.proj === state.projectId));
+    document.querySelectorAll('.rail-item').forEach((r) => r.classList.toggle('active', r.dataset.rail === state.rail));
+
+    const p = currentProject();
+    const pRed = projectBots().reduce((sum, b) => sum + b.red, 0);
+    const railBotRed = document.getElementById('railBotRed');
+    const railAffairRed = document.getElementById('railAffairRed');
+    railBotRed.style.display = pRed > 0 ? 'grid' : 'none';
+    railBotRed.textContent = pRed;
+    railAffairRed.style.display = pRed > 0 ? 'grid' : 'none';
+    railAffairRed.textContent = pRed;
+
+    const sbProjText = document.getElementById('sbProjText');
+    sbProjText.innerHTML = `<span class="dot ${p.kind === 'remote' ? 'purple' : 'green'}"></span>当前项目：${p.name}${p.kind === 'remote' ? '（远程）' : ''}`;
+    globalPopEl.classList.toggle('open', state.globalPopOpen);
+
+    renderSidebar();
+    renderCenter();
+    renderRight();
+  }
+
+  function renderSidebar() {
+    const p = currentProject();
+    if (p.kind === 'remote') {
+      sidebarEl.innerHTML = `
+        <div class="sb-head">
+          <b>Bot</b>
+          <span class="sb-sub">· ${p.name}</span>
+          <span class="spacer"></span>
+          <button class="sb-icon-btn" disabled title="远程项目暂不支持新建本地 Bot">＋</button>
+        </div>
+        <div class="sb-body">
+          <div class="sb-scope-pill remote">
+            <strong>远程项目 · 暂不可用</strong><br>
+            入口保留、不隐藏：本版暂不支持在远程项目运行本地 Bot（数据模型 <code>WorkspaceHome.kind = 'remote'</code> 已就绪）。
+          </div>
+          <div style="padding:12px 6px; color:var(--muted); font-size:11.5px; line-height:1.6;">
+            <div>状态：<code>remote_unsupported</code></div>
+            <div>远端标识：<code>${p.transport}://${p.endpointId}/${p.workspaceId}</code></div>
+            <div style="margin-top:8px;">你的远程文件浏览、远程普通会话与远程 PTY 不受影响。</div>
+          </div>
+        </div>
+        <div class="sb-footer">
+          <button class="sb-footer-btn" disabled>＋ 新建 Bot（暂不可用）</button>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.rail === 'handoffs') {
+      const list = AFFAIRS.filter((a) => a.projectId === state.projectId);
+      sidebarEl.innerHTML = `
+        <div class="sb-head">
+          <b>交办</b>
+          <span class="sb-sub">· 仅本项目</span>
+          <span class="spacer"></span>
+          <button class="sb-icon-btn" id="sbNewAffairBtn" title="派活（归属自动锁定当前项目）">＋</button>
+        </div>
+        <div class="sb-body">
+          <div class="sb-scope-pill">
+            <strong>强不变式：</strong>归属 = Bot 所在项目；已移除左栏底层子会话展开（执行会话只读在中间 Tab 查看）；支持右键「发送到当前会话」。
+          </div>
+          ${list.map((a) => {
+            const owner = BOTS.find((b) => b.id === a.ownerId);
+            return `
+              <div class="affair-row-sb ${state.activeAffairId === a.id && state.centerView === 'affair' ? 'selected' : ''}" data-sb-affair="${a.id}">
+                <div class="t"><span>◈ ${a.title}</span></div>
+                <div class="m">${a.badge} · ${owner ? owner.name : '待指派（迁移）'}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      sidebarEl.querySelectorAll('[data-sb-affair]').forEach((el) => {
+        el.onclick = () => {
+          state.activeAffairId = el.dataset.sbAffair;
+          state.centerView = 'affair';
+          state.scene = 's2';
+          renderAll();
+        };
+        el.oncontextmenu = (e) => {
+          e.preventDefault();
+          openContextMenu(e.clientX, e.clientY, [el.dataset.sbAffair]);
+        };
+      });
+      return;
+    }
+
+    const bots = projectBots();
+    const cur = currentBot();
+    sidebarEl.innerHTML = `
+      <div class="sb-head">
+        <b>Bot</b>
+        <span class="sb-sub">· ${p.name}</span>
+        <span class="spacer"></span>
+        <button class="sb-icon-btn" id="sbNewBotBtn" title="在本项目按类型模板新建 Bot 实例">＋</button>
+      </div>
+      <div class="sb-body">
+        <div class="sb-scope-pill">
+          <strong>本项目专属实例（${bots.length}）</strong><br>
+          只列绑定「${p.name}」的 Bot。其他项目的 Bot 不会出现在这里。
+        </div>
+        <div class="sb-sec"><span>实例列表</span><span>类型 ≠ 实例</span></div>
+        ${bots.map((b) => `
+          <div class="bot-row ${cur?.id === b.id ? 'active' : ''} ${b.status === 'disabled' ? 'disabled' : ''}" data-bot-id="${b.id}">
+            <div class="avatar ${b.color}">${b.glyph}<span class="status-ring ${b.status}"></span></div>
+            <div class="bot-row-main">
+              <div class="bot-row-top">
+                <span class="bot-row-name">${b.name}</span>
+                <span class="role-chip">${b.roleLabel}</span>
+              </div>
+              <div class="bot-row-sub ${b.red ? 'urgent' : b.status === 'working' ? 'working' : ''}">${b.statusText}</div>
+            </div>
+            ${b.red ? `<span class="red-pill">${b.red}</span>` : ''}
+          </div>
+        `).join('')}
+      </div>
+      <div class="sb-footer">
+        <button class="sb-footer-btn" id="sbNewBotFootBtn">＋ 按类型新建 Bot</button>
+      </div>
+    `;
+
+    sidebarEl.querySelectorAll('[data-bot-id]').forEach((row) => {
+      row.onclick = () => {
+        state.activeBotId = row.dataset.botId;
+        state.rightTarget = 'bot';
+        if (state.centerView === 'board') renderAll();
+        else renderAll();
+      };
+    });
+    const newFn = () => showToast(`在本项目「${p.name}」新建 Bot 实例：可选全局类型（如 调研员 v3），实例自动绑定本项目目录`);
+    const b1 = document.getElementById('sbNewBotBtn');
+    const b2 = document.getElementById('sbNewBotFootBtn');
+    if (b1) b1.onclick = newFn;
+    if (b2) b2.onclick = newFn;
+  }
+
+  function renderCenter() {
+    const p = currentProject();
+    const bot = currentBot();
+
+    if (state.centerView === 'remote' || p.kind === 'remote') {
+      tabbarEl.innerHTML = `<button class="wb-tab active">◉ Bot · ${p.name}（远程）</button><button class="wb-tab">📄 main.c · 远程文件</button>`;
+      wbMainEl.innerHTML = `
+        <div class="wb-scroll">
+          <div class="callout">
+            <b>场景 4 要点（远程项目契约先行、显式降级不隐藏）：</b>
+            按用户要求，<code>WorkspaceHome</code> 与 <code>locateHomes</code> 已完整建模 <code>kind: 'remote'</code>（不透明 <code>transport + endpointId + workspaceId</code>）。本版不实现远端 Bot 运行，但在 UI 上明确呈现「暂不可用」及原因，绝不用隐藏入口绕开；同时远程文件与右侧远程普通会话照常可用。
+          </div>
+          <div class="empty-card">
+            <h2><span style="color:var(--purple);">◉</span> 远程项目暂不支持运行本地 Bot</h2>
+            <p>
+              当前工作空间 <b>${p.name}</b> 位于远程主机 <code>${p.endpointName}</code>（<code>${p.transport}://${p.endpointId}/${p.workspaceId}</code>）。
+              Bot 实例需要直接访问工作区文件与本地运行时，本版暂未开放远程 Bot 创建与调度。
+            </p>
+            <div class="rd-log">契约状态：WorkspaceHome.kind = 'remote'（已支持存储与判等）
+主进程核查：HomeLocation.status = 'remote_unsupported'
+创建接口：owner-profile:create 返回 REMOTE_BOT_NOT_YET_SUPPORTED
+后续计划：远程 Agent Runtime 接入后原位启用，无需迁移数据模型</div>
+            <div style="margin-top:12px; display:flex; gap:8px;">
+              <button class="btn primary" id="backToLocalBtn">切回「桌面机器人项目」查看本地 Bot</button>
+              <button class="btn" disabled>＋ 新建远程 Bot（即将支持）</button>
+            </div>
+          </div>
+        </div>
+      `;
+      const btn = document.getElementById('backToLocalBtn');
+      if (btn) btn.onclick = () => { state.scene = 's1'; state.centerView = 'board'; switchProject('robot'); };
+      return;
+    }
+
+    if (state.centerView === 'migration') {
+      const orphan = AFFAIRS.find((a) => a.id === 'aff-mig-orphan');
+      tabbarEl.innerHTML = `<button class="wb-tab active">🧭 老 Bot 自动安家报告</button><button class="wb-tab">◉ ${bot?.name || 'Bot'} 的看板</button>`;
+      wbMainEl.innerHTML = `
+        <div class="wb-scroll">
+          <div class="callout">
+            <b>场景 5 要点（老 Bot 自动安家 + 少数派交办处置）：</b>
+            升级首次启动时，主进程按确定性规则（活跃交办数 → 总交办数 → 最近 updated → 我的空间）自动为老 Bot 绑定项目，并生成 <code>profiles.json.bak-pre-0047</code> 备份。少数派未交付交办不删除、不乱改归属、不偷偷复制 Bot，而是留在原项目进入「待指派（迁移）」，一键用同类型模板建新实例接手。
+          </div>
+          <div class="mig-banner">
+            <div class="mig-banner-head">
+              <b>✓ 已自动为 4 个老 Bot 绑定项目空间（ADR 0047 迁移完成）</b>
+              <span class="scope-pill local" style="margin-left:auto;">已备份原档案</span>
+            </div>
+            <ul class="mig-list">
+              <li><b>舵机调研员</b> → 已安家至 <b>桌面机器人项目</b>（3 件活跃交办全在此项目）</li>
+              <li><b>小研</b> → 已安家至 <b>甲状腺生信</b>（3 件活跃交办在该项目；在「桌面机器人项目」的 1 件少数派交办已留在原处待指派）</li>
+              <li><b>旧板子排查 Bot</b> → 已安家至 <b>旧电路板项目（未打开）</b> <button class="mini-btn" id="openClosedProjBtn">打开项目查看</button></li>
+              <li><b>归档调研 Bot</b> → <span style="color:var(--red);">原项目找不到了（/Desktop/old-demo · 主进程核实 missing）</span> <button class="mini-btn" id="fixMissingBtn">重新定位目录 / 改归我的空间</button></li>
+            </ul>
+          </div>
+
+          <div class="sec-title">本项目内的历史少数派交办（原 Bot 已安家到其他项目）</div>
+          <div class="panel-card" style="border-left:3px solid var(--amber);">
+            <h3>◈ ${orphan.title} <span class="status-badge amber">${state.migrationClaimed ? '已由新实例接手' : '待指派（迁移）'}</span></h3>
+            <p style="margin:0 0 9px; font-size:12px; color:var(--body);">
+              ${state.migrationClaimed
+                ? '已在本项目「桌面机器人项目」按同一类型（调研员 · v3）新建 Bot 实例「机器人路线调研员」接手此交办，历史署名「小研」与全部产物均已保留。'
+                : '原负责人「小研」已自动安家至「甲状腺生信」。为严守「交办归属 === Bot 所在项目」，本件已暂停并保留在「桌面机器人项目」中（产物与署名「小研」完整保留）。'}
+            </p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              ${!state.migrationClaimed ? `
+                <button class="btn primary" id="claimNewSameRoleBtn">＋ 在本项目新建同类（调研员）Bot 接手</button>
+                <button class="btn" id="claimExistingBtn">指派给本项目「舵机调研员」</button>
+              ` : `<button class="btn" id="resetMigBtn">重置演示状态</button>`}
+            </div>
+          </div>
+        </div>
+      `;
+      const b1 = document.getElementById('openClosedProjBtn');
+      if (b1) b1.onclick = () => showToast('将先打开「旧电路板项目」再定位到该 Bot（不把外项目 Bot 拉到当前项目）');
+      const b2 = document.getElementById('fixMissingBtn');
+      if (b2) b2.onclick = () => showToast('missing 仅由主进程核实；可重新定位目录或改归到「我的空间」，绝不回退当前项目');
+      const b3 = document.getElementById('claimNewSameRoleBtn');
+      if (b3) b3.onclick = () => { state.migrationClaimed = true; renderCenter(); showToast('已按同类型（调研员 v3）在本项目新建实例并接手，未复制小研私人记忆'); };
+      const b4 = document.getElementById('claimExistingBtn');
+      if (b4) b4.onclick = () => { state.migrationClaimed = true; renderCenter(); showToast('已同项目指派给「舵机调研员」，记录与署名保留'); };
+      const b5 = document.getElementById('resetMigBtn');
+      if (b5) b5.onclick = () => { state.migrationClaimed = false; renderCenter(); };
+      return;
+    }
+
+    if (state.centerView === 'affair') {
+      const a = AFFAIRS.find((x) => x.id === state.activeAffairId) || AFFAIRS.find((x) => x.projectId === state.projectId);
+      const owner = BOTS.find((b) => b.id === a?.ownerId) || bot;
+      tabbarEl.innerHTML = `
+        <button class="wb-tab" id="tabToBoard">◉ ${owner?.name || 'Bot'} 的看板</button>
+        <button class="wb-tab active">◈ 交办：${a?.title || '详情'}</button>
+      `;
+      wbMainEl.innerHTML = `
+        <div class="wb-scroll">
+          <div class="callout">
+            <b>场景 2 要点（Claude 选项 C1 · 单入口收敛 + 顺带消解缺口 2）：</b>
+            点击「找你的事」或看板卡片只打开这个<strong>中间交办 Tab</strong>，<strong>右栏始终停在「${owner?.name}」的唯一主聊天不切换</strong>！
+            常规确认/拍板直接点下方按钮；需要贴图、挂文件或复杂修订时，点「↗ 在主聊天中讨论 / 修订」把引用芯片挂到右栏原生完整输入框，彻底省掉重写第二套多模态事务输入框！
+          </div>
+
+          <div class="affair-hero">
+            <div class="affair-hero-top">
+              <h2>◈ ${a.title}</h2>
+              <span class="status-badge ${a.tone === 'red' ? 'waiting' : a.tone === 'blue' ? 'working' : 'idle'}"><i></i>${a.badge}</span>
+              <span class="scope-pill local" style="margin-left:auto;">归属 = Bot 项目：${p.name}</span>
+            </div>
+            <div class="board-meta">
+              <span>负责人：<b>${owner?.name || '待指派'}</b></span>
+              <span class="scope-pill">${a.writeScope}</span>
+              <button class="btn primary" id="discussInMainBtn" style="margin-left:auto;">↗ 在主聊天中讨论 / 修订（挂载引用）</button>
+            </div>
+          </div>
+
+          ${a.askTitle ? `
+            <div class="panel-card" style="border-left:3px solid var(--red);">
+              <h3>⚠️ 等你决定 <small style="font-weight:400; color:var(--muted);">无需切换右栏聊天，直接拍板</small></h3>
+              <p style="margin:0 0 9px; font-size:12.5px; color:var(--ink);">${a.askTitle}</p>
+              <div style="display:flex; gap:7px; flex-wrap:wrap;">
+                <button class="btn primary" id="approveWriteBtn">✓ 确认并写入 hardware/servo/reports/</button>
+                <button class="btn" id="askReviseBtn">↗ 挂载到主聊天附截图修订</button>
+                <button class="btn">仅保存在事务产出目录</button>
+              </div>
+            </div>` : ''}
+
+          <div class="panel-card">
+            <h3>📋 约定与有界写入授权 <small style="font-weight:400; color:var(--green);">缺口 1 修复：执行会话按约定开放有界写权</small></h3>
+            <div class="card-kv"><span class="k">可写目录</span><span class="chip write">${a.writeScope}</span></div>
+            <div class="card-kv"><span class="k">协调会话</span><span class="chip">零工具（防幻觉改文件，独立隔离上下文 · ADR 0039）</span></div>
+            <div class="card-kv"><span class="k">权限级别</span><span class="chip">完全访问（接入 AgentToolAuthorizationBroker · 范围外删除与 Bash 外路径仍强制确认）</span></div>
+          </div>
+
+          <div class="panel-card">
+            <h3>🔍 底层执行过程 <span class="scope-pill warn">只读记录 · 替代旧执行会话入口</span></h3>
+            <div class="rd-log">[18:41:02] OwnerRuntime 派出执行会话 A（独立隔离上下文，cwd = ${p.path}）
+[18:41:18] 读取 ${p.name}/hardware/servo/specs.csv（本项目只读通过）
+[18:42:05] 准备写入 ${p.name}/hardware/servo/reports/选型对比.md（符合约定可写子目录）
+[18:42:06] 产出 12 条核验引文 → 等待用户确认后落盘</div>
+          </div>
+        </div>
+      `;
+      document.getElementById('tabToBoard').onclick = () => { state.centerView = 'board'; state.scene = 's1'; renderAll(); };
+      const mountAndFocus = () => sendAffairsToCurrentChat([a.id]);
+      document.getElementById('discussInMainBtn').onclick = mountAndFocus;
+      const rBtn = document.getElementById('askReviseBtn');
+      if (rBtn) rBtn.onclick = mountAndFocus;
+      const apBtn = document.getElementById('approveWriteBtn');
+      if (apBtn) apBtn.onclick = () => showToast('已确认有界写入：执行会话 A 将把报告写入 hardware/servo/reports/选型对比.md');
+      return;
+    }
+
+    // Default: Bot Board + Multi-Select + Resizable Bottom Memory/Description Panel (Gaps 3 & 4!)
+    const affairs = AFFAIRS.filter((a) => a.projectId === state.projectId && a.ownerId === bot?.id);
+    const selCount = [...state.selectedAffairs].filter((id) => affairs.some((a) => a.id === id)).length;
+
+    tabbarEl.innerHTML = `
+      <button class="wb-tab active">◉ ${bot.name} 的看板</button>
+      <button class="wb-tab" id="tabOpenAffair">◈ 交办：${affairs[0]?.title.slice(0, 14) || '详情'}…</button>
+      <button class="wb-tab">📄 README.md · ${p.name}</button>
+    `;
+
+    wbMainEl.innerHTML = `
+      <div class="wb-scroll" id="boardScroll">
+        ${state.scene === 's1' ? `
+          <div class="callout">
+            <b>场景 1 要点（项目内专属 Bot + 单层头 + 直绑本项目 cwd）：</b>
+            顶栏左端已移除全局「Bot」按钮；左栏「Bot」只列绑定「${p.name}」的实例（生信 Bot「小研」彻底不会出现在机器人项目里——点顶栏「甲状腺生信」标签可实测切换隔离！）。右栏主聊天单层头只读跟随 Bot 档案名，<code>cwd</code> 与 <code>trustedWorkspace</code> 直接锚定本项目目录。
+          </div>` : `
+          <div class="callout">
+            <b>场景 3 要点（看板框选右键 + 缺口 3/4 修复）：</b>
+            ① 在卡片空白间隙<strong>按住拖拽框选</strong>或 <strong>⌘/Ctrl 点击</strong>多选，右键选「发送到当前会话（复用文件右键语义）」，引用芯片将挂到右栏 Composer 且不自动发送；
+            ② 下方「记忆 / 描述 / 权限」面板支持<strong>拖动中间横条调高度（双击复原）</strong>，并在「描述」Tab 原地编辑 <code>描述.md</code>、切换类型 <code>roleRef</code>！
+          </div>`}
+
+        <div class="board-head">
+          <div class="avatar lg ${bot.color}">${bot.glyph}</div>
+          <div class="board-head-info">
+            <div class="board-title-row">
+              <h1>${bot.name} 的看板</h1>
+              <span class="role-chip">${bot.roleLabel}</span>
+              <span class="status-badge ${bot.status}"><i></i>${bot.statusText}</span>
+            </div>
+            <div class="board-meta">
+              <span>${bot.duty}</span>
+              <span class="scope-pill local">📁 绑定项目：${p.name}</span>
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; flex:none;">
+            <button class="btn primary" id="newAffairBtn">＋ 派活（自动归属本项目）</button>
+            <button class="btn" id="editRoleBtn">切换类型</button>
+            <button class="btn" title="暂停名下全部交办 / 停用 Bot">⋯</button>
+          </div>
+        </div>
+
+        <div class="select-bar ${selCount > 0 ? 'has-sel' : ''}">
+          ${selCount > 0 ? `
+            <span>已选中 <strong>${selCount}</strong> 件交办</span>
+            <span style="flex:1;"></span>
+            <button class="btn primary" id="barSendBtn">↗ 发送到当前会话（${selCount}）</button>
+            <button class="btn" id="barClearBtn">取消选择</button>
+          ` : `
+            <span>在卡片间隙<strong>拖拽框选</strong>或 <strong>⌘/Shift 点击</strong>多选，右键「发送到当前会话」（挂引用、不自动发）</span>
+            <span style="flex:1;"></span>
+            <button class="btn" id="barSelectAllBtn">全选</button>
+          `}
+        </div>
+
+        <div class="sec-title">名下交办 · ${affairs.length}（归属强制等于「${p.name}」，点击在中间开详情，不切右栏）</div>
+        <div class="card-grid">
+          ${affairs.map((a) => `
+            <article class="affair-card ${a.tone} ${state.selectedAffairs.has(a.id) ? 'selected' : ''}" data-affair-id="${a.id}">
+              <span class="card-check">✓</span>
+              <div class="card-head">
+                <b>◈ ${a.title}</b>
+                <span class="status-badge ${a.tone === 'red' ? 'waiting' : a.tone === 'blue' ? 'working' : 'idle'}"><i></i>${a.badge}</span>
+              </div>
+              <div class="card-kv"><span class="k">授权范围</span><span class="chip ${a.writeScope.startsWith('可写') ? 'write' : ''}">${a.writeScope}</span></div>
+              <div class="card-foot">
+                <span>${a.meta}</span>
+                <span style="color:var(--blue);">中间打开 →</span>
+              </div>
+            </article>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Draggable Resize Handle (Gap 4!) -->
+      <div class="resize-handle" id="bottomResizeHandle" role="separator" aria-orientation="horizontal" title="拖拽调整高度 · 双击恢复 196px"></div>
+
+      <!-- Bottom Tabs: Memory / In-App Editable Description + roleRef / Level (Gaps 1, 3, 4!) -->
+      <section class="board-bottom" id="boardBottom" style="height:${state.bottomHeight}px;">
+        <div class="bottom-tabs">
+          <button class="btab ${state.bottomTab === 'desc' ? 'active' : ''}" data-btab="desc">描述 &amp; 类型（原地编辑）</button>
+          <button class="btab ${state.bottomTab === 'memory' ? 'active' : ''}" data-btab="memory">实例记忆（独立）</button>
+          <button class="btab ${state.bottomTab === 'level' ? 'active' : ''}" data-btab="level">权限级别（ADR 0041）</button>
+          <span style="margin-left:auto; font-size:10.5px; color:var(--dim); padding-bottom:4px;">↕ 拖上方横条调高度（双击复原）</span>
+        </div>
+        <div class="bottom-pane">
+          ${state.bottomTab === 'desc' ? `
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:7px; flex-wrap:wrap;">
+              <span style="color:var(--muted);">类型模板（<code>roleRef</code>）：</span>
+              <select id="roleSelect" style="background:var(--panel); color:var(--ink); border:1px solid var(--line-strong); border-radius:5px; padding:2px 6px; font:inherit;">
+                <option value="researcher" ${bot.roleId === 'researcher' ? 'selected' : ''}>调研员 · v3（全局角色模板）</option>
+                <option value="hw-assistant" ${bot.roleId === 'hw-assistant' ? 'selected' : ''}>硬件助理 · v1</option>
+                <option value="brief-editor" ${bot.roleId === 'brief-editor' ? 'selected' : ''}>简报编辑 · v2</option>
+              </select>
+              <span style="color:var(--dim); font-size:11px;">切换类型不清空实例记忆；描述.md 保存走 expectedHash 防覆盖</span>
+              <button class="mini-btn primary" id="saveDescBtn" style="margin-left:auto;">保存描述.md</button>
+            </div>
+            <textarea class="desc-editor" id="descEditor">${bot.desc}</textarea>
+          ` : state.bottomTab === 'memory' ? `
+            <div style="color:var(--muted); margin-bottom:6px;">
+              仅属于实例「${bot.name}」（存 <code>userData/owners/${bot.id}/memory.json</code>，镜像 <code>我的空间/Owner/${bot.name}/记忆.md</code>，不污染项目 Git 仓）。
+            </div>
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              <div class="affair-row-sb" style="cursor:default;"><span class="chip write">规则</span> 交付报告先给 3 条结论再列参数表 <span style="color:var(--dim); font-size:11px;">· 来自主聊天 owner_memory_propose（已确认）</span></div>
+              <div class="affair-row-sb" style="cursor:default;"><span class="chip">事实</span> 本项目主控板供电为 12V 3A，舵机总线优先 3.3V/5V 兼容</div>
+            </div>
+          ` : `
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+              <span>当前级别：</span>
+              <span class="scope-pill local">${bot.level === 'full' ? '完全访问（已接 AgentToolAuthorizationBroker）' : '自动接受编辑'}</span>
+              <button class="mini-btn">一键降到逐项确认</button>
+            </div>
+            <div style="color:var(--muted); font-size:11.5px; line-height:1.55;">
+              主聊天可在本项目「${p.name}」内直接建目录/写文档；交办执行会话按约定可写子目录运行。<br>
+              <b>硬底线始终暂停：</b>付款、验证码/签名、账号权限变更、未确认快照公开发布、项目外删除与 Bash 越界路径（注：首版 Bash 路径守卫非 OS 级容器沙箱）。
+            </div>
+          `}
+        </div>
+      </section>
+    `;
+
+    const tabOpen = document.getElementById('tabOpenAffair');
+    if (tabOpen && affairs[0]) tabOpen.onclick = () => { state.activeAffairId = affairs[0].id; state.centerView = 'affair'; state.scene = 's2'; renderAll(); };
+    document.getElementById('newAffairBtn').onclick = () => showToast(`新建交办：归属自动锁定为「${p.name}」（不再提供归属项目下拉框）`);
+    document.getElementById('editRoleBtn').onclick = () => { state.bottomTab = 'desc'; renderCenter(); showToast('可在下方直接切换 Bot 类型模板（roleRef）'); };
+
+    const barSend = document.getElementById('barSendBtn');
+    if (barSend) barSend.onclick = () => sendAffairsToCurrentChat([...state.selectedAffairs]);
+    const barClear = document.getElementById('barClearBtn');
+    if (barClear) barClear.onclick = () => { state.selectedAffairs.clear(); renderCenter(); };
+    const barAll = document.getElementById('barSelectAllBtn');
+    if (barAll) barAll.onclick = () => { affairs.forEach((a) => state.selectedAffairs.add(a.id)); renderCenter(); };
+
+    wbMainEl.querySelectorAll('.affair-card').forEach((el) => {
+      const id = el.dataset.affairId;
+      el.onclick = (e) => {
+        if (e.target.closest('.card-check') || e.metaKey || e.ctrlKey || e.shiftKey) {
+          e.stopPropagation();
+          if (state.selectedAffairs.has(id)) state.selectedAffairs.delete(id);
+          else state.selectedAffairs.add(id);
+          renderCenter();
+          return;
+        }
+        // Option C1: open middle Affair Tab, NEVER switch right panel!
+        state.activeAffairId = id;
+        state.centerView = 'affair';
+        state.scene = 's2';
+        renderAll();
+      };
+      el.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (!state.selectedAffairs.has(id)) {
+          state.selectedAffairs.clear();
+          state.selectedAffairs.add(id);
+          renderCenter();
+        }
+        openContextMenu(e.clientX, e.clientY, [...state.selectedAffairs]);
+      };
+    });
+
+    wbMainEl.querySelectorAll('[data-btab]').forEach((b) => {
+      b.onclick = () => { state.bottomTab = b.dataset.btab; renderCenter(); };
+    });
+    const saveDescBtn = document.getElementById('saveDescBtn');
+    if (saveDescBtn) {
+      saveDescBtn.onclick = () => {
+        const val = document.getElementById('descEditor').value;
+        bot.desc = val;
+        showToast('已调用 owner-profile:save-description（原子写 + expectedHash 冲突校验）');
+      };
+    }
+    const roleSel = document.getElementById('roleSelect');
+    if (roleSel) {
+      roleSel.onchange = () => {
+        bot.roleId = roleSel.value;
+        bot.roleLabel = roleSel.options[roleSel.selectedIndex].text.split('（')[0];
+        renderAll();
+        showToast(`已切换类型模板为「${bot.roleLabel}」（实例记忆与交办完整保留）`);
+      };
+    }
+
+    // Bind resizable bottom panel drag (Gap 4)
+    const handle = document.getElementById('bottomResizeHandle');
+    const bottomEl = document.getElementById('boardBottom');
+    if (handle && bottomEl) {
+      handle.ondblclick = () => { state.bottomHeight = 196; bottomEl.style.height = '196px'; showToast('面板高度已恢复默认'); };
+      handle.onmousedown = (e) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const startH = state.bottomHeight;
+        const onMove = (ev) => {
+          const next = Math.max(120, Math.min(420, startH + (startY - ev.clientY)));
+          state.bottomHeight = next;
+          bottomEl.style.height = next + 'px';
+        };
+        const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      };
+    }
+
+    // Bind rubber-band drag selection on boardScroll
+    const boardScroll = document.getElementById('boardScroll');
+    if (boardScroll) {
+      boardScroll.onmousedown = (e) => {
+        if (e.button !== 0 || e.target.closest('.affair-card, button, a, input, textarea, select')) return;
+        const sx = e.clientX, sy = e.clientY;
+        marqueeEl.style.left = sx + 'px'; marqueeEl.style.top = sy + 'px';
+        marqueeEl.style.width = '0px'; marqueeEl.style.height = '0px'; marqueeEl.style.display = 'block';
+        const onMove = (ev) => {
+          const x1 = Math.min(sx, ev.clientX), y1 = Math.min(sy, ev.clientY);
+          const w = Math.abs(ev.clientX - sx), h = Math.abs(ev.clientY - sy);
+          marqueeEl.style.left = x1 + 'px'; marqueeEl.style.top = y1 + 'px';
+          marqueeEl.style.width = w + 'px'; marqueeEl.style.height = h + 'px';
+          if (w < 6 && h < 6) return;
+          const rect = { left: x1, top: y1, right: x1 + w, bottom: y1 + h };
+          state.selectedAffairs.clear();
+          boardScroll.querySelectorAll('.affair-card').forEach((card) => {
+            const r = card.getBoundingClientRect();
+            const hit = !(r.right < rect.left || r.left > rect.right || r.bottom < rect.top || r.top > rect.bottom);
+            if (hit) state.selectedAffairs.add(card.dataset.affairId);
+            card.classList.toggle('selected', hit);
+          });
+        };
+        const onUp = () => {
+          marqueeEl.style.display = 'none';
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          renderCenter();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      };
+    }
+  }
+
+  function renderRight() {
+    const p = currentProject();
+    const bot = currentBot();
+    const mountedHtml = state.mountedRefs.length ? `
+      <div class="mounted-bar">
+        ${state.mountedRefs.map((ref) => `
+          <span class="ref-chip" title="交办引用（只携带 ID/标题/状态/归属，不复制状态、不自动发送、不扩权）">
+            <span>◈ ${ref.title}</span>
+            <span class="st">${ref.badge}</span>
+            <button data-rm-ref="${ref.id}">×</button>
+          </span>
+        `).join('')}
+      </div>` : '';
+
+    if (state.rightTarget === 'project-chat' || p.kind === 'remote' || !bot) {
+      agentPanelEl.innerHTML = `
+        <div class="ap-head">
+          <div class="ap-head-row1">
+            <span class="ap-name">${p.kind === 'remote' ? `${p.name} · 远程会话` : `${p.name} · 普通会话`}</span>
+            <span class="scope-pill ${p.kind === 'remote' ? 'remote' : 'local'}" style="margin-left:auto;">${p.kind === 'remote' ? `远程 · ${p.endpointName}` : `📁 ${p.name}`}</span>
+          </div>
+          <div class="ap-head-row2" style="padding-left:0;">
+            <span style="font-size:11px; color:var(--muted);">${p.kind === 'remote' ? '远程项目普通会话照常可用，不受本地 Bot 暂不可用影响' : '普通项目会话 · 也可直接接收看板右键「发送到当前会话」的交办引用'}</span>
+          </div>
+        </div>
+        <div class="timeline">
+          <div class="sys-divider">${p.kind === 'remote' ? '远程 Agent 运行正常' : '普通项目会话'}</div>
+          <div class="msg-a">
+            <div class="msg-author"><b>${p.kind === 'remote' ? '远程 Agent' : '项目 Agent'}</b></div>
+            <div>${p.kind === 'remote' ? '已连接到 mac-mini 上的 robot-firmware，可正常读代码和开远程终端。' : '你可以直接在看板框选多件交办并右键「发送到当前会话」，引用会挂载到下方输入框。'}</div>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          ${mountedHtml}
+          <div class="composer-box">
+            <textarea class="composer-input" id="composerInput" placeholder="输入消息…（右键挂载的交办引用不会自动发送）"></textarea>
+            <div class="composer-tools">
+              <button class="ct-btn">@ 挂载</button>
+              <button class="ct-btn">🖼 贴图</button>
+              <button class="ct-btn">🎙 语音</button>
+              <button class="send-btn" id="sendBtn">↑</button>
+            </div>
+          </div>
+        </div>
+      `;
+      bindRightCommon();
+      return;
+    }
+
+    const botAffairs = AFFAIRS.filter((a) => a.projectId === state.projectId && a.ownerId === bot.id);
+    const waiting = botAffairs.filter((a) => a.tone === 'red');
+
+    agentPanelEl.innerHTML = `
+      <!-- Single-Layer Read-Only Bot Header (NO second layer 主管 ✎ ∨!) -->
+      <div class="ap-head">
+        <div class="ap-head-row1">
+          <div class="avatar sm ${bot.color}">${bot.glyph}</div>
+          <span class="ap-name">${bot.name}</span>
+          <span class="status-badge ${bot.status}"><i></i>${bot.statusText}</span>
+          <div class="ap-menu-wrap">
+            <button class="mini-btn" id="apBoardBtn">看板</button>
+            <button class="mini-btn" id="apMoreBtn">⋯</button>
+            <div class="popover ${state.menuOpen ? 'open' : ''}">
+              <div class="pop-meta">
+                <div><b>唯一主聊天</b> · 标题只读跟随 Bot 名</div>
+                <div>类型：${bot.roleLabel}</div>
+                <div>绑定目录：<code>${p.path}</code></div>
+                <div>运行时：Codex（cwd = trustedWorkspace）</div>
+              </div>
+              <div class="pop-sep"></div>
+              <button class="pop-item" id="popCopyDiag"><span>复制脱敏诊断</span><small>ownerId</small></button>
+              <button class="pop-item" id="popOldNote"><span>查看历史改名备注</span><small>迁移保留</small></button>
+            </div>
+          </div>
+        </div>
+        <div class="ap-head-row2">
+          <span class="scope-pill local" title="主聊天直接绑定本项目根目录，不再走 global 回退">📁 工作区：${p.name}</span>
+          <span class="role-chip">${bot.roleLabel}</span>
+        </div>
+      </div>
+
+      ${waiting.length ? `
+        <div class="asks-strip">
+          <button class="asks-toggle" id="asksToggleBtn">
+            <span>${state.asksOpen ? '▾' : '▸'} 找你的事</span>
+            <span class="red-pill">${waiting.length}</span>
+            <span style="margin-left:auto; font-size:10.5px; color:var(--muted); font-weight:400;">点开中间 Tab · 不切右栏</span>
+          </button>
+          ${state.asksOpen ? `
+            <div class="asks-list">
+              ${waiting.map((a) => `
+                <div class="ask-item" data-ask-affair="${a.id}">
+                  <button class="ask-link" data-open-mid="${a.id}">📌 ${a.title}（在中间打开）›</button>
+                  <div style="font-size:11.5px; color:var(--body); margin-top:3px;">${a.askTitle}</div>
+                </div>
+              `).join('')}
+            </div>` : ''}
+        </div>` : ''}
+
+      <div class="timeline">
+        <div class="sys-divider">唯一主聊天 · 已绑定本项目 ${p.name}</div>
+        <div class="msg-u">帮我在 hardware/servo/ 下建个 reports 文件夹，把刚查到的舵机资料整理个目录索引</div>
+        <div class="msg-a">
+          <div class="msg-author"><b>${bot.name}</b> · 刚刚</div>
+          <div>好的，我已直接在当前绑定项目 <code>${p.name}</code> 内创建目录并写入索引：</div>
+          <div class="msg-box">
+            <b>✓ 已在本项目完成写入</b><br>
+            • 创建目录：<code>hardware/servo/reports/</code><br>
+            • 写入文件：<code>hardware/servo/reports/index.md</code>（同时只读汇总了我名下 2 件交办的产出）<br>
+            <span style="color:var(--muted); font-size:11px;">注：<code>cwd</code>、系统提示与 <code>trustedWorkspace</code> 全部严格锁定为 <code>${p.name}</code>，不会漂移到其他项目。</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Full Native Composer: Paste Images / @ / Voice / Stop! -->
+      <div class="composer-wrap">
+        ${mountedHtml}
+        <div class="composer-box">
+          <textarea class="composer-input" id="composerInput" placeholder="给 ${bot.name} 发消息（支持贴图、@ 挂载本项目文件、右键挂载交办引用、随时停止）…"></textarea>
+          <div class="composer-tools">
+            <button class="ct-btn" id="ctAtBtn">@ 挂载文件</button>
+            <button class="ct-btn" id="ctImgBtn">🖼 贴图</button>
+            <button class="ct-btn">🎙 语音</button>
+            <button class="ct-btn" title="流式回复时可随时停止">⏹ 停止</button>
+            <button class="send-btn" id="sendBtn">↑</button>
+          </div>
+        </div>
+      </div>
+    `;
+    bindRightCommon();
+  }
+
+  function bindRightCommon() {
+    const more = document.getElementById('apMoreBtn');
+    if (more) more.onclick = (e) => { e.stopPropagation(); state.menuOpen = !state.menuOpen; renderRight(); };
+    const boardBtn = document.getElementById('apBoardBtn');
+    if (boardBtn) boardBtn.onclick = () => { state.centerView = 'board'; state.scene = 's1'; renderAll(); };
+    const asksToggle = document.getElementById('asksToggleBtn');
+    if (asksToggle) asksToggle.onclick = () => { state.asksOpen = !state.asksOpen; renderRight(); };
+    agentPanelEl.querySelectorAll('[data-open-mid]').forEach((btn) => {
+      btn.onclick = () => {
+        state.activeAffairId = btn.dataset.openMid;
+        state.centerView = 'affair';
+        state.scene = 's2';
+        renderAll();
+        showToast('已在中间打开交办 Tab，右栏保持在唯一主聊天不切换（选项 C1）');
+      };
+    });
+    agentPanelEl.querySelectorAll('[data-ask-affair]').forEach((el) => {
+      el.oncontextmenu = (e) => { e.preventDefault(); openContextMenu(e.clientX, e.clientY, [el.dataset.askAffair]); };
+    });
+    agentPanelEl.querySelectorAll('[data-rm-ref]').forEach((btn) => {
+      btn.onclick = () => { state.mountedRefs = state.mountedRefs.filter((r) => r.id !== btn.dataset.rmRef); renderRight(); };
+    });
+    const sendBtn = document.getElementById('sendBtn');
+    if (sendBtn) sendBtn.onclick = () => showToast('演示：主聊天使用原生完整发送链路（带引用芯片、图片与本项目 workspaceRef）');
+    const popDiag = document.getElementById('popCopyDiag');
+    if (popDiag) popDiag.onclick = () => { state.menuOpen = false; renderRight(); showToast('已复制脱敏诊断（含 ownerId、workspaceHome、roleRef、runId）'); };
+    const popNote = document.getElementById('popOldNote');
+    if (popNote) popNote.onclick = () => { state.menuOpen = false; renderRight(); showToast('旧自定义标题（如「主管」）已保留在历史备注，不再覆盖头部 Bot 名'); };
+  }
+
+  function sendAffairsToCurrentChat(ids) {
+    const items = AFFAIRS.filter((a) => ids.includes(a.id));
+    if (!items.length) return;
+    items.forEach((a) => {
+      if (!state.mountedRefs.some((r) => r.id === a.id)) {
+        state.mountedRefs.push({ id: a.id, title: a.title, badge: a.badge });
+      }
+    });
+    renderRight();
+    const input = document.getElementById('composerInput');
+    if (input) input.focus();
+    showToast(`已发送 ${items.length} 件交办引用到当前会话（复用文件右键语义：只挂载不自动发、不复制状态）`);
+  }
+
+  function openContextMenu(x, y, ids) {
+    const count = ids.length;
+    const single = count === 1 ? AFFAIRS.find((a) => a.id === ids[0]) : null;
+    ctxMenuEl.innerHTML = `
+      <div class="ctx-header">
+        <span>${single ? `交办 · ${single.title.slice(0, 14)}…` : `已选 ${count} 件交办`}</span>
+        <span>context-action</span>
+      </div>
+      <button class="ctx-item primary-act" data-act="send"><span>↗ 发送到当前会话${count > 1 ? `（${count} 件引用）` : ''}</span></button>
+      <button class="ctx-item" data-act="copy"><span>📋 复制交办摘要（Markdown）</span></button>
+      <div class="ctx-sep"></div>
+      ${single ? `<button class="ctx-item" data-act="open"><span>◈ 在中间打开交办 Tab</span></button>` : ''}
+      <button class="ctx-item" data-act="pause"><span>⏸ 暂停选中交办（${count}）</span></button>
+      <button class="ctx-item" data-act="reassign"><span>⇄ 改派给本项目其他 Bot…</span></button>
+    `;
+    ctxMenuEl.style.left = Math.min(x, window.innerWidth - 250) + 'px';
+    ctxMenuEl.style.top = Math.min(y, window.innerHeight - 210) + 'px';
+    ctxMenuEl.classList.add('open');
+    ctxMenuEl.querySelectorAll('.ctx-item').forEach((btn) => {
+      btn.onclick = () => {
+        const act = btn.dataset.act;
+        ctxMenuEl.classList.remove('open');
+        if (act === 'send') sendAffairsToCurrentChat(ids);
+        else if (act === 'copy') showToast(`已复制 ${count} 件交办结构化摘要`);
+        else if (act === 'open') { state.activeAffairId = ids[0]; state.centerView = 'affair'; state.scene = 's2'; renderAll(); }
+        else if (act === 'pause') showToast(`已暂停 ${count} 件交办`);
+        else if (act === 'reassign') showToast('改派仅列出同项目下的启用 Bot（主进程强校验禁止跨项目改派）');
+      };
+    });
+  }
+
+  // Global bindings
+  document.querySelectorAll('.proj-tab').forEach((t) => {
+    t.onclick = () => switchProject(t.dataset.proj);
+  });
+  document.querySelectorAll('.rail-item').forEach((r) => {
+    r.onclick = () => {
+      if (r.dataset.rail === 'bots' || r.dataset.rail === 'handoffs') {
+        state.rail = r.dataset.rail;
+        renderAll();
+      } else if (r.dataset.rail === 'roles') {
+        showToast('「角色」是全局类型模板库（AgentRoleRegistry），任何项目新建 Bot 实例均可引用');
+      } else {
+        showToast(`切换到本项目「${r.textContent.trim()}」`);
+      }
+    };
+  });
+  document.querySelectorAll('.scene-btn').forEach((b) => {
+    b.onclick = () => {
+      state.scene = b.dataset.scene;
+      state.globalPopOpen = false;
+      if (state.scene === 's1') { state.projectId = 'robot'; state.rail = 'bots'; state.activeBotId = 'servo'; state.centerView = 'board'; state.rightTarget = 'bot'; }
+      else if (state.scene === 's2') { state.projectId = 'robot'; state.activeBotId = 'servo'; state.activeAffairId = 'aff-servo'; state.centerView = 'affair'; state.rightTarget = 'bot'; }
+      else if (state.scene === 's3') { state.projectId = 'robot'; state.activeBotId = 'servo'; state.centerView = 'board'; state.bottomTab = 'desc'; state.selectedAffairs = new Set(['aff-servo', 'aff-ctrl']); state.rightTarget = 'bot'; }
+      else if (state.scene === 's4') { state.projectId = 'remote-fw'; state.centerView = 'remote'; state.rightTarget = 'project-chat'; }
+      else if (state.scene === 's5') { state.projectId = 'robot'; state.activeBotId = 'servo'; state.centerView = 'migration'; state.rightTarget = 'bot'; }
+      renderAll();
+    };
+  });
+  document.getElementById('toggleNotesBtn').onclick = (e) => {
+    const on = document.body.classList.toggle('show-notes');
+    e.currentTarget.classList.toggle('active', on);
+    e.currentTarget.textContent = on ? '✦ 设计说明：开' : '✦ 设计说明：关';
+  };
+  document.getElementById('toggleChatTargetBtn').onclick = () => {
+    if (currentProject().kind === 'remote') return;
+    state.rightTarget = state.rightTarget === 'bot' ? 'project-chat' : 'bot';
+    renderRight();
+  };
+  document.getElementById('globalRedBtn').onclick = (e) => {
+    e.stopPropagation();
+    state.globalPopOpen = !state.globalPopOpen;
+    globalPopEl.classList.toggle('open', state.globalPopOpen);
+  };
+  globalPopEl.querySelectorAll('[data-jump-proj]').forEach((btn) => {
+    btn.onclick = () => {
+      state.globalPopOpen = false;
+      state.projectId = btn.dataset.jumpProj;
+      state.activeAffairId = btn.dataset.jumpAffair;
+      state.activeBotId = projectBots(state.projectId)[0]?.id || null;
+      state.centerView = 'affair';
+      state.rightTarget = 'bot';
+      state.scene = 's2';
+      renderAll();
+      showToast(`已切换到项目「${PROJECTS[state.projectId].name}」并定位到卡住的交办`);
+    };
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#ctxMenu')) ctxMenuEl.classList.remove('open');
+    if (state.menuOpen && !e.target.closest('.ap-menu-wrap')) { state.menuOpen = false; renderRight(); }
+    if (state.globalPopOpen && !e.target.closest('#globalPop') && !e.target.closest('#globalRedBtn')) {
+      state.globalPopOpen = false; globalPopEl.classList.remove('open');
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      ctxMenuEl.classList.remove('open');
+      state.menuOpen = false; state.globalPopOpen = false;
+      globalPopEl.classList.remove('open'); renderRight();
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
