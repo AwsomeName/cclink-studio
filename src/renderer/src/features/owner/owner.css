@@ -2203,13 +2203,20 @@
 }
 .own-people-head {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
+}
+/* 窄面板时标题区至少保留 200px，按钮组整体换到下一行，避免标题被挤成一字一行 */
+.own-people-title {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 .own-people-head h1 {
   margin: 0;
   font-size: 17px;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -2554,8 +2561,12 @@
 /* Employee board as cards (docs/design/owner-im-2026-12-04 §5). */
 .own-people-head-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+.own-people-head-actions button {
+  white-space: nowrap;
 }
 .owner-dialog .own-people-head-actions button {
   margin-left: 0;

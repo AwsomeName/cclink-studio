@@ -16201,6 +16201,15 @@ h6.file-preview-office-heading {
 .chs-banner.warn {
   color: #d7ba7d;
 }
+.chs-banner .chs-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
 .chs-banner.error,
 .chs-error {
   color: var(--error-color, #f48771);

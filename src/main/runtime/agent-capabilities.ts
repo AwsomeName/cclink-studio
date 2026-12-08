@@ -27,6 +27,11 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
     description:
       '通过 DeepSeek 搜索网页、读取网页正文。只读，会把搜索词和网址发到 DeepSeek；绑定可视浏览器的任务不提供。',
   },
+  agy: {
+    label: 'agy 委派',
+    description:
+      '会话 Agent 可把任务委派给本机 Antigravity CLI（agy）：能读写当前项目文件夹、在项目目录运行命令，内容会发往 Antigravity 云端。关闭后会话不再提供该工具。',
+  },
   'scheduled-task': {
     label: '定时任务',
     description: '只读查询当前工作空间的 Studio 定时任务、运行状态和历史。',

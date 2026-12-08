@@ -39,7 +39,8 @@ type Filter = 'all' | ComputeSlotSource
  */
 export function ComputeSlotsSettings({
   onOpenModelUsage,
-}: { onOpenModelUsage?: () => void } = {}): React.ReactElement {
+  onManageHosts,
+}: { onOpenModelUsage?: () => void; onManageHosts?: () => void } = {}): React.ReactElement {
   const api = window.cclinkStudio.computeSlots
   const board = useRuntimeQuotaStore((s) => s.board)
   const error = useRuntimeQuotaStore((s) => s.error)
@@ -86,7 +87,11 @@ export function ComputeSlotsSettings({
               查看历史 Token 用量 ↗
             </button>
           )}
-          <button onClick={() => setConnecting({ kind: 'add' })}>＋ 添加机器</button>
+          {onManageHosts && (
+            <button onClick={onManageHosts} title="设置 → 远程设备与主机">
+              管理远程主机 ↗
+            </button>
+          )}
           {refreshingAll ? (
             <button onClick={() => store().cancel()}>取消刷新</button>
           ) : (
@@ -112,14 +117,26 @@ export function ComputeSlotsSettings({
         </div>
       </div>
 
+      {board && !board.nodes.some((node) => node.source === 'codexhost' && !node.thisMachine) && (
+        <p className="cs-banner">
+          还没有接入其他电脑的 CodexHost 主机。{' '}
+          {onManageHosts && (
+            <button className="cs-link" onClick={onManageHosts}>
+              去远程设备与主机添加 ↗
+            </button>
+          )}
+        </p>
+      )}
       {board?.sources
-        .filter((source) => source.source !== 'local' && source.state !== 'ready')
+        .filter(
+          (source) =>
+            source.source !== 'local' &&
+            source.state !== 'ready' &&
+            source.state !== 'unconfigured',
+        )
         .map((source) => (
           <p key={source.source} className="cs-banner">
-            {SOURCE_LABEL[source.source]}：
-            {source.state === 'unconfigured'
-              ? '还没有添加机器。点“添加机器”，粘贴另一台电脑 CodexHost 里“复制登录链接”得到的链接。'
-              : (source.detail ?? '暂不可用')}
+            {SOURCE_LABEL[source.source]}：{source.detail ?? '暂不可用'}
           </p>
         ))}
       {offer && (
@@ -189,7 +206,12 @@ export function ComputeSlotsSettings({
           onClose={() => setRemoving(null)}
           onConfirm={() => {
             const nodeId = removing.nodeId
-            void run(nodeId, () => api.removeNode({ nodeId })).then((ok) => ok && setRemoving(null))
+            void run(nodeId, () => api.removeNode({ nodeId })).then((ok) => {
+              if (!ok) return
+              setRemoving(null)
+              // A removed local CodexHost can be imported again: look for it afresh.
+              void store().discoverLocal()
+            })
           }}
         />
       )}

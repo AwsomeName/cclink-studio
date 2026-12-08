@@ -14,12 +14,18 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
+import {
+  decideAcpDelegationPermission,
+  type AcpPermissionDecision,
+} from './acp-delegation-permission.js'
 import type {
   AgentBackendStatus,
   AgentEventHandler,
   AgentSendOptions,
   IAgentBackend,
 } from './types.js'
+
+export type { AcpPermissionDecision }
 
 const execFileAsync = promisify(execFile)
 
@@ -153,12 +159,21 @@ export async function probeAcpRuntime(
   }
 }
 
+export interface AcpDelegationOptions {
+  projectRoot: string
+  mode: 'review' | 'edit'
+  onPermission?: (decision: AcpPermissionDecision) => void
+  onToolCall?: (call: { kind: string | null; title: string | null; input: unknown }) => void
+}
+
 export interface LocalAcpBackendOptions {
   profile: AcpRuntimeProfile
   /** Parent folder for this backend's own empty workspace. */
   workspaceRoot: string
   /** Resolves the executable; tests inject a fake server. */
   resolveExecutable?: () => Promise<string | null>
+  /** Project-scoped delegation (ADR 0046); omit for text-only ADR 0030 turns. */
+  delegation?: AcpDelegationOptions
 }
 
 /**
@@ -202,7 +217,10 @@ export class LocalAcpBackend implements IAgentBackend {
 
   async sendMessage(message: string, options?: AgentSendOptions): Promise<void> {
     if (this.currentPrompt) throw new Error(`${this.label} 正在响应中`)
-    if (!(options?.disableBuiltinTools && options.allowedTools?.length === 0))
+    if (
+      !this.options.delegation &&
+      !(options?.disableBuiltinTools && options.allowedTools?.length === 0)
+    )
       throw new Error(`${this.label} 目前只用于 Bot 的纯文本步骤，不能执行带工具的任务`)
     if (options?.images?.length) throw new Error(`${this.label} 的纯文本步骤不接受图片`)
     const turnRevision = ++this.turnRevision
@@ -309,11 +327,14 @@ export class LocalAcpBackend implements IAgentBackend {
     connection?.close()
     if (child && !child.killed) child.kill()
     this.eventHandler = null
-    if (this.workspace) await rm(this.workspace, { recursive: true, force: true }).catch(() => {})
+    if (!this.options.delegation && this.workspace) {
+      await rm(this.workspace, { recursive: true, force: true }).catch(() => {})
+    }
     this.workspace = null
   }
 
   private async workspaceDir(): Promise<string> {
+    if (this.options.delegation) return this.options.delegation.projectRoot
     if (this.workspace) return this.workspace
     await mkdir(this.options.workspaceRoot, { recursive: true, mode: 0o700 })
     this.workspace = await mkdtemp(join(this.options.workspaceRoot, this.options.profile.id + '-'))
@@ -432,8 +453,31 @@ export class LocalAcpBackend implements IAgentBackend {
     return this.sessionId
   }
 
-  /** Text-only turns never grant a tool; the attempt is recorded and the turn stopped. */
+  /** Text-only turns never grant a tool; project delegation decides per ADR 0046. */
   private async handlePermission(params: RequestPermissionRequest) {
+    const delegation = this.options.delegation
+    if (delegation) {
+      const decision = await decideAcpDelegationPermission({
+        kind: params.toolCall.kind,
+        locations: params.toolCall.locations,
+        mode: delegation.mode,
+        projectRoot: delegation.projectRoot,
+      })
+      if (decision.allowed) {
+        const allowOnce = params.options.find((option) => option.kind === 'allow_once')
+        if (allowOnce) {
+          delegation.onPermission?.(decision)
+          return { outcome: { outcome: 'selected' as const, optionId: allowOnce.optionId } }
+        }
+        delegation.onPermission?.({ ...decision, allowed: false })
+        return { outcome: { outcome: 'cancelled' as const } }
+      }
+      delegation.onPermission?.(decision)
+      const rejectOnce = params.options.find((option) => option.kind === 'reject_once')
+      return rejectOnce
+        ? { outcome: { outcome: 'selected' as const, optionId: rejectOnce.optionId } }
+        : { outcome: { outcome: 'cancelled' as const } }
+    }
     this.stopForTool(params.toolCall.kind, params.toolCall.title)
     const rejectOnce = params.options.find((option) => option.kind === 'reject_once')
     return rejectOnce
@@ -485,7 +529,17 @@ export class LocalAcpBackend implements IAgentBackend {
     }
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       this.emitToolUpdate(update)
-      if (update.sessionUpdate === 'tool_call') this.stopForTool(update.kind, update.title)
+      if (update.sessionUpdate === 'tool_call') {
+        if (this.options.delegation) {
+          this.options.delegation.onToolCall?.({
+            kind: update.kind ?? null,
+            title: update.title ?? null,
+            input: update.rawInput ?? null,
+          })
+        } else {
+          this.stopForTool(update.kind, update.title)
+        }
+      }
     }
   }
 

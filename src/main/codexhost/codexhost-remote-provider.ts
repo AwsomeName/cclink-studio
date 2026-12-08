@@ -320,7 +320,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       throw failure(
         'account',
         REMOTE_ERROR_CODE.NOT_CONFIGURED,
-        '这台电脑已从「运行时额度」中移除，请重新添加',
+        '这台电脑的连接已移除，请到「设置 → 远程设备与主机」重新添加',
       )
     }
     return connection

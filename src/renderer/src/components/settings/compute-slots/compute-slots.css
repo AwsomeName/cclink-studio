@@ -387,3 +387,8 @@
 .cs-remove-notes {
   font-size: 12px;
 }
+
+/* 设置 → 远程设备与主机: the CodexHost block sits above the CCLink block. */
+.compute-slots.cs-hosts {
+  margin: 20px 0 28px;
+}

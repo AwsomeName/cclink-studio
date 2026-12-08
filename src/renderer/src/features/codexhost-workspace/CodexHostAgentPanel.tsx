@@ -8,6 +8,7 @@ import {
 } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { startCodexHostSessionSync, useCodexHostSessionStore } from './codexhost-session-store'
 
@@ -282,7 +283,14 @@ function LinkBanner({
   if (link === 'auth-failed')
     return (
       <div className="chs-banner error">
-        {machineName} 的登录凭据已失效，请在「设置 → 运行时额度」更新登录链接
+        {machineName} 的登录凭据已失效，请到「设置 → 远程设备与主机」点“更新连接”。{' '}
+        <button
+          type="button"
+          className="chs-link"
+          onClick={() => useAppPageStore.getState().openSettings('remote-devices')}
+        >
+          去更新连接
+        </button>
       </div>
     )
   if (link === 'online' && chatEnabled === false)

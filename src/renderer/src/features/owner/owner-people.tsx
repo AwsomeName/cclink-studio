@@ -372,7 +372,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       <div className="own-people-top">
         <header className="own-people-head">
           <OwnerAvatar p={p} size={44} />
-          <div>
+          <div className="own-people-title">
             <h1>
               {p.name} 的看板
               {role && <span className="own-tag own-tag-role">{role}</span>}

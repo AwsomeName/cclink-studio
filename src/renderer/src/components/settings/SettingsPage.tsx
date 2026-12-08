@@ -48,6 +48,7 @@ import { ComponentManagementSettings } from './ComponentManagementSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { ModelUsageSettings } from './model-usage/ModelUsageSettings'
 import { ComputeSlotsSettings } from './compute-slots/ComputeSlotsSettings'
+import { CodexHostHostsPanel } from './compute-slots/CodexHostHostsPanel'
 import { ApiConnectionsSettings, connectionServiceFromSection } from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
 import './api-connections-settings.css'
@@ -89,7 +90,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'web-accounts', label: '网站与账号', group: '资源管理', icon: IconGlobe },
   { id: 'roles', label: '角色', group: '资源管理', icon: IconRobot },
   { id: 'data-connections', label: '数据源连接', group: '资源管理', icon: IconDatabase },
-  { id: 'remote-devices', label: '远程设备', group: '资源管理', icon: IconCloud },
+  { id: 'remote-devices', label: '远程设备与主机', group: '资源管理', icon: IconCloud },
   { id: 'appearance', label: '外观', group: '通用', icon: IconPaintbrush },
   { id: 'editor', label: '编辑器', group: '通用', icon: IconFile },
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
@@ -129,7 +130,6 @@ const SETTINGS_SEARCH_INDEX: Array<{
     keywords: [
       'quota',
       'rate limit',
-      'codexhost',
       'agy',
       'codex',
       'claude',
@@ -139,8 +139,39 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '运行时',
       '订阅',
       '账号',
-      '多机',
+    ],
+  },
+  {
+    sectionId: 'remote-devices',
+    label: '远程设备与主机',
+    description:
+      '添加、更新或移除另一台电脑的 CodexHost 主机（粘贴登录链接），以及 CCLink 账号与设备。',
+    keywords: [
+      'codexhost',
+      'remote',
+      'host',
+      'pair',
+      '远程主机',
+      '添加远程主机',
+      '远程电脑',
+      '添加电脑',
+      '连接电脑',
+      '远程连接',
+      '接入',
+      '一键接入',
+      '本机 codexhost',
+      '本机',
       '远程',
+      '主机',
+      '电脑',
+      '多机',
+      '配对',
+      '添加主机',
+      '添加机器',
+      '登录链接',
+      '远程工作空间',
+      'cclink',
+      '设备',
     ],
   },
   {
@@ -501,12 +532,18 @@ export function SettingsPage({
   const searchResults = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     if (!query) return []
-    return SETTINGS_SEARCH_INDEX.filter(
-      (item) =>
-        item.label.toLowerCase().includes(query) ||
-        item.description.toLowerCase().includes(query) ||
-        item.keywords.some((keyword) => keyword.toLowerCase().includes(query)),
-    )
+    // Name and keyword hits come before description-only hits.
+    const rank = (item: (typeof SETTINGS_SEARCH_INDEX)[number]): number =>
+      item.label.toLowerCase().includes(query) ||
+      item.keywords.some((keyword) => keyword.toLowerCase().includes(query))
+        ? 0
+        : item.description.toLowerCase().includes(query)
+          ? 1
+          : 2
+    return SETTINGS_SEARCH_INDEX.map((item, index) => ({ item, index, rank: rank(item) }))
+      .filter((entry) => entry.rank < 2)
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .map((entry) => entry.item)
   }, [searchQuery])
 
   const update = (partial: Partial<AppSettings>): void => {
@@ -814,8 +851,13 @@ export function SettingsPage({
         )}
         {activeSection === 'remote-devices' && (
           <section className="settings-section">
-            <h2>远程设备</h2>
-            <p className="settings-description">本机账号与设备连接，不写入项目文件或 Git。</p>
+            <h2>远程设备与主机</h2>
+            <p className="settings-description">
+              连接其他电脑：上面是 CodexHost 主机，下面是 CCLink
+              账号与设备。连接只保存在本机，不写入项目文件或 Git。
+            </p>
+            <CodexHostHostsPanel onOpenQuota={() => navigateSettings('compute-slots')} />
+            <h3>CCLink 账号与设备</h3>
             <CclinkPanel configuration />
           </section>
         )}
@@ -931,7 +973,10 @@ export function SettingsPage({
 
         {activeSection === 'components' && <ComponentManagementSettings />}
         {activeSection === 'compute-slots' && (
-          <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
+          <ComputeSlotsSettings
+            onOpenModelUsage={() => navigateSettings('model-usage')}
+            onManageHosts={() => navigateSettings('remote-devices')}
+          />
         )}
         {activeSection === 'model-usage' && (
           <>

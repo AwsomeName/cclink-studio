@@ -318,7 +318,11 @@ export class CodexHostSessionService {
 
   private connection(machineId: string): CodexHostConnection {
     const connection = this.options.connections.get(machineId)
-    if (!connection) throw new CodexHostSessionError('NOT_FOUND', '这台电脑已从运行时额度中移除')
+    if (!connection)
+      throw new CodexHostSessionError(
+        'NOT_FOUND',
+        '这台电脑的连接已移除，请到「设置 → 远程设备与主机」重新添加',
+      )
     return connection
   }
 

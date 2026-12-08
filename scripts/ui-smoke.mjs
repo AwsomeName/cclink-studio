@@ -304,7 +304,7 @@ async function clickByTitle(page, title) {
 
 async function ensureActivityPanel(page, panelId, title) {
   if (panelId === 'cclink') {
-    await openResourceSettings(page, '远程设备')
+    await openResourceSettings(page, '远程设备与主机')
     return
   }
   if (panelId === 'operations' || panelId === 'agent-roles') {
