@@ -38,6 +38,7 @@ export class OwnerMemoryService {
     /** The Owner's readable folder (我的空间/Owner/<名字>), for 记忆.md. */
     private readonly folder: (ownerId: string) => Promise<string>,
     private readonly now: () => number = Date.now,
+    private readonly forgetRuleSessions?: (ownerId: string) => Promise<void>,
   ) {}
   private serial<T>(fn: () => Promise<T>) {
     const job = this.tail.then(fn, fn)
@@ -185,7 +186,10 @@ export class OwnerMemoryService {
   remove(ownerId: string, id: string): Promise<void> {
     return this.serial(async () => {
       const data = await this.load(ownerId)
-      if (!data.entries.some((x) => x.id === id)) return
+      const entry = data.entries.find((x) => x.id === id)
+      if (!entry || entry.status === 'removed') return
+      if (entry.kind === 'rule' && entry.status === 'active')
+        await this.forgetRuleSessions?.(ownerId)
       await this.store(
         ownerId,
         {

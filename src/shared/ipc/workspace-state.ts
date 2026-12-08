@@ -52,6 +52,8 @@ export type WorkspaceConversationHistoryMutation =
   | { type: 'delete-conversation'; conversationId: string }
 
 export interface WorkspaceStateSetSectionOptions {
+  /** Clear only this saved selection while preserving concurrent history writes. */
+  clearActiveConversationId?: string
   /** 会缩短会话历史的用户显式操作；普通快照写入不得携带。 */
   conversationHistoryMutation?: WorkspaceConversationHistoryMutation
 }

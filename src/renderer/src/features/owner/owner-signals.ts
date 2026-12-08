@@ -9,7 +9,7 @@ import { homeMatches, homeOf } from './affair-home'
 import { useHomeLocations } from './home-locations'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
-import { PAUSED_OWNER_DISABLED } from './owner-affair-actions'
+import { PAUSED_OWNER_DISABLED } from '@shared/owner/affair'
 import type { Affair } from './affair'
 
 // The project Bot and 交办 entries share a count. The status bar aggregates across projects.

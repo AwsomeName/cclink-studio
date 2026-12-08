@@ -16,6 +16,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import type { Tab } from '../../types'
 import {
+  fillAffairTabTitles,
   finishNewAffair,
   openOwnerAffair,
   openOwnerHome,
@@ -243,6 +244,8 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
  */
 export function OwnerBackground() {
   const items = useOwners((s) => s.items)
+  const tabs = useTabStore((s) => s.tabs)
+  useEffect(() => fillAffairTabTitles(items), [items, tabs])
   useEffect(() => {
     void loadDirectories()
     void useOwnerProfiles.getState().load()

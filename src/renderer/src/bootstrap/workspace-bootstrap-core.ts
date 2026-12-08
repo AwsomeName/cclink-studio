@@ -28,7 +28,7 @@ export interface WorkspaceBootstrapDeps {
   }
   hydrateBrowserTabs: (value: unknown) => void
   hydrateTabs: (value: unknown, ref: WorkspaceRef) => void
-  restoreAffairSelection?: (id: unknown, ref: WorkspaceRef) => void
+  restoreAffairSelection?: (id: unknown, ref: WorkspaceRef) => void | Promise<void>
   hydrateRecentlyClosedTabs?: (value: unknown, ref: WorkspaceRef) => void
   hydrateEditorDrafts: (value: unknown) => void
   hydrateFileTree: (value: unknown) => void
@@ -148,7 +148,11 @@ export async function restoreWorkspaceState(
       merge: true,
     })
     const saved = sections.agentConversations as { activeConversationId?: unknown } | undefined
-    deps.restoreAffairSelection?.(saved?.activeConversationId, workspaceRef)
+    try {
+      await deps.restoreAffairSelection?.(saved?.activeConversationId, workspaceRef)
+    } catch (error) {
+      deps.warn('[WorkspaceBootstrap] 旧交办选择迁移失败:', error)
+    }
     const hydratedConversationSummary = summarizeWorkspaceConversationSnapshot(
       deps.getHydratedAgentConversations?.() ?? scopedAgentSnapshot.value,
     )

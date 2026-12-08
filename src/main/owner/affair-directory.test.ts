@@ -502,3 +502,34 @@ it('reads one affair with its unsaved confirmation, as the list does', async () 
   // In a fresh service too, which only finds the unsaved save on disk.
   expect((await service().read(a.id)).directory!.error).toBeTruthy()
 })
+
+it('restores only the pauses owned by the disabled profile after restart', async () => {
+  const { affair, dir } = await setup()
+  const open = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => ({ kind: 'personal' }),
+    )
+  const store = open()
+  const owner = { id: randomUUID(), workspaceHome: { kind: 'personal' } as const }
+  await store.save({ ...affair, ownerId: owner.id }, 0)
+  const manual = await store.save({ ...affair, id: randomUUID(), ownerId: owner.id }, 0)
+  const other = await store.save({ ...affair, id: randomUUID(), ownerId: randomUUID() }, 0)
+  const original = await store.setPaused(manual.id, '你暂停了')
+  await store.setPaused(other.id, '负责人已停用，待改派')
+  const changes: string[] = []
+  const saved = (a: AffairRecord) => {
+    changes.push(a.id)
+  }
+  await store.setPaused(affair.id, '负责人已停用，待改派')
+  expect((await store.read(affair.id)).paused?.reason).toBe('负责人已停用，待改派')
+  const restarted = open()
+  await restarted.resumeDisabledOwnerAffairs(owner, saved)
+  await restarted.resumeDisabledOwnerAffairs(owner, saved)
+  expect(changes).toEqual([affair.id])
+  expect((await restarted.read(affair.id)).paused).toBeNull()
+  expect(await restarted.read(manual.id)).toEqual(original)
+  expect((await restarted.read(other.id)).paused?.reason).toBe('负责人已停用，待改派')
+})

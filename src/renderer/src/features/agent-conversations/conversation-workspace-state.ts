@@ -1,3 +1,4 @@
+import { parseOwnerConversation } from '@shared/owner/profile'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import {
@@ -218,7 +219,7 @@ export function normalizeConversationSnapshot(
     conversations[parsed.activeConversationId] &&
     !conversations[parsed.activeConversationId].archivedAt
       ? parsed.activeConversationId
-      : order.find((id) => !conversations[id].archivedAt)
+      : order.find((id) => !parseOwnerConversation(id) && !conversations[id].archivedAt)
 
   if (!activeConversationId) {
     const fresh = createAgentConversationState(undefined, { workspaceRef })
@@ -469,6 +470,7 @@ export function buildAgentConversationWorkspaceSnapshot(
 
   const conversationOrder = Object.keys(conversations)
   const currentActiveConversationId =
+    !parseOwnerConversation(state.activeConversationId) &&
     conversations[state.activeConversationId] &&
     !conversations[state.activeConversationId].archivedAt
       ? state.activeConversationId
@@ -482,11 +484,14 @@ export function buildAgentConversationWorkspaceSnapshot(
   const activeConversationId =
     currentActiveConversationId ??
     (rememberedActiveConversationId &&
+    !parseOwnerConversation(rememberedActiveConversationId) &&
     conversations[rememberedActiveConversationId] &&
     !conversations[rememberedActiveConversationId].archivedAt
       ? rememberedActiveConversationId
-      : (conversationOrder.find((id) => !conversations[id].archivedAt) ??
-        conversationOrder[0] ??
+      : (conversationOrder.find(
+          (id) => !parseOwnerConversation(id) && !conversations[id].archivedAt,
+        ) ??
+        conversationOrder.find((id) => !parseOwnerConversation(id)) ??
         null))
 
   return {

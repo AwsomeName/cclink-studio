@@ -17,6 +17,7 @@ import { z } from 'zod'
 import {
   affair,
   affairDelivered,
+  PAUSED_OWNER_DISABLED,
   sameHome,
   homeKey,
   homeOrPersonal,
@@ -149,6 +150,7 @@ export class AffairDirectoryService {
     private readonly activeOwnerHome?: (id: string) => Promise<WorkspaceHome | undefined>,
     /** Checks and locates affair homes (ADR 0042); without it homes are stored as given. */
     private readonly homes?: AffairHomes,
+    private readonly forgetSessions?: (affairId: string) => Promise<void>,
   ) {}
   private async checkOwner(ownerId: string | null | undefined) {
     if (!ownerId) return
@@ -477,6 +479,8 @@ export class AffairDirectoryService {
         throw Error('事务版本已变化，请重新查看')
       if (!sameHome(j.record.workspaceHome, home)) throw new CrossWorkspaceReassignError()
       if (j.record.ownerId === ownerId) return this.view(path, j)
+      // Complete the durable reset before exposing the new owner (including after a crash).
+      await this.forgetSessions?.(id)
       const record = { ...structuredClone(j.record), ownerId, updated: Date.now() }
       return this.stage(path, { revision, record, action: 'update' })
     })
@@ -503,6 +507,33 @@ export class AffairDirectoryService {
       if (!paused && !j.record.paused) return this.view(path, j)
       const record = { ...structuredClone(j.record), paused, updated: Date.now() }
       return this.stage(path, { revision: j.revision, record, action: 'update' })
+    })
+  }
+  /** Release only pauses created by disabling this Bot, using the latest journal revision. */
+  resumeDisabledOwnerAffairs(
+    owner: { id: string; workspaceHome: WorkspaceHome },
+    saved: (a: Affair) => void,
+  ) {
+    return this.serial(async () => {
+      const { items, errors } = await this.listRecords()
+      if (errors.length) throw Error(errors.join('；'))
+      for (const a of items) {
+        if (
+          a.ownerId !== owner.id ||
+          a.paused?.reason !== PAUSED_OWNER_DISABLED ||
+          !sameHome(a.workspaceHome, owner.workspaceHome)
+        )
+          continue
+        if (a.directory?.error) throw Error(a.directory.error)
+        const record = affair.parse({ ...a, paused: null, updated: Date.now() })
+        const updated = await this.stage(a.directory!.path, {
+          revision: a.directory!.revision,
+          record,
+          action: 'update',
+        })
+        saved(updated)
+        if (updated.directory?.error) throw Error(updated.directory.error)
+      }
     })
   }
   /** Repair a missing home; unfinished assigned work waits for a Bot in the repaired project. */

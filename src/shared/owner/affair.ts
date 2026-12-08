@@ -4,6 +4,8 @@ import { researchSchema } from './research'
 import { z } from 'zod'
 import { ownerSlot } from '../ipc/owner-preferences'
 
+export const PAUSED_OWNER_DISABLED = '负责人已停用，待改派'
+
 export const material = z.object({
   name: z.string().trim().min(1).max(120),
   text: z.string().max(4000),

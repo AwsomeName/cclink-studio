@@ -1,3 +1,4 @@
+import { OWNER_CONVERSE_MAX_LENGTH } from '@shared/ipc/owner-runtime'
 import { useState, useSyncExternalStore, useRef, useEffect } from 'react'
 import {
   ComposerFrame,
@@ -268,7 +269,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   }
   function send() {
     const t = text.trim()
-    if (chatBusy || !t || t.length > 1500 || a.directory?.error) return
+    if (chatBusy || !t || t.length > OWNER_CONVERSE_MAX_LENGTH || a.directory?.error) return
     set('')
     act(() => converse(a.id, t))
   }
@@ -678,7 +679,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     submitLabel: '发送给 Bot',
     canSubmit: !chatBusy && !a.directory?.error && !!text.trim(),
     submitting: chatBusy,
-    maxLength: 1500,
+    maxLength: OWNER_CONVERSE_MAX_LENGTH,
     textareaRef: input,
     onChange: set,
     onSubmit: send,

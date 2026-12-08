@@ -206,7 +206,9 @@ function protectConversationHistory(
       activeConversationId:
         typeof next.activeConversationId === 'string' && conversations[next.activeConversationId]
           ? next.activeConversationId
-          : (order[0] ?? null),
+          : next.activeConversationId === null && current.activeConversationId === null
+            ? null
+            : (order[0] ?? null),
     },
     protected: true,
   }
@@ -1705,6 +1707,12 @@ export class WorkspaceStateService {
       return protectLegacyBrowserBookmarks(current.sections.browserTabs, value)
     }
     if (section !== 'agentConversations') return value
+    if (options?.clearActiveConversationId) {
+      const saved = current.sections.agentConversations as ConversationSnapshotShape | undefined
+      return saved?.activeConversationId === options.clearActiveConversationId
+        ? { ...saved, activeConversationId: null }
+        : saved
+    }
     const result = protectConversationHistory(
       current.sections.agentConversations,
       value,

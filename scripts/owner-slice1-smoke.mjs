@@ -543,6 +543,22 @@ try {
   await again.locator(`[data-owner-row="${legacyId}"]`).getByText('负责人已停用，待改派').waitFor()
   await again.screenshot({ path: join(root, '12-after-restart.png') })
   step('10 重启后员工、归属、暂停状态和交办列表都在')
+  await openPanel(again, 'Bot')
+  const helper = again.locator(`[data-owner-contact="${helperId}"]`)
+  await helper.hover()
+  await helper.getByRole('button', { name: '看助理的看板' }).click()
+  const helperBoard = again.locator(`[data-owner-board="${helperId}"]`)
+  await helperBoard.getByRole('button', { name: '恢复启用' }).click()
+  await helperBoard.getByRole('button', { name: '停用', exact: true }).waitFor()
+  await openPanel(again, '交办')
+  const resumed = again.locator(`[data-owner-row="${legacyId}"]`)
+  await resumed.getByText(/助理 ·/).waitFor()
+  await resumed.getByText('负责人已停用，待改派').waitFor({ state: 'hidden' })
+  assert(
+    !(await again.evaluate((id) => window.cclinkStudio.ownerDirectories.get(id), legacyId)).paused,
+    '启用后仍有停用暂停',
+  )
+  step('11 恢复启用后，交办列表即时解除因停用写入的暂停')
   await s.close()
 } catch (e) {
   await s.fail(e)

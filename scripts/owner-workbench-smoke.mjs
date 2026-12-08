@@ -4,7 +4,7 @@
 // Owner slice 1): isolated home and profile, real main process.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-workbench-smoke.mjs
 // Drafting and replying require an available Owner runtime.
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -22,7 +22,7 @@ const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
 
 try {
   const page = await s.launch()
-  const space = await firstUse(s)
+  await firstUse(s)
   step('我的空间首次设置完成')
 
   // 1. Owner affairs live in the left 交办 list (docs/design/owner-im-2026-12-04); no overlay.
@@ -160,27 +160,37 @@ try {
   step('7b Agent 在中间且有打开的 Tab 时，「当前会话」能收起回到工作台')
 
   // Reproduce a pre-C1 selection after the isolated window has flushed on exit.
+  const expectedTitle = await tree
+    .locator(`[data-owner-row="${ids[0]}"] .own-tree-name`)
+    .innerText()
+  const previousTab = page
+    .getByRole('tablist', { name: '工作台标签' })
+    .getByRole('tab')
+    .filter({ hasText: expectedTitle })
+  await previousTab.hover()
+  await previousTab.locator('.tab-close').click()
+  await previousTab.waitFor({ state: 'detached' })
   await s.close()
-  const stateDir = join(space, '.cclink-studio', 'state')
-  const names = (await readdir(stateDir)).filter((name) => name.endsWith('.json'))
-  const snapshots = await Promise.all(
-    names.map(async (name) => {
-      const stateFile = join(stateDir, name)
-      return { stateFile, state: JSON.parse(await readFile(stateFile, 'utf8')) }
-    }),
-  )
-  const userSnapshot = snapshots.find(
-    ({ state }) =>
-      state.snapshot.sections.agentConversations?.conversations?.['owner-desk-' + ownerId],
-  )
-  assert(userSnapshot, '缺少保存当前 Bot 主聊天的用户快照')
-  const { stateFile, state } = userSnapshot
-  state.snapshot.sections.agentConversations.activeConversationId = 'owner-' + ids[0] + '-chat'
+  const legacy = 'owner-' + ids[0] + '-chat'
+  const stateFile = join(s.profile, 'workspace-state.json')
+  const state = JSON.parse(await readFile(stateFile, 'utf8'))
+  const globalChat = (file) =>
+    Object.values(file.workspaces).find(
+      (snap) => !snap.workspacePath && snap.sections.agentConversations?.conversations?.[legacy],
+    )?.sections.agentConversations
+  const global = globalChat(state)
+  assert(global, '缺少落在 global 快照的交办过程记录')
+  global.activeConversationId = legacy
   await writeFile(stateFile, JSON.stringify(state))
 
   const again = await s.launch()
   await again.locator(`.owner-host-tab [data-owner-id="${ids[0]}"]`).waitFor({ timeout: 20000 })
   await again.getByText('交办对话已移到中间的交办页', { exact: true }).first().waitFor()
+  await again
+    .getByRole('tablist', { name: '工作台标签' })
+    .getByRole('tab', { selected: true })
+    .getByText(expectedTitle, { exact: true })
+    .waitFor()
   const restoredRecord = again.locator('.owner-host-tab .own-affair-process')
   await restoredRecord.locator('summary').click()
   await restoredRecord.getByLabel('选择记录').selectOption('chat')
@@ -191,7 +201,7 @@ try {
   )
 
   await shot('8-after-restart')
-  step('8 旧交办选择恢复到中间并提示迁移，可阅读落盘的过程记录')
+  step('8 从 global 恢复交办到新 Tab，显示交办标题、迁移提示和落盘的过程记录')
 
   // Text supplements from the Tab still go through the affair coordination flow.
   const officer = again.locator('.owner-host-tab aside[data-owner-officer]')
@@ -215,6 +225,16 @@ try {
   await again.screenshot({ path: join(root, '9-reply.png') })
   step('9 交办页提交纯文字补充，收到负责 Bot 答复', { reply: last.slice(0, 120) })
 
+  await s.close()
+  const saved = globalChat(JSON.parse(await readFile(stateFile, 'utf8')))
+  assert(saved && saved.activeConversationId !== legacy, 'global 迁移标记未清除或历史已丢失')
+  const secondRestart = await s.launch()
+  await secondRestart.locator(`.owner-host-tab [data-owner-id="${ids[0]}"]`).waitFor()
+  assert(
+    !(await secondRestart.getByText('交办对话已移到中间的交办页', { exact: true }).count()),
+    '重复提示迁移',
+  )
+  step('10 二次重启保留交办页与 global 记录，不重复迁移')
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))
   await s.close()

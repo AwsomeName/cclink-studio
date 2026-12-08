@@ -204,6 +204,7 @@ export function parseWorkspaceStateSectionValue(
 
 export const workspaceStateSetSectionOptionsSchema = z
   .object({
+    clearActiveConversationId: boundedIdentifierSchema(256).optional(),
     conversationHistoryMutation: z
       .discriminatedUnion('type', [
         z.object({

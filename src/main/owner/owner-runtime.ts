@@ -89,12 +89,31 @@ export class OwnerRuntime {
     for (const p of items) if (p.status === 'disabled') this.disabled.add(p.id)
   }
   /** An affair saved through any path (the renderer's commands included) becomes the latest. */
-  saved(a: Affair): void {
+  saved(a: Affair, notify = false): void {
     this.cache.set(a.id, a)
+    if (notify) this.notifyAffair(a.id)
   }
   dispose(): void {
     this.unsubscribe?.()
     this.unsubscribe = null
+  }
+
+  /** Drop native continuity, including disk-only sessions. Visible transcripts remain in workspace state. */
+  async forgetAffairSessions(affairId: string): Promise<void> {
+    const bridge = this.deps.bridge()
+    if (!bridge) throw Error('Agent 服务未就绪，无法清除旧 Bot 的原生会话')
+    await Promise.all(
+      ['main', 'chat', ...'abcdefghijklmnopqrstuvwxyz'].map((mode) =>
+        bridge.closeConversation('owner-' + affairId + '-' + mode),
+      ),
+    )
+  }
+
+  async forgetOwnerSessions(ownerId: string): Promise<void> {
+    const { items, errors } = await this.deps.affairs.list()
+    if (errors.length) throw Error(errors.join('；'))
+    for (const affair of items)
+      if (affair.ownerId === ownerId) await this.forgetAffairSessions(affair.id)
   }
 
   private async loadKinds() {

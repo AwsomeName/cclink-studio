@@ -1,4 +1,5 @@
 import { shell } from 'electron'
+import type { OwnerProfile } from '../../shared/owner/profile'
 import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
 import {
   registerTrustedIpcContract,
@@ -11,8 +12,9 @@ import type { OwnerMemoryService } from './owner-memory'
 export function registerOwnerProfiles(
   guard: TrustedRendererGuard,
   service: OwnerProfileService,
-  /** An Owner was enabled or disabled; the Owner runtime re-reads which ones are active. */
-  statusChanged: () => void = () => {},
+  /** Release pauses owned by the old disabled state before publishing the active profile. */
+  beforeEnable: (profile: OwnerProfile) => Promise<void>,
+  refreshOwners: () => Promise<void>,
 ) {
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
   registerTrustedIpcContract(ownerProfileIpc.locateHomes, guard, () => service.locateHomes())
@@ -26,8 +28,8 @@ export function registerOwnerProfiles(
     service.update(id, input),
   )
   registerTrustedIpcContract(ownerProfileIpc.setStatus, guard, async (_e, id, status) => {
-    const p = await service.setStatus(id, status)
-    statusChanged()
+    const p = await service.setStatus(id, status, beforeEnable)
+    await refreshOwners()
     return p
   })
   registerTrustedIpcContract(ownerProfileIpc.description, guard, (_e, id) =>

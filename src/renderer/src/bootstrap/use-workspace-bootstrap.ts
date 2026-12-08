@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { restoreAffairSelection } from '../features/owner/owner-workbench'
+import { restoreStartupAffairSelection } from '../features/owner/owner-workbench'
 import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
 import { showWorkspaceHome } from '../features/workspace-open/workspace-home-navigation'
 import {
@@ -57,7 +57,7 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
     hydrateTabs: (value, workspaceRef) =>
       useTabStore.getState().hydrateFromWorkspaceState(value, { workspaceRef }),
     hydrateRecentlyClosedTabs,
-    restoreAffairSelection,
+    restoreAffairSelection: restoreStartupAffairSelection,
     hydrateEditorDrafts: (value) => useEditorStore.getState().hydrateFromWorkspaceState(value),
     hydrateFileTree: (value) => useFsStore.getState().hydrateFromWorkspaceState(value),
     hydrateAgentConversations: (value, options) =>

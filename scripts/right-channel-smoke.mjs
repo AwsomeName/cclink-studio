@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Project Bot navigation, single desk header and a pre-0047 title, in an isolated Electron profile.
+// Project Bot navigation, single desk header and a pre-0048 title, in an isolated Electron profile.
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'

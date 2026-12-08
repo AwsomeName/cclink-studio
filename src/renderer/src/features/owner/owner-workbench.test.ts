@@ -13,6 +13,8 @@ import {
   openOwnerDesk,
   openOwnerHome,
   restoreAffairSelection,
+  restoreStartupAffairSelection,
+  fillAffairTabTitles,
   showAllAffairs,
 } from './owner-workbench'
 import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../../stores/agent-store'
@@ -217,6 +219,62 @@ describe('opening a Bot shows it in the Agent panel', () => {
         ref: { type: 'owner-affair', affairId: id },
       },
     ])
+  })
+
+  it('consumes a global-only selection once, when the located affair belongs to the opening project', async () => {
+    const id = crypto.randomUUID()
+    const legacy = 'owner-' + id + '-chat'
+    let selection: string | null = legacy
+    const api = window.cclinkStudio
+    Object.assign(api, {
+      ownerDirectories: {
+        get: async () => ({ id, workspaceHome: { kind: 'local', path: '/old-name' } }),
+        locateHomes: async () => ({ [id]: { status: 'moved', path: '/biology' } }),
+      },
+    })
+    vi.spyOn(api.workspaceState, 'get').mockImplementation(async () => ({
+      version: 1,
+      workspaceId: 'global',
+      ownerKey: null,
+      workspaceKey: null,
+      workspacePath: null,
+      updatedAt: 1,
+      sections: { agentConversations: { activeConversationId: selection } },
+    }))
+    const clear = vi
+      .spyOn(api.workspaceState, 'setSection')
+      .mockImplementation(async (_path, _section, _value, _key, options) => {
+        if (options?.clearActiveConversationId === selection) selection = null
+        return { success: true }
+      })
+    const tab = () => useTabStore.getState().tabs.find((t) => t.ownerAffair?.affairId === id)
+    await restoreStartupAffairSelection('ordinary', { kind: 'local', path: '/robot' })
+    expect(tab()).toBeUndefined()
+    expect(selection).toBe(legacy)
+    await restoreStartupAffairSelection('ordinary', { kind: 'local', path: '/biology' })
+    expect(tab()?.title).toBe('交办')
+    expect(selection).toBeNull()
+    useTabStore.setState(tabState, true)
+    await restoreStartupAffairSelection('ordinary', { kind: 'local', path: '/biology' })
+    expect(tab()).toBeUndefined()
+    expect(clear.mock.calls.filter((call) => call[4]?.clearActiveConversationId)).toHaveLength(1)
+  })
+
+  it('backfills only matching placeholder titles when the affair directory arrives', () => {
+    const [first, other] = [crypto.randomUUID(), crypto.randomUUID()]
+    openOwnerAffair(first)
+    openOwnerAffair(other)
+    const active = useTabStore.getState().activeTabId!
+    useTabStore.getState().updateTabTitle(active, '保留已有标题')
+    fillAffairTabTitles([
+      { id: first, title: '芯片调研', goal: '新目标' },
+      { id: other, title: '另一件事', goal: '旧目标' },
+    ])
+    expect(useTabStore.getState().tabs.find((t) => t.ownerAffair?.affairId === first)?.title).toBe(
+      '芯片调研',
+    )
+    expect(useTabStore.getState().tabs.find((t) => t.id === active)?.title).toBe('保留已有标题')
+    expect(useTabStore.getState().activeTabId).toBe(active)
   })
 
   it('moves a restored affair selection to its Tab and returns to a project conversation', () => {

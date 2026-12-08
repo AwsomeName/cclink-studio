@@ -1,3 +1,6 @@
+import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { homeMatches, homeOf } from './affair-home'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -57,6 +60,17 @@ export function openOwnerAffair(affairId: string): void {
   })
 }
 
+export function fillAffairTabTitles(items: Pick<Affair, 'id' | 'title' | 'goal'>[]): void {
+  const { tabs, updateTabTitle } = useTabStore.getState()
+  for (const tab of tabs) {
+    const affairId = tab.ownerAffair?.affairId
+    if (!affairId || tab.title !== '交办') continue
+    const affair = items.find((a) => a.id === affairId)
+    const title = affair && affairTitle(affair)
+    if (title && title !== tab.title) updateTabTitle(tab.id, title)
+  }
+}
+
 /** Promote the draft in place, or open the saved affair if its draft was closed. */
 export function finishNewAffair(draftTabId: string, affairId: string): void {
   const a = useOwners.getState().items.find((item) => item.id === affairId)
@@ -89,6 +103,44 @@ export function restoreAffairSelection(savedId: unknown, workspace: WorkspaceRef
   }
   openOwnerAffair(parsed.affairId)
   useToastStore.getState().show('交办对话已移到中间的交办页', 'info')
+}
+
+async function selectedGlobalAffair(workspace: WorkspaceRef, ownerKey: string | null) {
+  const api = window.cclinkStudio
+  const global = await api.workspaceState.get(null, ownerKey)
+  const selection = (
+    global.sections.agentConversations as { activeConversationId?: unknown } | undefined
+  )?.activeConversationId
+  if (typeof selection !== 'string') return null
+  const parsed = parseOwnerConversation(selection)
+  if (!parsed) return null
+  // Earlier excerpt affairs live only in the local Owner store; journal-backed affairs belong to main.
+  const excerpt = useOwners.getState().items.find((a) => !a.directory && a.id === parsed.affairId)
+  const affair = excerpt ?? (await api.ownerDirectories.get(parsed.affairId))
+  const at = excerpt ? undefined : (await api.ownerDirectories.locateHomes())[affair.id]
+  return homeMatches(homeOf(affair), workspace, useFixedSpacesStore.getState().spaces, at)
+    ? selection
+    : null
+}
+
+/** Older versions persisted the selected affair with its global runtime even in a local project. */
+export async function restoreStartupAffairSelection(savedId: unknown, workspace: WorkspaceRef) {
+  const ownerKey = getWorkspaceStateOwnerKey()
+  let legacy: string | null = null
+  try {
+    if (workspace.kind === 'local') legacy = await selectedGlobalAffair(workspace, ownerKey)
+  } finally {
+    restoreAffairSelection(legacy ?? savedId, workspace)
+  }
+  if (!legacy) return
+  const cleared = await window.cclinkStudio.workspaceState.setSection(
+    null,
+    'agentConversations',
+    null,
+    ownerKey,
+    { clearActiveConversationId: legacy },
+  )
+  if (!cleared.success) throw Error(cleared.error ?? '旧交办选择未清除')
 }
 
 /** Attach by id only. A failed or superseded desk open must never attach to another chat. */

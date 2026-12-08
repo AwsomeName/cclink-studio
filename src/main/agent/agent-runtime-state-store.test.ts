@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -35,6 +35,34 @@ describe('AgentRuntimeStateStore', () => {
     await expect(
       store.beginRun({ conversationId: 'conversation-1', runId: 'run-4', workspaceKey: null }),
     ).resolves.toMatchObject({ status: 'running', runId: 'run-4' })
+  })
+
+  it('can retry a failed native-session removal before handing off ownership', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'studio-agent-runtime-state-'))
+    temporaryDirectories.push(directory)
+    const parent = join(directory, 'state'),
+      moved = join(directory, 'moved')
+    const file = join(parent, 'runtime.json')
+    const store = new AgentRuntimeStateStore(file)
+    await store.load()
+    const id = 'owner-example-main'
+    await store.rememberSession({
+      conversationId: id,
+      sessionId: 'old-native',
+      workspaceKey: null,
+      runtimeBindingKey: 'claude-code',
+      compatibilityFingerprint: 'd'.repeat(64),
+      updatedAt: 1,
+    })
+    await rename(parent, moved)
+    await writeFile(parent, 'offline')
+    await expect(store.clearSession(id)).rejects.toThrow()
+    await rm(parent)
+    await rename(moved, parent)
+    await store.clearSession(id)
+    const restarted = new AgentRuntimeStateStore(file)
+    await restarted.load()
+    expect(restarted.getSession(id)).toBeNull()
   })
 
   it('allows only the first terminal transition to publish a record', async () => {

@@ -24,7 +24,6 @@ import { homeLabel } from './affair-home'
 import {
   PAUSED_BY_USER,
   disableOwner,
-  forgetRule,
   pauseAffair,
   reassignAffair,
   resumeAffair,
@@ -709,9 +708,9 @@ function MemoryList({ ownerId }: { ownerId: string }) {
           </small>
           <button
             onClick={() =>
-              void (e.kind === 'rule'
-                ? forgetRule(ownerId, e.id).then(() => useOwnerMemory.getState().load(ownerId))
-                : remove(ownerId, e.id))
+              void remove(ownerId, e.id).catch((cause) =>
+                useOwnerMemory.setState({ error: '撤销记忆失败：' + String(cause) }),
+              )
             }
           >
             撤销

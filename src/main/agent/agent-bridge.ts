@@ -1141,8 +1141,10 @@ export class AgentBridge {
 
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */
   async closeConversation(conversationId = DEFAULT_CONVERSATION_ID): Promise<void> {
-    const status = this.runtime.getStatus(conversationId)
-    const activeRunId = this.preparingRuns.get(conversationId)?.runId ?? status.runId
+    const status = this.runtime.getConversationIds().includes(conversationId)
+      ? this.runtime.getStatus(conversationId)
+      : undefined
+    const activeRunId = this.preparingRuns.get(conversationId)?.runId ?? status?.runId
     if (activeRunId) {
       const aborted = await this.abort(conversationId, activeRunId)
       if (!aborted.accepted) {
@@ -1152,8 +1154,7 @@ export class AgentBridge {
       if (cancellation) await cancellation
     }
     this.cancelActiveBrowserTask(conversationId)
-    const sessionId = status.sessionId
-    this.sessionDiagnosticRefs.delete(sessionId)
+    if (status) this.sessionDiagnosticRefs.delete(status.sessionId)
     await this.runtime.closeConversation(conversationId)
     this.trustedClaudeSessions.delete(conversationId)
     await this.runtimeStateStore.clearSession(conversationId)

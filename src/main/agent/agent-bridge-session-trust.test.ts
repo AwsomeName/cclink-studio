@@ -2,6 +2,10 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { AffairDirectoryService } from '../owner/affair-directory'
+import { OwnerRuntime } from '../owner/owner-runtime'
+import { OwnerMemoryService } from '../owner/owner-memory'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
@@ -415,6 +419,105 @@ describe('AgentBridge main-process Claude session trust', () => {
     await bridge.destroy()
   })
 
+  it.each(['reassign', 'revoke-rule'])(
+    'starts a fresh Studio run after a cold %s',
+    async (operation) => {
+      const directory = await mkdtemp(join(tmpdir(), 'owner-cold-session-'))
+      try {
+        const file = join(directory, 'runtime.json')
+        const oldStore = new AgentRuntimeStateStore(file)
+        await oldStore.load()
+        const initial = createBridge(oldStore)
+        const id = randomUUID(),
+          ownerId = randomUUID()
+        const conversation = 'owner-' + id + '-main'
+        const start = (bridge: AgentBridge) =>
+          bridge.startStudioRun({
+            conversationId: conversation,
+            title: '整理',
+            text: '继续',
+            origin: 'owner',
+            context: { disableBuiltinTools: true, allowedTools: [] },
+          })
+        queryMock.mockImplementation(() => createMockQuery('old-session'))
+        await start(initial)
+        await vi.waitFor(() => expect(initial.isBusy(conversation)).toBe(false))
+        await initial.destroy()
+        const trust = oldStore.getSession(conversation)!
+        expect(trust.sessionId).toBe('old-session')
+        for (const key of ['owner-' + id + '-chat', 'owner-' + id + '-b', 'unrelated']) {
+          await oldStore.rememberSession({ ...trust, conversationId: key })
+        }
+        const coldStore = new AgentRuntimeStateStore(file)
+        await coldStore.load()
+        const cold = createBridge(coldStore)
+        const affairs = new AffairDirectoryService(
+          join(directory, 'index'),
+          async () => directory,
+          undefined,
+          async () => ({ kind: 'personal' }),
+          undefined,
+          (key) => runtime.forgetAffairSessions(key),
+        )
+        const runtime: OwnerRuntime = new OwnerRuntime({
+          affairs,
+          profiles: {} as never,
+          window: () => null,
+          sessionsFile: join(directory, 'kinds.json'),
+          bridge: () => cold,
+        })
+        const record = await affairs.save(
+          {
+            id,
+            ownerId,
+            research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
+            title: '调研',
+            goal: '调研',
+            sources: [],
+            updated: 1,
+            confirmed: false,
+            attempt: null,
+            run: null,
+            issue: '',
+            result: null,
+            method: null,
+          },
+          0,
+        )
+        if (operation === 'reassign') {
+          await affairs.assign(id, randomUUID(), record.directory!.revision)
+        } else {
+          const memory = new OwnerMemoryService(
+            join(directory, 'memory'),
+            async () => directory,
+            Date.now,
+            (owner) => runtime.forgetOwnerSessions(owner),
+          )
+          const rule = await memory.propose(ownerId, {
+            kind: 'rule',
+            text: '先列结论',
+            trust: 'user',
+            source: { affairId: null, note: '测试' },
+          })
+          await memory.confirm(ownerId, rule.id)
+          await memory.remove(ownerId, rule.id)
+        }
+        const disk = new AgentRuntimeStateStore(file)
+        await disk.load()
+        for (const mode of ['main', 'chat', 'b'])
+          expect(disk.getSession('owner-' + id + '-' + mode)).toBeNull()
+        expect(disk.getSession('unrelated')?.sessionId).toBe('old-session')
+        queryMock.mockImplementation(() => createMockQuery('new-session'))
+        const { receipt } = await start(cold)
+        await vi.waitFor(() => expect(cold.isBusy(conversation)).toBe(false))
+        expect(receipt.runtimeSessionMode).toBe('new')
+        expect(queryMock.mock.calls.at(-1)?.[0].options.resume).toBeUndefined()
+        await cold.destroy()
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
   it('restores persisted trust only for the original workspace and runtime binding', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'studio-agent-session-trust-'))
     const filePath = join(directory, 'state.json')

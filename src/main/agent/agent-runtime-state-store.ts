@@ -189,8 +189,14 @@ export class AgentRuntimeStateStore {
 
   clearSession(conversationId: string): Promise<void> {
     this.assertLoaded()
-    if (!this.sessions.delete(conversationId)) return Promise.resolve()
-    return this.persist()
+    const previous = this.sessions.get(conversationId)
+    if (!previous) return Promise.resolve()
+    this.sessions.delete(conversationId)
+    return this.persist().catch((error) => {
+      // A failed disk write must remain retryable before another Owner inherits the affair.
+      if (!this.sessions.has(conversationId)) this.sessions.set(conversationId, previous)
+      throw error
+    })
   }
 
   async clearConversation(conversationId: string): Promise<void> {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { OwnerMemoryService } from './owner-memory'
 
 const dirs: string[] = []
@@ -103,4 +103,21 @@ it('keeps a 记忆.md the user edited and accepts facts that merely mention a li
   await memory.propose(owner, { kind: 'fact', text: '另一条事实', trust: 'user', source })
   expect(await readFile(join(folder, '记忆.md'), 'utf8')).toBe('# 我自己改过')
   expect((await memory.list(owner)).map((e) => e.text)).toContain('另一条事实')
+})
+
+it('keeps the active rule when its session reset fails and retries safely', async () => {
+  const { dir, folder } = await setup()
+  const reset = vi.fn(async () => {}).mockRejectedValueOnce(Error('持久化失败'))
+  const memory = new OwnerMemoryService(join(dir, 'owners'), async () => folder, Date.now, reset)
+  const proposal = { kind: 'rule', text: '先列结论', trust: 'user', source } as const
+  const pending = await memory.propose(owner, proposal)
+  await memory.remove(owner, pending.id)
+  const active = await memory.propose(owner, proposal)
+  await memory.confirm(owner, active.id)
+  await expect(memory.remove(owner, active.id)).rejects.toThrow('持久化失败')
+  expect((await memory.inject(owner, '')).used.map((m) => m.id)).toEqual([active.id])
+  await memory.remove(owner, active.id)
+  await memory.remove(owner, active.id)
+  expect(reset).toHaveBeenCalledTimes(2)
+  expect((await memory.inject(owner, '')).used).toEqual([])
 })

@@ -199,12 +199,17 @@ export class OwnerProfileService {
       return next
     })
   }
-  setStatus(id: string, status: OwnerProfile['status']): Promise<OwnerProfile> {
+  setStatus(
+    id: string,
+    status: OwnerProfile['status'],
+    beforeEnable?: (profile: OwnerProfile) => Promise<void>,
+  ): Promise<OwnerProfile> {
     return this.serial(async () => {
       const data = await this.load()
       const current = data.items.find((p) => p.id === id)
       if (!current) throw Error('Bot 不存在')
       const next = { ...current, status, updatedAt: this.now() }
+      if (status === 'active') await beforeEnable?.(next)
       await this.store({ version: 1, items: data.items.map((p) => (p.id === id ? next : p)) })
       return next
     })

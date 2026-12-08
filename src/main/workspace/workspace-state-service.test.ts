@@ -758,6 +758,38 @@ describe('WorkspaceStateService', () => {
     expect(diagnostics.recoveryTrace?.documentStatus).toBe('ok')
   })
 
+  it('compare-clears a migrated global selection on disk and keeps its process transcript', async () => {
+    const owner = 'local:test'
+    const id = 'owner-2c1e7f4a-1111-4222-8333-444455556666-chat'
+    const prior = {
+      conversations: { [id]: { messages: [{ id: 'm1', rawText: '过程记录' }] } },
+      conversationOrder: [id],
+      activeConversationId: id,
+    }
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(null, 'agentConversations', prior, owner)
+    await service.setSection(null, 'agentConversations', null, owner, {
+      clearActiveConversationId: 'other',
+    })
+    expect((await service.getSnapshot(null, owner)).sections.agentConversations).toEqual(prior)
+    await service.setSection(null, 'agentConversations', null, owner, {
+      clearActiveConversationId: id,
+    })
+    await service.setSection(
+      null,
+      'agentConversations',
+      { conversations: {}, conversationOrder: [], activeConversationId: null },
+      owner,
+    )
+    const restart = new WorkspaceStateService()
+    await restart.loadState()
+    expect((await restart.getSnapshot(null, owner)).sections.agentConversations).toEqual({
+      ...prior,
+      activeConversationId: null,
+    })
+  })
+
   it('protects persisted conversation history from smaller snapshots and records the regression', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

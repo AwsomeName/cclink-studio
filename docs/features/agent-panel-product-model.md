@@ -1,6 +1,6 @@
 # Agent Panel 产品模型与推进计划
 
-> ADR 0047 将 Bot 实例绑定到项目。项目左栏「工作 → Bot」打开本项目实例，右栏「会话列表」只列本项目临时对话。见[右栏会话导航](right-agent-conversation-navigation.md)。
+> ADR 0048 将 Bot 实例绑定到项目。项目左栏「工作 → Bot」打开本项目实例，右栏「会话列表」只列本项目临时对话。见[右栏会话导航](right-agent-conversation-navigation.md)。
 
 > 当前产品规格。最后更新：2026-12-08。
 

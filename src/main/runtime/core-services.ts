@@ -623,13 +623,11 @@ export async function bootstrapMainProcessServices(
     (ids) => ownerAffairs.migrateOwnerHomes(ids),
     () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
   )
-  // ADR 0039: the Owner runtime advances affairs in this process; set once the affairs exist.
-  let ownerRuntime: OwnerRuntime | null = null
-  registerOwnerProfiles(runtime.trustedRendererGuard, ownerProfiles, () => {
-    void ownerRuntime?.refreshOwners().catch(() => {})
-  })
-  const ownerMemory = new OwnerMemoryService(join(app.getPath('userData'), 'owners'), (id) =>
-    ownerProfiles.location(id),
+  const ownerMemory = new OwnerMemoryService(
+    join(app.getPath('userData'), 'owners'),
+    (id) => ownerProfiles.location(id),
+    Date.now,
+    (id) => ownerRuntime.forgetOwnerSessions(id),
   )
   registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
   runtime.ownerDeskContext = new OwnerDeskContext({
@@ -647,6 +645,7 @@ export async function bootstrapMainProcessServices(
       return owner?.status === 'active' ? owner.workspaceHome : undefined
     },
     homes,
+    (id) => ownerRuntime.forgetAffairSessions(id),
   )
   ownerSources = new OwnerSourceDirectories(
     ownerRegistry,
@@ -667,7 +666,7 @@ export async function bootstrapMainProcessServices(
       }),
     )
   }
-  ownerRuntime = new OwnerRuntime({
+  const ownerRuntime: OwnerRuntime = new OwnerRuntime({
     affairs: ownerAffairs,
     profiles: ownerProfiles,
     bridge: () => runtime.agentBridge ?? null,
@@ -676,7 +675,16 @@ export async function bootstrapMainProcessServices(
   })
   ownerRuntime.register(runtime.trustedRendererGuard)
   void ownerRuntime.ready().catch((e) => console.warn('[OwnerRuntime] 初始化读取失败', e))
-  const keepOwnerCache = (a: import('../../shared/owner/affair').Affair) => ownerRuntime?.saved(a)
+  const keepOwnerCache = (a: import('../../shared/owner/affair').Affair) => ownerRuntime.saved(a)
+  registerOwnerProfiles(
+    runtime.trustedRendererGuard,
+    ownerProfiles,
+    (profile) =>
+      ownerAffairs.resumeDisabledOwnerAffairs(profile, (affair) =>
+        ownerRuntime.saved(affair, true),
+      ),
+    () => ownerRuntime.refreshOwners(),
+  )
   registerOwnerDirectories(
     runtime.trustedRendererGuard,
     ownerAffairs,
@@ -1131,8 +1139,8 @@ export async function bootstrapMainProcessServices(
       if (conversationId.startsWith('owner-desk-') && conversationId !== 'owner-desk-' + a.ownerId)
         throw Error('交办负责人已变化，请重新打开交办页并选择负责 Bot 的主聊天')
       const profile = a.ownerId ? await ownerProfiles.get(a.ownerId) : undefined
-      const work = ownerRuntime?.work.snapshot()
-      const active = !!work && (work.busy.includes(id) || !!work.answering[id])
+      const work = ownerRuntime.work.snapshot()
+      const active = work.busy.includes(id) || !!work.answering[id]
       return {
         title: a.title,
         status: a.paused?.reason ?? affairStatus(a, active)[0],

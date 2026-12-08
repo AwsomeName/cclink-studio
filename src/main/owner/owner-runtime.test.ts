@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ownerRuntimeIpc } from '../../shared/ipc/owner-runtime'
 import { OwnerRuntime } from './owner-runtime'
 import type { AgentRuntimeEvent } from '../agent-core/runtime/agent-runtime'
 
@@ -66,4 +67,16 @@ describe('OwnerRuntime agent port', () => {
     runs.set('owner-a-a' + 'run-old', { status: 'succeeded' })
     expect(port.agent.replies('owner-a-a', 'run-old')).toEqual([])
   })
+})
+
+it('bounds the affair text channel at 1500 characters and accepts internal retry messages', () => {
+  const id = crypto.randomUUID()
+  const parse = ownerRuntimeIpc.converse.parseArgs
+  expect(parse([id, '文'.repeat(1500), null])[1]).toHaveLength(1500)
+  expect(() => parse([id, '文'.repeat(1501), null])).toThrow()
+  expect(parse([id, '请继续整理约定', 'retry-ticket'])).toEqual([
+    id,
+    '请继续整理约定',
+    'retry-ticket',
+  ])
 })

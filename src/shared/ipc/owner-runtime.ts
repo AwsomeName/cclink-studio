@@ -4,6 +4,7 @@ import type { OwnerWorkSnapshot } from '../owner/research-work-core'
 
 // Commands to the Owner runtime in the main process (ADR 0039). The renderer only shows affairs
 // and sends these; the main process advances them.
+export const OWNER_CONVERSE_MAX_LENGTH = 1500
 const id = z.string().uuid()
 const one = (args: unknown[]) => z.tuple([id]).parse(args)
 const two = (args: unknown[]) => z.tuple([id, z.string().min(1).max(200)]).parse(args)
@@ -12,7 +13,13 @@ export const ownerRuntimeIpc = {
   converse: defineIpcInvoke<[string, string, string | null], void>(
     'owner-runtime:converse',
     (args) =>
-      z.tuple([id, z.string().min(1).max(6000), z.string().max(200).nullable()]).parse(args),
+      z
+        .tuple([
+          id,
+          z.string().min(1).max(OWNER_CONVERSE_MAX_LENGTH),
+          z.string().max(200).nullable(),
+        ])
+        .parse(args),
   ),
   research: defineIpcInvoke<[string, boolean, boolean], void>('owner-runtime:research', (args) =>
     z.tuple([id, z.boolean(), z.boolean()]).parse(args),
