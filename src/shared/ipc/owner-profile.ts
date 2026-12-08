@@ -1,3 +1,4 @@
+import type { HomeLocation } from '../owner/affair'
 import { z } from 'zod'
 import {
   ownerProfileInput,
@@ -12,6 +13,7 @@ import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 const id = z.string().uuid()
 export const ownerProfileIpc = {
   list: defineNoArgsIpc<OwnerProfileList>('owner-profile:list'),
+  locateHomes: defineNoArgsIpc<Record<string, HomeLocation>>('owner-profile:locate-homes'),
   deskPath: defineIpcInvoke<[string], string>('owner-profile:desk-path', (args) =>
     z.tuple([id]).parse(args),
   ),

@@ -1,5 +1,7 @@
 import { useState, useSyncExternalStore, type ReactElement } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
+import { AgentPanelHeaderOverride } from '../../components/agent-panel/agent-panel-view'
+import { homeLabel } from './affair-home'
 import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { useOwners } from './owner-store'
@@ -22,21 +24,56 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
   const activeId = useAgentStore((s) => s.activeConversationId)
   const ownerId = activeId?.startsWith(DESK) ? activeId.slice(DESK.length) : null
   const p = useOwnerProfiles((s) => (ownerId ? s.items.find((x) => x.id === ownerId) : undefined))
-  if (!p) return null
+  const error = useOwnerProfiles((s) => s.error)
+  if (!ownerId) return null
   return (standard) => (
-    <div className="owner-host-agent" data-owner-desk={p.id}>
-      <div className="owner-dialog owner-host-agent-strip">
-        <div className="own-agent-strip own-desk-head">
-          <OwnerAvatar p={p} size={28} />
-          <div className="own-desk-who">
-            <b>{p.name}</b>
-            <small>{p.status === 'disabled' ? '已停用' : p.duty || '主聊天：派新活、问近况'}</small>
-          </div>
-          <button onClick={() => openOwnerBoard(p.id)}>看板</button>
-        </div>
-        <DeskAsks p={p} />
-      </div>
-      <div className="own-agent-standard">{standard}</div>
+    <div className="owner-host-agent" data-owner-desk={ownerId}>
+      <AgentPanelHeaderOverride.Provider
+        value={(header) =>
+          p ? (
+            <div className="owner-dialog owner-host-agent-strip own-desk-strip">
+              <header className="own-agent-strip own-desk-head" data-agent-landmark="header">
+                <OwnerAvatar p={p} size={28} />
+                <div className="own-desk-who">
+                  <b>{p.name}</b>
+                  <small>
+                    {p.status === 'disabled' ? '已停用' : '已启用'} · 所在项目：
+                    {homeLabel(p.workspaceHome)}
+                  </small>
+                </div>
+                <button onClick={() => openOwnerBoard(p.id)}>看板</button>
+                <details className="own-desk-menu" key={ownerId}>
+                  <summary aria-label="Bot 主聊天菜单">⋯</summary>
+                  <div>
+                    <span>{header.runtimeLabel}</span>
+                    {header.diagnostics.state !== 'hidden' && (
+                      <button
+                        type="button"
+                        disabled={header.diagnostics.state !== 'enabled'}
+                        onClick={header.diagnostics.onInvoke}
+                      >
+                        {header.diagnostics.label}
+                      </button>
+                    )}
+                    {(header.title !== p.name + ' · 主聊天' || header.editTitle?.annotation) && (
+                      <section>
+                        <b>历史备注</b>
+                        {header.title !== p.name + ' · 主聊天' && <p>{header.title}</p>}
+                        {header.editTitle?.annotation && <p>{header.editTitle.annotation}</p>}
+                      </section>
+                    )}
+                  </div>
+                </details>
+              </header>
+              <DeskAsks p={p} />
+            </div>
+          ) : (
+            <header data-agent-landmark="header">{error || 'Bot 档案暂不可用'}</header>
+          )
+        }
+      >
+        <div className="own-agent-standard">{standard}</div>
+      </AgentPanelHeaderOverride.Provider>
     </div>
   )
 }

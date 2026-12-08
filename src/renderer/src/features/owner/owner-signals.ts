@@ -9,9 +9,7 @@ import { homeMatches, homeOf } from './affair-home'
 import { useHomeLocations } from './home-locations'
 import type { Affair } from './affair'
 
-// One count for every entry (ADR 0042 §3): the top bar's「Bot」, the status bar, a project's
-// 交办 and each Bot's row all filter the same affairs. Red is blocked on you; gray is news to read
-// when free.
+// The project Bot and 交办 entries share a count. The status bar aggregates across projects.
 
 /** Delivered within this window still counts as news. */
 export const RECENT_DELIVERY_MS = 2 * 24 * 3600 * 1000

@@ -1,5 +1,7 @@
 import { ConversationTitleEditor } from '../../features/agent-conversations/conversation-title-editor'
 import {
+  createContext,
+  useContext,
   useCallback,
   useEffect,
   useRef,
@@ -343,7 +345,13 @@ const MIN_COMPOSER_HEIGHT = 118
 const MAX_COMPOSER_HEIGHT = 520
 const MIN_MESSAGES_HEIGHT = 180
 
+/** A claimed conversation may present its identity while keeping this panel's actions and composer. */
+export const AgentPanelHeaderOverride = createContext<
+  ((header: AgentPanelHeaderModel) => ReactElement) | null
+>(null)
+
 export function AgentPanelView({ model }: { model: AgentPanelViewModel }): ReactElement {
+  const renderHeader = useContext(AgentPanelHeaderOverride)
   const mainRef = useRef<HTMLDivElement>(null)
   const timelineRevision = model.timeline
     .map((item) =>
@@ -365,11 +373,15 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
       data-agent-panel-variant={model.variant}
     >
       <div className="agent-conversation-main" ref={mainRef}>
-        <PanelHeader
-          key={model.timelineKey}
-          model={model.header}
-          detailsChips={compact ? model.contextChips : undefined}
-        />
+        {renderHeader ? (
+          renderHeader(model.header)
+        ) : (
+          <PanelHeader
+            key={model.timelineKey}
+            model={model.header}
+            detailsChips={compact ? model.contextChips : undefined}
+          />
+        )}
         {!compact && <ContextBar chips={model.contextChips} />}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
         <MessageTimeline

@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { isOwnerConversationId } from '@shared/owner/profile'
 import { create } from 'zustand'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
@@ -13,15 +14,7 @@ import {
   useClaimOverRemote,
 } from './agent-panel-surfaces'
 
-/**
- * The top bar's「会话 | …」switch (docs/design/right-channel-switch-2026-12-05). 会话 is the
- * project's own conversations; a feature registers another channel for the conversations it owns
- * (Bot: a Bot's main chat and its affairs' conversations). There is no channel state to keep in
- * step: which channel shows follows the active conversation (agent store) and, in a remote project,
- * whether a claim is pinned over the remote conversation. The one extra fact is a passing
- * override for a channel's list opened while none of its conversations is active (no Bot chat yet),
- * cleared as soon as the active conversation, the page or the project changes.
- */
+/** Optional feature channels share the existing conversation store and navigation. */
 export interface AgentPanelChannel {
   id: string
   label: string
@@ -33,7 +26,7 @@ export interface AgentPanelChannel {
   useBadge: () => number
   /** Opens some conversation of this channel when none was open before; false when there is none. */
   openDefault: () => boolean
-  /** The top bar's 新建 while this channel shows (新建 Bot); without it 新建 starts a 会话. */
+  /** The top bar's 新建 while this channel shows; without it 新建 starts a 会话. */
   create?: { label: string; run: () => Promise<void> }
   /** Called when the user leaves this channel for 会话, to drop anything that covers the panel. */
   leave?: () => void
@@ -61,6 +54,7 @@ function record(conversationId: string): void {
     lastInChannel.set(channel.id, conversationId)
     return
   }
+  if (isOwnerConversationId(conversationId)) return
   const conversation = useAgentStore.getState().conversations[conversationId]
   if (conversation) lastSession.set(conversationWorkspaceKey(conversation), conversationId)
 }
@@ -99,9 +93,11 @@ export function agentPanelChannels(): readonly AgentPanelChannel[] {
   return channels
 }
 
-/** Whether a conversation belongs to a registered channel rather than to 会话. */
-export function conversationInChannel(conversationId: string | null | undefined): boolean {
-  return !!conversationId && !!owningChannel(conversationId)
+/** Feature conversations stay outside ordinary project session navigation and tab binding. */
+export function isFeatureConversation(conversationId: string | null | undefined): boolean {
+  return (
+    isOwnerConversationId(conversationId) || (!!conversationId && !!owningChannel(conversationId))
+  )
 }
 
 /** Hook: the channel the panel shows now, or null for 会话. Calls every channel's hooks each render. */
@@ -138,14 +134,14 @@ export function showSessionChannel(): void {
     return
   }
   const agent = useAgentStore.getState()
-  if (!conversationInChannel(agent.activeConversationId)) return
+  if (!isFeatureConversation(agent.activeConversationId)) return
   const key = workspaceRefKey(workspace)
   const inProject = (id: string) => {
     const conversation = agent.conversations[id]
     return (
       !!conversation &&
       !conversation.archivedAt &&
-      !conversationInChannel(id) &&
+      !isFeatureConversation(id) &&
       conversationWorkspaceKey(conversation) === key
     )
   }

@@ -181,4 +181,8 @@ function SessionStrip({
   )
 }
 
-registerAgentPanelSurface({ id: 'owner', useClaim: useOwnerClaim })
+registerAgentPanelSurface({
+  id: 'owner',
+  useClaim: useOwnerClaim,
+  leave: () => useOwnerShared.getState().setFocus(null),
+})

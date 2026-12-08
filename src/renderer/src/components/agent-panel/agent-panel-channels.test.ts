@@ -5,7 +5,7 @@ import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { createConversationRuntimeForWorkspace } from '../../features/agent-conversations/view-model'
 import {
-  conversationInChannel,
+  isFeatureConversation,
   registerAgentPanelChannel,
   resetAgentPanelChannelsForTests,
   showChannel,
@@ -25,9 +25,9 @@ let left = 0
 
 function register(): void {
   registerAgentPanelChannel({
-    id: 'bot',
-    label: 'Bot',
-    owns: (id) => id.startsWith('owner-'),
+    id: 'demo',
+    label: 'demo channel',
+    owns: (id) => id.startsWith('demo-'),
     useClaimsActive: () => false,
     useBadge: () => 0,
     openDefault: () => {
@@ -70,90 +70,100 @@ afterEach(() => {
   clearClaimOverRemote()
 })
 
-describe('right panel 会话 | Bot channels', () => {
-  it('Bot goes back to the last Bot conversation, and 会话 back to the project conversation', () => {
-    conversation('plain')
-    conversation('owner-desk-1', localWorkspaceRef('/Users/me/my-space'))
-    useAgentStore.getState().switchConversation('plain')
+describe('optional right-panel channels', () => {
+  it('keeps owner desks out of ordinary sessions without a registered Bot channel', () => {
+    resetAgentPanelChannelsForTests()
+    conversation('ordinary-a')
+    conversation('owner-desk-1')
     useAgentStore.getState().switchConversation('owner-desk-1')
-    expect(conversationInChannel(active())).toBe(true)
+    expect(isFeatureConversation(active())).toBe(true)
+    showSessionChannel()
+    expect(active()).toBe('ordinary-a')
+  })
+
+  it('remembers the last conversation in each channel', () => {
+    conversation('plain')
+    conversation('demo-1', localWorkspaceRef('/Users/me/my-space'))
+    useAgentStore.getState().switchConversation('plain')
+    useAgentStore.getState().switchConversation('demo-1')
+    expect(isFeatureConversation(active())).toBe(true)
 
     showSessionChannel()
     expect(active()).toBe('plain')
     expect(left).toBe(1)
 
-    showChannel('bot')
-    expect(active()).toBe('owner-desk-1')
+    showChannel('demo')
+    expect(active()).toBe('demo-1')
     expect(useUIStore.getState().agentContentMode).toBe('chat')
   })
 
   it('会话 picks a conversation of the current project, never one from another project', () => {
     conversation('in-b', other)
     conversation('in-a')
-    conversation('owner-desk-1')
+    conversation('demo-1')
     useAgentStore.getState().switchConversation('in-b')
-    useAgentStore.getState().switchConversation('owner-desk-1')
+    useAgentStore.getState().switchConversation('demo-1')
 
     showSessionChannel()
     expect(active()).toBe('in-a')
   })
 
   it('会话 starts a project conversation when the project has none', () => {
-    conversation('owner-desk-1')
-    useAgentStore.getState().switchConversation('owner-desk-1')
+    conversation('demo-1')
+    useAgentStore.getState().switchConversation('demo-1')
     useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/Users/me/empty') })
 
     showSessionChannel()
-    expect(conversationInChannel(active())).toBe(false)
+    expect(isFeatureConversation(active())).toBe(false)
     expect(useAgentStore.getState().conversations[active()]?.runtime.workspaceRef).toEqual(
       localWorkspaceRef('/Users/me/empty'),
     )
   })
 
-  it('Bot with no Bot conversation yet opens the default one on the chat page', () => {
+  it('opens the default conversation when the channel has no recent chat', () => {
     conversation('plain')
     useAgentStore.getState().switchConversation('plain')
-    defaults = ['owner-desk-first']
+    defaults = ['demo-first']
 
-    showChannel('bot')
-    expect(active()).toBe('owner-desk-first')
+    showChannel('demo')
+    expect(active()).toBe('demo-first')
     expect(useChannelOverride.getState().id).toBeNull()
   })
 
-  it('Bot with no Bot at all shows the Bot list, and leaving the list drops it', () => {
+  it('shows the channel list when empty and clears the override on exit', () => {
     conversation('plain')
     useAgentStore.getState().switchConversation('plain')
 
-    showChannel('bot')
+    showChannel('demo')
     expect(active()).toBe('plain')
     expect(useUIStore.getState().agentContentMode).toBe('list')
-    expect(useChannelOverride.getState().id).toBe('bot')
+    expect(useChannelOverride.getState().id).toBe('demo')
 
     useUIStore.getState().setAgentContentMode('chat')
     expect(useChannelOverride.getState().id).toBeNull()
   })
 
-  it('on the list page, Bot keeps the list and swaps the conversation behind it', () => {
+  it('preserves the list page while switching the active conversation', () => {
     conversation('plain')
-    conversation('owner-desk-1')
-    useAgentStore.getState().switchConversation('owner-desk-1')
+    conversation('demo-1')
+    useAgentStore.getState().switchConversation('demo-1')
     useAgentStore.getState().switchConversation('plain')
     useUIStore.setState({ agentContentMode: 'list' })
 
-    showChannel('bot')
-    expect(active()).toBe('owner-desk-1')
+    showChannel('demo')
+    expect(active()).toBe('demo-1')
     expect(useUIStore.getState().agentContentMode).toBe('list')
   })
 
-  it('in a remote project, Bot pins the Bot chat over the remote one and 会话 unpins it', () => {
+  it('releases the pinned chat on return to the remote session', () => {
     const remote = remoteWorkspaceRef({ endpointId: 'mac', workspaceId: 'ws', path: '/srv' })
-    conversation('owner-desk-1')
-    useAgentStore.getState().switchConversation('owner-desk-1')
+    conversation('demo-1')
+    useAgentStore.getState().switchConversation('demo-1')
     useWorkspaceStore.setState({ activeWorkspaceRef: remote })
     clearClaimOverRemote()
 
-    showChannel('bot')
-    expect(useClaimOverRemote.getState().pin?.conversationId).toBe('owner-desk-1')
+    showChannel('demo')
+    expect(useClaimOverRemote.getState().pin?.conversationId).toBe('demo-1')
 
     showSessionChannel()
     expect(useClaimOverRemote.getState().pin).toBeNull()

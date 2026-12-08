@@ -223,7 +223,7 @@ function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
       })
       // The main chat is titled after the Bot; follow the new name.
       const desk = ownerDeskConversation(p.id)
-      if (useAgentStore.getState().conversations[desk])
+      if (useAgentStore.getState().conversations[desk]?.title === p.name + ' · 主聊天')
         useAgentStore.getState().renameConversation(desk, name.trim() + ' · 主聊天')
       done()
     } catch (e) {

@@ -5,10 +5,7 @@ import {
   useActiveChannelId,
 } from './agent-panel-channels'
 
-/**
- * 会话 | Bot in the top bar's right end (docs/design/right-channel-switch-2026-12-05): which
- * conversations the right panel shows. `reveal` opens the panel first when it is folded away.
- */
+/** A switch is only needed when the right panel has additional registered channels. */
 export function AgentChannelSwitch({
   reveal,
   othersWaiting,

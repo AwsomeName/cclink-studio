@@ -34,6 +34,7 @@ describe('ActivityBar', () => {
     for (const label of [
       '文件',
       '交办',
+      'Bot',
       '浏览器',
       'Terminal',
       '网页事务',
@@ -43,7 +44,7 @@ describe('ActivityBar', () => {
     ])
       expect(markup).toContain(`title="${label}"`)
     expect(markup).toContain('项目首页</button>')
-    // Bots are in the top bar and conversations on the right (ADR 0042).
+    expect(markup.indexOf('title="Bot"')).toBeGreaterThan(markup.indexOf('title="交办"'))
     expect(markup).not.toContain('通讯录')
     expect(markup).not.toContain('项目设置')
     // 文章发布、视频创作、硬件生产 are 工作模式 entries now, and only local projects have them.

@@ -13,7 +13,7 @@ import {
   type OwnerProfileList,
 } from '../../shared/owner/profile'
 
-import type { WorkspaceHome } from '../../shared/owner/affair'
+import type { HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
 import type { AffairHomes } from './affair-homes'
 
 const legacyFile = z.object({
@@ -208,6 +208,14 @@ export class OwnerProfileService {
       await this.store({ version: 1, items: data.items.map((p) => (p.id === id ? next : p)) })
       return next
     })
+  }
+  async locateHomes(): Promise<Record<string, HomeLocation>> {
+    const profiles = await this.serial(() => this.load())
+    return Object.fromEntries(
+      await Promise.all(
+        profiles.items.map(async (p) => [p.id, await this.homes.locate(p.workspaceHome)] as const),
+      ),
+    )
   }
   async deskPath(id: string): Promise<string> {
     const profile = await this.get(id)

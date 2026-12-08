@@ -111,7 +111,7 @@ const pass = (name) => {
   console.log('PASS', name)
 }
 async function setLayout(layout) {
-  const button = page.getByRole('button', { name: /^(展开|收起) Agent 面板$/ })
+  const button = page.locator('.app-topbar-conversation-current')
   if (((await button.getAttribute('aria-pressed')) === 'true') !== (layout === 'standard'))
     await button.click()
   assert.equal(await page.locator('.tab-create-actions select').count(), 0)
@@ -157,14 +157,15 @@ async function until(fn, label) {
   }
   throw Error('timeout: ' + label)
 }
-// A Bot's board opens as a workbench Tab (ADR 0042: the top bar's「Bot」only switches the left
-// column). Returns a function that goes back to the Tab that was active and to project navigation.
+// A Bot's board opens as a workbench Tab from the project Bot panel. Returns a function that goes back to the Tab that was active and to project navigation.
 async function openBotBoard(page) {
   const before = await page.locator('.tab.active').getAttribute('data-workbench-tab-id')
-  await page.locator('.app-topbar-bot').click()
+  const bot = page.locator('.activity-bar').getByRole('button', { name: 'Bot', exact: true })
+  if (!(await bot.isVisible())) await page.locator('[data-project-nav-button]').click()
+  await bot.click()
   const list = page.locator('.own-bot-list')
-  await list.waitFor()
-  if (!(await list.locator('[data-owner-contact]').count())) {
+  await list.locator('button[aria-label="新建 Bot"]:enabled').waitFor()
+  if (await list.getByText('本项目还没有 Bot。').isVisible()) {
     // This project was opened without 我的空间: 新建 Bot says so and offers to set it up.
     await list.getByRole('button', { name: '新建 Bot', exact: true }).click()
     await list.locator('[data-setup-my-space]').waitFor()
@@ -313,8 +314,8 @@ try {
   await file('board.gtl')
   await page.locator('.gerber-preview').waitFor()
   await page.locator('.gerber-render-panel svg').waitFor()
-  assert.equal(await page.getByLabel('打开方式', { exact: true }).inputValue(), 'circuit')
-  assert(await page.getByLabel('打开方式', { exact: true }).isDisabled())
+  // The read-only Gerber preview has just one mode, so it has no mode selector.
+  assert.equal(await page.getByLabel('打开方式', { exact: true }).count(), 0)
   await page.screenshot({ path: join(root, 'circuit-view.png') })
   pass('真实 Gerber 图层画布和电路只读打开方式，不显示虚假编辑选项')
   await page.getByRole('button', { name: '新建 Terminal', exact: true }).click()

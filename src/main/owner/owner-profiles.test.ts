@@ -38,6 +38,10 @@ it('creates Owners with their own readable folder and never overwrites the user�
   const { dir, profiles } = await setup()
   const a = await profiles.create(input)
   const b = await profiles.create(input)
+  expect(await profiles.locateHomes()).toEqual({
+    [a.id]: { status: 'here', path: dir },
+    [b.id]: { status: 'here', path: dir },
+  })
   expect([a.folder, b.folder]).toEqual(['研究员', '研究员 (2)'])
   const file = join(dir, 'Owner', '研究员', '描述.md')
   expect(await readFile(file, 'utf8')).toContain('查开源芯片资料')

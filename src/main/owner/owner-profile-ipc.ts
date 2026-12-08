@@ -15,6 +15,7 @@ export function registerOwnerProfiles(
   statusChanged: () => void = () => {},
 ) {
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
+  registerTrustedIpcContract(ownerProfileIpc.locateHomes, guard, () => service.locateHomes())
   registerTrustedIpcContract(ownerProfileIpc.deskPath, guard, (_e, id) => service.deskPath(id))
   registerTrustedIpcContract(ownerProfileIpc.create, guard, async (_e, input) =>
     input.workspaceHome.kind === 'remote'

@@ -21,7 +21,7 @@ describe('openMountedResource', () => {
   beforeEach(() => {
     reveal.mockClear()
     useFsStore.setState({ workspacePath: '/ws' })
-    useUIStore.setState({ activePanel: 'workspace-home', sidebarVisible: false, leftView: 'bots' })
+    useUIStore.setState({ activePanel: 'bots', sidebarVisible: false })
     useToastStore.setState({ visible: false, message: '' })
   })
 
@@ -30,7 +30,6 @@ describe('openMountedResource', () => {
     const ui = useUIStore.getState()
     expect(ui.activePanel).toBe('files')
     expect(ui.sidebarVisible).toBe(true)
-    expect(ui.leftView).toBe('project')
     expect(reveal).toHaveBeenCalledWith('/ws/生产')
   })
 

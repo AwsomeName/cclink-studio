@@ -10,6 +10,7 @@ import {
 } from '../../stores/workspace-store'
 import { conversationBusyStatus } from './conversation-state'
 import { ConversationTitleEditor } from './conversation-title-editor'
+import { agentPanelSurfaces } from '../../components/agent-panel/agent-panel-surfaces'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { getConversationActivity } from './activity'
@@ -74,8 +75,7 @@ export function getWorkspaceConversationGroups(
 }
 
 /**
- * 本项目的临时对话：会话列表只放这些（ADR 0042）。Bot 主聊天和交办的专属对话是全局会话，
- * 从顶栏「Bot」和项目左栏「交办」进入，不进会话列表。
+ * 本项目会话列表只放临时对话。Bot 主聊天和交办的专属对话从项目左栏进入。
  */
 export function projectConversationGroups(
   conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
@@ -158,6 +158,7 @@ export async function openProjectConversation(
     useAgentStore.getState().activeConversationId !== conversation.id
   )
     return
+  for (const surface of agentPanelSurfaces()) surface.leave?.()
   revealConversation()
 }
 

@@ -90,7 +90,7 @@ import {
   useClaimOverRemote,
 } from './agent-panel-surfaces'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { conversationInChannel } from './agent-panel-channels'
+import { isFeatureConversation } from './agent-panel-channels'
 import {
   selectBrowserTabConversationTask,
   selectConversationBrowserTask,
@@ -180,8 +180,8 @@ function ClaimedLocalAgentPanel({ variant = 'side' }: AgentPanelProps): React.Re
 }
 
 /**
- * A remote project's panel. A Bot's main chat or an affair's conversation is global, so when the
- * user opens one here it is shown in place of the remote conversation (see `pinClaimOverRemote`).
+ * A CCLink remote project's panel. Opening an affair here can still pin its local surface over
+ * the remote conversation (see `pinClaimOverRemote`). Bot desks open in their bound local project.
  * The remote conversation stays mounted and connected underneath, only hidden, and comes back when
  * the user returns to it, picks another remote session, or switches away from the claimed one.
  */
@@ -488,9 +488,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         ? `persisted-browser:${activeBrowserTabId}:${currentPublishingBinding.affairId}:${currentPublishingBinding.attemptId}:g${currentPublishingBinding.executionGeneration}:${conversationId}`
         : `article-publishing:${activePublishingAffairId}:${conversationId}`
     if (focusedTabConversationRef.current === bindingKey) return
-    // In the Bot channel a Tab's conversation waits: switching Tabs must not pull the user out of
-    // a Bot chat. Coming back to 会话 re-runs this effect and focuses it then.
-    if (conversationInChannel(activeConversationId)) return
+    // Keep a feature conversation open when the user changes the workbench Tab.
+    if (isFeatureConversation(activeConversationId)) return
     const conversation = conversations[conversationId]
     if (!conversation) {
       createConversation({

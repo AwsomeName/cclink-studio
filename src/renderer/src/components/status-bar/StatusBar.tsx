@@ -152,7 +152,7 @@ export function StatusBar(): React.ReactElement {
       <div className="status-bar">
         <div className="status-bar-left">
           <RunningWork />
-          <EmployeeStatusItem open={() => useUIStore.getState().showBotList()} />
+          <EmployeeStatusItem open={() => useUIStore.getState().showPanel('bots')} />
           {switchingPath && (
             <span
               className="status-bar-item status-bar-workspace-switch"

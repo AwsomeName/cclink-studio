@@ -39,7 +39,11 @@ async function relaunch() {
   await launch()
 }
 const click = (t) => page.getByRole('button', { name: t, exact: true }).click()
-const botButton = () => page.locator('.app-topbar').getByRole('button', { name: /^Bot/ })
+const botButton = async () => {
+  const button = page.locator('.activity-bar').getByRole('button', { name: 'Bot', exact: true })
+  if (!(await button.isVisible())) await page.locator('[data-project-nav-button]').click()
+  return button
+}
 // The agreement in the middle and the conversation on the right both offer 确认约定，开始;
 // the smoke confirms on the agreement itself.
 const confirmAgreement = () => page.locator('.owner-host-tab [data-owner-confirm-doc]')
@@ -228,7 +232,10 @@ try {
       .locator('[data-handoff-group="wait"]')
       .locator(`[data-owner-row="${affair.id}"]`)
       .waitFor()
-    assert.match((await botButton().getAttribute('aria-label')) ?? '', /1 件卡住等你/)
+    await (await botButton())
+      .getByRole('status', { name: '本项目 1 件交办卡住，等你处理' })
+      .waitFor()
+    await handoffs()
     await snap('v2-02-list')
     // Force a save conflict on confirmation: no dispatch, problem card offers retry and copy.
     await openAffair(affair.id)
@@ -391,7 +398,10 @@ try {
     // It waits on the user, so it counts as blocked: 等你处理 and the「Bot」red dot (ADR 0042 §3).
     await page.locator('[data-handoff-group="wait"] [data-owner-row="' + id + '"]').waitFor()
     assert.match(await row.innerText(), /待恢复/)
-    assert.match((await botButton().getAttribute('aria-label')) ?? '', /1 件卡住等你/)
+    await (await botButton())
+      .getByRole('status', { name: '本项目 1 件交办卡住，等你处理' })
+      .waitFor()
+    await handoffs()
     console.log('重启后的恢复入口：' + how + '，已计入等你处理和「Bot」红点')
     await resume.first().click()
     await confirmAgreement().waitFor({ timeout: 150000 })
@@ -659,7 +669,7 @@ try {
     await officer().getByRole('button', { name: '发送给 Bot', exact: true }).click()
     await snap('adaptive-02-followup')
     // Leave for the Bot list and come back through 交办: the answer is kept with the affair.
-    await botButton().click()
+    await (await botButton()).click()
     await openAffair(id)
     await officer().locator('.own-answer').first().waitFor({ timeout: 240000 })
     const answer = await officer().locator('.own-answer p').first().innerText()

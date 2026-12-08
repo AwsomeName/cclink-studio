@@ -2881,16 +2881,6 @@
   min-height: 0;
   overflow-y: auto;
 }
-.own-bot-list-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--border-color);
-}
-.own-bot-list-head b {
-  font-size: 13px;
-}
 .owner-dialog .own-bot-list-new {
   margin: 6px 12px;
   padding: 4px 0;
@@ -3242,4 +3232,41 @@ aside[data-owner-officer] .own-answer > .own-directive {
   background: var(--chat-blue);
   color: var(--chat-bg);
   font-weight: 600;
+}
+
+.owner-dialog.own-desk-strip {
+  overflow: visible;
+}
+.own-desk-menu {
+  position: relative;
+}
+.own-desk-menu > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 6px;
+}
+.own-desk-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.own-desk-menu > div {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: 100%;
+  min-width: 180px;
+  max-width: 270px;
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+.own-desk-menu p {
+  white-space: pre-wrap;
+  margin: 4px 0 0;
 }

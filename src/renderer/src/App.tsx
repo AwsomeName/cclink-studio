@@ -51,13 +51,11 @@ import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onb
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-agent-surface'
 import './features/owner/owner-desk-surface'
-import './features/owner/owner-bot-channel'
 import { AgentChannelSwitch } from './components/agent-panel/agent-channel-switch'
 import {
   agentPanelChannels,
   useActiveChannelId,
 } from './components/agent-panel/agent-panel-channels'
-import { BotListPanel, BotTopbarButton } from './features/owner/owner-contacts'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
@@ -103,11 +101,9 @@ function MainLayout(): React.ReactElement {
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = activePanel === 'workspace-home' || activePanel === 'company-workspace'
-  // 顶栏「Bot」只换左栏（ADR 0042）：显示 Bot 列表时，项目导航和项目设置暂时让位。
-  const botListShown = useUIStore((s) => s.leftView === 'bots')
   // 顶栏「项目导览」三态：在导览时收起，在子面板或 Bot 列表时返回导览，收着时展开。
   const projectNavLabel =
-    appPage === 'workbench' && sidebarVisible && !botListShown && showNavigation
+    appPage === 'workbench' && sidebarVisible && showNavigation
       ? '收起项目导览'
       : appPage === 'workbench' && sidebarVisible
         ? '返回项目导览'
@@ -315,9 +311,6 @@ function MainLayout(): React.ReactElement {
           if (button.closest('[data-project-nav-button]')) {
             e.stopPropagation()
             useUIStore.getState().showProjectNav()
-          } else if (button.closest('.app-topbar-bot')) {
-            e.stopPropagation()
-            useUIStore.getState().showBotList()
           }
         }}
       >
@@ -338,7 +331,6 @@ function MainLayout(): React.ReactElement {
               <IconPanelLeft size={15} />
             )}
           </button>
-          <BotTopbarButton />
         </div>
         <ProjectStrip
           openButton={
@@ -504,9 +496,7 @@ function MainLayout(): React.ReactElement {
           <ErrorBoundary
             fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
           >
-            {botListShown ? (
-              <BotListPanel />
-            ) : showNavigation ? (
+            {showNavigation ? (
               <ActivityBar />
             ) : inlineDiaryFiles ? (
               // My Space: while 文件 is open the navigation folds away so the tree gets the
@@ -528,7 +518,7 @@ function MainLayout(): React.ReactElement {
             ) : (
               <Sidebar />
             )}
-            {!botListShown && activeWorkspaceRef.kind !== 'remote' && (
+            {activeWorkspaceRef.kind !== 'remote' && (
               <ProjectSessionsDock
                 key={workspaceRefKey(activeWorkspaceRef) ?? 'global'}
                 workspace={activeWorkspaceRef}
@@ -536,7 +526,7 @@ function MainLayout(): React.ReactElement {
                 revealChatLayout={revealChatLayout}
               />
             )}
-            {activeWorkspaceRef.kind === 'local' && !botListShown && (
+            {activeWorkspaceRef.kind === 'local' && (
               <footer className="project-sidebar-footer">
                 <button
                   type="button"

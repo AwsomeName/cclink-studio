@@ -565,6 +565,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   },
   ownerProfiles: {
     list: () => invokeIpcContract(ownerProfileIpc.list),
+    locateHomes: () => invokeIpcContract(ownerProfileIpc.locateHomes),
     deskPath: (id: string) => invokeIpcContract(ownerProfileIpc.deskPath, id),
     create: (input: import('../shared/owner/profile').OwnerCreateInput) =>
       invokeIpcContract(ownerProfileIpc.create, input),

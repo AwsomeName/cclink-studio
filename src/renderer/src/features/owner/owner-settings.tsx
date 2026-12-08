@@ -357,7 +357,7 @@ export function OwnerSettings() {
                 void run(() => api.update({ reminders: { topbarCount: e.target.checked } }))
               }
             />
-            顶栏计数
+            项目 Bot 入口显示提醒数量
           </label>
           <small>只在等你确认、等你提供资料或需要你处理时计数；Bot 自己补查不计。</small>
         </div>

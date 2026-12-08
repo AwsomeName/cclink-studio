@@ -73,19 +73,10 @@ export interface WorkspaceLayoutSnapshot {
 interface UIState extends WorkspaceLayoutSnapshot {
   /** Transient; narrow-window presentation must not overwrite the user's layout preference. */
   agentDrawerOpen: boolean
-  /**
-   * What the left column shows (ADR 0042): the project's navigation, or the Bot list opened from
-   * the top bar's「Bot」. Transient: never part of a project's saved layout.
-   */
-  leftView: 'project' | 'bots'
-  /** 顶栏「Bot」：Bot 列表正在显示时收起左栏；否则展开并显示 Bot 列表。 */
-  toggleBotList: () => void
   /** 顶栏「项目导览」：正在看项目导览时收起左栏；否则展开并切到项目导览。 */
   toggleProjectNav: () => void
   /** 展开左栏并落到项目导览；当前是子面板时回到项目首页导览。 */
   showProjectNav: () => void
-  /** 程序化打开 Bot 列表（状态栏、命令）。 */
-  showBotList: () => void
   setAgentDrawerOpen: (open: boolean) => void
   setPinnedTools: (tools: ActivityPanel[]) => void
   setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
@@ -178,6 +169,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'company-workspace',
   'company-accounts',
   'handoffs',
+  'bots',
   'agent-roles',
   'browser',
   'files',
@@ -199,7 +191,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
 function normalizeActivityPanel(panel: unknown): ActivityPanel {
   // 项目入口已由顶栏接管；旧快照统一落到文件侧栏。
   if (panel === 'projects') return 'files'
-  // 左侧“通讯录 / 会话”已取消（ADR 0042）：Bot 在顶栏「Bot」，会话列表在右栏。
+  // 左侧“通讯录 / 会话”已取消（ADR 0042）：旧入口不再恢复，Bot 使用独立的项目面板。
   if (panel === 'owner' || panel === 'sessions') return UI_DEFAULTS.activePanel
   // 「短工作」入口已按做法拆进工作模式；旧快照落到「写作」。
   if (panel === 'short-work') return 'writing'
@@ -402,17 +394,14 @@ export function isProjectNavPanel(panel: ActivityPanel): boolean {
 
 /** 左栏此刻正显示项目导览（不含 Bot 列表与 files/browser 等子面板）。 */
 export function isViewingProjectNav(
-  state: Pick<UIState, 'sidebarVisible' | 'leftView' | 'activePanel'>,
+  state: Pick<UIState, 'sidebarVisible' | 'activePanel'>,
 ): boolean {
-  return (
-    state.sidebarVisible && state.leftView === 'project' && isProjectNavPanel(state.activePanel)
-  )
+  return state.sidebarVisible && isProjectNavPanel(state.activePanel)
 }
 
 function projectNavState(state: Pick<UIState, 'activePanel'>): Partial<UIState> {
   return {
     sidebarVisible: true,
-    leftView: 'project',
     activePanel: isProjectNavPanel(state.activePanel) ? state.activePanel : 'workspace-home',
   }
 }
@@ -435,21 +424,11 @@ export const useUIStore = create<UIState>((set) => ({
   agentDrawerOpen: false,
   sessionActivityFilter: null,
   agentArchivedOnly: false,
-  leftView: 'project',
-
-  // 收起时保留 leftView，Cmd+B 再展开回到收起前的视图。
-  toggleBotList: () =>
-    set((state) =>
-      state.sidebarVisible && state.leftView === 'bots'
-        ? { sidebarVisible: false }
-        : { sidebarVisible: true, leftView: 'bots' },
-    ),
   toggleProjectNav: () =>
     set((state) =>
       isViewingProjectNav(state) ? { sidebarVisible: false } : projectNavState(state),
     ),
   showProjectNav: () => set((state) => projectNavState(state)),
-  showBotList: () => set({ sidebarVisible: true, leftView: 'bots' }),
 
   setActivePanel: (panel) =>
     set((state) => {
@@ -458,7 +437,6 @@ export const useUIStore = create<UIState>((set) => ({
         activePanel: nextPanel,
         // 点击已激活的面板 → 折叠侧栏；点击其他面板 → 展开侧栏
         sidebarVisible: state.activePanel === nextPanel ? !state.sidebarVisible : true,
-        leftView: 'project',
       }
     }),
 
@@ -466,7 +444,6 @@ export const useUIStore = create<UIState>((set) => ({
     set({
       activePanel: normalizeActivityPanel(panel),
       sidebarVisible: true,
-      leftView: 'project',
     }),
 
   toggleSidebar: () => set((state) => ({ sidebarVisible: !state.sidebarVisible })),
@@ -623,7 +600,6 @@ export const useUIStore = create<UIState>((set) => ({
     set({
       ...normalizeWorkspaceLayout(value),
       agentDrawerOpen: false,
-      leftView: 'project',
       sessionActivityFilter: null,
     })
   },

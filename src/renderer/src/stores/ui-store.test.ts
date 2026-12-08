@@ -223,21 +223,14 @@ describe('useUIStore', () => {
       expect(useUIStore.getState().agentContentMode).toBe('chat')
     })
 
-    it('顶栏「Bot」是 Bot 列表的开关，项目入口、换项目都回到项目侧，且不写进项目布局', () => {
-      useUIStore.getState().hideSidebar()
-      useUIStore.getState().toggleBotList()
-      expect(useUIStore.getState()).toMatchObject({ sidebarVisible: true, leftView: 'bots' })
-      useUIStore.getState().toggleBotList()
-      expect(useUIStore.getState()).toMatchObject({ sidebarVisible: false, leftView: 'bots' })
-      // Cmd+B 纯显隐：展开时恢复收起前的 Bot 列表。
-      useUIStore.getState().toggleSidebar()
-      expect(useUIStore.getState()).toMatchObject({ sidebarVisible: true, leftView: 'bots' })
-      useUIStore.getState().showPanel('handoffs')
-      expect(useUIStore.getState().leftView).toBe('project')
-      useUIStore.getState().showBotList()
-      expect(normalizeWorkspaceLayout(useUIStore.getState())).not.toHaveProperty('leftView')
+    it('restores Bot as the project panel and returns to navigation on request', () => {
+      useUIStore.getState().showPanel('bots')
+      const layout = normalizeWorkspaceLayout(useUIStore.getState())
       useUIStore.getState().hydrateFromWorkspaceState({})
-      expect(useUIStore.getState().leftView).toBe('project')
+      useUIStore.getState().hydrateFromWorkspaceState(layout)
+      expect(useUIStore.getState()).toMatchObject({ sidebarVisible: true, activePanel: 'bots' })
+      useUIStore.getState().toggleProjectNav()
+      expect(useUIStore.getState().activePanel).toBe('workspace-home')
     })
 
     it('顶栏「项目导览」：在导览时收起，在子面板或 Bot 列表时回导览，收着时展开到导览', () => {
@@ -249,7 +242,6 @@ describe('useUIStore', () => {
       ui().toggleProjectNav()
       expect(ui()).toMatchObject({
         sidebarVisible: true,
-        leftView: 'project',
         activePanel: 'workspace-home',
       })
 
@@ -257,9 +249,9 @@ describe('useUIStore', () => {
       ui().toggleProjectNav()
       expect(ui()).toMatchObject({ sidebarVisible: true, activePanel: 'workspace-home' })
 
-      ui().showBotList()
+      ui().showPanel('bots')
       ui().toggleProjectNav()
-      expect(ui()).toMatchObject({ sidebarVisible: true, leftView: 'project' })
+      expect(ui()).toMatchObject({ sidebarVisible: true, activePanel: 'workspace-home' })
 
       // 收起前停在子面板，展开时落到导览而不是子面板。
       ui().showPanel('browser')

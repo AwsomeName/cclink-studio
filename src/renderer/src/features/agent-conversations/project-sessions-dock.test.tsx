@@ -5,6 +5,8 @@ import { useAgentStore, type AgentConversationState } from '../../stores/agent-s
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
 import { openProjectConversation, projectConversationGroups } from './local-session-sidebar'
+import { useOwnerShared } from '../owner/owner-view-store'
+import '../owner/owner-agent-surface'
 import { ProjectSessionsDock, sortedSessionRows } from './project-sessions-dock'
 
 const initial = useAgentStore.getState()
@@ -88,6 +90,8 @@ describe('project session dock', () => {
 
   it('waits for archive restore and leaves the current view intact on failure', async () => {
     const conversation = session('archive', 3, { archivedAt: 2 })
+    const focus = { affairId: 'affair', whileConversation: conversation.id }
+    useOwnerShared.getState().setFocus(focus)
     const reveal = vi.fn()
     const toast = vi.spyOn(useToastStore.getState(), 'show').mockImplementation(() => {})
     const restore = vi
@@ -99,9 +103,11 @@ describe('project session dock', () => {
     useAgentStore.setState({ restoreArchivedConversation: restore })
     await openProjectConversation(conversation, reveal)
     expect(toast).toHaveBeenCalledWith('恢复会话失败：写入失败', 'error')
+    expect(useOwnerShared.getState().focus).toEqual(focus)
     expect(reveal).not.toHaveBeenCalled()
     await openProjectConversation(conversation, reveal)
     expect(restore).toHaveBeenCalledWith('archive')
+    expect(useOwnerShared.getState().focus).toBeNull()
     expect(reveal).toHaveBeenCalledOnce()
   })
 })

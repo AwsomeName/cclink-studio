@@ -13,6 +13,8 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
  */
 export interface AgentPanelSurface {
   id: string
+  /** Release a transient overlay when a user explicitly selects a project session. */
+  leave?: () => void
   useClaim: () => ((standard: ReactElement) => ReactElement) | null
 }
 
@@ -31,7 +33,7 @@ export function agentPanelSurfaces(): readonly AgentPanelSurface[] {
 
 /**
  * In a remote project the panel shows the remote Agent's conversation, and the local conversations
- * a surface claims (a Bot's main chat, an affair's conversation) are global. A claim is shown over
+ * a surface claims may belong to an affair. A claim is shown over
  * the remote conversation only after the user asked for it there: the pin records which project
  * and which local conversation that was. Switching to another project or another conversation
  * leaves the pin behind, so the remote conversation comes back; nothing about either conversation

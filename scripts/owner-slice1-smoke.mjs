@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Owner slice 1 (docs/features/owner-slice-1-development-plan.md) in a real Electron window, in
-// the layout of ADR 0042 (docs/design/owner-topbar-nav-2026-12-05): the top bar's「Bot」shows the
-// Bot list in the left column, each project's 交办 lists only the affairs whose home it is, and
-// the conversation list is back on the right. A one-click new Bot renamed on its board, an affair
+// Owner slice 1 in a real Electron window. Bot and 交办 open from the project's left navigation;
+// the right conversation list shows project sessions. A new Bot renamed on its board, an affair
 // handed to it, a legacy affair claimed from 待指派, pause/resume, memory confirmation and
 // injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
@@ -18,20 +16,14 @@ const assert = (value, message) => {
 }
 const step = (name) => console.log('✓ ' + name)
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
-// 'Bot' opens the Bot list from the top bar; any other name is a project navigation entry, which
-// needs the navigation column first (an open panel or the Bot list replaces it).
+// Both panels open from the current project's navigation.
 const openPanel = async (page, name) => {
-  const botList = page.locator('.own-bot-list')
-  if (name === 'Bot') {
-    if (!(await botList.isVisible().catch(() => false)))
-      await page.locator('.app-topbar-bot').click()
-    await botList.waitFor()
-    return
-  }
+  const panel = page.locator(name === 'Bot' ? '.own-bot-list' : '.own-exec-tree')
+  if (await panel.isVisible()) return
   const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
   if (await toNav.isVisible().catch(() => false)) await toNav.click()
   await page.getByRole('button', { name, exact: true }).click()
-  await page.locator('.own-exec-tree').waitFor()
+  await panel.waitFor()
 }
 
 try {
@@ -40,7 +32,7 @@ try {
   const space = await firstUse(s)
   step('我的空间首次设置完成')
 
-  // 1. The top bar has「Bot」on the left and 会话列表 on the right; no Owner button, no 通讯录.
+  // The project navigation owns the only Bot list.
   assert(
     !(await page.getByRole('button', { name: 'Owner 事务', exact: true }).count()),
     '还有单独的 Owner 事务图标',
@@ -52,11 +44,11 @@ try {
   )
   await openPanel(page, 'Bot')
   const contacts = page.locator('.own-bot-list')
-  await contacts.getByText('还没有 Bot').waitFor()
+  await contacts.getByText('本项目还没有 Bot。').waitFor()
   assert(!(await contacts.locator('[data-owner-row]').count()), 'Bot 列表里出现了事务')
   await shot('1-empty-bot-list')
   step(
-    '1 顶栏「Bot」打开左栏的 Bot 列表：只有 Bot，还没有，也没有默认的；没有“通讯录”和 Owner 按钮',
+    '1 项目「工作 → Bot」打开左栏的 Bot 列表：只有 Bot，还没有，也没有默认的；没有“通讯录”和 Owner 按钮',
   )
 
   // 2. 新建 is one click: a name and an avatar are generated and its main chat opens on the right.
@@ -69,7 +61,7 @@ try {
     (await firstRow.innerText()).includes('小研'),
     '新建的 Bot 没有自动取名：' + (await firstRow.innerText()),
   )
-  await page.waitForFunction(() => document.body.innerText.includes('小研 · 主聊天'))
+  await page.locator('.own-desk-who b').getByText('小研', { exact: true }).waitFor()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
   await shot('2-new-bot-one-click')
   await firstRow.hover()
@@ -102,7 +94,7 @@ try {
 
   // 3. Clicking the employee opens its main chat on the right; the board in the middle stays.
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
-  await page.waitForFunction(() => document.body.innerText.includes('研究员 · 主聊天'))
+  await page.locator('.own-desk-who b').getByText('研究员', { exact: true }).waitFor()
   await board.waitFor()
   step('3 点 Bot 列表里的研究员：右侧打开和它的主聊天，中间仍是它的看板')
   // Something else in the middle (the project home): clicking the employee leaves it there.
@@ -285,7 +277,19 @@ try {
     'renderer 没有收到跨项目改派错误码',
   )
   step('5c 全部交办跨项目认领先切项目，Bot 数量不变；renderer 收到跨项目改派错误码')
-  // Selecting the first Bot from a different project must switch back to its own project.
+  // Only the current project's Bot is visible. Return to My Space to open its Bot.
+  await openPanel(page, 'Bot')
+  await contacts.getByText('项目会被删的调研', { exact: true }).waitFor()
+  assert(
+    !(await contacts.locator(`[data-owner-contact="${ownerId}"]`).count()),
+    '出现了其他项目的 Bot',
+  )
+  await page.locator(`.project-strip-item[data-project-path="${space}"]`).first().click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${space}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  await page.getByRole('button', { name: 'Bot', exact: true }).waitFor()
   await openPanel(page, 'Bot')
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()

@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// Real Electron acceptance for the right panel's「会话 | Bot」switch
-// (docs/design/right-channel-switch-2026-12-05): isolated home and profile, real main process.
-//   pnpm exec electron-vite build --outDir .cache/right-channel-build && \
-//     DIARY_BUILD=.cache/right-channel-build node scripts/right-channel-smoke.mjs
-// No Owner runtime is needed: nothing is sent to a Bot.
-import { rm, writeFile } from 'node:fs/promises'
+// Project Bot navigation, single desk header and a pre-0047 title, in an isolated Electron profile.
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -21,129 +17,205 @@ const assert = (value, message) => {
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
 
 try {
-  const page = await s.launch()
+  let page = await s.launch()
   await firstUse(s)
   const workspace = page.locator('.agent-workspace').first()
-  const channelOf = () => workspace.getAttribute('data-agent-channel')
-  const pageOf = () => workspace.getAttribute('data-agent-navigation')
-  const topbar = page.locator('.app-topbar-agent-actions')
-  const sessionButton = topbar.locator('[data-agent-channel-button="session"]')
-  const botButton = topbar.locator('[data-agent-channel-button="bot"]')
-
-  // Make sure the right panel shows a chat: 当前会话 opens it when it is folded.
-  if (!(await workspace.isVisible().catch(() => false)) || (await pageOf()) !== 'chat')
-    await topbar.locator('.app-topbar-conversation-current').click()
-  await workspace.waitFor()
-  assert((await sessionButton.getAttribute('aria-pressed')) === 'true', '默认不是「会话」')
-  await shot('1-session')
-  step('1 顶栏右侧有「会话 | Bot」，默认在会话')
-
-  // 2. No Bot yet: Bot shows the Bot list with a way to create one, on the list page.
-  await botButton.click()
-  await workspace.locator('[data-agent-channel-list="bot"]').waitFor()
-  assert((await pageOf()) === 'list', '没有 Bot 时没有显示 Bot 列表')
-  assert(await workspace.getByText('还没有 Bot').isVisible(), 'Bot 列表没有空态')
-  await shot('2-no-bot-list')
-  step('2 还没有 Bot：点「Bot」显示 Bot 列表和新建入口')
-
-  // 3. 会话 on the list page shows this project's conversation list.
-  await sessionButton.click()
-  await workspace.getByRole('navigation', { name: '会话列表' }).waitFor()
-  assert((await channelOf()) === 'session', '没回到会话')
-  await topbar.locator('.app-topbar-conversation-current').click()
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.agent-workspace')?.getAttribute('data-agent-navigation') === 'chat',
+  const list = page.locator('.own-bot-list')
+  const nav = page.locator('[data-project-nav-button]')
+  async function openBots() {
+    const list = page.locator('.own-bot-list')
+    const nav = page.locator('[data-project-nav-button]')
+    if (await list.isVisible()) return
+    if ((await nav.getAttribute('aria-pressed')) !== 'true') await nav.click()
+    await page.getByRole('button', { name: 'Bot', exact: true }).click()
+    await list.waitFor()
+  }
+  assert(
+    !(await page.locator('.app-topbar-bot, [data-agent-channel-button]').count()),
+    '顶栏仍有 Bot 或频道切换',
   )
-  step('3 列表页点「会话」显示本项目会话列表；「当前会话」回到对话')
-
-  // 4. A draft in the project conversation, then a Bot.
-  const draft = '这句草稿切到 Bot 再回来还在'
-  const input = workspace.locator('textarea.agent-input').first()
-  await input.fill(draft)
-  // 新建 Bot lives in the Bot list: Bot shows the list (no Bot chat yet), then 新建一个.
-  await botButton.click()
-  await workspace.locator('[data-agent-channel-list="bot"]').waitFor()
-  await workspace.getByRole('button', { name: '新建一个' }).click()
+  await openBots()
+  await list.getByText('本项目还没有 Bot。').waitFor()
+  await list.getByRole('button', { name: '新建 Bot' }).click()
   const desk = workspace.locator('[data-owner-desk]')
-  await desk.waitFor({ timeout: 20000 })
-  const ownerId = await desk.getAttribute('data-owner-desk')
-  await workspace.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
-  assert((await channelOf()) === 'bot', '没有切到 Bot 频道')
-  assert((await botButton.getAttribute('aria-pressed')) === 'true', '「Bot」没有亮')
-  await shot('4-bot-chat')
-  step('4 在右栏 Bot 列表里新建 Bot，进入它的主聊天，「Bot」亮')
-
-  // 5. 会话 returns to the project conversation with the draft intact.
-  await sessionButton.click()
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.agent-workspace')?.getAttribute('data-agent-channel') === 'session',
-  )
-  assert(!(await workspace.locator('[data-owner-desk]').count()), '会话频道里还挂着 Bot 主聊天')
-  assert((await input.inputValue()) === draft, '回到会话后草稿丢了')
-  await shot('5-back-to-session')
-  step('5 点「会话」回到刚才的对话，草稿还在')
-
-  // 6. Bot again goes straight back to the same Bot chat.
-  await botButton.click()
-  await workspace.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
-  step('6 再点「Bot」直接回到上次的 Bot 主聊天')
-
-  // 7. In the Bot channel, the top bar's 会话列表 shows 我的 Bot.
-  await topbar.locator('.app-topbar-conversation-list').click()
-  await workspace.locator('[data-agent-channel-list="bot"]').waitFor()
+  await desk.waitFor()
+  const header = desk.locator('[data-agent-landmark="header"]')
+  await header.getByText('小研', { exact: true }).waitFor()
   assert(
-    await workspace.locator(`[data-owner-contact="${ownerId}"]`).isVisible(),
-    'Bot 列表里没有刚建的 Bot',
+    (await header.count()) === 1 && !(await desk.locator('.conversation-edit-title').count()),
+    '主聊天仍有标准标题栏或编辑入口',
   )
-  await shot('7-bot-list')
-  step('7 在 Bot 频道点顶栏「会话列表」，右栏显示「我的 Bot」')
+  await header.getByText('已启用 · 所在项目：我的空间').waitFor()
+  await header.getByLabel('Bot 主聊天菜单').click()
+  await header.getByRole('button', { name: '复制完整诊断日志' }).click({ trial: true })
+  assert(!(await header.getByText('历史备注').count()), '默认标题被当成历史备注')
+  await shot('1-bot-header')
+  step('项目左栏新建 Bot，主聊天显示单层只读头部，菜单保留诊断')
 
-  // 8. In the Bot channel the top bar's 新建 is 新建 Bot: a second Bot, its main chat opens.
-  const newButton = topbar.locator('.app-topbar-new')
+  await page.locator('.app-topbar-conversation-list').click()
+  const sessions = workspace.getByRole('navigation', { name: '会话列表' })
+  await sessions.waitFor()
   assert(
-    (await newButton.getAttribute('aria-label')) === '新建 Bot',
-    'Bot 频道里「新建」不是新建 Bot',
+    !(await sessions.locator('[data-conversation-id^="owner-"]').count()),
+    '会话列表含 Bot 主聊天',
   )
-  await newButton.click()
-  await page.waitForFunction((first) => {
-    const desk = document.querySelector('.agent-workspace [data-owner-desk]')
-    return !!desk && desk.getAttribute('data-owner-desk') !== first
-  }, ownerId)
-  assert((await channelOf()) === 'bot', '新建 Bot 后不在 Bot 频道')
-  assert((await pageOf()) === 'chat', '新建 Bot 后没有打开它的主聊天')
-  await shot('8-new-bot')
-  step('8 在 Bot 频道点「新建」，新建一个 Bot 并进入它的主聊天')
+  assert(!(await workspace.locator('[data-owner-contact]').count()), '右栏仍有 Bot 列表')
+  await page.locator('.app-topbar-new').click()
+  await workspace.locator('.conversation-edit-title').waitFor()
+  step('会话列表排除 Bot 主聊天，顶栏新建仍打开普通会话')
 
-  // 9. In 会话 the same button starts a project conversation.
-  await sessionButton.click()
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.agent-workspace')?.getAttribute('data-agent-channel') === 'session',
-  )
-  assert(
-    (await newButton.getAttribute('aria-label')) === '新建会话',
-    '会话频道里「新建」不是新建会话',
-  )
-  await newButton.click()
-  await page.waitForFunction(() => {
-    const el = document.querySelector('.agent-workspace')
-    return (
-      el?.getAttribute('data-agent-channel') === 'session' &&
-      el?.getAttribute('data-agent-navigation') === 'chat' &&
-      el.querySelector('textarea.agent-input')?.value === ''
+  const oldId = await page.evaluate(async () => {
+    const api = window.cclinkStudio
+    const profile = await api.ownerProfiles.create({
+      workspaceHome: { kind: 'personal' },
+      name: '历史 Bot',
+      avatar: { glyph: '研', color: 'blue' },
+      roleRef: null,
+      duty: '',
+      level: 'ask',
+    })
+    if ('error' in profile) throw Error(profile.error)
+    const owner = 'local:' + (await api.identity.getLocalIdentity()).localId
+    const key = 'owner-desk-' + profile.id
+    const global = (await api.workspaceState.get(null, owner)).sections.agentConversations
+    const seeded = {
+      id: key,
+      title: '主管',
+      annotation: '保留原备注',
+      messages: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      scope: { kind: 'all' },
+      mountedResources: [],
+      runtime: { workspaceRef: { kind: 'global' } },
+    }
+    const result = await api.workspaceState.setSection(
+      null,
+      'agentConversations',
+      {
+        schemaVersion: 2,
+        ...global,
+        conversations: { ...global?.conversations, [key]: seeded },
+        activeConversationId: key,
+        conversationOrder: [...(global?.conversationOrder ?? []), key],
+      },
+      owner,
     )
+    if (!result.success) throw Error(result.error)
+    return profile.id
   })
-  step('9 在会话频道点「新建」，新建本项目对话')
+  await nav.click()
+  await openBots()
+  await list.locator('[data-owner-contact="' + oldId + '"]').click()
+  await header.getByText('历史 Bot', { exact: true }).waitFor()
+  assert(!(await header.getByText('主管', { exact: true }).isVisible()), '历史标题出现在主聊天头部')
+  await header.getByLabel('Bot 主聊天菜单').click()
+  await header.getByText('历史备注').waitFor()
+  await header.getByText('主管', { exact: true }).waitFor()
+  await header.getByText('保留原备注').waitFor()
+  await header.getByRole('button', { name: '看板' }).click()
+  const board = page.locator('[data-owner-board]')
+  await board.getByRole('button', { name: '改名字和头像' }).click()
+  await page.getByLabel('Bot 名字').fill('改名后的 Bot')
+  await board.getByRole('button', { name: '保存' }).click()
+  await header.getByText('改名后的 Bot', { exact: true }).waitFor()
+  await header.getByText('主管', { exact: true }).waitFor()
+  await shot('2-historical-note')
+  step('升级旧 global 主聊天后标题和备注在菜单中可读，看板改名只更新 Bot 名')
 
-  // 10. Folded right panel: the switch still opens it on the chosen side.
-  await topbar.locator('.app-topbar-conversation-current').click()
-  await workspace.waitFor({ state: 'detached' })
-  await botButton.click()
-  await page.locator('.agent-workspace [data-owner-desk]').waitFor()
-  await shot('10-reopen-on-bot')
-  step('10 右栏收起时点顶栏「Bot」，右栏展开并显示 Bot 主聊天')
+  await page.evaluate(async (ownerId) => {
+    await window.cclinkStudio.ownerDirectories.save(
+      {
+        id: crypto.randomUUID(),
+        ownerId,
+        title: '等待确认',
+        goal: '确认资料',
+        updated: Date.now(),
+        sources: [],
+        confirmed: false,
+        attempt: null,
+        run: null,
+        issue: '待用户处理',
+        research: { phase: 'error', plan: null, report: null, chat: [], docs: [], log: [] },
+        result: null,
+        method: null,
+      },
+      0,
+    )
+  }, oldId)
+  await nav.click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  await page.getByRole('button', { name: '刷新交办' }).click()
+  await nav.click()
+  const botEntry = page.getByRole('button', { name: 'Bot', exact: true })
+  await botEntry.getByRole('status', { name: '本项目 1 件交办卡住，等你处理' }).waitFor()
+  const total = page.locator('[data-employee-status]').getByText('卡住等处理：1')
+  await total.waitFor()
+  const path = join(s.home, '本地项目')
+  await mkdir(path)
+  await s.pickDirectory(path)
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${path}"][aria-current="page"]`)
+    .waitFor()
+  await openBots()
+  await list.getByText('本项目还没有 Bot。').waitFor()
+  await nav.click()
+  await botEntry.waitFor()
+  assert(!(await botEntry.getByRole('status').count()), '另一个项目的交办计入了 Bot 红点')
+  await total.waitFor()
+  step('切换项目后 Bot 红点只计本项目，状态栏仍显示跨项目总数')
+  await openBots()
+  const offline = path + '-offline'
+  await rename(path, offline)
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await list.getByText(/项目目录不可用/).waitFor()
+    assert(
+      await list.getByRole('button', { name: '新建 Bot' }).isDisabled(),
+      '项目失效后仍可新建 Bot',
+    )
+  } finally {
+    await rename(offline, path)
+  }
+  step('项目目录失效后保留 Bot 面板，说明原因并禁用新建')
+
+  await page.evaluate(async () => {
+    const api = window.cclinkStudio.workspaceState
+    const global = (await api.get(null, null)).sections.projectStrip
+    const ref = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'offline-smoke',
+      workspaceId: 'smoke',
+      path: '/smoke',
+      label: '远程测试项目',
+    }
+    const result = await api.setSection(
+      null,
+      'projectStrip',
+      { ...global, version: 3, openRemoteWorkspaceRefs: [ref] },
+      null,
+    )
+    if (!result.success) throw Error(result.error)
+  })
+  await s.close()
+  page = await s.launch()
+  const remote = page.getByRole('button', { name: '远程测试项目', exact: true })
+  await remote.click()
+  await page
+    .locator('[data-workspace-key="codexhost://offline-smoke/smoke"][aria-current="page"]')
+    .waitFor()
+  await openBots()
+  const remotePanel = page.locator('.own-bot-list')
+  await remotePanel.getByText(/远程项目暂不支持运行本地 Bot/).waitFor()
+  assert(
+    await remotePanel.getByRole('button', { name: '新建 Bot' }).isDisabled(),
+    '远程仍可新建本地 Bot',
+  )
+  assert(!(await remotePanel.locator('[data-owner-contact]').count()), '远程项目列出了本机 Bot')
+  step('打开离线 CodexHost 项目，仍可进入 Bot 面板查看原因，新建保持禁用')
 
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))

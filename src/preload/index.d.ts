@@ -157,6 +157,7 @@ export interface CCLinkStudioAPI {
   }
   ownerProfiles: {
     list: () => Promise<import('../shared/owner/profile').OwnerProfileList>
+    locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
     deskPath: (id: string) => Promise<string>
     create: (
       input: import('../shared/owner/profile').OwnerCreateInput,
