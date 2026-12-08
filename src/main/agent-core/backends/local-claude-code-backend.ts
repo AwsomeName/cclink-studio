@@ -576,7 +576,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       workspaceKey,
       trustedWorkspace: createTrustedWorkspaceContext(options, workspacePath, workspaceKey),
       agentRunId: options?.runId ?? null,
-      ...(operation === 'message' ? { agentGoal: userMessage } : {}),
+      ...(operation === 'message' ? { agentGoal: options?.agentGoal } : {}),
       ...(options?.scheduledTaskPolicy ? { scheduledTaskPolicy: options.scheduledTaskPolicy } : {}),
       ...(options?.articlePublishingPolicy
         ? { articlePublishingPolicy: options.articlePublishingPolicy }

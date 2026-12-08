@@ -240,7 +240,7 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
   )
   runtime.browserDownloadStore = new BrowserDownloadStore(
     mainWindow,
-    () => runtime.settingsService?.getAll().lastWorkspacePath ?? null,
+    (workspaceKey) => resolveDownloadWorkspace(runtime.workspaceStateService, workspaceKey),
     (tabId, channel, payload) =>
       runtime.browserManager?.sendToTabOwner(tabId, channel, payload) ?? false,
   )
@@ -261,6 +261,17 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
     runtime.browserDownloadStore,
     () => runtime.playwrightBridge,
   )
+}
+
+export async function resolveDownloadWorkspace(
+  workspace: CclinkStudioRuntimeState['workspaceStateService'],
+  workspaceKey: string | null,
+): Promise<string | null> {
+  if (workspace && workspaceKey) {
+    const bound = await workspace.resolveLocalWorkspace(workspaceKey)
+    if (bound.valid) return bound.workspacePath
+  }
+  return workspace?.getActiveLocalWorkspace().workspacePath ?? null
 }
 
 function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): void {

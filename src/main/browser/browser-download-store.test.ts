@@ -1,5 +1,5 @@
-import { mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,13 +25,16 @@ let tempDir = ''
 let workspaceDir = ''
 let stores: BrowserDownloadStore[] = []
 
-function createStore(): { store: BrowserDownloadStore; send: ReturnType<typeof vi.fn> } {
+function createStore(getWorkspace = (_key: string | null): string | null => workspaceDir): {
+  store: BrowserDownloadStore
+  send: ReturnType<typeof vi.fn>
+} {
   const send = vi.fn()
   const mainWindow = {
     isDestroyed: () => false,
     webContents: { send },
   } as any
-  const store = new BrowserDownloadStore(mainWindow, () => workspaceDir)
+  const store = new BrowserDownloadStore(mainWindow, getWorkspace)
   stores.push(store)
   return { store, send }
 }
@@ -183,7 +186,9 @@ describe('BrowserDownloadStore', () => {
     expect(kept.savedPath).toBe(
       join(workspaceDir, '.cclink-studio', 'downloads', 'task-1', 'file.pdf'),
     )
-    await expect(stat(kept.savedPath!)).resolves.toBeTruthy()
+    expect(await readFile(kept.savedPath!, 'utf8')).toBe('pdf')
+    expect(kept.tempPath).toBeUndefined()
+    await expect(stat(dirname(targetPath))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('persists records and reloads them in a new store instance', async () => {
@@ -308,6 +313,147 @@ describe('BrowserDownloadStore', () => {
       fileMissing: false,
     })
   })
+})
+
+const agentDownload = {
+  id: 'temporary',
+  trigger: 'agent' as const,
+  taskRunId: 'task',
+  tabId: 'tab',
+  workspaceKey: '/bound',
+  sourceUrl: 'https://example.test/file',
+  suggestedFilename: 'file.pdf',
+}
+
+it('keeps the source on copy failure and removes it only after save-as succeeds', async () => {
+  const getWorkspace = vi.fn(() => null)
+  const { store } = createStore(getWorkspace)
+  await store.load()
+  const { targetPath } = await store.startDownload(agentDownload)
+  await writeFile(targetPath, 'pdf')
+  store.completeDownload(agentDownload.id, targetPath)
+  await expect(store.keepDownloadToWorkspace(agentDownload.id)).rejects.toThrow('另存为')
+  expect(getWorkspace).toHaveBeenCalledWith('/bound')
+  await expect(store.saveDownloadAs(agentDownload.id, tempDir)).rejects.toThrow()
+  expect(store.getDownload(agentDownload.id)?.retention).toBe('temporary')
+  const destination = join(tempDir, 'saved.pdf')
+  const saved = await store.saveDownloadAs(agentDownload.id, destination)
+  expect(saved.tempPath).toBeUndefined()
+  expect(await readFile(destination, 'utf8')).toBe('pdf')
+  await expect(stat(dirname(targetPath))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(store.discardDownload(agentDownload.id)).rejects.toThrow()
+  expect(store.getDownload(agentDownload.id)?.retention).toBe('kept')
+})
+
+it('discards a completed temporary file and its empty task directory', async () => {
+  const { store } = createStore()
+  await store.load()
+  const { targetPath } = store.startDownloadNow(agentDownload)
+  await writeFile(targetPath, 'pdf')
+  store.completeDownload(agentDownload.id, targetPath)
+  expect(await store.discardDownload(agentDownload.id)).toMatchObject({ retention: 'discarded' })
+  expect(store.getDownload(agentDownload.id)?.tempPath).toBeUndefined()
+  await expect(stat(dirname(targetPath))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('rejects discarding in-progress or failed downloads without changing their facts', async () => {
+  const { store } = createStore()
+  await store.load()
+  const { targetPath } = await store.startDownload(agentDownload)
+  await writeFile(targetPath, 'partial')
+  await expect(store.discardDownload(agentDownload.id)).rejects.toThrow()
+  store.failDownload(agentDownload.id, new Error('network'))
+  await expect(store.discardDownload(agentDownload.id)).rejects.toThrow()
+  expect(store.getDownload(agentDownload.id)).toMatchObject({
+    status: 'failed',
+    errorMessage: 'network',
+  })
+  expect(await readFile(targetPath, 'utf8')).toBe('partial')
+})
+
+it('reconciles interrupted, expired and orphaned downloads on disk while preserving new and kept files', async () => {
+  const root = join(electronMocks.paths.userData, 'agent-downloads')
+  const dir = join(root, 'task')
+  await mkdir(dir, { recursive: true })
+  await mkdir(join(root, 'empty'))
+  const makeRecord = (id: string) => ({
+    ...agentDownload,
+    id,
+    retention: 'temporary',
+    status: 'completed',
+    createdAt: Date.now(),
+    tempPath: join(dir, id),
+  })
+  const records = [
+    makeRecord('recent'),
+    { ...makeRecord('expired'), createdAt: Date.now() - 8 * 86400000 },
+    { ...makeRecord('pending'), status: 'pending' },
+    { ...makeRecord('downloading'), status: 'downloading' },
+    {
+      ...makeRecord('saved'),
+      retention: 'kept',
+      savedPath: join(dir, 'saved'),
+      tempPath: join(dir, 'old-temp'),
+    },
+  ]
+  for (const name of ['recent', 'expired', 'saved', 'old-temp', 'orphan'])
+    await writeFile(join(dir, name), name)
+  const outside = join(tempDir, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, 'keep'), 'untouched')
+  await symlink(outside, join(root, 'link'))
+  await writeFile(
+    join(electronMocks.paths.userData, 'browser-downloads.json'),
+    JSON.stringify(records),
+  )
+  const { store } = createStore()
+  await store.load()
+  for (const id of ['pending', 'downloading']) {
+    expect(store.getDownload(id)).toMatchObject({
+      status: 'failed',
+      errorMessage: '应用重启导致下载中断',
+    })
+  }
+  expect(store.getDownload('expired')).toMatchObject({
+    retention: 'discarded',
+    status: 'completed',
+  })
+  expect(await readFile(join(outside, 'keep'), 'utf8')).toBe('untouched')
+  for (const path of [
+    join(root, 'empty'),
+    ...['expired', 'orphan', 'old-temp'].map((id) => join(dir, id)),
+  ]) {
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+  for (const name of ['recent', 'saved']) expect(await readFile(join(dir, name), 'utf8')).toBe(name)
+  await store.flushPersistence()
+  expect(await readPersistedDownloads()).toContainEqual(
+    expect.objectContaining({ id: 'expired', retention: 'discarded' }),
+  )
+})
+
+it('never deletes an external path through a legacy record or a symlinked cache directory', async () => {
+  const { store } = createStore()
+  await store.load()
+  const { targetPath } = await store.startDownload(agentDownload)
+  const outside = join(tempDir, 'outside.pdf')
+  await writeFile(outside, 'keep')
+  const link = join(dirname(targetPath), 'link')
+  await symlink(tempDir, link)
+  for (const path of [outside, join(link, 'outside.pdf')]) {
+    store.completeDownload(agentDownload.id, path)
+    await expect(store.discardDownload(agentDownload.id)).rejects.toThrow()
+  }
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const kept = await store.saveDownloadAs(agentDownload.id, join(tempDir, 'saved'))
+    expect(kept.retention).toBe('kept')
+    expect(kept.tempPath).toBeUndefined()
+    expect(warn).toHaveBeenCalled()
+  } finally {
+    warn.mockRestore()
+  }
+  expect(await readFile(outside, 'utf8')).toBe('keep')
 })
 
 async function readPersistedDownloads(): Promise<unknown[]> {

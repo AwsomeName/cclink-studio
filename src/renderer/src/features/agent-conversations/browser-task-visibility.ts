@@ -1,19 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import type { BrowserDownloadRecord, BrowserTaskRun, BrowserTaskStatus } from '@shared/ipc/browser'
+import type { BrowserDownloadsById } from '../../stores/browser-download-store'
 import type { AgentConversationState } from './conversation-state'
 
 export type BrowserTaskConversationSnapshot = Pick<
   AgentConversationState,
   'id' | 'activeRunId' | 'lastRunId' | 'lastRunStartedAt'
 >
-
-export type BrowserDownloadActionId = 'open' | 'reveal' | 'keep' | 'save-as' | 'discard' | 'cancel'
-
-export interface BrowserDownloadActionDescriptor {
-  id: BrowserDownloadActionId
-  label: string
-  tone?: 'default' | 'danger'
-}
 
 export type BrowserTaskCardActionId = 'pause' | 'resume' | 'cancel'
 
@@ -23,19 +16,33 @@ export interface BrowserTaskCardActionDescriptor {
   tone?: 'default' | 'danger'
 }
 
-/**
- * 模块级瞬时关闭集合（参考 agent-workspace.tsx 的模块级缓存惯例）。
- * 仅驻留当前渲染进程内存，不落盘、不进 zustand 持久化：
- * 切会话、收起/展开 Agent 面板、居中/右侧布局切换均共享同一集合，
- * 同一会话后续产生的新任务因 task.id 不同仍正常显示。
- */
-let dismissedBrowserTaskIdsSnapshot: ReadonlySet<string> = new Set<string>()
+const dismissalKey = 'cclink.browser.dismissedTasks'
+const dismissalLimit = 200
+
+function readDismissedTaskIds(): ReadonlySet<string> {
+  try {
+    const ids: unknown = JSON.parse(window.sessionStorage.getItem(dismissalKey) ?? '[]')
+    if (Array.isArray(ids))
+      return new Set(ids.filter((id) => typeof id === 'string').slice(-dismissalLimit))
+  } catch {
+    // 存储不可访问或数据损坏时，仍支持当前窗口内手动关闭。
+  }
+  return new Set()
+}
+
+let dismissedBrowserTaskIdsSnapshot = readDismissedTaskIds()
 const dismissedListeners = new Set<() => void>()
 
 export function dismissBrowserTask(taskId: string): void {
   if (!taskId || dismissedBrowserTaskIdsSnapshot.has(taskId)) return
   const next = new Set(dismissedBrowserTaskIdsSnapshot)
   next.add(taskId)
+  if (next.size > dismissalLimit) next.delete(next.values().next().value!)
+  try {
+    window.sessionStorage.setItem(dismissalKey, JSON.stringify([...next]))
+  } catch {
+    // sessionStorage 不可写时保留内存快照。
+  }
   dismissedBrowserTaskIdsSnapshot = next
   for (const listener of dismissedListeners) {
     listener()
@@ -43,6 +50,7 @@ export function dismissBrowserTask(taskId: string): void {
 }
 
 export function resetDismissedBrowserTasksForTests(): void {
+  if (typeof window !== 'undefined') window.sessionStorage?.removeItem(dismissalKey)
   if (dismissedBrowserTaskIdsSnapshot.size === 0) return
   dismissedBrowserTaskIdsSnapshot = new Set<string>()
   for (const listener of dismissedListeners) {
@@ -76,6 +84,7 @@ export function isFinalBrowserTaskStatus(status: BrowserTaskStatus): boolean {
 export function isUnsettledBrowserDownload(
   download: BrowserDownloadRecord | null | undefined,
 ): boolean {
+  if (download === undefined) return true
   if (!download || download.retention === 'discarded') return false
   return (
     download.status === 'downloading' ||
@@ -89,7 +98,7 @@ export function isUnsettledBrowserDownload(
  */
 export function hasUnsettledDownload(
   task: Pick<BrowserTaskRun, 'downloadIds'>,
-  downloadsById: Readonly<Record<string, BrowserDownloadRecord | undefined>>,
+  downloadsById: BrowserDownloadsById,
 ): boolean {
   return task.downloadIds.some((downloadId) =>
     isUnsettledBrowserDownload(downloadsById[downloadId]),
@@ -102,7 +111,7 @@ export function hasUnsettledDownload(
  */
 export function selectDisplayedBrowserTaskDownloads(
   task: Pick<BrowserTaskRun, 'downloadIds'>,
-  downloadsById: Readonly<Record<string, BrowserDownloadRecord | undefined>>,
+  downloadsById: BrowserDownloadsById,
   maxRows = 3,
 ): BrowserDownloadRecord[] {
   const all = task.downloadIds
@@ -163,7 +172,7 @@ export function isBrowserTaskSuperseded(
 
 export function canDismissBrowserTask(
   task: BrowserTaskRun,
-  downloadsById: Readonly<Record<string, BrowserDownloadRecord | undefined>>,
+  downloadsById: BrowserDownloadsById,
 ): boolean {
   return isFinalBrowserTaskStatus(task.status) && !hasUnsettledDownload(task, downloadsById)
 }
@@ -172,7 +181,7 @@ export function shouldShowBrowserTask(input: {
   task: BrowserTaskRun | null | undefined
   conversation: BrowserTaskConversationSnapshot | null | undefined
   activeConversationId: string
-  downloadsById: Readonly<Record<string, BrowserDownloadRecord | undefined>>
+  downloadsById: BrowserDownloadsById
   dismissedTaskIds?: ReadonlySet<string>
 }): boolean {
   const {
@@ -190,8 +199,15 @@ export function shouldShowBrowserTask(input: {
   ) {
     return false
   }
+  if (dismissedTaskIds.has(task.id)) {
+    // Reloading the projection must not flash an explicitly closed card. An actual new
+    // pending download still takes precedence as soon as its record arrives.
+    return task.downloadIds.some((id) => {
+      const download = downloadsById[id]
+      return download != null && isUnsettledBrowserDownload(download)
+    })
+  }
   if (hasUnsettledDownload(task, downloadsById)) return true
-  if (dismissedTaskIds.has(task.id)) return false
   if (isBrowserTaskSuperseded(task, conversation)) return false
   return true
 }
@@ -202,7 +218,7 @@ export function selectVisibleBrowserTask(input: {
   activeConversationBrowserTask: BrowserTaskRun | null
   activeConversationId: string
   conversation: BrowserTaskConversationSnapshot | null | undefined
-  downloadsById: Readonly<Record<string, BrowserDownloadRecord | undefined>>
+  downloadsById: BrowserDownloadsById
   dismissedTaskIds?: ReadonlySet<string>
 }): BrowserTaskRun | null {
   const candidate = input.activeBrowserTabId
@@ -243,30 +259,6 @@ export function downloadStatusLabel(download: BrowserDownloadRecord): string {
       if (download.fileMissing) return '文件已丢失'
       return download.retention === 'kept' ? '已保留' : '临时'
   }
-}
-
-export function getBrowserDownloadActions(
-  download: BrowserDownloadRecord,
-): BrowserDownloadActionDescriptor[] {
-  if (download.retention === 'discarded') return []
-  if (download.status === 'downloading') {
-    return download.cancellable ? [{ id: 'cancel', label: '取消' }] : []
-  }
-  if (download.status !== 'completed' || download.fileMissing) return []
-  if (download.retention === 'temporary') {
-    return [
-      { id: 'open', label: '打开' },
-      { id: 'reveal', label: '定位' },
-      { id: 'keep', label: '保留' },
-      { id: 'save-as', label: '另存为' },
-      { id: 'discard', label: '丢弃', tone: 'danger' },
-    ]
-  }
-  return [
-    { id: 'open', label: '打开' },
-    { id: 'reveal', label: '定位' },
-    { id: 'save-as', label: '另存为' },
-  ]
 }
 
 export function getBrowserTaskCardActions(

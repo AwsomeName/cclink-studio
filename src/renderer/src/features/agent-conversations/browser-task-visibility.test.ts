@@ -1,10 +1,10 @@
+import { getBrowserDownloadActions } from '../browser/browser-download-actions'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserDownloadRecord, BrowserTaskRun } from '@shared/ipc/browser'
 import {
   canDismissBrowserTask,
   dismissBrowserTask,
   downloadStatusLabel,
-  getBrowserDownloadActions,
   getBrowserTaskCardActions,
   getDismissedBrowserTaskIds,
   hasUnsettledDownload,
@@ -582,4 +582,53 @@ describe('browser-task-visibility', () => {
       ).toEqual([])
     })
   })
+})
+
+it('restores the last 200 dismissals on reload and starts empty in a new window session', async () => {
+  const memory = new Map<string, string>()
+  vi.stubGlobal('window', {
+    sessionStorage: {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => memory.set(key, value),
+      removeItem: (key: string) => memory.delete(key),
+    },
+  })
+  try {
+    for (let i = 0; i < 201; i++) dismissBrowserTask(String(i))
+    vi.resetModules()
+    const reloaded = await import('./browser-task-visibility')
+    expect(reloaded.getDismissedBrowserTaskIds().size).toBe(200)
+    const input = {
+      task: makeTask('200', { downloadIds: ['previously-settled'] }),
+      conversation: makeConversation(),
+      activeConversationId: 'conv-1',
+    }
+    expect(reloaded.shouldShowBrowserTask({ ...input, downloadsById: {} })).toBe(false)
+    expect(reloaded.shouldShowBrowserTask({
+      ...input,
+      downloadsById: { 'previously-settled': makeDownload('previously-settled') },
+    })).toBe(true)
+    expect(reloaded.getDismissedBrowserTaskIds().has('200')).toBe(true)
+    expect(reloaded.getDismissedBrowserTaskIds().has('0')).toBe(false)
+    memory.clear()
+    vi.resetModules()
+    expect((await import('./browser-task-visibility')).getDismissedBrowserTaskIds().size).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps a superseded task visible until each unknown download has been reconciled', () => {
+  const task = makeTask('old', { downloadIds: ['cleared', 'late'] })
+  const input = {
+    task,
+    conversation: makeConversation({ lastRunId: 'next', lastRunStartedAt: 2000 }),
+    activeConversationId: 'conv-1',
+  }
+  expect(canDismissBrowserTask(task, { cleared: null })).toBe(false)
+  expect(shouldShowBrowserTask({ ...input, downloadsById: { cleared: null } })).toBe(true)
+  expect(canDismissBrowserTask(task, { cleared: null, late: makeDownload('late') })).toBe(false)
+  const settled = { cleared: null, late: makeDownload('late', { retention: 'kept' }) }
+  expect(canDismissBrowserTask(task, settled)).toBe(true)
+  expect(shouldShowBrowserTask({ ...input, downloadsById: settled })).toBe(false)
 })

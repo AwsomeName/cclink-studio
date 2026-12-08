@@ -99,14 +99,18 @@ import {
   canDismissBrowserTask,
   dismissBrowserTask,
   downloadStatusLabel,
-  getBrowserDownloadActions,
   getBrowserTaskCardActions,
   selectDisplayedBrowserTaskDownloads,
   selectVisibleBrowserTask,
   useDismissedBrowserTaskIds,
-  type BrowserDownloadActionId,
   type BrowserTaskCardActionId,
 } from '../../features/agent-conversations/browser-task-visibility'
+
+import {
+  getBrowserDownloadActions,
+  invokeBrowserDownloadAction,
+  type BrowserDownloadActionId,
+} from '../../features/browser/browser-download-actions'
 
 interface AgentPanelProps {
   variant?: 'center' | 'side'
@@ -335,9 +339,28 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     }
   }, [refreshBrowserTasks, upsertBrowserTask, upsertBrowserActionLog, upsertBrowserDownload])
 
+  const referencedDownloadIds = useMemo(
+    () =>
+      JSON.stringify(
+        [...new Set(Object.values(browserTasks).flatMap((task) => task.downloadIds))].sort(),
+      ),
+    [browserTasks],
+  )
   useEffect(() => {
-    void refreshBrowserDownloads()
-  }, [refreshBrowserDownloads])
+    let disposed = false
+    let retry: ReturnType<typeof setTimeout>
+    const ids: string[] = JSON.parse(referencedDownloadIds)
+    const refresh = (): void => {
+      void refreshBrowserDownloads(ids).catch(() => {
+        if (!disposed) retry = setTimeout(refresh, 5000)
+      })
+    }
+    refresh()
+    return () => {
+      disposed = true
+      clearTimeout(retry)
+    }
+  }, [refreshBrowserDownloads, referencedDownloadIds])
 
   const activeBrowserTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId && tab.type === 'browser') ?? null,
@@ -710,7 +733,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       conversationId: conversation?.id ?? null,
     })
     const diagnosticDownloads = diagnosticTask
-      ? diagnosticTask.downloadIds.map((downloadId) => browserDownloads[downloadId]).filter(Boolean)
+      ? diagnosticTask.downloadIds
+          .map((downloadId) => browserDownloads[downloadId])
+          .filter((record) => record != null)
       : []
     const agentReport = buildAgentDiagnosticMarkdown({
       appVersion: APP_VERSION,
@@ -869,23 +894,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     : []
   const runBrowserDownloadAction = useCallback(
     (downloadId: string, actionId: BrowserDownloadActionId, label: string): void => {
-      const invoke = (): Promise<unknown> => {
-        switch (actionId) {
-          case 'open':
-            return window.cclinkStudio.browser.openDownload(downloadId)
-          case 'reveal':
-            return window.cclinkStudio.browser.revealDownload(downloadId)
-          case 'keep':
-            return window.cclinkStudio.browser.keepDownloadToWorkspace(downloadId)
-          case 'save-as':
-            return window.cclinkStudio.browser.saveDownloadAs(downloadId)
-          case 'discard':
-            return window.cclinkStudio.browser.discardDownload(downloadId)
-          case 'cancel':
-            return window.cclinkStudio.browser.cancelDownload(downloadId)
-        }
-      }
-      void invoke().catch((error: unknown) => {
+      void invokeBrowserDownloadAction(downloadId, actionId).catch((error: unknown) => {
         showToast(
           `${label}失败: ${error instanceof Error ? error.message : String(error)}`,
           'error',

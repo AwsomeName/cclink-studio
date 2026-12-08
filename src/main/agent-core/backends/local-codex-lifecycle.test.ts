@@ -122,6 +122,18 @@ beforeEach(() => {
 })
 
 describe('Codex lifecycle and authorization', () => {
+  it.each(['原始目标', undefined])(
+    'passes only the original task goal to MCP (%s)',
+    async (agentGoal) => {
+      const { backend, host } = fixture()
+      const run = backend.sendMessage('compiled context', { agentGoal })
+      await started()
+      expect(host.createToolSession).toHaveBeenCalledWith(expect.objectContaining({ agentGoal }))
+      complete()
+      await run
+    },
+  )
+
   it('pins runtime roots to the current workspace on both create and resume', async () => {
     const { backend } = fixture()
     for (const method of ['thread/start', 'thread/resume']) {

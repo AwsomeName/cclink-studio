@@ -4,6 +4,7 @@ import {
   applyWindowZoomLevel,
   bootstrapWindowCapabilities,
   handleMainWindowClosed,
+  resolveDownloadWorkspace,
 } from './window-runtime'
 
 describe('bootstrapWindowCapabilities', () => {
@@ -116,3 +117,22 @@ function createReadyRuntime() {
   runtime.trustedRendererGuard = {} as never
   return runtime
 }
+
+describe('download workspace', () => {
+  it('prefers the associated local workspace and falls back only to the active local workspace', async () => {
+    const workspace = {
+      resolveLocalWorkspace: async (key: string) => ({
+        valid: key === '/original',
+        workspacePath: key,
+      }),
+      getActiveLocalWorkspace: vi.fn(
+        () => ({ workspacePath: '/active' }) as { workspacePath: string | null },
+      ),
+    }
+    expect(await resolveDownloadWorkspace(workspace as never, '/original')).toBe('/original')
+    expect(workspace.getActiveLocalWorkspace).not.toHaveBeenCalled()
+    expect(await resolveDownloadWorkspace(workspace as never, 'cclink://device/id')).toBe('/active')
+    workspace.getActiveLocalWorkspace.mockReturnValue({ workspacePath: null })
+    expect(await resolveDownloadWorkspace(workspace as never, null)).toBeNull()
+  })
+})

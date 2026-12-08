@@ -571,6 +571,16 @@
   border-radius: 4px;
 }
 
+.browser-download-item:has(.browser-download-actions button:nth-child(3)) {
+  flex-wrap: wrap;
+}
+
+.browser-download-item:has(.browser-download-actions button:nth-child(3))
+  .browser-download-actions {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+}
+
 .browser-download-item:hover {
   background: var(--bg-hover);
 }

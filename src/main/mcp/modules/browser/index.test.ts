@@ -1057,7 +1057,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
           conversationId: 'conversation-a',
           workspaceKey: '/workspace/a',
           agentRunId: 'run-a',
-          agentGoal: '用浏览器打开 Example',
+          agentGoal: '  用浏览器打开\n  Example  ',
         },
       ),
     ).resolves.toEqual({

@@ -18,6 +18,7 @@ import type { BrowserTaskRuntime } from '../../../browser/browser-task-runtime'
 import type { BrowserManager } from '../../../browser/browser-manager'
 import { classifyBrowserError } from '../../../browser/browser-task-errors'
 import { summarizeBrowserActionParams } from '../../../browser/browser-task-runtime'
+import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { BrowserTaskRun } from '../../../../shared/ipc/browser'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { ArticlePublishingBrowserPolicy } from '../../../article-publishing/article-publishing-browser-policy'
@@ -1347,10 +1348,9 @@ export class BrowserToolModule implements ToolModule {
       )
     }
 
-    const goal = context.agentGoal?.trim().replace(/\s+/g, ' ').slice(0, 200)
     this.browserTaskRuntime.startTask({
       tabId,
-      goal: goal || `Agent 调用 ${toolName}`,
+      goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
       correlation: {
         workspaceKey: context.workspaceKey ?? null,
         conversationId,

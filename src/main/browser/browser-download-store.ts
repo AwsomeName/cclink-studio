@@ -1,13 +1,21 @@
 import type { BrowserWindow } from 'electron'
 import { app, shell } from 'electron'
-import { basename, dirname, join } from 'node:path'
-import { existsSync, mkdirSync } from 'node:fs'
-import { copyFile, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import { constants, existsSync, mkdirSync } from 'node:fs'
+import { copyFile, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import {
   browserIpcEvents,
   type BrowserDownloadChangedPayload,
   type BrowserDownloadRecord,
 } from '../../shared/ipc/browser'
+
+import {
+  removeAgentTempFile,
+  removeEmptyAgentDirectory,
+  sweepAgentDownloadFiles,
+} from './agent-download-files'
+
+const TEMP_MAX_AGE = 7 * 24 * 60 * 60 * 1000
 
 interface StartDownloadOptions {
   id: string
@@ -22,7 +30,10 @@ interface StartDownloadOptions {
 export class BrowserDownloadStore {
   private readonly filePath = join(app.getPath('userData'), 'browser-downloads.json')
   private readonly downloads = new Map<string, BrowserDownloadRecord>()
+  private readonly tempRoot = resolve(app.getPath('userData'), 'agent-downloads')
+  private loading?: Promise<void>
   private loaded = false
+  private readonly handling = new Set<string>()
   private pendingSave: Promise<void> = Promise.resolve()
   /** 仍在进行的 Electron DownloadItem 的取消句柄；不持久化，进程重启后自然失效。 */
   private readonly cancelHandles = new Map<string, () => void>()
@@ -30,33 +41,68 @@ export class BrowserDownloadStore {
 
   constructor(
     private readonly mainWindow: BrowserWindow,
-    private readonly getWorkspacePath?: () => string | null | undefined,
+    private readonly getWorkspacePath?: (
+      workspaceKey: string | null,
+    ) => string | null | undefined | Promise<string | null | undefined>,
     private readonly sendToTabOwner?: (tabId: string, channel: string, payload: unknown) => boolean,
   ) {}
 
-  async load(): Promise<void> {
-    const pendingRecords = new Map(this.downloads)
+  load(): Promise<void> {
+    return (this.loading ??= this.restoreDownloads())
+  }
+
+  private async restoreDownloads(): Promise<void> {
+    let allowSweep = true
+    const expired: BrowserDownloadRecord[] = []
+    const cutoff = Date.now() - TEMP_MAX_AGE
     try {
-      const raw = await readFile(this.filePath, 'utf-8')
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed)) {
-        this.downloads.clear()
-        for (const record of parsed) {
-          if (record?.id && record?.suggestedFilename) {
-            this.downloads.set(record.id, record as BrowserDownloadRecord)
-          }
+      const parsed = JSON.parse(await readFile(this.filePath, 'utf-8'))
+      if (!Array.isArray(parsed)) throw new Error('下载记录格式无效')
+      for (const record of parsed as BrowserDownloadRecord[]) {
+        // Electron may already have registered a live download during the disk read.
+        if (!record?.id || !record.suggestedFilename || this.downloads.has(record.id)) continue
+        if (record.status === 'pending' || record.status === 'downloading') {
+          record.status = 'failed'
+          record.errorMessage = '应用重启导致下载中断'
         }
-      }
-      for (const [id, record] of pendingRecords) {
-        this.downloads.set(id, record)
+        this.downloads.set(record.id, record)
+        if (record.retention === 'temporary' && (record.completedAt ?? record.createdAt) < cutoff) {
+          expired.push(record)
+        }
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        allowSweep = false
         console.warn('[BrowserDownloadStore] 加载失败:', (error as Error).message)
       }
     }
+    if (allowSweep) {
+      const expiring = new Set(expired)
+      const referenced = new Set<string>()
+      for (const record of this.downloads.values()) {
+        const path = this.resolveReadablePath(record)
+        if (path && !expiring.has(record)) referenced.add(resolve(path))
+      }
+      for (const record of expired) {
+        try {
+          if (record.tempPath && !referenced.has(resolve(record.tempPath))) {
+            await removeAgentTempFile(this.tempRoot, record.tempPath)
+          }
+          record.retention = 'discarded'
+          delete record.tempPath
+        } catch (error) {
+          console.warn('[BrowserDownloadStore] 过期下载清理失败:', record.id, error)
+        }
+      }
+      await sweepAgentDownloadFiles(this.tempRoot, referenced, (directory) =>
+        [...this.downloads.values()].some(
+          (record) =>
+            record.status === 'downloading' && record.tempPath?.startsWith(directory + sep),
+        ),
+      )
+    }
     this.loaded = true
-    this.persistSoon()
+    if (allowSweep) this.persistSoon()
   }
 
   async startDownload(
@@ -179,50 +225,115 @@ export class BrowserDownloadStore {
   }
 
   async keepDownloadToWorkspace(id: string): Promise<BrowserDownloadRecord> {
-    const record = this.requireDownload(id)
-    const workspacePath = this.getWorkspacePath?.()
-    if (!workspacePath) throw new Error('当前没有可保存的工作空间')
-    const sourcePath = record.tempPath ?? record.savedPath
-    if (!sourcePath) throw new Error('下载文件尚未保存，无法保留到工作空间')
-
-    const folderName = record.taskRunId ?? 'manual'
-    const targetDir = join(workspacePath, '.cclink-studio', 'downloads', folderName)
-    const targetPath = await this.uniquePath(targetDir, record.suggestedFilename)
-    await copyFile(sourcePath, targetPath)
-    record.savedPath = targetPath
-    record.retention = 'kept'
-    record.status = 'completed'
-    record.completedAt = record.completedAt ?? Date.now()
-    this.emitDownloadChanged(record)
-    this.persistSoon()
-    return { ...record }
+    return this.handleCompletedDownload(id, async (record) => {
+      const workspacePath = await this.getWorkspacePath?.(record.workspaceKey)
+      if (!workspacePath) throw new Error('没有可用的本地工作空间，请使用「另存为」')
+      const directory = join(
+        workspacePath,
+        '.cclink-studio',
+        'downloads',
+        sanitizeFilename(record.taskRunId ?? 'manual'),
+      )
+      await mkdir(directory, { recursive: true })
+      const { name, ext } = splitFilename(sanitizeFilename(record.suggestedFilename))
+      for (let index = 0; ; index++) {
+        const target = join(directory, index ? `${name}-${index}${ext}` : name + ext)
+        try {
+          return await this.copyDownload(record, target, constants.COPYFILE_EXCL)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
+      }
+    })
   }
 
   async saveDownloadAs(id: string, targetPath: string): Promise<BrowserDownloadRecord> {
-    const record = this.requireDownload(id)
-    const sourcePath = record.tempPath ?? record.savedPath
-    if (!sourcePath) throw new Error('下载文件尚未保存，无法另存为')
-    await mkdir(dirname(targetPath), { recursive: true })
-    await copyFile(sourcePath, targetPath)
-    record.savedPath = targetPath
-    record.retention = 'kept'
-    record.status = 'completed'
-    record.completedAt = record.completedAt ?? Date.now()
-    this.emitDownloadChanged(record)
-    this.persistSoon()
-    return { ...record }
+    return this.handleCompletedDownload(id, async (record) => {
+      await mkdir(dirname(targetPath), { recursive: true })
+      return this.copyDownload(record, targetPath)
+    })
+  }
+
+  private async copyDownload(
+    record: BrowserDownloadRecord,
+    target: string,
+    flags = 0,
+  ): Promise<BrowserDownloadRecord> {
+    const source = this.resolveReadablePath(record)
+    if (!source) throw new Error('下载文件尚未保存')
+    const temporary = record.retention === 'temporary' ? record.tempPath : undefined
+    await copyFile(source, target, flags)
+    let savedPath = target
+    let removeSource = false
+    if (temporary) {
+      try {
+        // Keep the cache entry referenced when the selected destination aliases the source.
+        if ((await realpath(temporary)) === (await realpath(target))) savedPath = temporary
+        else removeSource = true
+      } catch (error) {
+        console.warn('[BrowserDownloadStore] 已复制文件，核对临时路径失败:', record.id, error)
+      }
+    }
+    delete record.tempPath
+    const kept = this.markDownloadSavedAs(record.id, savedPath)
+    if (temporary && removeSource) {
+      try {
+        await this.removeTemporaryFile(record.id, temporary)
+      } catch (error) {
+        console.warn('[BrowserDownloadStore] 已保留文件，清理原临时文件失败:', record.id, error)
+      }
+    }
+    return kept
+  }
+
+  private async removeTemporaryFile(id: string, path: string): Promise<void> {
+    // Older downloads with the same filename can share a path.
+    for (const other of this.downloads.values()) {
+      if (other.id !== id && this.resolveReadablePath(other) === path) return
+    }
+    await removeAgentTempFile(this.tempRoot, path)
+    const directory = dirname(path)
+    const busy = [...this.downloads.values()].some(
+      (record) =>
+        record.status === 'downloading' &&
+        record.tempPath &&
+        dirname(record.tempPath) === directory,
+    )
+    if (!busy) {
+      await removeEmptyAgentDirectory(this.tempRoot, directory).catch((error) => {
+        console.warn('[BrowserDownloadStore] 空临时目录清理失败:', directory, error)
+      })
+    }
   }
 
   async discardDownload(id: string): Promise<BrowserDownloadRecord> {
+    return this.handleCompletedDownload(id, async (record) => {
+      if (record.retention !== 'temporary') throw new Error('只能丢弃已完成的临时下载')
+      if (record.tempPath) await this.removeTemporaryFile(record.id, record.tempPath)
+      delete record.tempPath
+      record.retention = 'discarded'
+      record.status = 'cancelled'
+      this.emitDownloadChanged(record)
+      this.persistSoon()
+      return { ...record }
+    })
+  }
+
+  private async handleCompletedDownload(
+    id: string,
+    handle: (record: BrowserDownloadRecord) => Promise<BrowserDownloadRecord>,
+  ): Promise<BrowserDownloadRecord> {
+    await this.load()
     const record = this.requireDownload(id)
-    if (record.retention === 'temporary' && record.tempPath) {
-      await unlink(record.tempPath).catch(() => {})
+    if (record.status !== 'completed' || record.retention === 'discarded')
+      throw new Error('只能处理已完成的下载')
+    if (this.handling.has(id)) throw new Error('正在处理该下载')
+    this.handling.add(id)
+    try {
+      return await handle(record)
+    } finally {
+      this.handling.delete(id)
     }
-    record.retention = 'discarded'
-    record.status = 'cancelled'
-    this.emitDownloadChanged(record)
-    this.persistSoon()
-    return { ...record }
   }
 
   async openDownload(id: string): Promise<void> {
@@ -243,28 +354,20 @@ export class BrowserDownloadStore {
   private resolveInitialPathNow(options: StartDownloadOptions): string {
     const folderName =
       options.trigger === 'agent'
-        ? join(app.getPath('userData'), 'agent-downloads', options.taskRunId ?? 'unassigned')
+        ? join(this.tempRoot, sanitizeFilename(options.taskRunId ?? 'unassigned'))
         : app.getPath('downloads')
     mkdirSync(folderName, { recursive: true })
     const safeName = sanitizeFilename(options.suggestedFilename || 'download')
     const parsed = splitFilename(safeName)
     let candidate = join(folderName, safeName)
     let index = 1
-    while (existsSync(candidate)) {
+    const reserved = new Set(
+      [...this.downloads.values()]
+        .filter((r) => r.status === 'downloading')
+        .map((r) => r.tempPath ?? r.savedPath),
+    )
+    while (existsSync(candidate) || reserved.has(candidate)) {
       candidate = join(folderName, `${parsed.name}-${index}${parsed.ext}`)
-      index += 1
-    }
-    return candidate
-  }
-
-  private async uniquePath(folderPath: string, suggestedFilename: string): Promise<string> {
-    await mkdir(folderPath, { recursive: true })
-    const safeName = sanitizeFilename(suggestedFilename || 'download')
-    const parsed = splitFilename(safeName)
-    let candidate = join(folderPath, safeName)
-    let index = 1
-    while (await exists(candidate)) {
-      candidate = join(folderPath, `${parsed.name}-${index}${parsed.ext}`)
       index += 1
     }
     return candidate
@@ -317,20 +420,15 @@ export class BrowserDownloadStore {
     if (!this.loaded) return
     try {
       await mkdir(dirname(this.filePath), { recursive: true })
-      const records = this.listDownloads().slice(0, 300)
-      await writeFile(this.filePath, JSON.stringify(records, null, 2), 'utf-8')
+      const records = this.listDownloads().filter(
+        (record, index) => index < 300 || record.retention === 'temporary',
+      )
+      const staging = this.filePath + '.tmp'
+      await writeFile(staging, JSON.stringify(records, null, 2), 'utf-8')
+      await rename(staging, this.filePath)
     } catch (error) {
       console.warn('[BrowserDownloadStore] 保存失败:', (error as Error).message)
     }
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch {
-    return false
   }
 }
 
@@ -338,7 +436,7 @@ function sanitizeFilename(filename: string): string {
   const safe = basename(filename)
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     .trim()
-  return safe || 'download'
+  return safe && safe !== '.' && safe !== '..' ? safe : 'download'
 }
 
 function splitFilename(filename: string): { name: string; ext: string } {

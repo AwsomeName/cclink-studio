@@ -282,8 +282,9 @@ export function registerBrowserIpc(
     return taskRuntime.listActionLogs(taskRunId)
   })
 
-  handle(browserDownloadIpcContracts.list, () => {
+  handle(browserDownloadIpcContracts.list, async () => {
     if (!downloadStore) return []
+    await downloadStore.load()
     return downloadStore.listDownloads()
   })
 

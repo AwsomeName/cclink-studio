@@ -179,6 +179,7 @@ export class PlaywrightBridge {
     private readonly browserDownloadStore?: BrowserDownloadStore | null,
     private readonly browserTaskRuntime?: BrowserTaskRuntime | null,
     private readonly connectionObserver?: PlaywrightBridgeConnectionObserver | null,
+    private readonly getTabWorkspaceKey?: (tabId: string) => string | null | undefined,
   ) {}
 
   /**
@@ -555,7 +556,7 @@ export class PlaywrightBridge {
         trigger: task ? 'agent' : 'user',
         taskRunId: task?.id,
         tabId,
-        workspaceKey: null,
+        workspaceKey: task?.correlation?.workspaceKey ?? this.getTabWorkspaceKey?.(tabId) ?? null,
         sourceUrl: download.url(),
         suggestedFilename: download.suggestedFilename(),
       })
@@ -1188,7 +1189,8 @@ export class PlaywrightBridge {
         trigger: task ? 'agent' : 'user',
         taskRunId: task?.id,
         tabId: ownerTabId,
-        workspaceKey: null,
+        workspaceKey:
+          task?.correlation?.workspaceKey ?? this.getTabWorkspaceKey?.(ownerTabId) ?? null,
         sourceUrl: url,
         suggestedFilename: filename,
       })

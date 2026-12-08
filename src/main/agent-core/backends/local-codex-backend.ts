@@ -148,7 +148,7 @@ export class LocalCodexBackend implements IAgentBackend {
   /** Manual compaction: resume the same thread, then `thread/compact/start` runs as a turn. */
   async compact(instructions?: string, options: AgentSendOptions = {}): Promise<void> {
     if (!this.sessionId) throw new Error('当前会话还没有可压缩的 Codex 会话')
-    // Codex compaction takes no focus hint; the request is still recorded as the run goal.
+    // Codex compaction takes no focus hint.
     const focus = instructions?.trim()
     await this.run(focus ? `/compact ${focus}` : '/compact', options, 'compact')
   }
@@ -183,7 +183,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
-      agentGoal: message,
+      agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
       trustedWorkspace:
         options.workspacePath || this.getWorkspacePath?.()

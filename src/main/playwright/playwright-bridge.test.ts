@@ -244,6 +244,31 @@ describe('PlaywrightBridge diagnostics', () => {
     expect(bridge.getPageBindingIdentity('tab')).toBeNull()
   })
 
+  it.each(['/task-space', null])(
+    'records the task or tab workspace in the Playwright fallback (%s)',
+    async (workspaceKey) => {
+      const store = {
+        startDownload: vi.fn().mockResolvedValue({ targetPath: '/tmp/fake' }),
+        completeDownload: vi.fn(),
+      }
+      const task = {
+        getActiveTaskForTab: () => ({ id: 'task', correlation: { workspaceKey } }),
+        addDownload: vi.fn(),
+      }
+      const bridge = new PlaywrightBridge(store as never, task as never, null, () => '/tab-space')
+      const page = fakePage('https://example.test', 'Example')
+      bridge.registerPage(page, 'tab')
+      await bridge['captureDownload'](page, {
+        url: () => 'https://example.test/file',
+        suggestedFilename: () => 'file',
+        saveAs: vi.fn(),
+      } as never)
+      expect(store.startDownload).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceKey: workspaceKey ?? '/tab-space', taskRunId: 'task' }),
+      )
+    },
+  )
+
   it('uses the Electron Session as the authoritative download lifecycle for a claimed tab', async () => {
     const downloadStore = {
       startDownloadNow: vi.fn().mockReturnValue({
@@ -258,7 +283,9 @@ describe('PlaywrightBridge diagnostics', () => {
     const releaseCancel = vi.fn()
     downloadStore.attachCancelHandle.mockReturnValue(releaseCancel)
     const taskRuntime = {
-      getActiveTaskForTab: vi.fn().mockReturnValue({ id: 'task-a' }),
+      getActiveTaskForTab: vi
+        .fn()
+        .mockReturnValue({ id: 'task-a', correlation: { workspaceKey: '/task-space' } }),
       addDownload: vi.fn(),
     }
     const electronSession = {
@@ -303,6 +330,7 @@ describe('PlaywrightBridge diagnostics', () => {
       expect.objectContaining({
         trigger: 'agent',
         taskRunId: 'task-a',
+        workspaceKey: '/task-space',
         tabId: 'detached-tab',
         sourceUrl: 'https://example.com/file.txt',
         suggestedFilename: 'file.txt',

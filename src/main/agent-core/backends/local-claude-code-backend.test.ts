@@ -1303,7 +1303,8 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     const { backend, createToolSession, releaseToolSession, composeMcpConfig } =
       createBackendFixture()
 
-    await backend.sendMessage('操作当前会话', {
+    await backend.sendMessage('CCLink Studio 会话上下文: compiled', {
+      agentGoal: '操作当前会话',
       conversationId: 'conv-123',
       workspacePath: '/Users/apple/Desktop/project-a',
     })
@@ -1322,6 +1323,12 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     })
     expect(composeMcpConfig).toHaveBeenCalledWith(39876, 'mcp-session-1')
     await vi.waitFor(() => expect(releaseToolSession).toHaveBeenCalledWith('mcp-session-1'))
+  })
+
+  it('omits the task goal when the original message is unavailable', async () => {
+    const { backend, createToolSession } = createBackendFixture()
+    await backend.sendMessage('compiled context', { conversationId: 'conv-no-goal' })
+    expect(createToolSession.mock.calls[0][0].agentGoal).toBeUndefined()
   })
 
   it('uses the conversation workspace instead of the global workspace fallback', async () => {

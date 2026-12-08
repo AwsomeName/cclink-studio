@@ -10,6 +10,7 @@ import type {
 } from '../agent-core/backends/types'
 
 const fixture = vi.hoisted(() => ({
+  messages: [] as string[],
   sends: [] as Array<{ type: string; options?: AgentSendOptions }>,
   failure: false,
   errorResult: false,
@@ -35,7 +36,8 @@ vi.mock('../agent-core/backends/backend-factory', () => ({
       },
       abort: vi.fn(async () => {}),
       destroy: vi.fn(async () => {}),
-      sendMessage: async (_message: string, options: AgentSendOptions) => {
+      sendMessage: async (message: string, options: AgentSendOptions) => {
+        fixture.messages.push(message)
         fixture.sends.push({ type: config.type, options })
         if (fixture.failure) throw new Error('model request failed')
         handler('complete', {
@@ -53,6 +55,7 @@ let bridge: AgentBridge
 let state: AgentRuntimeStateStore
 let send: ReturnType<typeof vi.fn>
 beforeEach(() => {
+  fixture.messages = []
   fixture.sends = []
   fixture.failure = false
   fixture.errorResult = false
@@ -83,6 +86,22 @@ const context = {
 }
 
 describe('main-owned automatic Agent tasks', () => {
+  it('sends the mounted context to the model and the original message as the task goal', async () => {
+    await bridge.sendMessage('查看文件', 'task', {
+      ...context,
+      resources: [
+        {
+          id: 'f',
+          kind: 'file',
+          label: 'notes',
+          ref: { type: 'file', path: '/workspace/task/notes' },
+        },
+      ],
+    })
+    expect(fixture.messages[0]).toContain('CCLink Studio 会话上下文:')
+    expect(fixture.sends[0].options?.agentGoal).toBe('查看文件')
+  })
+
   it('binds the fallback before onRunPrepared and keeps the task permission context', async () => {
     select.mockResolvedValue({
       binding: { kind: 'claude-code' },

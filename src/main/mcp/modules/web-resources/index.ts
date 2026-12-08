@@ -1,3 +1,4 @@
+import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { BrowserManager } from '../../../browser/browser-manager'
 import type { BrowserTaskRuntime } from '../../../browser/browser-task-runtime'
@@ -222,7 +223,7 @@ export class WebResourceToolModule implements ToolModule {
     }
     const task = this.execution.browserTaskRuntime.startTask({
       tabId: opened.tabId,
-      goal: context.agentGoal || `办理 ${website?.name ?? account.label} 网页事务`,
+      goal: browserTaskGoal(context.agentGoal, `办理 ${website?.name ?? account.label} 网页事务`),
       correlation: {
         workspaceKey: context.trustedWorkspace.workspaceKey,
         conversationId: context.conversationId,

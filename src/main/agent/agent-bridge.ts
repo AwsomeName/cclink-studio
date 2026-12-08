@@ -34,6 +34,7 @@ import type { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 import type { BrowserTaskRun } from '../browser/browser-task-types'
 import { DEFAULT_SETTINGS, type AppSettings } from '../settings/types'
 import type { AgentScope } from './scope'
+import { browserTaskGoal } from '../browser/browser-task-goal'
 import { buildAgentMessageWithContext, type AgentSendMessageContext } from './message-context'
 import { buildAgentResourceContext } from './resource-context'
 import { workspaceRefKey } from '../../shared/workspace-ref'
@@ -537,6 +538,7 @@ export class AgentBridge {
         conversationId,
         {
           ...sendPlan.options,
+          agentGoal: message,
           runId,
           images: context?.images,
           workspacePath: resourceContext.workspace.rootPath ?? undefined,
@@ -1495,7 +1497,7 @@ export class AgentBridge {
     const runtime = this.deps.browserTaskRuntime
     if (!runtime) return null
 
-    const goal = message.trim().replace(/\s+/g, ' ').slice(0, 200) || '浏览器任务'
+    const goal = browserTaskGoal(message, '浏览器任务')
     const sessionId = this.runtime.getStatus(conversationId).sessionId
     const accountId = deferAccountLease
       ? null

@@ -381,7 +381,7 @@ describe('WebResourceToolModule', () => {
       {
         conversationId: 'conversation-a',
         agentRunId: 'run-a',
-        agentGoal: '检查苹果审核状态',
+        agentGoal: '  检查\n 审核 ' + '中'.repeat(220),
         trustedWorkspace: {
           kind: 'local',
           rootPath: '/workspace/a',
@@ -402,6 +402,7 @@ describe('WebResourceToolModule', () => {
     expect(startTask).toHaveBeenCalledWith(
       expect.objectContaining({
         tabId: 'account-tab',
+        goal: '检查 审核 ' + '中'.repeat(194),
         correlation: expect.objectContaining({ accountId, profileId: 'secret-profile-id' }),
       }),
     )

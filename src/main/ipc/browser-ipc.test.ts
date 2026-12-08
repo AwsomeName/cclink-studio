@@ -25,6 +25,28 @@ describe('registerBrowserIpc', () => {
     mockIpcMain.on.mockClear()
   })
 
+  it('waits for persisted downloads before answering the authoritative list', async () => {
+    let finish!: () => void
+    const store = {
+      load: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+      listDownloads: vi.fn(() => ['restored']),
+    }
+    registerBrowserIpc(
+      createBrowserManager() as never,
+      createGuard('trusted') as never,
+      undefined,
+      undefined,
+      store as never,
+    )
+    const pending = mockIpcMain.handlers.get('browserDownload:list')!({ sender: 'trusted' })
+    expect(store.listDownloads).not.toHaveBeenCalled()
+    finish()
+    await expect(pending).resolves.toEqual(['restored'])
+  })
+
   it('rejects an untrusted sender before navigation', () => {
     const browserManager = createBrowserManager()
     registerBrowserIpc(browserManager as never, createGuard('trusted') as never)

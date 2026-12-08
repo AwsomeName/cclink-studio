@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BrowserDownloadRecord } from '@shared/ipc/browser'
+import {
+  getBrowserDownloadActions,
+  invokeBrowserDownloadAction,
+  isActionableAgentTemp,
+} from '../../features/browser/browser-download-actions'
 import { IconDownload } from '../common/Icons'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { useBrowserDownloadStore } from '../../stores/browser-download-store'
@@ -9,7 +14,7 @@ const MAX_VISIBLE_DOWNLOADS = 20
 
 /**
  * 浏览器工具栏的下载气泡。下载事实由主进程 BrowserDownloadStore 唯一拥有；
- * 这里只订阅 downloadChanged 并调用已有的打开 / 定位 / 取消 IPC。
+ * 菜单与 Agent 卡片共用下载操作。
  */
 export function BrowserDownloadsMenu(): React.ReactElement | null {
   const [open, setOpen] = useState(false)
@@ -41,9 +46,14 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
   const items = useMemo(
     () =>
       Object.values(downloads)
-        .filter((download) => download.retention !== 'discarded')
+        .filter(
+          (download): download is BrowserDownloadRecord =>
+            !!download && download.retention !== 'discarded',
+        )
         .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, MAX_VISIBLE_DOWNLOADS),
+        .filter(
+          (download, index) => index < MAX_VISIBLE_DOWNLOADS || isActionableAgentTemp(download),
+        ),
     [downloads],
   )
   const active = items.filter((download) => download.status === 'downloading')
@@ -62,12 +72,6 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
       return !current
     })
   }, [refresh])
-
-  const run = (label: string, action: () => Promise<unknown>): void => {
-    void action().catch((error: unknown) => {
-      showToast(`${label}失败：${error instanceof Error ? error.message : String(error)}`, 'error')
-    })
-  }
 
   if (items.length === 0 && !open) return null
 
@@ -122,44 +126,51 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
                   </span>
                 )}
               </div>
-              <div className="browser-download-actions">
-                {download.status === 'downloading' && download.cancellable && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      run('取消下载', () => window.cclinkStudio.browser.cancelDownload(download.id))
-                    }
-                  >
-                    取消
-                  </button>
-                )}
-                {download.status === 'completed' && !download.fileMissing && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        run('打开文件', () => window.cclinkStudio.browser.openDownload(download.id))
-                      }
-                    >
-                      打开
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        run('定位文件', () =>
-                          window.cclinkStudio.browser.revealDownload(download.id),
-                        )
-                      }
-                    >
-                      在访达中显示
-                    </button>
-                  </>
-                )}
-              </div>
+              <DownloadActions download={download} />
             </div>
           ))
         )}
       </FloatingSurface>
+    </div>
+  )
+}
+
+export function DownloadActions({
+  download,
+}: {
+  download: BrowserDownloadRecord
+}): React.ReactElement {
+  const actions = getBrowserDownloadActions(download)
+  return (
+    <div className="browser-download-actions">
+      {actions
+        .filter((action) => action.id !== 'save-as' || isActionableAgentTemp(download))
+        .map((action) => {
+          const label =
+            action.id === 'keep'
+              ? '保留到工作空间'
+              : action.id === 'reveal'
+                ? '在访达中显示'
+                : action.label
+          return (
+            <button
+              key={action.id}
+              type="button"
+              onClick={() => {
+                void invokeBrowserDownloadAction(download.id, action.id).catch((error: unknown) => {
+                  useToastStore
+                    .getState()
+                    .show(
+                      `${label}失败：${error instanceof Error ? error.message : String(error)}`,
+                      'error',
+                    )
+                })
+              }}
+            >
+              {label}
+            </button>
+          )
+        })}
     </div>
   )
 }
@@ -181,7 +192,12 @@ function aggregateProgress(active: BrowserDownloadRecord[]): number | null {
 }
 
 export function describeDownload(download: BrowserDownloadRecord): string {
-  const owner = download.trigger === 'agent' ? 'Agent · ' : ''
+  const owner =
+    download.trigger === 'agent'
+      ? download.retention === 'temporary'
+        ? 'Agent 临时文件 · '
+        : 'Agent · '
+      : ''
   switch (download.status) {
     case 'pending':
     case 'downloading': {
