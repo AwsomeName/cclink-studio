@@ -1,0 +1,2048 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio 交互效果图 — 对话中器件超链接 → 左侧图纸居中放大高亮</title>
+  <style>
+    :root {
+      --bg-titlebar: #2b2d30;
+      --bg-workbench: #1e1e1e;
+      --bg-agent: #1a1d21;
+      --bg-tab: #2d2d2d;
+      --bg-tab-active: #1e1e1e;
+      --bg-toolbar: #252526;
+      --bg-secondary: #2a2d31;
+      --bg-input: #23272c;
+      --bg-hover: #2e3338;
+      --text-primary: #d4d7dc;
+      --text-secondary: #8e96a0;
+      --text-active: #ffffff;
+      --border-color: #363a40;
+      --border-subtle: #2a2d32;
+      --accent-blue: #38bdf8;
+      --accent-teal: #13c2c2;
+      --accent-amber: #f59e0b;
+      --accent-purple: #a78bfa;
+      --accent-danger: #f87171;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Helvetica Neue", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-workbench);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ===== Top Demo Control Bar ===== */
+    .demo-bar {
+      height: 44px;
+      background: #14171a;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 14px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .demo-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      color: #fff;
+      margin-right: 6px;
+      font-size: 12.5px;
+    }
+    .demo-brand .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent-teal);
+      box-shadow: 0 0 8px rgba(19, 194, 194, 0.7);
+    }
+    .demo-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border-color);
+      margin: 0 4px;
+      flex-shrink: 0;
+    }
+    .demo-btn {
+      padding: 4px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border-color);
+      background: #23272d;
+      color: var(--text-primary);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .demo-btn:hover {
+      background: #2e343d;
+      border-color: #4f5864;
+    }
+    .demo-btn.active {
+      background: rgba(19, 194, 194, 0.16);
+      border-color: var(--accent-teal);
+      color: #7ee7e7;
+    }
+    .demo-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+    }
+    .demo-toggle:hover {
+      background: #22262b;
+      color: var(--text-primary);
+    }
+    .demo-toggle input {
+      accent-color: var(--accent-teal);
+      cursor: pointer;
+    }
+
+    /* ===== Main Workspace Split ===== */
+    .studio-shell {
+      display: flex;
+      width: 100%;
+      height: calc(100vh - 44px - 22px);
+      min-height: 0;
+    }
+
+    /* ===== Left Workbench ===== */
+    .workbench {
+      flex: 1 1 56%;
+      min-width: 360px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-workbench);
+      border-right: 1px solid var(--border-color);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .tab-bar {
+      height: 36px;
+      background: var(--bg-toolbar);
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: stretch;
+      padding-left: 4px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .tab-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 12px;
+      background: var(--bg-tab);
+      color: var(--text-secondary);
+      border: none;
+      border-right: 1px solid var(--border-subtle);
+      border-top: 2px solid transparent;
+      cursor: pointer;
+      font-size: 12px;
+      transition: color 120ms, background 120ms;
+    }
+    .tab-item:hover {
+      color: var(--text-primary);
+      background: #282a2e;
+    }
+    .tab-item.active {
+      background: var(--bg-tab-active);
+      color: var(--text-active);
+      border-top-color: var(--accent-teal);
+    }
+    .tab-badge {
+      font-size: 10px;
+      padding: 0 4px;
+      border-radius: 3px;
+      font-family: var(--font-mono);
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+    }
+    .tab-badge.pcb {
+      background: rgba(52, 211, 153, 0.14);
+      color: #6ee7b7;
+    }
+    .tab-badge.pdf {
+      background: rgba(248, 113, 113, 0.16);
+      color: #fca5a5;
+    }
+
+    .preview-toolbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 12px;
+      background: var(--bg-toolbar);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .preview-title {
+      font-weight: 600;
+      color: #fff;
+      margin-right: 4px;
+    }
+    .preview-meta {
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      margin-right: auto;
+    }
+    .ctrl-btn {
+      padding: 3px 8px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .ctrl-btn:hover { background: #363a40; }
+    .zoom-readout {
+      min-width: 44px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-primary);
+    }
+
+    /* Legend strip */
+    .highlight-legend {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 4px 12px;
+      background: #202327;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .swatch.symbol { background: rgba(19, 194, 194, 0.22); border: 1.5px solid #13c2c2; }
+    .swatch.label { background: rgba(245, 158, 11, 0.24); border: 1.5px solid #f59e0b; }
+    .swatch.note { background: rgba(167, 139, 250, 0.14); border: 1.5px dashed #a78bfa; }
+
+    /* Drawing Stage */
+    .stage-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 200px;
+      overflow: hidden;
+      background: #20242b;
+      cursor: grab;
+      user-select: none;
+    }
+    .stage-wrap:active { cursor: grabbing; }
+    .stage-wrap:focus-visible { outline: 1px solid var(--accent-teal); outline-offset: -2px; }
+
+    .stage-canvas {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center center;
+      will-change: transform;
+    }
+    .stage-canvas.animating {
+      transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .stage-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Overlay highlights inside SVG */
+    .hl-symbol-box {
+      fill: rgba(19, 194, 194, 0.14);
+      stroke: #13c2c2;
+      stroke-width: 2.5;
+      vector-effect: non-scaling-stroke;
+      filter: drop-shadow(0 0 6px rgba(19, 194, 194, 0.55));
+    }
+    .hl-pulse-ring {
+      fill: none;
+      stroke: #22d3ee;
+      stroke-width: 2.5;
+      vector-effect: non-scaling-stroke;
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: partPulse 600ms ease-out 2 forwards;
+    }
+    @keyframes partPulse {
+      0% { opacity: 0.95; transform: scale(1); }
+      100% { opacity: 0; transform: scale(1.22); }
+    }
+    .hl-label-box {
+      fill: rgba(245, 158, 11, 0.24);
+      stroke: #d97706;
+      stroke-width: 1.6;
+      vector-effect: non-scaling-stroke;
+      rx: 2;
+    }
+    .hl-leader-line {
+      stroke: rgba(217, 119, 6, 0.72);
+      stroke-width: 1.2;
+      stroke-dasharray: 3 2;
+      vector-effect: non-scaling-stroke;
+    }
+    .hl-note-box {
+      fill: rgba(167, 139, 250, 0.12);
+      stroke: #8b5cf6;
+      stroke-width: 1.5;
+      stroke-dasharray: 5 3;
+      vector-effect: non-scaling-stroke;
+    }
+    .hl-note-tag-bg {
+      fill: rgba(76, 29, 149, 0.88);
+    }
+    .hl-note-tag-text {
+      fill: #ede9fe;
+      font-size: 9px;
+      font-family: var(--font-sans);
+    }
+    .part-hitbox {
+      fill: transparent;
+      stroke: transparent;
+      cursor: pointer;
+    }
+    .part-hitbox:hover {
+      fill: rgba(22, 119, 255, 0.08);
+      stroke: rgba(22, 119, 255, 0.65);
+      stroke-width: 1.5;
+      vector-effect: non-scaling-stroke;
+    }
+
+    /* Floating L3 Callout Badge (positioned over stage in screen pixels) */
+    .callout-badge {
+      position: absolute;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      background: rgba(20, 24, 29, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(19, 194, 194, 0.75);
+      border-radius: 7px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      color: #f1f5f9;
+      font-size: 12px;
+      pointer-events: auto;
+      transform: translate(-50%, -100%);
+      white-space: nowrap;
+    }
+    .callout-badge.visible { display: inline-flex; }
+    .callout-badge.below { transform: translate(-50%, 0); }
+    .callout-desig {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: #5eead4;
+      font-size: 12.5px;
+    }
+    .callout-value {
+      color: #cbd5e1;
+      font-size: 11.5px;
+    }
+    .callout-tag-hidden {
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+    .callout-switch {
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .callout-switch:hover {
+      background: rgba(56, 189, 248, 0.24);
+      color: #fff;
+    }
+    .callout-close {
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+    .callout-close:hover { color: #fff; }
+
+    /* PDF fallback view */
+    .pdf-stage {
+      display: none;
+      flex: 1;
+      background: #2b2e33;
+      padding: 24px;
+      overflow: auto;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .pdf-stage.visible { display: flex; }
+    .pdf-banner {
+      width: 100%;
+      max-width: 560px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 12px;
+    }
+    .pdf-page {
+      width: 100%;
+      max-width: 560px;
+      background: #fff;
+      color: #1e293b;
+      border-radius: 4px;
+      padding: 28px 32px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+    }
+    .pdf-page h2 { margin: 0 0 8px; font-size: 18px; color: #0f172a; }
+    .pdf-page p { margin: 6px 0; font-size: 12.5px; color: #334155; }
+
+    .preview-footer {
+      padding: 5px 12px;
+      background: var(--bg-toolbar);
+      border-top: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    /* ===== Right Agent Panel (matching user screenshot 1.png) ===== */
+    .agent-panel {
+      flex: 0 0 44%;
+      min-width: 360px;
+      max-width: 620px;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-agent);
+      position: relative;
+    }
+
+    .agent-header {
+      height: 36px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .agent-header strong { color: #e5e7eb; font-weight: 600; }
+    .index-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(19, 194, 194, 0.12);
+      border: 1px solid rgba(19, 194, 194, 0.35);
+      color: #5eead4;
+    }
+    .index-status-pill.empty {
+      background: rgba(148, 163, 184, 0.12);
+      border-color: rgba(148, 163, 184, 0.3);
+      color: #94a3b8;
+    }
+
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px 24px;
+    }
+
+    .msg-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    .msg-lead {
+      color: #b4bac2;
+      margin: 0 0 10px;
+      font-size: 13px;
+    }
+    .tool-summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 12px;
+    }
+    .tool-summary .tool-icon { color: #60a5fa; }
+
+    .chat-md p {
+      margin: 0 0 12px;
+      color: #e2e6ec;
+      font-size: 13.5px;
+      line-height: 1.72;
+    }
+    .chat-md code.inline-code {
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #272c33;
+      border: 1px solid #39404a;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+    .chat-md table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 16px;
+      font-size: 13px;
+      background: #202429;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .chat-md th, .chat-md td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid #2d333b;
+      border-right: 1px solid #2d333b;
+    }
+    .chat-md th:last-child, .chat-md td:last-child { border-right: none; }
+    .chat-md tr:last-child td { border-bottom: none; }
+    .chat-md th {
+      color: #9ba3ae;
+      font-weight: 500;
+      background: #23282e;
+    }
+
+    /* ===== Part Link Styles (Style A vs Style B comparison) ===== */
+    .part-link-group {
+      display: inline-flex;
+      align-items: baseline;
+      position: relative;
+      vertical-align: baseline;
+    }
+    .part-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      margin: 0;
+      padding: 0 2px;
+      border: 0;
+      border-bottom: 1.5px dashed rgba(56, 189, 248, 0.72);
+      border-radius: 3px 3px 0 0;
+      background: transparent;
+      color: #5eead4;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-size: 0.96em;
+      line-height: 1.35;
+      cursor: pointer;
+      transition: background 120ms, color 120ms, border-color 120ms;
+    }
+    .part-link:hover,
+    .part-link:focus-visible {
+      background: rgba(19, 194, 194, 0.16);
+      border-bottom-style: solid;
+      border-bottom-color: #2dd4bf;
+      color: #99f6e4;
+      outline: none;
+    }
+    .part-link:focus-visible {
+      box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.45);
+    }
+    .part-link.active-part {
+      background: rgba(19, 194, 194, 0.22);
+      border-bottom-style: solid;
+      border-bottom-color: #2dd4bf;
+      color: #ccfbf1;
+    }
+    .part-link .chip-ic {
+      display: none;
+      width: 11px;
+      height: 11px;
+      opacity: 0.85;
+    }
+    .part-link:hover .chip-ic { display: inline-block; }
+
+    /* Style B: Pill Badge Mode */
+    body.style-b .part-link {
+      padding: 0 6px 1px;
+      border: 1px solid rgba(45, 212, 191, 0.42);
+      border-radius: 4px;
+      background: rgba(19, 194, 194, 0.12);
+    }
+    body.style-b .part-link .chip-ic { display: inline-block; }
+    body.style-b .part-link:hover {
+      background: rgba(19, 194, 194, 0.24);
+      border-color: #2dd4bf;
+    }
+
+    /* Candidate chevron trigger */
+    .part-multi-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 15px;
+      height: 16px;
+      margin-left: 1px;
+      padding: 0;
+      border: none;
+      border-radius: 3px;
+      background: transparent;
+      color: #64748b;
+      font-size: 10px;
+      cursor: pointer;
+      vertical-align: middle;
+    }
+    .part-multi-btn:hover,
+    .part-multi-btn:focus-visible {
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+      outline: none;
+    }
+
+    /* Stale / Not-found demo link (for testing AC-6) */
+    .part-link.stale-demo {
+      color: #fbbf24;
+      border-bottom-color: rgba(251, 191, 36, 0.65);
+    }
+    .part-link.stale-demo:hover {
+      background: rgba(245, 158, 11, 0.14);
+    }
+
+    /* Non-part annotation highlight when inspection mode is toggled */
+    .excluded-token {
+      transition: background 150ms, outline 150ms;
+      border-radius: 3px;
+    }
+    body.show-exclusions .excluded-token {
+      background: rgba(148, 163, 184, 0.14);
+      outline: 1px dashed rgba(148, 163, 184, 0.45);
+      padding: 0 3px;
+      cursor: help;
+    }
+
+    /* Rich Hover Tooltip */
+    .part-tooltip {
+      position: fixed;
+      z-index: 100;
+      pointer-events: none;
+      display: none;
+      max-width: 280px;
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: #14171c;
+      border: 1px solid #3c434d;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      font-size: 11.5px;
+      color: #e2e8f0;
+    }
+    .part-tooltip.visible { display: block; }
+    .tt-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+    .tt-desig {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: #5eead4;
+    }
+    .tt-val { color: #cbd5e1; }
+    .tt-sub { color: #94a3b8; font-size: 11px; }
+    .tt-hint { color: #38bdf8; font-size: 10.5px; margin-top: 3px; }
+
+    /* Multi-Candidate Popover */
+    .candidate-popover {
+      position: fixed;
+      z-index: 120;
+      display: none;
+      width: 296px;
+      background: #1e2228;
+      border: 1px solid #454d58;
+      border-radius: 8px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+      overflow: hidden;
+    }
+    .candidate-popover.visible { display: block; }
+    .popover-header {
+      padding: 8px 11px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .popover-header strong { color: #f8fafc; font-family: var(--font-mono); }
+    .popover-list {
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .popover-item {
+      width: 100%;
+      text-align: left;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 7px 8px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-primary);
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .popover-item:hover,
+    .popover-item:focus-visible {
+      background: #2b313a;
+      border-color: rgba(56, 189, 248, 0.45);
+      outline: none;
+    }
+    .popover-kind {
+      flex-shrink: 0;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 5px;
+      border-radius: 3px;
+      margin-top: 1px;
+    }
+    .popover-kind.sch { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+    .popover-kind.pcb { background: rgba(52, 211, 153, 0.16); color: #6ee7b7; }
+    .popover-info { flex: 1; min-width: 0; }
+    .popover-file {
+      font-weight: 600;
+      color: #f1f5f9;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .popover-open-tag {
+      font-size: 10px;
+      font-weight: 500;
+      padding: 0 5px;
+      border-radius: 3px;
+      background: rgba(19, 194, 194, 0.16);
+      color: #5eead4;
+    }
+    .popover-path {
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    /* Bottom Resources & Composer (matching screenshot 1.png) */
+    .composer-dock {
+      border-top: 1px solid var(--border-subtle);
+      padding: 10px 16px 14px;
+      background: #171a1e;
+      flex-shrink: 0;
+    }
+    .resource-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .res-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      color: #7dd3fc;
+      font-size: 11.5px;
+    }
+    .res-chip .x { opacity: 0.65; margin-left: 2px; }
+    .ctx-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+    .ctx-bar {
+      width: 28px;
+      height: 4px;
+      border-radius: 99px;
+      background: #2f353d;
+      overflow: hidden;
+    }
+    .ctx-bar > span {
+      display: block;
+      width: 32%;
+      height: 100%;
+      background: #60a5fa;
+    }
+    .composer-box {
+      width: 100%;
+      min-height: 62px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #353b44;
+      background: #1f2329;
+      color: #6b7280;
+      font-size: 12.5px;
+    }
+
+    /* Non-blocking Toast */
+    .toast-stack {
+      position: fixed;
+      bottom: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 14px;
+      border-radius: 7px;
+      background: #252930;
+      border: 1px solid #454d58;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      color: #f1f5f9;
+      font-size: 12.5px;
+      animation: toastIn 160ms ease-out;
+    }
+    .toast.warn { border-color: rgba(245, 158, 11, 0.65); }
+    .toast.err { border-color: rgba(248, 113, 113, 0.7); }
+    .toast-action {
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Status Bar */
+    .status-bar {
+      height: 22px;
+      background: #007acc;
+      color: #fff;
+      font-size: 11px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <!-- Top Interactive Scenario Switcher -->
+  <header class="demo-bar" aria-label="设计效果图交互控制栏">
+    <div class="demo-brand">
+      <span class="dot"></span>
+      <span>CCLink Studio 效果图 · 对话器件链接定位</span>
+    </div>
+    <button type="button" class="demo-btn active" id="sc-u6">场景 1：点击 U6 居中放大</button>
+    <button type="button" class="demo-btn" id="sc-lw2">场景 2：点击表格 LW2（本体+标号+参数）</button>
+    <button type="button" class="demo-btn" id="sc-multi">场景 3：多候选选择（SCH / PCB）</button>
+    <button type="button" class="demo-btn" id="sc-missing">场景 4：找不到器件降级</button>
+    <button type="button" class="demo-btn" id="sc-reset">重置全图 (100%)</button>
+    <span class="demo-divider"></span>
+    <label class="demo-toggle" title="决策 D-2 效果预览：展示芯片附近自由文字 PMIC_10W 的淡紫虚线弱标注">
+      <input type="checkbox" id="toggle-nearby-notes" />
+      <span>D-2 附近注释弱高亮</span>
+    </label>
+    <label class="demo-toggle" title="决策 D-5 效果对比：切换克制虚线下划线 vs 芯片胶囊徽章">
+      <input type="checkbox" id="toggle-style-b" />
+      <span>D-5 胶囊样式 B</span>
+    </label>
+    <label class="demo-toggle" title="标出被刻意排除的引脚名/参数名（LX1、FB1、PMIC_10W、3.3V），验证零误标">
+      <input type="checkbox" id="toggle-exclusions" />
+      <span>显示排除项验证</span>
+    </label>
+  </header>
+
+  <main class="studio-shell">
+    <!-- ===== LEFT WORKBENCH ===== -->
+    <section class="workbench" aria-label="左侧图纸工作区">
+      <div class="tab-bar" role="tablist">
+        <button type="button" class="tab-item active" data-tab="power-sch" role="tab" aria-selected="true">
+          <span>▧ POWER.SchDoc</span>
+          <span class="tab-badge">SCH</span>
+        </button>
+        <button type="button" class="tab-item" data-tab="lcd-pcb" role="tab" aria-selected="false">
+          <span>▧ LCD.PcbDoc</span>
+          <span class="tab-badge pcb">PCB</span>
+        </button>
+        <button type="button" class="tab-item" data-tab="spec-pdf" role="tab" aria-selected="false">
+          <span>📄 EA3059C_DS.pdf</span>
+          <span class="tab-badge pdf">PDF</span>
+        </button>
+      </div>
+
+      <div class="preview-toolbar" id="preview-toolbar">
+        <span class="preview-title" id="toolbar-title">POWER.SchDoc · 原理图 · 只读</span>
+        <span class="preview-meta" id="toolbar-meta">元件 19 · 引脚 61 · 导线 48</span>
+        <button type="button" class="ctrl-btn" id="btn-zoom-out" aria-label="缩小">−</button>
+        <span class="zoom-readout" id="zoom-readout">100%</span>
+        <button type="button" class="ctrl-btn" id="btn-zoom-in" aria-label="放大">+</button>
+        <button type="button" class="ctrl-btn" id="btn-fit">适合窗口 (0)</button>
+        <button type="button" class="ctrl-btn" id="btn-clear-hl">清除高亮 (Esc)</button>
+      </div>
+
+      <div class="highlight-legend" id="highlight-legend">
+        <span class="legend-item"><span class="swatch symbol"></span>L1 元件本体外框</span>
+        <span class="legend-item"><span class="swatch label"></span>L2 归属位号 / 参数文字</span>
+        <span class="legend-item"><span class="swatch note"></span>L4 附近自由注释（可选弱提示）</span>
+        <span style="margin-left:auto;opacity:0.8">支持鼠标拖动平移 · 滚轮缩放 · 点选图面元件</span>
+      </div>
+
+      <!-- Altium Schematic & PCB Interactive Stage -->
+      <div class="stage-wrap" id="stage" tabindex="0" aria-label="Altium 图纸画布，支持缩放与平移">
+        <div class="stage-canvas" id="stage-canvas">
+          <!-- Schematic SVG (POWER.SchDoc faithful recreation of 1.png) -->
+          <svg id="svg-power-sch" class="stage-svg" viewBox="0 0 960 660" preserveAspectRatio="xMidYMid meet">
+            <!-- Paper background -->
+            <rect x="0" y="0" width="960" height="660" fill="#fafaf4" />
+            <rect x="14" y="14" width="932" height="632" fill="none" stroke="#d9d8ce" stroke-width="1" />
+
+            <!-- Page Title -->
+            <text x="58" y="64" font-family="Georgia, serif" font-weight="700" font-size="30" fill="#1f2937">POWER</text>
+
+            <!-- Free-text Annotations on Sheet (Record=4) -->
+            <g id="note-pmic">
+              <text x="640" y="218" text-anchor="middle" font-family="Georgia, serif" font-size="18" fill="#1e3a8a">PMIC_10W</text>
+              <text x="640" y="242" text-anchor="middle" font-family="Georgia, serif" font-size="16" fill="#1e3a8a">0.6X(R62/R63+1)=输出电压</text>
+            </g>
+            <text x="590" y="544" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#dc2626">已经设置成3.3V电压</text>
+
+            <!-- Wires (Blue) -->
+            <g stroke="#1d4ed8" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <!-- Top VBUS rail -->
+              <path d="M 380 180 L 790 180 L 790 560 L 380 560" />
+              <path d="M 110 165 L 152 165" />
+              <path d="M 192 165 L 222 165" />
+              <path d="M 262 165 L 296 165 L 296 318 L 368 318" />
+              <!-- LW1 path -->
+              <path d="M 222 165 L 222 250 L 348 250" />
+              <path d="M 296 198 L 325 198" />
+              <path d="M 382 198 L 410 198 L 410 250" />
+              <!-- U6 left pins -->
+              <path d="M 320 302 L 368 302" />
+              <path d="M 222 318 L 368 318" />
+              <path d="M 320 334 L 368 334" />
+              <path d="M 320 350 L 368 350" />
+              <path d="M 320 366 L 368 366" />
+              <path d="M 222 318 L 222 165" />
+              <!-- U6 top pins -->
+              <path d="M 386 250 L 386 218" />
+              <path d="M 404 250 L 404 198" />
+              <path d="M 422 250 L 422 180" />
+              <path d="M 440 250 L 440 180" />
+              <path d="M 458 250 L 458 180" />
+              <path d="M 476 250 L 476 180" />
+              <!-- U6 bottom pins -->
+              <path d="M 386 420 L 386 452 L 330 452" />
+              <path d="M 404 420 L 404 510" />
+              <path d="M 422 420 L 422 510 L 370 510" />
+              <path d="M 440 420 L 440 532 L 370 532" />
+              <path d="M 458 420 L 458 560" />
+              <path d="M 476 420 L 476 452 L 516 452" />
+              <!-- LW2 & FB1 feedback R35/R36 -->
+              <path d="M 576 452 L 620 452 L 620 516" />
+              <path d="M 620 452 L 656 452 L 656 485" />
+              <path d="M 620 485 L 656 485" />
+              <path d="M 696 485 L 732 485" />
+              <path d="M 656 485 L 656 352 L 496 352" />
+              <!-- LW3 & left bottom R33/R34 -->
+              <path d="M 270 452 L 175 452 L 175 505" />
+              <path d="M 105 505 L 135 505" />
+              <path d="M 175 505 L 195 505" />
+              <path d="M 235 505 L 258 505" />
+              <path d="M 235 452 L 235 405 L 368 405" />
+              <!-- Bottom caps -->
+              <path d="M 380 560 L 380 580" />
+              <path d="M 440 560 L 440 580" />
+            </g>
+
+            <!-- Net Labels (Red) -->
+            <g font-family="Georgia, serif" font-size="13" fill="#dc2626">
+              <text x="64" y="169">GND</text>
+              <text x="150" y="314">VBUS</text>
+              <text x="772" y="160">VBUS</text>
+              <text x="294" y="274">VCC_1V2</text>
+              <text x="194" y="390">VCC18_OLED</text>
+              <text x="530" y="518">VCC33</text>
+              <text x="308" y="514">DC_EN</text>
+              <text x="308" y="536">DC_EN</text>
+              <text x="394" y="636">GND</text>
+              <text x="730" y="520">GND</text>
+            </g>
+
+            <!-- Component: U6 (EA3059C 25-pin PMIC) — Note: source hides U6 designator/comment just like 1.png! -->
+            <g id="comp-U6">
+              <rect x="368" y="250" width="128" height="170" fill="#fefce8" stroke="#991b1b" stroke-width="1.8" />
+              <!-- Pins text inside IC -->
+              <g font-family="Georgia, serif" font-size="11.5" fill="#111827">
+                <text x="374" y="306">GND3</text>
+                <text x="374" y="322">FB3</text>
+                <text x="374" y="338">VCC</text>
+                <text x="374" y="354">AGND</text>
+                <text x="374" y="370">FB2</text>
+                <text x="374" y="386">GND2</text>
+
+                <text x="490" y="306" text-anchor="end">AGND</text>
+                <text x="490" y="322" text-anchor="end">NC</text>
+                <text x="490" y="338" text-anchor="end">NC</text>
+                <text x="490" y="354" text-anchor="end">NC</text>
+                <text x="490" y="370" text-anchor="end">FB1</text>
+                <text x="490" y="386" text-anchor="end">GND1</text>
+              </g>
+              <g font-family="Georgia, serif" font-size="11" fill="#111827">
+                <text x="390" y="284" transform="rotate(-90 390 284)">PAD</text>
+                <text x="408" y="284" transform="rotate(-90 408 284)">LX3</text>
+                <text x="426" y="284" transform="rotate(-90 426 284)">VIN3</text>
+                <text x="444" y="284" transform="rotate(-90 444 284)">EN3</text>
+                <text x="462" y="284" transform="rotate(-90 462 284)">VCC</text>
+                <text x="480" y="284" transform="rotate(-90 480 284)">NC</text>
+
+                <text x="390" y="414" transform="rotate(-90 390 414)">LX2</text>
+                <text x="408" y="414" transform="rotate(-90 408 414)">VIN2</text>
+                <text x="426" y="414" transform="rotate(-90 426 414)">EN2</text>
+                <text x="444" y="414" transform="rotate(-90 444 414)">EN1</text>
+                <text x="462" y="414" transform="rotate(-90 462 414)">VIN1</text>
+                <text x="480" y="414" transform="rotate(-90 480 414)">LX1</text>
+              </g>
+              <!-- Pin numbers outside -->
+              <g font-family="Georgia, serif" font-size="10.5" fill="#991b1b">
+                <text x="358" y="300">1</text><text x="358" y="316">2</text><text x="358" y="332">3</text>
+                <text x="358" y="348">4</text><text x="358" y="364">5</text><text x="358" y="380">6</text>
+                <text x="502" y="300">18</text><text x="502" y="316">17</text><text x="502" y="332">16</text>
+                <text x="502" y="348">15</text><text x="502" y="364">14</text><text x="502" y="380">13</text>
+              </g>
+            </g>
+
+            <!-- Component: LW1 (Inductor 1.5uH, top-left) -->
+            <g id="comp-LW1">
+              <path d="M 325 198 C 325 186, 339 186, 339 198 C 339 186, 353 186, 353 198 C 353 186, 367 186, 367 198 C 367 186, 381 186, 381 198" fill="none" stroke="#1d4ed8" stroke-width="2" />
+              <text x="353" y="182" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">1.5uH</text>
+              <text x="353" y="216" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">LW1</text>
+            </g>
+
+            <!-- Component: LW2 (Inductor 1.5uH, bottom-right) -->
+            <g id="comp-LW2">
+              <path d="M 516 452 C 516 440, 531 440, 531 452 C 531 440, 546 440, 546 452 C 546 440, 561 440, 561 452 C 561 440, 576 440, 576 452" fill="none" stroke="#1d4ed8" stroke-width="2" />
+              <text x="546" y="434" text-anchor="middle" font-family="Georgia, serif" font-size="13.5" fill="#1e3a8a">LW2</text>
+              <text x="546" y="470" text-anchor="middle" font-family="Georgia, serif" font-size="13.5" fill="#1e3a8a">1.5uH</text>
+            </g>
+
+            <!-- Component: LW3 (Inductor 1.5uH, bottom-left) -->
+            <g id="comp-LW3">
+              <path d="M 270 452 C 270 440, 285 440, 285 452 C 285 440, 300 440, 300 452 C 300 440, 315 440, 315 452 C 315 440, 330 440, 330 452" fill="none" stroke="#1d4ed8" stroke-width="2" />
+              <text x="300" y="434" text-anchor="middle" font-family="Georgia, serif" font-size="13.5" fill="#1e3a8a">1.5uH</text>
+              <text x="300" y="470" text-anchor="middle" font-family="Georgia, serif" font-size="13.5" fill="#1e3a8a">LW3</text>
+            </g>
+
+            <!-- Resistors: R31, R32 -->
+            <g id="comp-R31">
+              <rect x="152" y="159" width="40" height="12" fill="#fafaf4" stroke="#1d4ed8" stroke-width="1.6" />
+              <text x="172" y="152" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">R31</text>
+              <text x="172" y="185" text-anchor="middle" font-family="Georgia, serif" font-size="12.5" fill="#1e3a8a">100K</text>
+            </g>
+            <g id="comp-R32">
+              <rect x="222" y="159" width="40" height="12" fill="#fafaf4" stroke="#1d4ed8" stroke-width="1.6" />
+              <text x="242" y="138" text-anchor="middle" font-family="Georgia, serif" font-size="12.5" fill="#1e3a8a">R0603/100K1%</text>
+              <text x="242" y="153" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">R32</text>
+            </g>
+
+            <!-- Resistors: R33, R34 -->
+            <g id="comp-R33">
+              <rect x="135" y="499" width="40" height="12" fill="#fafaf4" stroke="#1d4ed8" stroke-width="1.6" />
+              <text x="155" y="492" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">R33</text>
+              <text x="155" y="524" text-anchor="middle" font-family="Georgia, serif" font-size="12.5" fill="#1e3a8a">100K</text>
+            </g>
+            <g id="comp-R34">
+              <rect x="195" y="499" width="40" height="12" fill="#fafaf4" stroke="#1d4ed8" stroke-width="1.6" />
+              <text x="215" y="492" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">R34</text>
+              <text x="215" y="524" text-anchor="middle" font-family="Georgia, serif" font-size="12.5" fill="#1e3a8a">200K</text>
+            </g>
+
+            <!-- Resistors: R35 (430K) & R36 (93.1K) — Real 3.3V feedback divider! -->
+            <g id="comp-R35">
+              <rect x="616" y="479" width="40" height="12" fill="#fafaf4" stroke="#1d4ed8" stroke-width="1.6" />
+              <text x="636" y="506" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">430K</text>
+              <text x="636" y="521" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">R35</text>
+            </g>
+            <g id="comp-R36">
+              <rect x="692" y="479" width="40" height="12" fill="#fafaf4" stroke="#1d4ed8" stroke-width="1.6" />
+              <text x="712" y="506" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">93.1K</text>
+              <text x="712" y="521" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#1e3a8a">R36</text>
+            </g>
+
+            <!-- Capacitors C63, C65, C55, C56, C67, C68 (simplified clean symbols) -->
+            <g id="comp-C63" stroke="#1d4ed8" stroke-width="1.8">
+              <line x1="608" y1="406" x2="632" y2="406" />
+              <line x1="608" y1="414" x2="632" y2="414" />
+              <text x="620" y="396" text-anchor="middle" stroke="none" font-family="Georgia, serif" font-size="12" fill="#1e3a8a">C63</text>
+              <text x="602" y="410" text-anchor="end" stroke="none" font-family="Georgia, serif" font-size="11.5" fill="#1e3a8a">22uF/0603/10V</text>
+            </g>
+            <g id="comp-C65" stroke="#1d4ed8" stroke-width="1.8">
+              <line x1="646" y1="438" x2="646" y2="464" />
+              <line x1="654" y1="438" x2="654" y2="464" />
+              <text x="676" y="424" text-anchor="middle" stroke="none" font-family="Georgia, serif" font-size="12" fill="#1e3a8a">C65</text>
+              <text x="676" y="438" text-anchor="middle" stroke="none" font-family="Georgia, serif" font-size="11.5" fill="#1e3a8a">22pF/0603/50V</text>
+            </g>
+            <g id="comp-C55" stroke="#1d4ed8" stroke-width="1.8">
+              <line x1="452" y1="154" x2="452" y2="176" />
+              <line x1="460" y1="154" x2="460" y2="176" />
+              <text x="456" y="144" text-anchor="middle" stroke="none" font-family="Georgia, serif" font-size="12" fill="#1e3a8a">C55</text>
+            </g>
+            <g id="comp-C56" stroke="#1d4ed8" stroke-width="1.8">
+              <line x1="494" y1="154" x2="494" y2="176" />
+              <line x1="502" y1="154" x2="502" y2="176" />
+              <text x="498" y="144" text-anchor="middle" stroke="none" font-family="Georgia, serif" font-size="12" fill="#1e3a8a">C56</text>
+            </g>
+
+            <!-- Interactive Hitboxes & Dynamic Vector Highlight Overlay -->
+            <g id="sch-hitboxes"></g>
+            <g id="sch-highlight-layer"></g>
+          </svg>
+
+          <!-- PCB SVG (LCD.PcbDoc) -->
+          <svg id="svg-lcd-pcb" class="stage-svg" viewBox="0 0 960 660" preserveAspectRatio="xMidYMid meet" style="display:none">
+            <rect x="0" y="0" width="960" height="660" fill="#11161c" />
+            <!-- Board outline -->
+            <rect x="110" y="70" width="740" height="520" rx="18" fill="#17241e" stroke="#facc15" stroke-width="2.2" />
+            <!-- Copper pours & traces -->
+            <g stroke="#d9464f" stroke-width="3" opacity="0.55" fill="none">
+              <path d="M 380 280 L 290 280 L 290 210" />
+              <path d="M 465 345 L 570 345 L 570 385" />
+              <path d="M 375 345 L 265 345 L 265 405" />
+              <path d="M 595 385 L 655 385 L 655 445" />
+              <path d="M 420 260 L 420 170 L 680 170" />
+            </g>
+            <g stroke="#3b82f6" stroke-width="2.2" opacity="0.45" fill="none">
+              <path d="M 445 360 L 445 450 L 655 450" />
+              <path d="M 390 360 L 390 480 L 250 480" />
+            </g>
+            <!-- Silkscreen title -->
+            <text x="145" y="112" font-family="monospace" font-size="18" fill="#e2e8f0" opacity="0.85">LCD_MAIN_REV2.3  (Top Layer)</text>
+
+            <!-- PCB Footprints -->
+            <!-- U6 QFN-24 -->
+            <g id="pcb-U6">
+              <rect x="382" y="266" width="84" height="84" fill="#1f2937" stroke="#e2e8f0" stroke-width="1.5" />
+              <rect x="404" y="288" width="40" height="40" fill="#ca8a04" opacity="0.7" />
+              <circle cx="390" cy="274" r="3" fill="#f8fafc" />
+              <text x="424" y="256" text-anchor="middle" font-family="monospace" font-size="13" fill="#f8fafc">U6</text>
+            </g>
+            <!-- LW1 -->
+            <g id="pcb-LW1">
+              <rect x="260" y="182" width="56" height="44" rx="4" fill="#27323f" stroke="#cbd5e1" stroke-width="1.4" />
+              <rect x="264" y="188" width="12" height="32" fill="#eab308" opacity="0.85" />
+              <rect x="300" y="188" width="12" height="32" fill="#eab308" opacity="0.85" />
+              <text x="288" y="175" text-anchor="middle" font-family="monospace" font-size="12" fill="#f8fafc">LW1</text>
+            </g>
+            <!-- LW2 -->
+            <g id="pcb-LW2">
+              <rect x="544" y="362" width="56" height="44" rx="4" fill="#27323f" stroke="#cbd5e1" stroke-width="1.4" />
+              <rect x="548" y="368" width="12" height="32" fill="#eab308" opacity="0.85" />
+              <rect x="584" y="368" width="12" height="32" fill="#eab308" opacity="0.85" />
+              <text x="572" y="355" text-anchor="middle" font-family="monospace" font-size="12" fill="#f8fafc">LW2</text>
+            </g>
+            <!-- LW3 -->
+            <g id="pcb-LW3">
+              <rect x="238" y="382" width="56" height="44" rx="4" fill="#27323f" stroke="#cbd5e1" stroke-width="1.4" />
+              <rect x="242" y="388" width="12" height="32" fill="#eab308" opacity="0.85" />
+              <rect x="278" y="388" width="12" height="32" fill="#eab308" opacity="0.85" />
+              <text x="266" y="375" text-anchor="middle" font-family="monospace" font-size="12" fill="#f8fafc">LW3</text>
+            </g>
+            <!-- R35 & R36 0603 -->
+            <g id="pcb-R35">
+              <rect x="640" y="426" width="30" height="16" fill="#1f2937" stroke="#cbd5e1" stroke-width="1.2" />
+              <rect x="642" y="428" width="7" height="12" fill="#eab308" />
+              <rect x="661" y="428" width="7" height="12" fill="#eab308" />
+              <text x="655" y="421" text-anchor="middle" font-family="monospace" font-size="11" fill="#f8fafc">R35</text>
+            </g>
+            <g id="pcb-R36">
+              <rect x="688" y="426" width="30" height="16" fill="#1f2937" stroke="#cbd5e1" stroke-width="1.2" />
+              <rect x="690" y="428" width="7" height="12" fill="#eab308" />
+              <rect x="709" y="428" width="7" height="12" fill="#eab308" />
+              <text x="703" y="421" text-anchor="middle" font-family="monospace" font-size="11" fill="#f8fafc">R36</text>
+            </g>
+
+            <g id="pcb-hitboxes"></g>
+            <g id="pcb-highlight-layer"></g>
+          </svg>
+        </div>
+
+        <!-- Floating L3 Identity Badge -->
+        <div class="callout-badge" id="callout-badge" role="status" aria-live="polite">
+          <span class="callout-desig" id="cb-desig">U6</span>
+          <span class="callout-value" id="cb-value">EA3059C · QFN24</span>
+          <span class="callout-tag-hidden" id="cb-hidden-tag" style="display:none">原图已隐藏位号</span>
+          <button type="button" class="callout-switch" id="cb-switch">在 LCD.PcbDoc 查看 ↗</button>
+          <button type="button" class="callout-close" id="cb-close" title="清除高亮 (Esc)" aria-label="清除高亮">×</button>
+        </div>
+      </div>
+
+      <!-- PDF Fallback Stage (when spec.pdf tab is selected) -->
+      <div class="pdf-stage" id="pdf-stage">
+        <div class="pdf-banner">
+          <strong>当前为只读 PDF 预览：</strong>PDF 不含矢量器件坐标表；但因当前工作区仍打开/挂载了 <code>POWER.SchDoc</code> 与 <code>LCD.PcbDoc</code>，点击右侧对话中的 <code>U6</code> / <code>LW2</code> 将自动切回并定位到对应 Altium 图纸（不会破坏本 PDF 标签）。若完全无 Altium 图纸，对话则保持纯文本不生成假链接。
+        </div>
+        <div class="pdf-page">
+          <h2>EA3059C — 3-Channel High-Efficiency Buck Regulator</h2>
+          <p><strong>Package:</strong> QFN-24 (4mm × 4mm) · <strong>Reference Voltage (VFB):</strong> 0.6V ±1.5%</p>
+          <p>Output voltage setting formula: <code>VOUT = 0.6V × (R_TOP / R_BOT + 1)</code></p>
+          <p>Recommended inductor value for 1.5MHz switching frequency: <code>1.5uH ~ 2.2uH</code>.</p>
+        </div>
+      </div>
+
+      <div class="preview-footer">
+        <span id="footer-hint">滚轮缩放 · 拖动平移 · 0 适合窗口 · 点元件选中，Esc 清除高亮</span>
+        <span>只读预览 · 原文件未修改</span>
+      </div>
+    </section>
+
+    <!-- ===== RIGHT AGENT PANEL ===== -->
+    <aside class="agent-panel" aria-label="右侧 Agent 对话面板">
+      <div class="agent-header">
+        <strong>Agent 对话</strong>
+        <span class="index-status-pill" id="index-pill">已索引 2 张图纸 · 19 器件</span>
+      </div>
+
+      <div class="chat-scroll">
+        <div class="msg-meta">
+          <span>🤖 助手</span>
+          <span>21:56</span>
+        </div>
+        <p class="msg-lead">图里标的是“<span class="excluded-token" title="排除原因：自由文字注释，非元件位号">PMIC_10W</span>”，我核对一下之前整理的型号资料，确认具体是哪颗芯片。</p>
+        <div class="tool-summary">
+          <span class="tool-icon">⚙</span>
+          <span>执行过程 1 个动作 · 1 完成 · editor read、工具完成</span>
+        </div>
+
+        <article class="chat-md" id="chat-md">
+          <p>
+            是的，中间是一颗三路降压电源芯片，型号为
+            <span class="excluded-token" title="排除原因：芯片型号/料号，非位号">EA3059C</span>，位号
+            <span class="part-link-group">
+              <button type="button" class="part-link" data-part="U6" aria-label="定位器件 U6（EA3059C，POWER.SchDoc）">
+                <svg class="chip-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg>U6
+              </button><button type="button" class="part-multi-btn" data-multi="U6" title="在 3 份图纸中存在 U6，点击选择" aria-label="选择 U6 所在图纸">▾</button>
+            </span>。根据之前整理的资料，BOM 中的完整订购型号是
+            <span class="excluded-token" title="排除原因：订购料号，非位号">EA3059CQDR</span>，厂商是 Everanalog（申风）。
+          </p>
+
+          <p>
+            图中写的 <code class="inline-code excluded-token" title="排除原因：行内代码 PMIC_10W 不在真实器件位号表中">PMIC_10W</code> 是原理图里的标注，不是完整芯片型号。PMIC 的意思是“电源管理芯片”，也不能仅凭这个标注认定实际能持续输出
+            <span class="excluded-token" title="排除原因：功率数值单位，非位号">10W</span>。
+          </p>
+
+          <p>你可以把它理解为：一个芯片里面装了三套降压电路，共用输入电源，分别产生不同电压。</p>
+
+          <table>
+            <thead>
+              <tr>
+                <th>芯片里的通道</th>
+                <th>图中对应电感</th>
+                <th>本板输出</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>第一路：<span class="excluded-token" title="排除原因：芯片引脚名 LX1，不在器件位号表中">LX1</span>、<span class="excluded-token" title="排除原因：芯片引脚名 FB1，不在器件位号表中（即便有磁珠撞名也会经引脚上下文降级）">FB1</span></td>
+                <td>右下
+                  <span class="part-link-group">
+                    <button type="button" class="part-link" data-part="LW2" aria-label="定位器件 LW2（1.5uH，POWER.SchDoc）">
+                      <svg class="chip-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg>LW2
+                    </button><button type="button" class="part-multi-btn" data-multi="LW2" title="在 2 份图纸中存在 LW2，点击选择">▾</button>
+                  </span>
+                </td>
+                <td><span class="excluded-token" title="排除原因：电压数值">3.3V</span></td>
+              </tr>
+              <tr>
+                <td>第二路：<span class="excluded-token" title="排除原因：芯片引脚名 LX2">LX2</span>、<span class="excluded-token" title="排除原因：芯片引脚名 FB2">FB2</span></td>
+                <td>左下
+                  <span class="part-link-group">
+                    <button type="button" class="part-link" data-part="LW3" aria-label="定位器件 LW3（1.5uH，POWER.SchDoc）">
+                      <svg class="chip-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg>LW3
+                    </button><button type="button" class="part-multi-btn" data-multi="LW3" title="在 2 份图纸中存在 LW3，点击选择">▾</button>
+                  </span>
+                </td>
+                <td><span class="excluded-token" title="排除原因：电压数值">1.8V</span></td>
+              </tr>
+              <tr>
+                <td>第三路：<span class="excluded-token" title="排除原因：芯片引脚名 LX3">LX3</span>、<span class="excluded-token" title="排除原因：芯片引脚名 FB3">FB3</span></td>
+                <td>左上
+                  <span class="part-link-group">
+                    <button type="button" class="part-link" data-part="LW1" aria-label="定位器件 LW1（1.5uH，POWER.SchDoc）">
+                      <svg class="chip-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3"/></svg>LW1
+                    </button><button type="button" class="part-multi-btn" data-multi="LW1" title="在 2 份图纸中存在 LW1，点击选择">▾</button>
+                  </span>
+                </td>
+                <td><span class="excluded-token" title="排除原因：电压数值">1.2V</span></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <p>每一路都重复刚学过的结构：<br/>开关输出 <span class="excluded-token" title="排除原因：引脚/信号简称">LX</span> → 电感 → 输出电容；再由电阻分压，把电压送回 <span class="excluded-token" title="排除原因：引脚简称">FB</span> 反馈脚。</p>
+
+          <p>
+            以第一路 3.3V 为例，实际反馈电阻是
+            <span class="part-link-group">
+              <button type="button" class="part-link" data-part="R35" aria-label="定位器件 R35（430K，POWER.SchDoc）">
+                <svg class="chip-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>R35
+              </button>
+            </span>（430K）和
+            <span class="part-link-group">
+              <button type="button" class="part-link" data-part="R36" aria-label="定位器件 R36（93.1K，POWER.SchDoc）">
+                <svg class="chip-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>R36
+              </button>
+            </span>（93.1K），计算得 0.6 × (430 / 93.1 + 1) ≈ 3.37V；右上角注释写的是过时位号
+            <span class="excluded-token" title="排除原因：本页器件表中不存在 R62，因此路线 B 自动不标链接！">R62</span> /
+            <span class="excluded-token" title="排除原因：本页器件表中不存在 R63，自动不标链接！">R63</span>。
+            <span style="color:#8e96a0;font-size:11.5px;display:block;margin-top:6px;">
+              （演示降级用：模拟图纸修改后缓存过期点击
+              <button type="button" class="part-link stale-demo" id="demo-stale-r62" data-stale="R62">R62</button>
+              查看“找不到器件”提示）
+            </span>
+          </p>
+        </article>
+      </div>
+
+      <!-- Mounted Resource Bar & Composer -->
+      <div class="composer-dock">
+        <div class="resource-row">
+          <span>资源</span>
+          <span class="res-chip">📁 @ 生产 <span class="x">×</span></span>
+          <span class="res-chip">📄 @ LCD.PcbDoc <span class="x">×</span></span>
+        </div>
+        <div class="ctx-row">
+          <div class="ctx-bar"><span></span></div>
+          <span>上下文已用 32%</span>
+        </div>
+        <div class="composer-box">继续提问，或用 @ 引用资源...</div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="status-bar">
+    <span>本地工作空间 · 生产 · 只读预览模式</span>
+    <span id="status-msg">就绪：点击右侧对话中的 U6 / LW1 / LW2 / LW3 / R35 / R36 体验居中放大与分层高亮</span>
+  </footer>
+
+  <!-- Hover Tooltip -->
+  <div class="part-tooltip" id="part-tooltip" role="tooltip">
+    <div class="tt-top">
+      <span class="tt-desig" id="tt-desig">U6</span>
+      <span class="tt-val" id="tt-val">EA3059C · QFN24</span>
+    </div>
+    <div class="tt-sub" id="tt-sub">默认定位：POWER.SchDoc（原理图）</div>
+    <div class="tt-hint" id="tt-hint">点击居中放大高亮 · 另有 2 处候选（点 ▾ 切换）</div>
+  </div>
+
+  <!-- Multi-Candidate Popover -->
+  <div class="candidate-popover" id="candidate-popover" role="menu" aria-label="选择器件所在图纸">
+    <div class="popover-header">
+      <span>选择 <strong id="pop-desig">U6</strong> 所在图纸</span>
+      <span style="font-size:10.5px;opacity:0.75">↑↓ / Enter / Esc</span>
+    </div>
+    <div class="popover-list" id="popover-list"></div>
+  </div>
+
+  <!-- Non-blocking Toast Stack -->
+  <div class="toast-stack" id="toast-stack" aria-live="assertive"></div>
+
+  <script>
+    (() => {
+      // ===== Part Catalog (Grounded from real schematic & PCB coordinates) =====
+      const SCH_W = 960, SCH_H = 660;
+      const PARTS = {
+        U6: {
+          designator: 'U6',
+          comment: 'EA3059C',
+          footprint: 'QFN24',
+          hiddenLabelsInSource: true,
+          sch: {
+            box: { x: 356, y: 242, w: 152, h: 184 },
+            labels: [], // Source hides Record=34/41 on U6, proving why L3 Callout Badge is essential!
+            nearbyNotes: [
+              { text: 'PMIC_10W / 公式注释', box: { x: 540, y: 196, w: 202, h: 54 } }
+            ]
+          },
+          pcb: { x: 424, y: 308, box: { x: 376, y: 244, w: 96, h: 112 } },
+          candidates: [
+            { tab: 'power-sch', kind: 'sch', file: 'POWER.SchDoc', path: '生产/20260210_pcb_原理图/POWER.SchDoc', meta: 'EA3059C · 原理图', opened: true },
+            { tab: 'lcd-pcb', kind: 'pcb', file: 'LCD.PcbDoc', path: '生产/20260210_pcb_原理图/LCD.PcbDoc', meta: 'QFN24 · 顶层 (Top)', opened: true },
+            { tab: 'power-sch', kind: 'sch', file: 'POWER_v1.SchDoc', path: '生产/archive_v1/POWER_v1.SchDoc', meta: 'EA3059C · 历史备份', opened: false }
+          ]
+        },
+        LW1: {
+          designator: 'LW1',
+          comment: '1.5uH',
+          footprint: 'IND-4020',
+          sch: {
+            box: { x: 320, y: 185, w: 66, h: 20 },
+            labels: [
+              { kind: 'comment', text: '1.5uH', box: { x: 332, y: 168, w: 42, h: 17 } },
+              { kind: 'designator', text: 'LW1', box: { x: 335, y: 204, w: 36, h: 16 } }
+            ],
+            nearbyNotes: []
+          },
+          pcb: { x: 288, y: 204, box: { x: 256, y: 164, w: 64, h: 66 } },
+          candidates: [
+            { tab: 'power-sch', kind: 'sch', file: 'POWER.SchDoc', path: '生产/20260210_pcb_原理图/POWER.SchDoc', meta: '1.5uH · 左上电感', opened: true },
+            { tab: 'lcd-pcb', kind: 'pcb', file: 'LCD.PcbDoc', path: '生产/20260210_pcb_原理图/LCD.PcbDoc', meta: 'IND-4020 · 顶层', opened: true }
+          ]
+        },
+        LW2: {
+          designator: 'LW2',
+          comment: '1.5uH',
+          footprint: 'IND-4020',
+          sch: {
+            box: { x: 511, y: 439, w: 70, h: 20 },
+            labels: [
+              { kind: 'designator', text: 'LW2', box: { x: 527, y: 420, w: 38, h: 17 } },
+              { kind: 'comment', text: '1.5uH', box: { x: 524, y: 457, w: 44, h: 17 } }
+            ],
+            nearbyNotes: [
+              { text: '已经设置成3.3V电压', box: { x: 520, y: 528, w: 140, h: 22 } }
+            ]
+          },
+          pcb: { x: 572, y: 384, box: { x: 540, y: 344, w: 64, h: 66 } },
+          candidates: [
+            { tab: 'power-sch', kind: 'sch', file: 'POWER.SchDoc', path: '生产/20260210_pcb_原理图/POWER.SchDoc', meta: '1.5uH · 第一路 3.3V', opened: true },
+            { tab: 'lcd-pcb', kind: 'pcb', file: 'LCD.PcbDoc', path: '生产/20260210_pcb_原理图/LCD.PcbDoc', meta: 'IND-4020 · 顶层', opened: true }
+          ]
+        },
+        LW3: {
+          designator: 'LW3',
+          comment: '1.5uH',
+          footprint: 'IND-4020',
+          sch: {
+            box: { x: 265, y: 439, w: 70, h: 20 },
+            labels: [
+              { kind: 'comment', text: '1.5uH', box: { x: 278, y: 420, w: 44, h: 17 } },
+              { kind: 'designator', text: 'LW3', box: { x: 281, y: 457, w: 38, h: 17 } }
+            ],
+            nearbyNotes: []
+          },
+          pcb: { x: 266, y: 404, box: { x: 234, y: 364, w: 64, h: 66 } },
+          candidates: [
+            { tab: 'power-sch', kind: 'sch', file: 'POWER.SchDoc', path: '生产/20260210_pcb_原理图/POWER.SchDoc', meta: '1.5uH · 第二路 1.8V', opened: true },
+            { tab: 'lcd-pcb', kind: 'pcb', file: 'LCD.PcbDoc', path: '生产/20260210_pcb_原理图/LCD.PcbDoc', meta: 'IND-4020 · 顶层', opened: true }
+          ]
+        },
+        R35: {
+          designator: 'R35',
+          comment: '430K',
+          footprint: 'R0603',
+          sch: {
+            box: { x: 612, y: 475, w: 48, h: 20 },
+            labels: [
+              { kind: 'comment', text: '430K', box: { x: 617, y: 493, w: 38, h: 16 } },
+              { kind: 'designator', text: 'R35', box: { x: 620, y: 509, w: 32, h: 15 } }
+            ],
+            nearbyNotes: []
+          },
+          pcb: { x: 655, y: 434, box: { x: 636, y: 408, w: 38, h: 38 } },
+          candidates: [
+            { tab: 'power-sch', kind: 'sch', file: 'POWER.SchDoc', path: '生产/20260210_pcb_原理图/POWER.SchDoc', meta: '430K · 反馈上拉电阻', opened: true },
+            { tab: 'lcd-pcb', kind: 'pcb', file: 'LCD.PcbDoc', path: '生产/20260210_pcb_原理图/LCD.PcbDoc', meta: 'R0603 · 顶层', opened: true }
+          ]
+        },
+        R36: {
+          designator: 'R36',
+          comment: '93.1K',
+          footprint: 'R0603',
+          sch: {
+            box: { x: 688, y: 475, w: 48, h: 20 },
+            labels: [
+              { kind: 'comment', text: '93.1K', box: { x: 692, y: 493, w: 40, h: 16 } },
+              { kind: 'designator', text: 'R36', box: { x: 696, y: 509, w: 32, h: 15 } }
+            ],
+            nearbyNotes: []
+          },
+          pcb: { x: 703, y: 434, box: { x: 684, y: 408, w: 38, h: 38 } },
+          candidates: [
+            { tab: 'power-sch', kind: 'sch', file: 'POWER.SchDoc', path: '生产/20260210_pcb_原理图/POWER.SchDoc', meta: '93.1K · 反馈下拉电阻', opened: true },
+            { tab: 'lcd-pcb', kind: 'pcb', file: 'LCD.PcbDoc', path: '生产/20260210_pcb_原理图/LCD.PcbDoc', meta: 'R0603 · 顶层', opened: true }
+          ]
+        }
+      };
+
+      // ===== App State =====
+      let activeTab = 'power-sch'; // 'power-sch' | 'lcd-pcb' | 'spec-pdf'
+      let selectedPart = null;
+      let showNearbyNotes = false;
+      let view = { scale: 1, x: 0, y: 0 };
+      let dragging = null;
+
+      // DOM refs
+      const stage = document.getElementById('stage');
+      const canvas = document.getElementById('stage-canvas');
+      const svgSch = document.getElementById('svg-power-sch');
+      const svgPcb = document.getElementById('svg-lcd-pcb');
+      const pdfStage = document.getElementById('pdf-stage');
+      const schHl = document.getElementById('sch-highlight-layer');
+      const pcbHl = document.getElementById('pcb-highlight-layer');
+      const schHit = document.getElementById('sch-hitboxes');
+      const pcbHit = document.getElementById('pcb-hitboxes');
+      const zoomReadout = document.getElementById('zoom-readout');
+      const callout = document.getElementById('callout-badge');
+      const cbDesig = document.getElementById('cb-desig');
+      const cbValue = document.getElementById('cb-value');
+      const cbHiddenTag = document.getElementById('cb-hidden-tag');
+      const cbSwitch = document.getElementById('cb-switch');
+      const tooltip = document.getElementById('part-tooltip');
+      const popover = document.getElementById('candidate-popover');
+      const popoverList = document.getElementById('popover-list');
+      const statusMsg = document.getElementById('status-msg');
+      const toolbarTitle = document.getElementById('toolbar-title');
+      const toolbarMeta = document.getElementById('toolbar-meta');
+
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      function svgEl(tag, attrs = {}) {
+        const el = document.createElementNS(SVG_NS, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+        return el;
+      }
+
+      // Build clickable hitboxes on both schematic & PCB
+      for (const p of Object.values(PARTS)) {
+        const sr = svgEl('rect', {
+          class: 'part-hitbox',
+          x: p.sch.box.x, y: p.sch.box.y, width: p.sch.box.w, height: p.sch.box.h, rx: 3,
+          'data-part': p.designator
+        });
+        sr.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectPartOnActiveTab(p.designator, false);
+        });
+        schHit.appendChild(sr);
+
+        const pr = svgEl('rect', {
+          class: 'part-hitbox',
+          x: p.pcb.box.x, y: p.pcb.box.y, width: p.pcb.box.w, height: p.pcb.box.h, rx: 4,
+          'data-part': p.designator
+        });
+        pr.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectPartOnActiveTab(p.designator, false);
+        });
+        pcbHit.appendChild(pr);
+      }
+
+      function applyView(animate = false) {
+        canvas.classList.toggle('animating', animate);
+        canvas.style.transform = `translate(${view.x.toFixed(1)}px, ${view.y.toFixed(1)}px) scale(${view.scale.toFixed(3)})`;
+        zoomReadout.textContent = `${Math.round(view.scale * 100)}%`;
+        updateCalloutPosition();
+      }
+
+      function computeFocusBox(part, isPcb) {
+        if (isPcb) return { ...part.pcb.box };
+        let minX = part.sch.box.x;
+        let minY = part.sch.box.y;
+        let maxX = part.sch.box.x + part.sch.box.w;
+        let maxY = part.sch.box.y + part.sch.box.h;
+        for (const lbl of part.sch.labels) {
+          minX = Math.min(minX, lbl.box.x);
+          minY = Math.min(minY, lbl.box.y);
+          maxX = Math.max(maxX, lbl.box.x + lbl.box.w);
+          maxY = Math.max(maxY, lbl.box.y + lbl.box.h);
+        }
+        return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+      }
+
+      function focusOnPart(designator, targetTab) {
+        const part = PARTS[designator];
+        if (!part) return;
+        if (targetTab && targetTab !== activeTab) switchTab(targetTab);
+        else if (activeTab === 'spec-pdf') switchTab('power-sch');
+
+        const isPcb = activeTab === 'lcd-pcb';
+        selectedPart = designator;
+        renderHighlights(true);
+        syncActiveChatLinks();
+
+        // Adaptive bounding-box zoom formula (replaces hardcoded scale=3)
+        const rect = stage.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const fitScale = Math.min(rect.width / SCH_W, rect.height / SCH_H);
+        const focus = computeFocusBox(part, isPcb);
+        const minSpan = Math.min(SCH_W, SCH_H) * (isPcb ? 0.16 : 0.18);
+        const contextW = Math.max(focus.w * 2.1, minSpan);
+        const contextH = Math.max(focus.h * 2.1, minSpan);
+        const rawScale = Math.min(rect.width / contextW, rect.height / contextH) / fitScale;
+        const scale = Math.max(isPcb ? 2.0 : 1.6, Math.min(isPcb ? 6.0 : 5.2, rawScale));
+
+        const cx = focus.x + focus.w / 2;
+        const cy = focus.y + focus.h / 2;
+        view = {
+          scale,
+          x: -(cx - SCH_W / 2) * fitScale * scale,
+          y: -(cy - SCH_H / 2) * fitScale * scale
+        };
+        applyView(true);
+        statusMsg.textContent = `已在 ${isPcb ? 'LCD.PcbDoc' : 'POWER.SchDoc'} 居中定位 ${part.designator}（${part.comment}），自适应缩放 ${Math.round(scale * 100)}%`;
+      }
+
+      function selectPartOnActiveTab(designator, animate) {
+        selectedPart = designator;
+        renderHighlights(animate);
+        syncActiveChatLinks();
+        updateCalloutPosition();
+      }
+
+      function clearHighlight() {
+        selectedPart = null;
+        schHl.innerHTML = '';
+        pcbHl.innerHTML = '';
+        callout.classList.remove('visible');
+        syncActiveChatLinks();
+        statusMsg.textContent = '已清除高亮';
+      }
+
+      function renderHighlights(withPulse = true) {
+        schHl.innerHTML = '';
+        pcbHl.innerHTML = '';
+        if (!selectedPart || !PARTS[selectedPart] || activeTab === 'spec-pdf') {
+          callout.classList.remove('visible');
+          return;
+        }
+        const part = PARTS[selectedPart];
+        const isPcb = activeTab === 'lcd-pcb';
+        const layer = isPcb ? pcbHl : schHl;
+        const box = isPcb ? part.pcb.box : part.sch.box;
+
+        // L1: Primary symbol highlight
+        if (withPulse) {
+          layer.appendChild(svgEl('rect', {
+            class: 'hl-pulse-ring',
+            x: box.x - 4, y: box.y - 4, width: box.w + 8, height: box.h + 8, rx: 5
+          }));
+        }
+        layer.appendChild(svgEl('rect', {
+          class: 'hl-symbol-box',
+          x: box.x, y: box.y, width: box.w, height: box.h, rx: 4
+        }));
+
+        // L2: Owned Designator & Parameter Labels (Schematic only)
+        if (!isPcb) {
+          const symCx = box.x + box.w / 2;
+          const symCy = box.y + box.h / 2;
+          for (const lbl of part.sch.labels) {
+            layer.appendChild(svgEl('rect', {
+              class: 'hl-label-box',
+              x: lbl.box.x, y: lbl.box.y, width: lbl.box.w, height: lbl.box.h
+            }));
+            const lcx = lbl.box.x + lbl.box.w / 2;
+            const lcy = lbl.box.y + lbl.box.h / 2;
+            layer.appendChild(svgEl('line', {
+              class: 'hl-leader-line',
+              x1: symCx, y1: symCy, x2: lcx, y2: lcy
+            }));
+          }
+
+          // L4: Optional nearby free-text annotations (Decision D-2)
+          if (showNearbyNotes && part.sch.nearbyNotes.length) {
+            for (const note of part.sch.nearbyNotes) {
+              layer.appendChild(svgEl('rect', {
+                class: 'hl-note-box',
+                x: note.box.x, y: note.box.y, width: note.box.w, height: note.box.h, rx: 4
+              }));
+              layer.appendChild(svgEl('rect', {
+                class: 'hl-note-tag-bg',
+                x: note.box.x, y: note.box.y - 15, width: 88, height: 14, rx: 3
+              }));
+              const tagText = svgEl('text', {
+                class: 'hl-note-tag-text',
+                x: note.box.x + 5, y: note.box.y - 5
+              });
+              tagText.textContent = '附近注释 · 非绑定';
+              layer.appendChild(tagText);
+            }
+          }
+        }
+
+        // L3: Floating Identity Badge
+        cbDesig.textContent = part.designator;
+        cbValue.textContent = `${part.comment} · ${part.footprint}`;
+        cbHiddenTag.style.display = (!isPcb && part.hiddenLabelsInSource) ? 'inline-block' : 'none';
+        cbSwitch.textContent = isPcb ? '在 POWER.SchDoc 查看 ↗' : '在 LCD.PcbDoc 查看 ↗';
+        callout.classList.add('visible');
+        updateCalloutPosition();
+      }
+
+      function updateCalloutPosition() {
+        if (!selectedPart || !PARTS[selectedPart] || activeTab === 'spec-pdf') return;
+        const part = PARTS[selectedPart];
+        const isPcb = activeTab === 'lcd-pcb';
+        const focus = computeFocusBox(part, isPcb);
+        const rect = stage.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const fitScale = Math.min(rect.width / SCH_W, rect.height / SCH_H);
+        const cx = focus.x + focus.w / 2;
+        const topY = focus.y;
+        const bottomY = focus.y + focus.h;
+
+        const screenX = rect.width / 2 + (cx - SCH_W / 2) * fitScale * view.scale + view.x;
+        let screenY = rect.height / 2 + (topY - SCH_H / 2) * fitScale * view.scale + view.y - 12;
+        let placeBelow = false;
+        if (screenY < 46) {
+          screenY = rect.height / 2 + (bottomY - SCH_H / 2) * fitScale * view.scale + view.y + 12;
+          placeBelow = true;
+        }
+        const clampedX = Math.max(130, Math.min(rect.width - 130, screenX));
+        const clampedY = Math.max(16, Math.min(rect.height - 40, screenY));
+        callout.style.left = `${clampedX}px`;
+        callout.style.top = `${clampedY}px`;
+        callout.classList.toggle('below', placeBelow);
+      }
+
+      function switchTab(tabId) {
+        activeTab = tabId;
+        document.querySelectorAll('.tab-item').forEach((btn) => {
+          const isAct = btn.dataset.tab === tabId;
+          btn.classList.toggle('active', isAct);
+          btn.setAttribute('aria-selected', String(isAct));
+        });
+        const isPdf = tabId === 'spec-pdf';
+        stage.style.display = isPdf ? 'none' : 'block';
+        pdfStage.classList.toggle('visible', isPdf);
+        document.getElementById('highlight-legend').style.display = isPdf ? 'none' : 'flex';
+        document.getElementById('preview-toolbar').style.display = isPdf ? 'none' : 'flex';
+        svgSch.style.display = tabId === 'power-sch' ? 'block' : 'none';
+        svgPcb.style.display = tabId === 'lcd-pcb' ? 'block' : 'none';
+
+        if (tabId === 'power-sch') {
+          toolbarTitle.textContent = 'POWER.SchDoc · 原理图 · 只读';
+          toolbarMeta.textContent = '元件 19 · 引脚 61 · 导线 48';
+        } else if (tabId === 'lcd-pcb') {
+          toolbarTitle.textContent = 'LCD.PcbDoc · PCB · 只读';
+          toolbarMeta.textContent = '顶层 (Top) · 元件 114 · 走线 428';
+        }
+        renderHighlights(false);
+      }
+
+      function syncActiveChatLinks() {
+        document.querySelectorAll('.part-link[data-part]').forEach((el) => {
+          el.classList.toggle('active-part', el.dataset.part === selectedPart);
+        });
+      }
+
+      function showToast(message, type = 'warn', actionText = null, onAction = null) {
+        const stack = document.getElementById('toast-stack');
+        stack.innerHTML = '';
+        const t = document.createElement('div');
+        t.className = `toast ${type}`;
+        t.innerHTML = `<span>${message}</span>`;
+        if (actionText) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'toast-action';
+          btn.textContent = actionText;
+          btn.onclick = () => {
+            t.remove();
+            if (onAction) onAction();
+          };
+          t.appendChild(btn);
+        }
+        stack.appendChild(t);
+        setTimeout(() => { if (t.isConnected) t.remove(); }, 5500);
+      }
+
+      // ===== Multi-Candidate Popover =====
+      function openPopover(designator, anchorEl) {
+        const part = PARTS[designator];
+        if (!part) return;
+        document.getElementById('pop-desig').textContent = designator;
+        popoverList.innerHTML = '';
+        part.candidates.forEach((cand) => {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'popover-item';
+          item.innerHTML = `
+            <span class="popover-kind ${cand.kind}">${cand.kind.toUpperCase()}</span>
+            <div class="popover-info">
+              <div class="popover-file">
+                <span>${cand.file}</span>
+                ${cand.opened ? '<span class="popover-open-tag">已打开</span>' : '<span style="font-size:10px;color:#94a3b8">按需打开</span>'}
+              </div>
+              <div class="popover-path">${cand.meta} · ${cand.path}</div>
+            </div>
+          `;
+          item.addEventListener('click', () => {
+            closePopover();
+            if (!cand.opened) {
+              showToast(`正在从挂载目录按需打开 ${cand.file} 并定位 ${designator}…`, 'warn');
+            }
+            focusOnPart(designator, cand.tab);
+          });
+          popoverList.appendChild(item);
+        });
+        const r = anchorEl.getBoundingClientRect();
+        const left = Math.min(window.innerWidth - 310, Math.max(12, r.left - 80));
+        const top = Math.min(window.innerHeight - 210, r.bottom + 6);
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+        popover.classList.add('visible');
+      }
+
+      function closePopover() {
+        popover.classList.remove('visible');
+      }
+
+      // ===== Wire Chat Part Links =====
+      document.querySelectorAll('.part-link[data-part]').forEach((btn) => {
+        const desig = btn.dataset.part;
+        const part = PARTS[desig];
+        btn.addEventListener('click', () => {
+          closePopover();
+          // Priority: if currently viewing PCB, jump PCB; otherwise jump SCH
+          const targetTab = activeTab === 'lcd-pcb' ? 'lcd-pcb' : 'power-sch';
+          focusOnPart(desig, targetTab);
+        });
+        btn.addEventListener('mouseenter', (e) => {
+          document.getElementById('tt-desig').textContent = part.designator;
+          document.getElementById('tt-val').textContent = `${part.comment} · ${part.footprint}`;
+          const targetName = activeTab === 'lcd-pcb' ? 'LCD.PcbDoc（PCB）' : 'POWER.SchDoc（原理图）';
+          document.getElementById('tt-sub').textContent = `默认定位：${targetName}`;
+          const others = part.candidates.length - 1;
+          document.getElementById('tt-hint').textContent =
+            others > 0 ? `点击居中放大高亮 · 另有 ${others} 处候选（点 ▾ 切换）` : '点击在左侧居中放大高亮';
+          const r = e.currentTarget.getBoundingClientRect();
+          tooltip.style.left = `${Math.min(window.innerWidth - 290, Math.max(10, r.left))}px`;
+          tooltip.style.top = `${Math.max(50, r.top - 68)}px`;
+          tooltip.classList.add('visible');
+        });
+        btn.addEventListener('mouseleave', () => tooltip.classList.remove('visible'));
+      });
+
+      document.querySelectorAll('.part-multi-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          tooltip.classList.remove('visible');
+          openPopover(btn.dataset.multi, btn);
+        });
+      });
+
+      document.getElementById('demo-stale-r62').addEventListener('click', () => {
+        showToast(
+          '在 POWER.SchDoc 中未找到器件 R62（可能位于其他页或图纸已更新）',
+          'err',
+          '重新扫描图纸',
+          () => showToast('已重新扫描 POWER.SchDoc（19 器件），确认不存在 R62', 'warn')
+        );
+        statusMsg.textContent = '定位降级：R62 不存在于当前图纸，保持原视角不动';
+      });
+
+      // Callout buttons
+      cbSwitch.addEventListener('click', () => {
+        if (!selectedPart) return;
+        const nextTab = activeTab === 'lcd-pcb' ? 'power-sch' : 'lcd-pcb';
+        focusOnPart(selectedPart, nextTab);
+      });
+      document.getElementById('cb-close').addEventListener('click', clearHighlight);
+
+      // Tabs
+      document.querySelectorAll('.tab-item').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      // Manual Pan & Wheel Zoom on Stage
+      stage.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('.callout-badge')) return;
+        stage.focus();
+        stage.setPointerCapture(e.pointerId);
+        dragging = { x: e.clientX, y: e.clientY, ox: view.x, oy: view.y, moved: false };
+      });
+      stage.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - dragging.x;
+        const dy = e.clientY - dragging.y;
+        if (Math.hypot(dx, dy) > 3) dragging.moved = true;
+        view.x = dragging.ox + dx;
+        view.y = dragging.oy + dy;
+        applyView(false);
+      });
+      stage.addEventListener('pointerup', (e) => {
+        if (!dragging) return;
+        const wasDrag = dragging.moved;
+        dragging = null;
+        if (!wasDrag && !e.target.closest('.part-hitbox') && !e.target.closest('.callout-badge')) {
+          clearHighlight();
+        }
+      });
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+        const nextScale = Math.max(0.5, Math.min(8, view.scale * factor));
+        const ratio = nextScale / view.scale;
+        const rect = stage.getBoundingClientRect();
+        const mx = e.clientX - rect.left - rect.width / 2;
+        const my = e.clientY - rect.top - rect.height / 2;
+        view = {
+          scale: nextScale,
+          x: mx - (mx - view.x) * ratio,
+          y: my - (my - view.y) * ratio
+        };
+        applyView(false);
+      }, { passive: false });
+
+      // Toolbar Zoom Controls
+      document.getElementById('btn-zoom-in').addEventListener('click', () => {
+        view.scale = Math.min(8, view.scale * 1.25);
+        applyView(true);
+      });
+      document.getElementById('btn-zoom-out').addEventListener('click', () => {
+        view.scale = Math.max(0.5, view.scale / 1.25);
+        applyView(true);
+      });
+      document.getElementById('btn-fit').addEventListener('click', () => {
+        view = { scale: 1, x: 0, y: 0 };
+        applyView(true);
+      });
+      document.getElementById('btn-clear-hl').addEventListener('click', clearHighlight);
+
+      // Keyboard shortcuts
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if (popover.classList.contains('visible')) closePopover();
+          else clearHighlight();
+        }
+        if (document.activeElement === stage) {
+          if (e.key === '0') { view = { scale: 1, x: 0, y: 0 }; applyView(true); }
+          if (e.key === '+' || e.key === '=') { view.scale = Math.min(8, view.scale * 1.2); applyView(true); }
+          if (e.key === '-') { view.scale = Math.max(0.5, view.scale / 1.2); applyView(true); }
+        }
+      });
+      window.addEventListener('click', (e) => {
+        if (!e.target.closest('#candidate-popover') && !e.target.closest('.part-multi-btn')) {
+          closePopover();
+        }
+      });
+      window.addEventListener('resize', () => updateCalloutPosition());
+
+      // ===== Top Demo Bar Presets & Toggles =====
+      function setActiveDemoBtn(id) {
+        document.querySelectorAll('.demo-btn').forEach((b) => b.classList.toggle('active', b.id === id));
+      }
+      document.getElementById('sc-u6').addEventListener('click', () => {
+        setActiveDemoBtn('sc-u6');
+        closePopover();
+        focusOnPart('U6', 'power-sch');
+      });
+      document.getElementById('sc-lw2').addEventListener('click', () => {
+        setActiveDemoBtn('sc-lw2');
+        closePopover();
+        focusOnPart('LW2', 'power-sch');
+      });
+      document.getElementById('sc-multi').addEventListener('click', () => {
+        setActiveDemoBtn('sc-multi');
+        const anchor = document.querySelector('.part-multi-btn[data-multi="U6"]');
+        openPopover('U6', anchor);
+        statusMsg.textContent = '多候选消歧：U6 同时存在于 POWER.SchDoc、LCD.PcbDoc 与历史备份目录';
+      });
+      document.getElementById('sc-missing').addEventListener('click', () => {
+        setActiveDemoBtn('sc-missing');
+        closePopover();
+        document.getElementById('demo-stale-r62').click();
+      });
+      document.getElementById('sc-reset').addEventListener('click', () => {
+        setActiveDemoBtn('sc-reset');
+        closePopover();
+        clearHighlight();
+        switchTab('power-sch');
+        view = { scale: 1, x: 0, y: 0 };
+        applyView(true);
+      });
+
+      document.getElementById('toggle-nearby-notes').addEventListener('change', (e) => {
+        showNearbyNotes = e.target.checked;
+        renderHighlights(false);
+      });
+      document.getElementById('toggle-style-b').addEventListener('change', (e) => {
+        document.body.classList.toggle('style-b', e.target.checked);
+      });
+      document.getElementById('toggle-exclusions').addEventListener('change', (e) => {
+        document.body.classList.toggle('show-exclusions', e.target.checked);
+      });
+
+      // Initial landing state: Demo Scenario 1 (U6 centered & highlighted on POWER.SchDoc)
+      requestAnimationFrame(() => focusOnPart('U6', 'power-sch'));
+    })();
+  </script>
+</body>
+</html>

@@ -17,6 +17,7 @@ import { LocalIdentityService } from '../identity/local-identity-service'
 import { registerIdentityIpc } from '../identity/identity-ipc'
 import { FileService } from '../fs/file-service'
 import { registerFsIpc } from '../fs/fs-ipc'
+import { registerAltiumIpc } from '../altium/altium-ipc'
 import { ProjectOpsService } from '../project-ops/project-ops-service'
 import { registerProjectOpsIpc } from '../project-ops/project-ops-ipc'
 import { WebResourceService } from '../web-resources/web-resource-service'
@@ -850,6 +851,7 @@ export async function bootstrapMainProcessServices(
   )
 
   registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
+  registerAltiumIpc(runtime.fileService, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
   // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
   // the commit on completion, not the task files themselves.

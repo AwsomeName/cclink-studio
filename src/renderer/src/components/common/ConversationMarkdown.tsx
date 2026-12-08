@@ -12,6 +12,13 @@ import {
   ConversationCodeRunButton,
   type ConversationCodeCommandContext,
 } from '../../features/terminal/conversation-code-run-button'
+import { AltiumPartLink } from '../../features/altium/AltiumPartLink'
+import type { ConversationAltiumPartEnv } from '../../features/altium/altium-part-index'
+import {
+  MAX_PART_LINKS_PER_MESSAGE,
+  matchInlineCodePart,
+  segmentTextWithPartLinks,
+} from '../../features/altium/altium-part-matcher'
 
 const containerTags = new Map<string, keyof React.JSX.IntrinsicElements>([
   ['paragraph_open', 'p'],
@@ -36,16 +43,30 @@ export function ConversationMarkdown({
   resolveLocalLink,
   onOpenFilePath,
   commandContext,
+  partLinkEnv,
+  partLinkBudget,
 }: {
   source: string
   resolveLocalLink?: (href: string) => (() => void) | undefined
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
+  partLinkEnv?: ConversationAltiumPartEnv
+  /** Shared per-message link budget when a single assistant message spans multiple text blocks. */
+  partLinkBudget?: { remaining: number }
 }): React.ReactElement {
   const tokens = conversationMarkdown.parse(source, {})
+  const effectiveBudget = partLinkBudget ?? { remaining: MAX_PART_LINKS_PER_MESSAGE }
   return (
     <div className="conversation-markdown">
-      {renderTokens(tokens, { onOpenFilePath, resolveLocalLink, commandContext, source })}
+      {renderTokens(tokens, {
+        onOpenFilePath,
+        resolveLocalLink,
+        commandContext,
+        partLinkEnv:
+          partLinkEnv && partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined,
+        partLinkBudget: effectiveBudget,
+        source,
+      })}
     </div>
   )
 }
@@ -69,6 +90,8 @@ interface ConversationMarkdownRenderOptions {
   resolveLocalLink?: (href: string) => (() => void) | undefined
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
+  partLinkEnv?: ConversationAltiumPartEnv
+  partLinkBudget: { remaining: number }
   source: string
 }
 
@@ -86,7 +109,9 @@ function renderTokens(tokens: Token[], options: ConversationMarkdownRenderOption
     if (token.nesting === 1) {
       const closeIndex = findMatchingClose(tokens, index)
       const childOptions =
-        token.type === 'link_open' ? { ...options, onOpenFilePath: undefined } : options
+        token.type === 'link_open'
+          ? { ...options, onOpenFilePath: undefined, partLinkEnv: undefined }
+          : options
       const children = renderTokens(tokens.slice(index + 1, closeIndex), childOptions)
       nodes.push(renderContainerToken(token, children, index, options))
       index = closeIndex
@@ -193,25 +218,68 @@ function renderLeafToken(
   options: ConversationMarkdownRenderOptions,
 ): ReactNode {
   switch (token.type) {
-    case 'text':
-      return token.content
+    case 'text': {
+      if (!options.partLinkEnv || options.partLinkBudget.remaining <= 0) {
+        return token.content
+      }
+      const segments = segmentTextWithPartLinks(
+        token.content,
+        options.partLinkEnv.catalog,
+        options.partLinkEnv.rankingContext,
+        options.partLinkBudget,
+      )
+      if (segments.length === 1 && segments[0].kind === 'text') {
+        return token.content
+      }
+      return segments.map((segment, segIndex) =>
+        segment.kind === 'text' ? (
+          segment.text
+        ) : (
+          <AltiumPartLink
+            key={`${key}-${segIndex}-${segment.match.normalizedKey}`}
+            text={segment.text}
+            match={segment.match}
+          />
+        ),
+      )
+    }
     case 'softbreak':
     case 'hardbreak':
       return <br key={key} />
     case 'code_inline': {
       const filePath = normalizeConversationMarkdownFilePath(token.content)
-      if (!filePath || !options.onOpenFilePath) return <code key={key}>{token.content}</code>
-      return (
-        <button
-          key={key}
-          type="button"
-          className="conversation-markdown-file-link"
-          title={`打开 ${filePath}`}
-          onClick={() => options.onOpenFilePath?.(filePath)}
-        >
-          <code>{token.content}</code>
-        </button>
-      )
+      if (filePath && options.onOpenFilePath) {
+        return (
+          <button
+            key={key}
+            type="button"
+            className="conversation-markdown-file-link"
+            title={`打开 ${filePath}`}
+            onClick={() => options.onOpenFilePath?.(filePath)}
+          >
+            <code>{token.content}</code>
+          </button>
+        )
+      }
+      if (options.partLinkEnv && options.partLinkBudget.remaining > 0) {
+        const match = matchInlineCodePart(
+          token.content,
+          options.partLinkEnv.catalog,
+          options.partLinkEnv.rankingContext,
+        )
+        if (match) {
+          options.partLinkBudget.remaining--
+          return (
+            <AltiumPartLink
+              key={key}
+              text={token.content}
+              match={match}
+              isInlineCode
+            />
+          )
+        }
+      }
+      return <code key={key}>{token.content}</code>
     }
     case 'fence':
     case 'code_block': {

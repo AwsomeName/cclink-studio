@@ -37,6 +37,8 @@ import {
   workspaceStateIpcContracts,
 } from '../../shared/ipc/workbench-contract'
 import { dialogIpcContracts as dialogIpc } from '../../shared/ipc/dialog-contract'
+import { altiumIpcContracts } from '../../shared/ipc/altium-contract'
+import { altiumIpc } from '../../shared/ipc/altium'
 import { fsIpcContracts } from '../../shared/ipc/fs-contract'
 import { fsIpc } from '../../shared/ipc/fs'
 import { settingsIpcContracts as settingsIpc } from '../../shared/ipc/settings-contract'
@@ -113,6 +115,11 @@ describe('IPC invoke contracts', () => {
   })
 
   it('binds every Filesystem definition to a bounded runtime parser', () => {
+    expect(Object.keys(altiumIpcContracts)).toEqual(Object.keys(altiumIpc))
+    expect(altiumIpcContracts.indexParts.parseArgs([{ roots: ['/workspace/生产'] }])).toEqual([
+      { roots: ['/workspace/生产'] },
+    ])
+    expect(() => altiumIpcContracts.indexParts.parseArgs([{ roots: [] }])).toThrow()
     expect(Object.keys(fsIpcContracts)).toEqual(Object.keys(fsIpc))
     expect(fsIpcContracts.readFile.parseArgs(['/workspace/note.md'])).toEqual([
       '/workspace/note.md',
@@ -671,6 +678,7 @@ describe('IPC invoke contracts', () => {
     const preloadFacingFiles = [
       'src/shared/ipc/settings.ts',
       'src/shared/ipc/dialog.ts',
+      'src/shared/ipc/altium.ts',
       'src/shared/ipc/fs.ts',
       'src/shared/ipc/agent.ts',
       'src/shared/ipc/browser.ts',
@@ -688,6 +696,7 @@ describe('IPC invoke contracts', () => {
       'src/shared/ipc/wechat.ts',
       'src/preload/index.ts',
       'src/preload/renderer-support-api.ts',
+      'src/preload/altium-api.ts',
       'src/preload/fs-api.ts',
       'src/preload/agent-api.ts',
       'src/preload/browser-api.ts',

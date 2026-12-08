@@ -404,6 +404,139 @@ try {
   await openWorkspace(page, workspacePath)
   await page.locator('.file-tree-item.file').filter({ hasText: names[0] }).click()
   await waitDrawing(page, names[0])
+
+  // Restore default hidden-text option before closing tabs so cold-open part locate runs in default mode.
+  await page.getByRole('button', { name: '视图选项', exact: true }).click()
+  await page.getByRole('dialog', { name: '视图选项' }).waitFor()
+  const hiddenToggle = page.getByLabel('显示隐藏文字', { exact: true })
+  if (await hiddenToggle.isChecked()) {
+    await hiddenToggle.uncheck()
+    await waitFor(() => hiddenToggle.isEnabled(), 'restore default hidden text')
+    await waitDrawing(page, names[0])
+  }
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog', { name: '视图选项' }).waitFor({ state: 'detached' })
+
+  // Inject an Agent message with real designators + counterexamples while only the folder is mounted.
+  await page.evaluate(async (folderPath) => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    const { useUIStore } = await import('/src/stores/ui-store.ts')
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    for (const tab of [...useTabStore.getState().tabs]) {
+      if (tab.type === 'file-preview') useTabStore.getState().closeTab(tab.id)
+    }
+    useUIStore.getState().setAgentPanelMode('right', 'user')
+    const agent = useAgentStore.getState()
+    agent.addMountedResource({
+      id: 'smoke-mounted-altium-folder',
+      kind: 'folder',
+      label: '20260210_pcb_原理图',
+      detail: folderPath,
+      ref: { type: 'folder', path: folderPath },
+    })
+    agent.addUserMessage('请梳理电源与音频支路的关键元件')
+    const runId = agent.beginRun()
+    agent.startStreamingMessage('smoke-part-links-reply', undefined, runId)
+    agent.appendStreamDelta(
+      [
+        '电源芯片 U6、分压电阻 `R35`、音频通道 R49 与网络 `PMIC_10W` 如下：',
+        '',
+        '| 支路 | 电感 | 输出 |',
+        '| --- | --- | --- |',
+        '| 第一路：LX1、FB1 | 右下 LW2 | 3.3V |',
+        '',
+        '引脚 EN1、VIN3、GND1 不作为元件链接。',
+      ].join('\n'),
+    )
+    agent.finishStreamingMessage(undefined, runId)
+  }, workspacePath)
+
+  for (const designator of ['U6', 'R35', 'R49', 'LW2']) {
+    await page
+      .locator(`.conversation-markdown-part-link[data-part-designator="${designator}"]`)
+      .waitFor({ timeout: 20_000 })
+  }
+  const renderedLinkDesignators = await page
+    .locator('.conversation-markdown-part-link')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-part-designator')))
+  for (const forbidden of ['LX1', 'FB1', 'EN1', 'VIN3', 'GND1', 'PMIC_10W', '3.3V']) {
+    assert(
+      !renderedLinkDesignators.includes(forbidden),
+      `counterexample ${forbidden} must not render as a part link`,
+    )
+  }
+
+  // Cold-open power_audio.SchDoc by clicking LW2 inside the Markdown table.
+  await page.locator('.conversation-markdown-part-link[data-part-designator="LW2"]').click()
+  await waitDrawing(page, 'power_audio.SchDoc')
+  await page
+    .locator('[data-testid="altium-part-highlight-layer"] [data-highlighted-designator="LW2"]')
+    .waitFor()
+  await page.getByTestId('altium-part-callout').filter({ hasText: 'LW2' }).waitFor()
+  const lw2Labels = await page.locator('.altium-hl-label-box')
+    .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-label-text')))
+  assert.deepEqual(lw2Labels.sort(), ['1.5uH', 'LW2'])
+  const lw2Zoom = Number.parseInt(
+    (await page.getByLabel('图纸缩放', { exact: true }).textContent()) ?? '0',
+    10,
+  )
+  assert(lw2Zoom >= 160, `expected adaptive zoom >= 160%, got ${lw2Zoom}%`)
+  await page.locator('.altium-stage[data-locating]').waitFor({ state: 'detached' })
+  const centerDelta = await page.evaluate(() => {
+    const stageEl = document.querySelector('.altium-stage')
+    const boxes = [
+      ...document.querySelectorAll('.altium-hl-symbol-box, .altium-hl-label-box'),
+    ].map((el) => el.getBoundingClientRect())
+    const sr = stageEl.getBoundingClientRect()
+    const left = Math.min(...boxes.map((b) => b.left))
+    const right = Math.max(...boxes.map((b) => b.right))
+    const top = Math.min(...boxes.map((b) => b.top))
+    const bottom = Math.max(...boxes.map((b) => b.bottom))
+    return Math.hypot((left + right) / 2 - (sr.left + sr.right) / 2, (top + bottom) / 2 - (sr.top + sr.bottom) / 2)
+  })
+  assert(centerDelta < 24, `expected LW2 focus box centered in stage, delta=${centerDelta}`)
+  const screenStrokeWidth = await page.locator('.altium-hl-symbol-box')
+    .evaluate(el => parseFloat(getComputedStyle(el).strokeWidth) *
+      new DOMMatrix(getComputedStyle(el.ownerSVGElement).transform).a)
+  assert(screenStrokeWidth <= 2.5, `symbol stroke obscures LW2 at ${lw2Zoom}% zoom`)
+  await page.locator('.altium-hl-pulse-ring').waitFor({ state: 'detached' })
+  await capture(page, 'part-link-lw2')
+
+  // Same-sheet locate on U6 (hidden source labels -> floating L3 callout shows U6 · EA3059C).
+  await page.locator('.conversation-markdown-part-link[data-part-designator="U6"]').click()
+  await page
+    .locator('[data-testid="altium-part-highlight-layer"] [data-highlighted-designator="U6"]')
+    .waitFor()
+  const u6CalloutText = await page.getByTestId('altium-part-callout').innerText()
+  assert(u6CalloutText.includes('U6') && u6CalloutText.includes('EA3059C'), `U6 callout: ${u6CalloutText}`)
+
+  // Cross-document candidate R49 (present in power_audio.SchDoc and LCD.PcbDoc) -> switch to PCB -> Esc clear.
+  await page.locator('.conversation-markdown-part-link[data-part-designator="R49"]').click()
+  await page
+    .locator('[data-testid="altium-part-highlight-layer"] [data-highlighted-designator="R49"]')
+    .waitFor()
+  await page.locator('.altium-callout-switch').filter({ hasText: 'LCD.PcbDoc' }).click()
+  await waitDrawing(page, 'LCD.PcbDoc')
+  await page
+    .locator('[data-testid="altium-part-highlight-layer"] [data-highlighted-designator="R49"]')
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('altium-part-callout').waitFor({ state: 'detached' })
+  await page.evaluate(async () => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    for (const tab of useTabStore.getState().tabs) {
+      if (tab.type === 'file-preview') useTabStore.getState().closeTab(tab.id)
+    }
+    useAgentStore.getState().removeMountedResource('smoke-mounted-altium-folder')
+  })
+  await page.locator('.conversation-markdown-part-link').first().waitFor({ state: 'detached' })
+  await page.getByText('右下 LW2', { exact: true }).waitFor()
+  await page.evaluate(async () => {
+    const { useUIStore } = await import('/src/stores/ui-store.ts')
+    useUIStore.getState().setAgentPanelMode('hidden')
+  })
+  console.log('PASS conversation part links cold-open, adaptive center, 3-layer highlight and PCB switch')
   assert.deepEqual(await hashes(), before)
   assert.deepEqual(errors, [])
   await writeFile(
@@ -428,6 +561,7 @@ try {
           'wheel-without-passive-errors',
           'linear-dimensions',
           'canonical-layer-selector',
+          'conversation-part-links-locate-and-switch',
         ],
         errors,
         wheelErrors,

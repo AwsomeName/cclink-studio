@@ -22,6 +22,7 @@ import { PdfPreview } from './PdfPreview'
 import { AltiumPreview } from './AltiumPreview'
 import { KicadPreview } from './KicadPreview'
 import { recallAltiumView } from './altium-view-memory'
+import { cancelPendingAltiumLocateIntent } from '../../features/altium/altium-part-navigation'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 import { shouldUseLegacyReadFallback } from '../../utils/file-preview-errors'
 
@@ -65,6 +66,7 @@ export function FilePreview({
       })
       .catch((error) => {
         if (!cancelled) {
+          cancelPendingAltiumLocateIntent({ filePath })
           setState({
             status: 'error',
             message: error instanceof Error ? error.message : String(error),

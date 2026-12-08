@@ -61,6 +61,7 @@ import { codexHostWorkspaceIpc } from '../shared/ipc/codexhost-workspace'
 import { techDailyApi } from './techdaily-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
+import { altiumApi } from './altium-api'
 import { fsApi } from './fs-api'
 import { gitApi } from './git-api'
 import {
@@ -442,6 +443,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   agent: agentApi,
 
   credentials: credentialsApi,
+
+  altium: altiumApi,
 
   fs: fsApi,
 

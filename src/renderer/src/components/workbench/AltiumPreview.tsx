@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type {
   AltiumDrawingPreview,
   AltiumPreview as AltiumPreviewResult,
@@ -15,6 +23,7 @@ import { DrawingStatusBar, DrawingToolbar } from './DrawingToolbar'
 import { loadZoomSensitivity, saveZoomSensitivity, wheelZoomFactor } from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import {
+  notifyLiveAltiumDrawingChanged,
   recallAltiumView,
   rememberAltiumView,
   trackLiveAltiumView,
@@ -22,6 +31,21 @@ import {
 } from './altium-view-memory'
 import { canvasMeasure, describeOwner, findOverlapClusters } from './altium-text-overlaps'
 import { AltiumTidyLeaders, AltiumTidySwitch, useAltiumTidy } from './AltiumTidyView'
+import { AltiumPartHighlightOverlay } from '../../features/altium/AltiumPartHighlightOverlay'
+import {
+  computeAdaptivePartView,
+  computeComponentFocusGeometry,
+} from '../../features/altium/altium-part-focus'
+import type { PartCandidate } from '../../features/altium/altium-part-matcher'
+import {
+  cancelPendingAltiumLocateIntent,
+  clearActiveAltiumLocatedPart,
+  consumePendingAltiumLocateIntent,
+  getPendingAltiumLocateIntent,
+  reportAltiumPartNotFoundOnDrawing,
+  setActiveAltiumLocatedPart,
+  subscribeAltiumPartNavigation,
+} from '../../features/altium/altium-part-navigation'
 import './altium-preview.css'
 
 /** Optional component picking on a PCB (used by 板子检查 short work). */
@@ -109,6 +133,17 @@ function AltiumDrawing({
 }): React.ReactElement {
   const showContextMenu = useContextMenuStore((state) => state.show)
   const [picked, setPicked] = useState<string | null>(null)
+  const [locateSession, setLocateSession] = useState<{
+    requestId: number
+    designator: string
+    candidates: PartCandidate[]
+  } | null>(null)
+  const [pulseRequestId, setPulseRequestId] = useState<number | null>(null)
+  useEffect(() => {
+    if (pulseRequestId === null) return
+    const timer = setTimeout(() => setPulseRequestId(null), 1250)
+    return () => clearTimeout(timer)
+  }, [pulseRequestId])
   // A tab you come back to opens where you left it: same layer, zoom and position.
   const [remembered] = useState(() => (menu ? recallAltiumView(menu.tabId, initial.path) : null))
   const [drawing, setDrawing] = useState(remembered?.drawing ?? initial)
@@ -186,6 +221,12 @@ function AltiumDrawing({
     },
     [],
   )
+  useEffect(() => {
+    if (tabId && !loading && !error) notifyLiveAltiumDrawingChanged()
+  }, [tabId, drawing, loading, error])
+  useEffect(() => {
+    if (error) cancelPendingAltiumLocateIntent({ filePath: initial.path })
+  }, [error, initial.path])
 
   // Fit the selected region in the same viewport as the original image. Resize
   // only on layout changes; manual pan and wheel zoom stay available at every stop.
@@ -355,8 +396,108 @@ function AltiumDrawing({
     : board
       ? board
       : menu
-        ? { selected: picked, highlighted: [], focusKey: 0, onSelect: setPicked }
+        ? { selected: picked, highlighted: [], focusKey: locateSession?.requestId ?? 0, onSelect: setPicked }
         : null
+
+  const pendingLocateIntent = useSyncExternalStore(
+    subscribeAltiumPartNavigation,
+    getPendingAltiumLocateIntent,
+    () => null,
+  )
+
+  // Consume chat part-link locate intent through picking.onSelect + focusKey.
+  useEffect(() => {
+    if (
+      board ||
+      loading ||
+      error ||
+      !geometry ||
+      !picking ||
+      !pendingLocateIntent ||
+      useTabStore.getState().activeTabId !== tabId ||
+      pendingLocateIntent.filePath !== drawing.path
+    ) {
+      return
+    }
+    const consumed = consumePendingAltiumLocateIntent(drawing.path, menu?.workspaceKey ?? null)
+    if (!consumed) return
+
+    const normalizedWanted = consumed.designator.trim().toUpperCase()
+    const target =
+      geometry.components.find((item) => item.designator === consumed.designator) ??
+      geometry.components.find((item) => item.designator.toUpperCase() === normalizedWanted)
+
+    if (!target) {
+      reportAltiumPartNotFoundOnDrawing({
+        workspaceKey: menu?.workspaceKey ?? null,
+        filePath: drawing.path,
+        fileName: initial.fileName,
+        designator: consumed.designator,
+      })
+      return
+    }
+
+    if (guideIndex !== null) setGuideIndex(null)
+    setLocateSession({
+      requestId: consumed.requestId,
+      designator: target.designator,
+      candidates: consumed.candidates,
+    })
+    setPulseRequestId(consumed.requestId)
+    picking.onSelect(target.designator)
+  }, [
+    board,
+    loading,
+    error,
+    geometry,
+    picking,
+    pendingLocateIntent,
+    drawing.path,
+    menu?.workspaceKey,
+    initial.fileName,
+    guideIndex,
+  ])
+
+  // Sync active located-part indicator with local `picked` state without modifying stage event handlers.
+  useEffect(() => {
+    if (board || !locateSession) return
+    if (locateSession.designator !== picked) {
+      setLocateSession(null)
+      setPulseRequestId(null)
+      clearActiveAltiumLocatedPart(drawing.path)
+      return
+    }
+    setActiveAltiumLocatedPart({
+      requestId: locateSession.requestId,
+      workspaceKey: menu?.workspaceKey ?? '',
+      filePath: drawing.path,
+      designator: picked,
+      candidates: locateSession.candidates,
+    })
+    return () => clearActiveAltiumLocatedPart(drawing.path)
+  }, [board, picked, drawing.path, menu?.workspaceKey, locateSession])
+
+  // Independent Esc listener clears active part highlight even when focus stays outside `.altium-stage`.
+  useEffect(() => {
+    if (board || !picked || clusterIndex !== null) return
+    const onWindowKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && (active.isContentEditable || active.matches('input, textarea'))) {
+        return
+      }
+      if (useTabStore.getState().activeTabId !== tabId) return
+      if (document.querySelector('.altium-candidate-popover, .context-menu, [role="dialog"]')) return
+      setPicked(null)
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => window.removeEventListener('keydown', onWindowKeyDown)
+  }, [board, picked, clusterIndex, tabId])
+
+  const pickedComponent =
+    !board && locateSession?.designator === picked && picked && geometry
+      ? geometry.components.find((item) => item.designator === picked)
+      : undefined
   const designatorAt = (element: EventTarget | null): string | null =>
     element instanceof Element
       ? (element.closest<SVGElement>('.altium-board-marker')?.dataset.designator ?? null)
@@ -386,20 +527,70 @@ function AltiumDrawing({
         : {}),
     }
   }
-  // Center the selected component when asked (e.g. you clicked a problem below).
+  // Center the selected component when asked (e.g. you clicked a problem below or a chat part link).
   useEffect(() => {
     if (!picking?.selected || !geometry || !picking.focusKey) return
     const target = geometry.components.find((item) => item.designator === picking.selected)
     const element = stage.current
     if (!target || !element) return
-    const { width, height } = element.getBoundingClientRect()
-    const fitScale = Math.min(width / geometry.width, height / geometry.height)
-    const scale = 3
-    setView({
-      scale,
-      x: -(target.x - geometry.width / 2) * fitScale * scale,
-      y: -(target.y - geometry.height / 2) * fitScale * scale,
-    })
+    const events = new AbortController()
+    const endTransition = (): void => {
+      delete element.dataset.locating
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const applyFocus = (): boolean => {
+      const { width, height } = element.getBoundingClientRect()
+      if (!width || !height) return false
+      if (board) {
+        const fitScale = Math.min(width / geometry.width, height / geometry.height)
+        const scale = 3
+        setView({
+          scale,
+          x: -(target.x - geometry.width / 2) * fitScale * scale,
+          y: -(target.y - geometry.height / 2) * fitScale * scale,
+        })
+        return true
+      }
+      const focusGeometry = computeComponentFocusGeometry(
+        target,
+        geometry,
+        drawing.documentKind,
+        tidyView.texts
+          ? { texts: tidyView.texts, boxes: overlaps.boxes }
+          : undefined,
+      )
+      const nextView = computeAdaptivePartView({
+        focusBox: focusGeometry.focusBox,
+        board: geometry,
+        stageWidth: width,
+        stageHeight: height,
+        documentKind: drawing.documentKind,
+      })
+      element.dataset.locating = 'true'
+      const options = { capture: true, passive: true, signal: events.signal }
+      element.addEventListener('pointerdown', endTransition, options)
+      element.addEventListener('wheel', endTransition, options)
+      timer = setTimeout(endTransition, 220)
+      setView({
+        scale: nextView.scale,
+        x: nextView.x,
+        y: nextView.y,
+      })
+      return true
+    }
+    let observer: ResizeObserver | undefined
+    if (!applyFocus()) {
+      observer = new ResizeObserver(() => {
+        if (applyFocus()) observer?.disconnect()
+      })
+      observer.observe(element)
+    }
+    return () => {
+      observer?.disconnect()
+      events.abort()
+      clearTimeout(timer)
+      endTransition()
+    }
     // Only a new focus request moves the view.
   }, [picking?.focusKey])
 
@@ -480,6 +671,7 @@ function AltiumDrawing({
       />
       <div
         className="altium-stage"
+        data-part-located={pickedComponent ? true : undefined}
         ref={stage}
         tabIndex={0}
         aria-label="Altium 图纸，滚轮缩放，拖动平移"
@@ -731,6 +923,22 @@ function AltiumDrawing({
                   />
                 )}
               </svg>
+            )}
+            {pickedComponent && geometry && locateSession && (
+              <AltiumPartHighlightOverlay
+                component={pickedComponent}
+                board={geometry}
+                documentKind={drawing.documentKind}
+                filePath={drawing.path}
+                showHidden={showHidden}
+                sheetTexts={tidyView.texts}
+                sheetTextBoxes={overlaps.boxes}
+                view={view}
+                stageElement={stage.current}
+                pulseRequestId={pulseRequestId}
+                candidates={locateSession.candidates}
+                onClear={() => setPicked(null)}
+              />
             )}
             {supported && (
               <AudioOverlay

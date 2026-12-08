@@ -8,6 +8,7 @@ import {
   normalizeConversationMarkdownFilePath,
   normalizeConversationHttpUrl,
 } from './ConversationMarkdown'
+import { buildDrawingPartCatalog } from '../../features/altium/altium-part-matcher'
 
 beforeAll(() => {
   vi.stubGlobal('React', React)
@@ -116,5 +117,63 @@ describe('ConversationMarkdown', () => {
   it('removes Markdown punctuation from collapsed thinking previews', () => {
     expect(markdownPreviewText('**结论**：使用 `npm pack`。')).toBe('结论 ：使用 npm pack 。')
     expect(markdownPreviewText('**第一步****第二步**')).toBe('第一步 第二步')
+  })
+
+  it('renders grounded Altium part links in prose, tables, and single-part inline code while skipping code blocks, existing links, and pins', () => {
+    const catalog = buildDrawingPartCatalog([
+      {
+        source: {
+          path: '/ws/power_audio.SchDoc',
+          fileName: 'power_audio.SchDoc',
+          documentKind: 'schematic',
+          isOpenTab: true,
+          isDirectlyMountedFile: false,
+        },
+        parts: [
+          { designator: 'U6', comment: 'EA3059C', side: 'unknown' },
+          { designator: 'LW2', comment: '1.5uH', side: 'unknown' },
+          { designator: 'R35', comment: '430K', side: 'unknown' },
+          { designator: 'FB1', comment: '600R', side: 'unknown' },
+        ],
+        pinNames: ['LX1', 'FB1', 'EN1', 'VIN3', 'GND1'],
+      },
+      {
+        source: {
+          path: '/ws/LCD.PcbDoc',
+          fileName: 'LCD.PcbDoc',
+          documentKind: 'pcb',
+          isOpenTab: false,
+          isDirectlyMountedFile: true,
+        },
+        parts: [{ designator: 'U6', comment: 'EA3059C', footprint: 'QFN24', side: 'top' }],
+      },
+    ])
+
+    const md = [
+      '电源芯片 U6 与标注 `PMIC_10W`、行内代码位号 `R35`、公式 `0.6*(R35/R36+1)`，以及 [手册 U6](https://example.com/u6)。',
+      '',
+      '| 通道 | 电感 | 输出 |',
+      '| --- | --- | --- |',
+      '| 第一路：LX1、FB1 | 右下 LW2 | 3.3V |',
+      '',
+      '```txt',
+      'U6 LW2 R35 should never become links inside fenced code blocks',
+      '```',
+    ].join('\n')
+
+    const html = renderToStaticMarkup(
+      <ConversationMarkdown source={md} partLinkEnv={{ catalog, rankingContext: {} }} />,
+    )
+
+    const partMatches = [...html.matchAll(/data-part-designator="([^"]+)"/g)].map((m) => m[1])
+    // Only prose U6, inline-code `R35`, and table cell LW2 become part links!
+    expect(partMatches).toEqual(['U6', 'R35', 'LW2'])
+    // U6 exists in both SchDoc and PcbDoc -> multi-candidate chevron button rendered
+    expect(html).toContain('data-part-multi="U6"')
+    // Inline code `R35` keeps its <code> tag inside the link, while `PMIC_10W` stays plain <code>
+    expect(html).toContain('<code>R35</code></button>')
+    expect(html).toContain('<code>PMIC_10W</code>')
+    // No nested button inside <a href="https://example.com/u6">
+    expect(html).toContain('<a href="https://example.com/u6">手册 U6</a>')
   })
 })

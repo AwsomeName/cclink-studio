@@ -905,6 +905,33 @@ export class FileService {
     return textDocumentSnapshot(safe, buffer, Number(fileStat.mtimeMs))
   }
 
+  /**
+   * Read-only authorized byte read for Altium part indexing.
+   * Reuses the exact workspace/picker/linked-directory authorization and TOCTOU checks.
+   */
+  async readAuthorizedAltiumBytes(filePath: string): Promise<{
+    path: string
+    fileName: string
+    buffer: Buffer
+    mtimeMs: number
+    size: number
+  }> {
+    const safe = await this.validatePath(filePath, 'read')
+    const ext = extname(safe).toLowerCase()
+    if (!isAltiumFileExtension(ext)) {
+      throw new Error('UNSUPPORTED_ALTIUM_EXT: 仅支持读取 Altium 图纸或工程文件')
+    }
+    const { buffer, fileStat } = await this.readAuthorizedFile(safe, ALTIUM_MAX_FILE_BYTES)
+    await this.validatePath(safe, 'read')
+    return {
+      path: safe,
+      fileName: parse(safe).base,
+      buffer,
+      mtimeMs: Number(fileStat.mtimeMs),
+      size: Number(fileStat.size),
+    }
+  }
+
   /** 渲染只读文件预览。渲染进程只消费结构化结果，不直接读取本机文件。 */
   async renderFile(filePath: string, options?: FsRenderOptions): Promise<FsRenderResult> {
     const safe = await this.validatePath(filePath)

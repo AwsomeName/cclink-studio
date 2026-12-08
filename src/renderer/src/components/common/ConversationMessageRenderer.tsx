@@ -16,6 +16,11 @@ import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdow
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
 import { useAgentStore } from '../../stores/agent-store'
 import type { ConversationCodeCommandContext } from '../../features/terminal/conversation-code-run-button'
+import {
+  useConversationAltiumPartEnv,
+  type ConversationAltiumPartEnv,
+} from '../../features/altium/altium-part-index'
+import { MAX_PART_LINKS_PER_MESSAGE } from '../../features/altium/altium-part-matcher'
 
 type ToolContentBlock = Extract<ContentBlock, { type: 'tool_use' | 'tool_result' }>
 type ThinkingContentBlock = Extract<ContentBlock, { type: 'thinking' }>
@@ -48,6 +53,14 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   detached?: boolean
 }): React.ReactElement {
   const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
+  const partLinkEnv = useConversationAltiumPartEnv({
+    conversationId,
+    workspaceKey: workspaceKey ?? activeWorkspaceKey,
+    messageId: message.id,
+    enabled: message.role === 'assistant' && !message.isStreaming,
+  })
+  const activePartLinkEnv = partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined
+  const messagePartLinkBudget = { remaining: MAX_PART_LINKS_PER_MESSAGE }
   const canRunCommands = useAgentStore((state) => {
     const conversation = state.conversations[conversationId]
     return (
@@ -185,6 +198,8 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
             isStreaming={message.isStreaming === true}
             renderMarkdown={message.role === 'assistant'}
             onOpenFilePath={onOpenFilePath}
+            partLinkEnv={activePartLinkEnv}
+            partLinkBudget={messagePartLinkBudget}
             commandContext={
               canRunCommands && workspaceKey && unit.type === 'block'
                 ? {
@@ -286,12 +301,16 @@ function ContentRenderUnitRenderer({
   renderMarkdown,
   onOpenFilePath,
   commandContext,
+  partLinkEnv,
+  partLinkBudget,
 }: {
   unit: ContentRenderUnit
   isStreaming: boolean
   renderMarkdown: boolean
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
+  partLinkEnv?: ConversationAltiumPartEnv
+  partLinkBudget?: { remaining: number }
 }): React.ReactElement {
   if (unit.type === 'tool_group') {
     return <ToolExecutionGroup blocks={unit.blocks} isStreaming={isStreaming} />
@@ -306,6 +325,8 @@ function ContentRenderUnitRenderer({
       renderMarkdown={renderMarkdown}
       onOpenFilePath={onOpenFilePath}
       commandContext={commandContext}
+      partLinkEnv={partLinkEnv}
+      partLinkBudget={partLinkBudget}
     />
   )
 }
@@ -315,11 +336,15 @@ export function ContentBlockRenderer({
   renderMarkdown = false,
   onOpenFilePath,
   commandContext,
+  partLinkEnv,
+  partLinkBudget,
 }: {
   block: ContentBlock
   renderMarkdown?: boolean
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
+  partLinkEnv?: ConversationAltiumPartEnv
+  partLinkBudget?: { remaining: number }
 }): React.ReactElement {
   switch (block.type) {
     case 'text':
@@ -329,6 +354,8 @@ export function ContentBlockRenderer({
             source={block.text}
             onOpenFilePath={onOpenFilePath}
             commandContext={commandContext}
+            partLinkEnv={partLinkEnv}
+            partLinkBudget={partLinkBudget}
           />
         )
       }
