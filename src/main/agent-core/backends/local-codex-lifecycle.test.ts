@@ -1,3 +1,7 @@
+import { buildAgentResourceContext } from '../../agent/resource-context'
+import { DEFAULT_SETTINGS } from '../../settings/types'
+import { tmpdir } from 'node:os'
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexMessage } from './codex-app-server'
 import { McpToolHost } from '../tools/tool-host'
@@ -122,6 +126,30 @@ beforeEach(() => {
 })
 
 describe('Codex lifecycle and authorization', () => {
+  it('keeps an explicit global thread outside the current workspace', async () => {
+    const { backend, host } = fixture()
+    const resourceContext = await buildAgentResourceContext({
+      message: 'pwd',
+      scope: { kind: 'all' },
+      browserTabId: null,
+      context: { workspaceRef: { kind: 'global' } },
+      settings: { ...DEFAULT_SETTINGS, lastWorkspacePath: '/current' },
+    })
+    const run = backend.sendMessage('pwd', { workspacePath: '/stale', resourceContext })
+    await started()
+    expect(host.createToolSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceKey: null,
+        trustedWorkspace: { kind: 'global', workspaceKey: null },
+      }),
+    )
+    expect(fake.messages.find((r) => r.method === 'thread/start')?.params).toMatchObject({
+      cwd: resolve(tmpdir()),
+      sandbox: 'read-only',
+    })
+    complete()
+    await run
+  })
   it.each(['原始目标', undefined])(
     'passes only the original task goal to MCP (%s)',
     async (agentGoal) => {

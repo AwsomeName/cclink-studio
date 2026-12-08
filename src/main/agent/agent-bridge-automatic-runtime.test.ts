@@ -70,7 +70,12 @@ beforeEach(() => {
     { cancelForRun: vi.fn() } as never,
     {} as never,
     null,
-    { runtimeStateStore: state, apiKey: 'configured', claudeCodePath: process.execPath },
+    {
+      getWorkspacePath: () => '/current-project',
+      runtimeStateStore: state,
+      apiKey: 'configured',
+      claudeCodePath: process.execPath,
+    },
   )
 })
 afterEach(async () => {
@@ -86,6 +91,20 @@ const context = {
 }
 
 describe('main-owned automatic Agent tasks', () => {
+  it('uses the legacy directory only for a task without a workspace reference', async () => {
+    await bridge.sendMessage('legacy', 'legacy', { automaticRuntime: true })
+    expect(select).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspacePath: '/current-project' }),
+    )
+    expect(fixture.sends.at(-1)?.options?.workspacePath).toBe('/current-project')
+    await bridge.sendMessage('global', 'global', {
+      automaticRuntime: true,
+      workspaceRef: { kind: 'global' },
+    })
+    expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ workspacePath: undefined }))
+    expect(fixture.sends.at(-1)?.options?.resourceContext?.workspace.ref.kind).toBe('global')
+  })
+
   it('sends the mounted context to the model and the original message as the task goal', async () => {
     await bridge.sendMessage('查看文件', 'task', {
       ...context,

@@ -1,3 +1,5 @@
+import { buildAgentResourceContext } from '../../agent/resource-context'
+import { DEFAULT_SETTINGS } from '../../settings/types'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
@@ -1331,6 +1333,25 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(createToolSession.mock.calls[0][0].agentGoal).toBeUndefined()
   })
 
+  it('keeps explicit global cwd, prompt and tool authority outside the current project', async () => {
+    const { backend, createToolSession } = createBackendFixture()
+    const resourceContext = await buildAgentResourceContext({
+      message: 'pwd',
+      scope: { kind: 'all' },
+      browserTabId: null,
+      context: { workspaceRef: { kind: 'global' } },
+      settings: { ...DEFAULT_SETTINGS, lastWorkspacePath: '/current' },
+    })
+    await backend.sendMessage('pwd', { workspacePath: '/stale', resourceContext })
+    expect(getLastQueryParams().options).toMatchObject({ cwd: tmpdir(), additionalDirectories: [] })
+    expect(getSystemPromptAppend()).not.toContain('唯一可信的工作区根目录')
+    expect(createToolSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceKey: null,
+        trustedWorkspace: { kind: 'global', workspaceKey: null },
+      }),
+    )
+  })
   it('uses the conversation workspace instead of the global workspace fallback', async () => {
     await createBackend().sendMessage('继续处理旧项目', {
       workspacePath: '/Users/apple/Desktop/previous-project',

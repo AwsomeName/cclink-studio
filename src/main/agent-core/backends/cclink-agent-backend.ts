@@ -1,3 +1,4 @@
+import { backendWorkspacePath } from './workspace-path'
 import { request, type ClientRequest, type IncomingMessage } from 'node:http'
 import type {
   AgentBackendStatus,
@@ -57,8 +58,7 @@ export class CclinkAgentBackend implements IAgentBackend {
     if (this.activeRequest) throw new Error('cclink-agent 当前 Thread 已有活动请求')
     const requestId = options?.runId?.trim()
     if (!requestId) throw new Error('cclink-agent 请求缺少 Studio runId')
-    const workspacePath =
-      options?.workspacePath?.trim() || this.options.getWorkspacePath?.().trim() || ''
+    const workspacePath = backendWorkspacePath(options, this.options.getWorkspacePath)
     if (!workspacePath) throw new Error('cclink-agent 请求缺少本地工作区')
 
     const done = this.runRequest({

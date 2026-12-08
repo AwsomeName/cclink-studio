@@ -1,3 +1,4 @@
+import { backendWorkspacePath } from './workspace-path'
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { McpToolHost } from '../tools/tool-host'
@@ -172,23 +173,27 @@ export class LocalCodexBackend implements IAgentBackend {
     this.finalText = ''
     this.textItemId = null
     this.items.clear()
-    this.cwd = resolve(options.workspacePath || this.getWorkspacePath?.() || tmpdir())
+    const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
+    const global = options.resourceContext?.workspace.ref.kind === 'global'
+    this.cwd = resolve(workspacePath || tmpdir())
     const unattendedReads = this.toolHost.allowsUnattendedNativeReads()
     this.nativeToolsAllowed =
+      !global &&
       this.scope.kind === 'all' &&
       !options.forceVisibleBrowser &&
       !options.disableBuiltinTools &&
       unattendedReads
-    const workspaceKey = options.resourceContext?.workspace.key ?? options.workspacePath ?? null
+    const workspaceKey = options?.resourceContext
+      ? options.resourceContext.workspace.key
+      : (options?.workspacePath?.trim() ?? null)
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
-      trustedWorkspace:
-        options.workspacePath || this.getWorkspacePath?.()
-          ? { kind: 'local', rootPath: this.cwd, workspaceKey: workspaceKey ?? this.cwd }
-          : { kind: 'global', workspaceKey: null },
+      trustedWorkspace: workspacePath
+        ? { kind: 'local', rootPath: this.cwd, workspaceKey: workspaceKey ?? this.cwd }
+        : { kind: 'global', workspaceKey: null },
       scheduledTaskPolicy: options.scheduledTaskPolicy,
       articlePublishingPolicy: options.articlePublishingPolicy,
       imageResearchPolicy: options.imageResearchPolicy,
@@ -273,7 +278,7 @@ export class LocalCodexBackend implements IAgentBackend {
         sandbox: this.nativeToolsAllowed ? 'workspace-write' : 'read-only',
         config,
         developerInstructions: [
-          '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
+          global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
           '所有浏览器、编辑器、Android、数据源和任务操作使用 cclink_studio MCP 工具，遵守工具授权，不创建其他自动化或定时任务。',
           this.nativeToolsAllowed
             ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'

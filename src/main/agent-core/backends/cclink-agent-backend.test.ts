@@ -1,3 +1,5 @@
+import { buildAgentResourceContext } from '../../agent/resource-context'
+import { DEFAULT_SETTINGS } from '../../settings/types'
 import { createServer, type Server } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CclinkAgentBackend } from './cclink-agent-backend'
@@ -16,6 +18,29 @@ afterEach(async () => {
 })
 
 describe('CclinkAgentBackend', () => {
+  it('rejects a global turn before requesting a local workspace or opening HTTP', async () => {
+    const getWorkspacePath = vi.fn(() => '/current')
+    const backend = new CclinkAgentBackend({
+      baseUrl: 'http://127.0.0.1:1',
+      token: 'unused',
+      runtimeId: 'test',
+      getWorkspacePath,
+    })
+    await expect(
+      backend.sendMessage('pwd', {
+        runId: 'run',
+        resourceContext: await buildAgentResourceContext({
+          message: 'pwd',
+          scope: { kind: 'all' },
+          browserTabId: null,
+          context: { workspaceRef: { kind: 'global' } },
+          settings: DEFAULT_SETTINGS,
+        }),
+      }),
+    ).rejects.toThrow('缺少本地工作区')
+    expect(getWorkspacePath).not.toHaveBeenCalled()
+  })
+
   it('streams two turns and sends the first runtime session id on turn two', async () => {
     const requests: Array<Record<string, unknown>> = []
     const server = createServer((request, response) => {

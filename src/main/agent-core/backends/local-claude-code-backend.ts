@@ -1,3 +1,4 @@
+import { backendWorkspacePath } from './workspace-path'
 import { editorMoveSchema } from '../../../shared/ipc/editor-schema'
 import { spawnClaudeProcess } from '../runtime/claude-process-launch'
 import type { NativeCommandDescriptor } from '../../../shared/agent-command'
@@ -314,7 +315,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       '',
     ]
 
-    const workspacePath = options?.workspacePath?.trim() || this.getWorkspacePath?.() || ''
+    const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     if (workspacePath) {
       sections.push(
         '### 当前工作区边界',
@@ -532,7 +533,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     await prepareClaudeConfigDirectory(this.claudeConfigDir)
     if (this.runtimeError) throw new Error(this.runtimeError)
 
-    const workspacePath = options?.workspacePath?.trim() || this.getWorkspacePath?.() || ''
+    const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     if (workspacePath) {
       try {
         if (await pathExists(join(workspacePath, '.claude', 'scheduled_tasks.json'))) {
@@ -571,8 +572,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     // 为当前会话创建隔离的 MCP 工具会话。
     const conversationId = options?.conversationId ?? 'agent-default'
     // 发送方携带的会话工作区优先；旧调用方继续回退到当前全局工作区。
-    const workspaceKey =
-      options?.resourceContext?.workspace.key ?? options?.workspacePath?.trim() ?? null
+    const workspaceKey = options?.resourceContext
+      ? options.resourceContext.workspace.key
+      : (options?.workspacePath?.trim() ?? null)
     const toolExecutionContext: ToolExecutionContext = {
       conversationId,
       workspaceKey,

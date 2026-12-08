@@ -451,7 +451,11 @@ export class AgentBridge {
         await this.prepareTaskRuntime(
           conversationId,
           preparation,
-          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
+          context?.workspaceRef
+            ? context.workspaceRef.kind === 'local'
+              ? context.workspaceRef.path
+              : undefined
+            : this.getWorkspacePath?.(),
           context?.sessionId === null,
         )
       }
@@ -497,6 +501,11 @@ export class AgentBridge {
       if (sendPlan.options.forceVisibleBrowser) {
         await this.syncVisibleBrowserPage(sendPlan.browserTabId, sendPlan.workspaceKey)
       }
+      const settings = this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS
+      const legacyPath =
+        !context?.workspaceRef && !settings.lastWorkspacePath.trim()
+          ? this.getWorkspacePath?.()
+          : undefined
       const resourceContext = await buildAgentResourceContext({
         message,
         scope: this.runtime.getScope(conversationId),
@@ -504,7 +513,7 @@ export class AgentBridge {
         context,
         browserManager: noTools ? undefined : this.deps.browserManager,
         playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
-        settings: this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS,
+        settings: legacyPath ? { ...settings, lastWorkspacePath: legacyPath } : settings,
       })
       preparation?.controller.signal.throwIfAborted()
       const browserTask = this.startBrowserTaskIfNeeded(
@@ -756,7 +765,9 @@ export class AgentBridge {
     const workspacePath =
       payload.workspaceRef?.kind === 'local'
         ? payload.workspaceRef.path
-        : this.getWorkspacePath?.() || undefined
+        : payload.workspaceRef
+          ? undefined
+          : this.getWorkspacePath?.() || undefined
     const workspaceKey = payload.workspaceRef ? workspaceRefKey(payload.workspaceRef) : null
     const runId = payload.runId?.trim() || `compact-${randomUUID()}`
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
@@ -770,6 +781,16 @@ export class AgentBridge {
       await this.runtime.compactConversation(conversationId, payload.instructions, {
         runId,
         workspacePath,
+        resourceContext:
+          payload.workspaceRef?.kind === 'global'
+            ? await buildAgentResourceContext({
+                message: payload.instructions ?? '',
+                scope: this.runtime.getScope(conversationId),
+                browserTabId: null,
+                context: { workspaceRef: payload.workspaceRef },
+                settings: this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS,
+              })
+            : undefined,
         agentProfile: this.toAgentRoleContext(binding.role),
       })
     } catch (error) {
@@ -1956,7 +1977,7 @@ export class AgentBridge {
     )
       return
     const selected = await selectAutomaticTaskAgent({
-      workspacePath: workspacePath || this.getWorkspacePath?.() || undefined,
+      workspacePath,
       claudeConfig: this.defaultAgentConfig,
       signal: preparation.controller.signal,
     })
