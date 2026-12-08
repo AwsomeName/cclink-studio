@@ -1091,7 +1091,11 @@ export class BrowserToolModule implements ToolModule {
     if (context?.trustedWorkspace?.kind !== 'local') {
       throw new Error('浏览器文件操作仅允许使用本次 Run 启动时固定的本地工作空间')
     }
-    await this.fileService.withAccess({ trustedWorkspace: context.trustedWorkspace }, async () => {
+    const access = {
+      trustedWorkspace: context.trustedWorkspace,
+      ownerDeskFiles: context.ownerDeskFiles,
+    }
+    await this.fileService.withAccess(access, async () => {
       if (actionType === 'uploadFile') {
         if (!Array.isArray(params.paths) || params.paths.length === 0) {
           throw new Error('上传材料必须提供至少一个文件路径')

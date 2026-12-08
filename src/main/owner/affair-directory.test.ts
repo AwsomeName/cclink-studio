@@ -665,3 +665,31 @@ it('keeps a confirmed write scope immutable and audit receipts across concurrent
   expect(latest.directory?.autoApprovals).toEqual(['权限审计回执'])
   expect(await store.preview(a.id, '调度.md')).toContain('权限审计回执')
 })
+
+it('leaves the last committed journal and log intact when an audit projection conflicts', async () => {
+  const { dir, affair } = await setup()
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => ({ kind: 'personal' }),
+  )
+  affair.ownerId = randomUUID()
+  const saved = await store.save(affair, 0)
+  await confirmPlan(store, affair, 'test/repo')
+  const file = (name: string) => join(saved.directory!.path, name)
+  const previous = await readFile(file('.owner.json'), 'utf8')
+  const workLog = await readFile(file('工作记录.md'), 'utf8')
+  const schedule = await readFile(file('调度.md'), 'utf8')
+  await writeFile(file('调度.md'), 'user edit')
+  await expect(store.recordApproval(affair.id, affair.ownerId, 'rejected receipt')).rejects.toThrow(
+    '修改',
+  )
+  expect(await readFile(file('.owner.json'), 'utf8')).toBe(previous)
+  expect(await readFile(file('工作记录.md'), 'utf8')).toBe(workLog)
+  expect(await readFile(file('调度.md'), 'utf8')).toBe('user edit')
+  await writeFile(file('调度.md'), schedule)
+  await expect(
+    store.recordApproval(affair.id, affair.ownerId, 'accepted receipt'),
+  ).resolves.toMatchObject({ directory: { autoApprovals: ['accepted receipt'] } })
+})

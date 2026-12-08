@@ -222,8 +222,9 @@ export class AndroidToolModule implements ToolModule {
       }
       const localPath = actionType === 'installApk' ? params.path : params.local
       if (typeof localPath !== 'string') throw new Error('Android 文件操作缺少本地文件路径')
-      await this.fileService.withAccess({ trustedWorkspace: context.trustedWorkspace }, () =>
-        this.fileService!.assertReadableFile(localPath),
+      await this.fileService.withAccess(
+        { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
+        () => this.fileService!.assertReadableFile(localPath),
       )
     }
     return executeAndroidAction(this.adbBridge, { type: actionType, ...params }, this.scrcpyBridge)

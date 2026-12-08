@@ -222,7 +222,8 @@ export class CadToolModule implements ToolModule {
     }
 
     const trustedWorkspace = requireLocalContext(context)
-    return this.fileService.withAccess({ trustedWorkspace }, async () => {
+    const access = { trustedWorkspace, ownerDeskFiles: context?.ownerDeskFiles }
+    return this.fileService.withAccess(access, async () => {
       if (toolName === CAD_RUN_SCRIPT_TOOL) {
         if (!context?.confirmationGranted) throw new Error('请先确认本次建模脚本')
         return this.cadModificationService.cadScript.execute(

@@ -29,6 +29,15 @@ describe('AgyToolModule', () => {
     const { service } = createMockService()
     const module = new AgyToolModule(service)
 
+    expect(
+      module.isVisible({ agentBackend: 'codex', ownerSession: { ownerId: 'bot', affairId: null } }),
+    ).toBe(false)
+    expect(
+      module.isVisible({
+        agentBackend: 'claude-code',
+        ownerDeskFiles: { workspace: '/project', readRoots: [], deniedRoots: [] },
+      }),
+    ).toBe(false)
     expect(module.isVisible(undefined)).toBe(false)
     expect(module.isVisible({})).toBe(false)
     expect(module.isVisible({ agentBackend: 'codex' })).toBe(true)

@@ -781,7 +781,8 @@ export async function bootstrapMainProcessServices(
             authority.memoryOnly,
           ),
         )
-        runtime.mainWindow?.webContents.send(ownerDirectoryIpcEvents.changed, authority.affairId)
+        if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
+          runtime.mainWindow.webContents.send(ownerDirectoryIpcEvents.changed, authority.affairId)
       }
       console.log('[OwnerAuthorization]', text)
     },

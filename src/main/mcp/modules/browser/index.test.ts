@@ -1529,8 +1529,13 @@ describe('BrowserToolModule 可视浏览器同步', () => {
 
   it('rejects an upload before Playwright when FileService denies the Run path', async () => {
     const assertReadableFile = vi.fn().mockRejectedValue(new Error('OUTSIDE_WORKSPACE'))
+    const ownerDeskFiles = {
+      workspace: '/workspace/a',
+      readRoots: [],
+      deniedRoots: ['/workspace/b'],
+    }
     const fileService = {
-      withAccess: (_context: unknown, operation: () => unknown) => operation(),
+      withAccess: vi.fn((_context: unknown, operation: () => unknown) => operation()),
       assertReadableFile,
     }
     const bridge = {
@@ -1544,6 +1549,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         'browser_upload_file',
         { selector: '#file', paths: ['/workspace/b/canary.txt'] },
         {
+          ownerDeskFiles,
           trustedWorkspace: {
             kind: 'local',
             rootPath: '/workspace/a',
@@ -1552,6 +1558,10 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         },
       ),
     ).rejects.toThrow('OUTSIDE_WORKSPACE')
+    expect(fileService.withAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerDeskFiles }),
+      expect.any(Function),
+    )
     expect(assertReadableFile).toHaveBeenCalledWith('/workspace/b/canary.txt')
     expect(bridge.getPage).not.toHaveBeenCalled()
   })

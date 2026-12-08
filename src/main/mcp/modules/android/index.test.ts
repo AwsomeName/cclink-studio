@@ -80,8 +80,13 @@ describe('AndroidToolModule 工具定义', () => {
 
   it('在 ADB 副作用前拒绝 Run 工作空间外的 APK', async () => {
     const assertReadableFile = vi.fn().mockRejectedValue(new Error('OUTSIDE_WORKSPACE'))
+    const ownerDeskFiles = {
+      workspace: '/workspace/a',
+      readRoots: [],
+      deniedRoots: ['/workspace/b'],
+    }
     const fileService = {
-      withAccess: (_context: unknown, operation: () => unknown) => operation(),
+      withAccess: vi.fn((_context: unknown, operation: () => unknown) => operation()),
       assertReadableFile,
     }
     const securedModule = new AndroidToolModule(
@@ -95,6 +100,7 @@ describe('AndroidToolModule 工具定义', () => {
         'android_install_apk',
         { path: '/workspace/b/canary.apk' },
         {
+          ownerDeskFiles,
           trustedWorkspace: {
             kind: 'local',
             rootPath: '/workspace/a',
@@ -103,6 +109,10 @@ describe('AndroidToolModule 工具定义', () => {
         },
       ),
     ).rejects.toThrow('OUTSIDE_WORKSPACE')
+    expect(fileService.withAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerDeskFiles }),
+      expect.any(Function),
+    )
     expect(assertReadableFile).toHaveBeenCalledWith('/workspace/b/canary.apk')
   })
 

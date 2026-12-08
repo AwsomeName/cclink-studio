@@ -87,14 +87,23 @@ describe('CadToolModule', () => {
   })
 
   it('authorizes the source path before model inspection', async () => {
+    const ownerDeskFiles = {
+      workspace: '/project',
+      readRoots: [],
+      deniedRoots: ['/project/private'],
+    }
     const inspectModel = vi.fn().mockResolvedValue({ cacheHit: true })
     const { module, file } = createModule({ conversion: { inspectModel } })
 
     await expect(
-      module.execute('cad_inspect_model', { inputPath: '/project/model.step' }, localContext),
+      module.execute(
+        'cad_inspect_model',
+        { inputPath: '/project/model.step' },
+        { ...localContext, ownerDeskFiles },
+      ),
     ).resolves.toEqual({ cacheHit: true })
     expect(file.withAccess).toHaveBeenCalledWith(
-      { trustedWorkspace: localContext.trustedWorkspace },
+      { trustedWorkspace: localContext.trustedWorkspace, ownerDeskFiles },
       expect.any(Function),
     )
     expect(file.assertReadableFile).toHaveBeenCalledWith('/project/model.step')

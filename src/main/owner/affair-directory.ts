@@ -283,7 +283,7 @@ export class AffairDirectoryService {
       },
     }
   }
-  private async flush(path: string, j: Journal) {
+  private async flush(path: string, j: Journal, receipt = false) {
     const marker = join(path, '.owner.json')
     const { files, reportFile } = directoryFiles(j.record, j.history, path, j.revision, j.version)
     const publishing = reportFile && !j.hashes[reportFile]
@@ -297,6 +297,7 @@ export class AffairDirectoryService {
     const preserved = new Set(Object.values(files))
     // A copy this version would write, but in the wording from before Owner was called Bot (ADR
     // 0042), was written by an older Studio that stopped halfway: it is Studio's own, not an edit.
+    const written: { target: string; original?: string; content: string }[] = []
     const beforeRename = new Set(Object.values(files).map((c) => c.replaceAll('Bot', 'Owner')))
     try {
       for (const [name, content] of Object.entries(files)) {
@@ -319,12 +320,18 @@ export class AffairDirectoryService {
         )
           throw Error('文件已有其他修改，请先保留或移走该文件再重试：' + name)
         await atomic(target, content, original === undefined)
+        if (receipt) written.push({ target, original, content })
         if ((await regular(target)) !== content) throw Error('文件写入后核验失败：' + name)
       }
       const saved = { ...j, pending: false, hashes }
       await atomic(marker, JSON.stringify(saved))
       return this.view(path, saved)
     } catch (e) {
+      for (const { target, original, content } of written.reverse()) {
+        if ((await regular(target)) !== content) continue
+        if (original === undefined) await unlink(target)
+        else await atomic(target, original)
+      }
       return this.view(path, j, pendingError(e))
     }
   }
@@ -702,12 +709,11 @@ export class AffairDirectoryService {
       )
         throw Error('交办已变化，未记录自动放行')
       journal.history.push({ at: Date.now(), text, ownerApproval: true })
-      journal.pending = true
       journal.version = 2
       const body = JSON.stringify(journal)
       if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务审计记录已达到保存上限')
-      await atomic(join(path, '.owner.json'), body)
-      const saved = await this.flush(path, journal)
+      // Keep the last committed journal until all receipt projections are durable.
+      const saved = await this.flush(path, journal, true)
       if (saved.directory?.error) throw Error(saved.directory.error)
       return saved
     })

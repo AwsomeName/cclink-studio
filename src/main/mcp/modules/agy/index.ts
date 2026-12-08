@@ -63,7 +63,7 @@ export class AgyToolModule implements ToolModule {
   constructor(private readonly service: AgyDelegationService) {}
 
   isVisible(context?: ToolExecutionContext): boolean {
-    if (!context) return false
+    if (!context || context.ownerSession || context.ownerDeskFiles) return false
     if (context.agentBackend !== 'codex' && context.agentBackend !== 'claude-code') return false
     if (
       context.scheduledTaskPolicy ||
