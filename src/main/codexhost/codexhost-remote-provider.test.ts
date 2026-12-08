@@ -140,6 +140,57 @@ describe('CodexHostRemoteProvider', () => {
     )
   })
 
+  it('learns the real root of a workspace that was empty when opened (macOS /tmp alias)', async () => {
+    let created = false
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': () => ({
+            ok: true,
+            value: { entries: created ? [{ name: 'new.txt', type: 'file' }] : [] },
+          }),
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: '/private/w/proj/new.txt', bytes: 2 },
+          }),
+          'workspaceFiles/read': () => ({
+            ok: true,
+            value: { absolutePath: '/private/w/proj/new.txt', text: 'hi' },
+          }),
+        },
+      },
+    })
+    const files = provider(client)
+    expect((await files.listFileTree({ ref })).success).toBe(true)
+    created = true
+    const result = await files.readFile({ ref, path: '/w/proj/new.txt' })
+    expect(result).toMatchObject({ success: true, file: { content: 'hi' } })
+  })
+
+  it('still refuses a symlink out of a workspace that was empty when opened', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': () => ({
+            ok: true,
+            value: { entries: [{ name: 'link', type: 'other' }] },
+          }),
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: '/w/outside/secret.txt', bytes: 6 },
+          }),
+          'workspaceFiles/read': () => ({
+            ok: true,
+            value: { absolutePath: '/w/outside/secret.txt', text: 'SECRET' },
+          }),
+        },
+      },
+    })
+    const result = await provider(client).readFile({ ref, path: '/w/proj/link' })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain('工作空间以内')
+  })
+
   it('refuses paths outside the workspace without asking the Host', async () => {
     const client = fakeClient({ files: {} })
     const result = await provider(client).readFile({ ref, path: '/w/proj/../outside/secret.txt' })

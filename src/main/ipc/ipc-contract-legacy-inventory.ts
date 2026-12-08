@@ -392,7 +392,10 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/ipc/codexhost-workspace.ts',
     definitionName: 'codexHostWorkspaceIpc',
     definitions: codexHostWorkspaceIpc,
-    handlerFiles: ['src/main/codexhost/codexhost-workspace-ipc.ts'],
+    handlerFiles: [
+      'src/main/codexhost/codexhost-workspace-ipc.ts',
+      'src/main/codexhost/codexhost-session-ipc.ts',
+    ],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

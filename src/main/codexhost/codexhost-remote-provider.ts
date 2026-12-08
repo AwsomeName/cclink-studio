@@ -73,6 +73,11 @@ interface WorkspaceScope {
   source: ScopeSource
   root: string
   realRoot: string
+  /**
+   * `realRoot` came from a resolved file. An empty root cannot show its real path (macOS `/tmp`
+   * is `/private/tmp`), so it is assumed to be `root` until a file appears (§5).
+   */
+  realRootVerified: boolean
 }
 
 class ProviderFailure extends Error {
@@ -256,7 +261,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       )
       if (!stat.ok) throw fileFailure(stat)
       const current = await this.scoped(request.ref)
-      this.requireInside(current.scope, stat.value['absolutePath'])
+      current.scope = await this.insideScope(request.ref, current.scope, stat.value['absolutePath'])
       const bytes = typeof stat.value['bytes'] === 'number' ? stat.value['bytes'] : 0
       if (bytes > CODEXHOST_MAX_TEXT_BYTES) {
         throw failure(
@@ -342,6 +347,38 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     const result = relativeInsideRoot(ref.path, path)
     if (!result.ok) throw failure('workspace', REMOTE_ERROR_CODE.FILE_FAILED, result.reason)
     return result.relative
+  }
+
+  /**
+   * Fences a resolved path. A scope whose real root was only assumed is re-resolved once, now
+   * that the workspace has files, before a path is refused.
+   */
+  private async insideScope(
+    ref: RemoteWorkspaceRef,
+    scope: WorkspaceScope,
+    resolved: unknown,
+  ): Promise<WorkspaceScope> {
+    if (
+      scope.realRootVerified ||
+      (typeof resolved === 'string' && isInsideRealRoot(scope.realRoot, resolved))
+    ) {
+      this.requireInside(scope, resolved)
+      return scope
+    }
+    // Same Thread, same root: only its real path is learned again from a regular root file.
+    const { client } = await this.scoped(ref)
+    const fresh = await this.tryScope(client, scope.root, scope.threadId, scope.source, true)
+    if (!fresh?.realRootVerified) {
+      this.requireInside(scope, resolved)
+      return scope
+    }
+    const key = scopeKey(ref)
+    const cached = this.scopes.get(key)
+    if (cached && (await cached.catch(() => null)) === scope) {
+      this.scopes.set(key, Promise.resolve(fresh))
+    }
+    this.requireInside(fresh, resolved)
+    return fresh
   }
 
   private requireInside(scope: WorkspaceScope, resolved: unknown): void {
@@ -458,7 +495,9 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     ) as { name: string } | undefined
     if (!file) {
       // An empty root proves nothing about where it is; only trust a Thread made for this path.
-      return trustRoot || source === 'studio' ? { threadId, source, root, realRoot: root } : null
+      return trustRoot || source === 'studio'
+        ? { threadId, source, root, realRoot: root, realRootVerified: false }
+        : null
     }
     const stat = await client.workspaceFiles('workspaceFiles/stat', threadId, { path: file.name })
     const resolved = stat.ok ? stat.value['absolutePath'] : undefined
@@ -469,7 +508,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     if (realRoot !== root && !trustRoot && !realRoot.endsWith(root)) {
       return null
     }
-    return { threadId, source, root, realRoot }
+    return { threadId, source, root, realRoot, realRootVerified: true }
   }
 }
 

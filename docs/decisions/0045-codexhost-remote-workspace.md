@@ -53,7 +53,8 @@ CodexHost 和 CCLink 的差别在协议上，不能用 CCLink 的路径去套：
 
 | 状态                                      | 唯一所有者                                                 |
 | ----------------------------------------- | ---------------------------------------------------------- |
-| 机器、地址、令牌、对话开关                | 现有 CodexHost 连接存储（主进程，`userData` 下的受限文件） |
+| 机器、地址、令牌                          | 现有 CodexHost 连接存储（主进程，`userData` 下的受限文件） |
+| 对话开关、Studio 建的会话索引             | `codexhost/sessions.json`（主进程，0600；见实现记录）      |
 | WorkspaceRef、项目条、Tab、WorkspaceState | Studio 基础层（不变）                                      |
 | 文件作用域、路径限制、文件读取            | `CodexHostRemoteProvider`（主进程）                        |
 | Studio 建的会话索引、事件游标、会话投影   | 新的主进程服务 `CodexHostSessionService`                   |
@@ -141,6 +142,22 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
 - 新增的 transport 只扩充联合类型，已有的 CCLink 工作空间不需要迁移。
 - 回退到旧版 Studio 时，`open-projects-store` 只保留 `transport === 'cclink'` 的远程引用，CodexHost 工作空间会被静默丢弃，不会读坏状态。会话索引在独立文件里，旧版不会读取。
 - 回收条件：CodexHost 停止维护客户端通道，或用户决定不再支持。回收时删除 Provider、会话服务和这个 transport；已打开的工作空间按上一条规则自然消失。
+
+## 实现记录（2026-12-07）
+
+- 对话开关没有放进 `connections.json`：旧版 Studio 用严格 schema 读这个文件，多一个字段就会把整份连接隔离掉，回退不安全。改为和会话索引一起放在 `codexhost/sessions.json`，由 `CodexHostSessionStore` 独占读写。
+- 右侧会话面板是独立的轻量组件（`CodexHostAgentPanel`），只复用 `ConversationMarkdown`，没有复用 `AgentPanelView`。原因是后者绑定本地 Agent 的状态，接进来会制造第二个状态所有者。
+- 「已中断」的细分原因（手动停止、拒绝审批、CodexHost 重启）只记在主进程内存里。Studio 重启后，这些轮次只显示「已中断」。
+- 真机验收脚本：`scripts/codexhost-remote-workspace-smoke.mjs`（只读文件）和 `scripts/codexhost-remote-conversation-smoke.mjs`（对话）。
+- 自查后已修：显式「结果未知」优先于中断或失败；新旧快照乱序时丢弃过期结果；连接状态只认事件推送；只有 Codex 的 `cancel` 才标「拒绝并停止本轮」；打开时为空目录的工作空间，出现文件后重新确认真实根路径；只有 Host 明确报会话不存在（如 `no rollout found`）才判为已删除；停止或拒绝失败时撤回已记下的中断原因。
+- 已知问题（未修）：
+  - AI 输出时每次读取完整快照，没有使用 `knownTurns` 增量；运行中的一轮超过 4 MB 会读取失败；
+  - 事件流 90 秒无数据会重连，CodexHost 的心跳间隔还没有实测；
+  - AI 发起提问（非审批）时，Studio 不提示，只能停止或到 CodexHost Web 回答；
+  - 界面上不能关闭对话开关；删除电脑后不清理它的会话索引；
+  - 会话建好但第一句发送失败时，重发会再建一个会话；
+  - 在两个 CodexHost 工作空间之间切换时，面板里的草稿、错误提示和确认弹窗会带过去；
+  - 根目录只有子文件夹、没有文件时，别名路径下仍无法确认真实根路径。
 
 ## 验证
 

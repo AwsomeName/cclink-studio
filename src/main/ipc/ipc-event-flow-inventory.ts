@@ -2,6 +2,7 @@ import { companyWorkspaceIpcEvents } from '../../shared/company-workspace/compan
 import { mediaProjectsIpcEvents } from '../../shared/media-production/media-project-contract'
 import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-task-contract'
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
+import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerRuntimeIpcEvents } from '../../shared/ipc/owner-runtime'
@@ -423,6 +424,19 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/features/runtime-quota/runtime-quota-store.ts'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['sessionChanged'],
+    definitions: codexHostWorkspaceIpcEvents,
+    owner: 'CodexHost Workspace',
+    definitionFile: 'src/shared/ipc/codexhost-workspace.ts',
+    definitionName: 'codexHostWorkspaceIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/codexhost/codexhost-session-ipc.ts'],
+    bridgeFiles: ['src/preload/index.ts'],
+    consumerFiles: ['src/renderer/src/features/codexhost-workspace/codexhost-session-store.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onSessionChanged'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

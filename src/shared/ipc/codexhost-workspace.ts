@@ -4,15 +4,49 @@ import type {
   CodexHostProjectList,
   CodexHostWorkspaceResult,
 } from '../codexhost-workspace'
+import type {
+  CodexHostSessionChangedEvent,
+  CodexHostSessionHarness,
+  CodexHostSessionSummary,
+  CodexHostSessionView,
+  CodexHostWorkspaceSessions,
+} from '../codexhost-session'
+import type { RemoteWorkspaceRef } from '../workspace-ref'
 
 export interface CodexHostWorkspaceApiContract {
   listMachines(): Promise<CodexHostWorkspaceResult<CodexHostMachine[]>>
   listProjects(input: {
     machineId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
+  listSessions(input: {
+    ref: RemoteWorkspaceRef
+  }): Promise<CodexHostWorkspaceResult<CodexHostWorkspaceSessions>>
+  /** Machines with an open CodexHost workspace; their change streams stay connected. */
+  watch(input: { machineIds: string[] }): Promise<CodexHostWorkspaceResult<null>>
+  setChatEnabled(input: {
+    machineId: string
+    enabled: boolean
+  }): Promise<CodexHostWorkspaceResult<null>>
+  createSession(input: {
+    ref: RemoteWorkspaceRef
+    harness: CodexHostSessionHarness
+    text: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
+  sendMessage(input: { sessionId: string; text: string }): Promise<CodexHostWorkspaceResult<null>>
+  readSession(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<CodexHostSessionView>>
+  interrupt(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
+  respond(input: {
+    sessionId: string
+    requestId: string
+    actionId: string
+  }): Promise<CodexHostWorkspaceResult<null>>
+  onSessionChanged(callback: (event: CodexHostSessionChangedEvent) => void): () => void
 }
 
-/** Picker for CodexHost remote workspaces. File access goes through the generic `remote:*` calls. */
+/**
+ * CodexHost remote workspaces (ADR 0045): picker, and conversations Studio created in them.
+ * File access goes through the generic `remote:*` calls.
+ */
 export const codexHostWorkspaceIpc = {
   listMachines: defineIpcCall<[], CodexHostWorkspaceResult<CodexHostMachine[]>>(
     'codexhost-workspace:list-machines',
@@ -21,4 +55,38 @@ export const codexHostWorkspaceIpc = {
     [{ machineId: string }],
     CodexHostWorkspaceResult<CodexHostProjectList>
   >('codexhost-workspace:list-projects'),
+  listSessions: defineIpcCall<
+    [{ ref: RemoteWorkspaceRef }],
+    CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
+  >('codexhost-workspace:list-sessions'),
+  watch: defineIpcCall<[{ machineIds: string[] }], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:watch',
+  ),
+  setChatEnabled: defineIpcCall<
+    [{ machineId: string; enabled: boolean }],
+    CodexHostWorkspaceResult<null>
+  >('codexhost-workspace:set-chat-enabled'),
+  createSession: defineIpcCall<
+    [{ ref: RemoteWorkspaceRef; harness: CodexHostSessionHarness; text: string }],
+    CodexHostWorkspaceResult<CodexHostSessionSummary>
+  >('codexhost-workspace:create-session'),
+  sendMessage: defineIpcCall<[{ sessionId: string; text: string }], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:send-message',
+  ),
+  readSession: defineIpcCall<
+    [{ sessionId: string }],
+    CodexHostWorkspaceResult<CodexHostSessionView>
+  >('codexhost-workspace:read-session'),
+  interrupt: defineIpcCall<[{ sessionId: string }], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:interrupt',
+  ),
+  respond: defineIpcCall<
+    [{ sessionId: string; requestId: string; actionId: string }],
+    CodexHostWorkspaceResult<null>
+  >('codexhost-workspace:respond'),
 }
+
+/** Main → renderer: a session or machine connection changed; payload never carries content. */
+export const codexHostWorkspaceIpcEvents = {
+  sessionChanged: 'codexhost-workspace:session-changed',
+} as const

@@ -129,6 +129,12 @@ import { CodexHostConnectionStore } from '../codexhost/codexhost-connection-stor
 import { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
 import { registerCodexHostWorkspaceIpc } from '../codexhost/codexhost-workspace-ipc'
+import { CodexHostSessionService } from '../codexhost/codexhost-session-service'
+import { CodexHostSessionStore } from '../codexhost/codexhost-session-store'
+import {
+  registerCodexHostSessionIpc,
+  sendCodexHostSessionChanged,
+} from '../codexhost/codexhost-session-ipc'
 import { registerRemoteProviderIpc } from '../remote/remote-provider-ipc'
 import { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
@@ -406,8 +412,15 @@ export async function bootstrapMainProcessServices(
     const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'))
     const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
+    const codexHostSessions = new CodexHostSessionService({
+      connections: codexHostConnections,
+      store: new CodexHostSessionStore(app.getPath('userData')),
+      emit: (event) => sendCodexHostSessionChanged(() => runtime.mainWindow, event),
+    })
+    runtime.codexHostSessionService = codexHostSessions
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
       connections: codexHostConnections,
+      studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
     })
     runtime.computeSlotService = new ComputeSlotService(
       [
@@ -430,6 +443,7 @@ export async function bootstrapMainProcessServices(
   }
   // Registered even when a provider failed: its own workspaces then report unavailable (ADR 0045).
   registerCodexHostWorkspaceIpc(() => runtime.codexHostRemoteProvider, runtime.trustedRendererGuard)
+  registerCodexHostSessionIpc(() => runtime.codexHostSessionService, runtime.trustedRendererGuard)
   registerRemoteProviderIpc(
     (transport) =>
       transport === 'codexhost' ? runtime.codexHostRemoteProvider : runtime.cclinkRemoteService,
@@ -1232,6 +1246,8 @@ export async function shutdownMainProcessServices(
   runtime.cclinkIpcUnsubscribe?.()
   runtime.cclinkIpcUnsubscribe = null
   await runShutdownStep('CclinkRemoteService', () => runtime.cclinkRemoteService?.destroy())
+  // Closes the CodexHost change streams only; remote turns keep running (ADR 0045 §7).
+  await runShutdownStep('CodexHostSessionService', () => runtime.codexHostSessionService?.dispose())
   await runShutdownStep('PermissionManager', () => runtime.permissionManager?.destroy())
   await runShutdownStep('TerminalConfirmationService', () =>
     runtime.terminalConfirmationService?.destroy(),

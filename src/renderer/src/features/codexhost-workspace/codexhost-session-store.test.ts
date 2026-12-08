@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { CodexHostSessionView } from '@shared/codexhost-session'
+import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useCodexHostSessionStore } from './codexhost-session-store'
+
+const ref: RemoteWorkspaceRef = {
+  kind: 'remote',
+  transport: 'codexhost',
+  endpointId: 'machine-1',
+  workspaceId: '/w/proj',
+  path: '/w/proj',
+}
+
+function view(interactions: number): CodexHostSessionView {
+  return {
+    session: {
+      id: 'th1',
+      machineId: 'machine-1',
+      workspacePath: '/w/proj',
+      title: 't',
+      harness: 'codex',
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    link: 'online',
+    turns: [],
+    interactions: Array.from({ length: interactions }, (_, index) => ({
+      requestId: `r${index}`,
+      title: 'Allow?',
+      description: '',
+      native: true,
+      actions: [],
+    })),
+  }
+}
+
+afterEach(() => {
+  useCodexHostSessionStore.setState(useCodexHostSessionStore.getInitialState(), true)
+  vi.unstubAllGlobals()
+})
+
+describe('CodexHost session store', () => {
+  it('drops a snapshot reply that is older than the one on screen', async () => {
+    const replies: Array<(value: unknown) => void> = []
+    const readSession = vi.fn(
+      () => new Promise((resolve) => replies.push(resolve)) as Promise<unknown>,
+    )
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    const store = useCodexHostSessionStore.getState()
+    const before = store.loadSession('th1') // still shows the approval
+    const after = store.loadSession('th1') // read after answering it
+    replies[1]!({ success: true, value: view(0) })
+    await after
+    replies[0]!({ success: true, value: view(1) })
+    await before
+    expect(useCodexHostSessionStore.getState().views['th1']!.interactions).toHaveLength(0)
+  })
+
+  it('keeps the link state from notifications over an older session list', async () => {
+    const listSessions = vi.fn(async () => ({
+      success: true,
+      value: { machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [] },
+    }))
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { listSessions } } })
+    useCodexHostSessionStore.setState({ links: { 'machine-1': 'offline' } })
+    await useCodexHostSessionStore.getState().loadWorkspace(ref)
+    expect(useCodexHostSessionStore.getState().links['machine-1']).toBe('offline')
+  })
+})
