@@ -79,6 +79,7 @@ describe('text-only ACP runtime (agy)', () => {
 
   it('cancels a running turn without completing it', async () => {
     const { backend, events } = await fakeBackend()
+    await backend.start()
     const pending = backend.sendMessage('WAIT', textOnly)
     await vi.waitFor(() => expect(backend.getStatus().connected).toBe(true))
     await backend.abort()
