@@ -1,3 +1,4 @@
+import { FileTreeHeading } from '../../components/sidebar/file-tree-heading'
 import { useEffect, useState } from 'react'
 import type { CclinkTreeNode } from '@shared/cclink'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -259,6 +260,7 @@ export function RemoteFileTree({
   return (
     <div className="remote-file-tree">
       <div className="remote-tree-toolbar">
+        <FileTreeHeading />
         <span>
           {workspaceRef.endpointName || 'CCLink'} · {workspaceRef.path}
         </span>

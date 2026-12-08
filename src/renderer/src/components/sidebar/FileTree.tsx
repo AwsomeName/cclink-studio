@@ -1,3 +1,4 @@
+import { FileTreeHeading } from './file-tree-heading'
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
 import { isMacPlatform } from '@shared/keybindings'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
@@ -406,6 +407,11 @@ export function FileTree(): React.ReactElement {
       className="file-tree-shell"
       onBlur={(event) => {
         if (
+          event.relatedTarget instanceof Element &&
+          event.relatedTarget.closest('#project-sessions')
+        )
+          return
+        if (
           shouldClearFileTreeSelectionOnBlur(
             event.relatedTarget,
             (target) => target instanceof Node && event.currentTarget.contains(target),
@@ -416,7 +422,7 @@ export function FileTree(): React.ReactElement {
       }}
     >
       <div className="file-tree-toolbar">
-        <strong className="file-tree-title">文件</strong>
+        <FileTreeHeading />
         <button
           className="file-tree-toolbar-btn"
           onClick={() => void refreshWorkspace()}

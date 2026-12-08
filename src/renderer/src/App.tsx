@@ -58,6 +58,7 @@ import {
   useActiveChannelId,
 } from './components/agent-panel/agent-panel-channels'
 import { BotListPanel, BotTopbarButton } from './features/owner/owner-contacts'
+import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
@@ -526,6 +527,14 @@ function MainLayout(): React.ReactElement {
               </div>
             ) : (
               <Sidebar />
+            )}
+            {!botListShown && activeWorkspaceRef.kind !== 'remote' && (
+              <ProjectSessionsDock
+                key={workspaceRefKey(activeWorkspaceRef) ?? 'global'}
+                workspace={activeWorkspaceRef}
+                defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
+                revealChatLayout={revealChatLayout}
+              />
             )}
             {activeWorkspaceRef.kind === 'local' && !botListShown && (
               <footer className="project-sidebar-footer">

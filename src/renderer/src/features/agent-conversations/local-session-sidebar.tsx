@@ -4,6 +4,10 @@ import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace
 import type { AgentConversationState } from '../../stores/agent-store'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, useTabStore, useWorkspaceStore } from '../../stores'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import { conversationBusyStatus } from './conversation-state'
 import { ConversationTitleEditor } from './conversation-title-editor'
 import { IconSearch } from '../../components/common/Icons'
@@ -118,13 +122,51 @@ export function conversationsByActivity(
   return byStatus
 }
 
+export async function openProjectConversation(
+  conversation: AgentConversationState,
+  revealConversation: () => void,
+): Promise<void> {
+  const target = captureActiveWorkspaceTarget()
+  if (workspaceRefKey(target.ref) !== conversationWorkspaceKey(conversation)) return
+  const trace = (event: 'row-click' | 'selection-result' | 'restore-failed'): void => {
+    const state = useAgentStore.getState()
+    recordConversationNavigation(
+      event,
+      useWorkspaceStore.getState().activeWorkspaceRef,
+      conversation.id,
+      state.conversations[conversation.id],
+      state.activeConversationId,
+    )
+  }
+  trace('row-click')
+  if (conversation.archivedAt) {
+    try {
+      await useAgentStore.getState().restoreArchivedConversation(conversation.id)
+    } catch (error) {
+      trace('restore-failed')
+      useToastStore
+        .getState()
+        .show('恢复会话失败：' + (error instanceof Error ? error.message : String(error)), 'error')
+      return
+    }
+  } else {
+    useAgentStore.getState().switchConversation(conversation.id)
+  }
+  trace('selection-result')
+  if (
+    !isWorkspaceTargetCurrent(target) ||
+    useAgentStore.getState().activeConversationId !== conversation.id
+  )
+    return
+  revealConversation()
+}
+
 export function LocalSessionsList({
   workspaceRef,
   sessionGroups,
   activityFilter = null,
   archivedOnly = false,
   activeConversationId,
-  switchConversation,
   archiveConversation,
   restoreArchivedConversation,
   deleteConversation,
@@ -138,7 +180,6 @@ export function LocalSessionsList({
   archivedOnly?: boolean
   activityFilter?: ReturnType<typeof conversationActivityBadge>
   activeConversationId: string
-  switchConversation: (id: string) => void
   archiveConversation: ReturnType<typeof useAgentStore.getState>['archiveConversation']
   restoreArchivedConversation: ReturnType<
     typeof useAgentStore.getState
@@ -155,43 +196,6 @@ export function LocalSessionsList({
     ? sessionGroups
     : filterConversationGroups(sessionGroups, query)
   const visibleCount = filteredSessionGroups.current.length + filteredSessionGroups.closed.length
-
-  const openConversation = async (conversation: AgentConversationState): Promise<void> => {
-    const trace = (event: 'row-click' | 'selection-result' | 'restore-failed'): void => {
-      const state = useAgentStore.getState()
-      recordConversationNavigation(
-        event,
-        useWorkspaceStore.getState().activeWorkspaceRef,
-        conversation.id,
-        state.conversations[conversation.id],
-        state.activeConversationId,
-      )
-    }
-    trace('row-click')
-    if (conversation.archivedAt) {
-      try {
-        await restoreArchivedConversation(conversation.id)
-      } catch (error) {
-        trace('restore-failed')
-        useToastStore
-          .getState()
-          .show(
-            '恢复会话失败：' + (error instanceof Error ? error.message : String(error)),
-            'error',
-          )
-        return
-      }
-    } else {
-      switchConversation(conversation.id)
-    }
-    trace('selection-result')
-    if (
-      conversation.archivedAt &&
-      useAgentStore.getState().activeConversationId !== conversation.id
-    )
-      return
-    revealConversation()
-  }
 
   return (
     <div className="sidebar-section">
@@ -211,7 +215,7 @@ export function LocalSessionsList({
             title={workspaceRef.kind === 'global' ? '未归档' : '当前项目'}
             conversations={filteredSessionGroups.current}
             activeConversationId={activeConversationId}
-            onOpen={openConversation}
+            onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
             onRename={renameConversation}
             onDelete={async (id) => {
               await deleteConversation(id)
@@ -228,7 +232,7 @@ export function LocalSessionsList({
               title="已归档"
               conversations={archivedOnly || showClosed ? filteredSessionGroups.closed : []}
               activeConversationId={activeConversationId}
-              onOpen={openConversation}
+              onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
               onRename={renameConversation}
               onRestore={restoreArchivedConversation}
               onDelete={deleteConversation}
@@ -312,6 +316,39 @@ function ConversationGroup({
   )
 }
 
+export function conversationRowActions(conversation: AgentConversationState) {
+  const target = {
+    kind: 'thread' as const,
+    workspaceKey: conversationWorkspaceKey(conversation),
+    conversationId: conversation.id,
+    activeRunId: conversation.activeRunId,
+  }
+  const menu = useContextMenuStore.getState().show
+  const showMore = (button: HTMLButtonElement) =>
+    menu(buildKeyboardContextMenuInput(target, button))
+  return {
+    showMore,
+    rowProps: {
+      onDragStart: conversation.archivedAt
+        ? undefined
+        : (event: React.DragEvent<HTMLButtonElement>) =>
+            writeConversationDragData(event.dataTransfer, conversation.id),
+      onContextMenu(event: React.MouseEvent<HTMLButtonElement>) {
+        event.preventDefault()
+        event.stopPropagation()
+        menu({ target, x: event.clientX, y: event.clientY, focusReturn: event.currentTarget })
+      },
+      onKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+        if (!isContextMenuKeyboardEvent(event.nativeEvent) || event.target !== event.currentTarget)
+          return
+        event.preventDefault()
+        event.stopPropagation()
+        showMore(event.currentTarget)
+      },
+    },
+  }
+}
+
 function ConversationRow({
   conversation,
   active,
@@ -334,14 +371,7 @@ function ConversationRow({
   const status = getConversationStatus(conversation, active)
   const activity = getConversationActivity(conversation)
   const preview = getConversationPreview(conversation)
-  const threadTarget = {
-    kind: 'thread' as const,
-    workspaceKey: conversation.runtime.workspaceRef
-      ? workspaceRefKey(conversation.runtime.workspaceRef)
-      : null,
-    conversationId: conversation.id,
-    activeRunId: conversation.activeRunId,
-  }
+  const { rowProps } = conversationRowActions(conversation)
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [pending, setPending] = useState(false)
@@ -400,13 +430,7 @@ function ConversationRow({
       <SessionSidebarRow
         title={conversation.title}
         conversationId={conversation.id}
-        onDragStart={
-          conversation.archivedAt
-            ? undefined
-            : (event) => {
-                writeConversationDragData(event.dataTransfer, conversation.id)
-              }
-        }
+        {...rowProps}
         rowTitle={conversation.title}
         statusKind={status.kind}
         active={active}
@@ -426,27 +450,6 @@ function ConversationRow({
             : ''
         }`}
         onOpen={onOpen}
-        onContextMenu={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          useContextMenuStore.getState().show({
-            target: threadTarget,
-            x: event.clientX,
-            y: event.clientY,
-            focusReturn: event.currentTarget,
-          })
-        }}
-        onKeyDown={(event) => {
-          if (
-            !isContextMenuKeyboardEvent(event.nativeEvent) ||
-            event.target !== event.currentTarget
-          )
-            return
-          event.preventDefault()
-          useContextMenuStore
-            .getState()
-            .show(buildKeyboardContextMenuInput(threadTarget, event.currentTarget))
-        }}
       />
       <div className="conversation-row-tools">
         {[
@@ -511,34 +514,34 @@ function closeConversationTabs(
     .forEach((tab) => closeTab(tab.id))
 }
 
+export function matchesConversationSearch(
+  conversation: AgentConversationState,
+  query: string,
+): boolean {
+  const normalized = query.trim().toLowerCase()
+  if (!normalized) return true
+  const workspaceLabel = conversation.runtime.workspaceRef
+    ? workspaceRefLabel(conversation.runtime.workspaceRef)
+    : '未绑定'
+  return [
+    conversation.title,
+    conversation.annotation,
+    getConversationPreview(conversation),
+    workspaceLabel,
+    conversation.backendState,
+  ]
+    .join(' ')
+    .toLowerCase()
+    .includes(normalized)
+}
+
 function filterConversationGroups(
   groups: WorkspaceConversationGroups,
   query: string,
 ): WorkspaceConversationGroups {
-  const normalized = query.trim().toLowerCase()
-
-  const matches = (conversation: AgentConversationState): boolean => {
-    if (!normalized) return true
-    const workspaceLabel = conversation.runtime.workspaceRef
-      ? workspaceRefLabel(conversation.runtime.workspaceRef)
-      : '未绑定'
-    const haystack = [
-      conversation.title,
-      conversation.annotation,
-      getConversationPreview(conversation),
-      workspaceLabel,
-      conversation.backendState,
-    ]
-      .join(' ')
-      .toLowerCase()
-
-    return haystack.includes(normalized)
-  }
-
-  return {
-    current: groups.current.filter(matches),
-    closed: groups.closed.filter(matches),
-  }
+  const matches = (conversation: AgentConversationState) =>
+    matchesConversationSearch(conversation, query)
+  return { current: groups.current.filter(matches), closed: groups.closed.filter(matches) }
 }
 
 function getConversationPreview(conversation: AgentConversationState): string {

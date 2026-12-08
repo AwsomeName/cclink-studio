@@ -41,10 +41,12 @@ export function AgentWorkspace({
   const pending = useAgentStore((state) => state.pendingConfirmations)
   const groups = projectConversationGroups(order, conversations, workspace)
   const byStatus = conversationsByActivity(groups.current, activeId, pending)
+  const channelId = useActiveChannelId()
   const active = conversations[activeId]
   useEffect(() => {
     if (
       !listVisible &&
+      !channelId &&
       workspace.kind !== 'remote' &&
       active?.runStatus === 'completed' &&
       active.lastRunEventAt &&
@@ -52,12 +54,11 @@ export function AgentWorkspace({
     ) {
       useAgentStore.getState().markCompletionViewed(active.id)
     }
-  }, [listVisible, workspace, active])
+  }, [listVisible, channelId, workspace, active])
   useLayoutEffect(() => {
     if (listVisible && scrollRef.current)
       scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(workspaceKey) ?? 0)
   }, [workspaceKey, listVisible, filter])
-  const channelId = useActiveChannelId()
   const channel = agentPanelChannels().find((item) => item.id === channelId)
   const otherSessionCounts =
     variant === 'side' && !listVisible && !channel && workspace.kind !== 'remote'
@@ -179,7 +180,6 @@ function AgentSessionList({
       activityFilter={activityFilter}
       archivedOnly={archivedOnly}
       activeConversationId={activeId}
-      switchConversation={agent.switchConversation}
       archiveConversation={agent.archiveConversation}
       restoreArchivedConversation={agent.restoreArchivedConversation}
       deleteConversation={agent.deleteConversation}

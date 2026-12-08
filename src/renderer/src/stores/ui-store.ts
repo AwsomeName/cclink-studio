@@ -55,6 +55,9 @@ export interface WorkspaceLayoutSnapshot {
   agentPanelVisible: boolean
   /** 侧栏宽度 (px) */
   sidebarWidth: number
+  /** null follows the panel default (collapsed on the diary overview). */
+  leftSessionsExpanded: boolean | null
+  leftSessionsHeight: number
   /** Agent 面板宽度 (px) */
   agentPanelWidth: number
   agentContentMode: AgentContentMode
@@ -97,6 +100,8 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelMode: (mode: AgentPanelMode, source?: AgentPanelModeSource) => void
   applySystemWorkContext: (context: WorkContext) => void
   resetAgentLayout: () => void
+  setLeftSessionsExpanded: (expanded: boolean) => void
+  setLeftSessionsHeight: (height: number) => void
   setSidebarWidth: (width: number) => void
   setAgentPanelWidth: (width: number) => void
   setAgentListWidth: (width: number) => void
@@ -137,6 +142,8 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarVisible: true,
   agentPanelVisible: true,
   sidebarWidth: 250,
+  leftSessionsExpanded: null,
+  leftSessionsHeight: 220,
   agentPanelWidth: 350,
   agentContentMode: 'chat',
   agentListWidth: DEFAULT_AGENT_LIST_WIDTH,
@@ -229,6 +236,14 @@ function normalizeWidth(value: unknown, min: number, max: number, fallback: numb
     : fallback
 }
 
+export const MIN_LEFT_SESSIONS_HEIGHT = 120
+
+function normalizeSessionsHeight(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(MIN_LEFT_SESSIONS_HEIGHT, Math.round(value))
+    : UI_DEFAULTS.leftSessionsHeight
+}
+
 /** 缺失快照和非法字段都从默认值恢复，绝不继承上一工作空间的布局。 */
 export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...UI_DEFAULTS }
@@ -248,6 +263,9 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
         ? parsed.sidebarVisible
         : UI_DEFAULTS.sidebarVisible,
     agentPanelVisible: agentVisibleFromMode(mode),
+    leftSessionsExpanded:
+      typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
+    leftSessionsHeight: normalizeSessionsHeight(parsed.leftSessionsHeight),
     sidebarWidth: normalizeWidth(
       parsed.sidebarWidth,
       MIN_SIDEBAR_WIDTH,
@@ -512,6 +530,8 @@ export const useUIStore = create<UIState>((set) => ({
       agentListWidth: UI_DEFAULTS.agentListWidth,
       agentDrawerOpen: false,
     }),
+  setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
+  setLeftSessionsHeight: (height) => set({ leftSessionsHeight: normalizeSessionsHeight(height) }),
   setSidebarWidth: (width) =>
     set({
       sidebarWidth: normalizeWidth(

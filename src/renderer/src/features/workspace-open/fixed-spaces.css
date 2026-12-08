@@ -447,9 +447,23 @@
 }
 
 .file-tree-title {
-  margin-right: auto;
   color: var(--text-secondary);
   font-size: 12px;
+}
+.file-tree-toolbar .file-tree-title {
+  margin-right: auto;
+}
+
+.file-tree-back {
+  flex: none;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.file-tree-back:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .diary-root-setup {

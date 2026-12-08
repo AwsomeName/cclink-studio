@@ -18,6 +18,27 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it('persists the session dock preference per workspace and resets missing legacy fields', () => {
+    const ui = useUIStore.getState()
+    ui.setLeftSessionsExpanded(false)
+    ui.setLeftSessionsHeight(307.6)
+    const saved = normalizeWorkspaceLayout(useUIStore.getState())
+    expect(saved).toMatchObject({ leftSessionsExpanded: false, leftSessionsHeight: 308 })
+    ui.hydrateFromWorkspaceState({ leftSessionsExpanded: 'true', leftSessionsHeight: Infinity })
+    expect(useUIStore.getState()).toMatchObject({
+      leftSessionsExpanded: null,
+      leftSessionsHeight: 220,
+    })
+    ui.setLeftSessionsHeight(40)
+    expect(useUIStore.getState().leftSessionsHeight).toBe(120)
+    ui.hydrateFromWorkspaceState(saved)
+    expect(useUIStore.getState()).toMatchObject(saved)
+    ui.hydrateFromWorkspaceState({})
+    expect(useUIStore.getState()).toMatchObject({
+      leftSessionsExpanded: null,
+      leftSessionsHeight: 220,
+    })
+  })
   it.each([350, 620])('opening the session list keeps the right panel width %i', (width) => {
     useUIStore.setState({ agentPanelMode: 'right', agentPanelWidth: width })
     useUIStore.getState().showAgentSessions()

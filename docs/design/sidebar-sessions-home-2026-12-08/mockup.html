@@ -1,0 +1,2761 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · 左侧栏常驻会话列表 &amp; 文件侧栏回主页设计评估（2026-12-08）</title>
+<style>
+  :root {
+    /* Studio dark VSCode tokens (aligned with src/renderer/src/assets/main.css & agent-workspace.css) */
+    --bg-canvas: #111214;
+    --bg-surface: #181a1d;
+    --bg-titlebar: #2a2a2c;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+    --bg-input: #3c3c3c;
+    --bg-chat: #191c20;
+    --bg-chat-surface: #252a2f;
+    --bg-chat-bubble: #2b3238;
+    --bg-statusbar: #007acc;
+
+    --border: #3c3c3c;
+    --border-subtle: #2e3033;
+    --border-strong: #4a4d52;
+    --chat-line: #343c43;
+
+    --text: #e2e4e8;
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e737b;
+    --text-active: #ffffff;
+
+    --accent: #3794ff;
+    --accent-bg: rgba(55, 148, 255, 0.16);
+    --accent-border: rgba(55, 148, 255, 0.48);
+
+    --amber: #e3b982;
+    --amber-strong: #d99a20;
+    --amber-bg: rgba(217, 154, 32, 0.16);
+    --amber-border: rgba(227, 185, 130, 0.45);
+    --amber-ink: #f0c988;
+
+    --green: #48c78a;
+    --green-bg: rgba(72, 199, 138, 0.14);
+    --green-border: rgba(72, 199, 138, 0.38);
+    --green-ink: #a9e5c6;
+
+    --red: #f14c4c;
+    --red-bg: rgba(241, 76, 76, 0.16);
+    --red-border: rgba(241, 76, 76, 0.46);
+    --red-ink: #ffadad;
+
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg-canvas);
+    color: var(--text);
+    font: 13px/1.55 var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding: 28px 24px 80px;
+  }
+
+  .page {
+    max-width: 1420px;
+    margin: 0 auto;
+  }
+
+  /* ── Hero & Section chrome ── */
+  .hero {
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 20px;
+    margin-bottom: 28px;
+  }
+  .kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+  }
+  .pill.rec {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #cfe6ff;
+  }
+  .pill.warn {
+    background: var(--amber-bg);
+    border-color: var(--amber-border);
+    color: var(--amber-ink);
+  }
+  .pill.good {
+    background: var(--green-bg);
+    border-color: var(--green-border);
+    color: var(--green-ink);
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 22px;
+    line-height: 1.3;
+    font-weight: 650;
+    letter-spacing: -0.2px;
+  }
+  .lead {
+    margin: 0;
+    color: var(--text-secondary);
+    max-width: 1080px;
+    font-size: 13.5px;
+  }
+  .lead strong { color: var(--text-active); font-weight: 600; }
+
+  .verdict-box {
+    margin-top: 16px;
+    padding: 14px 16px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, rgba(55, 148, 255, 0.11), rgba(37, 42, 47, 0.72));
+    border: 1px solid var(--accent-border);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+    align-items: center;
+  }
+  .verdict-box h2 {
+    margin: 0 0 4px;
+    font-size: 14px;
+    color: #dbeeff;
+  }
+  .verdict-box p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+
+  section.block {
+    margin: 0 0 44px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 620;
+    color: var(--text-active);
+  }
+  .sec-head p {
+    margin: 4px 0 0;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+  }
+
+  /* ── Controls bar for interactive prototype ── */
+  .proto-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+  }
+  .proto-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding-right: 10px;
+    margin-right: 4px;
+    border-right: 1px solid var(--border-subtle);
+  }
+  .proto-group:last-child { border-right: 0; padding-right: 0; margin-right: 0; }
+  .proto-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+  .ctrl-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: #232529;
+    color: var(--text-primary);
+    font: 12px/1 var(--font);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 100ms, border-color 100ms, color 100ms;
+  }
+  .ctrl-btn:hover { background: #2d3036; border-color: var(--border-strong); color: var(--text-active); }
+  .ctrl-btn.active {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: #d8ecff;
+    font-weight: 600;
+  }
+  .proto-hint {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .proto-hint kbd {
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: #222428;
+    font: 11px var(--mono);
+    color: var(--text-primary);
+  }
+
+  /* ── Studio Desktop App Shell Mock ── */
+  .studio-window {
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--bg-workbench);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    height: 670px;
+    user-select: none;
+  }
+  .studio-window.compact-demo {
+    height: 460px;
+  }
+
+  /* Topbar (44px) */
+  .topbar {
+    height: 44px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #1e1e1f;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .tb-left, .tb-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .tb-icon-btn {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tb-icon-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+  .tb-icon-btn.active { background: rgba(255, 255, 255, 0.13); color: #fff; }
+  .tb-pill-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid #444548;
+    background: #333437;
+    color: var(--text-primary);
+    font: 12px/1 var(--font);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .tb-pill-btn:hover { background: #3c3d41; color: #fff; }
+  .tb-pill-btn.active { border-color: var(--accent-border); background: var(--accent-bg); color: #fff; }
+  .tb-spaces {
+    display: inline-flex;
+    align-items: center;
+    background: #232426;
+    border: 1px solid #3c3d40;
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .tb-space-btn {
+    width: 26px;
+    height: 24px;
+    border-radius: 5px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tb-space-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+  .tb-sep {
+    width: 1px;
+    height: 16px;
+    background: #434448;
+    margin: 0 2px;
+  }
+  .project-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .proj-tab {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: 12.5px/1 var(--font);
+    cursor: pointer;
+    position: relative;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .proj-tab:hover { background: rgba(255,255,255,0.06); color: var(--text-active); }
+  .proj-tab.active {
+    background: #36373b;
+    color: #fff;
+    font-weight: 550;
+  }
+  .proj-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 2px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .proj-run-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font: 10.5px var(--mono);
+    color: #93c9ef;
+  }
+  .proj-run-badge i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .tb-channel-switch {
+    display: inline-flex;
+    align-items: center;
+    background: #202124;
+    border: 1px solid #3c3e42;
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .tb-channel-switch button {
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: 11.5px/1 var(--font);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tb-channel-switch button.active {
+    background: #383b40;
+    color: #fff;
+    font-weight: 600;
+  }
+  .tb-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--amber-strong);
+  }
+
+  /* Main 3-column body */
+  .studio-main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* Left Sidebar */
+  .left-col {
+    width: 250px;
+    min-width: 160px;
+    max-width: 380px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex-shrink: 0;
+    container-type: inline-size;
+    container-name: left-col;
+    transition: width 150ms ease-out;
+  }
+  .left-col.narrow { width: 180px; }
+  .left-col.collapsed { width: 0 !important; min-width: 0; border-right: 0; overflow: hidden; }
+
+  .left-upper {
+    flex: 1 1 0;
+    min-height: 110px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* File Tree toolbar with Back-to-Home */
+  .ft-toolbar {
+    height: 32px;
+    padding: 0 8px 0 6px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+  }
+  .ft-back-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 6px 0 4px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    font: 600 12.5px/1 var(--font);
+    cursor: pointer;
+    min-width: 0;
+    transition: background 100ms, color 100ms, border-color 100ms;
+  }
+  .ft-back-title:hover {
+    background: rgba(55, 148, 255, 0.14);
+    border-color: rgba(55, 148, 255, 0.36);
+    color: #fff;
+  }
+  .ft-back-title .chev {
+    color: var(--text-secondary);
+    transition: transform 100ms, color 100ms;
+  }
+  .ft-back-title:hover .chev {
+    color: var(--accent);
+    transform: translateX(-2px);
+  }
+  .ft-back-title .sub-hint {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--text-muted);
+    margin-left: 2px;
+    opacity: 0;
+    transition: opacity 100ms;
+    white-space: nowrap;
+  }
+  .ft-back-title:hover .sub-hint { opacity: 1; color: #b9dcff; }
+  .ft-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .mini-icon-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .mini-icon-btn:hover { background: var(--bg-hover); color: #fff; }
+  .mini-icon-btn.active { background: var(--accent-bg); color: #93c9ef; }
+
+  /* File tree list */
+  .ft-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 0;
+  }
+  .ft-row {
+    height: 24px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ft-row:hover { background: var(--bg-hover); }
+  .ft-row.selected { background: var(--bg-active); color: #fff; }
+  .ft-row .arrow { color: var(--text-muted); font-size: 10px; width: 10px; text-align: center; flex-shrink: 0; }
+  .ft-row .ico { color: var(--text-secondary); flex-shrink: 0; display: inline-flex; }
+  .ft-row .name { overflow: hidden; text-overflow: ellipsis; }
+
+  /* Project Nav (ActivityBar) */
+  .nav-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 8px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .nav-group-label {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    padding: 2px 8px 4px;
+    letter-spacing: 0.4px;
+  }
+  .nav-item {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 0;
+    width: 100%;
+    background: transparent;
+    color: var(--text-primary);
+    font: 12.5px/1 var(--font);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: #fff; }
+  .nav-item.active { background: var(--bg-active); color: #fff; font-weight: 550; }
+  .nav-item .jump { margin-left: auto; color: var(--text-muted); }
+  .nav-badge-red {
+    margin-left: auto;
+    padding: 0 5px;
+    min-width: 16px;
+    height: 16px;
+    border-radius: 99px;
+    background: var(--red);
+    color: #fff;
+    font: 600 10px/16px var(--mono);
+    text-align: center;
+  }
+
+  /* ── Draggable horizontal sash between Upper & Sessions Pane ── */
+  .h-sash {
+    height: 5px;
+    background: var(--bg-sidebar);
+    border-top: 1px solid var(--border);
+    cursor: row-resize;
+    flex-shrink: 0;
+    position: relative;
+    transition: background 100ms;
+  }
+  .h-sash::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 1px;
+    transform: translateX(-50%);
+    width: 28px;
+    height: 2px;
+    border-radius: 2px;
+    background: transparent;
+    transition: background 120ms;
+  }
+  .h-sash:hover, .h-sash.dragging {
+    border-top-color: var(--accent);
+    background: rgba(55, 148, 255, 0.14);
+  }
+  .h-sash:hover::after, .h-sash.dragging::after {
+    background: var(--accent);
+  }
+
+  /* ── Left Docked Sessions Pane (Plan A Core) ── */
+  .left-sessions {
+    display: flex;
+    flex-direction: column;
+    min-height: 30px;
+    background: #212224;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  .left-sessions.collapsed {
+    height: 30px !important;
+  }
+  .ls-header {
+    height: 30px;
+    padding: 0 6px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    border-bottom: 1px solid transparent;
+    background: #252629;
+  }
+  .left-sessions:not(.collapsed) .ls-header {
+    border-bottom-color: var(--border-subtle);
+  }
+  .ls-toggle {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    font: 600 11.5px/1 var(--font);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .ls-toggle:hover { background: var(--bg-hover); color: #fff; }
+  .ls-toggle .caret {
+    font-size: 10px;
+    color: var(--text-secondary);
+    transition: transform 120ms;
+    display: inline-block;
+    width: 10px;
+    text-align: center;
+  }
+  .left-sessions.collapsed .ls-toggle .caret { transform: rotate(-90deg); }
+  .ls-count {
+    font: 11px var(--mono);
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .ls-summary-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 2px;
+  }
+  .ls-sum-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 99px;
+    font: 600 10px/1 var(--mono);
+  }
+  .ls-sum-pill.wait { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+  .ls-sum-pill.run { background: var(--accent-bg); color: #a8d8ff; border: 1px solid var(--accent-border); }
+  .ls-sum-pill.done { background: var(--green-bg); color: var(--green-ink); border: 1px solid var(--green-border); }
+  .ls-sum-pill i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+  /* Compact filter strip inside left sessions */
+  .ls-filters {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 5px 8px 4px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .ls-chip {
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font: 11px/1 var(--font);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .ls-chip:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .ls-chip.active {
+    background: #30343a;
+    border-color: #464c54;
+    color: #fff;
+    font-weight: 550;
+  }
+  .ls-chip .num { font-family: var(--mono); font-size: 10px; opacity: 0.8; }
+
+  .ls-search-wrap {
+    padding: 5px 8px 3px;
+    flex-shrink: 0;
+  }
+  .ls-search {
+    width: 100%;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: #1a1b1e;
+    color: var(--text-active);
+    font: 11.5px var(--font);
+    outline: none;
+  }
+  .ls-search:focus { border-color: var(--accent); }
+
+  /* Compact session list */
+  .ls-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 5px 6px;
+  }
+  .ls-row {
+    position: relative;
+    width: 100%;
+    height: 29px;
+    padding: 0 7px 0 8px;
+    margin-bottom: 1px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    font: 12px/1 var(--font);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 80ms;
+  }
+  .ls-row:hover { background: #2c2f34; color: #fff; }
+  .ls-row.active {
+    background: #2f3742;
+    border-color: rgba(55, 148, 255, 0.36);
+    color: #fff;
+  }
+  .ls-row.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 5px;
+    bottom: 5px;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .ls-row.unread .ls-title { font-weight: 600; color: #f2f5f8; }
+  .ls-row.waiting { background: rgba(217, 154, 32, 0.08); }
+  .ls-row.waiting:hover { background: rgba(217, 154, 32, 0.16); }
+  .ls-row.archived { opacity: 0.65; }
+
+  .ls-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #555a62;
+  }
+  .ls-dot.waiting { background: var(--amber-strong); box-shadow: 0 0 0 2px rgba(217, 154, 32, 0.25); }
+  .ls-dot.running {
+    background: var(--accent);
+    animation: pulse 1.5s infinite ease-in-out;
+  }
+  .ls-dot.completed { background: var(--green); }
+  .ls-dot.error { background: var(--red); }
+  .ls-dot.idle { background: transparent; border: 1.5px solid #555a62; }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+
+  .ls-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ls-tag {
+    flex-shrink: 0;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 550;
+    line-height: 14px;
+  }
+  .ls-tag.waiting { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+  .ls-tag.running { background: var(--accent-bg); color: #9ad0ff; }
+  .ls-tag.completed { background: var(--green-bg); color: var(--green-ink); }
+  .ls-tag.error { background: var(--red-bg); color: var(--red-ink); }
+  .ls-time {
+    flex-shrink: 0;
+    font: 10.5px var(--mono);
+    color: var(--text-muted);
+  }
+  .ls-more {
+    display: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+  .ls-row:hover .ls-time { display: none; }
+  .ls-row:hover .ls-more { display: inline-flex; }
+  .ls-more:hover { background: rgba(255,255,255,0.12); color: #fff; }
+
+  /* Narrow container degradation (<= 205px) */
+  @container left-col (max-width: 205px) {
+    .ls-time, .ls-tag-text, .ft-back-title .sub-hint { display: none !important; }
+    .ls-tag { padding: 1px 4px; font-size: 9.5px; }
+    .ls-sum-pill .sum-lbl { display: none; }
+    .ls-chip { padding: 0 5px; font-size: 10.5px; }
+  }
+
+  /* Left footer (项目设置) */
+  .left-footer {
+    height: 34px;
+    padding: 0 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    background: var(--bg-sidebar);
+    flex-shrink: 0;
+  }
+
+  /* Empty / Offline banner inside left sessions */
+  .ls-empty {
+    padding: 14px 10px;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .ls-empty-btn {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid var(--accent-border);
+    background: var(--accent-bg);
+    color: #d6ebff;
+    font: 11.5px var(--font);
+    cursor: pointer;
+  }
+  .ls-offline {
+    margin: 6px 8px;
+    padding: 7px 8px;
+    border-radius: 6px;
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    color: var(--amber-ink);
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .ls-offline button {
+    border: 1px solid var(--amber-border);
+    background: rgba(0,0,0,0.2);
+    color: var(--amber-ink);
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* ── Center Workbench ── */
+  .center-col {
+    flex: 1;
+    min-width: 240px;
+    background: var(--bg-workbench);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .wb-tabbar {
+    height: 36px;
+    background: #252526;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: stretch;
+    padding: 0 4px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .wb-tab {
+    padding: 0 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: var(--bg-tab);
+    border-right: 1px solid #222;
+    cursor: pointer;
+    position: relative;
+  }
+  .wb-tab.pinned { padding: 0 10px; }
+  .wb-tab.active {
+    background: var(--bg-tab-active);
+    color: #fff;
+  }
+  .wb-tab.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .tab-mono {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    font: 700 10px/16px var(--mono);
+    text-align: center;
+    color: #fff;
+  }
+  .wb-body {
+    flex: 1;
+    min-height: 0;
+    padding: 18px 20px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .wb-doc-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .wb-schematic {
+    flex: 1;
+    border: 1px dashed #3a3f46;
+    border-radius: 8px;
+    background: radial-gradient(circle at 1px 1px, #2b2e33 1px, transparent 0) 0 0 / 18px 18px #181a1e;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+  }
+  .wb-home-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .wb-home-card {
+    padding: 12px;
+    border-radius: 7px;
+    background: #232529;
+    border: 1px solid var(--border-subtle);
+  }
+  .wb-home-card h4 { margin: 0 0 6px; font-size: 12.5px; color: #fff; }
+  .wb-home-card p { margin: 0; font-size: 11.5px; color: var(--text-secondary); }
+
+  /* ── Right Agent Panel (aligned with 2026-12-07 compact chat chrome) ── */
+  .right-col {
+    width: 350px;
+    min-width: 280px;
+    background: var(--bg-chat);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex-shrink: 0;
+  }
+  .right-col.collapsed { width: 0; min-width: 0; border-left: 0; overflow: hidden; }
+  .agent-header {
+    height: 44px;
+    padding: 0 10px 0 14px;
+    border-bottom: 1px solid var(--chat-line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .agent-title-wrap {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #eef0f1;
+  }
+  .agent-title-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .agent-updates-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    border-radius: 5px;
+    border: 1px solid #353e47;
+    background: #20252a;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .agent-updates-seg {
+    height: 100%;
+    padding: 0 6px;
+    border: 0;
+    border-right: 1px solid #313942;
+    background: transparent;
+    color: #aab7c1;
+    font: 600 10.5px/1 var(--mono);
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
+  }
+  .agent-updates-seg:last-child { border-right: 0; }
+  .agent-updates-seg.wait { background: var(--amber-bg); color: var(--amber-ink); }
+  .agent-updates-seg i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+  .agent-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg-user {
+    align-self: flex-end;
+    max-width: 88%;
+    padding: 7px 10px;
+    border-radius: 10px 10px 3px 10px;
+    background: var(--bg-chat-bubble);
+    border: 1px solid var(--chat-line);
+    color: #eef0f1;
+    font-size: 12.5px;
+  }
+  .msg-ai {
+    color: #cdd4d9;
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+  .msg-ai .author {
+    font-size: 11px;
+    color: #93c9ef;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .msg-confirm-card {
+    padding: 10px;
+    border-radius: 7px;
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    color: var(--amber-ink);
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .msg-confirm-actions {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+  .msg-confirm-actions button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid var(--amber-border);
+    background: rgba(0,0,0,0.22);
+    color: var(--amber-ink);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .msg-confirm-actions button.primary {
+    background: var(--amber-strong);
+    color: #19150b;
+    font-weight: 600;
+    border-color: transparent;
+  }
+
+  .agent-composer {
+    padding: 8px 10px 10px;
+    flex-shrink: 0;
+  }
+  .input-card {
+    background: var(--bg-chat-surface);
+    border: 1px solid #444d56;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .input-top-slot {
+    padding: 5px 7px;
+    background: rgba(17, 20, 24, 0.36);
+    border-bottom: 1px solid #323941;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: #aab7c1;
+  }
+  .res-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #2a3139;
+    border: 1px solid #3c4650;
+    font-size: 11px;
+    color: #d6dde3;
+  }
+  .input-area {
+    padding: 8px 10px;
+    min-height: 46px;
+    color: #77848f;
+    font-size: 12px;
+  }
+  .input-foot {
+    padding: 5px 8px 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #96a4b0;
+  }
+
+  /* Right panel full list view (when user clicks topbar list button) */
+  .right-full-list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-sidebar);
+  }
+  .rfl-head {
+    padding: 10px 12px 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .rfl-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rfl-card {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    text-align: left;
+  }
+  .rfl-card:hover { background: var(--bg-hover); }
+  .rfl-card.active { background: #2f3742; border-color: var(--accent-border); }
+  .rfl-card-top { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 550; }
+  .rfl-card-preview { margin-top: 3px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Status bar (22px) */
+  .statusbar {
+    height: 22px;
+    background: var(--bg-statusbar);
+    color: #fff;
+    padding: 0 10px;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  /* ── Comparison Grid (Plan A vs Plan B vs Plan D1) ── */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 1140px) {
+    .compare-grid { grid-template-columns: 1fr; }
+  }
+  .plan-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .plan-card.recommended {
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 1px rgba(55, 148, 255, 0.25);
+  }
+  .plan-head {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .plan-head-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .plan-head h3 { margin: 0; font-size: 14px; color: #fff; }
+  .plan-head p { margin: 0; font-size: 12px; color: var(--text-secondary); }
+  .plan-visual {
+    padding: 12px;
+    background: #141518;
+    border-bottom: 1px solid var(--border-subtle);
+    min-height: 280px;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+  }
+  .mini-frame {
+    width: 100%;
+    border: 1px solid #383a40;
+    border-radius: 7px;
+    overflow: hidden;
+    background: var(--bg-workbench);
+    display: flex;
+    flex-direction: column;
+    font-size: 11px;
+  }
+  .mini-top {
+    height: 24px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #1c1c1e;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+    font-size: 10px;
+  }
+  .mini-body { flex: 1; display: flex; min-height: 0; }
+  .mini-left {
+    width: 48%;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+  }
+  .mini-right {
+    flex: 1;
+    background: var(--bg-chat);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .mini-tabs {
+    display: flex;
+    background: #1e1f22;
+    padding: 3px;
+    gap: 3px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .mini-tab-btn {
+    flex: 1;
+    text-align: center;
+    padding: 3px 4px;
+    border-radius: 4px;
+    color: var(--text-secondary);
+    font-size: 10.5px;
+  }
+  .mini-tab-btn.active { background: #34373d; color: #fff; font-weight: 600; }
+  .mini-dropdown {
+    position: absolute;
+    top: 26px;
+    left: 6px;
+    right: 6px;
+    background: #23272d;
+    border: 1px solid var(--accent-border);
+    border-radius: 6px;
+    padding: 5px;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.55);
+    z-index: 2;
+  }
+
+  .plan-pros-cons {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .plan-pros-cons .row { display: flex; gap: 6px; align-items: flex-start; }
+  .tag-pro { color: var(--green); font-weight: 700; flex-shrink: 0; }
+  .tag-con { color: var(--amber); font-weight: 700; flex-shrink: 0; }
+
+  /* ── Back-to-Home zoom-in comparison ── */
+  .home-compare {
+    display: grid;
+    grid-template-columns: 1.1fr 0.9fr;
+    gap: 16px;
+  }
+  @media (max-width: 980px) { .home-compare { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .card h3 {
+    margin: 0 0 8px;
+    font-size: 14.5px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .collision-demo {
+    margin: 12px 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: #141518;
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .strip-mock {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: var(--bg-titlebar);
+    font-size: 12px;
+  }
+  .house-ring {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px dashed var(--red);
+    background: var(--red-bg);
+    color: var(--red-ink);
+    font-size: 11px;
+  }
+  .good-ring {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--green-border);
+    background: var(--green-bg);
+    color: var(--green-ink);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  /* ── Spec tables & Decision cards ── */
+  table.spec {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  table.spec th, table.spec td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    text-align: left;
+    vertical-align: top;
+  }
+  table.spec th {
+    background: #202226;
+    color: var(--text-active);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  table.spec tr:last-child td { border-bottom: 0; }
+  code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #23262b;
+    border: 1px solid #353940;
+    font: 11.5px var(--mono);
+    color: #cfe6ff;
+  }
+
+  .decisions-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 960px) { .decisions-grid { grid-template-columns: 1fr; } }
+  .decision-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .decision-card h3 {
+    margin: 0;
+    font-size: 13.5px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dec-num {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--amber-bg);
+    border: 1px solid var(--amber-border);
+    color: var(--amber-ink);
+    font: 700 11px/18px var(--mono);
+    text-align: center;
+    flex-shrink: 0;
+  }
+  .dec-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  .dec-opt {
+    padding: 7px 9px;
+    border-radius: 6px;
+    background: #202226;
+    border: 1px solid var(--border-subtle);
+  }
+  .dec-opt.rec {
+    background: rgba(55, 148, 255, 0.08);
+    border-color: var(--accent-border);
+  }
+  .dec-opt strong { color: #fff; }
+
+  /* Subtle scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #3b3e45; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #50555f; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ═══════════════ HERO & VERDICT ═══════════════ -->
+  <header class="hero">
+    <div class="kicker">
+      <span class="pill rec">产品设计评估与交互原型</span>
+      <span>CCLink Studio</span>
+      <span>·</span>
+      <span>2026-12-08</span>
+      <span>·</span>
+      <span>对齐 ADR 0042 &amp; 架构宪法（单一状态所有者）</span>
+    </div>
+    <h1>左侧栏常驻「会话」分区 &amp; 文件侧栏一键返回主页</h1>
+    <p class="lead">
+      针对用户反馈<strong>「查看会话列表要多点一下、高频切换不顺手」</strong>与<strong>「文件侧栏缺少返回主页入口」</strong>，在充分核实 12-04（左栏互斥被否）→ 12-05（ADR 0042 回右栏单页替换）演进史与现有组件状态所有权的基础上，给出交互效果图、备选方案对比与待拍板问题。
+    </p>
+    <div class="verdict-box">
+      <div>
+        <h2>一句话推荐结论</h2>
+        <p>
+          <strong>左栏采用「底部常驻可折叠 + 可拖拽高度的会话分区（方案 A）」</strong>与文件树同屏共存（保留右栏「会话列表」作为左栏收起时的完整管理兜底，共享同一套 <code>useAgentStore</code> / <code>useCclinkStore</code> 状态）；<strong>文件侧栏标题行左侧放 <code>‹ 文件</code> 返回按钮</strong>（0px 额外高度，避免与顶栏/Tab 栏两个 ⌂ 撞车），默认退回左栏「项目导览」而不打断中间工作区。
+        </p>
+      </div>
+      <span class="pill good">可直接下方交互试玩 ↓</span>
+    </div>
+  </header>
+
+  <!-- ═══════════════ SECTION 1: INTERACTIVE PROTOTYPE ═══════════════ -->
+  <section class="block">
+    <div class="sec-head">
+      <div>
+        <h2>一、推荐方案（方案 A）全场景交互原型</h2>
+        <p>直接点击下方窗口中的 <code>‹ 文件</code>、折叠/展开 <code>会话</code>、上下拖拽分隔线、点击会话行切换右侧对话、筛选或切换场景，真实体验手感。</p>
+      </div>
+      <span class="pill">真实比例模拟 · 顶栏 44px / 左栏 250px(可切 180px) / 右栏 350px</span>
+    </div>
+
+    <div class="proto-controls" role="toolbar" aria-label="原型场景控制">
+      <div class="proto-group">
+        <span class="proto-label">场景</span>
+        <button class="ctrl-btn active" data-scene="normal" onclick="setScene('normal')">本地项目 (air-app)</button>
+        <button class="ctrl-btn" data-scene="narrow" onclick="setScene('narrow')">窄侧栏 180px</button>
+        <button class="ctrl-btn" data-scene="collapsed" onclick="setScene('collapsed')">会话区折叠态</button>
+        <button class="ctrl-btn" data-scene="remote-offline" onclick="setScene('remote-offline')">远程离线降级</button>
+        <button class="ctrl-btn" data-scene="empty" onclick="setScene('empty')">未归档 / 空会话</button>
+      </div>
+      <div class="proto-group">
+        <span class="proto-label">点「‹ 文件」语义试玩</span>
+        <button class="ctrl-btn active" id="homeModeNav" onclick="setHomeMode('nav')">仅左栏回导览（推荐）</button>
+        <button class="ctrl-btn" id="homeModeBoth" onclick="setHomeMode('both')">左栏导览 + 中间切首页Tab</button>
+      </div>
+      <span class="proto-hint">提示：上下拖拽「文件/会话」分隔线可调高度</span>
+    </div>
+
+    <div class="studio-window" id="studioWindow">
+      <!-- Topbar -->
+      <div class="topbar">
+        <div class="tb-left">
+          <button class="tb-icon-btn" id="tbSidebarBtn" title="收起 / 展开左栏（Cmd+B）" onclick="toggleLeftCol()">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M5.5 2.5v11"/></svg>
+          </button>
+          <button class="tb-pill-btn" id="tbBotBtn" title="查看全局 Bot 列表（切换到 Bot 时隐藏项目会话分区）" onclick="toggleBotView()">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6" cy="5.5" r="2.2"/><path d="M2 13c.5-2.2 2-3.3 4-3.3s3.5 1.1 4 3.3"/><circle cx="11.5" cy="6.2" r="1.7"/><path d="M11.5 9.8c1.5 0 2.6.8 3 2.5"/></svg>
+            Bot
+          </button>
+          <div class="tb-spaces" title="跨工作空间固定入口（非当前项目主页）">
+            <button class="tb-space-btn" title="我的空间（全局固定空间）">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 7.5 8 2.8l5.5 4.7M4 6.8V13h8V6.8"/></svg>
+            </button>
+            <button class="tb-space-btn" title="我的公司（全局固定空间）">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="2.5" width="10" height="11" rx="1"/><path d="M6 5.5h1M9 5.5h1M6 8h1M9 8h1M7 13.5V11h2v2.5"/></svg>
+            </button>
+          </div>
+          <span class="tb-sep"></span>
+        </div>
+
+        <div class="project-strip" id="projectStrip">
+          <button class="proj-tab active" onclick="backToProjectNav()" title="当前项目：点击也可返回项目导览">
+            <span id="activeProjLabel">air-app</span>
+            <span class="proj-run-badge" id="projRunBadge"><i></i>2</span>
+          </button>
+          <button class="proj-tab" onclick="setScene('normal')">研发日记</button>
+          <button class="proj-tab" onclick="setScene('normal')">桌面机器人</button>
+          <button class="proj-tab" onclick="setScene('remote-offline')" title="CCLink 远程项目">☁ prod-server</button>
+          <button class="tb-icon-btn" title="新建或打开项目">+</button>
+        </div>
+
+        <div class="tb-right">
+          <button class="tb-icon-btn" title="Studio 设置">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+          </button>
+          <div class="tb-channel-switch">
+            <button class="active" id="chanSessionBtn" onclick="setRightChannel('session')">会话</button>
+            <button id="chanBotBtn" onclick="setRightChannel('bot')">Bot</button>
+          </div>
+          <button class="tb-icon-btn" id="tbRightListBtn" title="右栏会话列表（完整管理 / 左栏收起时兜底）" onclick="toggleRightList()">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4.5h10M3 8h10M3 11.5h10"/></svg>
+            <span class="tb-dot" id="tbListDot" style="display:none"></span>
+          </button>
+          <button class="tb-icon-btn" title="新建会话" onclick="createNewSession()">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+          </button>
+          <button class="tb-icon-btn active" id="tbRightChatBtn" title="收起 / 展开当前会话" onclick="toggleRightPanel()">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 3.5h11v7.5H6l-3.5 2.3V3.5Z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main 3-Column Area -->
+      <div class="studio-main">
+        <!-- LEFT SIDEBAR -->
+        <aside class="left-col" id="leftCol">
+          <div class="left-upper" id="leftUpper">
+            <!-- Dynamically rendered: Files tree / Project Nav / Bot list / Unfiled empty -->
+          </div>
+
+          <div class="h-sash" id="hSash" title="上下拖拽调节会话区高度，双击恢复默认 220px"></div>
+
+          <!-- Docked Collapsible Sessions Section -->
+          <section class="left-sessions" id="leftSessions" style="height: 224px;" aria-label="本项目会话列表">
+            <div class="ls-header">
+              <button class="ls-toggle" id="lsToggleBtn" onclick="toggleLeftSessions()" title="展开 / 折叠会话分区">
+                <span class="caret">▾</span>
+                <span>会话</span>
+                <span class="ls-count" id="lsCount">6</span>
+                <span class="ls-summary-dots" id="lsSummaryDots"></span>
+              </button>
+              <button class="mini-icon-btn" id="lsSearchBtn" title="搜索本项目会话" onclick="toggleLeftSearch()">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+              </button>
+              <button class="mini-icon-btn" title="新建本项目会话" onclick="createNewSession()">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
+              </button>
+            </div>
+
+            <div class="ls-search-wrap" id="lsSearchWrap" style="display:none">
+              <input class="ls-search" id="lsSearchInput" type="text" placeholder="过滤当前项目会话…" oninput="renderAll()" />
+            </div>
+
+            <div class="ls-filters" id="lsFilters">
+              <button class="ls-chip active" data-filter="all" onclick="setLeftFilter('all')">全部</button>
+              <button class="ls-chip" data-filter="active" onclick="setLeftFilter('active')">待关注 <span class="num" id="lsActiveNum">4</span></button>
+              <button class="ls-chip" data-filter="archived" onclick="setLeftFilter('archived')">已归档 <span class="num" id="lsArchivedNum">2</span></button>
+            </div>
+
+            <div class="ls-list" id="lsList"></div>
+          </section>
+
+          <footer class="left-footer" id="leftFooter">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6"/></svg>
+            <span>项目设置</span>
+          </footer>
+        </aside>
+
+        <!-- CENTER WORKBENCH -->
+        <main class="center-col">
+          <div class="wb-tabbar">
+            <div class="wb-tab pinned" id="wbTabHome" onclick="setWbTab('home')" title="项目首页（固定 Tab）">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 7.5 8 2.8l5.5 4.7M4 6.8V13h8V6.8"/></svg>
+            </div>
+            <div class="wb-tab" id="wbTabA" onclick="setWbTab('doc')">
+              <span class="tab-mono" style="background:#2e8555">A</span>
+              <span>power_audio.SchDoc</span>
+            </div>
+            <div class="wb-tab active" id="wbTabS" onclick="setWbTab('spec')">
+              <span class="tab-mono" style="background:#2f6fb3">S</span>
+              <span>电路 · 供电评审</span>
+            </div>
+          </div>
+          <div class="wb-body" id="wbBody"></div>
+        </main>
+
+        <!-- RIGHT AGENT PANEL -->
+        <aside class="right-col" id="rightCol"></aside>
+      </div>
+
+      <!-- Status Bar -->
+      <div class="statusbar">
+        <span id="statusLeft">本地工作空间：air-app · 文件与会话同源投影</span>
+        <span id="statusRight">左栏 250px · 会话分区展开 · 右栏对话</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ SECTION 2: THREE PLANS COMPARISON ═══════════════ -->
+  <section class="block">
+    <div class="sec-head">
+      <div>
+        <h2>二、左侧栏会话列表落位方案对比（含对用户方案的质疑与低成本替代）</h2>
+        <p>ADR 0042 曾在 12-05 否决「左栏互斥看会话」（因为顶掉文件树不划算）。因此任何新方案都必须回答：<strong>如何在不顶掉文件树的前提下减少点击？</strong></p>
+      </div>
+    </div>
+
+    <div class="compare-grid">
+      <!-- Plan A -->
+      <article class="plan-card recommended">
+        <div class="plan-head">
+          <div class="plan-head-top">
+            <h3>方案 A · 左栏底部常驻可折叠分区</h3>
+            <span class="pill rec">推荐方案</span>
+          </div>
+          <p>仿 VSCode Explorer 手风琴分栏：上方文件树/导览，下方可拖拽高度的紧凑「会话」区，右栏保留完整列表兜底。</p>
+        </div>
+        <div class="plan-visual">
+          <div class="mini-frame">
+            <div class="mini-top"><span>air-app</span><span>会话 | Bot · ≡ + 💬</span></div>
+            <div class="mini-body">
+              <div class="mini-left">
+                <div style="padding:5px 7px;border-bottom:1px solid #2e3033;color:#ddd;font-weight:600;display:flex;justify-content:space-between;">
+                  <span>‹ 文件</span><span style="color:#888">↻ +</span>
+                </div>
+                <div style="padding:5px 8px;color:#aaa;flex:1;line-height:1.7;">
+                  › 📁 admin<br>› 📁 app<br>› 📁 hardware<br>› 📄 README.md
+                </div>
+                <div style="border-top:2px solid var(--accent);background:#212224;padding:5px 7px;">
+                  <div style="display:flex;justify-content:space-between;color:#eee;font-weight:600;margin-bottom:4px;">
+                    <span>▾ 会话 6</span><span style="color:var(--amber-ink)">●1</span>
+                  </div>
+                  <div style="padding:2px 4px;border-radius:3px;background:rgba(217,154,32,0.14);color:var(--amber-ink);margin-bottom:2px;">● 确认烧录引脚 · 待确认</div>
+                  <div style="padding:2px 4px;border-radius:3px;background:#2f3742;color:#fff;margin-bottom:2px;">● 排查音频底噪 · 运行中</div>
+                  <div style="padding:2px 4px;color:#b4dfc9;">● 生成 BOM 清单 · 新完成</div>
+                </div>
+              </div>
+              <div class="mini-right">
+                <div style="padding:6px 8px;border-bottom:1px solid #343c43;color:#fff;font-weight:600;">排查音频底噪</div>
+                <div style="padding:8px;color:#aab7c1;line-height:1.6;">右栏始终保持对话正文不被列表盖住，点击左侧会话 1 步直达切换。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="plan-pros-cons">
+          <div class="row"><span class="tag-pro">+</span><span><strong>真正 0 次前置点击</strong>：文件与会话同屏共存，1 步切换且不盖右栏对话。</span></div>
+          <div class="row"><span class="tag-pro">+</span><span><strong>折叠后仅占 30px</strong>：且标题行保留待确认/运行中圆点计数，不牺牲大目录浏览。</span></div>
+          <div class="row"><span class="tag-pro">+</span><span><strong>不违背 ADR 0042</strong>：跨子面板常驻，不顶掉文件树，与 Bot 列表严格隔离。</span></div>
+          <div class="row"><span class="tag-con">!</span><span>展开态会分走左栏约 35% 纵向高度，小屏（如 13 寸）需靠紧凑行高（29px）和拖拽平衡。</span></div>
+        </div>
+      </article>
+
+      <!-- Plan B -->
+      <article class="plan-card">
+        <div class="plan-head">
+          <div class="plan-head-top">
+            <h3>方案 B · 左栏顶部双 Tab「文件 | 会话」</h3>
+            <span class="pill">备选 1</span>
+          </div>
+          <p>左栏顶部固定分段切换，在文件树和会话列表之间互斥切换，各自独享 100% 纵向高度。</p>
+        </div>
+        <div class="plan-visual">
+          <div class="mini-frame">
+            <div class="mini-top"><span>air-app</span><span>会话 | Bot · + 💬</span></div>
+            <div class="mini-body">
+              <div class="mini-left">
+                <div class="mini-tabs">
+                  <span style="padding:3px 5px;color:#888">‹</span>
+                  <span class="mini-tab-btn">文件</span>
+                  <span class="mini-tab-btn active">会话 <span style="color:var(--amber-ink)">●</span></span>
+                </div>
+                <div style="padding:6px 7px;display:flex;flex-direction:column;gap:4px;">
+                  <div style="padding:4px 5px;border-radius:4px;background:rgba(217,154,32,0.14);color:var(--amber-ink);">● 确认烧录引脚 · 待确认</div>
+                  <div style="padding:4px 5px;border-radius:4px;background:#2f3742;color:#fff;">● 排查音频底噪 · 运行中</div>
+                  <div style="padding:4px 5px;color:#b4dfc9;">● 生成 BOM 清单 · 新完成</div>
+                  <div style="padding:4px 5px;color:#999;">○ 核对电源上电时序</div>
+                  <div style="padding:4px 5px;color:#999;">○ 整理串口日志格式</div>
+                </div>
+              </div>
+              <div class="mini-right">
+                <div style="padding:6px 8px;border-bottom:1px solid #343c43;color:#fff;font-weight:600;">排查音频底噪</div>
+                <div style="padding:8px;color:#aab7c1;line-height:1.6;">右栏同样不被遮挡，但看左栏会话时文件树被完全盖住。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="plan-pros-cons">
+          <div class="row"><span class="tag-pro">+</span><span>文件树与会话列表各自独享 100% 高度，会话超 20 条时浏览更宽裕。</span></div>
+          <div class="row"><span class="tag-con">!</span><span><strong>本质回到 12-04 被否决的互斥模型</strong>：看文件就看不到会话，仍要「点一下 Tab」切换，未解决“免点击扫视”。</span></div>
+          <div class="row"><span class="tag-con">!</span><span>用户在「交办 / 浏览器 / 终端」子面板时，顶部分段语义会变混乱（变成三态？）。</span></div>
+        </div>
+      </article>
+
+      <!-- Plan D1 -->
+      <article class="plan-card">
+        <div class="plan-head">
+          <div class="plan-head-top">
+            <h3>方案 D1 · 右栏标题下拉速切 + 快捷键</h3>
+            <span class="pill warn">低成本替代</span>
+          </div>
+          <p><strong>质疑原诉求后的最小改动解</strong>：不碰左栏一寸高度，右栏会话标题加 <code>▾</code> 下拉菜单 + <code>⌘⇧L</code> / <code>⌘[</code> <code>⌘]</code> 速切。</p>
+        </div>
+        <div class="plan-visual">
+          <div class="mini-frame">
+            <div class="mini-top"><span>air-app</span><span>会话 | Bot · ≡ + 💬</span></div>
+            <div class="mini-body">
+              <div class="mini-left">
+                <div style="padding:5px 7px;border-bottom:1px solid #2e3033;color:#ddd;font-weight:600;">‹ 文件</div>
+                <div style="padding:5px 8px;color:#aaa;line-height:1.75;">
+                  › 📁 __pycache__<br>› 📁 admin<br>› 📁 app<br>› 📁 board-support<br>› 📁 cloud<br>› 📁 hardware<br>› 📁 integrations
+                </div>
+              </div>
+              <div class="mini-right">
+                <div style="padding:6px 8px;border-bottom:1px solid #343c43;color:#fff;font-weight:600;display:flex;justify-content:space-between;">
+                  <span style="color:#cfe6ff;">排查音频底噪 ▾</span>
+                  <span style="color:var(--amber-ink);font-size:10px;">●1确认</span>
+                </div>
+                <div class="mini-dropdown">
+                  <div style="color:#888;font-size:9.5px;padding:2px 4px;">快速切换（⌘⇧L）</div>
+                  <div style="padding:3px 5px;border-radius:3px;color:var(--amber-ink);background:rgba(217,154,32,0.14);margin:2px 0;">● 确认烧录引脚 · 待确认</div>
+                  <div style="padding:3px 5px;border-radius:3px;color:#fff;background:#2f3742;margin:2px 0;">✓ 排查音频底噪 · 运行中</div>
+                  <div style="padding:3px 5px;color:#b4dfc9;">● 生成 BOM 清单 · 新完成</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="plan-pros-cons">
+          <div class="row"><span class="tag-pro">+</span><span><strong>改造成本最低（仅右栏 1 个组件 + 快捷键）</strong>，文件树保留 100% 满屏高度。</span></div>
+          <div class="row"><span class="tag-pro">+</span><span>遵循“会话跟着右侧对话走”，不引入两处列表，不改左侧栏布局持久化。</span></div>
+          <div class="row"><span class="tag-con">!</span><span><strong>仍需 1 次点击/快捷键</strong>才能展开列表，无法满足“视线一扫常驻盯多个并行会话”的诉求。</span></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ═══════════════ SECTION 3: BACK TO HOME ANALYSIS ═══════════════ -->
+  <section class="block">
+    <div class="sec-head">
+      <div>
+        <h2>三、「文件侧栏一键回主页」拆解：为什么选 <code>‹ 文件</code> 而不是再加一个 <code>⌂</code>？</h2>
+        <p>结合用户截图（<code>user-screenshot.png</code>）与 2026-12-05 变更史：12-05 删掉了普通子面板的返回行，仅靠顶栏 15px 图标导致文件侧栏像“死胡同”。</p>
+      </div>
+    </div>
+
+    <div class="home-compare">
+      <div class="card">
+        <h3>视觉撞车检查：同一屏左上角 150px 内已有 2 个小房子</h3>
+        <p style="margin:0;color:var(--text-secondary);font-size:12.5px;">
+          如果在文件标题栏右侧再加一个 <code>⌂</code> 主页图标，屏幕左上角会出现<strong>三个含义各不相同的 ⌂</strong>，用户必然点错：
+        </p>
+        <div class="collision-demo">
+          <div class="strip-mock">
+            <span style="color:#888">顶栏：</span>
+            <span style="padding:2px 6px;border-radius:4px;background:#36373b;">Bot</span>
+            <span class="house-ring">⌂ #1 我的空间（会切走整个项目！）</span>
+            <span style="color:#777">🏢</span>
+            <span style="color:#fff;border-bottom:2px solid var(--accent);padding:0 4px;">air-app</span>
+          </div>
+          <div class="strip-mock" style="background:#212224;">
+            <span style="color:#888">工作区 Tab 栏：</span>
+            <span class="house-ring">⌂ #2 项目首页 Tab（切换中间页面）</span>
+            <span style="color:#aaa;margin-left:4px;">[A] [S]</span>
+          </div>
+          <div class="strip-mock" style="background:#252526;border:1px solid var(--green-border);">
+            <span style="color:#888">文件侧栏标题行（推荐）：</span>
+            <span class="good-ring">‹ 文件</span>
+            <span style="color:#aaa;font-size:11px;">悬停浮现「返回项目导览」，0px 额外高度，避免第 3 个 ⌂</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>「主页」的两种合法语义（请用户拍板）</h3>
+        <p style="margin:0 0 10px;color:var(--text-secondary);font-size:12.5px;">
+          首先明确<strong>排除</strong>跳去顶栏 ⌂「我的空间」（不应把用户踢出当前项目 <code>air-app</code>）。在当前项目内，点击 <code>‹ 文件</code> 存在两种清晰语义：
+        </p>
+        <div class="dec-opts">
+          <div class="dec-opt rec">
+            <strong>语义 1（推荐）：仅左栏返回「项目导览」<code>showProjectNav()</code></strong><br>
+            左栏从文件树退回到「项目首页 / 进度 / 交办 / 文件 / 工作模式 / 工具」导航清单；<strong>中间正在看的电路图 / 文档 Tab 保持不动</strong>（想去中间首页可点工作区最左固定 ⌂ Tab）。与日记项目的 <code>‹ 收起文件</code> 及 <code>docs/design/right-channel-switch-2026-12-05</code> 的 <code>‹</code> 规范完全一致。
+          </div>
+          <div class="dec-opt">
+            <strong>语义 2（备选）：同时打开中间「项目首页」Tab <code>workspace.home</code></strong><br>
+            调用 <code>showWorkspaceHome(ref)</code>：左栏回导览 <strong>并且</strong> 中间切到固定 <code>⌂ 项目首页</code> Tab。适合把“点文件返回主页”理解为“彻底回到项目总览页”的习惯，但会切走当前正在看的图纸。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ SECTION 4: PRODUCT LOGIC & BOUNDARIES ═══════════════ -->
+  <section class="block">
+    <div class="sec-head">
+      <div>
+        <h2>四、产品逻辑、单一状态所有者与边界规格</h2>
+        <p>严格遵守 <code>AGENTS.md</code> 与 <code>docs/architecture.md</code> 架构宪法：不造第二状态所有者、不破坏 ADR 0042 列表隔离、不引入重复右键菜单。</p>
+      </div>
+    </div>
+
+    <table class="spec">
+      <thead>
+        <tr>
+          <th style="width:170px">维度</th>
+          <th>设计规则与单一事实源</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>状态所有权</strong><br><span style="color:var(--text-muted);font-size:11px;">架构宪法 §6</span></td>
+          <td>
+            • 本地会话数据：唯一所有者 <code>useAgentStore</code>（复用 <code>projectConversationGroups</code>、<code>conversationsByActivity</code>、<code>conversationActivityBadge</code>）；<br>
+            • CCLink 远程会话：唯一所有者 <code>useCclinkStore</code>（按 <code>endpointId + workspaceId</code> 过滤）；CodexHost 走 ADR 0045 主进程投影；<br>
+            • 左栏会话分区展开/高度：唯一所有者 <code>useUIStore</code>（新增 <code>leftSessionsExpanded</code> / <code>leftSessionsHeight</code> 持久化字段）；筛选词与搜索词为组件瞬时态，切项目自动归「全部」。
+          </td>
+        </tr>
+        <tr>
+          <td><strong>与右栏列表分工</strong></td>
+          <td>
+            • <strong>左栏会话分区（高频轻操作）</strong>：单行 29px 高密度、一眼盯状态（待确认/运行中/新完成）、1 步切换会话、<code>+</code> 新建、轻筛选、悬停 <code>⋯</code> 走统一 <code>thread</code> 右键菜单（重命名/归档/删除/拖入工作区）；<br>
+            • <strong>右栏会话列表（兜底 + 完整管理）</strong>：保留不删，承接「左栏收起时查看会话」「居中模式」「宽卡预览与内联重命名/删除确认」「Bot 频道列表对称」四大职责。双方读写同一 store，零状态漂移。
+          </td>
+        </tr>
+        <tr>
+          <td><strong>点击会话行行为</strong></td>
+          <td>
+            1. 非归档本地会话：<code>switchConversation(id)</code> → 若右栏在 Bot 频道则 <code>showSessionChannel()</code> → <code>showAgentChat()</code>（收起时自动展开，居中时保持居中，<code>focus</code> Tab 同步恢复标准布局）；<br>
+            2. 「新完成」未读消除：依赖现有 <code>AgentWorkspace</code> 内的 <code>markCompletionViewed</code>，无需新写未读状态；<br>
+            3. 已归档会话：先 <code>restoreArchivedConversation(id)</code>，成功后再展示聊天，失败弹 toast；<br>
+            4. 远程会话：调用统一命令 <code>remoteAgent.openConversation</code>；<br>
+            5. 左栏本身<strong>保持原样不动</strong>（不顶掉文件树，不自动收起）。
+          </td>
+        </tr>
+        <tr>
+          <td><strong>窄宽与高度保护</strong></td>
+          <td>
+            • 宽度：使用 <code>@container</code>，≤205px 自动隐藏相对时间与文字后缀，保留 7px 状态点 + 省略标题；<br>
+            • 高度：上方文件树保底 <code>min-height: 110px</code>；会话区展开高度受 <code>clamp(120px, saved, 70%)</code> 约束；折叠后固定 <code>30px</code> 吸底条并带状态圆点计数；<br>
+            • 滚动：文件树与会话区各自独立滚动，互不干扰。
+          </td>
+        </tr>
+        <tr>
+          <td><strong>失败与边界降级</strong></td>
+          <td>
+            • <strong>未归档（global）</strong>：无文件树，左栏会话区正常列出全局临时会话，可自动扩展占主空间；<br>
+            • <strong>未打开/加载失败工作空间</strong>：上区显示空态/重选按钮，下区会话列表仍独立可用；<br>
+            • <strong>远程离线 / 未登录</strong>：不弹全局登录遮罩，分区内显示紧凑琥珀离线提示 +「重试 / 诊断」，可随时切回本地项目；<br>
+            • <strong>空会话</strong>：显示紧凑引导「暂无本项目会话 + 新建会话」（若仅有归档则引导「查看已归档 (N)」）；<br>
+            • <strong>Bot 列表隔离</strong>：点顶栏 <code>Bot</code> 进入 <code>leftView === 'bots'</code> 时隐藏项目会话分区；项目会话永不混入 Bot 主聊天和交办对话。
+          </td>
+        </tr>
+        <tr>
+          <td><strong>文件返回入口覆盖面</strong></td>
+          <td>
+            • 普通本地项目 <code>FileTree</code>：标题行左侧 <code>‹ 文件</code>；<br>
+            • 远程项目 <code>RemoteFileTree</code>：工具栏左侧同步加 <code>‹</code>；<br>
+            • 其他普通子面板（交办、浏览器、终端、工作模式等）：标题行左侧可一并统一加 <code>‹</code>；<br>
+            • 日记项目（如「我的空间」）：已有 <code>‹ 收起文件</code>，跳过不重复渲染。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ═══════════════ SECTION 5: DECISIONS FOR USER ═══════════════ -->
+  <section class="block">
+    <div class="sec-head">
+      <div>
+        <h2>五、待用户拍板的 5 个决策点</h2>
+        <p>先拍板再动 <code>src/</code> 代码，避免像 12-04 → 12-05 那样来回返工。</p>
+      </div>
+    </div>
+
+    <div class="decisions-grid">
+      <div class="decision-card">
+        <h3><span class="dec-num">1</span>大方向：真要常驻左栏，还是用更轻的右栏下拉速切？</h3>
+        <div class="dec-opts">
+          <div class="dec-opt rec"><strong>A（推荐，若高频并行多会话）</strong>：方案 A 左栏底部常驻可折叠/可拖拽「会话」分区，0 点击扫视、1 步直切、不遮挡文件树。</div>
+          <div class="dec-opt"><strong>B（若极度珍惜文件树满屏高度）</strong>：方案 D1 不改左栏，在右栏标题加下拉速切器 + <code>⌘⇧L</code> 快捷键（成本 1/3，但需 1 次点击/按键）。</div>
+        </div>
+      </div>
+
+      <div class="decision-card">
+        <h3><span class="dec-num">2</span>「文件返回主页」的“主页”指哪一层？</h3>
+        <div class="dec-opts">
+          <div class="dec-opt rec"><strong>A（推荐）</strong>：仅左栏切回「项目导览」（<code>showProjectNav()</code>），不动中间当前正在看的图纸/编辑器 Tab。</div>
+          <div class="dec-opt"><strong>B</strong>：左栏回导览 <strong>同时</strong> 中间工作区切到固定 <code>⌂ 项目首页</code> Tab（<code>workspace.home</code>）。</div>
+        </div>
+      </div>
+
+      <div class="decision-card">
+        <h3><span class="dec-num">3</span>左栏会话分区的作用域：只在「文件」下显示，还是整个项目左栏常驻？</h3>
+        <div class="dec-opts">
+          <div class="dec-opt rec"><strong>A（推荐）</strong>：挂在项目左栏容器底部（在文件、项目导览、浏览器、终端下都在同一位置；切 Bot 列表时隐藏），肌肉记忆最稳定。</div>
+          <div class="dec-opt"><strong>B</strong>：仅在「文件」侧栏下出现（避免在「项目导览」里与日记日历或长工作模式清单争高度）。</div>
+        </div>
+      </div>
+
+      <div class="decision-card">
+        <h3><span class="dec-num">4</span>左栏会话排序：待确认/运行中自动置顶，还是与右栏严格同序？</h3>
+        <div class="dec-opts">
+          <div class="dec-opt rec"><strong>A（推荐）</strong>：「待确认 → 运行中」自动置顶，其余按最近活跃时间（<code>updatedAt</code>）倒序——防止老会话卡在待确认时被埋在下方看不见。</div>
+          <div class="dec-opt"><strong>B</strong>：与现行右栏列表完全一致（按 <code>createdAt</code> 倒序），靠「待关注」筛选芯片查看活跃项。</div>
+        </div>
+      </div>
+
+      <div class="decision-card" style="grid-column: 1 / -1;">
+        <h3><span class="dec-num">5</span>文件标题行恢复 <code>‹</code> 返回后，顶栏左上角按钮如何收敛？</h3>
+        <div class="dec-opts" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+          <div class="dec-opt rec"><strong>A（推荐）</strong>：顶栏左上角按钮回归「纯收起/展开左栏」（同 <code>Cmd+B</code>，1 下收起左栏不再连点 2 下），层级返回统一交给子面板标题行左侧 <code>‹</code>（对齐 <code>right-channel-switch-2026-12-05</code> 评审结论）。</div>
+          <div class="dec-opt"><strong>B</strong>：保持左上角现行三态「项目导览」按钮不变，<code>‹ 文件</code> 仅作为文件侧栏里的快捷返回冗余入口（改动面最小，不触碰 16 个依赖 <code>data-project-nav-button</code> 的 smoke 脚本）。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  // ── Prototype Single Source of Truth (mirrors useAgentStore + useUIStore) ──
+  const FILES = [
+    { name: '__pycache__', dir: true },
+    { name: 'admin', dir: true },
+    { name: 'air-cloud-capability-gateway', dir: true },
+    { name: 'AIR-main-pages-2026-09-09', dir: true },
+    { name: 'android-current-ui-reference', dir: true },
+    { name: 'app', dir: true },
+    { name: 'board-support', dir: true },
+    { name: 'build', dir: true },
+    { name: 'cloud', dir: true },
+    { name: 'contracts', dir: true },
+    { name: 'core', dir: true },
+    { name: 'docs', dir: true },
+    { name: 'hardware', dir: true, selected: true },
+    { name: 'integrations', dir: true },
+    { name: 'ios', dir: true },
+    { name: 'modes', dir: true },
+    { name: 'power_audio.SchDoc', dir: false },
+    { name: 'README.md', dir: false },
+  ];
+
+  const SESSIONS_DATA = [
+    {
+      id: 's1',
+      title: '确认功放 I2S 烧录引脚定义',
+      status: 'waiting',
+      time: '刚刚',
+      preview: '需要确认是否修改 hardware/pins.json 并写入新引脚映射',
+      userMsg: '帮我核对 power_audio.SchDoc 里功放芯片的 I2S 引脚和固件 pins.json 是否一致，不一致就改掉。',
+      aiMsg: '已比对原理图与固件配置，发现 BCLK 与 LRCLK 在 Rev.B 板子上互换了。准备修改 hardware/pins.json（2 处变更），请确认是否执行写入。',
+      needsConfirm: true,
+    },
+    {
+      id: 's2',
+      title: '排查音频供电底噪与地环路',
+      status: 'running',
+      time: '2m',
+      preview: '正在分析 AGND/DGND 单点接地拓扑与 LDO 纹波参数…',
+      userMsg: '听筒输出在 Wi-Fi 发射瞬间有轻微滋滋底噪，按 power_audio.SchDoc 查一下电源和地线隔离。',
+      aiMsg: '正在检查 U4 音频 LDO 旁路电容位置与 AGND/DGND 磁珠 FB12 参数……（已读取 3 张原理图页，正在生成整改建议）',
+    },
+    {
+      id: 's3',
+      title: '核对上电时序与复位延时',
+      status: 'running',
+      time: '8m',
+      preview: '正在比对主控 3.3V 与 Codec 1.8V 爬升曲线…',
+      userMsg: '检查 1.8V 和 3.3V 上电顺序有没有违反 Codec 手册约束。',
+      aiMsg: '正在解析 power_audio.SchDoc 的使能链路（EN_1V8 → PG → EN_3V3）……',
+    },
+    {
+      id: 's4',
+      title: '生成 Rev.B 贴片 BOM 差异清单',
+      status: 'completed',
+      unread: true,
+      time: '15m',
+      preview: '已完成比对：新增 4 颗物料、替换 2 颗封装，已输出 CSV',
+      userMsg: '对比 Rev.A 和 Rev.B 的 BOM，导出贴片厂差异表。',
+      aiMsg: '已完成 Rev.A → Rev.B BOM 差异分析：新增 4 颗阻容、替换 2 颗 LDO 封装，结果已写入 hardware/bom-diff-revB.csv。',
+    },
+    {
+      id: 's5',
+      title: '整理串口唤醒日志字段',
+      status: 'idle',
+      time: '2h',
+      preview: '已统一为 JSONL 格式并补充时间戳字段',
+      userMsg: '把串口唤醒日志整理成统一字段，方便后面做脚本分析。',
+      aiMsg: '已整理完成，详见 docs/uart-wake-log-schema.md。',
+    },
+    {
+      id: 's6',
+      title: '评审蓝牙配网失败重试策略',
+      status: 'idle',
+      time: '昨天',
+      preview: '建议采用指数退避 + 最多 3 次自动重连',
+      userMsg: '看看配网超时重试有没有死循环风险。',
+      aiMsg: '已在 app/ble/provision.ts 指出 2 处无上限重试分支，并给出退避补丁。',
+    },
+    {
+      id: 's7',
+      title: '旧版音频驱动兼容排查',
+      status: 'idle',
+      archived: true,
+      time: '5天前',
+      preview: '已归档 · 已随 SDK 2.4 升级关闭',
+      userMsg: '旧 SDK 下的音频驱动是否还需要保留？',
+      aiMsg: '确认不再使用，已在本次版本移除。',
+    },
+    {
+      id: 's8',
+      title: '初期外观散热孔位讨论',
+      status: 'idle',
+      archived: true,
+      time: '9天前',
+      preview: '已归档 · 结构方案已定稿',
+      userMsg: '顶部开孔面积是否足够功放散热？',
+      aiMsg: '热仿真通过，按 18% 开孔率冻结结构方案。',
+    },
+  ];
+
+  const state = {
+    scene: 'normal',           // normal | narrow | collapsed | remote-offline | empty
+    homeMode: 'nav',           // nav | both
+    leftColCollapsed: false,
+    leftView: 'files',         // files | nav | bots
+    leftSessionsCollapsed: false,
+    leftSessionsHeight: 224,
+    leftFilter: 'all',         // all | active | archived
+    leftSearchOpen: false,
+    wbTab: 'spec',             // home | doc | spec
+    rightCollapsed: false,
+    rightChannel: 'session',   // session | bot
+    rightMode: 'chat',         // chat | list
+    activeSessionId: 's2',
+    sessions: JSON.parse(JSON.stringify(SESSIONS_DATA)),
+  };
+
+  function statusOrder(s) {
+    if (s.status === 'waiting') return 0;
+    if (s.status === 'running') return 1;
+    if (s.unread) return 2;
+    return 3;
+  }
+
+  function statusTag(s) {
+    if (s.status === 'waiting') return { cls: 'waiting', text: '待确认', short: '确认' };
+    if (s.status === 'running') return { cls: 'running', text: '运行中', short: '运行' };
+    if (s.unread) return { cls: 'completed', text: '新完成', short: '新' };
+    if (s.status === 'error') return { cls: 'error', text: '出错', short: '错' };
+    return null;
+  }
+
+  function setScene(scene) {
+    state.scene = scene;
+    document.querySelectorAll('[data-scene]').forEach(b => b.classList.toggle('active', b.dataset.scene === scene));
+    state.leftColCollapsed = false;
+    state.leftView = 'files';
+    state.rightCollapsed = false;
+    state.rightChannel = 'session';
+    state.rightMode = 'chat';
+    if (scene === 'collapsed') {
+      state.leftSessionsCollapsed = true;
+    } else {
+      state.leftSessionsCollapsed = false;
+    }
+    if (scene === 'empty') {
+      state.leftFilter = 'all';
+    }
+    renderAll();
+  }
+
+  function setHomeMode(mode) {
+    state.homeMode = mode;
+    document.getElementById('homeModeNav').classList.toggle('active', mode === 'nav');
+    document.getElementById('homeModeBoth').classList.toggle('active', mode === 'both');
+  }
+
+  function toggleLeftCol() {
+    state.leftColCollapsed = !state.leftColCollapsed;
+    renderAll();
+  }
+
+  function toggleBotView() {
+    if (state.leftColCollapsed) {
+      state.leftColCollapsed = false;
+      state.leftView = 'bots';
+    } else {
+      state.leftView = state.leftView === 'bots' ? 'files' : 'bots';
+    }
+    renderAll();
+  }
+
+  function backToProjectNav() {
+    state.leftColCollapsed = false;
+    state.leftView = 'nav';
+    if (state.homeMode === 'both') {
+      state.wbTab = 'home';
+    }
+    renderAll();
+  }
+
+  function openFilesPanel() {
+    state.leftView = 'files';
+    renderAll();
+  }
+
+  function toggleLeftSessions() {
+    state.leftSessionsCollapsed = !state.leftSessionsCollapsed;
+    renderAll();
+  }
+
+  function toggleLeftSearch() {
+    state.leftSearchOpen = !state.leftSearchOpen;
+    if (state.leftSessionsCollapsed && state.leftSearchOpen) state.leftSessionsCollapsed = false;
+    renderAll();
+    if (state.leftSearchOpen) {
+      setTimeout(() => document.getElementById('lsSearchInput')?.focus(), 20);
+    }
+  }
+
+  function setLeftFilter(f) {
+    state.leftFilter = f;
+    renderAll();
+  }
+
+  function setWbTab(tab) {
+    state.wbTab = tab;
+    renderAll();
+  }
+
+  function setRightChannel(ch) {
+    state.rightCollapsed = false;
+    state.rightChannel = ch;
+    renderAll();
+  }
+
+  function toggleRightList() {
+    if (state.rightCollapsed) {
+      state.rightCollapsed = false;
+      state.rightMode = 'list';
+    } else if (state.rightMode === 'list') {
+      state.rightCollapsed = true;
+    } else {
+      state.rightMode = 'list';
+    }
+    renderAll();
+  }
+
+  function toggleRightPanel() {
+    if (state.rightCollapsed) {
+      state.rightCollapsed = false;
+      state.rightMode = 'chat';
+    } else if (state.rightMode === 'chat') {
+      state.rightCollapsed = true;
+    } else {
+      state.rightMode = 'chat';
+    }
+    renderAll();
+  }
+
+  function selectSession(id) {
+    const target = state.sessions.find(s => s.id === id);
+    if (!target) return;
+    if (target.archived) {
+      target.archived = false;
+      state.leftFilter = 'all';
+    }
+    state.activeSessionId = id;
+    // Automatically clear '新完成' unread when opened (matches AgentWorkspace markCompletionViewed)
+    if (target.unread) target.unread = false;
+    // Always reveal right chat & switch back to session channel
+    state.rightCollapsed = false;
+    state.rightChannel = 'session';
+    state.rightMode = 'chat';
+    renderAll();
+  }
+
+  function approveConfirm(id) {
+    const target = state.sessions.find(s => s.id === id);
+    if (!target) return;
+    target.status = 'running';
+    target.needsConfirm = false;
+    target.aiMsg = '已收到确认，正在写入 hardware/pins.json 并运行引脚冲突校验……';
+    renderAll();
+  }
+
+  function createNewSession() {
+    const idx = state.sessions.length + 1;
+    const id = 's_new_' + idx;
+    state.sessions.unshift({
+      id,
+      title: '新会话 #' + idx,
+      status: 'idle',
+      time: '刚刚',
+      preview: '空会话',
+      userMsg: '',
+      aiMsg: '你好，当前已绑定项目 air-app。可以直接输入问题或用 @ 挂载文件和电路图。',
+    });
+    state.activeSessionId = id;
+    state.rightCollapsed = false;
+    state.rightChannel = 'session';
+    state.rightMode = 'chat';
+    state.leftFilter = 'all';
+    if (state.scene === 'empty') state.scene = 'normal';
+    renderAll();
+  }
+
+  function renderLeftUpper() {
+    const el = document.getElementById('leftUpper');
+    if (state.leftView === 'bots') {
+      el.innerHTML = `
+        <div class="ft-toolbar">
+          <button class="ft-back-title" onclick="backToProjectNav()" title="返回项目导览">
+            <span class="chev">‹</span><span>Bot 列表</span>
+          </button>
+          <span class="pill" style="font-size:10px;padding:1px 6px;">跨项目全局</span>
+        </div>
+        <div class="nav-list">
+          <div class="nav-group-label">我的 Bot（切换至此隐藏项目会话区）</div>
+          <button class="nav-item active" onclick="setRightChannel('bot')">🤖 硬件架构师 <span class="nav-badge-red">1</span></button>
+          <button class="nav-item" onclick="setRightChannel('bot')">🤖 研发周报助手</button>
+          <button class="nav-item" onclick="setRightChannel('bot')">🤖 供应链比价 Bot</button>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.leftView === 'nav') {
+      el.innerHTML = `
+        <div class="nav-list">
+          <div>
+            <div class="nav-group-label">项目导览 · ${state.scene === 'remote-offline' ? 'prod-server' : state.scene === 'empty' ? '未归档' : 'air-app'}</div>
+            <button class="nav-item ${state.wbTab === 'home' ? 'active' : ''}" onclick="setWbTab('home')">
+              <span>⌂</span><span>项目首页</span>
+            </button>
+            <button class="nav-item" onclick="setWbTab('home')">
+              <span>◷</span><span>进度</span>
+            </button>
+          </div>
+          <div>
+            <div class="nav-group-label">工作</div>
+            <button class="nav-item"><span>📋</span><span>交办</span><span class="nav-badge-red">1</span></button>
+            <button class="nav-item" onclick="openFilesPanel()">
+              <span>📁</span><span>文件</span><span class="jump">›</span>
+            </button>
+          </div>
+          <div>
+            <div class="nav-group-label">工作模式</div>
+            <button class="nav-item"><span>✎</span><span>写作</span></button>
+            <button class="nav-item"><span>🧩</span><span>硬件生产</span></button>
+            <button class="nav-item"><span>⏱</span><span>周期值守</span></button>
+          </div>
+          <div>
+            <div class="nav-group-label">工具</div>
+            <button class="nav-item"><span>🌐</span><span>浏览器</span></button>
+            <button class="nav-item"><span>&gt;_</span><span>终端</span></button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // Files view
+    if (state.scene === 'empty') {
+      el.innerHTML = `
+        <div class="ft-toolbar">
+          <button class="ft-back-title" onclick="backToProjectNav()" title="返回项目导览">
+            <span class="chev">‹</span><span>文件</span><span class="sub-hint">回导览</span>
+          </button>
+        </div>
+        <div class="ls-empty" style="margin:auto 0;">
+          <div>未归档没有项目文件树</div>
+          <div style="color:var(--text-muted);font-size:11px;">临时草稿请在下方会话或主工作区打开</div>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.scene === 'remote-offline') {
+      el.innerHTML = `
+        <div class="ft-toolbar">
+          <button class="ft-back-title" onclick="backToProjectNav()" title="返回项目导览">
+            <span class="chev">‹</span><span>☁ prod-server</span>
+          </button>
+          <div class="ft-actions">
+            <button class="mini-icon-btn" title="刷新远程目录">↻</button>
+          </div>
+        </div>
+        <div class="ls-empty" style="margin:auto 0;">
+          <span class="pill warn">远程 Agent 离线</span>
+          <div>无法读取远程文件树，本地工作空间不受影响</div>
+          <button class="ls-empty-btn" onclick="setScene('normal')">切回本地 air-app</button>
+        </div>
+      `;
+      return;
+    }
+
+    el.innerHTML = `
+      <div class="ft-toolbar">
+        <button class="ft-back-title" onclick="backToProjectNav()" title="${state.homeMode === 'nav' ? '返回项目导览（不动中间 Tab）' : '返回项目导览并打开项目首页 Tab'}">
+          <span class="chev">‹</span>
+          <span>文件</span>
+          <span class="sub-hint">${state.homeMode === 'nav' ? '回导览' : '回首页'}</span>
+        </button>
+        <div class="ft-actions">
+          <button class="mini-icon-btn" title="刷新文件树">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.8h-2.8"/></svg>
+          </button>
+          <button class="mini-icon-btn" title="新建文件">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 2.5h5l3 3V13.5H4v-11Z"/><path d="M9 2.5v3h3"/></svg>
+          </button>
+          <button class="mini-icon-btn" title="新建文件夹">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 4h4l1.5 1.5h5.5V12.5h-11V4Z"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="ft-list">
+        ${FILES.map(f => `
+          <div class="ft-row ${f.selected ? 'selected' : ''}" onclick="${f.dir ? '' : "setWbTab('doc')"}">
+            <span class="arrow">${f.dir ? '›' : ''}</span>
+            <span class="ico">${f.dir
+              ? '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 4h4l1.5 1.5h5.5V12.5h-11V4Z"/></svg>'
+              : '📄'}</span>
+            <span class="name">${f.name}</span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderLeftSessions() {
+    const sec = document.getElementById('leftSessions');
+    const sash = document.getElementById('hSash');
+    const footer = document.getElementById('leftFooter');
+
+    // Hide project sessions dock when viewing cross-project Bot list (ADR 0042 invariant)
+    const hideDock = state.leftView === 'bots';
+    sec.style.display = hideDock ? 'none' : 'flex';
+    sash.style.display = hideDock || state.leftSessionsCollapsed ? 'none' : 'block';
+    footer.style.display = hideDock ? 'none' : 'flex';
+    if (hideDock) return;
+
+    sec.classList.toggle('collapsed', state.leftSessionsCollapsed);
+    if (!state.leftSessionsCollapsed) {
+      sec.style.height = state.scene === 'empty' ? '300px' : state.leftSessionsHeight + 'px';
+    }
+
+    const q = (document.getElementById('lsSearchInput')?.value || '').trim().toLowerCase();
+    const visibleSource = state.scene === 'empty' ? [] : state.sessions;
+    const currentList = visibleSource.filter(s => !s.archived);
+    const archivedList = visibleSource.filter(s => s.archived);
+
+    const waitCount = currentList.filter(s => s.status === 'waiting').length;
+    const runCount = currentList.filter(s => s.status === 'running').length;
+    const doneCount = currentList.filter(s => s.unread).length;
+    const activeTotal = waitCount + runCount + doneCount;
+
+    document.getElementById('lsCount').textContent = String(currentList.length);
+    document.getElementById('lsActiveNum').textContent = String(activeTotal);
+    document.getElementById('lsArchivedNum').textContent = String(archivedList.length);
+
+    // Summary dots in header (always visible when collapsed; shows urgent badges)
+    const dots = [];
+    if (waitCount) dots.push(`<span class="ls-sum-pill wait"><i></i>${waitCount}<span class="sum-lbl">确认</span></span>`);
+    if (runCount) dots.push(`<span class="ls-sum-pill run"><i></i>${runCount}<span class="sum-lbl">运行</span></span>`);
+    if (doneCount && state.leftSessionsCollapsed) dots.push(`<span class="ls-sum-pill done"><i></i>${doneCount}<span class="sum-lbl">新</span></span>`);
+    document.getElementById('lsSummaryDots').innerHTML = dots.join('');
+
+    document.getElementById('lsSearchWrap').style.display = (!state.leftSessionsCollapsed && state.leftSearchOpen) ? 'block' : 'none';
+    document.getElementById('lsSearchBtn').classList.toggle('active', state.leftSearchOpen);
+    document.getElementById('lsFilters').style.display = state.leftSessionsCollapsed ? 'none' : 'flex';
+    document.querySelectorAll('#lsFilters .ls-chip').forEach(b => b.classList.toggle('active', b.dataset.filter === state.leftFilter));
+
+    const listEl = document.getElementById('lsList');
+    if (state.leftSessionsCollapsed) {
+      listEl.innerHTML = '';
+      return;
+    }
+
+    let items = state.leftFilter === 'archived'
+      ? archivedList
+      : state.leftFilter === 'active'
+        ? currentList.filter(s => s.status === 'waiting' || s.status === 'running' || s.unread)
+        : currentList;
+
+    if (q) {
+      items = items.filter(s => (s.title + ' ' + s.preview).toLowerCase().includes(q));
+    }
+
+    items = [...items].sort((a, b) => statusOrder(a) - statusOrder(b));
+
+    let offlineHtml = '';
+    if (state.scene === 'remote-offline') {
+      offlineHtml = `
+        <div class="ls-offline">
+          <span>远程设备离线 · 以下为上次缓存</span>
+          <button onclick="setScene('normal')">重试</button>
+        </div>
+      `;
+    }
+
+    if (items.length === 0) {
+      listEl.innerHTML = offlineHtml + `
+        <div class="ls-empty">
+          <div>${q ? '没有匹配的会话' : state.leftFilter === 'archived' ? '暂无已归档会话' : '当前工作空间暂无会话'}</div>
+          ${!q && state.leftFilter !== 'archived' ? '<button class="ls-empty-btn" onclick="createNewSession()">+ 新建会话</button>' : ''}
+        </div>
+      `;
+      return;
+    }
+
+    listEl.innerHTML = offlineHtml + items.map(s => {
+      const tag = statusTag(s);
+      const isActive = s.id === state.activeSessionId && !s.archived;
+      const dotCls = s.status === 'waiting' ? 'waiting' : s.status === 'running' ? 'running' : s.unread ? 'completed' : 'idle';
+      return `
+        <button class="ls-row ${isActive ? 'active' : ''} ${s.unread ? 'unread' : ''} ${s.status === 'waiting' ? 'waiting' : ''} ${s.archived ? 'archived' : ''}"
+          onclick="selectSession('${s.id}')"
+          title="${s.title}${s.preview ? ' — ' + s.preview : ''}">
+          <span class="ls-dot ${dotCls}"></span>
+          <span class="ls-title">${s.title}</span>
+          ${tag ? `<span class="ls-tag ${tag.cls}"><span class="ls-tag-text">${tag.text}</span></span>` : ''}
+          <span class="ls-time">${s.time}</span>
+          <span class="ls-more" title="更多操作（走统一右键菜单：重命名 / 归档 / 删除）" onclick="event.stopPropagation()">⋯</span>
+        </button>
+      `;
+    }).join('');
+  }
+
+  function renderWorkbench() {
+    document.getElementById('wbTabHome').classList.toggle('active', state.wbTab === 'home');
+    document.getElementById('wbTabA').classList.toggle('active', state.wbTab === 'doc');
+    document.getElementById('wbTabS').classList.toggle('active', state.wbTab === 'spec');
+
+    const body = document.getElementById('wbBody');
+    if (state.wbTab === 'home') {
+      body.innerHTML = `
+        <div class="wb-doc-header">
+          <div>
+            <strong style="font-size:15px;color:#fff;">⌂ air-app · 项目首页</strong>
+            <div style="font-size:11.5px;color:var(--text-secondary);">中间工作区固定首页 Tab · 随时可点 Tab 栏最左 ⌂ 进入</div>
+          </div>
+          <span class="pill good">项目总览</span>
+        </div>
+        <div class="wb-home-grid">
+          <div class="wb-home-card">
+            <h4>最近打开文件</h4>
+            <p>power_audio.SchDoc · hardware/pins.json · docs/uart-wake-log-schema.md</p>
+          </div>
+          <div class="wb-home-card">
+            <h4>进行中交办（1 件卡住）</h4>
+            <p>Rev.B 贴片厂交期确认 — 等待你补充数量</p>
+          </div>
+          <div class="wb-home-card">
+            <h4>活跃会话（3 条运行/待确认）</h4>
+            <p>直接从左下角常驻会话区点击切换，无需离开当前视图。</p>
+          </div>
+          <div class="wb-home-card">
+            <h4>快速开始</h4>
+            <p>打开文件、发起硬件生产检查或启动周期值守。</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    body.innerHTML = `
+      <div class="wb-doc-header">
+        <div>
+          <strong style="font-size:14px;color:#fff;">${state.wbTab === 'doc' ? 'power_audio.SchDoc' : '电路 · 供电评审（power_audio.SchDoc）'}</strong>
+          <div style="font-size:11.5px;color:var(--text-secondary);">/Users/lc/Desktop/air-app/hardware/power_audio.SchDoc</div>
+        </div>
+        <span class="pill">中间工作区保持不受左栏切换打扰</span>
+      </div>
+      <div class="wb-schematic">
+        <div style="font-size:13px;color:#d6dbe0;font-weight:550;">原理图画布占位（模拟截图中的电路图工作区）</div>
+        <div style="font-size:12px;max-width:440px;text-align:center;">
+          观察体验：点击左下角任意会话切换右栏对话，或点击左上角 <code>‹ 文件</code> 退回左栏项目导览（推荐语义），这里的图纸现场<strong>全程不被打断</strong>。
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRightPanel() {
+    const col = document.getElementById('rightCol');
+    col.classList.toggle('collapsed', state.rightCollapsed);
+
+    document.getElementById('chanSessionBtn').classList.toggle('active', state.rightChannel === 'session');
+    document.getElementById('chanBotBtn').classList.toggle('active', state.rightChannel === 'bot');
+    document.getElementById('tbRightListBtn').classList.toggle('active', !state.rightCollapsed && state.rightMode === 'list');
+    document.getElementById('tbRightChatBtn').classList.toggle('active', !state.rightCollapsed && state.rightMode === 'chat');
+
+    const currentList = state.scene === 'empty' ? [] : state.sessions.filter(s => !s.archived);
+    const others = currentList.filter(s => s.id !== state.activeSessionId);
+    const otherWait = others.filter(s => s.status === 'waiting').length;
+    const otherRun = others.filter(s => s.status === 'running').length;
+    const otherDone = others.filter(s => s.unread).length;
+
+    document.getElementById('tbListDot').style.display = (state.rightCollapsed && (otherWait + otherRun > 0)) ? 'block' : 'none';
+    document.getElementById('projRunBadge').innerHTML = `<i></i>${currentList.filter(s => s.status === 'running').length}`;
+
+    if (state.rightCollapsed) return;
+
+    if (state.rightChannel === 'bot') {
+      col.innerHTML = `
+        <div class="agent-header">
+          <div class="agent-title-wrap"><span class="agent-title-text">🤖 硬件架构师 · 主聊天</span></div>
+          <span class="pill" style="font-size:10.5px;">Bot 频道</span>
+        </div>
+        <div class="agent-messages">
+          <div class="msg-ai">
+            <div class="author">硬件架构师</div>
+            你现在处于跨项目 <strong>Bot</strong> 频道。试试点击左下角任意普通会话：右栏会自动切回「会话」频道并打开对应对话，防止切了没反应。
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.rightMode === 'list') {
+      col.innerHTML = `
+        <div class="right-full-list">
+          <div class="rfl-head">
+            <span><strong>右栏完整会话列表</strong>（与左栏同源）</span>
+            <button class="ctrl-btn" style="height:22px;font-size:11px;" onclick="toggleRightPanel()">返回对话</button>
+          </div>
+          <div class="rfl-body">
+            ${currentList.map(s => {
+              const tag = statusTag(s);
+              return `
+                <button class="rfl-card ${s.id === state.activeSessionId ? 'active' : ''}" onclick="selectSession('${s.id}')">
+                  <div class="rfl-card-top">
+                    <span class="ls-dot ${s.status === 'waiting' ? 'waiting' : s.status === 'running' ? 'running' : s.unread ? 'completed' : 'idle'}"></span>
+                    <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s.title}</span>
+                    ${tag ? `<span class="ls-tag ${tag.cls}">${tag.text}</span>` : ''}
+                  </div>
+                  <div class="rfl-card-preview">${s.preview}</div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const active = state.sessions.find(s => s.id === state.activeSessionId) || state.sessions[0];
+    const segs = [];
+    if (otherWait) segs.push(`<button class="agent-updates-seg wait" onclick="toggleRightList()" title="其他待确认会话"><i></i>${otherWait} 确认</button>`);
+    if (otherRun) segs.push(`<button class="agent-updates-seg" onclick="toggleRightList()" title="其他运行中会话" style="color:#93c9ef"><i></i>${otherRun} 运行</button>`);
+    if (otherDone) segs.push(`<button class="agent-updates-seg" onclick="toggleRightList()" title="其他新完成会话" style="color:#81b69c"><i></i>${otherDone} 完成</button>`);
+
+    col.innerHTML = `
+      <div class="agent-header">
+        <div class="agent-title-wrap">
+          <span class="agent-title-text" title="${active.title}">${active.title}</span>
+        </div>
+        ${segs.length ? `<div class="agent-updates-pill">${segs.join('')}</div>` : ''}
+      </div>
+      <div class="agent-messages">
+        ${active.userMsg ? `<div class="msg-user">${active.userMsg}</div>` : ''}
+        <div class="msg-ai">
+          <div class="author">Codex · ${active.time}</div>
+          ${active.aiMsg}
+        </div>
+        ${active.needsConfirm ? `
+          <div class="msg-confirm-card">
+            <strong>等待确认：写入 hardware/pins.json</strong>
+            <span>确认后左栏对应会话将即时从「待确认」转为「运行中」（单一状态源验证）。</span>
+            <div class="msg-confirm-actions">
+              <button>拒绝</button>
+              <button class="primary" onclick="approveConfirm('${active.id}')">允许写入</button>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+      <div class="agent-composer">
+        <div class="input-card">
+          <div class="input-top-slot">
+            <div style="display:flex;gap:4px;align-items:center;">
+              <span class="res-chip">@</span>
+              <span class="res-chip">📄 power_audio.SchDoc ×</span>
+            </div>
+            <span>42% · 108k/258k ▾</span>
+          </div>
+          <div class="input-area">继续提问，或用 @ 引用资源…</div>
+          <div class="input-foot">
+            <span>Codex ▾ · 默认权限 ▾</span>
+            <span style="padding:2px 8px;border-radius:4px;background:var(--accent);color:#fff;font-weight:600;">↑</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAll() {
+    const leftCol = document.getElementById('leftCol');
+    leftCol.classList.toggle('collapsed', state.leftColCollapsed);
+    leftCol.classList.toggle('narrow', state.scene === 'narrow');
+    document.getElementById('tbBotBtn').classList.toggle('active', !state.leftColCollapsed && state.leftView === 'bots');
+    document.getElementById('activeProjLabel').textContent =
+      state.scene === 'remote-offline' ? '☁ prod-server' : state.scene === 'empty' ? '未归档' : 'air-app';
+
+    renderLeftUpper();
+    renderLeftSessions();
+    renderWorkbench();
+    renderRightPanel();
+
+    document.getElementById('statusLeft').textContent =
+      state.scene === 'remote-offline'
+        ? '远程工作空间：prod-server（离线降级 · 本地功能正常）'
+        : state.scene === 'empty'
+          ? '未归档（无文件树 · 会话分区独立可用）'
+          : '本地工作空间：air-app · 单一状态源（useAgentStore + useUIStore）';
+    document.getElementById('statusRight').textContent =
+      `左栏 ${state.leftColCollapsed ? '已收起' : state.scene === 'narrow' ? '180px(紧凑)' : '250px'} · 会话分区${state.leftSessionsCollapsed ? '折叠(30px)' : '展开(' + state.leftSessionsHeight + 'px)'} · 右栏${state.rightCollapsed ? '已收起' : state.rightMode === 'list' ? '完整列表' : '对话'}`;
+  }
+
+  // ── Horizontal sash drag-to-resize ──
+  (function initSash() {
+    const sash = document.getElementById('hSash');
+    const leftCol = document.getElementById('leftCol');
+    let dragging = false;
+    let startY = 0;
+    let startH = 224;
+
+    sash.addEventListener('mousedown', (e) => {
+      dragging = true;
+      startY = e.clientY;
+      startH = state.leftSessionsHeight;
+      sash.classList.add('dragging');
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const colH = leftCol.clientHeight || 600;
+      const maxH = Math.floor(colH * 0.7);
+      const next = Math.max(120, Math.min(maxH, startH + (startY - e.clientY)));
+      state.leftSessionsHeight = next;
+      document.getElementById('leftSessions').style.height = next + 'px';
+      document.getElementById('statusRight').textContent =
+        `左栏 ${state.scene === 'narrow' ? '180px' : '250px'} · 会话分区展开(${next}px)`;
+    });
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      sash.classList.remove('dragging');
+    });
+    sash.addEventListener('dblclick', () => {
+      state.leftSessionsHeight = 224;
+      renderAll();
+    });
+  })();
+
+  renderAll();
+</script>
+</body>
+</html>

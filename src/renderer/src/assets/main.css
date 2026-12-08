@@ -148,7 +148,7 @@
 .cclink-account-row button,
 .cclink-directory-header button,
 .cclink-directory-toolbar button,
-.remote-tree-toolbar button,
+.remote-tree-toolbar button:where(:not(.file-tree-back)),
 .remote-file-header button,
 .cclink-section-heading button {
   min-height: 28px;
