@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run with pnpm smoke:owner-profile-edit-real. Uses an isolated My Space and two real file writers.
 import assert from 'node:assert/strict'
-import { readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
@@ -11,7 +11,7 @@ let passed = false
 try {
   let page = await session.launch()
   const space = await firstUse(session)
-  const { ownerId, affairId, role } = await page.evaluate(async () => {
+  const { ownerId, affairId, role, firstRole } = await page.evaluate(async () => {
     const { ownerProfiles, ownerMemory, ownerDirectories, agent } = window.cclinkStudio
     const roles = (await agent.listRoles()).filter((r) => !r.archived)
     const ref = (r) => ({ roleId: r.roleId, version: r.version })
@@ -47,7 +47,7 @@ try {
       trust: 'user',
       source: { affairId: affair.id, note: '原稿交接' },
     })
-    return { ownerId: p.id, affairId: affair.id, role: ref(roles[1]) }
+    return { ownerId: p.id, affairId: affair.id, role: roles[1], firstRole: roles[0] }
   })
   const file = join(space, 'Owner', '资料测试', '描述.md')
   const board = () => page.locator('[data-owner-board="' + ownerId + '"]')
@@ -73,13 +73,24 @@ try {
   await button('保存描述').click()
   await board().getByText('已保存', { exact: true }).waitFor()
   assert.equal(await readFile(file, 'utf8'), '应用内保存的描述')
+  const switchWorkbenchTab = async () => {
+    await page.locator('[data-home-tab]').first().click()
+    await board().waitFor({ state: 'hidden' })
+    await openBoard()
+    await tab('描述').click()
+  }
   await editor().fill('我的草稿')
+  await switchWorkbenchTab()
   await tab('记忆').click()
   await tab('描述').click()
   assert.equal(await editor().inputValue(), '我的草稿')
   await writeFile(file, '外部版本一')
   await button('保存描述').click()
   await button('载入外部版本').waitFor()
+  await switchWorkbenchTab()
+  const external = board().getByRole('textbox', { name: '外部版本（只读）' })
+  assert.equal(await external.inputValue(), '外部版本一')
+  assert.equal(await external.isEditable(), false)
   assert.match(await board().getByRole('alert').innerText(), /文件已被外部修改/)
   assert.equal(await readFile(file, 'utf8'), '外部版本一')
   assert.equal(await editor().inputValue(), '我的草稿')
@@ -94,6 +105,7 @@ try {
   await writeFile(file, '外部版本三')
   await button('覆盖').click()
   await board().getByText('外部版本再次变化，请重新选择。').waitFor()
+  assert.equal(await external.inputValue(), '外部版本三')
   assert.equal(await readFile(file, 'utf8'), '外部版本三')
   await button('覆盖').click()
   await board().getByText('已保存', { exact: true }).waitFor()
@@ -106,6 +118,9 @@ try {
     .selectOption(role.roleId + '@' + role.version)
   await button('保存').click()
   await button('保存').waitFor({ state: 'hidden' })
+  await board()
+    .getByText(role.label + ' · v' + role.version, { exact: true })
+    .waitFor()
   await tab('记忆').click()
   await board().getByText('原稿放在蓝色文件夹').waitFor()
   await board()
@@ -126,6 +141,21 @@ try {
     await page.mouse.move(x, y + dy, { steps: 8 })
     await page.mouse.up()
   }
+  const grip = await sash().boundingBox()
+  const x = grip.x + grip.width / 2,
+    y = grip.y + grip.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y - 24, { steps: 4 })
+  assert.equal(await pixels(), 244)
+  // Cancel the real captured gesture before pointer-up delivers its last position.
+  await sash().dispatchEvent('pointercancel', {
+    pointerId: 1,
+    pointerType: 'mouse',
+    isPrimary: true,
+  })
+  await page.mouse.up()
+  assert.equal(await pixels(), 220)
   await move(2000)
   assert.equal(await pixels(), 120)
   await move(-2000)
@@ -145,7 +175,28 @@ try {
   assert.equal(await pixels(), 268)
   console.log('✓ 鼠标拖动及上下限、双击复原、键盘微调')
 
+  // Start cold with trusted native sessions on disk and a broken optional local role registry.
   await session.close()
+  const registry = join(session.profile, 'agent-roles')
+  await mkdir(registry, { recursive: true })
+  await writeFile(join(registry, 'roles.json'), 'invalid JSON')
+  const runtime = join(session.profile, 'agent-runtime')
+  await mkdir(runtime, { recursive: true })
+  const stateFile = join(runtime, 'state.json')
+  const deskId = 'owner-desk-' + ownerId
+  const prefix = 'owner-' + affairId + '-'
+  const unrelated = ['unrelated-chat', prefix + 'a']
+  const sessions = [deskId, prefix + 'main', prefix + 'chat', ...unrelated].map(
+    (conversationId) => ({
+      conversationId,
+      sessionId: 'native-' + conversationId,
+      compatibilityFingerprint: 'a'.repeat(64),
+      workspaceKey: space,
+      runtimeBindingKey: 'local:codex',
+      updatedAt: Date.now(),
+    }),
+  )
+  await writeFile(stateFile, JSON.stringify({ schemaVersion: 1, runs: [], sessions }))
   page = await session.launch()
   await openBoard()
   assert.equal(await pixels(), 268)
@@ -164,6 +215,21 @@ try {
     role.roleId + '@' + role.version,
   )
   console.log('✓ 重启后保留角色版本、原实例记忆、描述、交办与项目面板高度')
+  await board()
+    .getByRole('combobox', { name: '类型' })
+    .selectOption(firstRole.roleId + '@' + firstRole.version)
+  await button('保存').click()
+  await board()
+    .getByText(firstRole.label + ' · v' + firstRole.version, { exact: true })
+    .waitFor()
+  const persisted = JSON.parse(await readFile(stateFile, 'utf8'))
+  assert.deepEqual(
+    persisted.sessions.map((record) => record.conversationId).sort(),
+    unrelated.sort(),
+  )
+  console.log(
+    '✓ 角色注册表不可用时仍能切换内置角色，冷启动的主聊天和协调会话已从磁盘清除，保留执行及其他会话',
+  )
   passed = true
 } catch (e) {
   await session.fail(e)

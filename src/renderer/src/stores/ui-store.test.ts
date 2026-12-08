@@ -18,6 +18,20 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it('rounds the Bot board split, restores it per workspace and defaults old layouts to 220px', () => {
+    const ui = useUIStore.getState()
+    ui.setOwnerBoardBottomHeight(288.6)
+    const saved = normalizeWorkspaceLayout(useUIStore.getState())
+    expect(saved.ownerBoardBottomHeight).toBe(289)
+    ui.setOwnerBoardBottomHeight(5)
+    expect(useUIStore.getState().ownerBoardBottomHeight).toBe(120)
+    for (const old of [{}, { ownerBoardBottomHeight: Infinity }]) {
+      ui.hydrateFromWorkspaceState(old)
+      expect(useUIStore.getState().ownerBoardBottomHeight).toBe(220)
+    }
+    ui.hydrateFromWorkspaceState(saved)
+    expect(useUIStore.getState().ownerBoardBottomHeight).toBe(289)
+  })
   it('persists the session dock preference per workspace and resets missing legacy fields', () => {
     const ui = useUIStore.getState()
     ui.setLeftSessionsExpanded(false)
