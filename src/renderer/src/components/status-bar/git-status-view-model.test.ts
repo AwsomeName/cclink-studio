@@ -12,7 +12,7 @@ describe('git status view model', () => {
 
     expect(getGitBranchLabel(snapshot)).toBe('main')
     expect(formatGitChangeSummary(snapshot)).toBe('25 · +1420 -196*')
-    expect(formatGitUpstream(snapshot)).toBe('origin/main · 本机已知同步')
+    expect(formatGitUpstream(snapshot)).toBe('origin/main')
   })
 
   it('formats detached and divergent states without claiming remote freshness', () => {

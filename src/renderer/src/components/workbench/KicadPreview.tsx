@@ -6,7 +6,8 @@ import type {
 } from '@shared/kicad-preview'
 import { useTabStore } from '../../stores/tab-store'
 import { ExternalToolCard } from '../external-tools/ExternalToolCard'
-import { loadZoomSensitivity, wheelZoomFactor } from './altium-zoom'
+import { DrawingStatusBar, DrawingToolbar } from './DrawingToolbar'
+import { loadZoomSensitivity, saveZoomSensitivity, wheelZoomFactor } from './altium-zoom'
 import './altium-preview.css'
 import './kicad-preview.css'
 
@@ -24,17 +25,14 @@ export function KicadPreview({ result, onOpenExternal }: KicadPreviewProps): Rea
   if (result.kind === 'kicad-project') {
     return (
       <div className="file-preview altium-preview" data-testid="kicad-drawing">
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName} · KiCad 工程 · 只读</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <div className="file-preview-toolbar-actions">
-            <button type="button" onClick={onOpenExternal}>
-              用 KiCad 打开
-            </button>
-          </div>
-        </div>
+        <DrawingToolbar
+          docKind="project"
+          fileName={result.fileName}
+          filePath={result.path}
+          badgeTypeLabel="KiCad 工程"
+          onOpenExternal={onOpenExternal}
+          openExternalLabel="用 KiCad 打开"
+        />
         <div className="altium-project-documents">
           <p>选择电路板或原理图查看。</p>
           {result.documents.length === 0 && <p>工程目录里没有 .kicad_pcb 或 .kicad_sch 文件。</p>}
@@ -88,7 +86,14 @@ function KicadDrawing({
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null)
   const isPcb = drawing.documentKind === 'pcb'
-  const sensitivity = useRef(loadZoomSensitivity(isPcb ? 'pcb' : 'schematic'))
+  const docKind = isPcb ? 'pcb' : 'schematic'
+  const [sensitivity, setSensitivity] = useState(() => loadZoomSensitivity(docKind))
+  const sensitivityRef = useRef(sensitivity)
+  sensitivityRef.current = sensitivity
+  const changeSensitivity = (value: number): void => {
+    setSensitivity(value)
+    saveZoomSensitivity(docKind, value)
+  }
 
   useEffect(
     () => () => {
@@ -138,7 +143,7 @@ function KicadDrawing({
       event.preventDefault()
       const rect = element.getBoundingClientRect()
       zoom(
-        wheelZoomFactor(event.deltaY, event.deltaMode, sensitivity.current, event.ctrlKey),
+        wheelZoomFactor(event.deltaY, event.deltaMode, sensitivityRef.current, event.ctrlKey),
         event.clientX - rect.left - rect.width / 2,
         event.clientY - rect.top - rect.height / 2,
       )
@@ -165,36 +170,95 @@ function KicadDrawing({
   const showing = isPcb
     ? (drawing.layers.find((layer) => layer.name === drawing.selectedLayer)?.label ?? '板子总览')
     : (drawing.sheets[drawing.selectedSheet] ?? '原理图')
+  const statusSummary = [
+    drawing.kicadVersion ? `由 KiCad ${drawing.kicadVersion} 出图` : `KiCad ${kindLabel}`,
+    isPcb
+      ? showing
+      : drawing.sheets.length > 1
+        ? `图页 ${drawing.selectedSheet + 1}/${drawing.sheets.length}`
+        : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div className="file-preview altium-preview kicad-preview" data-testid="kicad-drawing">
-      <div className="file-preview-toolbar">
-        <div>
-          <div className="file-preview-title">
-            {initial.fileName} · KiCad {kindLabel} · 只读
-          </div>
-          <div className="file-preview-path">{initial.path}</div>
-        </div>
-        <div className="file-preview-toolbar-actions">
-          {isPcb && !drawing.missingKicad && (
-            <button
-              type="button"
-              className="kicad-export-button"
-              disabled={exporting.status === 'running'}
-              onClick={() => void exportFiles()}
-              title="Gerber 与钻孔（打包成 zip）、BOM、坐标文件和 DRC 报告，放进板子旁边的新文件夹"
-            >
-              {exporting.status === 'running' ? '正在导出…' : '导出生产文件'}
-            </button>
-          )}
-          <button type="button" disabled={loading} onClick={() => void reload()}>
-            重新加载
-          </button>
-          <button type="button" onClick={onOpenExternal}>
-            用 KiCad 打开
-          </button>
-        </div>
-      </div>
+      <DrawingToolbar
+        docKind={isPcb ? 'pcb' : 'schematic'}
+        fileName={initial.fileName}
+        filePath={initial.path}
+        badgeTypeLabel={isPcb ? 'KiCad PCB' : 'KiCad 原理图'}
+        contextSelect={
+          drawing.missingKicad
+            ? undefined
+            : isPcb
+              ? {
+                  prefixLabel: '层',
+                  ariaLabel: 'PCB 层',
+                  value: drawing.selectedLayer ?? '',
+                  disabled: loading,
+                  options: [
+                    { value: '', label: '板子总览' },
+                    ...drawing.layers.map((layer) => ({
+                      value: layer.name,
+                      label:
+                        layer.label === layer.name ? layer.name : `${layer.label}（${layer.name}）`,
+                    })),
+                  ],
+                  onChange: (value) => void load({ kicadLayer: value || undefined }),
+                }
+              : drawing.sheets.length > 1
+                ? {
+                    prefixLabel: '图页',
+                    ariaLabel: '原理图图页',
+                    value: String(drawing.selectedSheet),
+                    disabled: loading,
+                    options: drawing.sheets.map((sheet, index) => ({
+                      value: String(index),
+                      label: `${index + 1}. ${sheet}`,
+                    })),
+                    onChange: (value) => void load({ kicadSheet: Number(value) }),
+                  }
+                : undefined
+        }
+        zoom={
+          drawing.missingKicad
+            ? undefined
+            : {
+                scale: view.scale,
+                onZoomIn: () => zoom(1.25),
+                onZoomOut: () => zoom(1 / 1.25),
+                onFit: fit,
+              }
+        }
+        primaryAction={
+          isPcb && !drawing.missingKicad
+            ? {
+                label: exporting.status === 'running' ? '正在导出…' : '导出生产文件',
+                title:
+                  'Gerber 与钻孔（打包成 zip）、BOM、坐标文件和 DRC 报告，放进板子旁边的新文件夹',
+                variant: 'teal',
+                icon: 'export',
+                disabled: exporting.status === 'running',
+                onClick: () => void exportFiles(),
+              }
+            : undefined
+        }
+        onReload={() => void reload()}
+        reloadDisabled={loading}
+        onOpenExternal={onOpenExternal}
+        openExternalLabel="用 KiCad 打开"
+        sensitivityOption={
+          drawing.missingKicad
+            ? undefined
+            : {
+                value: sensitivity,
+                hint: `滚轮与触控板缩放快慢，与${isPcb ? ' PCB ' : '原理图'}共享记住`,
+                onChange: changeSensitivity,
+              }
+        }
+        metaSummary={drawing.missingKicad ? undefined : statusSummary}
+      />
 
       {exporting.status !== 'idle' && exporting.status !== 'running' && (
         <KicadExportSummary state={exporting} onClose={() => setExporting({ status: 'idle' })} />
@@ -214,57 +278,6 @@ function KicadDrawing({
         </div>
       ) : (
         <>
-          <div className="altium-controls">
-            {isPcb ? (
-              <label>
-                显示{' '}
-                <select
-                  aria-label="电路板图层"
-                  value={drawing.selectedLayer ?? ''}
-                  disabled={loading}
-                  onChange={(event) => void load({ kicadLayer: event.target.value || undefined })}
-                >
-                  <option value="">板子总览（板框、铜层、丝印）</option>
-                  {drawing.layers.map((layer) => (
-                    <option key={layer.name} value={layer.name}>
-                      {layer.label === layer.name ? layer.name : `${layer.label}（${layer.name}）`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              drawing.sheets.length > 1 && (
-                <label>
-                  图页{' '}
-                  <select
-                    aria-label="原理图图页"
-                    value={drawing.selectedSheet}
-                    disabled={loading}
-                    onChange={(event) => void load({ kicadSheet: Number(event.target.value) })}
-                  >
-                    {drawing.sheets.map((sheet, index) => (
-                      <option key={`${sheet}-${index}`} value={index}>
-                        {index + 1}. {sheet}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )
-            )}
-            <button type="button" aria-label="缩小图纸" onClick={() => zoom(1 / 1.25)}>
-              −
-            </button>
-            <output aria-label="图纸缩放">{Math.round(view.scale * 100)}%</output>
-            <button type="button" aria-label="放大图纸" onClick={() => zoom(1.25)}>
-              +
-            </button>
-            <button type="button" onClick={fit}>
-              适合窗口
-            </button>
-            {drawing.kicadVersion && (
-              <span className="altium-counts">由 KiCad {drawing.kicadVersion} 出图</span>
-            )}
-          </div>
           <div
             className={`altium-stage${isPcb ? '' : ' kicad-paper'}`}
             ref={stage}
@@ -337,6 +350,10 @@ function KicadDrawing({
               />
             )}
           </div>
+          <DrawingStatusBar
+            leftText={statusSummary}
+            rightText="0 适合窗口 · 只读预览，不执行电气规则或制造检查"
+          />
         </>
       )}
     </div>

@@ -26,6 +26,8 @@ import type {
   ProductionPackageReport,
 } from './types'
 import type { CadInspectModelResult } from '../../shared/ipc/cad'
+import { renderAltiumPreview } from '../altium/altium-preview'
+import { readSchematicNetlist, type SchematicNetlist } from './schematic-netlist'
 
 const MAX_SCAN_FILES = 2_000
 const MAX_SCAN_DEPTH = 5
@@ -593,6 +595,13 @@ export class HardwareService {
       return this.readStandaloneGerberLayerContent(gerberPackage, entry, GERBER_PREVIEW_BYTES)
     }
     return readGerberLayerPreview(gerberPackage, entry)
+  }
+
+  /** Parts, pin-to-net connections and notes of one Altium schematic sheet; read-only. */
+  async readSchematicNetlist(workspacePath: string, filePath: string): Promise<SchematicNetlist> {
+    const workspace = this.validateWorkspacePath(workspacePath)
+    const target = this.validateFileWithinWorkspace(workspace, filePath)
+    return readSchematicNetlist(workspace, target, renderAltiumPreview)
   }
 
   async readGerberLayerGeometry(

@@ -236,7 +236,52 @@ describe('BrowserDownloadStore', () => {
     expect(electronMocks.showItemInFolder).toHaveBeenCalledWith(targetPath)
   })
 
-  it('marks records as missing when the downloaded file was removed externally', async () => {
+  it('does not mark failed or cancelled downloads without saved files as missing', async () => {
+    const { store, send } = createStore()
+    await store.load()
+
+    await store.startDownload({
+      id: 'download-failed',
+      trigger: 'agent',
+      taskRunId: 'task-1',
+      tabId: 'browser',
+      workspaceKey: null,
+      sourceUrl: 'https://example.test/missing.pdf',
+      suggestedFilename: 'missing.pdf',
+    })
+    store.failDownload('download-failed', new Error('network error'), 'failed')
+
+    await store.startDownload({
+      id: 'download-cancelled',
+      trigger: 'user',
+      tabId: 'browser',
+      workspaceKey: null,
+      sourceUrl: 'https://example.test/cancelled.zip',
+      suggestedFilename: 'cancelled.zip',
+    })
+    store.failDownload('download-cancelled', new Error('user cancelled'), 'cancelled')
+
+    expect(store.getDownload('download-failed')).toMatchObject({
+      status: 'failed',
+      fileMissing: false,
+    })
+    expect(store.getDownload('download-cancelled')).toMatchObject({
+      status: 'cancelled',
+      fileMissing: false,
+    })
+    expect(send).toHaveBeenLastCalledWith(
+      'browserDownload:changed',
+      expect.objectContaining({
+        download: expect.objectContaining({
+          id: 'download-cancelled',
+          status: 'cancelled',
+          fileMissing: false,
+        }),
+      }),
+    )
+  })
+
+  it('marks records as missing only when a completed non-discarded file was removed externally', async () => {
     const { store } = createStore()
     await store.load()
     const { targetPath } = await store.startDownload({
@@ -250,10 +295,18 @@ describe('BrowserDownloadStore', () => {
     })
     await writeFile(targetPath, 'pdf')
     store.completeDownload('download-1', targetPath)
+    expect(store.getDownload('download-1')?.fileMissing).toBe(false)
+
     await unlink(targetPath)
 
     expect(store.getDownload('download-1')?.fileMissing).toBe(true)
     await expect(store.openDownload('download-1')).rejects.toThrow('下载文件已不存在')
+
+    await store.discardDownload('download-1')
+    expect(store.getDownload('download-1')).toMatchObject({
+      retention: 'discarded',
+      fileMissing: false,
+    })
   })
 })
 

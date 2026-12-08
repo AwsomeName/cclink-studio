@@ -442,6 +442,49 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     expect(requestConfirmation).toHaveBeenCalledOnce()
   })
 
+  it('auto-allows a Codex file patch in auto mode but still confirms deletions', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'auto' })
+    const patch = { changes: [{ path: '/workspace/a.h', kind: { type: 'update' } }] }
+
+    await expect(
+      broker.authorizeClassifiedTool({
+        toolName: 'Codex 文件修改',
+        params: patch,
+        riskLevel: 'write',
+        context,
+      }),
+    ).resolves.toEqual({ behavior: 'allow' })
+    expect(requestConfirmation).not.toHaveBeenCalled()
+
+    await expect(
+      broker.authorizeClassifiedTool({
+        toolName: 'Codex 文件修改',
+        params: { changes: [{ path: '/workspace/a.h', kind: { type: 'delete' } }] },
+        riskLevel: 'destructive',
+        context,
+      }),
+    ).resolves.toMatchObject({ behavior: 'allow', confirmationGranted: true })
+    expect(requestConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ riskLevel: 'destructive', allowAlways: false }),
+    )
+  })
+
+  it.each<PermissionMode>(['categorized', 'strict'])(
+    'keeps confirming classified writes in %s mode',
+    async (mode) => {
+      const { broker, requestConfirmation } = createBroker({ mode })
+      await broker.authorizeClassifiedTool({
+        toolName: 'Codex 文件修改',
+        params: { changes: [] },
+        riskLevel: 'write',
+        context,
+      })
+      expect(requestConfirmation).toHaveBeenCalledWith(
+        expect.objectContaining({ riskLevel: 'write', allowAlways: false }),
+      )
+    },
+  )
+
   it('keeps the scheduled-task read-only policy unaffected by guarded mode', async () => {
     const { broker } = createBroker({ mode: 'auto-except-destructive' })
 

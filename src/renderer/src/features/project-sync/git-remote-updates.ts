@@ -65,6 +65,7 @@ export async function saveGitSyncPrefs(path: string, next: Partial<GitSyncPrefs>
 export async function checkRemoteUpdates(
   path: string,
   trigger: GitSyncTrigger = 'manual',
+  httpsUpstreamOnly?: true,
 ): Promise<boolean> {
   const state = useStore.getState()[path] ?? empty
   if (state.checking || state.pulling) return false
@@ -72,11 +73,12 @@ export async function checkRemoteUpdates(
   try {
     const result = await window.cclinkStudio.git.transfer({
       action: 'fetch',
+      httpsUpstreamOnly,
       workspacePath: path,
       trigger,
     })
     if (!result.success) throw Error(result.error.message)
-    patch(path, { checking: false, check: result.snapshot, checkedAt: new Date().toISOString() })
+    patch(path, { checking: false, check: result.snapshot, checkedAt: result.snapshot.checkedAt })
     await refreshGit(path)
     return true
   } catch (e) {

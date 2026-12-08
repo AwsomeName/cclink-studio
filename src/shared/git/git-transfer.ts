@@ -18,6 +18,7 @@ export const gitTransferInputSchema = z
       'project-sync',
     ]),
     workspacePath: bounded.optional(),
+    httpsUpstreamOnly: z.literal(true).optional(),
     url: bounded.optional(),
     destinationParent: bounded.optional(),
     /** Clone only: the empty directory the user picked; the clone lands exactly here. */

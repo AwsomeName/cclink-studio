@@ -172,7 +172,7 @@ export interface LocalAcpBackendOptions {
   workspaceRoot: string
   /** Resolves the executable; tests inject a fake server. */
   resolveExecutable?: () => Promise<string | null>
-  /** Project-scoped delegation (ADR 0046); omit for text-only ADR 0030 turns. */
+  /** Project-scoped delegation (ADR 0047); omit for text-only ADR 0030 turns. */
   delegation?: AcpDelegationOptions
 }
 
@@ -453,7 +453,7 @@ export class LocalAcpBackend implements IAgentBackend {
     return this.sessionId
   }
 
-  /** Text-only turns never grant a tool; project delegation decides per ADR 0046. */
+  /** Text-only turns never grant a tool; project delegation decides per ADR 0047. */
   private async handlePermission(params: RequestPermissionRequest) {
     const delegation = this.options.delegation
     if (delegation) {

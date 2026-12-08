@@ -4,7 +4,7 @@
 
 ## 结论（2026-12-08 按用户决定更新）
 
-> 用户决定：**在哪个项目，就给 agy 哪个文件夹的权限。** 见 [ADR 0046](../../decisions/0046-agy-delegation-project-folder.md)（accepted）。
+> 用户决定：**在哪个项目，就给 agy 哪个文件夹的权限。** 见 [ADR 0047](../../decisions/0047-agy-delegation-project-folder.md)（accepted）。
 
 - 新增固定用途的 Studio MCP 工具 `agy_delegate`，会话 Agent 把任务交给本机 agy，**同步等待**结果后继续对话。
 - agy 的工作目录就是发起会话所在的本地项目根目录，能直接读该项目；改、删、移动文件只在全部路径都落在项目根目录内时放行，项目外一律拒绝。`edit` 模式下可在项目目录运行命令（2026-12-08 用户确认允许）。
@@ -22,7 +22,7 @@
 **需要修正**
 
 1. **超时 120s 太短。** 本次实测 agy 写这份方案就用了约 2–3 分钟。Codex 后端给 MCP 设的 `tool_timeout_sec` 是 3600（`local-codex-backend.ts:256`），不存在宿主先断的问题。建议默认 10 分钟，可被会话"停止"取消。Claude 后端的 MCP 超时需在实现时核对。
-2. ~~去掉 `patch` 模式~~（2026-12-08 作废：agy 直接在项目内改文件，见 ADR 0046）。
+2. ~~去掉 `patch` 模式~~（2026-12-08 作废：agy 直接在项目内改文件，见 ADR 0047）。
 3. **确认弹窗从简。** 会话禁网（`networkAccess=false`）只约束 Codex 沙箱，MCP 工具本来就在主进程执行（`web_search` 也一样联网且不弹窗）。按用户"效率优先、按项开放并提示风险"的偏好：在设置里给"允许会话 Agent 委派给 agy"开关（默认开），工具描述与首次结果卡片提示"内容会发往 Antigravity 云端"，不做每工作区三选一弹窗。
 4. **工具不可用时也要注册。** agy 方案已指出，这里强调：若因未就绪而隐藏工具，Agent 仍会说"没有入口"。工具始终存在，调用时返回结构化错误。
 
@@ -42,7 +42,7 @@
 | 工具 | `agy_delegate`，新模块 `src/main/mcp/modules/agy/` |
 | 入参 | `task`（要 agy 做什么）、`context`（可选补充文本，如对话要点）、`mode`: `review` \| `edit` |
 | 出参 | 成功 `{ ok, agyVersion, durationMs, reply, changedFiles, commands, deniedActions }`；失败 `isError` + `{ code, message, actionHint }`，code ∈ `AGY_MISSING` / `AGY_INCOMPATIBLE` / `AGY_NOT_LOGGED_IN` / `AGY_QUOTA_EXHAUSTED` / `AGY_TOOL_BLOCKED` / `AGY_TIMEOUT` / `AGY_CANCELLED` / `AGY_DISABLED` / `AGY_NO_LOCAL_WORKSPACE` |
-| 执行 | 主进程 `AgyDelegationService`：探测就绪 → 以临时子会话 `agy-delegate-<runId>` 调 `startStudioRun`（`runtimeBinding` 为 agy，用途标记为会话委派，工作目录为父会话的本地项目根目录，权限按 ADR 0046 逐条判定）→ 等终态 → 回传 |
+| 执行 | 主进程 `AgyDelegationService`：探测就绪 → 以临时子会话 `agy-delegate-<runId>` 调 `startStudioRun`（`runtimeBinding` 为 agy，用途标记为会话委派，工作目录为父会话的本地项目根目录，权限按 ADR 0047 逐条判定）→ 等终态 → 回传 |
 | 复用 | `AGY_PROFILE`、`probeAcpRuntime`、`probeLocalAgy`、Owner 的纯文本投递与回复收集（抽成共享函数，不复制） |
 | 防递归 | agy/Owner 子会话不注册该工具 |
 
@@ -74,7 +74,7 @@
 
 # 会话 Agent 委派本机 agy
 
-**结论**：新增固定用途的 Studio MCP 工具 `agy_delegate`（`src/main/mcp/modules/agy/`），由主进程 `AgyDelegationService` 复用 `AGY_PROFILE` 与 `AgentBridge.startStudioRun` 同步调用本机 `agy acp`。用户说“交给 agy 评估/做”时，会话 Agent 传入任务与代码摘录拿回评估结论或补丁继续对话，文件落盘仍由主会话 Agent 执行。**第一版按“最小纵向闭环”做 ADR 0030 内的纯文本摘录委派**；**推荐紧接立 ADR 0046 按项开放只读用户工作空间**，消除主 Agent 手工搬运代码的名义隔离。
+**结论**：新增固定用途的 Studio MCP 工具 `agy_delegate`（`src/main/mcp/modules/agy/`），由主进程 `AgyDelegationService` 复用 `AGY_PROFILE` 与 `AgentBridge.startStudioRun` 同步调用本机 `agy acp`。用户说“交给 agy 评估/做”时，会话 Agent 传入任务与代码摘录拿回评估结论或补丁继续对话，文件落盘仍由主会话 Agent 执行。**第一版按“最小纵向闭环”做 ADR 0030 内的纯文本摘录委派**；**推荐紧接立 ADR 0047 按项开放只读用户工作空间**，消除主 Agent 手工搬运代码的名义隔离。
 
 ## 1. 用户验收动作
 
@@ -96,8 +96,8 @@
 
 ## 3. agy 能看到什么
 
-- **推荐：按项开放只读用户工作空间（立 ADR 0046 修订 0030）**。理由：① 主 Agent 本就有工作空间权限，空目录拦不住主 Agent 读文件后粘进文本外发，属“名义隔离”，只会逼主 Agent 搬运代码（慢、耗双倍上下文、长文件截断漏检），且 `agy acp` 无启动参数可卸载内置工具，见到路径极易调 `read_file` 触发 ADR 0030 取消整轮；② 写文件/跑命令/越界读仍由拒绝全部 `session/request_permission` 硬性拦死，真正的云端出境与内置联网搜索风险通过风险提示+按项授权治理。
-- **第一版做哪个**：**先做“只传会话 Agent 摘录的文本”（ADR 0030 内）**。零改动 `LocalAcpBackend` 空目录隔离与 `agent-bridge.ts:424` 纯文本守卫，由宿主前置包裹“当前为空目录、严禁调用任何工具”指令最快跑通闭环；待 ADR 0046 获批后再放开只读工作空间 `cwd`。
+- **推荐：按项开放只读用户工作空间（立 ADR 0047 修订 0030）**。理由：① 主 Agent 本就有工作空间权限，空目录拦不住主 Agent 读文件后粘进文本外发，属“名义隔离”，只会逼主 Agent 搬运代码（慢、耗双倍上下文、长文件截断漏检），且 `agy acp` 无启动参数可卸载内置工具，见到路径极易调 `read_file` 触发 ADR 0030 取消整轮；② 写文件/跑命令/越界读仍由拒绝全部 `session/request_permission` 硬性拦死，真正的云端出境与内置联网搜索风险通过风险提示+按项授权治理。
+- **第一版做哪个**：**先做“只传会话 Agent 摘录的文本”（ADR 0030 内）**。零改动 `LocalAcpBackend` 空目录隔离与 `agent-bridge.ts:424` 纯文本守卫，由宿主前置包裹“当前为空目录、严禁调用任何工具”指令最快跑通闭环；待 ADR 0047 获批后再放开只读工作空间 `cwd`。
 
 ## 4. 让会话 Agent 知道 agy 与异常降级
 
@@ -124,7 +124,7 @@
 
 ## 7. 风险与开放问题
 
-1. **纯文本模式误调工具导致整轮取消**：靠宿主禁工具包裹词 + `AGY_TOOL_BLOCKED` 去路径重试 1 次缓解，落地 ADR 0046 后根治。
-2. **只读工作空间的连带联网搜索**：`agy acp` 读工作空间与联网搜索均不发权限请求，评审 ADR 0046 时需确认在授权框一并提示联网行为。
+1. **纯文本模式误调工具导致整轮取消**：靠宿主禁工具包裹词 + `AGY_TOOL_BLOCKED` 去路径重试 1 次缓解，落地 ADR 0047 后根治。
+2. **只读工作空间的连带联网搜索**：`agy acp` 读工作空间与联网搜索均不发权限请求，评审 ADR 0047 时需确认在授权框一并提示联网行为。
 3. **超时阈值对齐**：需核对 Codex/Claude 宿主 MCP `tool_timeout`，确保 120s 小于宿主断连阈值。
 4. **瞬态子会话隔离**：`agy-delegate-*` 子会话须标记瞬态，不写入用户会话列表与历史记录。

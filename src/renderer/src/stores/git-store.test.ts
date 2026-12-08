@@ -92,6 +92,17 @@ describe('git-store', () => {
     await useGitStore.getState().loadWorkspace(firstWorkspace)
     await useGitStore.getState().loadDiff('README.md', 'unstaged')
 
+    const changed = {
+      path: 'README.md',
+      originalPath: null,
+      stagedStatus: null,
+      unstagedStatus: 'M',
+      conflicted: false,
+      untracked: false,
+    }
+    getSnapshot.mockResolvedValue({ ...snapshot(firstWorkspace, 'main'), changes: [changed] })
+    await useGitStore.getState().refresh()
+    expect(getDiff).toHaveBeenCalledTimes(2)
     expect(getDiff).toHaveBeenCalledWith({
       workspacePath: firstWorkspace,
       path: 'README.md',

@@ -61,6 +61,47 @@ describe('local read-only Altium conversion', () => {
     ])
   })
 
+  it('lists sheet text with its owner and pins Windows CJK font widths', () => {
+    const withPart =
+      schematic.replace(
+        '|RECORD=31|SHEETSTYLE=0',
+        '|RECORD=31|SHEETSTYLE=0|FONTIDCOUNT=2|SIZE1=10|FONTNAME1=Times New Roman|SIZE2=10|FONTNAME2=宋体',
+      ) +
+      '\n|RECORD=1|LIBREFERENCE=MP2161|CURRENTPARTID=1|LOCATION.X=300|LOCATION.Y=400' +
+      '\n|RECORD=14|OWNERINDEX=3|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=400|CORNER.X=340|CORNER.Y=450' +
+      '\n|RECORD=2|OWNERINDEX=3|OWNERPARTID=1|LOCATION.X=300|LOCATION.Y=420|PINLENGTH=10|PINCONGLOMERATE=34|DESIGNATOR=3|NAME=FB2' +
+      '\n|RECORD=34|OWNERINDEX=3|OWNERPARTID=-1|NAME=Designator|TEXT=U5|LOCATION.X=300|LOCATION.Y=460' +
+      '\n|RECORD=41|OWNERINDEX=3|OWNERPARTID=-1|NAME=Comment|TEXT=MP2161|LOCATION.X=320|LOCATION.Y=460' +
+      '\n|RECORD=25|LOCATION.X=500|LOCATION.Y=500|TEXT=VCC18_OLED|FONTID=1' +
+      '\n|RECORD=4|LOCATION.X=600|LOCATION.Y=600|TEXT=已经设置成3.3V|FONTID=2'
+    const result = parseAltiumPreview({
+      bytes: serializeAltiumSchDocToBinary(withPart),
+      fileName: 'pmic.SchDoc',
+      path: '/workspace/pmic.SchDoc',
+    })
+    if (result.kind !== 'altium-drawing') throw new Error('expected drawing')
+    const byText = (value: string) => result.texts?.find((text) => text.text === value)
+    expect(byText('U5')?.owner).toEqual({ kind: 'component', designator: 'U5', role: 'designator' })
+    expect(byText('MP2161')?.owner).toEqual({
+      kind: 'component',
+      designator: 'U5',
+      role: 'parameter',
+      name: 'Comment',
+    })
+    expect(byText('VCC18_OLED')?.owner).toEqual({ kind: 'net', role: 'net-label' })
+    const note = byText('已经设置成3.3V')
+    expect(note?.owner).toEqual({ kind: 'note' })
+    expect(byText('&lt;script&gt;alert(1)&lt;/script&gt;')).toBeUndefined()
+    expect(byText('<script>alert(1)</script>')).toBeDefined()
+    // Whatever font the sheet names, a 宋体 text gets fallbacks and its SimSun width pinned.
+    const svg = Buffer.from(result.content, 'base64').toString()
+    // 5 CJK glyphs at one em, 4 Latin glyphs at half an em.
+    expect(note?.font).toBe("'宋体', SimSun, 'Songti SC', STSong, serif")
+    expect(note?.width).toBe(70)
+    expect(svg).toContain('textLength="70" lengthAdjust="spacingAndGlyphs"')
+    expect(svg).not.toContain('<script>')
+  })
+
   it('places PCB components in the same coordinates as the board image', () => {
     const withComponent =
       pcb +

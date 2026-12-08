@@ -11,6 +11,8 @@ export interface AltiumViewMemory {
   drawing: AltiumDrawingPreview
   selectedLayer: string
   showHidden: boolean
+  /** 整理文字（只读） was on. */
+  tidy?: boolean
   view: { scale: number; x: number; y: number }
 }
 

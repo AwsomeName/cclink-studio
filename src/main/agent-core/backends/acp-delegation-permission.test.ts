@@ -19,7 +19,7 @@ function createFakeRealpath(
   }
 }
 
-describe('decideAcpDelegationPermission (ADR 0046)', () => {
+describe('decideAcpDelegationPermission (ADR 0047)', () => {
   it('allows read and search inside project and when locations are omitted', async () => {
     const realpath = createFakeRealpath({
       '/Users/dev/project-a/src/index.ts': '/Users/dev/project-a/src/index.ts',

@@ -113,6 +113,11 @@ export function registerGitIpc(
   registerTrustedIpcContract(gitIpcContracts.commit, trustedRendererGuard, (_event, input) =>
     service.commit(input),
   )
+  registerTrustedIpcContract(gitIpcContracts.sync, trustedRendererGuard, (event, input) => {
+    if (!fileService?.canActivateWorkspace(event.sender.id, input.workspacePath))
+      throw Error('请先打开项目')
+    return service.sync(input)
+  })
   registerTrustedIpcContract(gitIpcContracts.push, trustedRendererGuard, (_event, input) =>
     service.push(input),
   )

@@ -22,7 +22,7 @@ import { GitWorkspaceService } from './git-workspace-service'
 let tempDir = ''
 
 beforeEach(async () => {
-  tempDir = await mkdtemp(join(tmpdir(), 'cclink-studio-git-workspace-'))
+  tempDir = await realpath(await mkdtemp(join(tmpdir(), 'cclink-studio-git-workspace-')))
   mockPaths.userData = join(tempDir, 'user-data')
   await mkdir(mockPaths.userData, { recursive: true })
 })
@@ -447,8 +447,138 @@ describe('GitWorkspaceService', () => {
   })
 })
 
-function createService(workspacePath: string): GitWorkspaceService {
+describe('explicit HTTPS sync with a real upstream and second clone', () => {
+  it.each(['fast-forward', 'merge', 'conflict', 'push-failure', 'protected-path'])(
+    '%s',
+    async (scenario) => {
+      const root = join(tempDir, 'workspace')
+      const other = join(tempDir, 'other')
+      const bare = join(tempDir, 'upstream.git')
+      const url = 'https://github.com/fixture/notes.git'
+      const account = { username: 'fixture', token: 'test-only-value' }
+      const resolveAuthentication = vi.fn(async (remoteUrl: string) =>
+        remoteUrl === url ? account : null,
+      )
+      await git(tempDir, ['init', '--bare', '-b', 'main', bare])
+      await git(tempDir, ['clone', bare, root])
+      const save = async (cwd: string, path: string, content: string) => {
+        await writeFile(join(cwd, path), content)
+        await git(cwd, ['add', '--', path])
+        await git(cwd, [
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit',
+          '-m',
+          content,
+        ])
+      }
+      await git(root, ['config', 'user.name', 'Test'])
+      await git(root, ['config', 'user.email', 'test@example.invalid'])
+      await save(root, 'base.md', 'initial')
+      await git(root, ['push', '-u', 'origin', 'main'])
+      await git(tempDir, ['clone', bare, other])
+      if (scenario === 'protected-path') {
+        await mkdir(join(other, '.cclink-studio'), { recursive: true })
+        await save(other, '.cclink-studio/project.json', 'remote identity')
+      } else await save(other, 'base.md', 'remote')
+      await git(other, ['push'])
+      if (scenario !== 'fast-forward')
+        await save(root, scenario === 'conflict' ? 'base.md' : 'local.md', 'local')
+      const before = await gitOutput(root, ['rev-parse', 'HEAD'])
+      const incoming = await gitOutput(other, ['rev-parse', 'HEAD'])
+      await git(root, ['remote', 'set-url', 'origin', url])
+      const run = GitExecutor.prototype.run
+      let rejectPush = scenario === 'push-failure'
+      // Only redirect transport in this fixture. Index, merge, abort and push run real Git.
+      const transport = vi.spyOn(GitExecutor.prototype, 'run').mockImplementation(function (
+        this: GitExecutor,
+        cwd,
+        args,
+        auth,
+      ) {
+        const network = args.findIndex((arg) => arg === 'push' || arg === 'fetch')
+        if (network < 0) return run.call(this, cwd, args, auth)
+        expect(auth).toEqual(account)
+        if (rejectPush && args[network] === 'push') return Promise.reject(Error('offline'))
+        const redirected = [
+          ...args.slice(0, network),
+          '-c',
+          'protocol.file.allow=always',
+          '-c',
+          `url.${bare}.insteadOf=${url}`,
+          ...args.slice(network),
+        ]
+        return run.call(this, cwd, redirected, auth)
+      })
+      try {
+        const service = createService(root, { resolveAuthentication })
+        const sync = async () =>
+          service.sync({
+            workspacePath: root,
+            expectedRevision: (await service.getSnapshot(root)).revision,
+          })
+        const result = await sync()
+        if (scenario === 'protected-path') {
+          expect(result).toMatchObject({
+            success: false,
+            message: expect.stringContaining('禁止共享'),
+          })
+          expect(await gitOutput(root, ['rev-parse', 'HEAD'])).toBe(before)
+          return
+        }
+        if (scenario === 'conflict') {
+          expect(result).toMatchObject({
+            success: false,
+            errorCode: 'MERGE_CONFLICT',
+            conflictPaths: ['base.md'],
+            snapshot: { changeCount: 0 },
+          })
+          expect(await gitOutput(root, ['rev-parse', 'HEAD'])).toBe(before)
+          expect(await gitOutput(root, ['status', '--porcelain'])).toBe('')
+          await expect(git(root, ['rev-parse', '--verify', 'MERGE_HEAD'])).rejects.toThrow()
+          return
+        }
+        if (scenario === 'push-failure') {
+          expect(result).toMatchObject({
+            success: false,
+            errorCode: 'PUSH_FAILED',
+            message: expect.stringContaining('本地提交与拉取已保留'),
+          })
+          expect(await gitOutput(bare, ['rev-parse', 'main'])).toBe(incoming)
+          rejectPush = false
+          expect((await sync()).success).toBe(true)
+        } else expect(result.success, result.message).toBe(true)
+        if (scenario === 'fast-forward')
+          expect(await gitOutput(root, ['rev-parse', 'HEAD'])).toBe(incoming)
+        else {
+          expect(await gitOutput(root, ['rev-parse', 'HEAD^1'])).toBe(before)
+          expect(await gitOutput(root, ['rev-parse', 'HEAD^2'])).toBe(incoming)
+        }
+        expect(await gitOutput(root, ['rev-parse', 'HEAD'])).toBe(
+          await gitOutput(bare, ['rev-parse', 'main']),
+        )
+        expect(await service.getSnapshot(root)).toMatchObject({
+          ahead: 0,
+          behind: 0,
+          changeCount: 0,
+        })
+      } finally {
+        transport.mockRestore()
+      }
+    },
+    60_000,
+  )
+})
+
+function createService(
+  workspacePath: string,
+  options: ConstructorParameters<typeof GitWorkspaceService>[1] = {},
+): GitWorkspaceService {
   const workspaceStateService = {
+    getSnapshot: async () => ({ sections: {} }),
+    setSection: async () => {},
     resolveLocalWorkspace: async (requestedPath: string) => ({
       valid: requestedPath === workspacePath,
       workspacePath,
@@ -457,6 +587,7 @@ function createService(workspacePath: string): GitWorkspaceService {
   return new GitWorkspaceService(workspaceStateService, {
     runner: new GitExecutor({ askPassDirectory: join(tempDir, 'askpass') }),
     now: () => new Date('2026-08-17T10:00:00.000Z'),
+    ...options,
   })
 }
 

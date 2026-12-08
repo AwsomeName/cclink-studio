@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   AltiumDrawingPreview,
   AltiumPreview as AltiumPreviewResult,
@@ -11,13 +11,8 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { AudioGuidePanel, AudioOverlay } from './AltiumAudioGuide'
-import {
-  ZOOM_SENSITIVITY_MAX,
-  ZOOM_SENSITIVITY_MIN,
-  loadZoomSensitivity,
-  saveZoomSensitivity,
-  wheelZoomFactor,
-} from './altium-zoom'
+import { DrawingStatusBar, DrawingToolbar } from './DrawingToolbar'
+import { loadZoomSensitivity, saveZoomSensitivity, wheelZoomFactor } from './altium-zoom'
 import { audioSheet, audioLessons, type AudioChannel } from './altium-audio-lesson'
 import {
   recallAltiumView,
@@ -25,6 +20,8 @@ import {
   trackLiveAltiumView,
   type AltiumViewMemory,
 } from './altium-view-memory'
+import { canvasMeasure, describeOwner, findOverlapClusters } from './altium-text-overlaps'
+import { AltiumTidyLeaders, AltiumTidySwitch, useAltiumTidy } from './AltiumTidyView'
 import './altium-preview.css'
 
 /** Optional component picking on a PCB (used by 板子检查 short work). */
@@ -50,15 +47,14 @@ export function AltiumPreview({ result, onOpenExternal, board, menu }: Props): R
   if (result.kind === 'altium-project') {
     return (
       <div className="file-preview altium-preview" data-testid="altium-project">
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName} · 工程 · 只读</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <button type="button" onClick={onOpenExternal}>
-            系统打开
-          </button>
-        </div>
+        <DrawingToolbar
+          docKind="project"
+          fileName={result.fileName}
+          filePath={result.path}
+          badgeTypeLabel="工程"
+          onOpenExternal={onOpenExternal}
+          openExternalLabel="系统打开"
+        />
         <div className="altium-project-documents">
           <p>选择原理图或 PCB 查看图纸。</p>
           {result.documents.length === 0 && <p>此工程没有图纸引用。</p>}
@@ -124,10 +120,26 @@ function AltiumDrawing({
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState(remembered?.view ?? { scale: 1, x: 0, y: 0 })
   const [guideIndex, setGuideIndex] = useState<number | null>(null)
+  // Overlapping text: marked on request; the sheet itself is never re-laid out.
+  const [showOverlaps, setShowOverlaps] = useState(false)
+  const [clusterIndex, setClusterIndex] = useState<number | null>(null)
+  const [hoverMember, setHoverMember] = useState<number | null>(null)
+  // 整理文字（只读）: off by default; the Tab remembers its own choice.
+  const [tidy, setTidy] = useState(remembered?.tidy ?? false)
+  const [markTidyOverlaps, setMarkTidyOverlaps] = useState(true)
   const [channel, setChannel] = useState<AudioChannel>('left')
   const beforeGuide = useRef(view)
-  const latest = useRef({ drawing, selectedLayer, showHidden, view, guideIndex, loading, error })
-  latest.current = { drawing, selectedLayer, showHidden, view, guideIndex, loading, error }
+  const latest = useRef({
+    drawing,
+    selectedLayer,
+    showHidden,
+    view,
+    guideIndex,
+    loading,
+    error,
+    tidy,
+  })
+  latest.current = { drawing, selectedLayer, showHidden, view, guideIndex, loading, error, tidy }
   const tabId = menu?.tabId
   useEffect(() => {
     if (!tabId) return
@@ -140,6 +152,7 @@ function AltiumDrawing({
         drawing: state.drawing,
         selectedLayer: state.selectedLayer,
         showHidden: state.showHidden,
+        tidy: state.tidy,
         // Leaving mid-guide keeps the view you had before the guide took over.
         view: state.guideIndex === null ? state.view : beforeGuide.current,
       }
@@ -164,6 +177,8 @@ function AltiumDrawing({
     offsetY: number
     /** Part under the press; a press released without dragging picks it. */
     pick: string | null
+    /** Overlap mark under the press; a click opens its list. */
+    cluster: number | null
   } | null>(null)
   useEffect(
     () => () => {
@@ -211,6 +226,9 @@ function AltiumDrawing({
   const loadLayer = async (layer: string, hidden = showHidden): Promise<void> => {
     if (guideIndex !== null) closeGuide()
     const generation = ++request.current
+    // Overlaps belong to the drawing being replaced.
+    setClusterIndex(null)
+    setHoverMember(null)
     setSelectedLayer(layer)
     setShowHidden(hidden)
     setLoading(true)
@@ -265,6 +283,72 @@ function AltiumDrawing({
   const fit = (): void => setView({ scale: 1, x: 0, y: 0 })
 
   const geometry = drawing.board
+  const originalOverlaps = useMemo(
+    () =>
+      drawing.texts && !loading && !error
+        ? findOverlapClusters(drawing.texts, canvasMeasure())
+        : { boxes: [], clusters: [] },
+    [drawing.texts, loading, error],
+  )
+  const tidyView = useAltiumTidy(drawing, tidy && !loading && !error, originalOverlaps.boxes)
+  const overlaps = useMemo(
+    () =>
+      tidyView.result?.moves.length && tidyView.texts
+        ? findOverlapClusters(tidyView.texts, canvasMeasure())
+        : originalOverlaps,
+    [tidyView.result, tidyView.texts, originalOverlaps],
+  )
+  const marksVisible = tidyView.result ? markTidyOverlaps : showOverlaps
+  const changeMarks = tidyView.result ? setMarkTidyOverlaps : setShowOverlaps
+  const cluster = clusterIndex === null ? undefined : overlaps.clusters[clusterIndex]
+  const clusterAt = (element: EventTarget | null): number | null => {
+    const raw =
+      element instanceof Element
+        ? element.closest<SVGElement>('.altium-overlap-mark')?.dataset.cluster
+        : undefined
+    return raw === undefined ? null : Number(raw)
+  }
+  const openCluster = (index: number | null): void => {
+    setClusterIndex(index)
+    setHoverMember(null)
+    if (index !== null) changeMarks(true)
+  }
+  // Bring the open overlap into view, zoomed in enough to read it.
+  useEffect(() => {
+    const element = stage.current
+    if (!cluster || !geometry || !element) return
+    const { width, height } = element.getBoundingClientRect()
+    if (!width || !height) return
+    const fitScale = Math.min(width / geometry.width, height / geometry.height)
+    const box = cluster.box
+    const scale = Math.max(
+      1,
+      Math.min(
+        12,
+        (0.35 * Math.min(width / (box.x2 - box.x1 + 40), height / (box.y2 - box.y1 + 40))) /
+          fitScale,
+      ),
+    )
+    setView({
+      scale,
+      x: -((box.x1 + box.x2) / 2 - geometry.width / 2) * fitScale * scale,
+      y: -((box.y1 + box.y2) / 2 - geometry.height / 2) * fitScale * scale,
+    })
+    // Only opening another overlap moves the view.
+  }, [cluster])
+  // About 13px on screen at any zoom: SVG units shown per pixel shrink as the sheet grows.
+  const stageWidth = stage.current?.clientWidth ?? 0
+  const stageHeight = stage.current?.clientHeight ?? 0
+  const sheetFit =
+    geometry && stageWidth && stageHeight
+      ? Math.min(stageWidth / geometry.width, stageHeight / geometry.height)
+      : 0.4
+  const badgeSize = 13 / (sheetFit * view.scale)
+  const hoveredOwner = hoverMember === null ? undefined : drawing.texts?.[hoverMember]?.owner
+  const hoveredPart =
+    hoveredOwner?.kind === 'component'
+      ? geometry?.components.find((item) => item.designator === hoveredOwner.designator)
+      : undefined
   // 板子检查 drives its own selection; a plain preview tab keeps a local, disposable one.
   const picking: AltiumBoardSelection | null = !geometry
     ? null
@@ -319,93 +403,81 @@ function AltiumDrawing({
     // Only a new focus request moves the view.
   }, [picking?.focusKey])
 
+  const countsSummary = drawing.counts
+    .map((count) => `${count.label} ${count.value.toLocaleString()}`)
+    .join(' · ')
+
   return (
     <div
       className="file-preview altium-preview"
       data-testid="altium-drawing"
       data-kind={drawing.documentKind}
     >
-      <div className="file-preview-toolbar">
-        <div>
-          <div className="file-preview-title">
-            {initial.fileName} · {drawing.documentKind === 'pcb' ? 'PCB' : '原理图'} · 只读
-          </div>
-          <div className="file-preview-path">{initial.path}</div>
-        </div>
-        <div className="file-preview-toolbar-actions">
-          <button type="button" disabled={loading} onClick={() => void loadLayer(selectedLayer)}>
-            重新加载
-          </button>
-          <button type="button" onClick={onOpenExternal}>
-            系统打开
-          </button>
-        </div>
-      </div>
-      <div className="altium-controls">
-        {drawing.documentKind === 'pcb' && (
-          <label>
-            PCB 层{' '}
-            <select
-              aria-label="PCB 层"
-              value={selectedLayer}
-              disabled={loading}
-              onChange={(event) => void loadLayer(event.target.value)}
-            >
-              <option value="">全部层</option>
-              {drawing.layers.map((layer) => (
-                <option key={layer} value={layer}>
-                  {layer}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label>
-          <input
-            type="checkbox"
-            checked={showHidden}
-            disabled={loading}
-            onChange={(event) => void loadLayer(selectedLayer, event.target.checked)}
-          />
-          显示隐藏文字
-        </label>
-        <label
-          className="altium-sensitivity"
-          title={`滚轮和触控板缩放的快慢，${initial.documentKind === 'pcb' ? 'PCB' : '原理图'}单独记住`}
-        >
-          缩放灵敏度
-          <input
-            type="range"
-            aria-label="缩放灵敏度"
-            min={ZOOM_SENSITIVITY_MIN}
-            max={ZOOM_SENSITIVITY_MAX}
-            step={0.05}
-            value={sensitivity}
-            onChange={(event) => changeSensitivity(Number(event.target.value))}
-          />
-          <output>{Math.round(sensitivity * 100)}%</output>
-        </label>
-        <button type="button" aria-label="缩小图纸" onClick={() => zoom(1 / 1.25)}>
-          −
-        </button>
-        <output aria-label="图纸缩放">{Math.round(view.scale * 100)}%</output>
-        <button type="button" aria-label="放大图纸" onClick={() => zoom(1.25)}>
-          +
-        </button>
-        <button type="button" onClick={fit}>
-          适合窗口
-        </button>
-        {supported && guideIndex === null && (
-          <button type="button" onClick={openGuide}>
-            定位 U9 · 带我读图
-          </button>
-        )}
-        <span className="altium-counts">
-          {drawing.counts
-            .map((count) => `${count.label} ${count.value.toLocaleString()}`)
-            .join(' · ')}
-        </span>
-      </div>
+      <DrawingToolbar
+        docKind={drawing.documentKind === 'pcb' ? 'pcb' : 'schematic'}
+        fileName={initial.fileName}
+        filePath={initial.path}
+        badgeTypeLabel={drawing.documentKind === 'pcb' ? 'PCB' : '原理图'}
+        contextSelect={
+          drawing.documentKind === 'pcb'
+            ? {
+                prefixLabel: '层',
+                ariaLabel: 'PCB 层',
+                value: selectedLayer,
+                disabled: loading,
+                options: [
+                  { value: '', label: '全部层' },
+                  ...drawing.layers.map((layer) => ({ value: layer, label: layer })),
+                ],
+                onChange: (value) => void loadLayer(value),
+              }
+            : undefined
+        }
+        zoom={{
+          scale: view.scale,
+          onZoomIn: () => zoom(1.25),
+          onZoomOut: () => zoom(1 / 1.25),
+          onFit: fit,
+        }}
+        primaryAction={
+          supported && guideIndex === null
+            ? {
+                label: '定位 U9 · 带我读图',
+                title: '定位 U9 · 带我读图',
+                variant: 'accent',
+                icon: 'sparkle',
+                onClick: openGuide,
+              }
+            : undefined
+        }
+        onReload={() => void loadLayer(selectedLayer)}
+        reloadDisabled={loading}
+        onOpenExternal={onOpenExternal}
+        openExternalLabel="系统打开"
+        hiddenTextOption={{
+          checked: showHidden,
+          disabled: loading,
+          onChange: (checked) => void loadLayer(selectedLayer, checked),
+        }}
+        overlapTextOption={
+          overlaps.clusters.length > 0
+            ? {
+                count: overlaps.clusters.length,
+                checked: marksVisible,
+                onChange: (checked) => {
+                  changeMarks(checked)
+                  if (!checked) openCluster(null)
+                },
+              }
+            : undefined
+        }
+        sensitivityOption={{
+          value: sensitivity,
+          hint: `滚轮与触控板缩放快慢，${initial.documentKind === 'pcb' ? 'PCB' : '原理图'}单独记住`,
+          onChange: changeSensitivity,
+        }}
+        metaSummary={countsSummary}
+      />
       <div
         className="altium-stage"
         ref={stage}
@@ -422,6 +494,7 @@ function AltiumDrawing({
             offsetX: view.x,
             offsetY: view.y,
             pick: designatorAt(event.target),
+            cluster: clusterAt(event.target),
           }
         }}
         onPointerMove={(event) => {
@@ -438,8 +511,13 @@ function AltiumDrawing({
           drag.current = null
           // A click picks the part under it, a click on blank paper clears the pick; dragging
           // (from a part or not) only pans the drawing.
-          if (!origin || !picking) return
+          if (!origin) return
           if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= 4) return
+          if (origin.cluster !== null) {
+            openCluster(origin.cluster)
+            return
+          }
+          if (!picking) return
           if (origin.pick) picking.onSelect(origin.pick)
           // 板子检查 owns its selection; only a plain preview tab clears its own.
           else if (!board) setPicked(null)
@@ -479,7 +557,8 @@ function AltiumDrawing({
             }
             return
           }
-          if (event.key === 'Escape' && !board && picked) setPicked(null)
+          if (event.key === 'Escape' && clusterIndex !== null) openCluster(null)
+          else if (event.key === 'Escape' && !board && picked) setPicked(null)
           if (
             ['+', '=', '-', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(
               event.key,
@@ -515,7 +594,7 @@ function AltiumDrawing({
             <img
               alt={`${initial.fileName} ${selectedLayer || '全部层'}只读图纸`}
               draggable={false}
-              src={`data:image/svg+xml;base64,${drawing.content}`}
+              src={`data:image/svg+xml;base64,${tidyView.content}`}
               onError={() => setError('图纸图像无法显示，请重新加载或用系统应用打开')}
               style={{ transform }}
             />
@@ -564,6 +643,95 @@ function AltiumDrawing({
                 })}
               </svg>
             )}
+            {tidyView.result && tidyView.texts && geometry && (
+              <AltiumTidyLeaders
+                result={tidyView.result}
+                texts={tidyView.texts}
+                boxes={overlaps.boxes}
+                selected={picking?.selected ?? null}
+                width={geometry.width}
+                height={geometry.height}
+                transform={transform}
+                zoom={view.scale}
+              />
+            )}
+            {drawing.documentKind === 'schematic' && (
+              <AltiumTidySwitch
+                overlapCount={overlaps.clusters.length}
+                tidy={tidy}
+                result={tidyView.result}
+                places={{
+                  before: originalOverlaps.clusters.length,
+                  after: overlaps.clusters.length,
+                }}
+                layoutStatus={tidyView.status}
+                onChange={(next) => {
+                  setTidy(next)
+                  openCluster(null)
+                }}
+              />
+            )}
+            {marksVisible && geometry && overlaps.clusters.length > 0 && (
+              <svg
+                className="altium-overlaps"
+                viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+                preserveAspectRatio="xMidYMid meet"
+                // The CSS zoom also scales strokes; keep marks a constant width on screen.
+                style={{ transform, ['--overlap-px' as string]: 1 / view.scale }}
+                aria-label="重叠文字"
+              >
+                {overlaps.clusters.map((item, index) => {
+                  const box = item.box
+                  return (
+                    <g
+                      key={index}
+                      className={`altium-overlap-mark${index === clusterIndex ? ' open' : ''}`}
+                      data-cluster={index}
+                      role="button"
+                      aria-label={`第 ${index + 1} 处重叠，${item.members.length} 段文字`}
+                    >
+                      <title>
+                        {item.members.map((member) => drawing.texts?.[member]?.text).join(' / ')}
+                      </title>
+                      <rect
+                        x={box.x1 - 1.5}
+                        y={box.y1 - 1.5}
+                        width={box.x2 - box.x1 + 3}
+                        height={box.y2 - box.y1 + 3}
+                        rx={1.5}
+                      />
+                      <text x={box.x2 + 1} y={box.y1 - 1} fontSize={badgeSize}>
+                        叠×{item.members.length}
+                      </text>
+                    </g>
+                  )
+                })}
+                {cluster &&
+                  cluster.members.map((member) => {
+                    const box = overlaps.boxes[member]
+                    return (
+                      <rect
+                        key={member}
+                        className={`altium-overlap-member${member === hoverMember ? ' hover' : ''}`}
+                        x={box.x1}
+                        y={box.y1}
+                        width={box.x2 - box.x1}
+                        height={box.y2 - box.y1}
+                      />
+                    )
+                  })}
+                {hoveredPart?.box && (
+                  <rect
+                    className="altium-overlap-owner"
+                    x={hoveredPart.box.x}
+                    y={hoveredPart.box.y}
+                    width={hoveredPart.box.width}
+                    height={hoveredPart.box.height}
+                    rx={2}
+                  />
+                )}
+              </svg>
+            )}
             {supported && (
               <AudioOverlay
                 stop={stop}
@@ -591,6 +759,68 @@ function AltiumDrawing({
           onClose={closeGuide}
         />
       )}
+      {cluster && (
+        <section className="altium-overlap-panel" aria-label="重叠文字逐项展开">
+          <div className="altium-overlap-heading">
+            <strong>
+              重叠 {clusterIndex! + 1} / {overlaps.clusters.length} · {cluster.members.length}{' '}
+              段文字压在一起
+            </strong>
+            <span>
+              {tidyView.result
+                ? '此处文字保留原位，移到一行上可查看归属'
+                : '原图排版，未移动任何文字；移到一行上可看它属于哪个元件'}
+            </span>
+          </div>
+          <ul>
+            {cluster.members.map((member) => {
+              const text = drawing.texts?.[member]
+              if (!text) return null
+              const owner = text.owner
+              return (
+                <li
+                  key={member}
+                  className={member === hoverMember ? 'hover' : undefined}
+                  onMouseEnter={() => setHoverMember(member)}
+                  onMouseLeave={() => setHoverMember(null)}
+                >
+                  <button
+                    type="button"
+                    disabled={owner?.kind !== 'component' || !picking}
+                    onFocus={() => setHoverMember(member)}
+                    onClick={() => {
+                      if (owner?.kind === 'component') picking?.onSelect(owner.designator)
+                    }}
+                    title={owner?.kind === 'component' ? `选中 ${owner.designator}` : undefined}
+                  >
+                    <code>{text.text}</code>
+                    <span>{describeOwner(owner)}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <div className="altium-overlap-actions">
+            <button
+              type="button"
+              disabled={clusterIndex === 0}
+              onClick={() => openCluster(Math.max(0, clusterIndex! - 1))}
+            >
+              上一处
+            </button>
+            <button
+              type="button"
+              disabled={clusterIndex === overlaps.clusters.length - 1}
+              onClick={() => openCluster(Math.min(overlaps.clusters.length - 1, clusterIndex! + 1))}
+            >
+              下一处
+            </button>
+            <button type="button" onClick={() => openCluster(null)}>
+              关闭
+            </button>
+          </div>
+        </section>
+      )}
       {drawing.warnings.length > 0 && (
         <details className="altium-warnings">
           <summary>解析提示 {drawing.warnings.length} 项，显示可能不完整</summary>
@@ -601,11 +831,11 @@ function AltiumDrawing({
           </ul>
         </details>
       )}
-      <div className="altium-footer">
-        滚轮缩放 · 拖动平移 · 0 适合窗口
-        {picking && !board ? ' · 点元件选中，右键发送到会话' : ''} ·
-        只读预览，不执行电气规则或制造检查
-      </div>
+      <DrawingStatusBar
+        leftText={countsSummary}
+        statusPill={showHidden ? '已显示隐藏文字' : undefined}
+        rightText={`0 适合窗口${picking && !board ? ' · 点元件选中，右键发送到会话' : ''} · 只读预览，不执行电气规则或制造检查`}
+      />
     </div>
   )
 }

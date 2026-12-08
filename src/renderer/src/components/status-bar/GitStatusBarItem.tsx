@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { HTMLAttributes } from 'react'
-import type { GitRepositorySnapshot } from '@shared/git'
+import {
+  checkRemoteUpdates,
+  useGitRemoteState,
+} from '../../features/project-sync/git-remote-updates'
+import { openProjectSyncSettings } from '../../features/project-sync/project-sync-view-state'
+import { copyGitSyncDiagnostic } from '../../features/diagnostics/git-sync-diagnostic-report'
+import { bigChangeWarning } from './GitCommitView'
+import './git-status-sync.css'
 import { useGitStore } from '../../stores/git-store'
 import { IconBranch, IconChevronRight, IconRefresh } from '../common/Icons'
 import {
@@ -28,6 +35,11 @@ export function GitStatusBarItem({
   const openOperationDialog = useGitStore((state) => state.openOperationDialog)
   const operation = useGitStore((state) => state.operation)
   const operationError = useGitStore((state) => state.operationError)
+  const remote = useGitRemoteState(workspacePath)
+  const sync = useGitStore((state) => state.sync)
+  const result = useGitStore((state) => state.syncResult)
+  const phase = snapshot?.syncPhase
+  const syncing = operation === 'sync' || Boolean(phase)
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -67,15 +79,80 @@ export function GitStatusBarItem({
     }
   }, [open])
 
-  if (!snapshot || snapshot.availability !== 'available') return null
+  useEffect(() => {
+    if (operation === 'sync') setOpen(true)
+  }, [operation])
+
+  useEffect(() => {
+    if (!syncing) return
+    // Only sample the local service while an explicit sync runs. Never schedule a transfer.
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async (): Promise<void> => {
+      await refresh()
+      if (!stopped) timer = setTimeout(() => void poll(), 400)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [syncing, refresh, workspacePath])
+
+  if (
+    !workspacePath ||
+    !snapshot ||
+    snapshot.workspacePath !== workspacePath ||
+    snapshot.availability !== 'available'
+  )
+    return null
 
   const branchLabel = getGitBranchLabel(snapshot)
-  const primaryAction = getPrimaryAction(snapshot, operation)
-
-  const runPrimaryAction = async (): Promise<void> => {
-    if (primaryAction.kind === 'none') return
-    setOpen(false)
-    openOperationDialog('commit')
+  const counts = [
+    snapshot.ahead ? `↑${snapshot.ahead}` : '',
+    snapshot.behind ? `↓${snapshot.behind}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const dirty = snapshot.changeCount > 0
+  const warning =
+    open &&
+    dirty &&
+    bigChangeWarning(
+      snapshot,
+      snapshot.changes.map((change) => change.path),
+      remote.prefs.commitWarning,
+    )
+  const lastResult = result?.snapshot.revision === snapshot.revision ? result : null
+  const reason = snapshot.detached
+    ? 'detached HEAD，请使用 Terminal'
+    : snapshot.conflictedCount
+      ? '存在冲突文件，请先在 Terminal 处理'
+      : !snapshot.upstream
+        ? '未设置上游'
+        : snapshot.upstreamProtocol === 'ssh'
+          ? 'SSH 上游请在 Terminal 同步'
+          : snapshot.upstreamProtocol !== 'https'
+            ? '一键同步需要 HTTPS 上游'
+            : ''
+  const busy = syncing || !!operation || remote.checking || remote.pulling
+  const stage = phase
+    ? { commit: '正在提交…', fetch: '正在检查远端…', pull: '正在拉取…', push: '正在推送…' }[phase]
+    : '正在同步…'
+  const action = syncing
+    ? stage
+    : dirty
+      ? '提交并同步…'
+      : lastResult?.errorCode === 'PUSH_FAILED'
+        ? '重试一键同步'
+        : '一键同步'
+  const runSync = (): void => {
+    setOpen(true)
+    if (reason || busy) return
+    if (dirty) {
+      setOpen(false)
+      openOperationDialog('commit', true)
+    } else void sync()
   }
 
   return (
@@ -105,21 +182,36 @@ export function GitStatusBarItem({
         )}
       </button>
 
+      {(counts || syncing) && (
+        <button
+          type="button"
+          className="status-bar-item git-sync-split"
+          disabled={busy}
+          aria-label={`${action} ${counts}`}
+          title={reason || action}
+          onClick={runSync}
+        >
+          <span className={syncing ? 'git-sync-spinning' : undefined}>{syncing ? '↻' : '⇄'}</span>{' '}
+          {syncing ? stage : counts}
+        </button>
+      )}
+
       {open && (
         <div className="git-status-popover" role="dialog" aria-label="Git 状态">
           <div className="git-status-popover-header">
             <div className="git-status-popover-title">
               <strong>Git</strong>
+              <small>手动 Git</small>
             </div>
             <button
               type="button"
               className="git-status-refresh"
-              disabled={loading}
+              disabled={loading || busy}
               onClick={() => void refresh()}
-              aria-label="刷新 Git 状态"
-              title="刷新 Git 状态"
+              aria-label="刷新本机"
+              title="仅重读本机 Git 状态"
             >
-              <IconRefresh size={14} />
+              <IconRefresh size={14} /> 刷新本机
             </button>
           </div>
 
@@ -133,79 +225,107 @@ export function GitStatusBarItem({
           >
             <span>变更</span>
             <span className="git-status-change-summary">
-              {formatGitChangeSummary(snapshot)} <IconChevronRight size={12} />
+              {dirty ? formatGitChangeSummary(snapshot) : '工作区干净'}{' '}
+              <IconChevronRight size={12} />
             </span>
           </button>
           <GitStatusRow label="仓库" value={snapshot.repositoryName ?? '未知'} />
           <GitStatusRow label="分支" value={branchLabel} />
-          <GitStatusRow label="上游" value={formatGitUpstream(snapshot)} />
-
-          {(error || operationError) && (
-            <div className="git-status-error">{error ?? operationError}</div>
+          <div className="git-status-row">
+            <span>上游</span>
+            <div className="git-sync-upstream">
+              <span>{formatGitUpstream(snapshot)}</span>
+              <button
+                className="git-sync-link"
+                disabled={busy || !!reason}
+                onClick={() => void checkRemoteUpdates(workspacePath, 'manual', true)}
+              >
+                {remote.checking ? '检查中…' : '检查远端'}
+              </button>
+            </div>
+          </div>
+          <div className="git-sync-checked">
+            {snapshot.checkedAt
+              ? `上次检查：${new Date(snapshot.checkedAt).toLocaleString()}`
+              : '本次打开后尚未检查远端'}
+          </div>
+          {syncing && (
+            <ol className="git-sync-stages" aria-label="同步进度">
+              {(['fetch', 'pull', 'push'] as const).map((step, i) => (
+                <li key={step} aria-current={step === phase ? 'step' : undefined}>
+                  {['检查远端', '拉取更新', '推送提交'][i]} {step === phase ? ' · 进行中' : ''}
+                </li>
+              ))}
+            </ol>
           )}
-          <button
-            type="button"
-            className="git-status-primary-action enabled"
-            disabled={primaryAction.disabled}
-            title={primaryAction.reason}
-            onClick={() => void runPrimaryAction()}
-          >
-            {primaryAction.label}
-          </button>
+          {warning && (
+            <div className="git-sync-note git-sync-warning">
+              本次改动删除 {warning.deletedLines} 行、{warning.deletedFiles} 个文件，提交前请核对。
+            </div>
+          )}
+          {reason && <div className="git-sync-note">{reason}</div>}
+          {(error || operationError || remote.error) && (
+            <div className="git-status-error">{error || operationError || remote.error}</div>
+          )}
+          {!syncing && !reason && lastResult && (
+            <div
+              className={lastResult.success ? 'git-sync-note git-sync-success' : 'git-status-error'}
+              role="status"
+            >
+              {lastResult.success ? `上次操作：${lastResult.message}` : lastResult.message}
+              {lastResult.conflictPaths?.length ? (
+                <ul>
+                  {lastResult.conflictPaths.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          )}
+          <div className="git-sync-actions">
+            <button
+              type="button"
+              className="git-status-primary-action enabled"
+              disabled={busy || !!reason}
+              onClick={runSync}
+            >
+              {action}
+              {!syncing && !dirty && counts ? `（${counts}）` : ''}
+            </button>
+            {dirty && !snapshot.conflictedCount && !snapshot.detached && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false)
+                  openOperationDialog('commit')
+                }}
+              >
+                仅提交…
+              </button>
+            )}
+          </div>
+          <footer>
+            <button
+              className="git-sync-link"
+              onClick={() => {
+                setOpen(false)
+                openProjectSyncSettings(workspacePath)
+              }}
+            >
+              同步设置与记录…
+            </button>
+            <button
+              className="git-sync-link"
+              onClick={() => void copyGitSyncDiagnostic(workspacePath)}
+            >
+              复制诊断
+            </button>
+          </footer>
         </div>
       )}
     </div>
   )
-}
-
-function getPrimaryAction(
-  snapshot: GitRepositorySnapshot,
-  operation: ReturnType<typeof useGitStore.getState>['operation'],
-): { kind: 'commit' | 'push' | 'none'; label: string; disabled: boolean; reason?: string } {
-  if (operation) {
-    return {
-      kind: 'none',
-      label: operation === 'commit' ? '正在提交…' : '正在 Push…',
-      disabled: true,
-    }
-  }
-  if (snapshot.conflictedCount > 0) {
-    return { kind: 'none', label: '存在冲突，无法提交', disabled: true }
-  }
-  if (snapshot.detached) {
-    return { kind: 'none', label: 'detached HEAD，请使用 Terminal', disabled: true }
-  }
-  if (snapshot.changeCount > 0) {
-    const canAlsoPush =
-      Boolean(snapshot.upstream && snapshot.headOid) &&
-      (snapshot.ahead ?? 0) > 0 &&
-      (snapshot.behind ?? 0) === 0
-    return {
-      kind: 'commit',
-      label: canAlsoPush ? '提交或推送…' : '提交…',
-      disabled: false,
-    }
-  }
-  if ((snapshot.ahead ?? 0) > 0 && snapshot.upstream && (snapshot.behind ?? 0) === 0) {
-    return { kind: 'push', label: `推送 ${snapshot.ahead} 个提交`, disabled: false }
-  }
-  if (!snapshot.upstream) {
-    return {
-      kind: 'none',
-      label: '未设置上游',
-      disabled: true,
-      reason: '请先使用 Terminal 或 Git 备份入口关联远程仓库',
-    }
-  }
-  if ((snapshot.behind ?? 0) > 0) {
-    return {
-      kind: 'none',
-      label: '上游有新提交',
-      disabled: true,
-      reason: '不会自动 Pull，请先在 Terminal 中同步历史',
-    }
-  }
-  return { kind: 'none', label: '没有待提交或推送内容', disabled: true }
 }
 
 function GitStatusRow({

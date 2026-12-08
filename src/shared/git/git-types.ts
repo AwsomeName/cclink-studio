@@ -48,6 +48,14 @@ export interface GitCommitInput {
   pathsToStage: string[]
 }
 
+export interface GitSyncInput {
+  workspacePath: string
+  expectedRevision: string
+  commit?: Pick<GitCommitInput, 'message' | 'pathsToStage'>
+}
+
+export type GitSyncPhase = 'commit' | 'fetch' | 'pull' | 'push'
+
 export interface GitPushInput {
   workspacePath: string
   expectedHeadOid: string
@@ -57,6 +65,7 @@ export interface GitOperationResult {
   success: boolean
   message: string
   snapshot: GitRepositorySnapshot
+  conflictPaths?: string[]
   errorCode?: string
 }
 
@@ -69,6 +78,9 @@ export interface GitRepositorySnapshot {
   headOid: string | null
   detached: boolean
   unborn: boolean
+  upstreamProtocol?: 'https' | 'ssh' | 'unsupported'
+  checkedAt?: string
+  syncPhase?: GitSyncPhase
   upstream: string | null
   ahead: number | null
   behind: number | null
@@ -95,6 +107,7 @@ export interface GitApiContract {
   getSnapshot(workspacePath: string): Promise<GitRepositorySnapshot>
   getDiff(input: GitDiffRequest): Promise<GitDiffResult>
   commit(input: GitCommitInput): Promise<GitOperationResult>
+  sync(input: GitSyncInput): Promise<GitOperationResult>
   push(input: GitPushInput): Promise<GitOperationResult>
   /** Project sync: what the first / next round would upload (ADR 0026). */
   previewProjectSync(workspacePath: string): Promise<import('./project-sync').ProjectSyncPreview>

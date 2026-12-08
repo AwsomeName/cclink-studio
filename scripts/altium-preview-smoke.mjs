@@ -173,6 +173,11 @@ try {
   for (const name of names.slice(0, 4)) {
     await page.locator('.file-tree-item.file').filter({ hasText: name }).click()
     await waitDrawing(page, name)
+    assert.equal(await page.getByRole('region', { name: '当前内容版面' }).count(), 0)
+    const toolbarBox = await page.getByRole('toolbar', { name: '图纸工具栏' }).boundingBox()
+    assert.equal(Math.round(toolbarBox.height), 40)
+    const statusBox = await page.locator('.cv-statusbar').boundingBox()
+    assert.equal(Math.round(statusBox.height), 24)
     const result = await page.evaluate(
       (path) => window.cclinkStudio.fs.renderFile(path),
       join(workspacePath, name),
@@ -225,7 +230,13 @@ try {
         await panel.getByRole('button', { name: '结束导读' }).click()
       }
       await page.getByRole('button', { name: '定位 U9 · 带我读图' }).click()
+      const viewOptionsBtn = page.getByRole('button', { name: '视图选项', exact: true })
+      await viewOptionsBtn.click()
+      await page.getByRole('dialog', { name: '视图选项' }).waitFor()
+      await page.getByLabel('缩放灵敏度', { exact: true }).waitFor()
+      await page.getByLabel(/标出重叠文字（\d+ 处）/).waitFor()
       await page.getByLabel('显示隐藏文字', { exact: true }).check()
+      assert(await viewOptionsBtn.evaluate((el) => el.classList.contains('has-active-option')))
       await panel.waitFor({ state: 'detached' })
       await waitFor(
         () => page.getByLabel('显示隐藏文字', { exact: true }).isEnabled(),
@@ -240,6 +251,22 @@ try {
       await waitFor(
         () => page.getByLabel('显示隐藏文字', { exact: true }).isEnabled(),
         'normal text',
+      )
+      assert(!(await viewOptionsBtn.evaluate((el) => el.classList.contains('has-active-option'))))
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog', { name: '视图选项' }).waitFor({ state: 'detached' })
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+        '视图选项',
+      )
+      await viewOptionsBtn.click()
+      await page.getByRole('dialog', { name: '视图选项' }).waitFor()
+      const stageBox = await page.locator('.altium-stage').boundingBox()
+      await page.mouse.click(stageBox.x + 24, stageBox.y + 24)
+      await page.getByRole('dialog', { name: '视图选项' }).waitFor({ state: 'detached' })
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+        '视图选项',
       )
     }
     await page.getByRole('button', { name: '放大图纸', exact: true }).click()
@@ -272,7 +299,27 @@ try {
     ),
   )
   await page.getByRole('button', { name: '适合窗口', exact: true }).click()
-  console.log('PASS PCB layer switching, zoom, pan and fit')
+  await page.setViewportSize({ width: 720, height: 900 })
+  await waitFor(
+    async () => {
+      const box = await page.locator('[data-testid="altium-drawing"]').boundingBox()
+      return box && box.width < 560
+    },
+    'narrow container < 560px',
+  )
+  const narrowToolbar = await page.getByRole('toolbar', { name: '图纸工具栏' }).boundingBox()
+  assert.equal(Math.round(narrowToolbar.height), 40)
+  assert.equal(await page.locator('.cv-statusbar').isVisible(), false)
+  await page.getByRole('button', { name: '视图选项', exact: true }).click()
+  const narrowDialog = page.getByRole('dialog', { name: '视图选项' })
+  await narrowDialog.waitFor()
+  await narrowDialog.getByRole('button', { name: '重新加载' }).waitFor()
+  await narrowDialog.getByRole('button', { name: '系统打开' }).waitFor()
+  await capture(page, 'LCD-narrow-menu')
+  await page.keyboard.press('Escape')
+  await narrowDialog.waitFor({ state: 'detached' })
+  await page.setViewportSize({ width: 1560, height: 1000 })
+  console.log('PASS PCB layer switching, zoom, pan, fit and narrow single-line degradation')
 
   await page.locator('.file-tree-item.file').filter({ hasText: names[4] }).click()
   await page.getByTestId('altium-project').waitFor()
@@ -306,6 +353,7 @@ try {
   console.log('PASS project navigation and explicit missing references')
 
   // Reproduce changing a render option followed immediately by rapid file switching.
+  await page.getByRole('button', { name: '视图选项', exact: true }).click()
   await page.getByLabel('显示隐藏文字', { exact: true }).check()
   for (const name of names.slice(1, 4)) {
     await page.locator('.file-tree-item.file').filter({ hasText: name }).click()
@@ -314,6 +362,11 @@ try {
   for (const name of names.slice(0, 4)) {
     await page.locator('.file-tree-item.file').filter({ hasText: name }).click()
     await waitDrawing(page, name)
+    assert.equal(await page.getByRole('region', { name: '当前内容版面' }).count(), 0)
+    const toolbarBox = await page.getByRole('toolbar', { name: '图纸工具栏' }).boundingBox()
+    assert.equal(Math.round(toolbarBox.height), 40)
+    const statusBox = await page.locator('.cv-statusbar').boundingBox()
+    assert.equal(Math.round(statusBox.height), 24)
   }
   console.log('PASS rapid file switching after changing render options')
 

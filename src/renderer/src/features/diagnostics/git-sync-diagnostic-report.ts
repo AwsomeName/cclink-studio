@@ -1,3 +1,6 @@
+import { sanitizeDiagnosticText } from '@shared/diagnostics'
+import { useToastStore } from '../../components/common/Toast'
+import { copyTextToClipboard } from '../../utils/clipboard'
 import {
   PROJECT_SYNC_SECTION,
   formatGitSyncEventLine,
@@ -33,6 +36,17 @@ export async function collectGitSyncDiagnostic(path?: string | null): Promise<st
     lines.push(...formatEvents(saved))
   }
   return lines.join('\n')
+}
+
+export async function copyGitSyncDiagnostic(path: string): Promise<void> {
+  const toast = useToastStore.getState().show
+  try {
+    const body = await collectGitSyncDiagnostic(path)
+    await copyTextToClipboard(sanitizeDiagnosticText(`# Git 与项目同步诊断\n\n${body}`, 40_000))
+    toast('同步诊断已复制', 'success')
+  } catch (error) {
+    toast(`复制失败：${error instanceof Error ? error.message : error}`, 'error')
+  }
 }
 
 export function gitSyncModeOf(

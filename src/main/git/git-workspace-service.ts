@@ -5,7 +5,8 @@ import {
   type GitTransferInput,
   type GitTransferSnapshot,
 } from '../../shared/git'
-import { transferRepository } from './git-transfer'
+import { fastForwardArgs } from './git-fast-forward'
+import { fetchUpstream, transferRepository, upstreamProtocol } from './git-transfer'
 import { GitSyncEventLog, type GitSyncEventDraft } from './git-sync-event-log'
 import type { GitSyncEvent, GitSyncMode, GitSyncSkipInput } from '../../shared/git/git-sync-events'
 import {
@@ -44,6 +45,8 @@ import type {
   GitPushInput,
   GitRepositorySnapshot,
   GitSnapshotErrorCode,
+  GitSyncInput,
+  GitSyncPhase,
 } from '../../shared/git'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { GitBackupError } from '../git-backup/git-backup-error'
@@ -51,6 +54,7 @@ import { GitExecutor } from '../git-backup/git-executor'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import { parseGitNumstat, parseGitStatusPorcelainV2 } from './git-status-parser'
 import {
+  findForbiddenCclinkStudioPaths,
   inspectCclinkStudioIndex,
   inspectCclinkStudioOutgoingHistory,
   inspectSharedTaskIndexDefinitions,
@@ -59,6 +63,19 @@ import {
   resolveKnownRemoteBaseRef,
   updateCclinkStudioExcludeBlock,
 } from './cclink-studio-path-policy'
+
+const httpsFlags = [
+  '-c',
+  'protocol.allow=never',
+  '-c',
+  'protocol.https.allow=always',
+  '-c',
+  'submodule.recurse=false',
+  '-c',
+  'push.recurseSubmodules=no',
+  '-c',
+  `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
+]
 
 interface GitCommandRunner {
   detect(): Promise<{ available: boolean; version: string | null }>
@@ -96,6 +113,8 @@ export class GitWorkspaceService {
   >
   private readonly transferRunner = new GitExecutor({ isolatedConfig: true })
   private readonly activeOperations = new Set<string>()
+  private readonly syncPhases = new Map<string, GitSyncPhase>()
+  private readonly remoteChecks = new Map<string, { upstream: string; url: string; at: string }>()
   private readonly journalExcludesChecked = new Set<string>()
   readonly syncEvents: GitSyncEventLog
 
@@ -139,16 +158,18 @@ export class GitWorkspaceService {
   }
 
   /** The upstream's address of the current branch, for saved GitHub HTTPS credentials. */
-  private async upstreamUrl(root: string): Promise<string | null> {
+  private async upstreamUrl(root: string, knownBranch?: string | null): Promise<string | null> {
     try {
-      const upstream = (
-        await this.runner.run(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])
+      const branch =
+        knownBranch ??
+        (await this.transferRunner.run(root, ['symbolic-ref', '--short', 'HEAD'])).stdout.trim()
+      const remote = (
+        await this.transferRunner.run(root, ['config', '--get', `branch.${branch}.remote`])
       ).stdout.trim()
-      const remote = upstream.split('/')[0]
-      if (!remote || remote.startsWith('-')) return null
+      if (!remote || remote.startsWith('-') || remote === '.') return null
       return (
-        (await this.runner.run(root, ['remote', 'get-url', '--', remote])).stdout.trim() || null
-      )
+        await this.transferRunner.run(root, ['remote', 'get-url', '--', remote])
+      ).stdout.trim()
     } catch {
       return null
     }
@@ -173,11 +194,212 @@ export class GitWorkspaceService {
   }
 
   async commit(input: GitCommitInput): Promise<GitOperationResult> {
-    return this.logOperation(input.workspacePath, 'commit', () => this.commitUnlogged(input))
+    return this.logOperation(input.workspacePath, 'commit', () =>
+      this.withRepositoryLock(input.workspacePath, (_, snapshot) =>
+        this.commitLocked(input, snapshot),
+      ),
+    )
   }
 
   async push(input: GitPushInput): Promise<GitOperationResult> {
-    return this.logOperation(input.workspacePath, 'push', () => this.pushUnlogged(input))
+    return this.logOperation(input.workspacePath, 'push', () =>
+      this.withRepositoryLock(input.workspacePath, (_, snapshot) =>
+        this.pushLocked(input, snapshot),
+      ),
+    )
+  }
+
+  private async withRepositoryLock(
+    workspacePath: string,
+    run: (root: string, snapshot: GitRepositorySnapshot) => Promise<GitOperationResult>,
+  ): Promise<GitOperationResult> {
+    const snapshot = await this.getSnapshot(workspacePath)
+    const root = snapshot.repositoryRoot
+    if (snapshot.availability !== 'available' || !root)
+      return operationFailure(snapshot, snapshot.error ?? '仓库不可用')
+    if (this.activeOperations.has(root))
+      return operationFailure(snapshot, '当前仓库正在执行 Git 操作，请稍候')
+    this.activeOperations.add(root)
+    try {
+      return await run(root, snapshot)
+    } finally {
+      this.activeOperations.delete(root)
+    }
+  }
+
+  async sync(input: GitSyncInput): Promise<GitOperationResult> {
+    return this.logOperation(input.workspacePath, 'sync', () =>
+      this.withRepositoryLock(input.workspacePath, async (root, snapshot) => {
+        try {
+          const result = await this.syncLocked(root, input, snapshot)
+          this.syncPhases.delete(root)
+          return { ...result, snapshot: await this.getSnapshot(root) }
+        } catch (error) {
+          this.syncPhases.delete(root)
+          return operationFailure(await this.getSnapshot(root), normalizeGitFailure(error).message)
+        }
+      }),
+    )
+  }
+
+  private async syncLocked(
+    root: string,
+    input: GitSyncInput,
+    snapshot: GitRepositorySnapshot,
+  ): Promise<GitOperationResult> {
+    const { branch, upstream } = snapshot
+    if (
+      snapshot.availability !== 'available' ||
+      !branch ||
+      snapshot.detached ||
+      !upstream ||
+      snapshot.conflictedCount
+    )
+      throw Error('请先在 Terminal 确认当前分支、上游并处理已有冲突')
+    if (await this.getProjectSyncState(root)) throw Error('请使用本项目已开启的项目同步')
+    if (snapshot.revision !== input.expectedRevision) throw Error('Git 状态已变化，请重新核对')
+    const run = async (args: string[]) => (await this.runner.run(root, args)).stdout.trim()
+    const gitDir = await run(['rev-parse', '--absolute-git-dir'])
+    for (const marker of [
+      'MERGE_HEAD',
+      'CHERRY_PICK_HEAD',
+      'REVERT_HEAD',
+      'rebase-merge',
+      'rebase-apply',
+      'sequencer',
+    ]) {
+      if (
+        await lstat(join(gitDir, marker)).catch((e) => {
+          if (e.code !== 'ENOENT') throw e
+          return null
+        })
+      )
+        throw Error('仓库有未结束的 Git 操作，请先在 Terminal 处理')
+    }
+    const remote = await run(['config', '--get', `branch.${branch}.remote`])
+    const mergeRef = await run(['config', '--get', `branch.${branch}.merge`])
+    const tracking = await run(['rev-parse', '--symbolic-full-name', '@{u}'])
+    if (
+      !/^[\w./]+[\w./-]*$/.test(remote) ||
+      !mergeRef.startsWith('refs/heads/') ||
+      !tracking.startsWith('refs/remotes/')
+    )
+      throw Error('此上游配置请在 Terminal 同步')
+    const url = await this.upstreamUrl(root, branch)
+    if (!url || upstreamProtocol(url) !== 'https')
+      throw Error('一键同步需要 HTTPS 上游；SSH 上游请在 Terminal 同步')
+    const pushUrl = await this.pushUrl(root, remote)
+    if (pushUrl !== url) throw Error('拉取与推送地址不同，请在 Terminal 核对上游')
+    if (input.commit) {
+      this.syncPhases.set(root, 'commit')
+      const committed = await this.commitLocked(
+        {
+          workspacePath: root,
+          expectedRevision: input.expectedRevision,
+          ...input.commit,
+        },
+        await this.getSnapshot(root),
+      )
+      if (!committed.success) return committed
+      snapshot = committed.snapshot
+    }
+    if (snapshot.changeCount) throw Error('工作区仍有未提交改动，请核对并提交后同步')
+    this.syncPhases.set(root, 'fetch')
+    const authentication = await this.resolveAuthentication(url)
+    await fetchUpstream(
+      (args) =>
+        this.transferRunner.run(root, [...httpsFlags, ...args], authentication ?? undefined),
+      url,
+      mergeRef.slice('refs/heads/'.length),
+      tracking,
+    )
+    this.remoteChecks.set(root, { upstream, url, at: this.now().toISOString() })
+    const fetched = await this.getSnapshot(root)
+    if (
+      fetched.headOid !== snapshot.headOid ||
+      fetched.branch !== branch ||
+      fetched.upstream !== upstream ||
+      fetched.changeCount ||
+      fetched.behind === null ||
+      fetched.ahead === null
+    )
+      throw Error('检查期间仓库已变化，请重新核对')
+    this.syncPhases.set(root, 'pull')
+    if (fetched.behind > 0) {
+      const target = await run(['rev-parse', '--verify', tracking])
+      const incoming = await this.runner.run(root, [
+        'ls-tree',
+        '-r',
+        '--name-only',
+        '-z',
+        target,
+        '--',
+        '.cclink-studio',
+      ])
+      if (findForbiddenCclinkStudioPaths(incoming.stdout.split('\0')).length)
+        throw Error('上游跟踪了禁止共享的 Studio 本机数据，已停止拉取')
+      try {
+        const args =
+          fetched.ahead > 0
+            ? [
+                'merge',
+                '--no-edit',
+                '--no-autostash',
+                '--no-overwrite-ignore',
+                '--no-squash',
+                '--commit',
+                '--ff',
+                target,
+              ]
+            : fastForwardArgs(target)
+        await this.runner.run(root, [...httpsFlags, '-c', 'rerere.enabled=false', ...args])
+      } catch (error) {
+        if (await lstat(join(gitDir, 'MERGE_HEAD')).catch(() => null)) {
+          let conflicts: string[] = []
+          try {
+            conflicts = (
+              await this.runner.run(root, ['diff', '--name-only', '--diff-filter=U', '-z'])
+            ).stdout
+              .split('\0')
+              .filter(Boolean)
+          } finally {
+            await this.runner.run(root, ['merge', '--abort'])
+          }
+          const restored = await this.getSnapshot(root)
+          if (restored.headOid !== fetched.headOid || restored.changeCount !== 0)
+            throw Error('合并已中止，但工作区发生了其他变化，请检查 Git 状态')
+          if (conflicts.length)
+            return {
+              ...operationFailure(restored, '合并冲突，已自动中止并保留本地提交', 'MERGE_CONFLICT'),
+              conflictPaths: conflicts,
+            }
+        }
+        throw error
+      }
+    }
+    const merged = await this.getSnapshot(root)
+    if (
+      !merged.headOid ||
+      merged.branch !== branch ||
+      merged.upstream !== upstream ||
+      merged.changeCount
+    )
+      throw Error('推送前仓库已变化，请重新核对')
+    this.syncPhases.set(root, 'push')
+    const pushed = await this.pushLocked(
+      { workspacePath: root, expectedHeadOid: merged.headOid },
+      merged,
+      { url, branch, remote, mergeRef },
+    )
+    if (!pushed.success)
+      return {
+        ...pushed,
+        errorCode: 'PUSH_FAILED',
+        message: `本地提交与拉取已保留、推送失败：${pushed.message}`,
+      }
+    if (pushed.snapshot.ahead !== 0 || pushed.snapshot.behind !== 0)
+      throw Error('推送后上游状态已变化，请重新检查远端')
+    return { ...pushed, message: '同步完成' }
   }
 
   async transfer(raw: GitTransferInput): Promise<GitTransferSnapshot> {
@@ -257,6 +479,9 @@ export class GitWorkspaceService {
     await this.syncEvents.record(workspacePath, {
       mode: 'git-managed',
       action,
+      ...(action === 'sync'
+        ? { trigger: 'manual' as const, conflicts: result.conflictPaths?.length }
+        : {}),
       outcome: result.success ? 'succeeded' : 'failed',
       reasonCode: result.success ? undefined : (result.errorCode ?? 'GIT_OPERATION_REJECTED'),
       message: result.success ? undefined : result.message,
@@ -339,6 +564,19 @@ export class GitWorkspaceService {
         !diary && (input.action === 'fetch' || input.action === 'pull')
           ? await this.upstreamUrl(key)
           : null
+      if (input.httpsUpstreamOnly) {
+        const snapshot = await this.getSnapshot(key)
+        if (
+          input.action !== 'fetch' ||
+          !snapshot.upstream ||
+          snapshot.detached ||
+          snapshot.conflictedCount ||
+          (await this.getProjectSyncState(key))
+        )
+          throw Error('当前分支不支持手动检查上游')
+        if (upstreamProtocol(upstream) !== 'https')
+          throw Error('检查远端需要 HTTPS 上游；SSH 上游请在 Terminal 同步')
+      }
       const authentication = input.token
         ? { username: input.username || 'git', token: input.token }
         : // My Space sync uses the GitHub account saved in Studio settings for github.com HTTPS.
@@ -356,6 +594,8 @@ export class GitWorkspaceService {
       try {
         result = await transferRepository(input, {
           diary,
+          expectedUpstreamUrl:
+            authentication || input.httpsUpstreamOnly ? (upstream ?? undefined) : undefined,
           decide: this.options.decide,
           onDiaryAddress: raw.url
             ? async (url) => {
@@ -368,6 +608,15 @@ export class GitWorkspaceService {
         })
       } catch (error) {
         throw reportTransferFailure(error, input.action, input.url, authSource)
+      }
+      if (input.action === 'fetch' && upstream) {
+        const snapshot = await this.getSnapshot(key)
+        if (snapshot.upstream && snapshot.branch === result.branch)
+          this.remoteChecks.set(key, {
+            upstream: snapshot.upstream,
+            url: upstream,
+            at: result.checkedAt,
+          })
       }
       if (diary) await this.workspaceStateService.setSection(key, diarySection, result)
       // Register only a newly-created copy. Never initialize or migrate the connected old root.
@@ -635,6 +884,8 @@ export class GitWorkspaceService {
         /* status remains usable if optional sharing inspection fails */
       }
       const status = parseGitStatusPorcelainV2(statusResult.stdout)
+      const url = status.upstream ? await this.upstreamUrl(workspacePath, status.branch) : null
+      const check = this.remoteChecks.get(workspacePath)
       const workingNumstat = parseGitNumstat(workingNumstatResult.stdout)
       const stagedNumstat = parseGitNumstat(stagedNumstatResult.stdout)
 
@@ -649,6 +900,10 @@ export class GitWorkspaceService {
         detached: status.detached,
         unborn: status.unborn,
         upstream: status.upstream,
+        upstreamProtocol: upstreamProtocol(url),
+        checkedAt:
+          check && check.upstream === status.upstream && check.url === url ? check.at : undefined,
+        syncPhase: this.syncPhases.get(repositoryRoot),
         ahead: status.ahead,
         behind: status.behind,
         changeCount: status.changeCount,
@@ -721,15 +976,14 @@ export class GitWorkspaceService {
     }
   }
 
-  private async commitUnlogged(input: GitCommitInput): Promise<GitOperationResult> {
-    let snapshot = await this.getSnapshot(input.workspacePath)
+  private async commitLocked(
+    input: GitCommitInput,
+    snapshot: GitRepositorySnapshot,
+  ): Promise<GitOperationResult> {
     if (snapshot.availability !== 'available' || !snapshot.repositoryRoot) {
       return operationFailure(snapshot, snapshot.error ?? '当前 Git 仓库不可用')
     }
     const repositoryRoot = snapshot.repositoryRoot
-    if (this.activeOperations.has(repositoryRoot)) {
-      return operationFailure(snapshot, '当前仓库正在执行 Git 操作，请稍候')
-    }
     if (snapshot.detached) return operationFailure(snapshot, 'detached HEAD 不支持快捷提交')
     if (snapshot.conflictedCount > 0) {
       return operationFailure(snapshot, '存在冲突文件，请先在 Terminal 中处理')
@@ -747,7 +1001,6 @@ export class GitWorkspaceService {
       return operationFailure(snapshot, '提交文件清单已经变化，请刷新后重试')
     }
 
-    this.activeOperations.add(repositoryRoot)
     try {
       if (input.pathsToStage.length > 0) {
         await this.runner.run(repositoryRoot, ['add', '--', ...input.pathsToStage])
@@ -805,8 +1058,6 @@ export class GitWorkspaceService {
       snapshot = await this.getSnapshot(input.workspacePath)
       const failure = normalizeGitFailure(error)
       return operationFailure(snapshot, failure.message, failure.code)
-    } finally {
-      this.activeOperations.delete(repositoryRoot)
     }
   }
 
@@ -856,6 +1107,8 @@ export class GitWorkspaceService {
         commit: null,
       }
     }
+    if (this.activeOperations.has(repositoryRoot))
+      return { success: false, message: '当前仓库正在执行 Git 操作，请稍候', commit: null }
     this.activeOperations.add(repositoryRoot)
     try {
       await this.runner.run(repositoryRoot, ['add', '-A', '--', ...relativePaths])
@@ -901,15 +1154,21 @@ export class GitWorkspaceService {
     }
   }
 
-  private async pushUnlogged(input: GitPushInput): Promise<GitOperationResult> {
-    let snapshot = await this.getSnapshot(input.workspacePath)
+  private async pushUrl(root: string, remote: string): Promise<string> {
+    return (
+      await this.transferRunner.run(root, ['remote', 'get-url', '--push', '--all', '--', remote])
+    ).stdout.trim()
+  }
+
+  private async pushLocked(
+    input: GitPushInput,
+    snapshot: GitRepositorySnapshot,
+    syncTarget?: { url: string; branch: string; remote: string; mergeRef: string },
+  ): Promise<GitOperationResult> {
     if (snapshot.availability !== 'available' || !snapshot.repositoryRoot) {
       return operationFailure(snapshot, snapshot.error ?? '当前 Git 仓库不可用')
     }
     const repositoryRoot = snapshot.repositoryRoot
-    if (this.activeOperations.has(repositoryRoot)) {
-      return operationFailure(snapshot, '当前仓库正在执行 Git 操作，请稍候')
-    }
     if (snapshot.detached || !snapshot.branch || !snapshot.headOid) {
       return operationFailure(snapshot, '当前 HEAD 不支持快捷 Push')
     }
@@ -921,7 +1180,6 @@ export class GitWorkspaceService {
       return operationFailure(snapshot, '本机已知上游包含新提交，请先在 Terminal 中同步和确认历史')
     }
 
-    this.activeOperations.add(repositoryRoot)
     try {
       const [remoteResult, mergeResult] = await Promise.all([
         this.runner.run(repositoryRoot, ['config', '--get', `branch.${snapshot.branch}.remote`]),
@@ -979,21 +1237,36 @@ export class GitWorkspaceService {
           `当前或待推送历史中的共享任务疑似包含密码、Token 或密钥，已停止 Push：${Array.from(new Set([...sharedTaskSecrets, ...outgoingSharedTaskContent.sensitive])).join('、')}`,
         )
       }
-      const remoteUrlResult = await this.runner.run(repositoryRoot, ['remote', 'get-url', remote])
-      const authentication = await this.resolveAuthentication(remoteUrlResult.stdout.trim())
-      await this.runner.run(
-        repositoryRoot,
-        ['push', remote, `HEAD:refs/heads/${targetBranch}`],
-        authentication ?? undefined,
+      const url = syncTarget
+        ? await this.pushUrl(repositoryRoot, remote)
+        : (await this.runner.run(repositoryRoot, ['remote', 'get-url', remote])).stdout.trim()
+      if (
+        syncTarget &&
+        (url !== syncTarget.url ||
+          snapshot.branch !== syncTarget.branch ||
+          remote !== syncTarget.remote ||
+          mergeRef !== syncTarget.mergeRef)
       )
+        throw Error('推送前分支或上游配置已变化，请重新检查远端')
+      const authentication = await this.resolveAuthentication(url)
+      const networkRunner = syncTarget ? this.transferRunner : this.runner
+      const pushArgs = syncTarget
+        ? [
+            ...httpsFlags,
+            'push',
+            '--no-follow-tags',
+            '--',
+            remote,
+            `${input.expectedHeadOid}:${mergeRef}`,
+          ]
+        : ['push', remote, `HEAD:${mergeRef}`]
+      await networkRunner.run(repositoryRoot, pushArgs, authentication ?? undefined)
       snapshot = await this.getSnapshot(input.workspacePath)
       return { success: true, message: 'Push 成功', snapshot }
     } catch (error: unknown) {
       snapshot = await this.getSnapshot(input.workspacePath)
       const failure = normalizeGitFailure(error)
       return operationFailure(snapshot, failure.message, failure.code)
-    } finally {
-      this.activeOperations.delete(repositoryRoot)
     }
   }
 

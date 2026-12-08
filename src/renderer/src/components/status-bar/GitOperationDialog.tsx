@@ -29,6 +29,8 @@ export function GitOperationDialog(): React.ReactElement | null {
   const setNotice = useGitStore((state) => state.setOperationNotice)
   const refresh = useGitStore((state) => state.refresh)
   const commit = useGitStore((state) => state.commit)
+  const syncIntent = useGitStore((state) => state.syncIntent)
+  const sync = useGitStore((state) => state.sync)
   const push = useGitStore((state) => state.push)
   const dialogRef = useRef<HTMLDivElement>(null)
 
@@ -218,6 +220,20 @@ export function GitOperationDialog(): React.ReactElement | null {
               onMessageChange={setMessage}
               onSetPaths={setCommitPaths}
               onCommit={() => void runCommit(false)}
+              onCommitAndSync={
+                syncIntent
+                  ? () => {
+                      if (stale || operation) return
+                      const confirmed = {
+                        message:
+                          message.trim() || createDefaultCommitMessage(snapshot, selectedPaths),
+                        pathsToStage: selectedPaths,
+                      }
+                      closeDialog()
+                      void sync(confirmed)
+                    }
+                  : undefined
+              }
               onCommitAndPush={() => void runCommit(true)}
               onPush={() => void runPush()}
             />

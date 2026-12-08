@@ -1,0 +1,129 @@
+.git-status-root .git-sync-split {
+  border: 0;
+  border-left: 1px solid rgb(255 255 255 / 28%);
+  background: rgb(255 255 255 / 12%);
+  color: inherit;
+  white-space: nowrap;
+  font: inherit;
+  cursor: pointer;
+}
+.git-status-popover .git-status-refresh {
+  width: auto;
+  gap: 4px;
+}
+.git-status-popover .git-status-row-button {
+  text-align: left;
+}
+.git-status-popover-title small,
+.git-sync-checked {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.git-sync-checked {
+  text-align: right;
+  white-space: normal;
+}
+.git-sync-upstream,
+.git-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.git-sync-upstream {
+  justify-content: flex-end;
+  min-width: 0;
+}
+.git-sync-upstream span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-sync-link {
+  border: 0;
+  padding: 3px 0;
+  color: var(--text-accent-hover);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.git-sync-link:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+.git-sync-actions {
+  margin-top: 10px;
+}
+.git-sync-actions > button {
+  flex: auto;
+  white-space: nowrap;
+}
+.git-sync-actions > button + button {
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: inherit;
+  background: var(--bg-secondary);
+}
+.git-status-popover footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color);
+}
+.git-status-popover .git-status-error,
+.git-sync-note {
+  margin-top: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.git-status-error ul {
+  max-height: 100px;
+  overflow: auto;
+  padding-left: 16px;
+}
+.git-sync-stages {
+  padding-left: 22px;
+  color: var(--text-secondary);
+}
+.git-sync-stages [aria-current='step'] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.git-sync-spinning {
+  animation: git-sync-turn 1s linear infinite;
+}
+@keyframes git-sync-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.git-sync-actions .git-status-primary-action.enabled:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.git-sync-actions .git-status-primary-action {
+  margin-top: 0;
+}
+.git-sync-upstream .git-sync-link,
+.git-status-popover-title small {
+  padding: 1px 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.git-sync-warning,
+.git-sync-success,
+.git-status-popover .git-status-error {
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+.git-sync-warning {
+  background: rgb(234 179 8 / 12%);
+}
+.git-sync-success {
+  background: rgb(63 185 80 / 13%);
+}
+.git-status-popover .git-status-error {
+  background: rgb(248 113 113 / 12%);
+}

@@ -1,0 +1,2318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — 原理图 / PCB 只读预览顶部工具栏重设计效果图</title>
+<style>
+  /* ====== CCLink Studio VSCode 深色主题精确 Token（与 src/renderer/src/assets/main.css 一致） ====== */
+  :root {
+    --bg-titlebar: #323233;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-toolbar: #252526;
+    --bg-input: #3c3c3c;
+    --bg-secondary: #2d2d2d;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #6e6e6e;
+    --text-active: #ffffff;
+    --text-accent: #007acc;
+    --accent: #0078d4;
+    --accent-hover: #1a8ad4;
+    --accent-soft-bg: rgba(0, 120, 212, 0.16);
+    --accent-soft-border: rgba(55, 148, 255, 0.45);
+    --accent-soft-text: #75beff;
+
+    --teal-soft-bg: rgba(19, 194, 194, 0.14);
+    --teal-soft-border: rgba(54, 207, 201, 0.42);
+    --teal-soft-text: #6de2dc;
+
+    --warn-soft-bg: rgba(235, 179, 5, 0.12);
+    --warn-soft-border: rgba(235, 179, 5, 0.4);
+    --warn-text: #e5c07b;
+
+    --danger-soft-bg: rgba(241, 76, 76, 0.14);
+    --danger-border: rgba(241, 76, 76, 0.45);
+    --danger-text: #f48771;
+
+    --border-color: #3c3c3c;
+    --border-subtle: #2b2b2b;
+
+    --radius-sm: 3px;
+    --radius-md: 5px;
+    --radius-lg: 8px;
+
+    --shadow-elevated: 0 6px 20px rgba(0, 0, 0, 0.55);
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #141415;
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ====== 展示页顶部导航 ====== */
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(24, 24, 26, 0.92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 12px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .page-header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .page-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-active);
+    margin: 0;
+  }
+  .page-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: var(--accent-soft-bg);
+    border: 1px solid var(--accent-soft-border);
+    color: var(--accent-soft-text);
+    font-weight: 500;
+  }
+  .page-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .page-nav a {
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: 4px;
+    transition: background 120ms, color 120ms;
+  }
+  .page-nav a:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+
+  /* ====== 页面主体容器 ====== */
+  .container {
+    max-width: 1260px;
+    margin: 0 auto;
+    padding: 26px 28px 80px;
+    display: flex;
+    flex-direction: column;
+    gap: 44px;
+  }
+
+  .hero-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .metric-card {
+    background: #1b1b1d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .metric-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+  .metric-value {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-active);
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .metric-delta {
+    font-size: 12px;
+    font-weight: 500;
+    color: #4ec9b0;
+  }
+  .metric-sub {
+    margin-top: 4px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    scroll-margin-top: 68px;
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .section-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-active);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge-rec {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(78, 201, 176, 0.15);
+    border: 1px solid rgba(78, 201, 176, 0.42);
+    color: #63dfc4;
+  }
+  .badge-alt {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: var(--warn-soft-bg);
+    border: 1px solid var(--warn-soft-border);
+    color: var(--warn-text);
+  }
+  .badge-old {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: var(--danger-soft-bg);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-text);
+  }
+  .section-desc {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+
+  /* ====== Studio 模拟工作台外框 ====== */
+  .studio-frame {
+    background: var(--bg-workbench);
+    border: 1px solid #353538;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    position: relative;
+  }
+  .studio-frame.allow-overflow {
+    overflow: visible;
+  }
+  .studio-frame.allow-overflow .studio-tabbar {
+    border-radius: 8px 8px 0 0;
+  }
+  .studio-frame.allow-overflow .stage-wrap,
+  .studio-frame.allow-overflow .cv-statusbar {
+    border-radius: 0 0 8px 8px;
+  }
+
+  /* Tab 栏（用于还原真实上下语境） */
+  .studio-tabbar {
+    height: 34px;
+    background: #252526;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: stretch;
+    font-size: 12px;
+    user-select: none;
+  }
+  .studio-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border-subtle);
+    background: #2d2d2d;
+  }
+  .studio-tab.active {
+    background: var(--bg-workbench);
+    color: var(--text-active);
+    box-shadow: inset 0 2px 0 var(--text-accent);
+  }
+  .studio-tab .tab-close {
+    opacity: 0.55;
+    font-size: 13px;
+    margin-left: 2px;
+  }
+  .studio-tabbar-spacer {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 10px;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  /* ====== 高度测量标尺辅助 ====== */
+  .compare-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .frame-with-ruler {
+    display: grid;
+    grid-template-columns: 1fr 122px;
+    gap: 12px;
+    align-items: stretch;
+  }
+  .ruler-col {
+    display: flex;
+    flex-direction: column;
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .ruler-seg {
+    display: flex;
+    align-items: center;
+    padding-left: 10px;
+    border-left: 2px solid var(--border-color);
+    position: relative;
+  }
+  .ruler-seg::before,
+  .ruler-seg::after {
+    content: "";
+    position: absolute;
+    left: -5px;
+    width: 8px;
+    height: 1px;
+    background: currentColor;
+  }
+  .ruler-seg::before { top: 0; }
+  .ruler-seg::after { bottom: 0; }
+  .ruler-seg.bad {
+    border-left-color: #f48771;
+    color: #f48771;
+  }
+  .ruler-seg.good {
+    border-left-color: #4ec9b0;
+    color: #63dfc4;
+  }
+  .ruler-seg.canvas {
+    border-left-color: #4b4b52;
+    color: var(--text-muted);
+  }
+
+  /* ====== 现状三层工具栏高保真还原（对应 toolbar-before.png） ====== */
+  .old-presentation-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 36px;
+    padding: 4px 16px;
+    background: #252526;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .old-presentation-bar strong { color: var(--text-primary); }
+  .old-presentation-bar select {
+    background: #1e1e1e;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    opacity: 0.72;
+  }
+  .old-file-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 54px;
+    padding: 7px 14px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-color);
+  }
+  .old-file-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-active);
+    line-height: 1.35;
+  }
+  .old-file-path {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.35;
+  }
+  .old-btn {
+    padding: 5px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: default;
+  }
+  .old-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 8px 12px;
+    background: var(--bg-workbench);
+    border-bottom: 1px solid var(--border-color);
+    font-size: 12.5px;
+    flex-wrap: wrap;
+  }
+  .old-controls .old-ctrl-btn {
+    padding: 4px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12.5px;
+  }
+  .old-controls .old-counts {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .old-footer {
+    height: 26px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-workbench);
+  }
+  .issue-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    background: var(--danger-soft-bg);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-text);
+    vertical-align: middle;
+  }
+
+  /* ====== 方案 A（推荐）：单行 40px 紧凑顶栏 + Popover + 24px 精简底栏 ====== */
+  .cv-preview {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-workbench);
+    container-type: inline-size;
+    container-name: circuit-viewer;
+    position: relative;
+  }
+
+  .cv-toolbar {
+    height: 40px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px 0 12px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-color);
+    user-select: none;
+    position: relative;
+    z-index: 20;
+  }
+
+  /* 左侧：身份区 + 上下文选择器 */
+  .cv-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .cv-doc-icon {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+  }
+  .cv-filename {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-active);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 48px;
+    cursor: default;
+  }
+  .cv-readonly-badge {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .cv-readonly-badge svg { opacity: 0.78; }
+
+  .cv-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--border-color);
+    flex-shrink: 0;
+  }
+
+  /* 层 / 图页上下文下拉 */
+  .cv-context-select-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .cv-select {
+    height: 26px;
+    max-width: 176px;
+    padding: 0 22px 0 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    cursor: pointer;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23969696' stroke-width='1.6'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 6px center;
+    text-overflow: ellipsis;
+  }
+  .cv-select:hover {
+    border-color: #555;
+    background-color: var(--bg-hover);
+  }
+  .cv-select:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  /* 中右：核心操作组 */
+  .cv-center {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* 缩放分段控件 */
+  .cv-zoom-group {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .cv-zoom-btn {
+    width: 26px;
+    height: 24px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background 100ms, color 100ms;
+  }
+  .cv-zoom-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+  .cv-zoom-btn:active {
+    background: var(--bg-active);
+  }
+  .cv-zoom-val {
+    min-width: 48px;
+    height: 24px;
+    padding: 0 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+    background: transparent;
+    border-top: none;
+    border-bottom: none;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .cv-zoom-val:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+
+  /* 普通紧凑按钮 */
+  .cv-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 100ms, border-color 100ms, color 100ms;
+  }
+  .cv-btn:hover {
+    background: var(--bg-active);
+    border-color: #525256;
+    color: var(--text-active);
+  }
+  .cv-btn:focus-visible,
+  .cv-icon-btn:focus-visible,
+  .cv-zoom-btn:focus-visible,
+  .cv-zoom-val:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  /* 条件主动作按钮（定位 U9 · 带我读图 / 导出生产文件） */
+  .cv-btn-accent {
+    background: var(--accent-soft-bg);
+    border-color: var(--accent-soft-border);
+    color: var(--accent-soft-text);
+    font-weight: 500;
+  }
+  .cv-btn-accent:hover {
+    background: rgba(0, 120, 212, 0.28);
+    border-color: rgba(79, 166, 255, 0.72);
+    color: #b7dcff;
+  }
+  .cv-btn-teal {
+    background: var(--teal-soft-bg);
+    border-color: var(--teal-soft-border);
+    color: var(--teal-soft-text);
+    font-weight: 500;
+  }
+  .cv-btn-teal:hover {
+    background: rgba(19, 194, 194, 0.24);
+    border-color: rgba(84, 224, 218, 0.7);
+    color: #b5f5ec;
+  }
+
+  /* 右侧：次级纯图标按钮 */
+  .cv-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    position: relative;
+  }
+  .cv-icon-btn {
+    width: 28px;
+    height: 26px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    position: relative;
+    transition: background 100ms, color 100ms, border-color 100ms;
+  }
+  .cv-icon-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+  .cv-icon-btn[aria-expanded="true"] {
+    background: var(--bg-active);
+    border-color: var(--border-color);
+    color: var(--text-active);
+  }
+  /* 激活非默认视图项（如已开启“显示隐藏文字”）的提示圆点 */
+  .cv-active-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #3794ff;
+    box-shadow: 0 0 0 1.5px var(--bg-toolbar);
+    display: none;
+  }
+  .cv-icon-btn.has-active-option .cv-active-dot {
+    display: block;
+  }
+
+  /* ====== 视图选项 / 更多 Popover ====== */
+  .cv-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 276px;
+    background: #252526;
+    border: 1px solid #454548;
+    border-radius: 7px;
+    box-shadow: var(--shadow-elevated);
+    padding: 6px 0;
+    z-index: 60;
+    display: none;
+    color: var(--text-primary);
+  }
+  .cv-popover.open {
+    display: block;
+  }
+  .cv-pop-section {
+    padding: 6px 12px;
+  }
+  .cv-pop-section + .cv-pop-section {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .cv-pop-heading {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+  .cv-pop-check {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 0;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+  .cv-pop-check input {
+    accent-color: var(--accent);
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+  }
+  .cv-pop-slider-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .cv-pop-slider-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-active);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .cv-pop-reset {
+    border: none;
+    background: transparent;
+    color: var(--accent-soft-text);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .cv-pop-reset:hover {
+    background: var(--accent-soft-bg);
+  }
+  .cv-pop-range {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .cv-pop-hint {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+  }
+  .cv-pop-menu-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12px;
+    padding: 6px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .cv-pop-menu-item:hover {
+    background: var(--bg-active);
+    color: var(--text-active);
+  }
+  .cv-pop-menu-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cv-pop-kbd {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+  .cv-pop-path-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: #1b1b1c;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    padding: 5px 7px;
+    word-break: break-all;
+    line-height: 1.4;
+    margin-bottom: 6px;
+  }
+  .cv-pop-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  /* 窄屏折入项：宽屏默认隐藏，窄屏显示 */
+  .cv-narrow-only-item { display: none; }
+
+  /* ====== 底部 24px 精简状态条 ====== */
+  .cv-statusbar {
+    height: 24px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 12px;
+    background: #202022;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11px;
+    color: var(--text-secondary);
+    user-select: none;
+  }
+  .cv-status-left,
+  .cv-status-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cv-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    height: 16px;
+    border-radius: 3px;
+    background: var(--accent-soft-bg);
+    color: var(--accent-soft-text);
+    font-size: 10.5px;
+  }
+
+  /* ====== 响应式 Container Query（强制单行永不折行） ====== */
+  @container circuit-viewer (max-width: 859px) {
+    .cv-readonly-text-full { display: none; }
+    .cv-status-right { display: none; }
+    .cv-context-label { display: none; }
+  }
+  @container circuit-viewer (max-width: 559px) {
+    .cv-toolbar { gap: 5px; padding: 0 6px 0 8px; }
+    .cv-readonly-badge { display: none; }
+    .cv-fit-label { display: none; }
+    .cv-btn-fit { padding: 0 6px; }
+    .cv-primary-inline { display: none; }
+    .cv-secondary-inline { display: none; }
+    .cv-select { max-width: 112px; font-size: 11.5px; }
+    .cv-statusbar { display: none; }
+    .cv-narrow-only-item { display: flex; }
+  }
+
+  /* ====== 模拟画布 ====== */
+  .stage-wrap {
+    position: relative;
+    height: 215px;
+    overflow: hidden;
+    background: #20242b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stage-wrap.tall { height: 260px; }
+  .stage-wrap.short { height: 150px; }
+  .stage-wrap.kicad-paper { background: #f5f4ef; }
+  .stage-wrap svg.drawing-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    transition: transform 140ms ease-out;
+  }
+
+  /* ====== 方案 B（备选）：极简 34px 顶栏 + 右下角悬浮缩放胶囊 ====== */
+  .altb-toolbar {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px 0 12px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border-color);
+  }
+  .floating-zoom-pill {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border-radius: 8px;
+    background: rgba(30, 30, 32, 0.9);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    z-index: 10;
+  }
+  .floating-stats-pill {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: rgba(30, 30, 32, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    color: var(--text-secondary);
+    z-index: 10;
+  }
+  .collision-callout {
+    position: absolute;
+    right: 14px;
+    bottom: 54px;
+    background: rgba(241, 76, 76, 0.92);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 8px;
+    border-radius: 4px;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.4);
+    z-index: 11;
+  }
+  .collision-callout::after {
+    content: "";
+    position: absolute;
+    right: 26px;
+    bottom: -5px;
+    border-width: 5px 5px 0 5px;
+    border-style: solid;
+    border-color: rgba(241, 76, 76, 0.92) transparent transparent transparent;
+  }
+
+  /* ====== 窄宽度交互控制器 ====== */
+  .width-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    background: #1b1b1d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    font-size: 12px;
+  }
+  .width-preset-btn {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .width-preset-btn.active {
+    background: var(--accent-soft-bg);
+    border-color: var(--accent-soft-border);
+    color: var(--accent-soft-text);
+  }
+  .width-slider {
+    width: 190px;
+    accent-color: var(--accent);
+  }
+  .width-readout {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-active);
+    min-width: 56px;
+  }
+  .narrow-stage-host {
+    transition: width 160ms ease-out;
+    max-width: 100%;
+  }
+
+  /* 两栏展示 */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  /* 注释提示卡片 */
+  .note-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .note-card {
+    background: #1b1b1d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 14px 16px;
+    font-size: 12.5px;
+  }
+  .note-card h4 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    color: var(--text-active);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .note-card ul {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text-secondary);
+  }
+  .note-card li { margin: 4px 0; }
+  .note-card strong { color: var(--text-primary); }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    background: #2b2d30;
+    border: 1px solid #4c4f54;
+    color: #fff;
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    box-shadow: var(--shadow-elevated);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 160ms, transform 160ms;
+    z-index: 200;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (max-width: 960px) {
+    .hero-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2, .note-grid { grid-template-columns: 1fr; }
+    .frame-with-ruler { grid-template-columns: 1fr; }
+    .ruler-col { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">CCLink Studio · 原理图 / PCB 只读预览顶部工具栏重设计</h1>
+    <span class="page-pill">可交互效果图 · 零外部依赖</span>
+  </div>
+  <nav class="page-nav">
+    <a href="#compare">现状 vs 推荐对比</a>
+    <a href="#guide-state">带我读图 &amp; 视图设置</a>
+    <a href="#schematic-plain">原理图常规态</a>
+    <a href="#pcb-state">PCB 态（Altium / KiCad）</a>
+    <a href="#narrow-state">窄宽度 / 分屏退化</a>
+    <a href="#option-b">方案 B 对比</a>
+  </nav>
+</header>
+
+<main class="container">
+
+  <!-- 核心指标总览 -->
+  <section class="hero-summary" aria-label="重设计收益摘要">
+    <div class="metric-card">
+      <div class="metric-label">顶部工具栏高度</div>
+      <div class="metric-value">40px <span class="metric-delta">↓ 71%（省 ~96px）</span></div>
+      <div class="metric-sub">现状 3 层堆叠约 136px → 合并为单行 40px</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">“只读”冗余提示</div>
+      <div class="metric-value">1 处 <span class="metric-delta">原 3 处+</span></div>
+      <div class="metric-sub">隐藏单选项 disabled“打开方式”条，只读徽章合一</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">低频项与百分比冲突</div>
+      <div class="metric-value">已隔离 <span class="metric-delta">收进 ⚙ 弹层</span></div>
+      <div class="metric-sub">“缩放灵敏度 30%”不再紧贴“缩放 480%”</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">窄分屏 / 嵌入态</div>
+      <div class="metric-value">永不折行 <span class="metric-delta">@container 退化</span></div>
+      <div class="metric-sub">440px 仍保持单行 40px，溢出操作全部在 ⋯ 内可达</div>
+    </div>
+  </section>
+
+  <!-- ==================== 1. 现状 vs 推荐方案 A 对比 ==================== -->
+  <section class="section" id="compare">
+    <div class="section-head">
+      <h2 class="section-title">1. 现状 vs 推荐方案 A 直观对比 <span class="badge-rec">推荐方案 A</span></h2>
+      <p class="section-desc">同等 `350px` 视口高度下，对比三层堆叠现状与单行紧凑顶栏留给图纸的真实可视空间。</p>
+    </div>
+
+    <div class="compare-stack">
+      <!-- 现状还原 -->
+      <div>
+        <div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;font-size:12.5px;">
+          <span class="badge-old">现状 · Before</span>
+          <span style="color:var(--text-secondary)">对应截图 <code>toolbar-before.png</code>：3 层横栏约 136px + 底部 26px = 162px 固定杂项</span>
+        </div>
+        <div class="frame-with-ruler">
+          <div class="studio-frame">
+            <div class="studio-tabbar">
+              <div class="studio-tab active"><span>▧</span> power_audio.SchDoc <span class="tab-close">×</span></div>
+              <div class="studio-tab"><span>▧</span> main_board.PcbDoc</div>
+              <div class="studio-tabbar-spacer">Workbench Tab 栏（文件名已显示）</div>
+            </div>
+            <!-- 层 1 -->
+            <div class="old-presentation-bar">
+              <strong>电路</strong>
+              <label style="display:inline-flex;align-items:center;gap:6px;">
+                打开方式
+                <select disabled><option>电路预览（只读）</option></select>
+              </label>
+              <span>只读查看图纸 / 板层；不会修改原工程</span>
+              <span class="issue-tag">单选项伪下拉 + “只读”×2</span>
+            </div>
+            <!-- 层 2 -->
+            <div class="old-file-toolbar">
+              <div>
+                <div class="old-file-title">power_audio.SchDoc · 原理图 · 只读 <span class="issue-tag">“只读”×3</span></div>
+                <div class="old-file-path">/Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/power_audio.SchDoc <span class="issue-tag">整行长路径</span></div>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="old-btn" type="button">重新加载</button>
+                <button class="old-btn" type="button">系统打开</button>
+              </div>
+            </div>
+            <!-- 层 3 -->
+            <div class="old-controls">
+              <label style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" disabled /> 显示隐藏文字</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;color:var(--text-primary);">
+                缩放灵敏度
+                <input type="range" min="10" max="200" value="30" disabled style="width:82px;accent-color:#0078d4;" />
+                <span style="color:var(--text-secondary);font-variant-numeric:tabular-nums;">30%</span>
+              </label>
+              <span class="issue-tag" style="margin-left:-2px;">30% 与 480% 混淆</span>
+              <button class="old-ctrl-btn" type="button">−</button>
+              <span style="min-width:42px;text-align:center;font-variant-numeric:tabular-nums;">480%</span>
+              <button class="old-ctrl-btn" type="button">+</button>
+              <button class="old-ctrl-btn" type="button">适合窗口</button>
+              <button class="old-ctrl-btn" type="button">定位 U9 · 带我读图</button>
+              <span class="old-counts">元件 71 · 引脚 200 · 导线 174</span>
+            </div>
+            <!-- 被挤压的图纸区 -->
+            <div class="stage-wrap short" data-schematic-svg="u9"></div>
+            <div class="old-footer">
+              滚轮缩放 · 拖动平移 · 0 适合窗口 · 点元件选中，右键发送到会话 · 只读预览，不执行电气规则或制造检查
+            </div>
+          </div>
+          <!-- 标尺 -->
+          <div class="ruler-col">
+            <div class="ruler-seg canvas" style="height:34px;">Tab 34px</div>
+            <div class="ruler-seg bad" style="height:36px;">呈现条 36px</div>
+            <div class="ruler-seg bad" style="height:54px;">标题+路径 54px</div>
+            <div class="ruler-seg bad" style="height:46px;">控制条 46px</div>
+            <div class="ruler-seg canvas" style="flex:1;">剩余画布 150px</div>
+            <div class="ruler-seg bad" style="height:26px;">底栏 26px</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 方案 A 推荐 -->
+      <div>
+        <div style="margin-bottom:6px;display:flex;align-items:center;gap:8px;font-size:12.5px;">
+          <span class="badge-rec">方案 A（推荐）· After</span>
+          <span style="color:var(--text-secondary)">单行 40px 顶栏 + 视图设置 Popover + 24px 精简底条；同等容器高度下，画布立增 <b>+98px</b> 可视高度</span>
+        </div>
+        <div class="frame-with-ruler">
+          <div class="studio-frame allow-overflow">
+            <div class="studio-tabbar">
+              <div class="studio-tab active"><span>▧</span> power_audio.SchDoc <span class="tab-close">×</span></div>
+              <div class="studio-tab"><span>▧</span> main_board.PcbDoc</div>
+              <div class="studio-tabbar-spacer">单选项 ContentPresentationBar 自动隐藏</div>
+            </div>
+            <div class="cv-preview" data-interactive-viewer data-zoom="480" data-sens="30">
+              <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+                <div class="cv-left">
+                  <span class="cv-doc-icon" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M5 6h6M5 9.5h4"/></svg>
+                  </span>
+                  <span class="cv-filename" title="/Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/power_audio.SchDoc">power_audio.SchDoc</span>
+                  <span class="cv-readonly-badge" title="只读预览，不会修改原工程，不执行电气规则或制造检查">
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                    <span class="cv-readonly-text-full">原理图 · </span>只读
+                  </span>
+                </div>
+
+                <div class="cv-center">
+                  <div class="cv-zoom-group" role="group" aria-label="图纸缩放">
+                    <button type="button" class="cv-zoom-btn" data-act="zoom-out" title="缩小图纸 (-)" aria-label="缩小图纸">
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+                    </button>
+                    <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit" title="点击复位适合窗口 (0)">480%</button>
+                    <button type="button" class="cv-zoom-btn" data-act="zoom-in" title="放大图纸 (+)" aria-label="放大图纸">
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                    </button>
+                  </div>
+                  <button type="button" class="cv-btn cv-btn-fit" data-act="fit" title="适合窗口 (0)" aria-label="适合窗口">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+                    <span class="cv-fit-label">适合窗口</span>
+                  </button>
+                  <button type="button" class="cv-btn cv-btn-accent cv-primary-inline" data-act="guide" title="定位 U9 · 带我读图">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M8 1.8l1.6 3.9 4 .4-3 2.7.9 3.9L8 10.7 4.5 12.7l.9-3.9-3-2.7 4-.4z"/></svg>
+                    定位 U9 · 带我读图
+                  </button>
+                </div>
+
+                <div class="cv-divider"></div>
+
+                <div class="cv-right">
+                  <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+                  </button>
+                  <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="系统打开" aria-label="系统打开">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+                  </button>
+                  <button type="button" class="cv-icon-btn" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="false" title="视图选项与更多" aria-label="视图选项">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+                    <span class="cv-active-dot" aria-hidden="true"></span>
+                  </button>
+
+                  <!-- 视图选项 Popover -->
+                  <div class="cv-popover" role="dialog" aria-label="视图选项">
+                    <div class="cv-pop-section">
+                      <div class="cv-pop-heading">显示选项</div>
+                      <label class="cv-pop-check">
+                        <span>显示隐藏文字</span>
+                        <input type="checkbox" data-act="toggle-hidden" aria-label="显示隐藏文字" />
+                      </label>
+                    </div>
+                    <div class="cv-pop-section">
+                      <div class="cv-pop-slider-head">
+                        <span>滚轮缩放灵敏度</span>
+                        <span class="cv-pop-slider-val">
+                          <span data-sens-out>30%</span>
+                          <button type="button" class="cv-pop-reset" data-act="reset-sens">恢复 100%</button>
+                        </span>
+                      </div>
+                      <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="30" aria-label="缩放灵敏度" />
+                      <div class="cv-pop-hint">滚轮与触控板快慢，原理图与 PCB 分别记住</div>
+                    </div>
+                    <div class="cv-pop-section">
+                      <div class="cv-pop-heading">文件路径</div>
+                      <div class="cv-pop-path-box">/Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/power_audio.SchDoc</div>
+                      <button type="button" class="cv-btn" style="width:100%;justify-content:center;" data-act="copy-path">复制完整路径</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 释放出 +98px 的图纸区 -->
+              <div class="stage-wrap" style="height:248px;" data-schematic-svg="u9"></div>
+
+              <div class="cv-statusbar">
+                <div class="cv-status-left">
+                  <span>元件 71 · 引脚 200 · 导线 174</span>
+                  <span class="cv-status-pill" data-hidden-pill style="display:none;">已显示隐藏文字</span>
+                </div>
+                <div class="cv-status-right">
+                  <span>滚轮缩放 · 拖动平移 · 0 适合窗口 · 右键发送到会话 · 只读，不含 ERC/DRC</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 标尺 -->
+          <div class="ruler-col">
+            <div class="ruler-seg canvas" style="height:34px;">Tab 34px</div>
+            <div class="ruler-seg good" style="height:40px;"><b>单行顶栏 40px</b></div>
+            <div class="ruler-seg good" style="flex:1;"><b>画布 248px<br/>（多出 +98px）</b></div>
+            <div class="ruler-seg canvas" style="height:24px;">底条 24px</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 2. 带我读图可用态 + 视图设置 Popover 展开 ==================== -->
+  <section class="section" id="guide-state">
+    <div class="section-head">
+      <h2 class="section-title">2. 「带我读图」可用态 &amp; 视图设置 Popover 展开演示</h2>
+      <p class="section-desc">低频项收进右上角 Popover；当开启“显示隐藏文字”时，按钮右上角亮蓝色提示点、底条同步显示状态胶囊，避免忘关。此卡片默认展开 Popover，可直接点击交互。</p>
+    </div>
+
+    <div class="studio-frame allow-overflow">
+      <div class="studio-tabbar">
+        <div class="studio-tab active"><span>▧</span> power_audio.SchDoc <span class="tab-close">×</span></div>
+        <div class="studio-tabbar-spacer">点击上方 ⚙ 按钮可切换展开/收起；勾选“显示隐藏文字”观察提示点联动</div>
+      </div>
+      <div class="cv-preview" data-interactive-viewer data-zoom="210" data-sens="100" data-hidden="true">
+        <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+          <div class="cv-left">
+            <span class="cv-doc-icon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M5 6h6M5 9.5h4"/></svg>
+            </span>
+            <span class="cv-filename" title="/Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/power_audio.SchDoc">power_audio.SchDoc</span>
+            <span class="cv-readonly-badge">
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+              <span class="cv-readonly-text-full">原理图 · </span>只读
+            </span>
+          </div>
+
+          <div class="cv-center">
+            <div class="cv-zoom-group">
+              <button type="button" class="cv-zoom-btn" data-act="zoom-out" title="缩小图纸 (-)" aria-label="缩小图纸">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+              </button>
+              <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit" title="点击适合窗口 (0)">210%</button>
+              <button type="button" class="cv-zoom-btn" data-act="zoom-in" title="放大图纸 (+)" aria-label="放大图纸">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+              </button>
+            </div>
+            <button type="button" class="cv-btn cv-btn-fit" data-act="fit" title="适合窗口 (0)" aria-label="适合窗口">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+              <span class="cv-fit-label">适合窗口</span>
+            </button>
+            <button type="button" class="cv-btn cv-btn-accent cv-primary-inline" data-act="guide">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M8 1.8l1.6 3.9 4 .4-3 2.7.9 3.9L8 10.7 4.5 12.7l.9-3.9-3-2.7 4-.4z"/></svg>
+              定位 U9 · 带我读图
+            </button>
+          </div>
+
+          <div class="cv-divider"></div>
+
+          <div class="cv-right">
+            <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+            </button>
+            <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="系统打开" aria-label="系统打开">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+            </button>
+            <button type="button" class="cv-icon-btn has-active-option" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="true" title="视图选项（已开启显示隐藏文字）" aria-label="视图选项">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+              <span class="cv-active-dot" aria-hidden="true"></span>
+            </button>
+
+            <!-- 默认展开态 -->
+            <div class="cv-popover open" role="dialog" aria-label="视图选项">
+              <div class="cv-pop-section">
+                <div class="cv-pop-heading">显示选项</div>
+                <label class="cv-pop-check">
+                  <span>显示隐藏文字</span>
+                  <input type="checkbox" checked data-act="toggle-hidden" aria-label="显示隐藏文字" />
+                </label>
+              </div>
+              <div class="cv-pop-section">
+                <div class="cv-pop-slider-head">
+                  <span>滚轮缩放灵敏度</span>
+                  <span class="cv-pop-slider-val">
+                    <span data-sens-out>100%</span>
+                    <button type="button" class="cv-pop-reset" data-act="reset-sens">恢复 100%</button>
+                  </span>
+                </div>
+                <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="100" aria-label="缩放灵敏度" />
+                <div class="cv-pop-hint">原理图与 PCB 单独记住，不改变当前缩放倍数</div>
+              </div>
+              <div class="cv-pop-section">
+                <div class="cv-pop-heading">文件位置</div>
+                <div class="cv-pop-path-box">/Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/power_audio.SchDoc</div>
+                <button type="button" class="cv-btn" style="width:100%;justify-content:center;" data-act="copy-path">复制完整路径</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-wrap tall" data-schematic-svg="u9-highlight"></div>
+
+        <div class="cv-statusbar">
+          <div class="cv-status-left">
+            <span>元件 71 · 引脚 200 · 导线 174</span>
+            <span class="cv-status-pill" data-hidden-pill>已显示隐藏文字</span>
+          </div>
+          <div class="cv-status-right">
+            <span>滚轮缩放 · 拖动平移 · 0 适合窗口 · 右键发送到会话 · 只读，不含 ERC/DRC</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. 原理图常规态（Altium 常规 & KiCad 多页） ==================== -->
+  <section class="section" id="schematic-plain">
+    <div class="section-head">
+      <h2 class="section-title">3. 原理图常规态（Altium 普通原理图 &amp; KiCad 多页原理图）</h2>
+      <p class="section-desc">不含专属读图引导时，顶栏更简洁；KiCad 多页原理图在左侧自然嵌入“图页”选择器，共用完全一致的结构与视觉语言。</p>
+    </div>
+
+    <div class="grid-2">
+      <!-- Altium 普通原理图 -->
+      <div class="studio-frame allow-overflow">
+        <div class="studio-tabbar">
+          <div class="studio-tab active"><span>▧</span> mcu_core.SchDoc <span class="tab-close">×</span></div>
+          <div class="studio-tabbar-spacer">Altium 常规原理图</div>
+        </div>
+        <div class="cv-preview" data-interactive-viewer data-zoom="100" data-sens="100">
+          <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+            <div class="cv-left">
+              <span class="cv-doc-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M5 6h6M5 9.5h4"/></svg>
+              </span>
+              <span class="cv-filename" title="/Users/lc/Desktop/air-app/生产/mcu_core.SchDoc">mcu_core.SchDoc</span>
+              <span class="cv-readonly-badge">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                <span class="cv-readonly-text-full">原理图 · </span>只读
+              </span>
+            </div>
+            <div class="cv-center">
+              <div class="cv-zoom-group">
+                <button type="button" class="cv-zoom-btn" data-act="zoom-out" aria-label="缩小图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit">100%</button>
+                <button type="button" class="cv-zoom-btn" data-act="zoom-in" aria-label="放大图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+              </div>
+              <button type="button" class="cv-btn cv-btn-fit" data-act="fit" aria-label="适合窗口">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+                <span class="cv-fit-label">适合窗口</span>
+              </button>
+            </div>
+            <div class="cv-divider"></div>
+            <div class="cv-right">
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="系统打开" aria-label="系统打开">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="false" title="视图选项" aria-label="视图选项">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+                <span class="cv-active-dot"></span>
+              </button>
+              <div class="cv-popover" role="dialog" aria-label="视图选项">
+                <div class="cv-pop-section">
+                  <div class="cv-pop-heading">显示选项</div>
+                  <label class="cv-pop-check">
+                    <span>显示隐藏文字</span>
+                    <input type="checkbox" data-act="toggle-hidden" aria-label="显示隐藏文字" />
+                  </label>
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-slider-head">
+                    <span>滚轮缩放灵敏度</span>
+                    <span class="cv-pop-slider-val"><span data-sens-out>100%</span><button type="button" class="cv-pop-reset" data-act="reset-sens">恢复 100%</button></span>
+                  </div>
+                  <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="100" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stage-wrap" data-schematic-svg="u9"></div>
+          <div class="cv-statusbar">
+            <div class="cv-status-left">
+              <span>元件 42 · 引脚 128 · 导线 96</span>
+              <span class="cv-status-pill" data-hidden-pill style="display:none;">已显示隐藏文字</span>
+            </div>
+            <div class="cv-status-right"><span>0 适合窗口 · 只读，不含 ERC/DRC</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KiCad 多页原理图 -->
+      <div class="studio-frame allow-overflow">
+        <div class="studio-tabbar">
+          <div class="studio-tab active"><span>▧</span> amplifier.kicad_sch <span class="tab-close">×</span></div>
+          <div class="studio-tabbar-spacer">KiCad 多页原理图复用</div>
+        </div>
+        <div class="cv-preview" data-interactive-viewer data-zoom="125" data-sens="100">
+          <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+            <div class="cv-left">
+              <span class="cv-doc-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M5 6h6M5 9.5h4"/></svg>
+              </span>
+              <span class="cv-filename" title="/Users/lc/hw/amp/amplifier.kicad_sch">amplifier.kicad_sch</span>
+              <span class="cv-readonly-badge">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                <span class="cv-readonly-text-full">KiCad · </span>只读
+              </span>
+              <span class="cv-divider"></span>
+              <label class="cv-context-select-wrap">
+                <span class="cv-context-label">图页</span>
+                <select class="cv-select" aria-label="原理图图页">
+                  <option>1. Root (Power)</option>
+                  <option>2. Audio DAC</option>
+                  <option>3. Class-D Amp</option>
+                </select>
+              </label>
+            </div>
+            <div class="cv-center">
+              <div class="cv-zoom-group">
+                <button type="button" class="cv-zoom-btn" data-act="zoom-out" aria-label="缩小图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit">125%</button>
+                <button type="button" class="cv-zoom-btn" data-act="zoom-in" aria-label="放大图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+              </div>
+              <button type="button" class="cv-btn cv-btn-fit" data-act="fit" aria-label="适合窗口">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+                <span class="cv-fit-label">适合</span>
+              </button>
+            </div>
+            <div class="cv-divider"></div>
+            <div class="cv-right">
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="用 KiCad 打开" aria-label="用 KiCad 打开">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="false" title="视图选项" aria-label="视图选项">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+              </button>
+              <div class="cv-popover" role="dialog" aria-label="视图选项">
+                <div class="cv-pop-section">
+                  <div class="cv-pop-slider-head">
+                    <span>滚轮缩放灵敏度</span>
+                    <span class="cv-pop-slider-val"><span data-sens-out>100%</span><button type="button" class="cv-pop-reset" data-act="reset-sens">恢复 100%</button></span>
+                  </div>
+                  <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="100" />
+                  <div class="cv-pop-hint">与 Altium 原理图共享灵敏度偏好</div>
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-heading">文件位置</div>
+                  <div class="cv-pop-path-box">/Users/lc/hw/amp/amplifier.kicad_sch</div>
+                  <button type="button" class="cv-btn" style="width:100%;justify-content:center;" data-act="copy-path">复制完整路径</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stage-wrap kicad-paper" data-schematic-svg="kicad"></div>
+          <div class="cv-statusbar">
+            <div class="cv-status-left"><span>由 KiCad 8.0.6 出图 · 图页 1/3</span></div>
+            <div class="cv-status-right"><span>滚轮缩放 · 0 适合窗口 · 只读</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 4. PCB 态（Altium PCB & KiCad PCB） ==================== -->
+  <section class="section" id="pcb-state">
+    <div class="section-head">
+      <h2 class="section-title">4. PCB 态（含层选择 · Altium PCB &amp; KiCad PCB 变体）</h2>
+      <p class="section-desc">层选择属于 PCB 最高频操作，常驻顶栏左侧紧跟文档身份；KiCad PCB 的「导出生产文件」放在专属主动作槽位。可尝试切换层下拉观察底图变化。</p>
+    </div>
+
+    <div class="compare-stack">
+      <!-- Altium PCB -->
+      <div class="studio-frame allow-overflow">
+        <div class="studio-tabbar">
+          <div class="studio-tab active"><span>▧</span> main_board_v2.PcbDoc <span class="tab-close">×</span></div>
+          <div class="studio-tabbar-spacer">Altium PCB 态（可切换层下拉）</div>
+        </div>
+        <div class="cv-preview" data-interactive-viewer data-zoom="160" data-sens="80">
+          <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+            <div class="cv-left">
+              <span class="cv-doc-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><circle cx="10.5" cy="9.5" r="1.2"/><path d="M6.7 6.5h2l1 1.8"/></svg>
+              </span>
+              <span class="cv-filename" title="/Users/lc/Desktop/air-app/生产/驱动板学习资料/01_原理图与PCB/main_board_v2.PcbDoc">main_board_v2.PcbDoc</span>
+              <span class="cv-readonly-badge">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                <span class="cv-readonly-text-full">PCB · </span>只读
+              </span>
+              <span class="cv-divider"></span>
+              <label class="cv-context-select-wrap">
+                <span class="cv-context-label">层</span>
+                <select class="cv-select" data-act="pcb-layer" aria-label="PCB 层">
+                  <option value="all">全部层</option>
+                  <option value="top">TopLayer（顶层）</option>
+                  <option value="bottom">BottomLayer（底层）</option>
+                  <option value="silk">TopOverlay（丝印）</option>
+                </select>
+              </label>
+            </div>
+            <div class="cv-center">
+              <div class="cv-zoom-group">
+                <button type="button" class="cv-zoom-btn" data-act="zoom-out" aria-label="缩小图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit">160%</button>
+                <button type="button" class="cv-zoom-btn" data-act="zoom-in" aria-label="放大图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+              </div>
+              <button type="button" class="cv-btn cv-btn-fit" data-act="fit" aria-label="适合窗口">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+                <span class="cv-fit-label">适合窗口</span>
+              </button>
+            </div>
+            <div class="cv-divider"></div>
+            <div class="cv-right">
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="系统打开" aria-label="系统打开">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="false" title="视图选项" aria-label="视图选项">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+                <span class="cv-active-dot"></span>
+              </button>
+              <div class="cv-popover" role="dialog" aria-label="视图选项">
+                <div class="cv-pop-section">
+                  <div class="cv-pop-heading">显示选项</div>
+                  <label class="cv-pop-check">
+                    <span>显示隐藏文字</span>
+                    <input type="checkbox" data-act="toggle-hidden" aria-label="显示隐藏文字" />
+                  </label>
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-slider-head">
+                    <span>滚轮缩放灵敏度</span>
+                    <span class="cv-pop-slider-val"><span data-sens-out>80%</span><button type="button" class="cv-pop-reset" data-act="reset-sens">恢复 100%</button></span>
+                  </div>
+                  <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="80" />
+                  <div class="cv-pop-hint">PCB 单独记住，不影响原理图</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stage-wrap" data-pcb-svg="all"></div>
+          <div class="cv-statusbar">
+            <div class="cv-status-left">
+              <span>元件 148 · 焊盘 612 · 走线 845 · 过孔 214</span>
+              <span class="cv-status-pill" data-hidden-pill style="display:none;">已显示隐藏文字</span>
+            </div>
+            <div class="cv-status-right"><span>点元件选中，右键发送到会话 · 0 适合窗口 · 只读，不含 ERC/DRC</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KiCad PCB -->
+      <div class="studio-frame allow-overflow">
+        <div class="studio-tabbar">
+          <div class="studio-tab active"><span>▧</span> amp_controller.kicad_pcb <span class="tab-close">×</span></div>
+          <div class="studio-tabbar-spacer">KiCad PCB 态（含层下拉 + 导出生产文件专属主动作）</div>
+        </div>
+        <div class="cv-preview" data-interactive-viewer data-zoom="140" data-sens="100">
+          <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+            <div class="cv-left">
+              <span class="cv-doc-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.2"/><circle cx="10.5" cy="9.5" r="1.2"/><path d="M6.7 6.5h2l1 1.8"/></svg>
+              </span>
+              <span class="cv-filename" title="/Users/lc/hw/amp/amp_controller.kicad_pcb">amp_controller.kicad_pcb</span>
+              <span class="cv-readonly-badge">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                <span class="cv-readonly-text-full">KiCad PCB · </span>只读
+              </span>
+              <span class="cv-divider"></span>
+              <label class="cv-context-select-wrap">
+                <span class="cv-context-label">层</span>
+                <select class="cv-select" data-act="pcb-layer" aria-label="电路板图层">
+                  <option value="all">板子总览</option>
+                  <option value="top">正面铜层（F.Cu）</option>
+                  <option value="bottom">背面铜层（B.Cu）</option>
+                  <option value="silk">正面丝印（F.Silkscreen）</option>
+                </select>
+              </label>
+            </div>
+            <div class="cv-center">
+              <div class="cv-zoom-group">
+                <button type="button" class="cv-zoom-btn" data-act="zoom-out" aria-label="缩小图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit">140%</button>
+                <button type="button" class="cv-zoom-btn" data-act="zoom-in" aria-label="放大图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+              </div>
+              <button type="button" class="cv-btn cv-btn-fit" data-act="fit" aria-label="适合窗口">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+                <span class="cv-fit-label">适合窗口</span>
+              </button>
+              <button type="button" class="cv-btn cv-btn-teal cv-primary-inline" data-act="export-mfg" title="Gerber 与钻孔（打包成 zip）、BOM、坐标文件和 DRC 报告">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M8 2.5v7.5M5.2 7.2 8 10l2.8-2.8"/><path d="M2.5 11.5v1.5a.8.8 0 0 0 .8.8h9.4a.8.8 0 0 0 .8-.8v-1.5"/></svg>
+                导出生产文件
+              </button>
+            </div>
+            <div class="cv-divider"></div>
+            <div class="cv-right">
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="用 KiCad 打开" aria-label="用 KiCad 打开">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="false" title="视图选项" aria-label="视图选项">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+              </button>
+              <div class="cv-popover" role="dialog" aria-label="视图选项">
+                <div class="cv-pop-section">
+                  <div class="cv-pop-slider-head">
+                    <span>滚轮缩放灵敏度</span>
+                    <span class="cv-pop-slider-val"><span data-sens-out>100%</span><button type="button" class="cv-pop-reset" data-act="reset-sens">恢复 100%</button></span>
+                  </div>
+                  <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="100" />
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-heading">文件位置</div>
+                  <div class="cv-pop-path-box">/Users/lc/hw/amp/amp_controller.kicad_pcb</div>
+                  <button type="button" class="cv-btn" style="width:100%;justify-content:center;" data-act="copy-path">复制完整路径</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stage-wrap" data-pcb-svg="all"></div>
+          <div class="cv-statusbar">
+            <div class="cv-status-left"><span>由 KiCad 8.0.6 出图 · 板子总览（板框、铜层、丝印）</span></div>
+            <div class="cv-status-right"><span>滚轮缩放 · 拖动平移 · 0 适合窗口 · 只读</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 5. 窄宽度 / 分屏退化态（实时拖动体验） ==================== -->
+  <section class="section" id="narrow-state">
+    <div class="section-head">
+      <h2 class="section-title">5. 窄宽度 / 分屏 &amp; BoardCheck 嵌入态（实时宽度测试）</h2>
+      <p class="section-desc">基于 CSS <code>@container circuit-viewer</code>，在任何宽度下强制保持单行 40px 永不折行；窄屏自动将次级操作与统计折入右侧 ⋯ 菜单，并隐藏底部信息条。</p>
+    </div>
+
+    <div class="width-controls">
+      <span style="color:var(--text-secondary);">模拟面板宽度：</span>
+      <button type="button" class="width-preset-btn" data-set-width="980">宽屏 980px</button>
+      <button type="button" class="width-preset-btn" data-set-width="680">中等分屏 680px</button>
+      <button type="button" class="width-preset-btn active" data-set-width="460">窄分屏 / BoardCheck 460px</button>
+      <input type="range" class="width-slider" id="narrowSlider" min="360" max="1100" value="460" />
+      <span class="width-readout" id="narrowReadout">460px</span>
+      <span style="color:var(--text-secondary);font-size:11.5px;">（点击右侧 ⚙/⋯ 查看窄屏折入的完整菜单与统计）</span>
+    </div>
+
+    <div class="narrow-stage-host" id="narrowHost" style="width:460px;">
+      <div class="studio-frame allow-overflow">
+        <div class="studio-tabbar">
+          <div class="studio-tab active"><span>▧</span> main_board_v2.PcbDoc <span class="tab-close">×</span></div>
+          <div class="studio-tabbar-spacer">分屏右组</div>
+        </div>
+        <div class="cv-preview" data-interactive-viewer data-zoom="185" data-sens="80">
+          <div class="cv-toolbar" role="toolbar" aria-label="图纸工具栏">
+            <div class="cv-left">
+              <span class="cv-filename" title="/Users/lc/Desktop/air-app/生产/main_board_v2.PcbDoc">main_board_v2.PcbDoc</span>
+              <span class="cv-readonly-badge">
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                <span class="cv-readonly-text-full">PCB · </span>只读
+              </span>
+              <span class="cv-divider"></span>
+              <label class="cv-context-select-wrap">
+                <span class="cv-context-label">层</span>
+                <select class="cv-select" data-act="pcb-layer" aria-label="PCB 层">
+                  <option value="all">全部层</option>
+                  <option value="top">TopLayer</option>
+                  <option value="bottom">BottomLayer</option>
+                  <option value="silk">TopOverlay</option>
+                </select>
+              </label>
+            </div>
+            <div class="cv-center">
+              <div class="cv-zoom-group">
+                <button type="button" class="cv-zoom-btn" data-act="zoom-out" aria-label="缩小图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 8h9"/></svg>
+                </button>
+                <button type="button" class="cv-zoom-val" data-zoom-out data-act="fit">185%</button>
+                <button type="button" class="cv-zoom-btn" data-act="zoom-in" aria-label="放大图纸">
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.5v9M3.5 8h9"/></svg>
+                </button>
+              </div>
+              <button type="button" class="cv-btn cv-btn-fit" data-act="fit" title="适合窗口 (0)" aria-label="适合窗口">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 5.5V3a.5.5 0 0 1 .5-.5h2.5M10.5 2.5H13a.5.5 0 0 1 .5.5v2.5M13.5 10.5V13a.5.5 0 0 1-.5.5h-2.5M5.5 13.5H3a.5.5 0 0 1-.5-.5v-2.5"/></svg>
+                <span class="cv-fit-label">适合窗口</span>
+              </button>
+            </div>
+            <div class="cv-right">
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="reload" title="重新加载" aria-label="重新加载">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn cv-secondary-inline" data-act="open-ext" title="系统打开" aria-label="系统打开">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+              </button>
+              <button type="button" class="cv-icon-btn" data-act="toggle-pop" aria-haspopup="dialog" aria-expanded="false" title="更多操作与视图选项" aria-label="视图选项">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>
+                <span class="cv-active-dot"></span>
+              </button>
+              <div class="cv-popover" role="dialog" aria-label="更多与视图选项">
+                <div class="cv-pop-section" style="padding:4px 0;">
+                  <button type="button" class="cv-pop-menu-item cv-narrow-only-item" data-act="reload">
+                    <span class="cv-pop-menu-item-left">↻ 重新加载</span>
+                  </button>
+                  <button type="button" class="cv-pop-menu-item cv-narrow-only-item" data-act="open-ext">
+                    <span class="cv-pop-menu-item-left">↗ 系统打开</span>
+                  </button>
+                  <button type="button" class="cv-pop-menu-item" data-act="copy-path">
+                    <span class="cv-pop-menu-item-left">⧉ 复制完整路径</span>
+                  </button>
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-heading">显示选项</div>
+                  <label class="cv-pop-check">
+                    <span>显示隐藏文字</span>
+                    <input type="checkbox" data-act="toggle-hidden" aria-label="显示隐藏文字" />
+                  </label>
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-slider-head">
+                    <span>滚轮缩放灵敏度</span>
+                    <span class="cv-pop-slider-val"><span data-sens-out>80%</span><button type="button" class="cv-pop-reset" data-act="reset-sens">100%</button></span>
+                  </div>
+                  <input type="range" class="cv-pop-range" data-act="sens-range" min="10" max="200" step="5" value="80" />
+                </div>
+                <div class="cv-pop-section">
+                  <div class="cv-pop-meta">
+                    <span>元件 148 · 焊盘 612 · 走线 845</span>
+                    <span>只读预览，不执行 ERC / DRC 检查</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="stage-wrap" data-pcb-svg="all"></div>
+          <div class="cv-statusbar">
+            <div class="cv-status-left"><span>元件 148 · 焊盘 612 · 走线 845</span></div>
+            <div class="cv-status-right"><span>0 适合窗口 · 只读</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 6. 方案 B（备选对比）：极简顶栏 + 画布悬浮缩放胶囊 ==================== -->
+  <section class="section" id="option-b">
+    <div class="section-head">
+      <h2 class="section-title">6. 备选方案 B 对比：极简顶栏（34px）+ 画布右下角悬浮缩放胶囊 <span class="badge-alt">备选对比</span></h2>
+      <p class="section-desc">类 Figma / 白板思路，虽然再省 6px 顶栏和 24px 底栏，但工程原理图右下角几乎必有 Title Block（图框标题栏），悬浮胶囊会直接形成视觉遮挡。</p>
+    </div>
+
+    <div class="studio-frame">
+      <div class="studio-tabbar">
+        <div class="studio-tab active"><span>▧</span> power_audio.SchDoc <span class="tab-close">×</span></div>
+        <div class="studio-tabbar-spacer">备选方案 B（右下角悬浮胶囊）</div>
+      </div>
+      <div class="altb-toolbar">
+        <div class="cv-left">
+          <span class="cv-filename">power_audio.SchDoc</span>
+          <span class="cv-readonly-badge">原理图 · 只读</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="cv-btn cv-btn-accent" data-act="guide" style="height:24px;">✦ 定位 U9 · 带我读图</button>
+          <button type="button" class="cv-icon-btn" title="重新加载" aria-label="重新加载">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.8v2.6h-2.6"/></svg>
+          </button>
+          <button type="button" class="cv-icon-btn" title="系统打开" aria-label="系统打开">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M9.5 2.5h4v4M13.3 2.7 7.5 8.5"/><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+          </button>
+          <button type="button" class="cv-icon-btn" title="视图选项" aria-label="视图选项">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="#252526"/><circle cx="10.5" cy="8" r="1.4" fill="#252526"/><circle cx="5" cy="11.5" r="1.4" fill="#252526"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="stage-wrap tall" data-schematic-svg="titleblock">
+        <div class="floating-stats-pill">元件 71 · 引脚 200 · 导线 174</div>
+        <div class="collision-callout">会遮挡原理图右下角 Title Block 图框标题栏</div>
+        <div class="floating-zoom-pill">
+          <button type="button" class="cv-zoom-btn" aria-label="缩小">−</button>
+          <span style="font-size:11.5px;min-width:44px;text-align:center;font-variant-numeric:tabular-nums;">480%</span>
+          <button type="button" class="cv-zoom-btn" aria-label="放大">+</button>
+          <span class="cv-divider" style="height:14px;"></span>
+          <button type="button" class="cv-btn" style="height:22px;padding:0 7px;border:none;background:transparent;">适合窗口</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="note-grid">
+      <div class="note-card">
+        <h4><span class="badge-rec">为什么推荐方案 A</span></h4>
+        <ul>
+          <li><strong>零画布遮挡</strong>：完全不盖住原理图右下角 Title Block，也不与 <code>AudioGuidePanel</code> / <code>altium-warnings</code> 发生绝对定位冲突。</li>
+          <li><strong>视线单一锚点</strong>：与 VSCode 工作台一致，所有高频操作都在顶部 40px 单行内从左到右一字排开。</li>
+          <li><strong>极低改造成本</strong>：纯布局重排 + 1 个轻量 Popover，不引入新状态所有者，且为后续“整理文字 / 搜索”留好横向扩展位。</li>
+        </ul>
+      </div>
+      <div class="note-card">
+        <h4><span class="badge-alt">何时才考虑方案 B</span></h4>
+        <ul>
+          <li>用户强烈偏好 Figma / 白板风格，愿意用局部覆盖图框换取多出 <code>30px</code>（顶部 6px + 底部 24px）的画布高度。</li>
+          <li>需额外承担白底原理图与黑底 PCB 双主题悬浮对比度适配、以及打开导读面板时的悬浮避让逻辑。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  /* ====== 1. 生成高仿真原理图与 PCB 矢量底图 ====== */
+  function schematicSvg(variant) {
+    const isKicad = variant === 'kicad';
+    const showGuideOverlay = variant === 'u9-highlight';
+    const paper = isKicad ? '#f5f4ef' : '#fafaf7';
+    const wire = isKicad ? '#007a3d' : '#113a9c';
+    const symFill = isKicad ? '#fff7d6' : '#fff9dc';
+    const symStroke = '#8b1d1d';
+    const pinText = '#222';
+    const labelColor = '#0a5e3f';
+
+    return `
+      <svg class="drawing-canvas" viewBox="0 0 960 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <rect width="960" height="280" fill="${paper}"/>
+        <!-- 图纸边框 -->
+        <rect x="14" y="10" width="932" height="260" fill="none" stroke="#5b667a" stroke-width="1.2"/>
+        <rect x="18" y="14" width="924" height="252" fill="none" stroke="#5b667a" stroke-width="0.6"/>
+        <!-- 栅格淡线 -->
+        <g stroke="#e3e6eb" stroke-width="0.6">
+          <path d="M120 14v252M240 14v252M360 14v252M480 14v252M600 14v252M720 14v252M840 14v252"/>
+          <path d="M18 75h924M18 140h924M18 205h924"/>
+        </g>
+
+        <!-- 电源符号 VCC_3V3 -->
+        <g stroke="${symStroke}" stroke-width="1.4" fill="none">
+          <path d="M195 36v24M187 44l8-8 8 8"/>
+          <path d="M490 36v26M482 44l8-8 8 8"/>
+        </g>
+        <text x="208" y="45" fill="${symStroke}" font-size="10" font-family="monospace" font-weight="600">VCC_3V3</text>
+        <text x="503" y="45" fill="${symStroke}" font-size="10" font-family="monospace" font-weight="600">VDD_5V</text>
+
+        <!-- 主芯片 U9 CS4344 -->
+        <g>
+          <rect x="140" y="68" width="136" height="126" fill="${symFill}" stroke="${symStroke}" stroke-width="1.6"/>
+          <text x="146" y="61" fill="#0d2a6b" font-size="12" font-family="monospace" font-weight="700">U9</text>
+          <text x="172" y="61" fill="#4b5563" font-size="10.5" font-family="monospace">CS4344-CZZ</text>
+          <!-- 左侧引脚 -->
+          <g stroke="${symStroke}" stroke-width="1.3">
+            <path d="M110 92h30M110 116h30M110 140h30M110 164h30"/>
+          </g>
+          <g fill="${pinText}" font-size="9.5" font-family="monospace">
+            <text x="145" y="95">1 SDIN</text>
+            <text x="145" y="119">2 SCLK</text>
+            <text x="145" y="143">3 LRCK</text>
+            <text x="145" y="167">4 MCLK</text>
+          </g>
+          <!-- 右侧引脚 -->
+          <g stroke="${symStroke}" stroke-width="1.3">
+            <path d="M276 96h30M276 126h30M276 156h30"/>
+          </g>
+          <g fill="${pinText}" font-size="9.5" font-family="monospace" text-anchor="end">
+            <text x="271" y="99">AOUTL 10</text>
+            <text x="271" y="129">VA 9</text>
+            <text x="271" y="159">AOUTR 7</text>
+          </g>
+          <!-- 顶部供电 -->
+          <path d="M195 60v8" stroke="${wire}" stroke-width="1.4"/>
+        </g>
+
+        <!-- I2S 输入网络标签 -->
+        <g stroke="${wire}" stroke-width="1.4" fill="none">
+          <path d="M62 92h48M62 116h48M62 140h48M62 164h48"/>
+        </g>
+        <g fill="${labelColor}" font-size="9.5" font-family="monospace" font-weight="600">
+          <text x="64" y="88">I2S_DATA</text>
+          <text x="64" y="112">I2S_BCLK</text>
+          <text x="64" y="136">I2S_LRCLK</text>
+          <text x="64" y="160">I2S_MCLK</text>
+        </g>
+
+        <!-- 音频滤波链路 C83 / R49 -> AUDIO_L_O -> U5 功放 -->
+        <g stroke="${wire}" stroke-width="1.5" fill="none">
+          <path d="M306 96h34M352 96h38M428 96h52M480 96v24M306 156h34M352 156h128"/>
+        </g>
+        <!-- 电容 C83 -->
+        <g stroke="${symStroke}" stroke-width="1.6">
+          <path d="M340 84v24M352 84v24"/>
+        </g>
+        <text x="334" y="79" fill="#0d2a6b" font-size="10" font-family="monospace" font-weight="700">C83</text>
+        <text x="332" y="120" fill="#555" font-size="9" font-family="monospace">10uF</text>
+
+        <!-- 电阻 R49 -->
+        <rect x="390" y="89" width="38" height="14" fill="${symFill}" stroke="${symStroke}" stroke-width="1.4"/>
+        <text x="398" y="84" fill="#0d2a6b" font-size="10" font-family="monospace" font-weight="700">R49</text>
+        <text x="396" y="115" fill="#555" font-size="9" font-family="monospace">470R</text>
+
+        <!-- 网络标签 AUDIO_L_O -->
+        <text x="434" y="90" fill="${labelColor}" font-size="10" font-family="monospace" font-weight="700">AUDIO_L_O</text>
+
+        <!-- 功放芯片 U5 -->
+        <g>
+          <rect x="504" y="76" width="124" height="114" fill="${symFill}" stroke="${symStroke}" stroke-width="1.6"/>
+          <text x="510" y="69" fill="#0d2a6b" font-size="12" font-family="monospace" font-weight="700">U5</text>
+          <text x="534" y="69" fill="#4b5563" font-size="10.5" font-family="monospace">TPA3110D2</text>
+          <path d="M480 120h24M480 156h24M628 108h42M628 144h42" stroke="${wire}" stroke-width="1.4"/>
+          <g fill="${pinText}" font-size="9.5" font-family="monospace">
+            <text x="510" y="123">20 INPL</text>
+            <text x="510" y="159">18 INPR</text>
+          </g>
+          <g fill="${pinText}" font-size="9.5" font-family="monospace" text-anchor="end">
+            <text x="622" y="111">OUTPL 26</text>
+            <text x="622" y="147">OUTNL 23</text>
+          </g>
+        </g>
+
+        <!-- 喇叭端子 J9 -->
+        <rect x="670" y="94" width="66" height="68" fill="#eef4ff" stroke="${symStroke}" stroke-width="1.5"/>
+        <text x="676" y="88" fill="#0d2a6b" font-size="11" font-family="monospace" font-weight="700">J9</text>
+        <text x="680" y="112" fill="#222" font-size="9.5" font-family="monospace">3 SPK_L+</text>
+        <text x="680" y="146" fill="#222" font-size="9.5" font-family="monospace">4 SPK_L-</text>
+
+        <!-- 隐藏文字示意（仅在开启显示隐藏文字或导读高亮时强调） -->
+        <g class="svg-hidden-labels" opacity="${showGuideOverlay ? '0.9' : '0'}" fill="#8a4b08" font-size="8.5" font-family="monospace">
+          <text x="144" y="206">MFG: Cirrus Logic · PN: CS4344-CZZR · TSSOP-10</text>
+          <text x="330" y="132">0603 X5R 16V 10%</text>
+          <text x="506" y="204">MFG: TI · HTSSOP-28 · 15W Class-D</text>
+        </g>
+
+        ${showGuideOverlay ? `
+          <!-- U9 导读高亮叠加 -->
+          <rect x="132" y="54" width="152" height="148" rx="4" fill="rgba(56,180,132,0.12)" stroke="#098861" stroke-width="2.2"/>
+          <polyline points="276,96 340,96 390,96 480,96 480,120 504,120" fill="none" stroke="#098861" stroke-width="3.2" stroke-opacity="0.72" stroke-linecap="round" stroke-linejoin="round"/>
+        ` : ''}
+
+        <!-- 右下角标准工程 Title Block（图框标题栏） -->
+        <g transform="translate(720, 200)">
+          <rect width="222" height="66" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.1"/>
+          <path d="M0 22h222M0 44h222M112 22v44" stroke="#4b5563" stroke-width="0.8"/>
+          <text x="8" y="15" fill="#111827" font-size="10.5" font-weight="700" font-family="monospace">TITLE: POWER &amp; AUDIO SUBSYSTEM</text>
+          <text x="8" y="36" fill="#374151" font-size="9" font-family="monospace">SIZE: A3</text>
+          <text x="120" y="36" fill="#374151" font-size="9" font-family="monospace">REV: V2.4</text>
+          <text x="8" y="58" fill="#374151" font-size="9" font-family="monospace">SHEET 2 OF 6</text>
+          <text x="120" y="58" fill="#374151" font-size="9" font-family="monospace">DATE: 2026-02-10</text>
+        </g>
+      </svg>
+    `;
+  }
+
+  function pcbSvg(layer) {
+    const showTop = layer === 'all' || layer === 'top';
+    const showBot = layer === 'all' || layer === 'bottom';
+    const showSilk = layer === 'all' || layer === 'silk';
+    return `
+      <svg class="drawing-canvas" viewBox="0 0 960 240" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <rect width="960" height="240" fill="#181c22"/>
+        <!-- 板框 KeepOut -->
+        <rect x="70" y="18" width="820" height="204" rx="14" fill="#11191d" stroke="#d4a017" stroke-width="2"/>
+        <!-- 固定安装孔 -->
+        <g fill="#181c22" stroke="#c9b458" stroke-width="3">
+          <circle cx="96" cy="44" r="9"/><circle cx="864" cy="44" r="9"/>
+          <circle cx="96" cy="196" r="9"/><circle cx="864" cy="196" r="9"/>
+        </g>
+
+        <!-- 底层铜膜 BottomLayer (蓝色) -->
+        <g opacity="${showBot ? '0.88' : '0.07'}" stroke="#3b82f6" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M160 150 H290 L330 110 H470"/>
+          <path d="M160 164 H300 L340 124 H470"/>
+          <path d="M560 140 H690 L720 170 H810"/>
+          <path d="M560 156 H680 L710 186 H810"/>
+          <path d="M400 185 V145 L430 115 H510"/>
+        </g>
+
+        <!-- 顶层铜膜 TopLayer (红色) -->
+        <g opacity="${showTop ? '0.94' : '0.07'}" stroke="#e05252" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M150 76 H270 L300 106 H430"/>
+          <path d="M150 92 H262 L292 122 H430"/>
+          <path d="M150 108 H254 L284 138 H430"/>
+          <path d="M550 86 H680 L710 56 H810"/>
+          <path d="M550 102 H688 L718 72 H810"/>
+          <path d="M550 118 H730 V142 H805"/>
+          <!-- 主芯片焊盘阵列 U3 -->
+          <g fill="#d94646" stroke="none">
+            <rect x="434" y="76" width="12" height="5" rx="1"/>
+            <rect x="434" y="88" width="12" height="5" rx="1"/>
+            <rect x="434" y="100" width="12" height="5" rx="1"/>
+            <rect x="434" y="112" width="12" height="5" rx="1"/>
+            <rect x="434" y="124" width="12" height="5" rx="1"/>
+            <rect x="434" y="136" width="12" height="5" rx="1"/>
+            <rect x="534" y="76" width="12" height="5" rx="1"/>
+            <rect x="534" y="88" width="12" height="5" rx="1"/>
+            <rect x="534" y="100" width="12" height="5" rx="1"/>
+            <rect x="534" y="112" width="12" height="5" rx="1"/>
+            <rect x="534" y="124" width="12" height="5" rx="1"/>
+            <rect x="534" y="136" width="12" height="5" rx="1"/>
+          </g>
+        </g>
+
+        <!-- 过孔 Vias -->
+        <g opacity="${showTop || showBot ? '1' : '0.2'}">
+          <circle cx="290" cy="150" r="4.5" fill="#d4b46a"/><circle cx="290" cy="150" r="2" fill="#181c22"/>
+          <circle cx="330" cy="110" r="4.5" fill="#d4b46a"/><circle cx="330" cy="110" r="2" fill="#181c22"/>
+          <circle cx="680" cy="86" r="4.5" fill="#d4b46a"/><circle cx="680" cy="86" r="2" fill="#181c22"/>
+          <circle cx="720" cy="170" r="4.5" fill="#d4b46a"/><circle cx="720" cy="170" r="2" fill="#181c22"/>
+        </g>
+
+        <!-- 丝印 TopOverlay (明黄/白) -->
+        <g opacity="${showSilk ? '0.92' : '0.08'}" stroke="#f0d875" stroke-width="1.3" fill="none">
+          <rect x="448" y="68" width="84" height="84" rx="3"/>
+          <circle cx="458" cy="78" r="2.5" fill="#f0d875"/>
+          <rect x="130" y="62" width="44" height="114" rx="2"/>
+          <rect x="786" y="48" width="52" height="142" rx="2"/>
+          <g fill="#f0d875" stroke="none" font-family="monospace" font-size="11" font-weight="600">
+            <text x="476" y="114">U3</text>
+            <text x="462" y="128" font-size="9" opacity="0.8">STM32G4</text>
+            <text x="142" y="55">J1</text>
+            <text x="802" y="42">J4</text>
+          </g>
+        </g>
+
+        <!-- 选中器件高亮圆环示意 -->
+        <g>
+          <circle cx="490" cy="110" r="22" fill="rgba(54,207,201,0.14)" stroke="#36cfc9" stroke-width="2"/>
+        </g>
+      </svg>
+    `;
+  }
+
+  document.querySelectorAll('[data-schematic-svg]').forEach((el) => {
+    const existingChildren = Array.from(el.children);
+    el.insertAdjacentHTML('afterbegin', schematicSvg(el.getAttribute('data-schematic-svg')));
+    existingChildren.forEach((child) => el.appendChild(child));
+  });
+  document.querySelectorAll('[data-pcb-svg]').forEach((el) => {
+    el.innerHTML = pcbSvg(el.getAttribute('data-pcb-svg'));
+  });
+
+  /* ====== 2. Toast 工具 ====== */
+  const toastEl = document.getElementById('toast');
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  /* ====== 3. 为每个方案 A 预览卡绑定交互 ====== */
+  document.querySelectorAll('[data-interactive-viewer]').forEach((viewer) => {
+    let zoom = Number(viewer.getAttribute('data-zoom') || 100);
+    const zoomOutEl = viewer.querySelector('[data-zoom-out]');
+    const stageSvg = () => viewer.querySelector('svg.drawing-canvas');
+    const popBtn = viewer.querySelector('[data-act="toggle-pop"]');
+    const pop = viewer.querySelector('.cv-popover');
+    const hiddenPill = viewer.querySelector('[data-hidden-pill]');
+
+    function renderZoom() {
+      if (zoomOutEl) zoomOutEl.textContent = `${Math.round(zoom)}%`;
+      const svg = stageSvg();
+      if (svg) {
+        const scale = Math.max(0.75, Math.min(1.6, 0.9 + (zoom - 100) / 700));
+        svg.style.transform = `scale(${scale.toFixed(3)})`;
+      }
+    }
+    renderZoom();
+
+    viewer.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.getAttribute('data-act');
+
+      if (act === 'zoom-in') {
+        zoom = Math.min(1600, Math.round(zoom * 1.25));
+        renderZoom();
+      } else if (act === 'zoom-out') {
+        zoom = Math.max(25, Math.round(zoom / 1.25));
+        renderZoom();
+      } else if (act === 'fit') {
+        zoom = 100;
+        renderZoom();
+        showToast('已复位为适合窗口（100%）');
+      } else if (act === 'toggle-pop' && pop) {
+        const open = !pop.classList.contains('open');
+        // 关闭其他卡片的 Popover，保持清爽
+        document.querySelectorAll('.cv-popover.open').forEach((other) => {
+          if (other !== pop) {
+            other.classList.remove('open');
+            const otherBtn = other.parentElement?.querySelector('[data-act="toggle-pop"]');
+            if (otherBtn) otherBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+        pop.classList.toggle('open', open);
+        popBtn?.setAttribute('aria-expanded', String(open));
+      } else if (act === 'reset-sens') {
+        const range = viewer.querySelector('[data-act="sens-range"]');
+        const out = viewer.querySelector('[data-sens-out]');
+        if (range) range.value = '100';
+        if (out) out.textContent = '100%';
+        showToast('滚轮缩放灵敏度已恢复默认 100%');
+      } else if (act === 'copy-path') {
+        showToast('已复制完整文件路径到剪贴板');
+      } else if (act === 'reload') {
+        showToast('已触发重新加载当前图纸');
+      } else if (act === 'open-ext') {
+        showToast('已调用系统默认应用打开');
+      } else if (act === 'guide') {
+        showToast('已进入 U9 原图导读（底部展开 AudioGuidePanel）');
+      } else if (act === 'export-mfg') {
+        showToast('已开始导出 Gerber / BOM / 坐标 / DRC 生产文件…');
+      }
+    });
+
+    viewer.addEventListener('change', (e) => {
+      const target = e.target;
+      const act = target.getAttribute?.('data-act');
+      if (act === 'toggle-hidden') {
+        const checked = target.checked;
+        popBtn?.classList.toggle('has-active-option', checked);
+        if (hiddenPill) hiddenPill.style.display = checked ? 'inline-flex' : 'none';
+        const labels = viewer.querySelector('.svg-hidden-labels');
+        if (labels) labels.setAttribute('opacity', checked ? '0.95' : '0');
+        showToast(checked ? '已开启显示隐藏文字（顶栏图标亮提示点）' : '已关闭显示隐藏文字');
+      } else if (act === 'pcb-layer') {
+        const stage = viewer.querySelector('[data-pcb-svg]');
+        if (stage) {
+          stage.innerHTML = pcbSvg(target.value);
+          renderZoom();
+          showToast(`已切换图层：${target.options[target.selectedIndex].text}`);
+        }
+      }
+    });
+
+    viewer.addEventListener('input', (e) => {
+      if (e.target.getAttribute?.('data-act') === 'sens-range') {
+        const out = viewer.querySelector('[data-sens-out]');
+        if (out) out.textContent = `${e.target.value}%`;
+      }
+    });
+  });
+
+  // Esc 关闭当前展开的 Popover
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.cv-popover.open').forEach((pop) => {
+        pop.classList.remove('open');
+        const btn = pop.parentElement?.querySelector('[data-act="toggle-pop"]');
+        if (btn) {
+          btn.setAttribute('aria-expanded', 'false');
+          btn.focus();
+        }
+      });
+    }
+  });
+
+  // 点击空白处关闭 Popover
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.cv-right')) return;
+    document.querySelectorAll('.cv-popover.open').forEach((pop) => {
+      pop.classList.remove('open');
+      const btn = pop.parentElement?.querySelector('[data-act="toggle-pop"]');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  });
+
+  /* ====== 4. 窄宽度实时预览控制 ====== */
+  const narrowHost = document.getElementById('narrowHost');
+  const narrowSlider = document.getElementById('narrowSlider');
+  const narrowReadout = document.getElementById('narrowReadout');
+  const presetBtns = document.querySelectorAll('[data-set-width]');
+
+  function setNarrowWidth(px) {
+    narrowHost.style.width = `${px}px`;
+    narrowSlider.value = String(px);
+    narrowReadout.textContent = `${px}px`;
+    presetBtns.forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-set-width')) === Number(px));
+    });
+  }
+  presetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => setNarrowWidth(btn.getAttribute('data-set-width')));
+  });
+  narrowSlider.addEventListener('input', () => setNarrowWidth(narrowSlider.value));
+})();
+</script>
+</body>
+</html>

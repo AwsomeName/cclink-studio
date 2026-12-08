@@ -285,7 +285,12 @@ export class BrowserDownloadStore {
     const path = this.resolveReadablePath(record)
     return {
       ...record,
-      fileMissing: Boolean(path && record.status !== 'downloading' && !existsSync(path)),
+      fileMissing: Boolean(
+        record.status === 'completed' &&
+        record.retention !== 'discarded' &&
+        path &&
+        !existsSync(path),
+      ),
       cancellable: record.status === 'downloading' && this.cancelHandles.has(record.id),
     }
   }

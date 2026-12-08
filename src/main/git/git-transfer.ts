@@ -13,6 +13,7 @@ import { fastForwardIfClean } from './git-fast-forward'
 
 export interface TransferContext {
   runner: Pick<GitExecutor, 'run'>
+  expectedUpstreamUrl?: string
   authentication?: GitAuthentication
   diary?: { directory: string; planDirectory?: string }
   /** Project sync (ADR 0026): company export/import hooks around the shared engine. */
@@ -262,16 +263,14 @@ export async function transferRepository(
   )
     throw Error('上游配置不受支持，请核对原仓库配置')
   const url = await validateUrl(await run(path, ['remote', 'get-url', remote]))
+  if (context.expectedUpstreamUrl && url !== context.expectedUpstreamUrl)
+    throw Error('上游地址已变化，请重新检查远端')
   const tracking = `refs/remotes/${remote}/${remoteBranch}`
-  if (input.action === 'fetch')
-    await run(path, [
-      'fetch',
-      '--no-tags',
-      '--no-recurse-submodules',
-      '--',
-      url,
-      `refs/heads/${remoteBranch}:${tracking}`,
-    ])
+  if (input.action === 'fetch') {
+    if (input.httpsUpstreamOnly && upstreamProtocol(url) !== 'https')
+      throw Error('检查远端需要 HTTPS 上游；SSH 上游请在 Terminal 同步')
+    await fetchUpstream((args) => run(path, args), url, remoteBranch, tracking)
+  }
   const head = await run(path, ['rev-parse', 'HEAD'])
   let target = head
   try {
@@ -372,4 +371,32 @@ export async function transferRepository(
     localChanges,
     diverged,
   }
+}
+
+export function upstreamProtocol(value: string | null): 'https' | 'ssh' | 'unsupported' {
+  if (value && (/^ssh:\/\//i.test(value) || /^(?:[^/@:]+@)?[\w.-]+:[^/]/.test(value))) return 'ssh'
+  try {
+    const url = new URL(value ?? '')
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash)
+      return 'https'
+  } catch {
+    /* local paths and other transports */
+  }
+  return 'unsupported'
+}
+
+export async function fetchUpstream(
+  run: (args: string[]) => Promise<unknown>,
+  url: string,
+  remoteBranch: string,
+  tracking: string,
+): Promise<void> {
+  await run([
+    'fetch',
+    '--no-tags',
+    '--no-recurse-submodules',
+    '--',
+    url,
+    `refs/heads/${remoteBranch}:${tracking}`,
+  ])
 }

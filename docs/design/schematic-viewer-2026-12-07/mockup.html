@@ -1,0 +1,2472 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCLink Studio · 原理图清晰阅读与智能整理设计效果图</title>
+<style>
+  :root {
+    --bg-page: #111214;
+    --bg-titlebar: #323233;
+    --bg-activitybar: #333333;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-agent: #252526;
+    --bg-statusbar: #007acc;
+    --bg-tab: #2d2d2d;
+    --bg-tab-active: #1e1e1e;
+    --bg-toolbar: #252526;
+    --bg-input: #3c3c3c;
+    --bg-secondary: #2d2d2d;
+    --bg-hover: #2a2d2e;
+    --bg-active: #37373d;
+
+    --text-primary: #d4d4d4;
+    --text-secondary: #969696;
+    --text-muted: #767676;
+    --text-active: #ffffff;
+    --accent: #007acc;
+    --accent-bright: #3794d6;
+    --accent-bg: #04395e;
+    --border: #3c3c3c;
+    --border-subtle: #2b2b2b;
+
+    --ok: #4ec98b;
+    --ok-bg: rgba(78, 201, 139, 0.14);
+    --warn: #e5b567;
+    --warn-bg: rgba(229, 181, 103, 0.14);
+    --danger: #f16d6d;
+    --danger-bg: rgba(241, 109, 109, 0.14);
+    --cyan: #22d3ee;
+
+    --paper: #f8f4e8;
+    --paper-grid: #e3dcc8;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg-page);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ====== 顶部设计评审切换条（仅用于效果图演示） ====== */
+  .demo-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: #181a1f;
+    border-bottom: 1px solid #2e323a;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  .demo-bar .badge {
+    background: var(--accent-bg);
+    color: #9cdcfe;
+    border: 1px solid rgba(55, 148, 214, 0.45);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .demo-bar .hint {
+    color: var(--text-secondary);
+    margin-right: 4px;
+  }
+  .demo-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .demo-btn {
+    border: 1px solid var(--border);
+    background: #252830;
+    color: var(--text-primary);
+    padding: 4px 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms;
+  }
+  .demo-btn:hover { background: #2f3440; border-color: #555c6e; }
+  .demo-btn.active {
+    background: var(--accent);
+    border-color: var(--accent-bright);
+    color: #fff;
+    font-weight: 500;
+  }
+  .demo-bar .meta-right {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: 11.5px;
+  }
+
+  /* ====== Studio 桌面窗口外框 ====== */
+  .app-shell {
+    height: calc(100vh - 44px);
+    min-height: 680px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-workbench);
+  }
+
+  /* Title Bar */
+  .titlebar {
+    height: 36px;
+    background: var(--bg-titlebar);
+    border-bottom: 1px solid #222;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 12px;
+    flex: none;
+    user-select: none;
+  }
+  .traffic-lights {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+  }
+  .traffic-lights i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    display: block;
+  }
+  .tl-r { background: #ff5f56; }
+  .tl-y { background: #ffbd2e; }
+  .tl-g { background: #27c93f; }
+  .title-center {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-primary);
+    font-size: 12.5px;
+  }
+  .workspace-pill {
+    background: #252526;
+    border: 1px solid #454545;
+    border-radius: 4px;
+    padding: 2px 9px;
+    color: #e2e2e2;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .local-tag {
+    font-size: 11px;
+    color: var(--ok);
+    background: var(--ok-bg);
+    border-radius: 3px;
+    padding: 0 5px;
+  }
+  .title-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  /* Main 4-pane workspace */
+  .workspace-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* Activity Bar */
+  .activitybar {
+    width: 52px;
+    background: var(--bg-activitybar);
+    border-right: 1px solid #242424;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 6px 0;
+    gap: 4px;
+    flex: none;
+    user-select: none;
+  }
+  .act-item {
+    width: 44px;
+    padding: 7px 2px;
+    border-radius: 5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    position: relative;
+    font-size: 10px;
+  }
+  .act-item:hover { color: #fff; background: rgba(255,255,255,0.05); }
+  .act-item.active { color: #fff; }
+  .act-item.active::before {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    background: var(--accent-bright);
+    border-radius: 1px;
+  }
+  .act-icon { font-size: 16px; line-height: 1; }
+  .act-spacer { flex: 1; }
+
+  /* Sidebar */
+  .sidebar {
+    width: 218px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    min-height: 0;
+    user-select: none;
+  }
+  .sidebar-header {
+    padding: 9px 12px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .file-tree {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 0;
+    font-size: 12.5px;
+  }
+  .tree-folder {
+    padding: 4px 10px;
+    color: var(--text-primary);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .tree-item {
+    padding: 4px 10px 4px 24px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tree-item:hover { background: var(--bg-hover); }
+  .tree-item.active {
+    background: var(--accent-bg);
+    color: #fff;
+  }
+  .file-badge {
+    font-size: 9.5px;
+    font-family: var(--font-mono);
+    padding: 0 4px;
+    border-radius: 3px;
+    flex: none;
+  }
+  .fb-sch { background: rgba(229, 181, 103, 0.18); color: #f0c674; }
+  .fb-ki { background: rgba(55, 148, 214, 0.22); color: #7cc4fa; }
+  .fb-pcb { background: rgba(78, 201, 139, 0.18); color: #6ee7b7; }
+  .fb-err { background: rgba(241, 109, 109, 0.2); color: #fca5a5; }
+  .fb-pdf { background: rgba(168, 168, 168, 0.16); color: #bdbdbd; }
+  .tree-sub {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: #202022;
+  }
+  .tree-sub strong { color: var(--text-primary); display: block; margin-bottom: 4px; }
+  .tree-sub .mini-net {
+    display: flex;
+    justify-content: space-between;
+    padding: 2px 5px;
+    border-radius: 3px;
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .tree-sub .mini-net:hover { background: var(--bg-hover); color: #fff; }
+  .tree-sub .mini-net.active { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+
+  /* Workbench Center */
+  .workbench {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-workbench);
+  }
+  .tab-bar {
+    height: 35px;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: stretch;
+    flex: none;
+    overflow-x: auto;
+    user-select: none;
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    background: var(--bg-tab);
+    border-right: 1px solid var(--border-subtle);
+    cursor: pointer;
+    position: relative;
+    white-space: nowrap;
+  }
+  .tab:hover { color: var(--text-primary); }
+  .tab.active {
+    background: var(--bg-tab-active);
+    color: #fff;
+  }
+  .tab.active::after {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .tab .ro-dot {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .tab-spacer { flex: 1; }
+  .tab-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+
+  /* File preview header toolbar */
+  .preview-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: #1f1f21;
+    flex: none;
+  }
+  .preview-title-block { min-width: 0; }
+  .preview-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .pill-ro {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #2c2d30;
+    border: 1px solid #42454c;
+    color: #b5bac4;
+  }
+  .pill-status-ok {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: var(--ok-bg);
+    color: var(--ok);
+    border: 1px solid rgba(78, 201, 139, 0.35);
+  }
+  .pill-status-warn {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: var(--warn-bg);
+    color: var(--warn);
+    border: 1px solid rgba(229, 181, 103, 0.35);
+  }
+  .preview-path {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    margin-top: 1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .toolbar-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .btn {
+    padding: 4px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .btn:hover { background: #38383b; color: #fff; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent-bright);
+    color: #fff;
+  }
+  .btn-primary:hover { background: #1384d1; }
+
+  /* Schematic controls bar */
+  .controls-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 12px;
+    background: #232326;
+    border-bottom: 1px solid var(--border);
+    flex: none;
+    font-size: 12px;
+  }
+  .segmented {
+    display: inline-flex;
+    background: #171719;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    padding: 3px 9px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .seg-btn:hover { color: #fff; }
+  .seg-btn.active {
+    background: var(--accent);
+    color: #fff;
+    font-weight: 500;
+  }
+  .seg-btn.warn-dot.active {
+    background: #8a5a18;
+    color: #fff4df;
+  }
+  .ctrl-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 12px;
+    user-select: none;
+  }
+  .search-box {
+    display: inline-flex;
+    align-items: center;
+    background: #1b1b1d;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 7px;
+    gap: 5px;
+    min-width: 170px;
+  }
+  .search-box:focus-within { border-color: var(--accent-bright); }
+  .search-box input {
+    border: 0;
+    background: transparent;
+    color: #fff;
+    outline: none;
+    font-size: 11.5px;
+    width: 145px;
+  }
+  .search-box input::placeholder { color: var(--text-muted); }
+  .zoom-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .zoom-val {
+    min-width: 40px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-primary);
+  }
+  .counts-label {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    border-left: 1px solid var(--border);
+    padding-left: 8px;
+  }
+
+  /* Overlap alert strip (when viewing Raw layout) */
+  .overlap-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px;
+    background: rgba(229, 181, 103, 0.13);
+    border-bottom: 1px solid rgba(229, 181, 103, 0.35);
+    color: #f3cf8a;
+    font-size: 12px;
+    flex: none;
+  }
+  .overlap-banner.tidy-ok {
+    background: rgba(78, 201, 139, 0.1);
+    border-bottom-color: rgba(78, 201, 139, 0.28);
+    color: #9be7be;
+  }
+
+  /* Stage (Schematic Viewport) */
+  .stage-wrap {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    background: #1a1d24;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .canvas-frame {
+    width: 96%;
+    height: 94%;
+    max-width: 980px;
+    position: relative;
+    border-radius: 4px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    background: var(--paper);
+    transition: transform 140ms ease-out;
+  }
+  .schematic-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    user-select: none;
+  }
+
+  /* Split comparison divider */
+  .split-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .split-divider {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(0, 122, 204, 0.7);
+    pointer-events: auto;
+    cursor: ew-resize;
+    z-index: 5;
+  }
+  .split-handle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--accent);
+    color: #fff;
+    border: 2px solid #fff;
+    border-radius: 14px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.45);
+  }
+  .split-tag {
+    position: absolute;
+    top: 10px;
+    padding: 3px 9px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .split-tag.left { left: 12px; background: rgba(180, 83, 9, 0.9); color: #fff; }
+  .split-tag.right { right: 12px; background: rgba(15, 118, 110, 0.92); color: #fff; }
+
+  /* Interactive SVG styling */
+  .comp-hit {
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 2;
+    cursor: pointer;
+    transition: fill 120ms, stroke 120ms;
+  }
+  .comp-hit:hover {
+    fill: rgba(0, 122, 204, 0.08);
+    stroke: rgba(0, 122, 204, 0.75);
+  }
+  .comp-hit.selected {
+    fill: rgba(19, 194, 194, 0.14);
+    stroke: #0891b2;
+    stroke-width: 2.5;
+  }
+  .comp-hit.anomaly {
+    fill: rgba(239, 68, 68, 0.1);
+    stroke: #dc2626;
+    stroke-dasharray: 5 3;
+    stroke-width: 2;
+  }
+  .net-wire-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 11;
+    cursor: pointer;
+  }
+  .net-highlight-glow {
+    fill: none;
+    stroke: #f59e0b;
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms;
+  }
+  .net-highlight-glow.active { opacity: 0.75; }
+  .collision-box {
+    fill: rgba(220, 38, 38, 0.13);
+    stroke: #dc2626;
+    stroke-width: 1.1;
+    stroke-dasharray: 3 2;
+    pointer-events: none;
+  }
+
+  /* Inspector bar */
+  .inspector-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    background: #23252a;
+    border-top: 1px solid #3c424f;
+    font-size: 12px;
+    flex: none;
+    flex-wrap: wrap;
+  }
+  .insp-id {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: #38bdf8;
+    font-size: 13px;
+    background: rgba(56, 189, 248, 0.12);
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .insp-kv {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    color: var(--text-secondary);
+  }
+  .insp-kv b { color: #f0f0f0; font-weight: 500; }
+  .net-chips {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .net-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.15);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    cursor: pointer;
+  }
+  .net-chip:hover { background: rgba(245, 158, 11, 0.28); }
+  .insp-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+  }
+
+  /* Diagnostics details strip */
+  .diag-details {
+    background: #1d1e20;
+    border-top: 1px solid var(--border-subtle);
+    padding: 5px 12px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    flex: none;
+  }
+  .diag-details summary {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    list-style: none;
+  }
+  .diag-details summary::-webkit-details-marker { display: none; }
+  .diag-body {
+    margin-top: 6px;
+    padding: 8px 10px;
+    background: #161719;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.55;
+    color: #b8bec8;
+  }
+
+  /* Degraded / Error States */
+  .state-panel {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    background: #1c1d20;
+    overflow: auto;
+  }
+  .state-card {
+    width: 100%;
+    max-width: 560px;
+    background: #25262a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 22px 24px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+  }
+  .state-card.error-card { border-color: rgba(241, 109, 109, 0.45); }
+  .state-card h3 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .state-card p {
+    margin: 0 0 12px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .ext-tool-box {
+    background: #1e1f23;
+    border: 1px solid #3c3f48;
+    border-radius: 6px;
+    padding: 14px 16px;
+    margin: 14px 0;
+  }
+  .ext-tool-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+  .ext-tool-head strong { color: #fff; font-size: 13.5px; }
+  .status-pill-unavail {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: rgba(241, 109, 109, 0.16);
+    color: #fca5a5;
+    border: 1px solid rgba(241, 109, 109, 0.35);
+  }
+  .diag-code-box {
+    background: #151618;
+    border: 1px solid #33363e;
+    border-radius: 4px;
+    padding: 9px 11px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #cbd5e1;
+    margin: 10px 0 14px;
+    white-space: pre-wrap;
+  }
+  .state-note {
+    font-size: 11.5px;
+    color: var(--ok);
+    background: var(--ok-bg);
+    border: 1px solid rgba(78, 201, 139, 0.3);
+    padding: 7px 10px;
+    border-radius: 5px;
+    margin-top: 12px;
+  }
+
+  /* ====== Right Agent Panel ====== */
+  .agent-panel {
+    width: 340px;
+    background: var(--bg-agent);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    min-height: 0;
+  }
+  .agent-header {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #fff;
+  }
+  .agent-engine-pill {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: #9cdcfe;
+    background: rgba(0, 122, 204, 0.2);
+    border: 1px solid rgba(55, 148, 214, 0.35);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .mounted-bar {
+    padding: 7px 10px;
+    background: #202022;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .mounted-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #2d2f36;
+    border: 1px solid #444854;
+    color: #e2e8f0;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+  .agent-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg-user {
+    align-self: flex-end;
+    max-width: 92%;
+    background: #1f4b70;
+    color: #f3f8fc;
+    padding: 8px 11px;
+    border-radius: 8px 8px 2px 8px;
+    font-size: 12.5px;
+  }
+  .msg-agent {
+    background: #1e1f22;
+    border: 1px solid #33363e;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tool-call-card {
+    background: #16181c;
+    border: 1px solid #2e3440;
+    border-left: 3px solid var(--ok);
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #b7c4d6;
+  }
+  .tool-call-card .tc-top {
+    display: flex;
+    justify-content: space-between;
+    color: var(--ok);
+    margin-bottom: 2px;
+  }
+  .formula-box {
+    background: #15171a;
+    border: 1px solid #30343d;
+    border-radius: 5px;
+    padding: 7px 9px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #e2e8f0;
+  }
+  .finding {
+    border-radius: 5px;
+    padding: 7px 9px;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .finding.err {
+    background: var(--danger-bg);
+    border: 1px solid rgba(241, 109, 109, 0.35);
+    color: #fecaca;
+  }
+  .finding.warn {
+    background: var(--warn-bg);
+    border: 1px solid rgba(229, 181, 103, 0.35);
+    color: #fde68a;
+  }
+  .finding strong { display: block; margin-bottom: 2px; }
+  .jump-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+  }
+  .jump-btn {
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    background: rgba(56, 189, 248, 0.12);
+    color: #7dd3fc;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .jump-btn:hover { background: rgba(56, 189, 248, 0.24); color: #fff; }
+  .ro-guard-note {
+    font-size: 11px;
+    color: var(--text-muted);
+    border-top: 1px dashed #33363e;
+    padding-top: 6px;
+  }
+  .agent-composer {
+    padding: 10px;
+    border-top: 1px solid var(--border);
+    background: #202022;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .agent-composer textarea {
+    width: 100%;
+    min-height: 54px;
+    resize: none;
+    background: #18181a;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    color: #fff;
+    padding: 7px 9px;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+  .agent-composer textarea:focus { border-color: var(--accent-bright); }
+  .composer-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* ====== Status Bar ====== */
+  .statusbar {
+    height: 23px;
+    background: var(--bg-statusbar);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11.5px;
+    flex: none;
+    user-select: none;
+  }
+  .sb-group { display: flex; align-items: center; gap: 12px; }
+  .sb-item { display: inline-flex; align-items: center; gap: 4px; opacity: 0.95; }
+
+  /* ====== Context Menu & Export Modal & Toast ====== */
+  .ctx-menu {
+    position: fixed;
+    z-index: 50;
+    min-width: 230px;
+    background: #252526;
+    border: 1px solid #454545;
+    border-radius: 6px;
+    padding: 4px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    display: none;
+    font-size: 12.5px;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-item {
+    padding: 5px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-primary);
+  }
+  .ctx-item:hover { background: var(--accent-bg); color: #fff; }
+  .ctx-sep { height: 1px; background: #3c3c3c; margin: 4px 6px; }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 60;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    width: 440px;
+    background: #25262a;
+    border: 1px solid #474a54;
+    border-radius: 8px;
+    padding: 18px 20px;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.6);
+  }
+  .modal-box h4 { margin: 0 0 8px; color: #fff; font-size: 14.5px; }
+  .modal-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+    font-size: 12.5px;
+    border-bottom: 1px solid #32353d;
+  }
+  .modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .toast {
+    position: fixed;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #1f2937;
+    color: #ecfdf5;
+    border: 1px solid rgba(78, 201, 139, 0.5);
+    padding: 7px 14px;
+    border-radius: 6px;
+    font-size: 12px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms;
+    z-index: 70;
+  }
+  .toast.show { opacity: 1; }
+
+  .fictional-badge {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.48);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .agent-sample-banner {
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px dashed rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .hover-callout {
+    position: fixed;
+    z-index: 55;
+    pointer-events: none;
+    background: rgba(24, 26, 32, 0.96);
+    border: 1px solid #38bdf8;
+    border-radius: 6px;
+    padding: 7px 10px;
+    color: #f1f5f9;
+    font-size: 11.5px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    max-width: 280px;
+    display: none;
+  }
+  .hover-callout.show { display: block; }
+  .hover-callout .hc-head {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: #38bdf8;
+    margin-bottom: 2px;
+  }
+  .hover-callout .hc-val {
+    font-family: var(--font-mono);
+    color: #fef08a;
+  }
+  .hover-callout .hc-sub {
+    color: #94a3b8;
+    font-size: 10.5px;
+    margin-top: 3px;
+  }
+
+  /* MVP-1 Overlap Cluster Popover (solves 400mil stacked parameters impossible to single-pick) */
+  .cluster-badge {
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  .cluster-badge rect {
+    fill: #dc2626;
+    stroke: #fff;
+    stroke-width: 1;
+  }
+  .cluster-badge:hover rect { fill: #b91c1c; }
+  .cluster-badge text {
+    fill: #fff;
+    font-family: var(--font-sans);
+    font-size: 9.5px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+  .cluster-popover {
+    position: fixed;
+    z-index: 58;
+    width: 310px;
+    background: #23252b;
+    border: 1px solid #ef4444;
+    border-radius: 7px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
+    padding: 8px;
+    display: none;
+    font-size: 12px;
+  }
+  .cluster-popover.open { display: block; }
+  .cp-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 2px 4px 7px;
+    border-bottom: 1px solid #353944;
+    margin-bottom: 6px;
+    color: #fca5a5;
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .cp-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .cp-row:hover {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.45);
+  }
+  .cp-row .cp-owner {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: #38bdf8;
+  }
+  .cp-row .cp-text {
+    font-family: var(--font-mono);
+    color: #fef08a;
+    font-size: 11.5px;
+  }
+  .cp-foot {
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px dashed #353944;
+    color: var(--text-muted);
+    font-size: 10.5px;
+  }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- 顶部效果图评审场景切换栏 -->
+<div class="demo-bar">
+  <span class="badge">设计效果图 · 可交互</span>
+  <span class="fictional-badge">⚠ 虚构示例数据 · 非真实图纸分析</span>
+  <span class="hint">演示状态：</span>
+  <div class="demo-tabs">
+    <button class="demo-btn active" data-scene="raw" onclick="setScene('raw')">① 原图+重叠标记 (MVP-1默认)</button>
+    <button class="demo-btn" data-scene="tidy" onclick="setScene('tidy')">② 整理文字 (MVP-2)</button>
+    <button class="demo-btn" data-scene="split" onclick="setScene('split')">③ 整理前后滑块对比</button>
+    <button class="demo-btn" data-scene="select" onclick="setScene('select')">④ 选中 R12 + FB_1V8 网络高亮</button>
+    <button class="demo-btn" data-scene="kicad-missing" onclick="setScene('kicad-missing')">⑤ 降级态：缺 KiCad</button>
+    <button class="demo-btn" data-scene="corrupted" onclick="setScene('corrupted')">⑥ 降级态：文件损坏</button>
+  </div>
+  <span class="meta-right">悬停叠字元件可看清晰完整参数（MVP-1），点击/右键可高亮网络或填草稿</span>
+</div>
+
+<div class="app-shell">
+  <!-- Title Bar -->
+  <header class="titlebar">
+    <div class="traffic-lights"><i class="tl-r"></i><i class="tl-y"></i><i class="tl-g"></i></div>
+    <div class="title-center">
+      <span>CCLink Studio</span>
+      <span class="workspace-pill">
+        <span>📁 ai-glasses-hw-rev3</span>
+        <span class="local-tag">本地免登录</span>
+      </span>
+    </div>
+    <div class="title-actions">
+      <span>GPL-3.0-only · 离线可用</span>
+    </div>
+  </header>
+
+  <div class="workspace-body">
+    <!-- Activity Bar -->
+    <nav class="activitybar" aria-label="活动栏">
+      <div class="act-item active"><span class="act-icon">▤</span><span>文件</span></div>
+      <div class="act-item"><span class="act-icon">⌕</span><span>搜索</span></div>
+      <div class="act-item"><span class="act-icon">▧</span><span>硬件</span></div>
+      <div class="act-item"><span class="act-icon">🌐</span><span>浏览器</span></div>
+      <div class="act-item"><span class="act-icon">⌨</span><span>终端</span></div>
+      <div class="act-spacer"></div>
+      <div class="act-item"><span class="act-icon">☁</span><span>远程</span></div>
+      <div class="act-item"><span class="act-icon">⚙</span><span>设置</span></div>
+    </nav>
+
+    <!-- Sidebar -->
+    <aside class="sidebar" aria-label="工作区文件树">
+      <div class="sidebar-header">
+        <span>资源管理器</span>
+        <span style="font-weight:400">AI-GLASSES-HW</span>
+      </div>
+      <div class="file-tree">
+        <div class="tree-folder">▾ schematics/</div>
+        <div class="tree-item active" id="tree-pmic" onclick="openDoc('pmic')">
+          <span class="file-badge fb-sch">SCH</span><span>power_pmic.SchDoc</span>
+        </div>
+        <div class="tree-item" onclick="showToast('演示聚焦 PMIC 电源页（power_pmic.SchDoc）')">
+          <span class="file-badge fb-sch">SCH</span><span>audio_amp.SchDoc</span>
+        </div>
+        <div class="tree-item" id="tree-kicad" onclick="openDoc('kicad')">
+          <span class="file-badge fb-ki">KIC</span><span>board.kicad_sch</span>
+        </div>
+        <div class="tree-item" id="tree-corrupt" onclick="openDoc('corrupt')">
+          <span class="file-badge fb-err">ERR</span><span>corrupted_rev0.SchDoc</span>
+        </div>
+
+        <div class="tree-folder" style="margin-top:6px;">▾ pcb/</div>
+        <div class="tree-item" onclick="showToast('已有 PcbDoc 只读预览与双栏对照能力')">
+          <span class="file-badge fb-pcb">PCB</span><span>main_board.PcbDoc</span>
+        </div>
+
+        <div class="tree-folder" style="margin-top:6px;">▾ docs/</div>
+        <div class="tree-item" onclick="showToast('已打开芯片手册参考（本地只读）')">
+          <span class="file-badge fb-pdf">PDF</span><span>MP2161_Datasheet.pdf</span>
+        </div>
+      </div>
+
+      <!-- 本页网络速查（仅在 .SchDoc 就绪时显示） -->
+      <div class="tree-sub" id="sidebar-nets">
+        <strong>本页关键网络（点击高亮）</strong>
+        <div class="mini-net" data-net="FB_1V8" onclick="selectNet('FB_1V8')"><span>FB_1V8</span><span>4 节点</span></div>
+        <div class="mini-net" data-net="VOUT_1V8" onclick="selectNet('VOUT_1V8')"><span>VOUT_1V8</span><span>5 节点</span></div>
+        <div class="mini-net" data-net="SW_LX" onclick="selectNet('SW_LX')"><span>SW_LX</span><span>3 节点</span></div>
+        <div class="mini-net" data-net="VIN_5V" onclick="selectNet('VIN_5V')"><span>VIN_5V</span><span>4 节点</span></div>
+        <div class="mini-net" data-net="EN_PMIC" onclick="selectNet('EN_PMIC')"><span>EN_PMIC</span><span>2 节点</span></div>
+      </div>
+    </aside>
+
+    <!-- Workbench Main -->
+    <main class="workbench">
+      <!-- Tab Bar -->
+      <div class="tab-bar">
+        <div class="tab active" id="tab-pmic" onclick="openDoc('pmic')">
+          <span>▧</span><span>power_pmic.SchDoc</span><span class="ro-dot">只读</span>
+        </div>
+        <div class="tab" id="tab-kicad" onclick="openDoc('kicad')">
+          <span>▧</span><span>board.kicad_sch</span>
+        </div>
+        <div class="tab" id="tab-corrupt" onclick="openDoc('corrupt')">
+          <span style="color:var(--danger)">⚠</span><span>corrupted_rev0.SchDoc</span>
+        </div>
+        <div class="tab-spacer"></div>
+        <div class="tab-actions">
+          <span title="向右拆分对比 PCB">◫</span>
+          <span title="更多">⋯</span>
+        </div>
+      </div>
+
+      <!-- ==================== 视图 A：power_pmic.SchDoc 正常与整理视图 ==================== -->
+      <section id="view-pmic" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+        <div class="preview-toolbar">
+          <div class="preview-title-block">
+            <div class="preview-title">
+              <span>power_pmic.SchDoc · 原理图</span>
+              <span class="pill-ro">只读 · 原文件未修改</span>
+              <span class="pill-status-ok" id="header-badge">整理文字 · 已避让 11 处重叠</span>
+            </div>
+            <div class="preview-path">/Users/apple/hw/ai-glasses-hw-rev3/schematics/power_pmic.SchDoc</div>
+          </div>
+          <div class="toolbar-btns">
+            <button class="btn" onclick="openExportModal()">导出 PNG / PDF</button>
+            <button class="btn btn-primary" onclick="sendPageToAgent()">让 Agent 解读此页</button>
+            <button class="btn" onclick="showToast('已重新读取只读 Worker 快照，SHA-256 一致')">重新加载</button>
+            <button class="btn" onclick="showToast('已调用系统默认应用打开原文件')">系统打开</button>
+          </div>
+        </div>
+
+        <!-- Schematic Controls -->
+        <div class="controls-bar">
+          <div class="segmented" role="group" aria-label="文字排版模式">
+            <button class="seg-btn warn-dot active" id="mode-raw" onclick="setLayoutMode('raw')">原图排版（默认 · 10处源重叠）</button>
+            <button class="seg-btn" id="mode-tidy" onclick="setLayoutMode('tidy')">✦ 整理文字 (MVP-2 · 只读)</button>
+            <button class="seg-btn" id="mode-split" onclick="setLayoutMode('split')">左右对比</button>
+          </div>
+
+          <label class="ctrl-check" title="在原图模式下用红色虚线框标出检测到的文字重叠区（MVP-1）">
+            <input type="checkbox" id="chk-overlaps" checked onchange="toggleOverlapBoxes(this.checked)">
+            标出重叠区
+          </label>
+
+          <label class="ctrl-check" title="遵循源文件隐藏标记，勾选后显示隐藏属性">
+            <input type="checkbox" id="chk-hidden" onchange="showToast(this.checked ? '已显示源文件隐藏参数（仅视图层）' : '已恢复默认隐藏规则')">
+            显示隐藏文字
+          </label>
+
+          <div class="search-box">
+            <span style="color:var(--text-muted)">⌕</span>
+            <input id="sch-search" type="text" placeholder="搜索位号/网络 (R12, FB_1V8)" onkeydown="if(event.key==='Enter') runSearch(this.value)">
+          </div>
+
+          <div class="zoom-group">
+            <button class="btn" style="padding:2px 7px" onclick="stepZoom(-0.15)">−</button>
+            <span class="zoom-val" id="zoom-out">100%</span>
+            <button class="btn" style="padding:2px 7px" onclick="stepZoom(0.15)">+</button>
+            <button class="btn" style="padding:2px 7px" onclick="resetZoom()">适合窗口</button>
+            <span class="counts-label">元件 12 · 引脚 34 · 导线 26 · 网络 9</span>
+          </div>
+        </div>
+
+        <!-- Status Hint Strip -->
+        <div class="overlap-banner tidy-ok" id="overlap-strip">
+          <span id="overlap-strip-text">✓ 智能文字整理已生效：已自动避让 <b>11 处重叠</b>（含 1 处竖排超长参数转横排 + 2 处芯片引脚/网络标签分离），不改写原 .SchDoc。</span>
+          <button class="btn" style="padding:2px 8px;font-size:11.5px;" id="overlap-strip-btn" onclick="setLayoutMode('raw')">切回原图核对</button>
+        </div>
+
+        <!-- Schematic Canvas Stage -->
+        <div class="stage-wrap" id="stage-wrap">
+          <div class="canvas-frame" id="canvas-frame">
+            <!-- Base Schematic SVG (emulating safe base64 img + separate vector highlight overlay) -->
+            <svg class="schematic-svg" id="pmic-svg" viewBox="0 0 920 520" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <pattern id="sch-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                  <circle cx="1" cy="1" r="0.8" fill="#dfd7c0"/>
+                </pattern>
+                <clipPath id="clip-left">
+                  <rect id="clip-left-rect" x="0" y="0" width="460" height="520"/>
+                </clipPath>
+                <clipPath id="clip-right">
+                  <rect id="clip-right-rect" x="460" y="0" width="460" height="520"/>
+                </clipPath>
+              </defs>
+
+              <!-- Altium Sheet Paper & Border -->
+              <rect x="0" y="0" width="920" height="520" fill="#f8f4e8"/>
+              <rect x="14" y="14" width="892" height="492" fill="url(#sch-grid)" stroke="#7c6f5b" stroke-width="1.4"/>
+              <rect x="18" y="18" width="884" height="484" fill="none" stroke="#9b8d77" stroke-width="0.7"/>
+              <!-- Title block bottom-right -->
+              <g transform="translate(656, 446)" font-family="ui-monospace, monospace" font-size="9.5" fill="#5c5346">
+                <rect x="0" y="0" width="246" height="56" fill="#f4eee0" stroke="#7c6f5b" stroke-width="1"/>
+                <line x1="0" y1="20" x2="246" y2="20" stroke="#7c6f5b" stroke-width="0.7"/>
+                <line x1="0" y1="38" x2="246" y2="38" stroke="#7c6f5b" stroke-width="0.7"/>
+                <text x="8" y="13" font-weight="700" fill="#3a332a">TITLE: PMIC BUCK1 (虚构演示示例)</text>
+                <text x="8" y="32" fill="#92400e">MOCKUP SAMPLE DATA · 非真实工程图纸</text>
+                <text x="8" y="50">FILE: power_pmic.SchDoc (READ-ONLY VIEW)</text>
+              </g>
+
+              <!-- ==================== NET HIGHLIGHT GLOW LAYER (Separate Vector Overlay) ==================== -->
+              <g id="net-highlights">
+                <!-- VIN_5V -->
+                <path class="net-highlight-glow" data-net="VIN_5V" d="M 90 130 H 300 M 145 130 V 180 M 225 130 V 180 M 225 130 H 255 V 175"/>
+                <!-- EN_PMIC -->
+                <path class="net-highlight-glow" data-net="EN_PMIC" d="M 255 215 V 225 H 300"/>
+                <!-- SW_LX -->
+                <path class="net-highlight-glow" data-net="SW_LX" d="M 480 160 H 560 M 520 160 V 96 H 545"/>
+                <!-- VOUT_1V8 -->
+                <path class="net-highlight-glow" data-net="VOUT_1V8" d="M 630 160 H 835 M 695 160 V 210 M 775 160 V 205 M 640 160 V 225 H 665"/>
+                <!-- FB_1V8 -->
+                <path class="net-highlight-glow" data-net="FB_1V8" d="M 480 270 H 555 V 315 H 695 M 695 280 V 345 M 695 315 H 775 V 275"/>
+              </g>
+
+              <!-- ==================== WIRES & POWER SYMBOLS (Immutable Electrical Geometry) ==================== -->
+              <g stroke="#1d4ed8" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <!-- VIN_5V Bus -->
+                <path d="M 90 130 H 300"/>
+                <path d="M 145 130 V 185"/>
+                <path d="M 225 130 V 185"/>
+                <path d="M 255 130 V 165"/>
+                <!-- EN -->
+                <path d="M 255 215 V 225 H 300"/>
+                <!-- U1 GND & Input Cap GND -->
+                <path d="M 145 220 V 295"/>
+                <path d="M 225 220 V 295"/>
+                <path d="M 300 280 H 265 V 295"/>
+                <!-- SW_LX & BST -->
+                <path d="M 480 160 H 560"/>
+                <path d="M 520 160 V 96 H 555"/>
+                <path d="M 480 120 H 505 V 96 H 525" stroke-dasharray="none"/>
+                <path d="M 588 96 H 612 V 120 H 480" opacity="0"/>
+                <!-- VOUT_1V8 Bus -->
+                <path d="M 630 160 H 840"/>
+                <path d="M 695 160 V 220"/>
+                <path d="M 775 160 V 215"/>
+                <path d="M 825 160 V 215"/>
+                <!-- Feedback network FB_1V8 -->
+                <path d="M 480 270 H 555 V 315 H 695"/>
+                <path d="M 695 280 V 350"/>
+                <path d="M 695 315 H 775 V 265"/>
+                <!-- R13 & Output Cap GND -->
+                <path d="M 695 405 V 426"/>
+                <path d="M 825 250 V 300"/>
+              </g>
+
+              <!-- Junction dots -->
+              <g fill="#1d4ed8">
+                <circle cx="145" cy="130" r="3.2"/>
+                <circle cx="225" cy="130" r="3.2"/>
+                <circle cx="255" cy="130" r="3.2"/>
+                <circle cx="520" cy="160" r="3.2"/>
+                <circle cx="695" cy="160" r="3.2"/>
+                <circle cx="775" cy="160" r="3.2"/>
+                <circle cx="825" cy="160" r="3.2"/>
+                <circle cx="695" cy="315" r="3.2"/>
+              </g>
+
+              <!-- Power / GND Symbols -->
+              <g stroke="#991b1b" stroke-width="1.5" fill="none">
+                <!-- VIN_5V bar -->
+                <path d="M 90 130 V 114 M 76 114 H 104"/>
+                <!-- VOUT_1V8 bar -->
+                <path d="M 840 160 V 144 M 826 144 H 854"/>
+                <!-- GNDs -->
+                <path d="M 135 295 H 155 M 139 300 H 151 M 143 305 H 147"/>
+                <path d="M 215 295 H 235 M 219 300 H 231 M 223 305 H 227"/>
+                <path d="M 255 295 H 275 M 259 300 H 271 M 263 305 H 267"/>
+                <path d="M 685 426 H 705 M 689 431 H 701 M 693 436 H 697"/>
+                <path d="M 815 300 H 835 M 819 305 H 831 M 823 310 H 827"/>
+              </g>
+
+              <!-- ==================== SCHEMATIC SYMBOLS ==================== -->
+              <!-- U1: PMIC MP2161GJ -->
+              <g id="sym-U1">
+                <rect x="330" y="96" width="120" height="210" fill="#fff7cc" stroke="#8b1e1e" stroke-width="1.8"/>
+                <!-- Left pins -->
+                <g stroke="#111" stroke-width="1.5">
+                  <line x1="300" y1="130" x2="330" y2="130"/>
+                  <line x1="300" y1="225" x2="330" y2="225"/>
+                  <line x1="300" y1="280" x2="330" y2="280"/>
+                  <!-- Right pins -->
+                  <line x1="450" y1="120" x2="480" y2="120"/>
+                  <line x1="450" y1="160" x2="480" y2="160"/>
+                  <line x1="450" y1="270" x2="480" y2="270"/>
+                </g>
+                <!-- Pin Numbers & Internal Pin Names -->
+                <g font-family="ui-monospace, monospace" font-size="10.5" fill="#1e293b">
+                  <text x="314" y="126" text-anchor="middle" font-size="9.5">1</text>
+                  <text x="337" y="134" font-weight="600">IN</text>
+
+                  <text x="314" y="221" text-anchor="middle" font-size="9.5">6</text>
+                  <text x="337" y="229" font-weight="600">EN</text>
+
+                  <text x="314" y="276" text-anchor="middle" font-size="9.5">2</text>
+                  <text x="337" y="284" font-weight="600">GND</text>
+
+                  <text x="464" y="116" text-anchor="middle" font-size="9.5">7</text>
+                  <text x="443" y="124" text-anchor="end" font-weight="600">BST</text>
+
+                  <text x="464" y="156" text-anchor="middle" font-size="9.5">3</text>
+                  <text x="443" y="164" text-anchor="end" font-weight="600">SW</text>
+
+                  <text x="464" y="266" text-anchor="middle" font-size="9.5">4</text>
+                  <text x="443" y="274" text-anchor="end" font-weight="600">FB</text>
+                </g>
+              </g>
+
+              <!-- C18 (10uF/0603/16V) -->
+              <g stroke="#8b1e1e" stroke-width="1.8" fill="none">
+                <line x1="133" y1="195" x2="157" y2="195"/>
+                <line x1="133" y1="205" x2="157" y2="205"/>
+                <line x1="145" y1="185" x2="145" y2="195"/>
+                <line x1="145" y1="205" x2="145" y2="220"/>
+              </g>
+              <!-- C17 (100nF) -->
+              <g stroke="#8b1e1e" stroke-width="1.8" fill="none">
+                <line x1="213" y1="195" x2="237" y2="195"/>
+                <line x1="213" y1="205" x2="237" y2="205"/>
+                <line x1="225" y1="185" x2="225" y2="195"/>
+                <line x1="225" y1="205" x2="225" y2="220"/>
+              </g>
+              <!-- R15 (EN Pull-up) -->
+              <g stroke="#8b1e1e" stroke-width="1.6" fill="#fff7cc">
+                <rect x="249" y="165" width="12" height="48"/>
+              </g>
+              <!-- L1 (2.2uH Inductor) -->
+              <g stroke="#8b1e1e" stroke-width="1.8" fill="none">
+                <path d="M 560 160 A 8.5 8.5 0 0 1 577 160 A 8.5 8.5 0 0 1 594 160 A 8.5 8.5 0 0 1 611 160 A 8.5 8.5 0 0 1 628 160"/>
+              </g>
+              <!-- R12 (Feedback Top 100K 1%) -->
+              <g stroke="#8b1e1e" stroke-width="1.6" fill="#fff7cc">
+                <rect x="688" y="220" width="14" height="60"/>
+              </g>
+              <!-- C19 (Feed-forward 220pF/0603/50V) -->
+              <g stroke="#8b1e1e" stroke-width="1.8" fill="none">
+                <line x1="763" y1="234" x2="787" y2="234"/>
+                <line x1="763" y1="244" x2="787" y2="244"/>
+                <line x1="775" y1="215" x2="775" y2="234"/>
+                <line x1="775" y1="244" x2="775" y2="265"/>
+              </g>
+              <!-- R13 (Feedback Bottom 33.2K 1%) -->
+              <g stroke="#8b1e1e" stroke-width="1.6" fill="#fff7cc">
+                <rect x="688" y="350" width="14" height="55"/>
+              </g>
+              <!-- C20 (Output 22uF/0603/10V) -->
+              <g stroke="#8b1e1e" stroke-width="1.8" fill="none">
+                <line x1="813" y1="228" x2="837" y2="228"/>
+                <line x1="813" y1="238" x2="837" y2="238"/>
+                <line x1="825" y1="215" x2="825" y2="228"/>
+                <line x1="825" y1="238" x2="825" y2="250"/>
+              </g>
+
+              <!-- Engineering Note Box (Bottom-left: Intentional Mismatch for Agent Demo!) -->
+              <g id="sym-NOTE1">
+                <rect x="44" y="352" width="356" height="92" rx="3" fill="#fffbeb" stroke="#b45309" stroke-width="1.2" stroke-dasharray="4 2"/>
+                <text x="56" y="373" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#92400e">DESIGN NOTE [虚构演示示例]:</text>
+                <text x="56" y="393" font-family="ui-monospace, monospace" font-size="11.5" fill="#78350f">Vout = 0.6V * (1 + R11 / R13) = 1.8V</text>
+                <text x="56" y="411" font-family="ui-monospace, monospace" font-size="10.5" fill="#78350f">R11 = 100K 1%, R13 = 33.2K 1%, C19 = 220pF</text>
+                <text x="56" y="430" font-family="sans-serif" font-size="10" fill="#b45309">* 故意构造的示例注释，用于演示 Agent 位号/电压核对</text>
+              </g>
+
+              <!-- ==================== LAYER A: 整理前（真实还原文字严重重叠） ==================== -->
+              <g id="layer-raw-labels" font-family="Times New Roman, serif" font-size="12.5">
+                <!-- Collision markers -->
+                <g class="raw-collisions">
+                  <rect class="collision-box" x="115" y="183" width="96" height="32" rx="2"/>
+                  <rect class="collision-box" x="235" y="176" width="84" height="36" rx="2"/>
+                  <rect class="collision-box" x="285" y="114" width="66" height="24" rx="2"/>
+                  <rect class="collision-box" x="434" y="148" width="66" height="22" rx="2"/>
+                  <rect class="collision-box" x="432" y="256" width="70" height="24" rx="2"/>
+                  <rect class="collision-box" x="668" y="228" width="95" height="34" rx="2"/>
+                  <rect class="collision-box" x="720" y="178" width="46" height="106" rx="2"/>
+                  <rect class="collision-box" x="666" y="356" width="98" height="32" rx="2"/>
+                  <rect class="collision-box" x="790" y="218" width="96" height="32" rx="2"/>
+                </g>
+
+                <!-- Power labels -->
+                <text x="72" y="108" fill="#991b1b" font-weight="700">VIN_5V</text>
+                <text x="814" y="139" fill="#991b1b" font-weight="700">VOUT_1V8</text>
+
+                <!-- Overlapping C18 & C17: Step 0 实测最严重类型 — 两段 ~600mil 参数大面积叠放交叠 400mil -->
+                <text x="148" y="198" fill="#0f172a" font-weight="700">C18</text>
+                <text x="136" y="210" fill="#1e293b">C0603/10uF/16V</text>
+                <text x="174" y="201" fill="#0f172a" font-weight="700">C17</text>
+                <text x="160" y="212" fill="#1e293b">C0603/100nF/50V</text>
+                <text x="241" y="191" fill="#0f172a" font-weight="700">R15</text>
+                <text x="237" y="203" fill="#1e293b">R0603/100K1%</text>
+
+                <!-- Step 0 顺带发现示意：左下角原点 (0,0) 8 条无坐标 Created=1/08/1993 叠画 -->
+                <g opacity="0.72" font-family="ui-monospace, monospace" font-size="9">
+                  <text x="24" y="492" fill="#7c2d12">Created=1/08/1993 (×8 叠画于原点 · 待核实隐藏)</text>
+                </g>
+
+                <!-- Net labels slamming directly onto U1 pin names! -->
+                <text x="292" y="133" fill="#b91c1c" font-weight="700">VIN_5V</text>
+                <text x="294" y="228" fill="#b91c1c" font-weight="700">EN_PMIC</text>
+                <text x="438" y="164" fill="#b91c1c" font-weight="700">SW_LX</text>
+                <text x="436" y="273" fill="#b91c1c" font-weight="700">FB_1V8</text>
+
+                <!-- U1 title colliding with top pin/border -->
+                <text x="352" y="106" fill="#0f172a" font-weight="700">U1 MP2161GJ-Z</text>
+
+                <!-- L1 overlapping inductor coils -->
+                <text x="564" y="163" fill="#0f172a" font-weight="700">L1 2.2uH/2520/3A</text>
+
+                <!-- R12 colliding over resistor body & wire -->
+                <text x="674" y="242" fill="#0f172a" font-weight="700">R12</text>
+                <text x="671" y="255" fill="#1e293b">R0603/100K1%</text>
+
+                <!-- Vertical 220pF/0603/50V slicing straight through R12 and C19! -->
+                <g transform="translate(745, 280) rotate(-90)">
+                  <text x="0" y="0" fill="#0f172a" font-weight="700">C19</text>
+                  <text x="0" y="13" fill="#1e293b">220pF/0603/50V</text>
+                </g>
+
+                <!-- R13 colliding over resistor -->
+                <text x="672" y="370" fill="#0f172a" font-weight="700">R13</text>
+                <text x="668" y="383" fill="#1e293b">R0603/33.2K1%</text>
+
+                <!-- C20 colliding over capacitor & adjacent wire -->
+                <text x="795" y="232" fill="#0f172a" font-weight="700">C20</text>
+                <text x="792" y="244" fill="#1e293b">22uF/0603/10V</text>
+              </g>
+
+              <!-- ==================== LAYER B: 整理后（2D 防碰撞智能避让 · 只读） ==================== -->
+              <g id="layer-tidy-labels" font-family="-apple-system, BlinkMacSystemFont, Helvetica Neue, sans-serif" font-size="11.2">
+                <!-- Thin leader lines for relocated labels (prevents misattribution!) -->
+                <g stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="2.5 2" fill="none">
+                  <line x1="775" y1="239" x2="732" y2="210"/>
+                  <line x1="133" y1="200" x2="112" y2="200"/>
+                  <line x1="837" y1="233" x2="850" y2="233"/>
+                </g>
+
+                <!-- Clean Power Labels -->
+                <text x="90" y="106" text-anchor="middle" fill="#991b1b" font-weight="700" font-family="ui-monospace, monospace">VIN_5V</text>
+                <text x="840" y="137" text-anchor="middle" fill="#991b1b" font-weight="700" font-family="ui-monospace, monospace">VOUT_1V8</text>
+
+                <!-- C18 moved cleanly left of symbol -->
+                <text x="108" y="196" text-anchor="end" fill="#0f172a" font-weight="700">C18</text>
+                <text x="108" y="210" text-anchor="end" fill="#334155" class="val-label" data-full="10uF/0603/16V" data-short="10uF / 16V">10uF/0603/16V</text>
+
+                <!-- C17 moved cleanly below-left in whitespace -->
+                <text x="206" y="256" text-anchor="end" fill="#0f172a" font-weight="700">C17</text>
+                <text x="206" y="270" text-anchor="end" fill="#334155" class="val-label" data-full="100nF/0603/50V" data-short="100nF / 50V">100nF/0603/50V</text>
+
+                <!-- R15 moved cleanly above-left of EN branch -->
+                <text x="268" y="182" fill="#0f172a" font-weight="700">R15</text>
+                <text x="268" y="195" fill="#334155" class="val-label" data-full="R0603/100K1%" data-short="100K 1%">R0603/100K1%</text>
+
+                <!-- Net Labels cleanly separated from U1 pins along their wires -->
+                <g font-family="ui-monospace, monospace" font-weight="700" font-size="11">
+                  <rect x="160" y="107" width="52" height="16" rx="2" fill="#f8f4e8" opacity="0.92"/>
+                  <text x="163" y="119" fill="#b91c1c">VIN_5V</text>
+
+                  <rect x="229" y="230" width="58" height="16" rx="2" fill="#f8f4e8" opacity="0.92"/>
+                  <text x="232" y="242" fill="#b91c1c">EN_PMIC</text>
+
+                  <rect x="492" y="138" width="44" height="16" rx="2" fill="#f8f4e8" opacity="0.92"/>
+                  <text x="495" y="150" fill="#b91c1c">SW_LX</text>
+
+                  <rect x="492" y="248" width="50" height="16" rx="2" fill="#f8f4e8" opacity="0.92"/>
+                  <text x="495" y="260" fill="#b91c1c">FB_1V8</text>
+                </g>
+
+                <!-- U1 Designator & Model cleanly above chip body -->
+                <text x="390" y="75" text-anchor="middle" fill="#0f172a" font-weight="700" font-size="12">U1</text>
+                <text x="390" y="89" text-anchor="middle" fill="#334155" font-size="11">MP2161GJ-Z (TSOT23-8)</text>
+
+                <!-- L1 cleanly above inductor -->
+                <text x="594" y="128" text-anchor="middle" fill="#0f172a" font-weight="700">L1</text>
+                <text x="594" y="142" text-anchor="middle" fill="#334155" class="val-label" data-full="2.2uH/2520/3A" data-short="2.2uH / 3A">2.2uH/2520/3A</text>
+
+                <!-- R12 cleanly to the left of resistor -->
+                <text x="680" y="245" text-anchor="end" fill="#0f172a" font-weight="700">R12</text>
+                <text x="680" y="259" text-anchor="end" fill="#334155" class="val-label" data-full="R0603/100K1%" data-short="100K 1%">R0603/100K1%</text>
+
+                <!-- C19 auto-rotated horizontal & stacked cleanly in open space above! -->
+                <text x="730" y="191" text-anchor="middle" fill="#0f172a" font-weight="700">C19</text>
+                <text x="730" y="204" text-anchor="middle" fill="#334155" class="val-label" data-full="220pF/0603/50V" data-short="220pF / 50V">220pF/0603/50V</text>
+
+                <!-- R13 cleanly to the left of resistor -->
+                <text x="680" y="374" text-anchor="end" fill="#0f172a" font-weight="700">R13</text>
+                <text x="680" y="388" text-anchor="end" fill="#334155" class="val-label" data-full="R0603/33.2K1%" data-short="33.2K 1%">R0603/33.2K1%</text>
+
+                <!-- C20 cleanly to the right of capacitor -->
+                <text x="854" y="229" fill="#0f172a" font-weight="700">C20</text>
+                <text x="854" y="243" fill="#334155" class="val-label" data-full="22uF/0603/10V" data-short="22uF / 10V">22uF/0603/10V</text>
+              </g>
+
+              <!-- ==================== INTERACTIVE OVERLAY LAYER (Zero Raw SVG Injection) ==================== -->
+              <g id="interactive-overlay">
+                <!-- Net click hit areas -->
+                <path class="net-wire-hit" d="M 480 270 H 555 V 315 H 695 M 695 315 H 775 V 275" onclick="selectNet('FB_1V8')"><title>网络 FB_1V8（点击高亮）</title></path>
+                <path class="net-wire-hit" d="M 630 160 H 840" onclick="selectNet('VOUT_1V8')"><title>网络 VOUT_1V8（点击高亮）</title></path>
+                <path class="net-wire-hit" d="M 480 160 H 560" onclick="selectNet('SW_LX')"><title>网络 SW_LX（点击高亮）</title></path>
+                <path class="net-wire-hit" d="M 90 130 H 300" onclick="selectNet('VIN_5V')"><title>网络 VIN_5V（点击高亮）</title></path>
+
+                <!-- Component clickable bounding boxes -->
+                <rect class="comp-hit" id="hit-U1" x="322" y="90" width="136" height="222" rx="4" onclick="selectComponent('U1')" oncontextmenu="openCtxMenu(event,'U1')"><title>U1 · MP2161GJ-Z · TSOT23-8（点击查看属性，右键发送给 Agent）</title></rect>
+                <rect class="comp-hit" id="hit-R12" x="678" y="214" width="34" height="72" rx="4" onclick="selectComponent('R12')" oncontextmenu="openCtxMenu(event,'R12')"><title>R12 · R0603/100K1%（点击查看属性，右键发送给 Agent）</title></rect>
+                <rect class="comp-hit" id="hit-R13" x="678" y="344" width="34" height="67" rx="4" onclick="selectComponent('R13')" oncontextmenu="openCtxMenu(event,'R13')"><title>R13 · R0603/33.2K1%（点击查看属性，右键发送给 Agent）</title></rect>
+                <rect class="comp-hit" id="hit-C19" x="756" y="214" width="38" height="54" rx="4" onclick="selectComponent('C19')" oncontextmenu="openCtxMenu(event,'C19')"><title>C19 · 220pF/0603/50V（前馈电容）</title></rect>
+                <rect class="comp-hit" id="hit-L1" x="554" y="142" width="80" height="32" rx="4" onclick="selectComponent('L1')" oncontextmenu="openCtxMenu(event,'L1')"><title>L1 · 2.2uH/2520/3A</title></rect>
+                <rect class="comp-hit" id="hit-C18" x="126" y="182" width="38" height="40" rx="4" onclick="selectComponent('C18')" oncontextmenu="openCtxMenu(event,'C18')"><title>C18 · C0603/10uF/16V</title></rect>
+                <rect class="comp-hit" id="hit-C17" x="206" y="182" width="38" height="40" rx="4" onclick="selectComponent('C17')" oncontextmenu="openCtxMenu(event,'C17')"><title>C17 · C0603/100nF/50V</title></rect>
+                <rect class="comp-hit" id="hit-C20" x="806" y="214" width="38" height="40" rx="4" onclick="selectComponent('C20')" oncontextmenu="openCtxMenu(event,'C20')"><title>C20 · 22uF/0603/10V</title></rect>
+                <rect class="comp-hit" id="hit-NOTE1" x="40" y="348" width="364" height="100" rx="4" onclick="selectComponent('NOTE1')" oncontextmenu="openCtxMenu(event,'NOTE1')"><title>图纸设计注释（虚构示例）</title></rect>
+
+                <!-- MVP-1 Overlap Cluster Badges (clickable to expand overlapping items cleanly) -->
+                <g id="cluster-badges" class="raw-collisions">
+                  <g class="cluster-badge" transform="translate(152, 166)" onclick="openClusterPopover(event, 'cap-stack')">
+                    <rect x="0" y="0" width="68" height="17" rx="8"/>
+                    <text x="34" y="12" text-anchor="middle">叠×2 展开 ▾</text>
+                  </g>
+                  <g class="cluster-badge" transform="translate(705, 160)" onclick="openClusterPopover(event, 'fb-stack')">
+                    <rect x="0" y="0" width="68" height="17" rx="8"/>
+                    <text x="34" y="12" text-anchor="middle">叠×2 展开 ▾</text>
+                  </g>
+                </g>
+              </g>
+            </svg>
+
+            <!-- Split comparison slider overlay (only visible in split mode) -->
+            <div class="split-overlay hidden" id="split-overlay">
+              <div class="split-tag left">整理前 · 原图排版（11处重叠）</div>
+              <div class="split-tag right">整理后 · 智能避让（0处重叠）</div>
+              <div class="split-divider" id="split-divider" style="left:50%">
+                <div class="split-handle">◂ 拖动对比 ▸</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Component / Net Inspector Bar -->
+        <div class="inspector-bar hidden" id="inspector-bar">
+          <span class="insp-id" id="insp-id">R12</span>
+          <div class="insp-kv" id="insp-kv"></div>
+          <div class="net-chips" id="insp-nets"></div>
+          <div class="insp-actions">
+            <button class="btn" onclick="sendSelectedToAgent()">↗ 发送到当前会话</button>
+            <button class="btn" onclick="copySelectedInfo()">复制属性</button>
+            <button class="btn" onclick="clearSelection()">Esc 清除</button>
+          </div>
+        </div>
+
+        <!-- Collapsible Diagnostics Strip -->
+        <details class="diag-details" id="diag-details">
+          <summary>
+            <span style="color:var(--ok)">● ready</span>
+            <span>引擎: altiumts@0.0.95 (独占只读 Worker)</span>
+            <span>·</span>
+            <span id="diag-summary-text">Step 0 口径示例：宋体/微软雅黑回退已消 4 处引脚叠字 · 检测到 10 处源坐标重叠（含双参数叠放）· 原点 8 条 Created 提示</span>
+            <span style="margin-left:auto;color:var(--text-muted)">点击展开诊断与解析边界 ▾</span>
+          </summary>
+          <div class="diag-body">engine: altiumts@0.0.95 (MIT) · workerHeapLimit: 256MB · parseDuration: 42ms
+fontFallbackFix (MVP-1): { SimSun: "0.5em-latin-matched", MicrosoftYaHeiLight: "0.5em-latin-matched", pinOverlapsResolved: 4 }
+sourceOverlaps (Step 0 types): { total: 10, stackedParamPairs: 3, labelVsNetPort: 6, sourcePin: 1, originMetadataWarning: "8× Created=1/08/1993 at (0,0)" }
+tidyGuardrails (MVP-2): { textLoss: 0, maxDeltaDxp: 45, leaderLineThreshold: 18, viewBoxDrift: 0, failSafeKeepInPlace: true }
+integrity: { readonly: true, sourceSha256: "未修改", mockupNotice: "当前画布与 Agent 对话为虚构示例数据" }</div>
+        </details>
+      </section>
+
+      <!-- ==================== 视图 B：降级态 — board.kicad_sch 缺 KiCad ==================== -->
+      <section id="view-kicad" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+        <div class="preview-toolbar">
+          <div class="preview-title-block">
+            <div class="preview-title">
+              <span>board.kicad_sch · KiCad 原理图</span>
+              <span class="pill-ro">只读</span>
+              <span class="pill-status-warn">unavailable · 缺少本机 KiCad</span>
+            </div>
+            <div class="preview-path">/Users/apple/hw/ai-glasses-hw-rev3/schematics/board.kicad_sch</div>
+          </div>
+          <div class="toolbar-btns">
+            <button class="btn" onclick="showToast('正在重新探测 /Applications、~/Applications 与 Homebrew 下的 kicad-cli…')">重新检测</button>
+            <button class="btn" onclick="showToast('已尝试用系统应用打开')">用 KiCad 打开</button>
+          </div>
+        </div>
+
+        <div class="state-panel">
+          <div class="state-card">
+            <h3><span>⚠</span> <span>KiCad 原理图预览当前不可用</span></h3>
+            <p>
+              <code>.kicad_sch</code> 图纸由本机官方 <code>kicad-cli</code> 在临时沙箱目录出图（不向工程目录写入 <code>.kicad_prl</code>）。
+              当前这台电脑未检测到可运行的 <code>kicad-cli</code>（或在 <code>/Applications/KiCad</code> 发现损坏副本）。装好后此标签页会自动刷新出图，无需重启 Studio。
+            </p>
+
+            <div class="ext-tool-box">
+              <div class="ext-tool-head">
+                <strong>KiCad（官方 CLI 出图与生产导出）</strong>
+                <span class="status-pill-unavail">不可用</span>
+              </div>
+              <p style="margin-bottom:10px;font-size:12px;">
+                探测路径：<code>/Applications/KiCad</code>、<code>~/Applications/KiCad</code>、<code>/opt/homebrew/bin/kicad-cli</code> · 均未通过 <code>kicad-cli version</code> 实跑校验。<br>
+                安装大小约 <b>1.3 GB</b>（安装到用户目录 <code>~/Applications/KiCad</code>，不改动已有可运行副本）。
+              </p>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-primary" onclick="showToast('已打开 设置 › 组件管理 中的 KiCad 一键安装卡片（复用既有安装器）')">一键安装 KiCad（约 1.3 GB）</button>
+                <button class="btn" onclick="showToast('已触发重新检测（实跑 kicad-cli version）')">重新检测</button>
+              </div>
+            </div>
+
+            <div class="state-note">
+              ✓ 能力独立隔离生效：缺少 KiCad 仅影响 <code>.kicad_sch / .kicad_pcb</code>，<b>不阻断 Studio 启动、Altium <code>.SchDoc</code> 清晰预览与整理、Agent、浏览器或其他任何本地能力</b>。
+              <a href="javascript:void(0)" style="color:#6ee7b7;margin-left:6px;" onclick="openDoc('pmic')">返回查看 power_pmic.SchDoc →</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 C：降级态 — corrupted_rev0.SchDoc 文件损坏 ==================== -->
+      <section id="view-corrupt" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+        <div class="preview-toolbar">
+          <div class="preview-title-block">
+            <div class="preview-title">
+              <span>corrupted_rev0.SchDoc · 原理图</span>
+              <span class="pill-ro">只读</span>
+              <span class="pill-status-warn" style="background:var(--danger-bg);color:var(--danger);border-color:rgba(241,109,109,0.4);">failed · 解析失败</span>
+            </div>
+            <div class="preview-path">/Users/apple/hw/ai-glasses-hw-rev3/schematics/corrupted_rev0.SchDoc</div>
+          </div>
+          <div class="toolbar-btns">
+            <button class="btn" onclick="showToast('正在重试解析 corrupted_rev0.SchDoc…')">重试</button>
+            <button class="btn" onclick="showToast('已调用系统默认应用打开原文件')">系统打开</button>
+          </div>
+        </div>
+
+        <div class="state-panel">
+          <div class="state-card error-card">
+            <h3><span style="color:var(--danger)">✕</span> <span>无法可靠预览此 Altium 原理图</span></h3>
+            <p>
+              只读解析 Worker 检测到文件复合流结构损坏（存在致命校验错误），已终止解析并释放 Worker 内存。为避免呈现残缺电路造成工程误判，Studio 拒绝用空白或部分图纸冒充成功。
+            </p>
+            <div class="diag-code-box">errorCode: ALTIUM_DOCUMENT_CORRUPTED
+engine: altiumts@0.0.95 · status: failed
+summary: fatals=2, warnings=7 · FileHeader stream truncated at offset 0x04A20
+actionTaken: worker_terminated_cleanly · sourceFileModified: false</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="showToast('重新运行只读 Worker 校验')">重试解析</button>
+              <button class="btn" onclick="showToast('已调用系统应用尝试打开')">用系统应用打开</button>
+              <button class="btn" onclick="showToast('已复制脱敏诊断摘要到剪贴板')">复制诊断信息</button>
+              <button class="btn" onclick="openDoc('pmic')">返回正常图纸</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== 右侧 Agent Panel ==================== -->
+    <aside class="agent-panel" aria-label="Agent 面板">
+      <div class="agent-header">
+        <span>✦ Agent 会话</span>
+        <span class="agent-engine-pill">本地 Codex · 只读审图</span>
+      </div>
+
+      <div class="mounted-bar" id="mounted-bar">
+        <span>已挂载:</span>
+        <span class="mounted-chip">▧ power_pmic.SchDoc <small style="color:var(--ok)">网表</small></span>
+        <span class="mounted-chip hidden" id="mounted-comp-chip">◎ <b id="mounted-comp-name">R12</b></span>
+      </div>
+
+      <div class="agent-messages">
+        <div class="agent-sample-banner">
+          <b>⚠ 演示示例数据（虚构电路）</b>：下方芯片型号、分压公式及“异常 1 / 异常 2”均为产品设计虚构示例，用于展示结构化网表解读形态，<b>并非对任何真实图纸的分析结果</b>。
+        </div>
+
+        <div class="msg-user">
+          帮我核算一下 U1 这路电源的输出电压，顺便检查图纸注释有没有写错。
+        </div>
+
+        <div class="msg-agent">
+          <div class="tool-call-card">
+            <div class="tc-top">
+              <span>✓ hardware_read_schematic_netlist</span>
+              <span>readOnly · 示例输出</span>
+            </div>
+            <div>target: schematics/power_pmic.SchDoc (虚构示例)</div>
+            <div>result: 12 components · 9 nets · 1 design note</div>
+          </div>
+
+          <div>
+            <b>[示例回答]</b> 基于 <code>power_pmic.SchDoc</code> 结构化网表（已核对引脚连接，不依赖叠字 OCR），<code>U1 (MP2161GJ)</code> 的反馈分压拓扑如下：
+          </div>
+
+          <div class="formula-box">
+            U1.Pin4 (FB) ── 网络 FB_1V8<br>
+            ├ 上分压：R12 = 100K 1% (0603) → VOUT_1V8<br>
+            ├ 前馈电容：C19 = 220pF / 50V (跨接 R12)<br>
+            └ 下分压：R13 = 33.2K 1% (0603) → GND<br>
+            <br>
+            代入 V_FB = 0.6V：<br>
+            <b style="color:#fca5a5;">V_OUT = 0.6 × (1 + 100 / 33.2) = 2.407 V</b>
+          </div>
+
+          <div class="finding err">
+            <strong>⚠ 异常 1：实际输出电压与网络名/目标值严重冲突</strong>
+            当前阻值计算输出为 <b>2.41V</b>，高于网络名 <code>VOUT_1V8</code> 与注释声明的 <b>1.8V</b>（超出 ISP Core 1.98V 上限），上电存在烧毁风险。<br>
+            建议核对：若目标为 1.8V，保持 R13=33.2K 时 R12 应为 <b>66.5K 1%</b>（或保持 R12=100K 时 R13 改为 <b>49.9K 1%</b>）。
+          </div>
+
+          <div class="finding warn">
+            <strong>⚠ 异常 2：图纸注释与实际电路位号不一致</strong>
+            左下角设计注释写的是 <code>R11 = 100K 1%</code>，但本页网表中不存在 <code>R11</code>，实际连接在 <code>VOUT_1V8</code> 与 <code>FB_1V8</code> 之间的上分压电阻位号为 <b><code>R12</code></b>。
+          </div>
+
+          <div class="jump-row">
+            <button class="jump-btn" onclick="jumpFromAgent('comp','R12')">◎ 定位 R12</button>
+            <button class="jump-btn" onclick="jumpFromAgent('net','FB_1V8')">⚡ 高亮 FB_1V8</button>
+            <button class="jump-btn" onclick="jumpFromAgent('comp','NOTE1')">✎ 定位错误注释</button>
+          </div>
+
+          <div class="ro-guard-note">
+            🔒 只读核对完成（未修改原 <code>.SchDoc</code>）。如需变更电阻值或修正注释，请在 Altium Designer / KiCad 中编辑并复核。
+          </div>
+        </div>
+      </div>
+
+      <div class="agent-composer">
+        <textarea id="agent-input" placeholder="输入问题继续追问，或在原理图上右键元件「发送到当前会话」…"></textarea>
+        <div class="composer-foot">
+          <span id="composer-hint">右键元件只填入草稿，不自动发送</span>
+          <button class="btn btn-primary" style="padding:3px 10px" onclick="fakeSendAgent()">发送 ↵</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Status Bar -->
+  <footer class="statusbar">
+    <div class="sb-group">
+      <span class="sb-item">⎇ main</span>
+      <span class="sb-item">Altium Worker: 就绪</span>
+      <span class="sb-item">KiCad: 未安装（不影响 .SchDoc）</span>
+    </div>
+    <div class="sb-group">
+      <span class="sb-item" id="sb-mode">视图: 整理文字（已避让 11 处）</span>
+      <span class="sb-item">🔒 只读保护 (SHA-256)</span>
+      <span class="sb-item" id="sb-zoom">100%</span>
+    </div>
+  </footer>
+</div>
+
+<!-- Unified Context Menu (Studio context-action-system) -->
+<div class="ctx-menu" id="ctx-menu">
+  <div class="ctx-item" id="ctx-send-comp" onclick="ctxAction('send-comp')"><span>↗ 发送 R12 到当前会话</span><span style="color:var(--text-muted)">草稿</span></div>
+  <div class="ctx-item" id="ctx-hl-net" onclick="ctxAction('hl-net')"><span>⚡ 高亮关联网络</span><span style="color:var(--text-muted)">FB_1V8</span></div>
+  <div class="ctx-item" onclick="ctxAction('copy')"><span>⧉ 复制器件信息</span></div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-item" onclick="ctxAction('send-page')"><span>▧ 发送整张图纸到当前会话</span></div>
+</div>
+
+<!-- Export Confirmation Modal (Never overwrites source .SchDoc) -->
+<div class="modal-backdrop" id="export-modal" onclick="if(event.target===this) closeExportModal()">
+  <div class="modal-box">
+    <h4>导出清晰原理图（只读派生）</h4>
+    <p style="margin:0 0 10px;color:var(--text-secondary);font-size:12px;">
+      按当前所见视图导出新文件，绝不修改或覆盖原始 <code>power_pmic.SchDoc</code>。
+    </p>
+    <div class="modal-row">
+      <span>当前视图模式</span>
+      <strong style="color:var(--ok)" id="exp-mode-label">整理文字（已避让 11 处重叠）</strong>
+    </div>
+    <div class="modal-row">
+      <span>导出格式</span>
+      <select id="exp-format" style="background:#1c1d20;color:#fff;border:1px solid #444;border-radius:4px;padding:3px 8px;" onchange="updateExportPath()">
+        <option value="png">高清图片 PNG（3x DPI，适合发群/贴文档）</option>
+        <option value="pdf">矢量 PDF（可无限放大打印）</option>
+      </select>
+    </div>
+    <div class="modal-row">
+      <span>目标新文件</span>
+      <code id="exp-path" style="color:#9cdcfe;font-size:11.5px;">exports/power_pmic-tidy-20261207.png</code>
+    </div>
+    <div class="modal-row" style="border-bottom:0;">
+      <span>安全校验</span>
+      <span style="color:var(--ok);font-size:11.5px;">✓ FileService 授权目录 · 禁止覆盖原图</span>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeExportModal()">取消</button>
+      <button class="btn btn-primary" onclick="confirmExport()">确认导出新文件</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="hover-callout" id="hover-callout"></div>
+<!-- MVP-1 Overlap Cluster Popover -->
+<div class="cluster-popover" id="cluster-popover" onclick="event.stopPropagation()">
+  <div class="cp-head">
+    <span id="cp-title">重叠簇逐项展开（MVP-1 · 零错位）</span>
+    <span style="cursor:pointer;color:#94a3b8" onclick="closeClusterPopover()">✕</span>
+  </div>
+  <div id="cp-list"></div>
+  <div class="cp-foot">悬停任一行同步高亮对应唯一元件本体，点击直接选中查看属性与网络。</div>
+</div>
+
+<script>
+  const COMPONENTS = {
+    U1:    { id: 'U1',    val: 'MP2161GJ-Z',       fp: 'TSOT23-8',     desc: '2A 同步降压 PMIC (Vfb=0.6V)', nets: ['VIN_5V', 'EN_PMIC', 'SW_LX', 'FB_1V8'] },
+    R12:   { id: 'R12',   val: 'R0603/100K1%',     fp: '0603',         desc: '反馈上分压电阻（原图存在叠字，已避让）', nets: ['VOUT_1V8', 'FB_1V8'] },
+    R13:   { id: 'R13',   val: 'R0603/33.2K1%',    fp: '0603',         desc: '反馈下分压电阻（接地）', nets: ['FB_1V8'] },
+    C19:   { id: 'C19',   val: '220pF/0603/50V',   fp: '0603',         desc: '前馈电容（原图竖排压件，已自动转横排+引导线）', nets: ['VOUT_1V8', 'FB_1V8'] },
+    L1:    { id: 'L1',    val: '2.2uH/2520/3A',    fp: 'IND_2520',     desc: '功率电感', nets: ['SW_LX', 'VOUT_1V8'] },
+    C18:   { id: 'C18',   val: 'C0603/10uF/16V',   fp: '0603',         desc: '输入滤波电容（与 C17 参数大面积叠放，模拟 Step 0 X=470/500）', nets: ['VIN_5V'] },
+    C17:   { id: 'C17',   val: 'C0603/100nF/50V',  fp: '0603',         desc: '输入高频去耦电容（与 C18 参数交叠 400 mil）', nets: ['VIN_5V'] },
+    C20:   { id: 'C20',   val: '22uF/0603/10V',    fp: '0603',         desc: '输出滤波电容', nets: ['VOUT_1V8'] },
+    NOTE1: { id: 'NOTE1', val: '图纸设计注释块',     fp: 'TextFrame',    desc: '写明 R11=100K / 1.8V（Agent 检出与实际 R12 / 2.41V 不一致）', nets: ['FB_1V8'] },
+  };
+
+  let currentDoc = 'pmic';
+  let layoutMode = 'tidy'; // 'raw' | 'tidy' | 'split'
+  let zoom = 1;
+  let selectedComp = null;
+  let selectedNet = null;
+  let ctxCompId = 'R12';
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function updateDemoButtons(scene) {
+    document.querySelectorAll('.demo-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.scene === scene);
+    });
+  }
+
+  function setScene(scene) {
+    updateDemoButtons(scene);
+    if (scene === 'tidy') {
+      openDoc('pmic');
+      clearSelection();
+      setLayoutMode('tidy');
+    } else if (scene === 'raw') {
+      openDoc('pmic');
+      clearSelection();
+      setLayoutMode('raw');
+    } else if (scene === 'split') {
+      openDoc('pmic');
+      clearSelection();
+      setLayoutMode('split');
+    } else if (scene === 'select') {
+      openDoc('pmic');
+      setLayoutMode('tidy');
+      selectComponent('R12');
+      highlightNets(['FB_1V8']);
+    } else if (scene === 'kicad-missing') {
+      openDoc('kicad');
+    } else if (scene === 'corrupted') {
+      openDoc('corrupt');
+    }
+  }
+
+  function openDoc(doc) {
+    currentDoc = doc;
+    ['pmic', 'kicad', 'corrupt'].forEach(key => {
+      document.getElementById('view-' + key).classList.toggle('hidden', key !== doc);
+      document.getElementById('tab-' + key).classList.toggle('active', key === doc);
+      document.getElementById('tree-' + key).classList.toggle('active', key === doc);
+    });
+    document.getElementById('sidebar-nets').classList.toggle('hidden', doc !== 'pmic');
+  }
+
+  function setLayoutMode(mode) {
+    layoutMode = mode;
+    const raw = document.getElementById('layer-raw-labels');
+    const tidy = document.getElementById('layer-tidy-labels');
+    const splitOverlay = document.getElementById('split-overlay');
+    const strip = document.getElementById('overlap-strip');
+    const stripText = document.getElementById('overlap-strip-text');
+    const stripBtn = document.getElementById('overlap-strip-btn');
+    const badge = document.getElementById('header-badge');
+    const sbMode = document.getElementById('sb-mode');
+
+    ['raw', 'tidy', 'split'].forEach(m => {
+      document.getElementById('mode-' + m).classList.toggle('active', m === mode);
+    });
+
+    if (mode === 'raw') {
+      raw.style.display = 'inline';
+      tidy.style.display = 'none';
+      raw.removeAttribute('clip-path');
+      tidy.removeAttribute('clip-path');
+      splitOverlay.classList.add('hidden');
+      strip.className = 'overlap-banner';
+      stripText.innerHTML = '⚠ 原图排版（默认）：回退字体映射已消 4 处引脚叠字，仍检测到 <b>10 处源坐标重叠</b> — 点击红色 <b>「叠×2 展开」</b> 角标可逐项读清大面积叠放参数（MVP-1），或切换 <b>MVP-2</b> 受控整理。';
+      stripBtn.textContent = '✦ 整理文字 (MVP-2 · 只读)';
+      stripBtn.onclick = () => setLayoutMode('tidy');
+      badge.className = 'pill-status-warn';
+      badge.textContent = '原图排版（默认）· 10处源重叠';
+      sbMode.textContent = '视图: 原图排版（10 处源重叠 · MVP-1）';
+      document.getElementById('cluster-badges').style.display = document.getElementById('chk-overlaps').checked ? 'inline' : 'none';
+    } else if (mode === 'tidy') {
+      raw.style.display = 'none';
+      tidy.style.display = 'inline';
+      raw.removeAttribute('clip-path');
+      tidy.removeAttribute('clip-path');
+      splitOverlay.classList.add('hidden');
+      closeClusterPopover();
+      document.getElementById('cluster-badges').style.display = 'none';
+      strip.className = 'overlap-banner tidy-ok';
+      stripText.innerHTML = '✓ <b>MVP-2 受控文字整理</b>：100% 保留完整原始参数字符串，已避让源坐标重叠（位移超 18 单位自动加引导虚线，无法安全避让则保留原位），原文件 SHA-256 未变。';
+      stripBtn.textContent = '切回原图核对';
+      stripBtn.onclick = () => setLayoutMode('raw');
+      badge.className = 'pill-status-ok';
+      badge.textContent = '整理文字 (MVP-2) · 受控避让';
+      sbMode.textContent = '视图: 整理文字（MVP-2 · 完整参数）';
+    } else {
+      raw.style.display = 'inline';
+      tidy.style.display = 'inline';
+      raw.setAttribute('clip-path', 'url(#clip-left)');
+      tidy.setAttribute('clip-path', 'url(#clip-right)');
+      splitOverlay.classList.remove('hidden');
+      closeClusterPopover();
+      document.getElementById('cluster-badges').style.display = 'none';
+      updateSplitPosition(0.5);
+      strip.className = 'overlap-banner tidy-ok';
+      stripText.innerHTML = '◫ 左右对比模式：拖动中间蓝色滑块，实时对照 <b>原图源重叠 (MVP-1)</b> 与 <b>受控整理排版 (MVP-2)</b>。';
+      stripBtn.textContent = '切回默认原图';
+      stripBtn.onclick = () => setLayoutMode('raw');
+      badge.className = 'pill-status-ok';
+      badge.textContent = '整理前后左右对比';
+      sbMode.textContent = '视图: 左右对比';
+    }
+  }
+
+  const OVERLAP_CLUSTERS = {
+    'cap-stack': {
+      title: '双参数大面积叠放簇（模拟 Step 0 X=470/500）',
+      items: [
+        { comp: 'C18', text: 'C0603/10uF/16V', role: '参数' },
+        { comp: 'C17', text: 'C0603/100nF/50V', role: '参数' },
+      ],
+    },
+    'fb-stack': {
+      title: '阻值 / 竖排电容叠放簇（模拟 Step 0 竖排压件）',
+      items: [
+        { comp: 'R12', text: 'R0603/100K1%', role: '反馈上分压' },
+        { comp: 'C19', text: '220pF/0603/50V', role: '竖排前馈电容' },
+      ],
+    },
+  };
+
+  function openClusterPopover(e, clusterKey) {
+    e.stopPropagation();
+    const cluster = OVERLAP_CLUSTERS[clusterKey];
+    if (!cluster) return;
+    const pop = document.getElementById('cluster-popover');
+    document.getElementById('cp-title').textContent = cluster.title;
+    document.getElementById('cp-list').innerHTML = cluster.items.map(it =>
+      `<div class="cp-row" onmouseenter="previewComponentHighlight('${it.comp}')" onclick="selectComponent('${it.comp}'); closeClusterPopover();">` +
+      `<div><span class="cp-owner">${it.comp}</span> <span style="color:#94a3b8;font-size:11px">(${it.role})</span></div>` +
+      `<span class="cp-text">${it.text}</span></div>`
+    ).join('');
+    pop.style.left = Math.min(e.clientX + 10, window.innerWidth - 330) + 'px';
+    pop.style.top = Math.min(e.clientY + 10, window.innerHeight - 170) + 'px';
+    pop.classList.add('open');
+  }
+  function closeClusterPopover() {
+    document.getElementById('cluster-popover').classList.remove('open');
+  }
+  function previewComponentHighlight(id) {
+    document.querySelectorAll('.comp-hit').forEach(el => el.classList.remove('selected', 'anomaly'));
+    const hit = document.getElementById('hit-' + id);
+    if (hit) hit.classList.add('selected');
+    if (COMPONENTS[id]) highlightNets(COMPONENTS[id].nets);
+  }
+
+  function toggleOverlapBoxes(show) {
+    document.querySelectorAll('.raw-collisions').forEach(el => {
+      el.style.display = show ? 'inline' : 'none';
+    });
+    showToast(show ? '已标出检测到的重叠冲突区（MVP-1）' : '已隐藏重叠标记框');
+  }
+
+  function selectComponent(id) {
+    const info = COMPONENTS[id];
+    if (!info) return;
+    selectedComp = id;
+    document.querySelectorAll('.comp-hit').forEach(el => {
+      el.classList.remove('selected', 'anomaly');
+    });
+    const hit = document.getElementById('hit-' + id);
+    if (hit) hit.classList.add(id === 'NOTE1' ? 'anomaly' : 'selected');
+
+    highlightNets(info.nets);
+
+    const bar = document.getElementById('inspector-bar');
+    bar.classList.remove('hidden');
+    document.getElementById('insp-id').textContent = info.id;
+    document.getElementById('insp-kv').innerHTML =
+      `<span>参数: <b>${info.val}</b></span>` +
+      `<span>封装: <b>${info.fp}</b></span>` +
+      `<span>说明: <b>${info.desc}</b></span>`;
+    document.getElementById('insp-nets').innerHTML =
+      `<span style="color:var(--text-muted)">相连网络:</span>` +
+      info.nets.map(n => `<span class="net-chip" onclick="selectNet('${n}')">${n}</span>`).join('');
+
+    const chip = document.getElementById('mounted-comp-chip');
+    chip.classList.remove('hidden');
+    document.getElementById('mounted-comp-name').textContent = info.id;
+  }
+
+  function highlightNets(netNames) {
+    const set = new Set(netNames);
+    document.querySelectorAll('.net-highlight-glow').forEach(el => {
+      el.classList.toggle('active', set.has(el.dataset.net));
+    });
+    document.querySelectorAll('.mini-net').forEach(el => {
+      el.classList.toggle('active', set.has(el.dataset.net));
+    });
+  }
+
+  function selectNet(netName) {
+    selectedNet = netName;
+    selectedComp = null;
+    document.querySelectorAll('.comp-hit').forEach(el => el.classList.remove('selected', 'anomaly'));
+    highlightNets([netName]);
+    const connected = Object.values(COMPONENTS).filter(c => c.id !== 'NOTE1' && c.nets.includes(netName));
+    const bar = document.getElementById('inspector-bar');
+    bar.classList.remove('hidden');
+    document.getElementById('insp-id').textContent = 'NET: ' + netName;
+    document.getElementById('insp-kv').innerHTML =
+      `<span>本页连通器件 (${connected.length}): <b>${connected.map(c => c.id).join(', ')}</b></span>`;
+    document.getElementById('insp-nets').innerHTML = connected
+      .map(c => `<span class="net-chip" style="background:rgba(56,189,248,0.14);color:#7dd3fc;border-color:rgba(56,189,248,0.4)" onclick="selectComponent('${c.id}')">${c.id} (${c.val})</span>`)
+      .join('');
+    showToast(`已高亮本页网络 ${netName}（共连接 ${connected.length} 个器件）`);
+  }
+
+  function clearSelection() {
+    selectedComp = null;
+    selectedNet = null;
+    document.querySelectorAll('.comp-hit').forEach(el => el.classList.remove('selected', 'anomaly'));
+    highlightNets([]);
+    document.getElementById('inspector-bar').classList.add('hidden');
+    document.getElementById('mounted-comp-chip').classList.add('hidden');
+  }
+
+  function runSearch(q) {
+    const kw = (q || '').trim().toUpperCase();
+    if (!kw) return;
+    if (COMPONENTS[kw]) {
+      selectComponent(kw);
+      showToast(`已定位并高亮元件 ${kw}`);
+      return;
+    }
+    const netMatch = ['FB_1V8', 'VOUT_1V8', 'SW_LX', 'VIN_5V', 'EN_PMIC'].find(n => n.includes(kw));
+    if (netMatch) {
+      selectNet(netMatch);
+      return;
+    }
+    const valMatch = Object.values(COMPONENTS).find(c => c.val.toUpperCase().includes(kw));
+    if (valMatch) {
+      selectComponent(valMatch.id);
+      showToast(`按参数命中 ${valMatch.id} (${valMatch.val})`);
+      return;
+    }
+    showToast(`本页未找到「${q}」`);
+  }
+
+  function stepZoom(delta) {
+    zoom = Math.max(0.65, Math.min(1.75, +(zoom + delta).toFixed(2)));
+    applyZoom();
+  }
+  function resetZoom() { zoom = 1; applyZoom(); }
+  function applyZoom() {
+    document.getElementById('canvas-frame').style.transform = `scale(${zoom})`;
+    const pct = Math.round(zoom * 100) + '%';
+    document.getElementById('zoom-out').textContent = pct;
+    document.getElementById('sb-zoom').textContent = pct;
+  }
+
+  function jumpFromAgent(type, target) {
+    openDoc('pmic');
+    if (layoutMode === 'raw') setLayoutMode('tidy');
+    if (type === 'comp') {
+      selectComponent(target);
+      showToast(`已从 Agent 回答定位到 ${target}`);
+    } else {
+      selectNet(target);
+    }
+  }
+
+  function sendSelectedToAgent() {
+    const input = document.getElementById('agent-input');
+    if (selectedComp && COMPONENTS[selectedComp]) {
+      const c = COMPONENTS[selectedComp];
+      input.value = `power_pmic.SchDoc 里的 ${c.id}（${c.val} · ${c.fp} · 连接 ${c.nets.join('/')}）：请核对它的参数选型是否合理？`;
+      input.focus();
+      showToast(`${c.id} 已放入输入框，图纸网表已挂载，尚未自动发送`);
+    } else if (selectedNet) {
+      input.value = `power_pmic.SchDoc 里的网络 ${selectedNet}：请检查连接关系与电气风险。`;
+      input.focus();
+      showToast(`网络 ${selectedNet} 已放入输入框，尚未自动发送`);
+    }
+  }
+
+  function sendPageToAgent() {
+    const input = document.getElementById('agent-input');
+    input.value = '请基于 power_pmic.SchDoc 的结构化网表，核对电源反馈分压电压与全部图纸注释的一致性。';
+    input.focus();
+    showToast('已挂载 power_pmic.SchDoc 结构化网表并填入草稿，确认后按回车发送');
+  }
+
+  function copySelectedInfo() {
+    const label = selectedComp ? `${selectedComp} (${COMPONENTS[selectedComp].val})` : (selectedNet || '');
+    showToast(`已复制 ${label} 属性信息`);
+  }
+
+  function fakeSendAgent() {
+    const input = document.getElementById('agent-input');
+    if (!input.value.trim()) {
+      showToast('请输入问题或先右键元件填入草稿');
+      return;
+    }
+    showToast('演示态：已发送给本地 Agent（只读网表工具不会修改原 .SchDoc）');
+    input.value = '';
+  }
+
+  // Context Menu
+  function openCtxMenu(e, compId) {
+    e.preventDefault();
+    ctxCompId = compId;
+    selectComponent(compId);
+    const c = COMPONENTS[compId];
+    const menu = document.getElementById('ctx-menu');
+    document.getElementById('ctx-send-comp').firstElementChild.textContent = `↗ 发送 ${c.id} 到当前会话`;
+    document.getElementById('ctx-hl-net').lastElementChild.textContent = c.nets[0] || '';
+    menu.style.left = Math.min(e.clientX, window.innerWidth - 250) + 'px';
+    menu.style.top = Math.min(e.clientY, window.innerHeight - 160) + 'px';
+    menu.classList.add('open');
+  }
+  function ctxAction(act) {
+    document.getElementById('ctx-menu').classList.remove('open');
+    if (act === 'send-comp') sendSelectedToAgent();
+    else if (act === 'hl-net') selectNet(COMPONENTS[ctxCompId].nets[0]);
+    else if (act === 'copy') copySelectedInfo();
+    else if (act === 'send-page') sendPageToAgent();
+  }
+  document.addEventListener('click', () => {
+    document.getElementById('ctx-menu').classList.remove('open');
+    closeClusterPopover();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      clearSelection();
+      closeExportModal();
+      closeClusterPopover();
+      document.getElementById('ctx-menu').classList.remove('open');
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      document.getElementById('sch-search').focus();
+    }
+  });
+
+  // Export Modal
+  function openExportModal() {
+    document.getElementById('exp-mode-label').textContent =
+      layoutMode === 'raw' ? '原图排版（含原叠字）' : '整理文字（已避让 11 处重叠）';
+    updateExportPath();
+    document.getElementById('export-modal').classList.add('open');
+  }
+  function closeExportModal() {
+    document.getElementById('export-modal').classList.remove('open');
+  }
+  function updateExportPath() {
+    const ext = document.getElementById('exp-format').value;
+    const tag = layoutMode === 'raw' ? 'raw' : 'tidy';
+    document.getElementById('exp-path').textContent = `exports/power_pmic-${tag}-20261207.${ext}`;
+  }
+  function confirmExport() {
+    const path = document.getElementById('exp-path').textContent;
+    closeExportModal();
+    showToast(`✓ 已导出新文件 ${path}（原 .SchDoc SHA-256 未变）`);
+  }
+
+  // Split Comparison Dragging
+  function updateSplitPosition(ratio) {
+    const clamped = Math.max(0.12, Math.min(0.88, ratio));
+    const divider = document.getElementById('split-divider');
+    divider.style.left = (clamped * 100) + '%';
+    const x = Math.round(920 * clamped);
+    document.getElementById('clip-left-rect').setAttribute('width', x);
+    document.getElementById('clip-right-rect').setAttribute('x', x);
+    document.getElementById('clip-right-rect').setAttribute('width', 920 - x);
+  }
+  (function initSplitDrag() {
+    const divider = document.getElementById('split-divider');
+    const frame = document.getElementById('canvas-frame');
+    let dragging = false;
+    divider.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      divider.setPointerCapture(e.pointerId);
+    });
+    divider.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = frame.getBoundingClientRect();
+      updateSplitPosition((e.clientX - rect.left) / rect.width);
+    });
+    divider.addEventListener('pointerup', () => { dragging = false; });
+    divider.addEventListener('pointercancel', () => { dragging = false; });
+  })();
+
+  // MVP-1 Hover crisp full-parameter callout (reads overlapped labels cleanly with zero misattribution)
+  (function initHoverCallout() {
+    const callout = document.getElementById('hover-callout');
+    document.querySelectorAll('.comp-hit').forEach(el => {
+      const id = el.id.replace('hit-', '');
+      const info = COMPONENTS[id];
+      if (!info) return;
+      el.addEventListener('pointerenter', () => {
+        callout.innerHTML =
+          `<div class="hc-head">${info.id} <span style="font-weight:400;color:#94a3b8">(${info.fp}) · 虚构示例</span></div>` +
+          `<div class="hc-val">${info.val}</div>` +
+          `<div class="hc-sub">网络: ${info.nets.join(', ')} · 点击高亮 / 右键发给 Agent</div>`;
+        callout.classList.add('show');
+      });
+      el.addEventListener('pointermove', (e) => {
+        callout.style.left = Math.min(e.clientX + 14, window.innerWidth - 295) + 'px';
+        callout.style.top = Math.min(e.clientY + 14, window.innerHeight - 95) + 'px';
+      });
+      el.addEventListener('pointerleave', () => callout.classList.remove('show'));
+    });
+  })();
+
+  // Initial state: D-1 consensus — Raw original layout with MVP-1 overlap markers & one-click tidy prompt
+  setLayoutMode('raw');
+</script>
+</body>
+</html>

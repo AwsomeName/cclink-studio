@@ -250,9 +250,10 @@ export class AgentToolAuthorizationBroker {
   authorizeClassifiedTool(
     request: ClassifiedToolAuthorizationRequest,
   ): Promise<ToolAuthorizationResult> {
-    // ACP 分类工具默认逐次确认；guarded 模式下 read/write 随模式放行，
-    // destructive 分类与删除/终止类仍逐次确认（ADR 0020）。
-    const guardedMode = this.currentMode() === 'auto-except-destructive'
+    // 分类工具（ACP 工具、Codex 文件修改）在 categorized/strict 下逐次确认；两种自动模式下
+    // read/write 随模式放行，destructive 分类与删除/终止类仍逐次确认（ADR 0020）。
+    const mode = this.currentMode()
+    const autoMode = mode === 'auto' || mode === 'auto-except-destructive'
     const deleteKillReason = deleteKillReasonFor(request.toolName, request.params)
     return this.authorizeInternalTool({
       toolName: request.toolName,
@@ -260,7 +261,7 @@ export class AgentToolAuthorizationBroker {
       annotations: annotationsForRiskLevel(request.riskLevel),
       executionPolicy: {
         riskLevel: request.riskLevel,
-        requireConfirmation: guardedMode
+        requireConfirmation: autoMode
           ? request.riskLevel === 'destructive' || deleteKillReason !== null
           : true,
         allowAlways: false,

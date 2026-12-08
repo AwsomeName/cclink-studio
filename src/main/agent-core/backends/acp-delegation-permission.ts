@@ -15,7 +15,7 @@ export interface AcpPermissionDecision {
 }
 
 /**
- * Decides an ACP `session/request_permission` request for project-scoped agy delegation (ADR 0046).
+ * Decides an ACP `session/request_permission` request for project-scoped agy delegation (ADR 0047).
  */
 export async function decideAcpDelegationPermission(input: {
   kind: string | null | undefined

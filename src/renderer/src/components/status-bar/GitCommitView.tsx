@@ -8,7 +8,8 @@ interface GitCommitViewProps {
   snapshot: GitRepositorySnapshot
   message: string
   selectedPaths: string[]
-  operation: 'commit' | 'push' | null
+  operation: 'commit' | 'push' | 'sync' | null
+  onCommitAndSync?: () => void
   stale: boolean
   onMessageChange: (message: string) => void
   onSetPaths: (paths: string[]) => void
@@ -27,6 +28,7 @@ export function GitCommitView({
   onSetPaths,
   onCommit,
   onCommitAndPush,
+  onCommitAndSync,
   onPush,
 }: GitCommitViewProps): React.ReactElement {
   const selectedPathSet = useMemo(() => new Set(selectedPaths), [selectedPaths])
@@ -72,7 +74,8 @@ export function GitCommitView({
   const handleMessageKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
     if (event.key !== 'Enter' || (!event.metaKey && !event.ctrlKey) || !canCommit) return
     event.preventDefault()
-    onCommit()
+    if (onCommitAndSync && selectedStageableCount !== stageablePaths.length) return
+    ;(onCommitAndSync ?? onCommit)()
   }
 
   return (
@@ -114,38 +117,50 @@ export function GitCommitView({
       </label>
 
       <div className="git-compact-actions">
-        <button
-          type="button"
-          aria-label="提交"
-          disabled={!canCommit}
-          title={getCommitDisabledReason(snapshot, stale, commitFileCount)}
-          onClick={onCommit}
-        >
-          <IconCheck size={17} />
-          <span>{operation === 'commit' ? '正在提交…' : '提交'}</span>
-          <kbd>⌘↵</kbd>
-        </button>
-        <button
-          type="button"
-          aria-label="提交并推送"
-          disabled={!canCommitAndPush}
-          title={getCommitAndPushDisabledReason(snapshot, stale, commitFileCount)}
-          onClick={onCommitAndPush}
-        >
-          <IconCloud size={17} />
-          <span>提交并推送</span>
-        </button>
-        <button
-          type="button"
-          aria-label="推送"
-          disabled={!canPush}
-          title={getPushDisabledReason(snapshot, stale)}
-          onClick={onPush}
-        >
-          <IconCloud size={17} />
-          <span>{operation === 'push' ? '正在推送…' : '推送'}</span>
-          {(snapshot.ahead ?? 0) > 0 && <em>{snapshot.ahead}</em>}
-        </button>
+        {onCommitAndSync ? (
+          <button
+            type="button"
+            disabled={!canCommit || selectedStageableCount !== stageablePaths.length}
+            onClick={onCommitAndSync}
+          >
+            <IconCloud size={17} /> 确认提交并同步
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-label="提交"
+              disabled={!canCommit}
+              title={getCommitDisabledReason(snapshot, stale, commitFileCount)}
+              onClick={onCommit}
+            >
+              <IconCheck size={17} />
+              <span>{operation === 'commit' ? '正在提交…' : '提交'}</span>
+              <kbd>⌘↵</kbd>
+            </button>
+            <button
+              type="button"
+              aria-label="提交并推送"
+              disabled={!canCommitAndPush}
+              title={getCommitAndPushDisabledReason(snapshot, stale, commitFileCount)}
+              onClick={onCommitAndPush}
+            >
+              <IconCloud size={17} />
+              <span>提交并推送</span>
+            </button>
+            <button
+              type="button"
+              aria-label="推送"
+              disabled={!canPush}
+              title={getPushDisabledReason(snapshot, stale)}
+              onClick={onPush}
+            >
+              <IconCloud size={17} />
+              <span>{operation === 'push' ? '正在推送…' : '推送'}</span>
+              {(snapshot.ahead ?? 0) > 0 && <em>{snapshot.ahead}</em>}
+            </button>
+          </>
+        )}
       </div>
 
       {warning && (
