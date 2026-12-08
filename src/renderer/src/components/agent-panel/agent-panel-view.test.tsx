@@ -1,6 +1,9 @@
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as toolbar from '../../features/agent-composer/AgentComposerToolbar'
+import * as floating from '../common/FloatingSurface'
+import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import {
   AgentPanelView,
   NoticePermissionArea,
@@ -228,7 +231,135 @@ describe('AgentPanelView product contract', () => {
     ;(dismissButton!.props as { onClick: () => void }).onClick()
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
+
+  it('projects one current menu into both the compact top slot and toolbar', () => {
+    const compact = localToolbarModel('side', 60)
+    const menu = vi.spyOn(toolbar, 'useComposerMenu')
+    const surface = vi
+      .spyOn(floating, 'FloatingSurface')
+      .mockImplementation(({ open, className }) => (open ? <div className={className} /> : null))
+    try {
+      for (const openMenu of ['context', 'runtime', 'permission', null] as const) {
+        menu.mockReturnValue({ openMenu, setOpenMenu: vi.fn() })
+        const html = renderToStaticMarkup(<AgentPanelView model={compact} />)
+        expect(html.includes('agent-context-usage-menu')).toBe(openMenu === 'context')
+        expect(html.includes('agent-runtime-menu')).toBe(openMenu === 'runtime')
+        expect(html.includes('class="agent-composer-menu"')).toBe(openMenu === 'permission')
+      }
+    } finally {
+      surface.mockRestore()
+      menu.mockRestore()
+    }
+  })
+
+  it('embeds resources, skills, @ trigger, and context usage capsule inside .agent-input-card top slot only in side+local compact mode', () => {
+    const compactLocal = localToolbarModel('side', 94)
+    const centerLocal = localToolbarModel('center', 94)
+
+    const compactHtml = renderToStaticMarkup(<AgentPanelView model={compactLocal} />)
+    expect(compactHtml).toContain('agent-input-card tone-critical')
+    expect(compactHtml).toContain('agent-input-top-slot tone-critical')
+    expect(compactHtml).not.toContain('agent-resource-bar-label')
+    expect(compactHtml).not.toContain('agent-skill-strip-label')
+    expect(compactHtml).toContain('aria-label="添加资源"')
+    expect(compactHtml).toContain('>LCD.PcbDoc<')
+    expect(compactHtml).not.toContain('@ LCD.PcbDoc')
+    expect(compactHtml).toContain('>方案拷问<')
+    expect(compactHtml).toContain('agent-chat-usage-button critical')
+    expect(compactHtml).toContain('>建议压缩<')
+    expect(compactHtml.match(/data-agent-action="contextUsage"/gu)).toHaveLength(1)
+    expect(compactHtml).toContain('agent-panel-header-main has-note')
+    expect(compactHtml).toContain('agent-chat-edit-icon')
+    expect(compactHtml).toContain('class="agent-chat-note"')
+
+    const centerHtml = renderToStaticMarkup(<AgentPanelView model={centerLocal} />)
+    expect(centerHtml).not.toContain('agent-input-top-slot')
+    expect(centerHtml).toContain('agent-resource-bar-label')
+    expect(centerHtml).toContain('agent-skill-strip-label')
+    expect(centerHtml).toContain('@ LCD.PcbDoc')
+    expect(centerHtml).toContain('agent-context-usage-btn critical')
+  })
 })
+
+function localToolbarModel(variant: 'side' | 'center', usagePercent: number): AgentPanelViewModel {
+  const base = model('local', 'idle')
+  base.variant = variant
+  base.header.editTitle = {
+    id: 'conv-1',
+    annotation: '主控板 v2.1 核对',
+    save: vi.fn(),
+  }
+  base.composer.enhancements = {
+    mountedResources: {
+      items: [
+        {
+          id: 'res-1',
+          kind: 'file',
+          label: 'LCD.PcbDoc',
+          detail: '/board/LCD.PcbDoc',
+          ref: { type: 'file', path: '/board/LCD.PcbDoc' },
+        },
+      ],
+      onRemove: vi.fn(),
+      onOpen: vi.fn(),
+    },
+    mountedSkills: {
+      items: [{ skillId: 'grill-me', version: 1 }],
+      availableSkills: [
+        {
+          skillId: 'grill-me',
+          name: 'grill-me',
+          version: 1,
+          label: '方案拷问',
+          description: '拷问假设',
+          source: 'builtin',
+          available: true,
+          contentHash: 'hash-1',
+        },
+      ],
+      onRemove: vi.fn(),
+    },
+  }
+  base.composer.actionBar = {
+    kind: 'local',
+    toolbar: {
+      compact: variant === 'side',
+      permissionMode: 'categorized',
+      settings: DEFAULT_SETTINGS,
+      runtimeBinding: { kind: 'codex' },
+      canChangeRuntime: true,
+      onRuntimeChange: vi.fn(),
+      loading: false,
+      contextUsage: {
+        model: 'gpt-5.3-codex',
+        totalTokens: 243_000,
+        maxTokens: 258_000,
+        rawMaxTokens: 258_000,
+        percentage: usagePercent,
+        categories: [],
+        isAutoCompactEnabled: true,
+        autoCompactThreshold: 220_000,
+        capturedAt: 1,
+      },
+      contextCompaction: {
+        status: 'idle',
+        trigger: null,
+        preTokens: null,
+        postTokens: null,
+        error: null,
+        updatedAt: null,
+      },
+      canCompact: true,
+      onPermissionModeChange: vi.fn(),
+      onCompactContext: vi.fn(),
+      onOpenResourceMenu: vi.fn(),
+      onOpenSkillMenu: vi.fn(),
+      onAddImages: vi.fn(),
+      onOpenSettings: vi.fn(),
+    },
+  }
+  return base
+}
 
 function findElement(
   node: React.ReactNode,

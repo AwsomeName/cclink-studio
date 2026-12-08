@@ -14,7 +14,8 @@ vi.mock('../../features/cclink-remote/remote-agent-controller', () => ({
   RemoteAgentController: () => <div data-remote-conversation="" />,
 }))
 
-const { AgentPanel } = await import('./AgentPanel')
+const { AgentPanel, candidatePickerFromInput, RESOURCE_BUTTON_PICKER, resourceCompletionDraft } =
+  await import('./AgentPanel')
 
 // A surface that claims one conversation and draws its own view, so the local controller is never
 // rendered here.
@@ -101,5 +102,18 @@ describe('AgentPanel in a remote project', () => {
     const html = show('owner-desk-bot-1')
     expect(html).toContain('data-bot-chat')
     expect(html).not.toContain('data-remote-conversation')
+  })
+})
+
+describe('local resource picker', () => {
+  it('switches from a slash candidate to button mounting without consuming the draft', () => {
+    const draft = '保留这段 /model'
+    let picker = candidatePickerFromInput(draft)
+    expect(picker?.kind).toBe('skill')
+    picker = RESOURCE_BUTTON_PICKER
+    expect(picker.kind).toBe('resource')
+    expect(resourceCompletionDraft(draft, picker)).toBe(draft)
+    expect(resourceCompletionDraft('draft  ', picker)).toBe('draft  ')
+    expect(resourceCompletionDraft('正文 @abc', candidatePickerFromInput('正文 @abc'))).toBe('正文')
   })
 })

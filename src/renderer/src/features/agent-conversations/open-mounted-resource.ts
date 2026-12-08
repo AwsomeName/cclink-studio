@@ -22,6 +22,7 @@ export function openMountedResource(resource: AgentMountedResource): void {
     case 'project':
       useUIStore.getState().showPanel('files')
       return
+    case 'android':
     case 'tab':
       if (resource.ref.tabId) activateExistingTab(resource.ref.tabId)
       return

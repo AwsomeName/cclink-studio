@@ -222,38 +222,76 @@ try {
   await assertCurrentDraft()
   const updates = panel.locator('.agent-other-updates')
   const statusButton = (label) => updates.getByRole('button', { name: label + ' 1', exact: true })
-  // In the approved chat layout usage sits above the field, and a draft has no welcome card.
+  // No standalone .agent-workspace-header strip: updates sit inside .agent-panel-header, and usage sits inside .agent-input-card top slot.
+  assert.equal(await panel.locator('.agent-workspace-header').count(), 0)
   const bounds = async (selector) => {
     const box = await panel.locator(selector).boundingBox()
     assert.ok(box, selector + ' must be visible')
     return box
   }
   const field = await bounds('.agent-input-card:visible')
+  const topSlot = await bounds('.agent-input-top-slot:visible')
+  const emptyTrigger = await bounds('.agent-resource-empty-trigger:visible')
   const usage = await bounds('.agent-chat-usage-button:visible')
   assert.deepEqual(await button('会话列表').boundingBox(), quietSwitch)
   await page.screenshot({ path: join(evidence, 'topbar-chat.png') })
   assert.equal(await panel.locator('.agent-update-count:visible').count(), 3)
-  // The title and its pencil share one 43px line (00958a70); the annotation sits under it.
+  // The title and its pencil share one compact line; the annotation sits under it; updates + divider + chevron sit on the right.
   const identity = await bounds('.agent-panel-header:visible')
   const titleLine = await bounds('.conversation-edit-title:visible')
   const note = await bounds('.agent-chat-note:visible')
-  assert.ok(Math.abs(titleLine.height - 43) <= 1, 'title and pencil stay on one line')
+  const updatesBox = await bounds('.agent-other-updates:visible')
+  const vdivBox = await bounds('.agent-header-vdiv:visible')
+  const infoToggleBox = await bounds('.agent-chat-info-toggle:visible')
+  assert.ok(titleLine.height <= 30, 'title and pencil stay on one compact line')
   assert.ok(note.y >= titleLine.y + titleLine.height - 1, 'annotation sits under the title')
   assert.ok(note.y + note.height <= identity.y + identity.height, 'annotation stays in the header')
-  assert.ok(Math.abs(identity.height - 69) <= 1, 'annotated title matches the one-line header')
+  assert.ok(
+    updatesBox.y >= identity.y && updatesBox.y + updatesBox.height <= identity.y + identity.height,
+    'other-session updates sit inside the panel header',
+  )
+  assert.ok(
+    titleLine.x + titleLine.width <= updatesBox.x + 1 &&
+      updatesBox.x + updatesBox.width <= vdivBox.x + 1 &&
+      vdivBox.x + vdivBox.width <= infoToggleBox.x + 1,
+    'updates sit between title and chevron separated by a vertical divider',
+  )
   const attach = await bounds('[data-agent-action="addContext"]:visible')
   const runtime = await bounds('[data-agent-action="runtime"]:visible')
   const permissions = await bounds('[data-agent-action="permissionMode"]:visible')
   assert.ok(attach.x + attach.width <= runtime.x && runtime.x + runtime.width <= permissions.x)
   assert.ok(runtime.x - attach.x < 40, 'runtime stays next to attachments')
-  assert.ok(usage.y + usage.height <= field.y + 1, 'context usage is above the input card')
-  // The input's resting height is 120px (805b43ad); a one-line draft must not grow it.
+  // Top slot and context usage capsule live inside the top of .agent-input-card above textarea.
   const textarea = await bounds('textarea.agent-input:visible')
+  assert.ok(
+    topSlot.y >= field.y && topSlot.y + topSlot.height <= textarea.y + 1,
+    'top slot is inside the top of .agent-input-card above textarea',
+  )
+  assert.ok(
+    usage.y >= topSlot.y &&
+      usage.y + usage.height <= topSlot.y + topSlot.height + 1 &&
+      emptyTrigger.x + emptyTrigger.width <= usage.x + 1,
+    'context usage capsule sits on the right of the input card top slot',
+  )
+  // The input's resting height is 120px (805b43ad); a one-line draft must not grow it.
   assert.ok(Math.abs(textarea.height - 120) <= 1, 'a one-line draft keeps the resting input height')
   assert.equal(
-    await panel.locator('.agent-panel-empty:visible, .agent-resource-empty:visible').count(),
+    await panel
+      .locator(
+        '.agent-panel-empty:visible, .agent-resource-empty:visible, .agent-resource-bar-label:visible, .agent-skill-strip-label:visible',
+      )
+      .count(),
     0,
   )
+  // Clicking @ trigger opens the resource candidate menu; clicking usage capsule opens context usage dialog.
+  await panel.locator('.agent-resource-empty-trigger:visible').click()
+  await page.locator('.agent-resource-menu').waitFor({ state: 'visible' })
+  await page.keyboard.press('Escape')
+  await page.locator('.agent-resource-menu').waitFor({ state: 'hidden' })
+  await panel.locator('.agent-chat-usage-button:visible').click()
+  await page.locator('.agent-context-usage-menu').waitFor({ state: 'visible' })
+  await page.keyboard.press('Escape')
+  await page.locator('.agent-context-usage-menu').waitFor({ state: 'hidden' })
   await panel.getByRole('button', { name: '会话信息' }).click()
   await panel.getByRole('button', { name: '复制完整诊断日志' }).waitFor()
   await panel.getByRole('button', { name: '会话信息' }).click()
@@ -505,6 +543,139 @@ try {
   assert.match(await panel.locator('.conversation-edit-title:visible').innerText(), /校对更新日志/)
   assert.equal(await composer.inputValue(), '继续聊天')
   console.log('PASS: lost compaction displayed a failure after reload and re-enabled sending')
+
+  const names = [
+    'very-long-mounted-resource-with-a-readable-prefix.md',
+    'a.md',
+    'board-layout.md',
+    'assembly-notes.md',
+    'revision.md',
+    'test-plan.md',
+  ]
+  const fileTabs = names.map((title, index) => ({
+    id: 'smoke-file-' + index,
+    type: 'editor',
+    title,
+    icon: '📄',
+    filePath: join(root, 'workspace', title),
+  }))
+  for (const tab of fileTabs) await writeFile(tab.filePath, tab.title)
+  await page.evaluate(
+    async ({ workspaceKey, fileTabs }) => {
+      const api = window.cclinkStudio
+      const owner = 'local:' + (await api.identity.getLocalIdentity()).localId
+      // Restore real editor tabs as candidates. The test mounts them through the @ menu.
+      const tabScope = { workspaceKey, ownerKey: owner }
+      const tabs = await api.workbenchTabs.getProjection(tabScope)
+      const savedTabs = await api.workbenchTabs.applyDelta({
+        ...tabScope,
+        expectedRevision: tabs.revision,
+        upserts: fileTabs,
+        removedTabIds: [],
+        orderedTabIds: [...tabs.tabs, ...fileTabs].map((tab) => tab.id),
+        activeTabId: tabs.activeTabId ?? fileTabs[0].id,
+      })
+      if (!savedTabs.success) throw new Error(savedTabs.error.message)
+    },
+    { workspaceKey, fileTabs },
+  )
+  await page.reload()
+  await panel.locator('.agent-input-top-slot').waitFor()
+  await firstRun.waitFor({ timeout: 3000 }).catch(() => {})
+  await dismissFirstRun()
+  const slot = panel.locator('.agent-input-top-slot')
+  const overflow = slot.locator('button.agent-resource-overflow-btn')
+  const resourceMenu = page.locator('.agent-resource-menu:not(.agent-slash-menu)')
+  async function mountFile(name) {
+    await slot.locator('.agent-resource-empty-trigger, .agent-resource-at-btn').click()
+    await page.locator('.agent-slash-menu').waitFor({ state: 'hidden' })
+    const option = resourceMenu
+      .getByRole('option')
+      .filter({ has: page.getByText(name, { exact: true }) })
+    await option.click()
+    await resourceMenu.waitFor({ state: 'hidden' })
+    assert.equal(await composer.inputValue(), '/model')
+  }
+  await composer.fill('/model')
+  await page.locator('.agent-slash-menu').waitFor()
+  for (const name of names.slice(0, -1)) await mountFile(name)
+  const separator = page.getByRole('separator', { name: 'Agent 面板宽度' })
+  const cluster = slot.locator('.agent-resource-cluster')
+  for (const target of [420, 320, 220]) {
+    const handle = await separator.boundingBox()
+    const currentWidth = (await page.locator('.agent-side-shell').boundingBox()).width
+    const x = handle.x + handle.width / 2
+    const y = handle.y + handle.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + currentWidth - target, y, { steps: 5 })
+    await page.mouse.up()
+    await page.waitForFunction(
+      (expected) =>
+        Math.abs(
+          document.querySelector('.agent-side-shell').getBoundingClientRect().width - expected,
+        ) <= 1,
+      target,
+    )
+    await overflow.waitFor()
+    // The shell width changes before ResizeObserver commits the new chip count.
+    // Wait for both ends of the live button to receive pointer events.
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.agent-input-top-slot button.agent-resource-overflow-btn')
+      if (!el) return false
+      const box = el.getBoundingClientRect()
+      return [box.left + 1, box.right - 1].every((x) =>
+        el.contains(document.elementFromPoint(x, box.top + box.height / 2)),
+      )
+    })
+    const folded = await cluster.locator('[data-folded]').count()
+    assert.ok(folded > 0)
+    if (target === 220)
+      assert.equal(folded, names.length, 'narrow cluster keeps @ and +N when no chip fits')
+    assert.equal(await overflow.innerText(), '+' + folded)
+    await slot.screenshot({ path: join(evidence, 'resource-slot-' + target + '.png') })
+    await overflow.click()
+    if (target === 420) {
+      await mountFile(names.at(-1))
+      assert.equal(await overflow.getAttribute('aria-expanded'), 'true')
+      await panel.locator('.conversation-edit-title').click()
+      await panel.getByLabel('会话标题').press('Escape')
+      await panel.getByLabel('会话标题').waitFor({ state: 'hidden' })
+      assert.equal(await overflow.getAttribute('aria-expanded'), 'true')
+    }
+    for (const name of names.slice(0, 2)) {
+      const label = cluster.locator('.agent-resource-chip-name').filter({ hasText: name })
+      await label.scrollIntoViewIfNeeded()
+      const visibleText = await label.evaluate((el) => {
+        const text = document.createRange()
+        text.selectNodeContents(el)
+        const box = el.getBoundingClientRect()
+        const ink = text.getBoundingClientRect()
+        const x = Math.max(box.left, ink.left) + 2
+        return (
+          box.width > 8 &&
+          x < Math.min(box.right, ink.right) &&
+          el.contains(document.elementFromPoint(x, box.top + box.height / 2))
+        )
+      })
+      assert.ok(visibleText, name + ' must have readable text at ' + target)
+    }
+    await overflow.press('Escape')
+    assert.equal(await overflow.getAttribute('aria-expanded'), 'false')
+    assert.ok(await overflow.evaluate((el) => el === document.activeElement))
+  }
+  const capsule = slot.getByRole('button', { name: /上下文占用/ })
+  await capsule.click()
+  await page.locator('.agent-context-usage-menu input').press('Escape')
+  assert.ok(await capsule.evaluate((el) => el === document.activeElement))
+  await capsule.press('Enter')
+  await panel.locator('[data-agent-action="runtime"]').press('Enter')
+  await page.locator('.agent-runtime-menu').waitFor()
+  await page.locator('.agent-context-usage-menu').waitFor({ state: 'hidden' })
+  await page.keyboard.press('Escape')
+  console.log(
+    'PASS: 6 files mounted from @ with draft preserved; file names visible and +N hit-tested at 420/320/220px; editor Escape, capsule focus and keyboard menu switching',
+  )
 } finally {
   await app?.close()
   await rm(root, { recursive: true, force: true })

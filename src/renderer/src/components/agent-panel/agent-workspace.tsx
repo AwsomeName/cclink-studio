@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import {
+  SESSION_ACTIVITY_LABELS,
   conversationsByActivity,
   LocalSessionsList,
   projectConversationGroups,
-  SESSION_ACTIVITY_LABELS,
   type WorkspaceConversationGroups,
 } from '../../features/agent-conversations/local-session-sidebar'
 import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
@@ -13,9 +13,8 @@ import { CodexHostSessionsList } from '../../features/codexhost-workspace/CodexH
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { AgentPanel } from './AgentPanel'
 import { agentPanelChannels, useActiveChannelId } from './agent-panel-channels'
+import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
 import './agent-workspace.css'
-
-const shortLabels = { 待确认: '确认', 运行中: '运行', 新完成: '完成' }
 
 const listScrollPositions = new Map<string, number>()
 
@@ -42,7 +41,6 @@ export function AgentWorkspace({
   const pending = useAgentStore((state) => state.pendingConfirmations)
   const groups = projectConversationGroups(order, conversations, workspace)
   const byStatus = conversationsByActivity(groups.current, activeId, pending)
-  const statuses = SESSION_ACTIVITY_LABELS.filter((label) => byStatus[label].length)
   const active = conversations[activeId]
   useEffect(() => {
     if (
@@ -61,12 +59,12 @@ export function AgentWorkspace({
   }, [workspaceKey, listVisible, filter])
   const channelId = useActiveChannelId()
   const channel = agentPanelChannels().find((item) => item.id === channelId)
-  const showUpdates =
-    variant === 'side' &&
-    !listVisible &&
-    !channel &&
-    workspace.kind !== 'remote' &&
-    statuses.length > 0
+  const otherSessionCounts =
+    variant === 'side' && !listVisible && !channel && workspace.kind !== 'remote'
+      ? SESSION_ACTIVITY_LABELS.map((label) => ({ label, count: byStatus[label].length })).filter(
+          ({ count }) => count > 0,
+        )
+      : []
   const showFilter = (next: SessionActivityFilter | null, archivedOnly = false) => {
     useUIStore.getState().setAgentArchivedOnly(archivedOnly)
     useUIStore.getState().setSessionActivityFilter(next)
@@ -78,41 +76,11 @@ export function AgentWorkspace({
       data-agent-navigation={listVisible ? 'list' : 'chat'}
       data-agent-channel={channelId ?? 'session'}
     >
-      {showUpdates && (
-        <div className="agent-workspace-header">
-          <div className="agent-workspace-actions">
-            <div
-              className="agent-other-updates"
-              role="group"
-              aria-label="其他会话动态"
-              data-large-count={statuses.some((label) => byStatus[label].length > 9) || undefined}
-            >
-              {statuses.map((label) => {
-                const count = byStatus[label].length
-                return (
-                  <button
-                    type="button"
-                    className="agent-update-count"
-                    key={label}
-                    data-status={label}
-                    aria-label={label + ' ' + count}
-                    title={label + ' · ' + count + ' 个其他会话，在会话列表里查看'}
-                    onClick={() => useUIStore.getState().showAgentSessions(label)}
-                  >
-                    <i aria-hidden="true" />
-                    <span>{count > 99 ? '99+' : count}</span>
-                    <span className="agent-update-label">{label}</span>
-                    <span className="agent-update-short">{shortLabels[label]}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-      )}
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>
-          <AgentPanel variant={variant} />
+          <OtherSessionCounts.Provider value={otherSessionCounts}>
+            <AgentPanel variant={variant} />
+          </OtherSessionCounts.Provider>
         </div>
         {listVisible && channel && (
           <nav

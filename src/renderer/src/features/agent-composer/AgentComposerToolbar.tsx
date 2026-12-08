@@ -39,8 +39,265 @@ import {
 import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
 import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
 
+export type CompactContextUsageTone =
+  | 'normal'
+  | 'warning'
+  | 'critical'
+  | 'compacting'
+  | 'unreported'
+
+export function resolveCompactContextUsageTone(
+  contextUsage: AgentContextUsageSnapshot | null,
+  contextCompaction: AgentContextCompactionState,
+): CompactContextUsageTone {
+  if (contextCompaction.status === 'compacting') return 'compacting'
+  if (!contextUsage) return 'unreported'
+  const percent = Math.round(contextUsage.percentage)
+  if (percent >= 90) return 'critical'
+  if (percent >= 70) return 'warning'
+  return 'normal'
+}
+
+export interface AgentContextUsageControlProps {
+  compact?: boolean
+  contextUsage: AgentContextUsageSnapshot | null
+  contextCompaction: AgentContextCompactionState
+  canCompact: boolean
+  runtimeBinding: AgentRuntimeBinding
+  onCompactContext: (instructions: string) => void
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+export function AgentContextUsageControl({
+  compact = false,
+  contextUsage,
+  contextCompaction,
+  canCompact,
+  runtimeBinding,
+  onCompactContext,
+  open,
+  onOpenChange: setOpen,
+}: AgentContextUsageControlProps): ReactElement {
+  const [compactInstructions, setCompactInstructions] = useState('')
+  const contextRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+
+  const contextPercent = Math.round(contextUsage?.percentage ?? 0)
+  const clampedPercent = Math.min(100, Math.max(0, contextPercent))
+  const compactTone = resolveCompactContextUsageTone(contextUsage, contextCompaction)
+  const nonCompactTone = compactTone === 'unreported' ? 'normal' : compactTone
+  const contextCategories = [...(contextUsage?.categories ?? [])]
+    .filter((category) => category.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens)
+    .slice(0, 5)
+
+  const compactTitle =
+    compactTone === 'compacting'
+      ? '正在压缩上下文'
+      : contextUsage
+        ? compactTone === 'critical'
+          ? `上下文即将耗尽 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens，点击可立即压缩`
+          : `上下文 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)} tokens`
+        : '上下文占用将在 Agent 运行后显示'
+
+  return (
+    <div className={compact ? 'agent-chat-usage' : 'agent-composer-menu-wrap'} ref={contextRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={
+          compact
+            ? `agent-chat-usage-button ${compactTone}`
+            : `agent-context-usage-btn ${nonCompactTone}`
+        }
+        data-agent-action="contextUsage"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        style={
+          {
+            '--agent-context-angle': `${clampedPercent * 3.6}deg`,
+          } as CSSProperties
+        }
+        title={
+          compact
+            ? compactTitle
+            : contextUsage
+              ? `上下文 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)}`
+              : '上下文占用将在 Agent 运行后显示'
+        }
+        aria-label={contextUsage ? `上下文占用 ${contextPercent}%` : '上下文占用未知'}
+        onClick={() => setOpen(!open)}
+      >
+        {compact ? (
+          compactTone === 'compacting' ? (
+            <>
+              <span className="agent-ctx-pulse-dot" aria-hidden="true" />
+              <span className="agent-ctx-bar" aria-hidden="true">
+                <span className="agent-ctx-bar-fill" />
+              </span>
+              <span className="agent-ctx-label-full">正在压缩上下文</span>
+              <span className="agent-ctx-label-short">压缩中</span>
+            </>
+          ) : compactTone === 'unreported' || !contextUsage ? (
+            <>
+              <span className="agent-ctx-bar" aria-hidden="true" />
+              <span className="agent-ctx-label-full">上下文待上报</span>
+              <span className="agent-ctx-label-short">待上报</span>
+            </>
+          ) : compactTone === 'critical' ? (
+            <>
+              <svg
+                className="agent-ctx-warn-icon"
+                width="11"
+                height="11"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                aria-hidden="true"
+              >
+                <path d="M8 2.2L14 13H2L8 2.2z" strokeLinejoin="round" />
+                <path d="M8 6.5v3M8 11.2v.4" strokeLinecap="round" />
+              </svg>
+              <span className="agent-ctx-bar" aria-hidden="true">
+                <span className="agent-ctx-bar-fill" style={{ width: `${clampedPercent}%` }} />
+              </span>
+              <span className="agent-ctx-pct">{contextPercent}%</span>
+              <span className="agent-ctx-hint">建议压缩</span>
+              <IconChevronDown size={10} className="agent-ctx-caret" />
+            </>
+          ) : (
+            <>
+              <span className="agent-ctx-bar" aria-hidden="true">
+                <span className="agent-ctx-bar-fill" style={{ width: `${clampedPercent}%` }} />
+              </span>
+              <span className="agent-ctx-pct">{contextPercent}%</span>
+              <span className="agent-ctx-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="agent-ctx-tokens">
+                {formatTokens(contextUsage.totalTokens)}/{formatTokens(contextUsage.maxTokens)}
+              </span>
+              <IconChevronDown size={10} className="agent-ctx-caret" />
+            </>
+          )
+        ) : (
+          <span>
+            {contextCompaction.status === 'compacting'
+              ? '…'
+              : contextUsage
+                ? contextPercent
+                : '–'}
+          </span>
+        )}
+      </button>
+      <FloatingSurface
+        anchorRef={contextRef}
+        open={open}
+        placement="top-end"
+        className="agent-composer-menu agent-context-usage-menu align-right"
+        role="dialog"
+        onRequestClose={() => {
+          setOpen(false)
+          // Returning focus synchronously also lets an outside pointer press take
+          // its normal focus afterwards, without a delayed focus steal.
+          triggerRef.current?.focus({ preventScroll: true })
+        }}
+      >
+        <div className="agent-context-usage-heading">
+          <span>
+            <strong>上下文窗口</strong>
+            <em>{contextUsage?.model || '等待 SDK 数据'}</em>
+          </span>
+          <b>{contextUsage ? `${contextPercent}%` : '未知'}</b>
+        </div>
+
+        {contextUsage ? (
+          <>
+            <div className="agent-context-usage-meter" aria-hidden="true">
+              <span style={{ width: `${contextPercent}%` }} />
+            </div>
+            <div className="agent-context-usage-total">
+              <span>{formatTokens(contextUsage.totalTokens)} 已使用</span>
+              <span>{formatTokens(contextUsage.maxTokens)} 可用</span>
+            </div>
+            {contextCategories.length > 0 && (
+              <div className="agent-context-category-list">
+                {contextCategories.map((category) => (
+                  <div key={category.name}>
+                    <span>{formatCategoryName(category.name)}</span>
+                    <strong>{formatTokens(category.tokens)}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="agent-context-auto-compact">
+              自动压缩
+              <strong>
+                {contextUsage.isAutoCompactEnabled
+                  ? contextUsage.autoCompactThreshold
+                    ? `约 ${formatTokens(contextUsage.autoCompactThreshold)}`
+                    : '已启用'
+                  : '未启用'}
+              </strong>
+            </div>
+          </>
+        ) : (
+          <div className="agent-context-empty">暂无 SDK 用量数据</div>
+        )}
+
+        {contextCompaction.status !== 'idle' && (
+          <div className={`agent-context-compact-result ${contextCompaction.status}`}>
+            <span>{compactionStatusLabel(contextCompaction)}</span>
+            {contextCompaction.preTokens !== null && (
+              <strong>
+                {formatTokens(contextCompaction.preTokens)}
+                {contextCompaction.postTokens !== null
+                  ? ` → ${formatTokens(contextCompaction.postTokens)}`
+                  : ''}
+              </strong>
+            )}
+          </div>
+        )}
+
+        <div className="agent-context-compact-controls">
+          <input
+            value={compactInstructions}
+            onChange={(event) => setCompactInstructions(event.target.value)}
+            placeholder="可选：指定要保留的重点"
+            maxLength={1000}
+            disabled={contextCompaction.status === 'compacting'}
+          />
+          <button
+            type="button"
+            className="agent-context-compact-btn"
+            disabled={!canCompact || contextCompaction.status === 'compacting'}
+            onClick={() => onCompactContext(compactInstructions)}
+          >
+            <IconRefresh size={13} />
+            <span>
+              <strong>
+                {contextCompaction.status === 'compacting' ? '正在压缩' : '压缩上下文'}
+              </strong>
+              <em>
+                {canCompact
+                  ? '保留当前会话并生成摘要'
+                  : supportsManualCompaction(runtimeBinding)
+                    ? '会话启动后可用'
+                    : '当前 Agent 暂不支持手动压缩'}
+              </em>
+            </span>
+          </button>
+        </div>
+      </FloatingSurface>
+    </div>
+  )
+}
+
 export interface AgentComposerToolbarProps {
   compact?: boolean
+  renderContextUsage?: boolean
   roleRef?: AgentRoleRef
   roles?: AgentRoleSummary[]
   onRoleChange?: (role: AgentRoleSummary) => void
@@ -67,8 +324,22 @@ export interface AgentComposerToolbarProps {
 
 type ComposerMenuName = 'add' | 'role' | 'permission' | 'context' | 'runtime'
 
-export function AgentComposerToolbar({
+export function useComposerMenu(request: AgentComposerToolbarProps['menuRequest']) {
+  const [openMenu, setOpenMenu] = useState<ComposerMenuName | null>(null)
+  useEffect(() => {
+    if (request) setOpenMenu(request.menu)
+  }, [request])
+  return { openMenu, setOpenMenu }
+}
+
+export function AgentComposerToolbar(props: AgentComposerToolbarProps): ReactElement {
+  const menu = useComposerMenu(props.menuRequest)
+  return <AgentComposerToolbarView {...props} menu={menu} />
+}
+
+export function AgentComposerToolbarView({
   compact = false,
+  renderContextUsage = true,
   roleRef,
   roles = [],
   onRoleChange,
@@ -87,11 +358,9 @@ export function AgentComposerToolbar({
   onOpenSkillMenu,
   onAddImages,
   onOpenSettings,
-  menuRequest,
+  menu: { openMenu, setOpenMenu },
   sendButton,
-}: AgentComposerToolbarProps): ReactElement {
-  const [openMenu, setOpenMenu] = useState<ComposerMenuName | null>(null)
-  const [compactInstructions, setCompactInstructions] = useState('')
+}: AgentComposerToolbarProps & { menu: ReturnType<typeof useComposerMenu> }): ReactElement {
   const [claudeStatus, setClaudeStatus] = useState<ClaudeCodeStatus | null>(null)
   const [detectingClaude, setDetectingClaude] = useState(false)
   const [claudeError, setClaudeError] = useState<string | null>(null)
@@ -104,7 +373,6 @@ export function AgentComposerToolbar({
   const addRef = useRef<HTMLDivElement>(null)
   const roleRefElement = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<HTMLDivElement>(null)
-  const contextRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const runtimeOpen = openMenu === 'runtime'
   const selectedRole =
@@ -129,18 +397,6 @@ export function AgentComposerToolbar({
   const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
   const claudeStatusDetail = getClaudeCodeStatusDetail(claudeStatus)
   const contextPercent = Math.round(contextUsage?.percentage ?? 0)
-  const contextTone =
-    contextCompaction.status === 'compacting'
-      ? 'compacting'
-      : contextPercent >= 90
-        ? 'critical'
-        : contextPercent >= 70
-          ? 'warning'
-          : 'normal'
-  const contextCategories = [...(contextUsage?.categories ?? [])]
-    .filter((category) => category.tokens > 0)
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 5)
 
   const detectClaudeCode = async (): Promise<void> => {
     setDetectingClaude(true)
@@ -164,10 +420,6 @@ export function AgentComposerToolbar({
       return
     void detectClaudeCode()
   }, [runtimeOpen, runtimeBinding.kind, claudeStatus, detectingClaude])
-
-  useEffect(() => {
-    if (menuRequest) setOpenMenu(menuRequest.menu)
-  }, [menuRequest])
 
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
@@ -324,147 +576,18 @@ export function AgentComposerToolbar({
       </div>
 
       <div className="agent-composer-tools">
-        <div className={compact ? 'agent-chat-usage' : 'agent-composer-menu-wrap'} ref={contextRef}>
-          <button
-            type="button"
-            className={
-              compact ? 'agent-chat-usage-button' : `agent-context-usage-btn ${contextTone}`
-            }
-            data-agent-action="contextUsage"
-            style={
-              {
-                '--agent-context-angle': `${Math.min(100, Math.max(0, contextPercent)) * 3.6}deg`,
-              } as CSSProperties
-            }
-            title={
-              contextUsage
-                ? `上下文 ${contextPercent}% · ${formatTokens(contextUsage.totalTokens)} / ${formatTokens(contextUsage.maxTokens)}`
-                : '上下文占用将在 Agent 运行后显示'
-            }
-            aria-label={contextUsage ? `上下文占用 ${contextPercent}%` : '上下文占用未知'}
-            onClick={() => toggleMenu('context')}
-          >
-            {compact ? (
-              <>
-                <span>
-                  {contextUsage && <meter min={0} max={100} value={contextPercent} />}{' '}
-                  {contextCompaction.status === 'compacting'
-                    ? '正在压缩上下文'
-                    : contextUsage
-                      ? '上下文已用 ' + contextPercent + '%'
-                      : '上下文用量待上报'}
-                </span>
-                {contextUsage && (
-                  <small>
-                    {formatTokens(contextUsage.totalTokens)} /{' '}
-                    {formatTokens(contextUsage.maxTokens)} tokens
-                  </small>
-                )}
-              </>
-            ) : (
-              <span>
-                {contextCompaction.status === 'compacting'
-                  ? '…'
-                  : contextUsage
-                    ? contextPercent
-                    : '–'}
-              </span>
-            )}
-          </button>
-          <FloatingSurface
-            anchorRef={contextRef}
+        {renderContextUsage ? (
+          <AgentContextUsageControl
+            compact={compact}
+            contextUsage={contextUsage}
+            contextCompaction={contextCompaction}
+            canCompact={canCompact}
+            runtimeBinding={runtimeBinding}
+            onCompactContext={onCompactContext}
             open={openMenu === 'context'}
-            placement="top-end"
-            className="agent-composer-menu agent-context-usage-menu align-right"
-            onRequestClose={() => setOpenMenu(null)}
-          >
-            <div className="agent-context-usage-heading">
-              <span>
-                <strong>上下文窗口</strong>
-                <em>{contextUsage?.model || '等待 SDK 数据'}</em>
-              </span>
-              <b>{contextUsage ? `${contextPercent}%` : '未知'}</b>
-            </div>
-
-            {contextUsage ? (
-              <>
-                <div className="agent-context-usage-meter" aria-hidden="true">
-                  <span style={{ width: `${contextPercent}%` }} />
-                </div>
-                <div className="agent-context-usage-total">
-                  <span>{formatTokens(contextUsage.totalTokens)} 已使用</span>
-                  <span>{formatTokens(contextUsage.maxTokens)} 可用</span>
-                </div>
-                {contextCategories.length > 0 && (
-                  <div className="agent-context-category-list">
-                    {contextCategories.map((category) => (
-                      <div key={category.name}>
-                        <span>{formatCategoryName(category.name)}</span>
-                        <strong>{formatTokens(category.tokens)}</strong>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="agent-context-auto-compact">
-                  自动压缩
-                  <strong>
-                    {contextUsage.isAutoCompactEnabled
-                      ? contextUsage.autoCompactThreshold
-                        ? `约 ${formatTokens(contextUsage.autoCompactThreshold)}`
-                        : '已启用'
-                      : '未启用'}
-                  </strong>
-                </div>
-              </>
-            ) : (
-              <div className="agent-context-empty">暂无 SDK 用量数据</div>
-            )}
-
-            {contextCompaction.status !== 'idle' && (
-              <div className={`agent-context-compact-result ${contextCompaction.status}`}>
-                <span>{compactionStatusLabel(contextCompaction)}</span>
-                {contextCompaction.preTokens !== null && (
-                  <strong>
-                    {formatTokens(contextCompaction.preTokens)}
-                    {contextCompaction.postTokens !== null
-                      ? ` → ${formatTokens(contextCompaction.postTokens)}`
-                      : ''}
-                  </strong>
-                )}
-              </div>
-            )}
-
-            <div className="agent-context-compact-controls">
-              <input
-                value={compactInstructions}
-                onChange={(event) => setCompactInstructions(event.target.value)}
-                placeholder="可选：指定要保留的重点"
-                maxLength={1000}
-                disabled={contextCompaction.status === 'compacting'}
-              />
-              <button
-                type="button"
-                className="agent-context-compact-btn"
-                disabled={!canCompact || contextCompaction.status === 'compacting'}
-                onClick={() => onCompactContext(compactInstructions)}
-              >
-                <IconRefresh size={13} />
-                <span>
-                  <strong>
-                    {contextCompaction.status === 'compacting' ? '正在压缩' : '压缩上下文'}
-                  </strong>
-                  <em>
-                    {canCompact
-                      ? '保留当前会话并生成摘要'
-                      : supportsManualCompaction(runtimeBinding)
-                        ? '会话启动后可用'
-                        : '当前 Agent 暂不支持手动压缩'}
-                  </em>
-                </span>
-              </button>
-            </div>
-          </FloatingSurface>
-        </div>
+            onOpenChange={(next) => setOpenMenu(next ? 'context' : null)}
+          />
+        ) : null}
 
         <div className="agent-composer-menu-wrap" ref={runtimeRef}>
           <button

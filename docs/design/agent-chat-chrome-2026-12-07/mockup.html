@@ -1,0 +1,3060 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio — Agent 侧栏会话 UI 重设计方案 (2026-12-07)</title>
+  <style>
+    :root {
+      /* Page canvas */
+      --page-bg: #111316;
+      --page-card: #16191d;
+      --page-border: #262c33;
+      --page-text: #dce2e8;
+      --page-muted: #8b97a2;
+
+      /* Exact CCLink Studio side-panel tokens (agent-workspace.css) */
+      --chat-bg: #191c20;
+      --chat-surface: #252a2f;
+      --chat-surface-2: #20252a;
+      --chat-surface-hover: #2d343b;
+      --chat-line: #343c43;
+      --chat-line-soft: #2a3138;
+      --chat-card-border: #485158;
+      --chat-ink: #eef0f1;
+      --chat-body: #cdd4d9;
+      --chat-muted: #aab7c1;
+      --chat-faint: #77848f;
+      --chat-blue: #93c9ef;
+      --chat-blue-dim: rgba(147, 201, 239, 0.14);
+      --chat-blue-border: rgba(147, 201, 239, 0.36);
+      --chat-note: #b2d7d6;
+      --chat-tag: #28373d;
+      --chat-amber: #e3b982;
+      --chat-amber-strong: #d99a20;
+      --chat-amber-bg: rgba(217, 154, 32, 0.14);
+      --chat-amber-border: rgba(227, 185, 130, 0.42);
+      --chat-red: #e56464;
+      --chat-red-text: #ff9c9c;
+      --chat-red-bg: rgba(224, 82, 82, 0.16);
+      --chat-red-border: rgba(229, 100, 100, 0.5);
+      --chat-green: #81b69c;
+      --chat-green-strong: #39b578;
+      --chat-green-bg: rgba(129, 182, 156, 0.13);
+      --chat-green-border: rgba(129, 182, 156, 0.34);
+      --chat-bubble: #2b3238;
+      --bg-hover: #2a2d2e;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--page-bg);
+      color: var(--page-text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+
+    /* ---------- Top Doc Nav ---------- */
+    .doc-header {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: rgba(17, 19, 22, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--page-border);
+      padding: 12px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .doc-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .doc-title-group h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--chat-ink);
+      letter-spacing: -0.2px;
+    }
+    .doc-title-group .doc-meta {
+      font-size: 11.5px;
+      color: var(--page-muted);
+      font-family: var(--font-mono);
+    }
+    .doc-nav {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .doc-nav a {
+      text-decoration: none;
+      font-size: 12px;
+      color: var(--chat-muted);
+      padding: 4px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--page-border);
+      background: var(--page-card);
+      transition: background 120ms, color 120ms, border-color 120ms;
+    }
+    .doc-nav a:hover {
+      color: var(--chat-ink);
+      border-color: #3e4852;
+      background: #1f2429;
+    }
+
+    /* ---------- Page Layout ---------- */
+    .doc-main {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 26px 28px 80px;
+      display: flex;
+      flex-direction: column;
+      gap: 44px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      border-bottom: 1px solid var(--page-border);
+      padding-bottom: 10px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+      color: var(--chat-ink);
+    }
+    .section-head p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--page-muted);
+    }
+    .subsection-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--chat-muted);
+      margin: 22px 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .subsection-title::before {
+      content: '';
+      width: 3px;
+      height: 12px;
+      border-radius: 2px;
+      background: var(--chat-blue);
+    }
+
+    /* ---------- Showcase Frames ---------- */
+    .compare-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 24px;
+      align-items: flex-start;
+    }
+    .matrix-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      align-items: flex-start;
+    }
+    .spec-card {
+      background: var(--page-card);
+      border: 1px solid var(--page-border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .spec-card-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .spec-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--chat-ink);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .spec-card-note {
+      font-size: 11px;
+      color: var(--page-muted);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+    }
+    .badge.before {
+      background: rgba(229, 100, 100, 0.14);
+      color: #f3a1a1;
+      border: 1px solid rgba(229, 100, 100, 0.3);
+    }
+    .badge.after {
+      background: rgba(129, 182, 156, 0.14);
+      color: #a6d6be;
+      border: 1px solid rgba(129, 182, 156, 0.3);
+    }
+    .badge.width-tag {
+      background: #20252b;
+      color: var(--chat-muted);
+      border: 1px solid #303841;
+    }
+    .reset-demo-btn {
+      background: transparent;
+      border: 1px solid #323a42;
+      color: var(--chat-muted);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .reset-demo-btn:hover {
+      background: #252c33;
+      color: var(--chat-ink);
+    }
+
+    /* ---------- Simulated Agent Panel Shell ---------- */
+    .panel-frame {
+      width: 420px;
+      max-width: 100%;
+      background: var(--chat-bg);
+      border: 1px solid var(--chat-line);
+      border-radius: 8px;
+      overflow: visible; /* allow popovers to escape cleanly */
+      position: relative;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      container-type: inline-size;
+      container-name: agent-side;
+    }
+    .panel-frame.narrow {
+      width: 320px;
+    }
+    .panel-frame-inner {
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--chat-bg);
+    }
+    .panel-frame-inner.allow-overflow {
+      overflow: visible;
+    }
+
+    /* Fake Studio top titlebar sliver for realism */
+    .studio-window-sliver {
+      height: 28px;
+      background: #23272c;
+      border-bottom: 1px solid #2e343b;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      border-radius: 7px 7px 0 0;
+      font-size: 10.5px;
+      color: var(--chat-muted);
+    }
+    .studio-window-sliver .seg {
+      display: inline-flex;
+      border: 1px solid #3a424b;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .studio-window-sliver .seg span {
+      padding: 1px 7px;
+    }
+    .studio-window-sliver .seg span.active {
+      background: #333b44;
+      color: var(--chat-ink);
+      font-weight: 600;
+    }
+
+    /* Fake message excerpt between header and composer */
+    .chat-excerpt {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--chat-bg);
+    }
+    .chat-msg-user {
+      align-self: flex-end;
+      max-width: 85%;
+      background: var(--chat-bubble);
+      border: 1px solid var(--chat-line);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 12px;
+      color: var(--chat-ink);
+    }
+    .chat-msg-assistant {
+      font-size: 12px;
+      color: var(--chat-body);
+      line-height: 1.65;
+    }
+    .chat-author-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--chat-muted);
+      font-weight: 600;
+      margin-bottom: 3px;
+    }
+    .chat-author-row time {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 400;
+      color: var(--chat-faint);
+    }
+
+    /* =====================================================================
+       BEFORE (CURRENT) FAITHFUL RECONSTRUCTION
+       ===================================================================== */
+    .before-workspace-header {
+      background: var(--chat-bg);
+      border-bottom: 1px solid var(--chat-line);
+      padding: 5px 8px;
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      height: 39px;
+    }
+    .before-update-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      height: 28px;
+      padding: 0 5px;
+      border: 0;
+      background: transparent;
+      color: var(--chat-muted);
+      font-size: 10.5px;
+      font-family: inherit;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+    }
+    .before-update-btn i {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--chat-green);
+      display: inline-block;
+    }
+    .before-panel-header {
+      min-height: 44px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--chat-line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .before-title-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      color: var(--chat-muted);
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .before-title-btn strong {
+      font-size: 15px;
+      font-weight: 630;
+      color: var(--chat-ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      letter-spacing: -0.3px;
+    }
+
+    /* Before Composer Top */
+    .before-composer-wrap {
+      padding: 0 10px 10px;
+      border-top: 1px solid var(--chat-line);
+      background: var(--chat-bg);
+    }
+    .before-resource-bar {
+      min-height: 34px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 2px 0;
+    }
+    .before-resource-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--chat-muted);
+      flex-shrink: 0;
+    }
+    .before-resource-list {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .before-chip {
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 5px 0 7px;
+      border: 1px solid #2e5979;
+      border-radius: 4px;
+      background: #1e3140;
+      color: var(--chat-ink);
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+    .before-chip svg { color: #3c98d8; flex-shrink: 0; }
+    .before-usage-row {
+      height: 22px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 2px;
+      margin-top: 2px;
+      font-size: 10.5px;
+      color: var(--chat-muted);
+    }
+    .before-usage-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .before-meter {
+      width: 22px;
+      height: 4px;
+      border-radius: 4px;
+      background: #434e57;
+      overflow: hidden;
+    }
+    .before-meter i {
+      display: block;
+      width: 60%;
+      height: 100%;
+      background: #95bed7;
+    }
+    .before-usage-row small {
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+    .before-input-card {
+      margin-top: 2px;
+      background: var(--chat-surface);
+      border: 1px solid var(--chat-card-border);
+      border-radius: 8px;
+    }
+
+    /* =====================================================================
+       AFTER (REDESIGNED) — BLOCK 1: UNIFIED COMPOSER SHELL
+       ===================================================================== */
+    .new-composer-wrap {
+      padding: 8px 10px 10px;
+      background: var(--chat-bg);
+      border-top: 1px solid var(--chat-line-soft);
+      position: relative;
+    }
+    .new-input-card {
+      background: var(--chat-surface);
+      border: 1px solid #444d56;
+      border-radius: 8px;
+      transition: border-color 120ms ease-out;
+      position: relative;
+    }
+    .new-input-card:focus-within {
+      border-color: var(--chat-blue);
+      box-shadow: 0 0 0 1px rgba(147, 201, 239, 0.25);
+    }
+    .new-input-card.tone-warning {
+      border-color: rgba(227, 185, 130, 0.42);
+    }
+    .new-input-card.tone-critical {
+      border-color: rgba(229, 100, 100, 0.52);
+    }
+
+    /* Integrated Top Strip inside Composer Card */
+    .composer-head-strip {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 7px;
+      background: rgba(17, 20, 24, 0.36);
+      border-bottom: 1px solid #323941;
+      border-radius: 7px 7px 0 0;
+      min-height: 31px;
+    }
+    .composer-head-strip.tone-warning {
+      background: rgba(217, 154, 32, 0.055);
+      border-bottom-color: rgba(227, 185, 130, 0.22);
+    }
+    .composer-head-strip.tone-critical {
+      background: rgba(224, 82, 82, 0.075);
+      border-bottom-color: rgba(229, 100, 100, 0.28);
+    }
+
+    /* Left: Resource Cluster */
+    .res-cluster {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+    .res-cluster.expanded {
+      flex-wrap: wrap;
+      max-height: 82px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .res-cluster.expanded .res-chip {
+      flex-shrink: 0;
+    }
+    .res-cluster.expanded::-webkit-scrollbar {
+      width: 4px;
+    }
+    .res-cluster.expanded::-webkit-scrollbar-thumb {
+      background: #3d4650;
+      border-radius: 2px;
+    }
+
+    /* Quick @ trigger button */
+    .res-at-btn {
+      height: 21px;
+      min-width: 21px;
+      padding: 0 5px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--chat-muted);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 100ms, color 100ms, border-color 100ms;
+    }
+    .res-at-btn:hover {
+      background: #2f3740;
+      border-color: #414c57;
+      color: var(--chat-ink);
+    }
+    .res-at-btn:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+    /* Empty state inline trigger */
+    .res-empty-trigger {
+      height: 21px;
+      min-width: 0;
+      max-width: 100%;
+      padding: 0 6px;
+      border: 1px dashed transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--chat-faint);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: background 100ms, color 100ms, border-color 100ms;
+    }
+    .res-empty-trigger:hover {
+      background: #2b323a;
+      border-color: #434e59;
+      color: var(--chat-muted);
+    }
+    .res-empty-trigger:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+    .res-empty-trigger .at-glyph {
+      color: var(--chat-blue);
+      font-weight: 650;
+      font-size: 11.5px;
+      flex-shrink: 0;
+    }
+    .res-empty-trigger .empty-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Individual Resource Chip (no redundant "@" or "资源" prefix!) */
+    .res-chip {
+      height: 21px;
+      max-width: 146px;
+      min-width: 54px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 3px 0 6px;
+      border-radius: 4px;
+      background: #2a3139;
+      border: 1px solid #3c4650;
+      color: var(--chat-ink);
+      font-size: 11px;
+      line-height: 1;
+      flex-shrink: 1;
+      transition: background 100ms, border-color 100ms;
+    }
+    .res-chip:hover {
+      background: #313a43;
+      border-color: #505e6b;
+    }
+    .res-chip-open {
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      height: 100%;
+    }
+    .res-chip-open:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: 1px;
+      border-radius: 3px;
+    }
+    .res-chip-open svg {
+      flex-shrink: 0;
+      color: #88b8db;
+    }
+    .res-chip-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .res-chip-close {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      border-radius: 3px;
+      background: transparent;
+      color: #8594a0;
+      padding: 0;
+      cursor: pointer;
+      transition: background 100ms, color 100ms;
+    }
+    .res-chip-close:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--chat-ink);
+    }
+    .res-chip-close:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+
+    /* Kind icon subtle semantic tints (restrained VSCode palette) */
+    .res-chip[data-kind="folder"] .res-chip-open svg { color: #d4b47c; }
+    .res-chip[data-kind="browser"] .res-chip-open svg { color: #7ec2b4; }
+    .res-chip[data-kind="data-source"] .res-chip-open svg { color: #b5a3e0; }
+    .res-chip[data-kind="terminal"] .res-chip-open svg { color: #9ec998; }
+    .res-chip[data-kind="android"] .res-chip-open svg { color: #8ec9a3; }
+
+    /* Transient file-range resource */
+    .res-chip.transient {
+      border-style: dashed;
+      border-color: rgba(147, 201, 239, 0.52);
+      background: rgba(147, 201, 239, 0.085);
+      max-width: 196px;
+    }
+    .res-chip.transient:hover {
+      background: rgba(147, 201, 239, 0.14);
+      border-color: rgba(147, 201, 239, 0.78);
+    }
+    .res-range-badge {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--chat-blue);
+      background: rgba(147, 201, 239, 0.14);
+      padding: 1px 4px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+    .res-transient-tag {
+      font-size: 9.5px;
+      color: #8cb8d6;
+      flex-shrink: 0;
+    }
+
+    /* Overflow +N / 收起 button */
+    .res-overflow-btn {
+      height: 21px;
+      padding: 0 6px;
+      border-radius: 4px;
+      border: 1px solid #3f4b56;
+      background: #262e36;
+      color: var(--chat-blue);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      transition: background 100ms, border-color 100ms;
+    }
+    .res-overflow-btn:hover {
+      background: #303a44;
+      border-color: var(--chat-blue-border);
+      color: #bce0f7;
+    }
+    .res-overflow-btn:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+    .res-overflow-btn.collapse-label {
+      font-family: var(--font-sans);
+      color: var(--chat-muted);
+      font-weight: 500;
+    }
+
+    /* Right: Unified Context Usage Capsule */
+    .ctx-wrap {
+      position: relative;
+      flex-shrink: 0;
+    }
+    .ctx-pill {
+      height: 21px;
+      padding: 0 5px;
+      border-radius: 4px;
+      border: 1px solid #353e47;
+      background: #23282e;
+      color: var(--chat-muted);
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      transition: background 100ms, border-color 100ms, color 100ms;
+    }
+    .ctx-pill:hover {
+      background: #2d343c;
+      border-color: #4b5763;
+      color: var(--chat-ink);
+    }
+    .ctx-pill:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+    .ctx-bar {
+      width: 18px;
+      height: 4px;
+      border-radius: 2px;
+      background: #3b444d;
+      overflow: hidden;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .ctx-bar-fill {
+      display: block;
+      height: 100%;
+      border-radius: 2px;
+      background: #8cb8d6;
+    }
+    .ctx-pct {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 650;
+      color: var(--chat-body);
+    }
+    .ctx-tokens {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--chat-faint);
+    }
+    .ctx-sep {
+      color: #4b5560;
+      font-size: 9px;
+    }
+    .ctx-caret {
+      color: var(--chat-faint);
+      flex-shrink: 0;
+      margin-left: -1px;
+    }
+
+    /* Context states */
+    .ctx-pill.warning {
+      background: var(--chat-amber-bg);
+      border-color: var(--chat-amber-border);
+      color: var(--chat-amber);
+    }
+    .ctx-pill.warning:hover {
+      background: rgba(217, 154, 32, 0.22);
+      border-color: rgba(227, 185, 130, 0.65);
+    }
+    .ctx-pill.warning .ctx-bar { background: rgba(227, 185, 130, 0.22); }
+    .ctx-pill.warning .ctx-bar-fill { background: var(--chat-amber-strong); }
+    .ctx-pill.warning .ctx-pct { color: #f4cd88; }
+    .ctx-pill.warning .ctx-tokens { color: #cfa86e; }
+
+    .ctx-pill.critical {
+      background: var(--chat-red-bg);
+      border-color: var(--chat-red-border);
+      color: var(--chat-red-text);
+    }
+    .ctx-pill.critical:hover {
+      background: rgba(224, 82, 82, 0.24);
+      border-color: rgba(229, 100, 100, 0.78);
+    }
+    .ctx-pill.critical .ctx-bar { background: rgba(229, 100, 100, 0.25); }
+    .ctx-pill.critical .ctx-bar-fill { background: var(--chat-red); }
+    .ctx-pill.critical .ctx-pct { color: #ffadad; }
+    .ctx-pill.critical .ctx-hint {
+      font-size: 10px;
+      color: #ffb8b8;
+      font-weight: 500;
+    }
+
+    .ctx-pill.compacting {
+      background: rgba(57, 181, 120, 0.13);
+      border-color: rgba(82, 196, 140, 0.42);
+      color: #8ce0b7;
+    }
+    .ctx-pill.compacting .ctx-bar {
+      background: rgba(82, 196, 140, 0.2);
+    }
+    .ctx-pill.compacting .ctx-bar-fill {
+      width: 45% !important;
+      background: #48c78a;
+      animation: ctx-slide 1.2s ease-in-out infinite;
+    }
+    @keyframes ctx-slide {
+      0% { transform: translateX(-80%); }
+      50% { transform: translateX(130%); }
+      100% { transform: translateX(-80%); }
+    }
+    .ctx-pulse-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #48c78a;
+      animation: pulse-op 1.1s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+    @keyframes pulse-op {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .ctx-pill.unreported {
+      background: transparent;
+      border-color: transparent;
+      color: var(--chat-faint);
+    }
+    .ctx-pill.unreported:hover {
+      background: #2a3138;
+      border-color: #3a434c;
+      color: var(--chat-muted);
+    }
+    .ctx-pill.unreported .ctx-bar {
+      background: transparent;
+      border: 1px dashed #47525c;
+    }
+
+    /* Container query: narrow sidebar (<= 360px) hides secondary token fraction inside pill */
+    @container agent-side (max-width: 360px) {
+      .ctx-tokens, .ctx-sep, .ctx-hint { display: none; }
+      .res-chip { max-width: 118px; }
+      .res-chip.transient { max-width: 152px; }
+      .res-transient-tag { display: none; }
+    }
+
+    /* Textarea & bottom toolbar inside composer card */
+    .composer-textarea {
+      width: 100%;
+      min-height: 54px;
+      padding: 8px 10px 4px;
+      background: transparent;
+      border: 0;
+      color: var(--chat-ink);
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.5;
+      resize: none;
+      outline: none;
+      display: block;
+    }
+    .composer-textarea::placeholder {
+      color: var(--chat-faint);
+    }
+    .composer-bottom-bar {
+      height: 30px;
+      padding: 0 8px 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .composer-tools-left {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+    }
+    .composer-tools-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .tool-mini-btn {
+      height: 22px;
+      padding: 0 5px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--chat-muted);
+      font-size: 10.5px;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .tool-mini-btn:hover {
+      background: var(--bg-hover);
+      color: var(--chat-ink);
+    }
+    .send-mini-btn {
+      width: 22px;
+      height: 22px;
+      border: 0;
+      border-radius: 5px;
+      background: var(--chat-blue);
+      color: #14181c;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    /* Context Window Popover (existing menu preserved) */
+    .ctx-popover {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 6px);
+      width: 276px;
+      background: #20252b;
+      border: 1px solid #3f4953;
+      border-radius: 8px;
+      padding: 11px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      z-index: 40;
+      display: none;
+    }
+    .ctx-popover.open {
+      display: block;
+    }
+    .ctx-popover.inline-preview {
+      position: static;
+      display: block;
+      width: 100%;
+      box-shadow: none;
+    }
+    .ctx-pop-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .ctx-pop-head strong {
+      display: block;
+      font-size: 12.5px;
+      color: var(--chat-ink);
+    }
+    .ctx-pop-head em {
+      display: block;
+      font-style: normal;
+      font-size: 10.5px;
+      color: var(--chat-faint);
+      font-family: var(--font-mono);
+    }
+    .ctx-pop-head b {
+      font-size: 18px;
+      font-family: var(--font-mono);
+      color: var(--chat-ink);
+    }
+    .ctx-pop-meter {
+      height: 5px;
+      border-radius: 3px;
+      background: #333c45;
+      margin: 9px 0 6px;
+      overflow: hidden;
+    }
+    .ctx-pop-meter span {
+      display: block;
+      height: 100%;
+      background: var(--chat-blue);
+    }
+    .ctx-pop-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--chat-muted);
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .ctx-pop-row strong {
+      color: var(--chat-ink);
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+    .ctx-pop-cats {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #2f3740;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ctx-pop-compact {
+      margin-top: 9px;
+      padding-top: 9px;
+      border-top: 1px solid #2f3740;
+      display: flex;
+      gap: 6px;
+    }
+    .ctx-pop-compact input {
+      flex: 1;
+      min-width: 0;
+      height: 24px;
+      background: #171b1f;
+      border: 1px solid #39424b;
+      border-radius: 4px;
+      color: var(--chat-ink);
+      padding: 0 7px;
+      font-size: 11px;
+      font-family: inherit;
+    }
+    .ctx-pop-compact button {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid #445566;
+      background: #283644;
+      color: var(--chat-blue);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .ctx-pop-compact button:hover {
+      background: #314456;
+    }
+
+    /* =====================================================================
+       AFTER (REDESIGNED) — BLOCK 2: UNIFIED SINGLE-BAR CHAT HEADER
+       ===================================================================== */
+    .new-chat-header {
+      background: var(--chat-bg);
+      border-bottom: 1px solid var(--chat-line);
+    }
+    .new-header-main {
+      min-height: 44px;
+      padding: 0 10px 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .new-header-main.has-note {
+      padding-top: 6px;
+      padding-bottom: 6px;
+      align-items: flex-start;
+    }
+
+    /* Left: Title + subtle edit trigger + optional annotation */
+    .new-title-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .new-title-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      min-height: 24px;
+    }
+    .new-title-trigger {
+      min-width: 0;
+      max-width: 100%;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 5px 2px 3px;
+      margin-left: -3px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      cursor: pointer;
+      text-align: left;
+      font-family: inherit;
+      transition: background 100ms;
+    }
+    .new-title-trigger:hover {
+      background: #242a30;
+    }
+    .new-title-trigger:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+    .new-title-text {
+      font-size: 14px;
+      font-weight: 620;
+      color: var(--chat-ink);
+      letter-spacing: -0.2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      line-height: 1.35;
+    }
+    .new-edit-icon {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      color: var(--chat-muted);
+      opacity: 0.62;
+      transition: opacity 100ms, color 100ms, background 100ms;
+    }
+    .new-title-trigger:hover .new-edit-icon,
+    .new-title-trigger:focus-visible .new-edit-icon {
+      opacity: 1;
+      color: var(--chat-ink);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    /* Optional Annotation Tag (Row 2 inside left block) */
+    .new-note-pill {
+      align-self: flex-start;
+      max-width: 100%;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--chat-tag);
+      border: 1px solid rgba(178, 215, 214, 0.18);
+      color: var(--chat-note);
+      font-size: 10.5px;
+      line-height: 15px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .new-note-pill:hover {
+      background: #2f424a;
+      border-color: rgba(178, 215, 214, 0.34);
+    }
+    .new-note-pill span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Right: Other-Sessions Updates + Divider + Details Chevron */
+    .new-header-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      min-height: 24px;
+    }
+    .header-vdiv {
+      width: 1px;
+      height: 14px;
+      background: var(--chat-line);
+      flex-shrink: 0;
+    }
+
+    /* Single-status Other Update Pill */
+    .upd-single-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid var(--chat-green-border);
+      background: var(--chat-green-bg);
+      color: #b4dfc9;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      transition: background 100ms, border-color 100ms;
+    }
+    .upd-single-btn:hover {
+      background: rgba(129, 182, 156, 0.22);
+      border-color: rgba(129, 182, 156, 0.56);
+      color: #d7f3e4;
+    }
+    .upd-single-btn:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+    .upd-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .upd-dot.done { background: var(--chat-green); }
+    .upd-dot.pending { background: var(--chat-amber); }
+    .upd-dot.running { background: var(--chat-blue); }
+
+    .upd-label-short { display: none; }
+    @container agent-side (max-width: 355px) {
+      .upd-single-btn .upd-label-full { display: none; }
+      .upd-single-btn .upd-label-short { display: inline; }
+    }
+
+    /* Multi-status Segmented Updates Group (each status remains an independent button!) */
+    .upd-group {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      border-radius: 5px;
+      border: 1px solid #353e47;
+      background: #20252a;
+      overflow: hidden;
+    }
+    .upd-seg {
+      height: 100%;
+      padding: 0 6px;
+      border: 0;
+      border-right: 1px solid #313942;
+      background: transparent;
+      color: var(--chat-muted);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      transition: background 100ms, color 100ms;
+    }
+    .upd-seg:last-child { border-right: 0; }
+    .upd-seg:hover {
+      background: #2e363f;
+      color: var(--chat-ink);
+    }
+    .upd-seg:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -2px;
+    }
+    /* Highlight pending confirmation segment so action-required items stand out */
+    .upd-seg.pending {
+      background: rgba(217, 154, 32, 0.14);
+      color: #f0c988;
+    }
+    .upd-seg.pending:hover {
+      background: rgba(217, 154, 32, 0.25);
+    }
+    .upd-seg .seg-num {
+      font-family: var(--font-mono);
+      font-weight: 650;
+    }
+    .upd-seg .seg-text {
+      font-size: 10px;
+      opacity: 0.9;
+    }
+    /* Below 385px container width, collapse multi-status text labels to crisp dot+number */
+    @container agent-side (max-width: 385px) {
+      .upd-group .seg-text { display: none; }
+      .upd-group .upd-seg { padding: 0 5px; }
+    }
+
+    /* Details Expand Chevron Button */
+    .new-details-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--chat-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 100ms, color 100ms, border-color 100ms;
+    }
+    .new-details-btn:hover {
+      background: #282f36;
+      border-color: #39434d;
+      color: var(--chat-ink);
+    }
+    .new-details-btn[aria-expanded="true"] {
+      background: #2a333c;
+      border-color: #414e5b;
+      color: var(--chat-blue);
+    }
+    .new-details-btn[aria-expanded="true"] svg {
+      transform: rotate(180deg);
+    }
+    .new-details-btn svg {
+      transition: transform 140ms ease-out;
+    }
+    .new-details-btn:focus-visible {
+      outline: 2px solid var(--chat-blue);
+      outline-offset: -1px;
+    }
+
+    /* Expanded Details Drawer (agent-chat-details) */
+    .new-details-drawer {
+      display: none;
+      padding: 8px 14px 10px;
+      background: #1d2126;
+      border-top: 1px solid #2b323a;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .new-details-drawer.open {
+      display: flex;
+    }
+    .details-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--chat-muted);
+    }
+    .details-meta-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .details-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #a7d8be;
+      font-size: 11px;
+    }
+    .details-diag-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 4px;
+      border: 1px solid #353e47;
+      background: #242a30;
+      color: var(--chat-muted);
+      font-size: 10.5px;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .details-diag-btn:hover {
+      background: #2d353d;
+      color: var(--chat-ink);
+    }
+    .details-chips-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .details-chips-label {
+      font-size: 10px;
+      color: var(--chat-faint);
+      margin-right: 2px;
+    }
+    .details-ctx-chip {
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 4px;
+      background: #252b31;
+      border: 1px solid #343d46;
+      color: var(--chat-body);
+      font-size: 10.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .details-ctx-chip svg { color: var(--chat-muted); }
+
+    /* Inline Title & Annotation Editor (Editing State) */
+    .new-title-editor {
+      padding: 10px 12px;
+      background: #1d2227;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .editor-field {
+      display: grid;
+      grid-template-columns: 36px 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+    .editor-field label {
+      font-size: 11px;
+      color: var(--chat-muted);
+      font-weight: 500;
+    }
+    .editor-field input {
+      height: 26px;
+      min-width: 0;
+      width: 100%;
+      padding: 0 8px;
+      border-radius: 5px;
+      border: 1px solid #3d4752;
+      background: #15181c;
+      color: var(--chat-ink);
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .editor-field input:focus {
+      border-color: var(--chat-blue);
+      box-shadow: 0 0 0 1px rgba(147, 201, 239, 0.25);
+    }
+    .editor-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .editor-kbd-hint {
+      font-size: 10px;
+      color: var(--chat-faint);
+      font-family: var(--font-mono);
+    }
+    .editor-btns {
+      display: flex;
+      gap: 6px;
+    }
+    .btn-ghost, .btn-primary {
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 5px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 550;
+      cursor: pointer;
+    }
+    .btn-ghost {
+      border: 1px solid #38414b;
+      background: transparent;
+      color: var(--chat-muted);
+    }
+    .btn-ghost:hover {
+      background: #282f37;
+      color: var(--chat-ink);
+    }
+    .btn-primary {
+      border: 1px solid rgba(147, 201, 239, 0.45);
+      background: var(--chat-blue);
+      color: #12161a;
+    }
+    .btn-primary:hover {
+      background: #a8d4f2;
+    }
+
+    /* Callout annotations */
+    .callout-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--page-muted);
+    }
+    .callout-list li {
+      display: flex;
+      gap: 6px;
+      align-items: baseline;
+    }
+    .callout-list .dot-bad { color: #e56464; font-weight: 700; }
+    .callout-list .dot-good { color: #81b69c; font-weight: 700; }
+
+    /* Toast feedback for interactive buttons */
+    .demo-toast {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 100;
+      background: #232a32;
+      border: 1px solid #445362;
+      color: var(--chat-ink);
+      padding: 8px 13px;
+      border-radius: 6px;
+      font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 150ms, transform 150ms;
+    }
+    .demo-toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <div class="doc-title-group">
+      <h1>Agent 侧栏会话 UI 重设计方案</h1>
+      <span class="doc-meta">docs/design/agent-chat-chrome-2026-12-07 · 深色工作台 · 可交互原型</span>
+    </div>
+    <nav class="doc-nav">
+      <a href="#overview">整栏实景对比</a>
+      <a href="#composer-compare">区块 1：输入区上方</a>
+      <a href="#composer-states">资源 &amp; 上下文全状态</a>
+      <a href="#header-compare">区块 2：会话顶部</a>
+      <a href="#header-states">顶部全状态</a>
+      <a href="#narrow-320">320px 窄栏验证</a>
+    </nav>
+  </header>
+
+  <main class="doc-main">
+    <!-- ================================================================
+         SECTION 0: HOLISTIC FULL-PANEL BEFORE VS AFTER (420px)
+         ================================================================ -->
+    <section id="overview">
+      <div class="section-head">
+        <h2>整栏实景对比（420px 标准侧栏宽度）</h2>
+        <p>顶部 + 对话区 + 底部输入区合体效果；本页所有「新方案」里的 +N 折叠、上下文胶囊、✎ 编辑、⌄ 展开、动态计数均可直接点击体验。</p>
+      </div>
+
+      <div class="compare-grid">
+        <!-- BEFORE FULL PANEL -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title"><span class="badge before">现状</span> 顶部 83px + 输入上方 57px = 140px 杂项高度</span>
+            <span class="badge width-tag">420px</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="studio-window-sliver">
+                <div class="seg"><span class="active">会话</span><span>Bot</span></div>
+              </div>
+              <!-- Old wasted top strip -->
+              <div class="before-workspace-header">
+                <button class="before-update-btn" type="button" onclick="toast('现状：点击 4 新完成 跳转会话列表筛选')">
+                  <i></i><span>4 新完成</span>
+                </button>
+              </div>
+              <!-- Old header -->
+              <div class="before-panel-header">
+                <button class="before-title-btn" type="button">
+                  <strong>我想开始理解这个驱动板电路，有什么建议吗？</strong>
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
+                </button>
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#aab7c1" stroke-width="1.4"><path d="M4 6l4 4 4-4"/></svg>
+              </div>
+
+              <div class="chat-excerpt">
+                <div class="chat-msg-user">所以其实，我们是一个 MCU 主控是吗？</div>
+                <div class="chat-msg-assistant">
+                  <div class="chat-author-row"><span>助手</span><time>23:01</time></div>
+                  是的，主控由板载 STM32 负责驱动与屏幕通信，建议先按电源树 → 驱动桥 → LCD 接口三段拆开看。
+                </div>
+              </div>
+
+              <!-- Old 3-tier composer top -->
+              <div class="before-composer-wrap">
+                <div class="before-resource-bar">
+                  <span class="before-resource-label">资源</span>
+                  <div class="before-resource-list">
+                    <span class="before-chip">
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
+                      <span>@ 生产</span><span style="opacity:.6">×</span>
+                    </span>
+                    <span class="before-chip">
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                      <span>@ LCD.PcbDoc</span><span style="opacity:.6">×</span>
+                    </span>
+                  </div>
+                </div>
+                <div class="before-usage-row">
+                  <span class="before-usage-left"><span class="before-meter"><i></i></span> 上下文已用 60%</span>
+                  <small>156k / 258k tokens</small>
+                </div>
+                <div class="before-input-card">
+                  <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                  <div class="composer-bottom-bar">
+                    <div class="composer-tools-left">
+                      <button class="tool-mini-btn" type="button">📎</button>
+                      <button class="tool-mini-btn" type="button">Codex ▾</button>
+                      <button class="tool-mini-btn" type="button">默认权限 ▾</button>
+                    </div>
+                    <div class="composer-tools-right">
+                      <button class="send-mini-btn" type="button">↑</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <ul class="callout-list">
+            <li><span class="dot-bad">✕</span> 「4 新完成」独占 39px 整条横栏，多出一条分割线且破坏与工作台 44px 顶栏对齐</li>
+            <li><span class="dot-bad">✕</span> 输入区上方三层割裂：「资源」+「@」前缀重复，进度条与 token 数左右分离</li>
+          </ul>
+        </div>
+
+        <!-- AFTER FULL PANEL (INTERACTIVE!) -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title"><span class="badge after">新方案</span> 顶部 44px + 顶槽 31px = 75px（省 65px 纵向空间）</span>
+            <span class="badge width-tag">420px · 可交互</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner allow-overflow">
+              <div class="studio-window-sliver">
+                <div class="seg"><span class="active">会话</span><span>Bot</span></div>
+              </div>
+              <!-- New unified single-bar header -->
+              <div class="new-chat-header" data-interactive-header data-title="我想开始理解这个驱动板电路，有什么建议吗？" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" title="编辑标题与标注" onclick="enterEditMode(this)">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon" aria-hidden="true">
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button" title="新完成 · 4 个其他会话，点击进入会话列表查看" aria-label="新完成 4" onclick="toast('已跳转会话列表 · 筛选：新完成 (4)')">
+                      <span class="upd-dot done"></span>
+                      <span>4</span>
+                      <span class="upd-label-full">新完成</span>
+                      <span class="upd-label-short">完成</span>
+                    </button>
+                    <span class="header-vdiv" aria-hidden="true"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" title="会话信息与工作现场" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left">
+                      <span>本机 Codex</span>
+                      <span class="details-status-pill"><span class="upd-dot done"></span>就绪</span>
+                    </div>
+                    <button class="details-diag-btn" type="button" onclick="toast('已复制当前会话诊断信息')">
+                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="3" width="9" height="11" rx="1.5"/><path d="M6 1.5h5v2.5H6z"/></svg>
+                      复制诊断
+                    </button>
+                  </div>
+                  <div class="details-chips-row">
+                    <span class="details-chips-label">工作现场</span>
+                    <span class="details-ctx-chip">📁 driver-board-v2</span>
+                    <span class="details-ctx-chip">📄 LCD.PcbDoc</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chat-excerpt">
+                <div class="chat-msg-user">所以其实，我们是一个 MCU 主控是吗？</div>
+                <div class="chat-msg-assistant">
+                  <div class="chat-author-row"><span>助手</span><time>23:01</time></div>
+                  是的，主控由板载 STM32 负责驱动与屏幕通信，建议先按电源树 → 驱动桥 → LCD 接口三段拆开看。
+                </div>
+              </div>
+
+              <!-- New unified composer card -->
+              <div class="new-composer-wrap">
+                <div class="new-input-card">
+                  <div class="composer-head-strip">
+                    <div class="res-cluster" data-res-list>
+                      <button class="res-at-btn" type="button" title="添加资源（@）" aria-label="添加资源" onclick="toast('打开 @ 资源选择菜单')">@</button>
+                      <span class="res-chip" data-kind="folder" title="项目目录：/driver-board/生产">
+                        <button class="res-chip-open" type="button" onclick="toast('打开文件夹：生产')">
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
+                          <span class="res-chip-name">生产</span>
+                        </button>
+                        <button class="res-chip-close" type="button" title="移除资源" aria-label="移除 生产" onclick="removeChip(this)">×</button>
+                      </span>
+                      <span class="res-chip" data-kind="file" title="文件：/driver-board/PCB/LCD.PcbDoc">
+                        <button class="res-chip-open" type="button" onclick="toast('打开文件：LCD.PcbDoc')">
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                          <span class="res-chip-name">LCD.PcbDoc</span>
+                        </button>
+                        <button class="res-chip-close" type="button" title="移除资源" aria-label="移除 LCD.PcbDoc" onclick="removeChip(this)">×</button>
+                      </span>
+                    </div>
+                    <div class="ctx-wrap">
+                      <button class="ctx-pill" type="button" aria-haspopup="dialog" aria-expanded="false" title="上下文 60% · 156k / 258k tokens（点击查看明细与压缩）" onclick="toggleCtxPopover(this)">
+                        <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                        <span class="ctx-pct">60%</span>
+                        <span class="ctx-sep">·</span>
+                        <span class="ctx-tokens">156k/258k</span>
+                        <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                      </button>
+                      <div class="ctx-popover" role="dialog" aria-label="上下文窗口明细">
+                        <div class="ctx-pop-head">
+                          <span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span>
+                          <b>60%</b>
+                        </div>
+                        <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                        <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                        <div class="ctx-pop-cats">
+                          <div class="ctx-pop-row"><span>会话消息</span><strong>98k</strong></div>
+                          <div class="ctx-pop-row"><span>工具定义</span><strong>31k</strong></div>
+                          <div class="ctx-pop-row"><span>系统提示</span><strong>18k</strong></div>
+                          <div class="ctx-pop-row"><span>项目记忆</span><strong>9k</strong></div>
+                        </div>
+                        <div class="ctx-pop-row" style="margin-top:8px"><span>自动压缩</span><strong>约 220k</strong></div>
+                        <div class="ctx-pop-compact">
+                          <input type="text" placeholder="可选压缩指令…" />
+                          <button type="button" onclick="toast('触发手动压缩上下文')">压缩</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                  <div class="composer-bottom-bar">
+                    <div class="composer-tools-left">
+                      <button class="tool-mini-btn" type="button" title="添加上下文">📎</button>
+                      <button class="tool-mini-btn" type="button">Codex ▾</button>
+                      <button class="tool-mini-btn" type="button">默认权限 ▾</button>
+                    </div>
+                    <div class="composer-tools-right">
+                      <button class="send-mini-btn" type="button" title="发送">↑</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <ul class="callout-list">
+            <li><span class="dot-good">✓</span> 「4 新完成」与标题合一，44px 单栏与左侧工作台底线自然对齐，消除多余横线</li>
+            <li><span class="dot-good">✓</span> 资源槽与上下文胶囊内嵌到输入框顶部，去冗余「资源/@」，进深一体且可点击感明确</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 1: BLOCK 1 COMPOSER TOP — ALL RESOURCE & CONTEXT STATES
+         ================================================================ -->
+    <section id="composer-compare">
+      <div class="section-head">
+        <h2>区块 1：输入框上方（资源挂载 + 上下文用量）</h2>
+        <p>核心策略：合并进输入卡顶部一体槽（31px）；去掉「资源」文字和每个 chip 内的「@」，左侧留快捷 @ 入口，右侧固定紧凑上下文胶囊。</p>
+      </div>
+
+      <div id="composer-states" class="subsection-title">A. 资源状态矩阵（420px）</div>
+      <div class="matrix-grid">
+
+        <!-- 1. Empty (0 resources) -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">资源 0 个（空态）</span>
+            <span class="spec-card-note">单行轻提示，点击直接呼出 @ 菜单</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster">
+                    <button class="res-empty-trigger" type="button" title="输入 @ 或点击此处挂载文件、Tab 或任务资源" onclick="toast('打开 @ 资源选择菜单')">
+                      <span class="at-glyph">@</span>
+                      <span class="empty-text">挂载文件、Tab 或任务资源</span>
+                    </button>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill" type="button" onclick="toggleCtxPopover(this)" title="上下文 60% · 156k / 258k tokens">
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                      <span class="ctx-pct">60%</span>
+                      <span class="ctx-sep">·</span>
+                      <span class="ctx-tokens">156k/258k</span>
+                      <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b>60%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                      <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                <div class="composer-bottom-bar">
+                  <div class="composer-tools-left">
+                    <button class="tool-mini-btn" type="button">📎</button>
+                    <button class="tool-mini-btn" type="button">Codex ▾</button>
+                    <button class="tool-mini-btn" type="button">默认权限 ▾</button>
+                  </div>
+                  <div class="composer-tools-right"><button class="send-mini-btn" type="button">↑</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Two resources (Screenshot reproduction) -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">资源 2 个（截图同款数据）</span>
+            <span class="spec-card-note">点名称打开资源，点 × 移除</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster">
+                    <button class="res-at-btn" type="button" title="添加资源（@）" onclick="toast('打开 @ 资源选择菜单')">@</button>
+                    <span class="res-chip" data-kind="folder" title="目录：/driver-board/生产">
+                      <button class="res-chip-open" type="button" onclick="toast('打开文件夹：生产')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
+                        <span class="res-chip-name">生产</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除资源" onclick="removeChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="file" title="文件：/driver-board/PCB/LCD.PcbDoc">
+                      <button class="res-chip-open" type="button" onclick="toast('打开文件：LCD.PcbDoc')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                        <span class="res-chip-name">LCD.PcbDoc</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除资源" onclick="removeChip(this)">×</button>
+                    </span>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill" type="button" onclick="toggleCtxPopover(this)">
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                      <span class="ctx-pct">60%</span>
+                      <span class="ctx-sep">·</span>
+                      <span class="ctx-tokens">156k/258k</span>
+                      <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b>60%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                      <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                <div class="composer-bottom-bar">
+                  <div class="composer-tools-left">
+                    <button class="tool-mini-btn" type="button">📎</button>
+                    <button class="tool-mini-btn" type="button">Codex ▾</button>
+                    <button class="tool-mini-btn" type="button">默认权限 ▾</button>
+                  </div>
+                  <div class="composer-tools-right"><button class="send-mini-btn" type="button">↑</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Many resources overflow (8 resources) — interactive collapse/expand! -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">资源溢出（8 个 · 默认折叠，点 +6 展开）</span>
+            <button class="reset-demo-btn" type="button" onclick="toggleOverflowCard(this)">切换展开/收起</button>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster" data-overflow-cluster data-visible-limit="2" data-expanded="false">
+                    <button class="res-at-btn" type="button" title="添加资源（@）" onclick="toast('打开 @ 资源选择菜单')">@</button>
+                    <span class="res-chip" data-kind="folder" title="目录：生产">
+                      <button class="res-chip-open" type="button" onclick="toast('打开：生产')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>
+                        <span class="res-chip-name">生产</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="file" title="文件：LCD.PcbDoc">
+                      <button class="res-chip-open" type="button" onclick="toast('打开：LCD.PcbDoc')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                        <span class="res-chip-name">LCD.PcbDoc</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <!-- Hidden when collapsed -->
+                    <span class="res-chip transient" data-kind="file-range" data-extra title="临时代码选区：motor_ctrl.c 第 42–88 行">
+                      <button class="res-chip-open" type="button" onclick="toast('定位：motor_ctrl.c L42-88')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                        <span class="res-chip-name">motor_ctrl.c</span>
+                        <span class="res-range-badge">L42–88</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="file" data-extra title="文件：Power_Tree.SchDoc">
+                      <button class="res-chip-open" type="button" onclick="toast('打开：Power_Tree.SchDoc')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                        <span class="res-chip-name">Power_Tree.SchDoc</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="browser" data-extra title="浏览器页面：TI SNVA718 Datasheet">
+                      <button class="res-chip-open" type="button" onclick="toast('切换浏览器：TI SNVA718')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="8" cy="8" r="5.5"/><path d="M2.8 8h10.4M8 2.5c1.8 1.6 1.8 9.4 0 11M8 2.5c-1.8 1.6-1.8 9.4 0 11"/></svg>
+                        <span class="res-chip-name">TI_SNVA718.pdf</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="terminal" data-extra title="终端：openocd-flash">
+                      <button class="res-chip-open" type="button" onclick="toast('打开终端：openocd-flash')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 6.5l2 1.7-2 1.7M8.5 10h2.5"/></svg>
+                        <span class="res-chip-name">openocd-flash</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="data-source" data-extra title="数据源：BOM_2026Q4">
+                      <button class="res-chip-open" type="button" onclick="toast('打开数据源：BOM_2026Q4')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><ellipse cx="8" cy="4.2" rx="5" ry="1.8"/><path d="M3 4.2v7.6c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4.2M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8"/></svg>
+                        <span class="res-chip-name">BOM_2026Q4</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <span class="res-chip" data-kind="android" data-extra title="Android 设备：Pixel-8-Test">
+                      <button class="res-chip-open" type="button" onclick="toast('打开设备：Pixel-8-Test')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="4.5" y="2" width="7" height="12" rx="1.3"/><path d="M7.2 11.8h1.6"/></svg>
+                        <span class="res-chip-name">Pixel-8-Test</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除" onclick="removeOverflowChip(this)">×</button>
+                    </span>
+                    <button class="res-overflow-btn" type="button" aria-expanded="false" title="查看其余 6 个已挂载资源" onclick="toggleOverflowCluster(this)">+6</button>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill" type="button" onclick="toggleCtxPopover(this)">
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                      <span class="ctx-pct">60%</span>
+                      <span class="ctx-sep">·</span>
+                      <span class="ctx-tokens">156k/258k</span>
+                      <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b>60%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                      <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                <div class="composer-bottom-bar">
+                  <div class="composer-tools-left">
+                    <button class="tool-mini-btn" type="button">📎</button>
+                    <button class="tool-mini-btn" type="button">Codex ▾</button>
+                    <button class="tool-mini-btn" type="button">默认权限 ▾</button>
+                  </div>
+                  <div class="composer-tools-right"><button class="send-mini-btn" type="button">↑</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span class="spec-card-note">折叠态显式计数 +6（告别静默横向裁切）；点击展开成多行折行（最高 3 行可滚），Esc 或「收起」还原。</span>
+        </div>
+
+        <!-- 4. Transient file-range resource -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">file-range 临时资源</span>
+            <span class="spec-card-note">虚线框 + 行号徽章 + 轻淡蓝色区分持久挂载</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster">
+                    <button class="res-at-btn" type="button" title="添加资源（@）" onclick="toast('打开 @ 资源选择菜单')">@</button>
+                    <span class="res-chip transient" data-kind="file-range" title="临时选区（仅本轮参考）：src/pwm/motor_ctrl.c 第 42–88 行">
+                      <button class="res-chip-open" type="button" onclick="toast('跳转定位：motor_ctrl.c L42–88')">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M5.5 8h5M5.5 10.5h3.5"/></svg>
+                        <span class="res-chip-name">motor_ctrl.c</span>
+                        <span class="res-range-badge">L42–88</span>
+                        <span class="res-transient-tag">选区</span>
+                      </button>
+                      <button class="res-chip-close" type="button" title="移除选区" onclick="removeChip(this)">×</button>
+                    </span>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill" type="button" onclick="toggleCtxPopover(this)">
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                      <span class="ctx-pct">60%</span>
+                      <span class="ctx-sep">·</span>
+                      <span class="ctx-tokens">156k/258k</span>
+                      <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b>60%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                      <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                <div class="composer-bottom-bar">
+                  <div class="composer-tools-left">
+                    <button class="tool-mini-btn" type="button">📎</button>
+                    <button class="tool-mini-btn" type="button">Codex ▾</button>
+                    <button class="tool-mini-btn" type="button">默认权限 ▾</button>
+                  </div>
+                  <div class="composer-tools-right"><button class="send-mini-btn" type="button">↑</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="subsection-title">B. 上下文用量 5 种状态 + 点击明细菜单（420px）</div>
+      <div class="matrix-grid">
+
+        <!-- 1. Normal 60% -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">正常 60%（&lt;70%）</span>
+            <span class="spec-card-note">冷静蓝灰，低干扰</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster">
+                    <button class="res-at-btn" type="button">@</button>
+                    <span class="res-chip" data-kind="file"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg><span class="res-chip-name">LCD.PcbDoc</span></button><button class="res-chip-close" type="button">×</button></span>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill" type="button" onclick="toggleCtxPopover(this)">
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                      <span class="ctx-pct">60%</span>
+                      <span class="ctx-sep">·</span>
+                      <span class="ctx-tokens">156k/258k</span>
+                      <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b>60%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                      <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="1" style="min-height:38px" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Warning >=70% -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">警告 ≥70%（78%）</span>
+            <span class="spec-card-note">琥珀色胶囊 + 顶槽微染，一眼可见</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card tone-warning">
+                <div class="composer-head-strip tone-warning">
+                  <div class="res-cluster">
+                    <button class="res-at-btn" type="button">@</button>
+                    <span class="res-chip" data-kind="file"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg><span class="res-chip-name">LCD.PcbDoc</span></button><button class="res-chip-close" type="button">×</button></span>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill warning" type="button" onclick="toggleCtxPopover(this)" title="上下文偏高 78% · 201k / 258k tokens">
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:78%"></span></span>
+                      <span class="ctx-pct">78%</span>
+                      <span class="ctx-sep">·</span>
+                      <span class="ctx-tokens">201k/258k</span>
+                      <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b style="color:#f4cd88">78%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:78%;background:#d99a20"></span></div>
+                      <div class="ctx-pop-row"><span>201k 已使用</span><span>258k 可用</span></div>
+                      <div class="ctx-pop-compact"><input type="text" placeholder="可选压缩指令…" /><button type="button" onclick="toast('触发手动压缩上下文')">压缩</button></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="1" style="min-height:38px" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Critical >=90% -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">危险 ≥90%（94%）</span>
+            <span class="spec-card-note">红框 + 告警图标 + 「建议压缩」，强提示</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card tone-critical">
+                <div class="composer-head-strip tone-critical">
+                  <div class="res-cluster">
+                    <button class="res-at-btn" type="button">@</button>
+                    <span class="res-chip" data-kind="file"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg><span class="res-chip-name">LCD.PcbDoc</span></button><button class="res-chip-close" type="button">×</button></span>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill critical" type="button" onclick="toggleCtxPopover(this)" title="上下文即将耗尽 94% · 243k / 258k tokens，点击可立即压缩">
+                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2L14 13H2L8 2.2z"/><path d="M8 6.5v3M8 11.2v.4"/></svg>
+                      <span class="ctx-bar"><span class="ctx-bar-fill" style="width:94%"></span></span>
+                      <span class="ctx-pct">94%</span>
+                      <span class="ctx-hint">建议压缩</span>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口 · 接近上限</strong><em>gpt-5.3-codex</em></span><b style="color:#ff9c9c">94%</b></div>
+                      <div class="ctx-pop-meter"><span style="width:94%;background:#e56464"></span></div>
+                      <div class="ctx-pop-row"><span>243k 已使用</span><span>258k 可用</span></div>
+                      <div class="ctx-pop-compact"><input type="text" placeholder="保留关键决策…" /><button type="button" onclick="toast('触发立即压缩上下文')">立即压缩</button></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="1" style="min-height:38px" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Compacting -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">压缩中（compacting）</span>
+            <span class="spec-card-note">绿色呼吸点 + 动态进度条</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster">
+                    <button class="res-at-btn" type="button">@</button>
+                    <span class="res-chip" data-kind="folder"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg><span class="res-chip-name">生产</span></button><button class="res-chip-close" type="button">×</button></span>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill compacting" type="button" onclick="toggleCtxPopover(this)" title="正在压缩上下文">
+                      <span class="ctx-pulse-dot"></span>
+                      <span class="ctx-bar"><span class="ctx-bar-fill"></span></span>
+                      <span>正在压缩上下文</span>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b style="color:#8ce0b7">压缩中</b></div>
+                      <div class="ctx-pop-row" style="margin-top:8px"><span>正在整理历史消息以释放空间…</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="1" style="min-height:38px" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Unreported -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">未上报（contextUsage = null）</span>
+            <span class="spec-card-note">新会话静默占位，点击仍可查看说明</span>
+          </div>
+          <div class="panel-frame">
+            <div class="new-composer-wrap" style="border-top:0;border-radius:7px">
+              <div class="new-input-card">
+                <div class="composer-head-strip">
+                  <div class="res-cluster">
+                    <button class="res-empty-trigger" type="button" onclick="toast('打开 @ 资源选择菜单')">
+                      <span class="at-glyph">@</span>
+                      <span class="empty-text">挂载文件、Tab 或任务资源</span>
+                    </button>
+                  </div>
+                  <div class="ctx-wrap">
+                    <button class="ctx-pill unreported" type="button" onclick="toggleCtxPopover(this)" title="上下文占用将在 Agent 运行后显示">
+                      <span class="ctx-bar"></span>
+                      <span>上下文待上报</span>
+                    </button>
+                    <div class="ctx-popover" role="dialog">
+                      <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>等待 SDK 数据</em></span><b style="color:var(--chat-faint)">未知</b></div>
+                      <div class="ctx-pop-row" style="margin-top:8px"><span>暂无 SDK 用量数据，Agent 运行后自动上报。</span></div>
+                    </div>
+                  </div>
+                </div>
+                <textarea class="composer-textarea" rows="1" style="min-height:38px" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. Context popover open reference -->
+        <div class="spec-card" style="width: 310px;">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">点击胶囊后的明细浮层（沿用现有能力）</span>
+          </div>
+          <div class="ctx-popover inline-preview">
+            <div class="ctx-pop-head">
+              <span><strong>上下文窗口</strong><em>claude-sonnet-4-6</em></span>
+              <b>60%</b>
+            </div>
+            <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+            <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+            <div class="ctx-pop-cats">
+              <div class="ctx-pop-row"><span>会话消息</span><strong>98k</strong></div>
+              <div class="ctx-pop-row"><span>工具定义</span><strong>31k</strong></div>
+              <div class="ctx-pop-row"><span>系统提示</span><strong>18k</strong></div>
+              <div class="ctx-pop-row"><span>项目记忆</span><strong>9k</strong></div>
+            </div>
+            <div class="ctx-pop-row" style="margin-top:8px"><span>自动压缩</span><strong>约 220k</strong></div>
+            <div class="ctx-pop-compact">
+              <input type="text" placeholder="可选压缩指令…" />
+              <button type="button" onclick="toast('触发手动压缩上下文')">压缩</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 2: BLOCK 2 CHAT HEADER — COMPARE & ALL STATES
+         ================================================================ -->
+    <section id="header-compare">
+      <div class="section-head">
+        <h2>区块 2：会话顶部（其他会话动态 + 标题 + 标注 + 编辑 + 会话信息）</h2>
+        <p>核心策略：取消独立的顶部横条，将「其他会话动态」收编进 44px 单行会话标题栏右侧（与 ⌄ 展开按钮用 14px 竖线隔开），保留全量独立点击筛选能力。</p>
+      </div>
+
+      <!-- Direct Before vs After Header Strip -->
+      <div class="compare-grid">
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title"><span class="badge before">现状</span> 两条横栏 + 两条分割线（83px）</span>
+            <span class="badge width-tag">420px</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="before-workspace-header">
+                <button class="before-update-btn" type="button"><i></i><span>4 新完成</span></button>
+              </div>
+              <div class="before-panel-header">
+                <button class="before-title-btn" type="button">
+                  <strong>我想开始理解这个驱动板电路，有什么建议吗？</strong>
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>
+                </button>
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#aab7c1" stroke-width="1.4"><path d="M4 6l4 4 4-4"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title"><span class="badge after">新方案</span> 单行融合顶栏（44px · 省 39px）</span>
+            <span class="badge width-tag">420px</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header" data-interactive-header data-title="我想开始理解这个驱动板电路，有什么建议吗？" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" title="编辑标题与标注" onclick="enterEditMode(this)">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button" title="新完成 · 4 个其他会话，点击查看" onclick="toast('跳转会话列表 · 筛选：新完成 (4)')">
+                      <span class="upd-dot done"></span><span>4</span><span class="upd-label-full">新完成</span><span class="upd-label-short">完成</span>
+                    </button>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button" onclick="toast('已复制诊断')">复制诊断</button>
+                  </div>
+                  <div class="details-chips-row">
+                    <span class="details-chips-label">工作现场</span>
+                    <span class="details-ctx-chip">📁 driver-board-v2</span>
+                    <span class="details-ctx-chip">📄 LCD.PcbDoc</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Header States Matrix -->
+      <div id="header-states" class="subsection-title">会话顶部全状态矩阵（420px · 点击 ✎ / ⌄ / 动态计数可交互）</div>
+      <div class="matrix-grid">
+
+        <!-- 1. No other updates -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">1. 无其他动态</span>
+            <span class="spec-card-note">标题享有全宽，右侧仅保留 ⌄ 按钮</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header" data-interactive-header data-title="驱动板电源树核对" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" onclick="enterEditMode(this)">
+                        <span class="new-title-text">驱动板电源树核对</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>Claude Code</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button" onclick="toast('已复制诊断')">复制诊断</button>
+                  </div>
+                  <div class="details-chips-row">
+                    <span class="details-chips-label">工作现场</span>
+                    <span class="details-ctx-chip">📁 driver-board-v2</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Only "4 新完成" -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">2. 只有「4 新完成」</span>
+            <span class="spec-card-note">单状态完整标签胶囊，语义直接</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header" data-interactive-header data-title="驱动板电源树核对" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" onclick="enterEditMode(this)">
+                        <span class="new-title-text">驱动板电源树核对</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button" title="新完成 · 4 个其他会话，点击查看" onclick="toast('跳转会话列表 · 筛选：新完成 (4)')">
+                      <span class="upd-dot done"></span><span>4</span><span class="upd-label-full">新完成</span><span class="upd-label-short">完成</span>
+                    </button>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button" onclick="toast('已复制诊断')">复制诊断</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. All 3 statuses simultaneously with counts > 9 -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">3. 三态同时存在且数量 &gt;9</span>
+            <span class="spec-card-note">分段胶囊 + 待确认琥珀高亮，每段独立筛选</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header" data-interactive-header data-title="我想开始理解这个驱动板电路，有什么建议吗？" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" onclick="enterEditMode(this)">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <div class="upd-group" role="group" aria-label="其他会话动态">
+                      <button class="upd-seg pending" type="button" aria-label="待确认 12" title="待确认 · 12 个其他会话，点击查看" onclick="toast('跳转会话列表 · 筛选：待确认 (12)')">
+                        <span class="upd-dot pending"></span><span class="seg-num">12</span><span class="seg-text">确认</span>
+                      </button>
+                      <button class="upd-seg" type="button" aria-label="运行中 3" title="运行中 · 3 个其他会话，点击查看" onclick="toast('跳转会话列表 · 筛选：运行中 (3)')">
+                        <span class="upd-dot running"></span><span class="seg-num">3</span><span class="seg-text">运行</span>
+                      </button>
+                      <button class="upd-seg" type="button" aria-label="新完成 14" title="新完成 · 14 个其他会话，点击查看" onclick="toast('跳转会话列表 · 筛选：新完成 (14)')">
+                        <span class="upd-dot done"></span><span class="seg-num">14</span><span class="seg-text">完成</span>
+                      </button>
+                    </div>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot running"></span>运行中</span></div>
+                    <button class="details-diag-btn" type="button" onclick="toast('已复制诊断')">复制诊断</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span class="spec-card-note">420px 下「12 确认｜3 运行｜14 完成」仅占 ~155px，标题仍留 ~205px 可读；待确认优先琥珀着色。</span>
+        </div>
+
+        <!-- 4. Very long truncated title -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">4. 标题很长被截断</span>
+            <span class="spec-card-note">单行省略 + ✎ 紧贴不丢 + 右侧绝不被挤出</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header" data-interactive-header data-title="排查 STM32H743 驱动板在低温启动时 LCD 背光 PWM 闪烁且伴随 I2C 通信偶发超时的根因分析" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" title="排查 STM32H743 驱动板在低温启动时 LCD 背光 PWM 闪烁且伴随 I2C 通信偶发超时的根因分析（点击编辑）" onclick="enterEditMode(this)">
+                        <span class="new-title-text">排查 STM32H743 驱动板在低温启动时 LCD 背光 PWM 闪烁且伴随 I2C 通信偶发超时的根因分析</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button" onclick="toast('跳转会话列表 · 筛选：新完成 (4)')">
+                      <span class="upd-dot done"></span><span>4</span><span class="upd-label-full">新完成</span><span class="upd-label-short">完成</span>
+                    </button>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button">复制诊断</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. With Annotation -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">5. 有个人标注（annotation）</span>
+            <span class="spec-card-note">仅在有标注时增高 10px，右侧按钮顶对齐不跳动</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header" data-interactive-header data-title="我想开始理解这个驱动板电路，有什么建议吗？" data-note="主控板 v2.1 核对 · 等硬件同事确认 R14 阻值">
+                <div class="new-header-main has-note">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" onclick="enterEditMode(this)">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                    <button class="new-note-pill" type="button" title="个人标注（点击编辑）：主控板 v2.1 核对 · 等硬件同事确认 R14 阻值" onclick="enterEditMode(this)">
+                      <span>主控板 v2.1 核对 · 等硬件同事确认 R14 阻值</span>
+                    </button>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button" onclick="toast('跳转会话列表 · 筛选：新完成 (4)')">
+                      <span class="upd-dot done"></span><span>4</span><span class="upd-label-full">新完成</span><span class="upd-label-short">完成</span>
+                    </button>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button">复制诊断</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6. Editing mode (ConversationTitleEditor) -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">6. 编辑中（ConversationTitleEditor）</span>
+            <span class="spec-card-note">整宽展开，避免 320px 窄栏下表单被右侧挤压</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header">
+                <form class="new-title-editor" onsubmit="event.preventDefault(); toast('已保存标题与标注');">
+                  <div class="editor-field">
+                    <label for="ed-title">标题</label>
+                    <input id="ed-title" type="text" maxlength="80" value="我想开始理解这个驱动板电路，有什么建议吗？" />
+                  </div>
+                  <div class="editor-field">
+                    <label for="ed-note">标注</label>
+                    <input id="ed-note" type="text" maxlength="80" value="主控板 v2.1 核对" placeholder="可选，用于标记当前进度或待办…" />
+                  </div>
+                  <div class="editor-actions">
+                    <span class="editor-kbd-hint">Enter 保存 · Esc 取消</span>
+                    <div class="editor-btns">
+                      <button class="btn-ghost" type="button" onclick="toast('已取消编辑')">取消</button>
+                      <button class="btn-primary" type="submit">保存</button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 7. Expanded Session Details drawer preview -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">7. 会话信息已展开（agent-chat-details）</span>
+            <span class="spec-card-note">⌄ 旋转高亮，信息条清晰分层</span>
+          </div>
+          <div class="panel-frame">
+            <div class="panel-frame-inner">
+              <div class="new-chat-header">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button">
+                      <span class="upd-dot done"></span><span>4</span><span class="upd-label-full">新完成</span>
+                    </button>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="true" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer open">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left">
+                      <strong style="color:var(--chat-ink);font-weight:600">本机 Codex</strong>
+                      <span class="details-status-pill"><span class="upd-dot done"></span>就绪</span>
+                    </div>
+                    <button class="details-diag-btn" type="button" onclick="toast('已复制诊断信息')">
+                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="3" width="9" height="11" rx="1.5"/><path d="M6 1.5h5v2.5H6z"/></svg>
+                      复制诊断
+                    </button>
+                  </div>
+                  <div class="details-chips-row">
+                    <span class="details-chips-label">工作现场</span>
+                    <span class="details-ctx-chip">📁 driver-board-v2</span>
+                    <span class="details-ctx-chip">📄 LCD.PcbDoc</span>
+                    <span class="details-ctx-chip">🌐 TI_SNVA718</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 3: 320px NARROW SIDEBAR STRESS TEST
+         ================================================================ -->
+    <section id="narrow-320">
+      <div class="section-head">
+        <h2>320px 窄宽度专项验证（@container 响应式降级）</h2>
+        <p>侧栏被拖窄至 ~320px 时：顶部多状态自动收敛为「色点 + 数字」，单状态收敛为短标签「4 完成」；输入区上下文胶囊自动隐藏 token 分母只保留「条 + 百分比」，确保标题和资源始终不被挤爆。</p>
+      </div>
+
+      <div class="matrix-grid">
+        <!-- 320px Case 1: 3 statuses >9 + 8 resources + normal 60% -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">极限拥挤：三态 &gt;9 + 8 资源折叠 + 60%</span>
+            <span class="badge width-tag">320px</span>
+          </div>
+          <div class="panel-frame narrow">
+            <div class="panel-frame-inner allow-overflow">
+              <div class="studio-window-sliver">
+                <div class="seg"><span class="active">会话</span><span>Bot</span></div>
+              </div>
+              <div class="new-chat-header" data-interactive-header data-title="我想开始理解这个驱动板电路，有什么建议吗？" data-note="">
+                <div class="new-header-main">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" onclick="enterEditMode(this)">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="new-header-right">
+                    <div class="upd-group" role="group" aria-label="其他会话动态">
+                      <button class="upd-seg pending" type="button" aria-label="待确认 12" title="待确认 · 12 个其他会话" onclick="toast('跳转会话列表 · 筛选：待确认 (12)')">
+                        <span class="upd-dot pending"></span><span class="seg-num">12</span><span class="seg-text">确认</span>
+                      </button>
+                      <button class="upd-seg" type="button" aria-label="运行中 3" title="运行中 · 3 个其他会话" onclick="toast('跳转会话列表 · 筛选：运行中 (3)')">
+                        <span class="upd-dot running"></span><span class="seg-num">3</span><span class="seg-text">运行</span>
+                      </button>
+                      <button class="upd-seg" type="button" aria-label="新完成 14" title="新完成 · 14 个其他会话" onclick="toast('跳转会话列表 · 筛选：新完成 (14)')">
+                        <span class="upd-dot done"></span><span class="seg-num">14</span><span class="seg-text">完成</span>
+                      </button>
+                    </div>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button">诊断</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chat-excerpt">
+                <div class="chat-msg-assistant" style="font-size:11.5px">
+                  <div class="chat-author-row"><span>助手</span><time>23:01</time></div>
+                  320px 窄栏下，顶部三态自动压缩为色点+数字，标题仍可清晰显示 8–10 个字。
+                </div>
+              </div>
+
+              <div class="new-composer-wrap">
+                <div class="new-input-card">
+                  <div class="composer-head-strip">
+                    <div class="res-cluster" data-overflow-cluster data-visible-limit="1" data-expanded="false">
+                      <button class="res-at-btn" type="button" title="添加资源（@）">@</button>
+                      <span class="res-chip" data-kind="file" title="LCD.PcbDoc">
+                        <button class="res-chip-open" type="button">
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                          <span class="res-chip-name">LCD.PcbDoc</span>
+                        </button>
+                        <button class="res-chip-close" type="button" onclick="removeOverflowChip(this)">×</button>
+                      </span>
+                      <span class="res-chip" data-kind="folder" data-extra title="生产"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg><span class="res-chip-name">生产</span></button><button class="res-chip-close" type="button" onclick="removeOverflowChip(this)">×</button></span>
+                      <span class="res-chip transient" data-kind="file-range" data-extra title="motor_ctrl.c L42-88"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg><span class="res-chip-name">motor_ctrl.c</span><span class="res-range-badge">L42–88</span></button><button class="res-chip-close" type="button" onclick="removeOverflowChip(this)">×</button></span>
+                      <span class="res-chip" data-kind="browser" data-extra title="TI_SNVA718.pdf"><button class="res-chip-open" type="button"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="8" cy="8" r="5.5"/></svg><span class="res-chip-name">TI_SNVA718.pdf</span></button><button class="res-chip-close" type="button" onclick="removeOverflowChip(this)">×</button></span>
+                      <button class="res-overflow-btn" type="button" aria-expanded="false" onclick="toggleOverflowCluster(this)">+3</button>
+                    </div>
+                    <div class="ctx-wrap">
+                      <button class="ctx-pill" type="button" onclick="toggleCtxPopover(this)" title="上下文 60% · 156k / 258k tokens">
+                        <span class="ctx-bar"><span class="ctx-bar-fill" style="width:60%"></span></span>
+                        <span class="ctx-pct">60%</span>
+                        <span class="ctx-sep">·</span>
+                        <span class="ctx-tokens">156k/258k</span>
+                        <svg class="ctx-caret" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg>
+                      </button>
+                      <div class="ctx-popover" role="dialog">
+                        <div class="ctx-pop-head"><span><strong>上下文窗口</strong><em>gpt-5.3-codex</em></span><b>60%</b></div>
+                        <div class="ctx-pop-meter"><span style="width:60%"></span></div>
+                        <div class="ctx-pop-row"><span>156k 已使用</span><span>258k 可用</span></div>
+                      </div>
+                    </div>
+                  </div>
+                  <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                  <div class="composer-bottom-bar">
+                    <div class="composer-tools-left">
+                      <button class="tool-mini-btn" type="button">📎</button>
+                      <button class="tool-mini-btn" type="button">Codex ▾</button>
+                      <button class="tool-mini-btn" type="button">权限 ▾</button>
+                    </div>
+                    <div class="composer-tools-right"><button class="send-mini-btn" type="button">↑</button></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 320px Case 2: Single status short label + annotation + 94% critical -->
+        <div class="spec-card">
+          <div class="spec-card-bar">
+            <span class="spec-card-title">窄栏告警：4 完成 + 有标注 + 94% 危险</span>
+            <span class="badge width-tag">320px</span>
+          </div>
+          <div class="panel-frame narrow">
+            <div class="panel-frame-inner allow-overflow">
+              <div class="studio-window-sliver">
+                <div class="seg"><span class="active">会话</span><span>Bot</span></div>
+              </div>
+              <div class="new-chat-header" data-interactive-header data-title="我想开始理解这个驱动板电路，有什么建议吗？" data-note="主控板 v2.1 核对">
+                <div class="new-header-main has-note">
+                  <div class="new-title-col">
+                    <div class="new-title-row">
+                      <button class="new-title-trigger" type="button" onclick="enterEditMode(this)">
+                        <span class="new-title-text">我想开始理解这个驱动板电路，有什么建议吗？</span>
+                        <span class="new-edit-icon"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg></span>
+                      </button>
+                    </div>
+                    <button class="new-note-pill" type="button" onclick="enterEditMode(this)"><span>主控板 v2.1 核对</span></button>
+                  </div>
+                  <div class="new-header-right">
+                    <button class="upd-single-btn" type="button" onclick="toast('跳转会话列表 · 筛选：新完成 (4)')">
+                      <span class="upd-dot done"></span><span>4</span><span class="upd-label-full">新完成</span><span class="upd-label-short">完成</span>
+                    </button>
+                    <span class="header-vdiv"></span>
+                    <button class="new-details-btn" type="button" aria-label="会话信息" aria-expanded="false" onclick="toggleDetails(this)">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="new-details-drawer">
+                  <div class="details-meta-row">
+                    <div class="details-meta-left"><span>本机 Codex</span><span class="details-status-pill"><span class="upd-dot done"></span>就绪</span></div>
+                    <button class="details-diag-btn" type="button">诊断</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chat-excerpt">
+                <div class="chat-msg-assistant" style="font-size:11.5px">
+                  <div class="chat-author-row"><span>助手</span><time>23:04</time></div>
+                  窄栏下 94% 告警依然保留红色告警图标、红框与百分比，一眼可见。
+                </div>
+              </div>
+
+              <div class="new-composer-wrap">
+                <div class="new-input-card tone-critical">
+                  <div class="composer-head-strip tone-critical">
+                    <div class="res-cluster">
+                      <button class="res-at-btn" type="button">@</button>
+                      <span class="res-chip transient" data-kind="file-range" title="motor_ctrl.c L42-88">
+                        <button class="res-chip-open" type="button">
+                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
+                          <span class="res-chip-name">motor_ctrl.c</span>
+                          <span class="res-range-badge">L42–88</span>
+                        </button>
+                        <button class="res-chip-close" type="button" onclick="removeChip(this)">×</button>
+                      </span>
+                    </div>
+                    <div class="ctx-wrap">
+                      <button class="ctx-pill critical" type="button" onclick="toggleCtxPopover(this)" title="上下文 94% · 243k / 258k tokens，建议立即压缩">
+                        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2L14 13H2L8 2.2z"/><path d="M8 6.5v3M8 11.2v.4"/></svg>
+                        <span class="ctx-bar"><span class="ctx-bar-fill" style="width:94%"></span></span>
+                        <span class="ctx-pct">94%</span>
+                        <span class="ctx-hint">建议压缩</span>
+                      </button>
+                      <div class="ctx-popover" role="dialog">
+                        <div class="ctx-pop-head"><span><strong>上下文窗口 · 接近上限</strong><em>gpt-5.3-codex</em></span><b style="color:#ff9c9c">94%</b></div>
+                        <div class="ctx-pop-meter"><span style="width:94%;background:#e56464"></span></div>
+                        <div class="ctx-pop-row"><span>243k 已使用</span><span>258k 可用</span></div>
+                        <div class="ctx-pop-compact"><input type="text" placeholder="压缩指令…" /><button type="button" onclick="toast('触发立即压缩')">压缩</button></div>
+                      </div>
+                    </div>
+                  </div>
+                  <textarea class="composer-textarea" rows="2" placeholder="继续提问，或用 @ 引用资源…"></textarea>
+                  <div class="composer-bottom-bar">
+                    <div class="composer-tools-left">
+                      <button class="tool-mini-btn" type="button">📎</button>
+                      <button class="tool-mini-btn" type="button">Codex ▾</button>
+                      <button class="tool-mini-btn" type="button">权限 ▾</button>
+                    </div>
+                    <div class="composer-tools-right"><button class="send-mini-btn" type="button">↑</button></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+  </main>
+
+  <div id="demo-toast" class="demo-toast" role="status" aria-live="polite"></div>
+
+  <script>
+    let toastTimer = null;
+    function toast(msg) {
+      const el = document.getElementById('demo-toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    /* Context popover toggle */
+    function toggleCtxPopover(btn) {
+      const pop = btn.parentElement.querySelector('.ctx-popover');
+      if (!pop) return;
+      const willOpen = !pop.classList.contains('open');
+      document.querySelectorAll('.ctx-popover.open').forEach((p) => {
+        p.classList.remove('open');
+        const b = p.parentElement.querySelector('.ctx-pill');
+        if (b) b.setAttribute('aria-expanded', 'false');
+      });
+      if (willOpen) {
+        pop.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+      }
+    }
+
+    /* Close popovers on outside click or Escape */
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.ctx-wrap')) {
+        document.querySelectorAll('.ctx-popover.open').forEach((p) => {
+          p.classList.remove('open');
+          const b = p.parentElement.querySelector('.ctx-pill');
+          if (b) b.setAttribute('aria-expanded', 'false');
+        });
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.ctx-popover.open').forEach((p) => p.classList.remove('open'));
+        document.querySelectorAll('[data-overflow-cluster][data-expanded="true"]').forEach((c) => {
+          setOverflowState(c, false);
+        });
+      }
+    });
+
+    /* Resource chip removal (non-overflow cards) */
+    function removeChip(closeBtn) {
+      const chip = closeBtn.closest('.res-chip');
+      const cluster = closeBtn.closest('.res-cluster');
+      const name = chip.querySelector('.res-chip-name')?.textContent || '资源';
+      chip.remove();
+      toast('已移除资源：' + name);
+      if (cluster && cluster.querySelectorAll('.res-chip').length === 0) {
+        cluster.innerHTML =
+          '<button class="res-empty-trigger" type="button" onclick="toast(\'打开 @ 资源选择菜单\')">' +
+          '<span class="at-glyph">@</span><span class="empty-text">挂载文件、Tab 或任务资源</span></button>';
+      }
+    }
+
+    /* Overflow cluster logic */
+    function syncOverflowCluster(cluster) {
+      const expanded = cluster.dataset.expanded === 'true';
+      const limit = Number(cluster.dataset.visibleLimit || 2);
+      const chips = Array.from(cluster.querySelectorAll('.res-chip'));
+      const btn = cluster.querySelector('.res-overflow-btn');
+      cluster.classList.toggle('expanded', expanded);
+
+      chips.forEach((chip, idx) => {
+        chip.style.display = (!expanded && idx >= limit) ? 'none' : '';
+      });
+
+      const hiddenCount = Math.max(0, chips.length - limit);
+      if (!btn) return;
+      if (hiddenCount === 0) {
+        btn.style.display = 'none';
+        cluster.classList.remove('expanded');
+        cluster.dataset.expanded = 'false';
+      } else if (expanded) {
+        btn.style.display = '';
+        btn.textContent = '收起';
+        btn.classList.add('collapse-label');
+        btn.setAttribute('aria-expanded', 'true');
+        btn.title = '收起已展开的资源列表（Esc）';
+      } else {
+        btn.style.display = '';
+        btn.textContent = '+' + hiddenCount;
+        btn.classList.remove('collapse-label');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.title = '展开其余 ' + hiddenCount + ' 个已挂载资源';
+      }
+    }
+
+    function setOverflowState(cluster, expanded) {
+      cluster.dataset.expanded = expanded ? 'true' : 'false';
+      syncOverflowCluster(cluster);
+    }
+
+    function toggleOverflowCluster(btn) {
+      const cluster = btn.closest('[data-overflow-cluster]');
+      setOverflowState(cluster, cluster.dataset.expanded !== 'true');
+    }
+
+    function toggleOverflowCard(btn) {
+      const card = btn.closest('.spec-card');
+      const cluster = card.querySelector('[data-overflow-cluster]');
+      if (cluster) setOverflowState(cluster, cluster.dataset.expanded !== 'true');
+    }
+
+    function removeOverflowChip(closeBtn) {
+      const chip = closeBtn.closest('.res-chip');
+      const cluster = closeBtn.closest('[data-overflow-cluster]');
+      const name = chip.querySelector('.res-chip-name')?.textContent || '资源';
+      chip.remove();
+      toast('已移除资源：' + name);
+      syncOverflowCluster(cluster);
+    }
+
+    /* Initialize all overflow clusters */
+    document.querySelectorAll('[data-overflow-cluster]').forEach(syncOverflowCluster);
+
+    /* Session Details drawer toggle */
+    function toggleDetails(btn) {
+      const header = btn.closest('.new-chat-header');
+      const drawer = header.querySelector('.new-details-drawer');
+      if (!drawer) return;
+      const open = !drawer.classList.contains('open');
+      drawer.classList.toggle('open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    /* Interactive Inline Title/Annotation Editor */
+    function enterEditMode(trigger) {
+      const header = trigger.closest('[data-interactive-header]');
+      if (!header || header.querySelector('.new-title-editor')) return;
+      const mainRow = header.querySelector('.new-header-main');
+      const drawer = header.querySelector('.new-details-drawer');
+      const title = header.dataset.title || '';
+      const note = header.dataset.note || '';
+
+      mainRow.style.display = 'none';
+      if (drawer) drawer.classList.remove('open');
+
+      const form = document.createElement('form');
+      form.className = 'new-title-editor';
+      form.innerHTML =
+        '<div class="editor-field"><label>标题</label><input name="title" maxlength="80" required /></div>' +
+        '<div class="editor-field"><label>标注</label><input name="note" maxlength="80" placeholder="可选，用于标记当前进度或待办…" /></div>' +
+        '<div class="editor-actions"><span class="editor-kbd-hint">Enter 保存 · Esc 取消</span>' +
+        '<div class="editor-btns"><button class="btn-ghost" type="button">取消</button><button class="btn-primary" type="submit">保存</button></div></div>';
+
+      const titleInput = form.querySelector('input[name="title"]');
+      const noteInput = form.querySelector('input[name="note"]');
+      titleInput.value = title;
+      noteInput.value = note;
+
+      const exit = () => {
+        form.remove();
+        mainRow.style.display = '';
+      };
+
+      form.querySelector('.btn-ghost').addEventListener('click', exit);
+      form.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          exit();
+        }
+      });
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const nextTitle = titleInput.value.trim();
+        const nextNote = noteInput.value.trim();
+        if (!nextTitle) return;
+        header.dataset.title = nextTitle;
+        header.dataset.note = nextNote;
+        const textEl = header.querySelector('.new-title-text');
+        if (textEl) textEl.textContent = nextTitle;
+
+        const titleCol = header.querySelector('.new-title-col');
+        let noteBtn = titleCol.querySelector('.new-note-pill');
+        if (nextNote) {
+          if (!noteBtn) {
+            noteBtn = document.createElement('button');
+            noteBtn.type = 'button';
+            noteBtn.className = 'new-note-pill';
+            noteBtn.onclick = () => enterEditMode(noteBtn);
+            noteBtn.innerHTML = '<span></span>';
+            titleCol.appendChild(noteBtn);
+          }
+          noteBtn.querySelector('span').textContent = nextNote;
+          noteBtn.title = '个人标注（点击编辑）：' + nextNote;
+          mainRow.classList.add('has-note');
+        } else {
+          if (noteBtn) noteBtn.remove();
+          mainRow.classList.remove('has-note');
+        }
+        toast('已更新会话标题与标注');
+        exit();
+      });
+
+      header.insertBefore(form, mainRow);
+      titleInput.focus();
+      titleInput.select();
+    }
+  </script>
+</body>
+</html>

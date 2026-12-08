@@ -51,10 +51,14 @@ import {
   finishVoiceInput,
 } from '../../features/voice-input/voice-input-controller'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
+import { OtherSessionUpdates } from '../../features/agent-conversations/other-session-updates'
 import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import {
-  AgentComposerToolbar,
+  AgentComposerToolbarView,
+  useComposerMenu,
+  AgentContextUsageControl,
+  resolveCompactContextUsageTone,
   type AgentComposerToolbarProps,
 } from '../../features/agent-composer/AgentComposerToolbar'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
@@ -427,9 +431,84 @@ export function PanelHeader({
       ) : null}
     </>
   )
+  if (detailsChips) {
+    const isEditing = Boolean(model.editTitle && editing === model.editTitle.id)
+    const hasNote = Boolean(model.editTitle?.annotation)
+    return (
+      <header className="agent-panel-header" data-agent-landmark="header">
+        {isEditing && model.editTitle ? (
+          <ConversationTitleEditor
+            key={editing!}
+            title={model.title}
+            annotation={model.editTitle.annotation}
+            onCancel={() => setEditing(null)}
+            onSave={(title, note) => {
+              model.editTitle?.save(title, note)
+              setEditing(null)
+            }}
+          />
+        ) : (
+          <div className={`agent-panel-header-main${hasNote ? ' has-note' : ''}`}>
+            <div className="agent-panel-heading">
+              {model.editTitle ? (
+                <>
+                  <button
+                    type="button"
+                    className="conversation-edit-title"
+                    title="编辑标题与标注"
+                    onClick={() => setEditing(model.editTitle!.id)}
+                  >
+                    <strong title={model.title}>{model.title}</strong>
+                    <span className="agent-chat-edit-icon" aria-hidden="true">
+                      <IconPencil size={12} />
+                    </span>
+                  </button>
+                  {model.editTitle.annotation && (
+                    <button
+                      type="button"
+                      className="agent-chat-note"
+                      title={`个人标注（点击编辑）：${model.editTitle.annotation}`}
+                      onClick={() => setEditing(model.editTitle!.id)}
+                    >
+                      <span>{model.editTitle.annotation}</span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <strong className="agent-chat-title-readonly" title={model.title}>
+                  {model.title}
+                </strong>
+              )}
+            </div>
+            <div className="agent-panel-header-actions">
+              <OtherSessionUpdates />
+              <button
+                type="button"
+                className="agent-chat-info-toggle"
+                aria-label="会话信息"
+                aria-expanded={expanded}
+                title="会话信息与操作目标"
+                onClick={() => setExpanded(!expanded)}
+              >
+                <IconChevronDown size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="agent-chat-details" hidden={!expanded || isEditing}>
+          <div className="agent-chat-details-line">
+            <span>{model.runtimeLabel}</span>
+            {statusAndDiagnostics}
+          </div>
+          <ContextBar chips={detailsChips} />
+        </div>
+      </header>
+    )
+  }
+
   return (
     <header className="agent-panel-header" data-agent-landmark="header">
-      {!detailsChips && <IconRobot size={15} />}
+      <IconRobot size={15} />
       <div className="agent-panel-heading">
         {model.editTitle ? (
           editing === model.editTitle.id ? (
@@ -446,12 +525,12 @@ export function PanelHeader({
           ) : (
             <>
               <button
+                type="button"
                 className="conversation-edit-title"
                 title="编辑标题与标注"
                 onClick={() => setEditing(model.editTitle!.id)}
               >
-                <strong>{model.title}</strong>{' '}
-                {detailsChips ? <IconPencil size={13} /> : <span aria-hidden="true">✎</span>}
+                <strong>{model.title}</strong> <span aria-hidden="true">✎</span>
               </button>
               {model.editTitle.annotation && (
                 <span className="agent-chat-note">{model.editTitle.annotation}</span>
@@ -461,30 +540,9 @@ export function PanelHeader({
         ) : (
           <strong>{model.title}</strong>
         )}
-        {!detailsChips && <span>{model.runtimeLabel}</span>}
+        <span>{model.runtimeLabel}</span>
       </div>
-      {detailsChips ? (
-        <>
-          <button
-            className="agent-chat-info-toggle"
-            aria-label="会话信息"
-            aria-expanded={expanded}
-            title="会话信息与操作目标"
-            onClick={() => setExpanded(!expanded)}
-          >
-            <IconChevronDown size={13} />
-          </button>
-          <div className="agent-chat-details" hidden={!expanded}>
-            <div className="agent-chat-details-line">
-              <span>{model.runtimeLabel}</span>
-              {statusAndDiagnostics}
-            </div>
-            <ContextBar chips={detailsChips} />
-          </div>
-        </>
-      ) : (
-        statusAndDiagnostics
-      )}
+      {statusAndDiagnostics}
     </header>
   )
 }
@@ -986,6 +1044,25 @@ export function ComposerFrame({
   )
 
   const enhancements = model.enhancements
+  const localToolbar = model.actionBar.kind === 'local' ? model.actionBar.toolbar : null
+  const toolbarMenu = useComposerMenu(localToolbar?.menuRequest)
+  const showCompactTopSlot =
+    compact &&
+    Boolean(localToolbar || enhancements?.mountedResources || enhancements?.mountedSkills)
+  const compactContextTone =
+    compact && localToolbar
+      ? resolveCompactContextUsageTone(localToolbar.contextUsage, localToolbar.contextCompaction)
+      : 'normal'
+  const cardToneClass =
+    compactContextTone === 'critical'
+      ? ' tone-critical'
+      : compactContextTone === 'warning'
+        ? ' tone-warning'
+        : ''
+  const handleOpenResourceMenuFromSlot = useCallback(() => {
+    localToolbar?.onOpenResourceMenu()
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }, [localToolbar])
   return (
     <>
       <div
@@ -1037,22 +1114,47 @@ export function ComposerFrame({
             onRequestClose={enhancements.skillCandidates.onRequestClose}
           />
         ) : null}
-        {enhancements?.mountedResources &&
-        (!compact || enhancements.mountedResources.items.length > 0) ? (
+        {!compact && enhancements?.mountedResources ? (
           <MountedResourceBar
             resources={enhancements.mountedResources.items}
             onRemove={enhancements.mountedResources.onRemove}
             onOpen={enhancements.mountedResources.onOpen}
           />
         ) : null}
-        {enhancements?.mountedSkills ? (
+        {!compact && enhancements?.mountedSkills ? (
           <MountedSkillStrip
             skills={enhancements.mountedSkills.items}
             availableSkills={enhancements.mountedSkills.availableSkills}
             onRemove={enhancements.mountedSkills.onRemove}
           />
         ) : null}
-        <div className="agent-input-card">
+        <div className={`agent-input-card${cardToneClass}`}>
+          {showCompactTopSlot ? (
+            <div className={`agent-input-top-slot${cardToneClass}`}>
+              <MountedResourceBar
+                compact
+                resources={enhancements?.mountedResources?.items ?? []}
+                onRemove={(id) => enhancements?.mountedResources?.onRemove(id)}
+                onOpen={enhancements?.mountedResources?.onOpen}
+                skills={enhancements?.mountedSkills?.items ?? []}
+                availableSkills={enhancements?.mountedSkills?.availableSkills ?? []}
+                onRemoveSkill={(skill) => enhancements?.mountedSkills?.onRemove(skill)}
+                onOpenResourceMenu={handleOpenResourceMenuFromSlot}
+              />
+              {localToolbar ? (
+                <AgentContextUsageControl
+                  compact
+                  contextUsage={localToolbar.contextUsage}
+                  contextCompaction={localToolbar.contextCompaction}
+                  canCompact={localToolbar.canCompact}
+                  runtimeBinding={localToolbar.runtimeBinding}
+                  onCompactContext={localToolbar.onCompactContext}
+                  open={toolbarMenu.openMenu === 'context'}
+                  onOpenChange={(open) => toolbarMenu.setOpenMenu(open ? 'context' : null)}
+                />
+              ) : null}
+            </div>
+          ) : null}
           {enhancements?.images ? (
             <ImageAttachmentStrip
               images={enhancements.images.items}
@@ -1089,6 +1191,8 @@ export function ComposerFrame({
           />
           <VoiceInputStrip owner={voice.owner} />
           <ActionBar
+            toolbarMenu={toolbarMenu}
+            compact={compact}
             model={model}
             submit={submit}
             voice={{ owner: voice.owner, toggle: voice.toggle }}
@@ -1105,10 +1209,14 @@ export function ComposerFrame({
 }
 
 export function ActionBar({
+  toolbarMenu,
+  compact = false,
   model,
   submit,
   voice,
 }: {
+  toolbarMenu: ReturnType<typeof useComposerMenu>
+  compact?: boolean
   model: AgentPanelComposerModel
   submit(): void
   /** 语音输入（麦克风按钮放在发送左侧）。 */
@@ -1230,8 +1338,10 @@ export function ActionBar({
   if (model.actionBar.kind === 'local') {
     return (
       <div data-agent-landmark="action-bar">
-        <AgentComposerToolbar
+        <AgentComposerToolbarView
+          menu={toolbarMenu}
           {...model.actionBar.toolbar}
+          renderContextUsage={!compact}
           canSend={model.canSubmit}
           sendButton={primaryAction}
         />

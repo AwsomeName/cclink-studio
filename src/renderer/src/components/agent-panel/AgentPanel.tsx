@@ -112,6 +112,28 @@ import {
   type BrowserDownloadActionId,
 } from '../../features/browser/browser-download-actions'
 
+type CandidatePicker =
+  | { kind: 'resource'; source: 'button' | 'input'; query: string }
+  | { kind: 'skill'; query: string; includeCommands: boolean }
+
+export const RESOURCE_BUTTON_PICKER = { kind: 'resource', source: 'button', query: '' } as const
+
+export function candidatePickerFromInput(text: string): CandidatePicker | null {
+  const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
+  if (!match) return null
+  const query = match[2] ?? ''
+  return match[1] === '@'
+    ? { kind: 'resource', source: 'input', query }
+    : { kind: 'skill', query, includeCommands: /^\s*\/[^\s@/]*$/.test(text) }
+}
+
+/** Only a typed @ completion consumes part of the draft. */
+export function resourceCompletionDraft(text: string, picker: CandidatePicker | null): string {
+  return picker?.kind === 'resource' && picker.source === 'input'
+    ? stripTrailingMentionToken(text)
+    : text
+}
+
 interface AgentPanelProps {
   variant?: 'center' | 'side'
 }
@@ -281,10 +303,10 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const { skills: availableSkills, error: skillsError } = useAgentSkills()
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const focusedTabConversationRef = useRef<string | null>(null)
-  const [resourceQuery, setResourceQuery] = useState<string | null>(null)
-  const [skillQuery, setSkillQuery] = useState<string | null>(null)
-  /** “/” 出现在输入框开头时才列命令；正文中间的 “/” 只列 Skill。 */
-  const [slashAtStart, setSlashAtStart] = useState(false)
+  const [picker, setPicker] = useState<CandidatePicker | null>(null)
+  const resourceQuery = picker?.kind === 'resource' ? picker.query : null
+  const skillQuery = picker?.kind === 'skill' ? picker.query : null
+  const slashAtStart = picker?.kind === 'skill' && picker.includeCommands
   const [toolbarMenuRequest, setToolbarMenuRequest] = useState<{
     menu: 'runtime' | 'permission' | 'context'
     nonce: number
@@ -523,8 +545,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   }, [])
 
   const handleSend = useCallback(async () => {
-    setResourceQuery(null)
-    setSkillQuery(null)
+    setPicker(null)
     const result = await runController.send(input)
     if (result.status === 'failed') showToast(result.error, 'error')
   }, [input, runController, showToast])
@@ -538,10 +559,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   )
 
   const updateMentionQueryFromInput = useCallback((text: string) => {
-    const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
-    setResourceQuery(match?.[1] === '@' ? match[2] : null)
-    setSkillQuery(match?.[1] === '/' ? match[2] : null)
-    setSlashAtStart(match?.[1] === '/' && /^\s*\/[^\s@/]*$/.test(text))
+    setPicker(candidatePickerFromInput(text))
     setMentionSelectedIndex(0)
   }, [])
 
@@ -563,13 +581,13 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const handleMountResource = useCallback(
     (resource: AgentResourceCandidate) => {
       addMountedResource(toMountedResource(resource), activeConversationId)
-      setInput(stripTrailingMentionToken(input), activeConversationId)
-      setResourceQuery(null)
-      setSkillQuery(null)
+      const nextDraft = resourceCompletionDraft(input, picker)
+      if (nextDraft !== input) setInput(nextDraft, activeConversationId)
+      setPicker(null)
       setMentionSelectedIndex(0)
       requestAnimationFrame(() => inputRef.current?.focus())
     },
-    [activeConversationId, addMountedResource, input, setInput],
+    [activeConversationId, addMountedResource, input, picker, setInput],
   )
 
   const handleRemoveMountedResource = useCallback(
@@ -585,8 +603,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         if (!saved) showToast('Skill 挂载保存失败，原配置已保留', 'error')
       })
       setInput(stripTrailingMentionToken(input), activeConversationId)
-      setResourceQuery(null)
-      setSkillQuery(null)
+      setPicker(null)
       setMentionSelectedIndex(0)
       requestAnimationFrame(() => inputRef.current?.focus())
     },
@@ -1089,8 +1106,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         handleMountSkill(candidate.skill)
         return
       }
-      setResourceQuery(null)
-      setSkillQuery(null)
+      setPicker(null)
       setMentionSelectedIndex(0)
       const rest = stripTrailingMentionToken(input).trim()
       const studio =
@@ -1111,16 +1127,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     const parsed = parseLeadingSlashCommand(input)
     const studio = parsed ? resolveStudioCommand(parsed.name) : null
     if (parsed && studio) {
-      setResourceQuery(null)
-      setSkillQuery(null)
+      setPicker(null)
       setInput('', activeConversationId)
       runStudioCommand(studio.id, parsed.args)
       return
     }
     await handleSend()
   }, [activeConversationId, handleSend, input, runStudioCommand, setInput])
-  const activeMentionKind =
-    resourceQuery !== null ? 'resource' : skillQuery !== null ? 'skill' : null
+  const activeMentionKind = picker?.kind
   const activeMentionCount =
     activeMentionKind === 'resource'
       ? resourceCandidates.length
@@ -1181,8 +1195,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
 
       if (activeMentionKind && e.key === 'Escape') {
         e.preventDefault()
-        setResourceQuery(null)
-        setSkillQuery(null)
+        setPicker(null)
         setMentionSelectedIndex(0)
         return true
       }
@@ -1497,7 +1510,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
               onPick: handleMountResource,
-              onRequestClose: () => setResourceQuery(null),
+              onRequestClose: () =>
+                setPicker((current) => (current?.kind === 'resource' ? null : current)),
             },
             skillCandidates: {
               open: skillQuery !== null,
@@ -1505,7 +1519,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
               onPick: handleSlashPick,
-              onRequestClose: () => setSkillQuery(null),
+              onRequestClose: () =>
+                setPicker((current) => (current?.kind === 'skill' ? null : current)),
             },
             mountedResources: {
               items: mountedResources,
@@ -1542,8 +1557,14 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               canCompact: canCompactConversation,
               onCompactContext: handleCompactContext,
               onPermissionModeChange: handlePermissionModeChange,
-              onOpenResourceMenu: () => setResourceQuery(''),
-              onOpenSkillMenu: () => setSkillQuery(''),
+              onOpenResourceMenu: () => {
+                setPicker(RESOURCE_BUTTON_PICKER)
+                setMentionSelectedIndex(0)
+              },
+              onOpenSkillMenu: () => {
+                setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
+                setMentionSelectedIndex(0)
+              },
               onAddImages: (files) => void handleAddImages(files),
               onOpenSettings: handleOpenAgentSettings,
               menuRequest: toolbarMenuRequest,

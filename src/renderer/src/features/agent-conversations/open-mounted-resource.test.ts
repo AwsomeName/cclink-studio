@@ -57,6 +57,15 @@ describe('openMountedResource', () => {
     expect(reveal).not.toHaveBeenCalled()
   })
 
+  it('activates the referenced Android device tab', () => {
+    useTabStore.setState({
+      tabs: [{ id: 'device-1', type: 'android', title: 'Pixel', icon: 'device' }],
+      activeTabId: null,
+    })
+    openMountedResource(resource('android', { tabId: 'device-1' }))
+    expect(useTabStore.getState().activeTabId).toBe('device-1')
+  })
+
   it('opens the data sources panel for data resources', () => {
     openMountedResource(resource('saved-query', { sourceId: 's' }))
     expect(useUIStore.getState().activePanel).toBe('data-sources')
