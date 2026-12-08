@@ -177,7 +177,7 @@ interface EditorWorkspaceSnapshot {
   markdownViewStates: Record<string, MarkdownViewState>
 }
 
-function normalizeEditorWorkspaceSnapshot(value: unknown): EditorWorkspaceSnapshot | null {
+export function normalizeEditorWorkspaceSnapshot(value: unknown): EditorWorkspaceSnapshot | null {
   if (!value || typeof value !== 'object') return null
   const parsed = value as {
     files?: Record<string, EditorFileState>

@@ -1,5 +1,6 @@
+import { editorMkdirSchema, editorMoveSchema } from '../../shared/ipc/editor-schema'
 import { readFileSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, relative, sep } from 'node:path'
 import { z } from 'zod'
 import {
   CAD_SCRIPT_FOLDER,
@@ -26,7 +27,56 @@ export function summarizeToolConfirmation(
   toolName: string,
   params: Record<string, unknown>,
   workspaceRoot?: string,
+  facts?: { directories: number; missing: string[] },
 ): ToolConfirmationSummaryRow[] {
+  if (toolName === 'editor_move' || toolName === 'editor_mkdir') {
+    const pathLabel = (path: string) =>
+      summarizePath(workspaceRoot ? resolve(workspaceRoot, path) : path, workspaceRoot).slice(
+        0,
+        480,
+      )
+    const rows: ToolConfirmationSummaryRow[] = []
+    const previews: string[] = []
+    if (toolName === 'editor_move') {
+      const input = editorMoveSchema.safeParse(params)
+      if (!input.success) return [{ label: '清单', value: '移动参数无效' }]
+      const { moves, summary } = input.data
+      const parents = new Set(moves.map((move) => dirname(move.targetPath)))
+      const kinds = facts
+        ? `（含 ${facts.directories} 个目录、${moves.length - facts.directories} 个文件或链接）`
+        : ''
+      rows.push({
+        label: '范围',
+        value: `移动 ${moves.length} 项${kinds}，涉及 ${parents.size} 个目标目录，不删除、不覆盖`,
+      })
+      if (summary)
+        rows.push({
+          label: '说明',
+          value: summary.replaceAll(workspaceRoot ? workspaceRoot + sep : '\0', './').slice(0, 120),
+        })
+      if (facts?.missing.length)
+        rows.push({
+          label: '自动建目录',
+          value: `${pathLabel(facts.missing[0])} 等 ${facts.missing.length} 个目录`,
+        })
+      previews.push(
+        ...moves.map((move) => pathLabel(move.sourcePath) + ' → ' + pathLabel(move.targetPath)),
+      )
+    } else {
+      const input = editorMkdirSchema.safeParse(params)
+      if (!input.success) return [{ label: '清单', value: '目录参数无效' }]
+      previews.push(...new Set(input.data.paths.map(pathLabel)))
+      rows.push({ label: '范围', value: `创建 ${previews.length} 个目录，已有目录跳过` })
+    }
+    previews
+      .slice(0, 8)
+      .forEach((value, index) =>
+        rows.push({ label: String(index + 1) + '.', value, monospace: true }),
+      )
+    if (previews.length > 8)
+      rows.push({ label: '其余', value: `另有 ${previews.length - 8} 项，同批执行，失败回滚` })
+    return rows
+  }
   if (toolName === 'cad_run_script') {
     const rows: ToolConfirmationSummaryRow[] = []
     if (typeof params.brief === 'string')

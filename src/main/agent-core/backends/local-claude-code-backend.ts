@@ -1,3 +1,4 @@
+import { editorMoveSchema } from '../../../shared/ipc/editor-schema'
 import { spawnClaudeProcess } from '../runtime/claude-process-launch'
 import type { NativeCommandDescriptor } from '../../../shared/agent-command'
 /**
@@ -16,7 +17,7 @@ import {
 } from '../runtime/claude-process-environment'
 import type { CreateModelUsageObserver, ModelUsageObserver } from '../../../shared/model-usage'
 import { lstat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
 import {
   query,
   type HookCallback,
@@ -455,6 +456,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       sections.push(
         '### 编辑器使用',
         '- 用户让你写文档、报告、笔记时，用 editor_write 将 Markdown 写入编辑器',
+        '- 新建目录、整理文件结构、移动或重命名工作空间文件时使用 editor_mkdir 和 editor_move，批量整理合并为一次 editor_move。',
         '- 逐步构建文档时用 editor_append 追加内容',
         '- 编辑器支持常用 Markdown：标题、粗体/斜体/删除线、行内代码、列表、任务列表、引用、代码块、表格、链接、图片',
         '- 图片需要指定显示宽度时只用 <img src="路径" alt="说明" width="像素">（仅这三个属性）；其他原始 HTML 所在的块按原文编辑；避免 Frontmatter 和脚注',
@@ -1267,6 +1269,8 @@ const BUILTIN_WORKSPACE_FILE_TOOLS = new Set([
 ])
 
 const STUDIO_EDITOR_TOOLS = [
+  'editor_move',
+  'editor_mkdir',
   'editor_write',
   'editor_append',
   'editor_insert',
@@ -1358,6 +1362,32 @@ async function resolveWorkspaceToolInput(
     return { error: true }
   }
 
+  if (/(?:^|__)editor_move$/.test(toolName)) {
+    const parsed = editorMoveSchema.safeParse(original)
+    if (!parsed.success) return { error: true }
+    const moves = []
+    for (const move of parsed.data.moves) {
+      const result = { ...move }
+      for (const key of ['sourcePath', 'targetPath'] as const) {
+        const path = resolve(workspaceRoot, move[key])
+        if (path === resolve(workspaceRoot)) return { error: true }
+        // Resolve the parent only. The final symlink is itself the entry being moved.
+        let parent: string
+        try {
+          parent = await resolveProjectedSymlinkTarget(dirname(path))
+        } catch {
+          return { error: true }
+        }
+        const projected = join(parent, basename(path))
+        const rel = relative(canonicalRoot, projected)
+        if (rel === '..' || rel.startsWith('../') || isAbsolute(rel))
+          return { escapedPath: move[key] }
+        result[key] = path
+      }
+      moves.push(result)
+    }
+    return { updatedInput: { ...original, moves } }
+  }
   for (const [key, value] of Object.entries(original)) {
     if (!FILE_PATH_INPUT_KEYS.has(key)) continue
     const candidates = Array.isArray(value) ? value : [value]

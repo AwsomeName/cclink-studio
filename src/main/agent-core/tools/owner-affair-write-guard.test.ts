@@ -26,6 +26,25 @@ function setup(approved: boolean) {
 afterEach(() => setOwnerAffairWriteHost(null))
 
 describe('先提示暂停 (ADR 0039)', () => {
+  it.each([
+    ['editor_mkdir', { paths: ['Owner 事务/Ibex/new'] }],
+    ['editor_move', { moves: [{ sourcePath: 'Owner 事务/Ibex/note', targetPath: 'out' }] }],
+    ['editor_move', { moves: [{ sourcePath: 'note', targetPath: 'Owner 事务/Ibex/out' }] }],
+  ] as const)('pauses before nested batch paths for %s', async (toolName, params) => {
+    const { broker, pause } = setup(true)
+    expect(
+      (
+        await broker.authorizeInternalTool({
+          toolName,
+          params,
+          context: context('plain-chat'),
+          annotations: { readOnlyHint: false, destructiveHint: false },
+          executionPolicy: null,
+        })
+      ).behavior,
+    ).toBe('allow')
+    expect(pause).toHaveBeenCalledOnce()
+  })
   it('asks to pause the Owner before an ordinary conversation edits its affair, and pauses on yes', async () => {
     const { broker, pause, requestConfirmation } = setup(true)
     await expect(

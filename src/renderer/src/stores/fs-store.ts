@@ -39,6 +39,7 @@ import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { parseLinkAuthRequired } from '@shared/linked-directory-access'
 import {
   executeFileRelocationTransition,
+  recoverPendingFileRelocations,
   type FileRelocationMove,
 } from '../features/file-relocation/file-relocation-transition'
 
@@ -458,6 +459,63 @@ async function finishPreparedWorkspaceTree(
   await restoreExpandedDirs(prepared.path, get, set)
 }
 
+async function recoverRestoredWorkspace(path: string) {
+  if (typeof window.cclinkStudio.fs.listPendingFileRelocations === 'function') {
+    await recoverPendingFileRelocations(path).catch((error) =>
+      console.warn('[FileRelocation] 工作空间恢复失败', error),
+    )
+  }
+}
+
+export function fileTreeRelocationProjection(workspacePath: string, expandTarget?: string) {
+  let parents = new Set<string>()
+  return {
+    applyFileSystemProjection(moves: FileRelocationMove[]) {
+      parents = new Set(
+        moves.flatMap((move) => [parentDir(move.sourcePath), parentDir(move.targetPath)]),
+      )
+      useFsStore.setState((state) => {
+        const tree = moves.reduce(
+          (current, move) => projectFileTreeRelocation(current, workspacePath, move),
+          state.tree,
+        )
+        const rebase = (path: string | null) =>
+          moves.reduce<string | null>(
+            (value, move) => replacePathPrefix(value, move.sourcePath, move.targetPath),
+            path,
+          )
+        const expandedPaths = new Set(state.expandedPaths.map((path) => rebase(path)!))
+        if (expandTarget) expandedPaths.add(expandTarget)
+        return { tree, expandedPaths: [...expandedPaths], selectedPath: rebase(state.selectedPath) }
+      })
+    },
+    async verifyFileSystemProjection() {
+      // Refresh a visible ancestor too when the Agent created nested destination directories.
+      for (const parent of [...parents]) {
+        let ancestor = parent
+        while (
+          ancestor !== workspacePath &&
+          !findFileTreeNode(useFsStore.getState().tree, ancestor)
+        ) {
+          const next = parentDir(ancestor)
+          if (!next || next === ancestor) break
+          ancestor = next
+        }
+        parents.add(ancestor)
+      }
+      const result = await Promise.all(
+        [...parents].map((path) => useFsStore.getState().refreshDir(path)),
+      )
+      return result.every(Boolean)
+    },
+    async persistFileSystemProjection() {
+      const { expandedPaths, selectedPath } = useFsStore.getState()
+      saveFsPanelState({ expandedPaths, selectedPath }, workspacePath)
+      await persistWorkspaceSectionNow('fileTree', { expandedPaths, selectedPath }, workspacePath)
+    },
+  }
+}
+
 const initialFsPanelState = loadFsPanelState()
 
 export const useFsStore = create<FsState>((set, get) => ({
@@ -578,6 +636,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   openWorkspacePicker: async () => {
     if (get().picking || get().loading || get().switchingPath) return false
     const generation = beginWorkspaceRuntimeTransition()
+    let restoredPath: string | null = null
     set({ picking: true, error: null, operationError: null })
     try {
       const result = await window.cclinkStudio.dialog.showOpenDialog({
@@ -612,6 +671,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       if (applied) {
         await finishPreparedWorkspaceTree(prepared, get, set)
+        restoredPath = prepared.path
         useOpenProjectsStore.getState().addProject(path)
         const recentWorkspacePaths = get().recentWorkspacePaths
         saveRecentWorkspaceFallback(recentWorkspacePaths)
@@ -633,6 +693,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       return false
     } finally {
       set({ loading: false, picking: false, switchingPath: null })
+      if (restoredPath) await recoverRestoredWorkspace(restoredPath)
     }
   },
 
@@ -648,6 +709,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       return false
     }
 
+    let restoredPath: string | null = null
     set({ switchingPath: path, error: null, operationError: null })
     try {
       const generation = beginWorkspaceRuntimeTransition()
@@ -697,6 +759,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         return false
       }
       await finishPreparedWorkspaceTree(prepared, get, set)
+      restoredPath = prepared.path
       useOpenProjectsStore.getState().addProject(resolvedPath)
       const recentWorkspacePaths = get().recentWorkspacePaths
       saveRecentWorkspaceFallback(recentWorkspacePaths)
@@ -708,6 +771,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       return false
     } finally {
       if (get().switchingPath === path) set({ loading: false, switchingPath: null })
+      if (restoredPath) await recoverRestoredWorkspace(restoredPath)
     }
   },
 
@@ -1011,37 +1075,7 @@ export const useFsStore = create<FsState>((set, get) => ({
           await window.cclinkStudio.fs.rename(oldPath, newPath)
           return {}
         },
-        applyFileSystemProjection: (moves) =>
-          set((state) => {
-            const tree = moves.reduce(
-              (current, move) => projectFileTreeRelocation(current, workspacePath, move),
-              state.tree,
-            )
-            const expandedPaths = state.expandedPaths.map((path) =>
-              moves.reduce(
-                (current, move) =>
-                  replacePathPrefix(current, move.sourcePath, move.targetPath) ?? current,
-                path,
-              ),
-            )
-            const selectedPath = moves.reduce<string | null>(
-              (current, move) => replacePathPrefix(current, move.sourcePath, move.targetPath),
-              state.selectedPath,
-            )
-            return { tree, expandedPaths, selectedPath }
-          }),
-        verifyFileSystemProjection: () => get().refreshDir(parent),
-        persistFileSystemProjection: async () => {
-          saveFsPanelState(
-            { expandedPaths: get().expandedPaths, selectedPath: get().selectedPath },
-            workspacePath,
-          )
-          await persistWorkspaceSectionNow(
-            'fileTree',
-            { expandedPaths: get().expandedPaths, selectedPath: get().selectedPath },
-            workspacePath,
-          )
-        },
+        ...fileTreeRelocationProjection(workspacePath),
       })
       set({
         operationError:
@@ -1148,7 +1182,6 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
 
     try {
-      const sourceParent = parentDir(sourcePath)
       const sourceEntry = findFileTreeNode(get().tree, sourcePath)
       const result = await executeFileRelocationTransition({
         workspacePath,
@@ -1182,44 +1215,7 @@ export const useFsStore = create<FsState>((set, get) => ({
           await window.cclinkStudio.fs.move(sourcePath, destinationPath)
           return {}
         },
-        applyFileSystemProjection: (moves) =>
-          set((state) => {
-            const tree = moves.reduce(
-              (current, move) => projectFileTreeRelocation(current, workspacePath, move),
-              state.tree,
-            )
-            const expandedPaths = state.expandedPaths
-              .map((path) =>
-                moves.reduce(
-                  (current, move) =>
-                    replacePathPrefix(current, move.sourcePath, move.targetPath) ?? current,
-                  path,
-                ),
-              )
-              .filter((path, index, paths) => paths.indexOf(path) === index)
-            if (!expandedPaths.includes(targetDir)) expandedPaths.push(targetDir)
-            const selectedPath = moves.reduce<string | null>(
-              (current, move) => replacePathPrefix(current, move.sourcePath, move.targetPath),
-              state.selectedPath,
-            )
-            return { tree, expandedPaths, selectedPath }
-          }),
-        verifyFileSystemProjection: async () => {
-          const directories = Array.from(new Set([sourceParent, targetDir]))
-          const verified = await Promise.all(directories.map((path) => get().refreshDir(path)))
-          return verified.every(Boolean)
-        },
-        persistFileSystemProjection: async () => {
-          saveFsPanelState(
-            { expandedPaths: get().expandedPaths, selectedPath: get().selectedPath },
-            workspacePath,
-          )
-          await persistWorkspaceSectionNow(
-            'fileTree',
-            { expandedPaths: get().expandedPaths, selectedPath: get().selectedPath },
-            workspacePath,
-          )
-        },
+        ...fileTreeRelocationProjection(workspacePath, targetDir),
       })
       set({
         operationError:

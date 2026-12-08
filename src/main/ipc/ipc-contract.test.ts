@@ -369,10 +369,21 @@ describe('IPC invoke contracts', () => {
     expect(Object.keys(projectOpsIpcContracts)).toEqual(Object.keys(projectOpsIpc))
     expect(Object.keys(editorIpcContracts)).toEqual(Object.keys(editorIpc))
     expect(Object.keys(wechatIpcContracts)).toEqual(Object.keys(wechatIpc))
+    expect(() =>
+      editorIpcContracts.relocationPrepareResult.parseArgs([
+        { id: 'id', ok: false, dirtyPaths: ['x'.repeat(4097)] },
+      ]),
+    ).toThrow()
+    expect(() =>
+      editorIpcContracts.relocationCommitResult.parseArgs([{ id: 'id', applied: 'yes' }]),
+    ).toThrow()
     expect(Object.keys(editorIpcEvents)).toEqual([
       'readRequest',
       'saveRequest',
       'sessionStateRequest',
+      'relocationPrepareRequest',
+      'relocationCommitRequest',
+      'relocationAbort',
     ])
 
     expect(workspaceStateIpcContracts.get.parseArgs(['/workspace', undefined])).toEqual([

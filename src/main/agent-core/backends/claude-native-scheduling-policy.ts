@@ -1,3 +1,4 @@
+import { editorBatchPaths } from '../tools/editor-batch-paths'
 import { lstat, readlink } from 'node:fs/promises'
 import { dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import policyManifest from './claude-native-scheduling-policy.json'
@@ -20,6 +21,8 @@ export const CLAUDE_NATIVE_SCHEDULING_POLICY_STATUS = Object.freeze({
 const NATIVE_SCHEDULING_TOOL_SET = new Set(CLAUDE_NATIVE_SCHEDULING_TOOLS)
 const FILE_MUTATION_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 const STUDIO_FILE_MUTATION_TOOLS = [
+  'editor_mkdir',
+  'editor_move',
   'editor_write',
   'editor_append',
   'editor_insert',
@@ -71,7 +74,7 @@ export function inspectNativeSchedulingToolUse(
   }
 
   if (isFileMutationTool(toolName)) {
-    const targets = collectFileTargets(toolInput)
+    const targets = collectFileTargets(toolInput, toolName)
     if (isStudioFileMutationTool(toolName) && targets.length === 0) {
       return denial(
         'UNBOUND_EDITOR_MUTATION_BLOCKED',
@@ -109,7 +112,7 @@ export async function inspectNativeSchedulingSymlinkToolUse(
   workspaceRoot: string,
 ): Promise<NativeSchedulingDenial | null> {
   const targets = isFileMutationTool(toolName)
-    ? collectFileTargets(toolInput)
+    ? collectFileTargets(toolInput, toolName)
     : SHELL_TOOLS.has(toolName)
       ? collectShellPathCandidates(getStringField(toolInput, 'command') ?? '', workspaceRoot)
       : []
@@ -158,7 +161,9 @@ function isLoopSkillInput(input: unknown): boolean {
   )
 }
 
-function collectFileTargets(input: unknown): string[] {
+function collectFileTargets(input: unknown, toolName: string): string[] {
+  if (/(?:^|__)(?:editor_mkdir|editor_move)$/.test(toolName))
+    return editorBatchPaths(toolName, input)
   if (!input || typeof input !== 'object') return []
   return Object.entries(input as Record<string, unknown>).flatMap(([key, value]) => {
     if (!FILE_TARGET_KEYS.has(key)) return []

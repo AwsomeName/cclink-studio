@@ -17,6 +17,9 @@ const read = { readOnlyHint: true, destructiveHint: false }
 const write = { readOnlyHint: false, destructiveHint: false }
 
 describe('work task write policy', () => {
+  it.each(['editor_mkdir', 'editor_move'])('denies directory reorganization by %s', (tool) => {
+    expect(workTaskDenialFor(context, tool, {}, write)).toContain('不支持搬移或重组目录')
+  })
   it('does nothing for ordinary runs', () => {
     expect(workTaskDenialFor({}, 'Bash', { command: 'rm -rf x' })).toBeNull()
   })

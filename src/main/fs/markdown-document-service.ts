@@ -11,6 +11,8 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises'
+import type { RelocationEdits } from './relocation-batch'
+import type { FsFileRelocationMove } from '../../shared/ipc/fs'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join, parse, relative, resolve, sep } from 'node:path'
@@ -286,9 +288,57 @@ export class MarkdownDocumentService {
   async relocate(input: {
     sourcePath: string
     targetPath: string
+    batch?: { edits: RelocationEdits; companionMoves?: FsFileRelocationMove[] }
     save: (filePath: string, content: string) => Promise<FsTextDocumentSnapshot>
   }): Promise<FsMarkdownRelocateResult> {
     const { sourcePath, targetPath } = input
+    if (input.batch) {
+      // The batch owns undo for each disk effect. Save-time legacy migration and asset
+      // garbage collection are inappropriate during a no-delete relocation.
+      const { edits, companionMoves } = input.batch
+      const companion = companionMoves?.[0]
+      const original = await readFile(sourcePath)
+      let content = original.toString('utf8')
+      if (companion) {
+        if (!Buffer.from(content).equals(original))
+          throw new Error('EINVAL: 配套资源引用改写需要 UTF-8 Markdown')
+        content = rewriteDocumentReferences(
+          content,
+          sourcePath,
+          targetPath,
+          companion.sourcePath,
+          companion.targetPath,
+          true,
+        )
+        if (parseCclinkMarkdownMetadata(content))
+          content = withCclinkMarkdownMetadata(content, targetPath)
+        await edits.move(companion.sourcePath, companion.targetPath)
+        const manifestPath = join(companion.targetPath, MANIFEST_FILE_NAME)
+        const manifest = await lstat(manifestPath).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+        if (manifest?.isFile()) {
+          const bytes = await readFile(manifestPath)
+          const current = await readManifest(manifestPath)
+          if (current && current.document !== '../' + basename(targetPath)) {
+            current.document = '../' + basename(targetPath)
+            await edits.rewrite(manifestPath, bytes, JSON.stringify(current, null, 2) + '\n')
+          }
+        }
+      }
+      // Publish the document last. Once the journal sees every destination, all
+      // managed references and manifest edits must already be complete.
+      if (content !== original.toString('utf8')) await edits.rewrite(sourcePath, original, content)
+      await edits.move(sourcePath, targetPath)
+      return {
+        oldPath: sourcePath,
+        newPath: targetPath,
+        oldAssetDir: companion?.sourcePath,
+        newAssetDir: companion?.targetPath,
+        snapshot: textSnapshot(targetPath, Buffer.from(content), (await stat(targetPath)).mtimeMs),
+      }
+    }
     if (sourcePath === targetPath) {
       return {
         oldPath: sourcePath,
@@ -518,6 +568,7 @@ function rewriteDocumentReferences(
   targetPath: string,
   sourceAssetDir: string | null,
   targetAssetDir: string,
+  managedOnly = false,
 ): string {
   return rewriteMarkdownDestinations(source, (destination) => {
     if (isExternalMarkdownDestination(destination)) return destination
@@ -525,6 +576,8 @@ function rewriteDocumentReferences(
     if (!path || path.startsWith('/')) return destination
     const decoded = decodeMarkdownPath(path)
     const absoluteSource = resolve(dirname(sourcePath), decoded)
+    if (managedOnly && (!sourceAssetDir || !isPathWithin(sourceAssetDir, absoluteSource)))
+      return destination
     const absoluteTarget =
       sourceAssetDir && isPathWithin(sourceAssetDir, absoluteSource)
         ? join(targetAssetDir, relative(sourceAssetDir, absoluteSource))

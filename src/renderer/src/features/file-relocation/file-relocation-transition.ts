@@ -1,4 +1,6 @@
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { fileTreeRelocationProjection, useFsStore } from '../../stores/fs-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import {
@@ -6,6 +8,10 @@ import {
   endEditorFileRelocation,
   useEditorStore,
 } from '../../stores/editor-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
 import { toLocalFileUrl } from '../../utils/html-files'
@@ -72,22 +78,29 @@ function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
-function captureBrowserFileBindings(sourcePath: string, targetPath: string): BrowserFileBinding[] {
+function captureBrowserFileBindings(
+  sourcePath: string,
+  targetPath: string,
+  replay: boolean,
+): BrowserFileBinding[] {
   const browserState = useBrowserStore.getState()
   return useTabStore.getState().tabs.flatMap((tab) => {
     if (tab.type !== 'browser' || !tab.filePath) return []
-    const nextPath = rebasePath(tab.filePath, sourcePath, targetPath)
-    if (!nextPath || nextPath === tab.filePath) return []
-    const oldUrl = toLocalFileUrl(tab.filePath)
+    const oldPath = replay ? rebasePath(tab.filePath, targetPath, sourcePath)! : tab.filePath
+    const nextPath = rebasePath(oldPath, sourcePath, targetPath)
+    if (!nextPath || nextPath === oldPath) return []
+    const oldUrl = toLocalFileUrl(oldPath)
+    const newUrl = toLocalFileUrl(nextPath)
     const browserTab = browserState.tabs[tab.id]
-    if (!browserTab || browserTab.url !== oldUrl) return []
-    return [{ tabId: tab.id, oldUrl, newUrl: toLocalFileUrl(nextPath) }]
+    if (!browserTab || (browserTab.url !== oldUrl && !(replay && browserTab.url === newUrl)))
+      return []
+    return [{ tabId: tab.id, oldUrl, newUrl }]
   })
 }
 
 function createProjectionStages(
-  input: FileRelocationTransitionInput,
-  diskResult: FileRelocationDiskResult,
+  input: ProjectionInput,
+  snapshots: Map<string, FsTextDocumentSnapshot>,
   moves: FileRelocationMove[],
   browserBindings: BrowserFileBinding[],
 ): ProjectionStage[] {
@@ -96,13 +109,10 @@ function createProjectionStages(
       name: 'editor',
       apply: () => {
         const editor = useEditorStore.getState()
-        if (diskResult.snapshot) {
-          editor.relocateMarkdownFile(input.sourcePath, input.targetPath, diskResult.snapshot)
-        } else {
-          editor.rebaseFilePaths(input.sourcePath, input.targetPath)
-        }
-        for (const move of diskResult.companionMoves ?? []) {
-          editor.rebaseFilePaths(move.sourcePath, move.targetPath)
+        for (const move of moves) {
+          const snapshot = snapshots.get(move.targetPath)
+          if (snapshot) editor.relocateMarkdownFile(move.sourcePath, move.targetPath, snapshot)
+          else editor.rebaseFilePaths(move.sourcePath, move.targetPath)
         }
       },
     },
@@ -111,9 +121,10 @@ function createProjectionStages(
       apply: () => {
         const tabs = useTabStore.getState()
         for (const move of moves) tabs.rebaseFilePaths(move.sourcePath, move.targetPath)
+        const targets = new Set(moves.map((move) => move.targetPath))
         for (const tab of useTabStore.getState().tabs) {
-          if (tab.filePath === input.targetPath)
-            tabs.updateTabTitle(tab.id, baseName(input.targetPath))
+          if (tab.filePath && targets.has(tab.filePath))
+            tabs.updateTabTitle(tab.id, baseName(tab.filePath))
         }
       },
     },
@@ -180,11 +191,18 @@ async function navigateBrowserBindings(bindings: BrowserFileBinding[]): Promise<
   })
 }
 
-async function persistRelocationProjection(
-  input: FileRelocationTransitionInput,
-): Promise<string[]> {
+type ProjectionInput = Pick<
+  FileRelocationTransitionInput,
+  | 'workspacePath'
+  | 'applyFileSystemProjection'
+  | 'verifyFileSystemProjection'
+  | 'persistFileSystemProjection'
+>
+
+async function persistRelocationProjection(input: ProjectionInput): Promise<string[]> {
   let warnings: string[] = []
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!active(input.workspacePath)) return ['workspace-changed']
     warnings = []
     const [runtimePersistence, fsPersistence] = await Promise.allSettled([
       persistRuntimeSections(input.workspacePath),
@@ -207,7 +225,6 @@ async function runTransition(
   input: FileRelocationTransitionInput,
 ): Promise<FileRelocationTransitionResult> {
   const operationId = nextOperationId()
-  const browserBindings = captureBrowserFileBindings(input.sourcePath, input.targetPath)
   const editorLock = await beginEditorFileRelocation(input.sourcePath)
 
   try {
@@ -220,7 +237,11 @@ async function runTransition(
     try {
       diskResult = await input.commitDisk()
     } catch (error) {
-      // 磁盘操作可能已部分完成；保留 prepared 记录，由重启恢复按源/目标事实判定。
+      // A clean failure must not reserve the path forever. Let the journal distinguish
+      // an untouched source from a partial disk commit before the next UI or Agent retry.
+      await window.cclinkStudio.fs
+        .listPendingFileRelocations(input.workspacePath)
+        .catch(() => undefined)
       throw error
     }
     const moves = [
@@ -228,108 +249,131 @@ async function runTransition(
       ...(diskResult.companionMoves ?? []),
     ]
     await window.cclinkStudio.fs.markFileRelocationCommitted({ operationId, moves })
-    const stages = createProjectionStages(input, diskResult, moves, browserBindings)
-    let failedStages: string[]
-    beginWorkspaceStateRestore()
-    try {
-      failedStages = applyProjectionStages(stages)
-    } finally {
-      endWorkspaceStateRestore()
-    }
-
-    const warnings = failedStages.map((stage) => `projection:${stage}`)
-    if (failedStages.length === 0) {
-      warnings.push(...(await persistRelocationProjection(input)))
-    }
-
-    const [verified, browserWarnings] = await Promise.all([
-      input.verifyFileSystemProjection(),
-      navigateBrowserBindings(browserBindings),
-    ])
-    if (!verified) warnings.push('verification:file-tree')
-    warnings.push(...browserWarnings)
-
-    if (warnings.length === 0) {
-      await window.cclinkStudio.fs.completeFileRelocation(operationId)
-    }
-
-    recordRendererDiagnosticLog(warnings.length > 0 ? 'warn' : 'info', [
-      '[FileRelocation] completed',
-      {
-        operationId,
-        status: warnings.length > 0 ? 'projection-pending' : 'completed',
-        warnings,
-      },
-    ])
+    const warnings = await applyCommittedRelocation(
+      input,
+      operationId,
+      moves,
+      'ui',
+      [],
+      diskResult.snapshot,
+    )
     return { operationId, committed: true, warnings }
   } finally {
     endEditorFileRelocation(editorLock)
   }
 }
 
-/** 重启后重放已经落盘、尚未持久化到工作台状态的路径投影。冲突记录保持待诊断。 */
-export async function recoverPendingFileRelocations(
+function active(workspacePath: string) {
+  return useFsStore.getState().workspacePath === workspacePath
+}
+
+/** Apply disk facts to the current workspace. A failed stage leaves the journal replayable. */
+async function applyCommittedRelocation(
+  input: ProjectionInput,
+  operationId: string,
+  moves: FileRelocationMove[],
+  origin: 'agent' | 'ui' | 'recovery',
+  markdownTargets: string[],
+  primarySnapshot?: FsTextDocumentSnapshot,
+) {
+  const target = captureActiveWorkspaceTarget()
+  const current = () =>
+    isWorkspaceTargetCurrent(target) &&
+    active(input.workspacePath) &&
+    (origin === 'ui' ||
+      (target.ref.kind === 'local' &&
+        target.ref.path === input.workspacePath &&
+        !useFsStore.getState().switchingPath))
+  if (!current()) return ['workspace-changed']
+  const warnings: string[] = []
+  const snapshots = new Map<string, FsTextDocumentSnapshot>()
+  if (primarySnapshot) snapshots.set(primarySnapshot.path, primarySnapshot)
+  const markdown = new Set(markdownTargets)
+  for (const move of moves) {
+    if (markdown.has(move.targetPath) && useEditorStore.getState().files[move.sourcePath]) {
+      try {
+        snapshots.set(
+          move.targetPath,
+          await window.cclinkStudio.fs.readTextDocument(move.targetPath),
+        )
+      } catch {
+        return ['snapshot:markdown']
+      }
+    }
+  }
+  if (!current()) return ['workspace-changed']
+  const bindings = moves.flatMap((move) =>
+    captureBrowserFileBindings(move.sourcePath, move.targetPath, origin === 'recovery'),
+  )
+  beginWorkspaceStateRestore()
+  try {
+    warnings.push(
+      ...applyProjectionStages(createProjectionStages(input, snapshots, moves, bindings)).map(
+        (stage) => 'projection:' + stage,
+      ),
+    )
+  } finally {
+    endWorkspaceStateRestore()
+  }
+  if (!warnings.length) warnings.push(...(await persistRelocationProjection(input)))
+  if (!current()) return ['workspace-changed']
+  const [verified, browserWarnings] = await Promise.all([
+    input.verifyFileSystemProjection(),
+    navigateBrowserBindings(bindings),
+  ])
+  if (!verified) warnings.push('verification:file-tree')
+  warnings.push(...browserWarnings)
+  if (!current()) return ['workspace-changed']
+  if (!warnings.length) await window.cclinkStudio.fs.completeFileRelocation(operationId)
+  recordRendererDiagnosticLog(warnings.length ? 'warn' : 'info', [
+    '[FileRelocation] completed',
+    { operationId, origin, warnings },
+  ])
+  return warnings
+}
+
+export function projectCommittedRelocation(...args: Parameters<typeof applyCommittedRelocation>) {
+  return serializeRelocation(() => applyCommittedRelocation(...args))
+}
+
+export function recoverPendingFileRelocations(
   workspacePath: string,
-  refreshFileTree: () => Promise<void>,
-): Promise<{ recovered: number; conflicts: number; pending: number }> {
+  refreshFileTree?: () => Promise<void>,
+) {
+  return serializeRelocation(() => replayJournal(workspacePath, refreshFileTree))
+}
+
+async function replayJournal(workspacePath: string, refreshFileTree?: () => Promise<void>) {
   const entries = await window.cclinkStudio.fs.listPendingFileRelocations(workspacePath)
-  let recovered = 0
-  let conflicts = 0
-  let pending = 0
+  let recovered = 0,
+    conflicts = 0,
+    pending = 0
   for (const entry of entries) {
     if (entry.state === 'conflict') {
-      conflicts += 1
+      conflicts++
       recordRendererDiagnosticLog('warn', [
         '[FileRelocation] recovery conflict',
-        { operationId: entry.operationId },
+        { operationId: entry.operationId, origin: 'recovery' },
       ])
       continue
     }
-    const [primary, ...companions] = entry.moves
-    if (!primary) continue
-    const browserBindings = entry.moves.flatMap((move) =>
-      captureBrowserFileBindings(move.sourcePath, move.targetPath),
-    )
-    const stages = createProjectionStages(
-      {
-        workspacePath,
-        sourcePath: primary.sourcePath,
-        targetPath: primary.targetPath,
-        commitDisk: async () => ({}),
-        applyFileSystemProjection: () => undefined,
-        verifyFileSystemProjection: async () => true,
-        persistFileSystemProjection: async () => undefined,
-      },
-      { companionMoves: companions },
+    const fsProjection = fileTreeRelocationProjection(workspacePath)
+    const warnings = await applyCommittedRelocation(
+      { workspacePath, ...fsProjection },
+      entry.operationId,
       entry.moves,
-      browserBindings,
-    ).filter((stage) => stage.name !== 'file-tree')
-    beginWorkspaceStateRestore()
-    let failures: string[]
-    try {
-      failures = applyProjectionStages(stages)
-    } finally {
-      endWorkspaceStateRestore()
-    }
-    const persistence = failures.length === 0 ? await persistRuntimeSections(workspacePath) : null
-    const browserWarnings = await navigateBrowserBindings(browserBindings)
-    await refreshFileTree()
-    if (failures.length === 0 && persistence?.success && browserWarnings.length === 0) {
-      await window.cclinkStudio.fs.completeFileRelocation(entry.operationId)
-      recovered += 1
-    } else {
-      pending += 1
-      recordRendererDiagnosticLog('warn', [
-        '[FileRelocation] recovery remains pending',
-        {
-          operationId: entry.operationId,
-          failures,
-          persistence: persistence?.failures ?? [],
-          browserWarnings,
-        },
-      ])
-    }
+      'recovery',
+      entry.moves
+        .filter(
+          (move) =>
+            isMarkdownDocumentPath(move.sourcePath) && isMarkdownDocumentPath(move.targetPath),
+        )
+        .map((move) => move.targetPath),
+    )
+    if (warnings.length) pending++
+    else recovered++
   }
+  if (recovered && refreshFileTree && active(workspacePath)) await refreshFileTree()
   return { recovered, conflicts, pending }
 }
 
@@ -337,15 +381,14 @@ export async function recoverPendingFileRelocations(
 export async function executeFileRelocationTransition(
   input: FileRelocationTransitionInput,
 ): Promise<FileRelocationTransitionResult> {
-  const previous = relocationQueue.catch(() => undefined)
-  let release!: () => void
-  relocationQueue = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  await previous
-  try {
-    return await runTransition(input)
-  } finally {
-    release()
-  }
+  return serializeRelocation(() => runTransition(input))
+}
+
+function serializeRelocation<T>(apply: () => Promise<T>): Promise<T> {
+  const result = relocationQueue.then(apply)
+  relocationQueue = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
 }

@@ -605,7 +605,13 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onReadRequest'],
   }),
   ...expandEventGroup({
-    keys: ['saveRequest', 'sessionStateRequest'],
+    keys: [
+      'saveRequest',
+      'sessionStateRequest',
+      'relocationPrepareRequest',
+      'relocationCommitRequest',
+      'relocationAbort',
+    ],
     definitions: editorIpcEvents,
     owner: 'Editor',
     definitionFile: 'src/shared/ipc/editor.ts',
@@ -615,7 +621,13 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     bridgeFiles: ['src/preload/renderer-support-api.ts'],
     consumerFiles: ['src/renderer/src/bootstrap/use-editor-agent-requests.ts'],
     payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onSaveRequest', 'onSessionStateRequest'],
+    evidenceTerms: [
+      'onSaveRequest',
+      'onSessionStateRequest',
+      'onRelocationPrepareRequest',
+      'onRelocationCommitRequest',
+      'onRelocationAbort',
+    ],
   }),
   ...expandEventGroup({
     keys: ['flushRequest'],

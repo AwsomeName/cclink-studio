@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve } from 'node:path'
+import { editorBatchPaths } from './editor-batch-paths'
 import type { ToolExecutionContext } from './types.js'
 
 /**
@@ -25,6 +26,8 @@ export interface OwnerAffairWriteHost {
 const PATH_KEYS = ['file_path', 'filePath', 'notebook_path', 'notebookPath', 'path']
 const NATIVE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 const EDITOR_WRITE_TOOLS = new Set([
+  'editor_mkdir',
+  'editor_move',
   'editor_write',
   'editor_append',
   'editor_insert',
@@ -56,6 +59,7 @@ function targetPaths(toolName: string, params: Record<string, unknown>): string[
     })
   }
   if (!NATIVE_WRITE_TOOLS.has(name) && !EDITOR_WRITE_TOOLS.has(name)) return []
+  if (name === 'editor_mkdir' || name === 'editor_move') return editorBatchPaths(name, params)
   return PATH_KEYS.map((key) => params[key]).filter((p): p is string => typeof p === 'string')
 }
 
@@ -65,14 +69,14 @@ const inside = (root: string, path: string) => {
 }
 
 /** The engaged affair this write would touch, unless the writer is that affair's own session. */
-export async function ownerAffairConflict(
+export async function ownerAffairConflicts(
   context: ToolExecutionContext,
   toolName: string,
   params: Record<string, unknown>,
-): Promise<(EngagedOwnerAffair & { paths: string[] }) | null> {
-  if (!host) return null
+): Promise<Array<EngagedOwnerAffair & { paths: string[] }>> {
+  if (!host) return []
   const paths = targetPaths(toolName, params)
-  if (!paths.length) return null
+  if (!paths.length) return []
   const base =
     context.trustedWorkspace?.kind === 'local' ? context.trustedWorkspace.rootPath : undefined
   const absolute = paths.map((p) => (isAbsolute(p) ? p : base ? resolve(base, p) : null))
@@ -81,12 +85,15 @@ export async function ownerAffairConflict(
     cache = { at: now, items: host.engaged().catch(() => []) }
   const affairs = await cache.items
   const conversation = context.conversationId ?? ''
-  for (const affair of affairs) {
-    if (conversation.startsWith('owner-' + affair.id + '-')) continue
-    const hit = absolute.filter((p): p is string => !!p && inside(affair.path, p))
-    if (hit.length) return { ...affair, paths: hit.map((p) => relative(affair.path, p) || '.') }
-  }
-  return null
+  return affairs.flatMap((affair) => {
+    if (conversation.startsWith('owner-' + affair.id + '-')) return []
+    const hit = absolute.filter(
+      (p): p is string =>
+        !!p &&
+        (inside(affair.path, p) || (bare(toolName) === 'editor_move' && inside(p, affair.path))),
+    )
+    return hit.length ? [{ ...affair, paths: hit.map((p) => relative(affair.path, p) || '.') }] : []
+  })
 }
 
 export async function pauseOwnerAffair(

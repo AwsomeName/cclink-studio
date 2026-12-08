@@ -1,3 +1,5 @@
+import { isBoundedIpcEventString, isBoundedIpcEventPayload } from './event-payload'
+import type { FsFileRelocationMove } from './fs'
 import { defineIpcCall } from './contract'
 
 export type EditorContentUpdateType = 'write' | 'append' | 'insert'
@@ -82,7 +84,133 @@ export const parseEditorSessionStateRequest = (
   return request?.filePath ? { id: request.id, filePath: request.filePath } : null
 }
 
+export interface RelocationPrepare {
+  id: string
+  workspacePath: string
+  sourcePaths: string[]
+  targetPaths: string[]
+}
+export interface RelocationPrepareResult {
+  id: string
+  ok: boolean
+  lockId?: string
+  dirtyPaths?: string[]
+  activeWorkspaceMismatch?: boolean
+}
+export interface RelocationCommit {
+  id: string
+  workspacePath: string
+  operationId: string
+  lockId?: string
+  moves: Array<FsFileRelocationMove & { companionMoves?: FsFileRelocationMove[] }>
+  relocatedMarkdownTargets: string[]
+}
+export interface RelocationCommitResult {
+  id: string
+  applied: boolean
+  deferredToRecovery?: boolean
+  warnings?: string[]
+}
+export interface RelocationAbort {
+  lockId: string
+  reason: string
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+const validPath = (value: unknown): value is string =>
+  isBoundedIpcEventString(value, 4096) && value.trim() !== ''
+const validId = (value: unknown): value is string =>
+  isBoundedIpcEventString(value, 256) && /^[a-zA-Z0-9_-]+$/.test(value)
+const validPaths = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= 200 && value.every(validPath)
+function validMove(value: unknown): value is FsFileRelocationMove {
+  return record(value) && validPath(value.sourcePath) && validPath(value.targetPath)
+}
+function bounded(value: unknown): value is Record<string, unknown> {
+  return (
+    record(value) &&
+    isBoundedIpcEventPayload(value, {
+      maxTotalStringLength: 4_110_000,
+      maxDepth: 6,
+      maxArrayLength: 200,
+      maxStringLength: 4096,
+      maxObjectKeys: 8,
+    })
+  )
+}
+export function parseRelocationPrepare(value: unknown): RelocationPrepare | null {
+  if (
+    !bounded(value) ||
+    !validId(value.id) ||
+    !validPath(value.workspacePath) ||
+    !validPaths(value.sourcePaths) ||
+    !validPaths(value.targetPaths) ||
+    !value.sourcePaths.length ||
+    value.sourcePaths.length !== value.targetPaths.length
+  )
+    return null
+  return {
+    id: value.id,
+    workspacePath: value.workspacePath,
+    sourcePaths: value.sourcePaths,
+    targetPaths: value.targetPaths,
+  }
+}
+export function parseRelocationCommit(value: unknown): RelocationCommit | null {
+  if (
+    !bounded(value) ||
+    !validId(value.id) ||
+    !validId(value.operationId) ||
+    !validPath(value.workspacePath) ||
+    (value.lockId !== undefined && !validId(value.lockId)) ||
+    !validPaths(value.relocatedMarkdownTargets) ||
+    !Array.isArray(value.moves) ||
+    !value.moves.length ||
+    !value.moves.every(
+      (move) =>
+        validMove(move) &&
+        (!('companionMoves' in move) ||
+          move.companionMoves === undefined ||
+          (Array.isArray(move.companionMoves) &&
+            move.companionMoves.length <= 1 &&
+            move.companionMoves.every(validMove))),
+    )
+  )
+    return null
+  return {
+    id: value.id,
+    operationId: value.operationId,
+    workspacePath: value.workspacePath,
+    lockId: value.lockId,
+    moves: value.moves.map(({ sourcePath, targetPath, companionMoves }) => ({
+      sourcePath,
+      targetPath,
+      ...(companionMoves
+        ? {
+            companionMoves: companionMoves.map((move: FsFileRelocationMove) => ({
+              sourcePath: move.sourcePath,
+              targetPath: move.targetPath,
+            })),
+          }
+        : {}),
+    })),
+    relocatedMarkdownTargets: value.relocatedMarkdownTargets,
+  }
+}
+export function parseRelocationAbort(value: unknown): RelocationAbort | null {
+  return bounded(value) && validId(value.lockId) && isBoundedIpcEventString(value.reason, 256)
+    ? { lockId: value.lockId, reason: value.reason }
+    : null
+}
+
 export interface EditorApiContract {
+  onRelocationPrepareRequest: (callback: (request: RelocationPrepare) => void) => () => void
+  onRelocationCommitRequest: (callback: (request: RelocationCommit) => void) => () => void
+  onRelocationAbort: (callback: (request: RelocationAbort) => void) => () => void
+  relocationPrepareResult: (result: RelocationPrepareResult) => Promise<void>
+  relocationCommitResult: (result: RelocationCommitResult) => Promise<void>
   onReadRequest: (callback: (request: EditorReadRequest) => void) => () => void
   readResponse: (id: string, content: string) => Promise<void>
   onSaveRequest: (callback: (request: EditorSaveRequest) => void) => () => void
@@ -92,6 +220,12 @@ export interface EditorApiContract {
 }
 
 export const editorIpc = {
+  relocationPrepareResult: defineIpcCall<[result: RelocationPrepareResult], void>(
+    'editor:relocationPrepareResult',
+  ),
+  relocationCommitResult: defineIpcCall<[result: RelocationCommitResult], void>(
+    'editor:relocationCommitResult',
+  ),
   readResponse: defineIpcCall<[id: string, content: string], void>('editor:readResponse'),
   saveResult: defineIpcCall<[id: string, success: boolean, error: string | undefined], void>(
     'editor:saveResult',
@@ -105,4 +239,7 @@ export const editorIpcEvents = {
   readRequest: 'editor:readRequest',
   saveRequest: 'editor:saveRequest',
   sessionStateRequest: 'editor:sessionStateRequest',
+  relocationPrepareRequest: 'editor:relocationPrepareRequest',
+  relocationCommitRequest: 'editor:relocationCommitRequest',
+  relocationAbort: 'editor:relocationAbort',
 } as const

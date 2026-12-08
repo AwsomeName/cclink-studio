@@ -75,6 +75,22 @@ describe('FileRelocationJournal crash recovery', () => {
     expect(JSON.parse(await readFile(journalPath, 'utf8')).entries).toEqual([])
   })
 
+  it('preserves a mixed batch after restart instead of finishing or reversing a guessed move', async () => {
+    const moves = [move('a'), move('b')]
+    for (const item of moves) await writeFile(item.sourcePath, 'bytes')
+    await new FileRelocationJournal(journalPath).begin({
+      operationId: 'mixed',
+      workspacePath: workspace,
+      moves,
+    })
+    await rename(moves[0].sourcePath, moves[0].targetPath)
+    expect(await new FileRelocationJournal(journalPath).listForWorkspace(workspace)).toMatchObject([
+      { state: 'conflict', moves },
+    ])
+    expect(await readFile(moves[0].targetPath, 'utf8')).toBe('bytes')
+    expect(await readFile(moves[1].sourcePath, 'utf8')).toBe('bytes')
+  })
+
   it('keeps ambiguous source and target states as a conflict', async () => {
     const planned = move('ambiguous')
     await Promise.all([writeFile(planned.sourcePath, 'old'), writeFile(planned.targetPath, 'new')])

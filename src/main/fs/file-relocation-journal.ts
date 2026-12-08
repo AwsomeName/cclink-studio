@@ -1,5 +1,5 @@
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, sep } from 'node:path'
+import { mkdir, readFile, rename, lstat, readdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
 
 export interface FileRelocationJournalMove {
   sourcePath: string
@@ -25,6 +25,7 @@ interface JournalFile {
 }
 
 export class FileRelocationJournal {
+  private readonly live = new Set<string>()
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -34,14 +35,47 @@ export class FileRelocationJournal {
 
   begin(
     entry: Omit<FileRelocationJournalEntry, 'state' | 'createdAt' | 'updatedAt'>,
+    live = false,
   ): Promise<void> {
     return this.serialize(async () => {
       const file = await this.load()
       if (file.entries.some((candidate) => candidate.operationId === entry.operationId)) {
         throw new Error('FILE_RELOCATION_JOURNAL_DUPLICATE_OPERATION')
       }
+      const paths = entry.moves.flatMap((move) => [move.sourcePath, move.targetPath])
+      if (
+        file.entries.some(
+          (other) =>
+            other.workspacePath === entry.workspacePath &&
+            other.moves.some((move) =>
+              [move.sourcePath, move.targetPath].some((path) =>
+                paths.some((candidate) => isWithin(path, candidate) || isWithin(candidate, path)),
+              ),
+            ),
+        )
+      ) {
+        throw new Error('EBUSY: 路径有尚未完成的搬移')
+      }
       const timestamp = this.now()
       file.entries.push({ ...entry, state: 'prepared', createdAt: timestamp, updatedAt: timestamp })
+      await this.save(file)
+      if (live) this.live.add(entry.operationId)
+    })
+  }
+
+  release(operationId: string) {
+    this.live.delete(operationId)
+  }
+
+  markConflict(operationId: string, workspacePath: string) {
+    return this.serialize(async () => {
+      const file = await this.load()
+      const entry = file.entries.find(
+        (e) => e.operationId === operationId && e.workspacePath === workspacePath,
+      )
+      if (!entry) throw new Error('FILE_RELOCATION_JOURNAL_OPERATION_NOT_FOUND')
+      entry.state = 'conflict'
+      entry.updatedAt = this.now()
       await this.save(file)
     })
   }
@@ -89,16 +123,29 @@ export class FileRelocationJournal {
       const retained: FileRelocationJournalEntry[] = []
       const result: RecoverableFileRelocationJournalEntry[] = []
       for (const entry of file.entries) {
-        if (entry.workspacePath !== workspacePath) {
+        if (entry.workspacePath !== workspacePath || this.live.has(entry.operationId)) {
           retained.push(entry)
           continue
         }
         if (entry.state === 'prepared') {
           const states = await Promise.all(
-            entry.moves.map(async (move) => ({
-              source: await exists(move.sourcePath),
-              target: await exists(move.targetPath),
-            })),
+            entry.moves.map(async (move) => {
+              const source = await exists(move.sourcePath)
+              const target = await exists(move.targetPath)
+              if (
+                source &&
+                target &&
+                dirname(move.sourcePath) === dirname(move.targetPath) &&
+                move.sourcePath.toLowerCase() === move.targetPath.toLowerCase()
+              ) {
+                const names = await readdir(dirname(move.sourcePath))
+                return {
+                  source: names.includes(basename(move.sourcePath)),
+                  target: names.includes(basename(move.targetPath)),
+                }
+              }
+              return { source, target }
+            }),
           )
           if (states.every((state) => state.source && !state.target)) {
             changed = true
@@ -127,7 +174,31 @@ export class FileRelocationJournal {
   private async load(): Promise<JournalFile> {
     try {
       const parsed = JSON.parse(await readFile(this.filePath, 'utf8')) as JournalFile
-      if (parsed.version !== 1 || !Array.isArray(parsed.entries)) throw new Error('invalid journal')
+      if (
+        parsed.version !== 1 ||
+        !Array.isArray(parsed.entries) ||
+        !parsed.entries.every(
+          (entry) =>
+            entry &&
+            typeof entry.operationId === 'string' &&
+            typeof entry.workspacePath === 'string' &&
+            isAbsolute(entry.workspacePath) &&
+            ['prepared', 'disk-committed', 'conflict'].includes(entry.state) &&
+            Array.isArray(entry.moves) &&
+            entry.moves.length > 0 &&
+            entry.moves.length <= 400 &&
+            entry.moves.every((move) =>
+              [move?.sourcePath, move?.targetPath].every(
+                (path) =>
+                  typeof path === 'string' &&
+                  isAbsolute(path) &&
+                  path !== entry.workspacePath &&
+                  isWithin(entry.workspacePath, path),
+              ),
+            ),
+        )
+      )
+        throw new Error('invalid journal')
       return parsed
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, entries: [] }
@@ -139,17 +210,13 @@ export class FileRelocationJournal {
     await mkdir(dirname(this.filePath), { recursive: true, mode: 0o700 })
     const temporaryPath = `${this.filePath}.${process.pid}.tmp`
     await writeFile(temporaryPath, JSON.stringify(file), { encoding: 'utf8', mode: 0o600 })
-    try {
-      await rename(temporaryPath, this.filePath)
-    } finally {
-      await unlink(temporaryPath).catch(() => undefined)
-    }
+    await rename(temporaryPath, this.filePath)
   }
 }
 
 async function exists(path: string): Promise<boolean> {
   try {
-    await stat(path)
+    await lstat(path)
     return true
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false

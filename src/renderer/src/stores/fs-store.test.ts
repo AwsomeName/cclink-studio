@@ -1,3 +1,6 @@
+import type { EditorApiContract } from '@shared/ipc/editor'
+import { listenForRelocations } from '../bootstrap/use-editor-agent-requests'
+import { recoverPendingFileRelocations } from '../features/file-relocation/file-relocation-transition'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import { useAgentStore } from './agent-store'
@@ -122,6 +125,123 @@ describe('fs-store workspace switching', () => {
     vi.unstubAllGlobals()
     setWorkspaceStatePath(null)
     setWorkspaceStateOwnerKey(null)
+  })
+
+  it('replays every title, Markdown snapshot, nested resource and browser URL in one journal entry', async () => {
+    const root = '/Users/apple/project'
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })
+    await useFsStore.getState().setWorkspace(root)
+    const moves = Array.from({ length: 12 }, (_, i) => ({
+      sourcePath: root + '/old' + i + '.md',
+      targetPath: root + '/new' + i + '.md',
+    }))
+    const directory = { sourcePath: root + '/before', targetPath: root + '/after' }
+    const html = directory.sourcePath + '/index.html'
+    for (const move of moves)
+      useTabStore
+        .getState()
+        .openTab({ type: 'editor', filePath: move.sourcePath, title: 'old', icon: 'doc' })
+    useTabStore
+      .getState()
+      .openTab({ type: 'browser', filePath: html, title: 'preview', icon: 'browser' })
+    const browser = useTabStore.getState().tabs.at(-1)!
+    useBrowserStore.getState().ensureTab(browser.id, toLocalFileUrl(html))
+    useAgentStore.getState().addMountedResource({
+      id: 'file:' + html,
+      kind: 'file',
+      label: 'index.html',
+      detail: html,
+      ref: { type: 'file', path: html },
+    })
+    useEditorStore.setState({
+      files: {
+        [moves[1].sourcePath]: {
+          currentContent: 'old',
+          savedContent: 'old',
+          dirty: false,
+          loading: false,
+        },
+      },
+    })
+    window.cclinkStudio.fs.readTextDocument = vi.fn(async (path) => ({
+      path,
+      content: 'new snapshot',
+      hash: 'version',
+      size: 12,
+      modifiedAt: 1,
+    }))
+    vi.mocked(window.cclinkStudio.fs.listPendingFileRelocations).mockResolvedValue([
+      {
+        operationId: 'file-relocation-100-3',
+        state: 'disk-committed',
+        workspacePath: root,
+        moves: [...moves, directory],
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ])
+    const result = await recoverPendingFileRelocations(root)
+    expect(result).toEqual({ recovered: 1, conflicts: 0, pending: 0 })
+    for (const move of moves)
+      expect(useTabStore.getState().tabs).toContainEqual(
+        expect.objectContaining({
+          filePath: move.targetPath,
+          title: move.targetPath.split('/').at(-1),
+        }),
+      )
+    expect(useEditorStore.getState().files[moves[1].targetPath].savedContent).toBe('new snapshot')
+    const next = directory.targetPath + '/index.html'
+    expect(window.cclinkStudio.browser.navigate).toHaveBeenCalledWith(
+      browser.id,
+      toLocalFileUrl(next),
+    )
+    const agent = useAgentStore.getState()
+    expect(agent.conversations[agent.activeConversationId].mountedResources[0].ref).toMatchObject({
+      path: next,
+    })
+    expect(window.cclinkStudio.fs.completeFileRelocation).toHaveBeenCalledOnce()
+  })
+
+  it('rejects dirty source, descendants, conflicting targets and saved inactive-workspace drafts before locking', async () => {
+    const root = '/workspace'
+    useFsStore.setState({ workspacePath: root })
+    const reply = vi.fn(async () => {})
+    const prepare = vi.fn<EditorApiContract['onRelocationPrepareRequest']>(() => vi.fn())
+    const dispose = listenForRelocations({
+      onRelocationPrepareRequest: prepare,
+      onRelocationCommitRequest: () => vi.fn(),
+      onRelocationAbort: () => vi.fn(),
+      relocationPrepareResult: reply,
+    } as unknown as EditorApiContract)
+    const file = { savedContent: 'old', currentContent: 'draft', loading: false, dirty: true }
+    for (const [path, state] of [
+      ['/workspace/src', file],
+      ['/workspace/src/child', file],
+      ['/workspace/dst', { ...file, dirty: false, externalContent: 'changed' }],
+      ['/workspace/src/pending', { ...file, dirty: false, saving: true }],
+    ] as const) {
+      useEditorStore.setState({ files: { [path]: state } })
+      await prepare.mock.calls[0][0]({
+        id: 'a',
+        workspacePath: root,
+        sourcePaths: [root + '/src'],
+        targetPaths: [root + '/dst'],
+      })
+      expect(reply).toHaveBeenLastCalledWith({ id: 'a', ok: false, dirtyPaths: [path] })
+    }
+    useEditorStore.setState({ files: {} })
+    useFsStore.setState({ workspacePath: '/other' })
+    vi.mocked(window.cclinkStudio.workspaceState.get).mockResolvedValue(
+      snapshot(root, { editorDrafts: { files: { [root + '/src']: file } } }),
+    )
+    await prepare.mock.calls[0][0]({
+      id: 'b',
+      workspacePath: root,
+      sourcePaths: [root + '/src'],
+      targetPaths: [root + '/dst'],
+    })
+    expect(reply).toHaveBeenLastCalledWith({ id: 'b', ok: false, dirtyPaths: [root + '/src'] })
+    dispose()
   })
 
   it('expands a linked directory only after approval and shows read failures inline', async () => {

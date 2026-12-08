@@ -41,5 +41,15 @@ export function registerEditorIpc(
     (_event, id, state) => editorModule.resolveOperation(id, state),
   )
 
+  registerTrustedIpcContract(
+    editorIpcContracts.relocationPrepareResult,
+    trustedRendererGuard,
+    (_event, result) => editorModule.resolveOperation(result.id, result),
+  )
+  registerTrustedIpcContract(
+    editorIpcContracts.relocationCommitResult,
+    trustedRendererGuard,
+    (_event, result) => editorModule.resolveOperation(result.id, result),
+  )
   console.log('[CCLink Studio] 编辑器 IPC 已注册')
 }

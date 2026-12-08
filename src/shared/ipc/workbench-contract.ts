@@ -19,6 +19,7 @@ import {
 import { cadIpc } from './cad'
 import { partName } from '../cad/part'
 import { editorIpc } from './editor'
+import { relocationPrepareResultSchema, relocationCommitResultSchema } from './editor-schema'
 import { gitBackupIpc } from './git-backup'
 import { hardwareIpc } from './hardware'
 import { projectOpsIpc } from './project-ops'
@@ -483,6 +484,12 @@ export const projectOpsIpcContracts = {
 } as const
 
 export const editorIpcContracts = {
+  relocationPrepareResult: bindIpcParser(editorIpc.relocationPrepareResult, (args) =>
+    ipcArgs(relocationPrepareResultSchema.parse(args[0])),
+  ),
+  relocationCommitResult: bindIpcParser(editorIpc.relocationCommitResult, (args) =>
+    ipcArgs(relocationCommitResultSchema.parse(args[0])),
+  ),
   readResponse: bindIpcParser(editorIpc.readResponse, (args) =>
     ipcArgs(editorOperationIdSchema.parse(args[0]), editorContentSchema.parse(args[1])),
   ),

@@ -1,3 +1,4 @@
+import { parseRelocationPrepare, parseRelocationCommit, parseRelocationAbort } from './editor'
 import { describe, expect, it } from 'vitest'
 import {
   parseAgentCompleteEvent,
@@ -37,6 +38,38 @@ import { parseMediaProjectsChangedEvent } from '../media-production/media-projec
 import { parseScheduledTasksChangedEvent } from '../scheduled-task/scheduled-task-contract'
 
 describe('preload event payload parsers', () => {
+  it('checks every relocation event including nested companion paths and payload limits', () => {
+    const prep = {
+      id: 'prepare',
+      workspacePath: '/a',
+      sourcePaths: ['/a/f'],
+      targetPaths: ['/a/g'],
+    }
+    expect(parseRelocationPrepare(prep)).toEqual(prep)
+    for (const sourcePaths of [[], Array(201).fill('/a'), ['bad\0'], ['p'.repeat(4097)]])
+      expect(parseRelocationPrepare({ ...prep, sourcePaths })).toBeNull()
+    const move = { sourcePath: '/a/f', targetPath: '/a/g' }
+    const commit = {
+      id: 'commit',
+      operationId: 'op',
+      workspacePath: '/a',
+      moves: [move],
+      relocatedMarkdownTargets: [],
+    }
+    expect(parseRelocationCommit(commit)).toMatchObject(commit)
+    expect(
+      parseRelocationCommit({
+        ...commit,
+        moves: [{ ...move, companionMoves: [{ ...move, sourcePath: 'bad\0' }] }],
+      }),
+    ).toBeNull()
+    expect(
+      parseRelocationCommit({ ...commit, relocatedMarkdownTargets: Array(201).fill('x') }),
+    ).toBeNull()
+    expect(parseRelocationAbort({ lockId: 'lock', reason: 'finished' })).toBeTruthy()
+    expect(parseRelocationAbort({ lockId: '', reason: 'finished' })).toBeNull()
+  })
+
   it('bounds nested event structures without copying payloads', () => {
     const payload = { nested: { value: 'ok' } }
     expect(isBoundedIpcEventPayload(payload)).toBe(true)

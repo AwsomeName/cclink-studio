@@ -118,6 +118,8 @@ export interface ToolExecutionPolicy {
   requireConfirmation: boolean
   riskLevel?: 'read' | 'write' | 'destructive'
   reason?: string
+  summary?: import('../../../shared/agent-protocol').ToolConfirmationSummaryRow[]
+  guard?: string
   allowAlways?: boolean
   /** 专用主进程策略已校验精确、短期、有界授权；统一 broker 不再重复弹确认。 */
   authorizationSatisfied?: boolean

@@ -1,7 +1,18 @@
+import {
+  editorMoveSchema,
+  editorMkdirSchema,
+  relocationPrepareResultSchema,
+  relocationCommitResultSchema,
+} from '../../../../shared/ipc/editor-schema'
+import { summarizeToolConfirmation } from '../../tool-confirmation-summary'
+import {
+  inspectNativeSchedulingToolUse,
+  inspectNativeSchedulingSymlinkToolUse,
+} from '../../../agent-core/backends/claude-native-scheduling-policy'
 /**
  * 编辑器工具模块
  *
- * 提供 5 个 MCP 工具让 Agent 能操作主工作区的 Markdown 编辑器。
+ * 提供工作空间编辑、目录创建与文件搬移工具。
  * Agent 写入 Markdown → 渲染进程实时渲染为富文本。
  *
  * 工具通过 IPC 推送内容到渲染进程，等待 ack 确认。
@@ -14,6 +25,8 @@ import type { BrowserWindow } from 'electron'
 import type { ToolModule, ToolDefinition, ToolExecutionContext } from '../../types'
 import {
   editorIpcEvents,
+  type RelocationPrepare,
+  type RelocationCommit,
   type EditorReadRequest,
   type EditorSaveRequest,
   type EditorSessionState,
@@ -24,11 +37,16 @@ import type {
   FsSaveTextDocumentResult,
   FsTextDocumentSnapshot,
 } from '../../../../shared/ipc/fs'
-import type { DirEntry } from '../../../fs/file-service'
+import type { FileService, DirEntry } from '../../../fs/file-service'
 import type { FileAccessContext } from '../../../fs/file-service'
 import { isOfficeTextExtractable, officeRenderResultToText } from './office-text'
 
-export interface EditorFileAccess {
+export interface EditorFileAccess extends Partial<
+  Pick<
+    FileService,
+    'relocateEntries' | 'mkdirEntries' | 'moveConfirmationReason' | 'moveSummaryFacts'
+  >
+> {
   readFile(filePath: string): Promise<{ content: string; encoding: string }>
   readDir(dirPath: string, options?: { showHiddenFiles?: boolean }): Promise<DirEntry[]>
   readTextDocument(filePath: string): Promise<FsTextDocumentSnapshot>
@@ -70,6 +88,25 @@ export function withProjectRelativePaths(
     if (typeof value !== 'string' || !value.trim() || isAbsolute(value.trim())) continue
     next = { ...next, [key]: resolve(root, value.trim()) }
   }
+  if (Array.isArray(params.paths))
+    next = {
+      ...next,
+      paths: params.paths.map((value) =>
+        typeof value === 'string' && value.trim() ? resolve(root, value) : value,
+      ),
+    }
+  if (Array.isArray(params.moves))
+    next = {
+      ...next,
+      moves: params.moves.map((value) => {
+        if (!value || typeof value !== 'object') return value
+        const move = { ...value }
+        for (const key of ['sourcePath', 'targetPath'])
+          if (typeof move[key] === 'string' && move[key].trim())
+            move[key] = resolve(root, move[key])
+        return move
+      }),
+    }
   return next
 }
 
@@ -80,6 +117,50 @@ const OPERATION_TIMEOUT = 30_000
  * 编辑器与工作区文本工具定义
  */
 const EDITOR_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'editor_mkdir',
+    description: '在当前本地工作空间递归创建目录，已有目录跳过，已有文件拒绝。不会删除或覆盖文件。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        paths: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 100,
+          items: { type: 'string', minLength: 1, maxLength: 4096 },
+        },
+      },
+      required: ['paths'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'editor_move',
+    description:
+      '移动或重命名本地工作空间内文件和目录。targetPath 含最终文件名。未保存草稿整批拒绝（EDITOR_SESSION_DIRTY），同名拒绝（EEXIST）。Markdown 配套 .assets 自动随迁，Tab 跟随新路径。不会删除文件。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        moves: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 200,
+          items: {
+            type: 'object',
+            properties: {
+              sourcePath: { type: 'string', minLength: 1, maxLength: 4096 },
+              targetPath: { type: 'string', minLength: 1, maxLength: 4096 },
+            },
+            required: ['sourcePath', 'targetPath'],
+          },
+        },
+        createParents: { type: 'boolean', description: '自动创建目标父目录，默认 true' },
+        summary: { type: 'string', maxLength: 120 },
+      },
+      required: ['moves'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
   {
     name: 'editor_write',
     description:
@@ -219,6 +300,173 @@ export class EditorToolModule implements ToolModule {
     this.fileAccess = fileAccess
   }
 
+  async getExecutionPolicy(
+    toolName: string,
+    params: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ) {
+    if (toolName !== 'editor_move' || context?.workTaskPolicy || context?.scheduledTaskPolicy)
+      return null
+    if (
+      context?.trustedWorkspace?.kind !== 'local' ||
+      !this.fileAccess.withAccess ||
+      !this.fileAccess.moveConfirmationReason
+    )
+      throw new Error('OUTSIDE_WORKSPACE: 需要可信本地工作空间')
+    const root = context.trustedWorkspace.rootPath
+    const facts = await this.fileAccess.withAccess(
+      { trustedWorkspace: context.trustedWorkspace },
+      () => this.fileAccess.moveSummaryFacts?.(params),
+    )
+    const summary = summarizeToolConfirmation(toolName, params, root, facts)
+    const reason = await this.fileAccess.withAccess(
+      { trustedWorkspace: context.trustedWorkspace },
+      () => this.fileAccess.moveConfirmationReason!(params),
+    )
+    return reason
+      ? {
+          requireConfirmation: true,
+          riskLevel: 'write' as const,
+          allowAlways: false,
+          reason,
+          guard: reason,
+          summary,
+        }
+      : { requireConfirmation: false, summary }
+  }
+
+  private relocationReply(id: string, timeoutMs: number, send: () => void): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => this.rejectOperation(id, 'EDITOR_SESSION_UNKNOWN: 工作台响应超时'),
+        timeoutMs,
+      )
+      this.pending.set(id, { resolve, reject, timeout })
+      try {
+        send()
+      } catch (error) {
+        this.rejectOperation(id, 'EDITOR_SESSION_UNKNOWN: ' + String(error))
+      }
+    })
+  }
+
+  private async moveEntries(params: Record<string, unknown>, context: ToolExecutionContext) {
+    if (context.trustedWorkspace?.kind !== 'local' || !this.fileAccess.relocateEntries)
+      throw new Error('OUTSIDE_WORKSPACE')
+    const workspacePath = context.trustedWorkspace.rootPath
+    const window = this.mainWindow!
+    const lockId = randomUUID()
+    const start = Date.now()
+    let prepareSent = false
+    let diskCommitted = false
+    try {
+      const result = await this.fileAccess.relocateEntries(params, {
+        operationId: lockId,
+        signal: AbortSignal.any([
+          AbortSignal.timeout(55_000),
+          ...(context.abortSignal ? [context.abortSignal] : []),
+        ]),
+        prepare: async (moves) => {
+          if (!context.confirmationGranted) {
+            const reason = await this.fileAccess.moveConfirmationReason?.(params)
+            if (reason) throw new Error('CONFIRMATION_REQUIRED: ' + reason)
+          }
+          const request: RelocationPrepare = {
+            id: lockId,
+            workspacePath,
+            sourcePaths: moves.map((m) => m.sourcePath),
+            targetPaths: moves.map((m) => m.targetPath),
+          }
+          prepareSent = true
+          const reply = relocationPrepareResultSchema.parse(
+            await this.relocationReply(lockId, SESSION_STATE_TIMEOUT, () =>
+              window.webContents.send(editorIpcEvents.relocationPrepareRequest, request),
+            ),
+          )
+          if (reply.dirtyPaths?.length)
+            throw new Error(
+              'EDITOR_SESSION_DIRTY: 请先保存或放弃修改：' + reply.dirtyPaths.join('、'),
+            )
+          if (!reply.ok || reply.lockId !== lockId)
+            throw new Error('EDITOR_SESSION_UNKNOWN: 未取得保存锁')
+        },
+      })
+      diskCommitted = true
+      let projection: 'applied' | 'warning' | 'deferred-to-recovery' = 'applied'
+      let warnings: string[] | undefined
+      if (result.moved.length) {
+        const request: RelocationCommit = {
+          id: randomUUID(),
+          operationId: result.operationId,
+          workspacePath,
+          lockId,
+          moves: result.moved.map(({ sourcePath, targetPath, companionMoves }) => ({
+            sourcePath,
+            targetPath,
+            companionMoves,
+          })),
+          relocatedMarkdownTargets: result.moved
+            .filter(
+              (m) =>
+                m.kind === 'file' &&
+                /\.(?:md|markdown)$/i.test(m.sourcePath) &&
+                /\.(?:md|markdown)$/i.test(m.targetPath),
+            )
+            .map((m) => m.targetPath),
+        }
+        try {
+          const reply = relocationCommitResultSchema.parse(
+            await this.relocationReply(request.id, 10_000, () =>
+              window.webContents.send(editorIpcEvents.relocationCommitRequest, request),
+            ),
+          )
+          projection = reply.applied
+            ? 'applied'
+            : reply.deferredToRecovery
+              ? 'deferred-to-recovery'
+              : 'warning'
+          warnings = reply.warnings
+        } catch {
+          projection = 'deferred-to-recovery'
+        }
+      }
+      console.info('[FileRelocation]', {
+        operationId: result.operationId,
+        conversationId: context.conversationId,
+        agentRunId: context.agentRunId,
+        toolName: 'editor_move',
+        requestedCount: result.moved.length + result.unchanged.length,
+        movedCount: result.moved.length,
+        createdDirCount: result.createdDirs.length,
+        confirmationRequired: context.confirmationGranted === true,
+        confirmationOutcome: context.confirmationGranted ? 'approved' : 'automatic',
+        projection,
+        durationMs: Date.now() - start,
+      })
+      return { ...result, projection, warnings }
+    } catch (error) {
+      console.warn('[FileRelocation] failed', {
+        operationId: lockId,
+        toolName: 'editor_move',
+        conversationId: context.conversationId,
+        agentRunId: context.agentRunId,
+        errorCode: String(error).match(/\b[A-Z][A-Z_]{2,}\b/)?.[0],
+        durationMs: Date.now() - start,
+      })
+      throw error
+    } finally {
+      // A commit reply can time out while the renderer is still rebasing open files.
+      // Its commit handler or safety TTL releases that lock; abort only pre-commit work.
+      if (
+        prepareSent &&
+        !diskCommitted &&
+        !window.isDestroyed() &&
+        !window.webContents.isDestroyed?.()
+      )
+        window.webContents.send(editorIpcEvents.relocationAbort, { lockId, reason: 'aborted' })
+    }
+  }
+
   async execute(
     toolName: string,
     params: Record<string, unknown>,
@@ -226,13 +474,34 @@ export class EditorToolModule implements ToolModule {
   ): Promise<unknown> {
     context?.abortSignal?.throwIfAborted()
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      throw new Error('主窗口不可用')
+      throw new Error(
+        toolName === 'editor_move' ? 'EDITOR_SESSION_UNKNOWN: 主窗口不可用' : '主窗口不可用',
+      )
     }
 
+    if (toolName === 'editor_move' || toolName === 'editor_mkdir') {
+      if (context?.trustedWorkspace?.kind !== 'local' || !this.fileAccess.withAccess)
+        throw new Error('OUTSIDE_WORKSPACE')
+      const denial =
+        inspectNativeSchedulingToolUse(toolName, params) ??
+        (await inspectNativeSchedulingSymlinkToolUse(
+          toolName,
+          params,
+          context.trustedWorkspace.rootPath,
+        ))
+      if (denial) throw new Error(denial.reason)
+      if (toolName === 'editor_move') editorMoveSchema.parse(params)
+      else editorMkdirSchema.parse(params)
+    }
     params = withProjectRelativePaths(params, context)
     const operation = async (): Promise<unknown> => {
       const action = toolName.replace(/^editor_/, '')
       switch (action) {
+        case 'mkdir':
+          if (!this.fileAccess.mkdirEntries) throw new Error('文件服务不可用')
+          return this.fileAccess.mkdirEntries(params, context?.abortSignal)
+        case 'move':
+          return this.moveEntries(params, context!)
         case 'write':
           return this.sendContentUpdate('write', params, context?.abortSignal)
         case 'append':

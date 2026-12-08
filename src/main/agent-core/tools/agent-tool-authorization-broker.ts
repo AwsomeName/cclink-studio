@@ -6,10 +6,11 @@ import type {
 } from './types.js'
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor } from './work-task-write-policy.js'
-import { ownerAffairConflict, pauseOwnerAffair } from './owner-affair-write-guard.js'
+import { ownerAffairConflicts, pauseOwnerAffair } from './owner-affair-write-guard.js'
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
+  summary?: ToolExecutionPolicy['summary']
   conversationId?: string
   runId?: string
   toolName: string
@@ -225,6 +226,7 @@ export class AgentToolAuthorizationBroker {
       runId: request.context.agentRunId ?? undefined,
       toolName: request.toolName,
       params: request.params,
+      summary: request.executionPolicy?.summary,
       ...(request.context.trustedWorkspace?.kind === 'local'
         ? { workspaceRoot: request.context.trustedWorkspace.rootPath }
         : {}),
@@ -233,6 +235,16 @@ export class AgentToolAuthorizationBroker {
       ...(plan.guard ? { guard: plan.guard } : {}),
       ...(plan.allowAlways === false ? { allowAlways: false } : {}),
     })
+    if (!approved && (request.toolName === 'editor_move' || request.toolName === 'editor_mkdir')) {
+      console.info('[FileRelocation] confirmation', {
+        conversationId: request.context.conversationId,
+        agentRunId: request.context.agentRunId,
+        toolName: request.toolName,
+        confirmationRequired: true,
+        confirmationOutcome: 'denied',
+        movedCount: 0,
+      })
+    }
     return approved
       ? { behavior: 'allow', confirmationGranted: true }
       : { behavior: 'deny', reason: `用户拒绝了操作: ${request.toolName}` }
@@ -360,27 +372,28 @@ export class AgentToolAuthorizationBroker {
     toolName: string,
     params: Record<string, unknown>,
   ): Promise<ToolAuthorizationResult | null> {
-    const affair = await ownerAffairConflict(context, toolName, params)
-    if (!affair) return null
-    const approved = await this.permissionController.requestConfirmation({
-      conversationId: context.conversationId,
-      runId: context.agentRunId ?? undefined,
-      toolName,
-      params,
-      riskLevel: 'write',
-      reason: `${affair.ownerName} 正在处理「${affair.title}」。暂停它，再让这段会话修改？`,
-      guard: `Bot 正在处理：${affair.title}`,
-      allowAlways: false,
-    })
-    if (!approved)
-      return {
-        behavior: 'deny',
-        reason: `${affair.ownerName} 正在处理「${affair.title}」，没有暂停，所以没有修改。可以在事务页先暂停它。`,
-      }
-    await pauseOwnerAffair(affair.id, {
-      conversationId: context.conversationId ?? '',
-      paths: affair.paths,
-    })
+    const affairs = await ownerAffairConflicts(context, toolName, params)
+    for (const affair of affairs) {
+      const approved = await this.permissionController.requestConfirmation({
+        conversationId: context.conversationId,
+        runId: context.agentRunId ?? undefined,
+        toolName,
+        params,
+        riskLevel: 'write',
+        reason: `${affair.ownerName} 正在处理「${affair.title}」。暂停它，再让这段会话修改？`,
+        guard: `Bot 正在处理：${affair.title}`,
+        allowAlways: false,
+      })
+      if (!approved)
+        return {
+          behavior: 'deny',
+          reason: `${affair.ownerName} 正在处理「${affair.title}」，没有暂停，所以没有修改。可以在事务页先暂停它。`,
+        }
+      await pauseOwnerAffair(affair.id, {
+        conversationId: context.conversationId ?? '',
+        paths: affair.paths,
+      })
+    }
     return null
   }
 
@@ -431,7 +444,7 @@ export class AgentToolAuthorizationBroker {
             reason: deleteKillReason ?? input.executionPolicy?.reason ?? input.fallbackReason,
           }
         : {}),
-      ...(deleteKillReason ? { guard: deleteKillReason } : {}),
+      guard: deleteKillReason ?? input.executionPolicy?.guard,
       ...(mandatoryConfirmation || input.executionPolicy?.allowAlways === false
         ? { allowAlways: false as const }
         : {}),

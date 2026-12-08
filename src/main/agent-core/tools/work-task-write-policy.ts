@@ -96,6 +96,8 @@ export function workTaskDenialFor(
   const prefix = `这件短工作「${policy.title}」只允许修改：${allowedList(policy)}。`
   if (closedTasks.has(policy.taskId) && !(annotations?.readOnlyHint ?? isReadOnlyNative(name)))
     return `这件短工作「${policy.title}」已放弃，Agent 不能再修改文件。`
+  if (name === 'editor_mkdir' || name === 'editor_move')
+    return prefix + '短工作仅限修改任务声明的可写资源内容，运行中不支持搬移或重组目录。'
   if (SHELL_TOOLS.has(name))
     return `${prefix}短工作运行中不能执行命令行（命令可能改动范围外的文件），请改用文件读写工具。`
   if (name === CODEX_FILE_CHANGE) {

@@ -27,6 +27,7 @@ import { summarizeToolConfirmation } from './tool-confirmation-summary'
 export type { ToolConfirmationRequest } from '../../shared/ipc/agent'
 
 interface PermissionConfirmationInput {
+  summary?: ToolConfirmationRequest['summary']
   conversationId?: string
   runId?: string
   toolName: string
@@ -162,7 +163,8 @@ export class PermissionManager {
         ...(req.runId ? { runId: req.runId } : {}),
         toolName: req.toolName,
         riskLevel: req.riskLevel,
-        summary: summarizeToolConfirmation(req.toolName, req.params, req.workspaceRoot),
+        summary:
+          req.summary ?? summarizeToolConfirmation(req.toolName, req.params, req.workspaceRoot),
         ...(req.allowAlways === false ? { allowAlways: false } : {}),
         // guard 是主进程生成的静态守卫说明；按 IPC 契约截断到有界长度。
         ...(req.guard ? { guard: req.guard.slice(0, 128) } : {}),

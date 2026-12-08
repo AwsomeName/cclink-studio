@@ -40,7 +40,10 @@ export const fsSearchWorkspaceSchema = z
   })
   .strict()
 
-export const fsFileRelocationOperationIdSchema = z.string().regex(/^file-relocation-[0-9]+-[0-9]+$/)
+export const fsFileRelocationOperationIdSchema = z.union([
+  z.string().regex(/^file-relocation-[0-9]+-[0-9]+$/),
+  z.string().uuid(),
+])
 
 export const fsFileRelocationMoveSchema = z
   .object({ sourcePath: fsPathSchema, targetPath: fsPathSchema })

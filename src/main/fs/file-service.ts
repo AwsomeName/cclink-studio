@@ -1,9 +1,11 @@
+import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import {
   cp,
   lstat,
   mkdir,
   mkdtemp,
   open,
+  opendir,
   readdir,
   readFile,
   readlink,
@@ -54,6 +56,13 @@ import type {
 } from '../../shared/ipc/fs'
 import { isMarkdownDocumentPath, markdownAssetDirectoryName } from '../../shared/markdown-document'
 import { MarkdownDocumentService } from './markdown-document-service'
+import { editorMkdirSchema, editorMoveSchema } from '../../shared/ipc/editor-schema'
+import {
+  mkdirBatch,
+  relocateBatch,
+  type BatchHooks,
+  type RelocationEdits,
+} from './relocation-batch'
 import { FileRelocationJournal } from './file-relocation-journal'
 import { LinkedDirectoryGrants, type LinkedDirectoryGrant } from './linked-directory-grants'
 import { linkAuthRequiredMessage } from '../../shared/linked-directory-access'
@@ -826,6 +835,136 @@ export class FileService {
     return { ...input, query: input.query.trim(), results, truncated, scannedEntries }
   }
 
+  private agentRelocationRoot() {
+    const workspace = this.accessContexts.getStore()?.trustedWorkspace
+    if (workspace?.kind !== 'local' || !workspace.rootPath)
+      throw new Error('OUTSIDE_WORKSPACE: 需要可信本地工作空间')
+    return resolve(workspace.rootPath)
+  }
+
+  private async validateBatchPath(path: string, entry: boolean) {
+    const root = this.agentRelocationRoot()
+    if (!isPathWithin(root, path)) throw new Error('OUTSIDE_WORKSPACE')
+    let canonical: string
+    if (entry) {
+      await this.validateEntryPath(path)
+      canonical = join(await this.validatePath(dirname(path), 'write', true), basename(path))
+    } else {
+      canonical = await this.validatePath(path, 'write', true)
+    }
+    if (
+      [path, canonical].some((value) =>
+        value.split(sep).some((part) => part.toLowerCase() === '.git'),
+      )
+    )
+      throw new Error('PROTECTED_PATH: ' + path)
+    return canonical
+  }
+
+  async moveSummaryFacts(input: unknown) {
+    const root = this.agentRelocationRoot()
+    const { moves, createParents } = editorMoveSchema.parse(input)
+    let directories = 0
+    const missing = new Set<string>()
+    for (const move of moves) {
+      const source = resolve(root, move.sourcePath)
+      const target = resolve(root, move.targetPath)
+      if (!isPathWithin(root, source) || !isPathWithin(root, target))
+        throw new Error('OUTSIDE_WORKSPACE')
+      if (source === root || target === root) throw new Error('EINVAL: 不能搬移工作空间根目录')
+      await this.validateBatchPath(source, true)
+      if ((await lstat(source)).isDirectory()) directories++
+      let parent = dirname(target)
+      while (createParents && isPathWithin(root, parent) && parent !== root) {
+        await this.validateBatchPath(parent, false)
+        if (await entryExists(parent)) break
+        missing.add(parent)
+        parent = dirname(parent)
+      }
+    }
+    return { directories, missing: [...missing] }
+  }
+
+  async moveConfirmationReason(input: unknown) {
+    const root = this.agentRelocationRoot()
+    const { moves } = editorMoveSchema.parse(input)
+    if (moves.length >= 6) return `批量移动 ${moves.length} 项（不删除、不覆盖）需要本次确认`
+    const diaryDirectory = (await readWorkspaceSettings(root)).settings.diary?.directory
+    const diaryRoot = diaryDirectory ? resolve(root, diaryDirectory) : null
+    const diaryEntry = (path: string) =>
+      diaryRoot &&
+      /^\d{4}\/(0[1-9]|1[0-2])(?:-\d{2})?\/\d{4}[_-].+\.md$/i.test(
+        relative(diaryRoot, path).split(sep).join('/'),
+      )
+    for (const move of moves) {
+      const source = resolve(root, move.sourcePath)
+      const target = resolve(root, move.targetPath)
+      if (source === target) continue
+      if (!isPathWithin(root, source) || !isPathWithin(root, target))
+        throw new Error('OUTSIDE_WORKSPACE')
+      await this.validateBatchPath(source, true)
+      if (diaryEntry(source) && !diaryEntry(target)) return '移动将改变日记路径格式，需要本次确认'
+      if (!(await lstat(source)).isDirectory()) continue
+      const crossDirectory = dirname(source) !== dirname(target)
+      const couldContainDiary = (path: string) => {
+        if (!diaryRoot) return false
+        if (isPathWithin(path, diaryRoot)) return true
+        return /^(?:\d{4})(?:\/(?:0[1-9]|1[0-2])(?:-\d{2})?)?$/.test(
+          relative(diaryRoot, path).split(sep).join('/'),
+        )
+      }
+      if (!crossDirectory && !couldContainDiary(source)) continue
+      let count = 0
+      const scan = async (directory: string): Promise<string | null> => {
+        const entries = await opendir(await this.validatePath(directory))
+        for await (const entry of entries) {
+          if (crossDirectory && !entry.isDirectory() && ++count >= 20)
+            return '跨目录搬移含至少 20 个后代文件的文件夹，需要本次确认'
+          const path = join(directory, entry.name)
+          if (
+            entry.isFile() &&
+            diaryEntry(path) &&
+            !diaryEntry(join(target, relative(source, path)))
+          )
+            return '移动将改变日记路径格式，需要本次确认'
+          if (entry.isDirectory() && (crossDirectory || couldContainDiary(path))) {
+            const reason = await scan(path)
+            if (reason) return reason
+          }
+        }
+        return null
+      }
+      const reason = await scan(source)
+      if (reason) return reason
+    }
+    return null
+  }
+
+  async mkdirEntries(input: unknown, signal?: AbortSignal) {
+    const root = this.agentRelocationRoot()
+    return mkdirBatch(
+      root,
+      editorMkdirSchema.parse(input).paths,
+      (path, entry) => this.validateBatchPath(path, entry),
+      signal,
+    )
+  }
+
+  async relocateEntries(input: unknown, hooks: BatchHooks) {
+    const root = this.agentRelocationRoot()
+    const { moves, createParents } = editorMoveSchema.parse(input)
+    return relocateBatch({
+      root,
+      moves,
+      createParents,
+      hooks,
+      journal: this.requireRelocationJournal(),
+      validate: (path, entry) => this.validateBatchPath(path, entry),
+      relocateMarkdown: (move, edits) =>
+        this.relocateMarkdownDocument(move, { edits, companionMoves: move.companionMoves }),
+    })
+  }
+
   async beginFileRelocation(input: FsBeginFileRelocationInput): Promise<void> {
     const journal = this.requireRelocationJournal()
     const workspacePath = await this.validatePath(input.workspacePath)
@@ -835,6 +974,28 @@ export class FileService {
         targetPath: await this.validateEntryPath(move.targetPath),
       })),
     )
+    // Reserve companion paths before UI disk I/O as well, so a concurrent Agent
+    // move cannot claim the assets between the intent and markCommitted.
+    for (const move of [...moves]) {
+      if (
+        !isMarkdownDocumentPath(move.sourcePath) ||
+        !isMarkdownDocumentPath(move.targetPath) ||
+        !(await lstat(move.sourcePath)).isFile()
+      )
+        continue
+      const sourcePath = join(dirname(move.sourcePath), markdownAssetDirectoryName(move.sourcePath))
+      const targetPath = join(dirname(move.targetPath), markdownAssetDirectoryName(move.targetPath))
+      if (
+        sourcePath !== targetPath &&
+        (await entryExists(sourcePath)) &&
+        !moves.some((item) => item.sourcePath === sourcePath)
+      ) {
+        moves.push({
+          sourcePath: await this.validateEntryPath(sourcePath),
+          targetPath: await this.validateEntryPath(targetPath),
+        })
+      }
+    }
     for (const move of moves) {
       if (
         !isPathWithin(workspacePath, move.sourcePath) ||
@@ -1334,13 +1495,17 @@ export class FileService {
     })
   }
 
-  async relocateMarkdownDocument(input: { sourcePath: string; targetPath: string }) {
+  async relocateMarkdownDocument(
+    input: { sourcePath: string; targetPath: string },
+    batch?: { edits: RelocationEdits; companionMoves?: FsBeginFileRelocationInput['moves'] },
+  ) {
     const sourcePath = await this.validatePath(input.sourcePath, 'write')
     const targetPath = await this.validatePath(input.targetPath, 'write')
     if (!isMarkdownDocumentPath(sourcePath) || !isMarkdownDocumentPath(targetPath)) {
       throw new Error('仅支持移动或重命名 Markdown 文档资源组')
     }
     return this.markdownDocuments.relocate({
+      batch,
       sourcePath,
       targetPath,
       save: async (filePath, content) => {

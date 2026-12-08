@@ -3,6 +3,9 @@ import { dialogIpc, type DialogApiContract } from '../shared/ipc/dialog'
 import {
   editorIpc,
   editorIpcEvents,
+  parseRelocationPrepare,
+  parseRelocationCommit,
+  parseRelocationAbort,
   parseEditorReadRequest,
   parseEditorSaveRequest,
   parseEditorSessionStateRequest,
@@ -85,6 +88,27 @@ function registerOwnedEditorListener(channel: string, listener: OwnedEditorListe
 }
 
 export const editorApi: EditorApiContract = {
+  onRelocationAbort: (callback) => {
+    const handler: OwnedEditorListener = (_event, data) => {
+      const request = parseRelocationAbort(data)
+      if (request) callback(request)
+    }
+    return registerOwnedEditorListener(editorIpcEvents.relocationAbort, handler)
+  },
+  onRelocationCommitRequest: (callback) => {
+    const handler: OwnedEditorListener = (_event, data) => {
+      const request = parseRelocationCommit(data)
+      if (request) callback(request)
+    }
+    return registerOwnedEditorListener(editorIpcEvents.relocationCommitRequest, handler)
+  },
+  onRelocationPrepareRequest: (callback) => {
+    const handler: OwnedEditorListener = (_event, data) => {
+      const request = parseRelocationPrepare(data)
+      if (request) callback(request)
+    }
+    return registerOwnedEditorListener(editorIpcEvents.relocationPrepareRequest, handler)
+  },
   onReadRequest: (callback) => {
     const handler: OwnedEditorListener = (_event, data): void => {
       const request = parseEditorReadRequest(data)
@@ -92,6 +116,8 @@ export const editorApi: EditorApiContract = {
     }
     return registerOwnedEditorListener(editorIpcEvents.readRequest, handler)
   },
+  relocationPrepareResult: (result) => invokeIpcContract(editorIpc.relocationPrepareResult, result),
+  relocationCommitResult: (result) => invokeIpcContract(editorIpc.relocationCommitResult, result),
   readResponse: (id, content) => invokeIpcContract(editorIpc.readResponse, id, content),
   onSaveRequest: (callback) => {
     const handler: OwnedEditorListener = (_event, data): void => {
