@@ -263,9 +263,7 @@ export function buildDrawingPartCatalog(
         ...(doc.source.openTabRank !== undefined ? { openTabRank: doc.source.openTabRank } : {}),
         isDirectlyMountedFile: doc.source.isDirectlyMountedFile,
         ...(doc.source.projectPath ? { projectPath: doc.source.projectPath } : {}),
-        ...(doc.source.projectOrder !== undefined
-          ? { projectOrder: doc.source.projectOrder }
-          : {}),
+        ...(doc.source.projectOrder !== undefined ? { projectOrder: doc.source.projectOrder } : {}),
       }
 
       if (classified.kind === 'alnum') {
@@ -485,15 +483,15 @@ function isKnownComponentToken(token: string, catalog: DrawingPartCatalog): bool
     : catalog.byExactAlphaKey.has(classified.key)
 }
 
-const PIN_BEFORE_PATTERN =
-  /(?:引脚|管脚|焊盘|脚|\bpin|\bch\d*|通道|送回|反馈)\s*$/iu
-const CHANNEL_CLAUSE_BEFORE_PATTERN =
-  /第[一二三四五六七八九十\d]+路[：:\s][^。；;|\n]{0,18}$/u
+const PIN_BEFORE_PATTERN = /(?:引脚|管脚|焊盘|脚|\bpin|\bch\d*|通道|送回|反馈)\s*$/iu
+const CHANNEL_CLAUSE_BEFORE_PATTERN = /第[一二三四五六七八九十\d]+路[：:\s][^。；;|\n]{0,18}$/u
 const CHIP_POSSESSIVE_PIN_BEFORE = /[A-Za-z]+\d+\s*的\s*$/u
 const PIN_AFTER_PATTERN =
   /^\s*(?:引脚|管脚|反馈脚|反馈端|开关脚|使能脚|电源脚|脚(?![A-Za-z0-9])|\bpin\b)/iu
-const COORD_LEFT_PATTERN = /([A-Za-z０-９Ａ-Ｚａ-ｚ][A-Za-z0-9０-９Ａ-Ｚａ-ｚ]{1,9})\s*[、/,，&]\s*$/u
-const COORD_RIGHT_PATTERN = /^\s*[、/,，&]\s*([A-Za-z０-９Ａ-Ｚａ-ｚ][A-Za-z0-9０-９Ａ-Ｚａ-ｚ]{1,9})/u
+const COORD_LEFT_PATTERN =
+  /([A-Za-z０-９Ａ-Ｚａ-ｚ][A-Za-z0-9０-９Ａ-Ｚａ-ｚ]{1,9})\s*[、/,，&]\s*$/u
+const COORD_RIGHT_PATTERN =
+  /^\s*[、/,，&]\s*([A-Za-z０-９Ａ-Ｚａ-ｚ][A-Za-z0-9０-９Ａ-Ｚａ-ｚ]{1,9})/u
 
 /**
  * Second defense line (Product Logic 3.3.D):
@@ -531,7 +529,9 @@ export function isLikelyPinCollisionContext(
     return true
   }
 
-  const rightCoord = fullText.slice(end, Math.min(lineEnd, end + 16)).match(COORD_RIGHT_PATTERN)?.[1]
+  const rightCoord = fullText
+    .slice(end, Math.min(lineEnd, end + 16))
+    .match(COORD_RIGHT_PATTERN)?.[1]
   if (rightCoord && !isKnownComponentToken(rightCoord, catalog)) {
     return true
   }

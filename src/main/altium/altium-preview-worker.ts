@@ -1,16 +1,12 @@
 import { parentPort, workerData } from 'node:worker_threads'
-import {
-  parseAltiumPartIndex,
-  type AltiumPartIndexJob,
-} from './altium-part-index-parser'
+import { parseAltiumPartIndex, type AltiumPartIndexJob } from './altium-part-index-parser'
 import { parseAltiumPreview, type AltiumPreviewJob } from './altium-preview-parser'
 
 type AltiumWorkerJob = (AltiumPreviewJob & { mode?: 'preview' }) | AltiumPartIndexJob
 
 try {
   const job = workerData as AltiumWorkerJob
-  const result =
-    job.mode === 'index-parts' ? parseAltiumPartIndex(job) : parseAltiumPreview(job)
+  const result = job.mode === 'index-parts' ? parseAltiumPartIndex(job) : parseAltiumPreview(job)
   parentPort?.postMessage({ ok: true, result })
 } catch (error) {
   parentPort?.postMessage({

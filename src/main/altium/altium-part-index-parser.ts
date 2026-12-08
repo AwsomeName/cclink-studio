@@ -6,10 +6,7 @@ import {
   parseAltiumFile,
   validateAltiumDocument,
 } from 'altiumts'
-import {
-  ALTIUM_MAX_BOARD_COMPONENTS,
-  ALTIUM_MAX_FILE_BYTES,
-} from '../../shared/altium-preview'
+import { ALTIUM_MAX_BOARD_COMPONENTS, ALTIUM_MAX_FILE_BYTES } from '../../shared/altium-preview'
 import type { AltiumIndexedPart } from '../../shared/ipc/altium'
 
 const MAX_SHEET_PIN_NAMES = 2_000
@@ -69,9 +66,7 @@ export function extractSheetPinNames(document: AltiumSchDoc): string[] {
  * Pure read-only lightweight part index parser.
  * Runs inside the disposable Altium worker without generating SVG or accessing the filesystem.
  */
-export function parseAltiumPartIndex(
-  job: Omit<AltiumPartIndexJob, 'mode'>,
-): ParsedAltiumPartIndex {
+export function parseAltiumPartIndex(job: Omit<AltiumPartIndexJob, 'mode'>): ParsedAltiumPartIndex {
   if (job.bytes.byteLength > ALTIUM_MAX_FILE_BYTES) {
     throw new Error('Altium 文件超过 32 MB 索引上限')
   }

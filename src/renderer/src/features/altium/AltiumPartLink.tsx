@@ -34,8 +34,7 @@ export function AltiumPartLink({
   )
   const primary = match.candidates[0]
   const isActive =
-    activeLocated !== null &&
-    activeLocated.designator.toUpperCase() === match.normalizedKey
+    activeLocated !== null && activeLocated.designator.toUpperCase() === match.normalizedKey
 
   const linkBtnRef = useRef<HTMLButtonElement>(null)
   const multiBtnRef = useRef<HTMLButtonElement>(null)
@@ -70,8 +69,7 @@ export function AltiumPartLink({
   const closePopover = useCallback((restoreFocus = false) => {
     setPopoverState((current) => {
       if (current && restoreFocus) {
-        const target =
-          current.returnFocusTo === 'multi' ? multiBtnRef.current : linkBtnRef.current
+        const target = current.returnFocusTo === 'multi' ? multiBtnRef.current : linkBtnRef.current
         requestAnimationFrame(() => target?.focus())
       }
       return null

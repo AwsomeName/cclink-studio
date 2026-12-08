@@ -1,8 +1,5 @@
 import { useEffect, useState } from 'react'
-import type {
-  AltiumBoardComponent,
-  AltiumSheetText,
-} from '@shared/altium-preview'
+import type { AltiumBoardComponent, AltiumSheetText } from '@shared/altium-preview'
 import type { TextBox } from '../../components/workbench/altium-text-overlaps'
 import {
   boxesOverlap,
@@ -63,9 +60,7 @@ export function AltiumPartHighlightOverlay({
     component,
     board,
     documentKind,
-    sheetTexts
-      ? { texts: sheetTexts, boxes: sheetTextBoxes }
-      : undefined,
+    sheetTexts ? { texts: sheetTexts, boxes: sheetTextBoxes } : undefined,
   )
 
   const { symbolBox, labelBoxes, focusBox, hasVisibleLabels } = focusGeometry
@@ -85,8 +80,7 @@ export function AltiumPartHighlightOverlay({
   const metaParts = [component.comment, component.footprint]
     .map((value) => value?.trim())
     .filter(Boolean)
-  const showHiddenNotice =
-    documentKind === 'schematic' && !hasVisibleLabels && !showHidden
+  const showHiddenNotice = documentKind === 'schematic' && !hasVisibleLabels && !showHidden
 
   return (
     <>
@@ -106,13 +100,7 @@ export function AltiumPartHighlightOverlay({
           return (
             <g key={`${label.kind}-${label.text}-${index}`} className="altium-hl-label-group">
               {needsLeader && (
-                <line
-                  className="altium-hl-leader-line"
-                  x1={symCx}
-                  y1={symCy}
-                  x2={lcx}
-                  y2={lcy}
-                />
+                <line className="altium-hl-leader-line" x1={symCx} y1={symCy} x2={lcx} y2={lcy} />
               )}
               <rect
                 className="altium-hl-label-box"
@@ -166,9 +154,7 @@ export function AltiumPartHighlightOverlay({
           {metaParts.length > 0 && (
             <span className="altium-callout-value">· {metaParts.join(' · ')}</span>
           )}
-          {showHiddenNotice && (
-            <span className="altium-callout-hidden-tag">原图已隐藏位号</span>
-          )}
+          {showHiddenNotice && <span className="altium-callout-hidden-tag">原图已隐藏位号</span>}
           {alternateCandidate && (
             <button
               type="button"

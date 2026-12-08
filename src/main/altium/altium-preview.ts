@@ -1,9 +1,6 @@
 import { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
-import type {
-  AltiumPartIndexJob,
-  ParsedAltiumPartIndex,
-} from './altium-part-index-parser'
+import type { AltiumPartIndexJob, ParsedAltiumPartIndex } from './altium-part-index-parser'
 import type { AltiumPreviewJob, ParsedAltiumPreview } from './altium-preview-parser'
 
 // Only in-flight resources are owned here. No document, workspace or persistent cache owner.
@@ -129,13 +126,10 @@ async function runAltiumWorker<TResult>(
         )
       }
       const timer = setTimeout(() => finish(new Error('Altium 预览超过 15 秒，已停止解析')), 15_000)
-      worker.once(
-        'message',
-        (message: { ok: boolean; result?: TResult; message?: string }) => {
-          if (message.ok && message.result) finish(undefined, message.result)
-          else finish(new Error(message.message ?? 'Altium 解析失败'))
-        },
-      )
+      worker.once('message', (message: { ok: boolean; result?: TResult; message?: string }) => {
+        if (message.ok && message.result) finish(undefined, message.result)
+        else finish(new Error(message.message ?? 'Altium 解析失败'))
+      })
       worker.once('error', () => finish(new Error('Altium 解析进程失败或超出内存限制')))
       worker.once('exit', () => finish(new Error('Altium 解析进程意外结束')))
     })

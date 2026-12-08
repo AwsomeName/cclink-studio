@@ -36,9 +36,9 @@ export function isAltiumIndexableFilePath(filePath: string | undefined): boolean
 function isLocalAbsolutePath(candidate: string | undefined | null): candidate is string {
   return Boolean(
     candidate &&
-      !candidate.startsWith('virtual:') &&
-      !candidate.startsWith('remote:') &&
-      (candidate.startsWith('/') || /^[a-z]:[\\/]/iu.test(candidate)),
+    !candidate.startsWith('virtual:') &&
+    !candidate.startsWith('remote:') &&
+    (candidate.startsWith('/') || /^[a-z]:[\\/]/iu.test(candidate)),
   )
 }
 
@@ -53,9 +53,7 @@ const KNOWN_EXTENSIONLESS_NON_DIRS = new Set([
   'readme',
 ])
 
-export function extractIndexableRootsFromResources(
-  resources: readonly AgentMountedResource[],
-): {
+export function extractIndexableRootsFromResources(resources: readonly AgentMountedResource[]): {
   roots: string[]
   directFiles: Set<string>
 } {
@@ -105,10 +103,7 @@ export function collectMessageAffinityPaths(
     if (!resources || resources.length === 0) return []
     const paths: string[] = []
     for (const res of resources) {
-      const p =
-        res.kind === 'project'
-          ? (res.ref?.path ?? res.ref?.workspaceKey)
-          : res.ref?.path
+      const p = res.kind === 'project' ? (res.ref?.path ?? res.ref?.workspaceKey) : res.ref?.path
       if (isLocalAbsolutePath(p)) paths.push(p)
     }
     return paths
@@ -238,7 +233,10 @@ export async function requestAltiumRootsIndex(
       }
     }
     state.pathsByRootSet.delete(requestKey)
-    state.pathsByRootSet.set(requestKey, response.documents.map((doc) => doc.path))
+    state.pathsByRootSet.set(
+      requestKey,
+      response.documents.map((doc) => doc.path),
+    )
     if (state.pathsByRootSet.size > ALTIUM_INDEX_CACHE_LIMIT) {
       const oldest = state.pathsByRootSet.keys().next().value
       if (oldest !== undefined) state.pathsByRootSet.delete(oldest)
@@ -317,7 +315,8 @@ export function useConversationAltiumPartEnv(input: {
   const indexRevision = useSyncExternalStore(subscribeIndexStore, getIndexRevision, () => 0)
 
   const openAltiumTabs = useMemo(
-    () => (isActiveLocalWorkspace && tabs ? workspaceOpenAltiumTabs(tabs, effectiveWorkspaceKey) : []),
+    () =>
+      isActiveLocalWorkspace && tabs ? workspaceOpenAltiumTabs(tabs, effectiveWorkspaceKey) : [],
     [isActiveLocalWorkspace, tabs, effectiveWorkspaceKey],
   )
 
@@ -427,11 +426,15 @@ export function useConversationAltiumPartEnv(input: {
           }
         }
         // Keep proven cross-sheet suffixes when the live preview takes over from the index.
-        const units = new Map(indexed?.parts.filter(part => part.partId).map(part => [part.designator, part]))
-        const parts = units.size ? memoryDrawing.board.components.map(part => {
-          const unit = units.get(part.designator)
-          return unit ? { ...part, partId: unit.partId, partCount: unit.partCount } : part
-        }) : memoryDrawing.board.components
+        const units = new Map(
+          indexed?.parts.filter((part) => part.partId).map((part) => [part.designator, part]),
+        )
+        const parts = units.size
+          ? memoryDrawing.board.components.map((part) => {
+              const unit = units.get(part.designator)
+              return unit ? { ...part, partId: unit.partId, partCount: unit.partCount } : part
+            })
+          : memoryDrawing.board.components
         mergedByPath.set(filePath, {
           source: {
             path: filePath,
@@ -484,7 +487,14 @@ export function useConversationAltiumPartEnv(input: {
       openDrawingPaths,
       messageResourcePaths,
     }
-  }, [isActiveLocalWorkspace, catalog.totalParts, openAltiumTabs, activeTabId, conversation, messageId])
+  }, [
+    isActiveLocalWorkspace,
+    catalog.totalParts,
+    openAltiumTabs,
+    activeTabId,
+    conversation,
+    messageId,
+  ])
 
   if (!isActiveLocalWorkspace || catalog.totalParts === 0) return EMPTY_ENV
   return { catalog, rankingContext }

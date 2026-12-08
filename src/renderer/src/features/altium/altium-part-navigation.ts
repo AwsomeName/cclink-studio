@@ -4,10 +4,7 @@ import { mainWindowTabs, resolveCurrentGroups } from '../editor-groups/editor-gr
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { Tab } from '../../types'
-import {
-  invalidateAltiumIndexedFile,
-  requestAltiumRootsIndex,
-} from './altium-part-index'
+import { invalidateAltiumIndexedFile, requestAltiumRootsIndex } from './altium-part-index'
 import type { PartCandidate } from './altium-part-matcher'
 
 export const PENDING_LOCATE_TTL_MS = 10_000
@@ -226,20 +223,22 @@ export function reportAltiumPartNotFoundOnDrawing(input: {
   fileName: string
   designator: string
 }): void {
-  useToastStore.getState().show(
-    `在 ${input.fileName} 中未找到器件 ${input.designator}（可能位于其他页或图纸已更新）`,
-    'error',
-    {
-      action: {
-        label: '重新扫描图纸',
-        run: () => {
-          if (input.workspaceKey) {
-            void requestAltiumRootsIndex(input.workspaceKey, [input.filePath], true)
-          }
+  useToastStore
+    .getState()
+    .show(
+      `在 ${input.fileName} 中未找到器件 ${input.designator}（可能位于其他页或图纸已更新）`,
+      'error',
+      {
+        action: {
+          label: '重新扫描图纸',
+          run: () => {
+            if (input.workspaceKey) {
+              void requestAltiumRootsIndex(input.workspaceKey, [input.filePath], true)
+            }
+          },
         },
       },
-    },
-  )
+    )
 }
 
 // Symmetric cancellation when the user switches workspace, switches away to another Tab, or closes the target Tab.

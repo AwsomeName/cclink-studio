@@ -159,18 +159,20 @@ describe('altium-part-matcher recognition & counterexample rules', () => {
 
 describe('altium-part-matcher D-1 multi-candidate ranking', () => {
   it('offers equal standalone sheets for U3 and resolves explicit multi-part suffixes', () => {
-    const catalog = buildDrawingPartCatalog([1, 2].map(partId => ({
-      source: {
-        path: `/ws/v${partId}/main.SchDoc`,
-        fileName: 'main.SchDoc',
-        documentKind: 'schematic',
-        isOpenTab: false,
-        isDirectlyMountedFile: false,
-      },
-      parts: [{ designator: 'U3', side: 'unknown', partCount: 2, partId }],
-    })))
+    const catalog = buildDrawingPartCatalog(
+      [1, 2].map((partId) => ({
+        source: {
+          path: `/ws/v${partId}/main.SchDoc`,
+          fileName: 'main.SchDoc',
+          documentKind: 'schematic',
+          isOpenTab: false,
+          isDirectlyMountedFile: false,
+        },
+        parts: [{ designator: 'U3', side: 'unknown', partCount: 2, partId }],
+      })),
+    )
     expect(resolvePartToken('U3', catalog)?.requiresDisambiguation).toBe(true)
-    expect(resolvePartToken('U3B', catalog)?.candidates.map(part => part.path)).toEqual([
+    expect(resolvePartToken('U3B', catalog)?.candidates.map((part) => part.path)).toEqual([
       '/ws/v2/main.SchDoc',
     ])
   })

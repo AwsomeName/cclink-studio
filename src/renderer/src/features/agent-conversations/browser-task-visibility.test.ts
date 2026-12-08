@@ -604,10 +604,12 @@ it('restores the last 200 dismissals on reload and starts empty in a new window 
       activeConversationId: 'conv-1',
     }
     expect(reloaded.shouldShowBrowserTask({ ...input, downloadsById: {} })).toBe(false)
-    expect(reloaded.shouldShowBrowserTask({
-      ...input,
-      downloadsById: { 'previously-settled': makeDownload('previously-settled') },
-    })).toBe(true)
+    expect(
+      reloaded.shouldShowBrowserTask({
+        ...input,
+        downloadsById: { 'previously-settled': makeDownload('previously-settled') },
+      }),
+    ).toBe(true)
     expect(reloaded.getDismissedBrowserTaskIds().has('200')).toBe(true)
     expect(reloaded.getDismissedBrowserTaskIds().has('0')).toBe(false)
     memory.clear()

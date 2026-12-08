@@ -184,11 +184,7 @@ export function AgentContextUsageControl({
           )
         ) : (
           <span>
-            {contextCompaction.status === 'compacting'
-              ? '…'
-              : contextUsage
-                ? contextPercent
-                : '–'}
+            {contextCompaction.status === 'compacting' ? '…' : contextUsage ? contextPercent : '–'}
           </span>
         )}
       </button>

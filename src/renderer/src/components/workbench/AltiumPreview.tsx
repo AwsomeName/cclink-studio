@@ -396,7 +396,12 @@ function AltiumDrawing({
     : board
       ? board
       : menu
-        ? { selected: picked, highlighted: [], focusKey: locateSession?.requestId ?? 0, onSelect: setPicked }
+        ? {
+            selected: picked,
+            highlighted: [],
+            focusKey: locateSession?.requestId ?? 0,
+            onSelect: setPicked,
+          }
         : null
 
   const pendingLocateIntent = useSyncExternalStore(
@@ -483,11 +488,15 @@ function AltiumDrawing({
     const onWindowKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const active = document.activeElement
-      if (active instanceof HTMLElement && (active.isContentEditable || active.matches('input, textarea'))) {
+      if (
+        active instanceof HTMLElement &&
+        (active.isContentEditable || active.matches('input, textarea'))
+      ) {
         return
       }
       if (useTabStore.getState().activeTabId !== tabId) return
-      if (document.querySelector('.altium-candidate-popover, .context-menu, [role="dialog"]')) return
+      if (document.querySelector('.altium-candidate-popover, .context-menu, [role="dialog"]'))
+        return
       setPicked(null)
     }
     window.addEventListener('keydown', onWindowKeyDown)
@@ -555,9 +564,7 @@ function AltiumDrawing({
         target,
         geometry,
         drawing.documentKind,
-        tidyView.texts
-          ? { texts: tidyView.texts, boxes: overlaps.boxes }
-          : undefined,
+        tidyView.texts ? { texts: tidyView.texts, boxes: overlaps.boxes } : undefined,
       )
       const nextView = computeAdaptivePartView({
         focusBox: focusGeometry.focusBox,

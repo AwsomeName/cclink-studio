@@ -27,7 +27,7 @@ function createVirtualFs(
     getCurrentAccessRoot: () => root,
     stat: async (filePath: string): Promise<FsFileStat> => {
       const entry = tree[filePath]
-      if (entry?.outsideWorkspace || (!filePath.startsWith(root))) {
+      if (entry?.outsideWorkspace || !filePath.startsWith(root)) {
         throw new Error(`OUTSIDE_WORKSPACE: ${filePath}`)
       }
       if (!entry) throw new Error(`ENOENT: ${filePath}`)
@@ -92,9 +92,7 @@ describe('AltiumPartIndexer bounds, security & caching', () => {
         roots: Array.from({ length: 33 }, (_, i) => `/ws/f${i}`),
       }),
     ).toThrow()
-    expect(() =>
-      altiumIndexPartsRequestSchema.parse({ roots: ['/ws/bad\0path'] }),
-    ).toThrow()
+    expect(() => altiumIndexPartsRequestSchema.parse({ roots: ['/ws/bad\0path'] })).toThrow()
     expect(() =>
       altiumIndexPartsRequestSchema.parse({ roots: ['/ws/生产'], extra: true }),
     ).toThrow()

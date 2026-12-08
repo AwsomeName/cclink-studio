@@ -156,9 +156,13 @@ describe('altium-part-navigation pending locate intent lifecycle', () => {
 
   it('ignores an older cold-open stat that finishes after a newer click', async () => {
     let finishStat!: (value: { type: string }) => void
-    const slowStat = new Promise<{ type: string }>(resolve => { finishStat = resolve })
+    const slowStat = new Promise<{ type: string }>((resolve) => {
+      finishStat = resolve
+    })
     vi.stubGlobal('window', {
-      cclinkStudio: { fs: { stat: vi.fn().mockReturnValueOnce(slowStat).mockResolvedValue({ type: 'file' }) } },
+      cclinkStudio: {
+        fs: { stat: vi.fn().mockReturnValueOnce(slowStat).mockResolvedValue({ type: 'file' }) },
+      },
       localStorage: { getItem: () => null, setItem: () => undefined },
     })
     const older = navigateToAltiumPart(CANDIDATE_POWER)
@@ -167,7 +171,7 @@ describe('altium-part-navigation pending locate intent lifecycle', () => {
     finishStat({ type: 'file' })
     expect(await older).toBe(false)
     expect(getPendingAltiumLocateIntent()?.filePath).toBe(newer.path)
-    expect(useTabStore.getState().tabs.map(tab => tab.filePath)).toEqual([newer.path])
+    expect(useTabStore.getState().tabs.map((tab) => tab.filePath)).toEqual([newer.path])
   })
 
   it('extracts indexable roots from @ project, folder, Altium file and selected folder while skipping non-Altium files', () => {

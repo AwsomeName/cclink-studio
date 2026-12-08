@@ -34,10 +34,7 @@ export interface ComponentFocusGeometry {
 const MIN_FLYAWAY_RADIUS = 80
 const FLYAWAY_SPAN_MULTIPLIER = 2.5
 
-function isWithinComponentNeighborhood(
-  symbolBox: AltiumRectBox,
-  textBox: AltiumRectBox,
-): boolean {
+function isWithinComponentNeighborhood(symbolBox: AltiumRectBox, textBox: AltiumRectBox): boolean {
   const symCx = symbolBox.x + symbolBox.width / 2
   const symCy = symbolBox.y + symbolBox.height / 2
   const txtCx = textBox.x + textBox.width / 2
@@ -172,8 +169,7 @@ export function computeAdaptivePartView(input: {
     return { scale: 1, x: 0, y: 0, fitScale: 1 }
   }
   const fitScale = Math.min(stageWidth / board.width, stageHeight / board.height)
-  const minSpan =
-    Math.min(board.width, board.height) * (documentKind === 'pcb' ? 0.16 : 0.14)
+  const minSpan = Math.min(board.width, board.height) * (documentKind === 'pcb' ? 0.16 : 0.14)
   const contextW = Math.max(focusBox.width * 1.9, minSpan, 1)
   const contextH = Math.max(focusBox.height * 1.9, minSpan, 1)
   const rawScale = Math.min(stageWidth / contextW, stageHeight / contextH) / fitScale
@@ -240,10 +236,5 @@ export function computeCalloutBadgePosition(input: {
 }
 
 export function boxesOverlap(a: AltiumRectBox, b: AltiumRectBox): boolean {
-  return (
-    a.x < b.x + b.width &&
-    a.x + a.width > b.x &&
-    a.y < b.y + b.height &&
-    a.y + a.height > b.y
-  )
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
