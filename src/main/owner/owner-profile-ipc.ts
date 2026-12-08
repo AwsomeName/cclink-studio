@@ -15,7 +15,12 @@ export function registerOwnerProfiles(
   statusChanged: () => void = () => {},
 ) {
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
-  registerTrustedIpcContract(ownerProfileIpc.create, guard, (_e, input) => service.create(input))
+  registerTrustedIpcContract(ownerProfileIpc.deskPath, guard, (_e, id) => service.deskPath(id))
+  registerTrustedIpcContract(ownerProfileIpc.create, guard, async (_e, input) =>
+    input.workspaceHome.kind === 'remote'
+      ? { code: 'REMOTE_BOT_NOT_YET_SUPPORTED' as const, error: '远程项目暂不支持运行本地 Bot' }
+      : service.create(input),
+  )
   registerTrustedIpcContract(ownerProfileIpc.update, guard, (_e, id, input) =>
     service.update(id, input),
   )

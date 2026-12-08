@@ -4,7 +4,9 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useOwners } from './owner-store'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
-import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useToastStore } from '../../components/common/Toast'
 import { OWNER_FOCUS_COMPOSER, useOwnerShared } from './owner-view-store'
 import type { Affair } from './affair'
 import type { OwnerSessionMode } from './owner-agent'
@@ -150,24 +152,38 @@ export function newAffairFor(ownerId: string | null): void {
   openOwnerHome('new')
 }
 
-/**
- * Shows an Owner's 总台 conversation: talking to the Owner directly, not about one affair. It is a
- * global conversation created on first use; slice 1 P4 adds the Owner's identity and memory.
- */
-export function openOwnerDesk(ownerId: string): void {
-  const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
-  const agent = useAgentStore.getState()
-  const id = ownerDeskConversation(ownerId)
-  if (!agent.conversations[id]) {
-    agent.createConversation({
-      id,
-      activate: false,
-      runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
-    })
-    agent.renameConversation(id, (p?.name ?? 'Bot') + ' · 主聊天')
+let deskRequest = 0
+
+/** The main process resolves the Bot's project, including fixed spaces and moved folders. */
+export async function openOwnerDesk(ownerId: string): Promise<void> {
+  const request = ++deskRequest
+  try {
+    const path = await window.cclinkStudio.ownerProfiles.deskPath(ownerId)
+    if (request !== deskRequest) return
+    const isActive = () => {
+      const ref = useWorkspaceStore.getState().activeWorkspaceRef
+      return ref.kind === 'local' && ref.path === path
+    }
+    if (!isActive()) {
+      try {
+        await openWorkspaceRef({ kind: 'local', path })
+      } catch (e) {
+        throw Error(
+          'Bot 所在项目「' + path + '」打开失败：' + (e instanceof Error ? e.message : String(e)),
+        )
+      }
+    }
+    if (request !== deskRequest) return
+    if (!isActive()) throw Error('请切换到 Bot 所在项目：' + path)
+    const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
+    const id = ownerDeskConversation(ownerId)
+    await useAgentStore.getState().bindOwnerDesk(id, path, (p?.name ?? 'Bot') + ' · 主聊天')
+    if (request !== deskRequest || !isActive()) return
+    useAgentStore.getState().switchConversation(id)
+    useOwnerShared.getState().setFocus(null)
+    revealOwnerChat()
+  } catch (e) {
+    if (request === deskRequest)
+      useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')
   }
-  useAgentStore.getState().switchConversation(id)
-  // An affair shown over the previous conversation (no Owner chat yet) must not cover the desk.
-  useOwnerShared.getState().setFocus(null)
-  revealOwnerChat()
 }

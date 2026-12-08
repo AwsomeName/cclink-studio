@@ -50,15 +50,15 @@ export function employeeSignals(
  * Clicking a Bot shows its main chat on the right; the left and the middle stay as they are
  * (docs/design/owner-topbar-nav-2026-12-05). Its board opens from 看板.
  */
-export function selectEmployee(ownerId: string): void {
-  openOwnerDesk(ownerId)
+export function selectEmployee(ownerId: string): Promise<void> {
+  return openOwnerDesk(ownerId)
 }
 
 /** 新建 Bot: created at once with a generated name and avatar, then its main chat opens. */
 export async function createBotAndOpen(): Promise<OwnerProfile> {
   const p = await createBotNow()
-  selectEmployee(p.id)
   useToastStore.getState().show('已新建「' + p.name + '」，在它的看板里可以改名字和头像', 'info')
+  await selectEmployee(p.id)
   return p
 }
 

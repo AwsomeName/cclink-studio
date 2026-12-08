@@ -5,6 +5,7 @@ import type { OwnerProfile } from '../../shared/owner/profile'
 const id = '3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c'
 const profile: OwnerProfile = {
   id,
+  workspaceHome: { kind: 'personal' },
   name: '研究员',
   avatar: { glyph: '研', color: 'purple' },
   roleRef: null,

@@ -4,19 +4,8 @@ import { z } from 'zod'
 const MAX_JSON_DEPTH = 64
 const MAX_JSON_NODES = 100_000
 
-export const boundedIdentifierSchema = (maxLength = 512) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(maxLength)
-    .refine((value) => !/[\0\r\n]/.test(value), '包含非法控制字符')
-
-export const boundedTextSchema = (maxLength: number) =>
-  z
-    .string()
-    .max(maxLength)
-    .refine((value) => !value.includes('\0'), '包含非法控制字符')
+export { boundedIdentifierSchema, boundedTextSchema } from './bounded-text-schema'
+import { boundedIdentifierSchema } from './bounded-text-schema'
 
 export const absolutePathSchema = z
   .string()

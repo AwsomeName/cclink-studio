@@ -27,6 +27,7 @@ export interface AffairHomeHost {
 export function affairHomes(host: AffairHomeHost): AffairHomes {
   return {
     async normalize(home) {
+      if (home.kind === 'remote') throw Error('远程项目暂不支持运行本地 Bot')
       const spaces = host.spaces()
       if (home.kind === 'personal') return { kind: 'personal' }
       if (home.kind === 'company') {
@@ -51,6 +52,7 @@ export function affairHomes(host: AffairHomeHost): AffairHomes {
       return { kind: 'local', path, projectId, label: basename(path) }
     },
     async locate(home) {
+      if (home.kind === 'remote') return { status: 'remote_unsupported' }
       const spaces = host.spaces()
       if (home.kind === 'personal') return { status: 'here', path: spaces.personal?.workspacePath }
       if (home.kind === 'company') {

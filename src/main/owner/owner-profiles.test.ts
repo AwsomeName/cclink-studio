@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
-import type { AffairRecord } from '../../shared/owner/affair'
-import type { OwnerProfileInput } from '../../shared/owner/profile'
+import type { AffairRecord, WorkspaceHome } from '../../shared/owner/affair'
+import type { OwnerCreateInput } from '../../shared/owner/profile'
 import { AffairDirectoryService } from './affair-directory'
 import { OwnerProfileService } from './owner-profiles'
 
@@ -13,12 +13,20 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((d) => rm(d, { force: true, recursive: true })))
 })
 async function setup() {
-  const dir = await mkdtemp(join(tmpdir(), 'owner-profiles-'))
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'owner-profiles-')))
   dirs.push(dir)
-  const profiles = new OwnerProfileService(join(dir, 'owners'), async () => dir)
+  const affairs = new AffairDirectoryService(join(dir, 'index'), async () => dir)
+  const profiles = new OwnerProfileService(
+    join(dir, 'owners'),
+    async () => dir,
+    { normalize: async (h) => h, locate: async () => ({ status: 'here', path: dir }) },
+    (ids) => affairs.migrateOwnerHomes(ids),
+    () => ({ workspacePath: dir, generation: 0 }),
+  )
   return { dir, profiles }
 }
-const input: OwnerProfileInput = {
+const input: OwnerCreateInput = {
+  workspaceHome: { kind: 'personal' },
   name: '研究员',
   avatar: { glyph: '研', color: 'blue' },
   roleRef: null,
@@ -64,7 +72,10 @@ it('binds an affair to an active Owner only through assign, never through a plai
     join(dir, 'index'),
     async () => dir,
     undefined,
-    async (id) => (await profiles.get(id))?.status === 'active',
+    async (id) => {
+      const p = await profiles.get(id)
+      return p?.status === 'active' ? p.workspaceHome : undefined
+    },
   )
   const affair: AffairRecord = {
     id: randomUUID(),
@@ -88,6 +99,14 @@ it('binds an affair to an active Owner only through assign, never through a plai
   await expect(store.assign(affair.id, randomUUID(), legacy.directory!.revision)).rejects.toThrow(
     '不存在或已停用',
   )
+  const other = await profiles.create({
+    ...input,
+    name: '同事',
+    workspaceHome: { kind: 'local', path: dir, projectId: 'p' },
+  })
+  await expect(store.assign(affair.id, other.id, legacy.directory!.revision)).rejects.toThrow(
+    'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
+  )
   const claimed = await store.assign(affair.id, owner.id, legacy.directory!.revision)
   expect(claimed.ownerId).toBe(owner.id)
   await profiles.setStatus(owner.id, 'disabled')
@@ -102,7 +121,10 @@ it('pauses and resumes an affair, and a stale save cannot lift the pause', async
     join(dir, 'index'),
     async () => dir,
     undefined,
-    async (id) => (await profiles.get(id))?.status === 'active',
+    async (id) => {
+      const p = await profiles.get(id)
+      return p?.status === 'active' ? p.workspaceHome : undefined
+    },
   )
   const affair: AffairRecord = {
     id: randomUUID(),
@@ -137,7 +159,7 @@ it('notes a signed change in the affair record without touching anything else', 
     join(dir, 'index'),
     async () => dir,
     undefined,
-    async () => true,
+    async () => owner.workspaceHome,
   )
   const affair: AffairRecord = {
     id: randomUUID(),
@@ -158,4 +180,63 @@ it('notes a signed change in the affair record without touching anything else', 
   const noted = await store.note(affair.id, '你通过会话（c1）修改了 简报.md')
   expect(noted.research?.log.at(-1)).toBe('你通过会话（c1）修改了 简报.md')
   expect(noted.goal).toBe('寄存器入门卡')
+})
+
+it('backs up before migration and keeps minority work paused across repeated loads', async () => {
+  const { dir, profiles } = await setup()
+  const owner = await profiles.create(input)
+  const empty = await profiles.create({ ...input, name: '空' })
+  const file = join(dir, 'owners', 'profiles.json')
+  const legacy = JSON.stringify({
+    version: 1,
+    items: [owner, empty].map(({ workspaceHome: _home, ...p }) => p),
+  })
+  await writeFile(file, legacy)
+  const winner: WorkspaceHome = { kind: 'local', path: '/project-a', projectId: 'a' }
+  let assigned: WorkspaceHome = winner
+  const affairs = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => assigned,
+  )
+  const record: AffairRecord = {
+    id: randomUUID(),
+    title: '交办',
+    goal: '资料',
+    ownerId: owner.id,
+    sources: [],
+    confirmed: false,
+    updated: 0,
+    attempt: null,
+    run: null,
+    issue: '',
+    result: null,
+    method: null,
+    research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
+  }
+  for (let n = 0; n < 2; n++)
+    await affairs.save({ ...record, id: randomUUID(), workspaceHome: { kind: 'personal' } }, 0)
+  assigned = { kind: 'personal' }
+  const minority = await affairs.save(record, 0)
+  expect(await profiles.list()).toMatchObject({
+    items: [{ workspaceHome: winner }, { workspaceHome: assigned }],
+  })
+  expect(await readFile(file + '.bak-pre-0047', 'utf8')).toBe(legacy)
+  expect(await profiles.get(owner.id)).toMatchObject({ workspaceHome: winner })
+  const saved = await affairs.read(record.id)
+  expect(saved).toMatchObject({
+    workspaceHome: assigned,
+    ownerId: owner.id,
+    updated: minority.updated,
+    paused: { reason: '待指派（迁移）：归属项目与负责 Bot 不一致' },
+  })
+  await profiles.list()
+  expect(await affairs.read(record.id)).toEqual(saved)
+  assigned = winner
+  await expect(affairs.setPaused(record.id, null)).rejects.toThrow('请先指派')
+  await expect(affairs.assign(record.id, owner.id, saved.directory!.revision)).rejects.toThrow(
+    'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
+  )
+  expect((await affairs.read(record.id)).updated).toBe(minority.updated)
 })

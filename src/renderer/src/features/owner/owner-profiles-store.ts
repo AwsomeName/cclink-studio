@@ -1,3 +1,6 @@
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { homeForPath } from './affair-home'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { create } from 'zustand'
 import type { OwnerProfile, OwnerProfileInput } from '@shared/owner/profile'
 
@@ -35,7 +38,16 @@ export const useOwnerProfiles = create<State>((set, get) => ({
     }
   },
   create: async (input) => {
-    const p = await window.cclinkStudio.ownerProfiles.create(input)
+    const active = useWorkspaceStore.getState().activeWorkspaceRef
+    const home =
+      active.kind === 'local'
+        ? homeForPath(active.path, useFixedSpacesStore.getState().spaces)
+        : active
+    const p = await window.cclinkStudio.ownerProfiles.create({
+      ...input,
+      workspaceHome: home.kind === 'global' ? { kind: 'personal' } : home,
+    })
+    if ('code' in p) throw Object.assign(Error(p.error), { code: p.code })
     set({ items: put(get().items, p) })
     return p
   },

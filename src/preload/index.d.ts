@@ -157,9 +157,13 @@ export interface CCLinkStudioAPI {
   }
   ownerProfiles: {
     list: () => Promise<import('../shared/owner/profile').OwnerProfileList>
+    deskPath: (id: string) => Promise<string>
     create: (
-      input: import('../shared/owner/profile').OwnerProfileInput,
-    ) => Promise<import('../shared/owner/profile').OwnerProfile>
+      input: import('../shared/owner/profile').OwnerCreateInput,
+    ) => Promise<
+      | import('../shared/owner/profile').OwnerProfile
+      | { code: 'REMOTE_BOT_NOT_YET_SUPPORTED'; error: string }
+    >
     update: (
       id: string,
       input: import('../shared/owner/profile').OwnerProfileInput,

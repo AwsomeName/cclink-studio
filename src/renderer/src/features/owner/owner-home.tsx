@@ -13,10 +13,7 @@ import {
 } from './owner-status'
 import { OwnerSettings } from './owner-settings'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
-import { useOpenProjectsStore } from '../../stores/open-projects-store'
-import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { defaultHome, homeKey, homeLabel, homeOptions } from './affair-home'
+import { homeLabel } from './affair-home'
 import { createBotNow, NEEDS_MY_SPACE } from './bot-create'
 import { BotCreateError } from './bot-create-error'
 import type { WorkspaceHome } from '@shared/owner/affair'
@@ -116,21 +113,7 @@ function Compose({
   const preselect = useOwnerProfiles((s) => s.preselect)
   const ownerId = draft?.ownerId ?? ''
   const setOwnerId = (id: string) => patchDraft({ ownerId: id })
-  // 归属 (ADR 0042): the project open in the top bar unless you pick another one.
-  const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const spaces = useFixedSpacesStore((s) => s.spaces)
-  const openPaths = useOpenProjectsStore((s) => s.openProjectPaths)
-  const recentRefs = useOpenProjectsStore((s) => s.recentWorkspaceRefs)
-  const fallback = defaultHome(active, spaces)
-  const picked = draft?.home ?? null
-  const setPicked = (h: WorkspaceHome | null) => patchDraft({ home: h })
-  const home = picked ?? fallback.home
-  const homes = homeOptions(
-    spaces,
-    openPaths,
-    home,
-    recentRefs.flatMap((r) => (r.kind === 'local' ? [r.path] : [])),
-  )
+  const home = owners.find((owner) => owner.id === ownerId)?.workspaceHome
   useEffect(() => {
     // Only an affair started from an Owner preselects it; otherwise you choose (ADR 0038).
     if (!preselect) return
@@ -166,7 +149,6 @@ function Compose({
             result: null,
             research: freshResearch(),
             ownerId,
-            workspaceHome: home,
           },
           0,
         ),
@@ -202,29 +184,8 @@ function Compose({
           placeholder="帮我调研开源芯片项目"
         />
         <div className="own-compose-bar own-compose-home">
-          <label>
-            归属
-            <select
-              aria-label="归属"
-              value={homeKey(home)}
-              onChange={(e) => setPicked(homes.find((h) => homeKey(h) === e.target.value) ?? null)}
-            >
-              {homes.map((h) => (
-                <option
-                  key={homeKey(h)}
-                  value={homeKey(h)}
-                  title={h.kind === 'local' ? h.path : undefined}
-                >
-                  {homeLabel(h) +
-                    (h.kind === 'local' && !openPaths.includes(h.path) ? '（未打开）' : '')}
-                </option>
-              ))}
-            </select>
-          </label>
           <small>
-            {picked
-              ? '只决定这件事出现在哪个项目的交办里'
-              : (fallback.reason ?? '派活时所在的项目')}
+            {home ? '所在项目：' + homeLabel(home) + '（跟随 Bot）' : '选择负责 Bot 后显示所在项目'}
           </small>
         </div>
         <div className="own-compose-bar">

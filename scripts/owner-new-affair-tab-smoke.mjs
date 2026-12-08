@@ -32,9 +32,11 @@ const tabList = () =>
   )
 const active = async () => (await tabList()).find((tab) => tab.active)
 const formTab = () => s.page.locator('[role="tab"][aria-label="新建事务"]')
-const chatButton = () => s.page.locator('button[aria-label="收起会话"], button[aria-label="当前会话"]')
+const chatButton = () =>
+  s.page.locator('button[aria-label="收起会话"], button[aria-label="当前会话"]')
 const chatShown = async () => (await chatButton().first().getAttribute('aria-pressed')) === 'true'
 const openHandover = async () => {
+  if (await s.page.locator('.own-exec-tree').isVisible()) return
   await s.page.getByRole('button', { name: '交办', exact: true }).click()
   await s.page.locator('.own-exec-tree').waitFor()
 }
@@ -48,6 +50,7 @@ try {
     async () =>
       (
         await window.cclinkStudio.ownerProfiles.create({
+          workspaceHome: { kind: 'personal' },
           name: '研究员',
           avatar: { glyph: '研', color: 'blue' },
           roleRef: null,

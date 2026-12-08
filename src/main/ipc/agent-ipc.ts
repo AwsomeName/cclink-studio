@@ -54,6 +54,7 @@ interface AgentIpcDeps {
   getCapabilities?: () => AgentCapabilityStatus[]
   getToolModules?: () => AgentToolModuleStatus[]
   getActiveLocalWorkspace: () => ActiveLocalWorkspaceSnapshot
+  ownerDeskPath: (ownerId: string) => Promise<string>
   resolveLocalWorkspace: (workspacePath: string) => Promise<WorkspaceStateResolveResult>
   setToolModuleEnabled?: (
     moduleId: string,
@@ -183,11 +184,17 @@ function normalizeWorkspaceRef(value: unknown): WorkspaceRef | undefined {
 }
 
 async function bindTrustedConversationWorkspace(
-  deps: Pick<AgentIpcDeps, 'getActiveLocalWorkspace' | 'resolveLocalWorkspace'>,
+  deps: Pick<AgentIpcDeps, 'getActiveLocalWorkspace' | 'resolveLocalWorkspace' | 'ownerDeskPath'>,
   bindings: Map<string, WorkspaceRef>,
   conversationId: string,
   requested: WorkspaceRef | undefined,
 ): Promise<WorkspaceRef> {
+  const isDesk = conversationId.startsWith('owner-desk-')
+  if (isDesk) {
+    const path = await deps.ownerDeskPath(conversationId.slice('owner-desk-'.length))
+    if (requested?.kind !== 'local' || requested.path !== path)
+      throw Error('此 Bot 的主聊天属于项目「' + path + '」，请从 Bot 入口重新打开')
+  }
   const existing = bindings.get(conversationId)
   if (requested?.kind === 'remote') {
     throw new Error('远程工作区不能绑定到本地 Agent 会话')
@@ -221,6 +228,8 @@ async function bindTrustedConversationWorkspace(
   if (!candidate.valid || !candidate.workspacePath || !current.valid || !current.workspacePath) {
     throw new Error('当前 Agent 工作空间不可用')
   }
+  if (isDesk && candidate.workspacePath !== requestedPath)
+    throw Error('Bot 所在项目的真实路径已变化，请重新核对项目')
   if (candidate.workspacePath !== current.workspacePath) {
     throw new Error('Agent 请求的工作空间与主进程当前工作空间不一致')
   }
@@ -548,6 +557,8 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (!agentBridge) return
     if (agentBridge.isBusy(conversationId)) throw new Error('请先结束本轮任务')
     agentBridge.resetSession(conversationId)
+    if (conversationId?.startsWith('owner-desk-'))
+      conversationWorkspaceBindings.delete(conversationId)
   })
 
   // 恢复历史会话的后端 session id

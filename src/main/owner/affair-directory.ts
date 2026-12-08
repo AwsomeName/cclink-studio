@@ -16,12 +16,16 @@ import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
   affair,
+  affairDelivered,
   sameHome,
+  homeKey,
+  homeOrPersonal,
   type Affair,
   type AffairRecord,
   type HomeLocation,
   type WorkspaceHome,
 } from '../../shared/owner/affair'
+import { electedHome, MIGRATION_PAUSE } from './owner-home-migration'
 import type { AffairHomes } from './affair-homes'
 import {
   OWNER_SLOT_NEEDS_STUDIO_TOOLS,
@@ -49,6 +53,7 @@ const intentSchema = z.object({
   record: affair,
   error: z.string().optional(),
   action: z.enum(['update', 'confirm', 'amend']).optional(),
+  verifyStoredAssignment: z.boolean().optional(),
 })
 type Intent = z.infer<typeof intentSchema>
 const pendingError = (e: unknown) => '文件待保存：' + (e instanceof Error ? e.message : String(e))
@@ -123,6 +128,13 @@ async function directory(path: string) {
   if (!(await lstat(path)).isDirectory()) throw Error('需要在此创建目录，请先移走同名文件：' + path)
   if ((await realpath(path)) !== path) throw Error('目录位置已改变：' + path)
 }
+export class CrossWorkspaceReassignError extends Error {
+  readonly code = 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'
+  constructor() {
+    super('CROSS_WORKSPACE_REASSIGN_FORBIDDEN：请选择交办所在项目的 Bot')
+  }
+}
+
 export class AffairDirectoryService {
   private tail: Promise<unknown> = Promise.resolve()
   private readonly unsaved = new Map<string, Intent>()
@@ -133,15 +145,17 @@ export class AffairDirectoryService {
     private readonly personal: () => Promise<string>,
     /** Owner settings may choose another parent; when absent, 我的空间/Owner 事务 is used. */
     private readonly parent?: () => Promise<{ path: string }>,
-    /** Whether an Owner exists and is active (ADR 0038); without it, owners cannot be bound. */
-    private readonly activeOwner?: (id: string) => Promise<boolean>,
+    /** The immutable home of an active Bot; absent for missing or disabled Bots. */
+    private readonly activeOwnerHome?: (id: string) => Promise<WorkspaceHome | undefined>,
     /** Checks and locates affair homes (ADR 0042); without it homes are stored as given. */
     private readonly homes?: AffairHomes,
   ) {}
   private async checkOwner(ownerId: string | null | undefined) {
     if (!ownerId) return
-    if (!this.activeOwner || !(await this.activeOwner(ownerId)))
-      throw Error('指定的 Bot 不存在或已停用')
+    const home = await this.activeOwnerHome?.(ownerId)
+    if (!home) throw Error('指定的 Bot 不存在或已停用')
+    if (home.kind === 'remote') throw Error('远程项目暂不支持运行本地 Bot')
+    return home
   }
   private serial<T>(fn: () => Promise<T>) {
     const job = this.tail.then(fn, fn)
@@ -314,6 +328,14 @@ export class AffairDirectoryService {
           record.research?.phase === 'checking' &&
           record.research.chat.at(-1)?.who === '你' &&
           record.research.chat.at(-1)?.text === '确认目标和交付物，开始调研。'
+        if (intent.verifyStoredAssignment) {
+          record.ownerId = j.record.ownerId
+          record.workspaceHome = j.record.workspaceHome
+          record.paused = j.record.paused
+          record.agentPins = j.record.agentPins
+          // Persist the reconciled intent before the journal, so retry sees the same record.
+          await atomic(this.intentPath(record.id), JSON.stringify(intent))
+        }
         validateUpdate(
           record,
           j.record,
@@ -342,7 +364,9 @@ export class AffairDirectoryService {
       return this.rememberFailure(path, intent, pendingError(e))
     }
   }
-  save(a: AffairRecord, revision: number) {
+  async save(a: AffairRecord, revision: number) {
+    // Profile lookup can migrate affairs. Always finish it before entering the directory queue.
+    const ownerHome = revision === 0 ? await this.checkOwner(a.ownerId) : undefined
     return this.serial(async () => {
       if (!a.research) throw Error('当前仅支持调研事务目录')
       const record = affair.parse({ ...a, updated: Date.now() })
@@ -359,8 +383,8 @@ export class AffairDirectoryService {
         )
           throw Error('事务已建档，请重新打开')
         validateUpdate(record)
-        await this.checkOwner(record.ownerId)
-        if (record.workspaceHome && this.homes)
+        if (ownerHome) record.workspaceHome = ownerHome
+        else if (record.workspaceHome && this.homes)
           record.workspaceHome = await this.homes.normalize(record.workspaceHome)
         const j = this.journal(record)
         if (Buffer.byteLength(JSON.stringify(j)) > 12 * 1024 * 1024)
@@ -380,7 +404,7 @@ export class AffairDirectoryService {
         throw Error('主负责 Bot 只能通过认领或改派修改')
       // Pausing belongs to the user; a stale writer must not lift or set it.
       if (old) record.paused = old.record.paused ?? null
-      // The home is chosen once by the user (ADR 0042); a save never moves it.
+      // Ordinary updates retain the stored assignment, including pre-0042 implicit My Space.
       if (old) {
         if (old.record.workspaceHome) record.workspaceHome = old.record.workspaceHome
         else delete record.workspaceHome
@@ -388,7 +412,12 @@ export class AffairDirectoryService {
         if (old.record.agentPins) record.agentPins = old.record.agentPins
         else delete record.agentPins
       }
-      return this.stage(path, { record, revision, action: 'update' })
+      return this.stage(path, {
+        record,
+        revision,
+        action: 'update',
+        ...(!old ? { verifyStoredAssignment: true } : {}),
+      })
     })
   }
   private async stage(path: string, intent: Intent) {
@@ -439,13 +468,14 @@ export class AffairDirectoryService {
     })
   }
   /** Sets the primary responsible Owner: claiming a legacy affair, or (slice 1 P3) reassigning. */
-  assign(id: string, ownerId: string, revision: number) {
+  async assign(id: string, ownerId: string, revision: number) {
+    const home = await this.checkOwner(ownerId)
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
       if (j.revision !== revision || j.pending || (await this.intent(id)))
         throw Error('事务版本已变化，请重新查看')
-      await this.checkOwner(ownerId)
+      if (!sameHome(j.record.workspaceHome, home)) throw new CrossWorkspaceReassignError()
       if (j.record.ownerId === ownerId) return this.view(path, j)
       const record = { ...structuredClone(j.record), ownerId, updated: Date.now() }
       return this.stage(path, { revision, record, action: 'update' })
@@ -455,30 +485,43 @@ export class AffairDirectoryService {
    * Pauses (reason given) or resumes (null) the Owner on this affair. A user action, so it applies
    * to the latest saved version instead of failing on a version race.
    */
-  setPaused(id: string, reason: string | null) {
+  async setPaused(id: string, reason: string | null) {
+    const resuming = reason === null ? await this.read(id) : undefined
+    const ownerHome = resuming ? await this.checkOwner(resuming.ownerId) : undefined
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
       if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
+      if (
+        resuming &&
+        (resuming.ownerId !== j.record.ownerId || !sameHome(ownerHome, j.record.workspaceHome))
+      )
+        throw Error('请先指派给交办所在项目的 Bot')
+      if (j.record.paused?.reason === MIGRATION_PAUSE && reason !== null) return this.view(path, j)
       const paused = reason === null ? null : { at: Date.now(), reason: reason.slice(0, 200) }
+      if (reason === null && !j.record.ownerId && j.record.paused) throw Error('请先指派负责 Bot')
       if (!paused && !j.record.paused) return this.view(path, j)
       const record = { ...structuredClone(j.record), paused, updated: Date.now() }
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
   }
-  /**
-   * Moves the affair to another home (ADR 0042). Like pausing it is the user's own action and
-   * applies to the latest saved version. Nothing else changes: not the agreement, the grants, the
-   * output folder, the run state, nor the update time that feeds 近期交付.
-   */
+  /** Repair a missing home; unfinished assigned work waits for a Bot in the repaired project. */
   setHome(id: string, home: WorkspaceHome) {
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
       if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
-      const next = this.homes ? await this.homes.normalize(home) : home
+      if (
+        !this.homes ||
+        (await this.homes.locate(homeOrPersonal(j.record.workspaceHome))).status !== 'missing'
+      )
+        throw Error('只有原项目找不到的交办可以修复归属')
+      const next = await this.homes.normalize(home)
       if (sameHome(j.record.workspaceHome, next)) return this.view(path, j)
       const record = { ...structuredClone(j.record), workspaceHome: next }
+      if (record.ownerId && !affairDelivered(record)) {
+        record.paused = { at: Date.now(), reason: '归属已修复，请指派给所在项目的 Bot' }
+      }
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
   }
@@ -513,11 +556,7 @@ export class AffairDirectoryService {
     const seen = new Map<string, Promise<HomeLocation>>()
     for (const [id, home] of this.knownHomes) {
       if (!home || home.kind === 'personal' || !this.homes) continue
-      const key = JSON.stringify([
-        home.kind,
-        home.kind === 'local' ? home.path : '',
-        home.projectId,
-      ])
+      const key = homeKey(home)
       if (!seen.has(key)) seen.set(key, this.homes.locate(home))
       try {
         found[id] = await seen.get(key)!
@@ -596,35 +635,66 @@ export class AffairDirectoryService {
     })
   }
   list() {
+    return this.serial(() => this.listRecords())
+  }
+  migrateOwnerHomes(ids: string[]): Promise<Map<string, WorkspaceHome>> {
     return this.serial(async () => {
-      const items: Affair[] = [],
-        errors: string[] = []
-      const ids = await readdir(this.registry).catch((e) => {
-        if (missing(e)) return []
-        throw e
-      })
-      for (const id of ids.filter((id) => z.string().uuid().safeParse(id).success)) {
-        try {
-          const intent = await this.intent(id)
-          if (intent) {
-            items.push(
-              this.pendingView(
-                (await this.binding(id)).path,
-                intent,
-                intent.error ?? '上次文件保存中断，请重试保存',
-              ),
-            )
+      const { items, errors } = await this.listRecords()
+      if (errors.length) throw Error('交办目录读取失败：' + errors.join('；'))
+      const homes = new Map<string, WorkspaceHome>()
+      for (const id of ids) {
+        const owned = items.filter((a) => a.ownerId === id)
+        const pending = owned.find((a) => a.directory?.error)
+        if (pending) throw Error(pending.title + '：' + pending.directory?.error)
+        const winner = electedHome(owned)
+        homes.set(id, winner)
+        for (const a of owned) {
+          if (
+            sameHome(a.workspaceHome, winner) ||
+            affairDelivered(a) ||
+            a.paused?.reason === MIGRATION_PAUSE
+          )
             continue
-          }
-          const path = await this.location(id)
-          const j = await this.load(path, id)
-          items.push(this.view(path, j, j.pending ? '上次文件保存中断，请重试保存' : undefined))
-        } catch (e) {
-          errors.push(String(e))
+          const record = affair.parse({ ...a, paused: { at: Date.now(), reason: MIGRATION_PAUSE } })
+          const saved = await this.stage(a.directory!.path, {
+            record,
+            revision: a.directory!.revision,
+            action: 'update',
+          })
+          if (saved.directory?.error) throw Error(saved.directory.error)
         }
       }
-      return { items, errors }
+      return homes
     })
+  }
+  private async listRecords() {
+    const items: Affair[] = [],
+      errors: string[] = []
+    const ids = await readdir(this.registry).catch((e) => {
+      if (missing(e)) return []
+      throw e
+    })
+    for (const id of ids.filter((id) => z.string().uuid().safeParse(id).success)) {
+      try {
+        const intent = await this.intent(id)
+        if (intent) {
+          items.push(
+            this.pendingView(
+              (await this.binding(id)).path,
+              intent,
+              intent.error ?? '上次文件保存中断，请重试保存',
+            ),
+          )
+          continue
+        }
+        const path = await this.location(id)
+        const j = await this.load(path, id)
+        items.push(this.view(path, j, j.pending ? '上次文件保存中断，请重试保存' : undefined))
+      } catch (e) {
+        errors.push(String(e))
+      }
+    }
+    return { items, errors }
   }
   async preview(id: string, name: string) {
     const path = await this.location(id),

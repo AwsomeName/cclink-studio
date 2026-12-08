@@ -36,6 +36,7 @@ try {
     async () =>
       (
         await window.cclinkStudio.ownerProfiles.create({
+          workspaceHome: { kind: 'personal' },
           name: '研究员',
           avatar: { glyph: '研', color: 'blue' },
           roleRef: null,

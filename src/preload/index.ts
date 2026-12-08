@@ -526,8 +526,11 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     },
     setPaused: (id: string, reason: string | null) =>
       invokeIpcContract(ownerDirectoryIpc.setPaused, id, reason),
-    assign: (id: string, ownerId: string, revision: number) =>
-      invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
+    assign: async (id: string, ownerId: string, revision: number) => {
+      const result = await invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision)
+      if ('code' in result) throw Object.assign(Error(result.error), { code: result.code })
+      return result
+    },
     setHome: (id: string, home: import('../shared/owner/affair').WorkspaceHome) =>
       invokeIpcContract(ownerDirectoryIpc.setHome, id, home),
     setAgentPin: (
@@ -541,7 +544,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   },
   ownerProfiles: {
     list: () => invokeIpcContract(ownerProfileIpc.list),
-    create: (input: import('../shared/owner/profile').OwnerProfileInput) =>
+    deskPath: (id: string) => invokeIpcContract(ownerProfileIpc.deskPath, id),
+    create: (input: import('../shared/owner/profile').OwnerCreateInput) =>
       invokeIpcContract(ownerProfileIpc.create, input),
     update: (id: string, input: import('../shared/owner/profile').OwnerProfileInput) =>
       invokeIpcContract(ownerProfileIpc.update, id, input),

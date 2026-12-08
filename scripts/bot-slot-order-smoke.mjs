@@ -52,6 +52,7 @@ try {
   step('我的空间首次设置完成')
   const { ownerId, affairId } = await page.evaluate(async () => {
     const owner = await window.cclinkStudio.ownerProfiles.create({
+      workspaceHome: { kind: 'personal' },
       name: '研究员',
       avatar: { glyph: '研', color: 'blue' },
       roleRef: null,

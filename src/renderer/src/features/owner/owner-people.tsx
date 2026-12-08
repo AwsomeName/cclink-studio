@@ -1,3 +1,4 @@
+import { sameHome } from '@shared/owner/affair'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   OWNER_COLORS,
@@ -18,6 +19,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
 import type { Affair } from './affair'
+import { homeLabel } from './affair-home'
 import {
   PAUSED_BY_USER,
   disableOwner,
@@ -385,7 +387,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
             </h1>
             <div className="own-people-meta">
               <span>{p.duty || '还没写职责'}</span>
-              <span>· Bot 不属于单个项目，范围按每件事单独定。</span>
+              <span>· 所在项目：{homeLabel(p.workspaceHome)}</span>
             </div>
           </div>
           <div className="own-flex" />
@@ -536,7 +538,10 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
   const fromHere = pendingMemory(memory).filter((e) => e.source.affairId === a.id)
   if (!a.ownerId || !a.directory) return null
   const owner = profiles.find((p) => p.id === a.ownerId)
-  const others = profiles.filter((p) => p.status === 'active' && p.id !== a.ownerId)
+  const others = profiles.filter(
+    (p) =>
+      p.status === 'active' && p.id !== a.ownerId && sameHome(a.workspaceHome, p.workspaceHome),
+  )
   const disabled = owner?.status === 'disabled'
   const done = a.research?.phase === 'done'
   const run = (fn: () => Promise<unknown>) => {

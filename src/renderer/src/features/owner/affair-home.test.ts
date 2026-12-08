@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import {
-  defaultHome,
+  homeForPath,
   homeGroups,
   homeMatches,
   homeNotRead,
@@ -20,33 +20,17 @@ const spaces: FixedSpaces = {
 const local = (path: string) => ({ kind: 'local' as const, path })
 
 describe('affair home (ADR 0042)', () => {
-  it('defaults to the local project in the top bar and records fixed spaces by identity', () => {
-    expect(defaultHome(local('/work/site'), spaces).home).toMatchObject({
+  it('labels local and fixed project choices for missing-home repair', () => {
+    expect(homeForPath('/work/site', spaces)).toMatchObject({
       kind: 'local',
       path: '/work/site',
       label: 'site',
     })
-    expect(defaultHome(local('/me/我的空间'), spaces).home).toEqual({ kind: 'personal' })
-    expect(defaultHome(local('/co/acme'), spaces).home).toMatchObject({
+    expect(homeForPath('/me/我的空间', spaces)).toEqual({ kind: 'personal' })
+    expect(homeForPath('/co/acme', spaces)).toMatchObject({
       kind: 'company',
       projectId: 'p-acme',
     })
-  })
-
-  it('falls back to My Space with a reason when no local project is open', () => {
-    const remote = defaultHome(
-      {
-        kind: 'remote',
-        transport: 'cclink',
-        endpointId: 'e',
-        workspaceId: 'w',
-        path: '/srv/x',
-      },
-      spaces,
-    )
-    expect(remote.home).toEqual({ kind: 'personal' })
-    expect(remote.reason).toContain('远程')
-    expect(defaultHome({ kind: 'global' }, spaces).reason).toContain('未归档')
   })
 
   it('lists an affair only under its home; legacy affairs read as My Space', () => {

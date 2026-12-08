@@ -594,9 +594,18 @@ export async function bootstrapMainProcessServices(
         : pickDirectory('登记常用参考目录', '登记此目录'),
     (dev, ino) => ownerSources?.grantedAffairs(dev, ino) ?? Promise.resolve(0),
   )
-  const ownerProfiles = new OwnerProfileService(
+  const homes = affairHomes({
+    spaces: () => runtime.workspaceStateService!.getFixedSpaces(),
+    resolve: (path) => runtime.workspaceStateService!.resolveProjectFolder(path),
+    projectId: (path) => runtime.workspaceStateService!.getLocalProjectId(path),
+    find: (path, projectId) => runtime.workspaceStateService!.locateProject(path, projectId),
+  })
+  const ownerProfiles: OwnerProfileService = new OwnerProfileService(
     join(app.getPath('userData'), 'owners'),
     personalSpace,
+    homes,
+    (ids) => ownerAffairs.migrateOwnerHomes(ids),
+    () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
   )
   // ADR 0039: the Owner runtime advances affairs in this process; set once the affairs exist.
   let ownerRuntime: OwnerRuntime | null = null
@@ -617,13 +626,11 @@ export async function bootstrapMainProcessServices(
     ownerRegistry,
     personalSpace,
     () => ownerPreferences.affairParent(),
-    async (id) => (await ownerProfiles.get(id))?.status === 'active',
-    affairHomes({
-      spaces: () => runtime.workspaceStateService!.getFixedSpaces(),
-      resolve: (path) => runtime.workspaceStateService!.resolveProjectFolder(path),
-      projectId: (path) => runtime.workspaceStateService!.getLocalProjectId(path),
-      find: (path, projectId) => runtime.workspaceStateService!.locateProject(path, projectId),
-    }),
+    async (id) => {
+      const owner = await ownerProfiles.get(id)
+      return owner?.status === 'active' ? owner.workspaceHome : undefined
+    },
+    homes,
   )
   ownerSources = new OwnerSourceDirectories(
     ownerRegistry,
@@ -659,6 +666,7 @@ export async function bootstrapMainProcessServices(
     ownerAffairs,
     stopOwnerAffairRuns,
     keepOwnerCache,
+    ownerProfiles.list(),
   )
   setOwnerAffairWriteHost({
     engaged: async () => {
@@ -1102,6 +1110,7 @@ export async function bootstrapMainProcessServices(
     getMcpClientMgr: () => runtime.mcpClientMgr,
     getCapabilities: () => getAgentCapabilities(runtime),
     getToolModules: () => getAgentToolModules(runtime),
+    ownerDeskPath: (id) => ownerProfiles.deskPath(id),
     getActiveLocalWorkspace: () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
     resolveLocalWorkspace: (workspacePath) =>
       runtime.workspaceStateService!.resolveLocalWorkspace(workspacePath),

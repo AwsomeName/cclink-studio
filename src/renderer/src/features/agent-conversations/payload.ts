@@ -136,7 +136,10 @@ export function buildConversationContinuity(
   currentMessage: string,
 ): AgentConversationContinuity | undefined {
   if (!conversation) return undefined
-  const messages = [...conversation.messages]
+  const boundary = conversation.messages
+    .map((m) => m.role === 'system' && m.id.startsWith('workspace-binding-'))
+    .lastIndexOf(true)
+  const messages = conversation.messages.slice(boundary + 1)
   const lastMessage = messages.at(-1)
   if (lastMessage?.role === 'user' && lastMessage.rawText.trim() === currentMessage.trim()) {
     messages.pop()

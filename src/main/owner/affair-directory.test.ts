@@ -78,6 +78,22 @@ it('stores evidence before delivery, preserves an edited file and finishes pendi
   expect(done.directory!.error).toBeUndefined()
   expect(await readFile(target, 'utf8')).toContain('#L80')
   expect(await restarted.retry(affair.id)).toEqual(done)
+  const ownerId = randomUUID()
+  const marker = join(path, '.owner.json')
+  const delivered = JSON.parse(await readFile(marker, 'utf8'))
+  delivered.record.ownerId = ownerId
+  delivered.record.workspaceHome = { kind: 'local', path: '/archived' }
+  const historical = JSON.stringify(delivered)
+  await writeFile(marker, historical)
+  const personal = new AffairDirectoryService(
+    join(path, '..', '..', 'index'),
+    async () => join(path, '..', '..'),
+    undefined,
+    async () => ({ kind: 'personal' }),
+  )
+  await personal.save({ ...first, id: randomUUID(), ownerId }, 0)
+  expect((await restarted.migrateOwnerHomes([ownerId])).get(ownerId)).toEqual({ kind: 'personal' })
+  expect(await readFile(marker, 'utf8')).toBe(historical)
 })
 it('keeps independent directory identities for equal titles and refuses unknown preview files', async () => {
   const { service, affair } = await setup(),
@@ -400,11 +416,14 @@ it('moves an affair home only through setHome, on the latest version, touching n
     undefined,
     homes,
   )
-  const created = await store.save({ ...affair, workspaceHome: { kind: 'local', path: '/a' } }, 0)
+  const created = await store.save(
+    { ...affair, workspaceHome: { kind: 'local', path: '/gone' } },
+    0,
+  )
   expect(created.workspaceHome).toEqual({
     kind: 'local',
-    path: '/a',
-    projectId: 'p-/a',
+    path: '/gone',
+    projectId: 'p-/gone',
     label: 'L',
   })
   // A newer save landed meanwhile: moving still applies to the latest version.
@@ -414,11 +433,8 @@ it('moves an affair home only through setHome, on the latest version, touching n
   expect(moved.title).toBe('改名')
   expect(moved.updated).toBe(newer.updated)
   expect(moved.directory!.revision).toBe(newer.directory!.revision + 1)
-  // Same place again: nothing written.
-  const same = await store.setHome(affair.id, { kind: 'local', path: '/b' })
-  expect(same.directory!.revision).toBe(moved.directory!.revision)
-  await store.setHome(affair.id, { kind: 'local', path: '/gone' })
-  expect(await store.locateHomes()).toEqual({ [affair.id]: { status: 'missing' } })
+  await expect(store.setHome(affair.id, { kind: 'personal' })).rejects.toThrow('只有原项目找不到')
+  expect((await store.read(affair.id)).directory?.revision).toBe(moved.directory!.revision)
 })
 it('pins a slot per work type only through setAgentPin; a save never changes it', async () => {
   const { service, affair: a } = await setup()

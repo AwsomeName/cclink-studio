@@ -1,3 +1,4 @@
+import { sameHome } from '@shared/owner/affair'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
@@ -198,11 +199,13 @@ function Claim({
       }}
     >
       <option value="">认领给…</option>
-      {owners.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.name}
-        </option>
-      ))}
+      {owners
+        .filter((p) => sameHome(a.workspaceHome, p.workspaceHome))
+        .map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
       <option value="__new">＋ 新建 Bot</option>
     </select>
   )

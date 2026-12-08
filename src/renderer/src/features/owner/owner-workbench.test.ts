@@ -1,5 +1,9 @@
+import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { buildAgentSendPayload } from '../agent-conversations/payload'
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+vi.mock('../workspace-open/workspace-open-controller', () => ({ openWorkspaceRef: vi.fn() }))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { remoteWorkspaceRef, globalWorkspaceRef } from '@shared/workspace-ref'
+import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { ownerDeskConversation } from '@shared/owner/profile'
 import {
   affairTitle,
@@ -10,7 +14,7 @@ import {
   parseOwnerConversation,
   showOwnerConversation,
 } from './owner-workbench'
-import { useAgentStore } from '../../stores/agent-store'
+import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -55,7 +59,20 @@ describe('opening a Bot shows it in the Agent panel', () => {
   const workspaceState = useWorkspaceStore.getState()
 
   beforeEach(() => {
-    vi.stubGlobal('window', { cclinkStudio: preloadStub() })
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        ownerProfiles: { deskPath: async () => '/biology' },
+        agent: { resetSession: vi.fn(async () => {}) },
+        workspaceState: {
+          get: async () => ({ sections: {} }),
+          setSection: async () => ({ success: true }),
+        },
+      },
+    })
+    vi.mocked(openWorkspaceRef).mockImplementation(async (ref) => {
+      useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+      return ref
+    })
     vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn())
     clearClaimOverRemote()
   })
@@ -68,35 +85,74 @@ describe('opening a Bot shows it in the Agent panel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('pins the main chat over a remote project until another conversation is chosen', () => {
+  it('switches from a remote project before rebinding the old global desk, preserving visible history', async () => {
     useWorkspaceStore.setState({ activeWorkspaceRef: remote })
-    openOwnerDesk('bot-1')
     const desk = ownerDeskConversation('bot-1')
-    expect(useAgentStore.getState().activeConversationId).toBe(desk)
-    expect(useClaimOverRemote.getState().pin).toEqual({
-      workspaceKey: 'cclink://mac-mini/ws-1',
-      conversationId: desk,
+    const agent = useAgentStore.getState()
+    agent.createConversation({
+      id: desk,
+      activate: false,
+      runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
     })
-    expect(claimPinnedNow()).toBe(true)
-
-    // Back in another project, the remote conversation is not covered by the old pin.
-    useWorkspaceStore.setState({ activeWorkspaceRef: globalWorkspaceRef() })
-    expect(claimPinnedNow()).toBe(false)
-    useWorkspaceStore.setState({ activeWorkspaceRef: remote })
-    expect(claimPinnedNow()).toBe(true)
-
-    // Choosing an ordinary conversation leaves the pin behind.
-    useAgentStore.getState().createConversation({ id: 'plain', activate: true })
-    expect(claimPinnedNow()).toBe(false)
+    agent.addUserMessage('旧记录', desk)
+    agent.setSessionId('old-native', desk, 'a'.repeat(64))
+    await openOwnerDesk('bot-1')
+    expect(openWorkspaceRef).toHaveBeenCalledWith({ kind: 'local', path: '/biology' })
+    const current = useAgentStore.getState().conversations[desk]
+    expect(useAgentStore.getState().activeConversationId).toBe(desk)
+    expect(current.sessionId).toBeNull()
+    expect(current.sessionCompatibilityFingerprint).toBeNull()
+    expect(current.runtime.workspaceRef).toEqual({ kind: 'local', path: '/biology' })
+    expect(current.messages.map((m) => m.rawText)).toContain('旧记录')
+    expect(buildAgentSendPayload('pwd', current).continuity).toBeUndefined()
+    expect(window.cclinkStudio.agent.resetSession).toHaveBeenCalledWith(desk)
   })
 
-  it('puts a focus-layout Tab back to standard so TabBar does not collapse the panel again', () => {
+  it('recovers a disk-only global desk and copies its history before removing the source', async () => {
+    const id = ownerDeskConversation('disk-bot')
+    const agent = useAgentStore.getState()
+    agent.createConversation({
+      id,
+      activate: false,
+      runtime: createConversationRuntimeForWorkspace({ kind: 'global' }),
+    })
+    agent.addUserMessage('磁盘中的旧记录', id)
+    agent.setSessionId('previous-native', id, 'b'.repeat(64))
+    const snapshot = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), null)
+    useAgentStore.setState(agentState, true)
+    const disk = window.cclinkStudio.workspaceState
+    vi.spyOn(disk, 'get').mockResolvedValue({
+      version: 1,
+      workspaceId: 'global',
+      ownerKey: null,
+      workspaceKey: null,
+      workspacePath: null,
+      updatedAt: 1,
+      sections: { agentConversations: snapshot },
+    })
+    const writes = vi.spyOn(disk, 'setSection')
+    await openOwnerDesk('disk-bot')
+    const restored = useAgentStore.getState().conversations[id]
+    expect(restored.messages.map((m) => m.rawText)).toContain('磁盘中的旧记录')
+    expect(restored.sessionId).toBeNull()
+    const destinations = writes.mock.calls.map((args) => args[0])
+    expect(destinations).toContain('/biology')
+    const removed = writes.mock.calls.findIndex(
+      ([key, , , , options]) =>
+        key === null &&
+        options?.conversationHistoryMutation?.type === 'delete-conversation' &&
+        options.conversationHistoryMutation.conversationId === id,
+    )
+    expect(removed).toBeGreaterThan(destinations.indexOf('/biology'))
+  })
+
+  it('puts a focus-layout Tab back to standard so TabBar does not collapse the panel again', async () => {
     useTabStore.getState().openTab({ type: 'preview', title: 'Preview', icon: 'P' })
     const tabId = useTabStore.getState().activeTabId!
     useTabStore.getState().setTabLayout(tabId, 'focus')
     useUIStore.getState().setAgentPanelMode('hidden', 'user')
 
-    openOwnerDesk('bot-2')
+    await openOwnerDesk('bot-2')
 
     const tab = useTabStore.getState().tabs.find((t) => t.id === tabId)
     expect(tab?.workbenchLayout).toBe('standard')

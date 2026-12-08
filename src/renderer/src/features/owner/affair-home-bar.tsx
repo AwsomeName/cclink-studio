@@ -52,7 +52,7 @@ export function HomeSelect({
       .catch((e) => onError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
   }
-  if (!a.directory) return null
+  if (!a.directory || at?.status !== 'missing') return null
   return (
     <select
       aria-label="改归属"
@@ -82,11 +82,7 @@ export function HomeSelect({
   )
 }
 
-/**
- * The affair's home in its detail (ADR 0042 §2): which project's 交办 lists it, changeable at any
- * time, also while it is being advanced. Changing it moves nothing else: it grants no access and
- * leaves the agreement, the output folder and the run as they are.
- */
+/** Shows the verified location and offers repair when the main process reports a missing home. */
 export function AffairHomeBar({ a }: { a: Affair }) {
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const at = useHomeLocations()[a.id]

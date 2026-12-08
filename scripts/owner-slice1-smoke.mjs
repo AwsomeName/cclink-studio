@@ -7,7 +7,7 @@
 // injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -125,8 +125,7 @@ try {
   const select = page.getByLabel('主负责 Bot')
   await select.waitFor()
   assert((await select.inputValue()) === ownerId, '从看板发起时没有预选研究员')
-  const homePicker = page.getByLabel('归属', { exact: true })
-  assert((await homePicker.inputValue()) === 'personal', '归属没有默认当前项目（我的空间）')
+  await page.getByText('所在项目：我的空间（跟随 Bot）').waitFor()
   await shot('4a-dispatch-home')
   await page.getByLabel('交办一件新事务').fill('调研 Ibex 的取指级')
   await page.getByRole('button', { name: '交给研究员' }).click()
@@ -141,11 +140,12 @@ try {
   step('4 从看板“给研究员派活”：表单预选研究员，新事务出现在“交办”里，写明研究员负责')
 
   // 5. A legacy affair (no Owner) waits in 待指派 and is claimed.
-  const legacyId = await page.evaluate(async () => {
+  const seeded = await page.evaluate(async (ownerId) => {
     const id = crypto.randomUUID()
-    await window.cclinkStudio.ownerDirectories.save(
+    return window.cclinkStudio.ownerDirectories.save(
       {
         id,
+        ownerId,
         title: '芯片资料引用范围',
         goal: '芯片资料引用范围',
         sources: [],
@@ -160,8 +160,14 @@ try {
       },
       0,
     )
-    return id
-  })
+  }, ownerId)
+  const legacyId = seeded.id
+  // Seed an actual pre-ownership journal in this isolated profile. New IPC requires a Bot.
+  const journalPath = join(seeded.directory.path, '.owner.json')
+  const journal = JSON.parse(await readFile(journalPath, 'utf8'))
+  delete journal.record.ownerId
+  delete journal.record.workspaceHome
+  await writeFile(journalPath, JSON.stringify(journal))
   await tree.getByRole('button', { name: '刷新交办' }).click()
   const legacy = tree.locator(`[data-handoff-group="assign"] [data-owner-row="${legacyId}"]`)
   await legacy.waitFor()
@@ -190,9 +196,24 @@ try {
     doomed = join(s.home, '会被删的项目')
   await mkdir(elsewhere, { recursive: true })
   await mkdir(doomed, { recursive: true })
-  const make = (owner, title, path) =>
-    page.evaluate(
-      async ({ owner, title, path }) => {
+  const make = async (title, path) => {
+    await s.pickDirectory(path)
+    await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+    await page.getByRole('button', { name: /打开已有项目/ }).click()
+    await page
+      .locator(`.project-strip-item[data-project-path="${path}"][aria-current="page"]`)
+      .first()
+      .waitFor()
+    return page.evaluate(
+      async ({ title, path }) => {
+        const owner = await window.cclinkStudio.ownerProfiles.create({
+          workspaceHome: { kind: 'local', path },
+          name: title,
+          avatar: { glyph: '研', color: 'blue' },
+          roleRef: null,
+          duty: '',
+          level: 'ask',
+        })
         const id = crypto.randomUUID()
         await window.cclinkStudio.ownerDirectories.save(
           {
@@ -208,17 +229,18 @@ try {
             result: null,
             method: null,
             research: { plan: null, phase: 'draft', chat: [], log: [], docs: [], report: null },
-            ownerId: owner,
+            ownerId: owner.id,
             workspaceHome: { kind: 'local', path },
           },
           0,
         )
         return id
       },
-      { owner, title, path },
+      { title, path },
     )
-  const elsewhereId = await make(ownerId, '别的项目的调研', elsewhere)
-  const doomedId = await make(ownerId, '项目会被删的调研', doomed)
+  }
+  const elsewhereId = await make('别的项目的调研', elsewhere)
+  const doomedId = await make('项目会被删的调研', doomed)
   const stored = await page.evaluate(
     async (id) => (await window.cclinkStudio.ownerDirectories.get(id)).workspaceHome,
     elsewhereId,
@@ -227,7 +249,24 @@ try {
     stored.path === elsewhere && stored.projectId && stored.label === '别的项目',
     '归属没有按真实路径和项目编号保存：' + JSON.stringify(stored),
   )
-  await rm(doomed, { recursive: true })
+  // Selecting the first Bot from a different project must switch back to its own project.
+  await openPanel(page, 'Bot')
+  await contacts.locator(`[data-owner-contact="${ownerId}"]`).click()
+  await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
+  await page
+    .locator(`.project-strip-item[data-project-path="${space}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  await page.waitForFunction(
+    async ({ path, id }) => {
+      const section = (await window.cclinkStudio.workspaceState.get(path)).sections
+        .agentConversations
+      return section?.conversations?.['owner-desk-' + id]?.runtime?.workspaceRef?.path === path
+    },
+    { path: space, id: ownerId },
+  )
+  const offline = join(root, 'offline-project')
+  await rename(doomed, offline)
   await openPanel(page, '交办')
   await tree.getByRole('button', { name: '刷新交办' }).click()
   await tree.locator(`[data-owner-row="${legacyId}"]`).waitFor()
@@ -272,15 +311,11 @@ try {
   const affairCard = board.locator(`[data-affair-card="${legacyId}"]`)
   await affairCard.waitFor()
   await affairCard.getByText('涉及').waitFor()
-  await board
-    .locator(`[data-affair-card="${elsewhereId}"] [data-affair-home]`)
-    .getByText('别的项目')
-    .waitFor()
+  assert(
+    !(await board.locator(`[data-affair-card="${elsewhereId}"]`).count()),
+    '其他项目 Bot 的交办出现在了此看板',
+  )
   await affairCard.locator('[data-affair-home]').getByText('我的空间').waitFor()
-  await board
-    .locator(`[data-affair-card="${doomedId}"] [data-affair-home]`)
-    .getByText('原项目找不到了')
-    .waitFor()
   await page.locator('[data-employee-status]').waitFor()
   await shot('7b-board-cards')
   await board.getByRole('button', { name: '❚❚ 暂停他' }).click()
@@ -392,6 +427,7 @@ try {
     async () =>
       (
         await window.cclinkStudio.ownerProfiles.create({
+          workspaceHome: { kind: 'personal' },
           name: '助理',
           avatar: { glyph: '助', color: 'green' },
           roleRef: null,
@@ -440,7 +476,12 @@ try {
   await shot('11b-conversation-list')
   await page.getByRole('button', { name: '当前会话', exact: true }).click()
   await list.waitFor({ state: 'hidden' })
-  step('9b 顶栏右侧「会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；点「当前会话」回到原对话')
+  step(
+    '9b 顶栏右侧「会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；点「当前会话」回到原对话',
+  )
+
+  // Bring the simulated offline disk back so Studio can flush its open project before quitting.
+  await rename(offline, doomed)
 
   // 10. Restart: Owners, ownership and the tree come back.
   await s.close()

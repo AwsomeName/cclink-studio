@@ -1,3 +1,5 @@
+import { homeKey } from '@shared/owner/affair'
+export { homeKey }
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
 import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
@@ -23,24 +25,6 @@ export function homeForPath(path: string, spaces: FixedSpaces | null): Workspace
 }
 
 /**
- * The default home when handing over work: the local project open in the top bar. Anything else
- * (a remote project, 未归档) falls back to My Space, with the reason shown next to the choice.
- */
-export function defaultHome(
-  active: WorkspaceRef,
-  spaces: FixedSpaces | null,
-): { home: WorkspaceHome; reason?: string } {
-  if (active.kind === 'local') return { home: homeForPath(active.path, spaces) }
-  return {
-    home: PERSONAL_HOME,
-    reason:
-      active.kind === 'remote'
-        ? '当前是远程项目，Bot 读不到，先归我的空间'
-        : '当前未归档，先归我的空间',
-  }
-}
-
-/**
  * Whether the affair belongs to the workspace open in the top bar. `at` is where the main process
  * found the home: a moved project follows its new path, a missing one matches no project (it
  * shows only in 全部交办). Before the check answers, the stored path decides.
@@ -51,6 +35,7 @@ export function homeMatches(
   spaces: FixedSpaces | null,
   at?: HomeLocation,
 ): boolean {
+  if (home.kind === 'remote') return active.kind === 'remote' && homeKey(home) === homeKey(active)
   if (active.kind !== 'local') return false
   if (home.kind !== 'personal' && at) return at.status !== 'missing' && active.path === at.path
   switch (home.kind) {
@@ -68,6 +53,7 @@ export function homeMatches(
 }
 
 export function homeLabel(home: WorkspaceHome): string {
+  if (home.kind === 'remote') return workspaceRefLabel(home)
   switch (home.kind) {
     case 'personal':
       return '我的空间'
@@ -75,18 +61,6 @@ export function homeLabel(home: WorkspaceHome): string {
       return home.label ? '我的公司 · ' + home.label : '我的公司'
     case 'local':
       return home.label ?? folderName(home.path)
-  }
-}
-
-/** Stable key for a home, used by pickers. */
-export function homeKey(home: WorkspaceHome): string {
-  switch (home.kind) {
-    case 'personal':
-      return 'personal'
-    case 'company':
-      return 'company:' + home.projectId
-    case 'local':
-      return 'local:' + home.path
   }
 }
 
@@ -154,6 +128,7 @@ export function homePath(
   spaces: FixedSpaces | null,
   at?: HomeLocation,
 ): string | undefined {
+  if (home.kind === 'remote') return undefined
   if (home.kind === 'personal') return spaces?.personal?.workspacePath
   if (at) return at.status === 'missing' ? undefined : at.path
   if (home.kind === 'company')

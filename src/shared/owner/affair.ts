@@ -1,3 +1,5 @@
+import { workspaceRefKey, type RemoteWorkspaceRef } from '../workspace-ref'
+import { anyRemoteWorkspaceRefSchema } from '../ipc/remote-workspace-ref-schema'
 import { researchSchema } from './research'
 import { z } from 'zod'
 import { ownerSlot } from '../ipc/owner-preferences'
@@ -13,7 +15,7 @@ const label = z.string().trim().min(1).max(120)
  * recorded by identity; the company by its project id, so rebinding 我的公司 leaves old affairs
  * with the old company; other local projects by path. A home grants no access to any file.
  */
-export const workspaceHome = z.discriminatedUnion('kind', [
+const onDeviceHome = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('personal') }).strict(),
   z
     .object({
@@ -35,25 +37,34 @@ export const workspaceHome = z.discriminatedUnion('kind', [
     })
     .strict(),
 ])
-export type WorkspaceHome = z.infer<typeof workspaceHome>
+export const workspaceHome = z.union([onDeviceHome, anyRemoteWorkspaceRefSchema])
+export type WorkspaceHome = z.infer<typeof onDeviceHome> | RemoteWorkspaceRef
+
+export function homeKey(home: WorkspaceHome): string {
+  switch (home.kind) {
+    case 'personal':
+      return 'personal'
+    case 'company':
+      return 'company:' + home.projectId
+    case 'local':
+      return 'local:' + home.path
+    case 'remote':
+      return workspaceRefKey(home)!
+  }
+}
 /** Missing on affairs created before homes existed: they read as My Space. */
 export const homeOrPersonal = (home: WorkspaceHome | undefined): WorkspaceHome =>
   home ?? { kind: 'personal' }
 /** Whether two homes name the same place (labels and cached ids aside). */
 export function sameHome(a: WorkspaceHome | undefined, b: WorkspaceHome | undefined): boolean {
-  const x = homeOrPersonal(a),
-    y = homeOrPersonal(b)
-  if (x.kind === 'personal' || y.kind === 'personal') return x.kind === y.kind
-  if (x.kind === 'company' || y.kind === 'company')
-    return x.kind === y.kind && x.projectId === (y as typeof x).projectId
-  return x.path === y.path
+  return homeKey(homeOrPersonal(a)) === homeKey(homeOrPersonal(b))
 }
 /**
  * Where a stored home is now, as the main process found it (ADR 0042 §2.7): still there, moved
  * (found again by its project id at another path), or missing. The renderer never infers this.
  */
 export const homeLocation = z.object({
-  status: z.enum(['here', 'moved', 'missing']),
+  status: z.enum(['here', 'moved', 'missing', 'remote_unsupported']),
   path: z.string().optional(),
 })
 export type HomeLocation = z.infer<typeof homeLocation>
@@ -108,4 +119,8 @@ export const directoryInfo = z.object({
 })
 export type DirectoryInfo = z.infer<typeof directoryInfo>
 export type AffairRecord = z.infer<typeof affair>
+/** Research delivers a report; the older excerpt workflow delivered verified receipts. */
+export function affairDelivered(record: Pick<AffairRecord, 'research' | 'result'>): boolean {
+  return record.research ? record.research.phase === 'done' : record.result !== null
+}
 export type Affair = AffairRecord & { directory?: DirectoryInfo }

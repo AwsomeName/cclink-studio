@@ -1,3 +1,4 @@
+import { workspaceHome } from './affair'
 import { z } from 'zod'
 
 /**
@@ -44,7 +45,9 @@ export const ownerProfileInput = z.object({
   level: ownerLevel,
 })
 export type OwnerProfileInput = z.infer<typeof ownerProfileInput>
-export const ownerProfile = ownerProfileInput.extend({
+export const ownerCreateInput = ownerProfileInput.extend({ workspaceHome })
+export type OwnerCreateInput = z.infer<typeof ownerCreateInput>
+export const ownerProfile = ownerCreateInput.extend({
   id: z.string().uuid(),
   status: z.enum(['active', 'disabled']),
   createdAt: z.number(),
@@ -64,7 +67,7 @@ export type OwnerProfileList = z.infer<typeof ownerProfileList>
 export const ownerDeskConversation = (ownerId: string) => 'owner-desk-' + ownerId
 
 /**
- * Owner conversations (总台, an affair's coordination and execution sessions) are global and are
- * listed in the Bot list, not the conversation list, so the Agent panel shows them in any workspace.
+ * Bot desks belong to the profile's project. Affair coordination and execution sessions keep
+ * their existing scope. Both are presented by the Bot channel.
  */
 export const isOwnerConversationId = (id: string | null | undefined) => !!id?.startsWith('owner-')

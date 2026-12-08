@@ -40,6 +40,7 @@ import {
 } from '@shared/agent-role'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import {
+  getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
   persistWorkspaceSection,
   persistWorkspaceSectionNow,
@@ -64,6 +65,7 @@ import {
   normalizeConversationSnapshot,
   rememberWorkspaceActiveConversation,
 } from '../features/agent-conversations/conversation-workspace-state'
+import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
 import { useSettingsStore } from './settings-store'
 import { recordRendererDiagnosticLog } from '../features/diagnostics/renderer-diagnostic-log'
 
@@ -140,6 +142,7 @@ interface AgentState {
   deleteConversation: (id: string) => Promise<void>
   markCompletionViewed: (id: string) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
+  bindOwnerDesk: (id: string, path: string, title: string) => Promise<void>
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
   setRuntimeBinding: (binding: AgentRuntimeBinding, conversationId?: string) => boolean
   applyRunRuntimeBinding: (
@@ -826,6 +829,64 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
+  bindOwnerDesk: async (id, path, title) => {
+    const runtime = createConversationRuntimeForWorkspace({ kind: 'local', path })
+    let previous = get().conversations[id]
+    if (!previous) {
+      // On a cold start only the active project's history has been hydrated.
+      const global = await window.cclinkStudio.workspaceState.get(null, getWorkspaceStateOwnerKey())
+      previous =
+        get().conversations[id] ??
+        normalizeConversationSnapshot(global.sections.agentConversations)?.conversations[id]
+    }
+    if (!previous) {
+      get().createConversation({ id, runtime, activate: false })
+      get().renameConversation(id, title)
+      return
+    }
+    const oldKey = conversationWorkspaceKey(previous)
+    if (oldKey === path) return
+    if (get().conversations[id] && conversationBusyStatus(previous, get().pendingConfirmations))
+      throw Error('请先结束 Bot 主聊天中的当前任务')
+    await window.cclinkStudio.agent.resetSession(id)
+    const now = Date.now()
+    const note = '已绑定到项目 ' + path + '，此前跨项目上下文不再续用。'
+    const rebound: AgentConversationState = {
+      ...clearedConversation(previous),
+      runtime,
+      mountedResources: [],
+      pendingImages: [],
+      scope: { kind: 'all' },
+      messages: [
+        ...previous.messages,
+        {
+          id: 'workspace-binding-' + now,
+          role: 'system',
+          rawText: note,
+          content: [{ type: 'text', text: note }],
+          timestamp: now,
+        },
+      ],
+    }
+    const projected = (state: AgentState) => ({
+      conversations: { ...state.conversations, [id]: rebound },
+      conversationOrder: state.conversationOrder.includes(id)
+        ? state.conversationOrder
+        : [...state.conversationOrder, id],
+      ...(state.activeConversationId === id ? mirrorActive(state, rebound) : {}),
+    })
+    // Keep the source in memory and on disk until the destination acknowledges the transcript.
+    if (isWorkspaceStateRestoring()) throw Error('项目会话历史正在恢复，请稍后重新打开 Bot')
+    await persistWorkspaceSectionNow(
+      'agentConversations',
+      buildAgentConversationWorkspaceSnapshot({ ...get(), ...projected(get()) }, path),
+      path,
+    )
+    set(projected)
+    await persistConversationWorkspaceByKey(oldKey, {
+      conversationHistoryMutation: { type: 'delete-conversation', conversationId: id },
+    })
+  },
   markAsWorkConversation: (id, runtime) =>
     set((state) => {
       const current = state.conversations[id]

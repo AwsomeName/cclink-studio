@@ -65,7 +65,10 @@ export class OwnerRuntime {
 
   /** Reads affairs, Owner states and session runtimes once; safe to call repeatedly. */
   ready(): Promise<void> {
-    this.loaded ??= Promise.all([this.reload(), this.refreshOwners(), this.loadKinds()]).then(
+    this.loaded ??= Promise.all([
+      this.refreshOwners().then(() => this.reload()),
+      this.loadKinds(),
+    ]).then(
       () => {},
       (e) => {
         this.loaded = null
@@ -80,7 +83,8 @@ export class OwnerRuntime {
     for (const a of items) this.cache.set(a.id, a)
   }
   async refreshOwners(): Promise<void> {
-    const { items } = await this.deps.profiles.list()
+    const { items, error } = await this.deps.profiles.list()
+    if (error) throw Error(error)
     this.disabled.clear()
     for (const p of items) if (p.status === 'disabled') this.disabled.add(p.id)
   }

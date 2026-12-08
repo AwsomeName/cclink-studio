@@ -157,6 +157,27 @@ describe('registerAgentIpc', () => {
     )
   })
 
+  it('rejects mismatched Bot desk bindings before calling the backend', async () => {
+    const deps = createDeps()
+    registerAgentIpc({ ...deps, ownerDeskPath: async () => '/tmp/biology' } as never)
+    const send = (workspaceRef?: unknown) =>
+      mockIpcMain.handlers.get('agent:sendMessage')!(
+        { sender: 'trusted' },
+        'owner-desk-3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c',
+        { message: 'pwd', workspaceRef },
+      )
+    for (const ref of [undefined, { kind: 'global' }, { kind: 'local', path: '/tmp/project' }]) {
+      expect(await send(ref)).toMatchObject({
+        success: false,
+        error: expect.stringContaining('/tmp/biology'),
+      })
+    }
+    expect((await send({ kind: 'local', path: '/tmp/biology' })).success).toBe(false)
+    expect(deps.agentBridge.sendMessage).not.toHaveBeenCalled()
+    deps.setCurrentWorkspacePath('/tmp/biology')
+    expect((await send({ kind: 'local', path: '/tmp/biology' })).success).toBe(true)
+  })
+
   it('binds text-only sends to the backend tool restrictions and rejects an unsupported runtime', async () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)

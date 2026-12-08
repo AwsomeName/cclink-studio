@@ -257,6 +257,8 @@ describe('workspace-open-controller', () => {
       activePanel: 'browser',
       sidebarVisible: false,
       sidebarWidth: 420,
+      leftSessionsExpanded: true,
+      leftSessionsHeight: 275,
       agentPanelWidth: 600,
       agentPanelMode: 'hidden',
       agentPanelVisible: false,

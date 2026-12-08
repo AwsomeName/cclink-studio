@@ -32,19 +32,16 @@ export const ownerDirectoryIpc = {
   upgrade: defineIpcInvoke<[string, number], Affair>('owner-directory:upgrade', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),
-  assign: defineIpcInvoke<[string, string, number], Affair>('owner-directory:assign', (args) =>
-    z.tuple([id, id, z.number().int().positive()]).parse(args),
-  ),
+  assign: defineIpcInvoke<
+    [string, string, number],
+    Affair | { code: 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'; error: string }
+  >('owner-directory:assign', (args) => z.tuple([id, id, z.number().int().positive()]).parse(args)),
   /** reason: pause the Owner on this affair; null: resume. Pausing stops runs in flight. */
   setPaused: defineIpcInvoke<[string, string | null], Affair>(
     'owner-directory:set-paused',
     (args) => z.tuple([id, z.string().trim().min(1).max(200).nullable()]).parse(args),
   ),
-  /**
-   * Moves the affair to another home (ADR 0042). A user action like pausing: it applies to the
-   * latest saved version, so it also works while the affair is being advanced. It changes nothing
-   * but where the affair shows up.
-   */
+  /** Repairs a missing home, verified against the latest journal and project location. */
   setHome: defineIpcInvoke<[string, WorkspaceHome], Affair>('owner-directory:set-home', (args) =>
     z.tuple([id, workspaceHome]).parse(args),
   ),
