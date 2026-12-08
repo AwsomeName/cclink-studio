@@ -10,7 +10,9 @@
 import type { SettingsService } from './settings-service'
 import type { AppSettings } from './types'
 import type { AgentCredentialMutation } from '../credentials/credentials-ipc'
-import { app } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
+import type { BrowserDownloadStore } from '../browser/browser-download-store'
+import { checkDownloadDirectory, directoryIssue } from '../browser/download-location'
 import { join } from 'node:path'
 import type { PermissionManager } from '../mcp/permission'
 import type { AgentBridge } from '../agent/agent-bridge'
@@ -66,8 +68,53 @@ export function registerSettingsIpc(
   ) => ReturnType<typeof testClaudeModelConnection> = testClaudeModelConnection,
   applyUpdateTrack: (track: 'stable' | 'beta') => Promise<void> = async () => undefined,
   applyNetworkProxy: (settings: AppSettings) => Promise<unknown> = async () => undefined,
+  getDownloadStore: () => BrowserDownloadStore | null = () => null,
 ): AgentCredentialMutation {
   let modelConnectionTestPending = false
+
+  const downloads = (): BrowserDownloadStore => {
+    const store = getDownloadStore()
+    if (!store) throw new Error('浏览器下载服务尚未就绪')
+    return store
+  }
+  registerTrustedIpcContract(settingsIpc.getDownloadLocationStatus, trustedRendererGuard, () =>
+    downloads().getDownloadLocationStatus(),
+  )
+  registerTrustedIpcContract(settingsIpc.revealDownloadDirectory, trustedRendererGuard, () =>
+    downloads().revealDownloadDirectory(),
+  )
+  registerTrustedIpcContract(
+    settingsIpc.chooseDownloadDirectory,
+    trustedRendererGuard,
+    async (event) => {
+      const parent = BrowserWindow.fromWebContents(event.sender)
+      if (!parent) return { success: false, error: '设置窗口已关闭' }
+      const result = await dialog.showOpenDialog(parent, {
+        title: '选择下载保存文件夹',
+        defaultPath: settingsService.getAll().customDownloadDirectory || undefined,
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (result.canceled || !result.filePaths.length) return { success: true, canceled: true }
+      const selected = result.filePaths[0]
+      let directory: string
+      try {
+        directory = checkDownloadDirectory(selected, true)
+      } catch (error) {
+        const issue = directoryIssue(error, selected)
+        return { success: false, errorCode: issue.code, error: issue.message }
+      }
+      try {
+        const settings = await settingsService.saveChosenDownloadDirectory(directory, 'custom')
+        return { success: true, canceled: false, settings }
+      } catch (error) {
+        return {
+          success: false,
+          errorCode: 'settings_write_failed' as const,
+          error: '目录可写，但设置保存失败：' + settingsIpcError(error),
+        }
+      }
+    },
+  )
 
   /** 获取所有设置 */
   registerTrustedIpcContract(settingsIpc.getAll, trustedRendererGuard, () => {
@@ -181,6 +228,14 @@ export function registerSettingsIpc(
   registerTrustedIpcContract(settingsIpc.set, trustedRendererGuard, async (_event, partial) => {
     let releaseAgentLock: (() => void) | null = null
     try {
+      if (partial.downloadLocationMode === 'custom') {
+        const path = settingsService.getAll().customDownloadDirectory
+        try {
+          checkDownloadDirectory(path, true)
+        } catch (error) {
+          return { success: false, error: directoryIssue(error, path).message }
+        }
+      }
       const normalizedPartial = normalizeClaudeRuntimeSettingsUpdate(
         settingsService.getAll(),
         partial,

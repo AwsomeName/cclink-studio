@@ -23,13 +23,15 @@ export interface ToastOptions {
   durationMs?: number
 }
 
+type ToastType = 'success' | 'error' | 'info' | 'warning'
+
 interface ToastState {
   message: string
-  type: 'success' | 'error' | 'info'
+  type: ToastType
   visible: boolean
   actions: ToastAction[]
   action: ToastAction | null
-  show: (message: string, type?: 'success' | 'error' | 'info', options?: ToastOptions) => void
+  show: (message: string, type?: ToastType, options?: ToastOptions) => void
   dismiss: () => void
 }
 
@@ -83,6 +85,7 @@ export function Toast(): React.ReactElement | null {
         {type === 'success' && '✅'}
         {type === 'error' && '❌'}
         {type === 'info' && 'ℹ️'}
+        {type === 'warning' && '⚠️'}
       </span>
       <span className="toast-message">{message}</span>
       {actions.length > 0 && (

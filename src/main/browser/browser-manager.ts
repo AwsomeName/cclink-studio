@@ -1,6 +1,5 @@
 import { networkProxyController } from '../network/network-proxy'
 import {
-  app,
   clipboard,
   dialog,
   BaseWindow,
@@ -383,6 +382,7 @@ export class BrowserManager {
       ) => void)
     | null = null
   private readonly lastHttpAuthByTab = new Map<string, BrowserHttpAuthDiagnosticSummary>()
+  private readonly imageDialogQueues = new WeakMap<BrowserWindow, Promise<unknown>>()
   private nextRuntimeGeneration = 1
   private findShortcutConfig: { configVersion: number; bindings: KeyChord[] } = {
     configVersion: 0,
@@ -1500,7 +1500,6 @@ export class BrowserManager {
     }
     const referrer = page && /^https?:\/\//i.test(page) ? new URL(page) : undefined
     return saveBrowserImage(this.downloadStore, request, {
-      downloads: app.getPath('downloads'),
       fetch: (signal) => {
         const headers = new Headers()
         const url = new URL(request.sourceUrl)
@@ -1520,11 +1519,23 @@ export class BrowserManager {
         })
       },
       choosePath: async (defaultPath) => {
-        const result = await dialog.showSaveDialog({
-          defaultPath,
-          properties: ['createDirectory', 'showOverwriteConfirmation'],
+        const parent =
+          request.sourceTabId && source ? this.hostForEntry(source)?.rendererWindow : this.win()
+        if (!parent || parent.isDestroyed()) return undefined
+        const previous = this.imageDialogQueues.get(parent) ?? Promise.resolve()
+        const pending = previous.then(async () => {
+          if (parent.isDestroyed()) return undefined
+          const result = await dialog.showSaveDialog(parent, {
+            defaultPath,
+            properties: ['createDirectory', 'showOverwriteConfirmation'],
+          })
+          return result.canceled ? undefined : result.filePath
         })
-        return result.canceled ? undefined : result.filePath
+        this.imageDialogQueues.set(
+          parent,
+          pending.catch(() => undefined),
+        )
+        return pending
       },
     })
   }

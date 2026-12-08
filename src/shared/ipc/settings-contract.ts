@@ -9,6 +9,7 @@ import {
   type ProxyCoreOperationResult,
 } from './settings'
 import {
+  parseDownloadDirectoryArgs,
   parseSettingsKey,
   parseSettingsSecretKey,
   parseSettingsSecretValue,
@@ -65,6 +66,18 @@ function requireArgs(args: unknown[], count: number, channel: string): void {
 }
 
 export const settingsIpcContracts = {
+  chooseDownloadDirectory: bindIpcParser(
+    settingsIpc.chooseDownloadDirectory,
+    parseDownloadDirectoryArgs,
+  ),
+  getDownloadLocationStatus: bindIpcParser(
+    settingsIpc.getDownloadLocationStatus,
+    parseDownloadDirectoryArgs,
+  ),
+  revealDownloadDirectory: bindIpcParser(
+    settingsIpc.revealDownloadDirectory,
+    parseDownloadDirectoryArgs,
+  ),
   getAll: bindNoArgsIpc(settingsIpc.getAll),
   getSecretStatus: bindNoArgsIpc(settingsIpc.getSecretStatus),
   set: bindIpcParser(

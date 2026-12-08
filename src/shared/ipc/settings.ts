@@ -182,7 +182,39 @@ export interface ProxyCoreNodesResult {
   nodes: ProxyCoreNode[]
 }
 
+export const DOWNLOAD_DIRECTORY_ISSUE_CODES = [
+  'unset',
+  'missing',
+  'volume_unmounted',
+  'not_directory',
+  'permission_denied',
+  'read_only',
+  'forbidden_path',
+  'disk_full',
+  'probe_failed',
+  'fallback_conflict',
+] as const
+export type DownloadDirectoryIssueCode = (typeof DOWNLOAD_DIRECTORY_ISSUE_CODES)[number]
+export interface DownloadDirectoryChoice extends SettingsOperationResult {
+  canceled?: boolean
+  errorCode?: DownloadDirectoryIssueCode | 'settings_write_failed'
+}
+export interface DownloadDirectoryIssue {
+  code: DownloadDirectoryIssueCode
+  message: string
+}
+export interface DownloadLocationStatus {
+  mode: AppSettings['downloadLocationMode']
+  systemDownloadsLabel: string
+  dialogDirectoryLabel?: string
+  customDirectoryLabel: string
+  willTrySystemFallback?: boolean
+  issue?: DownloadDirectoryIssue
+}
 export interface SettingsApiContract {
+  chooseDownloadDirectory(): Promise<DownloadDirectoryChoice>
+  getDownloadLocationStatus(): Promise<DownloadLocationStatus>
+  revealDownloadDirectory(): Promise<void>
   getAll(): Promise<AppSettings>
   getSecretStatus(): Promise<SettingsSecretStatus>
   set(updates: Partial<AppSettings>): Promise<SettingsOperationResult>
@@ -209,6 +241,13 @@ export interface SettingsApiContract {
 }
 
 export const settingsIpc = {
+  chooseDownloadDirectory: defineIpcCall<[], DownloadDirectoryChoice>(
+    'settings:chooseDownloadDirectory',
+  ),
+  getDownloadLocationStatus: defineIpcCall<[], DownloadLocationStatus>(
+    'settings:getDownloadLocationStatus',
+  ),
+  revealDownloadDirectory: defineIpcCall<[], void>('settings:revealDownloadDirectory'),
   getAll: defineIpcCall<[], AppSettings>('settings:getAll'),
   getSecretStatus: defineIpcCall<[], SettingsSecretStatus>('settings:getSecretStatus'),
   set: defineIpcCall<[Partial<AppSettings>], SettingsOperationResult>('settings:set'),

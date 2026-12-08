@@ -144,7 +144,12 @@ describe('user image downloads', () => {
         env(() => new Response(stream)),
       ),
     ).toMatchObject({ success: false, errorCode: 'too_large' })
-    expect(await readdir(paths.downloads)).toEqual([])
+    expect(
+      await readdir(paths.downloads).catch((error) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      }),
+    ).toEqual([])
   })
   it('keeps the destination untouched if Save As is dismissed', async () => {
     expect(

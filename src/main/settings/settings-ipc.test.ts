@@ -112,6 +112,15 @@ describe('registerSettingsIpc', () => {
 
     const handler = mockIpcMain.handlers.get('settings:getAll')
     expect(() => handler?.({ sender: 'other' })).toThrow('untrusted')
+    for (const operation of [
+      'chooseDownloadDirectory',
+      'getDownloadLocationStatus',
+      'revealDownloadDirectory',
+    ]) {
+      const folder = mockIpcMain.handlers.get('settings:' + operation)!
+      expect(() => folder({ sender: 'other' })).toThrow('untrusted')
+      expect(() => folder({ sender: 'trusted' }, '/fake')).toThrow()
+    }
     expect(settingsService.getAll).not.toHaveBeenCalled()
   })
 

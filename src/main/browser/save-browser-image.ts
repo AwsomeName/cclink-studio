@@ -2,13 +2,14 @@ import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
-import { copyFile, mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import type { BrowserDownloadStore } from './browser-download-store'
 import type {
   SaveImageRequest,
   ImageSaveErrorCode,
   ImageSaveResult,
 } from '../../shared/ipc/browser'
+import { directoryIssue } from './download-location'
 import { detectImageMime, imageFilename } from './browser-image-file'
 
 const limit = 50 * 1024 * 1024
@@ -21,7 +22,6 @@ class ImageSaveError extends Error {
   }
 }
 interface SaveImageEnvironment {
-  downloads: string
   fetch: (signal: AbortSignal) => Promise<Response>
   choosePath: (filename: string) => Promise<string | undefined>
 }
@@ -54,7 +54,6 @@ export async function saveBrowserImage(
   const id = randomUUID()
   const controller = new AbortController()
   const started = Date.now()
-  const url = new URL(request.sourceUrl)
   await store.load()
   store.beginImage(id, request)
   const release = store.attachCancelHandle(id, () =>
@@ -67,6 +66,8 @@ export async function saveBrowserImage(
   )
   let staging: string | undefined
   let byteLength = 0
+  let ask = false
+  let targetPlan: ReturnType<BrowserDownloadStore['resolveUserTarget']> | undefined
   let filesystem = false
   let detectedMime: string | undefined
   let errorCode: ImageSaveErrorCode | undefined
@@ -89,9 +90,7 @@ export async function saveBrowserImage(
     if (total > limit) throw tooLarge()
     if (!response.body) throw notImage()
     filesystem = true
-    const stagingRoot = request.destination === 'downloads' ? env.downloads : tmpdir()
-    await mkdir(stagingRoot, { recursive: true })
-    staging = await mkdtemp(join(stagingRoot, '.cclink-image-'))
+    staging = await mkdtemp(join(tmpdir(), '.cclink-image-'))
     const staged = join(staging, 'image')
     const file = await open(staged, 'wx', 0o600)
     let header = Buffer.alloc(0)
@@ -139,13 +138,23 @@ export async function saveBrowserImage(
     )
     let target: string
     filesystem = true
-    if (request.destination === 'downloads') {
-      target = await publishImage(staged, env.downloads, name, (path) => {
+    let plan = store.resolveUserTarget(request.destination === 'save-as')
+    ask = plan.action === 'ask'
+    if (!ask) {
+      const reserve = (path: string): boolean => {
         controller.signal.throwIfAborted()
         return store.reserveImagePath(id, path)
-      })
+      }
+      try {
+        target = await publishImage(staged, plan.directory, name, reserve)
+      } catch (error) {
+        if (plan.action !== 'custom' || controller.signal.aborted) throw error
+        plan = store.fallbackTarget(error, plan.directory)
+        target = await publishImage(staged, plan.directory, name, reserve)
+      }
+      store.setFallbackReason(id, plan.fallbackReason)
     } else {
-      const selected = await env.choosePath(join(env.downloads, name))
+      const selected = await env.choosePath(join(plan.directory, name))
       controller.signal.throwIfAborted()
       if (!selected) throw new ImageSaveError('cancelled', '已取消图片另存为')
       if (extname(selected).toLowerCase().replace('.jpeg', '.jpg') !== extname(name))
@@ -160,7 +169,9 @@ export async function saveBrowserImage(
         await cleanStaging(targetStage, id)
       }
       target = selected
+      await store.rememberDirectory(selected)
     }
+    targetPlan = plan
     return { success: true, download: store.completeDownload(id, target) }
   } catch (cause) {
     const failure = controller.signal.aborted ? controller.signal.reason : cause
@@ -170,11 +181,14 @@ export async function saveBrowserImage(
         : new ImageSaveError(
             filesystem ? 'filesystem' : 'network',
             filesystem
-              ? '图片写入失败，请检查保存位置的权限与可用空间'
+              ? directoryIssue(failure).message
               : '图片下载失败，请检查网络或在浏览器打开后右键保存',
           )
     errorCode = error.code
-    store.failDownload(id, error, error.code === 'cancelled' ? 'cancelled' : 'failed', error.code)
+    if (ask && request.destination === 'downloads' && error.code === 'cancelled')
+      store.dismissDownload(id)
+    else
+      store.failDownload(id, error, error.code === 'cancelled' ? 'cancelled' : 'failed', error.code)
     return { success: false, errorCode: error.code, errorMessage: error.message }
   } finally {
     clearTimeout(timer)
@@ -184,7 +198,9 @@ export async function saveBrowserImage(
     console.info('[BrowserImage] save', {
       downloadId: id,
       sourceKind: request.sourceTabId ? 'browser-native' : 'message-card',
-      url: url.origin + url.pathname,
+
+      effectiveAction: targetPlan?.fallbackReason ? 'fallback_to_system' : targetPlan?.action,
+      fallbackReason: targetPlan?.fallbackReason?.code,
       detectedMime,
       byteLength,
       errorCode,

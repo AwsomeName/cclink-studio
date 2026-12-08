@@ -1,3 +1,4 @@
+import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
@@ -202,6 +203,24 @@ const SETTINGS_SEARCH_INDEX: Array<{
     label: 'GitHub 账号与 Token',
     description: '保存并验证 GitHub 认证。',
     keywords: ['github', 'token', 'git', '账号'],
+  },
+  {
+    sectionId: 'browser',
+    label: '下载保存位置',
+    description: '设置浏览器下载与图片保存的文件夹。',
+    keywords: [
+      'download',
+      'save',
+      'folder',
+      'directory',
+      'image',
+      '下载',
+      '保存',
+      '目录',
+      '文件夹',
+      '图片',
+      '另存为',
+    ],
   },
   {
     sectionId: 'browser',
@@ -1285,6 +1304,7 @@ export function SettingsPage({
           <AgentCapabilitiesSettings settings={settings} updateSettings={update} />
         )}
 
+        {activeSection === 'browser' && <DownloadLocationSettings />}
         {activeSection === 'browser' && (
           <section className="settings-section">
             <h2>浏览器</h2>
@@ -1318,7 +1338,8 @@ export function SettingsPage({
                 <div className="settings-label">
                   <span>紧凑浏览器工具栏</span>
                   <span className="settings-description">
-                    单屏时将网页导航和网站名并入标签行。点网站名或按 ⌘L 编辑网址。分屏或关闭此项时，地址栏独占一行。
+                    单屏时将网页导航和网站名并入标签行。点网站名或按 ⌘L
+                    编辑网址。分屏或关闭此项时，地址栏独占一行。
                   </span>
                 </div>
                 <div className="settings-control">

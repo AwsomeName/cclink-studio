@@ -36,3 +36,22 @@ describe('settings IPC runtime schema', () => {
     expect(() => parseSettingsKey('__proto__')).toThrow()
   })
 })
+
+it('allows only the download mode in settings:set and rejects arguments on all folder operations', async () => {
+  const { settingsIpcContracts } = await import('../../shared/ipc/settings-contract')
+  for (const mode of ['system', 'custom', 'ask'])
+    expect(parseSettingsUpdate({ downloadLocationMode: mode })).toEqual({
+      downloadLocationMode: mode,
+    })
+  expect(() => parseSettingsUpdate({ downloadLocationMode: 'other' })).toThrow()
+  for (const key of ['customDownloadDirectory', 'lastDownloadDirectory'])
+    expect(() => parseSettingsUpdate({ [key]: '/private' })).toThrow()
+  for (const contract of [
+    settingsIpcContracts.chooseDownloadDirectory,
+    settingsIpcContracts.getDownloadLocationStatus,
+    settingsIpcContracts.revealDownloadDirectory,
+  ]) {
+    expect(contract.parseArgs([])).toEqual([])
+    expect(() => contract.parseArgs(['/fake'])).toThrow()
+  }
+})

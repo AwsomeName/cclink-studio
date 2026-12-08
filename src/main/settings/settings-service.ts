@@ -6,7 +6,7 @@
  */
 
 import { app } from 'electron'
-import { join } from 'path'
+import { isAbsolute, join } from 'path'
 import { readFile, rename, unlink, writeFile } from 'fs/promises'
 import {
   DEFAULT_SETTINGS,
@@ -17,6 +17,7 @@ import {
 } from './types'
 import {
   BROWSER_SEARCH_ENGINES,
+  DOWNLOAD_LOCATION_MODES,
   CLOCK_TIME_ZONES,
   PERMISSION_MODES,
 } from '../../shared/settings-constants'
@@ -39,6 +40,7 @@ const MESHY_CREDENTIAL_ID = 'extension:meshy:default'
 
 /** 每个 key 的合法值集合（用于校验 IPC 传入的数据；数值/字符串字段不在此列） */
 const VALID_VALUES: Record<string, Set<string>> = {
+  downloadLocationMode: new Set(DOWNLOAD_LOCATION_MODES),
   clockTimeZone: new Set(CLOCK_TIME_ZONES),
   startupWorkspaceTarget: new Set(['resume', 'default', 'unfiled']),
   updateTrack: new Set<string>(['stable', 'beta']),
@@ -108,6 +110,8 @@ export class SettingsService {
 
     this.store = { ...DEFAULT_SETTINGS }
     this.applyPersistedSettings(parsed)
+    if (this.store.downloadLocationMode === 'custom' && !this.store.customDownloadDirectory)
+      this.store.downloadLocationMode = 'system'
     if (parsed.startupWorkspaceTarget === undefined && this.store.lastWorkspacePath) {
       this.store.startupWorkspaceTarget = 'resume'
     }
@@ -202,6 +206,21 @@ export class SettingsService {
       () => undefined,
     )
     return result
+  }
+
+  saveChosenDownloadDirectory(directory: string, kind: 'custom' | 'last'): Promise<AppSettings> {
+    return this.enqueueMutation(async () => {
+      const next = { ...this.store }
+      if (kind === 'custom') {
+        next.customDownloadDirectory = directory
+        next.downloadLocationMode = 'custom'
+      } else {
+        next.lastDownloadDirectory = directory
+      }
+      await this.saveState(next)
+      this.store = next
+      return this.getAll()
+    })
   }
 
   /** 获取所有设置（浅拷贝） */
@@ -317,6 +336,8 @@ export class SettingsService {
    * @returns 更新后的完整设置
    */
   async set(partial: Partial<AppSettings>): Promise<AppSettings> {
+    if ('customDownloadDirectory' in partial || 'lastDownloadDirectory' in partial)
+      throw new Error('下载目录只能通过系统选择器设置')
     assertSupportedAgentApiUpdate(partial)
     if (Object.keys(partial).some((key) => SECRET_KEYS.has(key))) {
       throw new Error('敏感设置必须通过专用凭证接口更新')
@@ -350,6 +371,8 @@ export class SettingsService {
       ;(filtered as Record<string, unknown>)[key] = val
     }
     return this.enqueueMutation(async () => {
+      if (filtered.downloadLocationMode === 'custom' && !this.store.customDownloadDirectory)
+        throw new Error('请先通过文件夹选择器指定自定义保存目录')
       const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
       const nextStore = { ...this.store, ...normalized }
       assertValidNetworkProxy(nextStore)
@@ -406,6 +429,16 @@ export class SettingsService {
     for (const key of Object.keys(parsed)) {
       if (!SETTINGS_KEYS.has(key) || SECRET_KEYS.has(key)) continue
       const val = parsed[key]
+      if (key === 'customDownloadDirectory' || key === 'lastDownloadDirectory') {
+        if (
+          typeof val === 'string' &&
+          isAbsolute(val) &&
+          val.length <= 32768 &&
+          !val.includes('\0')
+        )
+          this.store[key] = val
+        continue
+      }
       if (key === 'defaultWorkspacePath') {
         if (typeof val === 'string' && val.length <= 4096 && !val.includes('\0')) {
           this.store.defaultWorkspacePath = val

@@ -98,6 +98,9 @@ export interface ProviderPreset {
 }
 
 /** 所有持久化的应用设置 */
+export const DOWNLOAD_LOCATION_MODES = ['system', 'custom', 'ask'] as const
+export type DownloadLocationMode = (typeof DOWNLOAD_LOCATION_MODES)[number]
+
 export interface AppSettings {
   /** 已展示过的组件管理首次配置页版本；0 表示从未展示。 */
   componentSetupPageSeenVersion: number
@@ -123,6 +126,9 @@ export interface AppSettings {
   defaultZoomMode: ZoomMode
   /** 浏览器地址栏默认收起，点击当前浏览器标签或 ⌘L 时显示。 */
   browserAddressBarAutoHide: boolean
+  downloadLocationMode: DownloadLocationMode
+  customDownloadDirectory: string
+  lastDownloadDirectory: string
   /** 地址栏输入非网址时使用的搜索引擎。 */
   browserSearchEngine: BrowserSearchEngine
   /** 新浏览器 Tab 默认设备模式 */
@@ -287,6 +293,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   claudeManagedVersion: '',
   defaultZoomMode: 'fit',
   browserAddressBarAutoHide: true,
+  downloadLocationMode: 'system',
+  customDownloadDirectory: '',
+  lastDownloadDirectory: '',
   browserSearchEngine: 'bing',
   defaultDeviceMode: 'desktop',
 

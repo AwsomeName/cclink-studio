@@ -25,6 +25,12 @@ export function DiagnosticsSettings({
           title: '定时任务',
           value: `${status.state === 'ready' ? '可调度' : status.state === 'degraded' ? '暂不可调度' : '已停止'} · ${status.enabledCount} 个已启用 · ${status.queuedCount} 个排队${status.lastError ? ' · ' + status.lastError.message : ''}`,
         })),
+        window.cclinkStudio.settings.getDownloadLocationStatus().then(({ mode, issue }) => ({
+          title: '下载保存位置',
+          value: issue
+            ? issue.message
+            : { system: '系统下载文件夹', custom: '自定义文件夹可写', ask: '每次下载前询问' }[mode],
+        })),
         window.cclinkStudio.runtimeComponents.listRuntimeResources().then((resources) => ({
           title: '可选组件',
           value: `${resources.filter((item) => item.health === 'healthy').length} / ${resources.length} 项已安装且通过原服务检查；详情见组件管理`,
@@ -39,7 +45,7 @@ export function DiagnosticsSettings({
               check.status === 'fulfilled'
                 ? check.value
                 : {
-                    title: index === 0 ? '定时任务' : '可选组件',
+                    title: ['定时任务', '下载保存位置', '可选组件'][index],
                     value: '读取失败：' + String(check.reason),
                   },
             ),

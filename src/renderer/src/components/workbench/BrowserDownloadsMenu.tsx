@@ -1,3 +1,5 @@
+import type { DownloadLocationStatus } from '@shared/ipc/settings'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BrowserDownloadRecord } from '@shared/ipc/browser'
 import {
@@ -18,30 +20,35 @@ const MAX_VISIBLE_DOWNLOADS = 20
  */
 export function BrowserDownloadsMenu(): React.ReactElement | null {
   const [open, setOpen] = useState(false)
+  const [location, setLocation] = useState<DownloadLocationStatus>()
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    void window.cclinkStudio.settings
+      .getDownloadLocationStatus()
+      .then((status) => {
+        if (active) setLocation(status)
+      })
+      .catch(() => {
+        if (active) setLocation(undefined)
+      })
+    return () => {
+      active = false
+    }
+  }, [open])
   const wrapRef = useRef<HTMLDivElement>(null)
   const downloads = useBrowserDownloadStore((s) => s.downloads)
   const upsertDownload = useBrowserDownloadStore((s) => s.upsertDownload)
   const refresh = useBrowserDownloadStore((s) => s.refresh)
-  const showToast = useToastStore((s) => s.show)
   // 打开气泡时记下“已看过”的时间；之后完成的下载显示提示点。
   const [seenAt, setSeenAt] = useState(() => Date.now())
-  const announcedRef = useRef(new Set<string>())
 
   useEffect(() => {
     void refresh().catch(() => undefined)
     return window.cclinkStudio.browser.onDownloadChanged(({ download }) => {
       upsertDownload(download)
-      // 用户下载开始时给一次轻提示；气泡不自动弹出，避免遮住网页。
-      if (
-        download.trigger === 'user' &&
-        download.status === 'downloading' &&
-        !announcedRef.current.has(download.id)
-      ) {
-        announcedRef.current.add(download.id)
-        showToast(`开始下载：${download.suggestedFilename}`, 'info')
-      }
     })
-  }, [refresh, showToast, upsertDownload])
+  }, [refresh, upsertDownload])
 
   const items = useMemo(
     () =>
@@ -72,8 +79,6 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
       return !current
     })
   }, [refresh])
-
-  if (items.length === 0 && !open) return null
 
   return (
     <div className="browser-downloads-menu" ref={wrapRef}>
@@ -109,6 +114,23 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
       >
         <div className="browser-history-header">
           <span>下载</span>
+          {location?.issue && <small title={location.issue.message}>目录不可用</small>}
+          <button
+            type="button"
+            title={
+              location?.mode === 'custom'
+                ? location.customDirectoryLabel
+                : location?.mode === 'ask'
+                  ? '每次下载前询问'
+                  : location?.systemDownloadsLabel
+            }
+            onClick={() => {
+              setOpen(false)
+              useAppPageStore.getState().openSettings('browser')
+            }}
+          >
+            保存位置
+          </button>
         </div>
         {items.length === 0 ? (
           <div className="browser-history-empty">暂无下载</div>

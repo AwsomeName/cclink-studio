@@ -1,3 +1,4 @@
+import { DOWNLOAD_DIRECTORY_ISSUE_CODES, type DownloadDirectoryIssue } from './settings'
 import { defineIpcCall } from './contract'
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
 import type { KeyChord } from '../keybindings'
@@ -210,6 +211,8 @@ export type ImageSaveResult =
 
 export interface BrowserDownloadRecord {
   imageDestination?: SaveImageRequest['destination']
+  directoryLabel?: string
+  fallbackReason?: DownloadDirectoryIssue
   imageDirectoryLabel?: string
   imageErrorCode?: ImageSaveErrorCode
   id: string
@@ -686,7 +689,15 @@ export function parseBrowserDownloadChangedPayload(
 ): BrowserDownloadChangedPayload | null {
   const payload = parseBrowserEventRecord<{ download?: Record<string, unknown> }>(value)
   const download = payload?.download
+  const issue = download?.['fallbackReason'] as Partial<DownloadDirectoryIssue> | undefined
   return download &&
+    (issue === undefined ||
+      (issue &&
+        issue.code &&
+        DOWNLOAD_DIRECTORY_ISSUE_CODES.includes(issue.code) &&
+        isBoundedBrowserEventString(issue.message, 1024))) &&
+    (download['directoryLabel'] === undefined ||
+      isBoundedBrowserEventString(download['directoryLabel'], 4096)) &&
     isBoundedBrowserEventString(download['id'], 512) &&
     isBoundedBrowserEventString(download['tabId'], 512) &&
     isNullableBrowserString(download['workspaceKey'], 32_768) &&

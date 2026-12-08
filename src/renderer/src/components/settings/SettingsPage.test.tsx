@@ -78,3 +78,59 @@ describe('SettingsPage secrets', () => {
     expect(markup).not.toContain('新建 Tab')
   })
 })
+
+describe('download location settings', () => {
+  it.each(['system', 'custom', 'missing', 'ask'] as const)(
+    'renders %s with the matching selection and recovery controls',
+    async (scenario) => {
+      const { DownloadLocationControls } = await import('./DownloadLocationSettings')
+      const mode = scenario === 'missing' ? 'custom' : scenario
+      const issue =
+        scenario === 'missing' ? { code: 'missing' as const, message: '目录不存在' } : undefined
+      const html = renderToStaticMarkup(
+        <DownloadLocationControls
+          mode={mode}
+          status={{
+            mode,
+            issue,
+            systemDownloadsLabel: '~/Downloads',
+            customDirectoryLabel: '~/素材',
+          }}
+          error=""
+          busy={false}
+          select={vi.fn()}
+          choose={vi.fn()}
+          reveal={vi.fn()}
+        />,
+      )
+      const selected = html.match(/class="selected">([\s\S]*?)<\/label>/)?.[1]
+      expect(selected).toContain(
+        { system: '系统下载文件夹', custom: '自定义文件夹', ask: '每次下载前询问' }[mode],
+      )
+      expect(html.includes('更改文件夹…')).toBe(scenario === 'custom')
+      expect(html.includes('重新选择文件夹…')).toBe(scenario === 'missing')
+      expect(html.includes('role="alert"')).toBe(scenario === 'missing')
+      if (mode === 'custom') expect(html).toContain('~/素材')
+    },
+  )
+})
+
+it.each(['system', 'ask'] as const)(
+  'keeps the %s mode actionable after the remembered folder fails validation',
+  async (mode) => {
+    const { DownloadLocationControls } = await import('./DownloadLocationSettings')
+    const html = renderToStaticMarkup(
+      <DownloadLocationControls
+        mode={mode}
+        busy={false}
+        error="目录不存在"
+        select={vi.fn()}
+        choose={vi.fn()}
+        reveal={vi.fn()}
+      />,
+    )
+    expect(html).toContain('选择自定义文件夹…')
+    expect(html).toContain('role="alert"')
+    expect(html).toContain('目录不存在')
+  },
+)

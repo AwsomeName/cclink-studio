@@ -1,0 +1,81 @@
+.download-location .download-location-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 12px;
+}
+.download-location fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.download-location legend {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+.download-location-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+.download-location-modes label,
+.download-location-detail {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 10px;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+.download-location-modes label {
+  cursor: pointer;
+}
+.download-location-modes label.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.download-location-modes input {
+  margin: 0 6px 0 0;
+  vertical-align: middle;
+}
+.download-location-modes small {
+  color: var(--text-secondary);
+}
+.download-location-detail {
+  overflow-wrap: anywhere;
+}
+.download-location-detail.degraded {
+  border-color: var(--warning-color, #c79632);
+  background: color-mix(in srgb, var(--warning-color, #c79632) 9%, transparent);
+}
+.download-location-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.download-location-actions button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.download-location-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.download-location-health {
+  display: inline-block;
+  vertical-align: middle;
+  padding: 2px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--success-color, #38956c);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.download-location-health.degraded {
+  color: var(--warning-color, #bc8b24);
+}

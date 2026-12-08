@@ -1,0 +1,465 @@
+{
+  "startedAt": "2026-12-08T15:06:33.368Z",
+  "prefix": "dlv-93367",
+  "root": "/Users/apple/.cclink-dl-verify-d63mDK",
+  "realDownloadsDir": "/Users/apple/Downloads",
+  "checks": [
+    {
+      "id": "2",
+      "title": "安全边界（settings:set 拒绝路径、选择 IPC 无路径参数、危险目录拦截）",
+      "status": "PASS",
+      "evidence": {
+        "setCustomDir": {
+          "threw": false,
+          "res": {
+            "success": false,
+            "error": "设置参数无效"
+          }
+        },
+        "setLastDir": {
+          "threw": false,
+          "res": {
+            "success": false,
+            "error": "设置参数无效"
+          }
+        },
+        "setCustomModeWhenUnset": {
+          "threw": false,
+          "res": {
+            "success": false,
+            "error": "请选择下载文件夹"
+          }
+        },
+        "preloadChooseWithArg": {
+          "res": {
+            "success": true,
+            "canceled": true
+          },
+          "customAfter": "",
+          "modeAfter": "system"
+        },
+        "mainIpcRejectsExtraArgs": {
+          "inspected": true,
+          "out": {
+            "settings:chooseDownloadDirectory": {
+              "threwSync": true,
+              "message": "[\n  {\n    \"code\": \"too_big\",\n    \"maximum\": 0,\n    \"inclusive\": true,\n    \"origin\": \"array\",\n    \"path\": [],\n    \"message\": \"Too big: expected array to have <=0 items\"\n  }\n]"
+            },
+            "settings:getDownloadLocationStatus": {
+              "threwSync": true,
+              "message": "[\n  {\n    \"code\": \"too_big\",\n    \"maximum\": 0,\n    \"inclusive\": true,\n    \"origin\": \"array\",\n    \"path\": [],\n    \"message\": \"Too big: expected array to have <=0 items\"\n  }\n]"
+            },
+            "settings:revealDownloadDirectory": {
+              "threwSync": true,
+              "message": "[\n  {\n    \"code\": \"too_big\",\n    \"maximum\": 0,\n    \"inclusive\": true,\n    \"origin\": \"array\",\n    \"path\": [],\n    \"message\": \"Too big: expected array to have <=0 items\"\n  }\n]"
+            }
+          }
+        },
+        "dangerousDirs": {
+          "root": {
+            "path": "/",
+            "result": {
+              "success": false,
+              "errorCode": "forbidden_path",
+              "error": "不能选择系统、磁盘根目录或 Studio 内部数据目录作为下载位置"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          },
+          "System": {
+            "path": "/System",
+            "result": {
+              "success": false,
+              "errorCode": "forbidden_path",
+              "error": "不能选择系统、磁盘根目录或 Studio 内部数据目录作为下载位置"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          },
+          "userData": {
+            "path": "/Users/apple/.cclink-dl-verify-d63mDK/profile",
+            "result": {
+              "success": false,
+              "errorCode": "forbidden_path",
+              "error": "不能选择系统、磁盘根目录或 Studio 内部数据目录作为下载位置"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          },
+          "userDataSymlink": {
+            "path": "/Users/apple/.cclink-dl-verify-d63mDK/alias-userdata",
+            "result": {
+              "success": false,
+              "errorCode": "forbidden_path",
+              "error": "不能选择系统、磁盘根目录或 Studio 内部数据目录作为下载位置"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          },
+          "plainFile": {
+            "path": "/Users/apple/.cclink-dl-verify-d63mDK/not-a-dir.txt",
+            "result": {
+              "success": false,
+              "errorCode": "not_directory",
+              "error": "保存位置不是文件夹"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          },
+          "readonlyDir": {
+            "path": "/Users/apple/.cclink-dl-verify-d63mDK/只读测试目录",
+            "result": {
+              "success": false,
+              "errorCode": "permission_denied",
+              "error": "无权写入目录（EACCES），请在系统设置 → 隐私与安全性 → 文件与文件夹中授权"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          },
+          "VolumesRoot": {
+            "path": "/Volumes",
+            "result": {
+              "success": false,
+              "errorCode": "forbidden_path",
+              "error": "不能选择系统、磁盘根目录或 Studio 内部数据目录作为下载位置"
+            },
+            "modeStill": "system",
+            "customStill": ""
+          }
+        },
+        "noProbeLeftInUserData": true,
+        "userDataFilesDelta": []
+      }
+    },
+    {
+      "id": "3",
+      "title": "自定义模式全入口一致落盘自定义目录 + Toast 显示目录名 + Agent 下载仍在临时区",
+      "status": "PASS",
+      "evidence": {
+        "manual": {
+          "status": "completed",
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-manual.txt",
+          "expectedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-manual.txt",
+          "contentMatch": true,
+          "directoryLabel": "素材验收目录",
+          "toast": {
+            "className": "toast toast-success toast-with-action",
+            "message": "已下载：dlv-93367-manual.txt（素材验收目录）",
+            "actions": [
+              "在 Finder 中显示",
+              "打开"
+            ]
+          }
+        },
+        "browserImage": {
+          "verificationMethod": "Equivalent IPC browser.saveImage({ sourceTabId, sourceUrl, destination: \"downloads\" }) on direct image tab",
+          "success": true,
+          "errorMessage": null,
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-bimg.png",
+          "expectedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-bimg.png",
+          "bytesMatch": true,
+          "toast": {
+            "className": "toast toast-success toast-with-action",
+            "message": "已保存：dlv-93367-bimg.png（素材验收目录）",
+            "actions": [
+              "在 Finder 中显示",
+              "复制路径"
+            ]
+          }
+        },
+        "messageCard": {
+          "verificationMethod": "Real UI click on MessageImageCard「保存图片」button",
+          "status": "completed",
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-custom.png",
+          "inCustomDir": true,
+          "bytesMatch": true,
+          "directoryLabel": "素材验收目录",
+          "toast": {
+            "className": "toast toast-success toast-with-action",
+            "message": "已保存：dlv-93367-custom.png（素材验收目录）",
+            "actions": [
+              "在 Finder 中显示",
+              "复制路径"
+            ]
+          },
+          "cardUiState": {
+            "status": "已保存",
+            "dataState": "saved",
+            "location": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-custom.png · 1 KB"
+          }
+        },
+        "agentIsolation": {
+          "taskId": "135f72ad-fb6c-48e8-b51f-cf565f9b3db4",
+          "trigger": "agent",
+          "retention": "temporary",
+          "tempPath": "/Users/apple/.cclink-dl-verify-d63mDK/profile/agent-downloads/135f72ad-fb6c-48e8-b51f-cf565f9b3db4/dlv-93367-agent.txt",
+          "savedPath": null,
+          "inAgentTempRoot": true,
+          "notInCustomDir": true,
+          "toastSilent": true
+        }
+      }
+    },
+    {
+      "id": "4",
+      "title": "失效回落（不重建目录、回落 ~/Downloads、配置保留、Toast+修改目录跳警告、恢复目录自动回归）",
+      "status": "PASS",
+      "evidence": {
+        "deletedCustomFiles": [
+          "dlv-93367-bimg.png",
+          "dlv-93367-custom.png",
+          "dlv-93367-manual.txt"
+        ],
+        "cardSave": {
+          "customDirRecreated": false,
+          "savedPath": "/Users/apple/Downloads/dlv-93367-fb.png",
+          "inRealDownloads": true,
+          "bytesMatch": true,
+          "fallbackReason": {
+            "code": "missing",
+            "message": "目录不存在"
+          },
+          "toast": {
+            "className": "toast toast-warning toast-with-action",
+            "message": "目录不存在，已改存至 ~/Downloads：dlv-93367-fb.png",
+            "actions": [
+              "在 Finder 中显示",
+              "修改目录"
+            ]
+          }
+        },
+        "manualDownload": {
+          "customDirRecreated": false,
+          "savedPath": "/Users/apple/Downloads/dlv-93367-fb.txt",
+          "inRealDownloads": true,
+          "contentMatch": true,
+          "fallbackReason": {
+            "code": "missing",
+            "message": "目录不存在"
+          },
+          "toast": {
+            "className": "toast toast-warning toast-with-action",
+            "message": "目录不存在，已改存至 ~/Downloads：dlv-93367-fb.txt",
+            "actions": [
+              "在 Finder 中显示",
+              "修改目录"
+            ]
+          }
+        },
+        "configPreserved": {
+          "mode": "custom",
+          "customDownloadDirectory": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录",
+          "matchesOriginal": true
+        },
+        "settingsJumpAndWarning": {
+          "degradedVisible": true,
+          "revealDisabledWhenMissing": true,
+          "hasAlertText": true,
+          "preservesPathInUi": true,
+          "hasReselectBtn": true
+        },
+        "popoverShowsDegraded": true,
+        "afterRestore": {
+          "statusIssue": null,
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-rest.png",
+          "backInCustomDir": true,
+          "fallbackReason": null,
+          "toast": {
+            "className": "toast toast-success toast-with-action",
+            "message": "已保存：dlv-93367-rest.png（素材验收目录）",
+            "actions": [
+              "在 Finder 中显示",
+              "复制路径"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "5",
+      "title": "每次询问模式（自动可测路径全过，原生系统保存框交互列为需真人）",
+      "status": "PASS_NEEDS_HUMAN_NATIVE_DIALOG",
+      "evidence": {
+        "askSettingsTextSnippet": "下载 已就绪\n下载保存位置\n系统下载文件夹\n自动保存到~/Downloads，重名自动编号。\n自定义文件夹\n保存到选定的本机或外接磁盘文件夹。\n每次下载前询问\n每次选择保存位置和文件名。\n对话框初始位置\n~/Downloads\n恢复默认\n适用于浏览器手动下载、网页图片和消息图片卡片。Agent 任务下载保存在任务临时区。",
+        "nativeSavePanelNote": "OS native NSSavePanel display & human interaction cannot be automated without macOS Accessibility; image save replaces dialog.showSaveDialog in isolated main process, and normal DownloadItem observes real will-download options then supplies decision via secondary will-download listener. Real OS panel UX MUST be verified by a human.",
+        "validateBeforeDialog": {
+          "err403Code": "referer_or_auth_blocked",
+          "errFakeCode": "not_image",
+          "dialogCallsOnInvalidImages": 0
+        },
+        "imageAskSave": {
+          "dialogOpts": {
+            "hasParent": true,
+            "defaultPath": "/Users/apple/Downloads/dlv-93367-ask.png",
+            "properties": [
+              "createDirectory",
+              "showOverwriteConfirmation"
+            ]
+          },
+          "initialDirWasDownloads": true,
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/询问目录一/renamed-ask-card.png",
+          "bytesMatch": true,
+          "toast": {
+            "className": "toast toast-success toast-with-action",
+            "message": "已保存：renamed-ask-card.png（询问目录一）",
+            "actions": [
+              "在 Finder 中显示",
+              "复制路径"
+            ]
+          },
+          "lastDownloadDirectoryUpdated": true
+        },
+        "imageAskCancel": {
+          "initialDirRememberedAskDir1": true,
+          "toastSilent": true,
+          "cardStaysUnsaved": true,
+          "noGhostRecord": true
+        },
+        "normalDownloadAsk": {
+          "save": {
+            "presetSavePathEmpty": true,
+            "proposedDirRememberedAskDir1": true,
+            "state": "completed",
+            "recordedSavedPath": "/Users/apple/.cclink-dl-verify-d63mDK/询问目录二/renamed-manual-ask.txt",
+            "recordedFilename": "renamed-manual-ask.txt",
+            "contentMatch": true,
+            "toast": {
+              "className": "toast toast-success toast-with-action",
+              "message": "已下载：renamed-manual-ask.txt（询问目录二）",
+              "actions": [
+                "在 Finder 中显示",
+                "打开"
+              ]
+            },
+            "lastDownloadDirectoryUpdatedToAskDir2": true
+          },
+          "cancel": {
+            "presetSavePathEmpty": true,
+            "proposedDirRememberedAskDir2": true,
+            "state": "cancelled",
+            "toastSilent": true,
+            "noGhostRecord": true
+          }
+        },
+        "agentInAskMode": {
+          "presetSavePath": "/Users/apple/.cclink-dl-verify-d63mDK/profile/agent-downloads/4da66e60-cf32-44de-b0a8-0ca8671bfce8/dlv-93367-agent-ask.txt",
+          "inAgentTempRoot": true,
+          "state": "completed"
+        }
+      }
+    },
+    {
+      "id": "6",
+      "title": "历史记录兼容（切换模式后旧记录 savedPath 不变、在 Finder 中显示有效、fileMissing 准确）",
+      "status": "FAIL",
+      "evidence": {
+        "oldDefaultRecord": {
+          "id": "f7d56eeb-1752-4c0d-a0fb-f64d65c3ce64",
+          "savedPath": "/Users/apple/Downloads/dlv-93367-hist.png",
+          "savedPathUnchanged": true,
+          "fileMissing": false,
+          "revealCalledWithOldPath": false
+        },
+        "deletedCustomRecord": {
+          "id": "e8d9b600-544a-4613-bc0d-7ab38ba6e22f",
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-custom.png",
+          "fileMissing": true,
+          "revealMissingRejected": true
+        },
+        "restoredCustomRecord": {
+          "id": "65dc7fc2-9788-4519-9729-0370f97c1172",
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/素材验收目录/dlv-93367-rest.png",
+          "fileMissing": false
+        },
+        "renamedAskRecord": {
+          "id": "2ce9fa9c-0be7-4c72-ba38-6a4e79e6a26a",
+          "savedPath": "/Users/apple/.cclink-dl-verify-d63mDK/询问目录二/renamed-manual-ask.txt",
+          "fileMissing": false
+        }
+      }
+    },
+    {
+      "id": "1",
+      "title": "设置页子区块、三态视觉、搜索“下载”、诊断摘要与下载气泡「保存位置」跳转",
+      "status": "PASS",
+      "evidence": {
+        "searchFound": true,
+        "defaultRadioChecked": true,
+        "diagHasDownloadLocation": true,
+        "downloadsBtnVisible": true,
+        "popoverHeaderText": "下载\n保存位置",
+        "popoverSaveLocTitle": "~/.cclink-dl-verify-d63mDK/素材验收目录",
+        "popoverJumpWorked": true,
+        "reclickCustomOpenedPickerUnexpectedly": true,
+        "screenshots": [
+          "01-settings-search-download.png",
+          "02-settings-default.png",
+          "03-settings-custom-ok.png",
+          "04-downloads-popover.png",
+          "05-custom-manual-toast.png",
+          "06-custom-card-saved.png",
+          "07-fallback-toast.png",
+          "08-settings-custom-missing.png",
+          "09-settings-ask.png"
+        ]
+      }
+    }
+  ],
+  "bugs": [
+    {
+      "id": "BUG-1",
+      "severity": "medium",
+      "title": "已有自定义目录时，从系统默认切回「自定义文件夹」仍强制弹出目录选择框",
+      "repro": "选定自定义目录 → 切回系统下载文件夹 → 再点击「自定义文件夹」单选卡片 → 每次都重新调用 dialog.showOpenDialog，无法直接复用已记住的 customDownloadDirectory。",
+      "rootCause": "src/renderer/src/components/settings/DownloadLocationSettings.tsx:163-164 — `if (next === 'custom') return choose()` 未判断 `!customDownloadDirectory`，违背设计文档 3.5.3（已有自定义目录时切换模式保留并直接复用）。"
+    },
+    {
+      "id": "BUG-3",
+      "severity": "low",
+      "title": "自定义目录失效时，已禁用的「在 Finder 中打开」按钮缺少 disabled 视觉样式",
+      "repro": "删除自定义目录后进入 Studio 设置 → 浏览器，看到「在 Finder 中打开」按钮虽为 disabled，但仍显示 opacity:1 与 cursor:pointer，与可点击按钮外观完全一致。",
+      "rootCause": "src/renderer/src/components/settings/download-location-settings.css:55-63 — `.download-location-actions button` 未定义 `:disabled` 样式（opacity / cursor）。"
+    }
+  ],
+  "screenshots": [
+    "01-settings-search-download.png",
+    "02-settings-default.png",
+    "03-settings-custom-ok.png",
+    "04-downloads-popover.png",
+    "05-custom-manual-toast.png",
+    "06-custom-card-saved.png",
+    "07-fallback-toast.png",
+    "08-settings-custom-missing.png",
+    "09-settings-ask.png"
+  ],
+  "cleanup": {
+    "deletedRealDownloads": [
+      "/Users/apple/Downloads/dlv-93367-fb.png",
+      "/Users/apple/Downloads/dlv-93367-fb.txt",
+      "/Users/apple/Downloads/dlv-93367-hist.png"
+    ],
+    "remainingRealDownloads": [],
+    "tempDirRemoved": true
+  },
+  "serverOrigin": "http://127.0.0.1:57446",
+  "runtimePaths": {
+    "userData": "/Users/apple/.cclink-dl-verify-d63mDK/profile",
+    "downloads": "/Users/apple/Downloads"
+  },
+  "seededConversation": {},
+  "cardsVisibleAfterSeed": true,
+  "defaultModeCardBaseline": {
+    "toast": {
+      "className": "toast toast-success toast-with-action",
+      "message": "已保存：dlv-93367-hist.png（~/Downloads）",
+      "actions": [
+        "在 Finder 中显示",
+        "复制路径"
+      ]
+    },
+    "savedPath": "/Users/apple/Downloads/dlv-93367-hist.png",
+    "directoryLabel": "~/Downloads"
+  },
+  "diagnosticsSummaryText": "定时任务\n\n可调度 · 0 个已启用 · 0 个排队\n\n下载保存位置\n\n系统下载文件夹\n\n可选组件\n\n0 / 6 项已安装且通过原服务检查；详情见组件管理",
+  "finishedAt": "2026-12-08T15:07:31.597Z"
+}

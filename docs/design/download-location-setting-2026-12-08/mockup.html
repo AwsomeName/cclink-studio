@@ -1,0 +1,2392 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCLink Studio — 默认下载保存目录设置 · 交互设计效果图</title>
+  <style>
+    /* ====== CCLink Studio 真实 VSCode 深色主题变量 ====== */
+    :root {
+      --bg-titlebar: #323233;
+      --bg-activitybar: #333333;
+      --bg-sidebar: #252526;
+      --bg-workbench: #1e1e1e;
+      --bg-primary: #1e1e1e;
+      --bg-secondary: #2d2d2d;
+      --bg-input: #3c3c3c;
+      --bg-hover: #2a2d2e;
+      --bg-active: #37373d;
+      --bg-statusbar: #007acc;
+
+      --text-primary: #cccccc;
+      --text-secondary: #969696;
+      --text-active: #ffffff;
+      --text-muted: #6e6e6e;
+
+      --accent: #0078d4;
+      --accent-hover: #1a8ad4;
+      --border-color: #3c3c3c;
+      --border-subtle: #2b2b2b;
+
+      --success: #4ec970;
+      --success-bg: rgba(22, 163, 74, 0.14);
+      --success-border: rgba(78, 201, 112, 0.35);
+      --warning: #e5b94c;
+      --warning-bg: rgba(204, 167, 0, 0.12);
+      --warning-border: rgba(229, 185, 76, 0.42);
+      --error: #f47174;
+      --error-bg: rgba(220, 38, 38, 0.14);
+      --error-border: rgba(244, 113, 116, 0.42);
+
+      --radius-sm: 3px;
+      --radius-md: 5px;
+      --radius-lg: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #141415;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page-shell {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 18px 20px;
+      gap: 12px;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+
+    /* ====== 顶部评审控制台（位于 Studio 窗口之外） ====== */
+    .review-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 10px 14px;
+      background: #1d1e20;
+      border: 1px solid #303236;
+      border-radius: 8px;
+    }
+
+    .review-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .review-badge {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(0, 120, 212, 0.22);
+      color: #6cb8ff;
+      border: 1px solid rgba(0, 120, 212, 0.45);
+    }
+
+    .review-title strong {
+      font-size: 13px;
+      color: #eef1f5;
+    }
+
+    .review-title span {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .preset-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .preset-btn {
+      padding: 5px 10px;
+      border: 1px solid #3b3d42;
+      border-radius: 5px;
+      background: #252629;
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 120ms, border-color 120ms;
+    }
+
+    .preset-btn:hover {
+      background: #2f3136;
+      border-color: #555961;
+    }
+
+    .preset-btn.active {
+      background: rgba(0, 120, 212, 0.22);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 500;
+    }
+
+    .sim-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 8px 14px;
+      background: #1a1b1d;
+      border: 1px solid #2b2d30;
+      border-radius: 8px;
+      font-size: 12px;
+    }
+
+    .sim-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .sim-label {
+      color: var(--text-secondary);
+      margin-right: 4px;
+      font-weight: 500;
+    }
+
+    .sim-btn {
+      padding: 4px 10px;
+      border: 1px solid #3c3c3c;
+      border-radius: 4px;
+      background: #262729;
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .sim-btn:hover {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(59, 130, 246, 0.5);
+      color: #fff;
+    }
+
+    .sim-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .sim-btn.primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .sim-btn.warn {
+      border-color: var(--warning-border);
+      background: var(--warning-bg);
+      color: #f3d27a;
+    }
+
+    .sim-btn.danger {
+      border-color: var(--error-border);
+      background: var(--error-bg);
+      color: #fca5a5;
+    }
+
+    /* ====== CCLink Studio 主窗口骨架 ====== */
+    .studio-window {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      height: 760px;
+      min-height: 680px;
+      background: var(--bg-workbench);
+      border: 1px solid #3d3d3f;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+    }
+
+    /* macOS 标题栏 */
+    .window-titlebar {
+      height: 36px;
+      background: var(--bg-titlebar);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .traffic-lights {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .tl {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+    }
+    .tl.red { background: #ff5f56; }
+    .tl.yellow { background: #ffbd2e; }
+    .tl.green { background: #27c93f; }
+
+    .titlebar-center {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .titlebar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .mode-pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border-color);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-primary);
+      font-size: 11px;
+    }
+
+    .mode-pill.degraded {
+      border-color: var(--warning-border);
+      background: var(--warning-bg);
+      color: var(--warning);
+    }
+
+    /* StudioSettingsPanel 顶栏 */
+    .studio-settings-panel {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-primary);
+    }
+
+    .studio-settings-panel > header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--border-color);
+      flex-shrink: 0;
+    }
+
+    .studio-settings-panel > header b {
+      font-size: 13px;
+      color: var(--text-active);
+    }
+
+    .studio-settings-panel > header span {
+      opacity: 0.72;
+      font-size: 12px;
+    }
+
+    .studio-settings-panel > header button {
+      margin-left: auto;
+      padding: 4px 12px;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .studio-settings-panel > header button:hover {
+      background: var(--bg-hover);
+    }
+
+    /* SettingsPage 双栏布局 */
+    .settings-page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .settings-sidebar {
+      width: 212px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--border-color);
+      padding: 10px 8px;
+      overflow-y: auto;
+      background: var(--bg-sidebar);
+    }
+
+    .settings-search {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      margin-bottom: 8px;
+      background: var(--bg-input);
+      border: 1px solid transparent;
+      border-radius: 4px;
+    }
+
+    .settings-search:focus-within {
+      border-color: var(--accent);
+    }
+
+    .settings-search input {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12px;
+      outline: none;
+    }
+
+    .settings-nav-group {
+      padding: 10px 10px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.03em;
+    }
+
+    .settings-nav-group:first-child {
+      padding-top: 2px;
+    }
+
+    .settings-nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border: 0;
+      background: transparent;
+      border-radius: 4px;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .settings-nav-item:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+
+    .settings-nav-item.active {
+      background: rgba(0, 120, 212, 0.18);
+      color: #6cb8ff;
+      font-weight: 500;
+    }
+
+    .settings-nav-item .nav-dot {
+      margin-left: auto;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--warning);
+    }
+
+    .settings-content {
+      flex: 1;
+      min-width: 0;
+      padding: 22px 32px 32px;
+      overflow-y: auto;
+    }
+
+    .settings-column {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .settings-section + .settings-section {
+      margin-top: 26px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .settings-section h2 {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0 0 4px 0;
+      color: var(--text-active);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .settings-section-sub {
+      margin: 0 0 14px 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .settings-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .settings-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 11px 14px;
+      border-radius: 6px;
+    }
+
+    .settings-row:hover {
+      background: var(--bg-hover);
+    }
+
+    .settings-row.modified::before {
+      content: "";
+      position: absolute;
+      left: 3px;
+      top: 10px;
+      bottom: 10px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .settings-row.stack {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .settings-label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .settings-label > span:first-child {
+      font-size: 13px;
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .settings-description {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .settings-select {
+      padding: 5px 8px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      background: var(--bg-sidebar);
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 13px;
+      min-width: 170px;
+    }
+
+    .settings-select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .settings-secondary-btn {
+      padding: 5px 10px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .settings-secondary-btn:hover:not(:disabled) {
+      border-color: rgba(59, 130, 246, 0.55);
+      background: rgba(59, 130, 246, 0.14);
+      color: #fff;
+    }
+
+    .settings-secondary-btn.primary {
+      border-color: var(--accent);
+      background: rgba(0, 120, 212, 0.24);
+      color: #d8eeff;
+    }
+
+    .settings-secondary-btn.primary:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .toggle {
+      width: 34px;
+      height: 18px;
+      border-radius: 999px;
+      background: #4b4b4d;
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .toggle.checked {
+      background: var(--accent);
+    }
+
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 120ms;
+    }
+
+    .toggle.checked::after {
+      transform: translateX(16px);
+    }
+
+    /* ====== 下载位置核心三选一卡片区 ====== */
+    .dl-mode-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .dl-mode-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 12px 13px;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      background: #232325;
+      cursor: pointer;
+      text-align: left;
+      color: inherit;
+      font: inherit;
+      transition: border-color 120ms, background 120ms;
+    }
+
+    .dl-mode-card:hover {
+      background: #2a2b2e;
+      border-color: #525257;
+    }
+
+    .dl-mode-card.selected {
+      border-color: var(--accent);
+      background: rgba(0, 120, 212, 0.13);
+      box-shadow: inset 0 0 0 1px rgba(0, 120, 212, 0.28);
+    }
+
+    .dl-mode-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dl-radio {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1.5px solid #767676;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dl-mode-card.selected .dl-radio {
+      border-color: #5bb2ff;
+    }
+
+    .dl-mode-card.selected .dl-radio::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #5bb2ff;
+    }
+
+    .dl-mode-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-active);
+    }
+
+    .dl-mode-tag {
+      margin-left: auto;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-secondary);
+    }
+
+    .dl-mode-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    /* 路径详情卡 */
+    .dl-path-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      background: var(--bg-sidebar);
+    }
+
+    .dl-path-panel.status-warning {
+      border-color: var(--warning-border);
+      background: linear-gradient(180deg, rgba(204, 167, 0, 0.11), rgba(37, 37, 38, 0.95));
+    }
+
+    .dl-path-panel.status-error {
+      border-color: var(--error-border);
+      background: linear-gradient(180deg, rgba(220, 38, 38, 0.12), rgba(37, 37, 38, 0.95));
+    }
+
+    .dl-path-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .dl-path-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .dl-path-label-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .dl-path-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #e4e4e7;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 7px;
+      border-radius: 4px;
+      word-break: break-all;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+
+    .status-chip.ready {
+      background: var(--success-bg);
+      color: var(--success);
+      border: 1px solid var(--success-border);
+    }
+
+    .status-chip.warning {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border: 1px solid var(--warning-border);
+    }
+
+    .status-chip.error {
+      background: var(--error-bg);
+      color: var(--error);
+      border: 1px solid var(--error-border);
+    }
+
+    .status-chip.info {
+      background: rgba(0, 120, 212, 0.16);
+      color: #7cc0ff;
+      border: 1px solid rgba(0, 120, 212, 0.4);
+    }
+
+    .dl-path-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .dl-alert-box {
+      padding: 9px 11px;
+      border-radius: 5px;
+      font-size: 12px;
+      line-height: 1.5;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .dl-alert-box.warning {
+      background: rgba(204, 167, 0, 0.1);
+      border: 1px solid rgba(229, 185, 76, 0.35);
+      color: #f4d685;
+    }
+
+    .dl-alert-box.error {
+      background: rgba(220, 38, 38, 0.11);
+      border: 1px solid rgba(244, 113, 116, 0.38);
+      color: #ffb4b6;
+    }
+
+    .dl-alert-box small {
+      color: var(--text-secondary);
+      font-size: 11.5px;
+    }
+
+    .dl-scope-note {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      padding: 9px 12px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .dl-scope-note span strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    /* 紧凑说明卡片（仅演示用） */
+    .highlight-pulse {
+      animation: pulse-ring 1.1s ease-out;
+    }
+
+    @keyframes pulse-ring {
+      0% { box-shadow: 0 0 0 0 rgba(0, 120, 212, 0.7); }
+      100% { box-shadow: 0 0 0 10px rgba(0, 120, 212, 0); }
+    }
+
+    /* ====== 联动工作台视图（场景 5） ====== */
+    .workbench-demo {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      overflow: hidden;
+    }
+
+    .wb-browser-pane {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border-color);
+      min-width: 0;
+    }
+
+    .wb-toolbar {
+      height: 38px;
+      background: var(--bg-toolbar);
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+    }
+
+    .wb-url {
+      flex: 1;
+      background: var(--bg-input);
+      border-radius: 4px;
+      padding: 4px 10px;
+      font-size: 12px;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wb-dl-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 4px;
+      border: 1px solid var(--accent);
+      background: rgba(0, 120, 212, 0.2);
+      color: #fff;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .wb-browser-body {
+      position: relative;
+      flex: 1;
+      background: #171718;
+      padding: 18px;
+      overflow: auto;
+    }
+
+    .downloads-popover {
+      width: 390px;
+      margin-left: auto;
+      background: #252526;
+      border: 1px solid #454549;
+      border-radius: 8px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+    }
+
+    .downloads-popover-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-color);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .popover-link-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #6cb8ff;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 400;
+      cursor: pointer;
+    }
+
+    .popover-link-btn:hover {
+      background: rgba(0, 120, 212, 0.16);
+      border-color: rgba(0, 120, 212, 0.35);
+    }
+
+    .dl-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .dl-item:last-child { border-bottom: 0; }
+
+    .dl-item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .dl-item-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-active);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dl-item-meta {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .dl-item-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .mini-btn {
+      padding: 2px 7px;
+      border: 1px solid var(--border-color);
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-primary);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .mini-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .wb-agent-pane {
+      background: var(--bg-sidebar);
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 12px;
+      overflow-y: auto;
+    }
+
+    .wb-agent-head {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .msg-card {
+      background: #1f1f21;
+      border: 1px solid var(--border-color);
+      border-radius: 7px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .msg-card-top {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .msg-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 5px;
+      background: linear-gradient(135deg, #27374d, #1b263b);
+      border: 1px solid #3c4d63;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .msg-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .msg-info strong {
+      font-size: 12.5px;
+      color: var(--text-active);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .msg-path {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      word-break: break-all;
+    }
+
+    /* ====== 真实底部状态栏 & 嵌入 Toast ====== */
+    .status-bar {
+      position: relative;
+      min-height: 24px;
+      background: var(--bg-statusbar);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      font-size: 11.5px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .status-bar-left,
+    .status-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      opacity: 0.92;
+      white-space: nowrap;
+    }
+
+    .status-bar-center {
+      position: relative;
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-width: 0;
+      padding: 0 8px;
+    }
+
+    .status-bar-clock {
+      font-variant-numeric: tabular-nums;
+      opacity: 0.92;
+    }
+
+    /* 复刻 main.css .toast */
+    .toast {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      max-width: min(740px, 100%);
+      min-height: 24px;
+      padding: 2px 10px;
+      color: #ffffff;
+      font-size: 12px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+
+    .toast-success { background: #16a34a; }
+    .toast-info    { background: #2563eb; }
+    .toast-warning { background: #b45309; }
+    .toast-error   { background: #dc2626; }
+
+    .toast-message {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .toast-error .toast-message {
+      white-space: normal;
+    }
+
+    .toast-action {
+      flex-shrink: 0;
+      padding: 0 9px;
+      height: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 16px;
+      cursor: pointer;
+    }
+
+    .toast-action:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+
+    .toast-dismiss {
+      flex-shrink: 0;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.82);
+      font-size: 11px;
+      cursor: pointer;
+      padding: 0 2px;
+    }
+
+    /* ====== 模拟原生 macOS 目录选择 / 另存为 Sheet ====== */
+    .modal-backdrop {
+      position: absolute;
+      inset: 36px 0 24px 0;
+      background: rgba(0, 0, 0, 0.52);
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 28px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .mac-sheet {
+      width: 540px;
+      max-width: calc(100% - 32px);
+      background: #2b2b2e;
+      border: 1px solid #4d4d52;
+      border-radius: 10px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+      animation: sheet-in 150ms ease-out;
+    }
+
+    @keyframes sheet-in {
+      from { opacity: 0; transform: translateY(-10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .mac-sheet-head {
+      padding: 12px 16px;
+      background: #333337;
+      border-bottom: 1px solid #44444a;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .mac-sheet-head strong {
+      font-size: 13px;
+      color: #f4f4f5;
+    }
+
+    .mac-sheet-head span {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .mac-sheet-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .picker-option {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border: 1px solid #404046;
+      border-radius: 6px;
+      background: #232326;
+      color: var(--text-primary);
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .picker-option:hover {
+      background: #2e2f34;
+      border-color: #5b5d66;
+    }
+
+    .picker-option.chosen {
+      border-color: var(--accent);
+      background: rgba(0, 120, 212, 0.18);
+    }
+
+    .picker-option-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .picker-option-left code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .mac-field {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mac-field label {
+      width: 68px;
+      text-align: right;
+      font-size: 12px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .mac-field input,
+    .mac-field select {
+      flex: 1;
+      padding: 6px 9px;
+      border: 1px solid #4c4c52;
+      border-radius: 5px;
+      background: #1f1f22;
+      color: #fff;
+      font: inherit;
+      font-size: 12.5px;
+    }
+
+    .mac-sheet-foot {
+      padding: 11px 16px;
+      background: #242427;
+      border-top: 1px solid #3c3c42;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    /* ====== 底部静态 Toast 对比图鉴（方便一次截屏评审全部通知态） ====== */
+    .toast-gallery {
+      background: #1a1b1d;
+      border: 1px solid #2b2d30;
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .toast-gallery-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .toast-gallery-head strong {
+      color: var(--text-primary);
+    }
+
+    .toast-gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .toast-sample {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 8px 10px;
+      background: #222326;
+      border: 1px solid #303237;
+      border-radius: 6px;
+    }
+
+    .toast-sample-title {
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .toast-sample .toast {
+      width: 100%;
+      max-width: 100%;
+      border-radius: 3px;
+    }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 960px) {
+      .dl-mode-grid { grid-template-columns: 1fr; }
+      .toast-gallery-grid { grid-template-columns: 1fr; }
+      .workbench-demo { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <!-- 顶部设计评审控制台 -->
+    <div class="review-bar">
+      <div class="review-title">
+        <span class="review-badge">交互效果图</span>
+        <strong>设置里选择默认下载保存目录</strong>
+        <span>贴合 CCLink Studio 现有深色设置页 &amp; 22px 状态栏 Toast</span>
+      </div>
+      <div class="preset-tabs" role="tablist" aria-label="评审场景切换">
+        <button type="button" class="preset-btn active" data-preset="default">① 系统默认</button>
+        <button type="button" class="preset-btn" data-preset="custom-ok">② 自定义已选</button>
+        <button type="button" class="preset-btn" data-preset="custom-missing">③ 自定义失效警告</button>
+        <button type="button" class="preset-btn" data-preset="custom-tcc">③b macOS 权限失败</button>
+        <button type="button" class="preset-btn" data-preset="ask">④ 每次询问</button>
+        <button type="button" class="preset-btn" data-preset="workbench">⑤ 工作台下载气泡联动</button>
+      </div>
+    </div>
+
+    <!-- 实时触发下载体验条 -->
+    <div class="sim-strip">
+      <div class="sim-group">
+        <span class="sim-label">按当前设置模拟触发：</span>
+        <button type="button" class="sim-btn primary" id="sim-save-image">保存图片（右键 / 卡片）</button>
+        <button type="button" class="sim-btn" id="sim-browser-download">网页普通下载（PDF）</button>
+        <button type="button" class="sim-btn" id="sim-save-as">图片另存为…</button>
+        <button type="button" class="sim-btn" id="sim-agent-download">Agent 浏览器下载（隔离验证）</button>
+      </div>
+      <div class="sim-group">
+        <span class="sim-label">快捷模拟故障：</span>
+        <button type="button" class="sim-btn warn" id="sim-unplug">模拟外接盘拔出</button>
+        <button type="button" class="sim-btn danger" id="sim-tcc-deny">模拟 TCC 拒绝</button>
+      </div>
+    </div>
+
+    <!-- CCLink Studio 主窗口 -->
+    <div class="studio-window" id="studio-window">
+      <!-- macOS 窗口标题栏 -->
+      <div class="window-titlebar">
+        <div class="traffic-lights" aria-hidden="true">
+          <span class="tl red"></span>
+          <span class="tl yellow"></span>
+          <span class="tl green"></span>
+        </div>
+        <div class="titlebar-center">
+          <span>CCLink Studio</span>
+          <span>·</span>
+          <span id="titlebar-context">Studio 设置 — 浏览器</span>
+        </div>
+        <div class="titlebar-right">
+          <span>下载策略：</span>
+          <span class="mode-pill" id="titlebar-mode-pill">系统默认 · ~/Downloads</span>
+        </div>
+      </div>
+
+      <!-- 视图 A：Studio 设置页 -->
+      <section class="studio-settings-panel" id="view-settings" aria-label="Studio 设置">
+        <header>
+          <b>⚙　Studio 设置</b>
+          <span>全局设置，对所有项目生效</span>
+          <button type="button" id="btn-to-workbench">返回工作台</button>
+        </header>
+
+        <div class="settings-page">
+          <!-- 左侧真实分组导航 -->
+          <aside class="settings-sidebar">
+            <div class="settings-search">
+              <span aria-hidden="true">🔍</span>
+              <input type="text" id="settings-search-input" placeholder="搜索设置（如：下载、目录、图片）" />
+            </div>
+            <nav>
+              <div class="settings-nav-group">资源管理</div>
+              <button type="button" class="settings-nav-item">网站与账号</button>
+              <button type="button" class="settings-nav-item">角色</button>
+              <button type="button" class="settings-nav-item">数据源连接</button>
+              <button type="button" class="settings-nav-item">远程设备</button>
+
+              <div class="settings-nav-group">通用</div>
+              <button type="button" class="settings-nav-item">外观</button>
+              <button type="button" class="settings-nav-item">编辑器</button>
+              <button type="button" class="settings-nav-item">快捷键</button>
+
+              <div class="settings-nav-group">AI 与服务</div>
+              <button type="button" class="settings-nav-item">API Key 与连接</button>
+              <button type="button" class="settings-nav-item">Agent 行为与工具</button>
+              <button type="button" class="settings-nav-item">运行时额度</button>
+              <button type="button" class="settings-nav-item">模型用量</button>
+              <button type="button" class="settings-nav-item">组件管理</button>
+
+              <div class="settings-nav-group">工作台</div>
+              <button type="button" class="settings-nav-item active" id="nav-browser">
+                <span>浏览器</span>
+                <span class="nav-dot hidden" id="nav-browser-warn-dot" title="自定义下载目录当前不可用"></span>
+              </button>
+              <button type="button" class="settings-nav-item">网络与代理</button>
+              <button type="button" class="settings-nav-item">Git 备份</button>
+              <button type="button" class="settings-nav-item">硬件与 CAD</button>
+
+              <div class="settings-nav-group">应用</div>
+              <button type="button" class="settings-nav-item">运行状态与诊断</button>
+              <button type="button" class="settings-nav-item">更新</button>
+              <button type="button" class="settings-nav-item">关于</button>
+            </nav>
+          </aside>
+
+          <!-- 右侧内容列（与真实 SettingsPage.tsx 浏览器分区对齐） -->
+          <main class="settings-content">
+            <div class="settings-column">
+              <!-- 新增核心区块：下载 -->
+              <section class="settings-section" id="download-settings-section">
+                <h2>
+                  <span>下载</span>
+                  <span class="status-chip ready" id="section-health-chip">已就绪</span>
+                </h2>
+                <p class="settings-section-sub">
+                  控制浏览器手动下载、网页右键保存图片与 Agent 消息卡片「保存图片」的默认落盘位置。
+                </p>
+
+                <div class="settings-group">
+                  <div class="settings-row stack" id="download-location-row">
+                    <div class="settings-label">
+                      <span>下载保存位置</span>
+                      <span class="settings-description">
+                        全局生效，不会修改已有下载记录或把文件自动写入当前代码工作空间。
+                      </span>
+                    </div>
+
+                    <!-- 三选一模式卡片 -->
+                    <div class="dl-mode-grid" role="radiogroup" aria-label="下载保存位置模式">
+                      <button type="button" class="dl-mode-card selected" data-mode="system" role="radio" aria-checked="true">
+                        <div class="dl-mode-head">
+                          <span class="dl-radio"></span>
+                          <span class="dl-mode-title">系统下载文件夹</span>
+                          <span class="dl-mode-tag">默认</span>
+                        </div>
+                        <div class="dl-mode-desc">自动保存到系统默认下载目录（~/Downloads），重名自动递增编号。</div>
+                      </button>
+
+                      <button type="button" class="dl-mode-card" data-mode="custom" role="radio" aria-checked="false">
+                        <div class="dl-mode-head">
+                          <span class="dl-radio"></span>
+                          <span class="dl-mode-title">自定义文件夹</span>
+                        </div>
+                        <div class="dl-mode-desc">固定保存到你通过系统选择器指定的本机或外接盘目录。</div>
+                      </button>
+
+                      <button type="button" class="dl-mode-card" data-mode="ask" role="radio" aria-checked="false">
+                        <div class="dl-mode-head">
+                          <span class="dl-radio"></span>
+                          <span class="dl-mode-title">每次下载前询问</span>
+                        </div>
+                        <div class="dl-mode-desc">每次下载文件或保存图片前都弹出系统保存对话框（等同另存为）。</div>
+                      </button>
+                    </div>
+
+                    <!-- 动态路径与状态详情卡片 -->
+                    <div class="dl-path-panel" id="dl-path-panel">
+                      <!-- JS 动态渲染 -->
+                    </div>
+
+                    <!-- 作用域与隔离提示 -->
+                    <div class="dl-scope-note">
+                      <span><strong>生效范围：</strong>浏览器手动下载 · 右键保存图片 · 消息图片卡片保存</span>
+                      <span><strong>不受影响：</strong>Agent 任务下载仍保存至临时区（7 天自动清理），且不弹保存框</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 现有浏览器基础设置（保持真实上下文） -->
+              <section class="settings-section">
+                <h2>浏览器</h2>
+                <div class="settings-group">
+                  <div class="settings-row">
+                    <div class="settings-label">
+                      <span>默认缩放</span>
+                      <span class="settings-description">新浏览器 Tab 的默认缩放模式。</span>
+                    </div>
+                    <select class="settings-select" aria-label="默认缩放">
+                      <option selected>适应宽度</option>
+                      <option>手动缩放</option>
+                    </select>
+                  </div>
+
+                  <div class="settings-row">
+                    <div class="settings-label">
+                      <span>紧凑浏览器工具栏</span>
+                      <span class="settings-description">单屏时将网页导航和网站名并入标签行。点网站名或按 ⌘L 编辑网址。</span>
+                    </div>
+                    <div class="toggle checked" role="switch" aria-checked="true"></div>
+                  </div>
+
+                  <div class="settings-row">
+                    <div class="settings-label">
+                      <span>地址栏搜索引擎</span>
+                      <span class="settings-description">地址栏输入的不是网址时，用它搜索；开头加 ? 可强制搜索。</span>
+                    </div>
+                    <select class="settings-select" aria-label="地址栏搜索引擎">
+                      <option selected>必应 (Bing)</option>
+                      <option>Google</option>
+                      <option>百度</option>
+                      <option>DuckDuckGo</option>
+                    </select>
+                  </div>
+
+                  <div class="settings-row">
+                    <div class="settings-label">
+                      <span>默认设备模式</span>
+                      <span class="settings-description">桌面或移动视口。</span>
+                    </div>
+                    <select class="settings-select" aria-label="默认设备模式">
+                      <option selected>桌面</option>
+                      <option>移动</option>
+                    </select>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </main>
+        </div>
+      </section>
+
+      <!-- 视图 B：工作台联动视图（下载气泡 + 消息卡片） -->
+      <section class="workbench-demo hidden" id="view-workbench" aria-label="工作台联动视图">
+        <div class="wb-browser-pane">
+          <div class="wb-toolbar">
+            <span style="color:var(--text-secondary)">← → ↻</span>
+            <div class="wb-url">https://img1.baidu.com/it/u=3404750680,3323511159&amp;fm=253&amp;fmt=auto&amp;f=JPEG</div>
+            <button type="button" class="wb-dl-btn" id="btn-wb-settings" title="查看/修改默认下载保存位置">
+              <span>⬇ 下载 (4)</span>
+            </button>
+          </div>
+          <div class="wb-browser-body">
+            <!-- 展开中的 BrowserDownloadsMenu -->
+            <div class="downloads-popover">
+              <div class="downloads-popover-head">
+                <span>下载</span>
+                <button type="button" class="popover-link-btn" id="popover-open-settings">
+                  ⚙ 保存位置：<span id="popover-dir-label">~/Desktop/素材收集</span>
+                </button>
+              </div>
+
+              <div class="dl-item">
+                <div class="dl-item-row">
+                  <span class="dl-item-name">银翼杀手-罗伊临终独白.jpg</span>
+                  <span class="status-chip ready">自定义目录</span>
+                </div>
+                <div class="dl-item-meta">
+                  <span>已完成 · ~/Desktop/素材收集 · 184 KB</span>
+                </div>
+                <div class="dl-item-actions">
+                  <button type="button" class="mini-btn" onclick="showNamedToast('success', '已在 Finder 中高亮：银翼杀手-罗伊临终独白.jpg')">在访达中显示</button>
+                  <button type="button" class="mini-btn">打开</button>
+                </div>
+              </div>
+
+              <div class="dl-item">
+                <div class="dl-item-row">
+                  <span class="dl-item-name">Q4-财报摘要.pdf</span>
+                  <span class="status-chip warning">已回落</span>
+                </div>
+                <div class="dl-item-meta">
+                  <span>自定义盘未挂载，已存至 ~/Downloads · 2.4 MB</span>
+                </div>
+                <div class="dl-item-actions">
+                  <button type="button" class="mini-btn">在访达中显示</button>
+                  <button type="button" class="mini-btn" id="dl-item-fix-dir">修改目录</button>
+                </div>
+              </div>
+
+              <div class="dl-item">
+                <div class="dl-item-row">
+                  <span class="dl-item-name">competitor-pricing.csv</span>
+                  <span class="status-chip info">Agent 临时</span>
+                </div>
+                <div class="dl-item-meta">
+                  <span>Agent 临时文件 · 7 天后自动清理（不受默认目录设置影响）</span>
+                </div>
+                <div class="dl-item-actions">
+                  <button type="button" class="mini-btn">保留到工作空间</button>
+                  <button type="button" class="mini-btn">另存为</button>
+                  <button type="button" class="mini-btn">丢弃</button>
+                </div>
+              </div>
+
+              <div class="dl-item">
+                <div class="dl-item-row">
+                  <span class="dl-item-name">历史架构图-20261201.png</span>
+                  <span class="status-chip ready" style="opacity:0.75">历史记录兼容</span>
+                </div>
+                <div class="dl-item-meta">
+                  <span>原保存路径保持不变：~/Downloads/历史架构图-20261201.png</span>
+                </div>
+                <div class="dl-item-actions">
+                  <button type="button" class="mini-btn">在访达中显示</button>
+                  <button type="button" class="mini-btn">打开</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧 Agent 消息卡片联动 -->
+        <aside class="wb-agent-pane">
+          <div class="wb-agent-head">
+            <span>Agent 会话 · 图片卡片同步</span>
+            <button type="button" class="mini-btn" id="btn-back-settings">回到设置页</button>
+          </div>
+
+          <div class="msg-card">
+            <div class="msg-card-top">
+              <div class="msg-thumb">🖼</div>
+              <div class="msg-info">
+                <strong>《银翼杀手》罗伊临终独白</strong>
+                <div><span class="status-chip ready">已保存</span></div>
+                <span class="msg-path" id="wb-card-path">~/Desktop/素材收集/银翼杀手-罗伊临终独白.jpg · 184 KB</span>
+              </div>
+            </div>
+            <div class="dl-item-actions">
+              <button type="button" class="mini-btn">复制图片</button>
+              <button type="button" class="mini-btn">复制路径</button>
+              <button type="button" class="mini-btn">在 Finder 中显示</button>
+            </div>
+          </div>
+
+          <div class="msg-card">
+            <div class="msg-card-top">
+              <div class="msg-thumb">⚠</div>
+              <div class="msg-info">
+                <strong>外接盘旧素材.webp</strong>
+                <div><span class="status-chip warning">文件已移动或删除（外接盘未挂载）</span></div>
+                <span class="msg-path">/Volumes/MySSD/设计下载/外接盘旧素材.webp</span>
+              </div>
+            </div>
+            <div class="dl-item-actions">
+              <button type="button" class="mini-btn" id="wb-resave-btn">重新保存（按当前设置）</button>
+              <button type="button" class="mini-btn">在浏览器打开</button>
+            </div>
+          </div>
+
+          <div class="msg-card" style="opacity:0.85">
+            <div class="msg-card-top">
+              <div class="msg-thumb">📜</div>
+              <div class="msg-info">
+                <strong>历史已保存配图（切目录前保存）</strong>
+                <div><span class="status-chip ready">已保存 · 原路径不受影响</span></div>
+                <span class="msg-path">~/Downloads/历史架构图-20261201.png · 92 KB</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- 真实底部状态栏（Toast 嵌于中央，不遮挡原生 WebContentsView） -->
+      <footer class="status-bar" id="status-bar">
+        <div class="status-bar-left">
+          <span>📁 cclink-studio</span>
+          <span>⎇ main</span>
+        </div>
+        <div class="status-bar-center" id="status-bar-center">
+          <span class="status-bar-clock" id="status-bar-clock">2026-12-08 22:08</span>
+          <div class="toast hidden" id="live-toast" role="status">
+            <span class="toast-message" id="live-toast-msg"></span>
+            <span id="live-toast-actions" style="display:inline-flex;gap:6px;align-items:center"></span>
+            <button type="button" class="toast-dismiss" id="live-toast-dismiss" aria-label="关闭提示">✕</button>
+          </div>
+        </div>
+        <div class="status-bar-right">
+          <span>下载：<span id="statusbar-dl-health">正常</span></span>
+          <span>OSS 本地工作台</span>
+        </div>
+      </footer>
+
+      <!-- 模拟 1：主进程系统目录选择器 (dialog.showOpenDialog) -->
+      <div class="modal-backdrop" id="folder-picker-modal" aria-modal="true" role="dialog">
+        <div class="mac-sheet">
+          <div class="mac-sheet-head">
+            <strong>选择默认下载文件夹</strong>
+            <span>主进程 dialog.showOpenDialog · 选定后即时写探测</span>
+          </div>
+          <div class="mac-sheet-body" id="folder-picker-list">
+            <button type="button" class="picker-option chosen" data-path="/Users/apple/Desktop/素材收集" data-label="~/Desktop/素材收集" data-short="素材收集" data-probe="ok">
+              <div class="picker-option-left">
+                <strong>📁 素材收集（桌面子目录）</strong>
+                <code>/Users/apple/Desktop/素材收集</code>
+              </div>
+              <span class="status-chip ready">探测可写</span>
+            </button>
+            <button type="button" class="picker-option" data-path="/Volumes/MySSD/设计下载" data-label="/Volumes/MySSD/设计下载" data-short="设计下载" data-probe="ok">
+              <div class="picker-option-left">
+                <strong>💾 设计下载（外接固态硬盘）</strong>
+                <code>/Volumes/MySSD/设计下载</code>
+              </div>
+              <span class="status-chip ready">外接卷可写</span>
+            </button>
+            <button type="button" class="picker-option" data-path="/Users/apple/Documents/受保护文稿" data-label="~/Documents/受保护文稿" data-short="受保护文稿" data-probe="tcc">
+              <div class="picker-option-left">
+                <strong>🔒 受保护文稿（模拟 macOS TCC 权限被拒）</strong>
+                <code>/Users/apple/Documents/受保护文稿</code>
+              </div>
+              <span class="status-chip error">触发 EPERM</span>
+            </button>
+            <button type="button" class="picker-option" data-path="/Volumes/ReadOnlyDMG/Exports" data-label="/Volumes/ReadOnlyDMG/Exports" data-short="Exports" data-probe="rofs">
+              <div class="picker-option-left">
+                <strong>💿 ReadOnlyDMG（模拟只读卷）</strong>
+                <code>/Volumes/ReadOnlyDMG/Exports</code>
+              </div>
+              <span class="status-chip error">触发 EROFS</span>
+            </button>
+            <button type="button" class="picker-option" data-path="/Users/apple/Library/Application Support/cclink-studio" data-label="userData" data-short="cclink-studio" data-probe="forbidden">
+              <div class="picker-option-left">
+                <strong>⛔ Studio 内部数据目录（安全黑名单）</strong>
+                <code>~/Library/Application Support/cclink-studio</code>
+              </div>
+              <span class="status-chip error">主进程拦截</span>
+            </button>
+          </div>
+          <div class="mac-sheet-foot">
+            <button type="button" class="settings-secondary-btn" id="picker-cancel">取消</button>
+            <button type="button" class="settings-secondary-btn primary" id="picker-confirm">选择此文件夹</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模拟 2：每次询问 / 另存为原生系统保存框 -->
+      <div class="modal-backdrop" id="save-dialog-modal" aria-modal="true" role="dialog">
+        <div class="mac-sheet">
+          <div class="mac-sheet-head">
+            <strong id="save-dialog-title">存储为</strong>
+            <span id="save-dialog-subtitle">Electron will-download · setSaveDialogOptions</span>
+          </div>
+          <div class="mac-sheet-body">
+            <div class="mac-field">
+              <label for="save-dialog-name">存储为：</label>
+              <input type="text" id="save-dialog-name" value="银翼杀手-罗伊临终独白.webp" />
+            </div>
+            <div class="mac-field">
+              <label for="save-dialog-dir">位置：</label>
+              <select id="save-dialog-dir">
+                <option value="~/Desktop/素材收集|素材收集">📁 素材收集（~/Desktop/素材收集）</option>
+                <option value="~/Downloads|~/Downloads">⬇ 下载（~/Downloads）</option>
+                <option value="~/Desktop|~/Desktop">🖥 桌面（~/Desktop）</option>
+                <option value="~/Projects/docs/images|images">📂 当前工作空间 docs/images</option>
+              </select>
+            </div>
+            <div class="dl-scope-note" id="save-dialog-note">
+              <span>已通过魔数校验真实格式为 <strong>image/webp</strong>，自动补全正确扩展名，避免保存损坏文件。</span>
+            </div>
+          </div>
+          <div class="mac-sheet-foot">
+            <button type="button" class="settings-secondary-btn" id="save-dialog-cancel">取消（静默取消，不报错）</button>
+            <button type="button" class="settings-secondary-btn primary" id="save-dialog-confirm">存储</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部：全部 4 类状态栏 Toast 对比图鉴 -->
+    <section class="toast-gallery" aria-label="状态栏 Toast 变体对比">
+      <div class="toast-gallery-head">
+        <strong>底部状态栏 Toast 变体一览（最多 2 个按钮，直接显示实际目录名，绝不写死 ~/Downloads）</strong>
+        <span>点击任意卡片可在上方真实状态栏实时预览</span>
+      </div>
+      <div class="toast-gallery-grid">
+        <div class="toast-sample" data-sample="success-custom" style="cursor:pointer">
+          <div class="toast-sample-title"><span>① 自定义目录保存成功</span><span>success · 8s</span></div>
+          <div class="toast toast-success">
+            <span class="toast-message">已保存：银翼杀手-罗伊临终独白.jpg（素材收集）</span>
+            <button type="button" class="toast-action">在 Finder 中显示</button>
+            <button type="button" class="toast-action">复制路径</button>
+            <button type="button" class="toast-dismiss">✕</button>
+          </div>
+        </div>
+
+        <div class="toast-sample" data-sample="fallback-unmounted" style="cursor:pointer">
+          <div class="toast-sample-title"><span>② 自定义目录失效 → 本次回落 ~/Downloads</span><span>warning · 8s</span></div>
+          <div class="toast toast-warning">
+            <span class="toast-message">自定义目录所在磁盘未挂载，已改存至 ~/Downloads：Q4-财报.pdf</span>
+            <button type="button" class="toast-action">在 Finder 中显示</button>
+            <button type="button" class="toast-action">修改目录</button>
+            <button type="button" class="toast-dismiss">✕</button>
+          </div>
+        </div>
+
+        <div class="toast-sample" data-sample="success-ask" style="cursor:pointer">
+          <div class="toast-sample-title"><span>③ 每次询问模式用户选定保存完成</span><span>success · 8s</span></div>
+          <div class="toast toast-success">
+            <span class="toast-message">已保存：银翼杀手-罗伊临终独白.webp（images）</span>
+            <button type="button" class="toast-action">在 Finder 中显示</button>
+            <button type="button" class="toast-action">复制路径</button>
+            <button type="button" class="toast-dismiss">✕</button>
+          </div>
+        </div>
+
+        <div class="toast-sample" data-sample="error-tcc" style="cursor:pointer">
+          <div class="toast-sample-title"><span>④ macOS 受保护目录 TCC 权限失败（真实原因）</span><span>error · 8s</span></div>
+          <div class="toast toast-error">
+            <span class="toast-message">无权写入“受保护文稿”。请在 macOS 系统设置 → 隐私与安全性 → 文件与文件夹中允许 CCLink Studio 访问。</span>
+            <button type="button" class="toast-action">修改目录</button>
+            <button type="button" class="toast-dismiss">✕</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const state = {
+      view: 'settings', // 'settings' | 'workbench'
+      mode: 'system',   // 'system' | 'custom' | 'ask'
+      customDir: '',
+      customLabel: '',
+      customShort: '',
+      // 'ready' | 'missing' | 'volume_unmounted' | 'permission_denied' | 'unset'
+      customHealth: 'unset',
+      pickerError: null,
+      lastAskDir: '~/Desktop/素材收集',
+      pendingSaveKind: null,
+      toastTimer: null,
+    }
+
+    const els = {
+      viewSettings: document.getElementById('view-settings'),
+      viewWorkbench: document.getElementById('view-workbench'),
+      titlebarContext: document.getElementById('titlebar-context'),
+      titlebarPill: document.getElementById('titlebar-mode-pill'),
+      sectionChip: document.getElementById('section-health-chip'),
+      navWarnDot: document.getElementById('nav-browser-warn-dot'),
+      dlRow: document.getElementById('download-location-row'),
+      pathPanel: document.getElementById('dl-path-panel'),
+      statusbarHealth: document.getElementById('statusbar-dl-health'),
+      clock: document.getElementById('status-bar-clock'),
+      toast: document.getElementById('live-toast'),
+      toastMsg: document.getElementById('live-toast-msg'),
+      toastActions: document.getElementById('live-toast-actions'),
+      folderModal: document.getElementById('folder-picker-modal'),
+      saveModal: document.getElementById('save-dialog-modal'),
+      saveDialogTitle: document.getElementById('save-dialog-title'),
+      saveDialogSubtitle: document.getElementById('save-dialog-subtitle'),
+      saveDialogName: document.getElementById('save-dialog-name'),
+      saveDialogDir: document.getElementById('save-dialog-dir'),
+      saveDialogNote: document.getElementById('save-dialog-note'),
+      popoverDirLabel: document.getElementById('popover-dir-label'),
+      dlSection: document.getElementById('download-settings-section'),
+    }
+
+    function showToast(type, message, actions = [], durationMs = 8000) {
+      if (state.toastTimer) clearTimeout(state.toastTimer)
+      els.clock.classList.add('hidden')
+      els.toast.className = `toast toast-${type}`
+      els.toastMsg.textContent = message
+      els.toast.title = message
+      els.toastActions.innerHTML = ''
+      actions.slice(0, 2).forEach((act) => {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'toast-action'
+        btn.textContent = act.label
+        btn.onclick = () => {
+          dismissToast()
+          act.run()
+        }
+        els.toastActions.appendChild(btn)
+      })
+      state.toastTimer = setTimeout(dismissToast, durationMs)
+    }
+
+    window.showNamedToast = (type, message) => showToast(type, message, [], 4500)
+
+    function dismissToast() {
+      if (state.toastTimer) clearTimeout(state.toastTimer)
+      state.toastTimer = null
+      els.toast.classList.add('hidden')
+      els.clock.classList.remove('hidden')
+    }
+
+    document.getElementById('live-toast-dismiss').onclick = dismissToast
+
+    function openSettingsHighlight() {
+      state.view = 'settings'
+      render()
+      els.dlSection.classList.remove('highlight-pulse')
+      void els.dlSection.offsetWidth
+      els.dlSection.classList.add('highlight-pulse')
+    }
+
+    function render() {
+      // 视图切换
+      els.viewSettings.classList.toggle('hidden', state.view !== 'settings')
+      els.viewWorkbench.classList.toggle('hidden', state.view !== 'workbench')
+      els.titlebarContext.textContent =
+        state.view === 'settings' ? 'Studio 设置 — 浏览器' : '工作台 — 浏览器 & Agent 会话'
+
+      // 模式卡片选中态
+      document.querySelectorAll('.dl-mode-card').forEach((card) => {
+        const selected = card.dataset.mode === state.mode
+        card.classList.toggle('selected', selected)
+        card.setAttribute('aria-checked', String(selected))
+      })
+
+      els.dlRow.classList.toggle('modified', state.mode !== 'system')
+
+      const isCustomDegraded =
+        state.mode === 'custom' &&
+        (state.customHealth === 'missing' ||
+          state.customHealth === 'volume_unmounted' ||
+          state.customHealth === 'permission_denied')
+
+      // 顶部与状态栏指示
+      els.navWarnDot.classList.toggle('hidden', !isCustomDegraded)
+      els.titlebarPill.classList.toggle('degraded', isCustomDegraded)
+
+      if (state.mode === 'system') {
+        els.titlebarPill.textContent = '系统默认 · ~/Downloads'
+        els.sectionChip.className = 'status-chip ready'
+        els.sectionChip.textContent = '系统默认'
+        els.statusbarHealth.textContent = '~/Downloads'
+        els.popoverDirLabel.textContent = '~/Downloads'
+      } else if (state.mode === 'ask') {
+        els.titlebarPill.textContent = '每次下载前询问'
+        els.sectionChip.className = 'status-chip info'
+        els.sectionChip.textContent = '每次询问'
+        els.statusbarHealth.textContent = '每次询问'
+        els.popoverDirLabel.textContent = '每次询问'
+      } else if (isCustomDegraded) {
+        els.titlebarPill.textContent = '自定义目录不可用（临时回落）'
+        els.sectionChip.className =
+          state.customHealth === 'permission_denied' ? 'status-chip error' : 'status-chip warning'
+        els.sectionChip.textContent =
+          state.customHealth === 'permission_denied' ? '无写入权限' : '已临时回落'
+        els.statusbarHealth.textContent = '⚠ 临时回落 ~/Downloads'
+        els.popoverDirLabel.textContent = '⚠ 临时回落 ~/Downloads'
+      } else {
+        els.titlebarPill.textContent = `自定义 · ${state.customShort}`
+        els.sectionChip.className = 'status-chip ready'
+        els.sectionChip.textContent = '目录可写'
+        els.statusbarHealth.textContent = state.customShort
+        els.popoverDirLabel.textContent = state.customLabel
+      }
+
+      // 渲染路径详情卡
+      els.pathPanel.className = 'dl-path-panel'
+      if (state.mode === 'system') {
+        els.pathPanel.innerHTML = `
+          <div class="dl-path-top">
+            <div class="dl-path-info">
+              <div class="dl-path-label-row">
+                <span style="font-size:12px;color:var(--text-secondary)">当前保存路径</span>
+                <span class="dl-path-code">~/Downloads</span>
+                <span class="status-chip ready">✓ 可写</span>
+              </div>
+              <span class="settings-description">实际路径：/Users/apple/Downloads · 与系统浏览器保持一致，不污染 Git 仓库。</span>
+            </div>
+            <div class="dl-path-actions">
+              <button type="button" class="settings-secondary-btn" id="btn-reveal-dir">在 Finder 中打开</button>
+              <button type="button" class="settings-secondary-btn primary" id="btn-choose-dir">选择自定义文件夹…</button>
+            </div>
+          </div>
+          ${renderPickerError()}
+        `
+      } else if (state.mode === 'ask') {
+        els.pathPanel.innerHTML = `
+          <div class="dl-path-top">
+            <div class="dl-path-info">
+              <div class="dl-path-label-row">
+                <span style="font-size:12px;color:var(--text-secondary)">对话框初始位置</span>
+                <span class="dl-path-code">${state.lastAskDir}</span>
+                <span class="status-chip info">每次确认</span>
+              </div>
+              <span class="settings-description">普通浏览器下载与保存图片均会弹出系统保存对话框；点取消时静默取消，不报错误。</span>
+            </div>
+            <div class="dl-path-actions">
+              <button type="button" class="settings-secondary-btn" id="btn-reset-default">恢复系统默认</button>
+            </div>
+          </div>
+          ${renderPickerError()}
+        `
+      } else {
+        let chipHtml = '<span class="status-chip ready">✓ 已验证可写</span>'
+        let alertHtml = ''
+        if (state.customHealth === 'volume_unmounted') {
+          els.pathPanel.classList.add('status-warning')
+          chipHtml = '<span class="status-chip warning">⚠ 磁盘未挂载</span>'
+          alertHtml = `
+            <div class="dl-alert-box warning">
+              <strong>自定义保存目录所在磁盘当前未挂载，下载将临时改存到系统下载文件夹（~/Downloads）。</strong>
+              <small>原配置路径已保留，不会自动新建假目录或覆盖你的设置；重新挂载外接磁盘后自动恢复。</small>
+            </div>`
+        } else if (state.customHealth === 'missing') {
+          els.pathPanel.classList.add('status-warning')
+          chipHtml = '<span class="status-chip warning">⚠ 文件夹不存在</span>'
+          alertHtml = `
+            <div class="dl-alert-box warning">
+              <strong>自定义保存目录已被删除或移动，下载将临时改存到系统下载文件夹（~/Downloads）。</strong>
+              <small>为避免意外重建已删目录，Studio 不会自动重新创建它。请重新选择文件夹或恢复系统默认。</small>
+            </div>`
+        } else if (state.customHealth === 'permission_denied') {
+          els.pathPanel.classList.add('status-error')
+          chipHtml = '<span class="status-chip error">✕ 无写入权限 (EPERM)</span>'
+          alertHtml = `
+            <div class="dl-alert-box error">
+              <strong>无权写入「${state.customLabel}」，下载将临时改存到系统下载文件夹（~/Downloads）。</strong>
+              <small>macOS 权限提示：请打开「系统设置 → 隐私与安全性 → 文件与文件夹」，允许 CCLink Studio 访问对应文件夹后重试。</small>
+            </div>`
+        }
+
+        els.pathPanel.innerHTML = `
+          <div class="dl-path-top">
+            <div class="dl-path-info">
+              <div class="dl-path-label-row">
+                <span style="font-size:12px;color:var(--text-secondary)">已选文件夹</span>
+                <span class="dl-path-code" title="${state.customDir}">${state.customLabel}</span>
+                ${chipHtml}
+              </div>
+              <span class="settings-description">完整路径：${state.customDir} · 仅通过主进程系统对话框选取。</span>
+            </div>
+            <div class="dl-path-actions">
+              <button type="button" class="settings-secondary-btn primary" id="btn-choose-dir">${isCustomDegraded ? '重新选择文件夹…' : '更改文件夹…'}</button>
+              ${!isCustomDegraded ? '<button type="button" class="settings-secondary-btn" id="btn-reveal-dir">在 Finder 中打开</button>' : ''}
+              <button type="button" class="settings-secondary-btn" id="btn-reset-default">恢复默认</button>
+            </div>
+          </div>
+          ${alertHtml}
+          ${renderPickerError()}
+        `
+      }
+
+      // 绑定动态按钮事件
+      const btnChoose = document.getElementById('btn-choose-dir')
+      if (btnChoose) btnChoose.onclick = openFolderPicker
+      const btnReveal = document.getElementById('btn-reveal-dir')
+      if (btnReveal) {
+        btnReveal.onclick = () =>
+          showToast('info', `已在 Finder 中打开：${state.mode === 'custom' ? state.customLabel : '~/Downloads'}`, [], 3500)
+      }
+      const btnReset = document.getElementById('btn-reset-default')
+      if (btnReset) {
+        btnReset.onclick = () => {
+          state.mode = 'system'
+          state.pickerError = null
+          render()
+          showToast('success', '已恢复为系统下载文件夹（~/Downloads）', [], 3500)
+        }
+      }
+    }
+
+    function renderPickerError() {
+      if (!state.pickerError) return ''
+      return `
+        <div class="dl-alert-box error">
+          <strong>${state.pickerError.title}</strong>
+          <small>${state.pickerError.detail}</small>
+        </div>`
+    }
+
+    // 模式切换点击
+    document.querySelectorAll('.dl-mode-card').forEach((card) => {
+      card.onclick = () => {
+        const next = card.dataset.mode
+        state.pickerError = null
+        if (next === 'custom' && !state.customDir) {
+          openFolderPicker()
+          return
+        }
+        state.mode = next
+        render()
+      }
+    })
+
+    // 系统文件夹选择对话框模拟
+    let selectedPickerOption = document.querySelector('.picker-option.chosen')
+    document.querySelectorAll('.picker-option').forEach((opt) => {
+      opt.onclick = () => {
+        document.querySelectorAll('.picker-option').forEach((o) => o.classList.remove('chosen'))
+        opt.classList.add('chosen')
+        selectedPickerOption = opt
+      }
+    })
+
+    function openFolderPicker() {
+      els.folderModal.classList.add('open')
+    }
+
+    document.getElementById('picker-cancel').onclick = () => {
+      els.folderModal.classList.remove('open')
+    }
+
+    document.getElementById('picker-confirm').onclick = () => {
+      els.folderModal.classList.remove('open')
+      if (!selectedPickerOption) return
+      const probe = selectedPickerOption.dataset.probe
+      const path = selectedPickerOption.dataset.path
+      const label = selectedPickerOption.dataset.label
+      const shortName = selectedPickerOption.dataset.short
+
+      if (probe === 'tcc') {
+        state.pickerError = {
+          title: `无法选择「${label}」：macOS 文件权限被拒绝（EPERM）`,
+          detail:
+            '请在 macOS「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 CCLink Studio 访问「文稿」后重试。原设置保持不变。',
+        }
+        render()
+        showToast('error', `无权写入“${shortName}”。请在系统设置 → 隐私与安全性 → 文件与文件夹中授权。`, [
+          { label: '重新选择', run: openFolderPicker },
+        ])
+        return
+      }
+      if (probe === 'rofs') {
+        state.pickerError = {
+          title: `无法选择「${label}」：该目录位于只读磁盘（EROFS）`,
+          detail: '只读镜像或只读网络共享无法保存下载文件，请选择可写入的本地或外接文件夹。原设置保持不变。',
+        }
+        render()
+        showToast('error', `无法使用“${shortName}”：目录位于只读磁盘（EROFS）`)
+        return
+      }
+      if (probe === 'forbidden') {
+        state.pickerError = {
+          title: '不能选择 Studio 内部数据目录作为下载位置',
+          detail: '为防止下载文件与配置、临时缓存和浏览器 Cookie 混淆，主进程禁止写入 userData 目录。',
+        }
+        render()
+        showToast('error', '不能选择 Studio 内部数据目录作为下载位置')
+        return
+      }
+
+      state.pickerError = null
+      state.mode = 'custom'
+      state.customDir = path
+      state.customLabel = label
+      state.customShort = shortName
+      state.customHealth = 'ready'
+      render()
+      showToast('success', `默认下载位置已更新为：${label}`, [
+        { label: '在 Finder 中打开', run: () => showToast('info', `已在 Finder 中打开：${label}`, [], 3000) },
+      ])
+    }
+
+    // 模拟保存对话框（每次询问 / 另存为）
+    function openSaveDialog(kind) {
+      state.pendingSaveKind = kind
+      if (kind === 'pdf') {
+        els.saveDialogTitle.textContent = '保存下载文件'
+        els.saveDialogSubtitle.textContent = 'Electron will-download · setSaveDialogOptions（不预设 savePath）'
+        els.saveDialogName.value = 'Q4-产品复盘报告.pdf'
+        els.saveDialogNote.innerHTML =
+          '<span>Chromium 缓冲流式响应，确认路径后直接落盘并写入 <strong>BrowserDownloadStore</strong>。</span>'
+      } else {
+        els.saveDialogTitle.textContent = kind === 'save-as' ? '图片另存为' : '保存图片（每次询问模式）'
+        els.saveDialogSubtitle.textContent = 'saveBrowserImage · 先完成 403/50MB/魔数校验再弹框'
+        els.saveDialogName.value = '银翼杀手-罗伊临终独白.webp'
+        els.saveDialogNote.innerHTML =
+          '<span>已通过魔数校验真实格式为 <strong>image/webp</strong>，自动补全扩展名；取消时清理临时文件且不弹报错。</span>'
+      }
+      els.saveModal.classList.add('open')
+    }
+
+    document.getElementById('save-dialog-cancel').onclick = () => {
+      els.saveModal.classList.remove('open')
+      showToast('info', '已取消保存（真实运行时将静默标记 cancelled，不弹红色错误）', [], 3500)
+    }
+
+    document.getElementById('save-dialog-confirm').onclick = () => {
+      els.saveModal.classList.remove('open')
+      const filename = els.saveDialogName.value.trim() || 'download'
+      const [dirFull, dirShort] = els.saveDialogDir.value.split('|')
+      state.lastAskDir = dirFull
+      render()
+      const isPdf = state.pendingSaveKind === 'pdf'
+      showToast(
+        'success',
+        `${isPdf ? '已下载' : '已保存'}：${filename}（${dirShort}）`,
+        isPdf
+          ? [
+              { label: '在 Finder 中显示', run: () => showToast('info', `已在 Finder 中定位：${dirFull}/${filename}`, [], 3000) },
+              { label: '打开', run: () => showToast('info', `正在打开：${filename}`, [], 3000) },
+            ]
+          : [
+              { label: '在 Finder 中显示', run: () => showToast('info', `已在 Finder 中定位：${dirFull}/${filename}`, [], 3000) },
+              { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 3000) },
+            ],
+      )
+    }
+
+    // 模拟各入口下载按钮
+    function simulateUserDownload(kind) {
+      const isImage = kind === 'image'
+      const filename = isImage ? '银翼杀手-罗伊临终独白.jpg' : 'Q4-财报摘要.pdf'
+      if (kind === 'save-as' || state.mode === 'ask') {
+        openSaveDialog(kind === 'pdf' ? 'pdf' : kind === 'save-as' ? 'save-as' : 'image')
+        return
+      }
+      if (state.mode === 'system') {
+        showToast(
+          'success',
+          `${isImage ? '已保存' : '已下载'}：${filename}（~/Downloads）`,
+          [
+            { label: '在 Finder 中显示', run: () => showToast('info', `已高亮 ~/Downloads/${filename}`, [], 3000) },
+            isImage
+              ? { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 3000) }
+              : { label: '打开', run: () => showToast('info', `已打开 ${filename}`, [], 3000) },
+          ],
+        )
+        return
+      }
+      // custom mode
+      if (state.customHealth === 'ready') {
+        showToast(
+          'success',
+          `${isImage ? '已保存' : '已下载'}：${filename}（${state.customShort}）`,
+          [
+            { label: '在 Finder 中显示', run: () => showToast('info', `已高亮 ${state.customLabel}/${filename}`, [], 3000) },
+            isImage
+              ? { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 3000) }
+              : { label: '打开', run: () => showToast('info', `已打开 ${filename}`, [], 3000) },
+          ],
+        )
+        return
+      }
+      const reasonMap = {
+        volume_unmounted: '自定义目录所在磁盘未挂载',
+        missing: '自定义目录不存在',
+        permission_denied: '无权写入自定义目录',
+      }
+      showToast(
+        'warning',
+        `${reasonMap[state.customHealth] || '自定义目录不可用'}，已改存至 ~/Downloads：${filename}`,
+        [
+          { label: '在 Finder 中显示', run: () => showToast('info', `已高亮 ~/Downloads/${filename}`, [], 3000) },
+          { label: '修改目录', run: openSettingsHighlight },
+        ],
+      )
+    }
+
+    document.getElementById('sim-save-image').onclick = () => simulateUserDownload('image')
+    document.getElementById('sim-browser-download').onclick = () => simulateUserDownload('pdf')
+    document.getElementById('sim-save-as').onclick = () => simulateUserDownload('save-as')
+    document.getElementById('sim-agent-download').onclick = () =>
+      showToast(
+        'info',
+        'Agent 下载已存入任务临时区（不受默认目录/每次询问设置影响，未弹保存框）',
+        [{ label: '查看下载气泡', run: () => applyPreset('workbench') }],
+        6000,
+      )
+
+    document.getElementById('sim-unplug').onclick = () => applyPreset('custom-missing')
+    document.getElementById('sim-tcc-deny').onclick = () => applyPreset('custom-tcc')
+
+    // 预设场景切换
+    function applyPreset(name) {
+      document.querySelectorAll('.preset-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.preset === name)
+      })
+      state.pickerError = null
+      els.folderModal.classList.remove('open')
+      els.saveModal.classList.remove('open')
+
+      if (name === 'default') {
+        state.view = 'settings'
+        state.mode = 'system'
+        render()
+        showToast('success', '已保存：银翼杀手-罗伊临终独白.jpg（~/Downloads）', [
+          { label: '在 Finder 中显示', run: () => {} },
+          { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 2500) },
+        ])
+      } else if (name === 'custom-ok') {
+        state.view = 'settings'
+        state.mode = 'custom'
+        state.customDir = '/Users/apple/Desktop/素材收集'
+        state.customLabel = '~/Desktop/素材收集'
+        state.customShort = '素材收集'
+        state.customHealth = 'ready'
+        render()
+        showToast('success', '已保存：银翼杀手-罗伊临终独白.jpg（素材收集）', [
+          { label: '在 Finder 中显示', run: () => {} },
+          { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 2500) },
+        ])
+      } else if (name === 'custom-missing') {
+        state.view = 'settings'
+        state.mode = 'custom'
+        state.customDir = '/Volumes/MySSD/设计下载'
+        state.customLabel = '/Volumes/MySSD/设计下载'
+        state.customShort = '设计下载'
+        state.customHealth = 'volume_unmounted'
+        render()
+        showToast('warning', '自定义目录所在磁盘未挂载，已改存至 ~/Downloads：Q4-财报摘要.pdf', [
+          { label: '在 Finder 中显示', run: () => {} },
+          { label: '修改目录', run: openSettingsHighlight },
+        ])
+      } else if (name === 'custom-tcc') {
+        state.view = 'settings'
+        state.mode = 'custom'
+        state.customDir = '/Users/apple/Documents/受保护文稿'
+        state.customLabel = '~/Documents/受保护文稿'
+        state.customShort = '受保护文稿'
+        state.customHealth = 'permission_denied'
+        render()
+        showToast(
+          'error',
+          '无权写入“受保护文稿”。请在 macOS 系统设置 → 隐私与安全性 → 文件与文件夹中允许 CCLink Studio 访问。',
+          [{ label: '修改目录', run: openSettingsHighlight }],
+        )
+      } else if (name === 'ask') {
+        state.view = 'settings'
+        state.mode = 'ask'
+        render()
+        dismissToast()
+        openSaveDialog('image')
+      } else if (name === 'workbench') {
+        state.view = 'workbench'
+        if (!state.customDir) {
+          state.mode = 'custom'
+          state.customDir = '/Users/apple/Desktop/素材收集'
+          state.customLabel = '~/Desktop/素材收集'
+          state.customShort = '素材收集'
+          state.customHealth = 'ready'
+        }
+        render()
+        showToast('success', '已保存：银翼杀手-罗伊临终独白.jpg（素材收集）', [
+          { label: '在 Finder 中显示', run: () => {} },
+          { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 2500) },
+        ])
+      }
+    }
+
+    document.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.onclick = () => applyPreset(btn.dataset.preset)
+    })
+
+    // 视图互相跳转
+    document.getElementById('btn-to-workbench').onclick = () => applyPreset('workbench')
+    document.getElementById('btn-back-settings').onclick = openSettingsHighlight
+    document.getElementById('popover-open-settings').onclick = openSettingsHighlight
+    document.getElementById('dl-item-fix-dir').onclick = () => applyPreset('custom-missing')
+    document.getElementById('wb-resave-btn').onclick = () => simulateUserDownload('image')
+
+    // 底部图鉴卡片点击预览
+    document.querySelectorAll('.toast-sample').forEach((card) => {
+      card.onclick = () => {
+        const key = card.dataset.sample
+        if (key === 'success-custom') {
+          showToast('success', '已保存：银翼杀手-罗伊临终独白.jpg（素材收集）', [
+            { label: '在 Finder 中显示', run: () => {} },
+            { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 2500) },
+          ])
+        } else if (key === 'fallback-unmounted') {
+          showToast('warning', '自定义目录所在磁盘未挂载，已改存至 ~/Downloads：Q4-财报.pdf', [
+            { label: '在 Finder 中显示', run: () => {} },
+            { label: '修改目录', run: openSettingsHighlight },
+          ])
+        } else if (key === 'success-ask') {
+          showToast('success', '已保存：银翼杀手-罗伊临终独白.webp（images）', [
+            { label: '在 Finder 中显示', run: () => {} },
+            { label: '复制路径', run: () => showToast('success', '已复制文件路径', [], 2500) },
+          ])
+        } else if (key === 'error-tcc') {
+          showToast(
+            'error',
+            '无权写入“受保护文稿”。请在 macOS 系统设置 → 隐私与安全性 → 文件与文件夹中允许 CCLink Studio 访问。',
+            [{ label: '修改目录', run: openSettingsHighlight }],
+          )
+        }
+      }
+    })
+
+    // 初始渲染
+    applyPreset('default')
+  </script>
+</body>
+</html>

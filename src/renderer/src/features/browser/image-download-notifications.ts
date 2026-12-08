@@ -1,3 +1,4 @@
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useEffect } from 'react'
 import { useBrowserDownloadStore } from '../../stores/browser-download-store'
 import { useToastStore } from '../../components/common/Toast'
@@ -23,13 +24,29 @@ export function useImageDownloadNotifications(): void {
       void store.refresh().catch(() => undefined)
     }
     const failure = (error: unknown) =>
-      show(error instanceof Error ? error.message : '图片操作失败', 'error')
+      show(error instanceof Error ? error.message : '下载文件操作失败', 'error')
+    const transfers = new Map<string, ReturnType<typeof setTimeout> | null>()
     const off = api.onDownloadChanged(({ download }) => {
       store.upsertDownload(download)
-      if (!download.imageDestination) return
+      if (download.trigger !== 'user') return
+      if (download.status === 'downloading') {
+        if (!download.imageDestination && !transfers.has(download.id)) {
+          transfers.set(
+            download.id,
+            setTimeout(() => {
+              transfers.set(download.id, null)
+              show('开始下载：' + download.suggestedFilename, 'info')
+            }, 500),
+          )
+        }
+        return
+      }
+      const timer = transfers.get(download.id)
+      if (timer) clearTimeout(timer)
+      transfers.delete(download.id)
       if (download.status === 'failed') {
         show(
-          download.errorMessage ?? '图片保存失败',
+          download.errorMessage ?? '下载失败',
           'error',
           download.imageErrorCode === 'referer_or_auth_blocked'
             ? {
@@ -48,23 +65,42 @@ export function useImageDownloadNotifications(): void {
       }
       if (download.status !== 'completed' || !download.savedPath) return
       const folder =
+        download.directoryLabel ??
         download.imageDirectoryLabel ??
         download.savedPath.slice(0, -download.suggestedFilename.length).replace(/[/\\]$/, '')
-      show('已保存：' + download.suggestedFilename + '（' + folder + '）', 'success', {
+      const fallback = download.fallbackReason
+      const message = fallback
+        ? fallback.message + '，已改存至 ' + folder + '：' + download.suggestedFilename
+        : (download.imageDestination ? '已保存：' : '已下载：') +
+          download.suggestedFilename +
+          '（' +
+          folder +
+          '）'
+      show(message, fallback ? 'warning' : 'success', {
         durationMs: 8000,
         actions: [
           {
             label: '在 Finder 中显示',
+            detail: download.savedPath,
             run: () => {
               void api.revealDownload(download.id).catch(failure)
             },
           },
-          {
-            label: '复制路径',
-            run: () => {
-              void copySavedDownloadPath(download.id).catch(failure)
-            },
-          },
+          fallback
+            ? { label: '修改目录', run: () => useAppPageStore.getState().openSettings('browser') }
+            : !download.imageDestination
+              ? {
+                  label: '打开',
+                  run: () => {
+                    void api.openDownload(download.id).catch(failure)
+                  },
+                }
+              : {
+                  label: '复制路径',
+                  run: () => {
+                    void copySavedDownloadPath(download.id).catch(failure)
+                  },
+                },
         ],
       })
     })
@@ -76,6 +112,7 @@ export function useImageDownloadNotifications(): void {
     return () => {
       off()
       offCopy()
+      for (const timer of transfers.values()) if (timer) clearTimeout(timer)
       window.removeEventListener('focus', refresh)
     }
   }, [])

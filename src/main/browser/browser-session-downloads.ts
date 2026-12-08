@@ -1,3 +1,5 @@
+import { dirname } from 'node:path'
+import { checkDownloadDirectory, directoryIssue } from './download-location'
 import { statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { DownloadItem, Session, WebContents } from 'electron'
@@ -28,7 +30,7 @@ export class BrowserSessionDownloads {
     }
     const owners = new Map([[wc, owner]])
     const handler = (
-      _event: Electron.Event,
+      event: Electron.Event,
       item: DownloadItem,
       sourceWebContents: WebContents,
     ): void => {
@@ -38,19 +40,32 @@ export class BrowserSessionDownloads {
       const filename = item.getFilename()
       const url = item.getURL()
       const downloadId = randomUUID()
-      const { targetPath } = this.store.startDownloadNow({
-        id: downloadId,
-        trigger: task ? 'agent' : 'user',
-        taskRunId: task?.id,
-        tabId: owner.tabId,
-        workspaceKey: task?.correlation?.workspaceKey ?? owner.workspaceKey,
-        sourceUrl: url,
-        suggestedFilename: filename,
-      })
+      let start: ReturnType<BrowserDownloadStore['startDownloadNow']>
+      try {
+        start = this.store.startDownloadNow({
+          id: downloadId,
+          trigger: task ? 'agent' : 'user',
+          taskRunId: task?.id,
+          tabId: owner.tabId,
+          workspaceKey: task?.correlation?.workspaceKey ?? owner.workspaceKey,
+          sourceUrl: url,
+          suggestedFilename: filename,
+        })
+      } catch {
+        event.preventDefault()
+        return
+      }
+      const { targetPath, ask } = start
       if (task) this.browserTaskRuntime.addDownload(task.id, downloadId)
-      item.setSavePath(targetPath)
+      if (ask)
+        item.setSaveDialogOptions({
+          defaultPath: targetPath,
+          properties: ['createDirectory', 'showOverwriteConfirmation'],
+        })
+      else item.setSavePath(targetPath)
       const releaseCancel = this.store.attachCancelHandle(downloadId, () => item.cancel())
       item.on('updated', () => {
+        if (ask) this.store.confirmDownloadPath(downloadId, item.getSavePath())
         this.store.updateProgress(downloadId, item.getReceivedBytes(), item.getTotalBytes())
       })
       item.once('done', (_doneEvent, state) => {
@@ -60,18 +75,34 @@ export class BrowserSessionDownloads {
           const savedPath = item.getSavePath()
           let present = false
           try {
-            present = savedPath === targetPath && statSync(savedPath).isFile()
+            present =
+              (ask ? this.store.isUserSelectedFile(savedPath) : savedPath === targetPath) &&
+              statSync(savedPath).isFile()
           } catch {
             // The file can be missing or the destination can have become inaccessible.
           }
-          if (present) this.store.completeDownload(downloadId, savedPath)
-          else {
+          if (present) {
+            this.store.completeDownload(downloadId, savedPath)
+            if (ask) void this.store.rememberDirectory(savedPath)
+          } else {
             this.store.failDownload(downloadId, new Error('下载结束，但在指定位置未找到文件'))
           }
+        } else if (ask && state === 'cancelled') {
+          this.store.dismissDownload(downloadId)
         } else {
+          let message = state === 'cancelled' ? '下载已取消' : '下载已中断'
+          const path = item.getSavePath()
+          if (state === 'interrupted' && path) {
+            const directory = dirname(path)
+            try {
+              checkDownloadDirectory(directory, false)
+            } catch (error) {
+              message = directoryIssue(error, directory).message
+            }
+          }
           this.store.failDownload(
             downloadId,
-            new Error(`Electron 下载${state === 'cancelled' ? '已取消' : '已中断'}`),
+            new Error(message),
             state === 'cancelled' ? 'cancelled' : 'failed',
           )
         }

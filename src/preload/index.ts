@@ -116,6 +116,9 @@ import {
 } from '../shared/ipc/workbench-window'
 
 const settingsApi: SettingsApiContract = {
+  chooseDownloadDirectory: () => invokeIpcContract(settingsIpc.chooseDownloadDirectory),
+  getDownloadLocationStatus: () => invokeIpcContract(settingsIpc.getDownloadLocationStatus),
+  revealDownloadDirectory: () => invokeIpcContract(settingsIpc.revealDownloadDirectory),
   getAll: () => invokeIpcContract(settingsIpc.getAll),
   getSecretStatus: () => invokeIpcContract(settingsIpc.getSecretStatus),
   set: (updates) => invokeIpcContract(settingsIpc.set, updates),

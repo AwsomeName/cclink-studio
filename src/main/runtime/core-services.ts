@@ -1147,6 +1147,7 @@ export async function bootstrapMainProcessServices(
       await runtime.updateService?.setTrack(track)
     },
     (settings) => applyNetworkRouting(settings),
+    () => runtime.browserDownloadStore,
   )
   registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')

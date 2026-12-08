@@ -1,9 +1,20 @@
 import { EventEmitter, once } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { app, shell } from 'electron'
-import { basename, dirname, join, resolve, sep } from 'node:path'
-import { homedir } from 'node:os'
-import { constants, existsSync, mkdirSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import type { SettingsService } from '../settings/settings-service'
+import { DEFAULT_SETTINGS } from '../../shared/settings-constants'
+import type { DownloadLocationStatus, DownloadDirectoryIssue } from '../../shared/ipc/settings'
+import {
+  canFallback,
+  checkDownloadDirectory,
+  directoryIssue,
+  directoryLabel,
+  DownloadDirectoryError,
+  insideDirectory,
+  systemDownloadsDirectory,
+} from './download-location'
+import { constants, existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { copyFile, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import {
   browserIpcEvents,
@@ -31,6 +42,12 @@ interface StartDownloadOptions {
   suggestedFilename: string
 }
 
+interface DownloadTarget {
+  directory: string
+  action: 'system' | 'custom' | 'ask'
+  fallbackReason?: DownloadDirectoryIssue
+}
+
 export class BrowserDownloadStore {
   private readonly filePath = join(app.getPath('userData'), 'browser-downloads.json')
   private readonly downloads = new Map<string, BrowserDownloadRecord>()
@@ -50,7 +67,113 @@ export class BrowserDownloadStore {
       workspaceKey: string | null,
     ) => string | null | undefined | Promise<string | null | undefined>,
     private readonly sendToTabOwner?: (tabId: string, channel: string, payload: unknown) => boolean,
+    private readonly settings?: Pick<SettingsService, 'getAll' | 'saveChosenDownloadDirectory'>,
   ) {}
+
+  getDownloadLocationStatus(): DownloadLocationStatus {
+    const { downloadLocationMode: mode, customDownloadDirectory: custom } =
+      this.settings?.getAll() ?? DEFAULT_SETTINGS
+    const status: DownloadLocationStatus = {
+      mode,
+      systemDownloadsLabel: directoryLabel(systemDownloadsDirectory()),
+      customDirectoryLabel: directoryLabel(custom),
+    }
+    if (mode === 'custom') {
+      try {
+        checkDownloadDirectory(custom, true)
+      } catch (error) {
+        status.issue = this.customDirectoryIssue(error, custom)
+        status.willTrySystemFallback = canFallback(status.issue)
+      }
+    }
+    if (mode === 'ask')
+      status.dialogDirectoryLabel = directoryLabel(this.resolveUserTarget().directory)
+    return status
+  }
+
+  private systemTarget(fallbackReason?: DownloadDirectoryIssue): DownloadTarget {
+    const directory = systemDownloadsDirectory()
+    try {
+      mkdirSync(directory, { recursive: true })
+      checkDownloadDirectory(directory, false)
+    } catch (error) {
+      throw new DownloadDirectoryError(directoryIssue(error, directory))
+    }
+    return { directory, action: 'system', fallbackReason }
+  }
+
+  resolveUserTarget(saveAs = false): DownloadTarget {
+    const {
+      downloadLocationMode: mode,
+      customDownloadDirectory: custom,
+      lastDownloadDirectory: last,
+    } = this.settings?.getAll() ?? DEFAULT_SETTINGS
+    if (mode === 'custom') {
+      try {
+        return {
+          directory: checkDownloadDirectory(custom, true),
+          action: saveAs ? 'ask' : 'custom',
+        }
+      } catch (error) {
+        if (!saveAs) return this.fallbackTarget(error, custom)
+      }
+    }
+    if (mode === 'ask' || saveAs) {
+      if (mode === 'ask' && last) {
+        try {
+          checkDownloadDirectory(last, false)
+          return { directory: last, action: 'ask' }
+        } catch {
+          /* The last choice is only a dialog hint. */
+        }
+      }
+      return { directory: systemDownloadsDirectory(), action: 'ask' }
+    }
+    return this.systemTarget()
+  }
+
+  private customDirectoryIssue(error: unknown, directory: string): DownloadDirectoryIssue {
+    const issue = directoryIssue(error, directory)
+    if (issue.code === 'missing' && insideDirectory(systemDownloadsDirectory(), directory))
+      return {
+        code: 'fallback_conflict',
+        message: '自定义目录缺失，恢复系统下载文件夹也会重建该目录。请选择其他保存位置。',
+      }
+    return issue
+  }
+
+  fallbackTarget(error: unknown, directory: string): DownloadTarget {
+    const issue = this.customDirectoryIssue(error, directory)
+    if (!canFallback(issue)) throw new DownloadDirectoryError(issue)
+    return this.systemTarget(issue)
+  }
+
+  setFallbackReason(id: string, reason?: DownloadDirectoryIssue): void {
+    this.requireDownload(id).fallbackReason = reason
+  }
+
+  isUserSelectedFile(path: string): boolean {
+    if (!path || !isAbsolute(path)) return false
+    const root = existsSync(this.tempRoot) ? realpathSync.native(this.tempRoot) : this.tempRoot
+    return !insideDirectory(realpathSync.native(path), root)
+  }
+
+  async rememberDirectory(path: string): Promise<void> {
+    await this.settings
+      ?.saveChosenDownloadDirectory(dirname(path), 'last')
+      .catch(() => console.warn('[BrowserDownload] 上次保存目录未能持久化'))
+  }
+
+  async revealDownloadDirectory(): Promise<void> {
+    const { downloadLocationMode, customDownloadDirectory } =
+      this.settings?.getAll() ?? DEFAULT_SETTINGS
+    const folder =
+      downloadLocationMode === 'custom'
+        ? checkDownloadDirectory(customDownloadDirectory, true)
+        : this.systemTarget().directory
+    const message = await shell.openPath(folder)
+    if (message) throw new Error(message)
+  }
 
   beginImage(id: string, request: SaveImageRequest): void {
     const record: BrowserDownloadRecord = {
@@ -157,19 +280,18 @@ export class BrowserDownloadStore {
 
   async startDownload(
     options: StartDownloadOptions,
-  ): Promise<{ record: BrowserDownloadRecord; targetPath: string }> {
+  ): Promise<{ record: BrowserDownloadRecord; targetPath: string; ask: boolean }> {
     return this.startDownloadNow(options)
   }
 
   /**
-   * Electron 的 will-download 回调要求同步设置 savePath；因此下载记录和目标路径必须在
-   * 回调返回前准备完成。目录很小且只在用户触发下载时执行，同步文件检查的边界可控。
+   * will-download 返回前必须同步给 DownloadItem 配置落盘路径或保存框初始位置。
    */
   startDownloadNow(options: StartDownloadOptions): {
     record: BrowserDownloadRecord
     targetPath: string
+    ask: boolean
   } {
-    const targetPath = this.resolveInitialPathNow(options)
     const record: BrowserDownloadRecord = {
       id: options.id,
       trigger: options.trigger,
@@ -179,16 +301,47 @@ export class BrowserDownloadStore {
       workspaceKey: options.workspaceKey,
       sourceUrl: options.sourceUrl,
       suggestedFilename: options.suggestedFilename,
-      tempPath: options.trigger === 'agent' ? targetPath : undefined,
-      savedPath: options.trigger === 'user' ? targetPath : undefined,
       status: 'downloading',
       createdAt: Date.now(),
     }
     this.downloads.set(record.id, record)
-    this.emitDownloadChanged(record)
-    this.persistSoon()
+    let targetPath: string
+    let ask = false
+    let effectiveAction: DownloadTarget['action'] | 'fallback_to_system' | 'temporary' = 'temporary'
+    try {
+      if (options.trigger === 'agent') {
+        const folder = join(this.tempRoot, sanitizeFilename(options.taskRunId ?? 'unassigned'))
+        mkdirSync(folder, { recursive: true })
+        targetPath = this.resolveInitialPathNow(options, folder)
+        record.tempPath = targetPath
+      } else {
+        const target = this.resolveUserTarget()
+        effectiveAction = target.fallbackReason ? 'fallback_to_system' : target.action
+        ask = target.action === 'ask'
+        targetPath = ask
+          ? join(target.directory, sanitizeFilename(options.suggestedFilename))
+          : this.resolveInitialPathNow(options, target.directory)
+        record.status = ask ? 'pending' : 'downloading'
+        if (!ask) record.savedPath = targetPath
+        record.fallbackReason = target.fallbackReason
+      }
+    } catch (error) {
+      this.failDownload(record.id, new Error(directoryIssue(error).message))
+      throw error
+    }
+    console.info('[BrowserDownload] destination', {
+      downloadId: options.id,
+      entryPoint: options.trigger === 'agent' ? 'agent-download' : 'browser-download',
+      configuredMode: this.settings?.getAll().downloadLocationMode ?? 'system',
+      effectiveAction,
+      fallbackReason: record.fallbackReason?.code,
+    })
+    if (!ask) {
+      this.emitDownloadChanged(record)
+      this.persistSoon()
+    }
     this.nativeEvents.emit(`start:${record.tabId}`, { ...record })
-    return { record: { ...record }, targetPath }
+    return { record: { ...record }, targetPath, ask }
   }
 
   async waitForNativeDownload(tabId: string, signal: AbortSignal): Promise<BrowserDownloadRecord> {
@@ -198,7 +351,8 @@ export class BrowserDownloadStore {
 
   async waitForDownloadCompletion(id: string): Promise<void> {
     const record = this.requireDownload(id)
-    if (record.status === 'downloading') await once(this.nativeEvents, `done:${id}`)
+    if (record.status === 'downloading' || record.status === 'pending')
+      await once(this.nativeEvents, `done:${id}`)
     if (record.status !== 'completed') throw new Error(record.errorMessage || '下载没有完成')
   }
 
@@ -240,7 +394,7 @@ export class BrowserDownloadStore {
   completeDownload(id: string, path: string): BrowserDownloadRecord {
     const record = this.requireDownload(id)
     record.status = 'completed'
-    if (record.imageDestination) record.suggestedFilename = basename(path)
+    if (record.trigger === 'user') record.suggestedFilename = basename(path)
     record.completedAt = Date.now()
     if (record.trigger === 'agent') {
       record.tempPath = path
@@ -252,9 +406,24 @@ export class BrowserDownloadStore {
     return { ...record }
   }
 
+  confirmDownloadPath(id: string, path: string): void {
+    const record = this.requireDownload(id)
+    if (record.status !== 'pending' || !path) return
+    record.savedPath = path
+    record.status = 'downloading'
+  }
+
+  dismissDownload(id: string): void {
+    const record = this.requireDownload(id)
+    this.downloads.delete(id)
+    this.emitDownloadChanged({ ...record, status: 'cancelled', retention: 'discarded' })
+    this.persistSoon()
+  }
+
   markDownloadSavedAs(id: string, path: string): BrowserDownloadRecord {
     const record = this.requireDownload(id)
     record.savedPath = path
+    delete record.fallbackReason
     record.retention = 'kept'
     record.status = 'completed'
     record.completedAt = record.completedAt ?? Date.now()
@@ -283,6 +452,7 @@ export class BrowserDownloadStore {
 
   listDownloads(): BrowserDownloadRecord[] {
     return Array.from(this.downloads.values())
+      .filter((record) => record.status !== 'pending')
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((record) => this.serializeRecord(record))
   }
@@ -419,12 +589,7 @@ export class BrowserDownloadStore {
     shell.showItemInFolder(path)
   }
 
-  private resolveInitialPathNow(options: StartDownloadOptions): string {
-    const folderName =
-      options.trigger === 'agent'
-        ? join(this.tempRoot, sanitizeFilename(options.taskRunId ?? 'unassigned'))
-        : app.getPath('downloads')
-    mkdirSync(folderName, { recursive: true })
+  private resolveInitialPathNow(options: StartDownloadOptions, folderName: string): string {
     const safeName = sanitizeFilename(options.suggestedFilename || 'download')
     const parsed = splitFilename(safeName)
     let candidate = join(folderName, safeName)
@@ -456,10 +621,12 @@ export class BrowserDownloadStore {
     const path = this.resolveReadablePath(record)
     return {
       ...record,
-      ...(record.imageDestination && path && record.status === 'completed'
+      ...(record.trigger === 'user' && path && record.status === 'completed'
         ? {
-            imageDirectoryLabel:
-              dirname(path) === join(homedir(), 'Downloads') ? '~/Downloads' : dirname(path),
+            directoryLabel: directoryLabel(dirname(path), true),
+            ...(record.imageDestination
+              ? { imageDirectoryLabel: directoryLabel(dirname(path)) }
+              : {}),
           }
         : {}),
       fileMissing: Boolean(

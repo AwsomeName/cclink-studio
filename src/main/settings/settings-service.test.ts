@@ -487,3 +487,24 @@ function createSettingsService(): SettingsService {
     ),
   )
 }
+
+it('remembers chosen folders across launches, rejects public path updates, and resets only the mode', async () => {
+  const service = createSettingsService()
+  await service.loadState()
+  await expect(service.set({ downloadLocationMode: 'custom' })).rejects.toThrow('选择器')
+  await expect(service.set({ customDownloadDirectory: '/fake' })).rejects.toThrow('选择器')
+  await service.saveChosenDownloadDirectory('/chosen', 'custom')
+  await service.saveChosenDownloadDirectory('/ask', 'last')
+  const restored = createSettingsService()
+  await restored.loadState()
+  expect(restored.getAll()).toMatchObject({
+    customDownloadDirectory: '/chosen',
+    downloadLocationMode: 'custom',
+    lastDownloadDirectory: '/ask',
+  })
+  await restored.resetKey('downloadLocationMode')
+  expect(restored.getAll()).toMatchObject({
+    customDownloadDirectory: '/chosen',
+    downloadLocationMode: 'system',
+  })
+})

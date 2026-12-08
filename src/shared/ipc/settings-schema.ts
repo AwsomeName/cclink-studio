@@ -4,11 +4,17 @@ import {
   APP_ZOOM_LEVEL_MAX,
   APP_ZOOM_LEVEL_MIN,
   BROWSER_SEARCH_ENGINES,
+  DOWNLOAD_LOCATION_MODES,
   CLOCK_TIME_ZONES,
   PERMISSION_MODES,
   SUPPORTED_AGENT_PROVIDERS,
 } from '../settings-constants'
 import { MAX_BINDINGS_PER_COMMAND, MAX_KEYBINDING_OVERRIDES } from '../keybindings'
+
+const downloadDirectoryArgs = z.tuple([])
+export function parseDownloadDirectoryArgs(args: unknown[]): [] {
+  return downloadDirectoryArgs.parse(args)
+}
 
 const shortString = z.string().max(4096)
 const pathString = z.string().max(32_768)
@@ -40,6 +46,7 @@ const settingsUpdateSchema = z
       .regex(/^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/),
     defaultZoomMode: z.enum(['fit', 'manual']),
     browserAddressBarAutoHide: z.boolean(),
+    downloadLocationMode: z.enum(DOWNLOAD_LOCATION_MODES),
     browserSearchEngine: z.enum(BROWSER_SEARCH_ENGINES),
     defaultDeviceMode: z.enum(['desktop', 'mobile']),
     provider: z.enum(SUPPORTED_AGENT_PROVIDERS),

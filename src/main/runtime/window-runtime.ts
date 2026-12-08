@@ -247,6 +247,7 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
       // The main workbench also projects downloads started in a detached browser.
       return Boolean(sent && manager?.getViewOwnerWindowId(tabId) === MAIN_BROWSER_HOST_ID)
     },
+    runtime.settingsService!,
   )
   runtime.browserManager.attachDownloads(runtime.browserDownloadStore, runtime.browserTaskRuntime)
   void runtime.browserDownloadStore

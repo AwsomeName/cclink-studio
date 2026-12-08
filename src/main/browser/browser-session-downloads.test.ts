@@ -87,3 +87,46 @@ describe('BrowserManager Session downloads', () => {
     expect(electronSession.removeListener).toHaveBeenCalledWith('will-download', handler)
   })
 })
+
+it.each(['cancelled', 'completed', 'diverted', 'missing'])(
+  'uses only the native dialog for ask mode (%s)',
+  (outcome) => {
+    const path = outcome === 'missing' ? import.meta.filename + '.missing' : import.meta.filename
+    const item = {
+      setSavePath: vi.fn(),
+      setSaveDialogOptions: vi.fn(),
+      getFilename: () => 'test.txt',
+      getURL: () => 'https://example.test',
+      getSavePath: () => path,
+      once: vi.fn(),
+      on: vi.fn(),
+    }
+    const session = { on: vi.fn() }
+    const wc = { session }
+    const store = {
+      startDownloadNow: () => ({ targetPath: '/last/test.txt', ask: true }),
+      attachCancelHandle: () => vi.fn(),
+      dismissDownload: vi.fn(),
+      completeDownload: vi.fn(),
+      failDownload: vi.fn(),
+      rememberDirectory: vi.fn(),
+      isUserSelectedFile: () => outcome !== 'diverted',
+    }
+    new BrowserSessionDownloads(
+      store as never,
+      { getActiveTaskForTab: () => undefined } as never,
+    ).bind(wc as never, { tabId: 'test', workspaceKey: null })
+    session.on.mock.calls[0][1]({}, item, wc)
+    expect(item.setSavePath).not.toHaveBeenCalled()
+    expect(item.setSaveDialogOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultPath: '/last/test.txt' }),
+    )
+    item.once.mock.calls[0][1]({}, outcome === 'cancelled' ? 'cancelled' : 'completed')
+    if (outcome === 'cancelled') expect(store.dismissDownload).toHaveBeenCalledOnce()
+    if (outcome === 'completed') expect(store.rememberDirectory).toHaveBeenCalledWith(path)
+    expect(store.completeDownload).toHaveBeenCalledTimes(outcome === 'completed' ? 1 : 0)
+    expect(store.failDownload).toHaveBeenCalledTimes(
+      ['missing', 'diverted'].includes(outcome) ? 1 : 0,
+    )
+  },
+)

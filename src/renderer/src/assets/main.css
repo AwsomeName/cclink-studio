@@ -15171,6 +15171,10 @@ button.context-menu-item {
   background: #dc2626;
 }
 
+.toast-warning {
+  background: #895909;
+}
+
 .toast-info {
   background: #2563eb;
 }
