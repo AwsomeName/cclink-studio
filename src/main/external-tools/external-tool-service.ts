@@ -66,7 +66,9 @@ export class ExternalToolService {
 
   constructor(private readonly options: ExternalToolServiceOptions) {
     this.now = options.now ?? Date.now
-    this.timeoutMs = options.timeoutMs ?? 45_000
+    // Each installed copy may take up to COPY_CHECK_TIMEOUT_MS (40 s); room for one copy that
+    // hangs that long plus a first launch of the next (about 15 s), with margin for a third.
+    this.timeoutMs = options.timeoutMs ?? 100_000
     this.home = options.home ?? homedir()
   }
 

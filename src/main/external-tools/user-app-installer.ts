@@ -432,8 +432,23 @@ export class UserAppInstaller {
     signal: AbortSignal,
   ): Promise<boolean> {
     const shown = installed.replace(homedir(), '~')
-    if ((await lstat(installed)).isSymbolicLink()) {
+    const entry = await lstat(installed)
+    if (entry.isSymbolicLink()) {
       throw new InstallError(`${shown} 是一个指向别处的链接，Studio 不会替换它；请先把它移走`)
+    }
+    if (!entry.isDirectory()) {
+      throw new InstallError(`${shown} 不是一个文件夹，Studio 不会替换它；请先把它移走`)
+    }
+    const { layout } = release
+    // A folder layout (KiCad) only counts as a broken install when the app is in it, even
+    // half-copied; a folder of the user's own that happens to share the name is never replaced.
+    if (layout.kind === 'dmg-folder') {
+      const apps = await Promise.all(layout.apps.map((app) => exists(join(installed, app))))
+      if (!apps.some(Boolean)) {
+        throw new InstallError(
+          `${shown} 里没有 ${layout.apps.join('、')}，不像是装出来的副本，Studio 不会替换它；请先把它移走`,
+        )
+      }
     }
     const executable = await firstExisting(
       release.runCheck.paths.map((relative) => join(installed, relative)),
@@ -458,7 +473,6 @@ export class UserAppInstaller {
         }
       }
     }
-    const { layout } = release
     const signed =
       layout.kind === 'zip'
         ? layout.binaries.map((binary) => join(installed, binary))

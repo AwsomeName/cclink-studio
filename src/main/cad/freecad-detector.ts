@@ -53,15 +53,18 @@ async function canExecute(path: string): Promise<boolean> {
 }
 
 /**
- * What the user's login shell finds on its own PATH (Conda, Nix, a custom install). Nothing is
- * put ahead of that PATH: the known install places were already tried, and a damaged one there
- * must not hide a working copy the user's PATH points at.
+ * Every FreeCAD binary on the user's login-shell PATH (Conda, Nix, a custom install), in PATH
+ * order, headless binaries first. All matches are returned, not just the first, so a damaged
+ * Homebrew copy early in PATH does not hide a working one later. Nothing is put ahead of that
+ * PATH: the known install places were already tried.
  */
-async function findWithShell(signal?: AbortSignal): Promise<string | null> {
+async function findWithShell(signal?: AbortSignal): Promise<string[]> {
   try {
     const { stdout } = await execFileAsync(
       '/bin/zsh',
-      ['-lc', 'command -v FreeCADCmd || command -v freecadcmd || command -v FreeCAD'],
+      // `whence -pa` lists each name's matches in every PATH directory; `true` keeps the exit
+      // status clean when some names are missing.
+      ['-lc', 'whence -pa FreeCADCmd freecadcmd FreeCAD; true'],
       {
         timeout: 5000,
         killSignal: 'SIGKILL',
@@ -72,9 +75,13 @@ async function findWithShell(signal?: AbortSignal): Promise<string | null> {
         },
       },
     )
-    return stdout.trim() || null
+    return stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('/'))
+      .slice(0, 16)
   } catch {
-    return null
+    return []
   }
 }
 
@@ -184,26 +191,27 @@ export async function detectFreeCad(
   // Conda, Nix or a custom PATH can still provide a working FreeCADCmd. Skip anything inside a
   // place already tried, so a damaged FreeCAD.app is not run a second time through another binary.
   const tried = await Promise.all(places.map((place) => realpath(place).catch(() => place)))
-  const triedRoots = tried.map((path) => path.match(/^(.*?\.app)\//)?.[1] ?? path)
-  const shellPath = await findWithShell(options.signal)
-  let shellFailure: { path: string; problem: string } | null = null
-  if (shellPath && (await canExecute(shellPath))) {
-    const real = await realpath(shellPath).catch(() => shellPath)
-    const alreadyTried = triedRoots.some((root) => real === root || real.startsWith(`${root}/`))
-    if (!alreadyTried) {
-      const shell = await firstRunnableCopy([shellPath], freeCadVersion, check)
-      if (shell?.problem === null) {
-        return {
-          kind: 'local-freecad',
-          available: true,
-          path: shellPath,
-          version: shell.version || undefined,
-          source: 'shell-path',
-        }
-      }
-      if (shell) shellFailure = { path: shellPath, problem: shell.problem }
+  const appRoot = (path: string): string => path.match(/^(.*?\.app)\//)?.[1] ?? path
+  // Also one binary per FreeCAD.app found on PATH, so a damaged app there is run only once.
+  const triedRoots = tried.map(appRoot)
+  const shellPaths: string[] = []
+  for (const path of await executableCandidates(await findWithShell(options.signal))) {
+    const real = await realpath(path).catch(() => path)
+    if (triedRoots.some((root) => real === root || real.startsWith(`${root}/`))) continue
+    triedRoots.push(appRoot(real))
+    shellPaths.push(path)
+  }
+  const shell = await firstRunnableCopy(shellPaths, freeCadVersion, check)
+  if (shell?.problem === null) {
+    return {
+      kind: 'local-freecad',
+      available: true,
+      path: shell.path,
+      version: shell.version || undefined,
+      source: 'shell-path',
     }
   }
+  const shellFailure = shell ? { path: shell.path, problem: shell.problem } : null
 
   const damaged =
     known?.problem != null ? { path: known.path, problem: known.problem } : shellFailure

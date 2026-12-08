@@ -8,7 +8,7 @@ const execFileAsync = promisify(execFile)
 /**
  * Per copy. A warm Blender or KiCad answers in about a second, and a damaged one fails at once,
  * but the first launch of a freshly copied KiCad (macOS scanning its 5 GB bundle) measured 14.6 s;
- * this leaves room for that within the external-tools probe's 45 s.
+ * the external-tools probe allows 100 s, so a hung copy still leaves room for the next one.
  */
 export const COPY_CHECK_TIMEOUT_MS = 40_000
 

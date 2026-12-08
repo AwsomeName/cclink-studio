@@ -123,6 +123,25 @@ describe('detectFreeCad', () => {
         })
       })
 
+      it('skips a damaged FreeCADCmd early on PATH for a working one later', async () => {
+        const { bin } = await setUp('broken')
+        const later = join(tempDir, 'nix', 'bin')
+        await mkdir(later, { recursive: true })
+        await writeFile(
+          join(later, 'FreeCADCmd'),
+          '#!/bin/sh\necho "FreeCAD 26.3.0 Revision: nix"\n',
+        )
+        await chmod(join(later, 'FreeCADCmd'), 0o755)
+        process.env.PATH = `${bin}:${later}:/usr/bin:/bin`
+        const status = await detectFreeCad(undefined, { fresh: true })
+        expect(status).toMatchObject({
+          available: true,
+          source: 'shell-path',
+          path: join(later, 'FreeCADCmd'),
+          version: 'FreeCAD 26.3.0 Revision: nix',
+        })
+      })
+
       it('reports a damaged FreeCADCmd that only the PATH has as unusable', async () => {
         const { app, bin } = await setUp('broken')
         await rm(app, { recursive: true })

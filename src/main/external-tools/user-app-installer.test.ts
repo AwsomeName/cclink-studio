@@ -383,6 +383,51 @@ describe('UserAppInstaller', () => {
     expect(trashed).toEqual([])
   })
 
+  it("only replaces a damaged install, never a file or a folder of the user's own", async () => {
+    const trashed: string[] = []
+    const fetchImpl = serve(IMAGE)
+    const { run } = commands()
+    // A plain file where Blender.app would go.
+    await mkdir(apps, { recursive: true })
+    await writeFile(join(apps, 'Blender.app'), 'notes')
+    await expect(
+      replacing(run, trashed, fetchImpl).install(
+        release(),
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('不是一个文件夹')
+    const kicad = release({
+      toolId: 'kicad',
+      version: '10.0.8',
+      layout: { kind: 'dmg-folder', source: 'KiCad', apps: ['KiCad.app'] },
+      runCheck: { paths: ['KiCad.app/Contents/MacOS/kicad-cli'], args: ['version'] },
+    })
+    // The user's own folder called KiCad, with no KiCad.app in it.
+    await mkdir(join(apps, 'KiCad', 'projects'), { recursive: true })
+    await expect(
+      replacing(run, trashed, fetchImpl).install(
+        kicad,
+        new AbortController().signal,
+        () => undefined,
+      ),
+    ).rejects.toThrow('里没有 KiCad.app')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(trashed).toEqual([])
+
+    // A half-copied KiCad (the app is there but kicad-cli is not) is replaced.
+    await rm(join(apps, 'KiCad'), { recursive: true })
+    await mkdir(join(apps, 'KiCad', 'KiCad.app', 'Contents'), { recursive: true })
+    const files = commands('68UA947AUU', {}, ['KiCad/KiCad.app/Contents/MacOS/kicad-cli'])
+    const receipt = await replacing(files.run, trashed).install(
+      kicad,
+      new AbortController().signal,
+      () => undefined,
+    )
+    expect(receipt.path).toBe(join(apps, 'KiCad'))
+    expect(trashed).toEqual([join(apps, 'KiCad')])
+  })
+
   it('reports a self-signed download as 本地签名 rather than a publisher called "not"', async () => {
     const { run } = commands()
     const adhoc: RunCommand = async (executable, args, options) => {
