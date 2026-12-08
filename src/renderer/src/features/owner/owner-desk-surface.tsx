@@ -67,7 +67,7 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                   </div>
                 </details>
               </header>
-              <DeskAsks p={p} />
+              <DeskAsks key={p.id} p={p} />
             </div>
           ) : (
             <header data-agent-landmark="header">{error || 'Bot 档案暂不可用'}</header>

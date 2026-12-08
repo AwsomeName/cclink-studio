@@ -121,6 +121,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     finish: (result: AgentSupplementResult) => void
   } | null = null
   private supplementReceipts = new Map<string, Promise<AgentSupplementResult>>()
+  private startingQuery: { controller: AbortController; done: Promise<void> } | null = null
   private currentQuery: Query | null = null
   private currentQueryDone: Promise<void> | null = null
   private abortPromise: Promise<void> | null = null
@@ -292,6 +293,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const scopedTools = filterToolsByScope(
       this.toolHost.getToolsVisibleTo({
         agentBackend: 'claude-code',
+        conversationId: options?.conversationId,
         ownerSession: options?.ownerSession,
         ...(forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
       }),
@@ -517,7 +519,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     operation: AgentQueryOperation,
   ): Promise<void> {
     // 如果上一轮还在运行，拒绝新消息
-    if (this.currentQuery) {
+    if (this.currentQuery || this.startingQuery || this.abortPromise) {
       this.emit('error', {
         type: 'error',
         operation,
@@ -535,13 +537,34 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       })
       return
     }
+    const controller = new AbortController()
+    this.aborted = false
+    const done = Promise.resolve()
+      .then(() => this.launchQuery(userMessage, options, operation, controller))
+      .finally(() => {
+        this.startingQuery = null
+      })
+    this.startingQuery = { controller, done }
+    return done
+  }
+
+  private async launchQuery(
+    userMessage: string,
+    options: AgentSendOptions | undefined,
+    operation: AgentQueryOperation,
+    abortController: AbortController,
+  ): Promise<void> {
+    if (abortController.signal.aborted) return
     await prepareClaudeConfigDirectory(this.claudeConfigDir)
+    if (abortController.signal.aborted) return
     if (this.runtimeError) throw new Error(this.runtimeError)
 
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     if (workspacePath) {
       try {
-        if (await pathExists(join(workspacePath, '.claude', 'scheduled_tasks.json'))) {
+        const scheduled = await pathExists(join(workspacePath, '.claude', 'scheduled_tasks.json'))
+        if (abortController.signal.aborted) return
+        if (scheduled) {
           this.sessionId = null
           this.lastContextUsage = null
           this.terminalEventEmitted = true
@@ -555,6 +578,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           return
         }
       } catch {
+        if (abortController.signal.aborted) return
         this.sessionId = null
         this.lastContextUsage = null
         this.terminalEventEmitted = true
@@ -569,7 +593,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }
     }
 
-    this.aborted = false
     this.terminalEventEmitted = false
     this.lastSdkErrorMessage = null
     this.stderrTail = ''
@@ -633,7 +656,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`)
         : scopeToAllowedTools(this.scope)
 
-    const abortController = new AbortController()
     const sdkOptions: ClaudeAgentSdkOptions = {
       abortController,
       cwd: workspacePath || tmpdir(),
@@ -757,6 +779,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             .join(',')}`,
         )
       }
+      abortController.signal.throwIfAborted()
       const sdkQuery = query({
         prompt: sdkInput.prompt,
         options: sdkOptions,
@@ -1108,16 +1131,22 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   async abort(): Promise<void> {
     if (this.abortPromise) return this.abortPromise
     const sdkQuery = this.currentQuery
-    if (!sdkQuery) return
+    const startup = this.startingQuery
+    if (!sdkQuery && !startup) return
     const queryDone = this.currentQueryDone
     const abortController = this.abortController
     const operation = (async () => {
       this.aborted = true
       const toolCallsDone = this.cleanupMcpConfig(true)
-      abortController?.abort()
-      sdkQuery.close()
-      if (queryDone) await queryDone
-      await toolCallsDone
+      try {
+        startup?.controller.abort()
+        abortController?.abort()
+        sdkQuery?.close()
+        if (startup) await startup.done
+        if (queryDone) await queryDone
+      } finally {
+        await toolCallsDone
+      }
     })()
     const trackedAbort = operation.finally(() => {
       if (this.abortPromise === trackedAbort) this.abortPromise = null
@@ -1176,7 +1205,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
 
   getStatus(): AgentBackendStatus {
     return {
-      connected: this.currentQuery !== null,
+      connected: this.currentQuery !== null || this.startingQuery !== null,
       sessionId: this.sessionId,
     }
   }
@@ -1476,10 +1505,9 @@ async function resolveWorkspaceToolInput(
         const reading =
           recursive || toolName === 'Read' || /(?:^|__)editor_(read|list)$/.test(toolName)
         if (
-          [lexicalPath, projectedPath].some((path) => {
-            const access = deskPathAccess(desk, path)
-            return access === 'deny' || (!reading && access !== 'write')
-          })
+          [deskPathAccess(desk, lexicalPath, 'lexical'), deskPathAccess(desk, projectedPath)].some(
+            (access) => access === 'deny' || (!reading && access !== 'write'),
+          )
         )
           return { escapedPath: candidate }
       } else if (

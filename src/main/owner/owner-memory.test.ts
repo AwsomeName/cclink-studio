@@ -132,13 +132,42 @@ it('keeps the active rule when its session reset fails and retries safely', asyn
   expect((await memory.inject(owner, '')).used).toEqual([])
 })
 
+it('drains live desk memory calls during revocation without waiting on its own write queue', async () => {
+  const { dir, folder } = await setup()
+  const proposal = { kind: 'rule', text: '交付先写结论', trust: 'user', source } as const
+  const memory: OwnerMemoryService = new OwnerMemoryService(
+    join(dir, 'owners'),
+    async () => folder,
+    Date.now,
+    async () => {
+      await expect(memory.inject(owner, '')).rejects.toThrow('正在撤销')
+      await expect(memory.listForSession(owner)).rejects.toThrow('正在撤销')
+      await expect(memory.propose(owner, proposal)).rejects.toThrow('正在撤销')
+    },
+  )
+  const rule = await memory.propose(owner, proposal)
+  await memory.confirm(owner, rule.id)
+  await memory.remove(owner, rule.id)
+  expect(await memory.listForSession(owner)).toEqual([])
+})
+
 it('binds MCP proposals to the issued session, checks current assignment and rejects forged sources', async () => {
   const { memory } = await setup()
   const { OwnerMemoryTools } = await import('../mcp/modules/owner-memory')
   let assigned = true
   const module = new OwnerMemoryTools(memory, async () => assigned)
   const session = { ownerId: owner, affairId: randomUUID() }
-  const context = { ownerSession: session, agentRunId: 'run-test' }
+  const context = {
+    ownerSession: session,
+    agentRunId: 'run-test',
+    conversationId: 'owner-' + session.affairId + '-chat',
+  }
+  const worker = { ...context, conversationId: 'owner-' + session.affairId + '-a' }
+  expect(module.isVisible(worker)).toBe(false)
+  await expect(module.execute('owner_memory_search', { query: '三条' }, worker)).rejects.toThrow()
+  await expect(
+    module.execute('owner_memory_propose', { kind: 'rule', text: '不应写入' }, worker),
+  ).rejects.toThrow()
   const text = '交付先列三条结论'
   expect(module.isVisible({})).toBe(false)
   await expect(module.execute('owner_memory_search', { query: '三条' }, {})).rejects.toThrow()

@@ -493,7 +493,7 @@ export class AgentBridge {
         context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
       )
       const ownerSession = desk?.session ?? context?.ownerSession
-      if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message)
+      if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message, conversationId)
       const studioContext =
         workTask?.contextText ??
         (desk && ownerNotes
@@ -902,7 +902,11 @@ export class AgentBridge {
   }
 
   /** 精确取消指定 run；命令只发起取消，终态由 Runtime 结束确认后写入。 */
-  async abort(conversationId: string, runId: string): Promise<AgentAbortResult> {
+  async abort(
+    conversationId: string,
+    runId: string,
+    waitForCompletion = false,
+  ): Promise<AgentAbortResult> {
     const existing = this.runtimeStateStore.getRun(conversationId, runId)
     if (!existing) return { accepted: false, run: null, error: '未找到目标 Agent run' }
     if (
@@ -914,6 +918,7 @@ export class AgentBridge {
     }
     const key = `${conversationId}\0${runId}`
     if (existing.status === 'cancelling' && this.cancellingRuns.has(key)) {
+      if (waitForCompletion) await this.cancellingRuns.get(key)
       return { accepted: true, run: existing }
     }
     const preparation = this.preparingRuns.get(conversationId)
@@ -935,6 +940,7 @@ export class AgentBridge {
           if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
         })
       this.cancellingRuns.set(key, cancellation)
+      if (waitForCompletion) await cancellation
       return { accepted: true, run: cancelling }
     }
     if (this.runtime.getStatus(conversationId).runId !== runId) {
@@ -984,17 +990,18 @@ export class AgentBridge {
           )
           if (terminal) this.forwardRunStatus(terminal)
         })
-        .catch((error) => {
-          console.warn(
-            `[AgentBridge] run 取消尚未确认 conversation=${conversationId} run=${runId}:`,
-            this.extractErrorMessage(error),
-          )
-        })
         .finally(() => {
           if (this.cancellingRuns.get(key) === cancellation) this.cancellingRuns.delete(key)
         })
       this.cancellingRuns.set(key, cancellation)
+      void cancellation.catch((error) => {
+        console.warn(
+          `[AgentBridge] run 取消尚未确认 conversation=${conversationId} run=${runId}:`,
+          this.extractErrorMessage(error),
+        )
+      })
     }
+    if (waitForCompletion) await this.cancellingRuns.get(key)
     return { accepted: true, run: cancelling }
   }
 
@@ -1002,10 +1009,9 @@ export class AgentBridge {
   async releaseOwnerDesk(conversationId: string): Promise<void> {
     const active = this.runtimeStateStore.getActiveRun(conversationId)
     if (!active) return
-    const result = await this.abort(conversationId, active.runId)
-    if (!result.accepted && this.runtimeStateStore.getActiveRun(conversationId))
-      throw Error('主聊天仍在使用交办目录，请结束本轮再改派')
-    await this.cancellingRuns.get(conversationId + '\0' + active.runId)
+    const result = await this.abort(conversationId, active.runId, true)
+    if (this.runtimeStateStore.getActiveRun(conversationId)?.runId === active.runId)
+      throw Error(result.error ?? '主聊天取消尚未确认，未释放交办目录')
   }
 
   getRunStatus(conversationId: string, runId: string): AgentRuntimeRunRecord | null {
@@ -1175,12 +1181,10 @@ export class AgentBridge {
       : undefined
     const activeRunId = this.preparingRuns.get(conversationId)?.runId ?? status?.runId
     if (activeRunId) {
-      const aborted = await this.abort(conversationId, activeRunId)
+      const aborted = await this.abort(conversationId, activeRunId, true)
       if (!aborted.accepted) {
         throw new Error(aborted.error ?? '活动 Agent run 无法安全取消')
       }
-      const cancellation = this.cancellingRuns.get(`${conversationId}\0${activeRunId}`)
-      if (cancellation) await cancellation
     }
     this.cancelActiveBrowserTask(conversationId)
     if (status) this.sessionDiagnosticRefs.delete(status.sessionId)

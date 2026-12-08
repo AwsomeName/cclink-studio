@@ -64,6 +64,9 @@ async function turn(p, turnId) {
         }
   } else {
     if (!studio.enabled_tools.includes('editor_write')) throw Error('Worker has no write tool')
+    if (studio.enabled_tools.some((name) => name.startsWith('owner_memory_')))
+      throw Error('Worker received a memory tool')
+    await call('owner_memory_search', { query: '三条' }, true)
     await call('owner_command', { command: 'pwd' })
     await call('editor_mkdir', { paths: ['新建目录'] })
     await call('editor_write', { filePath: '新建目录/简报.md', content: 'affair write verified' })

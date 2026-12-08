@@ -557,6 +557,30 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(releaseToolSession).not.toHaveBeenCalled()
   })
 
+  it('cancels startup while the workspace scheduling check is in flight', async () => {
+    let abort: Promise<void> | undefined
+    const { backend, createToolSession } = createBackendFixture(
+      undefined,
+      claudeConfigDir,
+      undefined,
+      {
+        getWorkspacePath: () => {
+          queueMicrotask(() => {
+            abort = backend.abort()
+          })
+          return claudeConfigDir
+        },
+      },
+    )
+    await backend.sendMessage('查看报告', {
+      ownerDeskFiles: { workspace: claudeConfigDir, readRoots: [], deniedRoots: [] },
+    })
+    expect(abort).toBeDefined()
+    await abort
+    expect(queryMock).not.toHaveBeenCalled()
+    expect(createToolSession).not.toHaveBeenCalled()
+  })
+
   it('does not finish abort until in-flight Studio tools have drained', async () => {
     const query = createDeferredQuery()
     queryMock.mockReturnValue(query)
@@ -778,6 +802,12 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       ['Read', own + '/report', 'allow'],
       ['Write', own + '/report', 'deny'],
       ['Read', '/project/affairs/other/report', 'deny'],
+      ...(process.platform === 'darwin' || process.platform === 'win32'
+        ? [
+            ['Read', '/project/AFFAIRS/other/report', 'deny'],
+            ['Write', '/project/AFFAIRS/MINE/report', 'deny'],
+          ]
+        : []),
       ['Write', '/project/local', 'allow'],
     ]) {
       const result = await hook(

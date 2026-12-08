@@ -69,7 +69,7 @@ import { setOwnerAffairWriteHost } from '../agent-core/tools/owner-affair-write-
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { OwnerRuntime } from '../owner/owner-runtime'
 import { OwnerProfileService } from '../owner/owner-profiles'
-import { withinDeskRoot } from '../owner/owner-desk-files'
+import { canonicalDeskFiles } from '../owner/owner-desk-files'
 import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { OwnerMemoryTools } from '../mcp/modules/owner-memory'
 import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
@@ -669,7 +669,10 @@ export async function bootstrapMainProcessServices(
             : [],
         ),
       active: (id) => !!runtime.agentRuntimeStateStore?.getActiveRun('owner-desk-' + id),
-      release: async (id) => runtime.agentBridge?.releaseOwnerDesk('owner-desk-' + id),
+      release: async (id) => {
+        if (!runtime.agentBridge) throw Error('Agent 服务未就绪，未能确认主聊天结束')
+        await runtime.agentBridge.releaseOwnerDesk('owner-desk-' + id)
+      },
     },
   )
   runtime.ownerIdentity = new OwnerIdentityContext({
@@ -696,14 +699,7 @@ export async function bootstrapMainProcessServices(
         ownerAffairs.deskFolders(id),
         personalSpace(),
       ])
-      const privateRoots = [join(personal, 'Owner'), app.getPath('userData')]
-      return {
-        workspace,
-        readRoots: folders.readRoots.filter(
-          (path) => !privateRoots.some((root) => withinDeskRoot(root, path)),
-        ),
-        deniedRoots: [...folders.deniedRoots, join(personal, 'Owner 事务'), ...privateRoots],
-      }
+      return canonicalDeskFiles(workspace, personal, app.getPath('userData'), folders)
     },
   })
   runtime.agentBridge?.setOwnerIdentity(runtime.ownerIdentity)

@@ -1,26 +1,71 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
 import type { OwnerDeskFiles } from './owner-identity-context'
 
+function comparisonPath(path: string): string {
+  const absolute = resolve(path)
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? absolute.normalize('NFC').toLowerCase()
+    : absolute
+}
+
+export async function canonicalDeskFiles(
+  workspace: string,
+  personal: string,
+  userData: string,
+  folders: Pick<OwnerDeskFiles, 'readRoots' | 'deniedRoots'>,
+): Promise<OwnerDeskFiles> {
+  const canonical = (paths: string[]) =>
+    Promise.all(paths.map((p) => resolveProjectedSymlinkTarget(p)))
+  const personalRoot = await resolveProjectedSymlinkTarget(personal)
+  const [project, privateRoots, owned, denied] = await Promise.all([
+    resolveProjectedSymlinkTarget(workspace),
+    canonical([join(personalRoot, 'Owner'), userData]),
+    canonical(folders.readRoots),
+    canonical([...folders.deniedRoots, join(personalRoot, 'Owner 事务')]),
+  ])
+  return {
+    workspace: project,
+    readRoots: owned.filter((p) => !privateRoots.some((root) => withinDeskRoot(root, p))),
+    deniedRoots: [...denied, ...privateRoots],
+  }
+}
+
 export function withinDeskRoot(root: string, path: string): boolean {
-  const rel = relative(root, path)
+  const rel = relative(comparisonPath(root), comparisonPath(path))
   return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
 }
 
-/** Both arguments are canonical main-process paths. The most specific affair wins, including
- * inside a personal-space project. Its workspace grant can never override an affair grant. */
-export function deskPathAccess(files: OwnerDeskFiles, path: string): 'write' | 'read' | 'deny' {
-  const own = files.readRoots.filter((r) => withinDeskRoot(r, path))
-  const denied = files.deniedRoots.filter((r) => withinDeskRoot(r, path))
-  if (own.length || denied.length) {
-    return Math.max(...own.map((r) => r.length)) > Math.max(...denied.map((r) => r.length))
-      ? 'read'
-      : 'deny'
+/** Fold restrictions even on case-sensitive macOS/Windows volumes. An actual grant must
+ * also match the physical root returned by realpath, so a distinct sibling cannot inherit it. */
+export function deskPathAccess(
+  files: OwnerDeskFiles,
+  path: string,
+  spelling: 'physical' | 'lexical' = 'physical',
+): 'write' | 'read' | 'deny' {
+  const grants = (root: string) =>
+    spelling === 'lexical' ||
+    path === root ||
+    path.startsWith(root.endsWith(sep) ? root : root + sep)
+  let strongestRead = -1,
+    strongestDeny = -1
+  for (const root of files.readRoots) {
+    if (!withinDeskRoot(root, path)) continue
+    const length = comparisonPath(root).length
+    if (grants(root)) strongestRead = Math.max(strongestRead, length)
+    else strongestDeny = Math.max(strongestDeny, length)
   }
-  return withinDeskRoot(files.workspace, path) ? 'write' : 'deny'
+  for (const root of files.deniedRoots) {
+    if (withinDeskRoot(root, path))
+      strongestDeny = Math.max(strongestDeny, comparisonPath(root).length)
+  }
+  if (strongestRead >= 0 || strongestDeny >= 0)
+    return strongestRead > strongestDeny ? 'read' : 'deny'
+  return withinDeskRoot(files.workspace, path) && grants(files.workspace) ? 'write' : 'deny'
 }
 
 export function deskContainsProtected(files: OwnerDeskFiles, path: string) {
   return [...files.readRoots, ...files.deniedRoots].some(
-    (root) => resolve(path) !== root && withinDeskRoot(path, root),
+    (root) => comparisonPath(path) !== comparisonPath(root) && withinDeskRoot(path, root),
   )
 }

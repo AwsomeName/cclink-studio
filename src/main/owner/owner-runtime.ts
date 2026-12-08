@@ -116,6 +116,9 @@ export class OwnerRuntime {
   async forgetOwnerSessions(ownerId: string): Promise<void> {
     const { items, errors } = await this.deps.affairs.list()
     if (errors.length) throw Error(errors.join('；'))
+    const bridge = this.deps.bridge()
+    if (!bridge) throw Error('Agent 服务未就绪，无法清除主聊天会话')
+    await bridge.closeConversation('owner-desk-' + ownerId)
     for (const affair of items)
       if (affair.ownerId === ownerId) await this.forgetAffairSessions(affair.id)
   }
@@ -263,7 +266,7 @@ export class OwnerRuntime {
               : undefined
             const coordinator = parsed?.mode === 'main' || parsed?.mode === 'chat'
             const notes =
-              session && coordinator ? await this.deps.identity.notes(session, text) : null
+              session && coordinator ? await this.deps.identity.notes(session, text, id) : null
             const worker = parsed && /^[a-z]$/.test(parsed.mode) ? affair : null
             const writable =
               worker?.ownerId &&
@@ -275,9 +278,10 @@ export class OwnerRuntime {
             const project = writable
               ? await this.deps.profiles.deskPath(worker.ownerId!)
               : undefined
-            const tools =
-              session && kind !== 'agy'
-                ? [...OWNER_MEMORY_TOOLS, ...(writable ? workerEditorTools : [])]
+            const tools = writable
+              ? workerEditorTools
+              : coordinator && session && kind !== 'agy'
+                ? OWNER_MEMORY_TOOLS
                 : []
             await b.startStudioRun({
               conversationId: id,

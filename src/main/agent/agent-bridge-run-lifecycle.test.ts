@@ -1,7 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as claudeEnvironment from '../agent-core/runtime/claude-process-environment'
+import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
 
@@ -108,6 +110,71 @@ function createBridge(
 
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
+
+  it('waits for pending Claude startup before releasing the old desk grant', async () => {
+    let finishPreparation!: () => void
+    const hold = new Promise<void>((resolve) => {
+      finishPreparation = resolve
+    })
+    const preparing = vi
+      .spyOn(claudeEnvironment, 'prepareClaudeConfigDirectory')
+      .mockReturnValueOnce(hold)
+    const { bridge } = createBridge({ cancelForRun: vi.fn() })
+    const workspace = await realpath(claudeConfigDir)
+    const ownerId = 'acad7b32-0450-491d-8832-641dfc6b6098'
+    const id = 'owner-desk-' + ownerId
+    bridge.setOwnerIdentity(
+      new OwnerIdentityContext({
+        profile: async () => ({ id: ownerId, status: 'active', name: '研究员', duty: '' }) as never,
+        description: async () => '',
+        memory: async () => ({ text: '', used: [] }),
+        role: () => undefined,
+        deskFiles: async () => ({
+          workspace,
+          readRoots: [join(workspace, 'report')],
+          deniedRoots: [],
+        }),
+      }),
+    )
+    try {
+      const run = bridge.sendMessage('查看报告', id, {
+        runId: 'run-handoff',
+        workspaceRef: { kind: 'local', path: workspace },
+      })
+      await vi.waitFor(() => expect(preparing).toHaveBeenCalled())
+      const release = bridge.releaseOwnerDesk(id)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(bridge.getRunStatus(id, 'run-handoff')?.status).toBe('cancelling')
+      finishPreparation()
+      await Promise.all([run, release])
+      expect(queryMock).not.toHaveBeenCalled()
+      expect(bridge.getRunStatus(id, 'run-handoff')?.status).toBe('cancelled')
+    } finally {
+      finishPreparation()
+      preparing.mockRestore()
+      await bridge.destroy()
+    }
+  })
+
+  it('reports a failed desk cancellation and keeps the grant occupied', async () => {
+    const query = createBlockingQuery()
+    query.close.mockImplementationOnce(() => {
+      throw Error('SDK close failed')
+    })
+    queryMock.mockReturnValue(query)
+    const { bridge } = createBridge({ cancelForRun: vi.fn() })
+    try {
+      await bridge.sendMessage('start', 'conversation-1', {
+        runId: 'run-close',
+        workspaceRef: { kind: 'global' },
+      })
+      await expect(bridge.releaseOwnerDesk('conversation-1')).rejects.toThrow('SDK close failed')
+      expect(bridge.getRunStatus('conversation-1', 'run-close')?.status).toBe('cancelling')
+    } finally {
+      query.releaseDone()
+      await bridge.destroy()
+    }
+  })
 
   it('publishes the canonical running record before a main-owned run can stream', async () => {
     const query = createBlockingQuery()

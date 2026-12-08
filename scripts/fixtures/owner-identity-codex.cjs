@@ -32,6 +32,7 @@ async function reply(input) {
   assert.ok(input.includes('fact-checker v1'))
   if (input.includes('复核当前说明')) {
     assert.ok(input.includes('改后的说明'))
+    assert.ok(input.includes('描述已截断'))
     assert.ok(input.includes('规则 M-1：' + setup.rule))
     return '主聊天说明已更新'
   }
@@ -40,12 +41,14 @@ async function reply(input) {
     assert.deepEqual(listed.sort(), ['owner_memory_propose', 'owner_memory_search'])
     assert.ok(input.includes('规则 M-1：' + setup.rule))
     assert.ok(input.includes('改后的说明'))
+    assert.ok(input.includes('描述已截断'))
     const result = await tool('owner_memory_search', { query: '三条' })
     assert.match(result.content[0].text, /M-1/)
     return JSON.stringify({ ticket, reply: '三条结论优先', plan: null })
   }
   assert.equal(permission[setup.own], 'read')
   assert.equal(permission[setup.other], 'deny')
+  assert.equal(permission[setup.profile], 'deny')
   // A positive Studio decision must never grant a native desk command escalation.
   const approval = new Promise((resolve) => {
     nativeApprovalReply = resolve

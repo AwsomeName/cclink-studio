@@ -5,6 +5,16 @@ import type { OwnerSession } from '../../../owner/owner-identity-context'
 import type { ToolDefinition, ToolExecutionContext, ToolModule } from '../../types'
 
 export const OWNER_MEMORY_TOOLS = ['owner_memory_search', 'owner_memory_propose'] as const
+export function isOwnerMemoryConversation(context?: ToolExecutionContext): boolean {
+  const session = context?.ownerSession
+  if (!session || context?.ownerExecutionId) return false
+  const id = context?.conversationId
+  if (!session.affairId) return id === 'owner-desk-' + session.ownerId
+  return (
+    id === 'owner-' + session.affairId + '-main' || id === 'owner-' + session.affairId + '-chat'
+  )
+}
+
 const search = z.object({ query: z.string().trim().min(1).max(300) }).strict()
 const propose = z.object({ kind: memoryKind, text: z.string().trim().min(1).max(300) }).strict()
 
@@ -42,17 +52,22 @@ export class OwnerMemoryTools implements ToolModule {
   ) {}
 
   isVisible(context?: ToolExecutionContext) {
-    return !!context?.ownerSession
+    return isOwnerMemoryConversation(context)
   }
 
   async execute(name: string, params: Record<string, unknown>, context?: ToolExecutionContext) {
     const session = context?.ownerSession
-    if (!session || !context.agentRunId || !(await this.stillAssigned(session)))
+    if (
+      !session ||
+      !this.isVisible(context) ||
+      !context.agentRunId ||
+      !(await this.stillAssigned(session))
+    )
       throw Error('当前会话没有可用的 Bot 记忆')
     if (name === 'owner_memory_search') {
       const { query } = search.parse(params)
       const terms = query.toLowerCase().split(/\s+/)
-      const entries = await this.memory.list(session.ownerId)
+      const entries = await this.memory.listForSession(session.ownerId)
       return entries
         .filter(
           (e) =>

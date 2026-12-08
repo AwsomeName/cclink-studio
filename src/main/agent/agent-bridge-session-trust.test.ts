@@ -445,7 +445,8 @@ describe('AgentBridge main-process Claude session trust', () => {
         await initial.destroy()
         const trust = oldStore.getSession(conversation)!
         expect(trust.sessionId).toBe('old-session')
-        for (const key of ['owner-' + id + '-chat', 'owner-' + id + '-b', 'unrelated']) {
+        const desk = 'owner-desk-' + ownerId
+        for (const key of [desk, 'owner-' + id + '-chat', 'owner-' + id + '-b', 'unrelated']) {
           await oldStore.rememberSession({ ...trust, conversationId: key })
         }
         const coldStore = new AgentRuntimeStateStore(file)
@@ -507,6 +508,9 @@ describe('AgentBridge main-process Claude session trust', () => {
         await disk.load()
         for (const mode of ['main', 'chat', 'b'])
           expect(disk.getSession('owner-' + id + '-' + mode)).toBeNull()
+        expect(disk.getSession(desk)?.sessionId ?? null).toBe(
+          operation === 'revoke-rule' ? null : 'old-session',
+        )
         expect(disk.getSession('unrelated')?.sessionId).toBe('old-session')
         queryMock.mockImplementation(() => createMockQuery('new-session'))
         const { receipt } = await start(cold)

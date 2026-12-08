@@ -299,11 +299,13 @@ export class FileService {
     }
     if (context?.ownerDeskFiles) {
       const desk = context.ownerDeskFiles
-      const allowed = (path: string) => {
-        const access = deskPathAccess(desk, path)
+      const allowed = (access: ReturnType<typeof deskPathAccess>) => {
         return intent === 'write' ? access === 'write' : access !== 'deny'
       }
-      if (!allowed(resolved) || !allowed(canonical))
+      if (
+        !allowed(deskPathAccess(desk, resolved, 'lexical')) ||
+        !allowed(deskPathAccess(desk, canonical))
+      )
         throw Error('OUTSIDE_WORKSPACE: Bot 只能写本项目，只能读取自己的交办目录')
       return canonicalResult ? canonical : resolved
     }

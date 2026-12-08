@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, delimiter } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
@@ -17,7 +18,13 @@ try {
       (await readFile(new URL('./fixtures/owner-identity-codex.cjs', import.meta.url), 'utf8')),
     { mode: 0o700 },
   )
-  const page = await s.launch({ CODEX_HOME: root, PATH: bin + delimiter + process.env.PATH })
+  const profileAlias = join(root, 'profile-link')
+  await symlink(s.profile, profileAlias, 'dir')
+  const page = await s.launch({
+    CODEX_HOME: root,
+    PATH: bin + delimiter + process.env.PATH,
+    CCLINK_STUDIO_TEST_USER_DATA_PATH: profileAlias,
+  })
   const space = await firstUse(s)
   const rule = '以后交付先列三条结论'
   const fixture = await page.evaluate(async () => {
@@ -66,7 +73,10 @@ try {
   ])
     await writeFile(join(dir, 'sample.md'), content)
   await symlink(join(fixture.other, 'sample.md'), join(fixture.own, 'link.md'))
-  await writeFile(join(root, 'scenario.json'), JSON.stringify({ ...fixture, rule }))
+  await writeFile(
+    join(root, 'scenario.json'),
+    JSON.stringify({ ...fixture, rule, profile: s.profile }),
+  )
   await page.reload()
   // This profile is set to Ask. Approve its individual calls so both the broker and
   // the non-overridable file boundaries are exercised, even on a positive decision.
@@ -92,7 +102,8 @@ try {
     fixture.owner,
   )
   assert.equal(await readFile(join(fixture.own, 'sample.md'), 'utf8'), '自己的汇报')
-  await writeFile(join(space, 'Owner', fixture.folder, '描述.md'), '改后的说明')
+  const description = '改后的说明' + '文'.repeat(4000)
+  await writeFile(join(space, 'Owner', fixture.folder, '描述.md'), description)
   const checkRun = async (conversationId, message) => {
     const runId = 'run-' + crypto.randomUUID()
     const sent = await page.evaluate(
@@ -143,11 +154,34 @@ try {
   assert.equal(result.chat.at(-1)?.answer, '三条结论优先', JSON.stringify(result.chat))
   assert.ok(result.log.some((line) => line.includes('M-1 v1')))
   const approvals = await page.evaluate(() => window.__identityApprovals)
-  for (const name of ['editor_read', 'owner_memory_propose', 'owner_memory_search'])
-    assert.ok(
-      approvals.some((c) => c.name === name && c.always === false),
-      name,
-    )
+  assert.ok(approvals.some((c) => c.name === 'editor_read' && c.always === false))
+  assert.ok(
+    !approvals.some((c) => ['owner_memory_propose', 'owner_memory_search'].includes(c.name)),
+  )
+  const log = await page.evaluate(() => window.cclinkStudio.diagnostics.getMainLogSnapshot())
+  const marker = '[OwnerIdentity] '
+  const identities = log.entries
+    .filter((e) => e.message.startsWith(marker))
+    .map((e) => {
+      assert.ok(!e.message.includes('改后的说明') && !e.message.includes(rule))
+      return JSON.parse(e.message.slice(marker.length))
+    })
+  const digest = createHash('sha256').update(description).digest('hex')
+  const turns = identities.filter(
+    (e) =>
+      e.ownerId === fixture.owner &&
+      e.descriptionSha256 === digest &&
+      e.truncated &&
+      e.descriptionChars === description.length,
+  )
+  assert.ok(turns.some((e) => e.conversationId === 'owner-desk-' + fixture.owner))
+  assert.ok(
+    turns.some(
+      (e) =>
+        /-(main|chat)$/.test(e.conversationId) &&
+        e.memoryUsed.some((m) => m.id === 'M-1' && m.version === 1),
+    ),
+  )
   console.log('PASS 主聊天 MCP 提议、确认卡、名下交办只读和新交办身份与记忆回执（本地协议夹具）')
 } catch (e) {
   console.error(

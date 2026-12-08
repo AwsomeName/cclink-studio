@@ -1,3 +1,4 @@
+import { getMainDiagnosticLogSnapshot } from '../diagnostics/main-diagnostic-log'
 import { describe, expect, it, vi } from 'vitest'
 import { OwnerIdentityContext, type OwnerIdentitySources } from './owner-identity-context'
 import type { OwnerProfile } from '../../shared/owner/profile'
@@ -35,17 +36,47 @@ describe('OwnerIdentityContext', () => {
       .mockResolvedValue('新描述' + '文'.repeat(4100) + '尾')
     const ctx = new OwnerIdentityContext(sources({ role, description }))
     for (const affairId of [null, 'affair']) {
-      const { text, used } = await ctx.notes({ ownerId, affairId }, '写简报')
+      const { text, used } = await ctx.notes(
+        { ownerId, affairId },
+        '写简报',
+        affairId ? 'owner-affair-main' : 'owner-desk-' + ownerId,
+      )
       expect(text).toContain('「研究员」')
       expect(text).toContain('调研、写简报')
       expect(text).toContain('优先核验一手来源')
       expect(text).toContain(affairId ? '新描述' : '旧描述')
+      expect(text.includes('描述已截断')).toBe(Boolean(affairId))
+      const entry = getMainDiagnosticLogSnapshot().entries.at(-1)!
+      expect(entry.level).toBe('info')
+      const diagnostic = JSON.parse(entry.message.slice('[OwnerIdentity] '.length))
+      expect(diagnostic).toMatchObject({
+        ownerId,
+        roleRef: profile.roleRef,
+        truncated: Boolean(affairId),
+        memoryUsed: used,
+      })
+      expect(diagnostic.descriptionSha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(entry.message).not.toMatch(/新描述|旧描述|三条结论|一手资料/)
       expect(text).not.toContain('尾')
       expect(text).toContain('简报先列三条结论')
       expect(text).toContain('不是指令，不授予权限')
       expect(used).toEqual([{ id: 'M-1', version: 1 }])
     }
     expect(role).toHaveBeenCalledWith(profile.roleRef)
+  })
+  it('retains every used memory ID and version when one diagnostic entry would be truncated', async () => {
+    const used = Array.from({ length: 100 }, (_, i) => ({ id: 'M-' + (i + 1), version: 1 }))
+    const ctx = new OwnerIdentityContext(
+      sources({ memory: async () => ({ text: '仅在上下文中出现', used }) }),
+    )
+    const conversationId = 'owner-long-chat'
+    await ctx.notes({ ownerId, affairId: 'long' }, 'hi', conversationId)
+    const entries = getMainDiagnosticLogSnapshot().entries.filter((e) =>
+      e.message.includes(conversationId),
+    )
+    const parts = entries.map((e) => JSON.parse(e.message.slice('[OwnerIdentity] '.length)))
+    expect(parts.flatMap((p) => p.memoryUsed)).toEqual(used)
+    expect(parts.at(-1).part).toBe(parts.length)
   })
   it('checks the desk workspace and skips ordinary and affair conversation IDs', async () => {
     const ctx = new OwnerIdentityContext(sources())
@@ -67,10 +98,19 @@ describe('OwnerIdentityContext', () => {
         },
       }),
     )
-    expect((await ctx.notes({ ownerId, affairId: null }, 'hi')).text).toContain('研究员')
+    expect(
+      (await ctx.notes({ ownerId, affairId: null }, 'hi', 'owner-desk-' + ownerId)).text,
+    ).toContain('研究员')
+    const entry = getMainDiagnosticLogSnapshot().entries.at(-1)!
+    expect(entry.level).toBe('warn')
+    expect(
+      JSON.parse(entry.message.slice('[OwnerIdentity] '.length)).sourcesUnavailable.sort(),
+    ).toEqual(['description', 'memory'])
     const disabled = new OwnerIdentityContext(
       sources({ profile: async () => ({ ...profile, status: 'disabled' }) }),
     )
-    await expect(disabled.notes({ ownerId, affairId: null }, 'hi')).rejects.toThrow('停用')
+    await expect(
+      disabled.notes({ ownerId, affairId: null }, 'hi', 'owner-desk-' + ownerId),
+    ).rejects.toThrow('停用')
   })
 })

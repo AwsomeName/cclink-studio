@@ -69,6 +69,12 @@ describe('OwnerRuntime agent port', () => {
     expect(port.agent.replies('owner-a-main', runId)).toEqual(['{"ticket":"t"}'])
   })
 
+  it('keeps memory tools out of a worker without writable resources', async () => {
+    const { port, bridge } = setup()
+    expect((await port.agent.send('owner-a-b', '调研', '执行')).status).toBe('accepted')
+    expect(bridge.startStudioRun.mock.calls[0]?.[0].context).toMatchObject({ allowedTools: [] })
+  })
+
   it('reports a busy conversation instead of sending, and an unknown old run as having no reply', async () => {
     const { port, bridge, runs } = setup()
     bridge.isBusy.mockReturnValueOnce(true)

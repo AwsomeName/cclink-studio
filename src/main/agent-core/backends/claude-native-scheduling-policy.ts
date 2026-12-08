@@ -1,6 +1,7 @@
 import { editorBatchPaths } from '../tools/editor-batch-paths'
-import { lstat, readlink } from 'node:fs/promises'
-import { dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path'
+import { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
+export { resolveProjectedSymlinkTarget } from '../../fs/projected-realpath'
+import { isAbsolute, resolve } from 'node:path'
 import policyManifest from './claude-native-scheduling-policy.json'
 
 export const CLAUDE_NATIVE_SCHEDULING_TOOLS = Object.freeze([
@@ -280,39 +281,6 @@ function normalizeShellPathToken(rawToken: string): string {
   )
     return ''
   return token
-}
-
-export async function resolveProjectedSymlinkTarget(candidate: string, depth = 0): Promise<string> {
-  if (depth > 16) throw new Error('符号链接层级过深')
-
-  const absolute = resolve(candidate)
-  const root = parse(absolute).root
-  const segments = relative(root, absolute).split(sep).filter(Boolean)
-  let projected = root
-  for (let index = 0; index < segments.length; index += 1) {
-    projected = resolve(projected, segments[index])
-    try {
-      const entry = await lstat(projected)
-      if (!entry.isSymbolicLink()) continue
-      const linkTarget = await readlink(projected)
-      return resolveProjectedSymlinkTarget(
-        resolve(dirname(projected), linkTarget, ...segments.slice(index + 1)),
-        depth + 1,
-      )
-    } catch (error) {
-      if (isMissingPathError(error)) {
-        return resolve(projected, ...segments.slice(index + 1))
-      }
-      throw error
-    }
-  }
-  return projected
-}
-
-function isMissingPathError(error: unknown): boolean {
-  return (
-    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT'
-  )
 }
 
 function normalizePolicyPath(rawPath: string): string {

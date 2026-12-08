@@ -32,6 +32,8 @@ const MAX_FACTS = 8
  * for the user, facts from the user's own conversation take effect and can be removed.
  */
 export class OwnerMemoryService {
+  // A removal may drain a live backend. Its pending memory calls must never wait on that removal.
+  private readonly removals = new Map<string, Promise<void>>()
   private tail: Promise<unknown> = Promise.resolve()
   constructor(
     private readonly dir: string,
@@ -127,8 +129,16 @@ export class OwnerMemoryService {
       (await this.load(ownerId)).entries.filter((e) => e.status !== 'removed'),
     )
   }
+  private assertSessionAvailable(ownerId: string) {
+    if (this.removals.has(ownerId)) throw Error('正在撤销记忆，请在本轮结束后重试')
+  }
+  async listForSession(ownerId: string): Promise<MemoryEntry[]> {
+    this.assertSessionAvailable(ownerId)
+    return this.list(ownerId)
+  }
   /** A model's proposal. Rules and anything from outside content wait for the user. */
-  propose(ownerId: string, proposal: MemoryProposal): Promise<MemoryEntry> {
+  async propose(ownerId: string, proposal: MemoryProposal): Promise<MemoryEntry> {
+    this.assertSessionAvailable(ownerId)
     return this.serial(async () => {
       const p = memoryProposal.parse(proposal)
       const rejected = memoryRejection(p.text)
@@ -185,8 +195,8 @@ export class OwnerMemoryService {
     })
   }
   /** Removing really drops the text; the audit keeps only that it was removed. */
-  remove(ownerId: string, id: string): Promise<void> {
-    return this.serial(async () => {
+  async remove(ownerId: string, id: string): Promise<void> {
+    const removal = this.serial(async () => {
       const data = await this.load(ownerId)
       const entry = data.entries.find((x) => x.id === id)
       if (!entry || entry.status === 'removed') return
@@ -203,12 +213,19 @@ export class OwnerMemoryService {
         { op: 'remove', id },
       )
     })
+    this.removals.set(ownerId, removal)
+    try {
+      await removal
+    } finally {
+      if (this.removals.get(ownerId) === removal) this.removals.delete(ownerId)
+    }
   }
   /**
    * What goes into an Owner turn: every active rule, then the facts that share the most words with
    * the query, within budget. Returned ids and versions are recorded with the run.
    */
-  inject(ownerId: string, query: string): Promise<MemoryInjection> {
+  async inject(ownerId: string, query: string): Promise<MemoryInjection> {
+    this.assertSessionAvailable(ownerId)
     return this.serial(async () => {
       const active = (await this.load(ownerId)).entries.filter((e) => e.status === 'active')
       const used: MemoryInjection['used'] = []

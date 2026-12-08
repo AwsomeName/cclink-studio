@@ -8,6 +8,7 @@ import type {
 import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor } from './work-task-write-policy.js'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { isOwnerMemoryConversation, OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { ownerToolPlan } from './owner-tool-policy'
 import {
   ownerWriteHost,
@@ -280,6 +281,12 @@ export class AgentToolAuthorizationBroker {
     if (!host?.authority) return { behavior: 'deny', reason: 'Bot 授权服务尚未就绪' }
     try {
       const authority = await host.authority(context)
+      if (OWNER_MEMORY_TOOLS.some((name) => name === toolName)) {
+        // authority checked the live profile and assignment. Adoption has its own user card.
+        return isOwnerMemoryConversation(context) && context.agentRunId
+          ? { behavior: 'allow' }
+          : { behavior: 'deny', reason: '只有主聊天和协调会话可以访问 Bot 记忆' }
+      }
       const runKey = context.conversationId + '/' + context.agentRunId
       const read = annotations.readOnlyHint && !annotations.destructiveHint
       const owner = await ownerToolPlan(authority, toolName, params, read)
