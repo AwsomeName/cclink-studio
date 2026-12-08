@@ -52,7 +52,7 @@ try {
   )
 
   // 2. 新建 is one click: a name and an avatar are generated and its main chat opens on the right.
-  // The name and avatar are changed on its board. Permission levels stay hidden until slice 2.
+  // Change the name and avatar on the board and verify that the Bot keeps its permission level.
   await contacts.getByRole('button', { name: '新建 Bot' }).click()
   const firstRow = contacts.locator('[data-owner-contact]').first()
   await firstRow.waitFor()
@@ -68,7 +68,7 @@ try {
   await firstRow.getByRole('button', { name: '看小研的看板' }).click()
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
-  assert(!(await page.getByText('第二刀启用').count()), '还没生效的权限级别仍然显示')
+  await board.getByTitle('当前权限级别').filter({ hasText: '完全访问' }).waitFor()
   await board.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('研究员')
   await page.getByLabel('头像文字').fill('研')
@@ -81,10 +81,9 @@ try {
   await board.getByRole('button', { name: '保存' }).click()
   await board.getByText('研究员 的看板').waitFor()
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).getByText('研究员').waitFor()
-  assert(
-    !(await board.getByRole('tab', { name: '代批与放行' }).count()),
-    '看板还有“代批与放行”页签',
-  )
+  await board.getByRole('tab', { name: '代批与放行' }).click()
+  assert((await board.getByLabel('权限级别').inputValue()) === 'full', '编辑资料改变了权限级别')
+  await board.getByRole('tab', { name: '记忆', exact: true }).click()
   // The readable folder keeps the name it was created with; 描述.md belongs to the user.
   await readFile(join(space, 'Owner', '小研', '描述.md'), 'utf8')
   await shot('3-owner-board')
