@@ -1,3 +1,4 @@
+import { LEVEL_NOTES } from './new-bot-options'
 import { OwnerRoleSelect } from './owner-role-select'
 import { OwnerBoardBottom } from './owner-board-bottom'
 import { OwnerDescriptionEditor } from './owner-description-editor'
@@ -51,13 +52,6 @@ export function OwnerAvatar({ p, size = 18 }: { p: Pick<OwnerProfile, 'avatar'>;
 }
 
 const LEVELS_VISIBLE = true
-
-const LEVEL_NOTES: Record<OwnerLevel, string> = {
-  full: '按 Studio 权限模式在约定范围内写入；允许自动运行的脚本和范围内删除会记录审计。',
-  delegate: '代批尚未开放，当前逐项询问用户。',
-  edits: '按 Studio 分类模式执行，只读自动放行，写入需要确认。',
-  ask: '每个需要权限的动作都问你。',
-}
 
 /** 新建 Owner: a center Tab, so the conversation on the right is not interrupted. */
 export function NewOwnerForm({ done }: { done: (id: string) => void }) {

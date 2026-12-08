@@ -15,7 +15,13 @@ import { BotCreateError } from './bot-create-error'
 import { deriveBotRuntimeState, useBotGrayTotal, useBotRedTotal } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
-import { ownerDeskConversation } from '@shared/owner/profile'
+import { LEVEL_NOTES } from './new-bot-options'
+import {
+  ownerDeskConversation,
+  OWNER_LEVELS,
+  OWNER_LEVEL_LABELS,
+  type OwnerLevel,
+} from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeForPath } from './affair-home'
@@ -23,9 +29,13 @@ import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
 import './owner.css'
 
 /** The verified project at click time is still the target if navigation races with creation. */
-async function createAndOpen(home: WorkspaceHome, setError: (e: string) => void): Promise<void> {
+async function createAndOpen(
+  home: WorkspaceHome,
+  level: OwnerLevel,
+  setError: (e: string) => void,
+): Promise<void> {
   try {
-    const profile = await createBotNow(home)
+    const profile = await createBotNow(home, level)
     useToastStore.getState().show('已新建「' + profile.name + '」，可以在看板里编辑资料', 'info')
     await openOwnerDesk(profile.id)
   } catch (e) {
@@ -37,6 +47,7 @@ export function BotListPanel() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const profiles = useOwnerProfiles((s) => s.items)
+  const [level, setLevel] = useState<OwnerLevel>('full')
   const [error, setError] = useState('')
   const [check, setCheck] = useState<{
     locations: Record<string, HomeLocation>
@@ -186,16 +197,34 @@ export function BotListPanel() {
         )}
       </div>
       <div className="own-tree-foot">
+        <label>
+          新建权限{' '}
+          <select
+            aria-label="新建 Bot 权限级别"
+            value={level}
+            onChange={(e) => setLevel(e.target.value as OwnerLevel)}
+          >
+            {OWNER_LEVELS.map((l) => (
+              <option key={l} value={l}>
+                {OWNER_LEVEL_LABELS[l]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <small className="own-side-note">{LEVEL_NOTES[level]}</small>
         <button
           type="button"
           disabled={!!reason || !!profileError}
           aria-label="新建 Bot"
           onClick={() => {
             if (workspace.kind === 'local')
-              void createAndOpen(homeForPath(workspace.path, spaces), setError)
+              void createAndOpen(homeForPath(workspace.path, spaces), level, setError)
           }}
         >
           ＋ 新建 Bot
+        </button>
+        <button disabled={!!reason || !!profileError} onClick={() => openOwnerHome('new-owner')}>
+          填写资料后创建
         </button>
         <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>

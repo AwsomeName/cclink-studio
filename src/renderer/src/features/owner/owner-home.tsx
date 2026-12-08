@@ -1,3 +1,5 @@
+import { NewBotOptions, creationLevel } from './new-bot-options'
+import type { OwnerLevel } from '@shared/owner/profile'
 import { useEffect, useRef, useState } from 'react'
 import { acceptDirectory } from './owner-store'
 import { converse } from './research-work'
@@ -121,8 +123,8 @@ function Compose({
     useOwnerProfiles.getState().setPreselect(null)
   }, [preselect, patchDraft])
   /** 新建 Bot is one click: a generated name and avatar, then it is the one responsible. */
-  const newBot = () =>
-    void createBotNow()
+  const newBot = (level: OwnerLevel) =>
+    void createBotNow(undefined, level)
       .then((p) => setOwnerId(p.id))
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
   async function start() {
@@ -199,7 +201,11 @@ function Compose({
           <select
             aria-label="主负责 Bot"
             value={ownerId}
-            onChange={(e) => (e.target.value === '__new' ? newBot() : setOwnerId(e.target.value))}
+            onChange={(e) => {
+              const level = creationLevel(e.target.value)
+              if (level) newBot(level)
+              else setOwnerId(e.target.value)
+            }}
           >
             <option value="">选择主负责 Bot…</option>
             {owners.map((p) => (
@@ -207,7 +213,7 @@ function Compose({
                 {p.name}
               </option>
             ))}
-            <option value="__new">＋ 新建 Bot</option>
+            <NewBotOptions />
           </select>
           <button
             className="own-primary"
@@ -218,13 +224,7 @@ function Compose({
           </button>
         </div>
         {!owners.length && (
-          <p className="own-side-note">
-            还没有 Bot。每件事务都要有一个主负责 Bot，
-            <button className="own-link" onClick={newBot}>
-              先新建一个
-            </button>
-            。
-          </p>
+          <p className="own-side-note">还没有 Bot。请在「主负责 Bot」中选择新 Bot 的权限级别。</p>
         )}
         {location?.error && (
           <p role="alert">

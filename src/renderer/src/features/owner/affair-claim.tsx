@@ -1,3 +1,4 @@
+import { NewBotOptions, creationLevel } from './new-bot-options'
 import React from 'react'
 import { sameHome, type HomeLocation } from '@shared/owner/affair'
 import type { OwnerProfile } from '@shared/owner/profile'
@@ -68,8 +69,10 @@ export function AffairClaim({
         setBusy(true)
         try {
           // 新建 Bot is one click: a generated name and avatar, then it claims this affair.
-          const owner =
-            ownerId === '__new' ? await createBotNow(home) : owners.find((p) => p.id === ownerId)
+          const level = creationLevel(ownerId)
+          const owner = level
+            ? await createBotNow(home, level)
+            : owners.find((p) => p.id === ownerId)
           await assignAffair(a.id, owner?.id ?? ownerId, a.directory!.revision)
           notify('已认领给 ' + (owner?.name ?? 'Bot'))
         } catch (err) {
@@ -88,7 +91,7 @@ export function AffairClaim({
             {p.name}
           </option>
         ))}
-      <option value="__new">＋ 新建 Bot</option>
+      <NewBotOptions />
     </select>
   )
 }

@@ -1,5 +1,10 @@
 import type { WorkspaceHome } from '@shared/owner/affair'
-import { OWNER_COLORS, type OwnerProfile, type OwnerProfileInput } from '@shared/owner/profile'
+import {
+  OWNER_COLORS,
+  type OwnerProfile,
+  type OwnerLevel,
+  type OwnerProfileInput,
+} from '@shared/owner/profile'
 import { useOwnerProfiles } from './owner-profiles-store'
 
 // 新建 Bot is one click (2026-12-05): it gets a name and an avatar right away, both changeable
@@ -27,7 +32,10 @@ export function nextBotIdentity(
 export const NEEDS_MY_SPACE = '新建 Bot 前要先设置「我的空间」：Bot 和它的交办记录都保存在那里。'
 
 /** Creates a Bot immediately with a generated name and avatar. Errors read as plain sentences. */
-export async function createBotNow(claimHome?: WorkspaceHome): Promise<OwnerProfile> {
+export async function createBotNow(
+  claimHome?: WorkspaceHome,
+  level: OwnerLevel = 'full',
+): Promise<OwnerProfile> {
   try {
     const store = useOwnerProfiles.getState()
     if (!store.loaded) await store.load()
@@ -36,7 +44,7 @@ export async function createBotNow(claimHome?: WorkspaceHome): Promise<OwnerProf
         ...nextBotIdentity(useOwnerProfiles.getState().items),
         roleRef: null,
         duty: '',
-        level: 'full',
+        level,
       },
       claimHome,
     )

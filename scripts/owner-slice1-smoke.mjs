@@ -53,6 +53,10 @@ try {
 
   // 2. 新建 is one click: a name and an avatar are generated and its main chat opens on the right.
   // Change the name and avatar on the board and verify that the Bot keeps its permission level.
+  const newLevel = contacts.getByLabel('新建 Bot 权限级别')
+  assert((await newLevel.inputValue()) === 'full', '默认级别应为完全访问')
+  await contacts.getByText(/脚本需经验证的系统沙箱/).waitFor()
+  await newLevel.selectOption('edits')
   await contacts.getByRole('button', { name: '新建 Bot' }).click()
   const firstRow = contacts.locator('[data-owner-contact]').first()
   await firstRow.waitFor()
@@ -68,7 +72,7 @@ try {
   await firstRow.getByRole('button', { name: '看小研的看板' }).click()
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
-  await board.getByTitle('当前权限级别').filter({ hasText: '完全访问' }).waitFor()
+  await board.getByTitle('当前权限级别').filter({ hasText: '写入时确认' }).waitFor()
   await board.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('研究员')
   await page.getByLabel('头像文字').fill('研')
@@ -82,7 +86,7 @@ try {
   await board.getByText('研究员 的看板').waitFor()
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).getByText('研究员').waitFor()
   await board.getByRole('tab', { name: '代批与放行' }).click()
-  assert((await board.getByLabel('权限级别').inputValue()) === 'full', '编辑资料改变了权限级别')
+  assert((await board.getByLabel('权限级别').inputValue()) === 'edits', '编辑资料改变了权限级别')
   await board.getByRole('tab', { name: '记忆', exact: true }).click()
   // The readable folder keeps the name it was created with; 描述.md belongs to the user.
   await readFile(join(space, 'Owner', '小研', '描述.md'), 'utf8')
@@ -558,6 +562,22 @@ try {
     '启用后仍有停用暂停',
   )
   step('11 恢复启用后，交办列表即时解除因停用写入的暂停')
+  await openPanel(again, 'Bot')
+  await again.getByRole('button', { name: '填写资料后创建' }).click()
+  const form = again.getByRole('region', { name: '新建 Bot' })
+  await form.getByLabel('Bot 名字').fill('权限验收')
+  assert(
+    await form.getByRole('radio', { name: /完全访问/ }).isChecked(),
+    '表单默认级别应为完全访问',
+  )
+  await form.getByRole('radio', { name: /逐项确认/ }).check()
+  await form.getByRole('button', { name: '创建并打开看板' }).click()
+  await again
+    .locator('[data-owner-board]:visible')
+    .getByTitle('当前权限级别')
+    .filter({ hasText: '逐项确认' })
+    .waitFor()
+  step('12 在新建表单选择逐项确认，创建后看板显示所选级别')
   await s.close()
 } catch (e) {
   await s.fail(e)

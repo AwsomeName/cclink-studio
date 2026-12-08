@@ -32,7 +32,7 @@ export type OwnerLevel = z.infer<typeof ownerLevel>
 export const OWNER_LEVEL_LABELS: Record<OwnerLevel, string> = {
   full: '完全访问',
   delegate: 'Bot 代批',
-  edits: '自动接受编辑',
+  edits: '写入时确认',
   ask: '逐项确认',
 }
 export const OWNER_COLORS = ['blue', 'amber', 'green', 'purple', 'gray'] as const
