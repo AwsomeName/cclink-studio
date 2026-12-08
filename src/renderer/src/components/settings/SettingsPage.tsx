@@ -1318,8 +1318,7 @@ export function SettingsPage({
                 <div className="settings-label">
                   <span>紧凑浏览器工具栏</span>
                   <span className="settings-description">
-                    后退、刷新和网站名并入标签行，点网站名或按 ⌘L
-                    编辑网址；关闭后恢复独立的完整地址栏。
+                    单屏时将网页导航和网站名并入标签行。点网站名或按 ⌘L 编辑网址。分屏或关闭此项时，地址栏独占一行。
                   </span>
                 </div>
                 <div className="settings-control">

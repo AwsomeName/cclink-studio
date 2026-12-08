@@ -1,0 +1,1971 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio · 标签行与浏览器控件整体位置重设计（2026-12-07）</title>
+    <style>
+      /* ======================================================================
+         1. 现有项目真实主题变量（src/renderer/src/assets/main.css）
+         ====================================================================== */
+      .theme-dark {
+        --bg-titlebar: #323233;
+        --bg-workbench: #1e1e1e;
+        --bg-tab: #2d2d2d;
+        --bg-tab-active: #1e1e1e;
+        --bg-toolbar: #252526;
+        --bg-input: #3c3c3c;
+        --bg-secondary: #2d2d2d;
+        --bg-hover: #2a2d2e;
+        --bg-active: #37373d;
+
+        --text-primary: #cccccc;
+        --text-secondary: #969696;
+        --text-active: #ffffff;
+        --text-accent: #007acc;
+        --accent: #0078d4;
+
+        --border-color: #3c3c3c;
+        --border-subtle: #2b2b2b;
+        --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.5);
+
+        --stage-bg: #17181b;
+        --stage-border: #303138;
+        --stage-label: #a1a1aa;
+        --web-preview-bg: #16171a;
+        --web-preview-line: #27282e;
+      }
+
+      .theme-light {
+        --bg-titlebar: #dddddd;
+        --bg-workbench: #ffffff;
+        --bg-tab: #ececec;
+        --bg-tab-active: #ffffff;
+        --bg-toolbar: #f3f3f3;
+        --bg-input: #ffffff;
+        --bg-secondary: #ececec;
+        --bg-hover: #e8e8e8;
+        --bg-active: #d6d6d6;
+
+        --text-primary: #1e1e1e;
+        --text-secondary: #616161;
+        --text-active: #000000;
+        --text-accent: #007acc;
+        --accent: #0078d4;
+
+        --border-color: #d4d4d4;
+        --border-subtle: #e0e0e0;
+        --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.12);
+
+        --stage-bg: #f4f4f6;
+        --stage-border: #d4d4d9;
+        --stage-label: #52525b;
+        --web-preview-bg: #fafafa;
+        --web-preview-line: #e4e4e7;
+      }
+
+      /* 作用域色带色板（仅解剖示意使用） */
+      :root {
+        --scope-tab: #38bdf8;
+        --scope-web: #a78bfa;
+        --scope-group: #fbbf24;
+        --scope-global: #34d399;
+        --scope-conflict: #f87171;
+      }
+
+      /* ======================================================================
+         2. 页面框架样式
+         ====================================================================== */
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 0 0 88px;
+        background: #111215;
+        color: #e4e4e7;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .page-header {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 13px 28px;
+        background: rgba(17, 18, 21, 0.92);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid #27272a;
+      }
+
+      .page-title h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        color: #fafafa;
+      }
+
+      .page-title p {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: #a1a1aa;
+      }
+
+      .controls-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .segmented {
+        display: inline-flex;
+        padding: 2px;
+        border: 1px solid #303036;
+        border-radius: 7px;
+        background: #1b1c21;
+      }
+
+      .segmented button {
+        border: 0;
+        border-radius: 5px;
+        padding: 5px 11px;
+        background: transparent;
+        color: #a1a1aa;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .segmented button:hover {
+        color: #f4f4f5;
+      }
+
+      .segmented button.active {
+        background: #007acc;
+        color: #ffffff;
+        font-weight: 500;
+      }
+
+      .main-container {
+        max-width: 1460px;
+        margin: 0 auto;
+        padding: 24px 28px 0;
+      }
+
+      .section {
+        margin-bottom: 40px;
+      }
+
+      .section-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 14px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #27272a;
+      }
+
+      .section-head h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: #fafafa;
+      }
+
+      .section-head .subtitle {
+        font-size: 12px;
+        color: #a1a1aa;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        margin-left: 6px;
+        vertical-align: middle;
+      }
+
+      .badge-rec {
+        background: rgba(0, 122, 204, 0.22);
+        color: #56b6ff;
+        border: 1px solid rgba(86, 182, 255, 0.4);
+      }
+
+      .badge-warn {
+        background: rgba(248, 113, 113, 0.16);
+        color: #fca5a5;
+        border: 1px solid rgba(248, 113, 113, 0.35);
+      }
+
+      .badge-alt {
+        background: rgba(161, 161, 170, 0.15);
+        color: #d4d4d8;
+        border: 1px solid rgba(161, 161, 170, 0.28);
+      }
+
+      .badge-height {
+        background: rgba(52, 211, 153, 0.14);
+        color: #6ee7b7;
+        border: 1px solid rgba(52, 211, 153, 0.3);
+      }
+
+      .badge-height-loss {
+        background: rgba(251, 191, 36, 0.14);
+        color: #fcd34d;
+        border: 1px solid rgba(251, 191, 36, 0.32);
+      }
+
+      /* 主题视图切换 */
+      .dual-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      body[data-view-theme='dark'] .theme-light-pane {
+        display: none;
+      }
+
+      body[data-view-theme='light'] .theme-dark-pane {
+        display: none;
+      }
+
+      /* 卡片通用 */
+      .card {
+        background: #18191d;
+        border: 1px solid #2a2b32;
+        border-radius: 12px;
+        padding: 18px 20px;
+        margin-bottom: 18px;
+      }
+
+      .card.recommended {
+        border-color: rgba(0, 122, 204, 0.75);
+        box-shadow: 0 0 0 1px rgba(0, 122, 204, 0.22);
+      }
+
+      .card-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .card-head h3 {
+        margin: 0;
+        font-size: 15px;
+        color: #fafafa;
+      }
+
+      .card-desc {
+        margin: 0 0 12px;
+        font-size: 12.5px;
+        color: #a1a1aa;
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .meta-box {
+        padding: 9px 11px;
+        border-radius: 7px;
+        background: #131418;
+        border: 1px solid #25262d;
+        font-size: 12px;
+      }
+
+      .meta-box strong {
+        display: block;
+        margin-bottom: 3px;
+        font-size: 11.5px;
+        color: #d4d4d8;
+      }
+
+      .meta-box span {
+        color: #9ca3af;
+      }
+
+      /* ======================================================================
+         3. 现状解剖图作用域图例与批注条
+         ====================================================================== */
+      .legend-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-bottom: 12px;
+        font-size: 12px;
+        color: #d4d4d8;
+      }
+
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .legend-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+      }
+
+      .anatomy-bars {
+        display: flex;
+        min-width: 960px;
+        gap: 2px;
+        margin-top: 6px;
+        font-size: 11px;
+      }
+
+      .anatomy-seg {
+        padding: 3px 6px;
+        border-radius: 4px;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 500;
+      }
+
+      .seg-tab {
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        color: #7dd3fc;
+      }
+
+      .seg-web {
+        background: rgba(167, 139, 250, 0.15);
+        border: 1px solid rgba(167, 139, 250, 0.45);
+        color: #c4b5fd;
+      }
+
+      .seg-group {
+        background: rgba(251, 191, 36, 0.14);
+        border: 1px solid rgba(251, 191, 36, 0.4);
+        color: #fde68a;
+      }
+
+      .seg-global {
+        background: rgba(52, 211, 153, 0.13);
+        border: 1px solid rgba(52, 211, 153, 0.38);
+        color: #6ee7b7;
+      }
+
+      .conflict-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 5px;
+        background: rgba(248, 113, 113, 0.13);
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        color: #fca5a5;
+        font-size: 11.5px;
+      }
+
+      .conflict-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      /* ======================================================================
+         4. 真实比例工作台模拟器（行高 36px，独立栏 36px/42px）
+         ====================================================================== */
+      .stage {
+        border-radius: 9px;
+        border: 1px solid var(--stage-border);
+        background: var(--stage-bg);
+        padding: 10px 12px 12px;
+        overflow-x: auto;
+      }
+
+      .stage-caption {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 7px;
+        font-size: 11px;
+        color: var(--stage-label);
+      }
+
+      .mock-wb {
+        border: 1px solid var(--border-color);
+        border-radius: 7px;
+        background: var(--bg-workbench);
+        overflow: visible;
+        position: relative;
+      }
+
+      .wb-1080 {
+        min-width: 960px;
+      }
+
+      .wb-720 {
+        width: 720px;
+      }
+
+      .wb-540 {
+        width: 540px;
+      }
+
+      .tab-bar {
+        display: flex;
+        align-items: stretch;
+        height: 36px;
+        background: var(--bg-tab);
+        border-bottom: 1px solid var(--border-color);
+        border-radius: 6px 6px 0 0;
+        position: relative;
+        user-select: none;
+      }
+
+      .tab-bar.group-inactive .tab.active {
+        color: var(--text-secondary);
+      }
+
+      .tab-bar.group-inactive .tab.active::after {
+        background: transparent;
+      }
+
+      .tab-bar.group-inactive .tab.active svg {
+        color: inherit;
+        opacity: 0.78;
+      }
+
+      .tab-bar.group-inactive .editor-group-actions {
+        opacity: 0.65;
+      }
+
+      .tab-bar button,
+      .standalone-toolbar button {
+        border: 1px solid transparent;
+        background: transparent;
+        font: inherit;
+        cursor: pointer;
+        padding: 0;
+        margin: 0;
+        transition:
+          background 100ms ease-out,
+          color 100ms ease-out,
+          border-color 100ms ease-out;
+      }
+
+      .tab-bar button:focus-visible,
+      .standalone-toolbar button:focus-visible {
+        outline: 2px solid var(--text-accent);
+        outline-offset: -2px;
+      }
+
+      .tab-strip-shell {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        position: relative;
+      }
+
+      .tab-strip {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .tab-strip.fade-right::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 20px;
+        background: linear-gradient(to left, var(--bg-tab), transparent);
+        pointer-events: none;
+      }
+
+      .tab-strip.fade-left::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 16px;
+        background: linear-gradient(to right, var(--bg-tab), transparent);
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      .tab {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 10px;
+        height: 100%;
+        background: var(--bg-tab);
+        border-right: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        white-space: nowrap;
+        position: relative;
+        max-width: 158px;
+      }
+
+      .tab.pinned {
+        width: 36px;
+        padding: 0;
+        justify-content: center;
+      }
+
+      .tab.active {
+        background: var(--bg-tab-active);
+        color: var(--text-active);
+      }
+
+      .tab.active::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 2px;
+        background: var(--text-accent);
+      }
+
+      .tab-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tab svg {
+        flex-shrink: 0;
+        opacity: 0.75;
+      }
+
+      .tab.active svg {
+        opacity: 1;
+        color: var(--text-accent);
+      }
+
+      /* 模拟下方页面主体（用于直观看懂网页可视高度变化） */
+      .mock-page-body {
+        height: 28px;
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-secondary);
+        background: var(--web-preview-bg);
+        border-radius: 0 0 6px 6px;
+      }
+
+      .mock-page-body .page-pill {
+        padding: 1px 7px;
+        border-radius: 4px;
+        border: 1px solid var(--web-preview-line);
+        font-size: 10.5px;
+      }
+
+      /* 右侧编辑器组操作 & 新建动作 */
+      .editor-group-actions {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 2px;
+        padding: 0 5px;
+        border-left: 1px solid var(--border-color);
+        background: var(--bg-tab);
+      }
+
+      .group-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 26px;
+        border-radius: 5px;
+        color: var(--text-secondary);
+        font-size: 14px;
+      }
+
+      .group-btn:hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .tab-create-actions {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 3px;
+        padding: 0 6px;
+        border-left: 1px solid var(--border-color);
+        background: var(--bg-tab);
+      }
+
+      .create-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border: 1px solid var(--border-subtle) !important;
+        border-radius: 5px;
+        color: var(--text-secondary);
+      }
+
+      .create-btn:hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      /* ======================================================================
+         5. 各类浏览器与滚动控件样式
+         ====================================================================== */
+      /* 现状细滚动按钮 */
+      .scroll-current {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        padding: 0 2px;
+        border-left: 1px solid var(--border-subtle);
+      }
+
+      .scroll-current button {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 28px;
+        border-radius: 4px;
+        color: var(--text-secondary);
+      }
+
+      .scroll-current button:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+
+      /* 方案 A 升级滚动按钮（用于 L1 / L3 保留滚动时） */
+      .scroll-refined {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 1px;
+        padding: 0 4px;
+        border-left: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+      }
+
+      .scroll-refined button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 23px;
+        height: 26px;
+        border-radius: 4px;
+        color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
+      }
+
+      .scroll-refined button:not(:disabled):hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .scroll-refined button:disabled {
+        color: var(--text-secondary);
+        opacity: 0.42;
+        cursor: default;
+      }
+
+      /* 两端包裹式滚动（L1 标签条两端） */
+      .scroll-bookend {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 24px;
+        height: 100%;
+        background: var(--bg-tab);
+      }
+
+      .scroll-bookend.left {
+        border-right: 1px solid var(--border-color);
+      }
+
+      .scroll-bookend.right {
+        border-left: 1px solid var(--border-color);
+      }
+
+      .scroll-bookend button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 26px;
+        border-radius: 4px;
+        color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
+      }
+
+      .scroll-bookend button:not(:disabled):hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .scroll-bookend button:disabled {
+        color: var(--text-secondary);
+        opacity: 0.42;
+        cursor: default;
+      }
+
+      /* L2 / L4：全部标签溢出下拉按钮 +N ⌄ */
+      .overflow-menu-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        padding: 0 5px 0 3px;
+        background: var(--bg-tab);
+      }
+
+      .overflow-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        height: 24px;
+        padding: 0 6px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color) !important;
+        background: color-mix(in srgb, var(--text-active) 5%, var(--bg-tab)) !important;
+        color: var(--text-primary);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .overflow-trigger:hover,
+      .overflow-trigger[aria-expanded='true'] {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 12%, var(--bg-tab)) !important;
+      }
+
+      .overflow-popover {
+        display: none;
+        position: absolute;
+        top: 34px;
+        right: 4px;
+        width: 230px;
+        padding: 5px;
+        border-radius: 8px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        box-shadow: var(--shadow-elevated);
+        z-index: 40;
+      }
+
+      .overflow-popover.open {
+        display: block;
+      }
+
+      .overflow-popover-head {
+        padding: 3px 8px 5px;
+        font-size: 11px;
+        color: var(--text-secondary);
+        border-bottom: 1px solid var(--border-subtle);
+        margin-bottom: 4px;
+      }
+
+      .overflow-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        padding: 5px 8px;
+        border-radius: 4px;
+        color: var(--text-primary);
+        font-size: 12px;
+        text-align: left;
+      }
+
+      .overflow-item:hover {
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .overflow-item.active {
+        background: var(--bg-active);
+        color: var(--text-active);
+        font-weight: 500;
+      }
+
+      /* 通用浏览器图标按钮（采用上一轮方案 A 高清晰标准） */
+      .b-nav-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 25px;
+        height: 25px;
+        border-radius: 5px;
+        color: var(--text-primary);
+      }
+
+      .b-nav-btn.old-style {
+        color: var(--text-secondary);
+      }
+
+      .b-nav-btn:not(:disabled):hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 11%, transparent);
+      }
+
+      .b-nav-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      .b-tool-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 25px;
+        height: 25px;
+        border-radius: 5px;
+        color: var(--text-secondary);
+        font-size: 11px;
+      }
+
+      .b-tool-btn:hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .site-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 26px;
+        padding: 0 9px 0 8px;
+        border-radius: 13px;
+        border: 1px solid var(--border-color) !important;
+        background: var(--bg-workbench) !important;
+        color: var(--text-primary);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .site-chip .lock {
+        color: var(--text-secondary);
+      }
+
+      /* L2 / L4 核心：一体化浏览器地址胶囊（导航 + 网址合体） */
+      .browser-capsule-slot {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 3px;
+        padding: 0 5px 0 7px;
+        border-left: 1px solid var(--border-color);
+        background: color-mix(in srgb, var(--bg-workbench) 45%, var(--bg-tab));
+      }
+
+      .browser-unified-capsule {
+        display: inline-flex;
+        align-items: center;
+        height: 28px;
+        padding: 1px 2px 1px 2px;
+        border-radius: 14px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-workbench);
+        gap: 1px;
+      }
+
+      .browser-unified-capsule .b-nav-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+      }
+
+      .capsule-divider {
+        width: 1px;
+        height: 14px;
+        margin: 0 3px 0 2px;
+        background: var(--border-color);
+      }
+
+      .capsule-site-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 24px;
+        padding: 0 9px 0 5px;
+        border-radius: 12px;
+        color: var(--text-primary);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .capsule-site-btn:hover {
+        background: color-mix(in srgb, var(--text-active) 8%, transparent);
+        color: var(--text-active);
+      }
+
+      .capsule-site-btn .lock {
+        color: var(--text-secondary);
+      }
+
+      /* 540px 编辑网址态 */
+      .capsule-editing-input {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 9px;
+        min-width: 210px;
+        flex: 1;
+        border-radius: 6px;
+        border: 1px solid var(--text-accent);
+        background: var(--bg-input);
+        color: var(--text-primary);
+        font-size: 12px;
+      }
+
+      /* L1：左置浏览器导航区 */
+      .l1-left-nav {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 1px;
+        padding: 0 5px;
+        border-right: 1px solid var(--border-color);
+        background: color-mix(in srgb, var(--bg-workbench) 45%, var(--bg-tab));
+      }
+
+      .l1-left-nav.ghost-shift {
+        border: 1px dashed #f87171;
+        background: rgba(248, 113, 113, 0.08);
+        color: #fca5a5;
+        font-size: 10.5px;
+        padding: 0 7px;
+      }
+
+      .l1-right-site {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 2px;
+        padding: 0 5px 0 7px;
+        border-left: 1px solid var(--border-color);
+      }
+
+      /* L3 / 现状非紧凑：独立浏览器工具栏（第二行） */
+      .standalone-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        height: 36px;
+        padding: 0 8px;
+        background: var(--bg-toolbar);
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      .standalone-toolbar.legacy-42 {
+        height: 42px;
+      }
+
+      .standalone-address {
+        display: flex;
+        align-items: center;
+        flex: 1;
+        min-width: 80px;
+        gap: 6px;
+        height: 26px;
+        margin: 0 4px;
+        padding: 0 9px;
+        border-radius: 6px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-input);
+        color: var(--text-primary);
+        font-size: 12px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+
+      .standalone-toolbar.legacy-42 .standalone-address {
+        height: 30px;
+      }
+
+      .standalone-address .url-muted {
+        color: var(--text-secondary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .account-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 25px;
+        padding: 0 8px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color) !important;
+        color: var(--text-secondary);
+        font-size: 11.5px;
+        white-space: nowrap;
+      }
+
+      /* 分屏双栏模拟 */
+      .split-wrap {
+        display: flex;
+        min-width: 960px;
+        border: 1px solid var(--border-color);
+        border-radius: 7px;
+        overflow: visible;
+        background: var(--bg-workbench);
+      }
+
+      .split-pane {
+        flex: 1 1 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .split-sash {
+        flex: 0 0 2px;
+        background: var(--border-color);
+      }
+
+      /* 现状紧凑浏览器区 */
+      .current-browser-slot {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 2px;
+        padding: 0 4px 0 6px;
+        border-left: 1px solid var(--border-subtle);
+      }
+
+      .ring-conflict {
+        outline: 1.5px solid var(--scope-conflict);
+        outline-offset: 1px;
+        border-radius: 4px;
+      }
+
+      /* 状态切换 Tab */
+      .state-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 14px;
+      }
+
+      .state-tab-btn {
+        padding: 6px 12px;
+        border-radius: 7px;
+        border: 1px solid #2e3038;
+        background: #18191e;
+        color: #a1a1aa;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .state-tab-btn:hover {
+        color: #f4f4f5;
+        border-color: #444756;
+      }
+
+      .state-tab-btn.active {
+        background: rgba(0, 122, 204, 0.2);
+        border-color: #007acc;
+        color: #7cc4ff;
+        font-weight: 500;
+      }
+
+      .narrow-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: flex-start;
+      }
+
+      /* 对比总结表 */
+      .matrix-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+
+      .matrix-table th,
+      .matrix-table td {
+        padding: 9px 10px;
+        border-bottom: 1px solid #27272a;
+        text-align: left;
+        vertical-align: top;
+      }
+
+      .matrix-table th {
+        color: #a1a1aa;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .matrix-table tr.rec-row td {
+        background: rgba(0, 122, 204, 0.08);
+      }
+
+      .tag-ok {
+        color: #86efac;
+        font-weight: 600;
+      }
+      .tag-mid {
+        color: #fcd34d;
+        font-weight: 600;
+      }
+      .tag-bad {
+        color: #fca5a5;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body data-view-theme="both">
+    <header class="page-header">
+      <div class="page-title">
+        <h1>CCLink Studio · 标签行与浏览器控件「整体位置」重设计方案</h1>
+        <p>
+          基于 <code>TabBar.tsx</code> + <code>BrowserToolbar.tsx</code> + <code>Workbench.tsx</code>
+          真实元素盘点；状态所有者不变（BrowserManager 管导航，TabBar 管标签）。
+        </p>
+      </div>
+      <div class="controls-row">
+        <div class="segmented" role="group" aria-label="主题视图切换">
+          <button type="button" class="active" data-theme-mode="both">暗色 + 亮色</button>
+          <button type="button" data-theme-mode="dark">仅暗色</button>
+          <button type="button" data-theme-mode="light">仅亮色</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- ================================================================
+           SECTION 1: 现状解剖图（紧凑模式 vs 非紧凑模式）
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>一、现状布局解剖：一条 36px 标签行里到底塞了多少种东西？</h2>
+          <span class="subtitle">精确核对 TabBar.tsx / BrowserToolbar.tsx / EditorGroupParts.tsx</span>
+        </div>
+
+        <div class="card">
+          <div class="legend-row">
+            <span class="legend-item"
+              ><span class="legend-dot" style="background: var(--scope-tab)"></span>标签级（TabBar）</span
+            >
+            <span class="legend-item"
+              ><span class="legend-dot" style="background: var(--scope-web)"></span>当前网页级（BrowserToolbar Portal）</span
+            >
+            <span class="legend-item"
+              ><span class="legend-dot" style="background: var(--scope-group)"></span>编辑器组级（GroupActions）</span
+            >
+            <span class="legend-item"
+              ><span class="legend-dot" style="background: var(--scope-global)"></span>工作台全局级（TabCreateActions）</span
+            >
+            <span class="legend-item"
+              ><span class="legend-dot" style="background: var(--scope-conflict)"></span>视觉冲突点</span
+            >
+          </div>
+
+          <div class="dual-stack" id="anatomy-root"></div>
+
+          <div class="conflict-row">
+            <span class="conflict-chip">冲突 ① 两对细尖角 ‹ › ‹ › 贴身相邻，语义混淆</span>
+            <span class="conflict-chip">冲突 ② 浏览器 ••• 与编辑器组 ⋯ 两个“更多”紧挨在一起</span>
+            <span class="conflict-chip">冲突 ③ 右侧固定/网页区吃掉 ~550px，普通标签条只剩 ~350–450px 极易溢出</span>
+            <span class="conflict-chip">冲突 ④ 切到非网页 Tab 时，中间 ~320px 网页区消失，右侧大幅收缩</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           SECTION 2: 四套整体位置方案全景对比（常规宽工作台）
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>二、四种整体放置方案对比（1080px 常规工作台 · 标签溢出 + 当前网页）</h2>
+          <span class="subtitle">点击 L2 / L4 的「+3 ⌄」可直接试开全部标签下拉；悬停/Tab 键可测交互</span>
+        </div>
+
+        <div id="layouts-overview"></div>
+      </section>
+
+      <!-- ================================================================
+           SECTION 3: 全关键状态压力测试（切换状态看 4 套方案表现）
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>三、关键场景压力测试：未溢出 / 非网页 / 分屏非激活组 / 窄窗 720px &amp; 540px</h2>
+          <span class="subtitle">点下方场景切换，横向检验每套布局在极端状态下的退化表现</span>
+        </div>
+
+        <div class="state-tabs" role="tablist" aria-label="压力测试场景">
+          <button type="button" class="state-tab-btn active" data-scene="non-browser">
+            场景 A · 当前不是网页（00_阅读指南.md）
+          </button>
+          <button type="button" class="state-tab-btn" data-scene="no-overflow">
+            场景 B · 标签未溢出（网页 Tab）
+          </button>
+          <button type="button" class="state-tab-btn" data-scene="split">
+            场景 C · 分屏模式（左激活网页 + 右非激活组）
+          </button>
+          <button type="button" class="state-tab-btn" data-scene="narrow">
+            场景 D · 窄窗口退化（720px / 540px + 编辑网址态）
+          </button>
+        </div>
+
+        <div id="scene-stage"></div>
+      </section>
+
+      <!-- ================================================================
+           SECTION 4: 横向决策矩阵 & 上一轮箭头样式适配
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>四、整体布局决策矩阵与上一轮箭头样式（方案 A）适配结论</h2>
+          <span class="subtitle">兼顾心智清晰度、网页高度、非网页稳定性与工程成本</span>
+        </div>
+
+        <div class="card" style="overflow-x: auto">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>布局方案</th>
+                <th>用户心智分区</th>
+                <th>网页高度</th>
+                <th>非网页 Tab 稳定性</th>
+                <th>窄窗 / 分屏表现</th>
+                <th>与现有紧凑开关关系</th>
+                <th>上一轮箭头样式（方案 A）适配</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>L1 · 导航左置</strong><br /><small>Chrome/Arc 式</small></td>
+                <td><span class="tag-bad">割裂</span><br />浏览器被标签劈成左导航+右地址两半</td>
+                <td><span class="tag-ok">0 损失</span><br />(36px 单行)</td>
+                <td><span class="tag-bad">差</span><br />左端导航消失，整排标签向左横跳 ~90px</td>
+                <td><span class="tag-mid">一般</span><br />编辑网址需跨左右两个 slot 联动</td>
+                <td>改造紧凑模式内部，需拆 2 个 Portal slot</td>
+                <td>仍需保留方案 A 全部样式（带杆 ← → + 加粗 ‹ ›），否则左右两对仍混淆</td>
+              </tr>
+              <tr class="rec-row">
+                <td><strong>L2 · 单行重构</strong> <span class="badge badge-rec">推荐</span><br /><small>+N ⌄ 下拉 + 一体地址胶囊</small></td>
+                <td><span class="tag-ok">极清晰</span><br />左标签(+N ⌄) → 中右网页胶囊(←→⟳ ti.com) → 组/新建</td>
+                <td><span class="tag-ok">0 损失</span><br />(36px 单行)</td>
+                <td><span class="tag-ok">极稳</span><br />左侧标签纹丝不动，右侧胶囊整体收起</td>
+                <td><span class="tag-mid">良好</span><br />720px 藏前进与次要图标；540px 留 ←⟳+精简域</td>
+                <td><span class="tag-ok">完全兼容</span><br />升级紧凑模式，关闭仍回独立完整栏</td>
+                <td>滚动 ‹ › 退休改 <code>IconChevronDown</code>；浏览器保留带杆 ← →（微调 24×24 嵌入 28px 胶囊）</td>
+              </tr>
+              <tr>
+                <td><strong>L3 · 双行分层</strong><br /><small>默认精炼 36px 独立栏</small></td>
+                <td><span class="tag-ok">最彻底</span><br />上行纯标签、下行纯网页，消灭双 •••</td>
+                <td><span class="tag-mid">-36px</span><br />(比旧 42px 省 6px)</td>
+                <td><span class="tag-mid">高度变化</span><br />切非网页时内容区上移 36px，但标签稳</td>
+                <td><span class="tag-ok">极佳</span><br />分屏 480px 也不挤，完整网址始终可见</td>
+                <td>翻转默认值为 false，紧凑模式退为可选项</td>
+                <td>下行用带杆 ← → (26–28px)；上行若保留 ‹ › 仍需用方案 A 线宽/对比度修复</td>
+              </tr>
+              <tr>
+                <td><strong>L4 · 宽单窄双</strong><br /><small>宽屏 L2 / 分屏自动 L3</small></td>
+                <td><span class="tag-mid">中等</span><br />分屏时浏览器栏下移一行，形态会切换</td>
+                <td><span class="tag-ok">宽屏 0 / 分屏 -36px</span></td>
+                <td><span class="tag-ok">稳定</span><br />单屏同 L2，分屏同 L3</td>
+                <td><span class="tag-ok">极佳</span><br />彻底化解分屏窄组挤爆问题</td>
+                <td>紧凑模式在 split 时自动降级双行</td>
+                <td>同 L2 + L3 组合；拖动分屏线若按宽度触发会导致 WebContentsView 高度跳动（只建议按 split 态切）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      /* ======================================================================
+         SVG 图标库（16x16 坐标系，严格对应 Icons.tsx）
+         ====================================================================== */
+      const svg = (s, d, cls = '') =>
+        `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" class="${cls}" aria-hidden="true">${d}</svg>`
+
+      const IC = {
+        oldL: (s = 13) =>
+          svg(s, `<path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`),
+        oldR: (s = 13) =>
+          svg(s, `<path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`),
+        chevL: (s = 14) =>
+          svg(s, `<path d="M9.75 3.5L5.25 8l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
+        chevR: (s = 14) =>
+          svg(s, `<path d="M6.25 3.5L10.75 8l-4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
+        back: (s = 15) =>
+          svg(s, `<path d="M13 8H3.5M7.5 3.5L3 8l4.5 4.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>`),
+        fwd: (s = 15) =>
+          svg(s, `<path d="M3 8h9.5M8.5 3.5L13 8l-4.5 4.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>`),
+        down: (s = 11) =>
+          svg(s, `<path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`),
+        refresh: (s = 15) =>
+          svg(s, `<path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`),
+        lock: (s = 12) =>
+          svg(s, `<rect x="3.5" y="7" width="9" height="6.5" rx="1.3" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.2"/>`, 'lock'),
+        bookmark: (s = 14) =>
+          svg(s, `<path d="M3 2.5A1.5 1.5 0 0 1 4.5 1h7A1.5 1.5 0 0 1 13 2.5v12L8 11l-5 3.5v-12z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/>`),
+        download: (s = 14) =>
+          svg(s, `<path d="M8 2v8M4.8 7L8 10.2 11.2 7M2.5 12.5v1h11v-1" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>`),
+        user: (s = 14) =>
+          svg(s, `<circle cx="8" cy="5.2" r="2.7" stroke="currentColor" stroke-width="1.15"/><path d="M3.2 14c.5-2.8 2.3-4.2 4.8-4.2s4.3 1.4 4.8 4.2" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>`),
+        split: (s = 14) =>
+          svg(s, `<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.15"/><path d="M8 2.5v11" stroke="currentColor" stroke-width="1.15"/>`),
+        home: (s = 14) =>
+          svg(s, `<path d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`),
+        globe: (s = 14) =>
+          svg(s, `<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"/><ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1"/><path d="M2.5 8h11" stroke="currentColor" stroke-width="0.9" opacity="0.65"/>`),
+        file: (s = 13) =>
+          svg(s, `<path d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/>`),
+        term: (s = 14) =>
+          svg(s, `<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.15"/><path d="M4 6l2.5 2L4 10M8 10h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`),
+        monitor: (s = 14) =>
+          svg(s, `<rect x="1.5" y="2.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.15"/><path d="M5.5 14h5M8 11.5V14" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>`),
+        reopen: (s = 14) =>
+          svg(s, `<path d="M3.2 6.2A5 5 0 1 1 3 9M3 3v3.3h3.3M8 5.5V8l1.8 1.2" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>`),
+      }
+
+      /* 公共片段 */
+      const renderGroupActions = (canSplit = true) => `
+        <div class="editor-group-actions" role="group" aria-label="编辑器组">
+          ${canSplit ? `<button type="button" class="group-btn" title="向右拆分" aria-label="向右拆分">${IC.split(14)}</button>` : ''}
+          <button type="button" class="group-btn" title="编辑器组更多操作" aria-label="编辑器组更多操作">⋯</button>
+        </div>
+      `
+
+      const renderCreateActions = (compact = false) => `
+        <div class="tab-create-actions" role="group" aria-label="新建">
+          <button type="button" class="create-btn" title="新建浏览器页" aria-label="新建浏览器页">${IC.globe(14)}</button>
+          <button type="button" class="create-btn" title="新建 Markdown 草稿" aria-label="新建 Markdown 草稿">${IC.file(13)}</button>
+          <button type="button" class="create-btn" title="新建 Terminal" aria-label="新建 Terminal">${IC.term(14)}</button>
+          ${compact ? '' : `<button type="button" class="create-btn" title="新建远程桌面" aria-label="新建远程桌面">${IC.monitor(14)}</button>`}
+          <button type="button" class="create-btn" title="最近关闭与历史" aria-label="最近关闭与历史">${IC.reopen(14)}</button>
+        </div>
+      `
+
+      function renderTabs(opts = {}) {
+        const { overflow = true, isBrowser = true, shortSet = false, inactive = false } = opts
+        if (!overflow) {
+          return `
+            <div class="tab pinned" title="项目首页">${IC.home(14)}</div>
+            <div class="tab ${!isBrowser ? 'active' : ''}">${IC.file(13)}<span class="tab-title">00_阅读指南.md</span></div>
+            ${isBrowser ? `<div class="tab active">${IC.globe(14)}<span class="tab-title">TI 官网 · ti.com</span></div>` : ''}
+          `
+        }
+        if (shortSet) {
+          return `
+            <div class="tab pinned" title="项目首页">${IC.home(14)}</div>
+            <div class="tab ${isBrowser ? 'active' : ''}">${IC.globe(14)}<span class="tab-title">${inactive ? 'GitHub PR' : 'TI 官网'}</span></div>
+            <div class="tab ${!isBrowser ? 'active' : ''}">${IC.file(13)}<span class="tab-title">00_阅读指南.md</span></div>
+          `
+        }
+        return `
+          <div class="tab pinned" title="项目首页">${IC.home(14)}</div>
+          <div class="tab ${isBrowser ? 'active' : ''}">${IC.globe(14)}<span class="tab-title">Texas Instruments</span></div>
+          <div class="tab">${IC.file(13)}<span class="tab-title">需求评审.md</span></div>
+          <div class="tab ${!isBrowser ? 'active' : ''}">${IC.file(13)}<span class="tab-title">00_阅读指南.md</span></div>
+        `
+      }
+
+      function renderOverflowMenu(popId, count = 3) {
+        return `
+          <div class="overflow-menu-wrap">
+            <button type="button" class="overflow-trigger" data-pop="${popId}" aria-expanded="false" aria-label="全部标签（还有 ${count} 个未显示）" title="查看全部打开的标签">
+              <span>+${count}</span>${IC.down(11)}
+            </button>
+            <div class="overflow-popover" id="${popId}" role="listbox" aria-label="所有打开的标签">
+              <div class="overflow-popover-head">当前组共 6 个标签（隐藏 ${count} 个）</div>
+              <button type="button" class="overflow-item active" role="option" aria-selected="true">${IC.globe(13)}<span>Texas Instruments · ti.com</span></button>
+              <button type="button" class="overflow-item" role="option">${IC.file(13)}<span>需求评审.md</span></button>
+              <button type="button" class="overflow-item" role="option">${IC.file(13)}<span>00_阅读指南.md</span></button>
+              <button type="button" class="overflow-item" role="option">${IC.file(13)}<span>architecture.md</span></button>
+              <button type="button" class="overflow-item" role="option">${IC.globe(13)}<span>Electron WebContentsView</span></button>
+            </div>
+          </div>
+        `
+      }
+
+      function renderStandaloneToolbar(opts = {}) {
+        const { legacy42 = false, narrow = false } = opts
+        return `
+          <div class="standalone-toolbar ${legacy42 ? 'legacy-42' : ''}" role="toolbar" aria-label="浏览器工具栏">
+            <button type="button" class="b-nav-btn ${legacy42 ? 'old-style' : ''}" title="后退" aria-label="后退">${legacy42 ? IC.oldL(16) : IC.back(16)}</button>
+            ${narrow ? '' : `<button type="button" class="b-nav-btn ${legacy42 ? 'old-style' : ''}" disabled title="前进" aria-label="前进">${legacy42 ? IC.oldR(16) : IC.fwd(16)}</button>`}
+            <button type="button" class="b-nav-btn ${legacy42 ? 'old-style' : ''}" title="刷新" aria-label="刷新">${IC.refresh(15)}</button>
+            <div class="standalone-address">
+              ${IC.lock(12)}
+              <span>https://www.ti.com</span><span class="url-muted">/product/TPS54302</span>
+            </div>
+            <button type="button" class="b-tool-btn" title="收藏" aria-label="收藏">${IC.bookmark(14)}</button>
+            <button type="button" class="b-tool-btn" title="下载" aria-label="下载">${IC.download(14)}</button>
+            ${narrow ? '' : `<button type="button" class="account-pill" aria-label="默认环境">${IC.user(14)}<span>默认环境</span></button>`}
+            <button type="button" class="b-tool-btn" title="更多浏览器操作" aria-label="更多浏览器操作">•••</button>
+          </div>
+        `
+      }
+
+      /* 统一各方案的工作台渲染函数 */
+      function renderLayout(layoutId, opts = {}) {
+        const {
+          overflow = true,
+          isBrowser = true,
+          widthClass = 'wb-1080',
+          narrow720 = false,
+          narrow540 = false,
+          editing540 = false,
+          showCreate = true,
+          canSplit = true,
+          inactive = false,
+          popId = 'pop-x',
+          isSplit = false,
+        } = opts
+
+        const inactiveCls = inactive ? 'group-inactive' : ''
+        const showBrowser = isBrowser && !inactive
+
+        // 现状紧凑模式（供解剖区用）
+        if (layoutId === 'current-compact') {
+          return `
+            <div class="mock-wb ${widthClass}">
+              <div class="tab-bar ${inactiveCls}">
+                <div class="tab-strip-shell">
+                  <div class="tab-strip">${renderTabs({ overflow, isBrowser })}</div>
+                  ${
+                    overflow
+                      ? `<div class="scroll-current ring-conflict">
+                           <button type="button" disabled aria-label="向前滚动标签">${IC.oldL(13)}</button>
+                           <button type="button" aria-label="向后滚动标签">${IC.oldR(13)}</button>
+                         </div>`
+                      : ''
+                  }
+                </div>
+                ${
+                  showBrowser
+                    ? `<div class="current-browser-slot">
+                         <span class="ring-conflict" style="display:inline-flex;gap:1px">
+                           <button type="button" class="b-nav-btn old-style" aria-label="后退">${IC.oldL(16)}</button>
+                           <button type="button" class="b-nav-btn old-style" aria-label="前进">${IC.oldR(16)}</button>
+                         </span>
+                         <button type="button" class="b-nav-btn old-style" aria-label="刷新">${IC.refresh(15)}</button>
+                         <button type="button" class="site-chip">${IC.lock(12)}<span>ti.com</span></button>
+                         <button type="button" class="b-tool-btn" aria-label="收藏">${IC.bookmark(14)}</button>
+                         <button type="button" class="b-tool-btn" aria-label="下载">${IC.download(14)}</button>
+                         <button type="button" class="b-tool-btn" aria-label="账号">${IC.user(14)}</button>
+                         <button type="button" class="b-tool-btn ring-conflict" aria-label="更多浏览器操作">•••</button>
+                       </div>`
+                    : ''
+                }
+                <span class="ring-conflict" style="display:inline-flex">${renderGroupActions(canSplit)}</span>
+                ${showCreate ? renderCreateActions() : ''}
+              </div>
+              <div class="mock-page-body">
+                <span>网页内容区（顶部 chrome 总高：36px）</span>
+                <span class="page-pill">可视高度基准：+0px</span>
+              </div>
+            </div>
+          `
+        }
+
+        // 现状非紧凑模式（42px 独立工具栏）
+        if (layoutId === 'current-full') {
+          return `
+            <div class="mock-wb ${widthClass}">
+              <div class="tab-bar ${inactiveCls}">
+                <div class="tab-strip-shell">
+                  <div class="tab-strip">${renderTabs({ overflow: false, isBrowser })}</div>
+                </div>
+                ${renderGroupActions(canSplit)}
+                ${showCreate ? renderCreateActions() : ''}
+              </div>
+              ${showBrowser ? renderStandaloneToolbar({ legacy42: true }) : ''}
+              <div class="mock-page-body">
+                <span>网页内容区（顶部 chrome 总高：36px + 42px = 78px）</span>
+                <span class="page-pill">网页少 42px 高度，但上行标签多出 ~330px 空间</span>
+              </div>
+            </div>
+          `
+        }
+
+        // L1：左置浏览器导航（Chrome/Arc 式）
+        if (layoutId === 'l1') {
+          const leftNav = showBrowser
+            ? `<div class="l1-left-nav" role="group" aria-label="浏览器前进与后退">
+                 <button type="button" class="b-nav-btn" title="后退" aria-label="后退">${IC.back(15)}</button>
+                 ${narrow720 || narrow540 ? '' : `<button type="button" class="b-nav-btn" disabled title="前进" aria-label="前进">${IC.fwd(15)}</button>`}
+                 <button type="button" class="b-nav-btn" title="刷新" aria-label="刷新">${IC.refresh(15)}</button>
+               </div>`
+            : !isBrowser && !inactive
+              ? `<div class="l1-left-nav ghost-shift" title="非网页 Tab 时此区域消失，右侧所有标签整体左移 ~88px">← 整排左跳 88px</div>`
+              : ''
+
+          const rightSite = showBrowser
+            ? `<div class="l1-right-site">
+                 ${
+                   editing540
+                     ? `<div class="capsule-editing-input">${IC.lock(12)}<span>https://www.ti.com/</span></div>`
+                     : `<button type="button" class="site-chip">${IC.lock(12)}<span>ti.com</span></button>
+                        ${narrow540 ? '' : `<button type="button" class="b-tool-btn" aria-label="收藏">${IC.bookmark(14)}</button>`}
+                        ${narrow720 || narrow540 ? '' : `<button type="button" class="b-tool-btn" aria-label="账号">${IC.user(14)}</button>`}
+                        <button type="button" class="b-tool-btn" aria-label="更多浏览器操作">•••</button>`
+                 }
+               </div>`
+            : ''
+
+          return `
+            <div class="mock-wb ${widthClass}">
+              <div class="tab-bar ${inactiveCls}">
+                ${leftNav}
+                <div class="tab-strip-shell">
+                  ${overflow && !narrow540 ? `<div class="scroll-bookend left"><button type="button" disabled aria-label="向前滚动标签">${IC.chevL(14)}</button></div>` : ''}
+                  <div class="tab-strip ${overflow ? 'fade-right' : ''}">${renderTabs({ overflow, isBrowser, shortSet: narrow720 || narrow540 || isSplit, inactive })}</div>
+                  ${overflow ? `<div class="scroll-bookend right"><button type="button" aria-label="向后滚动标签">${IC.chevR(14)}</button></div>` : ''}
+                </div>
+                ${rightSite}
+                ${renderGroupActions(canSplit && !narrow540)}
+                ${showCreate ? renderCreateActions(narrow720 || narrow540) : ''}
+              </div>
+              <div class="mock-page-body">
+                <span>${isBrowser ? '网页区 · Chrome 36px（导航在左、网址在右，被标签劈开）' : 'Markdown 文档 · 左端导航消失导致固定标签与普通标签整排横移'}</span>
+                <span class="page-pill">总高 36px</span>
+              </div>
+            </div>
+          `
+        }
+
+        // L2（推荐）：紧凑单行重构（去滚动箭头改 +N ⌄ + 一体地址胶囊）
+        // L4 在非分屏且宽屏时复用 L2，分屏/窄窗自动切为 L3 双行
+        const useTwoRowForL4 = layoutId === 'l4' && (isSplit || narrow720 || narrow540)
+
+        if (layoutId === 'l2' || (layoutId === 'l4' && !useTwoRowForL4)) {
+          const browserCapsule = showBrowser
+            ? `<div class="browser-capsule-slot" role="toolbar" aria-label="浏览器工具栏">
+                 ${
+                   editing540
+                     ? `<div class="capsule-editing-input">${IC.lock(12)}<span>https://www.ti.com/product/</span></div>`
+                     : `<div class="browser-unified-capsule">
+                          <button type="button" class="b-nav-btn" title="后退" aria-label="后退">${IC.back(15)}</button>
+                          ${narrow720 || narrow540 ? '' : `<button type="button" class="b-nav-btn" disabled title="前进" aria-label="前进">${IC.fwd(15)}</button>`}
+                          <button type="button" class="b-nav-btn" title="刷新" aria-label="刷新">${IC.refresh(14)}</button>
+                          <span class="capsule-divider" aria-hidden="true"></span>
+                          <button type="button" class="capsule-site-btn" title="点击编辑网址 (⌘L)" aria-label="当前网站 ti.com，点击编辑网址">
+                            ${IC.lock(12)}<span>ti.com</span>
+                          </button>
+                        </div>
+                        ${narrow540 ? '' : `<button type="button" class="b-tool-btn" title="收藏" aria-label="收藏">${IC.bookmark(14)}</button>`}
+                        ${narrow720 || narrow540 ? '' : `<button type="button" class="b-tool-btn" title="下载" aria-label="下载">${IC.download(14)}</button><button type="button" class="b-tool-btn" title="登录环境" aria-label="登录环境">${IC.user(14)}</button>`}
+                        <button type="button" class="b-tool-btn" title="更多浏览器操作" aria-label="更多浏览器操作">•••</button>`
+                 }
+               </div>`
+            : ''
+
+          return `
+            <div class="mock-wb ${widthClass}">
+              <div class="tab-bar ${inactiveCls}">
+                <div class="tab-strip-shell">
+                  <div class="tab-strip ${overflow ? 'fade-right' : ''}">${renderTabs({ overflow, isBrowser, shortSet: narrow720 || narrow540 || isSplit, inactive })}</div>
+                  ${overflow ? renderOverflowMenu(popId, 3) : ''}
+                </div>
+                ${browserCapsule}
+                ${renderGroupActions(canSplit && !narrow540)}
+                ${showCreate ? renderCreateActions(narrow720 || narrow540) : ''}
+              </div>
+              <div class="mock-page-body">
+                <span>${isBrowser ? '网页内容区 · 全行唯一一对箭头 ← → 在胶囊内，左侧标签稳如磐石' : 'Markdown 文档 · 左侧标签零跳动，右侧网页胶囊自然收起，留白全给标签'}</span>
+                <span class="page-pill">总高 36px · 0 高度损失</span>
+              </div>
+            </div>
+          `
+        }
+
+        // L3（双行职责分离，精炼 36px 独立栏）或 L4 窄窗/分屏自动双行态
+        return `
+          <div class="mock-wb ${widthClass}">
+            <div class="tab-bar ${inactiveCls}">
+              <div class="tab-strip-shell">
+                <div class="tab-strip ${overflow ? 'fade-right' : ''}">${renderTabs({ overflow, isBrowser, shortSet: narrow540 || isSplit, inactive })}</div>
+                ${
+                  overflow
+                    ? layoutId === 'l4'
+                      ? renderOverflowMenu(popId, 3)
+                      : `<div class="scroll-refined" role="group" aria-label="滚动标签">
+                           <button type="button" disabled title="向前滚动标签" aria-label="向前滚动标签">${IC.chevL(14)}</button>
+                           <button type="button" title="向后滚动标签" aria-label="向后滚动标签">${IC.chevR(14)}</button>
+                         </div>`
+                    : ''
+                }
+              </div>
+              ${renderGroupActions(canSplit && !narrow540)}
+              ${showCreate ? renderCreateActions(narrow540) : ''}
+            </div>
+            ${showBrowser ? renderStandaloneToolbar({ legacy42: false, narrow: narrow540 || isSplit }) : ''}
+            <div class="mock-page-body">
+              <span>${
+                showBrowser
+                  ? layoutId === 'l4'
+                    ? 'L4 自动折为双行 · 分屏/窄窗下标签与网址互不抢空间（总高 72px）'
+                    : '网页内容区 · 上行纯标签 + 下行 36px 纯网页栏，分屏/窄窗极从容'
+                  : 'Markdown 文档 · 无第二行浏览器栏，标签行始终保持纯粹结构'
+              }</span>
+              <span class="page-pill">${showBrowser ? '总高 72px（-36px 网页高度）' : '总高 36px'}</span>
+            </div>
+          </div>
+        `
+      }
+
+      /* 双主题包装器 */
+      function wrapDual(renderFn, captionSuffix = '') {
+        return `
+          <div class="dual-stack">
+            <div class="stage theme-dark theme-dark-pane">
+              <div class="stage-caption"><span>暗色主题（Dark）</span><span>${captionSuffix}</span></div>
+              ${renderFn('dark')}
+            </div>
+            <div class="stage theme-light theme-light-pane">
+              <div class="stage-caption"><span>亮色主题（Light）</span><span>${captionSuffix}</span></div>
+              ${renderFn('light')}
+            </div>
+          </div>
+        `
+      }
+
+      /* ======================================================================
+         SECTION 1 渲染：现状解剖图
+         ====================================================================== */
+      document.getElementById('anatomy-root').innerHTML = `
+        <div class="stage theme-dark theme-dark-pane">
+          <div class="stage-caption">
+            <span>现状 A · 紧凑浏览器工具栏（默认开启 browserAddressBarAutoHide: true）</span>
+            <span>单行 36px，混排 4 类作用域</span>
+          </div>
+          ${renderLayout('current-compact')}
+          <div class="anatomy-bars">
+            <div class="anatomy-seg seg-tab" style="flex: 0 0 36px">置顶</div>
+            <div class="anatomy-seg seg-tab" style="flex: 1 1 280px">普通标签条（被挤压，极易溢出）</div>
+            <div class="anatomy-seg seg-tab" style="flex: 0 0 54px">滚动 ‹ ›</div>
+            <div class="anatomy-seg seg-web" style="flex: 0 0 302px">当前网页级 Portal（‹ › ⟳ + ti.com + ☆ ⬇ 👤 •••）</div>
+            <div class="anatomy-seg seg-group" style="flex: 0 0 60px">组 ◫ ⋯</div>
+            <div class="anatomy-seg seg-global" style="flex: 0 0 156px">全局新建（5 按钮）</div>
+          </div>
+        </div>
+
+        <div class="stage theme-light theme-light-pane">
+          <div class="stage-caption">
+            <span>现状 A · 亮色主题对照（紧凑模式）</span>
+            <span>同样存在两对 ‹ › 与两个 ••• 相邻</span>
+          </div>
+          ${renderLayout('current-compact')}
+        </div>
+
+        <div class="stage theme-dark theme-dark-pane">
+          <div class="stage-caption">
+            <span>现状 B · 非紧凑模式（关闭“紧凑浏览器工具栏”后）</span>
+            <span>两行 36px + 42px = 78px，归属完全隔离</span>
+          </div>
+          ${renderLayout('current-full')}
+        </div>
+      `
+
+      /* ======================================================================
+         SECTION 2 渲染：四套整体放置方案全景
+         ====================================================================== */
+      const LAYOUT_CARDS = [
+        {
+          id: 'l2',
+          recommended: true,
+          title: '布局 L2 · 紧凑单行重构（去滚动箭头改 +N ⌄ + 一体地址胶囊）',
+          badges:
+            '<span class="badge badge-rec">推荐方案</span><span class="badge badge-height">网页高度 0 损失</span>',
+          desc:
+            '彻底删除标签滚动双箭头（改用滚轮/触控板横滑 + 右缘单枚「+N ⌄」下拉），右侧把「← → ⟳ + 🔒 ti.com」合成视觉统一的地址胶囊。整行只有唯一一对箭头，零混淆、零左端跳动。',
+          metas: [
+            ['用户心智', '左半区全是标签与溢出列表，右中胶囊是一体化“当前网页控制器”，最右是组操作与全局新建。'],
+            ['与紧凑开关关系', '完美升级现有紧凑模式（browserAddressBarAutoHide: true），关掉开关仍可切回完整双行地址栏。'],
+            ['上一轮箭头样式适配', '‹ › 退休改复用 IconChevronDown；浏览器保留方案 A 的带杆 ← →（微调 24×24 嵌进 28px 胶囊）。'],
+            ['主要代价与缓解', '失去点按步进滚标签按钮 → 补 5 行 onWheel 让鼠标滚轮直接横滚标签条，+N ⌄ 一步跳转全部标签。'],
+          ],
+        },
+        {
+          id: 'l3',
+          title: '布局 L3 · 双行职责分离（默认回归精炼 36px 独立浏览器工具栏）',
+          badges:
+            '<span class="badge badge-alt">最彻底信息架构</span><span class="badge badge-height-loss">网页少 36px 高度</span>',
+          desc:
+            '标签行只管标签与新建，网页控件独立占据下方 36px（比现有 42px 更精炼）工具栏。瞬间为标签条腾出 330px 宽度，消灭两对箭头与双 •••，分屏与窄窗体验最佳。',
+          metas: [
+            ['用户心智', '一行一域：上行 = 工作台标签管理，下行 = 当前网页导航与地址，认知负担最低。'],
+            ['与紧凑开关关系', '把 browserAddressBarAutoHide 默认值翻为 false；重度省高度用户仍可手动开启紧凑模式。'],
+            ['上一轮箭头样式适配', '下行用带杆 ← → (16px)；上行若仍留滚动 ‹ ›，必须继续套用方案 A 的线宽/对比度修复。'],
+            ['主要代价与风险', '网页可视高度固定少 36px；网页 Tab 与 Markdown Tab 切换时，内容区顶边会上下跳动 36px。'],
+          ],
+        },
+        {
+          id: 'l1',
+          title: '布局 L1 · 浏览器导航左置（Chrome/Arc 式：导航在前、标签在后）',
+          badges:
+            '<span class="badge badge-warn">不推荐（非网页会跳动）</span><span class="badge badge-height">网页高度 0 损失</span>',
+          desc:
+            '把 ← → ⟳ 搬到标签行最左侧，标签条两端保留 ‹ ›，网站名 chip 留在右侧。虽然拆开了两对箭头，但因为 Studio 不是纯浏览器，切到 Markdown/Terminal 时左端导航消失会导致整排标签向左横跳 ~88px。',
+          metas: [
+            ['用户心智', '符合纯浏览器左上角习惯，但把浏览器控件（左导航 + 右网址/书签）硬劈成左右两半。'],
+            ['与紧凑开关关系', '需要把 BrowserToolbar 拆成 2 个 Portal 挂载点，编辑网址/查找时跨区域协调复杂。'],
+            ['上一轮箭头样式适配', '必须完整保留方案 A 的图形与对比度改造，否则左右两对仍显模糊。'],
+            ['致命短板', '在网页与 Markdown 间高频切换时，左端固定标签 🏠 位置反复横跳，极易误点。'],
+          ],
+        },
+        {
+          id: 'l4',
+          title: '布局 L4 · 混合自适应（宽屏用 L2 单行，分屏/窄窗自动折为 L3 双行）',
+          badges:
+            '<span class="badge badge-alt">进阶折中</span><span class="badge badge-height">宽屏 0 损失 · 分屏不挤</span>',
+          desc:
+            '单屏宽工作台下走 L2 保持 36px 单行；进入分屏（Editor Groups）或窄窗时，自动把浏览器工具栏折到第二行 36px，避免两个 480px 窄组里标签与网址互相掐架。',
+          metas: [
+            ['用户心智', '宽屏省空间、分屏不拥挤；但用户在单屏与分屏间切换时浏览器栏位置会上下变化。'],
+            ['工程约束提醒', '只建议按 groups.split 状态切换（不建议按实时像素宽度动态折行，避免拖分屏线时触发 WebContentsView 反复 resize）。'],
+            ['改动面', '最大：需同时落地 L2（+N ⌄ 与地址胶囊）+ 精炼 36px 独立栏 + Workbench split 自动退化逻辑。'],
+            ['适用前提', '若团队高频使用“左右分屏同时看网页+文档”，L4 价值最大；否则优先直接选 L2 或 L3。'],
+          ],
+        },
+      ]
+
+      document.getElementById('layouts-overview').innerHTML = LAYOUT_CARDS.map(
+        (c, idx) => `
+        <article class="card ${c.recommended ? 'recommended' : ''}">
+          <div class="card-head">
+            <h3>${c.title}${c.badges}</h3>
+          </div>
+          <p class="card-desc">${c.desc}</p>
+          ${wrapDual(
+            (theme) => renderLayout(c.id, { overflow: true, isBrowser: true, popId: `ov-${c.id}-${theme}-${idx}` }),
+            '1080px 工作台 · 标签溢出 + 当前网页',
+          )}
+          <div class="meta-grid">
+            ${c.metas.map(([k, v]) => `<div class="meta-box"><strong>${k}</strong><span>${v}</span></div>`).join('')}
+          </div>
+        </article>
+      `,
+      ).join('')
+
+      /* ======================================================================
+         SECTION 3 渲染：场景压力测试（动态切换）
+         ====================================================================== */
+      const SCENES = {
+        'non-browser': {
+          heading: '场景 A · 当前标签不是网页（Markdown 文档 00_阅读指南.md，标签溢出）',
+          note: '重点观察 L1 左端 88px 跳动警示 vs L2 / L3 左侧标签零位移',
+          render: (theme) => `
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <div>
+                <div class="stage-caption"><span>L2（推荐）：左侧标签纹丝不动，右侧浏览器胶囊收起，空间全让给标签</span><span>总高 36px</span></div>
+                ${renderLayout('l2', { overflow: true, isBrowser: false, popId: `sc-nb-l2-${theme}` })}
+              </div>
+              <div>
+                <div class="stage-caption"><span>L3（双行）：无第二行浏览器栏，标签行结构零变化</span><span>总高 36px</span></div>
+                ${renderLayout('l3', { overflow: true, isBrowser: false, popId: `sc-nb-l3-${theme}` })}
+              </div>
+              <div>
+                <div class="stage-caption"><span>L1（左置导航）：左端导航消失 → 固定标签与普通标签整排左跳 ~88px（红虚线框为消失空位）</span><span>跳动痛点</span></div>
+                ${renderLayout('l1', { overflow: true, isBrowser: false, popId: `sc-nb-l1-${theme}` })}
+              </div>
+            </div>
+          `,
+        },
+        'no-overflow': {
+          heading: '场景 B · 标签未溢出（仅 2 个普通标签 + 当前网页）',
+          note: '溢出控件隐藏，检验各方案无溢出时的呼吸感',
+          render: (theme) => `
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <div>
+                <div class="stage-caption"><span>L2（推荐）：+N ⌄ 隐藏，只剩右侧一体地址胶囊，整行清爽平衡</span><span>总高 36px</span></div>
+                ${renderLayout('l2', { overflow: false, isBrowser: true, popId: `sc-no-l2-${theme}` })}
+              </div>
+              <div>
+                <div class="stage-caption"><span>L3（双行）：上行纯标签留白充裕，下行完整地址栏清晰展开</span><span>总高 72px</span></div>
+                ${renderLayout('l3', { overflow: false, isBrowser: true, popId: `sc-no-l3-${theme}` })}
+              </div>
+              <div>
+                <div class="stage-caption"><span>L1（左置导航）：导航在最左、网址在最右，视觉跨度拉大</span><span>总高 36px</span></div>
+                ${renderLayout('l1', { overflow: false, isBrowser: true, popId: `sc-no-l1-${theme}` })}
+              </div>
+            </div>
+          `,
+        },
+        split: {
+          heading: '场景 C · 分屏模式（Editor Groups：左激活网页组 + 右非激活组）',
+          note: '按 Workbench.tsx 真实规则：仅聚焦组挂载浏览器控件，仅最右侧组显示新建按钮，非聚焦组走 .tab-bar-group-inactive 弱化',
+          render: (theme) => {
+            const renderSplitPair = (layoutId, label) => `
+              <div>
+                <div class="stage-caption"><span>${label}</span><span>左组 focused（网页）｜ 右组 inactive（文档 + 新建组）</span></div>
+                <div class="split-wrap">
+                  <div class="split-pane">
+                    ${renderLayout(layoutId, {
+                      overflow: true,
+                      isBrowser: true,
+                      widthClass: '',
+                      isSplit: true,
+                      narrow720: true,
+                      showCreate: false,
+                      canSplit: false,
+                      inactive: false,
+                      popId: `sc-sp-l-${layoutId}-${theme}`,
+                    })}
+                  </div>
+                  <div class="split-sash"></div>
+                  <div class="split-pane">
+                    ${renderLayout(layoutId, {
+                      overflow: true,
+                      isBrowser: false,
+                      widthClass: '',
+                      isSplit: true,
+                      narrow720: true,
+                      showCreate: true,
+                      canSplit: false,
+                      inactive: true,
+                      popId: `sc-sp-r-${layoutId}-${theme}`,
+                    })}
+                  </div>
+                </div>
+              </div>
+            `
+            return `
+              <div style="display:flex;flex-direction:column;gap:14px">
+                ${renderSplitPair('l2', 'L2（推荐单行）：左组隐藏前进与次要图标，胶囊紧凑留出标签位；右组非激活弱化')}
+                ${renderSplitPair('l3', 'L3（双行）：左组上下两行非常宽裕，右组无浏览器栏保持单行')}
+                ${renderSplitPair('l4', 'L4（宽单窄双）：检测到 split 自动给左组折为双行，右组保持单行')}
+              </div>
+            `
+          },
+        },
+        narrow: {
+          heading: '场景 D · 窄窗口退化（720px 与 540px 容器断点 + 540px 网址编辑态）',
+          note: '对齐 browser-toolbar.css 现有 @container workbench (max-width: 720px / 540px) 断点',
+          render: (theme) => `
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div class="narrow-row">
+                <div>
+                  <div class="stage-caption"><span>L2 · 720px 宽（藏前进 → 与次要图标，保留 ← ⟳ + ti.com + ☆ + •••）</span><span>720px</span></div>
+                  ${renderLayout('l2', { overflow: true, isBrowser: true, widthClass: 'wb-720', narrow720: true, popId: `sc-n720-l2-${theme}` })}
+                </div>
+                <div>
+                  <div class="stage-caption"><span>L3 · 720px 宽（双行无压力，完整地址可见）</span><span>720px</span></div>
+                  ${renderLayout('l3', { overflow: true, isBrowser: true, widthClass: 'wb-720', narrow720: true, popId: `sc-n720-l3-${theme}` })}
+                </div>
+              </div>
+              <div class="narrow-row">
+                <div>
+                  <div class="stage-caption"><span>L2 · 540px 极窄（胶囊退化为 ← ⟳ | ti.com + •••）</span><span>540px</span></div>
+                  ${renderLayout('l2', { overflow: true, isBrowser: true, widthClass: 'wb-540', narrow540: true, popId: `sc-n540-l2-${theme}` })}
+                </div>
+                <div>
+                  <div class="stage-caption"><span>L2 · 540px 编辑网址态（⌘L 展开输入框，Esc 恢复胶囊）</span><span>540px editing</span></div>
+                  ${renderLayout('l2', { overflow: true, isBrowser: true, widthClass: 'wb-540', narrow540: true, editing540: true, popId: `sc-n540e-l2-${theme}` })}
+                </div>
+                <div>
+                  <div class="stage-caption"><span>L3 / L4 · 540px 双行（标签与地址栏各自独立，无需抢行）</span><span>540px 2-row</span></div>
+                  ${renderLayout('l3', { overflow: true, isBrowser: true, widthClass: 'wb-540', narrow540: true, popId: `sc-n540-l3-${theme}` })}
+                </div>
+              </div>
+            </div>
+          `,
+        },
+      }
+
+      const sceneStage = document.getElementById('scene-stage')
+      function renderScene(key) {
+        const sc = SCENES[key]
+        sceneStage.innerHTML = `
+          <div class="card">
+            <div class="card-head">
+              <h3>${sc.heading}</h3>
+            </div>
+            <p class="card-desc">${sc.note}</p>
+            ${wrapDual((theme) => sc.render(theme), '交互式状态检验')}
+          </div>
+        `
+      }
+      renderScene('non-browser')
+
+      /* ======================================================================
+         交互：场景切换 / 主题切换 / +N ⌄ 溢出菜单展开
+         ====================================================================== */
+      document.querySelectorAll('[data-scene]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document
+            .querySelectorAll('[data-scene]')
+            .forEach((b) => b.classList.toggle('active', b === btn))
+          renderScene(btn.dataset.scene)
+        })
+      })
+
+      document.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.body.dataset.viewTheme = btn.dataset.themeMode
+          document
+            .querySelectorAll('[data-theme-mode]')
+            .forEach((b) => b.classList.toggle('active', b === btn))
+        })
+      })
+
+      document.addEventListener('click', (event) => {
+        const trigger = event.target.closest('[data-pop]')
+        if (trigger) {
+          const id = trigger.dataset.pop
+          const pop = document.getElementById(id)
+          if (!pop) return
+          const willOpen = !pop.classList.contains('open')
+          document.querySelectorAll('.overflow-popover.open').forEach((el) => {
+            el.classList.remove('open')
+            const owner = document.querySelector(`[data-pop="${el.id}"]`)
+            if (owner) owner.setAttribute('aria-expanded', 'false')
+          })
+          if (willOpen) {
+            pop.classList.add('open')
+            trigger.setAttribute('aria-expanded', 'true')
+          }
+          return
+        }
+        if (!event.target.closest('.overflow-popover')) {
+          document.querySelectorAll('.overflow-popover.open').forEach((el) => {
+            el.classList.remove('open')
+            const owner = document.querySelector(`[data-pop="${el.id}"]`)
+            if (owner) owner.setAttribute('aria-expanded', 'false')
+          })
+        }
+      })
+    </script>
+  </body>
+</html>

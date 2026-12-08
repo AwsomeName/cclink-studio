@@ -5,6 +5,7 @@ import {
   normalizeBrowserZoomPercent,
   shouldQueueBrowserAddressNavigation,
   shouldNavigateBrowserAddress,
+  usesTwoRowBrowserToolbar,
 } from './BrowserToolbar'
 
 describe('shouldNavigateBrowserAddress', () => {
@@ -126,5 +127,16 @@ describe('normalizeBrowserZoomPercent', () => {
   it('rejects empty and malformed input instead of changing zoom', () => {
     expect(normalizeBrowserZoomPercent('')).toBeNull()
     expect(normalizeBrowserZoomPercent('100px')).toBeNull()
+  })
+})
+
+describe('browser toolbar placement', () => {
+  it.each([
+    [true, false, false],
+    [false, false, true],
+    [true, true, true],
+    [false, true, true],
+  ])('compact setting %s, split %s → twoRow %s', (autoHide, split, twoRow) => {
+    expect(usesTwoRowBrowserToolbar(autoHide, split)).toBe(twoRow)
   })
 })

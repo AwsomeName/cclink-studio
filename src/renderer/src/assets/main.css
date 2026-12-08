@@ -5816,7 +5816,7 @@ body.is-resizing-panels .main-area > div {
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
-  height: var(--tab-height);
+  height: var(--tabbar-height);
   min-width: 0;
   position: relative;
   background: var(--bg-tab);
@@ -5830,7 +5830,24 @@ body.is-resizing-panels .main-area > div {
   min-width: 0;
 }
 
+/* Reserve the minimum hit area independently of +N, so showing it cannot change whether tabs fit. */
+.tab-strip-shell:has(.tab-strip > .tab, .tab-pin-overflow) {
+  min-width: min-content;
+}
+.tab-strip-shell:has(.tab-strip > .tab, .tab-pin-overflow) .tab-strip-track {
+  min-width: var(--tab-overflow-width);
+}
+.tab-strip-track {
+  contain: inline-size;
+  --tab-overflow-width: 42px;
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
 .tab-strip {
+  isolation: isolate;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -5865,29 +5882,67 @@ body.is-resizing-panels .main-area > div {
   display: none;
 }
 
-.tab-scroll-actions {
+.tab-strip.overflowing::after {
+  content: '';
+  flex: 0 0 var(--tab-overflow-width);
+}
+.tab-strip.fade-right {
+  mask-image: linear-gradient(to right, black calc(100% - var(--tab-overflow-width) - 16px), transparent calc(100% - var(--tab-overflow-width)));
+}
+
+.tab-overflow-trigger {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 1;
   display: flex;
   align-items: center;
-  flex: 0 0 auto;
-  padding: 0 2px;
-  border-left: 1px solid var(--border-subtle);
+  justify-content: center;
+  gap: 3px;
+  width: var(--tab-overflow-width);
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-tab);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-
-.tab-scroll-actions button {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 28px;
+.tab-overflow-popover {
+  width: 260px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+}
+.tab-overflow-popover button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
   border-radius: 4px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
-
-.tab-scroll-actions button:disabled {
-  opacity: 0.3;
-  cursor: default;
+.tab-overflow-popover button svg {
+  flex: none;
 }
-.tab-scroll-actions button:not(:disabled):hover {
-  background: var(--bg-hover);
+.tab-overflow-popover button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-overflow-popover button[aria-checked='true'] {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 var(--text-accent);
+}
+.tab-overflow-trigger:hover,
+.tab-overflow-popover button:hover {
+  background: color-mix(in srgb, var(--text-active) 10%, var(--bg-tab));
+}
+.tab-overflow-trigger:focus-visible,
+.tab-overflow-popover button:focus-visible {
+  outline: 2px solid var(--text-accent);
+  outline-offset: -2px;
 }
 
 .tab-bar.conversation-drop-target {
@@ -5963,12 +6018,14 @@ body.is-resizing-panels .main-area > div {
   display: flex;
   flex: 0 1 auto;
   min-width: 0;
-  border-left: 1px solid var(--border-subtle);
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-toolbar);
 }
 .tab-browser-controls-slot:empty {
   display: none;
 }
-.tab-browser-controls-slot.editing {
+.tab-browser-controls-slot.editing,
+.tab-browser-controls-slot:has(.finding) {
   /* Reserve room for the bookmark and download buttons while editing the URL. */
   flex: 0 1 min(736px, calc(62% + 56px));
 }
@@ -6089,7 +6146,6 @@ body.is-resizing-panels .main-area > div {
   color: var(--text-active);
 }
 .tab-create-button:focus-visible,
-.tab-scroll-actions button:focus-visible,
 .tab:focus-visible {
   outline: 1px solid var(--text-accent);
   outline-offset: -2px;

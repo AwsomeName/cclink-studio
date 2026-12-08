@@ -381,6 +381,32 @@ export function IconChevronDown(p: IconProps = defaults): React.ReactElement {
 
 /* ====== 浏览器导航 ====== */
 
+export function IconBrowserBack(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M13 8H3.5M7.5 3.5L3 8l4.5 4.5"
+      stroke="currentColor"
+      strokeWidth="1.55"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
+export function IconBrowserForward(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M3 8h9.5M8.5 3.5L13 8l-4.5 4.5"
+      stroke="currentColor"
+      strokeWidth="1.55"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 export function IconArrowLeft(p: IconProps = defaults): React.ReactElement {
   return I(
     p,

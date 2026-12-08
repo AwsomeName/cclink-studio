@@ -28,6 +28,7 @@ interface FloatingSurfaceProps {
   viewportPadding?: number
   role?: string
   style?: CSSProperties
+  initialFocusRef?: RefObject<HTMLElement | null>
   matchAnchorWidth?: boolean
   onRequestClose: () => void
 }
@@ -42,6 +43,7 @@ export function FloatingSurface({
   viewportPadding = 8,
   role,
   style,
+  initialFocusRef,
   matchAnchorWidth = false,
   onRequestClose,
 }: FloatingSurfaceProps): ReactElement | null {
@@ -101,6 +103,11 @@ export function FloatingSurface({
       window.removeEventListener('scroll', updatePosition, true)
     }
   }, [anchorRef, open, updatePosition])
+
+  const visible = open && position !== null
+  useLayoutEffect(() => {
+    if (visible) initialFocusRef?.current?.focus()
+  }, [visible, initialFocusRef])
 
   useFloatingSurfaceRegistration(open)
   useEscapeDismiss(open, onRequestClose)

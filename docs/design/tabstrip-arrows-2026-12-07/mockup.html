@@ -1,0 +1,1878 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio · 标签行两对箭头重设计方案（2026-12-07）</title>
+    <style>
+      /* ======================================================================
+         1. 现有项目真实主题变量（摘自 src/renderer/src/assets/main.css）
+         ====================================================================== */
+      .theme-dark {
+        --bg-titlebar: #323233;
+        --bg-workbench: #1e1e1e;
+        --bg-tab: #2d2d2d;
+        --bg-tab-active: #1e1e1e;
+        --bg-toolbar: #252526;
+        --bg-input: #3c3c3c;
+        --bg-secondary: #2d2d2d;
+        --bg-hover: #2a2d2e;
+        --bg-active: #37373d;
+
+        --text-primary: #cccccc;
+        --text-secondary: #969696;
+        --text-active: #ffffff;
+        --text-accent: #007acc;
+        --accent: #0078d4;
+
+        --border-color: #3c3c3c;
+        --border-subtle: #2b2b2b;
+        --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.5);
+
+        /* 预览卡片外壳（非产品变量） */
+        --stage-bg: #181819;
+        --stage-border: #333336;
+        --stage-label: #a1a1aa;
+      }
+
+      .theme-light {
+        --bg-titlebar: #dddddd;
+        --bg-workbench: #ffffff;
+        --bg-tab: #ececec;
+        --bg-tab-active: #ffffff;
+        --bg-toolbar: #f3f3f3;
+        --bg-input: #ffffff;
+        --bg-secondary: #ececec;
+        --bg-hover: #e8e8e8;
+        --bg-active: #d6d6d6;
+
+        --text-primary: #1e1e1e;
+        --text-secondary: #616161;
+        --text-active: #000000;
+        --text-accent: #007acc;
+        --accent: #0078d4;
+
+        --border-color: #d4d4d4;
+        --border-subtle: #e0e0e0;
+        --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.12);
+
+        --stage-bg: #f6f6f7;
+        --stage-border: #d8d8dc;
+        --stage-label: #52525b;
+      }
+
+      /* ======================================================================
+         2. 设计评审页基础排版
+         ====================================================================== */
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 0 0 80px;
+        background: #121316;
+        color: #e4e4e7;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .page-header {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 14px 28px;
+        background: rgba(18, 19, 22, 0.92);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid #27272a;
+      }
+
+      .page-title h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        color: #fafafa;
+      }
+
+      .page-title p {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: #a1a1aa;
+      }
+
+      .controls-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .segmented {
+        display: inline-flex;
+        padding: 2px;
+        border: 1px solid #303036;
+        border-radius: 7px;
+        background: #1c1d22;
+      }
+
+      .segmented button {
+        border: 0;
+        border-radius: 5px;
+        padding: 5px 11px;
+        background: transparent;
+        color: #a1a1aa;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition:
+          background 120ms ease,
+          color 120ms ease;
+      }
+
+      .segmented button:hover {
+        color: #f4f4f5;
+      }
+
+      .segmented button.active {
+        background: #007acc;
+        color: #ffffff;
+        font-weight: 500;
+      }
+
+      .main-container {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 24px 28px 0;
+      }
+
+      .section {
+        margin-bottom: 36px;
+      }
+
+      .section-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #27272a;
+      }
+
+      .section-head h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: #fafafa;
+      }
+
+      .section-head .subtitle {
+        font-size: 12px;
+        color: #a1a1aa;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-align: middle;
+        margin-left: 6px;
+      }
+
+      .badge-rec {
+        background: rgba(0, 122, 204, 0.22);
+        color: #56b6ff;
+        border: 1px solid rgba(86, 182, 255, 0.35);
+      }
+
+      .badge-current {
+        background: rgba(244, 113, 116, 0.18);
+        color: #fca5a5;
+        border: 1px solid rgba(244, 113, 116, 0.35);
+      }
+
+      .badge-alt {
+        background: rgba(161, 161, 170, 0.16);
+        color: #d4d4d8;
+        border: 1px solid rgba(161, 161, 170, 0.3);
+      }
+
+      /* 主题展示模式控制 */
+      .dual-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      body[data-view-theme='dark'] .dual-grid,
+      body[data-view-theme='light'] .dual-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      body[data-view-theme='dark'] .theme-light-pane {
+        display: none;
+      }
+
+      body[data-view-theme='light'] .theme-dark-pane {
+        display: none;
+      }
+
+      @media (max-width: 1120px) {
+        .dual-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      /* 放大审视模式 */
+      body[data-zoom='1.5'] .zoom-target {
+        zoom: 1.45;
+      }
+
+      /* ======================================================================
+         3. 2x 局部微距解剖卡
+         ====================================================================== */
+      .macro-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      @media (max-width: 980px) {
+        .macro-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      .macro-card {
+        background: #18191d;
+        border: 1px solid #2a2b31;
+        border-radius: 10px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .macro-card.recommended {
+        border-color: rgba(0, 122, 204, 0.65);
+        box-shadow: 0 0 0 1px rgba(0, 122, 204, 0.25);
+      }
+
+      .macro-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .macro-card-head h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        color: #f4f4f5;
+      }
+
+      .macro-card-desc {
+        margin: 0;
+        font-size: 12px;
+        color: #a1a1aa;
+      }
+
+      .macro-strip-pair {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+
+      .macro-frame {
+        border-radius: 8px;
+        border: 1px solid var(--stage-border);
+        background: var(--stage-bg);
+        padding: 12px 12px 10px;
+        overflow-x: auto;
+      }
+
+      .macro-frame-label {
+        font-size: 11px;
+        color: var(--stage-label);
+        margin-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+      }
+
+      .macro-scale {
+        zoom: 1.5;
+        display: inline-block;
+        min-width: 100%;
+      }
+
+      .callout-list {
+        margin: 0;
+        padding-left: 16px;
+        font-size: 12px;
+        color: #d4d4d8;
+      }
+
+      .callout-list li {
+        margin: 3px 0;
+      }
+
+      .callout-list code {
+        background: #27272a;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #93c5fd;
+      }
+
+      /* ======================================================================
+         4. 真实比例标签行基础结构（行高 36px，复刻 CCLink Studio）
+         ====================================================================== */
+      .proposal-block {
+        background: #18191d;
+        border: 1px solid #2a2b31;
+        border-radius: 12px;
+        padding: 18px 20px 20px;
+        margin-bottom: 24px;
+      }
+
+      .proposal-block.recommended {
+        border-color: rgba(0, 122, 204, 0.7);
+      }
+
+      .proposal-summary {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+
+      .proposal-summary h3 {
+        margin: 0;
+        font-size: 15px;
+        color: #fafafa;
+      }
+
+      .proposal-summary p {
+        margin: 4px 0 0;
+        color: #a1a1aa;
+        font-size: 12.5px;
+        max-width: 960px;
+      }
+
+      .state-group {
+        margin-top: 14px;
+      }
+
+      .state-group:first-of-type {
+        margin-top: 0;
+      }
+
+      .state-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+        font-size: 12px;
+        color: #d4d4d8;
+        font-weight: 500;
+      }
+
+      .state-title small {
+        font-weight: 400;
+        color: #8b8b96;
+      }
+
+      .stage {
+        border-radius: 8px;
+        border: 1px solid var(--stage-border);
+        background: var(--stage-bg);
+        padding: 10px 10px 12px;
+        overflow-x: auto;
+      }
+
+      .stage-caption {
+        font-size: 11px;
+        color: var(--stage-label);
+        margin-bottom: 6px;
+        display: flex;
+        justify-content: space-between;
+      }
+
+      /* 模拟工作台顶部 + 标签行 + 下方内容边沿 */
+      .mock-workbench {
+        min-width: 560px;
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        overflow: visible;
+        background: var(--bg-workbench);
+        position: relative;
+      }
+
+      .mock-tab-bar {
+        display: flex;
+        align-items: stretch;
+        height: 36px;
+        background: var(--bg-tab);
+        border-bottom: 1px solid var(--border-color);
+        border-radius: 5px 5px 0 0;
+        position: relative;
+        user-select: none;
+      }
+
+      .mock-workbench-body {
+        height: 14px;
+        background: var(--bg-workbench);
+        border-radius: 0 0 5px 5px;
+      }
+
+      .tab-strip-shell {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        position: relative;
+      }
+
+      .tab-strip {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        position: relative;
+      }
+
+      /* 真实 Tab 样式 */
+      .tab {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 10px;
+        height: 100%;
+        background: var(--bg-tab);
+        border-right: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        white-space: nowrap;
+        position: relative;
+        max-width: 162px;
+      }
+
+      .tab.pinned {
+        width: 36px;
+        justify-content: center;
+        padding: 0;
+      }
+
+      .tab.active {
+        background: var(--bg-tab-active);
+        color: var(--text-active);
+      }
+
+      .tab.active::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 2px;
+        background: var(--text-accent);
+      }
+
+      .tab-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+
+      .tab svg {
+        flex-shrink: 0;
+        opacity: 0.72;
+      }
+
+      .tab.active svg {
+        opacity: 1;
+        color: var(--text-accent);
+      }
+
+      /* 按钮基础重置 */
+      .mock-tab-bar button {
+        border: 1px solid transparent;
+        background: transparent;
+        font: inherit;
+        cursor: pointer;
+        padding: 0;
+        margin: 0;
+        transition:
+          background 100ms ease-out,
+          color 100ms ease-out,
+          border-color 100ms ease-out,
+          opacity 100ms ease-out;
+      }
+
+      /* 右侧固定新建动作组（复刻 main.css:6064） */
+      .tab-create-actions {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 4px;
+        padding: 0 7px;
+        border-left: 1px solid var(--border-color);
+        background: var(--bg-tab);
+      }
+
+      .tab-create-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border: 1px solid var(--border-subtle) !important;
+        border-radius: 5px;
+        color: var(--text-secondary);
+      }
+
+      .tab-create-button:hover {
+        background: color-mix(in srgb, var(--text-active) 8%, transparent);
+        color: var(--text-active);
+      }
+
+      /* 网站名 chip 与尾部图标（复刻 browser-toolbar.css:400） */
+      .browser-site-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 26px;
+        padding: 0 10px 0 8px;
+        margin: 0 2px;
+        border: 1px solid var(--border-color) !important;
+        border-radius: 13px;
+        background: var(--bg-workbench) !important;
+        color: var(--text-primary);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+
+      .browser-site-chip .lock-icon {
+        color: var(--text-secondary);
+      }
+
+      .browser-trailing-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 5px;
+        color: var(--text-secondary);
+      }
+
+      .browser-trailing-btn:hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      /* ======================================================================
+         5. 现状样式（1:1 复现 main.css:5868 & browser-toolbar.css:22,371）
+         ====================================================================== */
+      .variant-current .tab-scroll-actions {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        padding: 0 2px;
+        border-left: 1px solid var(--border-subtle);
+      }
+
+      .variant-current .tab-scroll-actions button {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 28px;
+        border-radius: 4px;
+        color: var(--text-secondary);
+      }
+
+      .variant-current .tab-scroll-actions button:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+
+      .variant-current .tab-scroll-actions button:not(:disabled):hover,
+      .variant-current .tab-scroll-actions button.is-hover {
+        background: var(--bg-hover);
+      }
+
+      .variant-current .tab-browser-controls-slot {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        border-left: 1px solid var(--border-subtle);
+      }
+
+      .variant-current .browser-strip-controls {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        height: 100%;
+        padding: 0 4px 0 6px;
+      }
+
+      .variant-current .browser-strip-controls .nav-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 26px;
+        height: 26px;
+        padding: 0 5px;
+        border-radius: 5px;
+        color: var(--text-secondary);
+      }
+
+      .variant-current .browser-strip-controls .nav-btn:not(:disabled):hover,
+      .variant-current .browser-strip-controls .nav-btn.is-hover {
+        color: var(--text-active);
+        background: var(--bg-hover);
+      }
+
+      .variant-current .browser-strip-controls .nav-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      .variant-current button:focus-visible,
+      .variant-current button.is-focus {
+        outline: 1px solid var(--text-accent);
+        outline-offset: -1px;
+      }
+
+      /* ======================================================================
+         6. 方案 A（推荐）：语义图形分离 + 分组胶囊隔离
+            - 标签滚动：加粗单尖角 14px (stroke 1.6) + 边缘渐隐 + 清晰对比度
+            - 分隔：居中 18px 竖线 + 呼吸间距 + 浏览器区轻底色分组
+            - 浏览器导航：标准带箭杆箭头 ← → 16px (stroke 1.55) + primary 前景色
+         ====================================================================== */
+      .variant-a .tab-strip.fade-left::before,
+      .variant-a .tab-strip.fade-right::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 18px;
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      .variant-a .tab-strip.fade-left::before {
+        left: 0;
+        background: linear-gradient(to right, var(--bg-tab), transparent);
+      }
+
+      .variant-a .tab-strip.fade-right::after {
+        right: 0;
+        background: linear-gradient(to left, var(--bg-tab), transparent);
+      }
+
+      .variant-a .tab-scroll-actions {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        gap: 1px;
+        padding: 0 5px 0 4px;
+        background: var(--bg-tab);
+        position: relative;
+      }
+
+      .variant-a .tab-scroll-actions::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 9px;
+        bottom: 9px;
+        width: 1px;
+        background: color-mix(in srgb, var(--border-color) 75%, transparent);
+      }
+
+      .variant-a .tab-scroll-actions button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 26px;
+        border-radius: 4px;
+        color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
+      }
+
+      .variant-a .tab-scroll-actions button:not(:disabled):hover,
+      .variant-a .tab-scroll-actions button.is-hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .variant-a .tab-scroll-actions button:disabled {
+        color: var(--text-secondary);
+        opacity: 0.42;
+        cursor: default;
+      }
+
+      /* 方案 A 浏览器区域：清晰左分隔 + 轻微台面区分 */
+      .variant-a .tab-browser-controls-slot {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        position: relative;
+        padding-left: 4px;
+        background: color-mix(in srgb, var(--bg-workbench) 45%, var(--bg-tab));
+        border-left: 1px solid var(--border-color);
+      }
+
+      .variant-a .browser-strip-controls {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        height: 100%;
+        padding: 0 6px 0 4px;
+      }
+
+      .variant-a .browser-strip-controls .nav-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 5px;
+        color: var(--text-primary);
+      }
+
+      .variant-a .browser-strip-controls .nav-btn:not(:disabled):hover,
+      .variant-a .browser-strip-controls .nav-btn.is-hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 11%, transparent);
+      }
+
+      .variant-a .browser-strip-controls .nav-btn:disabled {
+        color: var(--text-primary);
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      .variant-a button:focus-visible,
+      .variant-a button.is-focus {
+        outline: 2px solid var(--text-accent);
+        outline-offset: -2px;
+      }
+
+      /* ======================================================================
+         7. 方案 B：左右包裹式标签滚动（Bookend）+ 带杆浏览器箭头
+            - 标签滚动 ‹ 放普通标签左边缘、› 放普通标签右边缘，且仅在对应侧溢出时亮显/出现
+            - 彻底消除四枚箭头相邻排列
+         ====================================================================== */
+      .variant-b .tab-scroll-edge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 24px;
+        height: 100%;
+        background: var(--bg-tab);
+        position: relative;
+        z-index: 2;
+      }
+
+      .variant-b .tab-scroll-edge.left {
+        border-right: 1px solid var(--border-color);
+        box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.35);
+      }
+
+      .variant-b .tab-scroll-edge.right {
+        border-left: 1px solid var(--border-color);
+        box-shadow: -4px 0 8px -4px rgba(0, 0, 0, 0.35);
+      }
+
+      .theme-light .variant-b .tab-scroll-edge.left {
+        box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.14);
+      }
+
+      .theme-light .variant-b .tab-scroll-edge.right {
+        box-shadow: -4px 0 8px -4px rgba(0, 0, 0, 0.14);
+      }
+
+      .variant-b .tab-scroll-edge button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 26px;
+        border-radius: 4px;
+        color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
+      }
+
+      .variant-b .tab-scroll-edge button:not(:disabled):hover,
+      .variant-b .tab-scroll-edge button.is-hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .variant-b .tab-scroll-edge button:disabled {
+        color: var(--text-secondary);
+        opacity: 0.42;
+        cursor: default;
+      }
+
+      .variant-b .tab-browser-controls-slot {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        padding-left: 6px;
+        margin-left: 2px;
+        position: relative;
+      }
+
+      .variant-b .tab-browser-controls-slot::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 8px;
+        bottom: 8px;
+        width: 1px;
+        background: var(--border-color);
+      }
+
+      .variant-b .browser-strip-controls {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        height: 100%;
+        padding: 0 6px 0 2px;
+      }
+
+      .variant-b .browser-strip-controls .nav-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 5px;
+        color: var(--text-primary);
+      }
+
+      .variant-b .browser-strip-controls .nav-btn:not(:disabled):hover,
+      .variant-b .browser-strip-controls .nav-btn.is-hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 11%, transparent);
+      }
+
+      .variant-b .browser-strip-controls .nav-btn:disabled {
+        color: var(--text-primary);
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      .variant-b button:focus-visible,
+      .variant-b button.is-focus {
+        outline: 2px solid var(--text-accent);
+        outline-offset: -2px;
+      }
+
+      /* ======================================================================
+         8. 方案 C：收进「全部标签」溢出下拉（消除滚动箭头）+ 分段胶囊浏览器导航
+            - 标签行只留唯一一对箭头（浏览器后退/前进 ← →）
+            - 溢出时出现带隐藏计数的下拉按钮 [3 ⌄]，可点击展开演示弹层
+         ====================================================================== */
+      .variant-c .tab-strip.fade-right::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        right: 0;
+        width: 22px;
+        background: linear-gradient(to left, var(--bg-tab), transparent);
+        pointer-events: none;
+      }
+
+      .variant-c .tab-overflow-menu-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+        padding: 0 6px 0 4px;
+        flex: 0 0 auto;
+        background: var(--bg-tab);
+      }
+
+      .variant-c .tab-overflow-trigger {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        height: 24px;
+        padding: 0 7px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color) !important;
+        background: color-mix(in srgb, var(--text-active) 5%, var(--bg-tab)) !important;
+        color: var(--text-primary);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .variant-c .tab-overflow-trigger:hover,
+      .variant-c .tab-overflow-trigger.is-hover,
+      .variant-c .tab-overflow-trigger[aria-expanded='true'] {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 12%, var(--bg-tab)) !important;
+        border-color: color-mix(in srgb, var(--text-secondary) 55%, var(--border-color)) !important;
+      }
+
+      .variant-c .tab-overflow-popover {
+        display: none;
+        position: absolute;
+        top: 34px;
+        right: 4px;
+        width: 228px;
+        padding: 5px;
+        border-radius: 8px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        box-shadow: var(--shadow-elevated);
+        z-index: 30;
+      }
+
+      .variant-c .tab-overflow-popover.open {
+        display: block;
+      }
+
+      .variant-c .tab-overflow-popover-head {
+        padding: 3px 8px 5px;
+        font-size: 11px;
+        color: var(--text-secondary);
+        border-bottom: 1px solid var(--border-subtle);
+        margin-bottom: 4px;
+      }
+
+      .variant-c .tab-overflow-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        padding: 5px 8px;
+        border-radius: 4px;
+        color: var(--text-primary);
+        font-size: 12px;
+        text-align: left;
+      }
+
+      .variant-c .tab-overflow-item:hover {
+        background: color-mix(in srgb, var(--text-active) 10%, transparent);
+      }
+
+      .variant-c .tab-overflow-item.active {
+        background: var(--bg-active);
+        color: var(--text-active);
+        font-weight: 500;
+      }
+
+      .variant-c .tab-browser-controls-slot {
+        display: flex;
+        align-items: center;
+        flex: 0 0 auto;
+        padding-left: 6px;
+        border-left: 1px solid var(--border-color);
+      }
+
+      .variant-c .browser-strip-controls {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        height: 100%;
+        padding: 0 6px 0 2px;
+      }
+
+      .variant-c .browser-nav-capsule {
+        display: inline-flex;
+        align-items: center;
+        gap: 1px;
+        padding: 2px;
+        border-radius: 7px;
+        background: color-mix(in srgb, var(--bg-workbench) 70%, var(--bg-tab));
+        border: 1px solid var(--border-color);
+      }
+
+      .variant-c .browser-nav-capsule .nav-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 22px;
+        border-radius: 4px;
+        color: var(--text-primary);
+      }
+
+      .variant-c .browser-nav-capsule .nav-btn:not(:disabled):hover,
+      .variant-c .browser-nav-capsule .nav-btn.is-hover {
+        color: var(--text-active);
+        background: color-mix(in srgb, var(--text-active) 12%, transparent);
+      }
+
+      .variant-c .browser-nav-capsule .nav-btn:disabled {
+        color: var(--text-primary);
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      .variant-c button:focus-visible,
+      .variant-c button.is-focus {
+        outline: 2px solid var(--text-accent);
+        outline-offset: -1px;
+      }
+
+      /* 红色高亮圈注（仅用于现状微距卡） */
+      .issue-highlight {
+        outline: 1.5px solid #ef4444;
+        outline-offset: 1px;
+        border-radius: 4px;
+      }
+
+      /* ======================================================================
+         9. 图标与对比度规格表
+         ====================================================================== */
+      .spec-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+      }
+
+      .spec-card {
+        background: #18191d;
+        border: 1px solid #2a2b31;
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+
+      .spec-card h4 {
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: #f4f4f5;
+      }
+
+      .icon-preview-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 12px;
+        border-radius: 7px;
+        margin-bottom: 8px;
+      }
+
+      .icon-box {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        border: 1px dashed var(--border-color);
+        background: var(--bg-tab);
+        color: var(--text-primary);
+      }
+
+      .icon-box.lg {
+        width: 40px;
+        height: 40px;
+      }
+
+      .icon-box.sm {
+        width: 26px;
+        height: 26px;
+      }
+
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #93c5fd;
+        word-break: break-all;
+      }
+
+      .contrast-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+
+      .contrast-table th,
+      .contrast-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #27272a;
+        text-align: left;
+      }
+
+      .contrast-table th {
+        color: #a1a1aa;
+        font-weight: 500;
+      }
+
+      .swatch {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        vertical-align: -1px;
+        margin-right: 5px;
+      }
+
+      .pill-bad {
+        color: #fca5a5;
+        font-weight: 600;
+      }
+
+      .pill-good {
+        color: #86efac;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body data-view-theme="both" data-zoom="1">
+    <header class="page-header">
+      <div class="page-title">
+        <h1>CCLink Studio · 标签行两对箭头重设计方案（只出设计稿）</h1>
+        <p>
+          真实尺寸（行高 36px，按钮 26–28px），严格复用现有 CSS 变量。悬停按钮或按
+          <code>Tab</code> 键可直接体验 hover 与 <code>focus-visible</code> 效果。
+        </p>
+      </div>
+      <div class="controls-row">
+        <div class="segmented" role="group" aria-label="主题视图切换">
+          <button type="button" class="active" data-theme-mode="both">暗色 + 亮色并排</button>
+          <button type="button" data-theme-mode="dark">仅暗色</button>
+          <button type="button" data-theme-mode="light">仅亮色</button>
+        </div>
+        <div class="segmented" role="group" aria-label="缩放比例切换">
+          <button type="button" class="active" data-zoom-mode="1">1:1 真实尺寸</button>
+          <button type="button" data-zoom-mode="1.5">1.5× 细节放大</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-container">
+      <!-- ================================================================
+           SECTION 1: 1.5x 局部微距解剖对比（现状 vs A / B / C）
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>一、局部放大 1.5× 一眼对比（截图同款场景：左不可滚 + 右可滚 + 浏览器页）</h2>
+          <span class="subtitle">先聚焦红框区域：为什么“模糊”且“分不清”？各方案怎么拉开？</span>
+        </div>
+
+        <div class="macro-grid" id="macro-grid"></div>
+      </section>
+
+      <!-- ================================================================
+           SECTION 2: 全状态完整标签行矩阵（现状 vs 方案 A / B / C）
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>二、完整标签行 · 6 种状态全覆盖（现状 vs 方案 A / B / C）</h2>
+          <span class="subtitle">
+            覆盖：仅一侧可滚（截图同款）/ 正常双向 / Hover &amp; Focus / 禁用态 / 未溢出 /
+            非网页标签
+          </span>
+        </div>
+
+        <div id="proposals-root"></div>
+      </section>
+
+      <!-- ================================================================
+           SECTION 3: SVG 图标与对比度规格
+           ================================================================ -->
+      <section class="section">
+        <div class="section-head">
+          <h2>三、图标 SVG 规格与实测对比度（不引入新图标库）</h2>
+          <span class="subtitle">统一 16×16 viewBox，直接写入 src/renderer/src/components/common/Icons.tsx</span>
+        </div>
+
+        <div class="spec-grid">
+          <div class="spec-card">
+            <h4>新增：浏览器后退 / 前进（带箭杆）</h4>
+            <div class="icon-preview-row theme-dark" style="background: var(--bg-tab)">
+              <span class="icon-box lg" id="spec-back-lg"></span>
+              <span class="icon-box lg" id="spec-fwd-lg"></span>
+              <span class="icon-box sm" id="spec-back-sm"></span>
+              <span class="icon-box sm" id="spec-fwd-sm"></span>
+              <span style="font-size: 11px; color: var(--text-secondary)">16px · stroke 1.55</span>
+            </div>
+            <div class="mono">
+              IconBrowserBack: d="M13 8H3.5M7.5 3.5L3 8l4.5 4.5"<br />
+              IconBrowserForward: d="M3 8h9.5M8.5 3.5L13 8l-4.5 4.5"
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4>优化：标签滚动（紧凑加粗尖角）</h4>
+            <div class="icon-preview-row theme-dark" style="background: var(--bg-tab)">
+              <span class="icon-box lg" id="spec-chev-l-lg"></span>
+              <span class="icon-box lg" id="spec-chev-r-lg"></span>
+              <span class="icon-box sm" id="spec-chev-l-sm"></span>
+              <span class="icon-box sm" id="spec-chev-r-sm"></span>
+              <span style="font-size: 11px; color: var(--text-secondary)">14px · stroke 1.6</span>
+            </div>
+            <div class="mono">
+              IconChevronLeft: d="M9.5 3.5L5 8l4.5 4.5"<br />
+              IconChevronRight（或独立 TabScroll）: d="M6.5 3.5L11 8l-4.5 4.5"
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4>方案 C 复用：全部标签下拉（零新图标）</h4>
+            <div class="icon-preview-row theme-dark" style="background: var(--bg-tab)">
+              <span class="icon-box lg" id="spec-down-lg"></span>
+              <span class="icon-box sm" id="spec-down-sm"></span>
+              <span style="font-size: 11px; color: var(--text-secondary)">复用现有 IconChevronDown (12px)</span>
+            </div>
+            <div class="mono">
+              Icons.tsx:369 已有 IconChevronDown，直接搭配溢出数量文本（如「3」）组成胶囊按钮。
+            </div>
+          </div>
+        </div>
+
+        <div class="spec-card" style="margin-top: 14px; overflow-x: auto">
+          <h4>关键状态对比度实测对照（背景：暗色 #2d2d2d / 亮色 #ececec）</h4>
+          <table class="contrast-table">
+            <thead>
+              <tr>
+                <th>元素与状态</th>
+                <th>现状实现</th>
+                <th>现状对比度（暗 / 亮）</th>
+                <th>推荐方案 A 实现</th>
+                <th>方案 A 对比度（暗 / 亮）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>标签滚动 · 正常态</td>
+                <td><code>--text-secondary</code>, 13px / 1.06px 实线宽</td>
+                <td>4.7:1 / 5.2:1（细线偏淡）</td>
+                <td><code>color-mix(primary 82%, secondary)</code>, 14px / 1.4px 实线宽</td>
+                <td><span class="pill-good">7.9:1 / 11.6:1</span></td>
+              </tr>
+              <tr>
+                <td>标签滚动 · Disabled</td>
+                <td><code>opacity: 0.3</code>（暗色合成 #4d4d4d）</td>
+                <td><span class="pill-bad">1.6:1 / 1.5:1（几乎隐形）</span></td>
+                <td><code>--text-secondary</code> + <code>opacity: 0.42</code>（1.4px 实线宽）</td>
+                <td><span class="pill-good">2.2:1 / 2.2:1（可见且明确灰掉）</span></td>
+              </tr>
+              <tr>
+                <td>标签滚动 · Hover 底色</td>
+                <td><code>--bg-hover</code>（#2a2d2e 叠在 #2d2d2d 上）</td>
+                <td><span class="pill-bad">1.03:1 / 1.04:1（肉眼不可见）</span></td>
+                <td><code>color-mix(--text-active 10%, transparent)</code> + <code>--text-active</code></td>
+                <td><span class="pill-good">清晰浮层 + 纯白/纯黑图标</span></td>
+              </tr>
+              <tr>
+                <td>两组之间的竖分隔线</td>
+                <td><code>1px solid --border-subtle</code>（#2b2b2b 叠 #2d2d2d）</td>
+                <td><span class="pill-bad">1.03:1（完全消失）</span></td>
+                <td><code>1px solid --border-color</code> + 浏览器区轻台面色差</td>
+                <td><span class="pill-good">明确区隔（左标签 / 右网页）</span></td>
+              </tr>
+              <tr>
+                <td>浏览器后退/前进 · 正常</td>
+                <td><code>--text-secondary</code>, 无箭杆尖角 16px / 1.3px</td>
+                <td>4.7:1 / 5.2:1（与标签滚动撞脸）</td>
+                <td><code>--text-primary</code>, 带箭杆 <code>← →</code> 16px / 1.55px</td>
+                <td><span class="pill-good">9.1:1 / 15.1:1（一眼浏览器）</span></td>
+              </tr>
+              <tr>
+                <td>浏览器后退/前进 · Disabled</td>
+                <td>CSS 有 <code>opacity: 0.5</code>，但 TSX 未绑定 <code>disabled</code></td>
+                <td>现状永不灰掉（需确认是否顺带接入）</td>
+                <td><code>--text-primary</code> + <code>opacity: 0.4</code></td>
+                <td><span class="pill-good">2.7:1 / 2.6:1（清晰弱化）</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      /* ======================================================================
+         SVG 图标工厂（严格对应 Icons.tsx 16x16 坐标系）
+         ====================================================================== */
+      const svg = (size, content, cls = '') =>
+        `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" class="${cls}" aria-hidden="true">${content}</svg>`
+
+      const ICONS = {
+        // 现状：Icons.tsx:384-408（实际是细尖角，被命名成 Arrow）
+        oldChevronLeft: (s = 13) =>
+          svg(
+            s,
+            `<path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+        oldChevronRight: (s = 13) =>
+          svg(
+            s,
+            `<path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+
+        // 新：加粗清晰标签滚动尖角（14px, stroke 1.6）
+        tabChevronLeft: (s = 14) =>
+          svg(
+            s,
+            `<path d="M9.75 3.5L5.25 8l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+        tabChevronRight: (s = 14) =>
+          svg(
+            s,
+            `<path d="M6.25 3.5L10.75 8l-4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+
+        // 新：标准浏览器带箭杆箭头（16px, stroke 1.55）
+        browserBack: (s = 16) =>
+          svg(
+            s,
+            `<path d="M13 8H3.5M7.5 3.5L3 8l4.5 4.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+        browserForward: (s = 16) =>
+          svg(
+            s,
+            `<path d="M3 8h9.5M8.5 3.5L13 8l-4.5 4.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+
+        // 现有 Icons.tsx 图标
+        chevronDown: (s = 12) =>
+          svg(
+            s,
+            `<path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+        refresh: (s = 16, sw = 1.35) =>
+          svg(
+            s,
+            `<path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+        lock: (s = 12) =>
+          svg(
+            s,
+            `<rect x="3.5" y="7" width="9" height="6.5" rx="1.3" stroke="currentColor" stroke-width="1.2"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.2"/>`,
+            'lock-icon',
+          ),
+        bookmark: (s = 15) =>
+          svg(
+            s,
+            `<path d="M3 2.5A1.5 1.5 0 0 1 4.5 1h7A1.5 1.5 0 0 1 13 2.5v12L8 11l-5 3.5v-12z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/>`,
+          ),
+        globe: (s = 14) =>
+          svg(
+            s,
+            `<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"/><ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1"/><path d="M2.5 8h11" stroke="currentColor" stroke-width="0.9" opacity="0.65"/>`,
+          ),
+        file: (s = 14) =>
+          svg(
+            s,
+            `<path d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/>`,
+          ),
+        home: (s = 14) =>
+          svg(
+            s,
+            `<path d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+        terminal: (s = 14) =>
+          svg(
+            s,
+            `<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.15"/><path d="M4 6l2.5 2L4 10M8 10h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`,
+          ),
+      }
+
+      /* ======================================================================
+         通用标签行渲染器
+         ====================================================================== */
+      function renderTabs(state) {
+        if (!state.overflow) {
+          return `
+            <div class="tab pinned" title="项目首页">${ICONS.home(14)}</div>
+            <div class="tab ${!state.isBrowser ? 'active' : ''}">
+              ${ICONS.file(14)}<span class="tab-title">00_阅读指南.md</span>
+            </div>
+            ${
+              state.isBrowser
+                ? `<div class="tab active">${ICONS.globe(14)}<span class="tab-title">Texas Instruments · ti.com</span></div>`
+                : ''
+            }
+          `
+        }
+        return `
+          <div class="tab pinned" title="项目首页">${ICONS.home(14)}</div>
+          <div class="tab ${state.isBrowser ? 'active' : ''}">
+            ${ICONS.globe(14)}<span class="tab-title">Texas Instruments</span>
+          </div>
+          <div class="tab">
+            ${ICONS.file(14)}<span class="tab-title">需求评审记录.md</span>
+          </div>
+          <div class="tab ${!state.isBrowser ? 'active' : ''}">
+            ${ICONS.file(14)}<span class="tab-title">00_阅读指南.md</span>
+          </div>
+        `
+      }
+
+      function renderBrowserSlot(variant, state, macroHighlight = false) {
+        if (!state.isBrowser) return ''
+        const backDisabled = state.browserBackDisabled ? 'disabled' : ''
+        const fwdDisabled = state.browserFwdDisabled ? 'disabled' : ''
+        const backHover = state.showHover ? 'is-hover' : ''
+        const fwdFocus = state.showFocus ? 'is-focus' : ''
+
+        const useOld = variant === 'current'
+        const backIcon = useOld ? ICONS.oldChevronLeft(16) : ICONS.browserBack(16)
+        const fwdIcon = useOld ? ICONS.oldChevronRight(16) : ICONS.browserForward(16)
+        const refreshIcon = ICONS.refresh(16, useOld ? 1.2 : 1.35)
+
+        const navBtns = `
+          <button type="button" class="nav-btn ${backHover}" ${backDisabled} title="后退" aria-label="后退">${backIcon}</button>
+          <button type="button" class="nav-btn ${fwdFocus}" ${fwdDisabled} title="前进" aria-label="前进">${fwdIcon}</button>
+          <button type="button" class="nav-btn" title="刷新" aria-label="刷新">${refreshIcon}</button>
+        `
+
+        const navGroup =
+          variant === 'c'
+            ? `<div class="browser-nav-capsule" role="group" aria-label="网页前进与后退">${navBtns}</div>`
+            : navBtns
+
+        return `
+          <div class="tab-browser-controls-slot">
+            <div class="browser-strip-controls" role="toolbar" aria-label="浏览器工具栏">
+              ${macroHighlight ? `<span class="issue-highlight" style="display:inline-flex;align-items:center;gap:2px">${navGroup}</span>` : navGroup}
+              <button type="button" class="browser-site-chip" aria-label="当前网站 ti.com，点击编辑网址">
+                ${ICONS.lock(12)}<span>ti.com</span>
+              </button>
+              <button type="button" class="browser-trailing-btn" title="收藏到当前项目" aria-label="收藏到当前项目">
+                ${ICONS.bookmark(15)}
+              </button>
+            </div>
+          </div>
+        `
+      }
+
+      function renderCreateActions(compactMacro = false) {
+        if (compactMacro) return ''
+        return `
+          <div class="tab-create-actions" role="group" aria-label="新建">
+            <button type="button" class="tab-create-button" title="新建浏览器页" aria-label="新建浏览器页">${ICONS.globe(14)}</button>
+            <button type="button" class="tab-create-button" title="新建文档" aria-label="新建文档">${ICONS.file(14)}</button>
+            <button type="button" class="tab-create-button" title="新建终端" aria-label="新建终端">${ICONS.terminal(14)}</button>
+          </div>
+        `
+      }
+
+      function renderTabBar(variant, state, opts = {}) {
+        const { macro = false, popoverId = '' } = opts
+        const fadeClasses = [
+          state.overflow && state.canScrollLeft ? 'fade-left' : '',
+          state.overflow && state.canScrollRight ? 'fade-right' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+
+        const leftDis = !state.canScrollLeft ? 'disabled' : ''
+        const rightDis = !state.canScrollRight ? 'disabled' : ''
+        const rightHover = state.showHover && state.canScrollRight ? 'is-hover' : ''
+        const leftFocus = state.showFocus && state.canScrollLeft ? 'is-focus' : ''
+
+        let leftControl = ''
+        let rightControl = ''
+
+        if (state.overflow) {
+          if (variant === 'current') {
+            rightControl = `
+              <div class="tab-scroll-actions ${macro ? 'issue-highlight' : ''}" role="group" aria-label="滚动标签">
+                <button type="button" class="${leftFocus}" ${leftDis} title="向前滚动标签" aria-label="向前滚动标签">${ICONS.oldChevronLeft(13)}</button>
+                <button type="button" class="${rightHover}" ${rightDis} title="向后滚动标签" aria-label="向后滚动标签">${ICONS.oldChevronRight(13)}</button>
+              </div>
+            `
+          } else if (variant === 'a') {
+            rightControl = `
+              <div class="tab-scroll-actions" role="group" aria-label="滚动标签">
+                <button type="button" class="${leftFocus}" ${leftDis} title="向前滚动标签" aria-label="向前滚动标签">${ICONS.tabChevronLeft(14)}</button>
+                <button type="button" class="${rightHover}" ${rightDis} title="向后滚动标签" aria-label="向后滚动标签">${ICONS.tabChevronRight(14)}</button>
+              </div>
+            `
+          } else if (variant === 'b') {
+            // 方案 B：左右包裹。若仅一侧可滚，只显示或启用可滚侧；在“禁用态”示例中展示边界态
+            const showLeft = state.canScrollLeft || state.forceShowBothEdges
+            const showRight = state.canScrollRight || state.forceShowBothEdges
+            if (showLeft) {
+              leftControl = `
+                <div class="tab-scroll-edge left">
+                  <button type="button" class="${leftFocus}" ${leftDis} title="向前滚动标签" aria-label="向前滚动标签">${ICONS.tabChevronLeft(14)}</button>
+                </div>
+              `
+            }
+            if (showRight) {
+              rightControl = `
+                <div class="tab-scroll-edge right">
+                  <button type="button" class="${rightHover}" ${rightDis} title="向后滚动标签" aria-label="向后滚动标签">${ICONS.tabChevronRight(14)}</button>
+                </div>
+              `
+            }
+          } else if (variant === 'c') {
+            const hiddenCount = state.hiddenCount ?? 3
+            const btnHover = state.showHover ? 'is-hover' : ''
+            const btnFocus = state.showFocus ? 'is-focus' : ''
+            const isOpen = state.openPopover ? 'open' : ''
+            rightControl = `
+              <div class="tab-overflow-menu-wrap">
+                <button
+                  type="button"
+                  class="tab-overflow-trigger ${btnHover} ${btnFocus}"
+                  data-popover-toggle="${popoverId}"
+                  aria-expanded="${state.openPopover ? 'true' : 'false'}"
+                  aria-label="查看全部标签（还有 ${hiddenCount} 个未显示）"
+                  title="查看全部标签（还有 ${hiddenCount} 个未显示）"
+                >
+                  <span>+${hiddenCount}</span>
+                  ${ICONS.chevronDown(11)}
+                </button>
+                <div class="tab-overflow-popover ${isOpen}" id="${popoverId}" role="listbox" aria-label="所有打开的标签">
+                  <div class="tab-overflow-popover-head">已打开标签（共 6 个 · 隐藏 ${hiddenCount} 个）</div>
+                  <button type="button" class="tab-overflow-item active" role="option" aria-selected="true">${ICONS.globe(13)}<span>Texas Instruments · ti.com</span></button>
+                  <button type="button" class="tab-overflow-item" role="option">${ICONS.file(13)}<span>00_阅读指南.md</span></button>
+                  <button type="button" class="tab-overflow-item" role="option">${ICONS.file(13)}<span>architecture.md</span></button>
+                  <button type="button" class="tab-overflow-item" role="option">${ICONS.globe(13)}<span>Electron WebContentsView Docs</span></button>
+                </div>
+              </div>
+            `
+          }
+        }
+
+        const tabsHtml = macro
+          ? `<div class="tab">${ICONS.file(14)}<span class="tab-title">00_阅读指南.md</span></div>`
+          : renderTabs(state)
+
+        return `
+          <div class="mock-workbench variant-${variant}" ${macro ? 'style="min-width: 320px"' : ''}>
+            <div class="mock-tab-bar" role="tablist" aria-label="工作台标签">
+              <div class="tab-strip-shell">
+                ${leftControl}
+                <div class="tab-strip ${fadeClasses}">
+                  ${tabsHtml}
+                </div>
+                ${rightControl}
+              </div>
+              ${renderBrowserSlot(variant, state, macro && variant === 'current')}
+              ${renderCreateActions(macro)}
+            </div>
+            <div class="mock-workbench-body"></div>
+          </div>
+        `
+      }
+
+      /* ======================================================================
+         1. 渲染微距解剖区（Section 1）
+         ====================================================================== */
+      const macroState = {
+        overflow: true,
+        canScrollLeft: false,
+        canScrollRight: true,
+        isBrowser: true,
+        browserBackDisabled: false,
+        browserFwdDisabled: true,
+        hiddenCount: 3,
+      }
+
+      const macroSpecs = [
+        {
+          variant: 'current',
+          title: '现状（用户反馈截屏复刻）',
+          badge: '<span class="badge badge-current">问题根源</span>',
+          desc: '两对完全相同的细尖角贴在一起；左侧 disabled 几乎隐形，中间分隔线在暗色上消失。',
+          callouts: [
+            '<code>IconArrowLeft/Right</code> 画的其实是尖角 <code>‹ ›</code>，两处共用导致语义混淆。',
+            '标签滚动缩到 <code>13px</code>（实线宽 <code>1.06px</code>）+ <code>opacity: 0.3</code> → 对比度仅 <b>1.6:1</b>。',
+            '<code>--border-subtle (#2b2b2b)</code> 在 <code>--bg-tab (#2d2d2d)</code> 上几乎隐形；<code>--bg-hover (#2a2d2e)</code> 也隐形。',
+          ],
+        },
+        {
+          variant: 'a',
+          recommended: true,
+          title: '方案 A：语义图形分离 + 分组台面隔离',
+          badge: '<span class="badge badge-rec">推荐</span>',
+          desc: '标签滚动用紧凑加粗尖角 ‹ ›，浏览器用带杆箭头 ← → + 明显竖线与轻台面分组。',
+          callouts: [
+            '一眼区分：左侧 <code>‹ ›</code> 紧贴标签渐隐边缘；右侧 <code>← → ⟳</code> 归属浏览器工具组。',
+            '线宽与对比度升级：滚动 <code>14px / 1.6px</code>、浏览器 <code>16px / 1.55px</code>，disabled 保持 ≥ 2.2:1。',
+            '改动最小、零弹层/WebContentsView 遮挡风险，完全保留用户操作路径。',
+          ],
+        },
+        {
+          variant: 'b',
+          title: '方案 B：两侧包裹式滚动 + 带杆浏览器箭头',
+          badge: '<span class="badge badge-alt">备选</span>',
+          desc: '‹ 移到标签条左边缘、› 留在右边缘（且仅可滚侧出现），根除四箭头连排。',
+          callouts: [
+            '截图场景（只向右溢出）下，右侧只剩 1 枚 <code>›</code>，彻底没有“两对箭头”。',
+            '空间方位最直觉：左滚在左、右滚在右，还能多腾出 24px 给标签标题。',
+            '权衡：来回微调滚动时鼠标跨度较大，且需处理与左侧固定标签的衔接。',
+          ],
+        },
+        {
+          variant: 'c',
+          title: '方案 C：收进「+N ⌄」全部标签下拉 + 胶囊导航',
+          badge: '<span class="badge badge-alt">备选</span>',
+          desc: '用单枚带计数下拉按钮替代滚动箭头（可点击展开），全行只剩浏览器一对箭头。',
+          callouts: [
+            '全标签行<b>只存在唯一一对箭头</b>（浏览器 <code>← →</code>），彻底零混淆。',
+            '标签很多时（15+）直接下拉选标签比连续点滚动快得多。',
+            '权衡：需复用 <code>FloatingSurface</code> 做弹层与键盘导航，实施成本高于方案 A。',
+          ],
+        },
+      ]
+
+      const macroGrid = document.getElementById('macro-grid')
+      macroGrid.innerHTML = macroSpecs
+        .map(
+          (item, idx) => `
+        <article class="macro-card ${item.recommended ? 'recommended' : ''}">
+          <div class="macro-card-head">
+            <h3>${item.title}${item.badge}</h3>
+          </div>
+          <p class="macro-card-desc">${item.desc}</p>
+          <div class="macro-strip-pair">
+            <div class="macro-frame theme-dark theme-dark-pane">
+              <div class="macro-frame-label"><span>暗色主题（1.5× 放大）</span><span>bg: #2d2d2d</span></div>
+              <div class="macro-scale">${renderTabBar(item.variant, macroState, { macro: true, popoverId: `macro-dark-${idx}` })}</div>
+            </div>
+            <div class="macro-frame theme-light theme-light-pane">
+              <div class="macro-frame-label"><span>亮色主题（1.5× 放大）</span><span>bg: #ececec</span></div>
+              <div class="macro-scale">${renderTabBar(item.variant, macroState, { macro: true, popoverId: `macro-light-${idx}` })}</div>
+            </div>
+          </div>
+          <ul class="callout-list">
+            ${item.callouts.map((c) => `<li>${c}</li>`).join('')}
+          </ul>
+        </article>
+      `,
+        )
+        .join('')
+
+      /* ======================================================================
+         2. 渲染全状态矩阵（Section 2）
+         ====================================================================== */
+      const STATES = [
+        {
+          key: 'one-side',
+          title: '状态 1 · 仅一侧可滚动（截图同款，最常见）',
+          note: '已滚至最左端：向前滚动 disabled，向后滚动 enabled；浏览器可后退、不可前进',
+          overflow: true,
+          canScrollLeft: false,
+          canScrollRight: true,
+          isBrowser: true,
+          browserBackDisabled: false,
+          browserFwdDisabled: true,
+          hiddenCount: 3,
+        },
+        {
+          key: 'normal',
+          title: '状态 2 · 正常态（双向可滚动 + 浏览器可后退/前进）',
+          note: '标签滚动居中位置，两侧滚动按钮与浏览器前后导航全部可用',
+          overflow: true,
+          canScrollLeft: true,
+          canScrollRight: true,
+          isBrowser: true,
+          browserBackDisabled: false,
+          browserFwdDisabled: false,
+          hiddenCount: 3,
+        },
+        {
+          key: 'hover-focus',
+          title: '状态 3 · Hover 与 Focus-Visible 态',
+          note: '展示鼠标悬停（向后滚动 & 浏览器后退）与键盘焦点环（向前滚动 & 浏览器前进）',
+          overflow: true,
+          canScrollLeft: true,
+          canScrollRight: true,
+          isBrowser: true,
+          browserBackDisabled: false,
+          browserFwdDisabled: false,
+          showHover: true,
+          showFocus: true,
+          hiddenCount: 3,
+        },
+        {
+          key: 'disabled',
+          title: '状态 4 · Disabled 对比度检验',
+          note: '标签已滚至最右端（向后 disabled）且浏览器新标签页无历史（后退/前进均 disabled）',
+          overflow: true,
+          canScrollLeft: true,
+          canScrollRight: false,
+          forceShowBothEdges: true,
+          isBrowser: true,
+          browserBackDisabled: true,
+          browserFwdDisabled: true,
+          hiddenCount: 3,
+        },
+        {
+          key: 'no-overflow',
+          title: '状态 5 · 标签未溢出（滚动按钮隐藏）',
+          note: '标签数量较少，标签滚动控件不渲染，仅展示浏览器导航与网站 chip',
+          overflow: false,
+          canScrollLeft: false,
+          canScrollRight: false,
+          isBrowser: true,
+          browserBackDisabled: false,
+          browserFwdDisabled: true,
+        },
+        {
+          key: 'non-browser',
+          title: '状态 6 · 当前标签不是网页（Markdown 文档）',
+          note: '当前激活 00_阅读指南.md，无浏览器工具栏，仅保留标签溢出滚动控件与新建组',
+          overflow: true,
+          canScrollLeft: false,
+          canScrollRight: true,
+          isBrowser: false,
+          hiddenCount: 3,
+        },
+      ]
+
+      const PROPOSALS = [
+        {
+          variant: 'current',
+          title: '对照组 · 现状实现',
+          badge: '<span class="badge badge-current">当前线上</span>',
+          summary:
+            'TabBar.tsx (13px IconArrowLeft/Right, opacity 0.3) + BrowserToolbar.tsx (16px IconArrowLeft/Right, --border-subtle)。注意状态 3 中暗色 Hover 底色几乎看不见。',
+        },
+        {
+          variant: 'a',
+          recommended: true,
+          title: '方案 A · 语义图形分离 + 分组台面隔离',
+          badge: '<span class="badge badge-rec">推荐方案</span>',
+          summary:
+            '标签滚动使用 14px 加粗单尖角 + 边缘淡出；浏览器导航改用 16px 带箭杆箭头 ← →，置于微抬升台面 + 1px --border-color 分隔之后。零交互迁移成本，亮暗双主题全状态清晰可辨。',
+        },
+        {
+          variant: 'b',
+          title: '方案 B · 左右包裹式标签滚动 + 带杆浏览器箭头',
+          badge: '<span class="badge badge-alt">布局根除连排</span>',
+          summary:
+            '将 ‹ 置于普通标签条左边缘、› 置于右边缘，单侧溢出时仅显示可滚侧（状态 1 右侧只出现 1 枚 ›），与右侧浏览器 ← → 隔开；状态 4 演示两端都渲染时的禁用边界。',
+        },
+        {
+          variant: 'c',
+          title: '方案 C · 收进「+N ⌄」全部标签下拉 + 分段胶囊浏览器导航',
+          badge: '<span class="badge badge-alt">单对箭头最简心智</span>',
+          summary:
+            '移除标签滚动双箭头，改为点击可展开全部标签的「+3 ⌄」按钮（可点下面按钮试开弹层）；浏览器 ← → ⟳ 收进紧凑分段胶囊。全行只有一对箭头，但需要 FloatingSurface 弹层实现。',
+        },
+      ]
+
+      const proposalsRoot = document.getElementById('proposals-root')
+      proposalsRoot.innerHTML = PROPOSALS.map(
+        (prop, pIdx) => `
+        <section class="proposal-block ${prop.recommended ? 'recommended' : ''}">
+          <div class="proposal-summary">
+            <div>
+              <h3>${prop.title}${prop.badge}</h3>
+              <p>${prop.summary}</p>
+            </div>
+          </div>
+          ${STATES.map(
+            (st, sIdx) => `
+            <div class="state-group">
+              <div class="state-title">
+                <span>${st.title}</span>
+                <small>${st.note}</small>
+              </div>
+              <div class="dual-grid">
+                <div class="stage theme-dark theme-dark-pane">
+                  <div class="stage-caption"><span>暗色主题（Dark）</span><span>行高 36px · 1:1</span></div>
+                  <div class="zoom-target">
+                    ${renderTabBar(prop.variant, st, { popoverId: `pop-d-${pIdx}-${sIdx}` })}
+                  </div>
+                </div>
+                <div class="stage theme-light theme-light-pane">
+                  <div class="stage-caption"><span>亮色主题（Light）</span><span>行高 36px · 1:1</span></div>
+                  <div class="zoom-target">
+                    ${renderTabBar(prop.variant, st, { popoverId: `pop-l-${pIdx}-${sIdx}` })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          `,
+          ).join('')}
+        </section>
+      `,
+      ).join('')
+
+      /* ======================================================================
+         3. 填充底部 SVG 规格预览
+         ====================================================================== */
+      document.getElementById('spec-back-lg').innerHTML = ICONS.browserBack(28)
+      document.getElementById('spec-fwd-lg').innerHTML = ICONS.browserForward(28)
+      document.getElementById('spec-back-sm').innerHTML = ICONS.browserBack(16)
+      document.getElementById('spec-fwd-sm').innerHTML = ICONS.browserForward(16)
+      document.getElementById('spec-chev-l-lg').innerHTML = ICONS.tabChevronLeft(26)
+      document.getElementById('spec-chev-r-lg').innerHTML = ICONS.tabChevronRight(26)
+      document.getElementById('spec-chev-l-sm').innerHTML = ICONS.tabChevronLeft(14)
+      document.getElementById('spec-chev-r-sm').innerHTML = ICONS.tabChevronRight(14)
+      document.getElementById('spec-down-lg').innerHTML = ICONS.chevronDown(24)
+      document.getElementById('spec-down-sm').innerHTML = ICONS.chevronDown(12)
+
+      /* ======================================================================
+         4. 交互控制（主题切换 / 放大切换 / 方案 C 下拉演示）
+         ====================================================================== */
+      document.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.body.dataset.viewTheme = btn.dataset.themeMode
+          document
+            .querySelectorAll('[data-theme-mode]')
+            .forEach((b) => b.classList.toggle('active', b === btn))
+        })
+      })
+
+      document.querySelectorAll('[data-zoom-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.body.dataset.zoom = btn.dataset.zoomMode
+          document
+            .querySelectorAll('[data-zoom-mode]')
+            .forEach((b) => b.classList.toggle('active', b === btn))
+        })
+      })
+
+      document.addEventListener('click', (event) => {
+        const trigger = event.target.closest('[data-popover-toggle]')
+        if (trigger) {
+          const id = trigger.dataset.popoverToggle
+          const pop = document.getElementById(id)
+          if (!pop) return
+          const willOpen = !pop.classList.contains('open')
+          document.querySelectorAll('.tab-overflow-popover.open').forEach((el) => {
+            el.classList.remove('open')
+            const owner = document.querySelector(`[data-popover-toggle="${el.id}"]`)
+            if (owner) owner.setAttribute('aria-expanded', 'false')
+          })
+          if (willOpen) {
+            pop.classList.add('open')
+            trigger.setAttribute('aria-expanded', 'true')
+          }
+          return
+        }
+        if (!event.target.closest('.tab-overflow-popover')) {
+          document.querySelectorAll('.tab-overflow-popover.open').forEach((el) => {
+            el.classList.remove('open')
+            const owner = document.querySelector(`[data-popover-toggle="${el.id}"]`)
+            if (owner) owner.setAttribute('aria-expanded', 'false')
+          })
+        }
+      })
+    </script>
+  </body>
+</html>

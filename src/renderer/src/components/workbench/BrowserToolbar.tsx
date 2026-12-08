@@ -6,7 +6,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { notifyWebResourcesChanged } from '../../features/web-resources/web-resource-events'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
-  IconArrowLeft,
+  IconBrowserBack,
   IconBookmark,
   IconChevronDown,
   IconClose,
@@ -15,7 +15,7 @@ import {
   IconHistory,
   IconLock,
   IconUser,
-  IconArrowRight,
+  IconBrowserForward,
   IconFitWidth,
   IconMobile,
   IconMonitor,
@@ -72,6 +72,10 @@ interface BrowserToolbarProps {
   onStartEditingAddress?: () => void
   /** 回车、Esc、失焦后回到网站名。 */
   onStopEditingAddress?: () => void
+}
+
+export function usesTwoRowBrowserToolbar(autoHide: boolean, split: boolean): boolean {
+  return !autoHide || split
 }
 
 export function shouldNavigateBrowserAddress(input: {
@@ -441,7 +445,7 @@ export function BrowserToolbar({
         title="后退"
         aria-label="后退"
       >
-        <IconArrowLeft size={16} />
+        <IconBrowserBack size={16} />
       </button>
       <button
         type="button"
@@ -450,7 +454,7 @@ export function BrowserToolbar({
         title="前进"
         aria-label="前进"
       >
-        <IconArrowRight size={16} />
+        <IconBrowserForward size={16} />
       </button>
       <button
         type="button"
@@ -802,20 +806,22 @@ export function BrowserToolbar({
     </button>
   )
 
+  const bookmarkButton = bookmarkable && (
+    <button
+      type="button"
+      className={`browser-bookmark-button${currentBookmark ? ' active' : ''}`}
+      title={currentBookmark ? '取消收藏' : '收藏到当前项目'}
+      aria-label={currentBookmark ? '取消收藏' : '收藏到当前项目'}
+      aria-pressed={Boolean(currentBookmark)}
+      onClick={toggleBookmark}
+    >
+      <IconBookmark size={15} />
+    </button>
+  )
+
   const trailingButtons = (
     <>
-      {bookmarkable && (
-        <button
-          type="button"
-          className={`browser-bookmark-button${currentBookmark ? ' active' : ''}`}
-          title={currentBookmark ? '取消收藏' : '收藏到当前项目'}
-          aria-label={currentBookmark ? '取消收藏' : '收藏到当前项目'}
-          aria-pressed={Boolean(currentBookmark)}
-          onClick={toggleBookmark}
-        >
-          <IconBookmark size={15} />
-        </button>
-      )}
+      {bookmarkButton}
       <BrowserDownloadsMenu />
       <BrowserOpenAs tab={tab} />
       <button
@@ -877,18 +883,21 @@ export function BrowserToolbar({
             role="toolbar"
             aria-label="浏览器工具栏"
           >
-            {navButtons}
-            {findBar ??
-              (editingAddress ? (
-                <form
-                  className="browser-strip-address"
-                  onSubmit={(event) => event.preventDefault()}
-                >
-                  {addressField}
-                </form>
-              ) : (
-                siteChip
-              ))}
+            <div className="browser-unified-capsule">
+              {navButtons}
+              <span className="capsule-divider" aria-hidden="true" />
+              {findBar ??
+                (editingAddress ? (
+                  <form
+                    className="browser-strip-address"
+                    onSubmit={(event) => event.preventDefault()}
+                  >
+                    {addressField}
+                  </form>
+                ) : (
+                  siteChip
+                ))}
+            </div>
             {trailingButtons}
           </div>,
           stripSlot,
@@ -1106,12 +1115,14 @@ export function BrowserToolbar({
             <button
               type="button"
               className="browser-forward-compact"
+              title="前进"
               aria-label="前进"
               onClick={() => window.cclinkStudio.browser.goForward(tabId)}
             >
-              <IconArrowRight size={15} />
+              <IconBrowserForward size={15} />
               <span>前进</span>
             </button>
+            {bookmarkButton}
             <BrowserHistoryMenu onOpenUrl={onOpenUrl} showLabel />
             <button
               type="button"
@@ -1120,7 +1131,7 @@ export function BrowserToolbar({
               title={
                 compactSetting
                   ? '完整地址栏：网址和按钮恢复为标签下方独立一行'
-                  : '紧凑工具栏：后退、刷新和网站名并入标签行，网页多出一行高度'
+                  : '紧凑工具栏：单屏时将网页导航和网站名并入标签行'
               }
               aria-label="完整地址栏"
               onClick={() => void updateSettings({ browserAddressBarAutoHide: !compactSetting })}

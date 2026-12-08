@@ -10,15 +10,7 @@ import {
   type RefObject,
 } from 'react'
 import type { Tab } from '../../types'
-import {
-  IconArrowLeft,
-  IconArrowRight,
-  IconClose,
-  IconFile,
-  IconGlobe,
-  IconTerminal,
-  IconMonitor,
-} from '../common/Icons'
+import { IconClose, IconFile, IconGlobe, IconTerminal, IconMonitor } from '../common/Icons'
 import { useBrowserStore } from '../../stores/browser-store'
 import { getBrowserDisplayTitle } from '../sidebar/browser-sidebar-view-model'
 import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
@@ -37,6 +29,8 @@ import {
   isDesktopSessionLive,
   useDesktopSessionStore,
 } from '../../features/remote-desktop/desktop-session-store'
+import { TabOverflowMenu } from './TabOverflowMenu'
+import { measureTabOverflow, scrollTabsOnWheel } from './tab-strip-overflow'
 import { RecentlyClosedMenu } from './RecentlyClosedMenu'
 
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
@@ -168,7 +162,9 @@ export function TabBar({
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const stripRef = useRef<HTMLDivElement>(null)
-  const [overflow, setOverflow] = useState({ before: false, after: false })
+  const overflowButtonRef = useRef<HTMLButtonElement>(null)
+  const [overflow, setOverflow] = useState({ count: 0, after: false })
+  const hasOverflow = overflow.count > 0
   const pinned = tabs.filter((tab) => tab.pinned)
   const desktopSessions = useDesktopSessionStore((state) => state.sessions)
   const accountLabels = useWebAccountLabels(tabs)
@@ -186,12 +182,14 @@ export function TabBar({
     observer.observe(shell)
     return () => observer.disconnect()
   }, [])
-  // Keep one ordinary tab and its scroll controls reachable in a narrow workbench.
+  // Reserve space for an ordinary tab and the overflow menu in a narrow group.
   const slots = Math.max(1, Math.floor((shellWidth - (ordinary.length ? 148 : 0)) / 40))
   // A live remote desktop pin is wider (status dot and view-mode button): count it as two slots.
   const pinUnits = pinned.reduce((sum, tab) => sum + (isLiveDesktop(tab) ? 2 : 1), 0)
+  // On a pins-only strip both overflow controls share the pin budget.
+  const visiblePinSlots = slots - (ordinary.length ? 1 : 2)
   const visiblePins =
-    pinUnits > slots ? takePins(pinned, Math.max(1, slots - 1), isLiveDesktop) : pinned
+    pinUnits > slots ? takePins(pinned, Math.max(1, visiblePinSlots), isLiveDesktop) : pinned
   const extraPins = pinned.slice(visiblePins.length)
   const activeExtraPin = extraPins.find((tab) => tab.id === activeTabId)
   const tabOrderKey = JSON.stringify(ordinary.map((tab) => tab.id))
@@ -200,10 +198,14 @@ export function TabBar({
     const strip = stripRef.current
     if (!strip) return
     const update = (): void => {
-      const before = strip.scrollLeft > 1
-      const after = strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1
+      const next = measureTabOverflow(
+        Array.from(strip.children, (tab) => tab.getBoundingClientRect()),
+        strip.getBoundingClientRect(),
+        overflowButtonRef.current?.offsetWidth ?? 0,
+        extraPins.length,
+      )
       setOverflow((current) =>
-        current.before === before && current.after === after ? current : { before, after },
+        current.count === next.count && current.after === next.after ? current : next,
       )
     }
     const revealActive = (): void => {
@@ -213,9 +215,10 @@ export function TabBar({
       if (active) {
         const tabBounds = active.getBoundingClientRect()
         const stripBounds = strip.getBoundingClientRect()
-        if (tabBounds.left < stripBounds.left) strip.scrollLeft -= stripBounds.left - tabBounds.left
-        else if (tabBounds.right > stripBounds.right)
-          strip.scrollLeft += tabBounds.right - stripBounds.right
+        const right = stripBounds.right - (overflowButtonRef.current?.offsetWidth ?? 0)
+        if (tabBounds.left < stripBounds.left || tabBounds.width > right - stripBounds.left) {
+          strip.scrollLeft += tabBounds.left - stripBounds.left
+        } else if (tabBounds.right > right) strip.scrollLeft += tabBounds.right - right
       }
     }
     revealActive()
@@ -233,12 +236,15 @@ export function TabBar({
     if (bar) observer.observe(bar)
     observer.observe(strip)
     for (const child of strip.children) observer.observe(child)
+    const handleWheel = (event: WheelEvent): void => scrollTabsOnWheel(strip, event)
+    strip.addEventListener('wheel', handleWheel, { passive: false })
     strip.addEventListener('scroll', update, { passive: true })
     return () => {
       observer.disconnect()
       strip.removeEventListener('scroll', update)
+      strip.removeEventListener('wheel', handleWheel)
     }
-  }, [activeTabId, tabOrderKey])
+  }, [activeTabId, tabOrderKey, extraPins.length, hasOverflow])
 
   const pointerDragRef = useRef<{
     tab: Tab
@@ -379,11 +385,14 @@ export function TabBar({
     return () => window.removeEventListener('keydown', handleDragCancel, true)
   }, [onDetachDragCancel, onDragEnd, resetPointerDrag])
 
+  function tabTitle(tab: Tab): string {
+    return tab.type === 'browser'
+      ? getBrowserDisplayTitle(tab.title, browserTabs[tab.id]?.title)
+      : tab.title
+  }
+
   function renderTab(tab: Tab): React.ReactElement {
-    const title =
-      tab.type === 'browser'
-        ? getBrowserDisplayTitle(tab.title, browserTabs[tab.id]?.title)
-        : tab.title
+    const title = tabTitle(tab)
     const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}`
     return (
       <div
@@ -526,31 +535,24 @@ export function TabBar({
             </select>
           </label>
         )}
-        <div className="tab-strip" ref={stripRef}>
-          {ordinary.map(renderTab)}
-        </div>
-        {(overflow.before || overflow.after) && (
-          <div className="tab-scroll-actions" aria-label="滚动标签">
-            <button
-              type="button"
-              aria-label="向前滚动标签"
-              title="向前滚动标签"
-              disabled={!overflow.before}
-              onClick={() => stripRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}
-            >
-              <IconArrowLeft size={13} />
-            </button>
-            <button
-              type="button"
-              aria-label="向后滚动标签"
-              title="向后滚动标签"
-              disabled={!overflow.after}
-              onClick={() => stripRef.current?.scrollBy({ left: 240, behavior: 'smooth' })}
-            >
-              <IconArrowRight size={13} />
-            </button>
+        <div className="tab-strip-track">
+          <div
+            className={`tab-strip${hasOverflow ? ' overflowing' : ''}${overflow.after ? ' fade-right' : ''}`}
+            ref={stripRef}
+          >
+            {ordinary.map(renderTab)}
           </div>
-        )}
+          {hasOverflow && (
+            <TabOverflowMenu
+              buttonRef={overflowButtonRef}
+              count={overflow.count}
+              tabs={tabs}
+              activeTabId={activeTabId}
+              titleFor={tabTitle}
+              onActivate={onActivate}
+            />
+          )}
+        </div>
       </div>
       {browserControlsSlotRef && (
         <div

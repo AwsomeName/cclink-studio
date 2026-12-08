@@ -271,7 +271,8 @@ export async function checkBrowserToolbar({
     )
     const fixed = await actions.boundingBox()
     const beforeScroll = await strip.evaluate((el) => el.scrollLeft)
-    await page.getByRole('button', { name: '向前滚动标签', exact: true }).click()
+    await strip.hover()
+    await page.mouse.wheel(0, -240)
     await page.waitForFunction(
       (before) => document.querySelector('.tab-strip').scrollLeft < before - 10,
       beforeScroll,
@@ -305,6 +306,129 @@ export async function checkBrowserToolbar({
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     useTabStore.getState().activateTab(id)
   }, browserTabId)
+  await checkBounds()
+  const overflowButton = page.getByRole('button', { name: /^全部标签（/ })
+  const menu = page.getByRole('menu', { name: '全部标签' })
+  const pinned = page.locator('.tab-strip-shell .tab.pinned').first()
+  const pinnedLeft = (await pinned.boundingBox())?.x
+  const themeBefore = await page.evaluate(
+    async () => (await import('/src/stores/theme-store.ts')).useThemeStore.getState().theme,
+  )
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(
+      async (value) =>
+        (await import('/src/stores/theme-store.ts')).useThemeStore.getState().setTheme(value),
+      theme,
+    )
+    await overflowButton.focus()
+    await overflowButton.press('ArrowDown')
+    await menu.waitFor()
+    await page.waitForFunction(() =>
+      document.activeElement?.matches('[role="menuitemradio"]:focus-visible'),
+    )
+    const ring = await menu
+      .locator(':focus-visible')
+      .evaluate((el) => getComputedStyle(el).outlineWidth)
+    assert(parseFloat(ring) >= 2, `missing ${theme} menu focus ring`)
+    const hiddenView = await waitForAsyncFunction(
+      page,
+      async () => (await window.cclinkStudio.browser.getActiveViewId()) === null,
+    )
+    await hiddenView.dispose()
+    await menu.screenshot({ path: join(evidenceDir, `menu-${theme}.png`) })
+    await page.keyboard.press('Escape')
+  }
+  await page.evaluate(
+    async (value) =>
+      (await import('/src/stores/theme-store.ts')).useThemeStore.getState().setTheme(value),
+    themeBefore,
+  )
+  await overflowButton.click()
+  await menu.waitFor()
+  const selectedItem = menu.getByRole('menuitemradio', { checked: true })
+  await page.waitForFunction(() =>
+    document.activeElement?.matches('[role="menuitemradio"][aria-checked="true"]'),
+  )
+  assert((await selectedItem.count()) === 1, 'menu lost the current tab')
+  assert(
+    (await menu.getByRole('menuitemradio').count()) ===
+      (await page.locator('.tab-strip-shell [data-workbench-tab-id]').count()) +
+        (await page.locator('.tab-pin-overflow option:not(:disabled)').count()),
+    'menu omits tabs',
+  )
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert(
+    await overflowButton.evaluate((el) => el === document.activeElement),
+    'menu did not return focus',
+  )
+  await checkBounds()
+  await overflowButton.click()
+  await selectedItem.waitFor()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await menu.waitFor({ state: 'hidden' })
+  assert(
+    (await page.locator('.browser-toolbar-shell').count()) === 0,
+    'browser controls stayed on a document',
+  )
+  if (pinnedLeft !== undefined) {
+    assert(
+      (await pinned.boundingBox()).x === pinnedLeft,
+      'switching to a document moved the pinned tabs',
+    )
+  }
+  await overflowButton.click()
+  const browserTitle = await page
+    .locator(`[data-workbench-tab-id="${browserTabId}"] .tab-title`)
+    .innerText()
+  await menu.getByRole('menuitemradio', { name: browserTitle, exact: true }).click()
+  await checkBounds()
+
+  const setCompact = (value) =>
+    page.evaluate(async (autoHide) => {
+      const { useSettingsStore } = await import('/src/stores/settings-store.ts')
+      await useSettingsStore.getState().updateSettings({ browserAddressBarAutoHide: autoHide })
+    }, value)
+  const checkRow = async () => {
+    const row = page.locator('.browser-toolbar')
+    await row.waitFor()
+    const bounds = await row.boundingBox()
+    assert(bounds.height === 36, 'independent row is not 36px')
+    const more = await row.locator('.browser-more-button').boundingBox()
+    assert(more.x + more.width <= bounds.x + bounds.width + 1, 'independent toolbar overflowed')
+    assert(
+      (await page.locator('.tab-browser-controls-slot').count()) === 0,
+      'compact mount in two-row layout',
+    )
+    await checkBounds()
+  }
+  await page.evaluate(
+    async (id) =>
+      (await import('/src/features/browser/browser-find-store.ts')).useBrowserFindStore
+        .getState()
+        .open(id),
+    browserTabId,
+  )
+  const find = page.getByRole('textbox', { name: '在网页中查找' })
+  await find.fill('toolbar')
+  await find.press('Escape')
+  await page.locator('.browser-unified-capsule .browser-site-chip').waitFor()
+  await setCompact(false)
+  await checkRow()
+  await setCompact(true)
+  await page.locator('.browser-unified-capsule .browser-site-chip').waitFor()
+  await page.getByRole('button', { name: '向右拆分', exact: true }).click()
+  await checkRow()
+  await setCompact(false)
+  await checkRow()
+  await setCompact(true)
+  await page.evaluate(async () =>
+    (await import('/src/features/editor-groups/editor-groups-store.ts')).joinGroups(),
+  )
+  await page.locator('.browser-unified-capsule .browser-site-chip').waitFor()
   await checkBounds()
   // Browser status updates must not pull a manually scrolled tab strip back.
   await page.locator('.tab-strip').evaluate((strip) => {

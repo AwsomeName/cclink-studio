@@ -1,8 +1,8 @@
 .browser-toolbar-shell {
+  container: browser-row / inline-size;
   flex: 0 0 auto;
   min-width: 0;
   background: var(--bg-toolbar);
-  border-bottom: 1px solid var(--border-color);
 }
 
 /* 紧凑模式：导航在标签行里，这里只剩展开面板；没有面板时不占高度。 */
@@ -15,7 +15,8 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  height: 42px;
+  height: 36px;
+  border-bottom: 1px solid var(--border-color);
   padding: 0 8px;
 }
 
@@ -41,12 +42,12 @@
 }
 
 :is(.browser-toolbar-shell, .browser-strip-controls) button:focus-visible {
-  outline: 1px solid var(--text-accent);
-  outline-offset: -1px;
+  outline: 2px solid var(--text-accent);
+  outline-offset: -2px;
 }
 
 :is(.browser-toolbar-shell, .browser-strip-controls) button:disabled {
-  opacity: 0.5;
+  opacity: 0.65;
   cursor: default;
 }
 
@@ -266,6 +267,7 @@
   user-select: text;
   -webkit-user-select: text;
 }
+.browser-toolbar-shell .browser-options-row .browser-bookmark-button,
 .browser-toolbar-shell .browser-forward-compact {
   display: none;
 }
@@ -314,7 +316,7 @@
   height: 24px;
 }
 
-@container workbench (max-width: 720px) {
+@container browser-row (max-width: 720px) {
   .browser-account-button span {
     display: none;
   }
@@ -324,13 +326,7 @@
   }
 }
 
-@container workbench (max-width: 560px) {
-  .browser-toolbar .browser-forward-button {
-    display: none;
-  }
-  .browser-toolbar-shell .browser-forward-compact {
-    display: inline-flex;
-  }
+@container browser-row (max-width: 560px) {
   .browser-toolbar {
     gap: 3px;
     padding: 0 6px;
@@ -346,7 +342,7 @@
     padding: 6px;
   }
   .browser-options-row {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 4px;
   }
   .browser-options-row > button > span,
@@ -357,7 +353,21 @@
   }
 }
 
-@container workbench (max-width: 400px) {
+@container browser-row (max-width: 400px) {
+  .browser-toolbar {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .browser-toolbar > button {
+    min-width: 26px;
+    padding-inline: 3px;
+  }
+  .browser-toolbar > .browser-bookmark-button {
+    display: none;
+  }
+  .browser-toolbar-shell:not(.compact) .browser-options-row .browser-bookmark-button {
+    display: inline-flex;
+  }
   .browser-address-field > svg,
   .browser-address-protocol {
     display: none;
@@ -397,18 +407,48 @@
   display: none;
 }
 
+.browser-unified-capsule {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  padding: 0 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--bg-workbench);
+}
+.browser-unified-capsule > button {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  border-radius: 12px;
+  color: var(--text-primary);
+}
+.capsule-divider {
+  flex: 0 0 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--border-color);
+}
+.browser-unified-capsule > button:hover,
+.browser-toolbar > button:hover {
+  background: color-mix(in srgb, var(--text-active) 10%, transparent);
+}
+.browser-strip-controls:is(.editing, .finding) .browser-unified-capsule {
+  flex: 1;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
 .browser-strip-controls .browser-site-chip {
   position: relative;
   flex: 0 1 auto;
   gap: 5px;
   min-width: 72px;
   max-width: 240px;
-  margin: 0 2px;
-  padding: 0 10px 0 8px;
+  padding: 0 6px;
   overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 13px;
-  background: var(--bg-workbench);
+  border: 0;
   color: var(--text-primary);
   font-size: 12px;
 }
@@ -466,10 +506,18 @@
   container: strip-address / inline-size;
 }
 
-/* On a crowded tab strip, give the globe's space to the URL and keep the protocol visible. */
+/* Drop the globe first. At the smallest edit width the URL itself carries the scheme. */
 @container strip-address (max-width: 280px) {
   .browser-address-field > svg {
     display: none;
+  }
+}
+@container strip-address (max-width: 240px) {
+  .browser-address-field .browser-address-protocol {
+    display: none;
+  }
+  .browser-address-field {
+    padding-inline: 4px;
   }
 }
 .browser-strip-controls .browser-address-field,
@@ -477,12 +525,21 @@
   height: 26px;
   margin: 0 2px;
 }
+.browser-strip-controls:is(.editing, .finding)
+  .browser-unified-capsule
+  > :is(button, .capsule-divider) {
+  display: none;
+}
 .browser-strip-controls.editing,
 .browser-strip-controls.finding {
   width: 100%;
 }
 
 @container workbench (max-width: 720px) {
+  .browser-toolbar-shell.compact .browser-forward-compact {
+    display: inline-flex;
+  }
+  .browser-strip-controls .browser-account-button:not([data-mode='account-draft']),
   .browser-strip-controls .browser-forward-button {
     display: none;
   }
@@ -495,8 +552,21 @@
 }
 
 @container workbench (max-width: 540px) {
+  .browser-toolbar-shell.compact .browser-options-row .browser-bookmark-button {
+    display: inline-flex;
+  }
+  .tab-bar .editor-group-actions,
+  .tab-bar .tab-create-actions {
+    gap: 1px;
+    padding-inline: 2px;
+  }
+  .browser-strip-controls {
+    gap: 1px;
+    padding-inline: 2px;
+  }
   /* Give the address field the strip while typing. Escape restores navigation. */
-  .browser-strip-controls.editing > :not(.browser-strip-address) {
+  .browser-strip-controls .browser-bookmark-button,
+  .browser-strip-controls:is(.editing, .finding) > :not(.browser-unified-capsule) {
     display: none;
   }
 }

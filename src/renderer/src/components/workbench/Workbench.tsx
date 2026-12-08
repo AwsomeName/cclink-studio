@@ -6,7 +6,7 @@ import { useContextMenuStore } from '../../features/context-actions/context-menu
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { AndroidToolbar } from './AndroidToolbar'
-import { BrowserToolbar } from './BrowserToolbar'
+import { BrowserToolbar, usesTwoRowBrowserToolbar } from './BrowserToolbar'
 import { TabBar, useFoldedTabStrip } from './TabBar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { WorkbenchContent } from './WorkbenchContent'
@@ -149,11 +149,12 @@ export function Workbench({
     isBrowserNewTabUrl(activeBrowserState?.url ?? activeTab?.initialUrl)
 
   // 设置项沿用旧键名：开启 = 紧凑工具栏（导航与网站名并入标签行），关闭 = 独立完整地址栏。
-  const compactBrowserToolbar = useSettingsStore((s) => s.settings.browserAddressBarAutoHide)
+  const browserAddressBarAutoHide = useSettingsStore((s) => s.settings.browserAddressBarAutoHide)
   const editingAddressTabId = useBrowserAddressBarStore((s) => s.editingTabId)
   const stopEditingAddress = useBrowserAddressBarStore((s) => s.stopEditing)
   const [browserControlsSlot, setBrowserControlsSlot] = useState<HTMLDivElement | null>(null)
-  const showBrowserControlsInStrip = Boolean(isBrowserTab && compactBrowserToolbar)
+  const twoRow = usesTwoRowBrowserToolbar(browserAddressBarAutoHide, groups.split)
+  const showBrowserControlsInStrip = isBrowserTab && !twoRow
   const editingAddressInStrip =
     showBrowserControlsInStrip &&
     editingAddressTabId !== null &&

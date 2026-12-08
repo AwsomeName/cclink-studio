@@ -76,6 +76,8 @@ async function connect() {
           .find((candidate) => candidate.url().startsWith(runtime.rendererOrigin))
         if (page) {
           await page.waitForSelector('.main-window', { timeout: 20000 })
+          const closeFirstUse = page.getByRole('button', { name: '关闭首次使用' })
+          if (await closeFirstUse.isVisible()) await closeFirstUse.click()
           return
         }
         await browser.close()
@@ -98,6 +100,22 @@ async function tabSnapshot() {
   return page.evaluate(
     async () => (await import('/src/stores/tab-store.ts')).useTabStore.getState().tabs,
   )
+}
+async function waitForFixturePage(tabId, expectedUrl) {
+  const store = await page.evaluateHandle(
+    async () => (await import('/src/stores/browser-store.ts')).useBrowserStore,
+  )
+  try {
+    await page.waitForFunction(
+      ({ store, tabId, expectedUrl }) => {
+        const tab = store.getState().tabs[tabId]
+        return tab?.title === 'Tab restore fixture' && tab.url === expectedUrl
+      },
+      { store, tabId, expectedUrl },
+    )
+  } finally {
+    await store.dispose()
+  }
 }
 async function contextAction(id, action) {
   await page.locator(`[data-workbench-tab-id="${id}"]`).click({ button: 'right' })
@@ -149,10 +167,7 @@ try {
   )
   assert.equal(opened.saveable, true, opened.error)
   const id = opened.tabId
-  await page.waitForFunction(async (id) => {
-    const { useBrowserStore } = await import('/src/stores/browser-store.ts')
-    return useBrowserStore.getState().tabs[id]?.title === 'Tab restore fixture'
-  }, id)
+  await waitForFixturePage(id, `${url}/`)
   await browser.close()
   await connect()
   let webPage = browser
@@ -217,7 +232,8 @@ try {
   const endOffset = await strip.evaluate((el) => el.scrollLeft)
   assert(endOffset > 240)
   await page.locator('.tab-bar').screenshot({ path: join(runtime.runDir, 'tabs-at-end.png') })
-  await page.getByRole('button', { name: '向前滚动标签' }).click()
+  await strip.hover()
+  await page.mouse.wheel(0, -260)
   await page.waitForFunction(
     (offset) => document.querySelector('.tab-strip').scrollLeft < offset - 100,
     endOffset,
@@ -288,13 +304,7 @@ try {
   assert.equal(restored.browserProfile, binding.browserProfile)
   assert.deepEqual(restored.webResourceDraftRef, binding.webResourceDraftRef)
   await page.locator(`[data-workbench-tab-id="${id}"]`).click()
-  await page.waitForFunction(
-    async ({ id, expectedUrl }) => {
-      const { useBrowserStore } = await import('/src/stores/browser-store.ts')
-      return useBrowserStore.getState().tabs[id]?.url === expectedUrl
-    },
-    { id, expectedUrl: `${url}/next` },
-  )
+  await waitForFixturePage(id, `${url}/next`)
   await browser.close()
   await connect()
   webPage = browser
