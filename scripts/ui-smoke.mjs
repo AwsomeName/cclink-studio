@@ -29,6 +29,7 @@ const browserToolbarCheck =
   'browser toolbar and creation actions remain usable with narrow panes and many tabs'
 const tabCreateOnly = process.argv.includes('--tab-create-only')
 const pdfOnly = process.argv.includes('--pdf-only')
+const pptxOnly = process.argv.includes('--pptx-only')
 const settingsOnly = process.argv.includes('--settings-only')
 const securityWorkspaceOnly = process.argv.includes('--security-workspace-only')
 const relocationRecoveryOnly = process.argv.includes('--relocation-recovery-only')
@@ -70,6 +71,12 @@ const pdfChecks = new Set([
   'main renderer enforces its CSP source boundary',
   'first screen has no login wall',
   'PDF pages render visibly with paging controls and explicit failure fallback',
+])
+const pptxCheck = 'PPTX slides render with layout inside the isolated frame'
+const pptxChecks = new Set([
+  'main renderer enforces its CSP source boundary',
+  'first screen has no login wall',
+  pptxCheck,
 ])
 const settingsChecks = new Set([
   'main renderer enforces its CSP source boundary',
@@ -194,6 +201,7 @@ async function runCheck(name, fn, options = {}) {
   if (browserToolbarOnly && !browserToolbarChecks.has(name)) return
   if (tabCreateOnly && !tabCreateChecks.has(name)) return
   if (pdfOnly && !pdfChecks.has(name)) return
+  if (pptxOnly && !pptxChecks.has(name)) return
   if (settingsOnly && !settingsChecks.has(name)) return
   if (securityWorkspaceOnly && !securityWorkspaceChecks.has(name)) return
   if (relocationRecoveryOnly && !relocationRecoveryChecks.has(name)) return
@@ -1074,6 +1082,68 @@ async function main() {
       }
     },
   )
+
+  await runCheck(pptxCheck, async () => {
+    const pptxPath = join(rootDir, 'scripts/fixtures/pptx-preview/three-slides.pptx')
+    await page.evaluate(async (filePath) => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      useTabStore.getState().openTab({
+        type: 'file-preview',
+        title: 'three-slides.pptx',
+        icon: '📊',
+        filePath,
+      })
+    }, pptxPath)
+    const iframe = page.locator('iframe[title="PowerPoint 幻灯片"]')
+    await iframe.waitFor({ state: 'visible', timeout: 20_000 })
+    assert(
+      (await iframe.getAttribute('sandbox')) === 'allow-scripts',
+      'PPTX frame is not sandboxed to scripts only',
+    )
+    const frame = await (await iframe.elementHandle())?.contentFrame()
+    assert(frame, 'PPTX frame has no content frame')
+    await frame.waitForFunction(
+      () => document.body.innerText.includes('下半页留作演讲补充'),
+      undefined,
+      { timeout: 20_000 },
+    )
+    const facts = await frame.evaluate(() => {
+      const text = document.body.innerText
+      const image = [...document.images].find((img) => img.naturalWidth > 0)
+      const imageBox = image?.getBoundingClientRect()
+      const caption = [...document.querySelectorAll('span,p,div')].find(
+        (el) => el.childElementCount === 0 && el.textContent?.trim() === '下半页留作演讲补充',
+      )
+      return {
+        hasSecondTitle: text.includes('第二页标题'),
+        imageTop: imageBox?.top ?? null,
+        imageWidth: imageBox?.width ?? 0,
+        captionTop: caption?.getBoundingClientRect().top ?? null,
+        scrollHeight: document.documentElement.scrollHeight,
+        viewport: innerHeight,
+      }
+    })
+    assert(facts.imageWidth > 200, 'PPTX picture is not rendered at slide scale')
+    assert(
+      facts.captionTop !== null && facts.imageTop !== null && facts.captionTop > facts.imageTop,
+      'PPTX caption is not laid out below the picture',
+    )
+    assert(facts.hasSecondTitle, 'PPTX second slide is missing')
+    assert(facts.scrollHeight > facts.viewport, 'Expected slides to extend below the viewport')
+    await iframe.hover()
+    await page.mouse.wheel(0, facts.scrollHeight)
+    await frame.waitForFunction(
+      () => scrollY > 0 && document.body.innerText.includes('表格与图表'),
+      undefined,
+      { timeout: 10_000 },
+    )
+    await page.screenshot({ path: join(runDir, 'pptx-preview.png') })
+    assert(
+      !(await page.getByText('版式预览失败').count()),
+      'PPTX preview reported a failure fallback',
+    )
+    return `3 slides rendered; picture ${Math.round(facts.imageWidth)}px wide above caption; screenshot ${join(runDir, 'pptx-preview.png')}`
+  })
 
   await runCheck(
     'PDF pages render visibly with paging controls and explicit failure fallback',

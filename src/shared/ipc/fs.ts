@@ -1,3 +1,4 @@
+import type { PresentationPreview } from './fs-schema'
 import { defineIpcCall } from './contract'
 import type { AltiumPreview, AltiumRenderOptions } from '../altium-preview'
 import type { KicadExportResult, KicadPreview, KicadRenderOptions } from '../kicad-preview'
@@ -197,6 +198,7 @@ export type FsRenderResult =
       path: string
       reason?: string
     }
+  | PresentationPreview
   | {
       kind: 'office-preview'
       officeKind: 'word' | 'presentation'

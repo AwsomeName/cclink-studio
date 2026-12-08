@@ -1,3 +1,4 @@
+import { PPTX_MAX_FILE_BYTES, presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
   cp,
   lstat,
@@ -130,6 +131,8 @@ interface PickerCapability {
 }
 
 type FileAccessIntent = 'read' | 'write' | 'workspace-browse'
+
+class PreviewSizeLimitError extends Error {}
 
 /**
  * 文件系统操作服务
@@ -497,13 +500,14 @@ export class FileService {
     fileStat: Awaited<ReturnType<typeof stat>>
   }> {
     const safe = await this.validatePath(filePath, 'read')
-    const before = await stat(safe)
-    const handle = await open(safe, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+    const before = await lstat(safe)
+    if (!before.isFile()) throw new Error('文件不是普通文件')
+    const handle = await open(
+      safe,
+      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+    )
     try {
       const opened = await handle.stat()
-      if (!opened.isFile() || opened.size > maxBytes) {
-        throw new Error('文件不是普通文件，或超过预览大小限制（Altium 最大 32 MB）')
-      }
       if (before.dev !== opened.dev || before.ino !== opened.ino) {
         throw new Error('OUTSIDE_WORKSPACE: 文件在安全检查后被替换')
       }
@@ -512,6 +516,9 @@ export class FileService {
         throw new Error('OUTSIDE_WORKSPACE: 文件路径在打开后发生变化')
       }
       await this.validatePath(safe, 'read')
+      if (!opened.isFile()) throw new Error('文件不是普通文件')
+      if (opened.size > maxBytes)
+        throw new PreviewSizeLimitError(`文件超过预览大小限制（${maxBytes / 1024 / 1024} MB）`)
       let buffer: Buffer
       if (Number.isFinite(maxBytes)) {
         // Bound the read even if another process grows the file after stat().
@@ -1040,7 +1047,17 @@ export class FileService {
     }
 
     if (ext === '.pptx') {
-      return renderPptxPreview(safe, parsed.base)
+      try {
+        const { buffer } = await this.readAuthorizedFile(safe, PPTX_MAX_FILE_BYTES)
+        return renderPptxPreview(safe, parsed.base, buffer)
+      } catch (error) {
+        if (!(error instanceof PreviewSizeLimitError)) throw error
+        return unsupportedOfficePreview(
+          safe,
+          parsed.base,
+          'PPTX 超过 32 MB 预览上限，请用系统应用打开。',
+        )
+      }
     }
 
     if (ext === '.xlsx' || ext === '.xlsm') {
@@ -1873,9 +1890,9 @@ function openZipEntryStream(zipFile: ZipFile, entry: Entry): Promise<NodeJS.Read
   })
 }
 
-function openZip(filePath: string): Promise<ZipFile> {
+function openZip(filePath: string | Buffer): Promise<ZipFile> {
   return new Promise((resolveZip, rejectZip) => {
-    yauzl.open(filePath, { lazyEntries: true }, (error, zipFile) => {
+    const onOpen = (error: Error | null, zipFile?: ZipFile): void => {
       if (error) {
         rejectZip(error)
         return
@@ -1885,7 +1902,9 @@ function openZip(filePath: string): Promise<ZipFile> {
         return
       }
       resolveZip(zipFile)
-    })
+    }
+    if (typeof filePath === 'string') yauzl.open(filePath, { lazyEntries: true }, onOpen)
+    else yauzl.fromBuffer(filePath, { lazyEntries: true }, onOpen)
   })
 }
 
@@ -1948,22 +1967,35 @@ async function renderDocxPreview(filePath: string, fileName: string): Promise<Fs
   }
 }
 
-async function renderPptxPreview(filePath: string, fileName: string): Promise<FsRenderResult> {
-  const slideEntries = await readZipTextEntries(
-    filePath,
-    (entryName) => /^ppt\/slides\/slide\d+\.xml$/.test(entryName),
-    MAX_PPTX_SLIDES,
-  )
-
-  if (slideEntries.size === 0) {
-    return unsupportedOfficePreview(
-      filePath,
-      fileName,
-      'pptx 文件缺少 ppt/slides/slide*.xml，无法生成预览。',
-    )
+async function renderPptxPreview(
+  filePath: string,
+  fileName: string,
+  buffer: Buffer,
+): Promise<FsRenderResult> {
+  const result = {
+    kind: 'presentation' as const,
+    digest: createHash('sha256').update(buffer).digest('hex'),
+    path: filePath,
+    fileName,
+    size: buffer.length,
+    bytes: new Uint8Array(buffer),
   }
-
-  const blocks: FsOfficePreviewBlock[] = []
+  let slideEntries: Map<string, string>
+  try {
+    slideEntries = await readZipTextEntries(
+      buffer,
+      (name) => /^ppt\/slides\/slide\d+\.xml$/.test(name),
+      MAX_PPTX_SLIDES,
+    )
+  } catch {
+    return presentationPreviewSchema.parse({
+      ...result,
+      blocks: [],
+      truncated: false,
+      warning: '无法抽取幻灯片文字。',
+    })
+  }
+  const blocks: Extract<FsOfficePreviewBlock, { type: 'slide' }>[] = []
   let truncated = false
   const sortedSlides = [...slideEntries.entries()].sort(
     ([a], [b]) => slideIndexFromEntry(a) - slideIndexFromEntry(b),
@@ -1977,7 +2009,9 @@ async function renderPptxPreview(filePath: string, fileName: string): Promise<Fs
 
     try {
       const parsed = OOXML_PARSER.parse(xml)
-      const lines = extractPptxTextLines(parsed).slice(0, MAX_PPTX_LINES_PER_SLIDE)
+      const extracted = extractPptxTextLines(parsed)
+      if (extracted.length > MAX_PPTX_LINES_PER_SLIDE) truncated = true
+      const lines = extracted.slice(0, MAX_PPTX_LINES_PER_SLIDE)
       if (lines.length === 0) continue
       const title = lines[0] ?? `幻灯片 ${slideIndexFromEntry(entryName)}`
       blocks.push({
@@ -1996,15 +2030,11 @@ async function renderPptxPreview(filePath: string, fileName: string): Promise<Fs
     }
   }
 
-  return {
-    kind: 'office-preview',
-    officeKind: 'presentation',
+  return presentationPreviewSchema.parse({
+    ...result,
     blocks,
     truncated: truncated || slideEntries.size >= MAX_PPTX_SLIDES,
-    warning: '这是 pptx 只读内容预览，不代表最终 S 级所见即所得保真效果。',
-    fileName,
-    path: filePath,
-  }
+  })
 }
 
 async function renderXlsxPreview(filePath: string, fileName: string): Promise<FsRenderResult> {
@@ -2111,7 +2141,7 @@ function extractPptxTextLines(parsed: unknown): string[] {
 }
 
 async function readZipTextEntries(
-  filePath: string,
+  filePath: string | Buffer,
   shouldRead: (entryName: string) => boolean,
   maxEntries = Number.POSITIVE_INFINITY,
   oversizedEntries?: Set<string>,
@@ -2135,6 +2165,7 @@ async function readZipTextEntries(
       resolveEntries(results)
     }
 
+    let remainingBytes = typeof filePath === 'string' ? Infinity : MAX_ZIP_TEXT_ENTRY_BYTES
     zipFile.on('entry', (entry: Entry) => {
       if (!shouldRead(entry.fileName) || results.size >= maxEntries) {
         zipFile.readEntry()
@@ -2142,8 +2173,11 @@ async function readZipTextEntries(
       }
 
       void openZipEntryStream(zipFile, entry)
-        .then((stream) => readStreamToBuffer(stream, MAX_ZIP_TEXT_ENTRY_BYTES))
+        .then((stream) =>
+          readStreamToBuffer(stream, Math.min(remainingBytes, MAX_ZIP_TEXT_ENTRY_BYTES)),
+        )
         .then((buffer) => {
+          remainingBytes -= buffer.byteLength
           results.set(entry.fileName, buffer.toString('utf-8'))
           zipFile.readEntry()
         })
