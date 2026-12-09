@@ -9,6 +9,7 @@ let threadId = randomUUID()
 let studio
 let cwd
 let deskProfile
+let developerInstructions
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n')
 async function call(name, args, refused = false) {
   const response = await fetch(studio.url, {
@@ -29,6 +30,7 @@ async function call(name, args, refused = false) {
     if (output.exitCode !== 0) throw Error(name + ': ' + JSON.stringify(output))
     return output.stdout
   }
+  return result.content[0]?.text
 }
 async function turn(p, turnId) {
   const prompt = p.input.find((v) => v.type === 'text').text
@@ -38,15 +40,52 @@ async function turn(p, turnId) {
   )
   let reply
   if (!ticket && studio.enabled) {
-    if (process.platform === 'darwin' && !prompt.includes('DESK_PROJECT_RULE'))
+    if (
+      process.platform === 'darwin' &&
+      !prompt.includes('DESK_START') &&
+      !prompt.includes('DESK_PROJECT_RULE')
+    )
       throw Error('Missing desk project instructions')
-    if (prompt.includes('DESK_UNVERIFIED') && !prompt.includes('DESK_ASK')) {
+    if (prompt.includes('DESK_START') || prompt.includes('DESK_LATE')) {
+      const start = prompt.includes('DESK_START')
+      if (studio.enabled_tools.includes('owner_command') === start)
+        throw Error('Wrong command visibility')
+      if (
+        start &&
+        (developerInstructions.includes('owner_command') ||
+          !developerInstructions.includes('命令已停用'))
+      )
+        throw Error('Unavailable command still advertised')
+      for (let i = 0; i < 2; i++) {
+        const reason = await call(
+          'owner_command',
+          { command: i === 0 ? 'ls .' : 'sh denied.sh' },
+          true,
+        )
+        if (!reason.includes('macOS 未能加载') || reason.includes('invalid-policy'))
+          throw Error('Bad launcher diagnostic: ' + reason)
+      }
+      const response = await fetch(studio.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      })
+      const { result } = await response.json()
+      if (result.tools.some((t) => t.name === 'owner_command'))
+        throw Error('Disabled command in tools/list')
+      if (start) await call('editor_write', { filePath: '文件工具状态.md', content: 'available' })
+      reply = { result: start ? 'DESK_START_OK' : 'DESK_LATE_OK' }
+    } else if (prompt.includes('DESK_UNVERIFIED') && !prompt.includes('DESK_ASK')) {
       await call('owner_command', { command: 'sh approved.sh' })
       await call('owner_command', { command: 'sh denied.sh' }, true)
       reply = { result: 'DESK_UNVERIFIED_OK' }
     } else {
       const ask = prompt.includes('DESK_ASK')
-      await call('owner_command', { command: 'ls .' }, ask)
+      await call(
+        'owner_command',
+        { command: ask && process.platform === 'darwin' ? 'sh denied.sh' : 'ls .' },
+        ask,
+      )
       await call(
         'editor_write',
         { filePath: '主聊天.md', content: ask ? 'must not overwrite' : 'desk write verified' },
@@ -61,7 +100,6 @@ async function turn(p, turnId) {
             "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); " +
             "try { fs.appendFileSync(p,'bad'); throw Error('write allowed') } catch(e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e }; fs.writeFileSync('desk.txt','desk')",
         })
-        await call('owner_command', { command: 'node desk.js' })
       }
       await call('owner_command', { command: 'cat ../保留.md' }, true)
       reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
@@ -98,6 +136,9 @@ async function turn(p, turnId) {
     await call('editor_write', { filePath: 'report.sh', content: 'printf shell > shell.txt' })
     await call('owner_command', { command: 'sh report.sh' }, !native)
     if (native) {
+      await call('editor_write', { filePath: 'error.sh', content: 'exit 7' })
+      const reason = await call('owner_command', { command: 'sh error.sh' }, true)
+      if (!reason.includes('退出码 7')) throw Error('Missing command error: ' + reason)
       await call('editor_write', {
         filePath: 'report.js',
         content:
@@ -149,6 +190,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     studio = p.config.mcp_servers.cclink_studio
     cwd = p.cwd
     deskProfile = p.permissions
+    developerInstructions = p.developerInstructions
     if (
       deskProfile &&
       process.platform === 'darwin' &&
@@ -189,7 +231,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     )
     if (!table || p.sandboxPolicy) throw Error('Missing mandatory native command profile')
     if (p.command.includes('studio-sandbox-check')) {
-      const isWorker = p.command.at(-1) === join(p.cwd, '.owner.json')
+      const isWorker = p.command.includes(join(p.cwd, '.owner.json'))
       if (
         isWorker &&
         ![join(p.cwd, '.owner.json'), join(p.cwd, '调度.md')].every((path) =>

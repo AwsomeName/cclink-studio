@@ -44,7 +44,7 @@ it.skipIf(process.platform === 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
           permissionProfile: profile.id,
           timeoutMs: 5000,
         })
-      expect(await verifyCodexCommandSandbox(run, marker)).toBe(true)
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd, affairId: 'affair' })).toBe(true)
       const script = join(cwd, 'report.sh')
       await writeFile(
         script,

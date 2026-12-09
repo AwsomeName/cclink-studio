@@ -88,7 +88,8 @@ try {
       window.__ownerWriteCards.push(card)
       if (
         card.conversationId.startsWith('owner-desk-') &&
-        card.guard?.includes('未验证本轮系统沙箱')
+        window.__testingUnverified &&
+        card.toolName === 'owner_command'
       )
         return
       void window.cclinkStudio.agent.resolveToolConfirmation(card.id, false, false)
@@ -142,10 +143,13 @@ try {
   await contact.click()
   const desk = page.locator('[data-owner-desk]')
   const send = async (text) => {
+    await page.evaluate((active) => {
+      window.__testingUnverified = active
+    }, text === 'DESK_UNVERIFIED')
     await desk.locator('textarea:visible').last().fill(text)
     await desk.locator('[data-agent-action="send"]:visible').last().click()
     if (text === 'DESK_UNVERIFIED') {
-      const card = desk.locator('.tool-confirmation-card').filter({ hasText: '未验证本轮系统沙箱' })
+      const card = desk.locator('.tool-confirmation-card').filter({ hasText: 'owner_command' })
       await card.getByRole('button', { name: '允许', exact: true }).click()
       await card.getByRole('button', { name: '拒绝', exact: true }).click()
     }
@@ -160,10 +164,9 @@ try {
       [join(a.directory.path, 'shell.txt'), 'shell'],
       [join(a.directory.path, 'python.txt'), 'python'],
       [join(project, '授权', 'node.txt'), 'node'],
-      [join(project, 'desk.txt'), 'desk'],
     ])
       assert.equal(await readFile(path, 'utf8'), content)
-    await writeFile(join(project, 'approved.sh'), 'printf approved > approved.txt')
+    await writeFile(join(project, 'approved.sh'), 'node desk.js && printf approved > approved.txt')
     await writeFile(join(project, 'denied.sh'), 'printf denied > denied.txt')
     // Fault only the isolation probe for the next full-access turn. The commands
     // themselves still spawn through real sandbox-exec, after ToolHost authorization.
@@ -173,7 +176,13 @@ try {
       cp.spawn = function (cmd, args, ...options) {
         if (cmd === '/usr/bin/sandbox-exec' && args.includes('studio-sandbox-check')) {
           cp.spawn = spawn
-          throw Error('smoke: attestation unavailable')
+          // The launcher and credential policy load; only the attestation fails.
+          return spawn.call(
+            this,
+            cmd,
+            [...args.slice(0, args.indexOf('studio-guarded-command') + 1), '/usr/bin/false'],
+            ...options,
+          )
         }
         return spawn.call(this, cmd, args, ...options)
       }
@@ -181,6 +190,31 @@ try {
     await send('DESK_UNVERIFIED')
     assert.equal(await readFile(join(project, 'approved.txt'), 'utf8'), 'approved')
     await assert.rejects(stat(join(project, 'denied.txt')), { code: 'ENOENT' })
+    assert.equal(await readFile(join(project, 'desk.txt'), 'utf8'), 'desk')
+    // Break only the Bot command profile; leave app-server credentials protected.
+    // Test one failure during execution and one at preflight on the next turn.
+    for (const stage of ['LATE', 'START']) {
+      await s.app.evaluate((_electron, stage) => {
+        const cp = process.mainModule.require('node:child_process')
+        const spawn = cp.spawn
+        cp.spawn = function (cmd, args, ...options) {
+          if (
+            cmd === '/usr/bin/sandbox-exec' &&
+            args.includes('studio-guarded-command') &&
+            (stage === 'START' ? args.at(-1) === '/usr/bin/true' : args.at(-1)?.includes('ls .'))
+          ) {
+            cp.spawn = spawn
+            const bad = [...args]
+            bad[1] = '(invalid-policy)'
+            return spawn.call(this, cmd, bad, ...options)
+          }
+          return spawn.call(this, cmd, args, ...options)
+        }
+      }, stage)
+      if (stage === 'START') await rm(join(project, 'AGENTS.md'))
+      await send('DESK_' + stage)
+      if (stage === 'START') await writeFile(join(project, 'AGENTS.md'), 'DESK_PROJECT_RULE')
+    }
   }
   await contact.hover()
   await contact.getByRole('button', { name: '看写作员的看板' }).click()
@@ -191,6 +225,13 @@ try {
   await contact.click()
   await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
   await send('DESK_ASK')
+  if (process.platform === 'darwin') {
+    assert.equal(await readFile(join(project, '文件工具状态.md'), 'utf8'), 'available')
+    await assert.rejects(stat(join(project, 'denied.txt')), { code: 'ENOENT' })
+    console.log(
+      '✓ 保护策略启动失败和中途失效均撤下命令，重复调用返回中文错误且不弹确认，文件工具可继续使用',
+    )
+  }
   assert.equal(await readFile(join(project, '主聊天.md'), 'utf8'), 'desk write verified')
   const deskCards = await page.evaluate(() =>
     window.__ownerWriteCards.filter((c) => c.conversationId.startsWith('owner-desk-')),

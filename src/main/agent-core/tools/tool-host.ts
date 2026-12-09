@@ -478,7 +478,14 @@ export class McpToolHost {
 
     if (module.isVisible && !module.isVisible(context)) {
       return {
-        content: [{ type: 'text' as const, text: `工具 "${toolName}" 在这个任务中不可用` }],
+        content: [
+          {
+            type: 'text' as const,
+            text:
+              (toolName === 'owner_command' && context.ownerCommandStatus?.unavailableReason) ||
+              `工具 "${toolName}" 在这个任务中不可用`,
+          },
+        ],
         isError: true,
       }
     }

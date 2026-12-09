@@ -40,6 +40,7 @@ export interface ToolExecutionContext {
   ownerCommandNeedsConfirmation?: boolean
   ownerVerifiedCommandScope?: { protected: readonly string[]; writable: readonly string[] }
   /** Present only in a local Codex Bot tool session. */
+  ownerCommandStatus?: { unavailableReason?: string }
   runOwnerCommand?: (command: string, confirmed: boolean, signal?: AbortSignal) => Promise<unknown>
   conversationId?: string
   workspaceKey?: string | null

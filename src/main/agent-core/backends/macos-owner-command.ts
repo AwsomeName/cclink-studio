@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { lstat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
@@ -109,9 +110,9 @@ export function macOwnerCommandPolicy(authority: OwnerToolAuthority, env: NodeJS
  * project instructions. Read the desk root's instructions with the same OS boundary
  * and include them at user-message priority. No project code runs during discovery. */
 export async function macDeskProjectInstructions(
-  policy: ReturnType<typeof macOwnerCommandPolicy>,
+  cwd: string,
   config: Record<string, unknown>,
-  signal?: AbortSignal,
+  run: (argv: string[]) => Promise<{ exitCode: number; stdout: string }>,
 ) {
   const limit =
     typeof config.project_doc_max_bytes === 'number'
@@ -123,21 +124,30 @@ export async function macDeskProjectInstructions(
         (n): n is string => typeof n === 'string' && !!n && n === basename(n) && !n.includes('\0'),
       )
     : []
-  const result = await runMacOwnerCommand(
-    policy,
-    [
-      '/bin/sh',
-      '-c',
-      'limit=$1; shift; for name do if [ -f "./$name" ] && [ -s "./$name" ]; then exec /usr/bin/head -c "$limit" "./$name"; fi; done; exit 0',
-      'studio-project-instructions',
-      String(limit),
-      'AGENTS.override.md',
-      'AGENTS.md',
-      ...fallbacks,
-    ],
-    signal,
-    5000,
-  )
+  const names = ['AGENTS.override.md', 'AGENTS.md', ...fallbacks]
+  const result = await run([
+    '/bin/sh',
+    '-c',
+    'limit=$1; shift; for name do if [ -f "./$name" ] && [ -s "./$name" ]; then exec /usr/bin/head -c "$limit" "./$name"; fi; done; exit 0',
+    'studio-project-instructions',
+    String(limit),
+    ...names,
+  ]).catch(async (error) => {
+    if (!(error instanceof MacOwnerSandboxLaunchError)) throw error
+    // A desk without instructions can still chat and use its file tools. Never
+    // read project content outside the credential guard to recover from failure.
+    for (const name of names) {
+      try {
+        await lstat(join(cwd, name))
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code === 'ENOENT') continue
+      }
+      throw Error(
+        'macOS 无法在凭证保护下读取此项目的 Bot 指令，本轮会话已停止。请在系统沙箱恢复后重试。',
+      )
+    }
+    return { exitCode: 0, stdout: '' }
+  })
   if (result.exitCode !== 0) throw Error('无法在本轮 Bot 沙箱中读取项目指令')
   return result.stdout
 }
@@ -152,6 +162,36 @@ export function macOwnerShell(command: string) {
   ]
 }
 
+export const macOwnerCommandUnavailable =
+  'macOS 未能加载本轮命令沙箱或凭证保护策略，命令已停用。请停止重试，可继续使用本轮开放的文件工具。'
+
+export class MacOwnerSandboxLaunchError extends Error {
+  constructor() {
+    super(macOwnerCommandUnavailable)
+  }
+}
+
+/** Shared by the probe, desk instruction reader and every invocation in this turn. */
+export function createMacOwnerCommandRunner(authority: OwnerToolAuthority, signal: AbortSignal) {
+  const policy = macOwnerCommandPolicy(authority, process.env)
+  const status: { unavailableReason?: string } = {}
+  const run = async (argv: string[], timeoutMs: number, callSignal?: AbortSignal) => {
+    if (status.unavailableReason) throw new MacOwnerSandboxLaunchError()
+    try {
+      return await runMacOwnerCommand(
+        policy,
+        argv,
+        callSignal ? AbortSignal.any([signal, callSignal]) : signal,
+        timeoutMs,
+      )
+    } catch (error) {
+      if (error instanceof MacOwnerSandboxLaunchError) status.unavailableReason = error.message
+      throw error
+    }
+  }
+  return { status, run }
+}
+
 export function runMacOwnerCommand(
   policy: ReturnType<typeof macOwnerCommandPolicy>,
   argv: string[],
@@ -160,11 +200,37 @@ export function runMacOwnerCommand(
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const child = spawn('/usr/bin/sandbox-exec', ['-p', policy.profile, ...argv], {
-      cwd: policy.cwd,
-      env: policy.env,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+    // Only this fixed shell sees fd 3. Its marker distinguishes a failed launcher
+    // from a user program returning the same exit code or printing sandbox errors.
+    const launch = () =>
+      spawn(
+        '/usr/bin/sandbox-exec',
+        [
+          '-p',
+          policy.profile,
+          '/bin/sh',
+          '-c',
+          'printf 1 >&3 || exit 1; exec 3>&-; exec "$@"',
+          'studio-guarded-command',
+          ...argv,
+        ],
+        {
+          cwd: policy.cwd,
+          env: policy.env,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe', 'pipe'] as const,
+        },
+      )
+    let child: ReturnType<typeof launch>
+    try {
+      child = launch()
+    } catch {
+      reject(new MacOwnerSandboxLaunchError())
+      return
+    }
+    let started = false
+    child.stdio[3]!.on('data', (chunk: Buffer) => {
+      started ||= chunk.toString() === '1'
     })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
@@ -175,8 +241,8 @@ export function runMacOwnerCommand(
       target.push(bytes)
       remaining -= bytes.length
     }
-    child.stdout.on('data', (chunk: Buffer) => collect(stdout, chunk))
-    child.stderr.on('data', (chunk: Buffer) => collect(stderr, chunk))
+    child.stdout!.on('data', (chunk: Buffer) => collect(stdout, chunk))
+    child.stderr!.on('data', (chunk: Buffer) => collect(stderr, chunk))
     let failure: Error | undefined
     const killGroup = () => {
       if (!child.pid) return
@@ -195,15 +261,17 @@ export function runMacOwnerCommand(
       killGroup()
     }, timeoutMs)
     signal?.addEventListener('abort', abort, { once: true })
-    child.once('error', (error) => {
-      failure = error
+    child.once('error', () => {
+      failure ??= new MacOwnerSandboxLaunchError()
     })
     // A background child can keep a pipe open after the shell exits.
     child.once('exit', killGroup)
     child.once('close', (code, killed) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)
-      if (failure || killed) reject(failure ?? Error('Bot 命令被中断：' + killed))
+      if (failure) reject(failure)
+      else if (!started) reject(new MacOwnerSandboxLaunchError())
+      else if (killed) reject(Error('Bot 命令被中断：' + killed))
       else
         resolve({
           exitCode: code ?? 1,

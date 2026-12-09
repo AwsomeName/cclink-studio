@@ -1,5 +1,14 @@
 import { expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OwnerToolAuthority } from '../tools/owner-tool-policy'
@@ -48,16 +57,74 @@ it('rejects an already cancelled command before starting a process', () => {
 it.skipIf(process.platform === 'win32')(
   'requires both the host control and the exact isolated response',
   async () => {
+    const root = await mkdtemp(join(tmpdir(), 'studio-probe-control-'))
+    const cwd = join(root, 'work')
+    const marker = join(cwd, '.owner.json')
     const run = vi.fn().mockResolvedValue({ exitCode: 0, stdout: 'studio-isolated' })
-    expect(
-      await verifyCodexCommandSandbox(run, join(tmpdir(), 'never-present-' + crypto.randomUUID())),
-    ).toBe(false)
-    expect(run).not.toHaveBeenCalled()
-    expect(await verifyCodexCommandSandbox(run, process.execPath)).toBe(true)
-    run.mockResolvedValueOnce({ exitCode: 0, stdout: '' })
-    expect(await verifyCodexCommandSandbox(run, process.execPath)).toBe(false)
-    run.mockRejectedValueOnce(Error('launcher unavailable'))
-    expect(await verifyCodexCommandSandbox(run, process.execPath)).toBe(false)
+    try {
+      await mkdir(cwd)
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd })).toBe(false)
+      expect(run).not.toHaveBeenCalled()
+      await writeFile(marker, 'fixture')
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd })).toBe(true)
+      run.mockResolvedValueOnce({ exitCode: 0, stdout: '' })
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd })).toBe(false)
+      run.mockRejectedValueOnce(Error('probe unavailable'))
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd })).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX !== '1')(
+  'withholds attestation when any single write or network restriction is missing',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-probe-controls-')))
+    const cwd = join(root, 'work')
+    const marker = join(cwd, '.owner.json')
+    const schedule = join(cwd, '调度.md')
+    const git = join(cwd, '.git')
+    const readOnly = join(root, 'owned')
+    try {
+      await mkdir(cwd)
+      await mkdir(readOnly)
+      for (const p of [marker, schedule]) await writeFile(p, 'intact')
+      const auth = authority(cwd, [marker, schedule])
+      auth.affairId = 'test'
+      auth.deskFiles = { workspace: cwd, readRoots: [readOnly], deniedRoots: [] }
+      const policy = macOwnerCommandPolicy(auth, process.env)
+      const probe = (rule = '') =>
+        verifyCodexCommandSandbox(
+          (argv) => runMacOwnerCommand({ ...policy, profile: policy.profile + '\n' + rule }, argv),
+          marker,
+          auth,
+        )
+      expect(await probe()).toBe(true)
+      const grantWrite = (p: string) => '(allow file-write* (subpath ' + JSON.stringify(p) + '))'
+      expect(await probe(grantWrite(git)), 'missing .git').toBe(false)
+      expect(await readdir(cwd)).not.toContain('.git')
+      await mkdir(git)
+      expect(await probe()).toBe(true)
+      for (const p of [git, marker, schedule, readOnly])
+        expect(await probe(grantWrite(p)), p).toBe(false)
+      const parentOnly =
+        '(allow file-write* (require-all (subpath ' +
+        JSON.stringify(root) +
+        ') (require-not (subpath ' +
+        JSON.stringify(cwd) +
+        ')) (require-not (subpath ' +
+        JSON.stringify(readOnly) +
+        '))))'
+      expect(await probe(parentOnly), 'cwd parent').toBe(false)
+      expect(await probe('(allow network*)'), 'network').toBe(false)
+      expect(await readdir(git)).toEqual([])
+      expect(await readdir(readOnly)).toEqual([])
+      expect((await readdir(root)).sort()).toEqual(['owned', 'work'])
+      for (const p of [marker, schedule]) expect(await readFile(p, 'utf8')).toBe('intact')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   },
 )
 
@@ -137,13 +204,13 @@ it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
         CODEX_HOME: undefined,
       })
       const run = (argv: string[]) => runMacOwnerCommand(policy, argv)
-      expect(await verifyCodexCommandSandbox(run, marker)).toBe(true)
+      expect(await verifyCodexCommandSandbox(run, marker, { cwd, affairId: 'affair' })).toBe(true)
       await writeFile(join(cwd, 'AGENTS.md'), 'base instructions')
       await writeFile(join(cwd, 'AGENTS.override.md'), 'override instructions')
-      expect(await macDeskProjectInstructions(policy, { project_doc_max_bytes: 8 })).toBe(
+      expect(await macDeskProjectInstructions(cwd, { project_doc_max_bytes: 8 }, run)).toBe(
         'override',
       )
-      expect(await macDeskProjectInstructions(policy, { project_doc_max_bytes: 0 })).toBe('')
+      expect(await macDeskProjectInstructions(cwd, { project_doc_max_bytes: 0 }, run)).toBe('')
       await symlink(privateDir, join(cwd, 'link'))
       await writeFile(
         join(cwd, 'report.js'),
@@ -175,14 +242,15 @@ fs.writeFileSync(${JSON.stringify(join(allowed, 'node.txt'))}, 'ok')
         ].join('\n'),
       )
       expect(await run(macOwnerShell('python network.py'))).toMatchObject({ exitCode: 0 })
-      const broken = await runMacOwnerCommand(
-        { ...policy, profile: '(invalid-profile)' },
-        macOwnerShell('touch unguarded.txt'),
-      )
-      expect(broken.exitCode).not.toBe(0)
+      await expect(
+        runMacOwnerCommand(
+          { ...policy, profile: '(invalid-profile)' },
+          macOwnerShell('touch unguarded.txt'),
+        ),
+      ).rejects.toThrow('macOS 未能加载')
       await expect(readFile(join(cwd, 'unguarded.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 
-      expect(await verifyCodexCommandSandbox(run, join(root, 'missing'))).toBe(false)
+      expect(await verifyCodexCommandSandbox(run, join(root, 'missing'), { cwd })).toBe(false)
       expect(await run(['/bin/sh', '-c', 'printf ready'])).toMatchObject({
         exitCode: 0,
         stdout: 'ready',

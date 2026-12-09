@@ -5,9 +5,9 @@ import {
 } from './owner-command-sandbox'
 import {
   macDeskProjectInstructions,
-  macOwnerCommandPolicy,
+  createMacOwnerCommandRunner,
+  macOwnerCommandUnavailable,
   macOwnerShell,
-  runMacOwnerCommand,
 } from './macos-owner-command'
 import { deskPathAccess } from '../../owner/owner-desk-files'
 import { randomUUID } from 'node:crypto'
@@ -247,9 +247,11 @@ export class LocalCodexBackend implements IAgentBackend {
         brokeredCommand && process.platform === 'darwin' ? new AbortController() : undefined
       this.commandAbort = commandAbort
       const authority = brokeredCommand ? await ownerCommandBoundary(this.context) : undefined
-      const macPolicy =
-        authority && commandAbort ? macOwnerCommandPolicy(authority, process.env) : undefined
-      const commandProfile = macPolicy ? undefined : codexCommandProfile(authority)
+      const macRunner =
+        authority && commandAbort
+          ? createMacOwnerCommandRunner(authority, commandAbort.signal)
+          : undefined
+      const commandProfile = macRunner ? undefined : codexCommandProfile(authority)
       server.recordNativeTools({
         allowed: this.nativeToolsAllowed,
         scopeAll: this.scope.kind === 'all',
@@ -258,26 +260,32 @@ export class LocalCodexBackend implements IAgentBackend {
         unattendedReads,
       })
       await server.start(this.cwd, commandProfile)
-      if (authority && (macPolicy || commandProfile)) {
-        const run = (argv: string[], timeoutMs: number, signal?: AbortSignal) =>
-          macPolicy
-            ? runMacOwnerCommand(
-                macPolicy,
-                argv,
-                signal ? AbortSignal.any([commandAbort!.signal, signal]) : commandAbort!.signal,
-                timeoutMs,
-              )
-            : server.request('command/exec', {
-                command: argv,
-                cwd: this.cwd,
-                timeoutMs,
-                outputBytesCap: 32_768,
-                permissionProfile: commandProfile!.id,
-              })
+      if (authority && (macRunner || commandProfile)) {
+        this.context.ownerCommandStatus = macRunner?.status
+        const run =
+          macRunner?.run ??
+          ((argv: string[], timeoutMs: number) =>
+            server.request('command/exec', {
+              command: argv,
+              cwd: this.cwd,
+              timeoutMs,
+              outputBytesCap: 32_768,
+              permissionProfile: commandProfile!.id,
+            }))
+        if (macRunner) {
+          try {
+            const health = await run(['/usr/bin/true'], 5000)
+            if (health.exitCode !== 0)
+              macRunner.status.unavailableReason = macOwnerCommandUnavailable
+          } catch {
+            macRunner.status.unavailableReason = macOwnerCommandUnavailable
+          }
+        }
         const protectedPath = desk ? desk.deniedRoots.at(-1) : join(this.cwd, '.owner.json')
         const verified =
+          !macRunner?.status.unavailableReason &&
           !!protectedPath &&
-          (await verifyCodexCommandSandbox((argv) => run(argv, 5000), protectedPath))
+          (await verifyCodexCommandSandbox((argv) => run(argv, 5000), protectedPath, authority))
         if (verified)
           this.context.ownerVerifiedCommandScope = {
             protected: authority.protected,
@@ -289,7 +297,7 @@ export class LocalCodexBackend implements IAgentBackend {
           if (this.server !== server || !this.active || this.cancelled)
             throw Error('原生命令运行已结束')
           if (!verified && !confirmed) throw Error('此命令需要逐次确认')
-          if (macPolicy) {
+          if (macRunner) {
             const current = await ownerCommandBoundary(this.context)
             if (
               !current ||
@@ -299,7 +307,7 @@ export class LocalCodexBackend implements IAgentBackend {
             )
               throw Error('Bot 命令的文件授权已变化，请开始新一轮运行')
           }
-          const shell = macPolicy
+          const shell = macRunner
             ? macOwnerShell(command)
             : process.platform === 'win32'
               ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command]
@@ -316,13 +324,13 @@ export class LocalCodexBackend implements IAgentBackend {
       this.diagnostic = server.getDiagnostic()
       const config: Record<string, unknown> = {}
       let projectInstructions = ''
-      if (desk && macPolicy) {
+      if (desk && macRunner) {
         config.default_permissions = ':read-only'
         config.project_doc_max_bytes = 0
         projectInstructions = await macDeskProjectInstructions(
-          macPolicy,
+          this.cwd,
           record(loaded.config),
-          commandAbort?.signal,
+          (argv) => macRunner.run(argv, 5000),
         )
       }
       const mcpServers: Record<string, unknown> = Object.fromEntries(
@@ -402,11 +410,12 @@ export class LocalCodexBackend implements IAgentBackend {
         developerInstructions: [
           global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
           '所有浏览器、编辑器、Android、数据源和任务操作使用 cclink_studio MCP 工具，遵守工具授权，不创建其他自动化或定时任务。',
-          brokeredCommand
-            ? '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
-            : this.nativeToolsAllowed
-              ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
-              : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。',
+          this.context.ownerCommandStatus?.unavailableReason ??
+            (this.context.runOwnerCommand
+              ? '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
+              : this.nativeToolsAllowed
+                ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
+                : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。'),
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
