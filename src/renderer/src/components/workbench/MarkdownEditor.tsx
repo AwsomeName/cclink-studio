@@ -1,10 +1,25 @@
-import { SourceTextEditor } from './SourceTextEditor'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
-import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
+import {
+  MarkdownCodeBlock,
+  MarkdownInlineMath,
+  MarkdownDisplayMath,
+  discardPreviewDraft,
+  previewDraftChanged,
+  previewDraftDocument,
+} from '../../features/markdown/markdown-preview'
 import Placeholder from '@tiptap/extension-placeholder'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
@@ -33,7 +48,6 @@ import {
   analyzeEditableMarkdown,
   hashMarkdownSnapshot,
   mapTopLevelSelectionToSource,
-  normalizeMarkdownEditorOutput,
   scanMarkdownBlocks,
   type MarkdownDiagnostic,
   type MarkdownSourceRange,
@@ -57,11 +71,15 @@ import {
   runMarkdownEditorAction,
 } from '../../features/markdown/markdown-editor-shortcuts'
 import { createMarkdownDiagnosticReport } from '../../features/markdown/markdown-diagnostic-report'
+import { MarkdownParagraph } from '../../features/markdown/markdown-paragraph'
 import { MarkdownListItem } from '../../features/markdown/markdown-list-item'
 import { MarkdownCode } from '../../features/markdown/markdown-code-mark'
 import { MarkdownCellBreak } from '../../features/markdown/markdown-table-breaks'
 import { MarkdownLiteralBlock } from '../../features/markdown/markdown-literal-block'
-import { parseMarkdownEditorDocument } from '../../features/markdown/markdown-editor-document'
+import {
+  parseMarkdownEditorDocument,
+  serializeMarkdownEditorDocument,
+} from '../../features/markdown/markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from '../../features/markdown/markdown-save-guard'
 import {
   findMarkdownTextMatches,
@@ -71,6 +89,7 @@ import {
 } from '../../features/markdown/markdown-search'
 import { registerEditorSaveGuard, runEditorSaveGuard } from '../../features/editor-save-guard'
 import {
+  resetMarkdownUndoHistory,
   isMarkdownHydrationPending,
   setMarkdownEditorEditable,
   shouldApplyMarkdownDocumentUpdate,
@@ -82,12 +101,15 @@ import {
   registerEditorContextSurface,
   SEND_SELECTION_COMMAND_ID,
 } from '../../features/context-actions/editor-context-surface'
+import {
+  markdownMenuClipboardText,
+  markdownSelectionText,
+} from '../../features/markdown/markdown-selection-text'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyImageBlobToClipboard } from '../../utils/image-clipboard'
 import {
   canCopyMarkdownImageBytes,
   loadMarkdownImageBlob,
-  markdownImageLeafText,
   selectedMarkdownImageSource,
 } from '../../features/markdown/markdown-image-clipboard'
 import {
@@ -106,10 +128,26 @@ import {
   readMarkdownTableColumnWidths,
 } from '../../features/markdown/markdown-table-widths'
 import { getWorkspaceStateKey } from '../../utils/workspace-state'
-import { useEditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
+import {
+  EditorPersistenceStatus,
+  useEditorPersistenceStatus,
+} from '../../features/markdown/EditorPersistenceStatus'
 import { openAs } from './ContentPresentationBar'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 
+import { MarkdownOutline } from '../../features/markdown/markdown-outline'
+import {
+  trackMarkdownModeSwitch,
+  restoreMarkdownLine,
+  richReadingLine,
+  revealReadingLine,
+} from '../../features/markdown/markdown-reading-position'
+import { MarkdownClipboard, pasteFromMarkdownMenu } from '../../features/markdown/markdown-paste'
+import { MarkdownInput } from '../../features/markdown/markdown-input'
+
+const MarkdownSourcePane = lazy(async () => ({
+  default: (await import('../../features/markdown/markdown-source-pane')).MarkdownSourcePane,
+}))
 const lowlight = createLowlight(common)
 
 interface MarkdownEditorProps {
@@ -153,6 +191,8 @@ export function MarkdownEditor({
   const scrollSaveTimerRef = useRef<number | null>(null)
   const latestScrollTopRef = useRef(0)
   const restoringScrollRef = useRef(false)
+  const [outlineOpen, setOutlineOpen] = useState(false)
+  const readingKey = JSON.stringify([tabId, fileKey])
   const findInputRef = useRef<HTMLInputElement | null>(null)
   const fileKeyRef = useRef(fileKey)
   const filePathRef = useRef(filePath)
@@ -208,6 +248,7 @@ export function MarkdownEditor({
     null,
   )
   const [parseBlockedReason, setParseBlockedReason] = useState<string | null>(null)
+  const embeddedSource = Boolean(compact && filePath && parseBlockedReason)
   const [protectedPreviewAvailable, setProtectedPreviewAvailable] = useState(false)
   const [markdownDiagnosticLog, setMarkdownDiagnosticLog] = useState<string | null>(null)
   const [hydratedVersion, setHydratedVersion] = useState<string | null>(null)
@@ -249,6 +290,7 @@ export function MarkdownEditor({
   const extensions = useMemo(
     () => [
       StarterKit.configure({
+        paragraph: false,
         codeBlock: false,
         heading: { levels: [1, 2, 3, 4, 5, 6] },
         listItem: false,
@@ -258,13 +300,16 @@ export function MarkdownEditor({
         code: false,
       }),
       MarkdownCode,
+      MarkdownInlineMath,
+      MarkdownDisplayMath,
       MarkdownCellBreak,
       Markdown,
+      MarkdownParagraph,
       MarkdownListItem,
       MarkdownLiteralBlock,
-      CodeBlockLowlight.configure({
+      MarkdownCodeBlock.configure({
         lowlight,
-        defaultLanguage: 'plaintext',
+        defaultLanguage: null,
         enableTabIndentation: true,
         tabSize: editorTabSize,
       }),
@@ -280,6 +325,8 @@ export function MarkdownEditor({
       TableCell,
       TableHeader,
       Link.configure({ openOnClick: false, autolink: true }),
+      MarkdownClipboard,
+      MarkdownInput,
       MarkdownKeyboardShortcuts.configure({ openLinkEditor, tabSize: editorTabSize }),
       MarkdownMigratedShortcutBoundary,
       MarkdownSearchHighlights,
@@ -294,8 +341,7 @@ export function MarkdownEditor({
         attributes: { class: 'tiptap' },
         // A copied cell range pastes into Feishu or Excel as a grid; the HTML flavor is the table.
         clipboardTextSerializer: (slice, view) =>
-          markdownTableSelectionToTsv(view.state) ??
-          slice.content.textBetween(0, slice.content.size, '\n\n', markdownImageLeafText),
+          markdownTableSelectionToTsv(view.state) ?? markdownSelectionText(slice, '\n\n'),
         handlePaste: (_view, event) => {
           const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
             file.type.startsWith('image/'),
@@ -364,7 +410,8 @@ export function MarkdownEditor({
           },
         },
       },
-      onUpdate: ({ editor: currentEditor, transaction }) => {
+      onTransaction: ({ editor: currentEditor, transaction }) => {
+        if (transaction.getMeta('preventUpdate')) return
         // A column drag is view state: remember it, but the document text did not change.
         if (!hydratingRef.current && isMarkdownTableWidthOnlyChange(transaction)) {
           useEditorStore
@@ -375,9 +422,20 @@ export function MarkdownEditor({
             )
           return
         }
-        if (!shouldApplyMarkdownDocumentUpdate(hydratingRef.current, transaction.docChanged)) return
+        const previewChanged = transaction.getMeta(previewDraftChanged) === true
+        if (
+          !shouldApplyMarkdownDocumentUpdate(
+            hydratingRef.current,
+            transaction.docChanged || previewChanged,
+          )
+        )
+          return
         const reference = useEditorStore.getState().files[fileKeyRef.current]?.currentContent
-        const markdown = normalizeMarkdownEditorOutput(currentEditor.getMarkdown(), reference)
+        const markdown = serializeMarkdownEditorDocument(
+          currentEditor,
+          reference,
+          previewDraftDocument(currentEditor)?.toJSON(),
+        )
         useEditorStore.getState().updateContent(fileKeyRef.current, markdown)
         const analysis = analyzeEditableMarkdown(markdown)
         useEditorStore.getState().setDiagnostics(fileKeyRef.current, analysis.diagnostics)
@@ -450,7 +508,7 @@ export function MarkdownEditor({
   }, [fileKey])
 
   useEffect(() => {
-    if (!editor) return
+    if (!editor || embeddedSource) return
     return registerEditorSaveGuard(fileKey, () => {
       const current = useEditorStore.getState().files[fileKey]
       const inspection = inspectMarkdownEditorBeforeSave(editor, current?.currentContent)
@@ -462,7 +520,14 @@ export function MarkdownEditor({
         )
       }
     })
-  }, [editor, fileKey])
+  }, [editor, fileKey, embeddedSource])
+
+  // Source tabs persist the user-edited buffer directly. A stale rich-parser diagnostic
+  // belongs to the inactive rich view, including after a disk reload.
+  useEffect(() => {
+    if (embeddedSource && fileState?.diagnostics?.length)
+      useEditorStore.getState().setDiagnostics(fileKey, [])
+  }, [embeddedSource, fileKey, fileState?.diagnostics])
 
   const currentWysiwygSelection = useCallback((): MarkdownSourceRange | null => {
     if (!editor) return null
@@ -472,17 +537,17 @@ export function MarkdownEditor({
     let endIndex = 0
     let foundStart = false
     editor.state.doc.forEach((node, offset, index) => {
-      const nodeStart = offset + 1
+      const nodeStart = offset
       const nodeEnd = offset + node.nodeSize
-      if (!foundStart && to >= nodeStart && from <= nodeEnd) {
+      if (!foundStart && to > nodeStart && from < nodeEnd) {
         startIndex = index
         foundStart = true
       }
-      if (to >= nodeStart && from <= nodeEnd) endIndex = index
+      if (to > nodeStart && from < nodeEnd) endIndex = index
     })
     const reference = useEditorStore.getState().files[fileKeyRef.current]?.currentContent
-    const markdown = normalizeMarkdownEditorOutput(editor.getMarkdown(), reference)
-    const selectedText = editor.state.doc.textBetween(from, to, '\n')
+    const markdown = serializeMarkdownEditorDocument(editor, reference)
+    const selectedText = markdownSelectionText(editor.state.selection.content())
     const mapped = mapTopLevelSelectionToSource(
       markdown,
       startIndex,
@@ -519,7 +584,7 @@ export function MarkdownEditor({
   }, [editor])
 
   useEffect(() => {
-    if (!editor) return
+    if (!editor || embeddedSource) return
     return registerEditorContextSurface(
       tabId,
       {
@@ -535,7 +600,7 @@ export function MarkdownEditor({
         }),
         getSelectionText: () => {
           const { from, to } = editor.state.selection
-          return from === to ? '' : editor.state.doc.textBetween(from, to, '\n')
+          return from === to ? '' : markdownSelectionText(editor.state.selection.content())
         },
         copy: async () => {
           if (copySelectedImage(editor.state)) return
@@ -544,7 +609,8 @@ export function MarkdownEditor({
             return
           }
           const { from, to } = editor.state.selection
-          if (from !== to) await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
+          if (from !== to)
+            await copyTextToClipboard(markdownMenuClipboardText(editor.state.selection.content()))
         },
         cut: async () => {
           if (copySelectedImage(editor.state)) {
@@ -557,13 +623,16 @@ export function MarkdownEditor({
           }
           const { from, to } = editor.state.selection
           if (from === to) return
-          await copyTextToClipboard(editor.state.doc.textBetween(from, to, '\n'))
-          editor.chain().focus().deleteSelection().run()
+          const { doc, selection } = editor.state
+          await copyTextToClipboard(markdownMenuClipboardText(selection.content()))
+          if (
+            !editor.isDestroyed &&
+            editor.state.doc === doc &&
+            selection.eq(editor.state.selection)
+          )
+            editor.chain().focus().deleteSelection().run()
         },
-        paste: async () => {
-          const text = await navigator.clipboard.readText()
-          editor.chain().focus().insertContent(text).run()
-        },
+        paste: () => pasteFromMarkdownMenu(editor),
         selectAll: () => {
           editor.chain().focus().selectAll().run()
         },
@@ -579,6 +648,7 @@ export function MarkdownEditor({
     copySelectedImage,
     currentWysiwygSelection,
     editor,
+    embeddedSource,
     embedded,
     openFind,
     openLinkEditor,
@@ -640,8 +710,11 @@ export function MarkdownEditor({
     if (loadedVersionRef.current?.version === version && hydratedVersion === version) return
     if (
       loadedVersionRef.current?.fileKey === fileKey &&
-      normalizeMarkdownEditorOutput(editor.getMarkdown(), fileState.currentContent) ===
-        fileState.currentContent
+      serializeMarkdownEditorDocument(
+        editor,
+        fileState.currentContent,
+        previewDraftDocument(editor)?.toJSON(),
+      ) === fileState.currentContent
     ) {
       loadedVersionRef.current = { fileKey, version }
       setParseBlockedReason(null)
@@ -651,6 +724,7 @@ export function MarkdownEditor({
       setMarkdownEditorEditable(editor, true)
       return
     }
+    discardPreviewDraft(editor)
     loadedVersionRef.current = { fileKey, version }
     setHydratedVersion(null)
     setParseBlockedReason(null)
@@ -687,16 +761,24 @@ export function MarkdownEditor({
     hydratingRef.current = true
     let serialized = ''
     try {
-      editor.commands.setContent(parseMarkdownEditorDocument(editor, fileState.currentContent), {
-        emitUpdate: false,
-      })
+      // Opening a file is the starting point for undo, including a cut immediately after load.
+      editor
+        .chain()
+        .setMeta('addToHistory', false)
+        .setContent(parseMarkdownEditorDocument(editor, fileState.currentContent), {
+          emitUpdate: false,
+        })
+        .run()
+      // A freshly hydrated disk document owns a new undo/redo history. The
+      // equal-content save acknowledgement above keeps the live plugin state.
+      resetMarkdownUndoHistory(editor)
       const rememberedWidths =
         useEditorStore.getState().markdownViewStates[fileKey]?.tableColumnWidths ?? []
       const widthTransaction = editor.state.tr
       if (applyMarkdownTableColumnWidths(widthTransaction, rememberedWidths)) {
         editor.view.dispatch(widthTransaction.setMeta('addToHistory', false))
       }
-      serialized = normalizeMarkdownEditorOutput(editor.getMarkdown(), fileState.currentContent)
+      serialized = serializeMarkdownEditorDocument(editor, fileState.currentContent)
     } catch (error) {
       const parserDiagnostics: MarkdownDiagnostic[] = [
         {
@@ -797,7 +879,15 @@ export function MarkdownEditor({
     void window.cclinkStudio.fs
       .watchDir(directory, (event) => {
         if (event.filePath !== filePath) return
-        void useEditorStore.getState().checkExternalChange(filePath)
+        void useEditorStore
+          .getState()
+          .checkExternalChange(filePath)
+          .then((result) => {
+            if (!disposed && result === 'reloaded') {
+              loadedVersionRef.current = undefined
+              setHydratedVersion(null)
+            }
+          })
       })
       .then((unsubscribe) => {
         if (disposed) unsubscribe()
@@ -849,7 +939,7 @@ export function MarkdownEditor({
     const offRead = window.cclinkStudio.editor.onReadRequest((request) => {
       const content =
         useEditorStore.getState().files[fileKeyRef.current]?.currentContent ??
-        normalizeMarkdownEditorOutput(editor.getMarkdown())
+        serializeMarkdownEditorDocument(editor, undefined)
       window.cclinkStudio.editor.readResponse(request.id, content)
     })
     return () => {
@@ -1032,10 +1122,10 @@ export function MarkdownEditor({
   const handleReload = useCallback(async () => {
     if (!filePath) return
     try {
+      await useEditorStore.getState().reloadFile(filePath)
+      reloadGenerationRef.current += 1
       loadedVersionRef.current = undefined
       setHydratedVersion(null)
-      reloadGenerationRef.current += 1
-      await useEditorStore.getState().reloadFile(filePath)
       showToast('已重新读取磁盘版本，正在重新检查', 'info')
     } catch (error) {
       const current = useEditorStore.getState().files[filePath]
@@ -1064,7 +1154,7 @@ export function MarkdownEditor({
     let serialized: string | undefined
     try {
       serialized = editor
-        ? normalizeMarkdownEditorOutput(editor.getMarkdown(), current?.currentContent)
+        ? serializeMarkdownEditorDocument(editor, current?.currentContent)
         : undefined
     } catch {
       serialized = undefined
@@ -1176,6 +1266,16 @@ export function MarkdownEditor({
     if (!editor || hydrationPending) return
     const container = scrollContainerRef.current
     if (!container) return
+    const cancel = restoreMarkdownLine(readingKey, 'rich', (line) => {
+      revealReadingLine(
+        container,
+        editor.view.dom,
+        useEditorStore.getState().files[fileKey]?.currentContent ?? '',
+        line,
+      )
+      latestScrollTopRef.current = container.scrollTop
+    })
+    if (cancel) return cancel
     const savedScrollTop = latestScrollTopRef.current
     if (savedScrollTop <= 0) {
       container.scrollTop = 0
@@ -1206,7 +1306,16 @@ export function MarkdownEditor({
       observer.disconnect()
       restoringScrollRef.current = false
     }
-  }, [editor, fileKey, hydrationPending])
+  }, [editor, fileKey, hydrationPending, readingKey])
+
+  useLayoutEffect(() => {
+    if (!editor || !scrollContainer) return
+    const content = editor.view.dom
+    return trackMarkdownModeSwitch(tabId, fileKey, 'rich', () => {
+      const source = useEditorStore.getState().files[fileKey]?.currentContent ?? ''
+      return richReadingLine(scrollContainer, content, source)
+    })
+  }, [editor, fileKey, tabId, scrollContainer])
 
   if (fileState?.loading || !fileState) {
     return (
@@ -1216,44 +1325,56 @@ export function MarkdownEditor({
     )
   }
 
-  // Embedded (My Space) pages have no 打开方式 switch: content the rich editor cannot round-trip,
-  // such as footnotes, is edited as source right here instead of being shown as read-only.
-  if (compact && filePath && parseBlockedReason) {
-    return (
-      <div className="markdown-editor-wrapper compact-source">
-        {toolbarLead || toolbarExtra ? (
-          <div className="editor-toolbar compact">
-            {toolbarLead}
-            <span className="toolbar-file-name muted">源码模式</span>
-            {toolbarExtra}
-          </div>
-        ) : null}
-        <SourceTextEditor filePath={filePath} tabId={tabId} reuseLoaded embedded />
-      </div>
-    )
-  }
-
   return (
     <div className="markdown-editor-wrapper" ref={wrapperRef}>
-      <EditorToolbar
-        tabId={tabId}
-        compact={compact}
-        extra={toolbarExtra}
-        lead={toolbarLead}
-        editor={parseBlockedReason || hydrationPending ? null : editor}
-        filePath={filePath}
-        dirty={dirty}
-        saving={fileState.saving}
-        persistenceStatus={persistenceStatus}
-        diagnosticsCount={diagnostics.length}
-        onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
-        onSave={() => void handleSave()}
-        onInsertLink={handleInsertLink}
-        onInsertImage={() => void handleInsertImage()}
-        onInsertTable={handleInsertTable}
-        onEditImage={handleEditImage}
-      />
-      {findOpen && (
+      {embeddedSource ? (
+        <div className="editor-toolbar compact">
+          {toolbarLead}
+          <span className="toolbar-file-name muted">源码模式</span>
+          {toolbarExtra}
+          <button type="button" onClick={() => void handleSave()} disabled={fileState.saving}>
+            {fileState.dirty ? '保存·' : '保存'}
+          </button>
+        </div>
+      ) : (
+        <EditorToolbar
+          tabId={tabId}
+          compact={compact}
+          extra={
+            <>
+              {editor &&
+                !hydrationPending &&
+                (!parseBlockedReason || protectedPreviewAvailable) && (
+                  <button
+                    type="button"
+                    aria-expanded={outlineOpen}
+                    onClick={() => setOutlineOpen(!outlineOpen)}
+                  >
+                    大纲
+                  </button>
+                )}
+              {toolbarExtra}
+            </>
+          }
+          lead={toolbarLead}
+          editor={parseBlockedReason || hydrationPending ? null : editor}
+          filePath={filePath}
+          dirty={dirty}
+          saving={fileState.saving}
+          persistenceStatus={persistenceStatus}
+          diagnosticsCount={diagnostics.length}
+          onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
+          onSave={() => void handleSave()}
+          onInsertLink={handleInsertLink}
+          onInsertImage={() => void handleInsertImage()}
+          onInsertTable={handleInsertTable}
+          onEditImage={handleEditImage}
+        />
+      )}
+      {embeddedSource && (
+        <EditorPersistenceStatus fileKey={fileKey} onSave={() => void handleSave()} />
+      )}
+      {findOpen && !embeddedSource && (
         <div className="markdown-find-bar" role="search" aria-label="在 Markdown 中查找">
           <input
             ref={findInputRef}
@@ -1331,6 +1452,9 @@ export function MarkdownEditor({
         </div>
       )}
 
+      {outlineOpen && editor && scrollContainer && (
+        <MarkdownOutline editor={editor} doc={editor.state.doc} container={scrollContainer} />
+      )}
       <div className="markdown-editor-body">
         {loadError ? (
           <EditorLoadErrorBody
@@ -1339,6 +1463,10 @@ export function MarkdownEditor({
             retryLabel="重试"
             onRetry={filePath ? () => void useEditorStore.getState().openFile(filePath) : undefined}
           />
+        ) : embeddedSource && filePath ? (
+          <Suspense fallback={<div className="editor-loading">正在打开源码…</div>}>
+            <MarkdownSourcePane filePath={filePath} tabId={tabId} embedded onSave={handleSave} />
+          </Suspense>
         ) : hydrationPending ? (
           <div className="editor-loading">正在渲染 Markdown...</div>
         ) : parseBlockedReason && !protectedPreviewAvailable ? (

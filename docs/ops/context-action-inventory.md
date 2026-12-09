@@ -8,7 +8,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 当前维护门禁统计：
 
-- Renderer context-menu owner：24 个组件或 Hook 文件（含 1 个仅隔离右键冒泡的控件文件）。
+- Renderer context-menu owner：26 个组件或 Hook 文件（含 1 个仅隔离右键冒泡的控件文件）。
 - Browser 原生菜单 owner：1 个主进程文件。
 - ContextMenu Store owner：1 个。
 - 结构化 `ContextTarget`：26 种，全部有 contribution 覆盖。
@@ -35,8 +35,8 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 | 区域            | Target                          | Renderer owner                                                 | 结论                                       |
 | --------------- | ------------------------------- | -------------------------------------------------------------- | ------------------------------------------ |
-| Source 编辑器   | `editor`                        | `SourceTextEditor.tsx`                                         | 输入、选区、链接和图片命令                 |
-| Markdown 编辑器 | `editor` / `markdown-selection` | `WorkbenchContent.tsx`                                         | 复用编辑器 surface，不创建独立菜单         |
+| Source 编辑器   | `editor`                        | `SourceTextEditor.tsx`、`markdown-source-pane.tsx`（CodeMirror 鼠标及键盘入口） | 输入、选区、链接和图片命令                 |
+| Markdown 编辑器 | `editor` / `markdown-selection` | `MarkdownEditor.tsx`、`WorkbenchContent.tsx` | 复用编辑器 surface，不创建独立菜单         |
 | Altium 图纸预览 | `altium-drawing` | `AltiumPreview.tsx` | 通过统一菜单复制元件信息，或将元件、图纸挂载到会话 |
 | Agent 消息图片 | `message-image` | `MessageImageCard.tsx` | 保存、另存为、打开、复制位图/地址/已保存路径、Finder 定位 |
 | 图片预览        | `image-preview`                 | `FilePreview.tsx`                                              | 复制位图、复制路径和 Finder 定位；右键、快捷键和工具栏复用同一命令 |

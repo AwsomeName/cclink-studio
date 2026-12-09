@@ -2,11 +2,15 @@ import type { Editor } from '@tiptap/core'
 import {
   analyzeMarkdown,
   analyzeEditableMarkdown,
-  normalizeMarkdownEditorOutput,
   type MarkdownAnalysis,
   type MarkdownDiagnostic,
 } from './markdown-codec'
-import { parseMarkdownEditorDocument } from './markdown-editor-document'
+import {
+  parseMarkdownEditorDocument,
+  serializeMarkdownEditorDocument,
+} from './markdown-editor-document'
+
+import { previewDraftDocument, syncPreviewBeforeSave } from './markdown-preview'
 
 export interface MarkdownSaveInspection extends MarkdownAnalysis {
   markdown: string
@@ -17,7 +21,12 @@ export function inspectMarkdownEditorBeforeSave(
   editor: Editor,
   referenceSource?: string,
 ): MarkdownSaveInspection {
-  const markdown = normalizeMarkdownEditorOutput(editor.getMarkdown(), referenceSource)
+  syncPreviewBeforeSave(editor)
+  const markdown = serializeMarkdownEditorDocument(
+    editor,
+    referenceSource,
+    previewDraftDocument(editor)?.toJSON(),
+  )
   const analyze = editor.schema.nodes.markdownLiteralBlock
     ? analyzeEditableMarkdown
     : analyzeMarkdown
@@ -30,10 +39,7 @@ export function inspectMarkdownEditorBeforeSave(
 
   try {
     const reparsedDocument = parseMarkdownEditorDocument(editor, markdown)
-    const reparsedMarkdown = normalizeMarkdownEditorOutput(
-      editor.markdown.serialize(reparsedDocument),
-      markdown,
-    )
+    const reparsedMarkdown = serializeMarkdownEditorDocument(editor, markdown, reparsedDocument)
     return {
       ...analyze(markdown, reparsedMarkdown),
       markdown,

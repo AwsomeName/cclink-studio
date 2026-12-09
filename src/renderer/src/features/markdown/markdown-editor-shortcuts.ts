@@ -1,5 +1,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
+import { Fragment } from '@tiptap/pm/model'
+import { TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { MarkdownEditorAction } from '../context-actions/editor-context-surface'
 import {
@@ -60,7 +62,6 @@ export function applyMarkdownTaskInputShortcut(editor: Editor): boolean {
   const { $from } = selection
   if (
     !selection.empty ||
-    $from.depth !== 1 ||
     $from.parent.type.name !== 'paragraph' ||
     $from.parentOffset !== $from.parent.content.size
   ) {
@@ -70,6 +71,40 @@ export function applyMarkdownTaskInputShortcut(editor: Editor): boolean {
   const match = TASK_INPUT_MARKER.exec($from.parent.textContent)
   if (!match) return false
   const checked = Boolean(match[1] || match[2])
+  if ($from.depth > 1) {
+    const { tr, schema } = editor.state
+    const item = $from.node(-1)
+    const list = $from.node(-2)
+    if (
+      item.type !== schema.nodes.listItem ||
+      $from.index(-1) !== 0 ||
+      (list.type !== schema.nodes.bulletList && list.type !== schema.nodes.orderedList)
+    )
+      return false
+    const start = $from.before($from.depth - 2)
+    const index = $from.index(-2)
+    const before = Fragment.fromArray(list.content.content.slice(0, index))
+    const after = Fragment.fromArray(list.content.content.slice(index + 1))
+    const paragraph = $from.parent.copy(Fragment.empty)
+    const task = schema.nodes.taskItem.createChecked(
+      { checked },
+      Fragment.from(paragraph).append(Fragment.fromArray(item.content.content.slice(1))),
+    )
+    const replacement = []
+    if (before.size) replacement.push(list.copy(before))
+    const cursor = start + (replacement[0]?.nodeSize ?? 0) + 3
+    replacement.push(schema.nodes.taskList.createChecked(null, task))
+    if (after.size) {
+      const attrs =
+        list.type === schema.nodes.orderedList
+          ? { ...list.attrs, start: list.attrs.start + index + 1 }
+          : list.attrs
+      replacement.push(list.type.create(attrs, after))
+    }
+    tr.replaceWith(start, start + list.nodeSize, replacement)
+    editor.view.dispatch(closeHistory(tr).setSelection(TextSelection.create(tr.doc, cursor)))
+    return true
+  }
   return editor
     .chain()
     .deleteRange({ from: $from.start(), to: $from.end() })

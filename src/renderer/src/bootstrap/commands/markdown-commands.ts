@@ -142,7 +142,7 @@ const definitions: MarkdownCommandDefinition[] = [
   },
 ]
 
-function getActiveMarkdownSurface(requireFocus = false) {
+function getActiveMarkdownSurface(definition: MarkdownCommandDefinition, shortcut: boolean) {
   const tab = useTabStore.getState().getActiveTab()
   const surface =
     tab?.type === 'editor'
@@ -150,7 +150,14 @@ function getActiveMarkdownSurface(requireFocus = false) {
       : tab?.type === 'workspace-home'
         ? getEmbeddedEditorSurface()
         : null
-  if (requireFocus && !surface?.isFocused?.()) return null
+  if (surface?.supportsMarkdownAction && !surface.supportsMarkdownAction(definition.action))
+    return null
+  if (
+    shortcut &&
+    (definition.requiresEditorFocus || surface?.supportsMarkdownAction) &&
+    !surface?.isFocused?.()
+  )
+    return null
   return surface?.runMarkdownAction ? surface : null
 }
 
@@ -166,17 +173,13 @@ export function createMarkdownCommands(): Command[] {
       defaultBindings: definition.bindings,
     },
     enabled: (context) => ({
-      enabled: Boolean(
-        getActiveMarkdownSurface(definition.requiresEditorFocus && context.source === 'shortcut'),
-      ),
+      enabled: Boolean(getActiveMarkdownSurface(definition, context.source === 'shortcut')),
       reason: definition.requiresEditorFocus
         ? '请先将光标移到可编辑的 Markdown 正文'
         : '当前不是可编辑的 Markdown 文档',
     }),
     action: (context) => {
-      const surface = getActiveMarkdownSurface(
-        definition.requiresEditorFocus && context?.source === 'shortcut',
-      )
+      const surface = getActiveMarkdownSurface(definition, context?.source === 'shortcut')
       if (!surface?.runMarkdownAction?.(definition.action)) {
         throw new Error('当前 Markdown 操作不可用')
       }

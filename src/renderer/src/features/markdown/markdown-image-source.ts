@@ -18,3 +18,13 @@ export function resolveMarkdownImageSource(source: string, documentPath?: string
   }
   return `/${normalized.join('/')}`
 }
+
+export function formatMarkdownImageReference(attrs: Record<string, unknown>): string {
+  const source = String(attrs.markdownSrc ?? attrs.src ?? '')
+  const destination = /[\s()<>]/.test(source)
+    ? '<' + source.replace(/[<>\\]/g, '\\$&') + '>'
+    : source
+  const alt = String(attrs.alt ?? '').replace(/[[\]\\]/g, '\\$&')
+  const title = attrs.title ? ` "${String(attrs.title).replace(/["\\]/g, '\\$&')}"` : ''
+  return `![${alt}](${destination}${title})`
+}

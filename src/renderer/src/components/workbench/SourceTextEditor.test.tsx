@@ -1,0 +1,595 @@
+// @vitest-environment jsdom
+import React, { act, useRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { syntaxTree } from '@codemirror/language'
+import { undoDepth, redoDepth } from '@tiptap/pm/history'
+import { createWorkbenchCommands } from '../../bootstrap/commands/workbench-commands'
+import { startMarkdownAutosave } from '../../features/markdown/markdown-autosave'
+import type { Editor } from '@tiptap/core'
+import { webcrypto } from 'node:crypto'
+import { EditorView } from '@codemirror/view'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { WorkbenchContent } from './WorkbenchContent'
+import { createTabContextCommands } from '../../features/context-actions/domains/tab-context-actions'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import { getEditorContextSurface } from '../../features/context-actions/editor-context-surface'
+import { useCommandStore } from '../../stores/command-store'
+import { useEditorStore } from '../../stores/editor-store'
+import { createMarkdownCommands } from '../../bootstrap/commands/markdown-commands'
+import { useShortcutRouter } from '../../features/shortcuts/use-shortcut-router'
+import { useSettingsStore } from '../../stores/settings-store'
+import { createEditorContextCommands } from '../../features/context-actions/domains/editor-context-actions'
+import { useAgentStore } from '../../stores/agent-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useTabStore } from '../../stores/tab-store'
+
+// Xterm measures a canvas on import. Terminal tabs are outside these editor tests.
+vi.mock('@xterm/xterm', () => ({ Terminal: class {} }))
+vi.mock('./PdfPreview', () => ({ PdfPreview: () => null }))
+
+const tabId = 'markdown-workbench-test'
+let root: Root
+let host: HTMLElement
+let disk: string
+const save = vi.fn(async ({ filePath, content }: { filePath: string; content: string }) => {
+  disk = content
+  return { status: 'saved', snapshot: { path: filePath, content, hash: 'saved', modifiedAt: 2 } }
+})
+
+function ActiveWorkbench() {
+  useShortcutRouter()
+  const activeTab = useTabStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId))
+  return (
+    <WorkbenchContent
+      activeTab={activeTab}
+      contentRef={useRef(null)}
+      isBrowserTab={false}
+      showBrowserNewTab={false}
+      browserNavigation={null}
+      onOpenBrowserUrl={vi.fn()}
+      onOpenBrowserAccount={vi.fn()}
+      onAddBrowserAccount={vi.fn()}
+      onRetryBrowserNavigation={vi.fn()}
+      onCancelBrowserNavigation={vi.fn()}
+    />
+  )
+}
+
+async function mount(filePath: string, editorPresentation?: 'source') {
+  useTabStore.setState({
+    activeTabId: tabId,
+    tabs: [{ id: tabId, filePath, type: 'editor', title: filePath, icon: '', editorPresentation }],
+  })
+  await act(async () =>
+    root.render(
+      <React.StrictMode>
+        <ActiveWorkbench />
+      </React.StrictMode>,
+    ),
+  )
+}
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null })
+  save.mockClear()
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal('cclinkStudio', {
+    browser: {},
+    fs: {
+      readTextDocument: async (path: string) => ({
+        path,
+        content: disk,
+        hash: 'opened',
+        modifiedAt: 1,
+      }),
+      saveTextDocument: save,
+      inspectMarkdownDocument: async () => ({ warnings: [] }),
+      watchDir: async () => () => {},
+    },
+    editor: { onReadRequest: () => () => {} },
+  })
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 200, 16),
+  })
+  useCommandStore
+    .getState()
+    .registerCommands([...createTabContextCommands(), ...createMarkdownCommands()])
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  useEditorStore.setState({ files: {}, markdownViewStates: {} })
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('carries the visible paragraph through both workbench mode buttons and saves composed source text', async () => {
+  const path = '/notes/reading.MARKDOWN'
+  disk = Array.from({ length: 40 }, (_, i) => '第' + (i + 1) + '段').join('\n\n')
+  // Give jsdom predictable paragraph heights. CodeMirror also needs a measured first visible line.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const parent = this.parentElement
+    if (parent?.classList.contains('tiptap')) {
+      const index = Array.from(parent.children).indexOf(this)
+      return new DOMRect(0, index * 30 - this.closest('.tiptap-editor')!.scrollTop, 300, 30)
+    }
+    return new DOMRect(0, 0, 300, 100)
+  })
+  const scrollSource = vi.spyOn(EditorView, 'scrollIntoView')
+  await mount(path)
+  const rich = host.querySelector<HTMLElement>('.tiptap-editor')!
+  expect(rich.querySelectorAll('p')).toHaveLength(40)
+  rich.scrollTop = 300
+  const toggle = () => host.querySelector<HTMLButtonElement>('.markdown-mode-toggle')!
+  expect(toggle().textContent).toBe('切到源码')
+  await act(async () => toggle().click())
+  await act(async () => {
+    await import('../../features/markdown/markdown-source-pane')
+  })
+  await vi.waitFor(() => expect(host.querySelector('.cm-lineNumbers')).not.toBeNull())
+  const view = EditorView.findFromDOM(host.querySelector('.cm-content')!)!
+  await vi.waitFor(() =>
+    expect(scrollSource).toHaveBeenCalledWith(view.state.doc.line(21).from, {
+      y: 'start',
+      yMargin: 0,
+    }),
+  )
+  expect(host.querySelector('textarea.source-text-area')).toBeNull()
+  expect(useEditorStore.getState().files[path].dirty).toBe(false)
+
+  // Exercise CodeMirror's contenteditable mutation observer and composition event path.
+  const line = view.contentDOM.querySelector('.cm-line')!
+  const first = line.firstChild as Text
+  await act(async () => {
+    view.focus()
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    first.appendData('中文')
+    view.contentDOM.dispatchEvent(
+      new CompositionEvent('compositionend', { bubbles: true, data: '中文' }),
+    )
+  })
+  await vi.waitFor(() =>
+    expect(useEditorStore.getState().files[path].currentContent).toBe(
+      disk.replace('第1段', '第1段中文'),
+    ),
+  )
+  expect(EditorView.findFromDOM(view.contentDOM)).toBe(view)
+  expect(useTabStore.getState().tabs[0].dirty).toBe(true)
+  const surface = getEditorContextSurface(tabId)!
+  surface.openFind()
+  expect(host.querySelector('[aria-label="查找源码文本"]')).not.toBeNull()
+  surface.closeFind()
+  await act(async () => host.querySelector<HTMLButtonElement>('[title="保存"]')!.click())
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      filePath: path,
+      expectedHash: 'opened',
+      content: view.state.sliceDoc(),
+    }),
+  )
+  expect(useTabStore.getState().tabs[0].dirty).toBe(false)
+
+  vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(
+    view.lineBlockAt(view.state.doc.line(41).from),
+  )
+  expect(toggle().textContent).toBe('切到正文')
+  await act(async () => toggle().click())
+  await vi.waitFor(() => expect(host.querySelector('.tiptap-editor')?.scrollTop).toBe(600))
+  expect(host.querySelector('.tiptap p')?.textContent).toBe('第1段中文')
+})
+
+it('keeps an unsaved keyboard edit and its selection target when switching a .md tab', async () => {
+  const settings = useSettingsStore.getState().settings
+  useSettingsStore.setState({
+    settings: {
+      ...settings,
+      keybindingOverrides: [
+        { commandId: 'markdown.bold', bindings: [{ code: 'KeyQ', modifiers: ['primary'] }] },
+      ],
+    },
+  })
+  const path = '/notes/draft.md'
+  disk = '# 标题\n\n草稿'
+  await mount(path, 'source')
+  await vi.waitFor(() => expect(host.querySelector('.cm-content')).not.toBeNull())
+  const view = EditorView.findFromDOM(host.querySelector('.cm-content')!)!
+  expect(syntaxTree(view.state).toString()).toContain('ATXHeading1')
+  const line = view.state.doc.line(3)
+  view.dispatch({ selection: { anchor: line.from, head: line.to } })
+  await act(async () => {
+    view.focus()
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'b',
+        code: 'KeyB',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    expect(view.state.sliceDoc()).toBe(disk)
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'q',
+        code: 'KeyQ',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  expect(view.state.sliceDoc()).toBe('# 标题\n\n**草稿**')
+  await act(async () => {
+    view.contentDOM.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    )
+  })
+  expect(useContextMenuStore.getState().target).toMatchObject({
+    tabId,
+    filePath: path,
+    editorKind: 'source',
+    dirty: true,
+    range: { startLine: 3, endLine: 3, selectedText: '草稿' },
+  })
+  await act(async () => {
+    useContextMenuStore.getState().hide('execute')
+    host.querySelector<HTMLButtonElement>('.markdown-mode-toggle')!.click()
+  })
+  expect(host.querySelector('.tiptap strong')?.textContent).toBe('草稿')
+  expect(useTabStore.getState().tabs[0].dirty).toBe(true)
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => useSettingsStore.setState({ settings }))
+})
+
+it.each([
+  { source: '质能方程 $E=mc^2$ 结束', kind: 'inlineMath', selected: '$E=mc^2$' },
+  { source: '$$\na+b\n$$', kind: 'displayMath', selected: '$$\na+b\n$$' },
+  {
+    source: '```mermaid\ngraph TD\n  A --> B\n```',
+    kind: 'codeBlock',
+    selected: '```mermaid\ngraph TD\n  A --> B\n```',
+  },
+])(
+  'retains $kind through native copy/cut, menu cut/undo/paste and the conversation command',
+  async ({ source, kind, selected }) => {
+    disk = source
+    const path = '/notes/clipboard.md'
+    vi.stubGlobal('crypto', webcrypto)
+    vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false })
+    let plain = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          plain = text
+        },
+        readText: async () => plain,
+      },
+    })
+    const agent = useAgentStore.getState()
+    const id = agent.activeConversationId
+    const conversation = agent.conversations[id]
+    useAgentStore.setState({
+      conversations: {
+        ...agent.conversations,
+        [id]: {
+          ...conversation,
+          mountedResources: [],
+          runtime: {
+            ...conversation.runtime,
+            workspaceRef: useWorkspaceStore.getState().activeWorkspaceRef,
+          },
+        },
+      },
+    })
+    await mount(path)
+    const ed = host.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
+    let pos = -1
+    ed.state.doc.descendants((node, at) => {
+      if (node.type.name === kind) pos = at
+    })
+    expect(pos).toBeGreaterThanOrEqual(0)
+    const select = () =>
+      act(async () => {
+        ed.commands.setNodeSelection(pos)
+      })
+    const surface = getEditorContextSurface(tabId)!
+    await select()
+    if (kind !== 'codeBlock')
+      expect(
+        ed.state.selection
+          .content()
+          .content.firstChild?.type.spec.leafText?.(ed.state.doc.nodeAt(pos)!),
+      ).toBe(selected)
+    expect(surface.getSelectionText()).toBe(selected)
+    const run = async (commandId: string, shortcut = false) => {
+      const command = createEditorContextCommands().find((c) => c.id === commandId)!
+      const context = shortcut
+        ? { source: 'shortcut' as const }
+        : { source: 'context-menu' as const, target: surface.getSelectionTarget!()! }
+      await act(async () => {
+        await command.action(context)
+      })
+    }
+    await run('markdown.sendSelectionToConversation', true)
+    expect(useAgentStore.getState().conversations[id].mountedResources?.at(-1)?.ref).toMatchObject({
+      selectedText: selected,
+      sourceSnapshot: source,
+    })
+    const native = async (type: 'copy' | 'cut') => {
+      const data = new Map<string, string>()
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          clearData: () => data.clear(),
+          setData: (key: string, value: string) => data.set(key, value),
+        },
+      })
+      await act(async () => {
+        ed.view.dom.dispatchEvent(event)
+      })
+      expect(event.defaultPrevented).toBe(true)
+      return data.get('text/plain')
+    }
+    if (kind === 'inlineMath') {
+      await act(async () => {
+        ed.commands.setTextSelection({ from: 1, to: ed.state.doc.firstChild!.nodeSize - 1 })
+      })
+      expect(await native('copy')).toBe(source)
+      expect(surface.getSelectionText()).toBe(source)
+      await select()
+    } else if (kind === 'codeBlock') {
+      await act(async () => {
+        ed.commands.setTextSelection({ from: pos + 1, to: pos + 1 + 'graph TD'.length })
+      })
+      expect(await native('copy')).toBe('graph TD')
+      await select()
+    }
+    expect(await native('copy')).toBe(selected)
+    expect(await native('cut')).toBe(selected)
+    expect(ed.view.dom.querySelector('.markdown-preview-node')).toBeNull()
+    await act(async () => {
+      expect(ed.commands.undo()).toBe(true)
+    })
+    expect(surface.getSelectionText()).toBe(selected)
+    await run('editor.copy')
+    expect(plain).toBe(selected)
+    await run('editor.cut')
+    expect(plain).toBe(selected)
+    expect(ed.view.dom.querySelector('.markdown-preview-node')).toBeNull()
+    await act(async () => {
+      expect(ed.commands.undo()).toBe(true)
+    })
+    expect(useEditorStore.getState().files[path].currentContent).toBe(source)
+    if (kind === 'inlineMath') {
+      await act(async () => {
+        ed.commands.setTextSelection({ from: 1, to: ed.state.doc.firstChild!.nodeSize - 1 })
+      })
+    } else await select()
+    await run('editor.cut')
+    expect(plain).toBe(kind === 'inlineMath' ? source : selected)
+    await run('editor.paste')
+    expect(ed.view.dom.querySelectorAll('.markdown-preview-node')).toHaveLength(1)
+    expect(useEditorStore.getState().files[path].currentContent).toBe(source)
+    // Make the buffer dirty so the save goes through the guard and the file API.
+    const suffix = kind === 'inlineMath' ? '。' : '\n\n结束'
+    await act(async () => {
+      ed.commands.insertContentAt(
+        ed.state.doc.content.size - 1,
+        kind === 'inlineMath' ? '。' : '结束',
+      )
+    })
+    await act(async () => {
+      await surface.save?.()
+    })
+    expect(save).toHaveBeenCalled()
+    expect(disk).toBe(source + suffix)
+  },
+)
+
+function richEditor(): Editor {
+  return host.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
+}
+
+it.each(['workbench.save', 'keyboard', 'autosave'])(
+  'synchronizes a focused preview through %s',
+  async (via) => {
+    const path = '/notes/focused.md'
+    const original = '公式 $\\alpha$。'
+    disk = original
+    if (via === 'keyboard') vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    await mount(path)
+    const ed = richEditor()
+    const previous = useSettingsStore.getState()
+    await act(async () => {
+      useCommandStore.getState().registerCommands(createWorkbenchCommands())
+      useSettingsStore.setState({
+        loading: false,
+        settings: { ...previous.settings, markdownAutoSave: true },
+      })
+    })
+    const stop = via === 'autosave' ? startMarkdownAutosave() : () => {}
+    const persist = async (expected: string) => {
+      await act(async () => {
+        if (via === 'workbench.save')
+          await createWorkbenchCommands()
+            .find((c) => c.id === via)!
+            .action()
+        else if (via === 'keyboard') {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              bubbles: true,
+              cancelable: true,
+              key: 's',
+              code: 'KeyS',
+              metaKey: true,
+            }),
+          )
+          await vi.waitFor(() => expect(disk).toBe(expected))
+        } else await vi.waitFor(() => expect(disk).toBe(expected), { timeout: 4000 })
+      })
+      expect(disk).toBe(expected)
+      expect(useEditorStore.getState().files[path].dirty).toBe(false)
+    }
+    try {
+      await act(async () => ed.view.dom.querySelector('button')!.click())
+      const field = ed.view.dom.querySelector('input')!
+      await act(async () => {
+        field.value = 'x+y'
+        field.dispatchEvent(new Event('input'))
+      })
+      await persist('公式 $x+y$。')
+      expect(document.activeElement).toBe(field)
+      await act(async () => {
+        while (field.value) {
+          field.value = field.value.slice(0, -1)
+          field.dispatchEvent(new Event('input'))
+        }
+      })
+      expect(document.activeElement).toBe(field)
+      expect(ed.state.doc.firstChild!.child(1).attrs.source).toBe('\\alpha')
+      await persist('公式 。')
+      expect(ed.view.dom.querySelector('input')).toBeNull()
+      await act(async () => {
+        expect(ed.commands.undo()).toBe(true)
+      })
+      expect(useEditorStore.getState().files[path].currentContent).toBe(original)
+    } finally {
+      stop()
+      await act(async () =>
+        useSettingsStore.setState({ loading: previous.loading, settings: previous.settings }),
+      )
+    }
+  },
+)
+
+it.each(['conflict banner', 'clean external change'])(
+  'starts a new undo history after %s',
+  async (via) => {
+    const path = '/notes/reload.md'
+    disk = '磁盘原文'
+    const watch = vi.spyOn(window.cclinkStudio.fs, 'watchDir')
+    await mount(path)
+    const ed = richEditor()
+    await act(async () => {
+      ed.commands.insertContentAt(1, '本地')
+      await getEditorContextSurface(tabId)!.save?.()
+    })
+    expect(undoDepth(ed.state)).toBeGreaterThan(0)
+    await act(async () => {
+      expect(ed.commands.undo()).toBe(true)
+    })
+    expect(ed.state.doc.textContent).toBe('磁盘原文')
+    if (via === 'clean external change') {
+      await act(async () => {
+        expect(ed.commands.redo()).toBe(true)
+      })
+    }
+    disk = '另一份外部正文'
+    const onChange = watch.mock.calls.at(-1)![1]
+    await act(async () => onChange({ event: 'change', filePath: path, watchId: 'markdown-test' }))
+    expect(useEditorStore.getState().files[path].externalContent).toBe(
+      via === 'conflict banner' ? disk : undefined,
+    )
+    if (via === 'conflict banner') {
+      const button = Array.from(host.querySelectorAll('button')).find(
+        (b) => b.textContent === '重新载入',
+      )!
+      await act(async () => button.click())
+    }
+    expect(ed.state.doc.textContent).toBe(disk)
+    expect([undoDepth(ed.state), redoDepth(ed.state)]).toEqual([0, 0])
+    await act(async () => {
+      expect(ed.commands.undo()).toBe(false)
+      expect(ed.commands.redo()).toBe(false)
+      ed.commands.insertContentAt(1, '新')
+      expect(ed.commands.undo()).toBe(true)
+    })
+    expect(ed.state.doc.textContent).toBe(disk)
+  },
+)
+
+it.each([
+  ['之前 ![插图](assets/图.png "题注") 之后', 'inlineImage'],
+  ['之前 ![插图](<assets/图 1).png>) 之后', 'inlineImage'],
+  ['之前\n\n![插图](assets/图.png)\n\n之后', 'image'],
+])(
+  'restores mixed text and a Markdown image after menu cut and paste: %s',
+  async (source, kind) => {
+    const path = '/notes/images.md'
+    disk = source
+    let plain = ''
+    vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false })
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          plain = text
+        },
+        readText: async () => plain,
+      },
+    })
+    await mount(path)
+    const ed = richEditor()
+    const surface = getEditorContextSurface(tabId)!
+    const menu = async (id: string) => {
+      const command = createEditorContextCommands().find((command) => command.id === id)!
+      await act(async () => {
+        await command.action({ source: 'context-menu', target: surface.getSelectionTarget!()! })
+      })
+    }
+    await act(async () => {
+      ed.commands.setTextSelection({ from: 2, to: ed.state.doc.content.size - 2 })
+    })
+    await menu('editor.copy')
+    expect(plain).toBe(source.slice(1, -1))
+    await menu('editor.cut')
+    expect(plain).toBe(source.slice(1, -1))
+    expect(ed.state.doc.textContent).toBe('之后')
+    await menu('editor.paste')
+    const restored = ed.getJSON()
+    expect(JSON.stringify(restored)).toContain('"type":"' + kind + '"')
+    expect(useEditorStore.getState().files[path].currentContent).toBe(source)
+    await act(async () => {
+      ed.commands.insertContentAt(1, '新')
+      await surface.save?.()
+    })
+    expect(disk).toBe('新' + source)
+  },
+)
+
+it.each(['/notes/snippet.ts', '/notes/page.html', '/notes/old.md.txt'])(
+  'retains the textarea and existing search for %s',
+  async (path) => {
+    disk = 'line one\nline two'
+    await mount(path)
+    const area = host.querySelector<HTMLTextAreaElement>('textarea.source-text-area')!
+    expect(area.value).toBe(disk)
+    expect(host.querySelector('.cm-editor')).toBeNull()
+    expect(host.querySelector('.markdown-mode-toggle')).toBeNull()
+    expect(!!host.querySelector('[title="用浏览器预览"]')).toBe(path.endsWith('.html'))
+    area.setSelectionRange(5, 8)
+    const surface = getEditorContextSurface(tabId)!
+    expect(surface.getSelectionText()).toBe('one')
+    await act(async () => surface.openFind())
+    expect(host.querySelector('.markdown-find-bar input')).not.toBeNull()
+  },
+)

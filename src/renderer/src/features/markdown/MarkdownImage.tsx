@@ -8,7 +8,7 @@ import {
   formatMarkdownSizedImage,
   matchMarkdownSizedImageAtStart,
 } from '@shared/markdown-sized-image'
-import { resolveMarkdownImageSource } from './markdown-image-source'
+import { formatMarkdownImageReference, resolveMarkdownImageSource } from './markdown-image-source'
 import {
   MARKDOWN_IMAGE_VIEWPORT_MARGIN,
   formatImageSize,
@@ -63,9 +63,7 @@ export const MarkdownImage = Image.extend<MarkdownImageOptions>({
     if (width) {
       return formatMarkdownSizedImage({ src: source, alt: String(node.attrs?.alt ?? ''), width })
     }
-    const alt = String(node.attrs?.alt ?? '').replace(/[[\]\\]/g, '\\$&')
-    const title = node.attrs?.title ? ` "${String(node.attrs.title)}"` : ''
-    return `![${alt}](${source}${title})`
+    return formatMarkdownImageReference(node.attrs ?? {})
   },
 
   addExtensions() {
