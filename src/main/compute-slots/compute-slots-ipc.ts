@@ -1,5 +1,5 @@
-import type { BrowserWindow } from 'electron'
-import type { ComputeSlotResult } from '../../shared/compute-slots'
+import { clipboard, type BrowserWindow } from 'electron'
+import type { CodexHostConnectionInput, ComputeSlotResult } from '../../shared/compute-slots'
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { computeSlotsContracts as computeSlotsIpc } from '../../shared/ipc/compute-slots-contract'
 import {
@@ -51,13 +51,39 @@ export function registerComputeSlotsIpc(
       return null
     }),
   )
+  let draft: { id: string; connection: CodexHostConnectionInput; expires: number } | undefined
+  let expiration: ReturnType<typeof setTimeout> | undefined
+  function readDraft(id: string) {
+    if (!draft || draft.id !== id || Date.now() >= draft.expires)
+      throw new Error('请重新粘贴登录信息')
+    return draft.connection
+  }
   registerTrustedIpcContract(computeSlotsIpc.previewCodexHostInput, guard, (_event, input) =>
-    result(async (service) => service.previewCodexHostInput(input.connection)),
+    result(async (service) => {
+      clearTimeout(expiration)
+      draft = undefined
+      const value = clipboard.readText()
+      if (value.length > 8192) throw new Error('剪贴板内容过长，请复制单条登录信息')
+      const connection: CodexHostConnectionInput =
+        input.connection.origin === undefined
+          ? { kind: 'paste', text: value }
+          : { kind: 'manual', origin: input.connection.origin, token: value }
+      const preview = service.previewCodexHostInput(connection)
+      if (preview.ok) {
+        draft = { id: input.connection.draftId, connection, expires: Date.now() + 300000 }
+        expiration = setTimeout(() => {
+          draft = undefined
+        }, 300000)
+        expiration.unref()
+        return { ...preview, maskedToken: '••••' }
+      }
+      return preview
+    }),
   )
   registerTrustedIpcContract(computeSlotsIpc.addCodexHost, guard, (_event, input) =>
     result((service) =>
       service.addCodexHost({
-        connection: input.connection,
+        connection: readDraft(input.connection.draftId),
         ...(input.name ? { name: input.name } : {}),
       }),
     ),
@@ -66,7 +92,9 @@ export function registerComputeSlotsIpc(
     result((service) => service.renameNode(input.nodeId, input.name)),
   )
   registerTrustedIpcContract(computeSlotsIpc.updateCodexHostConnection, guard, (_event, input) =>
-    result((service) => service.updateCodexHostConnection(input.nodeId, input.connection)),
+    result((service) =>
+      service.updateCodexHostConnection(input.nodeId, readDraft(input.connection.draftId)),
+    ),
   )
   registerTrustedIpcContract(computeSlotsIpc.removeNode, guard, (_event, input) =>
     result((service) => service.removeNode(input.nodeId)),

@@ -52,11 +52,21 @@ export function registerCodexHostSessionIpc(
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.listSessions,
-      one(z.object({ ref: codexHostWorkspaceRefSchema }).strict()),
+      one(
+        z
+          .object({ ref: codexHostWorkspaceRefSchema, probeClaude: z.boolean().optional() })
+          .strict(),
+      ),
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.listWorkspace(input.ref)),
+    (_event, input) =>
+      result(async (service) => ({
+        ...service.listWorkspace(input.ref),
+        ...(input.probeClaude
+          ? { claudeReady: await service.claudeReady(input.ref.endpointId) }
+          : {}),
+      })),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -130,6 +140,11 @@ export function registerCodexHostSessionIpc(
             sessionId: sessionIdSchema,
             requestId: z.string().min(1).max(512),
             actionId: z.string().min(1).max(128),
+            epoch: z.string().max(512).optional(),
+            answers: z
+              .record(z.string().max(512), z.array(z.string().max(8000)).max(64))
+              .refine((v) => Object.keys(v).length <= 32)
+              .optional(),
           })
           .strict(),
       ),

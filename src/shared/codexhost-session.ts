@@ -5,13 +5,14 @@
  * shows projections of CodexHost snapshots. Never tokens, scope Threads or raw protocol bodies.
  */
 
-/** AIs a CodexHost conversation can run on in P1: native Codex, and agy (tested text-only). */
-export const CODEXHOST_SESSION_HARNESSES = ['codex', 'antigravity'] as const
+/** Explicit remote conversation allowlist, independent of Studio and Bot runtimes. */
+export const CODEXHOST_SESSION_HARNESSES = ['codex', 'antigravity', 'claude-code'] as const
 export type CodexHostSessionHarness = (typeof CODEXHOST_SESSION_HARNESSES)[number]
 
 export const CODEXHOST_HARNESS_LABEL: Record<CodexHostSessionHarness, string> = {
   codex: 'Codex',
   antigravity: 'agy',
+  'claude-code': 'Claude Code',
 }
 
 /** Event-stream connection to one computer. */
@@ -35,6 +36,8 @@ export interface CodexHostSessionSummary {
 }
 
 export interface CodexHostWorkspaceSessions {
+  remoteHost?: string
+  claudeReady?: boolean
   machineName: string
   /** Studio-side gate: the user confirmed the whole-computer risk for chatting on this machine. */
   chatEnabled: boolean
@@ -44,6 +47,7 @@ export interface CodexHostWorkspaceSessions {
 
 export type CodexHostTurnState =
   | 'running'
+  | 'waiting-question'
   | 'waiting-approval'
   | 'stopping'
   | 'completed'
@@ -85,12 +89,23 @@ export interface CodexHostInteractionAction {
   stopsTurn: boolean
 }
 
+export interface CodexHostQuestion {
+  id: string
+  prompt: string
+  choices: string[]
+  multiple: boolean
+  freeText: boolean
+  optional: boolean
+}
 export interface CodexHostInteractionView {
+  epoch?: string
   requestId: string
   turnId?: string
   title: string
   description: string
-  /** Native Codex approval: denying stops the whole turn. */
+  /** Empty when this question requires the Host Web interface. */
+  questions?: CodexHostQuestion[]
+  actionIdSchema?: boolean
   native: boolean
   actions: CodexHostInteractionAction[]
 }

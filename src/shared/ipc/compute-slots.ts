@@ -1,13 +1,11 @@
 import { defineIpcCall } from './contract'
 import type {
-  CodexHostConnectionInput,
   CodexHostInputPreview,
   CodexHostSaveOutcome,
   ComputeSlotBoard,
   ComputeSlotRefreshScope,
   ComputeSlotResult,
   LocalCodexHostCandidate,
-  SaveCodexHostConnectionInput,
 } from '../compute-slots'
 
 export interface ComputeSlotRefreshInput {
@@ -24,12 +22,12 @@ export const computeSlotsIpc = {
   cancel: defineIpcCall<[{ nodeId?: string }], ComputeSlotResult<null>>('compute-slots:cancel'),
   /** Offline parse of a pasted link: masked preview only, never the token, no network. */
   previewCodexHostInput: defineIpcCall<
-    [{ connection: CodexHostConnectionInput }],
+    [{ connection: { draftId: string; origin?: string } }],
     ComputeSlotResult<CodexHostInputPreview>
   >('compute-slots:preview-codexhost-input'),
   /** Verifies with one read-only call, then saves; `duplicate` when the machine is already there. */
   addCodexHost: defineIpcCall<
-    [SaveCodexHostConnectionInput],
+    [{ connection: { draftId: string }; name?: string }],
     ComputeSlotResult<CodexHostSaveOutcome>
   >('compute-slots:add-codexhost'),
   renameNode: defineIpcCall<
@@ -38,7 +36,7 @@ export const computeSlotsIpc = {
   >('compute-slots:rename-node'),
   /** New link for an existing card; verified first, refused if it is another computer. */
   updateCodexHostConnection: defineIpcCall<
-    [{ nodeId: string; connection: CodexHostConnectionInput }],
+    [{ nodeId: string; connection: { draftId: string } }],
     ComputeSlotResult<CodexHostSaveOutcome>
   >('compute-slots:update-codexhost-connection'),
   removeNode: defineIpcCall<[{ nodeId: string }], ComputeSlotResult<ComputeSlotBoard>>(
@@ -68,15 +66,16 @@ export interface ComputeSlotsApiContract {
   refresh(input: ComputeSlotRefreshInput): Promise<ComputeSlotResult<ComputeSlotBoard>>
   cancel(input: { nodeId?: string }): Promise<ComputeSlotResult<null>>
   previewCodexHostInput(input: {
-    connection: CodexHostConnectionInput
+    connection: { draftId: string; origin?: string }
   }): Promise<ComputeSlotResult<CodexHostInputPreview>>
-  addCodexHost(
-    input: SaveCodexHostConnectionInput,
-  ): Promise<ComputeSlotResult<CodexHostSaveOutcome>>
+  addCodexHost(input: {
+    connection: { draftId: string }
+    name?: string
+  }): Promise<ComputeSlotResult<CodexHostSaveOutcome>>
   renameNode(input: { nodeId: string; name: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
   updateCodexHostConnection(input: {
     nodeId: string
-    connection: CodexHostConnectionInput
+    connection: { draftId: string }
   }): Promise<ComputeSlotResult<CodexHostSaveOutcome>>
   removeNode(input: { nodeId: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
   discoverLocalCodexHost(): Promise<ComputeSlotResult<LocalCodexHostCandidate | null>>

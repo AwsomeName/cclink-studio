@@ -100,6 +100,40 @@ describe('CodexHostRemoteProvider', () => {
     expect(client.startScopeThread).not.toHaveBeenCalled()
   })
 
+  it('confines remote files to the exact project path and refuses unverified directory browsing', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': () => ({ ok: true, value: { absolutePath: '/outside/in.txt' } }),
+        },
+      },
+    })
+    client.manifestDetails.mockImplementation(async () => ({
+      version: '0.37.1',
+      hostname: 'peer',
+      platform: 'linux',
+      epoch: 'e1',
+      workspaceFiles: true,
+      homeDir: '/w',
+      projects: [],
+    }))
+    const files = new CodexHostRemoteProvider({
+      connections: {
+        list: () => [],
+        get: () => ({ ...connection, origin: 'https://machine.example' }),
+      },
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    await expect(files.directories(MACHINE, '/w/proj')).rejects.toThrow('仅支持本机')
+    expect((await files.readFile({ ref, path: '/w/proj/in.txt' })).success).toBe(false)
+    expect(client.workspaceFiles).not.toHaveBeenCalledWith(
+      'workspaceFiles/read',
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
   it('creates a scope Thread when nothing can be borrowed', async () => {
     const client = fakeClient({
       files: {

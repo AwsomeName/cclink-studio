@@ -38,6 +38,7 @@ export interface CodexHostWorkspaceApiContract {
     machineId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
   listSessions(input: {
+    probeClaude?: boolean
     ref: RemoteWorkspaceRef
   }): Promise<CodexHostWorkspaceResult<CodexHostWorkspaceSessions>>
   /** Machines with an open CodexHost workspace; their change streams stay connected. */
@@ -58,6 +59,8 @@ export interface CodexHostWorkspaceApiContract {
     sessionId: string
     requestId: string
     actionId: string
+    epoch?: string
+    answers?: Record<string, string[]>
   }): Promise<CodexHostWorkspaceResult<null>>
   onSessionChanged(callback: (event: CodexHostSessionChangedEvent) => void): () => void
 }
@@ -91,7 +94,7 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostProjectList>
   >('codexhost-workspace:list-projects'),
   listSessions: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef }],
+    [{ ref: RemoteWorkspaceRef; probeClaude?: boolean }],
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
   >('codexhost-workspace:list-sessions'),
   watch: defineIpcCall<[{ machineIds: string[] }], CodexHostWorkspaceResult<null>>(
@@ -116,7 +119,15 @@ export const codexHostWorkspaceIpc = {
     'codexhost-workspace:interrupt',
   ),
   respond: defineIpcCall<
-    [{ sessionId: string; requestId: string; actionId: string }],
+    [
+      {
+        sessionId: string
+        requestId: string
+        actionId: string
+        epoch?: string
+        answers?: Record<string, string[]>
+      },
+    ],
     CodexHostWorkspaceResult<null>
   >('codexhost-workspace:respond'),
 }

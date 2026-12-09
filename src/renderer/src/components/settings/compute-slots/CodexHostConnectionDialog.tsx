@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type {
   CodexHostConnectFailure,
-  CodexHostConnectionInput,
-  CodexHostInputIssue,
   CodexHostInputPreview,
   CodexHostOriginKind,
   CodexHostSaveOutcome,
@@ -16,8 +14,6 @@ export type CodexHostDialogMode =
   | { kind: 'add' }
   | { kind: 'update'; nodeId: string; name: string; host: string }
 
-const PREVIEW_DELAY_MS = 200
-
 const KIND_LABEL: Record<CodexHostOriginKind, string> = {
   loopback: '本机',
   lan: '局域网 · HTTP 明文',
@@ -26,26 +22,6 @@ const KIND_LABEL: Record<CodexHostOriginKind, string> = {
 }
 
 type Outcome = Exclude<CodexHostSaveOutcome, { status: 'saved' }> | null
-
-/**
- * Add a CodexHost machine by pasting the link copied from its 设置 → 连接设备 (or
- * `web pair --json`), or update an existing card with a new link.
- *
- * The pasted text stays only in this component (a ref once recognised, so the DOM no longer shows
- * it) and is cleared on close. Parsing, masking, verifying and saving happen in the main process;
- * nothing is sent to the machine until the user presses the button.
- */
-/**
- * Refusals of a pasted text that contains a whole token: the text is cleared from the box.
- * `token-incomplete` is left alone so a link being typed in is not wiped half-way.
- */
-const CARRIES_TOKEN = new Set<CodexHostInputIssue>([
-  'local-link',
-  'public-http',
-  'client-token',
-  'pair-json-mismatch',
-  'bare-token',
-])
 
 export function CodexHostConnectionDialog(props: {
   mode: CodexHostDialogMode
@@ -58,10 +34,8 @@ export function CodexHostConnectionDialog(props: {
   const { mode } = props
   const updating = mode.kind === 'update'
   const [manual, setManual] = useState(false)
-  const [draft, setDraft] = useState('')
-  const pastedRef = useRef('')
+  const draftId = useRef('')
   const [origin, setOrigin] = useState('')
-  const [token, setToken] = useState('')
   const [name, setName] = useState('')
   const [preview, setPreview] = useState<CodexHostInputPreview | null>(null)
   const [showGuide, setShowGuide] = useState(!updating)
@@ -73,21 +47,10 @@ export function CodexHostConnectionDialog(props: {
   const requestRef = useRef(0)
 
   const close = (): void => {
-    pastedRef.current = ''
-    setDraft('')
-    setToken('')
     props.onClose()
   }
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, close)
-
-  // Clear the pasted link however the dialog goes away.
-  useEffect(
-    () => () => {
-      pastedRef.current = ''
-    },
-    [],
-  )
 
   useEffect(() => {
     if (blockedUntil <= Date.now()) return
@@ -95,64 +58,23 @@ export function CodexHostConnectionDialog(props: {
     return () => window.clearInterval(timer)
   }, [blockedUntil])
 
-  const connection = (): CodexHostConnectionInput =>
-    manual ? { kind: 'manual', origin, token } : { kind: 'paste', text: pastedRef.current || draft }
-
-  const requestPreview = (input: CodexHostConnectionInput): void => {
+  const paste = async (): Promise<void> => {
     const request = ++requestRef.current
-    window.setTimeout(() => {
-      if (request !== requestRef.current) return
-      void api.previewCodexHostInput({ connection: input }).then((result) => {
-        if (request !== requestRef.current) return
-        if (!result.success) {
-          setPreview(null)
-          setError(result.error.message)
-          return
-        }
-        setError(null)
-        const next = result.value
-        setPreview(next)
-        if (next.ok && input.kind === 'paste') {
-          // Recognised: keep the text out of the DOM from now on.
-          pastedRef.current = input.text
-          setDraft('')
-          setShowGuide(false)
-        } else if (!next.ok && input.kind === 'paste' && CARRIES_TOKEN.has(next.issue)) {
-          // Refused, but the text holds a token: clear it and keep only the reason on screen.
-          setDraft('')
-        }
-      })
-    }, PREVIEW_DELAY_MS)
-  }
-
-  const onPasteChange = (text: string): void => {
-    setDraft(text)
-    pastedRef.current = ''
+    const id = crypto.randomUUID()
     setOutcome(null)
-    if (text.trim()) requestPreview({ kind: 'paste', text })
-    else {
-      requestRef.current++
-      setPreview(null)
+    const result = await api.previewCodexHostInput({
+      connection: { draftId: id, ...(manual ? { origin } : {}) },
+    })
+    if (request !== requestRef.current) return
+    setPreview(result.success ? result.value : null)
+    setError(result.success ? null : result.error.message)
+    if (result.success && result.value.ok) {
+      draftId.current = id
+      setShowGuide(false)
     }
   }
-
-  const onManualChange = (next: { origin?: string; token?: string }): void => {
-    const nextOrigin = next.origin ?? origin
-    const nextToken = next.token ?? token
-    if (next.origin !== undefined) setOrigin(next.origin)
-    if (next.token !== undefined) setToken(next.token)
-    setOutcome(null)
-    if (nextOrigin.trim() && nextToken.trim()) {
-      requestPreview({ kind: 'manual', origin: nextOrigin, token: nextToken })
-    } else {
-      requestRef.current++
-      setPreview(null)
-    }
-  }
-
   const clearPasted = (): void => {
-    pastedRef.current = ''
-    setDraft('')
+    draftId.current = ''
     setPreview(null)
     setOutcome(null)
     requestRef.current++
@@ -167,7 +89,6 @@ export function CodexHostConnectionDialog(props: {
   const switchToPaste = (): void => {
     setManual(false)
     setOrigin('')
-    setToken('')
     setPreview(null)
     setOutcome(null)
     requestRef.current++
@@ -191,7 +112,7 @@ export function CodexHostConnectionDialog(props: {
     setError(null)
     setOutcome(null)
     try {
-      const input = connection()
+      const input = { draftId: draftId.current }
       const nodeId = target?.nodeId ?? (mode.kind === 'update' ? mode.nodeId : null)
       const result = nodeId
         ? await api.updateCodexHostConnection({ nodeId, connection: input })
@@ -222,7 +143,7 @@ export function CodexHostConnectionDialog(props: {
       >
         <h3>
           {title}
-          <span className="cs-muted cs-small"> 只读查看额度 · 不派活</span>
+          <span className="cs-muted cs-small"> 令牌具有整机访问权限，项目对话需单独开启</span>
         </h3>
         {!updating && (
           <div className="cs-tabs" role="tablist">
@@ -261,19 +182,9 @@ export function CodexHostConnectionDialog(props: {
                   label={preview.fromPairJson ? '来自 web pair --json' : '来自登录链接'}
                 />
               ) : (
-                <label>
-                  粘贴登录链接
-                  <textarea
-                    className="cs-paste"
-                    value={draft}
-                    autoFocus
-                    rows={3}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder="粘贴另一台电脑 CodexHost 里“复制登录链接”得到的链接，例如 https://名称.r.chost.dev/#token=… 或 http://192.168.1.20:4400/#token=…"
-                    onChange={(event) => onPasteChange(event.target.value)}
-                  />
-                </label>
+                <button type="button" onClick={() => void paste()}>
+                  从剪贴板粘贴登录链接
+                </button>
               ))}
 
             {manual && (
@@ -286,19 +197,16 @@ export function CodexHostConnectionDialog(props: {
                   <input
                     value={origin}
                     autoFocus
-                    onChange={(event) => onManualChange({ origin: event.target.value })}
+                    onChange={(event) => {
+                      clearPasted()
+                      setOrigin(event.target.value)
+                    }}
                     placeholder="http://192.168.1.20:4400 或 https://名称.r.chost.dev"
                   />
                 </label>
-                <label>
-                  远程访问令牌
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={token}
-                    onChange={(event) => onManualChange({ token: event.target.value })}
-                  />
-                </label>
+                <button type="button" disabled={!origin.trim()} onClick={() => void paste()}>
+                  从剪贴板粘贴远程访问令牌
+                </button>
                 {ready && (
                   <p className="cs-muted cs-small">
                     已识别 {preview.host} · {KIND_LABEL[preview.originKind]} · 令牌{' '}

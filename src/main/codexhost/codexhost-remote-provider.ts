@@ -648,6 +648,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         '这台电脑的 CodexHost 未启用文件服务',
       )
     }
+    const local = parseCodexHostOrigin(connection.origin).kind === 'loopback'
     const candidates: Array<{ threadId: string; source: ScopeSource }> = []
     const studio = this.options.studioScopeThread?.(ref)
     if (studio) candidates.push({ threadId: studio, source: 'studio' })
@@ -662,7 +663,14 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         const snapshot = await client.snapshot(candidate.threadId).catch(() => null)
         if ((snapshot?.thread as { cwd?: unknown } | undefined)?.cwd !== root) continue
       }
-      const scope = await this.tryScope(client, root, candidate.threadId, candidate.source)
+      const scope = await this.tryScope(
+        client,
+        root,
+        candidate.threadId,
+        candidate.source,
+        false,
+        local,
+      )
       if (scope) return scope
     }
     let threadId: string
@@ -675,7 +683,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         '远端工作空间路径不存在或不可访问',
       )
     }
-    const scope = await this.tryScope(client, root, threadId, 'scope-thread', true)
+    const scope = await this.tryScope(client, root, threadId, 'scope-thread', true, local)
     if (!scope)
       throw failure(
         'workspace',
@@ -695,9 +703,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     threadId: string,
     source: ScopeSource,
     trustRoot = false,
+    allowRootAlias = true,
   ): Promise<WorkspaceScope | null> {
     const listed = await client.workspaceFiles('workspaceFiles/list', threadId, { path: '.' })
     if (!listed.ok) return null
+    if (!allowRootAlias) return { threadId, source, root, realRoot: root, realRootVerified: true }
     const entries = Array.isArray(listed.value['entries']) ? listed.value['entries'] : []
     const file = entries.find(
       (entry) =>

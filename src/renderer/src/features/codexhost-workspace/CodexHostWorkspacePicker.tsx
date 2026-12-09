@@ -77,6 +77,7 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
     try {
       if (
         !name &&
+        machine.originKind === 'loopback' &&
         projects?.homeDir &&
         (trimmed === projects.homeDir ||
           trimmed.startsWith(projects.homeDir.replace(/\/$/u, '') + '/'))
@@ -204,7 +205,10 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
           )}
         </div>
       )}
-      {projects?.homeDir && (
+      {machine.originKind !== 'loopback' && (
+        <p>跨机无法核验主目录下的符号链接。请选择已有项目或输入项目绝对路径。</p>
+      )}
+      {machine.originKind === 'loopback' && projects?.homeDir && (
         <button type="button" disabled={busy} onClick={() => setBrowsing(true)}>
           浏览目录…
         </button>

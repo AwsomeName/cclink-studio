@@ -8,6 +8,7 @@ import {
 } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
+import { CodexHostConnectionDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { startCodexHostSessionSync, useCodexHostSessionStore } from './codexhost-session-store'
@@ -29,6 +30,7 @@ const LINK_TEXT: Record<CodexHostLinkState, string> = {
 
 const TURN_TEXT: Record<CodexHostTurnView['state'], string> = {
   running: '执行中',
+  'waiting-question': '待回答',
   'waiting-approval': '待审批',
   stopping: '正在停止',
   completed: '已完成',
@@ -53,7 +55,7 @@ const ITEM_STATUS_TEXT: Record<string, string> = {
 }
 const itemStatus = (status: string): string => ITEM_STATUS_TEXT[status] ?? status
 
-const ACTIVE_STATES = new Set(['running', 'waiting-approval', 'stopping'])
+const ACTIVE_STATES = new Set(['running', 'waiting-question', 'waiting-approval', 'stopping'])
 
 function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef) {
   const key = workspaceRefKey(workspaceRef)!
@@ -78,6 +80,22 @@ export function CodexHostAgentPanel({
     sessionId ? state.viewErrors[sessionId] : undefined,
   )
   const [harness, setHarness] = useState<CodexHostSessionHarness>('codex')
+  const [probeRevision, setProbeRevision] = useState(0)
+  const [claudeReady, setClaudeReady] = useState(false)
+  useEffect(() => {
+    let active = true
+    setClaudeReady(false)
+    if (!sessionId && link === 'online') {
+      void window.cclinkStudio.codexHostWorkspace
+        .listSessions({ ref: workspaceRef, probeClaude: true })
+        .then((result) => {
+          if (active) setClaudeReady(result.success && result.value.claudeReady === true)
+        })
+    }
+    return () => {
+      active = false
+    }
+  }, [workspaceRef, sessionId, link, probeRevision])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -89,7 +107,12 @@ export function CodexHostAgentPanel({
   const active =
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
   const connected = link === 'online'
-  const canSend = connected && !active && !busy && !view?.removed
+  const canSend =
+    (sessionId || harness !== 'claude-code' || claudeReady) &&
+    connected &&
+    !active &&
+    !busy &&
+    !view?.removed
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
@@ -162,7 +185,14 @@ export function CodexHostAgentPanel({
         </select>
       </header>
 
-      <LinkBanner link={link} machineName={machineName} chatEnabled={entry?.data?.chatEnabled} />
+      <LinkBanner
+        key={workspaceRef.endpointId}
+        link={link}
+        machineId={workspaceRef.endpointId}
+        remoteHost={entry?.data?.remoteHost}
+        machineName={machineName}
+        chatEnabled={entry?.data?.chatEnabled}
+      />
 
       <div className="chs-messages" ref={scroller}>
         {!sessionId && (
@@ -182,11 +212,16 @@ export function CodexHostAgentPanel({
           <TurnBlock key={turn.id} turn={turn} />
         ))}
         {view?.interactions.map((interaction) => (
-          <ApprovalCard
-            key={interaction.requestId}
+          <InteractionCard
+            key={JSON.stringify([
+              view.session.id,
+              interaction.requestId,
+              interaction.epoch,
+              interaction.turnId,
+            ])}
             sessionId={view.session.id}
             interaction={interaction}
-            disabled={!connected}
+            disabled={!connected || !entry?.data?.chatEnabled}
           />
         ))}
       </div>
@@ -219,14 +254,27 @@ export function CodexHostAgentPanel({
         />
         <div className="chs-composer-actions">
           {!sessionId ? (
-            <select
-              aria-label="选择 AI"
-              value={harness}
-              onChange={(event) => setHarness(event.target.value as CodexHostSessionHarness)}
-            >
-              <option value="codex">Codex（写入需审批）</option>
-              <option value="antigravity">agy（实验性）</option>
-            </select>
+            <>
+              {' '}
+              <select
+                aria-label="选择 AI"
+                value={harness}
+                onChange={(event) => setHarness(event.target.value as CodexHostSessionHarness)}
+              >
+                <option value="codex">Codex（写入需审批）</option>
+                <option value="claude-code" disabled={!claudeReady}>
+                  Claude Code{claudeReady ? '' : '（远端 CLI 未就绪或无法确认）'}
+                </option>
+                <option value="antigravity">agy（实验性）</option>
+              </select>
+              <button
+                type="button"
+                disabled={!connected}
+                onClick={() => setProbeRevision((v) => v + 1)}
+              >
+                刷新 AI 状态
+              </button>
+            </>
           ) : (
             <span className="chs-hint">
               {session ? CODEXHOST_HARNESS_LABEL[session.harness] : ''}
@@ -268,12 +316,32 @@ export function CodexHostAgentPanel({
 function LinkBanner({
   link,
   machineName,
+  machineId,
+  remoteHost,
   chatEnabled,
 }: {
   link: CodexHostLinkState
   machineName: string
+  machineId: string
+  remoteHost?: string
   chatEnabled?: boolean
 }): React.ReactElement | null {
+  const [updating, setUpdating] = useState(false)
+  if (updating && remoteHost)
+    return (
+      <CodexHostConnectionDialog
+        mode={{
+          kind: 'update',
+          nodeId: 'codexhost:' + machineId,
+          name: machineName,
+          host: remoteHost,
+        }}
+        localCandidate={null}
+        onUseLocalImport={() => useAppPageStore.getState().openSettings('remote-devices')}
+        onSaved={() => setUpdating(false)}
+        onClose={() => setUpdating(false)}
+      />
+    )
   if (link === 'reconnecting')
     return (
       <div className="chs-banner warn">正在重新连接 {machineName} 的 CodexHost，当前仅只读查看</div>
@@ -283,13 +351,17 @@ function LinkBanner({
   if (link === 'auth-failed')
     return (
       <div className="chs-banner error">
-        {machineName} 的登录凭据已失效，请到「设置 → 远程设备与主机」点“更新连接”。{' '}
+        {machineName} 的登录凭据已失效。{' '}
         <button
           type="button"
           className="chs-link"
-          onClick={() => useAppPageStore.getState().openSettings('remote-devices')}
+          onClick={() =>
+            remoteHost
+              ? setUpdating(true)
+              : useAppPageStore.getState().openSettings('remote-devices')
+          }
         >
-          去更新连接
+          更新登录链接
         </button>
       </div>
     )
@@ -361,7 +433,7 @@ function TurnBlock({ turn }: { turn: CodexHostTurnView }): React.ReactElement {
   )
 }
 
-function ApprovalCard({
+export function InteractionCard({
   sessionId,
   interaction,
   disabled,
@@ -378,30 +450,117 @@ function ApprovalCard({
         ...action,
         label: action.stopsTurn
           ? '拒绝并停止本轮'
-          : interaction.native && action.id === 'accept'
-            ? '仅本次允许'
-            : action.label,
+          : action.effect === 'deny'
+            ? '拒绝'
+            : action.effect === 'allowOnce'
+              ? '仅本次允许'
+              : action.label,
       })),
     [interaction],
   )
+  const [choices, setChoices] = useState<Record<string, string[]>>({})
+  const [custom, setCustom] = useState<Record<string, string>>({})
   const answer = async (actionId: string): Promise<void> => {
     setBusy(true)
     setError(null)
-    const result = await window.cclinkStudio.codexHostWorkspace.respond({
-      sessionId,
-      requestId: interaction.requestId,
-      actionId,
-    })
-    if (!result.success) setError(result.error.message)
-    await useCodexHostSessionStore.getState().loadSession(sessionId)
-    setBusy(false)
+    try {
+      const result = await window.cclinkStudio.codexHostWorkspace.respond({
+        sessionId,
+        requestId: interaction.requestId,
+        epoch: interaction.epoch,
+        actionId,
+        ...(interaction.questions
+          ? {
+              answers: Object.fromEntries(
+                interaction.questions.map((q) => [
+                  q.id,
+                  [
+                    ...(choices[q.id] ?? []),
+                    ...(custom[q.id]?.trim() ? [custom[q.id]!.trim()] : []),
+                  ],
+                ]),
+              ),
+            }
+          : {}),
+      })
+      if (!result.success) setError(result.error.message)
+      await useCodexHostSessionStore.getState().loadSession(sessionId)
+    } catch {
+      setError('无法提交，请刷新会话后重试')
+    } finally {
+      setBusy(false)
+    }
   }
   return (
-    <div className="chs-approval" role="group" aria-label="待审批">
-      <strong>待审批 · {interaction.title}</strong>
+    <div
+      className="chs-approval"
+      role="group"
+      aria-label={interaction.questions ? '待回答' : '待审批'}
+    >
+      <strong>
+        {interaction.questions ? '待回答' : '待审批'} · {interaction.title}
+      </strong>
+      {interaction.questions &&
+        (interaction.questions.length ? (
+          <>
+            {interaction.questions.map((q) => (
+              <fieldset disabled={busy || disabled} key={q.id}>
+                <legend>{q.prompt}</legend>
+                {q.choices.map((label) => (
+                  <label key={label}>
+                    <input
+                      type={q.multiple ? 'checkbox' : 'radio'}
+                      name={interaction.requestId + q.id}
+                      checked={choices[q.id]?.includes(label) ?? false}
+                      onChange={(event) => {
+                        const selected = event.target.checked
+                        setChoices((prev) => ({
+                          ...prev,
+                          [q.id]: q.multiple
+                            ? selected
+                              ? [...(prev[q.id] ?? []), label]
+                              : (prev[q.id]?.filter((v) => v !== label) ?? [])
+                            : [label],
+                        }))
+                        if (!q.multiple) setCustom((prev) => ({ ...prev, [q.id]: '' }))
+                      }}
+                    />
+                    {label}
+                  </label>
+                ))}
+                {q.freeText && (
+                  <input
+                    aria-label={q.prompt}
+                    maxLength={8000}
+                    value={custom[q.id] ?? ''}
+                    onChange={(e) => {
+                      setCustom({ ...custom, [q.id]: e.target.value })
+                      if (!q.multiple) setChoices({ ...choices, [q.id]: [] })
+                    }}
+                  />
+                )}
+              </fieldset>
+            ))}
+            <button
+              type="button"
+              disabled={
+                disabled ||
+                busy ||
+                interaction.questions.some(
+                  (q) => !q.optional && !choices[q.id]?.length && !custom[q.id]?.trim(),
+                )
+              }
+              onClick={() => void answer('answer')}
+            >
+              提交回答
+            </button>
+          </>
+        ) : (
+          <small>此问题请在 CodexHost Web 回答。</small>
+        ))}
       {interaction.description && <pre>{interaction.description}</pre>}
       {actions.some((action) => action.stopsTurn) && (
-        <small>提示：在 Codex 中拒绝这次审批会直接停止当前轮次。</small>
+        <small>选择“拒绝并停止本轮”会中断当前轮次。</small>
       )}
       <div className="chs-approval-actions">
         {actions.map((action) => (
