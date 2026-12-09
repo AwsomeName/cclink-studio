@@ -1,3 +1,13 @@
+import { CodexHostMedia, PREVIEW_CHUNK } from './codexhost-media'
+import {
+  isNativeMediaPreviewFileExtension,
+  isVideoFileExtension,
+  mediaMimeTypeForExtension,
+} from '../../shared/file-types'
+import { ALTIUM_MAX_FILE_BYTES, type AltiumRenderOptions } from '../../shared/altium-preview'
+import { renderAltiumPreview } from '../altium/altium-preview'
+import { parseGerberLayerGeometry } from '../hardware/gerber-geometry'
+import { isGerberFileExtension } from '../../shared/gerber-files'
 import { realpath, writeFile, rename, rm } from 'node:fs/promises'
 import { posix, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -58,8 +68,9 @@ const NO_CAPABILITIES: RemoteCapabilitySet = {
   agent: { session: false, stream: false },
 }
 
-/** Larger text files are not loaded into the read-only viewer. */
+/** Maximum UTF-8 prefix transferred to the read-only viewer. */
 export const CODEXHOST_MAX_TEXT_BYTES = 2 * 1024 * 1024
+const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 const MAX_TREE_ENTRIES = 2000
 const MANIFEST_TTL_MS = 10_000
 const MAX_BORROWED_THREADS = 3
@@ -98,6 +109,7 @@ class ProviderFailure extends Error {
 }
 
 export class CodexHostRemoteProvider implements RemoteProvider {
+  readonly media = new CodexHostMedia()
   readonly transport = 'codexhost' as const
   private readonly scopes = new Map<string, Promise<WorkspaceScope>>()
   private readonly manifests = new Map<string, { at: number; value: CodexHostManifestDetails }>()
@@ -192,15 +204,13 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   private async checkedFile(ref: RemoteWorkspaceRef, path: string) {
     const relative = this.fence(ref, path)
     const { client, scope } = await this.scoped(ref)
-    const stat = await this.withScopeRetry(ref, scope, (current) =>
-      client.workspaceFiles('workspaceFiles/stat', current.threadId, { path: relative }),
-    )
+    let statScope = scope
+    const stat = await this.withScopeRetry(ref, scope, (current) => {
+      statScope = current
+      return client.workspaceFiles('workspaceFiles/stat', current.threadId, { path: relative })
+    })
     if (!stat.ok) throw new Error('无法读取文件信息')
-    const current = await this.insideScope(
-      ref,
-      (await this.scoped(ref)).scope,
-      stat.value.absolutePath,
-    )
+    const current = await this.insideScope(ref, statScope, stat.value.absolutePath)
     const bytes = stat.value.bytes
     if (
       typeof bytes !== 'number' ||
@@ -211,13 +221,22 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       throw new Error('文件元数据无效')
     const version = stat.value.version
     const absolutePath = stat.value.absolutePath
+    const key = scopeKey(ref)
+    const pinnedScope = this.scopes.get(key)
+    if ((await pinnedScope) !== current) throw new Error('工作空间已变化，请重新读取')
+    const requireCurrentScope = () => {
+      if (!pinnedScope || this.scopes.get(key) !== pinnedScope)
+        throw new Error('工作空间已变化，请重新读取')
+    }
     const read = async (range?: { offset: number; length: number }) => {
+      requireCurrentScope()
       const result = await client.readBytes(
         current.threadId,
         relative,
         range?.length ?? bytes,
         range,
       )
+      requireCurrentScope()
       this.requireInside(current, result.value.absolutePath)
       if (
         result.value.absolutePath !== absolutePath ||
@@ -233,7 +252,12 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     return { client, scope: current, relative, bytes, version, absolutePath, read }
   }
 
-  async preview(ref: RemoteWorkspaceRef, path: string): Promise<CodexHostPreview> {
+  async preview(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    options?: AltiumRenderOptions,
+    owner?: number,
+  ): Promise<CodexHostPreview> {
     const file = await this.checkedFile(ref, path)
     const { read, relative, bytes } = file
     if (/\.(docx?|xlsx?|pptx?)$/iu.test(relative)) {
@@ -266,21 +290,79 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         }
       }
     }
-    const imageName = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/iu.test(relative)
-    if (bytes > (imageName ? 10 * 1024 * 1024 : CODEXHOST_MAX_TEXT_BYTES)) {
+    const ext = posix.extname(relative).toLowerCase()
+    const fileName = posix.basename(relative)
+    const placeholder = (reason: string): CodexHostPreview => ({
+      kind: 'placeholder',
+      bytes,
+      reason,
+    })
+    if (isNativeMediaPreviewFileExtension(ext)) {
+      if (bytes > MAX_DOWNLOAD_BYTES) return placeholder('媒体超过 64 MiB')
+      if (owner === undefined) return placeholder('媒体预览需要打开工作台')
       return {
-        kind: 'placeholder',
-        bytes,
-        reason: imageName ? '图片超过 10 MiB' : '文件超过 2 MiB',
+        kind: 'media',
+        mediaKind: isVideoFileExtension(ext) ? 'video' : 'audio',
+        ...this.media.open(ref.endpointId, owner, bytes, mediaMimeTypeForExtension(ext)!, read),
       }
     }
-    const data = await read()
-    const mime = imageMime(data, relative)
+    async function readPrefix(size: number) {
+      const buffer = Buffer.allocUnsafe(size)
+      for (let offset = 0; offset < size; offset += PREVIEW_CHUNK) {
+        const chunk = await read({ offset, length: Math.min(PREVIEW_CHUNK, size - offset) })
+        chunk.copy(buffer, offset)
+      }
+      return buffer
+    }
+    if (ext === '.pdf') {
+      if (bytes > 32 * 1024 * 1024) return placeholder('PDF 超过 32 MiB')
+      const data = await readPrefix(bytes)
+      return data.subarray(0, 5).toString('ascii') === '%PDF-'
+        ? { kind: 'pdf', content: data.toString('base64') }
+        : placeholder('无法识别 PDF')
+    }
+    if (ext === '.pcbdoc' || ext === '.schdoc') {
+      if (bytes > ALTIUM_MAX_FILE_BYTES) return placeholder('Altium 文件超过 32 MiB')
+      const data = await readPrefix(bytes)
+      try {
+        const drawing = await renderAltiumPreview({ bytes: data, fileName, path, options })
+        if (drawing.kind === 'altium-drawing') return { kind: 'altium', drawing }
+      } catch {
+        /* The worker can reject malformed or overly complex drawings. */
+      }
+      return placeholder('图纸无法解析或超过解析资源上限')
+    }
+    if (isGerberFileExtension(ext)) {
+      if (bytes > PREVIEW_CHUNK) return placeholder('Gerber 层超过 2 MiB')
+      const content = decodeText(await readPrefix(bytes))
+      if (content === null) return placeholder('无法识别 Gerber 层')
+      return {
+        kind: 'gerber',
+        geometry: parseGerberLayerGeometry({
+          packagePath: path,
+          entry: fileName,
+          content,
+          truncated: false,
+        }),
+      }
+    }
+    const imageName = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/iu.test(relative)
+    if (imageName && bytes > 10 * 1024 * 1024) return placeholder('图片超过 10 MiB')
+    const truncated = !imageName && bytes > CODEXHOST_MAX_TEXT_BYTES
+    const data = await readPrefix(truncated ? CODEXHOST_MAX_TEXT_BYTES : bytes)
+    const mime = !truncated && imageMime(data, relative)
     if (mime)
       return { kind: 'image', url: 'data:image/' + mime + ';base64,' + data.toString('base64') }
-    if (imageName) return { kind: 'placeholder', bytes, reason: '无法识别图片格式' }
-    const text = decodeText(data)
-    if (text !== null) return { kind: 'text', text }
+    if (imageName) return placeholder('无法识别图片格式')
+    const text = decodeText(data, truncated)
+    if (text !== null) {
+      const bom = data.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ? 3 : 0
+      return {
+        kind: 'text',
+        text,
+        ...(truncated ? { prefix: { shown: Buffer.byteLength(text) + bom, total: bytes } } : {}),
+      }
+    }
     return { kind: 'placeholder', bytes, reason: '二进制或非 UTF-8 文本' }
   }
 
@@ -290,14 +372,13 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     choose: () => Promise<string | undefined>,
   ): Promise<boolean> {
     const file = await this.checkedFile(ref, path)
-    if (file.bytes > 64 * 1024 * 1024) throw new Error('下载上限为 64 MiB')
+    if (file.bytes > MAX_DOWNLOAD_BYTES) throw new Error('下载上限为 64 MiB')
     const destination = await choose()
     if (!destination) return false
     const data = await file.client.downloadBytes(file.scope.threadId, file.relative, file.bytes)
     // download has no resolved-path field. Bind its contents to range reads that do carry it.
-    const rangeLimit = 2 * 1024 * 1024
-    for (let offset = 0; offset < file.bytes; offset += rangeLimit) {
-      const length = Math.min(rangeLimit, file.bytes - offset)
+    for (let offset = 0; offset < file.bytes; offset += PREVIEW_CHUNK) {
+      const length = Math.min(PREVIEW_CHUNK, file.bytes - offset)
       const verified = await file.read({ offset, length })
       if (!data.subarray(offset, offset + length).equals(verified))
         throw new Error('下载期间文件已变化，请重试')
@@ -573,6 +654,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
 
   /** Forgets cached scopes and manifests, e.g. after a connection was removed or changed. */
   reset(machineId?: string): void {
+    this.media.reset(machineId)
     for (const key of [...this.scopes.keys()]) {
       if (!machineId || key.startsWith(`${machineId}\n`)) this.scopes.delete(key)
     }
@@ -600,6 +682,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     if (!fresh && cached && this.now() - cached.at < MANIFEST_TTL_MS) return cached.value
     const value = await this.createClient(connection).manifestDetails()
     if (cached && cached.value.epoch !== value.epoch) {
+      this.media.reset(connection.id)
       // A restarted Host may have dropped scope Threads; they are re-resolved on demand.
       for (const key of [...this.scopes.keys()]) {
         if (key.startsWith(`${connection.id}\n`)) this.scopes.delete(key)
@@ -805,10 +888,10 @@ function imageMime(bytes: Buffer, path: string): string | undefined {
   return undefined
 }
 
-function decodeText(bytes: Buffer): string | null {
+function decodeText(bytes: Buffer, truncated = false): string | null {
   if (bytes.some((byte) => byte < 9 || (byte > 13 && byte < 32))) return null
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
   } catch {
     return null
   }

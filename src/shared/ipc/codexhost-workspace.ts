@@ -16,7 +16,13 @@ import type {
 } from '../codexhost-session'
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 
+interface PreviewInput {
+  ref: RemoteWorkspaceRef
+  path: string
+  options?: import('../altium-preview').AltiumRenderOptions
+}
 export interface CodexHostWorkspaceApiContract {
+  closeMedia(id: string): Promise<CodexHostWorkspaceResult<null>>
   directories(input: {
     machineId: string
     path: string
@@ -25,10 +31,7 @@ export interface CodexHostWorkspaceApiContract {
     ref: RemoteWorkspaceRef
     query: string
   }): Promise<CodexHostWorkspaceResult<CodexHostSearch>>
-  preview(input: {
-    ref: RemoteWorkspaceRef
-    path: string
-  }): Promise<CodexHostWorkspaceResult<CodexHostPreview>>
+  preview(input: PreviewInput): Promise<CodexHostWorkspaceResult<CodexHostPreview>>
   download(input: {
     ref: RemoteWorkspaceRef
     path: string
@@ -38,7 +41,7 @@ export interface CodexHostWorkspaceApiContract {
     machineId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
   listSessions(input: {
-    probeClaude?: boolean
+    probeHarnesses?: boolean
     ref: RemoteWorkspaceRef
   }): Promise<CodexHostWorkspaceResult<CodexHostWorkspaceSessions>>
   /** Machines with an open CodexHost workspace; their change streams stay connected. */
@@ -79,10 +82,12 @@ export const codexHostWorkspaceIpc = {
     [{ ref: RemoteWorkspaceRef; query: string }],
     CodexHostWorkspaceResult<CodexHostSearch>
   >('codexhost-workspace:search'),
-  preview: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; path: string }],
-    CodexHostWorkspaceResult<CodexHostPreview>
-  >('codexhost-workspace:preview'),
+  closeMedia: defineIpcCall<[string], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:close-media',
+  ),
+  preview: defineIpcCall<[PreviewInput], CodexHostWorkspaceResult<CodexHostPreview>>(
+    'codexhost-workspace:preview',
+  ),
   download: defineIpcCall<
     [{ ref: RemoteWorkspaceRef; path: string }],
     CodexHostWorkspaceResult<boolean>
@@ -95,7 +100,7 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostProjectList>
   >('codexhost-workspace:list-projects'),
   listSessions: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; probeClaude?: boolean }],
+    [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean }],
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
   >('codexhost-workspace:list-sessions'),
   watch: defineIpcCall<[{ machineIds: string[] }], CodexHostWorkspaceResult<null>>(

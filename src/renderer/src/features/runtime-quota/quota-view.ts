@@ -7,6 +7,11 @@ import type {
   LocalCodexHostCandidate,
 } from '@shared/compute-slots'
 
+import {
+  NODE_STATUS,
+  formatRelative,
+} from '../../components/settings/compute-slots/compute-slots-view'
+
 /**
  * Pure presentation rules for the runtime quota entries (status bar, popover, Agent runtime menu).
  * Values that were not reported stay unknown: nothing here fills in 0 % or 100 %.
@@ -213,7 +218,7 @@ export interface QuotaStatusSummary {
   overflow: number
   /** The narrow window keeps the most urgent local runtime, even if it overflowed at full width. */
   primary: QuotaSegment | null
-  remote: { online: number; total: number; issue: boolean }
+  remote: ReturnType<typeof remoteQuotaSummary>
   /** Whole-entry label for `aria-label` and the plain fallback text. */
   label: string
   title: string
@@ -317,6 +322,137 @@ function mostUrgent(built: BuiltSegment[], now: number): number {
   return best
 }
 
+export function needsRemoteRepair(node: ComputeSlotNode): boolean {
+  return ['auth-failed', 'host-key-failed', 'incompatible'].includes(node.status)
+}
+
+/** A physical machine includes its direct runtimes and connected loopback hosts. */
+export function localHostRow(board: ComputeSlotBoard | null, now: number, failed: boolean) {
+  const runtimes = (board?.nodes ?? [])
+    .filter((node) => node.source === 'local' || (node.thisMachine && node.online))
+    .flatMap((node) => node.runtimes)
+    .filter((runtime) => runtime.status !== 'not-installed')
+  const built = runtimes.map((runtime) => buildSegment(runtime, [], now))
+  return {
+    segment: built[mostUrgent(built, now)]?.segment,
+    warning: hostWarning(runtimes, now, { failed }),
+  }
+}
+
+/** Highest live percentage that warrants attention, independent of the representative window. */
+function hostWarning(
+  runtimes: ComputeSlotRuntime[],
+  now: number,
+  { repair, failed, remote }: { repair?: boolean; failed?: boolean; remote?: boolean },
+) {
+  const windows = runtimes
+    .flatMap((runtime) => runtime.accounts.flatMap((account) => account.windows))
+    .filter(
+      (window) =>
+        window.usedPercent !== null && window.usedPercent >= 90 && !isWindowStale(window, now),
+    )
+    .sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))
+  const top = windows[0]
+  if (repair) return { text: '鉴权!', danger: true }
+  if (top?.usedPercent === 100) return { text: '100%', danger: true }
+  if (failed || runtimes.some((runtime) => runtime.status === 'probe-failed'))
+    return { text: '失败', danger: true }
+  return top
+    ? { text: (remote ? SHORT_PERIOD[top.periodType] : '') + top.usedPercent + '%', danger: false }
+    : null
+}
+
+export function remoteQuotaSummary(
+  nodes: ComputeSlotNode[],
+  now: number,
+  busy?: ReadonlySet<string>,
+) {
+  const hosts = nodes
+    .filter((node) => !node.thisMachine && node.source !== 'local')
+    .map((node) => {
+      const runtimes = node.runtimes
+        .filter((runtime) => runtime.status !== 'not-installed')
+        .sort(runtimeOrder)
+      const built = node.online
+        ? runtimes.map((runtime) => ({ ...buildSegment(runtime, [], now), runtime }))
+        : []
+      const windows = node.online
+        ? runtimes
+            .flatMap((runtime) => runtime.accounts.flatMap((account) => account.windows))
+            .filter((window) => window.usedPercent !== null)
+        : []
+      const best = built[mostUrgent(built, now)]
+      const repair = needsRemoteRepair(node)
+      const stale = windows.some((window) => isWindowStale(window, now))
+      const tight = windows.some(
+        (window) =>
+          window.usedPercent !== null && window.usedPercent >= 90 && !isWindowStale(window, now),
+      )
+      const checking = node.status === 'probing' || !!busy?.has(node.nodeId)
+      const state = checking
+        ? '检查…'
+        : repair
+          ? '鉴权!'
+          : node.probedAt === null
+            ? '未查'
+            : !node.online
+              ? '离线'
+              : stale
+                ? '待刷'
+                : '—'
+      const warning = hostWarning(node.online ? runtimes : [], now, { repair, remote: true })
+      const rank = tight
+        ? 0
+        : repair
+          ? 1
+          : best
+            ? 2
+            : node.online
+              ? 3
+              : checking
+                ? 4
+                : node.probedAt === null
+                  ? 6
+                  : 5
+      return { node, runtimes, built, best, repair, tight, state, checking, warning, rank }
+    })
+  const sorted = hosts.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      (a.best?.window && b.best?.window
+        ? compareWindowsByUrgency(a.best.window, b.best.window, now)
+        : 0),
+  )
+  const first = sorted[0]
+  const segment = first?.best?.segment
+  const state = first?.state ?? '未查'
+  const online = hosts.filter((host) => host.node.online).length
+  const tone =
+    segment?.level ??
+    (state === '鉴权!' ? 'auth' : state === '离线' || state === '未查' ? 'offline' : 'unknown')
+  return {
+    online,
+    total: hosts.length,
+    segment,
+    tone,
+    text: segment?.text ?? state,
+    alert: hosts.some((host) => host.repair || host.tight),
+    issue: online < hosts.length,
+    hosts: sorted,
+    title: sorted
+      .map(({ node, built }) => {
+        const reason = node.detail ?? NODE_STATUS[node.status].label
+        const details = node.online
+          ? built.map((item) => item.segment.title).join('、') || '额度未知'
+          : reason
+        const observed =
+          node.observedAt === null ? '' : ` · 上次观测：${formatRelative(node.observedAt, now)}`
+        return `${node.name}：${details}${observed}`
+      })
+      .join('\n'),
+  }
+}
+
 export function isThisMachineRefreshing(
   board: ComputeSlotBoard | null,
   busy: ReadonlySet<string>,
@@ -334,21 +470,11 @@ export function isThisMachineRefreshing(
 export function quotaStatusSummary(
   board: ComputeSlotBoard | null,
   now: number,
+  busy?: ReadonlySet<string>,
 ): QuotaStatusSummary {
   const nodes = board?.nodes ?? []
   const local = nodes.find((node) => node.source === 'local') ?? null
-  const remoteNodes = nodes.filter((node) => node.source !== 'local' && !node.thisMachine)
-  const remote = {
-    online: remoteNodes.filter((node) => node.online).length,
-    total: remoteNodes.length,
-    issue: remoteNodes.some(
-      (node) =>
-        !node.online ||
-        node.runtimes.some(
-          (runtime) => (representativeWindow(runtime, now)?.usedPercent ?? 0) >= 90,
-        ),
-    ),
-  }
+  const remote = remoteQuotaSummary(nodes, now, busy)
   const probing = nodes.some((node) => node.thisMachine && node.status === 'probing')
   if (!local || local.probedAt === null) {
     return {

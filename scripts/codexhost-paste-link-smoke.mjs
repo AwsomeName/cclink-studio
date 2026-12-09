@@ -79,14 +79,11 @@ function fakeCodexHost({ hostname, nodeId, token }) {
                 harnessId: 'antigravity',
                 harnessName: 'Antigravity CLI',
                 email: 'tester@example.com',
-                windows: [
-                  {
-                    label: 'Gemini · 5h',
-                    periodType: 'five_hour',
-                    usedPercent: 14,
-                    resetsAt: null,
-                  },
-                ],
+                credits: {
+                  label: 'Gemini · 5h',
+                  periodType: 'five_hour',
+                  usedPercent: 14,
+                },
               },
             ],
           },
@@ -163,7 +160,10 @@ try {
     cwd: repository,
     env: Object.fromEntries(
       Object.entries({
-        ...process.env,
+        // Local discovery and CLI probes must see only this disposable profile.
+        PATH: '/usr/bin:/bin',
+        HOME: temporary,
+        TMPDIR: temporary,
         ELECTRON_RUN_AS_NODE: '',
         ELECTRON_RENDERER_URL: '',
         CCLINK_STUDIO_TEST_USER_DATA_PATH: profile,
@@ -280,6 +280,37 @@ try {
     null,
     { timeout: 30000 },
   )
+  const capsule = page.locator('.rq-remote-btn')
+  await capsule.filter({ hasText: '14%' }).waitFor()
+  assert.match(await capsule.innerText(), /1机/)
+  assert.match(await capsule.getAttribute('title'), /Fake-Study-Mac.*14%/)
+  await capsule.click()
+  await page.locator('.rq-body-scroll .rq-remote-host', { hasText: 'Fake-Study-Mac' }).waitFor()
+  await page.screenshot({ path: join(evidence, '4a-remote-quota-popover.png') })
+  await page.keyboard.press('Escape')
+  // Disconnect only the disposable study server, retaining its last successful snapshot.
+  await new Promise((resolve) => study.close(resolve))
+  try {
+    await page.getByRole('button', { name: '刷新本机与远端运行时额度', exact: true }).click()
+    await capsule.filter({ hasText: '离线' }).waitFor()
+    assert.doesNotMatch(await capsule.innerText(), /%/)
+    await capsule.click()
+    const history = page.locator('.rq-body-scroll .rq-remote-host')
+    await history.waitFor()
+    assert.match(await history.innerText(), /上次 \d{2}:\d{2}，已离线/)
+    assert.match(await history.innerText(), /上次 14%/)
+    await page.getByRole('button', { name: '选择主机：Fake-Study-Mac' }).click()
+    const offlineRow = page.getByRole('option').filter({ hasText: 'Fake-Study-Mac' })
+    assert.match(await offlineRow.innerText(), /离线/)
+    assert.doesNotMatch(await offlineRow.innerText(), /%/)
+    await page.screenshot({ path: join(evidence, '4b-host-switcher-offline.png') })
+    await page.keyboard.press('Escape')
+    await offlineRow.waitFor({ state: 'hidden' })
+    await history.waitFor()
+    await page.keyboard.press('Escape')
+  } finally {
+    await new Promise((resolve) => study.listen(studyPort, '0.0.0.0', resolve))
+  }
   const saved = JSON.parse(await readFile(connectionsFile, 'utf8'))
   assert.equal(saved.connections[0].name, 'Fake-Study-Mac')
   assert.equal(saved.connections[0].remoteNodeId, 'fake-node-study')

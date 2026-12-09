@@ -26,6 +26,10 @@
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
+.rq-local {
+  display: inline-flex;
+  position: relative;
+}
 .rq-status .status-bar-item {
   appearance: none;
   height: 100%;
@@ -214,23 +218,66 @@
 .rq-more-narrow {
   display: none;
 }
-.rq-remote-badge {
-  margin-left: 2px;
-  padding: 0 4px;
+.rq-remote-btn {
+  align-self: center;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  max-width: 88px;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  color: inherit;
+  background: rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 13px;
-}
-.rq-remote-issue::after {
-  content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
+  border-radius: 4px;
+  padding: 0 3px;
   margin-left: 3px;
-  border-radius: 50%;
-  background: #ffd36b;
-  vertical-align: middle;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+}
+.rq-local:has(+ .rq-remote-btn)::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 4px;
+  bottom: 4px;
+  border-right: 1px solid rgba(255, 255, 255, 0.28);
+}
+@media (width < 880px) {
+  .rq-local:has(+ .rq-remote-btn:not(.rq-remote-alert))::before {
+    display: none;
+  }
+}
+.rq-remote-high {
+  background: rgba(0, 0, 0, 0.32);
+}
+.rq-remote-tight {
+  background: #ebb02a;
+  color: #1b1400;
+}
+.rq-remote-exhausted,
+.rq-remote-auth {
+  background: #9e2a2b;
+  color: white;
+}
+.rq-remote-offline.rq-remote-btn {
+  border-style: dashed;
+  opacity: 0.75;
+}
+@media (width < 1020px) {
+  .rq-remote-btn svg,
+  .rq-remote-period {
+    display: none;
+  }
+}
+@media (width < 880px) {
+  .rq-remote-btn:not(.rq-remote-alert) {
+    display: none;
+  }
 }
 .rq-warn-mark {
   width: 14px;
@@ -243,7 +290,6 @@
   line-height: 14px;
 }
 @media (width < 1080px) {
-  .rq-remote-badge,
   .rq-more-wide {
     display: none;
   }
@@ -343,6 +389,13 @@
 }
 .rq-head strong {
   font-size: 13px;
+}
+.rq-head > button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
 }
 .rq-spacer {
   flex: 1;
@@ -535,8 +588,7 @@
 .rq-hint .rq-link {
   margin-left: 6px;
 }
-.rq-popover .rq-toggle,
-.rq-popover .rq-accordion {
+.rq-popover .rq-toggle {
   display: flex;
   width: 100%;
   align-items: center;
@@ -547,18 +599,6 @@
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
-}
-.rq-popover .rq-accordion {
-  margin-top: 0;
-  border-style: solid;
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.rq-remote-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 6px;
 }
 .rq-remote-host {
   margin-top: 8px;
@@ -637,4 +677,69 @@
 .agent-runtime-menu .agent-runtime-quota-link strong {
   color: var(--accent);
   font-weight: normal;
+}
+
+.rq-popover-body {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: min(520px, calc(100vh - 84px));
+}
+.rq-head,
+.rq-foot {
+  flex-shrink: 0;
+}
+.rq-head button {
+  white-space: nowrap;
+}
+.rq-switcher {
+  min-width: 0;
+  max-width: 176px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rq-host-menu {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(196px, 35vh);
+  border-bottom: 1px solid var(--border-color);
+}
+.rq-host-options,
+.rq-body-scroll {
+  overflow-y: auto;
+  min-height: 0;
+}
+.rq-host-options button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  border: 0;
+}
+.rq-host-options button[aria-selected='true'] {
+  background: var(--bg-hover);
+}
+.rq-host-options button > span:first-child {
+  width: 1em;
+}
+.rq-host-menu > .rq-link {
+  padding: 4px 8px;
+}
+.rq-host-dot {
+  color: var(--text-secondary);
+}
+.rq-online {
+  color: var(--rq-ok);
+}
+.rq-host-dot.rq-danger,
+.rq-head .rq-danger {
+  color: var(--rq-bad);
+}
+.rq-host-dot.rq-urgent,
+.rq-head .rq-urgent {
+  color: var(--rq-warn);
+}
+.rq-head .rq-warning {
+  background: color-mix(in srgb, currentColor 12%, var(--bg-primary));
 }

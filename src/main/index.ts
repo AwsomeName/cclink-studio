@@ -1,4 +1,5 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, protocol } from 'electron'
+import { MEDIA_SCHEME } from './codexhost/codexhost-media'
 import { join } from 'path'
 import {
   configureAppCommandLine,
@@ -70,6 +71,9 @@ function startCleanBrowserChild(): void {
 }
 
 function startMainApplication(): void {
+  protocol.registerSchemesAsPrivileged([
+    { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+  ])
   configureFixedUserDataPath(app, resolveMainUserDataOverride(app.isPackaged))
   if (!ensureSingleInstance(app)) return
   configureAppCommandLine(app)
@@ -91,6 +95,12 @@ function startMainApplication(): void {
   }
 
   void app.whenReady().then(async () => {
+    protocol.handle(
+      MEDIA_SCHEME,
+      (request) =>
+        runtime.codexHostRemoteProvider?.media.respond(request) ??
+        new Response(null, { status: 404 }),
+    )
     await bootstrapRuntime(runtime, windowOptions)
     await runtime.updateService?.acknowledgeStartup(process.argv)
 

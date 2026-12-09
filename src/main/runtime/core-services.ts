@@ -424,9 +424,10 @@ export async function bootstrapMainProcessServices(
 
   try {
     // Read-only compute-slot board. Construction only reads local config: no probe at startup.
-    const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'), (id) =>
-      runtime.codexHostSessionService?.credentialsChanged(id),
-    )
+    const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'), (id) => {
+      runtime.codexHostRemoteProvider?.reset(id)
+      runtime.codexHostSessionService?.credentialsChanged(id)
+    })
     const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({

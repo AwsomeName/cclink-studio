@@ -59,6 +59,7 @@ export function insertIntoTextarea(
 export function useComposerVoiceInput(
   textareaRef: RefObject<HTMLTextAreaElement | null>,
   model: VoiceTextareaModel,
+  enabled = true,
 ): { owner: string; active: boolean; toggle(): void } {
   const owner = useId()
   const modelRef = useRef(model)
@@ -69,6 +70,7 @@ export function useComposerVoiceInput(
     [textareaRef],
   )
   useEffect(() => {
+    if (!enabled) return
     const unregister = registerVoiceInputTarget({
       owner,
       sink,
@@ -91,7 +93,7 @@ export function useComposerVoiceInput(
       unregister()
       releaseVoiceOwner(owner)
     }
-  }, [owner, sink, textareaRef])
+  }, [enabled, owner, sink, textareaRef])
   const toggle = useCallback(() => {
     const textarea = textareaRef.current
     // 点按钮开始时把焦点还给文本框：恢复用户原来的光标，后续插入可以撤销。

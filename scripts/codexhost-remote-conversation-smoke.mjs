@@ -94,11 +94,14 @@ async function launch() {
 let app
 let page
 const shot = (name) => page.screenshot({ path: join(evidence, name) })
-const lastTurnState = () => page.locator('.chs-turn').last().locator('.chs-turn-state')
+const lastTurnState = () => page.locator('.chs-panel .agent-timeline-status').last()
 
 async function sendInPanel(text) {
   await page.getByLabel('CodexHost 消息').fill(text)
-  await page.locator('.chs-composer').getByRole('button', { name: '发送' }).click()
+  await page
+    .locator('.chs-panel [data-agent-landmark="action-bar"]')
+    .getByRole('button', { name: '发送' })
+    .click()
 }
 
 try {
@@ -108,7 +111,13 @@ try {
   await page.getByLabel('远端目录路径').fill(project)
   await page.getByRole('button', { name: '打开', exact: true }).click()
   const panel = page.locator('.chs-panel')
-  await panel.locator('.chs-link', { hasText: '已连接' }).waitFor()
+  await panel.waitFor()
+  await panel
+    .getByLabel('选择 AI')
+    .locator('option[value="codex"]:enabled')
+    .waitFor({ state: 'attached', timeout: 2000 })
+  assert.ok(await panel.getByLabel('选择 AI').isEnabled())
+  await panel.locator('.agent-panel-status', { hasText: '已连接' }).waitFor()
   await shot('c1-panel.png')
   pass('the workspace panel connects to the machine and offers a new session')
 
@@ -126,7 +135,7 @@ try {
   pass('the first send asks to confirm the whole-computer risk, then sends the message')
 
   // 2. Deny: the turn is interrupted and no file is written.
-  const card = page.locator('.chs-approval').first()
+  const card = page.locator('.chs-panel .tool-confirmation-card').first()
   await card.waitFor({ timeout: 120_000 })
   assert.match(
     await card.innerText(),
@@ -145,7 +154,7 @@ try {
   await sendInPanel(ask)
   for (let round = 0; round < 5; round += 1) {
     const done = lastTurnState().filter({ hasText: /^已完成/ })
-    const approval = page.locator('.chs-approval').first()
+    const approval = page.locator('.chs-panel .tool-confirmation-card').first()
     await Promise.race([done.waitFor({ timeout: 120_000 }), approval.waitFor({ timeout: 120_000 })])
     if (await done.isVisible()) break
     await approval.getByRole('button', { name: '仅本次允许' }).click()
@@ -155,6 +164,9 @@ try {
     .filter({ hasText: /^已完成/ })
     .waitFor({ timeout: 120_000 })
   assert.equal((await readFile(target, 'utf8')).trim(), 'hello')
+  const studioMessages = panel.locator('.agent-message.user', { hasText: ask })
+  assert.equal(await studioMessages.count(), 2)
+  assert.equal(await studioMessages.filter({ hasText: '同步追加 ·' }).count(), 0)
   await shot('c5-allowed.png')
   pass('“仅本次允许” lets Codex write test-p1.txt (hello) and the turn ends 已完成')
 
@@ -171,8 +183,12 @@ try {
     },
   })
   assert.ok(started.result, 'web turn/start accepted')
-  await page.locator('.chs-user', { hasText: '这条来自 Web' }).waitFor({ timeout: 60_000 })
-  await page.locator('.chs-assistant', { hasText: 'web-sync-ok' }).waitFor({ timeout: 120_000 })
+  await page
+    .locator('.chs-panel .agent-message.user', { hasText: '同步追加 · 这条来自 Web' })
+    .waitFor({ timeout: 60_000 })
+  await page
+    .locator('.chs-panel .agent-message.assistant', { hasText: 'web-sync-ok' })
+    .waitFor({ timeout: 120_000 })
   await shot('c6-web-sync.png')
   pass('a message added from the CodexHost Web side appears in Studio by itself')
 
@@ -181,9 +197,11 @@ try {
     .filter({ hasText: /^已完成/ })
     .waitFor({ timeout: 120_000 })
   await sendInPanel('运行 shell 命令 sleep 120，然后回复 done。')
-  const stopButton = page.locator('.chs-composer').getByRole('button', { name: '停止' })
+  const stopButton = page
+    .locator('.chs-panel [data-agent-landmark="action-bar"]')
+    .getByRole('button', { name: '停止' })
   await stopButton.waitFor({ timeout: 60_000 })
-  const pending = page.locator('.chs-approval').first()
+  const pending = page.locator('.chs-panel .tool-confirmation-card').first()
   if (await pending.isVisible({ timeout: 15_000 }).catch(() => false)) {
     await pending.getByRole('button', { name: '仅本次允许' }).click()
   }
@@ -199,8 +217,10 @@ try {
   const strip = page.getByRole('button', { name: /proj/ }).first()
   await strip.waitFor()
   await strip.click()
-  await page.locator('.chs-panel .chs-link', { hasText: '已连接' }).waitFor()
-  await page.locator('.chs-assistant', { hasText: 'web-sync-ok' }).waitFor({ timeout: 60_000 })
+  await page.locator('.chs-panel .agent-panel-status', { hasText: '已连接' }).waitFor()
+  await page
+    .locator('.chs-panel .agent-message.assistant', { hasText: 'web-sync-ok' })
+    .waitFor({ timeout: 60_000 })
   await shot('c8-restored.png')
   pass('after restarting Studio the workspace and its session are restored from CodexHost')
 
@@ -215,9 +235,16 @@ try {
     }
   }
   const quitAt = Date.now()
-  await page.locator('.chs-panel .chs-link', { hasText: '离线' }).waitFor({ timeout: 60_000 })
+  await page
+    .locator('.chs-panel .agent-panel-status', { hasText: '离线' })
+    .waitFor({ timeout: 60_000 })
   const offlineAfter = Math.round((Date.now() - quitAt) / 1000)
-  assert.ok(await page.locator('.chs-composer').getByRole('button', { name: '发送' }).isDisabled())
+  assert.ok(
+    await page
+      .locator('.chs-panel [data-agent-landmark="action-bar"]')
+      .getByRole('button', { name: '发送' })
+      .isDisabled(),
+  )
   await shot('c9-offline.png')
   pass(`after CodexHost quits the workspace shows 离线 in ${offlineAfter}s and cannot send`)
 

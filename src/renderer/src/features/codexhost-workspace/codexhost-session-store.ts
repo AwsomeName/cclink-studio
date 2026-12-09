@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { clipCodexHostText } from '@shared/codexhost-session'
 import type {
   CodexHostLinkState,
   CodexHostSessionView,
@@ -33,6 +34,7 @@ interface CodexHostSessionState {
   links: Record<string, CodexHostLinkState>
   loadWorkspace(ref: RemoteWorkspaceRef): Promise<void>
   select(ref: RemoteWorkspaceRef, sessionId: string | null): void
+  trackLocalSend(sessionId: string, text: string): () => void
   forgetView(sessionId: string): void
   loadSession(sessionId: string): Promise<void>
 }
@@ -40,6 +42,13 @@ interface CodexHostSessionState {
 const workspaceRefs = new Map<string, RemoteWorkspaceRef>()
 const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
+
+type LocalSend = { text: string; cancel: () => void }
+const localSends = new Map<string, Set<LocalSend>>()
+
+function clearLocalSends(sessionId: string) {
+  for (const entry of localSends.get(sessionId) ?? []) entry.cancel()
+}
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   workspaces: {},
@@ -89,7 +98,23 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }))
     if (sessionId) void get().loadSession(sessionId)
   },
+  trackLocalSend(sessionId, text) {
+    const queue = localSends.get(sessionId) ?? new Set<LocalSend>()
+    const entry = {
+      text: clipCodexHostText(text),
+      cancel() {
+        clearTimeout(timer)
+        queue.delete(entry)
+        if (!queue.size && localSends.get(sessionId) === queue) localSends.delete(sessionId)
+      },
+    }
+    const timer = setTimeout(entry.cancel, 60_000)
+    queue.add(entry)
+    localSends.set(sessionId, queue)
+    return entry.cancel
+  },
   forgetView(sessionId) {
+    clearLocalSends(sessionId)
     clearTimeout(pending.get(sessionId))
     pending.delete(sessionId)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
@@ -134,17 +159,28 @@ function syncNotice(
   next: CodexHostSessionView,
   old?: SyncNotice,
 ) {
-  if (!previous || !next.epoch || next.epoch !== previous.epoch || next.removed)
-    return { messageIds: [] }
-  const messages = (view: CodexHostSessionView) =>
-    view.turns.flatMap((t) => t.items.filter((i) => i.kind === 'user').map((i) => i.id))
-  const known = new Set(messages(previous))
+  const sessionId = next.session.id
+  if (next.removed) clearLocalSends(sessionId)
+  const sameEpoch = Boolean(previous && next.epoch && next.epoch === previous.epoch)
+  const messages = (view?: CodexHostSessionView) =>
+    view?.turns.flatMap((t) => t.items.filter((i) => i.kind === 'user')) ?? []
+  const known = new Set(messages(sameEpoch ? previous : undefined).map((i) => i.id))
+  const appended = new Set<string>()
+  for (const item of messages(next)) {
+    if (known.has(item.id)) continue
+    const local = [...(localSends.get(sessionId) ?? [])].find((entry) => entry.text === item.text)
+    if (local) local.cancel()
+    else appended.add(item.id)
+  }
+  if (!previous || !sameEpoch || next.removed) return { messageIds: [] }
   const marked = new Set(old?.messageIds)
   const closed = previous.interactions.find(
     (i) => !i.questions && !next.interactions.some((n) => n.requestId === i.requestId),
   )
   return {
-    messageIds: messages(next).filter((id) => marked.has(id) || !known.has(id)),
+    messageIds: messages(next)
+      .map((i) => i.id)
+      .filter((id) => marked.has(id) || appended.has(id)),
     closedApproval: closed?.title ?? (next.interactions.length ? undefined : old?.closedApproval),
   }
 }

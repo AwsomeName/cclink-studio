@@ -7,6 +7,7 @@
 // a folder symlink `dirlink` and a file symlink `filelink` that both point outside of it.
 // The token is read from CH_DATA/web/auth.json into the disposable profile and never printed.
 // Screenshots go to argv[2].
+import { serializeAltiumSchDocToBinary } from 'altiumts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
@@ -54,13 +55,58 @@ require(${JSON.stringify(join(repository, 'out/main/index.js'))});
 )
 const pass = (check) => console.log('PASS', check)
 const guard = setTimeout(() => {
-  console.log('TIMEOUT: acceptance exceeded 300s')
-  process.exit(2)
-}, 300_000)
+  console.log('TIMEOUT: acceptance exceeded 600s')
+  process.exitCode = 2
+  void app?.close().catch(() => {})
+}, 600_000)
 guard.unref()
 
 let app
+const fixtures = await mkdtemp(join(project, 'studio-preview-'))
 try {
+  await writeFile(
+    join(fixtures, 'drawing.SchDoc'),
+    serializeAltiumSchDocToBinary(
+      '|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\n|RECORD=31|SHEETSTYLE=0\n|RECORD=27|LOCATIONCOUNT=2|X1=100|Y1=100|X2=200|Y2=100',
+    ),
+  )
+  await writeFile(
+    join(fixtures, 'direct.pdf'),
+    Buffer.from(
+      'JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyAvTmFtZSAvRjEgL1N1YnR5cGUgL1R5cGUxIC9UeXBlIC9Gb250Cj4+CmVuZG9iagozIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhLUJvbGQgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YyIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKNCAwIG9iago8PAovQ29udGVudHMgOCAwIFIgL01lZGlhQm94IFsgMCAwIDU5NS4yNzU2IDg0MS44ODk4IF0gL1BhcmVudCA3IDAgUiAvUmVzb3VyY2VzIDw8Ci9Gb250IDEgMCBSIC9Qcm9jU2V0IFsgL1BERiAvVGV4dCAvSW1hZ2VCIC9JbWFnZUMgL0ltYWdlSSBdCj4+IC9Sb3RhdGUgMCAvVHJhbnMgPDwKCj4+IAogIC9UeXBlIC9QYWdlCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9QYWdlTW9kZSAvVXNlTm9uZSAvUGFnZXMgNyAwIFIgL1R5cGUgL0NhdGFsb2cKPj4KZW5kb2JqCjYgMCBvYmoKPDwKL0F1dGhvciAoYW5vbnltb3VzKSAvQ3JlYXRpb25EYXRlIChEOjIwMjYwODMwMjAyODE2KzA4JzAwJykgL0NyZWF0b3IgKGFub255bW91cykgL0tleXdvcmRzICgpIC9Nb2REYXRlIChEOjIwMjYwODMwMjAyODE2KzA4JzAwJykgL1Byb2R1Y2VyIChSZXBvcnRMYWIgUERGIExpYnJhcnkgLSBcKG9wZW5zb3VyY2VcKSkgCiAgL1N1YmplY3QgKHVuc3BlY2lmaWVkKSAvVGl0bGUgKHVudGl0bGVkKSAvVHJhcHBlZCAvRmFsc2UKPj4KZW5kb2JqCjcgMCBvYmoKPDwKL0NvdW50IDEgL0tpZHMgWyA0IDAgUiBdIC9UeXBlIC9QYWdlcwo+PgplbmRvYmoKOCAwIG9iago8PAovRmlsdGVyIFsgL0FTQ0lJODVEZWNvZGUgL0ZsYXRlRGVjb2RlIF0gL0xlbmd0aCAxNjcKPj4Kc3RyZWFtCkdhcnAkM3Q/aj0mNFlXTTxMY3I9T0xfbjZDL0hHZiZnbzpzXEwrKSdNPjVgO0xkbDcqLF8nZmtEaE9vTikwWGNNPmFaQFozLTlyTmZWOWBjTko/az9ybjFRbUJBWT1bLCdCXEY1b1c6PT88Vl1LPXFqcyFFM2pMKlVPLitSVSYjUS0tKnIpI250T15kZyNhLVVbXi8kIVxtMCM0ckZlUzBQRHEwc34+ZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDEwMiAwMDAwMCBuIAowMDAwMDAwMjA5IDAwMDAwIG4gCjAwMDAwMDAzMjEgMDAwMDAgbiAKMDAwMDAwMDUyNCAwMDAwMCBuIAowMDAwMDAwNTkyIDAwMDAwIG4gCjAwMDAwMDA4NTMgMDAwMDAgbiAKMDAwMDAwMDkxMiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9JRCAKWzxkMmM1NzE2MDk2YWE5NDJiMDllNDI4YjQ3YTA2NWE2Nj48ZDJjNTcxNjA5NmFhOTQyYjA5ZTQyOGI0N2EwNjVhNjY+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDYgMCBSCi9Sb290IDUgMCBSCi9TaXplIDkKPj4Kc3RhcnR4cmVmCjExNjkKJSVFT0YK',
+      'base64',
+    ),
+  )
+  await writeFile(
+    join(fixtures, 'top.gtl'),
+    '%FSLAX24Y24*%%MOMM*%X000000Y000000D02*X010000Y020000D01*M02*',
+  )
+  await writeFile(join(fixtures, 'prefix.txt'), 'a'.repeat(2097151) + '图' + 'b'.repeat(4096))
+  // 16 seconds of stereo PCM. Seeking near the end crosses the 2 MiB read boundary.
+  const pcm = Buffer.alloc(44 + 16 * 48000 * 4)
+  pcm.write('RIFF')
+  pcm.writeUInt32LE(pcm.length - 8, 4)
+  pcm.write('WAVEfmt ', 8)
+  pcm.writeUInt32LE(16, 16)
+  pcm.writeUInt16LE(1, 20)
+  pcm.writeUInt16LE(2, 22)
+  pcm.writeUInt32LE(48000, 24)
+  pcm.writeUInt32LE(192000, 28)
+  pcm.writeUInt16LE(4, 32)
+  pcm.writeUInt16LE(16, 34)
+  pcm.write('data', 36)
+  pcm.writeUInt32LE(pcm.length - 44, 40)
+  await writeFile(join(fixtures, 'seek.wav'), pcm)
+  await writeFile(
+    join(fixtures, 'seek.mp4'),
+    await readFile(
+      join(
+        repository,
+        'docs/design/ai-glasses-suite-2026-11-26/02-video/camera-layout/c0/probe-16x9.mp4',
+      ),
+    ),
+  )
+
   app = await _electron.launch({
     executablePath: electronPath,
     args: [join(temporary, 'launch.cjs')],
@@ -82,8 +128,7 @@ try {
     await overlay.getByRole('button', { name: '关闭首次使用' }).first().click()
     await overlay.waitFor({ state: 'hidden' })
   }
-  const domHasToken = () =>
-    page.evaluate((secret) => document.documentElement.outerHTML.includes(secret), token)
+  const domHasToken = async () => (await page.content()).includes(token)
 
   const shot = (name) => page.screenshot({ path: join(evidence, name) })
   const openPicker = async () => {
@@ -122,11 +167,83 @@ try {
   await openPicker()
   await page.getByLabel('远端目录路径').fill(project)
   await page.getByRole('button', { name: '打开', exact: true }).click()
-  await page.getByText('CodexHost · Acceptance Mac · project').first().waitFor()
+  await page
+    .getByText(`CodexHost · Acceptance Mac · ${basename(project)}`)
+    .first()
+    .waitFor()
   await page.getByRole('button', { name: /^文件/ }).first().click()
   const tree = page.locator('.remote-file-tree')
   await tree.locator('.remote-tree-row', { hasText: 'README.md' }).waitFor()
   const viewer = page.locator('.remote-file-viewer')
+
+  await tree.locator('.remote-tree-row', { hasText: basename(fixtures) }).click()
+  const openFixture = async (name) => {
+    await tree.locator('.remote-tree-row', { hasText: name }).click()
+    await viewer.locator('.remote-file-heading strong', { hasText: name }).waitFor()
+  }
+  await openFixture('direct.pdf')
+  await viewer.locator('[data-pdf-preview-status="ready"] canvas').waitFor()
+  await openFixture('drawing.SchDoc')
+  await viewer.locator('[data-testid="altium-drawing"] img').waitFor()
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="altium-drawing"] img')?.naturalWidth > 0,
+  )
+  // Optional real-world Altium files placed at the project root (e.g. a 4.4 MB PcbDoc).
+  for (const name of ['LCD.PcbDoc', 'MCU.schdoc']) {
+    if (!existsSync(join(project, name))) continue
+    await tree
+      .locator('.remote-tree-row', { hasText: new RegExp('^' + name.replace('.', '\\.') + '$') })
+      .first()
+      .click()
+    await viewer.locator('.remote-file-heading strong', { hasText: name }).waitFor()
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="altium-drawing"] img')?.naturalWidth > 0,
+      null,
+      { timeout: 90_000 },
+    )
+    await page.screenshot({ path: join(evidence, 'real-' + name + '.png') })
+    pass(name + ' (real project file) renders read-only')
+  }
+  await openFixture('top.gtl')
+  await viewer.locator('svg.gerber-render-svg path').first().waitFor()
+  await openFixture('prefix.txt')
+  await viewer.getByText(/只显示前 2,097,151 字节/).waitFor()
+  assert.equal(await viewer.locator('pre').evaluate((el) => el.textContent.length), 2097151)
+  for (const [name, tag] of [
+    ['seek.wav', 'audio'],
+    ['seek.mp4', 'video'],
+  ]) {
+    await openFixture(name)
+    const media = viewer.locator(tag)
+    await media.waitFor()
+    await page.waitForFunction(
+      (tag) => Number.isFinite(document.querySelector('.remote-file-viewer ' + tag)?.duration),
+      tag,
+    )
+    await media.evaluate(async (el) => {
+      el.muted = true
+      await el.play()
+      const seeked = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('media seek timed out')), 10000)
+        el.addEventListener(
+          'seeked',
+          () => {
+            clearTimeout(timeout)
+            resolve()
+          },
+          { once: true },
+        )
+      })
+      el.currentTime = el.duration * 0.8
+      await seeked
+      if (el.currentTime < el.duration * 0.79) throw new Error('media seek missed target')
+    })
+    await page.waitForFunction((tag) => {
+      const el = document.querySelector('.remote-file-viewer ' + tag)
+      return el && !el.seeking && el.currentTime > el.duration * 0.81
+    }, tag)
+  }
+  pass('direct PDF, Altium, Gerber, UTF-8 prefix and seekable WAV/MP4 rendered')
 
   // P2-2 search by name and by content, jump to the line.
   const search = page.getByLabel('搜索文件名或内容')
@@ -167,11 +284,11 @@ try {
     .waitFor()
   await tree.locator('.remote-tree-row', { hasText: 'big.txt' }).click()
   await viewer
-    .getByText(/超过 2 MiB/)
+    .getByText(/只显示前/)
     .first()
     .waitFor()
   await shot('p2-3-large.png')
-  pass('blob.bin and the 3 MiB big.txt show placeholders instead of content')
+  pass('blob.bin shows a placeholder and big.txt shows its prefix')
 
   // P2-3 download: cancel saves nothing, a chosen path gets identical bytes.
   const target = join(temporary, 'downloaded-red.png')
@@ -212,16 +329,14 @@ try {
   await shot('p4-1-office.png')
   assert.ok(
     (await viewer.locator('canvas').count()) || /Office|转换|引擎|预览/.test(officeText),
-    officeText,
+    'Office preview did not show a page or a fallback',
   )
   assert.ok(await viewer.getByRole('button', { name: '下载到本机' }).count())
   pass(
     'sample.docx: ' +
       ((await viewer.locator('canvas').count())
         ? 'PDF preview rendered'
-        : 'degrades to “' +
-          officeText.split('\n').filter(Boolean).slice(-2).join(' / ') +
-          '” with 下载到本机'),
+        : 'shows a fallback with 下载到本机'),
   )
 
   // P3: Claude Code is offered only when ready; this Host has no claude CLI.
@@ -254,7 +369,9 @@ try {
   if (page) await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => {})
   throw error
 } finally {
+  clearTimeout(guard)
   await app?.close().catch(() => {})
+  await rm(fixtures, { recursive: true, force: true })
   await rm(temporary, { recursive: true, force: true })
   console.log('cleaned', temporary)
 }

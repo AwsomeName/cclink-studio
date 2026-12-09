@@ -21,6 +21,7 @@ export function registerCodexHostWorkspaceIpc(
   getProvider: () => CodexHostRemoteProvider | null,
   guard: TrustedRendererGuard,
 ): void {
+  const watched = new WeakSet<Electron.WebContents>()
   async function result<T>(
     action: (provider: CodexHostRemoteProvider) => T | Promise<T>,
     fallback?: string,
@@ -53,6 +54,19 @@ export function registerCodexHostWorkspaceIpc(
     ),
     guard,
     (_event, input) => result((provider) => provider.listProjects(input.machineId)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.closeMedia,
+      (args) => z.tuple([z.string().uuid()]).parse(args),
+      invalid,
+    ),
+    guard,
+    (event, id) =>
+      result((provider) => {
+        provider.media.close(event.sender.id, id)
+        return null
+      }),
   )
   const pathSchema = z.string().min(1).max(4096)
   registerTrustedIpcContract(
@@ -99,16 +113,48 @@ export function registerCodexHostWorkspaceIpc(
       codexHostWorkspaceIpc.preview,
       (args) =>
         z
-          .tuple([z.object({ ref: codexHostWorkspaceRefSchema, path: pathSchema }).strict()])
+          .tuple([
+            z
+              .object({
+                ref: codexHostWorkspaceRefSchema,
+                path: pathSchema,
+                options: z
+                  .object({
+                    altiumLayer: z.string().max(256).optional(),
+                    altiumShowHidden: z.boolean().optional(),
+                  })
+                  .strict()
+                  .optional(),
+              })
+              .strict(),
+          ])
           .parse(args),
       invalid,
     ),
     guard,
-    (_event, input) =>
-      result(
-        (provider) => provider.preview(input.ref, input.path),
-        '文件不可访问、已变化或超出工作空间，请重新读取',
-      ),
+    (event, input) =>
+      result(async (provider) => {
+        const sender = event.sender
+        if (!sender) return provider.preview(input.ref, input.path, input.options)
+        const owner = sender.id
+        const frame = event.senderFrame
+        if (!watched.has(sender)) {
+          watched.add(sender)
+          const close = () => getProvider()?.media.close(owner)
+          sender.on('did-start-navigation', (details) => {
+            if (details.isMainFrame && !details.isSameDocument) close()
+          })
+          sender.on('render-process-gone', close)
+          sender.once('destroyed', close)
+        }
+        const value = await provider.preview(input.ref, input.path, input.options, owner)
+        if (
+          value.kind === 'media' &&
+          (sender.isDestroyed() || !frame || frame.detached || sender.mainFrame !== frame)
+        )
+          provider.media.close(owner, value.id)
+        return value
+      }, '文件不可访问、已变化或超出工作空间，请重新读取'),
   )
   registerTrustedIpcContract(
     bindIpcParser(

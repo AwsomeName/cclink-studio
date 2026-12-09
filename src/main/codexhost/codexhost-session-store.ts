@@ -13,10 +13,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import {
-  CODEXHOST_SESSION_HARNESSES,
-  type CodexHostSessionSummary,
-} from '../../shared/codexhost-session'
+import { HARNESS_ID_PATTERN, type CodexHostSessionSummary } from '../../shared/codexhost-session'
 
 /**
  * Index of the CodexHost sessions Studio created, and the per-machine chat switch (ADR 0045 §3).
@@ -32,7 +29,8 @@ const sessionSchema = z
     machineId: z.string().uuid(),
     workspacePath: z.string().min(1).max(4096),
     title: z.string().max(200),
-    harness: z.enum(CODEXHOST_SESSION_HARNESSES),
+    harnessName: z.string().max(100).optional(),
+    harness: z.string().regex(HARNESS_ID_PATTERN),
     createdAt: z.number().int().nonnegative(),
     updatedAt: z.number().int().nonnegative(),
   })

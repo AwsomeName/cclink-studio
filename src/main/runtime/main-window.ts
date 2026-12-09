@@ -64,7 +64,7 @@ export function buildMainRendererCsp(rendererEntryUrl: string, isDev: boolean): 
     `script-src ${scriptSources}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https: http:",
-    "media-src 'self' data: blob:",
+    "media-src 'self' data: blob: studio-remote-media:",
     "font-src 'self' data:",
     `connect-src 'self'${developmentSources}`,
     "worker-src 'self' blob:",

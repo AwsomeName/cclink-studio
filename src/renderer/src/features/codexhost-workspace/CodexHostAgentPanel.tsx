@@ -1,13 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
+  NATIVE_CODEX_OPTION,
+  type CodexHostHarnessOption,
   type CodexHostInteractionView,
   type CodexHostLinkState,
   type CodexHostSessionHarness,
   type CodexHostTurnView,
 } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
+import {
+  AgentPanelView,
+  type AgentPanelViewModel,
+  type AgentPanelTimelineItem,
+  type AgentPanelPermissionModel,
+} from '../../components/agent-panel/agent-panel-view'
+import type { AgentMessage } from '../../types'
 import { CodexHostConnectionDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -73,6 +81,14 @@ export function CodexHostAgentPanel({
 }: {
   workspaceRef: RemoteWorkspaceRef
 }): React.ReactElement {
+  return <CodexHostController key={workspaceRefKey(workspaceRef)} workspaceRef={workspaceRef} />
+}
+
+function CodexHostController({
+  workspaceRef,
+}: {
+  workspaceRef: RemoteWorkspaceRef
+}): React.ReactElement {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const sessionId = entry?.selectedSessionId ?? null
   const view = useCodexHostSessionStore((state) => (sessionId ? state.views[sessionId] : undefined))
@@ -84,26 +100,44 @@ export function CodexHostAgentPanel({
   )
   const [harness, setHarness] = useState<CodexHostSessionHarness>('codex')
   const [probeRevision, setProbeRevision] = useState(0)
-  const [claudeReady, setClaudeReady] = useState(false)
+  const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
+  const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
+  const acknowledged = useRef(new Set<string>())
+  const [probeError, setProbeError] = useState('')
   useEffect(() => {
-    let active = true
-    setClaudeReady(false)
+    let current = true
+    setExternal(null)
+    setHarness('codex')
+    setProbeError('')
     if (!sessionId && link === 'online') {
       void window.cclinkStudio.codexHostWorkspace
-        .listSessions({ ref: workspaceRef, probeClaude: true })
+        .listSessions({ ref: workspaceRef, probeHarnesses: true })
         .then((result) => {
-          if (active) setClaudeReady(result.success && result.value.claudeReady === true)
+          if (!current) return
+          if (!result.success) {
+            setProbeError(result.error.message)
+            return
+          }
+          const available = result.value.harnesses ?? []
+          setExternal(available.filter((option) => option.id !== 'codex'))
+        })
+        .catch(() => {
+          if (current) setProbeError('无法读取远端 AI 状态')
         })
     }
     return () => {
-      active = false
+      current = false
     }
   }, [workspaceRef, sessionId, link, probeRevision])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<null | { text: string }>(null)
-  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    setConsent(null)
+    setError(null)
+  }, [sessionId])
+  const [updating, setUpdating] = useState(false)
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId)
   const lastTurn = view?.turns.at(-1)
@@ -111,19 +145,21 @@ export function CodexHostAgentPanel({
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
   const connected = link === 'online'
   const canSend =
-    (sessionId || harness !== 'claude-code' || claudeReady) &&
+    (sessionId ||
+      options.some(
+        (option) =>
+          option.id === harness &&
+          option.ready &&
+          (option.verified || acknowledged.current.has(option.id)),
+      )) &&
     connected &&
     !active &&
     !busy &&
     !view?.removed
 
-  useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
-  }, [view])
-
   const send = async (text: string, chatConfirmed = false): Promise<void> => {
     const message = text.trim()
-    if (!message) return
+    if (!message || !canSend) return
     if (!chatConfirmed && !entry?.data?.chatEnabled) {
       setConsent({ text: message })
       return
@@ -133,13 +169,20 @@ export function CodexHostAgentPanel({
     try {
       const api = window.cclinkStudio.codexHostWorkspace
       if (sessionId) {
-        const result = await api.sendMessage({ sessionId, text: message })
-        if (!result.success) throw new Error(result.error.message)
+        const cancel = useCodexHostSessionStore.getState().trackLocalSend(sessionId, message)
+        try {
+          const result = await api.sendMessage({ sessionId, text: message })
+          if (!result.success) throw new Error(result.error.message)
+        } catch (error) {
+          cancel()
+          throw error
+        }
         await useCodexHostSessionStore.getState().loadSession(sessionId)
       } else {
         const result = await api.createSession({ ref: workspaceRef, harness, text: message })
         if (!result.success) throw new Error(result.error.message)
         const store = useCodexHostSessionStore.getState()
+        store.trackLocalSend(result.value.id, message)
         store.select(workspaceRef, result.value.id)
         await store.loadWorkspace(workspaceRef)
       }
@@ -159,185 +202,258 @@ export function CodexHostAgentPanel({
     await useCodexHostSessionStore.getState().loadSession(sessionId)
   }
 
+  const select = (id: string) =>
+    useCodexHostSessionStore.getState().select(workspaceRef, id || null)
+  const currentName =
+    session?.harnessName ??
+    (session &&
+      (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
+        ? CODEXHOST_HARNESS_LABEL[session.harness]
+        : session.harness))
+  const notices: AgentPanelViewModel['notices'] = []
+  if (active)
+    notices.push({
+      id: 'running',
+      tone: 'info',
+      title: '退出 Studio 不会停止这台电脑上的任务。需要中断本轮时，请点击停止。',
+    })
+  if (link === 'auth-failed')
+    notices.push({
+      id: 'auth',
+      tone: 'error',
+      title: machineName + ' 的登录凭据已失效。',
+      actions: [
+        {
+          id: 'update',
+          label: '更新登录链接',
+          onInvoke: () =>
+            entry?.data?.remoteHost
+              ? setUpdating(true)
+              : useAppPageStore.getState().openSettings('remote-devices'),
+        },
+      ],
+    })
+  if (link === 'offline' || link === 'reconnecting')
+    notices.push({
+      id: 'offline',
+      tone: 'warning',
+      title: machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，当前仅只读查看',
+    })
+  if (connected && entry?.data?.chatEnabled === false)
+    notices.push({
+      id: 'gate',
+      tone: 'info',
+      title: '当前只能查看文件。发送第一句话时会请你确认开启这台电脑的对话。',
+    })
+  if (view?.removed)
+    notices.push({
+      id: 'removed',
+      tone: 'warning',
+      title: '该会话已在 CodexHost 端被删除',
+      actions: [
+        {
+          id: 'forget',
+          label: '清理 Studio 本地索引',
+          onInvoke: async () => {
+            const result = await window.cclinkStudio.codexHostWorkspace.forgetRemoved({
+              sessionId: view.session.id,
+            })
+            if (!result.success) return setError(result.error.message)
+            const store = useCodexHostSessionStore.getState()
+            store.forgetView(view.session.id)
+            if (
+              store.workspaces[workspaceRefKey(workspaceRef)!]?.selectedSessionId ===
+              view.session.id
+            )
+              select('')
+            await store.loadWorkspace(workspaceRef)
+          },
+        },
+      ],
+    })
+  if (view?.turns.some((turn) => turn.state === 'unknown'))
+    notices.push({
+      id: 'unknown',
+      tone: 'warning',
+      title: '结果未知，请核对项目文件。',
+      actions: [
+        {
+          id: 'tree',
+          label: '刷新文件树',
+          onInvoke: () =>
+            window.dispatchEvent(
+              new CustomEvent('codexhost-refresh-tree', { detail: workspaceRefKey(workspaceRef) }),
+            ),
+        },
+      ],
+    })
+  if (notice?.closedApproval)
+    notices.push({
+      id: 'closed',
+      tone: 'info',
+      title: notice.closedApproval + ' · 远端已结束此审批，无需再次应答。',
+    })
+  for (const [id, message] of [
+    ['workspace', entry?.error],
+    ['view', viewError],
+    ['send', error],
+    ['probe', probeError],
+  ])
+    if (message) notices.push({ id: id!, tone: 'error', title: message })
+  const timeline = projectTurns(
+    view?.turns ?? [],
+    sessionId ?? '',
+    workspaceRefKey(workspaceRef),
+    notice?.messageIds,
+  )
+  const permissions: AgentPanelPermissionModel[] = []
+  for (const interaction of view?.interactions ?? []) {
+    const respond = async (actionId: string, answers?: Record<string, string[]>) => {
+      if (!sessionId || busy) return
+      setBusy(true)
+      setError(null)
+      try {
+        const result = await window.cclinkStudio.codexHostWorkspace.respond({
+          sessionId,
+          requestId: interaction.requestId,
+          epoch: interaction.epoch,
+          actionId,
+          answers,
+        })
+        if (!result.success) setError(result.error.message)
+        await useCodexHostSessionStore.getState().loadSession(sessionId)
+      } catch {
+        setError('无法提交，请刷新会话后重试')
+      } finally {
+        setBusy(false)
+      }
+    }
+    const card = projectInteraction(
+      interaction,
+      sessionId!,
+      busy || !connected || !entry?.data?.chatEnabled,
+      respond,
+    )
+    if (card.question) timeline.push(card.question)
+    if (card.permission) permissions.push(card.permission)
+  }
+  const model: AgentPanelViewModel = {
+    runtime: 'remote',
+    variant: 'side',
+    timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
+    header: {
+      title: session?.title ?? '新会话',
+      runtimeLabel: [currentName, machineName].filter(Boolean).join(' · '),
+      status: {
+        tone: connected ? 'ready' : link === 'connecting' ? 'connecting' : 'unavailable',
+        label: LINK_TEXT[link],
+        detail: machineName,
+      },
+      diagnostics: { state: 'hidden', label: '', onInvoke: () => {} },
+      selector: {
+        label: '切换 CodexHost 会话',
+        value: sessionId ?? '',
+        options: [
+          { value: '', label: '＋ 新会话' },
+          ...(entry?.data?.sessions ?? []).map((item) => ({ value: item.id, label: item.title })),
+        ],
+        onChange: select,
+      },
+    },
+    contextChips: [],
+    notices,
+    activities: [],
+    permissions,
+    timeline,
+    empty: {
+      title: '在 ' + machineName + ' 上和 AI 对话',
+      description:
+        'AI 运行在那台电脑上，可以读写这个项目。这里只显示在 Studio 里建的会话。支持文字输入，无法使用 Studio 的本地工具、附件、技能和语音。',
+    },
+    composer: {
+      voiceDisabled: true,
+      maxLength: 100000,
+      value: draft,
+      onChange: setDraft,
+      inputLabel: 'CodexHost 消息',
+      placeholder: connected
+        ? active
+          ? '本轮执行中，结束后可以继续发送'
+          : '让 ' + machineName + ' 上的 AI 做点什么…'
+        : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
+      canSubmit: Boolean(canSend && draft.trim()),
+      submitting: active,
+      onSubmit: () => send(draft),
+      onStop: stop,
+      stopCapability: {
+        state: connected && lastTurn?.state !== 'stopping' ? 'enabled' : 'disabled',
+      },
+      actionBar: {
+        kind: 'simple',
+        hint: currentName ?? '',
+        ...(!sessionId
+          ? {
+              selector: {
+                label: '选择 AI',
+                value: harness,
+                options: [
+                  ...options.map((o) => ({
+                    value: o.id,
+                    label:
+                      o.name +
+                      (o.verified ? '' : '（未验证）') +
+                      (o.reason ? ' · ' + o.reason : ''),
+                    disabled: !o.ready,
+                  })),
+                  ...(probeError || (connected && external === null)
+                    ? [{ value: '', label: probeError || '正在读取其他 AI…', disabled: true }]
+                    : []),
+                ],
+                onChange: (id: string) => {
+                  const option = options.find((o) => o.id === id && o.ready)
+                  if (!option) return
+                  if (!option.verified && !acknowledged.current.has(id)) {
+                    if (
+                      !window.confirm(
+                        '审批与提问行为未经 Studio 验证，可能卡在等待审批。继续使用 ' +
+                          option.name +
+                          '？',
+                      )
+                    )
+                      return
+                    acknowledged.current.add(id)
+                  }
+                  setHarness(id)
+                },
+              },
+              action: {
+                id: 'refresh',
+                label: '刷新 AI 状态',
+                disabled: !connected,
+                onInvoke: () => setProbeRevision((v) => v + 1),
+              },
+            }
+          : {}),
+      },
+    },
+  }
   return (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
-      <header className="chs-header">
-        <div className="chs-heading">
-          <strong>{session?.title ?? '新会话'}</strong>
-          <small>
-            {session ? CODEXHOST_HARNESS_LABEL[session.harness] : '选择 AI 后发送第一句话'} ·{' '}
-            {machineName}
-          </small>
-        </div>
-        <span className={`chs-link chs-link-${link}`}>{LINK_TEXT[link]}</span>
-        <select
-          aria-label="切换 CodexHost 会话"
-          value={sessionId ?? ''}
-          onChange={(event) =>
-            useCodexHostSessionStore
-              .getState()
-              .select(workspaceRef, event.target.value ? event.target.value : null)
-          }
-        >
-          <option value="">＋ 新会话</option>
-          {entry?.data?.sessions.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.title}
-            </option>
-          ))}
-        </select>
-      </header>
-
-      <LinkBanner
-        key={workspaceRef.endpointId}
-        link={link}
-        machineId={workspaceRef.endpointId}
-        remoteHost={entry?.data?.remoteHost}
-        machineName={machineName}
-        chatEnabled={entry?.data?.chatEnabled}
-      />
-
-      <div className="chs-messages" ref={scroller}>
-        {!sessionId && (
-          <div className="cclink-panel-state">
-            <strong>在 {machineName} 上和 AI 对话</strong>
-            <span>
-              AI 运行在那台电脑上，可以读写这个项目。写文件和执行命令都需要你审批。这里只显示在
-              Studio 里建的会话。
-            </span>
-          </div>
-        )}
-        {view?.removed && (
-          <div className="cclink-inline-notice error">
-            该会话已在 CodexHost 端被删除
-            <button
-              onClick={async () => {
-                const result = await window.cclinkStudio.codexHostWorkspace.forgetRemoved({
-                  sessionId: view.session.id,
-                })
-                if (!result.success) return setError(result.error.message)
-                const store = useCodexHostSessionStore.getState()
-                store.forgetView(view.session.id)
-                if (
-                  store.workspaces[workspaceRefKey(workspaceRef)!]?.selectedSessionId ===
-                  view.session.id
-                )
-                  store.select(workspaceRef, null)
-                await store.loadWorkspace(workspaceRef)
-              }}
-            >
-              清理 Studio 本地索引
-            </button>
-          </div>
-        )}
-        {view?.turns.some((turn) => turn.state === 'unknown') && (
-          <div>
-            结果未知，请核对项目文件。
-            <button
-              onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent('codexhost-refresh-tree', {
-                    detail: workspaceRefKey(workspaceRef),
-                  }),
-                )
-              }
-            >
-              刷新文件树
-            </button>
-          </div>
-        )}
-        {viewError && <div className="cclink-inline-notice error">{viewError}</div>}
-        {notice?.closedApproval && (
-          <div role="status">{notice.closedApproval} · 远端已结束此审批，无需再次应答。</div>
-        )}
-        {view?.turns.map((turn) => (
-          <TurnBlock key={turn.id} turn={turn} synced={notice?.messageIds} />
-        ))}
-        {view?.interactions.map((interaction) => (
-          <InteractionCard
-            key={JSON.stringify([
-              view.session.id,
-              interaction.requestId,
-              interaction.epoch,
-              interaction.turnId,
-            ])}
-            sessionId={view.session.id}
-            interaction={interaction}
-            disabled={!connected || !entry?.data?.chatEnabled}
-          />
-        ))}
-      </div>
-
-      {error && <div className="chs-error">{error}</div>}
-      <form
-        className="chs-composer"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void send(draft)
-        }}
-      >
-        <textarea
-          aria-label="CodexHost 消息"
-          value={draft}
-          placeholder={
-            connected
-              ? active
-                ? '本轮执行中，结束后可以继续发送'
-                : `让 ${machineName} 上的 AI 做点什么…`
-              : `${machineName} 的 CodexHost ${LINK_TEXT[link]}，暂不能发送`
-          }
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              if (canSend) void send(draft)
-            }
+      <AgentPanelView model={model} />
+      {updating && entry?.data?.remoteHost && (
+        <CodexHostConnectionDialog
+          mode={{
+            kind: 'update',
+            nodeId: 'codexhost:' + workspaceRef.endpointId,
+            name: machineName,
+            host: entry.data.remoteHost,
           }}
+          localCandidate={null}
+          onUseLocalImport={() => useAppPageStore.getState().openSettings('remote-devices')}
+          onSaved={() => setUpdating(false)}
+          onClose={() => setUpdating(false)}
         />
-        <div className="chs-composer-actions">
-          {!sessionId ? (
-            <>
-              {' '}
-              <select
-                aria-label="选择 AI"
-                value={harness}
-                onChange={(event) => setHarness(event.target.value as CodexHostSessionHarness)}
-              >
-                <option value="codex">Codex（写入需审批）</option>
-                <option value="claude-code" disabled={!claudeReady}>
-                  Claude Code{claudeReady ? '' : '（远端 CLI 未就绪或无法确认）'}
-                </option>
-                <option value="antigravity">agy（实验性）</option>
-              </select>
-              <button
-                type="button"
-                disabled={!connected}
-                onClick={() => setProbeRevision((v) => v + 1)}
-              >
-                刷新 AI 状态
-              </button>
-            </>
-          ) : (
-            <span className="chs-hint">
-              {session ? CODEXHOST_HARNESS_LABEL[session.harness] : ''}
-            </span>
-          )}
-          {active ? (
-            <button
-              type="button"
-              disabled={!connected || lastTurn?.state === 'stopping'}
-              onClick={() => void stop()}
-            >
-              停止
-            </button>
-          ) : (
-            <button type="submit" disabled={!canSend || !draft.trim()}>
-              发送
-            </button>
-          )}
-        </div>
-      </form>
-
+      )}
       {consent && (
         <ChatConsentDialog
           machineId={workspaceRef.endpointId}
@@ -355,278 +471,144 @@ export function CodexHostAgentPanel({
   )
 }
 
-function LinkBanner({
-  link,
-  machineName,
-  machineId,
-  remoteHost,
-  chatEnabled,
-}: {
-  link: CodexHostLinkState
-  machineName: string
-  machineId: string
-  remoteHost?: string
-  chatEnabled?: boolean
-}): React.ReactElement | null {
-  const [updating, setUpdating] = useState(false)
-  if (updating && remoteHost)
-    return (
-      <CodexHostConnectionDialog
-        mode={{
-          kind: 'update',
-          nodeId: 'codexhost:' + machineId,
-          name: machineName,
-          host: remoteHost,
-        }}
-        localCandidate={null}
-        onUseLocalImport={() => useAppPageStore.getState().openSettings('remote-devices')}
-        onSaved={() => setUpdating(false)}
-        onClose={() => setUpdating(false)}
-      />
-    )
-  if (link === 'reconnecting')
-    return (
-      <div className="chs-banner warn">正在重新连接 {machineName} 的 CodexHost，当前仅只读查看</div>
-    )
-  if (link === 'offline')
-    return <div className="chs-banner">{machineName} 的 CodexHost 已断开连接</div>
-  if (link === 'auth-failed')
-    return (
-      <div className="chs-banner error">
-        {machineName} 的登录凭据已失效。{' '}
-        <button
-          type="button"
-          className="chs-link"
-          onClick={() =>
-            remoteHost
-              ? setUpdating(true)
-              : useAppPageStore.getState().openSettings('remote-devices')
-          }
-        >
-          更新登录链接
-        </button>
-      </div>
-    )
-  if (link === 'online' && chatEnabled === false)
-    return (
-      <div className="chs-banner">
-        当前只能查看文件。发送第一句话时会请你确认开启这台电脑的对话。
-      </div>
-    )
-  return null
-}
-
-function TurnBlock({
-  turn,
-  synced,
-}: {
-  turn: CodexHostTurnView
-  synced?: string[]
-}): React.ReactElement {
-  const label =
-    turn.state === 'interrupted' && turn.interruptReason
-      ? INTERRUPT_TEXT[turn.interruptReason]
-      : TURN_TEXT[turn.state]
-  return (
-    <section className="chs-turn" data-turn-state={turn.state}>
-      {turn.items.map((item) => {
-        switch (item.kind) {
-          case 'user':
-            return (
-              <div key={item.id} className="chs-user">
-                {synced?.includes(item.id) && <small>同步追加 · </small>}
-                {item.text}
-              </div>
-            )
-          case 'assistant':
-            return (
-              <div key={item.id} className="chs-assistant">
-                <ConversationMarkdown source={item.text} />
-              </div>
-            )
-          case 'command':
-            return (
-              <details key={item.id} className="chs-tool">
-                <summary>
-                  <span>执行命令</span>
-                  <code>{item.command}</code>
-                  <em>
-                    {itemStatus(item.status)}
-                    {item.exitCode !== undefined ? ` · 退出码 ${item.exitCode}` : ''}
-                  </em>
-                </summary>
-                {item.output && <pre>{item.output}</pre>}
-              </details>
-            )
-          case 'file-change':
-            return (
-              <div key={item.id} className="chs-tool">
-                <span>修改文件</span> <code>{item.paths.join('、') || '（未列出）'}</code>{' '}
-                <em>{itemStatus(item.status)}</em>
-              </div>
-            )
-          default:
-            return (
-              <div key={item.id} className="chs-tool muted">
-                {item.label}
-              </div>
-            )
+export function projectInteraction(
+  interaction: CodexHostInteractionView,
+  sessionId: string,
+  disabled: boolean,
+  respond: (actionId: string, answers?: Record<string, string[]>) => void,
+): { question?: AgentPanelTimelineItem; permission?: AgentPanelPermissionModel } {
+  const id = JSON.stringify([
+    sessionId,
+    interaction.epoch,
+    interaction.turnId,
+    interaction.requestId,
+  ])
+  const question = interaction.questions?.length
+    ? {
+        kind: 'question' as const,
+        id,
+        question: {
+          id,
+          title: '待回答 · ' + interaction.title,
+          disabled,
+          questions: interaction.questions.map((q) => ({
+            id: q.id,
+            question: q.prompt,
+            optional: q.optional,
+            freeText: q.freeText,
+            multiSelect: q.multiple,
+            options: q.choices.map((label) => ({ label })),
+          })),
+          onSubmitChoices: (answers: Record<string, string[]>) => respond('answer', answers),
+        },
+      }
+    : undefined
+  const rows: AgentPanelPermissionModel['rows'] = []
+  if (interaction.description)
+    rows.push({ label: '详情', value: interaction.description, monospace: true })
+  if (interaction.questions?.length === 0)
+    rows.push({ label: '回答', value: '此问题请在 CodexHost Web 回答。' })
+  if (interaction.actions.some((a) => a.stopsTurn))
+    rows.push({ label: '提示', value: '选择“拒绝并停止本轮”会中断当前轮次。' })
+  const permission: AgentPanelPermissionModel | undefined =
+    rows.length || interaction.actions.length
+      ? {
+          id,
+          title: (interaction.questions ? '待回答' : '待审批') + ' · ' + interaction.title,
+          rows,
+          actions: interaction.actions.map((a) => ({
+            id: a.id,
+            label: a.stopsTurn
+              ? '拒绝并停止本轮'
+              : a.effect === 'deny'
+                ? '拒绝'
+                : a.effect === 'allowOnce'
+                  ? '仅本次允许'
+                  : a.label,
+            tone: a.effect === 'deny' ? 'reject' : 'approve',
+            disabled,
+            onInvoke: () => respond(a.id),
+          })),
         }
-      })}
-      <div className={`chs-turn-state ${turn.state}`}>
-        {label}
-        {turn.state === 'failed' && turn.error ? `：${turn.error}` : ''}
-        {turn.state === 'unknown' && '：本轮已结束，但无法确认结果，请先检查项目文件改动后再继续。'}
-      </div>
-    </section>
-  )
+      : undefined
+  return { permission, question }
 }
-
-export function InteractionCard({
-  sessionId,
-  interaction,
-  disabled,
-}: {
-  sessionId: string
-  interaction: CodexHostInteractionView
-  disabled: boolean
-}): React.ReactElement {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const actions = useMemo(
-    () =>
-      interaction.actions.map((action) => ({
-        ...action,
-        label: action.stopsTurn
-          ? '拒绝并停止本轮'
-          : action.effect === 'deny'
-            ? '拒绝'
-            : action.effect === 'allowOnce'
-              ? '仅本次允许'
-              : action.label,
-      })),
-    [interaction],
-  )
-  const [choices, setChoices] = useState<Record<string, string[]>>({})
-  const [custom, setCustom] = useState<Record<string, string>>({})
-  const answer = async (actionId: string): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await window.cclinkStudio.codexHostWorkspace.respond({
-        sessionId,
-        requestId: interaction.requestId,
-        epoch: interaction.epoch,
-        actionId,
-        ...(interaction.questions
-          ? {
-              answers: Object.fromEntries(
-                interaction.questions.map((q) => [
-                  q.id,
-                  [
-                    ...(choices[q.id] ?? []),
-                    ...(custom[q.id]?.trim() ? [custom[q.id]!.trim()] : []),
-                  ],
-                ]),
-              ),
-            }
-          : {}),
+export function projectTurns(
+  turns: CodexHostTurnView[],
+  conversationId: string,
+  workspaceKey: string | null,
+  synced?: string[],
+): AgentPanelTimelineItem[] {
+  const timeline: AgentPanelTimelineItem[] = []
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      const id = JSON.stringify([turn.id, item.id])
+      let content: AgentMessage['content']
+      let rawText = ''
+      if (item.kind === 'user' || item.kind === 'assistant') {
+        rawText =
+          (item.kind === 'user' && synced?.includes(item.id) ? '同步追加 · ' : '') + item.text
+        content = [{ type: 'text', text: rawText }]
+      } else if (item.kind === 'other') {
+        timeline.push({ kind: 'status', id, label: item.label })
+        continue
+      } else {
+        const result =
+          itemStatus(item.status) +
+          (item.kind === 'command' && item.exitCode !== undefined
+            ? ' · 退出码 ' + item.exitCode
+            : '') +
+          (item.kind === 'command' && item.output ? '\n' + item.output : '')
+        content = [
+          {
+            type: 'tool_use',
+            id,
+            name: item.kind === 'command' ? '执行命令' : '修改文件',
+            input: {
+              ...(item.kind === 'command' ? { command: item.command } : { paths: item.paths }),
+              状态: itemStatus(item.status),
+            },
+          },
+        ]
+        if (['completed', 'failed', 'declined', 'cancelled', 'interrupted'].includes(item.status))
+          content.push({
+            type: 'tool_result',
+            tool_use_id: id,
+            content: result,
+            is_error: item.status !== 'completed',
+          })
+        else if (item.kind === 'command' && item.output)
+          content.push({ type: 'text', text: item.output })
+      }
+      timeline.push({
+        kind: 'message',
+        detached: true,
+        id,
+        conversationId,
+        workspaceKey,
+        message: {
+          id,
+          role: item.kind === 'user' ? 'user' : 'assistant',
+          timestamp: 0,
+          content,
+          rawText,
+        },
       })
-      if (!result.success) setError(result.error.message)
-      await useCodexHostSessionStore.getState().loadSession(sessionId)
-    } catch {
-      setError('无法提交，请刷新会话后重试')
-    } finally {
-      setBusy(false)
     }
+    timeline.push({
+      kind: 'status',
+      id: 'turn:' + turn.id,
+      label:
+        turn.state === 'interrupted' && turn.interruptReason
+          ? INTERRUPT_TEXT[turn.interruptReason]
+          : TURN_TEXT[turn.state],
+      detail:
+        turn.state === 'unknown'
+          ? '本轮已结束，但无法确认结果，请先检查项目文件改动后再继续。'
+          : turn.error,
+    })
   }
-  return (
-    <div
-      className="chs-approval"
-      role="group"
-      aria-label={interaction.questions ? '待回答' : '待审批'}
-    >
-      <strong>
-        {interaction.questions ? '待回答' : '待审批'} · {interaction.title}
-      </strong>
-      {interaction.questions &&
-        (interaction.questions.length ? (
-          <>
-            {interaction.questions.map((q) => (
-              <fieldset disabled={busy || disabled} key={q.id}>
-                <legend>{q.prompt}</legend>
-                {q.choices.map((label) => (
-                  <label key={label}>
-                    <input
-                      type={q.multiple ? 'checkbox' : 'radio'}
-                      name={interaction.requestId + q.id}
-                      checked={choices[q.id]?.includes(label) ?? false}
-                      onChange={(event) => {
-                        const selected = event.target.checked
-                        setChoices((prev) => ({
-                          ...prev,
-                          [q.id]: q.multiple
-                            ? selected
-                              ? [...(prev[q.id] ?? []), label]
-                              : (prev[q.id]?.filter((v) => v !== label) ?? [])
-                            : [label],
-                        }))
-                        if (!q.multiple) setCustom((prev) => ({ ...prev, [q.id]: '' }))
-                      }}
-                    />
-                    {label}
-                  </label>
-                ))}
-                {q.freeText && (
-                  <input
-                    aria-label={q.prompt}
-                    maxLength={8000}
-                    value={custom[q.id] ?? ''}
-                    onChange={(e) => {
-                      setCustom({ ...custom, [q.id]: e.target.value })
-                      if (!q.multiple) setChoices({ ...choices, [q.id]: [] })
-                    }}
-                  />
-                )}
-              </fieldset>
-            ))}
-            <button
-              type="button"
-              disabled={
-                disabled ||
-                busy ||
-                interaction.questions.some(
-                  (q) => !q.optional && !choices[q.id]?.length && !custom[q.id]?.trim(),
-                )
-              }
-              onClick={() => void answer('answer')}
-            >
-              提交回答
-            </button>
-          </>
-        ) : (
-          <small>此问题请在 CodexHost Web 回答。</small>
-        ))}
-      {interaction.description && <pre>{interaction.description}</pre>}
-      {actions.some((action) => action.stopsTurn) && (
-        <small>选择“拒绝并停止本轮”会中断当前轮次。</small>
-      )}
-      <div className="chs-approval-actions">
-        {actions.map((action) => (
-          <button
-            key={action.id}
-            type="button"
-            className={action.effect === 'deny' ? 'deny' : 'allow'}
-            disabled={busy || disabled}
-            onClick={() => void answer(action.id)}
-          >
-            {action.label}
-          </button>
-        ))}
-      </div>
-      {error && <div className="chs-error">{error}</div>}
-    </div>
-  )
+  return timeline
 }
 
 function ChatConsentDialog({
@@ -728,8 +710,11 @@ function CodexHostSessionsListFor({
         >
           <strong>{session.title}</strong>
           <small>
-            {CODEXHOST_HARNESS_LABEL[session.harness]} ·{' '}
-            {new Date(session.updatedAt).toLocaleString()}
+            {session.harnessName ??
+              (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
+                ? CODEXHOST_HARNESS_LABEL[session.harness]
+                : session.harness)}{' '}
+            · {new Date(session.updatedAt).toLocaleString()}
           </small>
         </button>
       ))}
