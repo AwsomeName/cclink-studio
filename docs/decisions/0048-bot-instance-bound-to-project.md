@@ -1,6 +1,6 @@
 # ADR 0048：Bot 实例绑定项目空间、类型与实例分离、单入口收敛与看板上下文操作
 
-- 状态：accepted（2026-12-08 用户确认 Bot 实例绑定项目空间及设计稿 §7 四项推荐选项；尚未实施）
+- 状态：accepted，已实施（2026-12-08 用户确认；2026-12-09 1a～2b、写权限、应用内编辑、身份与记忆、主聊天修订交办、macOS 单层命令沙箱合入本地 main，经 agy 隔离 Electron 验收。真实 Claude/Codex 云端后端与 Windows/Linux 实机尚待真人验收；非阻断 P2/P3 见设计稿后续清单）
 - 日期：2026-12-08
 - 负责人：用户
 - 设计稿：[`docs/design/bot-project-boundary-2026-12-08/README.md`](../design/bot-project-boundary-2026-12-08/README.md)、[`mockup.html`](../design/bot-project-boundary-2026-12-08/mockup.html)
