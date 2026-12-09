@@ -1,3 +1,4 @@
+import { ArchivedDesk } from './owner-deletion'
 import { DeskRevisionCard } from './desk-revision-card'
 import { useOwnerView } from './owner-view-store'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
@@ -34,7 +35,10 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
   const p = useOwnerProfiles((s) => (ownerId ? s.items.find((x) => x.id === ownerId) : undefined))
   const error = useOwnerProfiles((s) => s.error)
   const affairs = useOwners((s) => s.items)
+  const deleted = useOwnerProfiles((s) => ownerId && s.deletedNames[ownerId])
+  const messages = useAgentStore((s) => s.conversations[activeId]?.messages)
   if (!ownerId) return null
+  if (deleted) return () => <ArchivedDesk messages={messages ?? []} />
   const notices = affairs.flatMap((a) =>
     (a.directory?.deliveries ?? [])
       .filter((entry) => entry.ownerId === ownerId)

@@ -110,6 +110,7 @@ export const affair = z.object({
    * Set when the user paused the Owner on this affair (ADR 0039): no new work is dispatched until
    * the user resumes. Pausing also stops runs in flight.
    */
+  closedAt: z.number().int().nonnegative().optional(),
   paused: z
     .object({ at: z.number(), reason: z.string().max(200) })
     .nullable()

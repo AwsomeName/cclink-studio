@@ -17,6 +17,7 @@ import {
  */
 type State = {
   items: OwnerProfile[]
+  deletedNames: Record<string, string>
   loaded: boolean
   error: string
   /** Owner to preselect in the next "new affair" form (set when starting from an Owner). */
@@ -33,13 +34,14 @@ const put = (items: OwnerProfile[], p: OwnerProfile) =>
 
 export const useOwnerProfiles = create<State>((set, get) => ({
   items: [],
+  deletedNames: {},
   loaded: false,
   error: '',
   preselect: null,
   load: async () => {
     try {
-      const { items, error } = await window.cclinkStudio.ownerProfiles.list()
-      set({ items, error: error ?? '', loaded: true })
+      const { items, error, deletedNames } = await window.cclinkStudio.ownerProfiles.list()
+      set({ items, deletedNames: deletedNames ?? {}, error: error ?? '', loaded: true })
     } catch (e) {
       set({ error: 'Bot 档案读取失败：' + String(e), loaded: true })
     }

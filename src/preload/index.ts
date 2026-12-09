@@ -7,7 +7,11 @@ import { ownerResearchIpc } from '../shared/ipc/owner-research'
 import { ownerSourceIpc } from '../shared/ipc/owner-source'
 import { ownerWebIpc } from '../shared/ipc/owner-web'
 import { ownerPreferencesIpc } from '../shared/ipc/owner-preferences'
-import { ownerProfileIpc } from '../shared/ipc/owner-profile'
+import {
+  ownerProfileIpc,
+  ownerProfileIpcEvents,
+  parseOwnerProfileChanged,
+} from '../shared/ipc/owner-profile'
 import {
   ownerMemoryIpc,
   ownerMemoryIpcEvents,
@@ -576,6 +580,20 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
   },
   ownerProfiles: {
+    onChanged: (callback: (id: string) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, raw: unknown) => {
+        const id = parseOwnerProfileChanged(raw)
+        if (id) callback(id)
+      }
+      ipcRenderer.on(ownerProfileIpcEvents.changed, handler)
+      return () => ipcRenderer.removeListener(ownerProfileIpcEvents.changed, handler)
+    },
+    delete: (id: string, confirmed: boolean) =>
+      invokeIpcContract(ownerProfileIpc.delete, id, confirmed),
+    deleted: () => invokeIpcContract(ownerProfileIpc.deleted),
+    restore: (id: string) => invokeIpcContract(ownerProfileIpc.restore, id),
+    resolveBlocker: (id: string, affair: string, revision: number, target: string | null) =>
+      invokeIpcContract(ownerProfileIpc.resolveBlocker, id, affair, revision, target),
     sandboxStatus: () => invokeIpcContract(ownerProfileIpc.sandboxStatus),
     list: () => invokeIpcContract(ownerProfileIpc.list),
     locateHomes: () => invokeIpcContract(ownerProfileIpc.locateHomes),
@@ -623,6 +641,10 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     },
   },
   ownerMemory: {
+    addRule: (id: string, text: string) => invokeIpcContract(ownerMemoryIpc.addRule, id, text),
+    tidy: (id: string) => invokeIpcContract(ownerMemoryIpc.tidy, id),
+    decideTidy: (id: string, token: string, entries: string[], accept: boolean) =>
+      invokeIpcContract(ownerMemoryIpc.decideTidy, id, token, entries, accept),
     onChanged: (callback: (id: string) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
         const id = parseMemoryOwnerId(value)

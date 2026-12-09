@@ -13,7 +13,9 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { useOwners } from './owner-store'
 import { useOwnerPrefs, currentWorker } from './owner-status'
-import { OwnerAvatar, ProfileEditor, MemoryList } from './owner-people'
+import { OwnerAvatar, ProfileEditor } from './owner-people'
+import { OwnerMemorySettings } from './owner-memory-settings'
+import { DeleteOwner } from './owner-deletion'
 import { OwnerDescriptionEditor } from './owner-description-editor'
 import { OwnerDeskContext } from './owner-desk-context'
 import { OwnerLifecycleActions } from './owner-lifecycle-actions'
@@ -274,7 +276,7 @@ export function OwnerInstanceSettings({ ownerId }: { ownerId: string }) {
               <OwnerDescriptionEditor ownerId={ownerId} visible />
             </>,
           )}
-          {group('记忆', <MemoryList ownerId={ownerId} />)}
+          {group('记忆', <OwnerMemorySettings key={ownerId} ownerId={ownerId} />)}
           {group('权限与安全', <Permissions p={p} />)}
           {group(
             '运行时与主聊天',
@@ -357,7 +359,7 @@ export function OwnerInstanceSettings({ ownerId }: { ownerId: string }) {
               <div className="own-settings-row">
                 <OwnerLifecycleActions p={p} />
               </div>
-              <p>停用保留历史署名。删除 Bot 即将提供。</p>
+              <DeleteOwner key={ownerId} p={p} />
             </>,
           )}
         </main>

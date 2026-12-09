@@ -181,7 +181,8 @@ function DirectiveState({ r, from }: { r: NonNullable<Affair['research']>; from:
 export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer' }) {
   const center = part === 'center'
   const owner = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId))
-  const ownerName = owner?.name ?? 'Bot'
+  const deleted = useOwnerProfiles((s) => a.ownerId && s.deletedNames[a.ownerId])
+  const ownerName = owner?.name ?? (deleted ? '已删除的 Bot：' + deleted : 'Bot')
   const notice = useOwnerShared((s) => s.notices[a.id] ?? '')
   const setNotice = (value: string) => useOwnerShared.getState().setNotice(a.id, value)
   const r = a.research!,

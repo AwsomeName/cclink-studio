@@ -67,6 +67,7 @@ export const ownerProfile = ownerCreateInput.extend({
 export type OwnerProfile = z.infer<typeof ownerProfile>
 export const ownerProfileList = z.object({
   items: z.array(ownerProfile).max(200),
+  deletedNames: z.record(z.string().uuid(), name).optional(),
   /** Present when the profiles file exists but cannot be read; nothing is overwritten then. */
   error: z.string().optional(),
 })
@@ -90,3 +91,19 @@ export function parseOwnerConversation(
   const match = id ? OWNER_CONVERSATION.exec(id) : null
   return match ? { affairId: match[1], mode: match[2] } : null
 }
+
+export interface DeletedOwner {
+  id: string
+  name: string
+  workspaceHome: OwnerProfile['workspaceHome']
+  deletedAt: number
+  projectPath?: string
+  expiresAt: number
+}
+export type OwnerDeletion =
+  | {
+      status: 'blocked'
+      affairs: Array<{ id: string; title: string; revision: number }>
+      candidates: Array<{ id: string; name: string }>
+    }
+  | { status: 'ready' | 'deleted' }

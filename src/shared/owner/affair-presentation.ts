@@ -15,6 +15,7 @@ export interface AffairRuntimeFacts {
   workerLoading?: boolean
   pendingPermissions?: readonly ToolConfirmationRequest[]
   owner?: Pick<OwnerProfile, 'id' | 'status' | 'name'>
+  deletedOwnerName?: string
   ownerBusyElsewhere?: boolean
   homeLocation?: HomeLocation
   directoryConflict?: boolean
@@ -83,6 +84,7 @@ export interface AffairPresentation {
   blockedOnYou: boolean
   ownerId: Affair['ownerId']
   ownerName: string
+  readOnly?: boolean
   /** Only verified deliveries contribute an unread item, independently of their current blocker. */
   unreadDelivery?: { gaps: number }
   /** Absent until an agreement defines its scope. An empty agreement scope is meaningful. */
@@ -192,6 +194,16 @@ function classify(
       secondaryAction: f.directoryConflict
         ? action('loadSaved', '放弃本次修改，载入磁盘版本')
         : action('diagnostics', '复制诊断'),
+    }
+  if (a.closedAt || f.deletedOwnerName)
+    return {
+      group: 'done',
+      tone: 'done',
+      label: a.closedAt ? '已关闭' : '已完成',
+      blocker: '无',
+      summary: a.closedAt ? '用户已关闭这件交办。' : '历史交办已归档。',
+      stageIndex: 4,
+      primaryAction: a.closedAt ? action('log', '查看记录') : action('report', '打开报告'),
     }
   if (f.homeLocation?.status === 'missing')
     return {
@@ -499,7 +511,10 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
 }
 
 export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): AffairPresentation {
-  const ownerName = facts.owner?.name ?? (a.ownerId ? 'Bot' : '未指派')
+  const ownerName =
+    facts.owner?.name ??
+    (facts.deletedOwnerName ? '已删除的 Bot：' + facts.deletedOwnerName : undefined) ??
+    (a.ownerId ? 'Bot' : '未指派')
   const deskRevision = reviewDeskRevision(a, facts.now)
   const state = classify(a, facts, ownerName, deskRevision)
   const at = deliveryAt(a)
@@ -519,7 +534,11 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
     ...state,
     deskRevision,
     unreadDelivery:
-      at !== undefined && (facts.viewedDeliveryAt ?? -1) < at && facts.now < at + DELIVERY_WINDOW
+      !a.closedAt &&
+      !facts.deletedOwnerName &&
+      at !== undefined &&
+      (facts.viewedDeliveryAt ?? -1) < at &&
+      facts.now < at + DELIVERY_WINDOW
         ? { gaps: a.directory?.deliveries?.at(-1)?.gaps ?? a.research?.report?.gaps?.length ?? 0 }
         : undefined,
     scope: plan
@@ -527,6 +546,7 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
       : undefined,
     ownerId: a.ownerId,
     ownerName,
+    readOnly: !a.directory?.error && (!!a.closedAt || !!facts.deletedOwnerName),
     group,
     timeHint,
     stepSummary: currentSteps(a),

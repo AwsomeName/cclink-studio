@@ -20,6 +20,13 @@ async function call(method, params) {
 const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
+  if (setup.tidySmoke) {
+    assert.equal(server.enabled, false)
+    assert.deepEqual(server.enabled_tools, [])
+    assert.match(input, /先写摘要/)
+    assert.match(input, /先列摘要/)
+    return JSON.stringify([{ action: 'merge', ids: ['M-2', 'M-3'], text: '交付时先列摘要' }])
+  }
   if (setup.draftSmoke === 'hold') return new Promise(() => {})
   if (setup.draftSmoke === 'reply') return '请补充调研目标。'
   const listed = (await call('tools/list', {})).tools.map((t) => t.name)

@@ -326,3 +326,30 @@ it('keeps the report watermark independent from a pending revision and later edi
   expect(read({ ...a, directory: { ...directory } }).unreadDelivery).toBeUndefined()
   expect(read(affair()).scope).toBeUndefined()
 })
+
+it('retains deleted authors in history and removes their blockers and unread deliveries', () => {
+  const delivered = affair(
+    { phase: 'done', report },
+    {
+      directory: {
+        ...directory,
+        deliveries: [{ ownerId: 'owner', revision: 1, at: 100, gaps: 1 }],
+      },
+    },
+  )
+  const deleted = { owner: undefined, deletedOwnerName: '小研' }
+  expect(read(delivered, deleted)).toMatchObject({
+    group: 'done',
+    ownerName: '已删除的 Bot：小研',
+    blockedOnYou: false,
+    unreadDelivery: undefined,
+  })
+  expect(
+    read(affair({}, { closedAt: 10, paused: { at: 10, reason: '用户已关闭交办' } }), deleted),
+  ).toMatchObject({
+    group: 'done',
+    label: '已关闭',
+    blockedOnYou: false,
+    primaryAction: { kind: 'log' },
+  })
+})

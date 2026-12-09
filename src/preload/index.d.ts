@@ -163,6 +163,19 @@ export interface CCLinkStudioAPI {
     preview: (id: string, name: string) => Promise<string>
   }
   ownerProfiles: {
+    onChanged(callback: (id: string) => void): () => void
+    delete: (
+      id: string,
+      confirmed: boolean,
+    ) => Promise<import('../shared/owner/profile').OwnerDeletion>
+    deleted: () => Promise<import('../shared/owner/profile').DeletedOwner[]>
+    restore: (id: string) => Promise<void>
+    resolveBlocker: (
+      id: string,
+      affair: string,
+      revision: number,
+      target: string | null,
+    ) => Promise<void>
     sandboxStatus: () => Promise<import('../shared/ipc/owner-profile').OwnerSandboxStatus>
     list: () => Promise<import('../shared/owner/profile').OwnerProfileList>
     locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
@@ -211,6 +224,9 @@ export interface CCLinkStudioAPI {
     ) => () => void
   }
   ownerMemory: {
+    addRule: (id: string, text: string) => Promise<import('../shared/owner/memory').MemoryEntry>
+    tidy: (id: string) => Promise<import('../shared/owner/memory').MemoryTidyPlan>
+    decideTidy: (id: string, token: string, entries: string[], accept: boolean) => Promise<void>
     onChanged(callback: (ownerId: string) => void): () => void
     list: (ownerId: string) => Promise<import('../shared/owner/memory').MemoryEntry[]>
     propose: (

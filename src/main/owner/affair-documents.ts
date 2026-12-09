@@ -141,7 +141,9 @@ function dispatchState(r: Research, confirmed: boolean, issue: string) {
 
 export function scheduleDocument(a: AffairRecord, revision: number) {
   const r = a.research!
-  const [actor, waiting, next] = dispatchState(r, a.confirmed, a.issue)
+  const [actor, waiting, next] = a.closedAt
+    ? ['用户', '交办已关闭', '已结束']
+    : dispatchState(r, a.confirmed, a.issue)
   const decision = r.decisions?.at(-1)
   const assignment = r.decisions
     ?.slice()

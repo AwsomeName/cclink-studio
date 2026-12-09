@@ -44,3 +44,17 @@ export function memoryRejection(text: string): string | null {
   if (GRANT_LIKE.test(text)) return '记忆不能授予权限；权限只能在 Bot 看板里由你修改'
   return null
 }
+
+export const MEMORY_TIDY_THRESHOLD = 20
+export const memoryTidyChange = z
+  .object({
+    action: z.enum(['merge', 'rewrite', 'delete']),
+    ids: z.array(memoryEntry.shape.id).min(1).max(100),
+    text: z.string().trim().max(300),
+  })
+  .strict()
+export type MemoryTidyChange = z.infer<typeof memoryTidyChange>
+export interface MemoryTidyPlan {
+  token: string
+  changes: MemoryTidyChange[]
+}

@@ -1225,12 +1225,38 @@ export class WorkspaceStateService {
     }
   }
 
+  private deskArchiveTime?: (id: string) => number | null | undefined
+  setOwnerDeskArchiveLookup(lookup: (id: string) => number | null | undefined) {
+    this.deskArchiveTime = lookup
+  }
   private reconcileOwnerSessionIds(value: unknown, previous?: unknown): unknown {
     const saved = value as ConversationSnapshotShape | undefined
-    if (!this.isOwnerSessionCurrent || !saved?.conversations) return value
+    if (!saved?.conversations) return value
     let conversations = saved.conversations
     for (const [id, item] of Object.entries(saved.conversations)) {
-      if (!isOwnerConversationId(id) || !item || typeof item !== 'object' || !('sessionId' in item))
+      if (
+        id.startsWith('owner-desk-') &&
+        this.deskArchiveTime &&
+        item &&
+        typeof item === 'object'
+      ) {
+        const at = this.deskArchiveTime(id.slice('owner-desk-'.length))
+        const desk = item as { archivedAt?: number | null; ownerArchived?: boolean }
+        if (
+          (at && (!desk.ownerArchived || !desk.archivedAt)) ||
+          (at === null && desk.ownerArchived)
+        ) {
+          if (conversations === saved.conversations) conversations = { ...conversations }
+          conversations[id] = { ...desk, archivedAt: at, ownerArchived: !!at }
+        }
+      }
+      if (
+        !this.isOwnerSessionCurrent ||
+        !isOwnerConversationId(id) ||
+        !item ||
+        typeof item !== 'object' ||
+        !('sessionId' in item)
+      )
         continue
       if (typeof item.sessionId !== 'string' || this.isOwnerSessionCurrent(id, item.sessionId))
         continue
@@ -1242,7 +1268,7 @@ export class WorkspaceStateService {
       const current =
         prior?.sessionId && this.isOwnerSessionCurrent(id, prior.sessionId) ? prior : null
       conversations[id] = {
-        ...item,
+        ...(conversations[id] as object),
         sessionId: current?.sessionId ?? null,
         sessionCompatibilityFingerprint: current?.sessionCompatibilityFingerprint ?? null,
       }
@@ -1786,6 +1812,12 @@ export class WorkspaceStateService {
         ? { ...saved, activeConversationId: null }
         : saved
     }
+    const mutationId = options?.conversationHistoryMutation?.conversationId
+    if (
+      mutationId?.startsWith('owner-desk-') &&
+      this.deskArchiveTime?.(mutationId.slice('owner-desk-'.length))
+    )
+      throw Error('已删除 Bot 的主聊天归档只读')
     const result = protectConversationHistory(
       current.sections.agentConversations,
       value,

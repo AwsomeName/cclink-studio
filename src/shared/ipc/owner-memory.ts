@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   memoryProposal,
+  type MemoryTidyPlan,
   type MemoryEntry,
   type MemoryInjection,
   type MemoryProposal,
@@ -10,6 +11,19 @@ import { defineIpcInvoke } from './contract'
 const ownerId = z.string().uuid()
 const entryId = z.string().regex(/^M-\d{1,6}$/)
 export const ownerMemoryIpc = {
+  addRule: defineIpcInvoke<[string, string], MemoryEntry>('owner-memory:add-rule', (args) =>
+    z.tuple([ownerId, memoryProposal.shape.text]).parse(args),
+  ),
+  tidy: defineIpcInvoke<[string], MemoryTidyPlan>('owner-memory:tidy', (args) =>
+    z.tuple([ownerId]).parse(args),
+  ),
+  decideTidy: defineIpcInvoke<[string, string, string[], boolean], void>(
+    'owner-memory:decide-tidy',
+    (args) =>
+      z
+        .tuple([ownerId, z.string().uuid(), z.array(entryId).min(1).max(2000), z.boolean()])
+        .parse(args),
+  ),
   list: defineIpcInvoke<[string], MemoryEntry[]>('owner-memory:list', (args) =>
     z.tuple([ownerId]).parse(args),
   ),

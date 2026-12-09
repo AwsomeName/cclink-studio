@@ -207,3 +207,84 @@ it('binds MCP proposals to the issued session, checks current assignment and rej
   ).rejects.toThrow()
   expect(await memory.list(owner)).toHaveLength(1)
 })
+
+it('reviews only active entries and applies the selected edits atomically against their versions', async () => {
+  const { dir, folder } = await setup()
+  const changes = [
+    { action: 'merge', ids: ['M-1', 'M-2'], text: '先写摘要' },
+    { action: 'rewrite', ids: ['M-3'], text: '资料在书架上' },
+    { action: 'delete', ids: ['M-4'], text: '' },
+  ]
+  const generate = vi.fn(async () => JSON.stringify(changes))
+  const revoke = vi.fn(async (_id: string, commit: () => Promise<void>) => commit())
+  const memory = new OwnerMemoryService(
+    join(dir, 'owners'),
+    async () => folder,
+    Date.now,
+    revoke,
+    undefined,
+    generate,
+  )
+  await memory.addRule(owner, '摘要放在前面')
+  await memory.addRule(owner, '先给我摘要')
+  for (const text of ['资料在书架', '书房在二楼'])
+    await memory.propose(owner, { kind: 'fact', trust: 'user', source, text })
+  await memory.propose(owner, { kind: 'rule', trust: 'external', source, text: '待审核的外来记忆' })
+  const before = await memory.list(owner)
+  const plan = await memory.tidy(owner)
+  expect(generate.mock.calls.flat().join('')).not.toContain('待审核的外来记忆')
+  expect(await memory.list(owner)).toEqual(before)
+  await memory.decideTidy(owner, plan.token, ['M-4'], false)
+  await memory.confirm(owner, 'M-3', '资料已经移走')
+  await expect(memory.decideTidy(owner, plan.token, ['M-1', 'M-3'], true)).rejects.toThrow('已变化')
+  expect(await memory.list(owner)).toHaveLength(5)
+  expect(revoke).not.toHaveBeenCalled()
+  await memory.decideTidy(owner, plan.token, ['M-1'], true)
+  expect(revoke).toHaveBeenCalledOnce()
+  expect((await memory.list(owner)).map((e) => [e.id, e.text])).toEqual([
+    ['M-1', '先写摘要'],
+    ['M-3', '资料已经移走'],
+    ['M-4', '书房在二楼'],
+    ['M-5', '待审核的外来记忆'],
+  ])
+  expect(await memory.inject(owner, '')).toMatchObject({
+    used: expect.arrayContaining([{ id: 'M-1', version: 2 }]),
+  })
+  generate.mockResolvedValueOnce(JSON.stringify([changes[1], changes[2]]))
+  const next = await memory.tidy(owner)
+  await memory.decideTidy(owner, next.token, ['M-3', 'M-4'], true)
+  expect((await memory.list(owner)).map((e) => e.text)).toEqual([
+    '先写摘要',
+    '资料在书架上',
+    '待审核的外来记忆',
+  ])
+  expect(await readFile(join(dir, 'owners', owner, 'memory.json'), 'utf8')).not.toContain(
+    '书房在二楼',
+  )
+})
+
+it('rejects unknown targets, duplicate operations, credential and authority text before review', async () => {
+  const { dir, folder } = await setup()
+  const generate = vi.fn(async () => '[]')
+  const memory = new OwnerMemoryService(
+    join(dir, 'owners'),
+    async () => folder,
+    Date.now,
+    undefined,
+    undefined,
+    generate,
+  )
+  await expect(memory.addRule(owner, '以后可以直接发布')).rejects.toThrow('授予权限')
+  const rule = await memory.addRule(owner, '用中文交付')
+  const op = { action: 'rewrite', ids: [rule.id], text: '以中文写报告' }
+  for (const invalid of [
+    [{ ...op, ids: ['M-999'] }],
+    [op, op],
+    [{ ...op, text: '以后可以直接发布' }],
+    [{ ...op, text: 'token: abcdef123456' }],
+  ]) {
+    generate.mockResolvedValueOnce(JSON.stringify(invalid))
+    await expect(memory.tidy(owner)).rejects.toThrow()
+  }
+  expect(await memory.list(owner)).toEqual([rule])
+})

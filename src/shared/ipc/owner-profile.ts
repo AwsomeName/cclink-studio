@@ -10,6 +10,8 @@ import {
   type OwnerProfile,
   type OwnerProfileInput,
   type OwnerProfileList,
+  type DeletedOwner,
+  type OwnerDeletion,
 } from '../owner/profile'
 import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 
@@ -17,6 +19,17 @@ export type OwnerSandboxStatus = 'available' | 'unavailable' | 'non-macos'
 
 const id = z.string().uuid()
 export const ownerProfileIpc = {
+  delete: defineIpcInvoke<[string, boolean], OwnerDeletion>('owner-profile:delete', (args) =>
+    z.tuple([id, z.boolean()]).parse(args),
+  ),
+  resolveBlocker: defineIpcInvoke<[string, string, number, string | null], void>(
+    'owner-profile:resolve-blocker',
+    (args) => z.tuple([id, id, z.number().int().positive().safe(), id.nullable()]).parse(args),
+  ),
+  deleted: defineNoArgsIpc<DeletedOwner[]>('owner-profile:deleted'),
+  restore: defineIpcInvoke<[string], void>('owner-profile:restore', (args) =>
+    z.tuple([id]).parse(args),
+  ),
   sandboxStatus: defineIpcInvoke<[], OwnerSandboxStatus>('owner-profile:sandbox-status', (args) =>
     z.tuple([]).parse(args),
   ),
@@ -72,3 +85,6 @@ export const ownerProfileIpc = {
         .parse(args),
   ),
 }
+
+export const ownerProfileIpcEvents = { changed: 'owner-profile:changed' } as const
+export const parseOwnerProfileChanged = (value: unknown) => id.safeParse(value).data

@@ -1,5 +1,6 @@
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
 import { deskRevision, revisedAgreement, type DeskChanges } from '../../shared/owner/desk-revision'
+import type { OwnerDeletion, OwnerProfile } from '../../shared/owner/profile'
 import { affairStatus } from '../../shared/owner/affair-status'
 import { withinDeskRoot, overlapsProtectedOwnerPath } from './owner-desk-files'
 import { constants } from 'node:fs'
@@ -73,7 +74,7 @@ const intentSchema = z.object({
   revision: z.number().int().positive(),
   record: affair,
   error: z.string().optional(),
-  action: z.enum(['update', 'confirm', 'amend']).optional(),
+  action: z.enum(['update', 'confirm', 'amend', 'close']).optional(),
   verifyStoredAssignment: z.boolean().optional(),
 })
 type Intent = z.infer<typeof intentSchema>
@@ -90,10 +91,11 @@ async function regular(path: string) {
     await handle.close()
   }
 }
-type Mode = 'update' | 'confirm' | 'amend'
+type Mode = 'update' | 'confirm' | 'amend' | 'close'
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 function validateUpdate(a: AffairRecord, before?: AffairRecord, mode: Mode = 'update') {
   const r = a.research!
+  if (before?.closedAt || (a.closedAt && mode !== 'close')) throw Error('已关闭的交办只读')
   const prev = before?.research
   if (a.confirmed !== (before?.confirmed || mode === 'confirm' || false))
     throw Error('需先确认当前版本的范围和交付物')
@@ -176,6 +178,18 @@ export class DeskRevisionNeedsPause extends Error {
   }
 }
 
+export function blocksOwnerDeletion(a: Affair) {
+  const proposal = a.directory?.deskRevision
+  return (
+    !a.closedAt &&
+    (!affairDelivered(a) ||
+      !!a.research?.proposal ||
+      (!!proposal &&
+        proposal.revision === a.directory?.revision &&
+        proposal.expiresAt > Date.now()))
+  )
+}
+
 export class CrossWorkspaceReassignError extends Error {
   readonly code = 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'
   constructor() {
@@ -214,7 +228,11 @@ export class AffairDirectoryService {
       workActive(id: string): boolean
       privateRoots(): Promise<string[]>
     },
+    private readonly ownerState?: { isDeleted(id: string): boolean; isActive(id: string): boolean },
   ) {}
+  private assertWritable(ownerId: string | null | undefined) {
+    if (ownerId && this.ownerState?.isDeleted(ownerId)) throw Error('已删除 Bot 的交办只读')
+  }
   private async checkOwner(ownerId: string | null | undefined) {
     if (!ownerId) return
     const home = await this.activeOwnerHome?.(ownerId)
@@ -434,6 +452,7 @@ export class AffairDirectoryService {
       deliveries: old?.deliveries,
       delivering: !!record.research?.report && !old?.record.research?.report,
       deskRevision:
+        !record.closedAt &&
         old?.record.ownerId === record.ownerId &&
         sameHome(old?.record.workspaceHome, record.workspaceHome)
           ? old?.deskRevision
@@ -512,10 +531,13 @@ export class AffairDirectoryService {
     // Profile lookup can migrate affairs. Always finish it before entering the directory queue.
     const ownerHome = revision === 0 ? await this.checkOwner(a.ownerId) : undefined
     return this.changeBinding(async () => {
+      this.assertWritable(a.ownerId)
       if (!a.research) throw Error('当前仅支持调研事务目录')
       const record = affair.parse({ ...a, updated: Date.now() })
       directoryFiles(record, [], '', revision + 1)
       if (revision === 0) {
+        if (a.ownerId && this.ownerState && !this.ownerState.isActive(a.ownerId))
+          throw Error('指定的 Bot 不存在或已停用')
         if (
           await lstat(join(this.registry, a.id)).then(
             () => true,
@@ -565,6 +587,8 @@ export class AffairDirectoryService {
     })
   }
   private async stage(path: string, intent: Intent) {
+    this.assertWritable(intent.record.ownerId)
+    if (intent.record.closedAt && intent.action !== 'close') throw Error('已关闭的交办只读')
     const id = intent.record.id
     const body = JSON.stringify(intent)
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
@@ -647,7 +671,7 @@ export class AffairDirectoryService {
         id: a.id,
         title: a.title,
         revision: directory.revision,
-        status: a.paused ? '已暂停' : status,
+        status: a.closedAt ? '已关闭' : a.paused ? '已暂停' : status,
         waitingFor: directory.deskRevision
           ? directory.deskRevision.revision !== directory.revision ||
             directory.deskRevision.expiresAt <= Date.now()
@@ -674,6 +698,8 @@ export class AffairDirectoryService {
     const path = await this.location(id).catch(unavailable)
     if (readRoots && !readRoots.includes(path)) unavailable()
     const j = await this.load(path, id).catch(unavailable)
+    if (j.record.closedAt) throw Error('已关闭的交办只读')
+    this.assertWritable(j.record.ownerId)
     if (j.record.ownerId !== ownerId || !home || !sameHome(home, j.record.workspaceHome))
       throw Error('名下没有这件可修订的交办')
     if (j.pending || (await this.intent(id)) || j.revision !== revision)
@@ -798,20 +824,87 @@ export class AffairDirectoryService {
       return this.saveDeskJournal(path, j, accept)
     })
   }
+  deletionGate(
+    profile: OwnerProfile,
+    profiles: OwnerProfile[],
+    commit?: () => Promise<void>,
+  ): Promise<OwnerDeletion> {
+    return this.serial(async () => {
+      const { items, errors } = await this.listRecords()
+      if (errors.length) throw Error(errors.join('；'))
+      const owned = items.filter((a) => a.ownerId === profile.id)
+      const failure = owned.find((a) => a.directory?.error)
+      if (failure) throw Error(failure.title + '：' + failure.directory!.error)
+      const affairs = owned
+        .filter(blocksOwnerDeletion)
+        .map((a) => ({ id: a.id, title: a.title, revision: a.directory!.revision }))
+      if (affairs.length)
+        return {
+          status: 'blocked',
+          affairs,
+          candidates: profiles
+            .filter(
+              (p) =>
+                p.id !== profile.id &&
+                p.status === 'active' &&
+                sameHome(p.workspaceHome, profile.workspaceHome),
+            )
+            .map(({ id, name }) => ({ id, name })),
+        }
+      if (!commit) return { status: 'ready' }
+      await commit()
+      return { status: 'deleted' }
+    })
+  }
+  closeOwned(id: string, ownerId: string, revision: number) {
+    return this.serial(async () => {
+      const path = await this.location(id)
+      const j = await this.load(path, id)
+      if (
+        j.record.ownerId !== ownerId ||
+        j.revision !== revision ||
+        j.pending ||
+        (await this.intent(id))
+      )
+        throw Error('交办已变化，请重新查看')
+      const now = Date.now()
+      return this.stage(path, {
+        revision,
+        action: 'close',
+        record: {
+          ...j.record,
+          closedAt: now,
+          paused: { at: now, reason: '用户已关闭交办' },
+          updated: now,
+        },
+      })
+    })
+  }
   /** Sets the primary responsible Owner: claiming a legacy affair, or (slice 1 P3) reassigning. */
-  async assign(id: string, ownerId: string, revision: number) {
+  async assign(
+    id: string,
+    ownerId: string,
+    revision: number,
+    previous?: Pick<OwnerProfile, 'id' | 'workspaceHome'>,
+  ) {
     const home = await this.checkOwner(ownerId)
     return this.changeBinding(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
       if (j.revision !== revision || j.pending || (await this.intent(id)))
         throw Error('事务版本已变化，请重新查看')
+      this.assertWritable(j.record.ownerId)
+      if (j.record.closedAt) throw Error('已关闭的交办只读')
+      if (previous && (j.record.ownerId !== previous.id || !sameHome(previous.workspaceHome, home)))
+        throw new CrossWorkspaceReassignError()
       if (!sameHome(j.record.workspaceHome, home)) throw new CrossWorkspaceReassignError()
       if (j.record.ownerId === ownerId) return this.view(path, j)
       if (j.record.ownerId && this.deskRuns?.active(j.record.ownerId))
         throw new ActiveDeskGrant([j.record.ownerId])
       // Complete the durable reset before exposing the new owner (including after a crash).
       await this.forgetSessions?.(id)
+      if (this.ownerState && !this.ownerState.isActive(ownerId))
+        throw Error('指定的 Bot 不存在或已停用')
       const record = { ...structuredClone(j.record), ownerId, updated: Date.now() }
       return this.stage(path, { revision, record, action: 'update' })
     })
@@ -824,12 +917,15 @@ export class AffairDirectoryService {
     id: string,
     reason: string | null,
     expected?: DeskRevisionNeedsPause['expected'],
+    revision?: number,
   ) {
     const resuming = reason === null ? await this.read(id) : undefined
     const ownerHome = resuming ? await this.checkOwner(resuming.ownerId) : undefined
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
+      if (j.record.closedAt || (revision !== undefined && j.revision !== revision))
+        throw Error('交办已关闭或版本已变化')
       if (expected && !isDeepStrictEqual(pauseAgreement(j.record), expected))
         throw Error('等待暂停确认时交办已变化，请重新读取')
       if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')

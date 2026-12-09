@@ -21,6 +21,7 @@ import { useHomeLocations } from './home-locations'
 type Inputs = [
   Affair[],
   OwnerProfile[],
+  Record<string, string>,
   ReturnType<typeof workSnapshot>,
   string,
   ToolConfirmationRequest[],
@@ -38,7 +39,7 @@ function select(...inputs: Inputs) {
   const now = Date.now()
   if (now < expiresAt && previous && inputs.every((value, i) => previous![i] === value))
     return presentations
-  const [items, profiles, work, loadingIds, permissions, homes, marks] = inputs
+  const [items, profiles, deletedNames, work, loadingIds, permissions, homes, marks] = inputs
   expiresAt = Infinity
   const deadline = (at: number | undefined) => {
     if (at !== undefined && at > now) expiresAt = Math.min(expiresAt, at)
@@ -69,6 +70,7 @@ function select(...inputs: Inputs) {
         answering: work.answering[a.id],
         workerLoading: workers.has(a.id),
         pendingPermissions: permissions,
+        deletedOwnerName: a.ownerId ? deletedNames[a.ownerId] : undefined,
         owner: profiles.find((p) => p.id === a.ownerId),
         homeLocation: homes[a.id],
         directoryConflict: hasDirectoryConflict(a.id),
@@ -91,6 +93,7 @@ function select(...inputs: Inputs) {
 export function useAffairPresentations() {
   const items = useOwners((s) => s.items)
   const profiles = useOwnerProfiles((s) => s.items)
+  const deletedNames = useOwnerProfiles((s) => s.deletedNames)
   const snapshot = useSyncExternalStore(subscribeWork, workSnapshot, workSnapshot)
   const loading = useAgentStore((s) =>
     Object.entries(s.conversations)
@@ -104,6 +107,7 @@ export function useAffairPresentations() {
   const views = select(
     items,
     profiles,
+    deletedNames,
     snapshot,
     loading,
     permissions,

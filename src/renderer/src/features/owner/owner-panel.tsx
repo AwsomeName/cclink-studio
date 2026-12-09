@@ -289,6 +289,18 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
 export function OwnerBackground() {
   const items = useOwners((s) => s.items)
   const tabs = useTabStore((s) => s.tabs)
+  const deletedNames = useOwnerProfiles((s) => s.deletedNames)
+  useEffect(() => {
+    for (const tab of tabs) {
+      const ownerId = tab.ownerAffair?.ownerId
+      if (ownerId && deletedNames[ownerId]) useTabStore.getState().closeTab(tab.id)
+    }
+  }, [tabs, deletedNames])
+  useEffect(
+    () =>
+      window.cclinkStudio.ownerProfiles.onChanged(() => void useOwnerProfiles.getState().load()),
+    [],
+  )
   useEffect(() => fillAffairTabTitles(items), [items, tabs])
   useEffect(() => {
     void loadDirectories()

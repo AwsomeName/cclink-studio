@@ -34,6 +34,7 @@ export function additions(before: AffairRecord | undefined, next: AffairRecord) 
   const r = next.research!
   const prev = before?.research
   const entries: string[] = []
+  if (next.closedAt && !before?.closedAt) entries.push('用户关闭交办，保留历史记录。')
   if (!before) entries.push('收到交办：' + next.goal)
   if (next.confirmed && !before?.confirmed)
     entries.push('用户确认范围和交付物：' + r.plan?.scope + '；' + r.plan?.output)
@@ -223,7 +224,7 @@ export function directoryFiles(
           ].join('\n\n')
         : v1('等待 Bot 提出范围与交付物。'),
       '## 最近一次记录的状态',
-      status + ' · ' + (a.issue || v1(detail)),
+      a.closedAt ? '已关闭 · 用户结束交办' : status + ' · ' + (a.issue || v1(detail)),
       r.decisions?.at(-1)?.reason,
       format === 2 && '[事务配置](事务配置.md) · [当前调度](调度.md) · [工作记录](工作记录.md)',
       format === 1 && !reportFile && '[查看工作记录](工作记录.md)',

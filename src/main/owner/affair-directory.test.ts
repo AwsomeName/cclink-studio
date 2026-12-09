@@ -855,3 +855,53 @@ it('accepts progress written during the pause prompt but rejects a different ass
   expect(paused.paused?.reason).toBe('修订')
   expect(paused.research!.log).toContain('正在核对资料')
 })
+
+it('does not admit an assignment checked before a concurrent deletion commits', async () => {
+  const { affair, dir } = await setup()
+  const id = randomUUID()
+  const recipient = randomUUID()
+  let removed = false
+  let entered!: () => void
+  let resume!: () => void
+  const checking = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const service = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async (owner) => {
+      if (owner === recipient) {
+        entered()
+        await waiting
+      }
+      return { kind: 'personal' }
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      isDeleted: (owner) => owner === recipient && removed,
+      isActive: (owner) => owner !== recipient || !removed,
+    },
+  )
+  const first = await service.save({ ...affair, ownerId: id }, 0)
+  const transfer = service.assign(affair.id, recipient, first.directory!.revision)
+  await checking
+  const profile = {
+    id: recipient,
+    workspaceHome: { kind: 'personal' },
+  } as import('../../shared/owner/profile').OwnerProfile
+  expect(
+    await service.deletionGate(profile, [], async () => {
+      removed = true
+    }),
+  ).toEqual({ status: 'deleted' })
+  resume()
+  await expect(transfer).rejects.toThrow('不存在或已停用')
+  expect((await service.read(affair.id)).ownerId).toBe(id)
+})

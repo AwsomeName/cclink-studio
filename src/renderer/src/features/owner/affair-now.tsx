@@ -3,7 +3,9 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode
 import type { Affair } from './affair'
 import { presentationActions, QuickActions } from './owner-quick-actions'
 import { useAffairPresentations } from './use-affair-presentations'
-import { BOARD, useOwnerView } from './owner-view-store'
+import { OwnerDocument } from './owner-document'
+import { AffairProcessRecord } from './affair-process-record'
+import { BOARD, useOwnerView, ownerView, tabKey } from './owner-view-store'
 import { AffairHomeBar } from './affair-home-bar'
 import { AffairSlotBar } from './affair-slot-bar'
 import { AffairOwnerBar } from './owner-people'
@@ -41,6 +43,37 @@ function HeldStep({ a }: { a: Affair }) {
   )
 }
 
+function ArchivedAffair({ a, signature, label }: { a: Affair; signature: string; label: string }) {
+  const view = useOwnerView((s) => ownerView(s, a.id))
+  const doc = view.tabs.find((t) => tabKey(t) === view.active)
+  const file =
+    doc?.kind === 'affair'
+      ? doc
+      : { kind: 'affair' as const, name: a.directory?.reportFile ?? '工作记录.md' }
+  return (
+    <article className="own-affair-page" aria-label="历史交办">
+      <h2>{a.title}</h2>
+      <p>
+        {label} · {signature}
+      </p>
+      <label>
+        交办文件{' '}
+        <select
+          value={file.name}
+          onChange={(e) =>
+            useOwnerView.getState().open(a.id, { kind: 'affair', name: e.target.value })
+          }
+        >
+          {a.directory?.files.map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+      </label>
+      <OwnerDocument a={a} tab={file} />
+      <AffairProcessRecord a={a} />
+    </article>
+  )
+}
 export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) {
   const p = useAffairPresentations()[a.id]
   const [notice, setNotice] = useState('')
@@ -73,6 +106,8 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
     el?.focus({ preventScroll: true })
     useOwnerView.setState({ section: null })
   }, [a.id, a.research, section])
+  if (p.readOnly && a.directory)
+    return <ArchivedAffair a={a} signature={p.ownerName} label={p.label} />
   return (
     <>
       <div ref={page} className="own-affair-page">

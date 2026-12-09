@@ -2,14 +2,26 @@
 // Run with pnpm smoke:owner-profile-edit-real. Uses an isolated My Space and two real file writers.
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-owner-profile-edit-')
 const session = await makeHome(root, 'profile-edit')
 let passed = false
 try {
-  let page = await session.launch()
+  const bin = join(root, 'bin')
+  await mkdir(bin)
+  await writeFile(
+    join(bin, 'codex'),
+    '#!' +
+      process.execPath +
+      '\n' +
+      (await readFile(new URL('./fixtures/owner-identity-codex.cjs', import.meta.url), 'utf8')),
+    { mode: 0o700 },
+  )
+  await writeFile(join(root, 'scenario.json'), JSON.stringify({ tidySmoke: true }))
+  const env = { CODEX_HOME: root, PATH: bin + delimiter + process.env.PATH }
+  let page = await session.launch(env)
   const space = await firstUse(session)
   const { ownerId, affairId, role, firstRole } = await page.evaluate(async () => {
     const { ownerProfiles, ownerMemory, ownerDirectories, agent } = window.cclinkStudio
@@ -189,7 +201,7 @@ try {
     }),
   )
   await writeFile(stateFile, JSON.stringify({ schemaVersion: 1, runs: [], sessions }))
-  page = await session.launch()
+  page = await session.launch(env)
   await openBoard()
   await board()
     .locator('[data-affair-card="' + affairId + '"]')
@@ -264,6 +276,196 @@ try {
     )
   }, space)
   console.log('✓ 从旧全局设置 Tab 恢复到 Studio 设置，返回工作台仍有活动 Tab')
+  const foreignPath = join(session.home, '另一个项目')
+  await mkdir(foreignPath)
+  await session.pickDirectory(foreignPath)
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator('.project-strip-item[data-project-path="' + foreignPath + '"][aria-current="page"]')
+    .first()
+    .waitFor()
+  const foreign = await page.evaluate(
+    async (path) =>
+      (
+        await window.cclinkStudio.ownerProfiles.create({
+          name: '外项目员',
+          duty: '',
+          roleRef: null,
+          avatar: { glyph: '外', color: 'blue' },
+          level: 'ask',
+          workspaceHome: { kind: 'local', path },
+        })
+      ).id,
+    foreignPath,
+  )
+  await page
+    .locator('.project-strip-item[data-project-path="' + space + '"]')
+    .first()
+    .click()
+  await page
+    .locator('.project-strip-item[data-project-path="' + space + '"][aria-current="page"]')
+    .first()
+    .waitFor()
+  await openSettings()
+  await button('记忆').click()
+  const memory = () => page.evaluate((id) => window.cclinkStudio.ownerMemory.list(id), ownerId)
+  for (const text of ['先写摘要', '先列摘要']) {
+    await settings().getByLabel('新规则').fill(text)
+    await button('确认新增并生效').click()
+    await settings().getByText(text, { exact: true }).waitFor()
+  }
+  await button('整理').click()
+  await button('全部拒绝').waitFor({ timeout: 60000 })
+  assert.equal((await memory()).length, 3)
+  await button('全部拒绝').click()
+  assert.equal((await memory()).length, 3)
+  await button('整理').click()
+  await button('全部接受').click({ timeout: 60000 })
+  await settings().getByText('交付时先列摘要', { exact: true }).waitFor()
+  assert.deepEqual(
+    (await memory()).map((e) => e.text),
+    ['原稿放在蓝色文件夹', '交付时先列摘要'],
+  )
+  await button('启停与删除').click()
+  await button('删除 Bot…').click()
+  await settings().getByRole('heading', { name: '批量改派向导' }).waitFor()
+  assert.equal(
+    (await page.evaluate((id) => window.cclinkStudio.ownerProfiles.delete(id, true), ownerId))
+      .status,
+    'blocked',
+  )
+  await button('关闭这件交办').click()
+  await button('确认删除 Bot').waitFor()
+  // A new blocker between the two confirmations must win in main.
+  const other = await page.evaluate(
+    async ({ ownerId, affairId, foreign }) => {
+      const { ownerDirectories: d, ownerProfiles: p } = window.cclinkStudio
+      const original = (await p.list()).items.find((item) => item.id === ownerId)
+      const target = await p.create({ ...original, name: '接手员' })
+      const disabled = await p.create({ ...original, name: '停用员' })
+      await p.setStatus(disabled.id, 'disabled')
+      const draft = await d.get(affairId)
+      for (const title of ['改派甲', '改派乙'])
+        await d.save(
+          { ...draft, id: crypto.randomUUID(), title, closedAt: undefined, paused: null },
+          0,
+        )
+      const blocked = await p.delete(ownerId, true)
+      for (const denied of [foreign, disabled.id]) {
+        const a = blocked.affairs[0]
+        const error = await p.resolveBlocker(ownerId, a.id, a.revision, denied).then(
+          () => '',
+          (e) => String(e),
+        )
+        if (!error.includes('同项目启用')) throw Error('未拦截无效改派：' + error)
+      }
+      return target.id
+    },
+    { ownerId, affairId, foreign },
+  )
+  await button('确认删除 Bot').click()
+  await settings().getByRole('heading', { name: '批量改派向导' }).waitFor()
+  assert.deepEqual(await settings().getByLabel('接手 Bot').locator('option').allTextContents(), [
+    '接手员',
+  ])
+  await button('全部改派').click()
+  await button('确认删除 Bot').click()
+  const archive = page.getByRole('region', { name: '已删除 Bot' })
+  await archive.getByRole('button', { name: '查看主聊天归档' }).click()
+  await archive.getByRole('heading', { name: '主聊天 · 只读归档' }).waitFor()
+  assert.equal(await page.locator('[data-owner-contact="' + ownerId + '"]').count(), 0)
+  const summary = await page.evaluate(
+    async ({ ownerId, other }) => {
+      const api = window.cclinkStudio
+      const items = (await api.ownerDirectories.list()).items
+      return {
+        signed: (await api.ownerProfiles.list()).deletedNames[ownerId],
+        closed: items.filter((a) => a.closedAt && a.ownerId === ownerId).length,
+        assigned: items.filter((a) => a.ownerId === other).length,
+        memoryBlocked: await api.ownerMemory.list(ownerId).then(
+          () => false,
+          () => true,
+        ),
+      }
+    },
+    { ownerId, other },
+  )
+  assert.deepEqual(summary, { signed: '资料测试', closed: 1, assigned: 2, memoryBlocked: true })
+  const archiveSnapshot = await page.evaluate(
+    async ({ space, ownerId }) => {
+      const api = window.cclinkStudio
+      const owner = 'local:' + (await api.identity.getLocalIdentity()).localId
+      const snapshot = await api.workspaceState.get(space, owner)
+      return snapshot.sections.agentConversations?.conversations['owner-desk-' + ownerId]
+    },
+    { space, ownerId },
+  )
+  assert.ok(archiveSnapshot.archivedAt && archiveSnapshot.messages.length)
+  await page.getByRole('button', { name: '返回工作台' }).click()
+  await page.locator('[data-employee-status="2:0"]').waitFor()
+  assert.equal(await page.getByRole('tab', { name: '资料测试 · 设置', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('tab', { name: '资料测试', exact: true }).count(), 0)
+  const nav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
+  if (await nav.isVisible()) await nav.click()
+  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  await page.locator('[data-owner-contact="' + other + '"]').waitFor()
+  assert.equal(await page.locator('[data-owner-contact="' + ownerId + '"]').count(), 0)
+  if (await nav.isVisible()) await nav.click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  const done = page.locator('[data-handoff-group=done]')
+  await done.getByRole('button', { expanded: false }).click()
+  const historyRow = done.locator('[data-owner-row="' + affairId + '"]')
+  await historyRow.getByText(/已关闭.*已删除的 Bot：资料测试/).waitFor()
+  await historyRow.locator('.own-tree-name').click()
+  await page
+    .getByRole('article', { name: '历史交办' })
+    .getByText('已关闭 · 已删除的 Bot：资料测试')
+    .waitFor()
+  assert.equal(
+    await page
+      .locator('#project-sessions .dock-session-title')
+      .filter({ hasText: '资料测试' })
+      .count(),
+    0,
+  )
+  await assert.rejects(readFile(file), { code: 'ENOENT' })
+  await session.close()
+  page = await session.launch(env)
+  await page.evaluate(async (id) => {
+    if (!(await window.cclinkStudio.ownerProfiles.deleted()).some((p) => p.id === id))
+      throw Error('归档丢失')
+  }, ownerId)
+  // Enter the restore surface even after a cold start.
+  const coldNav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
+  if (await coldNav.isVisible()) await coldNav.click()
+  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  const peer = page.locator('[data-owner-contact="' + other + '"]')
+  await peer.click()
+  await page
+    .locator('[data-owner-desk="' + other + '"]')
+    .getByLabel('Bot 主聊天菜单')
+    .click()
+  await page
+    .locator('[data-owner-desk="' + other + '"]')
+    .getByRole('button', { name: /Bot 全局默认/ })
+    .click()
+  await page
+    .getByRole('region', { name: '已删除 Bot' })
+    .getByRole('button', { name: '恢复 Bot' })
+    .click()
+  await page.waitForFunction(
+    async (id) => (await window.cclinkStudio.ownerProfiles.list()).items.some((p) => p.id === id),
+    ownerId,
+  )
+  await settings().waitFor()
+  await button('记忆').click()
+  await settings().getByText('交付时先列摘要', { exact: true }).waitFor()
+  assert.equal(await readFile(file, 'utf8'), '确认保留的本地版本')
+  assert.equal((await memory())[1].text, '交付时先列摘要')
+  console.log(
+    '✓ 手动规则与无工具整理、拒绝与接受、关闭和批量改派、二次确认重检、删除归档与冷启动恢复',
+  )
   passed = true
 } catch (e) {
   await session.fail(e)

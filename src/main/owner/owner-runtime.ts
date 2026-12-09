@@ -94,9 +94,10 @@ export class OwnerRuntime {
     for (const a of items) this.cache.set(a.id, a)
   }
   async refreshOwners(): Promise<void> {
-    const { items, error } = await this.deps.profiles.list()
+    const { items, error, deletedNames } = await this.deps.profiles.list()
     if (error) throw Error(error)
     this.disabled.clear()
+    for (const id of Object.keys(deletedNames ?? {})) this.disabled.add(id)
     for (const p of items) if (p.status === 'disabled') this.disabled.add(p.id)
   }
   /** An affair saved through any path (the renderer's commands included) becomes the latest. */
@@ -157,7 +158,7 @@ export class OwnerRuntime {
     return bridge.withClosedOwnerSessions(ids, commit)
   }
 
-  async forgetOwnerSessions(ownerId: string, commit: () => Promise<void>): Promise<void> {
+  async forgetOwnerSessions<T>(ownerId: string, commit: () => Promise<T>): Promise<T> {
     const { items, errors } = await this.deps.affairs.list()
     if (errors.length) throw Error(errors.join('；'))
     const bridge = this.deps.bridge()
@@ -165,7 +166,7 @@ export class OwnerRuntime {
     const ids = [ownerDeskConversation(ownerId)]
     for (const affair of items)
       if (affair.ownerId === ownerId) ids.push(...affairSessionIds(affair.id))
-    await bridge.withClosedOwnerSessions(ids, commit)
+    return bridge.withClosedOwnerSessions(ids, commit)
   }
 
   private async loadKinds() {

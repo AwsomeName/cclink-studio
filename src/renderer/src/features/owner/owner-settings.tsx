@@ -14,6 +14,7 @@ import {
   type OwnerWorkType,
 } from '@shared/ipc/owner-preferences'
 import { useOwnerPrefs } from './owner-status'
+import { DeletedOwners } from './owner-deletion'
 import { slotTitle } from './owner-slots'
 const WORK: [OwnerWorkType, string, string][] = [
   ['coordinate', '统筹', 'Bot 自己：维护事务文件、拆解、判断'],
@@ -72,6 +73,7 @@ export function OwnerSettings() {
       <div className="own-settings">
         <h1>Bot 全局默认</h1>
         {loadError ? <p role="alert">{loadError}</p> : <p>读取中…</p>}
+        <DeletedOwners />
       </div>
     )
   // An older main process may not report runtimes yet; show the defaults it would use.
@@ -358,6 +360,7 @@ export function OwnerSettings() {
           <small>只在等你确认、等你提供资料或需要你处理时计数；Bot 自己补查不计。</small>
         </div>
       </section>
+      <DeletedOwners />
     </div>
   )
 }

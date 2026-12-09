@@ -75,6 +75,7 @@ import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { OwnerAffairTools } from '../mcp/modules/owner-affair'
 import { OwnerMemoryTools } from '../mcp/modules/owner-memory'
 import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
+import { ownerProfileIpcEvents } from '../../shared/ipc/owner-profile'
 import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { OwnerMemoryService } from '../owner/owner-memory'
 import { AffairDirectoryService } from '../owner/affair-directory'
@@ -646,8 +647,11 @@ export async function bootstrapMainProcessServices(
           (role) => !role.archived && role.roleId === ref.roleId && role.version === ref.version,
         ),
     (id, commit) => ownerRuntime.changeRole(id, commit),
+    Date.now,
+    (id) => ownerMemory.purgeArchived(id),
+    (...args) => ownerAffairs.deletionGate(...args),
   )
-  const ownerMemory = new OwnerMemoryService(
+  const ownerMemory: OwnerMemoryService = new OwnerMemoryService(
     join(app.getPath('userData'), 'owners'),
     (id) => ownerProfiles.location(id),
     Date.now,
@@ -655,6 +659,10 @@ export async function bootstrapMainProcessServices(
     (id) => {
       if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
         runtime.mainWindow.webContents.send(ownerMemoryIpcEvents.changed, id)
+    },
+    async (prompt) => {
+      if (!runtime.agentBridge) throw Error('本机 AI 未就绪')
+      return runtime.agentBridge.requestInternalText({ purpose: 'owner-memory-tidy', prompt })
     },
   )
   registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
@@ -698,6 +706,7 @@ export async function bootstrapMainProcessServices(
           run.conversationId.startsWith('owner-' + id + '-'),
         ),
     },
+    ownerProfiles,
   )
   runtime.ownerIdentity = new OwnerIdentityContext({
     profile: (id) => ownerProfiles.get(id),
@@ -777,8 +786,21 @@ export async function bootstrapMainProcessServices(
       ownerAffairs.resumeDisabledOwnerAffairs(profile, (affair) =>
         ownerRuntime.saved(affair, true),
       ),
-    () => ownerRuntime.refreshOwners(),
+    ownerRuntime,
+    ownerAffairs,
+    ownerMemory,
+    (id) => {
+      if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
+        runtime.mainWindow.webContents.send(ownerProfileIpcEvents.changed, id)
+    },
   )
+  runtime.workspaceStateService?.setOwnerDeskArchiveLookup((id) => ownerProfiles.deskArchivedAt(id))
+  const expireBotArchives = () =>
+    void ownerProfiles.deleted().catch((e) => console.warn('[OwnerProfiles] 归档清理失败', e))
+  expireBotArchives()
+  const archiveTimer = setInterval(expireBotArchives, 60 * 60 * 1000)
+  archiveTimer.unref()
+  runtime.ownerArchiveTimer = archiveTimer
   registerOwnerDirectories(
     runtime.trustedRendererGuard,
     ownerAffairs,
@@ -1418,6 +1440,8 @@ export async function bootstrapMainProcessServices(
 export async function shutdownMainProcessServices(
   runtime: CclinkStudioRuntimeState,
 ): Promise<void> {
+  if (runtime.ownerArchiveTimer) clearInterval(runtime.ownerArchiveTimer)
+  runtime.ownerArchiveTimer = null
   await runShutdownStep('CodexDiagnostics', () => runtime.diagnosticsIpcCleanup?.())
   runtime.diagnosticsIpcCleanup = null
   await runShutdownStep('RendererWorkspaceStateFlush', async () => {

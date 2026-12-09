@@ -8,6 +8,7 @@ import type { OwnerCreateInput, OwnerProfile } from '../../shared/owner/profile'
 import { AffairDirectoryService } from './affair-directory'
 import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
 import { MAX_DESCRIPTION_BYTES } from '../../shared/owner/profile'
+import { OwnerMemoryService } from './owner-memory'
 import { OwnerProfileService } from './owner-profiles'
 
 const dirs: string[] = []
@@ -355,4 +356,66 @@ it('backs up before migration and keeps minority work paused across repeated loa
     'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
   )
   expect((await affairs.read(record.id)).updated).toBe(minority.updated)
+})
+
+it('replays an interrupted archive rename, restores beside a namesake, and expires only managed files', async () => {
+  const { dir } = await setup()
+  let now = 1000
+  const makeProfiles = () =>
+    new OwnerProfileService(
+      join(dir, 'owners'),
+      async () => dir,
+      { normalize: async (home) => home, locate: async () => ({ status: 'here', path: dir }) },
+      async () => new Map(),
+      () => ({ workspacePath: dir, generation: 1 }),
+      () => true,
+      (_id, commit) => commit(),
+      () => now,
+      (id) => memory.purgeArchived(id),
+      (...args) => affairs.deletionGate(...args),
+    )
+  const affairs = new AffairDirectoryService(join(dir, 'affairs'), async () => dir)
+  let profiles: OwnerProfileService = makeProfiles()
+  const memory = new OwnerMemoryService(join(dir, 'owners'), (id) => profiles.location(id))
+  const original = await profiles.create(input)
+  const id = original.id
+  const text = (await profiles.description(id)) + ' 保留原稿'
+  await profiles.saveDescription(id, text, (await profiles.descriptionSnapshot(id)).hash)
+  await memory.addRule(id, '记住原稿位置')
+  expect(await profiles.delete(id, false)).toEqual({ status: 'ready' })
+  await profiles.delete(id, true)
+  const archive = join(dir, 'Owner', '.deleted-bot-' + id)
+  const file = join(dir, 'owners', 'profiles.json')
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  const { ino, dev } = await stat(archive)
+  await rename(archive, join(dir, 'Owner', original.folder))
+  stored.move = { from: original.folder, to: '.deleted-bot-' + id, ino, dev }
+  await writeFile(file, JSON.stringify(stored))
+  profiles = makeProfiles()
+  expect(await profiles.list()).toEqual({ items: [], deletedNames: { [id]: input.name } })
+  await expect(memory.addRule(id, '已删除后写入')).rejects.toThrow('不存在')
+  expect(await readFile(join(archive, '描述.md'), 'utf8')).toBe(text)
+  await profiles.create(input)
+  await profiles.restore(id)
+  expect(await profiles.get(id)).toMatchObject({
+    id,
+    folder: input.name + ' (2)',
+    workspaceHome: original.workspaceHome,
+  })
+  expect(await profiles.description(id)).toBe(text)
+  expect((await memory.list(id))[0].text).toBe('记住原稿位置')
+  await profiles.delete(id, true)
+  await writeFile(join(archive, '用户笔记.txt'), '保留')
+  now += 30 * 86400000
+  await expect(profiles.restore(id)).rejects.toThrow('到期')
+  expect(await profiles.deleted()).toEqual([])
+  for (const path of [
+    join(archive, '描述.md'),
+    join(archive, '记忆.md'),
+    join(dir, 'owners', id, 'memory.json'),
+    join(dir, 'owners', id, 'memory-audit.jsonl'),
+  ])
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(archive, '用户笔记.txt'), 'utf8')).toBe('保留')
+  expect((await profiles.list()).deletedNames).toEqual({ [id]: input.name })
 })
