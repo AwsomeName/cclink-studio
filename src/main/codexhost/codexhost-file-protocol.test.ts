@@ -29,6 +29,23 @@ describe('CodexHost peer files', () => {
       }),
     )
   })
+  it('maps a missing remote converter without propagating its message', async () => {
+    const { client } = host(
+      Response.json({
+        result: {
+          ok: false,
+          error: {
+            code: 'document-render/failed',
+            details: { reason: 'unavailable' },
+            message: 'private',
+          },
+        },
+      }),
+    )
+    await expect(client.renderOffice('scope', 'report.docx', 1024)).rejects.toThrow(
+      /^对端 Office 转换服务不可用$/,
+    )
+  })
   it('bounds download bytes even without a content length', async () => {
     await expect(
       host(new Response(new Uint8Array(5))).client.downloadBytes('scope', 'a', 4),

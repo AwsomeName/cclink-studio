@@ -86,3 +86,12 @@
 - 源码核对，未实测。plugins/list 是插件注册清单，harness/inspect 的 status=ready 才表示可用。app/plugins/claude-code/plugin.mjs 的默认权限 id 为 default。thread/start.model 沿用 plugin-v1 十六进制 JSON 路由，只选 claude-code 和 default。
 - 源码核对，未实测。server.mjs 将本地凭据限制在可信本机请求，跨机需远程凭据。事件端点使用同一 epoch/after 游标，历史保留窗口以内重放 changed，超窗或代次变化通过 reset 重新读取绝对快照。网络延迟、代理缓冲和恢复耗时无法从源码确认。
 - 源码核对，未实测。server.mjs 每 15 秒向事件连接发送空行心跳。clientThreadSnapshotSchema 把 turnsPage.data 限制为最近 5 轮；Web 客户端沿 nextCursor 调用 thread/turns/list，传 sortDirection=desc、itemsView=full。单次重读 snapshot 无法覆盖断线期间的第六轮。
+
+## P4 · Office 转 PDF（源码核对，未实测）
+
+核对本机 npm 缓存的 `@codexhost/cli-darwin-arm64@0.37.1` 平台安装包，入口在 `package/app/web-modules/server.mjs` 的 `handleOfficeRender`。以下均为服务端实现行为，本轮没有真实请求样本。
+
+- `POST /api/peer/v1/workspace-files/rpc`，Typert 请求含 `type: client-request`、`rpcId`、`method: officeToPdf/render`。参数在 `payload.args`，含 `workspaceFileScopeId`、`path` 和可选 `priority`（默认 foreground）。对端能力为 `capabilities.officePreview: 1`。
+- 扩展名忽略大小写，限定 doc/docx、xls/xlsx、ppt/pptx。对端打开受限文件，转换读取时复查真实路径和版本，输入上限 50 MiB。成功为 multipart，metadata 中的 result.value 包含源 absolutePath 和 version、PDF 的 bytes、offset=0、eof=true；bytes-0 是 PDF。
+- 转换器默认超时 60 秒，Web 跨机代理默认 65 秒。没有 dsh 时返回 gateway/service-unavailable；转换器不可用或引擎下载失败为 document-render/failed，details.reason 为 unavailable；引擎下载中为 downloading。转换超时 reason 为 timeout，跨机代理超时为 remote/timeout。格式不支持为 unsupported-format，输入太大为 input-too-large。错误可能以 HTTP 200 的 JSON result.ok=false 返回。
+- Host 的 changed 通知带 threadId、method、游标。serverRequest/resolved 也可能是 Host 清理待处理请求，事件没有应答客户端；clientUserMessageId 用于关联请求，不能据此区分手机和 Web。

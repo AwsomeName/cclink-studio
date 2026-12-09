@@ -50,6 +50,7 @@ export interface CodexHostSessionServiceOptions {
 }
 
 interface MachineLink {
+  retries: number
   state: CodexHostLinkState
   controller: AbortController
   cursor?: CodexHostEventCursor
@@ -109,6 +110,11 @@ export class CodexHostSessionService {
       link: this.links.get(connection.id)?.state ?? 'idle',
       sessions: this.options.store.list(connection.id, ref.path),
     }
+  }
+
+  linkDiagnostics(machineId: string) {
+    const link = this.links.get(machineId)
+    return { state: link?.state ?? 'idle', epoch: link?.cursor?.epoch, retries: link?.retries ?? 0 }
   }
 
   async claudeReady(machineId: string): Promise<boolean> {
@@ -283,6 +289,7 @@ export class CodexHostSessionService {
     return {
       session,
       link,
+      epoch,
       turns: projected.turns,
       interactions: projected.interactions,
       ...(projected.activeTurnId ? { activeTurnId: projected.activeTurnId } : {}),
@@ -320,6 +327,13 @@ export class CodexHostSessionService {
       cursor = text(page['nextCursor'])
     }
     return [...turns.values()]
+  }
+
+  async forgetRemoved(sessionId: string): Promise<void> {
+    const view = await this.readSession(sessionId, false)
+    if (!view.removed) throw new CodexHostSessionError('STALE', '远端会话仍然存在')
+    this.options.store.forget(sessionId)
+    this.runtimes.delete(sessionId)
   }
 
   async interrupt(sessionId: string): Promise<void> {
@@ -550,7 +564,7 @@ export class CodexHostSessionService {
   // ---- change notifications (§7) ----
 
   private startLink(machineId: string): void {
-    const link: MachineLink = { state: 'idle', controller: new AbortController() }
+    const link: MachineLink = { retries: 0, state: 'idle', controller: new AbortController() }
     this.links.set(machineId, link)
     this.setLinkState(machineId, link, 'connecting', [])
     void this.runLink(machineId, link)
@@ -614,6 +628,7 @@ export class CodexHostSessionService {
         link.timer = setTimeout(done, backoff)
         link.controller.signal.addEventListener('abort', done, { once: true })
       })
+      link.retries++
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)
     }
   }

@@ -1,9 +1,13 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, lazy, Suspense } from 'react'
 import type { Tab } from '../../types'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CodexHostPreview } from '@shared/codexhost-workspace'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { RemoteMarkdownPreview } from '../cclink-remote/RemoteFileViewer'
+
+const PdfPreview = lazy(async () => ({
+  default: (await import('../../components/workbench/PdfPreview')).PdfPreview,
+}))
 
 export function splitHitLine(text: string, line: number) {
   let start = 0
@@ -103,6 +107,16 @@ export function CodexHostFileViewer({
       </div>
       {error && <div role="alert">{error}</div>}
       {!preview && !error && '正在读取远程文件…'}
+      {preview?.kind === 'pdf' && (
+        <Suspense fallback="正在加载 PDF…">
+          <PdfPreview
+            content={preview.content}
+            fileName={tab.title}
+            externalLabel="下载到本机"
+            onOpenExternal={() => void download()}
+          />
+        </Suspense>
+      )}
       {preview?.kind === 'image' && (
         <img
           alt={tab.title}

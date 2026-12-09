@@ -20,13 +20,20 @@ interface WorkspaceEntry {
   selectedSessionId: string | null
 }
 
+interface SyncNotice {
+  messageIds: string[]
+  closedApproval?: string
+}
+
 interface CodexHostSessionState {
   workspaces: Record<string, WorkspaceEntry>
+  syncNotices: Record<string, SyncNotice>
   views: Record<string, CodexHostSessionView>
   viewErrors: Record<string, string>
   links: Record<string, CodexHostLinkState>
   loadWorkspace(ref: RemoteWorkspaceRef): Promise<void>
   select(ref: RemoteWorkspaceRef, sessionId: string | null): void
+  forgetView(sessionId: string): void
   loadSession(sessionId: string): Promise<void>
 }
 
@@ -36,6 +43,7 @@ const readsLanded = new Map<string, number>()
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   workspaces: {},
+  syncNotices: {},
   views: {},
   viewErrors: {},
   links: {},
@@ -81,6 +89,18 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }))
     if (sessionId) void get().loadSession(sessionId)
   },
+  forgetView(sessionId) {
+    clearTimeout(pending.get(sessionId))
+    pending.delete(sessionId)
+    const ticket = (readsStarted.get(sessionId) ?? 0) + 1
+    readsStarted.set(sessionId, ticket)
+    readsLanded.set(sessionId, ticket)
+    set((state) => ({
+      views: omit(state.views, sessionId),
+      viewErrors: omit(state.viewErrors, sessionId),
+      syncNotices: omit(state.syncNotices, sessionId),
+    }))
+  },
   async loadSession(sessionId) {
     // Reads overlap (notifications, sends, approvals). A reply older than the one on screen is
     // dropped, or it could bring back an approval that was already answered. Newer replies always
@@ -93,6 +113,14 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     set((state) =>
       result.success
         ? {
+            syncNotices: {
+              ...state.syncNotices,
+              [sessionId]: syncNotice(
+                state.views[sessionId],
+                result.value,
+                state.syncNotices[sessionId],
+              ),
+            },
             views: { ...state.views, [sessionId]: result.value },
             viewErrors: omit(state.viewErrors, sessionId),
           }
@@ -100,6 +128,26 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     )
   },
 }))
+
+function syncNotice(
+  previous: CodexHostSessionView | undefined,
+  next: CodexHostSessionView,
+  old?: SyncNotice,
+) {
+  if (!previous || !next.epoch || next.epoch !== previous.epoch || next.removed)
+    return { messageIds: [] }
+  const messages = (view: CodexHostSessionView) =>
+    view.turns.flatMap((t) => t.items.filter((i) => i.kind === 'user').map((i) => i.id))
+  const known = new Set(messages(previous))
+  const marked = new Set(old?.messageIds)
+  const closed = previous.interactions.find(
+    (i) => !i.questions && !next.interactions.some((n) => n.requestId === i.requestId),
+  )
+  return {
+    messageIds: messages(next).filter((id) => marked.has(id) || !known.has(id)),
+    closedApproval: closed?.title ?? (next.interactions.length ? undefined : old?.closedApproval),
+  }
+}
 
 function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
   const next = { ...record }

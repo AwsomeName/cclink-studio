@@ -5,6 +5,7 @@ import { probeCodexRuntime } from '../agent/codex-runtime-diagnostics'
 
 export function registerDiagnosticsIpc(
   trustedRendererGuard: TrustedRendererGuard,
+  codexHostLines: () => string[] = () => [],
 ): () => Promise<void> {
   const lifetime = new AbortController()
   let pendingProbe: ReturnType<typeof probeCodexRuntime> | null = null
@@ -15,11 +16,14 @@ export function registerDiagnosticsIpc(
     })
     return pendingProbe
   })
-  registerTrustedIpcContract(
-    diagnosticsIpc.getMainLogSnapshot,
-    trustedRendererGuard,
-    getMainDiagnosticLogSnapshot,
-  )
+  registerTrustedIpcContract(diagnosticsIpc.getMainLogSnapshot, trustedRendererGuard, () => {
+    const snapshot = getMainDiagnosticLogSnapshot()
+    try {
+      return { ...snapshot, codexHost: codexHostLines() }
+    } catch {
+      return { ...snapshot, codexHost: ['CodexHost 状态暂不可用'] }
+    }
+  })
   return async () => {
     lifetime.abort()
     await pendingProbe

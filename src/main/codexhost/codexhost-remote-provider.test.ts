@@ -34,6 +34,7 @@ function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFile
     snapshot: vi.fn(async () => ({ thread: { cwd: ref.path } })),
     manifestDetails: vi.fn(async () => ({
       version: '0.37.1',
+      officePreview: true,
       hostname: 'mac',
       platform: 'darwin',
       epoch: 'e1',
@@ -111,6 +112,7 @@ describe('CodexHostRemoteProvider', () => {
     })
     client.manifestDetails.mockImplementation(async () => ({
       version: '0.37.1',
+      officePreview: false,
       hostname: 'peer',
       platform: 'linux',
       epoch: 'e1',
@@ -324,10 +326,55 @@ describe('P2 workspace files', () => {
         data,
         value: { absolutePath: resolved, eof: true, version: 'v1', offset: 0, bytes },
       })),
+      renderOffice: vi.fn(async () => ({
+        data,
+        value: { absolutePath: resolved, version: 'v1', bytes: data.length, eof: true, offset: 0 },
+      })),
       downloadBytes: vi.fn(async () => data),
     })
     return { service: provider(extended), client: extended }
   }
+  it('binds Office PDF to the stat result and caps the input before conversion', async () => {
+    const data = Buffer.from('%PDF-test')
+    const { service } = setup(75, data)
+    expect(await service.preview(ref, '/w/proj/sample.docx')).toEqual({
+      kind: 'pdf',
+      content: data.toString('base64'),
+    })
+    expect(
+      (await setup(75, data, '/outside').service.preview(ref, '/w/proj/sample.xlsx')).kind,
+    ).toBe('placeholder')
+    const large = setup(11 * 1024 * 1024)
+    expect((await large.service.preview(ref, '/w/proj/sample.ppt')).kind).toBe('placeholder')
+    expect(large.client.renderOffice).not.toHaveBeenCalled()
+  })
+
+  it('exports diagnostic facts without credentials or conversation, command and file bodies', async () => {
+    const { service, client } = setup(10)
+    const injected = {
+      token: 'credential-canary',
+      message: 'message-canary',
+      command: 'command-canary',
+      contents: 'file-canary',
+    }
+    const manifest = await client.manifestDetails()
+    client.manifestDetails.mockResolvedValue({
+      ...manifest,
+      ...injected,
+      epoch: injected.token,
+      hostname: injected.command,
+      projects: [{ id: 'p', name: injected.message, path: injected.contents, threadIds: [] }],
+    })
+    await service.listProjects(MACHINE)
+    const report = service
+      .diagnosticLines(() => ({ ...injected, state: 'reconnecting', retries: 3 }))
+      .join()
+    expect(report).toContain(
+      'state=reconnecting · version=0.37.1 · epoch=? · workspaceFiles=true · officePreview=true · reconnectAttempts=3',
+    )
+    for (const value of Object.values(injected)) expect(report.includes(value)).toBe(false)
+  })
+
   it('searches content and rejects outside candidates', async () => {
     expect((await setup(7).service.search(ref, 'two')).hits).toEqual([
       { path: '/w/proj/sample' },

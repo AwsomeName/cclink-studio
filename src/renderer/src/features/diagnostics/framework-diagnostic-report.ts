@@ -323,6 +323,7 @@ function formatFrameworkWorkspaceDiagnostics(diagnostics: WorkspaceStateDiagnost
 function formatFrameworkLogSnapshot(snapshot: DiagnosticLogSnapshot): string {
   const entries = snapshot.entries.filter((entry) => !isAgentRuntimeLog(entry.message))
   const lines = [
+    ...(snapshot.codexHost ?? []),
     `- 截止时间：${snapshot.capturedAt}`,
     `- 当前保留（过滤后）：${entries.length}`,
     `- 已丢弃旧记录：${snapshot.droppedCount}`,

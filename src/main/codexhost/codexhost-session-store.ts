@@ -99,6 +99,11 @@ export class CodexHostSessionStore {
     this.save({ ...file, sessions })
   }
 
+  forget(id: string): void {
+    const file = this.load()
+    this.save({ ...file, sessions: file.sessions.filter((session) => session.id !== id) })
+  }
+
   touch(id: string): void {
     const session = this.get(id)
     if (session) this.upsert({ ...session, updatedAt: Date.now() })

@@ -38,28 +38,56 @@ export function CodexHostDirectoryDialog({
     }
   }, [machineId, path])
   return (
-    <dialog ref={dialog} onCancel={onClose} aria-label="浏览远端目录">
-      <h3>浏览目录</h3>
-      <p>{path}</p>
-      {path !== home && (
-        <button onClick={() => setPath(path.slice(0, path.lastIndexOf('/')) || '/')}>上一级</button>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {!directory && !error && <p>正在读取目录…</p>}
-      <div className="workspace-open-recent" style={{ maxHeight: '50vh', overflow: 'auto' }}>
-        {directory?.children.map((name) => (
-          <button
-            key={name}
-            onClick={() => setPath(directory.path.replace(/\/$/u, '') + '/' + name)}
-          >
-            {name}
-          </button>
-        ))}
+    <dialog ref={dialog} className="chs-dir-dialog" onCancel={onClose} aria-label="浏览远端目录">
+      <div className="chs-dir-head">
+        <h3>浏览目录</h3>
+        <p title={path}>{path}</p>
       </div>
-      <button onClick={onClose}>取消</button>
-      <button disabled={!directory} onClick={() => onSelect(path)}>
-        打开此目录
-      </button>
+      <div className="chs-dir-body">
+        {path !== home && (
+          <button
+            type="button"
+            className="chs-dir-up"
+            onClick={() => setPath(path.slice(0, path.lastIndexOf('/')) || '/')}
+          >
+            ← 上一级
+          </button>
+        )}
+        {error && (
+          <p role="alert" className="workspace-open-error">
+            {error}
+          </p>
+        )}
+        {!directory && !error && <p className="chs-dir-note">正在读取目录…</p>}
+        {directory && !directory.children.length && (
+          <p className="chs-dir-note">这里没有子文件夹，可以直接打开此目录。</p>
+        )}
+        <div className="workspace-open-recent chs-dir-list">
+          {directory?.children.map((name) => (
+            <button
+              type="button"
+              key={name}
+              onClick={() => setPath(directory.path.replace(/\/$/u, '') + '/' + name)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="chs-dir-actions">
+        <span>只显示文件夹</span>
+        <button type="button" onClick={onClose}>
+          取消
+        </button>
+        <button
+          type="button"
+          className="chs-dir-primary"
+          disabled={!directory}
+          onClick={() => onSelect(path)}
+        >
+          打开此目录
+        </button>
+      </div>
     </dialog>
   )
 }

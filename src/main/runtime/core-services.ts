@@ -912,7 +912,14 @@ export async function bootstrapMainProcessServices(
   registerMediaRenderIpc(runtime.mediaRenderService!, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 宣发视频本地渲染 IPC 已注册')
 
-  runtime.diagnosticsIpcCleanup = registerDiagnosticsIpc(runtime.trustedRendererGuard)
+  runtime.diagnosticsIpcCleanup = registerDiagnosticsIpc(
+    runtime.trustedRendererGuard,
+    () =>
+      runtime.codexHostRemoteProvider?.diagnosticLines(
+        (id) =>
+          runtime.codexHostSessionService?.linkDiagnostics(id) ?? { state: 'idle', retries: 0 },
+      ) ?? [],
+  )
   console.log('[CCLink Studio] 诊断日志 IPC 已注册')
 
   registerRuntimeComponentsIpc(runtime.runtimeComponentManager!, runtime.trustedRendererGuard, {

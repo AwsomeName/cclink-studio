@@ -41,5 +41,6 @@ export interface CodexHostSearch {
 }
 export type CodexHostPreview =
   | { kind: 'text'; text: string }
+  | { kind: 'pdf'; content: string }
   | { kind: 'image'; url: string }
   | { kind: 'placeholder'; bytes: number; reason: string }

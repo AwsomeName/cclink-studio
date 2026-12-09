@@ -76,6 +76,9 @@ export function CodexHostAgentPanel({
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const sessionId = entry?.selectedSessionId ?? null
   const view = useCodexHostSessionStore((state) => (sessionId ? state.views[sessionId] : undefined))
+  const notice = useCodexHostSessionStore((state) =>
+    sessionId ? state.syncNotices?.[sessionId] : undefined,
+  )
   const viewError = useCodexHostSessionStore((state) =>
     sessionId ? state.viewErrors[sessionId] : undefined,
   )
@@ -205,11 +208,50 @@ export function CodexHostAgentPanel({
           </div>
         )}
         {view?.removed && (
-          <div className="cclink-inline-notice error">该会话已在 CodexHost 端被删除</div>
+          <div className="cclink-inline-notice error">
+            该会话已在 CodexHost 端被删除
+            <button
+              onClick={async () => {
+                const result = await window.cclinkStudio.codexHostWorkspace.forgetRemoved({
+                  sessionId: view.session.id,
+                })
+                if (!result.success) return setError(result.error.message)
+                const store = useCodexHostSessionStore.getState()
+                store.forgetView(view.session.id)
+                if (
+                  store.workspaces[workspaceRefKey(workspaceRef)!]?.selectedSessionId ===
+                  view.session.id
+                )
+                  store.select(workspaceRef, null)
+                await store.loadWorkspace(workspaceRef)
+              }}
+            >
+              清理 Studio 本地索引
+            </button>
+          </div>
+        )}
+        {view?.turns.some((turn) => turn.state === 'unknown') && (
+          <div>
+            结果未知，请核对项目文件。
+            <button
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('codexhost-refresh-tree', {
+                    detail: workspaceRefKey(workspaceRef),
+                  }),
+                )
+              }
+            >
+              刷新文件树
+            </button>
+          </div>
         )}
         {viewError && <div className="cclink-inline-notice error">{viewError}</div>}
+        {notice?.closedApproval && (
+          <div role="status">{notice.closedApproval} · 远端已结束此审批，无需再次应答。</div>
+        )}
         {view?.turns.map((turn) => (
-          <TurnBlock key={turn.id} turn={turn} />
+          <TurnBlock key={turn.id} turn={turn} synced={notice?.messageIds} />
         ))}
         {view?.interactions.map((interaction) => (
           <InteractionCard
@@ -374,7 +416,13 @@ function LinkBanner({
   return null
 }
 
-function TurnBlock({ turn }: { turn: CodexHostTurnView }): React.ReactElement {
+function TurnBlock({
+  turn,
+  synced,
+}: {
+  turn: CodexHostTurnView
+  synced?: string[]
+}): React.ReactElement {
   const label =
     turn.state === 'interrupted' && turn.interruptReason
       ? INTERRUPT_TEXT[turn.interruptReason]
@@ -386,6 +434,7 @@ function TurnBlock({ turn }: { turn: CodexHostTurnView }): React.ReactElement {
           case 'user':
             return (
               <div key={item.id} className="chs-user">
+                {synced?.includes(item.id) && <small>同步追加 · </small>}
                 {item.text}
               </div>
             )
