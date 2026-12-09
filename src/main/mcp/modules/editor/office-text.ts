@@ -45,8 +45,8 @@ export function officeRenderResultToText(result: FsRenderResult): string | null 
     return parts.join('\n')
   }
 
-  if (result.kind === 'office-preview') {
-    const label = result.officeKind === 'word' ? 'docx' : 'pptx'
+  if (result.kind === 'office-preview' || result.kind === 'presentation') {
+    const label = result.kind === 'office-preview' && result.officeKind === 'word' ? 'docx' : 'pptx'
     const parts: string[] = [`# ${result.fileName}（${label} 只读文本提取）`]
     if (result.truncated) parts.push('注意：内容超出上限，仅提取了前面部分。')
     for (const block of result.blocks) {

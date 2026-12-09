@@ -19,6 +19,7 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
+import { PptxPreview } from './PptxPreview'
 import { PdfPreview } from './PdfPreview'
 import { AltiumPreview } from './AltiumPreview'
 import { KicadPreview } from './KicadPreview'
@@ -60,7 +61,13 @@ export function FilePreview({
     if (reloadGeneration === 0 && restoredPath.current === filePath) return
     restoredPath.current = null
     let cancelled = false
-    setState({ status: 'loading' })
+    setState((previous) =>
+      previous.status === 'ready' &&
+      previous.result.kind === 'presentation' &&
+      previous.result.path === filePath
+        ? previous
+        : { status: 'loading' },
+    )
     renderFilePreview(filePath)
       .then((result) => {
         if (!cancelled) setState({ status: 'ready', result })
@@ -292,9 +299,31 @@ export function FilePreview({
     )
   }
 
-  if (result.kind === 'office-preview') {
+  if (result.kind === 'office-preview' || result.kind === 'presentation') {
+    const fallback = (
+      <div className="file-preview-office-stage">
+        <div className="file-preview-office-document">
+          <div className="file-preview-office-kicker">
+            {result.kind === 'office-preview' && result.officeKind === 'word'
+              ? 'Word 只读预览'
+              : 'PowerPoint 只读预览'}
+          </div>
+          {result.warning && <div className="file-preview-office-warning">{result.warning}</div>}
+          {result.blocks.length === 0 ? (
+            <div className="file-preview-office-empty">未抽取到可预览文本内容。</div>
+          ) : (
+            result.blocks.map((block, index) => renderOfficePreviewBlock(block, index))
+          )}
+          {result.truncated && (
+            <div className="file-preview-office-warning">内容较长，预览已截断。</div>
+          )}
+        </div>
+      </div>
+    )
     return (
-      <div className={`file-preview office ${result.officeKind}`}>
+      <div
+        className={`file-preview office ${result.kind === 'presentation' ? 'presentation' : result.officeKind}`}
+      >
         <div className="file-preview-toolbar">
           <div>
             <div className="file-preview-title">{result.fileName}</div>
@@ -304,22 +333,13 @@ export function FilePreview({
             系统打开
           </button>
         </div>
-        <div className="file-preview-office-stage">
-          <div className="file-preview-office-document">
-            <div className="file-preview-office-kicker">
-              {result.officeKind === 'word' ? 'Word 只读预览' : 'PowerPoint 只读预览'}
-            </div>
-            {result.warning && <div className="file-preview-office-warning">{result.warning}</div>}
-            {result.blocks.length === 0 ? (
-              <div className="file-preview-office-empty">未抽取到可预览文本内容。</div>
-            ) : (
-              result.blocks.map((block, index) => renderOfficePreviewBlock(block, index))
-            )}
-            {result.truncated && (
-              <div className="file-preview-office-warning">内容较长，预览已截断。</div>
-            )}
-          </div>
-        </div>
+        {result.kind === 'presentation' ? (
+          <PptxPreview key={JSON.stringify([result.path, result.digest])} bytes={result.bytes}>
+            {fallback}
+          </PptxPreview>
+        ) : (
+          fallback
+        )}
       </div>
     )
   }

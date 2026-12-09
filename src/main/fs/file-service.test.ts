@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
   mkdir,
   mkdtemp,
@@ -1254,7 +1256,56 @@ describe('FileService', () => {
     })
   })
 
-  it('renders pptx files as read-only office previews', async () => {
+  it('offers system open for a presentation over the inline limit', async () => {
+    const filePath = join(tempDir, 'oversized.pptx')
+    await writeFile(filePath, '')
+    await truncate(filePath, 32 * 1024 * 1024 + 1)
+    await expect(createFileService().renderFile(filePath)).resolves.toMatchObject({
+      kind: 'unsupported',
+      reason: expect.stringContaining('32 MB'),
+    })
+  })
+
+  it('rejects PPTX directories and links, including links to oversized files', async () => {
+    const service = createFileService()
+    const dir = join(tempDir, 'folder.pptx')
+    await mkdir(dir)
+    await expect(service.renderFile(dir)).rejects.toThrow()
+    const target = join(tempDir, 'target.pptx')
+    const link = join(tempDir, 'link.pptx')
+    await writeFile(target, '')
+    await truncate(target, 32 * 1024 * 1024 + 1)
+    await symlink(target, link)
+    await expect(service.renderFile(link)).rejects.toThrow()
+    await expect(service.renderFile(join(tempDir, '..', 'outside.pptx'))).rejects.toThrow(
+      'OUTSIDE_WORKSPACE',
+    )
+  })
+
+  it('rejects a mismatched or oversized backing buffer at the presentation boundary', () => {
+    const preview = {
+      kind: 'presentation',
+      fileName: 'x.pptx',
+      path: '/x.pptx',
+      digest: '0'.repeat(64),
+      blocks: [],
+      truncated: false,
+      size: 1,
+    }
+    const oversized = new Uint8Array(32 * 1024 * 1024 + 1)
+    expect(
+      presentationPreviewSchema.safeParse({ ...preview, bytes: new Uint8Array(2) }).success,
+    ).toBe(false)
+    expect(
+      presentationPreviewSchema.safeParse({ ...preview, bytes: oversized.subarray(0, 1) }).success,
+    ).toBe(false)
+    expect(
+      presentationPreviewSchema.safeParse({ ...preview, bytes: oversized, size: oversized.length })
+        .success,
+    ).toBe(false)
+  })
+
+  it('returns bounded PPTX bytes and ordered fallback text', async () => {
     const service = createFileService()
     const filePath = join(tempDir, 'deck.pptx')
     await writeFile(
@@ -1282,8 +1333,12 @@ describe('FileService', () => {
     )
 
     await expect(service.renderFile(filePath)).resolves.toMatchObject({
-      kind: 'office-preview',
-      officeKind: 'presentation',
+      kind: 'presentation',
+      digest: createHash('sha256')
+        .update(await readFile(filePath))
+        .digest('hex'),
+      bytes: new Uint8Array(await readFile(filePath)),
+      size: (await stat(filePath)).size,
       fileName: 'deck.pptx',
       blocks: [
         { type: 'slide', index: 1, title: '第一页标题', lines: ['第一页要点'] },

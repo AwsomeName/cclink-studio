@@ -11,6 +11,36 @@ export const fsPathSchema = z
 export const fsWatchIdSchema = z.string().uuid()
 export const fsTextContentSchema = z.string().max(MAX_TEXT_BYTES)
 
+export const PPTX_MAX_FILE_BYTES = 32 * 1024 * 1024
+
+export const presentationPreviewSchema = z
+  .object({
+    kind: z.literal('presentation'),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+    fileName: z.string(),
+    path: fsPathSchema,
+    size: z.number().int().nonnegative().max(PPTX_MAX_FILE_BYTES),
+    bytes: z
+      .instanceof(Uint8Array)
+      .refine(
+        (bytes) =>
+          bytes.buffer.byteLength === bytes.byteLength && bytes.byteLength <= PPTX_MAX_FILE_BYTES,
+      ),
+    blocks: z.array(
+      z.object({
+        type: z.literal('slide'),
+        index: z.number().int(),
+        title: z.string(),
+        lines: z.array(z.string()),
+      }),
+    ),
+    truncated: z.boolean(),
+    warning: z.string().optional(),
+  })
+  .refine((result) => result.size === result.bytes.byteLength)
+
+export type PresentationPreview = z.infer<typeof presentationPreviewSchema>
+
 export const fsRenderOptionsSchema = z
   .object({
     altiumShowHidden: z.boolean().optional(),
