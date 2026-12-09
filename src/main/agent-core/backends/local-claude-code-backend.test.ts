@@ -582,6 +582,51 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(createToolSession).not.toHaveBeenCalled()
   })
 
+  it('stops before allocating an MCP session if the worker boundary completes after cancellation', async () => {
+    let resume!: () => void
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const boundary = vi
+      .spyOn(commandSandbox, 'ownerCommandBoundary')
+      .mockImplementationOnce(async () => {
+        await gate
+        return undefined
+      })
+    const { backend, createToolSession } = createBackendFixture()
+    const events = vi.fn()
+    backend.onEvent(events)
+    try {
+      const starting = backend.sendMessage('开始', { ownerExecutionId: 'owner' })
+      await vi.waitFor(() => expect(boundary).toHaveBeenCalledOnce())
+      const stop = backend.abort()
+      resume()
+      await Promise.all([starting, stop])
+      expect(createToolSession).not.toHaveBeenCalled()
+      expect(queryMock).not.toHaveBeenCalled()
+      expect(events).not.toHaveBeenCalledWith('error', expect.anything())
+    } finally {
+      resume()
+      boundary.mockRestore()
+    }
+  })
+
+  it('reports interruption without a startup error if cancelled immediately before query()', async () => {
+    let stopped: Promise<void> | undefined
+    const finish = vi.fn()
+    const { backend } = createBackendFixture(undefined, claudeConfigDir, () => {
+      stopped = backend.abort()
+      return { observe: vi.fn(), finish }
+    })
+    const events = vi.fn()
+    backend.onEvent(events)
+    await backend.sendMessage('开始')
+    await stopped
+    expect(queryMock).not.toHaveBeenCalled()
+    expect(events).not.toHaveBeenCalledWith('error', expect.anything())
+    expect(finish).toHaveBeenCalledWith('interrupted')
+  })
+
   it('does not finish abort until in-flight Studio tools have drained', async () => {
     const query = createDeferredQuery()
     queryMock.mockReturnValue(query)

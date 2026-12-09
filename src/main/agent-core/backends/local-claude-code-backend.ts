@@ -629,6 +629,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const workerBoundary = options?.ownerExecutionId
       ? await ownerCommandBoundary(toolExecutionContext)
       : undefined
+    if (abortController.signal.aborted) return
     const desk = options?.ownerDeskFiles
     const sandboxFiles =
       desk && (process.platform !== 'darwin' || (await claudeSandboxAvailable()))
@@ -818,12 +819,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       void queryDone
     } catch (err) {
       try {
-        usage?.finish('failed')
+        usage?.finish(abortController.signal.aborted ? 'interrupted' : 'failed')
       } catch {
         console.warn('[ModelUsage] failed to record startup failure')
       }
       sdkInput.close()
-      void this.cleanupMcpConfig()
+      await this.cleanupMcpConfig()
+      if (abortController.signal.aborted) return
       this.terminalEventEmitted = true
       const failure = classifySdkFailure(
         err instanceof Error ? err.message : String(err),

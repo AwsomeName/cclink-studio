@@ -259,6 +259,7 @@ export class LocalCodexBackend implements IAgentBackend {
         disableBuiltinTools: Boolean(options.disableBuiltinTools),
         unattendedReads,
       })
+      if (this.cancelled) return
       await server.start(this.cwd, commandProfile)
       if (authority && (macRunner || commandProfile)) {
         this.context.ownerCommandStatus = macRunner?.status
