@@ -2,14 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Affair } from './affair'
 import { freshResearch } from './research-model'
 import { affairSteps } from './affair-plan'
-import {
-  agreementVersion,
-  flowLanes,
-  flowSteps,
-  focusStep,
-  lifecycleStage,
-  logKind,
-} from './affair-flow'
+import { agreementVersion, flowLanes, flowSteps, focusStep, logKind } from './affair-flow'
 
 const base = (patch: Partial<Affair> = {}, research = {}): Affair => ({
   id: '11111111-1111-4111-8111-111111111111',
@@ -40,7 +33,6 @@ describe('agreement and flow', () => {
     ])
     expect(flowLanes(a, flow).map((l) => l.label)).toEqual(['Bot', '执行', 'Studio'])
     expect(agreementVersion(a)).toEqual({ current: 0, draft: 1 })
-    expect(lifecycleStage(a)).toBe(1)
     expect(focusStep(flow)?.key).toBe('owner')
   })
 
@@ -79,7 +71,6 @@ describe('agreement and flow', () => {
     expect(agreementVersion(a)).toEqual({ current: 2, draft: 3 })
     expect(focusStep(flow)?.key).toBe('d1')
     expect(focusStep(flow, ['deliver'])?.key).toBe('deliver')
-    expect(lifecycleStage(a)).toBe(2)
   })
 
   it('shows an added step in its withdraw window, and a withdrawn one as never run', () => {
@@ -106,14 +97,6 @@ describe('agreement and flow', () => {
     const [, out] = flowSteps(gone, affairSteps(gone, { active: true }))
     expect(out).toMatchObject({ state: 'skip', stateLabel: '已撤回', note: '你已撤回，未派出' })
     expect(focusStep([out])).toBeUndefined()
-  })
-
-  it('reaches done only when the deliverable is saved', () => {
-    const done = base({ confirmed: true }, { plan, phase: 'done' })
-    expect(lifecycleStage(done)).toBe(4)
-    expect(
-      lifecycleStage({ ...done, directory: { path: '/x', revision: 1, files: [], error: 'e' } }),
-    ).toBe(3)
   })
 
   it('classifies record lines for the filters', () => {

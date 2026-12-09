@@ -28,7 +28,18 @@ export const tabTitle = (t: OwnerDocTab) =>
 export type OwnerPanel = 'flow' | 'log'
 
 type View = { tabs: OwnerDocTab[]; active: string }
+export type AffairSection =
+  | 'folders'
+  | 'repairHome'
+  | 'assign'
+  | 'reassign'
+  | 'excerpt'
+  | 'log'
+  | 'report'
+  | 'agreement'
 type State = {
+  section: { id: string; target: AffairSection } | null
+  showSection: (id: string, target: AffairSection) => void
   /** The current workspace visit displaying all affairs. Transient across project switches. */
   allAffairsGeneration: number | null
   setAllAffairsGeneration: (generation: number | null) => void
@@ -51,7 +62,9 @@ export const useOwnerView = create<State>((set) => {
     allAffairsGeneration: null,
     setAllAffairsGeneration: (generation) => set({ allAffairsGeneration: generation }),
     views: {},
-    panel: 'flow',
+    section: null,
+    showSection: (id, target) => set({ section: { id, target } }),
+    panel: null,
     setPanel: (panel) => set({ panel }),
     open: (affairId, tab) =>
       update(affairId, (v) => {

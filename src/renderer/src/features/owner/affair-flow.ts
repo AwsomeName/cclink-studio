@@ -16,18 +16,6 @@ export const ACT_TIER: Record<ActTier, { icon: string; label: string; hint: stri
   confirm: { icon: '✓', label: '需你确认', hint: '涉及约定或授权，只有你能定' },
 }
 
-export const STAGES = ['起草约定', '你确认', '执行', '交付', '完成'] as const
-
-/** Where the affair is in its lifecycle, as an index into STAGES. */
-export function lifecycleStage(a: Affair): number {
-  const r = a.research
-  if (!r) return a.result ? 4 : a.confirmed ? 2 : 1
-  if (!a.confirmed) return r.plan && r.phase === 'ready' ? 1 : 0
-  if (r.phase === 'done') return a.directory?.error || r.proposal ? 3 : 4
-  if (r.phase === 'writing') return 3
-  return 2
-}
-
 /**
  * Agreement versions: v1 is the first confirmed agreement and each confirmed revision adds one.
  * `draft` is the version waiting for the user, if any.

@@ -6,7 +6,7 @@ import { OwnerDescriptionEditor } from './owner-description-editor'
 import { AffairBoardSelection } from './affair-board-selection'
 import { useAffairSelection } from './use-affair-selection'
 import { sameHome } from '@shared/owner/affair'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import {
   OWNER_COLORS,
   OWNER_LEVEL_LABELS,
@@ -18,9 +18,8 @@ import { agentRoleRefsEqual, type AgentRoleSummary } from '@shared/agent-role'
 import { useOwners } from './owner-store'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import type { MemoryEntry } from '@shared/owner/memory'
-import { activeWork, subscribeWork } from './research-work'
-import { blockedOnYou, useBotRuntimeState } from './owner-signals'
-import { groupOf } from './owner-status'
+import { useAffairPresentations } from './use-affair-presentations'
+import { useBotRuntimeState } from './owner-signals'
 import { AffairCard } from './owner-affair-card'
 import { newAffairFor, openOwnerBoard } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
@@ -305,6 +304,7 @@ export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
   return (
     <span className="own-tag" data-bot-state={state.kind}>
       {state.label}
+      {state.red ? ' · ' + state.red : ''}
     </span>
   )
 }
@@ -316,7 +316,7 @@ export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
  */
 export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const { roles } = useAgentRoles()
-  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const views = useAffairPresentations()
   const profiles = useOwnerProfiles((s) => s.items)
   const loaded = useOwnerProfiles((s) => s.loaded)
   const setStatus = useOwnerProfiles((s) => s.setStatus)
@@ -332,19 +332,17 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
-  const waiting = byUpdate.filter((a) => blockedOnYou(a, active.has(a.id)))
-  const open = byUpdate.filter(
-    (a) => !waiting.includes(a) && groupOf(a, active.has(a.id)) !== 'done',
-  )
+  const waiting = byUpdate.filter((a) => views[a.id].blockedOnYou)
+  const open = byUpdate.filter((a) => !waiting.includes(a) && views[a.id].group !== 'done')
   const delivered = byUpdate
-    .filter((a) => !waiting.includes(a) && groupOf(a, active.has(a.id)) === 'done')
+    .filter((a) => !waiting.includes(a) && views[a.id].group === 'done')
     .slice(0, 6)
   const selection = useAffairSelection(
     p ? [...waiting, ...open, ...delivered] : [],
     ownerId + '/' + tab,
   )
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
-  const pausable = affairs.some((a) => a.directory && !a.paused && a.research?.phase !== 'done')
+  const pausable = affairs.some((a) => views[a.id].tone === 'run')
   const paused = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
   const role = p.roleRef
     ? (roles.find((r) => agentRoleRefsEqual(r, p.roleRef))?.label ?? p.roleRef.roleId) +
@@ -526,6 +524,7 @@ export function finishNewOwner(tabId: string, ownerId: string): void {
  * reassign. Pausing stops new work and the runs in flight (ADR 0039).
  */
 export function AffairOwnerBar({ a }: { a: Affair }) {
+  const presentation = useAffairPresentations()[a.id]
   const profiles = useOwnerProfiles((s) => s.items)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -541,7 +540,6 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
       p.status === 'active' && p.id !== a.ownerId && sameHome(a.workspaceHome, p.workspaceHome),
   )
   const disabled = owner?.status === 'disabled'
-  const done = a.research?.phase === 'done'
   const run = (fn: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
@@ -561,22 +559,13 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
         负责人 <b>{owner?.name ?? '未知 Bot'}</b>
         {disabled && ' · 已停用'}
       </span>
-      {a.paused ? (
-        <span className="own-owner-bar-state">
-          ⏸ {a.paused.reason}。Bot 不会派新工作，正在跑的执行已停下。
-        </span>
-      ) : done ? (
-        <span className="own-owner-bar-state">已交付</span>
-      ) : (
-        <span className="own-owner-bar-state">由 {owner?.name ?? 'Bot'} 推进</span>
-      )}
       <span className="own-flex" />
       {a.paused && !disabled && (
         <button disabled={busy} onClick={() => run(() => resumeAffair(a))}>
           恢复 {owner?.name ?? 'Bot'}
         </button>
       )}
-      {!a.paused && !done && (
+      {presentation.primaryAction.kind === 'pause' && (
         <button disabled={busy} onClick={() => run(() => pauseAffair(a, PAUSED_BY_USER))}>
           暂停
         </button>

@@ -4,13 +4,12 @@ import { STATE_LABEL, type AffairStep } from './affair-plan'
 import {
   ACT_TIER,
   LOG_KIND_LABEL,
-  STAGES,
   logKind,
   type ActTier,
   type Lane,
   type LogKind,
 } from './affair-flow'
-import { statusChips } from './owner-status'
+import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { useOwnerView, type OwnerPanel } from './owner-view-store'
 
 export type FlowStep = AffairStep & { planned: boolean }
@@ -31,18 +30,6 @@ const ORIGIN: Record<FlowStep['origin'], string | null> = {
   approval: '约定外 · 需你批准',
 }
 export const originLabel = (s: FlowStep) => (s.planned ? '计划' : ORIGIN[s.origin])
-
-function LifeBar({ stage }: { stage: number }) {
-  return (
-    <ol className="own-life" aria-label="事务阶段" data-owner-stage={STAGES[stage]}>
-      {STAGES.map((name, i) => (
-        <li key={name} className={i < stage ? 'done' : i === stage ? 'now' : ''}>
-          {name}
-        </li>
-      ))}
-    </ol>
-  )
-}
 
 /** Swimlanes: one row per executor, one column per step in order. Click a step to open it. */
 function Swimlanes({
@@ -174,14 +161,12 @@ export function FlowPanel({
   a,
   steps,
   lanes,
-  stage,
   selected,
   open,
 }: {
   a: Affair
   steps: FlowStep[]
   lanes: Lane[]
-  stage: number
   selected?: string
   open: (s: FlowStep) => void
 }) {
@@ -203,7 +188,6 @@ export function FlowPanel({
       <div className="own-panel-head" role="tablist">
         {tab('flow', '流程')}
         {tab('log', '记录 · ' + (a.research?.log.length ?? 0))}
-        <LifeBar stage={stage} />
         <span className="own-flex" />
         <button className="own-panel-x" aria-label="收起底栏" onClick={() => setPanel(null)}>
           ⌄
@@ -239,7 +223,7 @@ export function HoldBanner({
   dispatch,
   open,
 }: {
-  step: FlowStep
+  step: Pick<FlowStep, 'key' | 'title' | 'reason' | 'holdUntil'>
   withdraw: () => void
   dispatch: () => void
   open: () => void
@@ -274,49 +258,36 @@ export function HoldBanner({
 /** One-line status under the whole Owner page; each item opens what it counts. */
 export function OwnerStatusBar({
   a,
-  active,
-  workerLoading,
-  version,
-  steps,
-  waiting,
+  presentation: p,
   openAgreement,
-  openWaiting,
 }: {
   a: Affair
-  active: boolean
-  workerLoading: boolean
-  version: { current: number; draft?: number }
-  steps: FlowStep[]
-  waiting: number
+  presentation: AffairPresentation
   openAgreement: () => void
-  openWaiting: () => void
 }) {
-  const panel = useOwnerView((s) => s.panel)
-  const setPanel = useOwnerView((s) => s.setPanel)
-  const c = statusChips(a, active, workerLoading)
-  const real = steps.filter((s) => !s.planned)
+  const view = useOwnerView.getState()
   return (
     <footer className="own-statusbar" aria-label="事务状态">
-      <button onClick={openAgreement}>
-        § 约定 {version.current ? 'v' + version.current : '起草中'}
-        {version.draft && (version.current ? ' · 修改稿 v' + version.draft : ' · 草稿 v1')}
-      </button>
-      <button onClick={() => setPanel(panel === 'flow' ? null : 'flow')}>
-        ▦ 流程 {real.filter((s) => s.state === 'done').length}/{real.length}
-      </button>
-      {waiting > 0 && (
-        <button className="hot" onClick={openWaiting}>
-          ⚠ 等你 {waiting}
-        </button>
-      )}
-      <span className="own-statusbar-chips" data-owner-chips>
-        <span className={'own-chip-dot ' + c.tone} />
-        {c.state} · Bot：{c.owner} · 执行会话：{c.worker}
+      <span
+        className={'own-statusbar-chips tone-' + p.tone}
+        data-owner-chips
+        title={[p.label, p.stepSummary, p.activityHint].join(' · ')}
+      >
+        {p.label} · {p.stepSummary} · {p.activityHint}
       </span>
       <span className="own-flex" />
-      <button onClick={() => setPanel(panel === 'log' ? null : 'log')}>
-        ☰ 记录 {a.research?.log.length ?? 0}
-      </button>
+      <button onClick={openAgreement}>约定</button>
+      {a.research && (
+        <button
+          onClick={() => {
+            view.setPanel('flow')
+            view.showSection(a.id, 'log')
+          }}
+        >
+          步骤与记录
+        </button>
+      )}
+      {a.directory && <button onClick={() => view.showSection(a.id, 'folders')}>设置</button>}
     </footer>
   )
 }

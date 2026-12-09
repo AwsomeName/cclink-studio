@@ -3,15 +3,13 @@ import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { AffairProcessRecord } from './affair-process-record'
 import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
-import { AffairOwnerBar, NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
-import { AffairHomeBar } from './affair-home-bar'
-import { AffairSlotBar } from './affair-slot-bar'
+import { NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
+import { AffairPage } from './affair-now'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { refreshAffair } from './owner-store'
-import { activeWork, subscribeWork } from './research-work'
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useOwners, loadDirectories } from './owner-store'
-import { brief, next, verify, type Affair } from './affair'
+import { brief, verify, type Affair } from './affair'
 import { dispatch, reconcile, session } from './owner-agent'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -22,7 +20,6 @@ import {
   finishNewAffair,
   openOwnerAffair,
   openOwnerHome,
-  discussAffair,
   type OwnerHomeView,
 } from './owner-workbench'
 import './owner.css'
@@ -87,8 +84,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
     [note, setNote] = useState('')
   const worker = useAgentStore((s) => s.conversations[session(a, 'a')]),
     permissions = useAgentStore((s) => s.pendingConfirmations)
-  const [draft, setDraft] = useState(a.sources.map((s) => s.text)),
-    [status, action] = next(a)
+  const [draft, setDraft] = useState(a.sources.map((s) => s.text))
   const running = !!a.attempt || !!worker?.loading,
     locked = running || !!a.result
   const apply = (v: Affair) => {
@@ -117,16 +113,8 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
     <>
       <article>
         <button onClick={back}>‹ 我的事务</button>
-        <h1>{a.title}</h1>
-        <button disabled={!a.ownerId} onClick={() => void discussAffair(a.id)}>
-          在主聊天中讨论/修订
-        </button>
         <p>{a.goal}</p>
-        <div className="own-call">
-          <small>{worker?.loading && a.attempt ? '进行中' : status}</small>
-          <h2>{worker?.loading && a.attempt ? '执行会话 A 正在选取原文' : action}</h2>
-        </div>
-        <h3>交付条件</h3>
+        <h3 data-excerpt-materials={!a.confirmed || undefined}>交付条件</h3>
         <p>每份材料各选一条摘录，保留来源名。逐字匹配原文后生成简报。</p>
         {!a.confirmed && (
           <div className="own-actions">
@@ -156,7 +144,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
             停止本次执行
           </button>
         )}
-        <h3>所需材料</h3>
+        <h3 data-excerpt-materials={a.confirmed || undefined}>所需材料</h3>
         {a.sources.map((s, i) => (
           <label className="own-source" key={i}>
             <b>
@@ -233,7 +221,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
         )}
         {a.result && (
           <section>
-            <h3>摘录简报</h3>
+            <h3 data-excerpt-report>摘录简报</h3>
             <pre>{brief(a)}</pre>
             <button
               onClick={async () => {
@@ -331,7 +319,6 @@ export function OwnerBackground() {
 }
 /** The center of an Owner workbench Tab: one affair, or Owner's home (list, new, settings). */
 export function OwnerTabView({ tab }: { tab: Tab }) {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
   const affairId = tab.ownerAffair?.affairId
   const items = useOwners((s) => s.items),
     loaded = useOwners((s) => s.loaded),
@@ -376,33 +363,26 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
       {error && <p role="alert">{error}</p>}
       {affairId ? (
         a ? (
-          a.research ? (
-            <div className="own-affair-page" key={a.id}>
-              <div className="own-owner-bar">
-                <b>{a.title}</b>
-                <button disabled={!a.ownerId} onClick={() => void discussAffair(a.id)}>
-                  在主聊天中讨论/修订
-                </button>
+          <AffairPage a={a} key={a.id}>
+            {a.research ? (
+              <>
+                <UnsentAffairDrafts a={a} tab={tab} />
+                <DeskRevisionCard a={a} />
+                <div className="own-detail own-work own-tab-work">
+                  <ResearchView a={a} part="center" />
+                </div>
+                <section className="own-affair-discussion" aria-label="交办沟通">
+                  <h3>交办沟通</h3>
+                  <ResearchView a={a} part="officer" />
+                </section>
+                <AffairProcessRecord a={a} />
+              </>
+            ) : (
+              <div className="own-detail">
+                <Inspector a={a} back={() => openOwnerHome('list')} />
               </div>
-              <UnsentAffairDrafts a={a} tab={tab} />
-              <DeskRevisionCard a={a} />
-              <AffairOwnerBar a={a} />
-              <AffairHomeBar a={a} />
-              <AffairSlotBar a={a} />
-              <div className="own-detail own-work own-tab-work">
-                <ResearchView a={a} part="center" />
-              </div>
-              <section className="own-affair-discussion" aria-label="交办沟通">
-                <h3>交办沟通</h3>
-                <ResearchView a={a} part="officer" />
-              </section>
-              <AffairProcessRecord a={a} />
-            </div>
-          ) : (
-            <div className="own-detail">
-              <Inspector a={a} key={a.id} back={() => openOwnerHome('list')} />
-            </div>
-          )
+            )}
+          </AffairPage>
         ) : (
           <p className="own-tab-empty">
             {loaded ? '这件事务已不在 Owner 事务目录里。' : '读取中…'}
@@ -411,7 +391,6 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
       ) : (
         <OwnerHome
           items={items}
-          active={active}
           view={view}
           setView={go}
           open={setSel}

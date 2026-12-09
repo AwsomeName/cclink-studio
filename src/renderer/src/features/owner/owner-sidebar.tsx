@@ -194,10 +194,10 @@ export function OwnerAffairChildren({
         className={'own-side-item own-side-main' + (view.active === BOARD ? ' active' : '')}
         onClick={() => activate(a.id, BOARD)}
       >
-        § 约定
+        约定
       </button>
 
-      <h4>本事务可读目录</h4>
+      <h4>参考目录</h4>
       {canUseDirectory ? (
         <>
           {grants?.map((g) => (
@@ -250,7 +250,7 @@ export function OwnerAffairChildren({
         <small className="own-side-note">事务目录就绪后可配置。</small>
       )}
 
-      <h4>已落地文档</h4>
+      <h4>交办文件</h4>
       {files.length ? (
         <div className="own-files">
           {roots.map((name) => fileButton(name))}

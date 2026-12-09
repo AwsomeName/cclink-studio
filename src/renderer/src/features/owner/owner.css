@@ -3128,3 +3128,135 @@ aside[data-owner-officer] .own-answer > .own-directive {
   border: 1px solid var(--focus-border, #519aba);
   background: rgba(64, 145, 220, 0.2);
 }
+
+.own-now {
+  margin: 8px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-color);
+  border-inline-start: 3px solid var(--now-accent);
+  background: var(--bg-secondary);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.tone-warn,
+.tone-wait {
+  --now-accent: var(--warning-color, #c9953a);
+}
+.tone-error {
+  --now-accent: var(--error-color, #d96963);
+}
+.tone-run {
+  --now-accent: var(--accent-color, #529cdf);
+}
+.tone-done {
+  --now-accent: var(--success-color, #58996d);
+}
+.tone-paused {
+  --now-accent: var(--text-secondary);
+}
+.own-now header,
+.own-now-stages {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.own-now header h3,
+.own-now p {
+  margin: 4px 0;
+}
+.own-now header strong,
+.own-now-stages [aria-current] {
+  color: var(--now-accent);
+}
+.own-now-stages {
+  padding: 0;
+  list-style: none;
+  margin: 10px 0;
+}
+.own-now-stages li {
+  flex: 1;
+  border-top: 3px solid var(--border-color);
+  padding-top: 4px;
+  font-size: 12px;
+}
+.own-now-stages li.complete {
+  border-color: var(--success-color, #58996d);
+}
+.own-now-stages li[aria-current] {
+  border-color: var(--now-accent);
+}
+.own-now-evidence {
+  font-size: 12px;
+  padding-inline-start: 17px;
+  margin: 6px 0 10px;
+  max-height: 7em;
+  overflow: auto;
+}
+.own-affair-settings {
+  margin: 8px 12px;
+}
+.own-affair-settings summary {
+  cursor: pointer;
+}
+.own-affair-settings .own-side {
+  width: auto;
+}
+.own-tree-dot.warn,
+.own-badge.amber {
+  background-color: #bd913a;
+}
+.own-tree-dot.error {
+  background-color: #d96963;
+}
+.own-tree-dot.paused {
+  background-color: var(--text-secondary);
+}
+.own-desk-ask.current {
+  border-inline-start: 3px solid var(--accent-color, #529cdf);
+}
+.own-statusbar-chips {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.own-desk-ask.tone-warn > b,
+.own-tree-state.warn {
+  color: var(--warning-color, #c9953a);
+}
+.own-now header {
+  padding: 0;
+  border: 0;
+}
+.own-statusbar {
+  min-height: 28px;
+  flex-shrink: 0;
+}
+.own-statusbar-chips::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--now-accent);
+}
+
+.own-now header strong {
+  border-radius: 4px;
+  padding: 2px 7px;
+  background: color-mix(in srgb, var(--now-accent) 14%, transparent);
+}
+
+.own-desk-ask .own-viewing-tag {
+  align-self: flex-start;
+  color: var(--accent-color, #78b7ee);
+  opacity: 1;
+}
+.own-desk-who small:has([data-bot-state='waiting']),
+.own-desk-who [data-bot-state='waiting'] {
+  opacity: 1;
+}
+.own-desk-who [data-bot-state='waiting'] {
+  color: var(--text-primary);
+}

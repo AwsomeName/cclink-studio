@@ -4,15 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { acceptDirectory } from './owner-store'
 import { converse } from './research-work'
 import { freshResearch } from './research-model'
-import { next, type Affair } from './affair'
-import {
-  GROUPS,
-  groupOf,
-  relativeTime,
-  rowMeta,
-  useOwnerPrefs,
-  type GroupKey,
-} from './owner-status'
+import { useAffairPresentations } from './use-affair-presentations'
+import type { Affair } from './affair'
+import { GROUPS, rowMeta, useOwnerPrefs, type GroupKey } from './owner-status'
 import { OwnerSettings } from './owner-settings'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { homeLabel } from './affair-home'
@@ -33,16 +27,15 @@ export type HomeView =
 /** List-level fixed sidebar: all affairs by group, hand over a new one, Owner settings. */
 function HomeNav({
   items,
-  active,
   view,
   setView,
 }: {
   items: Affair[]
-  active: ReadonlySet<string>
   view: HomeView
   setView: (v: HomeView) => void
 }) {
-  const count = (key: GroupKey) => items.filter((a) => groupOf(a, active.has(a.id)) === key).length
+  const presentations = useAffairPresentations()
+  const count = (key: GroupKey) => items.filter((a) => presentations[a.id].group === key).length
   const on = (v: HomeView) =>
     view.kind === v.kind &&
     (v.kind !== 'list' || (view.kind === 'list' && view.filter === v.filter))
@@ -57,7 +50,7 @@ function HomeNav({
       </button>
       {!items.length && <small className="own-side-note">还没有事务</small>}
       {items.length > 0 &&
-        GROUPS.filter((g) => g.key !== 'attention' || count(g.key)).map((g) => (
+        GROUPS.filter((g) => g.key !== 'wait' || count(g.key)).map((g) => (
           <button
             key={g.key}
             className={
@@ -269,17 +262,16 @@ function Compose({
 
 function List({
   items,
-  active,
   filter,
   open,
   create,
 }: {
   items: Affair[]
-  active: ReadonlySet<string>
   filter: GroupKey | 'all'
   open: (id: string) => void
   create: () => void
 }) {
+  const presentations = useAffairPresentations()
   const groups = GROUPS.filter((g) => filter === 'all' || g.key === filter)
   return (
     <div className="own-home-list">
@@ -292,7 +284,7 @@ function List({
       </div>
       {groups.map((g) => {
         const list = items
-          .filter((a) => groupOf(a, active.has(a.id)) === g.key)
+          .filter((a) => presentations[a.id].group === g.key)
           .sort((x, y) => y.updated - x.updated)
         if (!list.length)
           return filter === 'all' ? null : (
@@ -306,7 +298,7 @@ function List({
               {g.label}　<small>{list.length}</small>
             </h3>
             {list.map((a) => {
-              const [, detail] = next(a, active.has(a.id))
+              const p = presentations[a.id]
               return (
                 <button
                   className={'own-row' + (g.waits ? ' waits' : '')}
@@ -314,13 +306,9 @@ function List({
                   onClick={() => open(a.id)}
                 >
                   <b>{a.title.split(/[，。；！？]/u)[0] || a.title}</b>
-                  <span className="own-row-state">{detail}</span>
-                  <small>{rowMeta(a, active.has(a.id))}</small>
-                  <em>
-                    {relativeTime(a.updated)}
-                    <br />
-                    打开 ›
-                  </em>
+                  <span className="own-row-state">{p.summary}</span>
+                  <small>{rowMeta(p)}</small>
+                  <em>打开 ›</em>
                 </button>
               )
             })}
@@ -334,7 +322,6 @@ function List({
 
 export function OwnerHome({
   items,
-  active,
   view,
   setView,
   open,
@@ -344,7 +331,6 @@ export function OwnerHome({
   embedded = false,
 }: {
   items: Affair[]
-  active: ReadonlySet<string>
   view: HomeView
   setView: (v: HomeView) => void
   open: (id: string) => void
@@ -362,7 +348,7 @@ export function OwnerHome({
   const shown: HomeView = view.kind === 'list' && !items.length ? { kind: 'new' } : view
   return (
     <div className={'own-detail own-home' + (embedded ? ' own-home-embedded' : '')}>
-      {!embedded && <HomeNav items={items} active={active} view={shown} setView={setView} />}
+      {!embedded && <HomeNav items={items} view={shown} setView={setView} />}
       <main className="own-home-main">
         {shown.kind === 'settings' ? (
           <OwnerSettings />
@@ -377,7 +363,6 @@ export function OwnerHome({
         ) : (
           <List
             items={items}
-            active={active}
             filter={shown.filter}
             open={open}
             create={() => setView({ kind: 'new' })}

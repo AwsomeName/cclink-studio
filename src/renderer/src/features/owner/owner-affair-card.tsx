@@ -1,10 +1,9 @@
 import type { AffairSelection } from './use-affair-selection'
-import { useSyncExternalStore } from 'react'
 import type { OwnerProfile } from '@shared/owner/profile'
-import { OWNER_MAX_ACTIVE } from '@shared/owner/research-work-core'
-import { next, type Affair } from './affair'
-import { activeWork, queuedWork, subscribeWork } from './research-work'
-import { groupOf, rowMeta, waitsForMe } from './owner-status'
+import type { AffairPresentation } from '@shared/owner/affair-presentation'
+import type { Affair } from './affair'
+import { rowMeta } from './owner-status'
+import { useAffairPresentations } from './use-affair-presentations'
 import { affairTitle } from './owner-workbench'
 import { affairAsk, openAffair, openReport, QuickActions } from './owner-quick-actions'
 import { affairScope } from './owner-tree'
@@ -16,19 +15,20 @@ import { PAUSED_BY_USER, resumeAffair } from './owner-affair-actions'
 // what it is stuck on with the buttons that unstick it, the sources it touches, and the files it
 // produced. Clicking the card opens the affair in the middle.
 
-type Badge = { text: string; tone: 'red' | 'blue' | 'green' | 'gray' }
-
-export function affairBadge(a: Affair, running: boolean, owner?: OwnerProfile): Badge {
-  if (owner?.status === 'disabled') return { text: '负责人已停用', tone: 'gray' }
-  if (a.paused)
-    return {
-      text: a.paused.reason.startsWith(PAUSED_BY_USER) ? '你暂停了' : a.paused.reason,
-      tone: 'gray',
-    }
-  if (queuedWork(a.id)) return { text: '排队中', tone: 'gray' }
-  if (waitsForMe(a, running)) return { text: '等你定', tone: 'red' }
-  if (groupOf(a, running) === 'done') return { text: '✓ ' + next(a, running)[0], tone: 'green' }
-  return { text: running ? '进行中' : next(a, running)[0], tone: 'blue' }
+export function affairBadge(p: AffairPresentation) {
+  return {
+    text: p.label,
+    tone:
+      p.group === 'active'
+        ? 'blue'
+        : p.tone === 'done'
+          ? 'green'
+          : p.tone === 'warn'
+            ? 'amber'
+            : p.blockedOnYou
+              ? 'red'
+              : 'gray',
+  }
 }
 
 export function AffairCard({
@@ -40,16 +40,13 @@ export function AffairCard({
   owner?: OwnerProfile
   selection: AffairSelection
 }) {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
-  const running = active.has(a.id)
-  const badge = affairBadge(a, running, owner)
-  const ask = affairAsk(a, running)
+  const p = useAffairPresentations()[a.id]
+  const badge = affairBadge(p)
+  const ask = affairAsk(a, p)
   const scope = affairScope(a)
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
   const at = useHomeLocations()[a.id]
-  const meta = queuedWork(a.id)
-    ? '同时最多推进 ' + OWNER_MAX_ACTIVE + ' 件，空出来就接着做'
-    : rowMeta(a, running)
+  const meta = rowMeta(p)
   return (
     <article
       className={'own-card-affair ' + badge.tone}

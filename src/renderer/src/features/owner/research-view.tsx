@@ -32,21 +32,14 @@ import {
   dispatchNow,
 } from './research-work'
 import { addedSources } from '@shared/owner/amendment'
-import {
-  citationPlace,
-  freshResearch,
-  pendingSkips,
-  sourceLabel,
-  webLimit,
-  workerLabel,
-} from './research-model'
+import { freshResearch, pendingSkips, webLimit, workerLabel } from './research-model'
 import { OWNER_WEB_EXTRA } from '@shared/ipc/owner-web'
 import { OwnerDocument } from './owner-document'
 import { CopyOwnerDiagnostics } from './owner-diagnostics-button'
 import { BlockCard, ProposalDiff, DeliveryCard, SkippedCard, WebEvidenceCard } from './owner-board'
-import { agreementVersion, flowLanes, flowSteps, focusStep, lifecycleStage } from './affair-flow'
+import { agreementVersion, flowLanes, flowSteps, focusStep } from './affair-flow'
 import { AgreementDoc } from './owner-agreement'
-import { FlowPanel, HoldBanner, OwnerStatusBar, TierTag } from './owner-flow'
+import { FlowPanel, TierTag } from './owner-flow'
 import { StepDoc, type StepAction } from './owner-step'
 import { DEFAULT_AGENT_RUNTIME_BINDING } from '@shared/agent-runtime'
 import { affairSteps, authorization, runtimeName } from './affair-plan'
@@ -62,9 +55,10 @@ import {
 import { discussAffair } from './owner-workbench'
 import { showAffairProcess } from './affair-process-record'
 import { useOwnerProfiles } from './owner-profiles-store'
-import { openReport } from './owner-quick-actions'
+import { exportReport, openReport } from './owner-quick-actions'
 import { session } from './owner-agent'
-import { next, type Affair } from './affair'
+import { useAffairPresentations } from './use-affair-presentations'
+import type { Affair } from './affair'
 export function ResearchInbox({ begin }: { begin: (id: string) => void }) {
   const [text, set] = useState('')
   const [saving, setSaving] = useState(false),
@@ -199,7 +193,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   const { open: openTab, close: closeTab, activate } = useOwnerView.getState()
   // While the Bot answers, its unanswered question is not an interruption.
   const working = active || !!questionId
-  const [label, detail] = next(a, working)
+  const presentation = useAffairPresentations()[a.id]
   const workerKey = currentWorker(a)
   const workerRun = useAgentStore((s) => s.conversations[session(a, workerKey)]?.activeRunId)
   const workerLoading = useAgentStore((s) => s.conversations[session(a, workerKey)]?.loading)
@@ -213,15 +207,8 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
     return binding.kind === 'acp' ? binding.implementationId : binding.kind
   })
   const mine = perms.filter((p) => !!p.conversationId?.startsWith('owner-' + a.id + '-'))
-  const {
-    canConfirm,
-    waitingForReentry,
-    resumable,
-    needsRecovery,
-    deciding,
-    confirmingRevision,
-    count: waiting,
-  } = affairWaiting(a, { active, questionId, permissions: mine.length })
+  const { canConfirm, waitingForReentry, resumable, needsRecovery, deciding, confirmingRevision } =
+    affairWaiting(a, { active, questionId, permissions: mine.length })
   const [webState, recheckWeb] = useWebReady(deciding && !!r.block?.proposal?.web)
   const act = (fn: () => Promise<unknown>) => void fn().catch((e) => setNotice(String(e)))
   const needsUpgrade =
@@ -247,7 +234,6 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
   }
   const flow = flowSteps(a, steps)
   const lanes = flowLanes(a, flow)
-  const stage = lifecycleStage(a)
   const version = agreementVersion(a)
   const focus = focusStep(
     flow,
@@ -278,8 +264,9 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         : r.phase === 'done' && reportFile
           ? 'affair:' + reportFile
           : ''
+  const sectionTarget = useOwnerView((s) => (s.section?.id === a.id ? s.section.target : undefined))
   useEffect(() => {
-    if (!center || !attention) return
+    if (!center || !attention || sectionTarget === 'report') return
     if (attention === BOARD) activate(a.id, BOARD)
     else if (attention.startsWith('step:') && focus) openStep(focus)
     else if (reportFile) openFile(reportFile)
@@ -471,42 +458,11 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
         {r.report && !a.directory?.error && (
           <section>
             <ConversationMarkdown source={r.report.conclusion} />
-            <button onClick={exportReport}>导出 Markdown</button>
+            <button onClick={() => act(() => exportReport(a))}>导出 Markdown</button>
           </section>
         )}
       </>
     )
-  }
-  async function exportReport() {
-    try {
-      const target = await window.cclinkStudio.dialog.showSaveDialog({
-        title: '导出调研简报',
-        defaultPath: '开源项目调研.md',
-        filters: [{ name: 'Markdown', extensions: ['md'] }],
-      })
-      if (!target.filePath || target.canceled) return
-      await window.cclinkStudio.fs.saveMarkdownDocumentAs({
-        targetPath: target.filePath,
-        content: [
-          '# ' + a.title,
-          r.report!.conclusion,
-          ...r.report!.items.map(
-            (v) =>
-              '## ' +
-              sourceLabel(r.plan, v.repo, r.files) +
-              '\n\n' +
-              v.finding +
-              '\n\n> ' +
-              v.quote +
-              '\n\n' +
-              citationPlace(r, v),
-          ),
-        ].join('\n\n'),
-      })
-      setNotice('已导出简报')
-    } catch (e) {
-      setNotice(String(e))
-    }
   }
   if (center)
     return (
@@ -557,39 +513,11 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
             <span className="own-flex" />
             <CopyOwnerDiagnostics a={a} active={working} workerLoading={!!workerLoading} />
           </div>
-          {(a.directory?.error || ['需要处理', '待恢复'].includes(label)) && (
-            <div className="own-banner red own-center-alert" role="alert">
-              <b>
-                {a.directory?.error
-                  ? r.report
-                    ? '引文已核对，报告待保存'
-                    : '事务文件待保存'
-                  : waitingForReentry
-                    ? '上次操作中断，未自动重派'
-                    : a.issue || detail}
-              </b>
-              <button
-                className="own-link"
-                onClick={() =>
-                  document.querySelector('[data-owner-officer]')?.scrollIntoView({ block: 'start' })
-                }
-              >
-                在交办页处理 ↓
-              </button>
-            </div>
-          )}
-          {held && heldId && (
-            <HoldBanner
-              step={held}
-              withdraw={() => withdrawStep(heldId)}
-              dispatch={() => dispatchNow(heldId)}
-              open={() => openStep(held)}
-            />
-          )}
           <div className="own-center-body">
             {!activeDoc ? (
               <AgreementDoc
                 a={a}
+                drafting={presentation.label === '正在起草约定'}
                 steps={steps}
                 version={version}
                 sourceGrants={sourceGrants}
@@ -620,25 +548,10 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
             a={a}
             steps={flow}
             lanes={lanes}
-            stage={stage}
             selected={activeDoc?.kind === 'step' ? activeDoc.key : undefined}
             open={openStep}
           />
         </main>
-        <OwnerStatusBar
-          a={a}
-          active={working}
-          workerLoading={!!workerLoading}
-          version={version}
-          steps={flow}
-          waiting={waiting}
-          openAgreement={() => activate(a.id, BOARD)}
-          openWaiting={() => {
-            if (!a.confirmed || r.proposal) activate(a.id, BOARD)
-            else if (focus) openStep(focus)
-            document.querySelector('[data-owner-officer]')?.scrollIntoView({ block: 'start' })
-          }}
-        />
       </>
     )
   const avatar = owner ? <OwnerAvatar p={owner} size={14} /> : undefined

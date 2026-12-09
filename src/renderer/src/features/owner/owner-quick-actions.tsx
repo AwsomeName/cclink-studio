@@ -1,6 +1,17 @@
 import { useState } from 'react'
-import { pendingSkips } from '@shared/owner/research'
-import { next, type Affair } from './affair'
+import type { AffairPresentation, PresentationAction } from '@shared/owner/affair-presentation'
+import { citationPlace, sourceLabel } from '@shared/owner/research'
+import { useAgentStore } from '../../stores/agent-store'
+import { copyTextToClipboard } from '../../utils/clipboard'
+import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
+import { session } from './owner-agent'
+import { brief, type Affair } from './affair'
+import { acceptDirectory, refreshAffair, retryDirectory, useSavedDirectory } from './owner-store'
+import { collectOwnerDiagnostics } from './owner-diagnostics'
+import { recheckHomes } from './home-locations'
+import { openOwnerBoard, openOwnerAffair, discussAffair, newAffairFor } from './owner-workbench'
+import { pauseAffair, resumeAffair } from './owner-affair-actions'
+import { useOwnerView } from './owner-view-store'
 import {
   confirmAmendment,
   confirmResearch,
@@ -11,18 +22,13 @@ import {
   grantSkip,
   proposeSources,
   research,
-  unfinishedWorker,
+  withdrawProposal,
+  workSnapshot,
 } from './research-work'
-import { blockedOnYou } from './owner-signals'
-import { openOwnerAffair } from './owner-workbench'
-import { useOwnerView } from './owner-view-store'
-
-// What an affair needs from you, with the buttons that answer it in place (docs/design/
-// owner-im-2026-12-04 §3, §5). The board's cards and the employee's main chat show the same
-// asks; the full explanation and every option stay in the affair itself, one click away.
 
 export type QuickAction = {
   label: string
+  id?: string
   primary?: boolean
   hint?: string
   run: () => unknown
@@ -42,116 +48,178 @@ export function openReport(a: Affair): void {
   openOwnerAffair(a.id)
   const name = a.directory?.reportFile
   if (name) useOwnerView.getState().open(a.id, { kind: 'affair', name })
+  else if (a.research)
+    useOwnerView.getState().open(a.id, { kind: 'step', key: 'deliver', title: '交付报告' })
+  useOwnerView.getState().showSection(a.id, 'report')
 }
 
-const fileName = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
-
-export function affairAsk(a: Affair, running: boolean): AffairAsk | null {
-  const [state, detail] = next(a, running)
-  const look = { label: '去看看', run: openAffair(a) }
-  if (a.paused)
-    return blockedOnYou(a, running)
-      ? { tone: 'red', title: state, detail: a.paused.reason, actions: [look] }
-      : null
-  if (a.directory?.error)
-    return { tone: 'red', title: '文件待保存', detail, actions: [{ ...look, label: '去处理' }] }
+export async function exportReport(a: Affair) {
   const r = a.research
-  if (!r) {
-    if (['等我确认', '等我提供资料', '需要处理', '待保存'].includes(state))
-      return { tone: 'red', title: state, detail, actions: [{ ...look, label: '去处理' }] }
-    return null
+  const target = await window.cclinkStudio.dialog.showSaveDialog({
+    title: '导出报告',
+    defaultPath: a.directory?.reportFile?.split('/').at(-1) ?? '交付报告.md',
+    filters: [{ name: 'Markdown', extensions: ['md'] }],
+  })
+  if (!target.filePath || target.canceled) return
+  const content = r?.report
+    ? [
+        '# ' + a.title,
+        ...(r.report.gaps ?? []).map((g) => '未完成：' + g.text + ' · ' + g.why),
+        r.report.conclusion,
+        ...r.report.items.map(
+          (v) =>
+            '## ' +
+            sourceLabel(r.plan, v.repo, r.files) +
+            '\n\n' +
+            v.finding +
+            '\n\n> ' +
+            v.quote +
+            '\n\n' +
+            citationPlace(r, v),
+        ),
+      ].join('\n\n')
+    : brief(a)
+  await window.cclinkStudio.fs.saveMarkdownDocumentAs({ targetPath: target.filePath, content })
+}
+
+async function runAction(a: Affair, cmd: PresentationAction) {
+  const id = a.id
+  switch (cmd.kind) {
+    case 'newAffair':
+      return newAffairFor(null)
+    case 'retrySave':
+      return retryDirectory(id)
+    case 'loadSaved':
+      return useSavedDirectory(id)
+    case 'diagnostics': {
+      const w = workSnapshot()
+      const worker = Object.entries(useAgentStore.getState().conversations).some(
+        ([key, c]) => key.startsWith('owner-' + id + '-') && c.loading,
+      )
+      return copyTextToClipboard(
+        await collectOwnerDiagnostics(a, w.busy.includes(id) || !!w.answering[id], worker),
+      )
+    }
+    case 'repairHome':
+    case 'assign':
+    case 'reassign':
+    case 'folders':
+    case 'excerpt':
+    case 'log':
+      openOwnerAffair(id)
+      if (cmd.kind === 'log') useOwnerView.getState().setPanel('log')
+      return useOwnerView.getState().showSection(id, cmd.kind)
+    case 'personalHome':
+      acceptDirectory(await window.cclinkStudio.ownerDirectories.setHome(id, { kind: 'personal' }))
+      return recheckHomes()
+    case 'allow':
+    case 'deny':
+      await window.cclinkStudio.agent.resolveToolConfirmation(
+        cmd.target!,
+        cmd.kind === 'allow',
+        false,
+      )
+      return useAgentStore.getState().removePendingConfirmation(cmd.target!)
+    case 'stopExcerpt': {
+      const result = await createConversationRunController({
+        conversationId: session(a, 'a'),
+      }).abort()
+      if (result.status === 'failed') throw Error(result.error)
+      return
+    }
+    case 'pause':
+      return pauseAffair(a)
+    case 'resume':
+      return resumeAffair(a)
+    case 'ownerBoard':
+      return openOwnerBoard(a.ownerId!)
+    case 'confirm':
+      return confirmResearch(a)
+    case 'acceptDesk':
+    case 'rejectDesk':
+      try {
+        const d = a.directory!
+        const saved = acceptDirectory(
+          await window.cclinkStudio.ownerDirectories.decideDeskRevision(
+            id,
+            d.deskRevision!.id,
+            d.revision,
+            cmd.kind === 'acceptDesk',
+          ),
+        )
+        if (saved.directory?.error) throw Error(saved.directory.error)
+      } catch (error) {
+        await refreshAffair(id)
+        throw error
+      }
+      return
+    case 'acceptRevision':
+      return confirmAmendment(id)
+    case 'withdraw':
+      return withdrawProposal(id)
+    case 'discuss':
+      return discussAffair(id)
+    case 'followUp':
+      return discussAffair(id, '补充来源并补查报告缺口：')
+    case 'sources':
+      if (a.research?.block?.proposal?.web) {
+        const web = await window.cclinkStudio.ownerWeb.status()
+        if (!web.ready) throw Error(web.reason || '联网搜索服务未就绪')
+      }
+      return proposeSources(id)
+    case 'continue':
+      return continueSameSources(id)
+    case 'grant':
+      return grantSkip(id, cmd.target!)
+    case 'decline':
+      return declineSkip(id, cmd.target!)
+    case 'partial':
+      return deliverPartial(id)
+    case 'recover':
+      return research(id)
+    case 'restart':
+      return research(id, true)
+    case 'draft':
+      return converse(id, a.research?.chat.length ? '请根据我的要求生成调研约定草稿。' : a.goal)
+    case 'report':
+      return openReport(a)
+    case 'export':
+      return exportReport(a)
   }
-  if (running) return null
-  if (state === '待恢复' || r.phase === 'error')
-    return {
-      tone: 'red',
-      title: state === '待恢复' ? '上次中断了' : '上一步没完成',
-      detail: (state === '待恢复' ? '没有自动重派。' : '') + '继续时会先核对已做的部分，不重做。',
-      actions: [
-        {
-          label: unfinishedWorker(r) ? '核对原委托并继续' : '从这里继续',
-          primary: true,
-          run: () =>
-            a.confirmed ? research(a.id) : converse(a.id, '请根据刚才的要求重新提出调研约定。'),
-        },
-        look,
-      ],
-    }
-  if (r.proposal)
-    return {
-      tone: 'red',
-      title: '约定要修改，等你确认',
-      detail,
-      actions: [
-        { label: '确认修订并继续', primary: true, run: () => confirmAmendment(a.id) },
-        { label: '看改了什么', run: openAffair(a) },
-      ],
-    }
-  if (!a.confirmed && r.phase === 'ready' && r.plan)
-    return {
-      tone: 'red',
-      title: '约定写好了，等你确认',
-      detail: '确认即授权，约定内的步骤不再逐项问你',
-      actions: [
-        { label: '确认约定，开始', primary: true, run: () => confirmResearch(a) },
-        { label: '先看约定', run: openAffair(a) },
-      ],
-    }
-  if (r.phase === 'decide' && r.block) {
-    const b = r.block
-    const actions: QuickAction[] = []
-    if (b.kind === 'rounds')
-      actions.push({
-        label: '按原来源再查一轮',
-        primary: true,
-        run: () => continueSameSources(a.id),
-      })
-    if (b.kind === 'request')
-      actions.push({ label: '按原约定继续', run: () => continueSameSources(a.id) })
-    // Going online needs a check of this machine; that choice stays in the affair.
-    if (b.proposal && !b.proposal.web)
-      actions.push({
-        label: '扩大来源',
-        primary: b.kind === 'sources',
-        hint: 'Bot 写好修改稿，你确认后才生效',
-        run: () => proposeSources(a.id),
-      })
-    if (b.kind !== 'request')
-      actions.push({ label: '按现有证据交付', run: () => deliverPartial(a.id) })
-    actions.push({ label: '去拍板', primary: !actions.some((x) => x.primary), run: openAffair(a) })
-    return { tone: 'red', title: '卡住了，等你拍板', detail, actions }
+}
+
+export function presentationActions(a: Affair, p: AffairPresentation): QuickAction[] {
+  return [p.primaryAction, p.secondaryAction].flatMap((cmd, i) =>
+    cmd
+      ? [
+          {
+            id: [a.id, cmd.kind, cmd.target, a.directory?.deskRevision?.id].join('/'),
+            label: cmd.label,
+            primary: i === 0,
+            run: () => runAction(a, cmd),
+          },
+        ]
+      : [],
+  )
+}
+
+export function affairAsk(a: Affair, p: AffairPresentation): AffairAsk | null {
+  if (!p.blockedOnYou && p.group !== 'done') return null
+  return {
+    tone: p.blockedOnYou ? 'red' : 'gray',
+    title: p.label,
+    detail: [p.summary, ...p.evidence].join(' · '),
+    actions: presentationActions(a, p),
   }
-  const skip = pendingSkips(r)[0]
-  if (skip)
-    return {
-      tone: 'red',
-      title: '想读一个约定外的文件',
-      detail: fileName(skip.path) + (skip.affects ? ' · ' + skip.affects : ''),
-      actions: [
-        {
-          label: '允许读取',
-          primary: !!skip.required,
-          hint: '只读、仅此文件、仅本事务',
-          run: () => grantSkip(a.id, skip.id),
-        },
-        ...(skip.required ? [] : [{ label: '不需要', run: () => declineSkip(a.id, skip.id) }]),
-        look,
-      ],
-    }
-  if (r.phase === 'done')
-    return {
-      tone: 'gray',
-      title: state,
-      detail,
-      actions: a.directory?.reportFile
-        ? [{ label: '打开报告', primary: true, run: () => openReport(a) }]
-        : [look],
-    }
-  return null
 }
 
 /** The ask's buttons. Each click runs one runtime command; its error shows under the buttons. */
 export function QuickActions({ actions }: { actions: QuickAction[] }) {
+  // A long-running confirm or converse must never lock the next Pause or permission button.
+  return <ActionButtons key={actions.map((x) => x.id ?? x.label).join('|')} actions={actions} />
+}
+
+function ActionButtons({ actions }: { actions: QuickAction[] }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return (

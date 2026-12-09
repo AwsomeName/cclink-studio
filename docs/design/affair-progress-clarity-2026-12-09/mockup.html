@@ -1,0 +1,1582 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · 交办页进度/卡点/下一步 重设计原型（2026-12-09）</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111316;
+    --chrome: #181b1f;
+    --panel: #1b1f24;
+    --editor: #202226;
+    --surface: #23282e;
+    --surface-2: #2a3038;
+    --surface-hover: #323944;
+    --line: #2d343e;
+    --line-strong: #3f4855;
+    --ink: #eef1f4;
+    --body: #cfd6dd;
+    --muted: #8f9ca7;
+    --dim: #68737e;
+    --primary: #196da6;
+    --primary-hover: #1f7dbd;
+    --blue: #56a8de;
+    --blue-bg: rgba(86, 168, 222, 0.13);
+    --blue-line: rgba(86, 168, 222, 0.42);
+    --green: #69c889;
+    --green-bg: rgba(105, 200, 137, 0.13);
+    --green-line: rgba(105, 200, 137, 0.38);
+    --amber: #e4b064;
+    --amber-bg: rgba(228, 176, 100, 0.13);
+    --amber-line: rgba(228, 176, 100, 0.42);
+    --red: #ec6d75;
+    --red-bg: rgba(236, 109, 117, 0.14);
+    --red-line: rgba(236, 109, 117, 0.45);
+    --gray-badge: #8c96a2;
+    --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font: 13px/1.5 var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, select, input { font: inherit; color: inherit; }
+
+  /* ===== Top Demo Switcher ===== */
+  .demo-bar {
+    height: 42px; background: #0c0e11; border-bottom: 1px solid #242a32;
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px;
+  }
+  .demo-brand {
+    font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .demo-brand .tag {
+    font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+    background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-line);
+  }
+  .scene-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  .scene-tabs::-webkit-scrollbar { display: none; }
+  .scene-btn {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    padding: 4px 9px; border-radius: 5px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px; transition: background .12s, color .12s;
+  }
+  .scene-btn:hover { background: var(--surface); color: var(--ink); }
+  .scene-btn.active { background: var(--surface-2); color: var(--ink); border-color: var(--blue-line); font-weight: 550; }
+  .scene-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .demo-right { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+  .sub-switch {
+    display: inline-flex; background: var(--chrome); border: 1px solid var(--line);
+    border-radius: 5px; padding: 2px; gap: 2px;
+  }
+  .sub-switch button {
+    border: none; background: transparent; color: var(--muted); font-size: 11px;
+    padding: 2px 7px; border-radius: 3px; cursor: pointer; white-space: nowrap;
+  }
+  .sub-switch button.active { background: var(--surface-2); color: var(--ink); font-weight: 550; }
+  .demo-toggle {
+    border: 1px solid var(--line); background: var(--surface); color: var(--body);
+    padding: 3px 9px; border-radius: 5px; cursor: pointer; font-size: 11.5px; white-space: nowrap;
+  }
+  .demo-toggle:hover { border-color: var(--line-strong); }
+  .demo-toggle.active { border-color: var(--amber); color: var(--amber); background: var(--amber-bg); }
+
+  /* ===== Studio App Shell ===== */
+  .app-shell { height: calc(100vh - 42px); display: flex; flex-direction: column; }
+
+  /* Top Project Strip (matches current.webp) */
+  .topbar {
+    height: 36px; flex: none; background: var(--chrome); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 4px; padding: 0 10px; font-size: 12px;
+  }
+  .tb-icons { display: flex; gap: 6px; color: var(--muted); padding-right: 8px; border-right: 1px solid var(--line); margin-right: 4px; }
+  .proj-tab {
+    height: 36px; padding: 0 11px; border: none; background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 5px; cursor: default; position: relative; white-space: nowrap;
+  }
+  .proj-tab.active { color: var(--ink); background: var(--editor); font-weight: 550; }
+  .proj-tab.active::after {
+    content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: var(--blue);
+  }
+  .tb-spacer { flex: 1; }
+  .tb-right-icons { display: flex; gap: 10px; color: var(--muted); font-size: 13px; }
+
+  /* Main 3-column Workspace */
+  .workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+  /* ===== Left Sidebar: 交办 ===== */
+  .sidebar {
+    width: 248px; flex: none; background: var(--chrome); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .sb-header {
+    padding: 9px 10px 7px; border-bottom: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .sb-title-row { display: flex; align-items: center; justify-content: space-between; }
+  .sb-title-row b { font-size: 12.5px; letter-spacing: 0.02em; }
+  .sb-scope-row { display: flex; align-items: center; gap: 6px; }
+  .scope-seg {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 5px; padding: 2px; font-size: 11.5px;
+  }
+  .scope-seg span {
+    text-align: center; padding: 2px 0; border-radius: 3px; color: var(--muted);
+  }
+  .scope-seg span.active { background: var(--surface-2); color: var(--ink); font-weight: 550; }
+  .sb-mini-btn {
+    width: 24px; height: 24px; border-radius: 4px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center;
+  }
+  .sb-mini-btn:hover { background: var(--surface); color: var(--ink); }
+
+  .sb-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 6px 10px; }
+  .sb-group { margin-bottom: 10px; }
+  .sb-group-head {
+    display: flex; align-items: center; gap: 5px; padding: 4px 6px;
+    font-size: 11.5px; color: var(--muted); font-weight: 600;
+  }
+  .sb-group-head.hot { color: var(--amber); }
+  .sb-group-head.err { color: var(--red); }
+  .sb-group-head.run { color: var(--blue); }
+  .sb-group-head .hint { margin-left: auto; font-weight: 400; font-size: 10.5px; color: var(--dim); }
+
+  .affair-row {
+    padding: 7px 8px; border-radius: 6px; cursor: pointer;
+    border: 1px solid transparent; margin-bottom: 3px; position: relative;
+    transition: background .12s, border-color .12s;
+  }
+  .affair-row:hover { background: rgba(255,255,255,0.04); }
+  .affair-row.current {
+    background: rgba(25, 109, 166, 0.22); border-color: rgba(86, 168, 222, 0.4);
+  }
+  .affair-row-l1 {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+  }
+  .row-caret { color: var(--dim); font-size: 10px; flex: none; }
+  .status-dot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none;
+  }
+  .status-dot.wait, .status-dot.warn { background: var(--amber); }
+  .status-dot.error { background: var(--red); }
+  .status-dot.run { background: var(--blue); box-shadow: 0 0 0 3px rgba(86,168,222,0.22); animation: pulse 1.6s infinite; }
+  .status-dot.done { background: var(--green); }
+  .status-dot.paused { background: var(--gray-badge); }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(86,168,222,0.28); }
+    50% { box-shadow: 0 0 0 5px rgba(86,168,222,0.06); }
+  }
+  .affair-row-title {
+    flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: 12.5px; color: var(--ink);
+  }
+  .affair-row-l2 {
+    margin-top: 3px; padding-left: 20px; font-size: 11px; color: var(--muted);
+    display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .affair-row-l2 .st-text.wait, .affair-row-l2 .st-text.warn { color: var(--amber); font-weight: 550; }
+  .affair-row-l2 .st-text.error { color: var(--red); font-weight: 550; }
+  .affair-row-l2 .st-text.run { color: var(--blue); font-weight: 550; }
+  .affair-row-l2 .st-text.done { color: var(--green); font-weight: 550; }
+
+  .sb-note-clean {
+    margin: 8px 6px 2px; padding: 6px 8px; border-radius: 5px;
+    background: rgba(255,255,255,0.025); border: 1px dashed var(--line);
+    font-size: 11px; color: var(--dim); line-height: 1.45;
+  }
+  .sb-foot {
+    border-top: 1px solid var(--line); padding: 7px 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .sb-foot-link {
+    display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+    padding: 3px 4px; border-radius: 4px;
+  }
+  .sb-sessions {
+    border-top: 1px solid var(--line); padding-top: 7px; font-size: 11.5px; color: var(--muted);
+  }
+  .sb-sessions-item {
+    display: flex; justify-content: space-between; padding: 3px 4px; color: var(--dim); font-size: 11px;
+  }
+
+  /* ===== Center Workbench ===== */
+  .center-col {
+    flex: 1; min-width: 0; background: var(--editor);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .wb-tabs {
+    height: 34px; flex: none; background: var(--chrome); border-bottom: 1px solid var(--line);
+    display: flex; align-items: stretch; overflow-x: auto; font-size: 12px;
+  }
+  .wb-tab {
+    padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;
+    color: var(--muted); border-right: 1px solid var(--line); cursor: pointer;
+    white-space: nowrap; max-width: 190px;
+  }
+  .wb-tab span { overflow: hidden; text-overflow: ellipsis; }
+  .wb-tab.active {
+    background: var(--editor); color: var(--ink);
+    box-shadow: inset 0 2px 0 var(--blue);
+  }
+
+  /* Minimal Single-Row Affair Header (replaces 5 stacked bars!) */
+  .affair-head {
+    flex: none; padding: 10px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 10px; background: var(--panel);
+  }
+  .affair-head-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .affair-head-title {
+    font-size: 13.5px; font-weight: 600; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .meta-pill {
+    flex: none; display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 7px; border-radius: 99px; font-size: 11px;
+    background: var(--surface); border: 1px solid var(--line); color: var(--body); white-space: nowrap;
+  }
+  .mini-avatar {
+    width: 16px; height: 16px; border-radius: 50%; background: #266b88; color: #e8f6ff;
+    font-size: 10px; font-weight: 700; display: grid; place-items: center;
+  }
+  .head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+  .btn-ghost {
+    padding: 4px 9px; border-radius: 5px; border: 1px solid var(--line-strong);
+    background: transparent; color: var(--body); font-size: 12px; cursor: pointer;
+    white-space: nowrap; transition: background .12s;
+  }
+  .btn-ghost:hover { background: var(--surface-2); color: var(--ink); }
+  .btn-ghost.open { background: var(--surface-2); border-color: var(--blue-line); color: var(--blue); }
+
+  /* Center Scrollable Body */
+  .center-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 24px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+
+  /* ===== HERO NOW CARD ===== */
+  .now-card {
+    background: var(--panel); border: 1px solid var(--line-strong);
+    border-left: 4px solid var(--amber); border-radius: 8px; padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 12px; position: relative;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  }
+  .now-card.tone-wait, .now-card.tone-warn { border-left-color: var(--amber); }
+  .now-card.tone-run { border-left-color: var(--blue); }
+  .now-card.tone-error { border-left-color: var(--red); }
+  .now-card.tone-done { border-left-color: var(--green); }
+  .now-card.tone-paused { border-left-color: var(--gray-badge); }
+
+  .now-top {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .now-state-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 3px 10px; border-radius: 99px; font-size: 12.5px; font-weight: 650;
+  }
+  .now-state-pill.wait, .now-state-pill.warn { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-line); }
+  .now-state-pill.run { background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-line); }
+  .now-state-pill.error { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-line); }
+  .now-state-pill.done { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-line); }
+
+  /* Compact 4-stage stepper inside Now Card */
+  .stepper {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--dim);
+  }
+  .stepper .st {
+    padding: 2px 7px; border-radius: 4px; background: rgba(255,255,255,0.03);
+  }
+  .stepper .st.done { color: var(--green); }
+  .stepper .st.now { color: var(--ink); background: var(--surface-2); font-weight: 600; }
+  .stepper .st.now.warn { color: var(--amber); background: var(--amber-bg); }
+  .stepper .st.now.err { color: var(--red); background: var(--red-bg); }
+  .stepper .st.now.run { color: var(--blue); background: var(--blue-bg); }
+  .stepper .arr { opacity: 0.45; }
+
+  .now-time {
+    margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .now-headline {
+    display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  }
+  .blocker-tag {
+    font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 4px; flex: none;
+  }
+  .blocker-tag.me { background: var(--amber-bg); color: var(--amber); }
+  .blocker-tag.bot { background: var(--amber-bg); color: var(--amber); }
+  .blocker-tag.system, .blocker-tag.worker { background: var(--red-bg); color: var(--red); }
+  .blocker-tag.none { background: var(--blue-bg); color: var(--blue); }
+  .blocker-tag.done { background: var(--green-bg); color: var(--green); }
+
+  .now-reason { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0; line-height: 1.45; }
+
+  .now-evidence {
+    background: var(--editor); border: 1px solid var(--line); border-radius: 6px;
+    padding: 9px 12px; font-size: 12px; color: var(--body); line-height: 1.55;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .ev-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .ev-label { color: var(--muted); font-size: 11.5px; flex: none; }
+  .ev-code {
+    font-family: var(--mono); font-size: 11.5px; color: var(--ink);
+    background: var(--surface); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line);
+  }
+  .ev-countdown {
+    margin-left: auto; font-size: 11.5px; color: var(--amber); font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .ev-link {
+    color: var(--blue); background: none; border: none; padding: 0; cursor: pointer;
+    text-decoration: underline; text-underline-offset: 2px; font-size: 12px;
+  }
+  .ev-link:hover { color: #87c8f4; }
+
+  .now-actions {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 2px;
+  }
+  .btn-primary {
+    padding: 7px 15px; border-radius: 6px; border: 1px solid transparent;
+    background: var(--primary); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer;
+    transition: background .12s, transform .06s;
+  }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-primary:active { transform: translateY(1px); }
+  .btn-primary.amber { background: #b57722; color: #fff; }
+  .btn-primary.amber:hover { background: #c9862a; }
+  .btn-primary.red { background: #b83b44; color: #fff; }
+  .btn-primary.red:hover { background: #cc444e; }
+  .btn-secondary {
+    padding: 7px 13px; border-radius: 6px; border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--ink); font-size: 12.5px; cursor: pointer;
+  }
+  .btn-secondary:hover { background: var(--surface-hover); }
+  .action-hint { font-size: 11.5px; color: var(--muted); }
+
+  /* ===== Context Section (Agreement / Step List / Gaps) ===== */
+  .context-card {
+    background: rgba(255,255,255,0.02); border: 1px solid var(--line);
+    border-radius: 7px; padding: 14px 16px;
+  }
+  .context-card h4 {
+    margin: 0 0 10px; font-size: 12.5px; color: var(--muted); font-weight: 600;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .context-card h4 small { font-weight: 400; color: var(--dim); font-size: 11.5px; }
+  .kv-grid {
+    display: grid; grid-template-columns: 88px 1fr; gap: 7px 12px; font-size: 12.5px;
+  }
+  .kv-grid dt { color: var(--muted); }
+  .kv-grid dd { margin: 0; color: var(--body); }
+
+  /* Clean vertical step list */
+  .step-list { display: flex; flex-direction: column; gap: 6px; }
+  .step-item {
+    display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px;
+    border-radius: 6px; background: var(--panel); border: 1px solid var(--line);
+  }
+  .step-item.run { border-color: var(--blue-line); background: rgba(86, 168, 222, 0.06); }
+  .step-item.wait { border-color: var(--amber-line); background: rgba(228, 176, 100, 0.06); }
+  .step-item.error { border-color: var(--red-line); background: rgba(236, 109, 117, 0.06); }
+  .step-num {
+    width: 20px; height: 20px; border-radius: 50%; flex: none; margin-top: 1px;
+    display: grid; place-items: center; font-size: 11px; font-weight: 650;
+    background: var(--surface-2); color: var(--muted);
+  }
+  .step-item.done .step-num { background: var(--green-bg); color: var(--green); }
+  .step-item.run .step-num { background: var(--blue-bg); color: var(--blue); }
+  .step-item.wait .step-num { background: var(--amber-bg); color: var(--amber); }
+  .step-item.error .step-num { background: var(--red-bg); color: var(--red); }
+  .step-body { flex: 1; min-width: 0; }
+  .step-title { font-size: 12.5px; color: var(--ink); font-weight: 550; }
+  .step-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .step-badge {
+    font-size: 11px; padding: 1px 7px; border-radius: 4px; flex: none;
+    background: var(--surface-2); color: var(--muted);
+  }
+  .step-badge.run { background: var(--blue-bg); color: var(--blue); }
+  .step-badge.done { background: var(--green-bg); color: var(--green); }
+  .step-badge.wait { background: var(--amber-bg); color: var(--amber); }
+  .step-badge.error { background: var(--red-bg); color: var(--red); }
+
+  /* Gap rows */
+  .gap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .gap-list li {
+    display: flex; align-items: baseline; gap: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px;
+  }
+  .req-tag {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 4px; flex: none;
+    background: var(--surface-2); color: var(--muted);
+  }
+  .req-tag.req { background: var(--amber-bg); color: var(--amber); font-weight: 600; }
+  .gap-why { color: var(--muted); font-size: 11.5px; margin-left: auto; }
+
+  /* ===== Collapsible Secondary Drawers ===== */
+  details.sec-drawer {
+    border: 1px solid var(--line); border-radius: 7px; background: rgba(255,255,255,0.015);
+  }
+  details.sec-drawer summary {
+    list-style: none; padding: 9px 13px; cursor: pointer; font-size: 12px; color: var(--muted);
+    display: flex; align-items: center; gap: 8px; user-select: none;
+  }
+  details.sec-drawer summary::-webkit-details-marker { display: none; }
+  details.sec-drawer summary:hover { color: var(--ink); background: rgba(255,255,255,0.025); }
+  details.sec-drawer[open] summary { border-bottom: 1px solid var(--line); color: var(--ink); }
+  .drawer-chev { font-size: 10px; transition: transform .12s; }
+  details.sec-drawer[open] .drawer-chev { transform: rotate(90deg); }
+  .drawer-meta { margin-left: auto; font-size: 11px; color: var(--dim); }
+  .drawer-body { padding: 12px 14px; font-size: 12px; color: var(--body); display: flex; flex-direction: column; gap: 10px; }
+
+  .settings-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;
+  }
+  .setting-box {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px;
+  }
+  .setting-box b { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; }
+  .setting-box select {
+    width: 100%; background: var(--editor); border: 1px solid var(--line-strong);
+    border-radius: 4px; padding: 4px 6px; font-size: 12px;
+  }
+  .setting-box small { display: block; margin-top: 5px; font-size: 11px; color: var(--dim); line-height: 1.4; }
+  .file-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+  .file-chip {
+    padding: 2px 7px; border-radius: 4px; background: var(--surface); border: 1px solid var(--line);
+    font-size: 11px; color: var(--body);
+  }
+  .log-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 11.5px; }
+  .log-lines li { color: var(--muted); display: flex; gap: 10px; }
+  .log-lines li .t { color: var(--dim); flex: none; }
+
+  /* ===== Bottom Status Bar (28px, 100% synced) ===== */
+  .statusbar {
+    height: 28px; flex: none; background: var(--chrome); border-top: 1px solid var(--line);
+    display: flex; align-items: center; gap: 12px; padding: 0 14px;
+    font-size: 11.5px; color: var(--muted); position: relative;
+  }
+  .sb-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 550; }
+  .sb-sep { color: var(--line-strong); }
+  .sb-spacer { flex: 1; }
+  .sb-btn {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    padding: 2px 5px; border-radius: 3px; font-size: 11.5px;
+  }
+  .sb-btn:hover { background: var(--surface); color: var(--ink); }
+
+  /* ===== Right Bot Panel (Single Main Chat + 找你的事) ===== */
+  .right-panel {
+    width: 332px; flex: none; background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .bot-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 9px; background: var(--chrome);
+  }
+  .bot-avatar {
+    width: 30px; height: 30px; border-radius: 50%; background: #266b88; color: #eef8ff;
+    font-size: 13px; font-weight: 700; display: grid; place-items: center; flex: none;
+  }
+  .bot-info { flex: 1; min-width: 0; }
+  .bot-info b { display: block; font-size: 13px; line-height: 1.2; }
+  .bot-info small {
+    display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); margin-top: 2px;
+  }
+  .bot-status-badge {
+    font-weight: 600;
+  }
+  .bot-status-badge.wait { color: var(--amber); }
+  .bot-status-badge.error { color: var(--red); }
+  .bot-status-badge.run { color: var(--blue); }
+  .bot-status-badge.idle { color: var(--muted); }
+
+  /* 找你的事 */
+  .asks-box {
+    border-bottom: 1px solid var(--line); background: rgba(0,0,0,0.16);
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 7px;
+    max-height: 48%; overflow-y: auto;
+  }
+  .asks-head {
+    display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--body); font-weight: 600;
+  }
+  .red-pill {
+    min-width: 16px; height: 16px; padding: 0 5px; border-radius: 99px;
+    background: var(--red); color: #111; font-size: 10.5px; font-weight: 750;
+    display: inline-grid; place-items: center;
+  }
+  .asks-head small { color: var(--muted); font-weight: 400; margin-left: auto; }
+
+  .ask-card {
+    background: var(--surface); border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--amber); border-radius: 6px; padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 5px; cursor: pointer;
+    transition: background .12s, border-color .12s;
+  }
+  .ask-card:hover { background: var(--surface-2); }
+  .ask-card.tone-error { border-left-color: var(--red); }
+  .ask-card.tone-warn { border-left-color: var(--amber); }
+  .ask-card.tone-gray { border-left-color: var(--dim); opacity: 0.9; }
+  .ask-card.is-current {
+    box-shadow: 0 0 0 1px var(--blue-line); background: rgba(25, 109, 166, 0.14);
+  }
+  .ask-top {
+    display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted);
+  }
+  .viewing-tag {
+    padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 650;
+    background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-line);
+    white-space: nowrap;
+  }
+  .other-tag {
+    padding: 0 5px; border-radius: 3px; font-size: 10px;
+    background: rgba(255,255,255,0.05); color: var(--dim); white-space: nowrap;
+  }
+  .ask-time { margin-left: auto; font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+  .ask-title {
+    font-size: 12px; color: var(--blue); font-weight: 500;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .ask-state { font-size: 12.5px; font-weight: 650; color: var(--ink); }
+  .ask-state.error { color: var(--red); }
+  .ask-state.wait, .ask-state.warn { color: var(--amber); }
+  .ask-detail { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+  .ask-btns { display: flex; gap: 6px; margin-top: 2px; flex-wrap: wrap; }
+  .ask-btns button {
+    padding: 4px 10px; border-radius: 4px; font-size: 11.5px; cursor: pointer;
+    border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink);
+  }
+  .ask-btns button.primary {
+    background: var(--primary); border-color: transparent; color: #fff; font-weight: 600;
+  }
+  .ask-btns button.primary:hover { background: var(--primary-hover); }
+
+  /* Chat Thread & Composer */
+  .chat-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--body);
+  }
+  .chat-msg { line-height: 1.55; }
+  .chat-msg.user {
+    align-self: flex-end; max-width: 88%; background: var(--surface-2);
+    padding: 7px 10px; border-radius: 8px; color: var(--ink); font-size: 12px;
+  }
+  .chat-msg.bot { color: var(--body); }
+  .chat-msg.bot .who { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+  .chat-composer {
+    border-top: 1px solid var(--line); padding: 9px 10px; background: var(--chrome);
+  }
+  .mounted-chip {
+    display: inline-flex; align-items: center; gap: 5px; margin-bottom: 6px;
+    padding: 3px 8px; border-radius: 5px; font-size: 11px;
+    background: var(--blue-bg); border: 1px solid var(--blue-line); color: var(--blue);
+  }
+  .mounted-chip button {
+    border: none; background: none; color: inherit; cursor: pointer; padding: 0 2px;
+  }
+  .composer-box {
+    background: var(--panel); border: 1px solid var(--line-strong); border-radius: 7px;
+    padding: 7px 9px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .composer-box input {
+    background: transparent; border: none; outline: none; font-size: 12.5px; color: var(--ink); width: 100%;
+  }
+  .composer-foot {
+    display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--dim);
+  }
+  .send-btn {
+    width: 24px; height: 24px; border-radius: 50%; border: none;
+    background: var(--surface-2); color: var(--ink); cursor: pointer; display: grid; place-items: center;
+  }
+
+  /* ===== 4-Surface Sync Callout Overlay ===== */
+  .sync-tag {
+    display: none; position: absolute; z-index: 20;
+    background: #d99326; color: #111; font-size: 10.5px; font-weight: 750;
+    padding: 1px 6px; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+    pointer-events: none; white-space: nowrap;
+  }
+  body.show-sync .sync-tag { display: inline-block; }
+  body.show-sync .sync-ring { outline: 1.5px dashed rgba(228, 176, 100, 0.72); outline-offset: -1px; }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%) translateY(16px);
+    background: #101419; border: 1px solid var(--blue-line); color: var(--ink);
+    padding: 8px 14px; border-radius: 7px; font-size: 12.5px;
+    box-shadow: 0 8px 26px rgba(0,0,0,0.45); opacity: 0; pointer-events: none;
+    transition: opacity .18s, transform .18s; z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <div class="demo-brand">
+    <span>交办页 · 进度 / 卡点 / 下一步</span>
+    <span class="tag">四处同源原型</span>
+  </div>
+  <div class="scene-tabs" id="sceneTabs"></div>
+  <div class="demo-right">
+    <div class="sub-switch" id="subSwitch" style="display:none"></div>
+    <button class="demo-toggle" id="syncToggle" title="高亮展示四处同源消费同一推导结果">
+      高亮四处同源
+    </button>
+  </div>
+</div>
+
+<div class="app-shell">
+  <!-- Studio Top Workspace Strip -->
+  <header class="topbar">
+    <div class="tb-icons"><span>▢</span><span>▤</span></div>
+    <span class="proj-tab">air-app</span>
+    <span class="proj-tab">研发日记</span>
+    <span class="proj-tab">桌面机器人</span>
+    <span class="proj-tab">neu-risk</span>
+    <span class="proj-tab active">临时项目</span>
+    <span class="proj-tab" style="color:var(--dim)">＋</span>
+    <div class="tb-spacer"></div>
+    <div class="tb-right-icons"><span>🌐</span><span>⌘</span><span>▤</span><span>⚙</span></div>
+  </header>
+
+  <div class="workspace">
+    <!-- ① LEFT SIDEBAR -->
+    <aside class="sidebar">
+      <div class="sb-header">
+        <div class="sb-title-row">
+          <b>交办</b>
+          <span style="font-size:11px;color:var(--dim)">临时项目</span>
+        </div>
+        <div class="sb-scope-row">
+          <div class="scope-seg">
+            <span class="active">本项目</span>
+            <span>全部</span>
+          </div>
+          <button class="sb-mini-btn" title="新建交办" onclick="toast('新建交办：自动绑定本项目 Bot（ADR 0048）')">＋</button>
+          <button class="sb-mini-btn" title="刷新" onclick="toast('已刷新交办事实源')">↻</button>
+        </div>
+      </div>
+
+      <div class="sb-list" id="sidebarList"></div>
+
+      <div class="sb-foot">
+        <div class="sb-foot-link">⚙ Bot 设置</div>
+        <div class="sb-sessions">
+          <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+            <b style="font-size:11.5px">会话 2</b><span>＋</span>
+          </div>
+          <div class="sb-sessions-item"><span>你能看到这个报告吗？</span><span>1 天前</span></div>
+          <div class="sb-sessions-item"><span>/Users/lc/Desktop/临时项目</span><span>27 天前</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ② CENTER WORKBENCH -->
+    <main class="center-col">
+      <div class="wb-tabs" id="wbTabs"></div>
+
+      <!-- Single-Row Minimal Header (replaces 5 stacked bars) -->
+      <div class="affair-head" id="affairHead"></div>
+
+      <div class="center-scroll" id="centerScroll"></div>
+
+      <!-- ③ BOTTOM STATUS BAR -->
+      <footer class="statusbar sync-ring" id="statusBar"></footer>
+    </main>
+
+    <!-- ④ RIGHT BOT PANEL (Single Main Chat + 找你的事) -->
+    <aside class="right-panel">
+      <div class="bot-head" id="botHead"></div>
+      <div class="asks-box sync-ring" id="asksBox" style="position:relative"></div>
+      <div class="chat-scroll" id="chatScroll"></div>
+      <div class="chat-composer">
+        <div id="mountedZone"></div>
+        <div class="composer-box">
+          <input id="chatInput" type="text" placeholder="和小研继续聊，或点左侧「去主聊天补充/修改」自动挂载交办引用…" />
+          <div class="composer-foot">
+            <span>本机 Codex · 权限：自动 · 所在项目：临时项目</span>
+            <button class="send-btn" onclick="sendMockChat()">↑</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const AFFAIR_CURRENT = {
+  id: 'a-new',
+  shortTab: '请围绕“基于生…',
+  title: '请围绕“基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达、临床意义及其与 SII 相关性研究”，完成第一阶段的研究设计',
+  createdLabel: '今天 19:41',
+  owner: '小研',
+  project: '临时项目',
+};
+
+const AFFAIR_OLD = {
+  id: 'a-old',
+  shortTab: '请围绕以下原始…',
+  title: '请围绕以下原始需求开展调研：“基于生物信息学探讨XXX在甲状腺乳头状癌中的表达、临床意义及其与SII相关性研究”',
+  createdLabel: '昨天 14:20',
+  owner: '小研',
+  project: '临时项目',
+};
+
+let state = {
+  scene: 'A',
+  subD: 'D1',
+  subE: 'E1',
+  gapsAccepted: false,
+  mountedAffair: null,
+  settingsOpen: false,
+  stepsOpen: false,
+  showSync: false,
+};
+
+const SCENES = [
+  { id: 'A', label: 'A · 起草卡住', dot: 'var(--amber)' },
+  { id: 'B', label: 'B · 约定待确认', dot: 'var(--amber)' },
+  { id: 'C', label: 'C · 执行中', dot: 'var(--blue)' },
+  { id: 'D', label: 'D · 批权限 / 补资料', dot: 'var(--amber)' },
+  { id: 'E', label: 'E · 保存 / 执行失败', dot: 'var(--red)' },
+  { id: 'F', label: 'F · 已交付 · 有缺口', dot: 'var(--amber)' },
+];
+
+function getScenarioData() {
+  const s = state.scene;
+  const accepted = state.gapsAccepted;
+
+  const oldGapItem = {
+    affair: AFFAIR_OLD,
+    group: 'done',
+    tone: accepted ? 'done' : 'warn',
+    label: accepted ? '已完成（已接受缺口）' : '已交付 · 缺 5 项',
+    timeHint: '昨天',
+    askTone: 'gray',
+    askSummary: accepted ? '已接受缺口并完成收口' : '5 项目标未完成，已在报告开头注明',
+    askPrimary: accepted ? { text: '打开报告', onClick: () => toast('打开 调研简报.md') }
+      : { text: '补充来源并补查', onClick: () => { state.mountedAffair = { title: AFFAIR_OLD.title, prefix: '补充来源以补齐缺口：' }; render(); toast('已挂载交办引用到右栏主聊天'); } },
+    askSecondary: accepted ? null : { text: '打开报告', onClick: () => toast('打开 调研简报.md') },
+  };
+
+  if (s === 'A') {
+    const cur = {
+      affair: AFFAIR_CURRENT,
+      group: 'need_me',
+      tone: 'warn',
+      label: '卡在起草 · 约定未生成',
+      shortLabel: '卡在起草',
+      stageIndex: 0,
+      timeTop: '12 分钟前无动静',
+      timeHint: '12 分钟前',
+      blockerKind: 'bot',
+      blockerLabel: '卡在 小研',
+      reason: '小研当前空闲，尚未生成约定草稿，当前没有任何会话在运行。',
+      evidence: [
+        ['运行事实', '小研：空闲 · 交办执行：未启动（因此不显示「进行中」或「暂停」）'],
+        ['最近记录', '19:41 创建交办目录后，上次回复未附带有效约定草案'],
+      ],
+      primary: { text: '让小研继续起草', style: 'amber', onClick: () => { toast('已触发小研起草约定 → 切换至场景 B 预览起草完成'); setTimeout(() => { state.scene = 'B'; render(); }, 650); } },
+      secondary: { text: '去主聊天补充要求', onClick: () => mountAndFocus(AFFAIR_CURRENT, '补充起草要求：') },
+      actionHint: '点击后小研会重新整理目标、来源与交付清单，生成约定草稿给你确认。',
+      statusStep: '尚未进入执行',
+      statusActivity: '12 分钟前无动静',
+      logCount: 1,
+      agreementVer: '未生成',
+      botStatus: { kind: 'wait', text: '等你处理 · 1' },
+      contextHtml: `
+        <div class="context-card">
+          <h4>你的原始要求 <small>约定生成后将替换为完整约定正文</small></h4>
+          <p style="margin:0;color:var(--body);line-height:1.6">${AFFAIR_CURRENT.title}</p>
+        </div>
+      `,
+      stepsHtml: renderSteps([
+        { n: 1, title: '起草约定', sub: '小研未产出约定草稿 · 当前空闲', state: 'wait', badge: '卡住' },
+        { n: 2, title: '由你确认约定', sub: '等待上一步完成', state: 'todo', badge: '未开始' },
+        { n: 3, title: '执行取证与整理', sub: '确认约定后开始', state: 'todo', badge: '未开始' },
+        { n: 4, title: '核对引用并交付报告', sub: '产出核验后的报告文件', state: 'todo', badge: '未开始' },
+      ]),
+      logs: [
+        ['19:41:08', '已创建交办目录（归属：临时项目）'],
+        ['19:41:29', '小研已回复对话，但未附带有效约定草稿（停留在起草阶段）'],
+      ],
+    };
+    return { active: cur, others: [oldGapItem], redCount: 1 };
+  }
+
+  if (s === 'B') {
+    const cur = {
+      affair: AFFAIR_CURRENT,
+      group: 'need_me',
+      tone: 'wait',
+      label: '等你确认约定',
+      shortLabel: '等你确认约定',
+      stageIndex: 1,
+      timeTop: '3 分钟前生成',
+      timeHint: '3 分钟前',
+      blockerKind: 'me',
+      blockerLabel: '卡在 你',
+      reason: '小研已整理好约定 v1 草稿，确认后才会按以下范围开始执行。',
+      evidence: [
+        ['约定范围', '2 个来源（公开网页 ≤ 20 次 · 本地只读目录「参考论文」）· 4 项交付目标'],
+        ['权限边界', '只读参考目录，只写本交办目录；不会修改项目源码或对外发布'],
+      ],
+      primary: { text: '确认约定并开始', style: '', onClick: () => { toast('已确认约定 v1 → 切换至场景 C 预览执行中'); setTimeout(() => { state.scene = 'C'; render(); }, 600); } },
+      secondary: { text: '去主聊天修改', onClick: () => mountAndFocus(AFFAIR_CURRENT, '修改约定：') },
+      actionHint: '确认即授权；执行中如需超出约定读其他文件，仍会停下来问你。',
+      statusStep: '尚未进入执行',
+      statusActivity: '约定 v1 待确认',
+      logCount: 3,
+      agreementVer: 'v1 草稿',
+      botStatus: { kind: 'wait', text: '等你处理 · 1' },
+      contextHtml: `
+        <div class="context-card">
+          <h4>约定 v1 草稿 <small>确认后生效 · 想改可直接点「去主聊天修改」</small></h4>
+          <dl class="kv-grid">
+            <dt>要弄清</dt><dd>完成第一阶段研究设计：确定候选基因筛选标准、TCGA/GEO 验证队列方案与 SII 临床相关性统计指标。</dd>
+            <dt>信息来源</dt><dd>公开网页检索（上限 20 次） · 本地只读目录「参考论文」</dd>
+            <dt>交付目标</dt><dd>
+              <div><span class="req-tag req">必需</span> 1. 候选基因筛选流程与纳入排除标准</div>
+              <div style="margin-top:4px"><span class="req-tag req">必需</span> 2. TCGA-THCA 与 GEO 独立验证队列清单</div>
+              <div style="margin-top:4px"><span class="req-tag req">必需</span> 3. SII 临床相关性分组与统计检验方法</div>
+              <div style="margin-top:4px"><span class="req-tag">可选</span> 4. 已有文献研究空白对比表</div>
+            </dd>
+            <dt>写入范围</dt><dd>仅本交办目录（产出 <code>调研简报.md</code> 与证据快照）</dd>
+          </dl>
+        </div>
+      `,
+      stepsHtml: renderSteps([
+        { n: 1, title: '起草约定', sub: '已完成 · 生成约定 v1 草稿', state: 'done', badge: '已完成' },
+        { n: 2, title: '由你确认约定', sub: '等待确认', state: 'wait', badge: '等你确认' },
+        { n: 3, title: '按约定检索取证', sub: '确认后自动启动', state: 'todo', badge: '待开始' },
+        { n: 4, title: '核对引用并交付报告', sub: '核对原文引文后保存', state: 'todo', badge: '待开始' },
+      ]),
+      logs: [
+        ['19:41:08', '已创建交办目录'],
+        ['19:49:12', '小研重新起草调研约定'],
+        ['19:50:03', '小研已提交约定 v1 草稿，等待你确认'],
+      ],
+    };
+    return { active: cur, others: [oldGapItem], redCount: 1 };
+  }
+
+  if (s === 'C') {
+    const cur = {
+      affair: AFFAIR_CURRENT,
+      group: 'running',
+      tone: 'run',
+      label: '执行中 · 第 2/4 步',
+      shortLabel: '执行中 2/4',
+      stageIndex: 2,
+      timeTop: '已运行 2 分 18 秒',
+      timeHint: '6 秒前',
+      blockerKind: 'none',
+      blockerLabel: '正在推进',
+      reason: '正在检索 TCGA-THCA 与 GEO 甲状腺乳头状癌队列数据及 SII 相关文献。',
+      evidence: [
+        ['执行者', '小研派出的执行步骤 2（检索取证 · Codex）· 联网 4 / 20 次'],
+        ['最近动静', '6 秒前：已存档 3 份网页原文快照（SHA-256 已校验），正在提取队列样本量'],
+      ],
+      primary: { text: '暂停', style: '', onClick: () => toast('已请求暂停：正在停止当前步骤，已取得的 3 份资料会保留') },
+      secondary: { text: '查看运行记录', onClick: () => { state.stepsOpen = true; render(); toast('已展开下方「步骤与运行记录」'); } },
+      actionHint: '无需你操作；遇到约定外文件或异常会自动停下通知你。',
+      statusStep: '步骤 2/4',
+      statusActivity: '最近动静 6 秒前',
+      logCount: 8,
+      agreementVer: 'v1 生效中',
+      botStatus: { kind: 'run', text: '忙碌中' },
+      contextHtml: `
+        <div class="context-card">
+          <h4>当前步骤进度 <small>共 4 步 · 已完成 1 步 · 已存 3 份原文快照</small></h4>
+          ${renderSteps([
+            { n: 1, title: '整理约定与研究框架', sub: '已于 19:50 确认生效（v1）', state: 'done', badge: '已完成' },
+            { n: 2, title: '检索 TCGA-THCA / GEO 队列与 SII 文献', sub: '已运行 2 分 18 秒 · 最近动静 6 秒前：存档第 3 份网页快照', state: 'run', badge: '进行中' },
+            { n: 3, title: '交叉比对筛选标准与统计方法', sub: '待上一步交回证据后由小研核对', state: 'todo', badge: '待开始' },
+            { n: 4, title: '核对引用并生成调研报告', sub: '逐条校验原文出处后写入报告', state: 'todo', badge: '待开始' },
+          ])}
+        </div>
+      `,
+      stepsHtml: renderSteps([
+        { n: 1, title: '整理约定与研究框架', sub: '小研 · 已确认 v1', state: 'done', badge: '已完成' },
+        { n: 2, title: '执行会话 A：检索 TCGA / GEO 队列', sub: 'Codex · 第 1 次运行 · 进行中', state: 'run', badge: '进行中' },
+        { n: 3, title: '交叉比对与核对证据', sub: '小研统筹', state: 'todo', badge: '待开始' },
+        { n: 4, title: '核对引用并写入报告', sub: 'Studio 核验（不用模型）', state: 'todo', badge: '待开始' },
+      ]),
+      logs: [
+        ['19:50:40', '你已确认约定 v1，开始执行'],
+        ['19:50:44', '派出步骤 2（检索 TCGA-THCA / GEO 队列与 SII 文献）'],
+        ['19:51:15', '公开网页搜索「TCGA-THCA SII papillary thyroid carcinoma」命中 12 条'],
+        ['19:52:52', '已存档网页快照 3 份（共 18,420 字），等待本步交回'],
+      ],
+    };
+    return { active: cur, others: [oldGapItem], redCount: 0 };
+  }
+
+  if (s === 'D') {
+    const isPerm = state.subD === 'D1';
+    if (isPerm) {
+      const cur = {
+        affair: AFFAIR_CURRENT,
+        group: 'need_me',
+        tone: 'wait',
+        label: '等你批权限',
+        shortLabel: '等你批权限',
+        stageIndex: 2,
+        timeTop: '等待审批中',
+        timeHint: '刚刚',
+        blockerKind: 'me',
+        blockerLabel: '卡在 你',
+        reason: '执行已暂停：步骤 2 需要读取 1 个不在约定目录中的本地文件。',
+        evidence: [
+          ['请求读取', '<span class="ev-code">~/Papers/TCGA_PTC_SII_cohort.csv</span>', 'countdown'],
+          ['授权边界', '只读、仅此文件、仅本交办可见；批准后立即继续，60 秒无回应将跳过此步'],
+        ],
+        primary: { text: '允许读取并继续', style: 'amber', onClick: () => { toast('已批准只读该文件 → 恢复执行（切换至场景 C）'); setTimeout(() => { state.scene = 'C'; render(); }, 600); } },
+        secondary: { text: '跳过这一步', onClick: () => toast('已跳过该文件，其余步骤将继续推进') },
+        actionHint: '批准后不会修改原文件；原左栏/右栏现在也会同步红点提示，不再静默超时。',
+        statusStep: '步骤 2/4',
+        statusActivity: '等你批权限（剩 48 秒）',
+        logCount: 9,
+        agreementVer: 'v1 生效中',
+        botStatus: { kind: 'wait', text: '等你处理 · 1' },
+        contextHtml: `
+          <div class="context-card">
+            <h4>暂停位置与已保留进度 <small>已核实 3 份原文快照，无需重做</small></h4>
+            ${renderSteps([
+              { n: 1, title: '整理约定与研究框架', sub: '已确认 v1', state: 'done', badge: '已完成' },
+              { n: 2, title: '核对本地队列数据文件', sub: '请求只读 ~/Papers/TCGA_PTC_SII_cohort.csv，等你批准', state: 'wait', badge: '等你批权限' },
+              { n: 3, title: '交叉比对筛选标准与统计方法', sub: '待上一步完成', state: 'todo', badge: '待开始' },
+              { n: 4, title: '核对引用并生成调研报告', sub: '待核验', state: 'todo', badge: '待开始' },
+            ])}
+          </div>
+        `,
+        stepsHtml: renderSteps([
+          { n: 1, title: '整理约定与研究框架', sub: '已完成', state: 'done', badge: '已完成' },
+          { n: 2, title: '读取约定外文件 TCGA_PTC_SII_cohort.csv', sub: '等待你的只读批准', state: 'wait', badge: '等你批权限' },
+        ]),
+        logs: [
+          ['19:50:40', '你已确认约定 v1，开始执行'],
+          ['19:52:52', '已存档网页快照 3 份'],
+          ['19:53:01', '触发权限确认：请求只读 ~/Papers/TCGA_PTC_SII_cohort.csv'],
+        ],
+      };
+      return { active: cur, others: [oldGapItem], redCount: 1 };
+    } else {
+      const cur = {
+        affair: AFFAIR_CURRENT,
+        group: 'need_me',
+        tone: 'wait',
+        label: '等你补充资料',
+        shortLabel: '等你补充资料',
+        stageIndex: 2,
+        timeTop: '4 分钟前停下',
+        timeHint: '4 分钟前',
+        blockerKind: 'me',
+        blockerLabel: '卡在 你',
+        reason: '约定的来源不够完成 2 项必需目标，继续按原来源重查结论不会变化。',
+        evidence: [
+          ['缺口事实', '缺少「本院甲状腺乳头状癌随访样本字段说明」与「GEO 原始探针注释表」'],
+          ['已保留成果', '已核实 4 份有效原文快照，补充来源后只补缺口，不重做已有结论'],
+        ],
+        primary: { text: '补充来源并继续', style: 'amber', onClick: () => toast('打开约定修订：加入本地目录或公开数据库后继续补查') },
+        secondary: { text: '按现有证据先交付', onClick: () => { toast('按现有证据生成带缺口说明的报告 → 切换至场景 F'); setTimeout(() => { state.scene = 'F'; render(); }, 600); } },
+        actionHint: '也可点右上角「主聊天讨论」调整目标范围。',
+        statusStep: '步骤 2/4',
+        statusActivity: '4 分钟前停下 · 等补充资料',
+        logCount: 10,
+        agreementVer: 'v1 生效中',
+        botStatus: { kind: 'wait', text: '等你处理 · 1' },
+        contextHtml: `
+          <div class="context-card">
+            <h4>受影响的约定目标（2 项必需缺资料）</h4>
+            <ul class="gap-list">
+              <li><span class="req-tag req">必需</span><span>SII 临床分组临界值与本院样本字段映射</span><span class="gap-why">现有来源无本院字段表</span></li>
+              <li><span class="req-tag req">必需</span><span>GEO 验证集探针对应基因名核对</span><span class="gap-why">未授权本地注释目录</span></li>
+            </ul>
+          </div>
+        `,
+        stepsHtml: renderSteps([
+          { n: 1, title: '整理约定与研究框架', sub: '已完成', state: 'done', badge: '已完成' },
+          { n: 2, title: '来源核对：发现 2 项必需目标缺少资料', sub: '小研已停下等你决定', state: 'wait', badge: '等你补资料' },
+        ]),
+        logs: [
+          ['19:50:40', '你已确认约定 v1'],
+          ['19:54:10', '小研核对证据后判定：现有来源不足以完成 2 项必需目标，停下等你补充'],
+        ],
+      };
+      return { active: cur, others: [oldGapItem], redCount: 1 };
+    }
+  }
+
+  if (s === 'E') {
+    const isSave = state.subE === 'E1';
+    if (isSave) {
+      const cur = {
+        affair: AFFAIR_CURRENT,
+        group: 'need_me',
+        tone: 'error',
+        label: '保存失败',
+        shortLabel: '保存失败',
+        stageIndex: 3,
+        timeTop: '1 分钟前失败',
+        timeHint: '1 分钟前',
+        blockerKind: 'system',
+        blockerLabel: '卡在 系统保存',
+        reason: '报告引文已全部核对完成（9/9），但写入交办目录失败；内容已保留在内存中。',
+        evidence: [
+          ['错误事实', '<span class="ev-code">EACCES: permission denied, open \'…/交付物/调研简报.md\'</span>'],
+          ['保存目录', '<span class="ev-code">/Users/lc/CCLink Studio/我的空间/Owner 事务/a-new/</span>'],
+        ],
+        primary: { text: '重试保存', style: 'red', onClick: () => toast('正在重试原子写入磁盘… 保存成功后将自动进入「已完成」') },
+        secondary: { text: '复制诊断信息', onClick: () => toast('已复制脱敏诊断信息到剪贴板') },
+        actionHint: '请确认目录未被其他程序锁定或设为只读后点击「重试保存」，无需重新执行。',
+        statusStep: '4/4 已核对',
+        statusActivity: '报告待写入磁盘',
+        logCount: 14,
+        agreementVer: 'v1 生效中',
+        botStatus: { kind: 'error', text: '等你处理 · 1' },
+        contextHtml: `
+          <div class="context-card">
+            <h4>已核对但尚未落盘的内容 <small>9/9 条引文已与原文核验一致</small></h4>
+            <dl class="kv-grid">
+              <dt>报告文件</dt><dd><code>交付物/调研简报.md</code>（等待落盘）</dd>
+              <dt>证据快照</dt><dd>6 份原文快照已保留</dd>
+              <dt>影响说明</dt><dd>关闭 Studio 前请先重试保存；解决目录权限后点「重试保存」会直接写入，不重跑模型。</dd>
+            </dl>
+          </div>
+        `,
+        stepsHtml: renderSteps([
+          { n: 1, title: '整理约定与研究框架', sub: '已完成', state: 'done', badge: '已完成' },
+          { n: 2, title: '检索 TCGA / GEO 与文献取证', sub: '已完成 · 6 份快照', state: 'done', badge: '已完成' },
+          { n: 3, title: '核对证据与引文', sub: '已完成 · 9/9 条一致', state: 'done', badge: '已完成' },
+          { n: 4, title: '写入交付物到磁盘', sub: 'EACCES 写入失败，等待重试', state: 'error', badge: '保存失败' },
+        ]),
+        logs: [
+          ['19:56:10', 'Studio 引文核对通过（9/9 条与快照原文一致）'],
+          ['19:56:12', '错误：写入 交付物/调研简报.md 失败（EACCES）'],
+        ],
+      };
+      return { active: cur, others: [oldGapItem], redCount: 1 };
+    } else {
+      const cur = {
+        affair: AFFAIR_CURRENT,
+        group: 'need_me',
+        tone: 'error',
+        label: '执行失败',
+        shortLabel: '执行失败',
+        stageIndex: 2,
+        timeTop: '5 分钟前出错',
+        timeHint: '5 分钟前',
+        blockerKind: 'worker',
+        blockerLabel: '卡在 执行步骤',
+        reason: '第 2 步检索运行时异常中断（模型连接超时），未自动重派。',
+        evidence: [
+          ['错误事实', '<span class="ev-code">Codex run aborted: upstream timeout after 120s</span>'],
+          ['已保留进度', '前 4 份有效原文快照已落盘；继续时会先核对已做部分，不重做'],
+        ],
+        primary: { text: '从断点继续', style: 'red', onClick: () => { toast('正在核对已有 4 份资料并从第 2 步继续 → 切换至场景 C'); setTimeout(() => { state.scene = 'C'; render(); }, 600); } },
+        secondary: { text: '复制诊断信息', onClick: () => toast('已复制脱敏诊断信息到剪贴板') },
+        actionHint: '如确认旧步骤无需等待，也可在展开的步骤详情里选择「重新取证」。',
+        statusStep: '步骤 2/4',
+        statusActivity: '5 分钟前出错停下',
+        logCount: 11,
+        agreementVer: 'v1 生效中',
+        botStatus: { kind: 'error', text: '等你处理 · 1' },
+        contextHtml: `
+          <div class="context-card">
+            <h4>出错位置与已保留进度 <small>4 份原文快照完好</small></h4>
+            ${renderSteps([
+              { n: 1, title: '整理约定与研究框架', sub: '已完成', state: 'done', badge: '已完成' },
+              { n: 2, title: '检索 TCGA-THCA / GEO 队列', sub: '上游连接超时中断，未交回完整结果', state: 'error', badge: '执行失败' },
+              { n: 3, title: '交叉比对与核对证据', sub: '未开始', state: 'todo', badge: '未开始' },
+              { n: 4, title: '核对引用并交付报告', sub: '未开始', state: 'todo', badge: '未开始' },
+            ])}
+          </div>
+        `,
+        stepsHtml: renderSteps([
+          { n: 1, title: '整理约定与研究框架', sub: '已完成', state: 'done', badge: '已完成' },
+          { n: 2, title: '执行会话 A：检索队列', sub: 'upstream timeout after 120s', state: 'error', badge: '执行失败' },
+        ]),
+        logs: [
+          ['19:50:40', '你已确认约定 v1'],
+          ['19:52:04', '已存档 4 份原文快照'],
+          ['19:54:12', '错误：执行会话 A 运行失败（upstream timeout after 120s）'],
+        ],
+      };
+      return { active: cur, others: [oldGapItem], redCount: 1 };
+    }
+  }
+
+  // Scenario F: 已交付 · 有缺口 (focuses on AFFAIR_OLD!)
+  const curF = {
+    affair: AFFAIR_OLD,
+    group: 'done',
+    tone: accepted ? 'done' : 'warn',
+    label: accepted ? '已完成（已接受缺口）' : '已交付 · 缺 5 项',
+    shortLabel: accepted ? '已完成' : '已交付 · 缺 5 项',
+    stageIndex: 3,
+    timeTop: accepted ? '刚刚已收口' : '昨天 15:02 交付',
+    timeHint: '昨天',
+    blockerKind: accepted ? 'done' : 'me',
+    blockerLabel: accepted ? '已收口' : '待你收口',
+    reason: accepted
+      ? '你已接受这 5 项未完成目标，报告仍完整保留缺口说明；随时可再发起补查。'
+      : '调研报告已生成并核对 7 条引文，但有 5 项目标未完成（2 项必需、3 项可选），已在报告开头注明。',
+    evidence: [
+      ['交付产物', '<button class="ev-link" onclick="toast(\'在中间打开 调研简报.md\')">📄 打开报告（交付物/调研简报.md）</button> · 7/7 条引文与原文一致'],
+      ['缺口明细', accepted ? '已于刚刚标记「接受并完成」（历史缺口记录已保留，未篡改）' : '2 项必需（独立队列验证、SII 临界值统计）、3 项可选目标未达成'],
+    ],
+    primary: accepted
+      ? { text: '打开报告', style: '', onClick: () => toast('打开 交付物/调研简报.md') }
+      : { text: '补充来源并补查', style: 'amber', onClick: () => mountAndFocus(AFFAIR_OLD, '补充来源以补齐这 5 项缺口：') },
+    secondary: accepted
+      ? { text: '重新发起补查', onClick: () => { state.gapsAccepted = false; render(); toast('已重新打开缺口补查选项'); } }
+      : { text: '接受并完成', onClick: () => { state.gapsAccepted = true; render(); toast('已记录 gapsAcceptedAt：状态转为「已完成」，并撤出右栏提醒'); } },
+    actionHint: accepted
+      ? '该交办已退出右栏「找你的事」提醒。'
+      : '「补查」只补这 5 项，已核对的 7 条引文不重做；「接受并完成」会保留报告里的缺口标注并结束提醒。',
+    statusStep: accepted ? '已收口 · 报告已保存' : '报告已保存 · 缺 5 项',
+    statusActivity: accepted ? '刚刚确认完成' : '昨天 15:02 交付',
+    logCount: 16,
+    agreementVer: 'v1 生效中',
+    botStatus: { kind: 'idle', text: '空闲' },
+    contextHtml: `
+      <div class="context-card">
+        <h4>未完成目标（5 项） <small>已在调研简报开头如实写明，不冒充完整交付</small></h4>
+        <ul class="gap-list">
+          <li><span class="req-tag req">必需</span><span>独立外部队列（GEO）表达量重复验证</span><span class="gap-why">未提供本地队列文件</span></li>
+          <li><span class="req-tag req">必需</span><span>SII 分组与临床分期相关性统计方案</span><span class="gap-why">缺少本院临床随访指标</span></li>
+          <li><span class="req-tag">可选</span><span>单细胞亚群免疫浸润特征对比</span><span class="gap-why">公开网页未检索到原文表</span></li>
+          <li><span class="req-tag">可选</span><span>近 3 年高分文献研究空白对照表</span><span class="gap-why">超出本轮 20 次联网上限</span></li>
+          <li><span class="req-tag">可选</span><span>qPCR / IHC 实验验证引物参考</span><span class="gap-why">候选基因 XXX 尚未最终锁定</span></li>
+        </ul>
+      </div>
+    `,
+    stepsHtml: renderSteps([
+      { n: 1, title: '起草并确认约定 v1', sub: '昨天 14:25 完成', state: 'done', badge: '已完成' },
+      { n: 2, title: '公开网页检索与快照归档', sub: '已完成 · 7 份有效快照', state: 'done', badge: '已完成' },
+      { n: 3, title: '小研核对并确认缺口', sub: '5 项目标受来源限制未达成', state: 'done', badge: '已记录缺口' },
+      { n: 4, title: '核对引用并写入调研简报.md', sub: '7/7 条引文核验通过', state: 'done', badge: '已交付' },
+    ]),
+    logs: [
+      ['昨天 14:25', '确认约定 v1，开始执行'],
+      ['昨天 14:58', '你选择按现有证据先交付，在简报中注明 5 项未完成目标'],
+      ['昨天 15:02', 'Studio 引文核对通过（7/7），已保存 交付物/调研简报.md'],
+    ],
+  };
+
+  return { active: curF, others: [], redCount: 0 };
+}
+
+function renderSteps(items) {
+  return `<div class="step-list">${items.map((st) => `
+    <div class="step-item ${st.state}">
+      <span class="step-num">${st.state === 'done' ? '✓' : st.n}</span>
+      <div class="step-body">
+        <div class="step-title">${st.title}</div>
+        <div class="step-sub">${st.sub}</div>
+      </div>
+      <span class="step-badge ${st.state}">${st.badge}</span>
+    </div>
+  `).join('')}</div>`;
+}
+
+function mountAndFocus(affair, prefix) {
+  state.mountedAffair = { title: affair.title, prefix };
+  render();
+  const inp = document.getElementById('chatInput');
+  inp.value = prefix;
+  inp.focus();
+  toast('已挂载交办引用到右栏主聊天，可直接打字或贴图发送');
+}
+
+function sendMockChat() {
+  const inp = document.getElementById('chatInput');
+  if (!inp.value.trim()) return toast('请输入要发给小研的内容');
+  toast('已发送给小研主聊天（原型演示，不改动真实数据）');
+  inp.value = '';
+  state.mountedAffair = null;
+  render();
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function render() {
+  document.body.classList.toggle('show-sync', state.showSync);
+  document.getElementById('syncToggle').classList.toggle('active', state.showSync);
+
+  // Scene tabs
+  document.getElementById('sceneTabs').innerHTML = SCENES.map((sc) => `
+    <button class="scene-btn ${state.scene === sc.id ? 'active' : ''}" onclick="switchScene('${sc.id}')">
+      <span class="scene-dot" style="background:${sc.dot}"></span>${sc.label}
+    </button>
+  `).join('');
+
+  // Sub-variant switch for D & E
+  const subEl = document.getElementById('subSwitch');
+  if (state.scene === 'D') {
+    subEl.style.display = 'inline-flex';
+    subEl.innerHTML = `
+      <button class="${state.subD === 'D1' ? 'active' : ''}" onclick="state.subD='D1';render()">D1 等批权限</button>
+      <button class="${state.subD === 'D2' ? 'active' : ''}" onclick="state.subD='D2';render()">D2 等补资料</button>
+    `;
+  } else if (state.scene === 'E') {
+    subEl.style.display = 'inline-flex';
+    subEl.innerHTML = `
+      <button class="${state.subE === 'E1' ? 'active' : ''}" onclick="state.subE='E1';render()">E1 保存失败</button>
+      <button class="${state.subE === 'E2' ? 'active' : ''}" onclick="state.subE='E2';render()">E2 执行失败</button>
+    `;
+  } else {
+    subEl.style.display = 'none';
+  }
+
+  const data = getScenarioData();
+  const cur = data.active;
+
+  // ① LEFT SIDEBAR
+  const allRows = [
+    { ...cur, isCurrent: true },
+    ...data.others.map((o) => ({ ...o, isCurrent: false })),
+  ];
+  const groups = [
+    { key: 'need_me', label: '等你处理', cls: cur.tone === 'error' ? 'err' : 'hot', hint: '卡住了' },
+    { key: 'running', label: '进行中', cls: 'run', hint: '正在运行' },
+    { key: 'done', label: '已交付', cls: '', hint: '' },
+  ];
+  let sbHtml = '';
+  for (const g of groups) {
+    const list = allRows.filter((r) => r.group === g.key);
+    if (!list.length) continue;
+    sbHtml += `<div class="sb-group">
+      <div class="sb-group-head ${g.cls}">
+        <span>▾ ${g.label} · ${list.length}</span>
+        ${g.hint ? `<span class="hint">${g.hint}</span>` : ''}
+      </div>
+      ${list.map((row) => `
+        <div class="affair-row ${row.isCurrent ? 'current sync-ring' : ''}"
+             onclick="${row.isCurrent ? '' : "switchScene('F')"}"
+             title="${row.affair.title}">
+          ${row.isCurrent ? '<span class="sync-tag" style="top:-9px;right:4px">① 左栏同源状态</span>' : ''}
+          <div class="affair-row-l1">
+            <span class="row-caret">▸</span>
+            <span class="status-dot ${row.tone}"></span>
+            <span class="affair-row-title">${row.affair.title}</span>
+          </div>
+          <div class="affair-row-l2">
+            <span class="st-text ${row.tone}">${row.shortLabel || row.label}</span>
+            <span>·</span>
+            <span>${row.affair.owner}</span>
+            <span>·</span>
+            <span>${row.timeHint}</span>
+          </div>
+        </div>
+      `).join('')}
+    </div>`;
+  }
+  sbHtml += `<div class="sb-note-clean">目录与已落地文档不再默认撑满左栏，已收进中间交办页「资料、文件与模型设置」（仍可点行首 ▸ 手动展开）。</div>`;
+  document.getElementById('sidebarList').innerHTML = sbHtml;
+
+  // WORKBENCH TABS
+  const isOldActive = cur.affair.id === AFFAIR_OLD.id;
+  document.getElementById('wbTabs').innerHTML = `
+    <div class="wb-tab ${isOldActive ? 'active' : ''}" onclick="switchScene('F')">
+      <span class="status-dot ${state.gapsAccepted ? 'done' : 'warn'}"></span>
+      <span>${AFFAIR_OLD.shortTab}</span>
+    </div>
+    <div class="wb-tab ${!isOldActive ? 'active' : ''}" onclick="${isOldActive ? "switchScene('A')" : ''}">
+      <span class="status-dot ${isOldActive ? 'warn' : cur.tone}"></span>
+      <span>${AFFAIR_CURRENT.shortTab}</span>
+    </div>
+    <div class="wb-tab" onclick="toast('Bot 看板：查看小研全部交办与记忆')"><span>小研</span></div>
+    <div class="wb-tab" onclick="toast('Bot 设置：全局默认模型顺序')"><span>Bot 设置</span></div>
+  `;
+
+  // MINIMAL HEADER
+  document.getElementById('affairHead').innerHTML = `
+    <div class="affair-head-main">
+      <span class="affair-head-title" title="${cur.affair.title}">${cur.affair.title}</span>
+      <span class="meta-pill"><span class="mini-avatar">研</span>${cur.affair.owner}</span>
+      <span class="meta-pill" title="ADR 0048：交办归属固定等于 Bot 所在项目">${cur.affair.project}</span>
+      <span class="meta-pill" style="color:var(--muted)">建于 ${cur.affair.createdLabel}</span>
+    </div>
+    <div class="head-actions">
+      <button class="btn-ghost" onclick="mountAndFocus(getScenarioData().active.affair, '关于这件交办：')">主聊天讨论</button>
+      <button class="btn-ghost ${state.settingsOpen ? 'open' : ''}" onclick="state.settingsOpen=!state.settingsOpen;render()">设置 ▾</button>
+    </div>
+  `;
+
+  // ② CENTER BODY (Hero Now Card + Context + Collapsible Drawers)
+  const stageNames = ['1 起草约定', '2 确认', '3 执行', '4 交付'];
+  const stepperHtml = `<div class="stepper">${stageNames.map((name, i) => {
+    let cls = '';
+    if (i < cur.stageIndex || (cur.stageIndex === 3 && cur.tone === 'done')) cls = 'done';
+    else if (i === cur.stageIndex) cls = 'now ' + (cur.tone === 'error' ? 'err' : cur.tone === 'run' ? 'run' : 'warn');
+    return `${i > 0 ? '<span class="arr">›</span>' : ''}<span class="st ${cls}">${cls === 'done' ? '✓ ' : ''}${name}</span>`;
+  }).join('')}</div>`;
+
+  const evidenceHtml = cur.evidence.map(([k, v, extra]) => `
+    <div class="ev-row">
+      <span class="ev-label">${k}</span>
+      <span>${v}</span>
+      ${extra === 'countdown' ? '<span class="ev-countdown">⏱ 剩 48 秒后跳过</span>' : ''}
+    </div>
+  `).join('');
+
+  const nowCardHtml = `
+    <section class="now-card tone-${cur.tone} sync-ring">
+      <span class="sync-tag" style="top:-10px;right:14px">② 首屏「现在」卡（唯一状态源）</span>
+      <div class="now-top">
+        <span class="now-state-pill ${cur.tone}">
+          <span class="status-dot ${cur.tone}"></span>
+          ${cur.label}
+        </span>
+        ${stepperHtml}
+        <span class="now-time">${cur.timeTop}</span>
+      </div>
+      <div class="now-headline">
+        <span class="blocker-tag ${cur.blockerKind}">${cur.blockerLabel}</span>
+        <p class="now-reason">${cur.reason}</p>
+      </div>
+      <div class="now-evidence">${evidenceHtml}</div>
+      <div class="now-actions">
+        <button class="btn-primary ${cur.primary.style || ''}" id="btnPrimary">${cur.primary.text}</button>
+        ${cur.secondary ? `<button class="btn-secondary" id="btnSecondary">${cur.secondary.text}</button>` : ''}
+        <span class="action-hint">${cur.actionHint}</span>
+      </div>
+    </section>
+  `;
+
+  const stepsDrawerHtml = `
+    <details class="sec-drawer" ${state.stepsOpen ? 'open' : ''} ontoggle="state.stepsOpen=this.open">
+      <summary>
+        <span class="drawer-chev">▸</span>
+        <b>步骤与运行记录</b>
+        <span class="drawer-meta">${cur.statusStep} · ${cur.logCount} 条记录（含原始过程只读视图）</span>
+      </summary>
+      <div class="drawer-body">
+        ${cur.stepsHtml}
+        <div>
+          <b style="font-size:11.5px;color:var(--muted);display:block;margin-bottom:5px">最近运行记录</b>
+          <ul class="log-lines">
+            ${cur.logs.map(([t, txt]) => `<li><span class="t">${t}</span><span>${txt}</span></li>`).join('')}
+          </ul>
+        </div>
+      </div>
+    </details>
+  `;
+
+  const settingsDrawerHtml = `
+    <details class="sec-drawer" ${state.settingsOpen ? 'open' : ''} ontoggle="state.settingsOpen=this.open">
+      <summary>
+        <span class="drawer-chev">▸</span>
+        <b>资料、文件与模型设置</b>
+        <span class="drawer-meta">参考目录 · 交办文件（4）· 模型跟随 Bot 设置 · 诊断</span>
+      </summary>
+      <div class="drawer-body">
+        <div class="settings-grid">
+          <div class="setting-box">
+            <b>模型分配（原“算力位”）</b>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <label style="font-size:11.5px;color:var(--muted)">协调模型
+                <select style="margin-top:3px"><option>跟随 Bot 设置</option><option>Codex</option><option>Claude Code</option></select>
+              </label>
+              <label style="font-size:11.5px;color:var(--muted)">执行模型
+                <select style="margin-top:3px"><option>跟随 Bot 设置</option><option>Codex</option><option>Claude Code</option></select>
+              </label>
+            </div>
+            <small>只影响这件交办之后新开的步骤会话。</small>
+          </div>
+          <div class="setting-box">
+            <b>本交办可读目录（只读）</b>
+            <div class="file-chips">
+              <span class="file-chip">📁 参考论文（只读）</span>
+              <button class="btn-ghost" style="padding:2px 7px;font-size:11px" onclick="toast('打开选择参考目录弹窗')">＋ 添加目录…</button>
+            </div>
+            <small>仅本交办可见，列入约定后由小研读取，撤销即停。</small>
+          </div>
+          <div class="setting-box">
+            <b>交办文件与诊断</b>
+            <div class="file-chips">
+              <span class="file-chip">事务.md</span>
+              <span class="file-chip">事务配置.md</span>
+              <span class="file-chip">调度.md</span>
+              <span class="file-chip">工作记录.md</span>
+            </div>
+            <div style="margin-top:8px;display:flex;gap:6px">
+              <button class="btn-ghost" style="font-size:11px;padding:3px 7px" onclick="toast('在 Finder 中打开交办保存位置')">打开目录</button>
+              <button class="btn-ghost" style="font-size:11px;padding:3px 7px" onclick="toast('已复制脱敏 Bot 诊断')">复制诊断</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+  `;
+
+  document.getElementById('centerScroll').innerHTML = nowCardHtml + cur.contextHtml + stepsDrawerHtml + settingsDrawerHtml;
+  document.getElementById('btnPrimary').onclick = cur.primary.onClick;
+  if (cur.secondary) document.getElementById('btnSecondary').onclick = cur.secondary.onClick;
+
+  // ③ BOTTOM STATUS BAR
+  document.getElementById('statusBar').innerHTML = `
+    <span class="sync-tag" style="top:-18px;left:12px">③ 底状态栏（同词，告别 流程 0/0）</span>
+    <span class="sb-chip"><span class="status-dot ${cur.tone}"></span>${cur.label}</span>
+    <span class="sb-sep">|</span>
+    <span>${cur.statusStep}</span>
+    <span class="sb-sep">|</span>
+    <span>${cur.statusActivity}</span>
+    <span class="sb-spacer"></span>
+    <button class="sb-btn" onclick="toast('当前约定状态：${cur.agreementVer}')">约定：${cur.agreementVer}</button>
+    <button class="sb-btn" onclick="state.stepsOpen=!state.stepsOpen;render()">记录 ${cur.logCount}</button>
+    <button class="sb-btn" onclick="state.settingsOpen=!state.settingsOpen;render()">设置</button>
+  `;
+
+  // ④ RIGHT BOT PANEL HEADER
+  document.getElementById('botHead').innerHTML = `
+    <div class="bot-avatar">研</div>
+    <div class="bot-info">
+      <b>小研</b>
+      <small>
+        <span class="bot-status-badge ${cur.botStatus.kind}">${cur.botStatus.text}</span>
+        <span>·</span>
+        <span>所在项目：临时项目</span>
+      </small>
+    </div>
+    <button class="btn-ghost" style="padding:3px 8px;font-size:11.5px" onclick="toast('打开小研看板')">看板</button>
+    <button class="btn-ghost" style="padding:3px 7px;font-size:11.5px">⋯</button>
+  `;
+
+  // ④ RIGHT PANEL: 找你的事
+  const askCards = [];
+  if (cur.group === 'need_me') {
+    askCards.push({
+      affair: cur.affair,
+      isCurrent: true,
+      tone: cur.tone,
+      label: cur.label,
+      detail: cur.reason,
+      primary: cur.primary,
+      secondary: null,
+    });
+  } else if (state.scene === 'F' && !state.gapsAccepted) {
+    askCards.push({
+      affair: cur.affair,
+      isCurrent: true,
+      tone: 'warn',
+      label: cur.label,
+      detail: '5 项目标未完成，已在报告开头注明',
+      primary: cur.primary,
+      secondary: { text: '打开报告', onClick: () => toast('打开 交付物/调研简报.md') },
+    });
+  }
+  for (const o of data.others) {
+    askCards.push({
+      affair: o.affair,
+      isCurrent: false,
+      tone: o.tone,
+      label: o.label,
+      detail: o.askSummary,
+      primary: o.askPrimary,
+      secondary: o.askSecondary,
+    });
+  }
+
+  const newsCount = askCards.filter((c) => !c.isCurrent || state.scene === 'F').length - (data.redCount > 0 && cur.group === 'need_me' ? 0 : 0);
+  const redCards = askCards.filter((c) => (c.isCurrent && cur.group === 'need_me'));
+  const grayCount = askCards.length - redCards.length;
+
+  const asksBox = document.getElementById('asksBox');
+  if (!askCards.length) {
+    asksBox.innerHTML = `
+      <span class="sync-tag" style="top:4px;right:8px">④ 右栏同源（当前无待办）</span>
+      <div class="asks-head"><span>▾ 找你的事</span><small>暂无需要你处理的事项</small></div>
+    `;
+  } else {
+    asksBox.innerHTML = `
+      <span class="sync-tag" style="top:4px;right:8px">④ 右栏「找你的事」同源 + 当前查看区分</span>
+      <div class="asks-head">
+        <span>▾ 找你的事</span>
+        ${redCards.length ? `<span class="red-pill">${redCards.length}</span>` : ''}
+        ${grayCount ? `<small>有空再看 ${grayCount}</small>` : '<small>需你处理</small>'}
+      </div>
+      ${askCards.map((c, idx) => `
+        <div class="ask-card tone-${c.tone} ${c.isCurrent ? 'is-current' : ''}" onclick="${c.isCurrent ? '' : "switchScene('F')"}">
+          <div class="ask-top">
+            ${c.isCurrent ? '<span class="viewing-tag">当前查看</span>' : '<span class="other-tag">另一件交办</span>'}
+            <span class="ask-time">建于 ${c.affair.createdLabel}</span>
+          </div>
+          <div class="ask-title">📌 ${c.affair.title}</div>
+          <div class="ask-state ${c.tone}">${c.label}</div>
+          <div class="ask-detail">${c.detail}</div>
+          <div class="ask-btns">
+            <button class="primary" data-ask-pri="${idx}">${c.primary.text}</button>
+            ${c.secondary ? `<button data-ask-sec="${idx}">${c.secondary.text}</button>` : ''}
+          </div>
+        </div>
+      `).join('')}
+    `;
+    askCards.forEach((c, idx) => {
+      const pBtn = asksBox.querySelector(`[data-ask-pri="${idx}"]`);
+      if (pBtn) pBtn.onclick = (e) => { e.stopPropagation(); c.primary.onClick(); };
+      const sBtn = asksBox.querySelector(`[data-ask-sec="${idx}"]`);
+      if (sBtn && c.secondary) sBtn.onclick = (e) => { e.stopPropagation(); c.secondary.onClick(); };
+    });
+  }
+
+  // Right Chat History (keeps continuity with current.webp)
+  document.getElementById('chatScroll').innerHTML = `
+    <div class="chat-msg user">甲状腺乳头状癌生信研究第一阶段，一般怎么拆步骤比较稳妥？</div>
+    <div class="chat-msg bot">
+      <div class="who">小研 · 主聊天</div>
+      <div>建议先定问题再选数据，按三步推进：<br/>
+      <b>1. 先锁定临床问题</b>：明确候选基因与 SII 的临床结局关联。<br/>
+      <b>2. 公开数据库初筛</b>：用 TCGA-THCA 筛选差异与免疫相关候选基因。<br/>
+      <b>3. 独立队列验证</b>：用 GEO 独立样本确认结果可重复性。</div>
+    </div>
+    <div style="font-size:11px;color:var(--dim);text-align:center;padding:4px 0">
+      — 点中间交办页「去主聊天补充/修改」会自动把该交办挂到下方输入框 —
+    </div>
+  `;
+
+  // Mounted affair chip
+  const mz = document.getElementById('mountedZone');
+  if (state.mountedAffair) {
+    mz.innerHTML = `
+      <div class="mounted-chip">
+        <span>◈ 引用交办：${state.mountedAffair.title.slice(0, 22)}…</span>
+        <button title="移除" onclick="state.mountedAffair=null;render()">×</button>
+      </div>
+    `;
+  } else {
+    mz.innerHTML = '';
+  }
+}
+
+function switchScene(id) {
+  state.scene = id;
+  state.mountedAffair = null;
+  render();
+}
+
+document.getElementById('syncToggle').onclick = () => {
+  state.showSync = !state.showSync;
+  render();
+};
+
+render();
+</script>
+</body>
+</html>

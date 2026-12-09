@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useOwners } from './owner-store'
-import { activeWork, subscribeWork } from './research-work'
+import { useAffairPresentations } from './use-affair-presentations'
 import {
   affairTitle,
   newAffairFor,
@@ -100,7 +100,7 @@ export function BotListPanel() {
       ),
     [check, profiles, workspace, spaces],
   )
-  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const views = useAffairPresentations()
   const affairs = useOwners((s) => s.items)
   useEffect(() => {
     void useOwnerProfiles.getState().load()
@@ -118,7 +118,7 @@ export function BotListPanel() {
       s: deriveBotRuntimeState(
         p,
         affairs,
-        active,
+        views,
         !!conversations[ownerDeskConversation(p.id)]?.loading,
         pendingMemory(memory[p.id]).length,
       ),

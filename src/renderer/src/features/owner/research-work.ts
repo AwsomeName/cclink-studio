@@ -30,10 +30,13 @@ function apply(next: OwnerWorkSnapshot) {
 function attach() {
   if (attached || typeof window === 'undefined' || !window.cclinkStudio?.ownerRuntime) return
   attached = true
+  const initialState = state
   window.cclinkStudio.ownerRuntime.onState(apply)
   void window.cclinkStudio.ownerRuntime
     .snapshot()
-    .then(apply)
+    .then((snapshot) => {
+      if (state === initialState) apply(snapshot)
+    })
     .catch(() => {})
 }
 
@@ -86,3 +89,5 @@ export const withdrawStep = (decisionId: string) =>
   void plain(api().withdrawStep(decisionId)).catch(() => {})
 export const dispatchNow = (decisionId: string) =>
   void plain(api().dispatchNow(decisionId)).catch(() => {})
+
+export const workSnapshot = () => state

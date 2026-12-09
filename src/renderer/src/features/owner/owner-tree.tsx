@@ -1,12 +1,12 @@
 import { useAffairSelection, type AffairSelection } from './use-affair-selection'
 import { AffairClaim } from './affair-claim'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { useOwners, loadDirectories } from './owner-store'
-import { activeWork, queuedWork, subscribeWork } from './research-work'
-import { OWNER_MAX_ACTIVE } from '@shared/owner/research-work-core'
-import { groupOf, legacyState, waitsForMe } from './owner-status'
-import { next, type Affair } from './affair'
+import { GROUPS, rowMeta } from './owner-status'
+import { useAffairPresentations } from './use-affair-presentations'
+import type { AffairPresentation } from '@shared/owner/affair-presentation'
+import type { Affair } from './affair'
 import { OwnerAffairChildren } from './owner-sidebar'
 import {
   affairTitle,
@@ -17,20 +17,12 @@ import {
 } from './owner-workbench'
 import { useOwnerShared, useOwnerView } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
-import type { OwnerProfile } from '@shared/owner/profile'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeOf } from './affair-home'
 import { useHomeLocations } from './home-locations'
 import { AllAffairs } from './owner-all-affairs'
 import './owner.css'
-
-/** Status dot tone from the affair's group, like the 短工作 tree. */
-function tone(a: Affair, active: boolean): string {
-  if (waitsForMe(a, active)) return 'wait'
-  const group = groupOf(a, active)
-  return group === 'done' ? 'done' : a.confirmed ? 'run' : 'draft'
-}
 
 function AffairRow({
   a,
@@ -41,7 +33,7 @@ function AffairRow({
   currentAffair,
   notify,
   action,
-  meta,
+  presentation,
 }: {
   a: Affair
   depth: number
@@ -51,16 +43,8 @@ function AffairRow({
   currentAffair: string | null
   notify: (m: string) => void
   action?: React.ReactNode
-  /** Second line: the responsible employee and the agreed scope. */
-  meta?: string
+  presentation: AffairPresentation
 }) {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
-  const running = active.has(a.id)
-  const [state] = a.paused
-    ? [a.paused.reason]
-    : queuedWork(a.id)
-      ? ['排队中 · 同时最多推进 ' + OWNER_MAX_ACTIVE + ' 件']
-      : next(a, running)
   return (
     <div role="treeitem" aria-expanded={expanded} data-owner-row={a.id}>
       <div {...selection.row(a.id)}>
@@ -68,10 +52,7 @@ function AffairRow({
         <div
           className={'own-tree-row' + (currentAffair === a.id ? ' current' : '')}
           style={{ paddingLeft: 20 + depth * 12 }}
-          onClick={() => {
-            openOwnerAffair(a.id)
-            if (!expanded) toggle()
-          }}
+          onClick={() => openOwnerAffair(a.id)}
           title={a.title}
         >
           <button
@@ -84,7 +65,7 @@ function AffairRow({
           >
             {expanded ? '▾' : '▸'}
           </button>
-          <span className={'own-tree-dot ' + tone(a, running)} aria-hidden />
+          <span className={'own-tree-dot ' + presentation.tone} aria-hidden />
           <span className="own-tree-kind" aria-hidden>
             ◈
           </span>
@@ -92,11 +73,11 @@ function AffairRow({
           {action}
         </div>
         <small
-          className={'own-tree-state ' + tone(a, running)}
+          className={'own-tree-state ' + presentation.tone}
+          title={rowMeta(presentation)}
           style={{ paddingLeft: 30 + depth * 12 }}
         >
-          {state}
-          {meta ? ' · ' + meta : ''}
+          {rowMeta(presentation)}
         </small>
       </div>
       {expanded && (
@@ -117,30 +98,6 @@ function AffairRow({
   )
 }
 
-type HandoffGroup = 'wait' | 'active' | 'assign' | 'stopped' | 'done' | 'archived'
-const HANDOFF_GROUPS: Array<{ key: HandoffGroup; label: string; hint?: string; folded?: boolean }> =
-  [
-    { key: 'wait', label: '等你处理', hint: '卡住了' },
-    { key: 'active', label: '进行中' },
-    { key: 'assign', label: '待指派', hint: '还没有负责人' },
-    { key: 'stopped', label: '暂停 / 负责人已停用' },
-    { key: 'done', label: '已交付', folded: true },
-    { key: 'archived', label: '已归档（旧版）', folded: true },
-  ]
-
-/** Which 交办 group an affair belongs to. */
-export function handoffGroup(
-  a: Affair,
-  running: boolean,
-  owner: OwnerProfile | undefined,
-): HandoffGroup {
-  const legacy = legacyState(a, running)
-  if (legacy) return legacy
-  if (a.paused || owner?.status === 'disabled') return 'stopped'
-  if (waitsForMe(a, running)) return 'wait'
-  return groupOf(a, running) === 'done' ? 'done' : 'active'
-}
-
 /** What the confirmed agreement lets the employee touch: local folders and repositories. */
 export function affairScope(a: Affair): string[] {
   const plan = a.research?.plan
@@ -154,7 +111,7 @@ export function affairScope(a: Affair): string[] {
  * and its agreed scope. Expanding a row shows its documents.
  */
 export function OwnerTreeSection() {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const presentations = useAffairPresentations()
   // Only the affairs whose home is the project open in the top bar (ADR 0042).
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
@@ -191,16 +148,15 @@ export function OwnerTreeSection() {
     />
   )
   const toggleAffair = (id: string) => setOpenAffairs((v) => ({ ...v, [id]: !v[id] }))
-  const grouped = new Map<HandoffGroup, Affair[]>()
+  const grouped = new Map<AffairPresentation['group'], Affair[]>()
   for (const a of [...items].sort((x, y) => y.updated - x.updated)) {
-    const owner = profiles.find((p) => p.id === a.ownerId)
-    const key = handoffGroup(a, active.has(a.id), owner)
+    const key = presentations[a.id].group
     grouped.set(key, [...(grouped.get(key) ?? []), a])
   }
   const visible = showAll
     ? []
-    : HANDOFF_GROUPS.flatMap((g) =>
-        (openGroups[g.key] ?? !g.folded) ? (grouped.get(g.key) ?? []) : [],
+    : GROUPS.flatMap((g) =>
+        (openGroups[g.key] ?? g.key !== 'done') ? (grouped.get(g.key) ?? []) : [],
       )
   const selection = useAffairSelection(visible, showAll ? 'all' : 'project')
   return (
@@ -259,10 +215,10 @@ export function OwnerTreeSection() {
               </button>
             </small>
           )}
-          {HANDOFF_GROUPS.map((g) => {
+          {GROUPS.map((g) => {
             const list = grouped.get(g.key) ?? []
             if (!list.length) return null
-            const open = openGroups[g.key] ?? !g.folded
+            const open = openGroups[g.key] ?? g.key !== 'done'
             return (
               <div key={g.key} role="group" aria-label={g.label} data-handoff-group={g.key}>
                 <button
@@ -273,12 +229,9 @@ export function OwnerTreeSection() {
                   <span>
                     {open ? '▾' : '▸'} {g.label} · {list.length}
                   </span>
-                  {g.hint && <small className="own-handoff-hint">{g.hint}</small>}
                 </button>
                 {open &&
                   list.map((a) => {
-                    const owner = profiles.find((p) => p.id === a.ownerId)
-                    const scope = affairScope(a)
                     return (
                       <AffairRow
                         key={a.id}
@@ -289,14 +242,8 @@ export function OwnerTreeSection() {
                         toggle={() => toggleAffair(a.id)}
                         currentAffair={currentAffair}
                         notify={setNotice}
-                        meta={
-                          (owner ? owner.name : '待指派') +
-                          ' · ' +
-                          (scope.length ? '涉及 ' + scope.join('、') : '未涉及项目')
-                        }
-                        action={
-                          g.key === 'assign' || g.key === 'archived' ? renderClaim(a) : undefined
-                        }
+                        presentation={presentations[a.id]}
+                        action={!a.ownerId && a.directory ? renderClaim(a) : undefined}
                       />
                     )
                   })}

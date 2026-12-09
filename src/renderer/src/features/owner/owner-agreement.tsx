@@ -14,6 +14,7 @@ export function AgreementDoc({
   steps,
   version,
   sourceGrants,
+  drafting,
   canConfirm,
   busy,
   running,
@@ -25,6 +26,7 @@ export function AgreementDoc({
   a: Affair
   steps: AffairStep[]
   version: { current: number; draft?: number }
+  drafting: boolean
   sourceGrants: number
   canConfirm: boolean
   busy: boolean
@@ -70,7 +72,7 @@ export function AgreementDoc({
       </div>
       {!plan ? (
         <p className="own-agree-empty">
-          Bot 正在把你的要求整理成目标、交付物和授权；需要补充时会在主聊天中问你。
+          {drafting ? '正在把你的要求整理成约定草稿。' : '尚未生成约定草稿。'}
         </p>
       ) : (
         <>

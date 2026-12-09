@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deriveBotRuntimeState } from './owner-signals'
-import { handoffGroup } from './owner-tree'
+import { deriveAffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
 import type { OwnerProfile } from '@shared/owner/profile'
 
@@ -31,35 +31,51 @@ const base = (over: Partial<Affair>): Affair =>
     ...over,
   }) as Affair
 
+function stateFor(
+  profile: OwnerProfile,
+  items: Affair[],
+  active: Set<string>,
+  desk: boolean,
+  memory: number,
+) {
+  const views = Object.fromEntries(
+    items.map((a) => [
+      a.id,
+      deriveAffairPresentation(a, { owner: profile, now: 1, runtimeBusy: active.has(a.id) }),
+    ]),
+  )
+  return deriveBotRuntimeState(profile, items, views, desk, memory)
+}
+
 describe('通讯录 and 交办', () => {
   it('only an affair blocked on the user turns an employee red', () => {
     const working = base({})
-    const waiting = base({ confirmed: false, research: { ...working.research!, phase: 'ready' } })
+    const waiting = base({
+      confirmed: false,
+      research: {
+        ...working.research!,
+        phase: 'ready',
+        plan: { scope: 'a', output: 'b', repos: ['org/repo'] },
+      },
+    })
     const paused = base({ paused: { at: 1, reason: '你暂停了' }, confirmed: false })
-    const s = deriveBotRuntimeState(
-      owner,
-      [working, waiting, paused],
-      new Set([working.id]),
-      false,
-      0,
-    )
+    const s = stateFor(owner, [working, waiting, paused], new Set([working.id]), false, 0)
     expect(s.red).toBe(1)
     expect(s.waiting?.id).toBe(waiting.id)
     expect(s.gray).toBe(false)
-    expect(deriveBotRuntimeState(owner, [working], new Set([working.id]), false, 2).gray).toBe(true)
+    expect(stateFor(owner, [working], new Set([working.id]), false, 2).gray).toBe(true)
   })
 
   it('orders disabled, waiting, working, paused and idle without hiding disabled blockers', () => {
     const paused = base({ paused: { at: 1, reason: '你暂停了' } })
     const blocked = base({ confirmed: false, research: undefined })
-    const state = (items: Affair[], desk = false) =>
-      deriveBotRuntimeState(owner, items, new Set(), desk, 1).kind
+    const state = (items: Affair[], desk = false) => stateFor(owner, items, new Set(), desk, 1).kind
     expect(state([])).toBe('idle')
     expect(state([paused])).toBe('paused')
     expect(state([paused], true)).toBe('working')
     expect(state([paused, blocked], true)).toBe('waiting')
     expect(
-      deriveBotRuntimeState(
+      stateFor(
         { ...owner, status: 'disabled' },
         [{ ...blocked, paused: { at: 1, reason: '负责人已停用，待改派' } }],
         new Set(),
@@ -68,30 +84,9 @@ describe('通讯录 and 交办', () => {
       ),
     ).toMatchObject({ kind: 'disabled', red: 1 })
   })
-  it('groups 交办 by what each affair needs', () => {
-    expect(handoffGroup(base({ paused: { at: 1, reason: 'x' } }), false, owner)).toBe('stopped')
-    expect(handoffGroup(base({}), true, { ...owner, status: 'disabled' })).toBe('stopped')
-    expect(handoffGroup(base({ ownerId: null }), false, undefined)).toBe('assign')
-    expect(handoffGroup(base({ ownerId: null, research: undefined }), false, undefined)).toBe(
-      'archived',
-    )
-    expect(handoffGroup(base({}), true, owner)).toBe('active')
-  })
-
-  it('a draft whose question went unanswered waits on the user once nobody is answering', () => {
-    const draft = (chat: NonNullable<Affair['research']>['chat']) =>
-      base({ confirmed: false, research: { ...base({}).research!, phase: 'draft', chat } })
-    const asked = draft([{ who: '你', text: '调研 X', questionId: crypto.randomUUID() }])
-    // Studio quit while the Bot drafted: nothing moves until the user asks again.
-    expect(handoffGroup(asked, false, owner)).toBe('wait')
-    expect(deriveBotRuntimeState(owner, [asked], new Set(), false, 0).red).toBe(1)
-    // The Bot is answering it right now.
-    expect(handoffGroup(asked, true, owner)).toBe('active')
-    // Answered, or nothing asked yet: not blocked.
-    const answered = draft([
-      { who: '你', text: '调研 X', questionId: crypto.randomUUID(), answer: '好的' },
-    ])
-    expect(handoffGroup(answered, false, owner)).toBe('active')
-    expect(handoffGroup(draft([]), false, owner)).toBe('active')
+  it('counts idle drafts and stops counting while the Bot answers', () => {
+    const draft = base({ confirmed: false, research: { ...base({}).research!, phase: 'draft' } })
+    expect(stateFor(owner, [draft], new Set(), false, 0).red).toBe(1)
+    expect(stateFor(owner, [draft], new Set([draft.id]), false, 0).kind).toBe('working')
   })
 })

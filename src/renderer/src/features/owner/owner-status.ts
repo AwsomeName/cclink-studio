@@ -1,64 +1,26 @@
 import { create } from 'zustand'
 import type { OwnerPreferencesView } from '@shared/ipc/owner-preferences'
+import {
+  deriveAffairPresentation,
+  type AffairPresentation,
+} from '@shared/owner/affair-presentation'
 import { next, type Affair } from './affair'
 import { decisionWorker, workerLabel, workersOf } from './research-model'
 
-// List groups. Only the first three need the user; Owner working on its own never counts.
 export const GROUPS = [
-  { key: 'confirm', label: '等我确认', waits: true, states: ['等我确认'] },
-  { key: 'material', label: '等我提供资料', waits: true, states: ['等我提供资料'] },
-  {
-    key: 'attention',
-    label: '需要我处理',
-    waits: true,
-    states: ['待保存', '需要处理', '待恢复', '待你决定'],
-  },
-  {
-    key: 'active',
-    label: '进行中',
-    waits: false,
-    states: ['进行中', '待交办', '核对执行状态', '待整理'],
-  },
-  { key: 'done', label: '已交付', waits: false, states: ['已交付', '已交付 · 有缺口'] },
+  { key: 'wait', label: '等你处理', waits: true },
+  { key: 'active', label: '进行中', waits: false },
+  { key: 'paused', label: '已暂停', waits: false },
+  { key: 'done', label: '已交付', waits: false },
 ] as const
-export type GroupKey = (typeof GROUPS)[number]['key']
-export const groupOf = (a: Affair, active: boolean): GroupKey => {
-  const state = next(a, active)[0]
-  return GROUPS.find((g) => (g.states as readonly string[]).includes(state))?.key ?? 'active'
-}
-/**
- * Affairs from before long-lived Owners (ADR 0038 §7) have no primary Owner. Unfinished ones wait
- * to be assigned and do not advance until then; delivered ones are archived read-only and only
- * need an Owner if the user reopens them.
- */
-export const legacyState = (a: Affair, active: boolean): 'assign' | 'archived' | null =>
-  a.ownerId ? null : !a.research || groupOf(a, active) === 'done' ? 'archived' : 'assign'
-export const waitsForMe = (a: Affair, active: boolean) =>
-  GROUPS.find((g) => g.key === groupOf(a, active))!.waits
+export type GroupKey = AffairPresentation['group']
+export const rowMeta = (p: AffairPresentation) => [p.label, p.ownerName, p.timeHint].join(' · ')
 
 const workerRuns = (a: Affair) => a.research?.decisions?.filter((d) => d.workerRunId) ?? []
 /** The execution session of the latest dispatch; 'a' for legacy single-session records. */
 export const currentWorker = (a: Affair) => {
   const d = a.research?.decisions?.filter((x) => x.kind !== 'deliver').at(-1)
   return d ? decisionWorker(d) : 'a'
-}
-
-/** Second line of a list row: what Owner is doing, or what was delivered. */
-export function rowMeta(a: Affair, active: boolean): string {
-  const r = a.research
-  if (!r) return a.result ? a.sources.length + ' 份材料已摘录' : '资料摘录事务'
-  if (r.phase === 'done' && a.directory?.reportFile)
-    return a.directory.reportFile + ' · ' + (r.report?.items.length ?? 0) + ' 条引文已核对'
-  const runs = workerRuns(a).length
-  if (!a.confirmed) return r.plan ? '确认后 Bot 才会派工' : 'Bot 正在整理约定'
-  const sessions = workersOf(r).length
-  if (groupOf(a, active) !== 'active')
-    return runs
-      ? (sessions > 1 ? sessions + ' 个执行会话' : '执行会话') + '已运行 ' + runs + ' 次'
-      : ''
-  return runs
-    ? '执行会话 ' + workerLabel(currentWorker(a)) + ' · 共 ' + runs + ' 次运行'
-    : '尚未派工'
 }
 
 type Research = NonNullable<Affair['research']>
@@ -94,25 +56,16 @@ export function sessionStatus(
   return { text: '已交回 · 待 Bot 核对', tone: 'run' }
 }
 
-export function relativeTime(at: number) {
-  const s = Math.max(0, (Date.now() - at) / 1000)
-  if (s < 60) return '刚刚'
-  if (s < 3600) return Math.floor(s / 60) + ' 分钟前'
-  if (s < 86400) return Math.floor(s / 3600) + ' 小时前'
-  const d = new Date(at)
-  return d.getMonth() + 1 + '/' + d.getDate()
-}
-
 /** The three separate states: the affair, Owner's current action, and the worker's real run. */
 export function statusChips(a: Affair, active: boolean, workerLoading: boolean) {
   const r = a.research!
   const [state] = next(a, active)
-  const tone =
-    groupOf(a, active) === 'done'
-      ? 'green'
-      : GROUPS.find((g) => g.key === groupOf(a, active))!.waits
-        ? 'amber'
-        : 'blue'
+  const group = deriveAffairPresentation(a, {
+    runtimeBusy: active,
+    workerLoading,
+    now: a.updated,
+  }).group
+  const tone = group === 'done' ? 'green' : group === 'active' ? 'blue' : 'amber'
   const last = r.decisions?.at(-1)
   const owner = a.directory?.error
     ? '等待重试保存'
@@ -120,7 +73,7 @@ export function statusChips(a: Affair, active: boolean, workerLoading: boolean) 
       ? '已停下，等你继续'
       : (
           {
-            draft: '整理约定',
+            draft: active ? '整理约定' : '尚无约定草稿',
             planning: '整理约定',
             ready: '等你确认约定',
             reading: last?.holdUntil

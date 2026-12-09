@@ -1,12 +1,14 @@
 import { useAffairSelection } from './use-affair-selection'
-import { useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { AgentPanelHeaderOverride } from '../../components/agent-panel/agent-panel-view'
 import { homeLabel } from './affair-home'
 import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { useOwners } from './owner-store'
-import { activeWork, subscribeWork } from './research-work'
+import { useAffairPresentations } from './use-affair-presentations'
+import { useTabStore } from '../../stores/tab-store'
+import { recentlyDelivered, askOrder } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { affairTitle, openOwnerBoard } from './owner-workbench'
 import { affairAsk, openAffair, QuickActions } from './owner-quick-actions'
@@ -18,9 +20,6 @@ import './owner.css'
 // conversation itself. Red is blocked on you; gray is news to read when free.
 
 const DESK = 'owner-desk-'
-/** Delivered within this window still shows as news in the main chat. */
-const RECENT_MS = 2 * 24 * 3600 * 1000
-
 function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
   const activeId = useAgentStore((s) => s.activeConversationId)
   const ownerId = activeId?.startsWith(DESK) ? activeId.slice(DESK.length) : null
@@ -81,16 +80,19 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
 }
 
 function DeskAsks({ p }: { p: OwnerProfile }) {
-  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const views = useAffairPresentations()
+  const current = useTabStore(
+    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair?.affairId,
+  )
   const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === p.id)
   const habits = pendingMemory(useOwnerMemory((s) => s.entries[p.id]))
   const [open, setOpen] = useState<boolean | null>(null)
   const asks = affairs
-    .map((a) => ({ a, ask: affairAsk(a, active.has(a.id)) }))
+    .map((a) => ({ a, ask: affairAsk(a, views[a.id]) }))
     .filter((x) => !!x.ask)
-    .sort((x, y) => y.a.updated - x.a.updated)
+    .sort((x, y) => askOrder(x.a, y.a, views))
   const red = asks.filter((x) => x.ask!.tone === 'red')
-  const news = asks.filter((x) => x.ask!.tone === 'gray' && Date.now() - x.a.updated < RECENT_MS)
+  const news = asks.filter((x) => x.ask!.tone === 'gray' && recentlyDelivered(x.a, views[x.a.id]))
   const count = red.length + news.length + habits.length
   const shown = open ?? (red.length > 0 || habits.length > 0)
   const visible = shown ? [...red, ...news] : []
@@ -111,11 +113,23 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
           {visible.map(({ a, ask }) => (
             <div
               key={a.id}
-              className={'own-desk-ask ' + ask!.tone}
+              className={
+                'own-desk-ask ' +
+                ask!.tone +
+                ' tone-' +
+                views[a.id].tone +
+                (current === a.id ? ' current' : '')
+              }
               data-desk-ask={a.id}
               {...selection.row(a.id)}
             >
               {selection.checkbox(a)}
+              <small className={current === a.id ? 'own-viewing-tag' : undefined}>
+                {current === a.id
+                  ? '当前查看'
+                  : '另一件 · 更新于 ' +
+                    new Date(a.updated).toLocaleString('zh-CN', { hour12: false })}
+              </small>
               <button className="own-desk-ask-title" onClick={openAffair(a)} title="打开交办页">
                 📌 {affairTitle(a)} ›
               </button>

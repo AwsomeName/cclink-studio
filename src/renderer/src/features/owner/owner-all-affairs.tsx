@@ -1,10 +1,9 @@
 import { useAffairSelection } from './use-affair-selection'
-import { useState, useSyncExternalStore } from 'react'
+import { useState } from 'react'
 import { useOwners } from './owner-store'
-import { activeWork, subscribeWork } from './research-work'
+import { useAffairPresentations } from './use-affair-presentations'
 import type { Affair } from './affair'
-import { legacyState } from './owner-status'
-import { useOwnerProfiles } from './owner-profiles-store'
+import { rowMeta } from './owner-status'
 import { affairTitle } from './owner-workbench'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
@@ -22,9 +21,8 @@ import './owner.css'
  */
 export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.ReactNode }) {
   const [error, setError] = useState('')
-  const active = useSyncExternalStore(subscribeWork, activeWork)
+  const presentations = useAffairPresentations()
   const affairs = useOwners((s) => s.items)
-  const profiles = useOwnerProfiles((s) => s.items)
   const locations = useHomeLocations()
   const groups = homeGroups(affairs, locations)
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
@@ -67,8 +65,8 @@ export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.
               )}
             </div>
             {g.items.map((a) => {
-              const owner = profiles.find((p) => p.id === a.ownerId)
-              const badge = affairBadge(a, active.has(a.id), owner)
+              const p = presentations[a.id]
+              const badge = affairBadge(p)
               const row = (
                 <div key={a.id} className="own-all-affair-choice" {...selection.row(a.id)}>
                   {selection.checkbox(a)}
@@ -80,7 +78,7 @@ export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.
                     title={affairTitle(a)}
                   >
                     <span>{affairTitle(a)}</span>
-                    <small className={'own-badge ' + badge.tone}>{badge.text}</small>
+                    <small className={'own-badge ' + badge.tone}>{rowMeta(p)}</small>
                   </button>
                 </div>
               )
@@ -90,7 +88,7 @@ export function AllAffairs({ renderClaim }: { renderClaim: (a: Affair) => React.
                   {row}
                   <HomeSelect a={a} onError={setError} compact />
                 </div>
-              ) : legacyState(a, active.has(a.id)) === 'assign' ? (
+              ) : !a.ownerId && !!a.directory ? (
                 <div key={a.id} className="own-home-row-actions">
                   {row}
                   {renderClaim(a)}

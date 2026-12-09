@@ -8,7 +8,7 @@ import {
 } from './research-work-local'
 import { freshResearch } from './research-model'
 import { next, type Affair } from './affair'
-import { groupOf } from './owner-status'
+import { deriveAffairPresentation } from '@shared/owner/affair-presentation'
 
 const { items, send, messages } = vi.hoisted(() => ({
   items: [] as Affair[],
@@ -145,7 +145,7 @@ it('stops for the user with a per-outcome judgment instead of failing the affair
   expect(a.research!.phase).toBe('decide')
   expect(a.research!.block).toMatchObject({ kind: 'sources', proposal: { web: true } })
   expect(next(a)).toEqual(['待你决定', '约定的来源不够完成 1 项必需结果'])
-  expect(groupOf(a, false)).toBe('attention')
+  expect(deriveAffairPresentation(a, { now: a.updated }).group).toBe('wait')
 
   // Widening the sources is a revision the user confirms; Owner then only fills the gap.
   await proposeSources(id)
@@ -202,7 +202,7 @@ it('delivers the verified part with its gaps and still allows filling them later
   expect(a.research!.report?.gaps).toHaveLength(1)
   expect(a.research!.block).toBeDefined()
   expect(next(a)[0]).toBe('已交付 · 有缺口')
-  expect(groupOf(a, false)).toBe('done')
+  expect(deriveAffairPresentation(a, { now: a.updated }).group).toBe('done')
   await proposeSources(id)
   expect(next(items[0])[0]).toBe('等我确认')
 })

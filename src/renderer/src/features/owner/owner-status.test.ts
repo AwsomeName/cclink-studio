@@ -1,17 +1,12 @@
+import { deriveAffairPresentation } from '@shared/owner/affair-presentation'
 import { describe, expect, it } from 'vitest'
 import type { Affair } from './affair'
 import { freshResearch } from './research-model'
-import {
-  groupOf,
-  legacyState,
-  rowMeta,
-  sessionStatus,
-  statusChips,
-  waitsForMe,
-} from './owner-status'
+import { rowMeta, sessionStatus, statusChips } from './owner-status'
 
 const base = (patch: Partial<Affair> = {}, research = {}): Affair => ({
   id: '11111111-1111-4111-8111-111111111111',
+  ownerId: 'bot',
   title: '开源芯片 Ibex 调研',
   goal: '交付入门卡',
   sources: [],
@@ -29,47 +24,13 @@ const base = (patch: Partial<Affair> = {}, research = {}): Affair => ({
 const plan = { scope: 's', output: 'o', repos: ['lowRISC/ibex'] }
 
 describe('Owner list groups and status chips', () => {
-  it('counts only affairs that need the user', () => {
-    const ready = base({}, { plan, phase: 'ready' })
-    expect(groupOf(ready, false)).toBe('confirm')
-    expect(waitsForMe(ready, false)).toBe(true)
-    const reading = base({ confirmed: true }, { plan, phase: 'reading' })
-    expect(groupOf(reading, true)).toBe('active')
-    expect(waitsForMe(reading, true)).toBe(false)
-    // Interrupted work needs the user to resume; saved-file failures too.
-    expect(groupOf(reading, false)).toBe('attention')
-    const pending = base(
-      { confirmed: true, directory: { path: '/x', revision: 2, files: [], error: '冲突' } },
-      { plan, phase: 'done' },
-    )
-    expect(groupOf(pending, false)).toBe('attention')
-    expect(groupOf(base({ confirmed: true }, { plan, phase: 'done' }), false)).toBe('done')
+  it('uses the same label, owner and timestamp in the list', () => {
+    const p = deriveAffairPresentation(base({}, { plan, phase: 'ready' }), {
+      now: 12345,
+      owner: { id: 'bot', name: '小研', status: 'active' },
+    })
+    expect(rowMeta(p)).toBe('等你确认约定 · 小研 · ' + p.timeHint)
   })
-
-  it('names the session that actually ran instead of always A', () => {
-    const decisions = [
-      {
-        kind: 'read' as const,
-        reason: 'r',
-        worker: 'a',
-        workerRunId: 'run-1',
-        workerReturned: true,
-      },
-      {
-        kind: 'more' as const,
-        reason: 'r',
-        worker: 'b',
-        workerRunId: 'run-2',
-        workerReturned: true,
-      },
-    ]
-    const running = base({ confirmed: true }, { plan, phase: 'reading', decisions })
-    expect(rowMeta(running, true)).toBe('执行会话 B · 共 2 次运行')
-    const workers = ['a', 'b'].map((key) => ({ key, purpose: 'p', reason: 'r', openedAt: 0 }))
-    const stopped = base({ confirmed: true }, { plan, phase: 'error', decisions, workers })
-    expect(rowMeta(stopped, false)).toBe('2 个执行会话已运行 2 次')
-  })
-
   it('keeps affair state, Owner action and worker run separate', () => {
     const waiting = base(
       { confirmed: true },
@@ -142,15 +103,5 @@ describe('Owner list groups and status chips', () => {
       expect(missed.text).toBe('Bot 核对未通过 · 待补查')
       expect(met.text + missed.text).not.toContain('验收')
     })
-  })
-})
-
-describe('affairs from before long-lived Owners (ADR 0038 §7)', () => {
-  it('lists unfinished ones for assignment and archives delivered ones read-only', () => {
-    expect(legacyState(base({}, { plan, phase: 'ready' }), false)).toBe('assign')
-    expect(legacyState(base({ confirmed: true }, { plan, phase: 'done' }), false)).toBe('archived')
-    expect(legacyState(base({ research: undefined }), false)).toBe('archived')
-    const owned = base({ ownerId: '22222222-2222-4222-8222-222222222222' }, { plan })
-    expect(legacyState(owned, false)).toBeNull()
   })
 })
