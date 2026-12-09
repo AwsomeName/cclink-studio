@@ -51,3 +51,15 @@
 - `src/shared/codexhost-workspace.ts`
 - `src/shared/diagnostics.ts`
 - `src/shared/ipc/codexhost-workspace.ts`
+
+## 本机真机验收记录（2026-12-09，Claude）
+
+环境：隔离安装的 CodexHost 0.37.1（127.0.0.1:4410，独立数据目录），真实 Studio（electron-vite build）。
+
+- P1 看文件 `scripts/codexhost-remote-workspace-smoke.mjs`：7/7 通过。
+- P1 对话 `scripts/codexhost-remote-conversation-smoke.mjs`：9/9 通过（真实 Codex：拒绝停轮、允许写入、Web 追加同步、停止、重启 Studio 恢复、CodexHost 退出 15 秒内离线、本地照常）。审批卡文案断言已更新为 P3 的新文案。
+- P2–P4 `scripts/codexhost-p2-p4-smoke.mjs`：12/12 通过（目录浏览只显示文件夹、手填不存在目录被拒、文件名与正文搜索跳行、图片、二进制与 3 MiB 占位、下载取消不落盘且字节一致、刷新文件树、docx 真实渲染为 PDF、Claude Code 未装 CLI 时置灰、诊断含 CodexHost 状态且无令牌和正文、令牌不进 renderer）。
+- 验收中修复：「浏览目录」弹窗原为无样式原生 dialog（左上角白框），已改为与应用一致的模态样式。
+- Office 引擎由 CodexHost 首次使用时自行下载；下载完成前显示「对端正在下载 Office 渲染引擎」并保留下载按钮。
+
+仍未验证：两台电脑之间的连接与断网恢复、远端装 Claude Code CLI 后的对话、提问卡片与外部 AI 审批的真实触发、临时 Thread 在 CodexHost Web 会话列表中不可见（未打开 Web 界面核对）。小问题：小项目里含链接文件时搜索也会提示「仅显示已扫描范围内的结果」。

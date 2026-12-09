@@ -128,7 +128,10 @@ try {
   // 2. Deny: the turn is interrupted and no file is written.
   const card = page.locator('.chs-approval').first()
   await card.waitFor({ timeout: 120_000 })
-  assert.match(await card.innerText(), /拒绝会直接停止当前轮次|拒绝这次审批会直接停止/)
+  assert.match(
+    await card.innerText(),
+    /拒绝会直接停止当前轮次|拒绝这次审批会直接停止|“拒绝并停止本轮”会中断当前轮次/,
+  )
   await shot('c3-approval.png')
   await card.getByRole('button', { name: '拒绝并停止本轮' }).click()
   await lastTurnState()
@@ -221,7 +224,12 @@ try {
   await page.getByRole('button', { name: '新建或打开项目' }).click()
   await page.getByRole('button', { name: '进入未归档' }).click()
   await page.getByText('我们应该在 未归档 中构建什么').waitFor()
-  assert.ok(await page.getByPlaceholder(/输入消息，@ 挂资源/).first().isEnabled())
+  assert.ok(
+    await page
+      .getByPlaceholder(/输入消息，@ 挂资源/)
+      .first()
+      .isEnabled(),
+  )
   await shot('c10-local.png')
   pass('local work keeps working: 未归档 opens and the local Agent composer is usable')
 
