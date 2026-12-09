@@ -80,7 +80,9 @@ describe('CodexHostSessionService', () => {
     store = new CodexHostSessionStore(directory)
     events = []
     client = {
-      call: vi.fn(),
+      call: vi.fn(async (method: string) =>
+        method.endsWith('/list') ? { plugins: [{ id: 'antigravity' }] } : { status: 'ready' },
+      ),
       chat: vi.fn(async (method: string) =>
         method === 'thread/start' ? { thread: { id: 'th1' } } : { turn: { id: 't1' } },
       ),
@@ -114,6 +116,7 @@ describe('CodexHostSessionService', () => {
   it('creates a session on the workspace path, indexes it and starts the first turn', async () => {
     service.setChatEnabled(MACHINE, true)
     const session = await service.createSession({ ref, harness: 'codex', text: '写一个文件' })
+    expect(client.call).not.toHaveBeenCalled()
     expect(client.chat).toHaveBeenNthCalledWith(1, 'thread/start', { cwd: '/w/proj' })
     expect(client.chat).toHaveBeenNthCalledWith(
       2,
@@ -133,6 +136,78 @@ describe('CodexHostSessionService', () => {
       cwd: '/w/proj',
       model: harnessRoute({ harnessId: 'antigravity', permissionModeId: 'default' }),
     })
+  })
+
+  it('inspects all plugins concurrently and expires stalled inspections after eight seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const plugins = Array.from({ length: 21 }, (_, i) => ({ id: 'plugin-' + i }))
+      client.call.mockImplementation(async (method, params, options) => {
+        if (method.endsWith('/list')) return { plugins }
+        if (params.harnessId === 'plugin-0')
+          return new Promise((_, reject) =>
+            options.signal.addEventListener('abort', () => reject(new Error('aborted'))),
+          )
+        return { status: 'ready' }
+      })
+      const result = service.listHarnesses(MACHINE)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.call).toHaveBeenCalledTimes(22)
+      await vi.advanceTimersByTimeAsync(8000)
+      const options = await result
+      expect(options[1]).toMatchObject({ ready: false, reason: '远端检测超时' })
+      expect(options.filter((option) => option.ready)).toHaveLength(21)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('discovers only bounded conversation IDs and uses the inspected default on creation', async () => {
+    const plugins = [
+      { id: 'cursor-cli', name: 'Cursor CLI' },
+      { id: 'codex-usage', kind: 'usage' },
+      { id: 'bad/id' },
+      { id: 'a'.repeat(129) },
+      { id: 'missing' },
+    ]
+    client.call.mockImplementation(async (method: string, { harnessId }: { harnessId?: string }) =>
+      method.endsWith('/list')
+        ? { plugins }
+        : harnessId === 'missing'
+          ? { status: 'notInstalled' }
+          : {
+              status: 'ready',
+              permissionModes: { defaultModeId: 'agent', modes: [{ id: 'agent' }] },
+            },
+    )
+    expect(await service.listHarnesses(MACHINE)).toEqual([
+      { id: 'codex', name: 'Codex', ready: true, verified: true },
+      { id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false },
+      { id: 'missing', name: 'missing', ready: false, verified: false, reason: '远端 CLI 未安装' },
+    ])
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'cursor-cli', text: 'hello' })
+    expect(client.chat).toHaveBeenCalledWith('thread/start', {
+      cwd: ref.path,
+      model: harnessRoute({ harnessId: 'cursor-cli', permissionModeId: 'agent' }),
+    })
+    // Reload from disk, including a v1 entry written before display names existed.
+    store.upsert({
+      id: 'old',
+      harness: 'antigravity',
+      workspacePath: ref.path,
+      machineId: MACHINE,
+      title: 'old',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    const restored = new CodexHostSessionStore(directory)
+    expect(restored.get('old')?.harness).toBe('antigravity')
+    expect(restored.get('th1')).toMatchObject({ harness: 'cursor-cli', harnessName: 'Cursor CLI' })
+    plugins.splice(0)
+    await expect(
+      service.createSession({ ref, harness: 'cursor-cli', text: 'again' }),
+    ).rejects.toThrow('不支持')
   })
 
   it('projects approvals and labels a denied turn as stopped by the denial', async () => {

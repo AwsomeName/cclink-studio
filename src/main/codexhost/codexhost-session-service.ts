@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import {
   CODEXHOST_HARNESS_LABEL,
-  CODEXHOST_SESSION_HARNESSES,
+  HARNESS_ID_PATTERN,
+  NATIVE_CODEX_OPTION,
+  type CodexHostHarnessOption,
   type CodexHostInterruptReason,
   type CodexHostLinkState,
   type CodexHostSessionChangedEvent,
@@ -117,27 +119,77 @@ export class CodexHostSessionService {
     return { state: link?.state ?? 'idle', epoch: link?.cursor?.epoch, retries: link?.retries ?? 0 }
   }
 
-  async claudeReady(machineId: string): Promise<boolean> {
+  private async discover(machineId: string, selectedId?: string) {
     const connection = this.connection(machineId)
     const client = this.createClient(connection)
-    if (this.links.get(machineId)?.state === 'auth-failed') return false
-    try {
-      const { plugins } = record(await client.call('codexhost/harness/plugins/list', {}))
+    const { plugins } = record(
+      await this.remote(connection, () => client.call('codexhost/harness/plugins/list', {})),
+    )
+    const names = new Map([['codex', 'Codex']])
+    for (const plugin of Array.isArray(plugins) ? plugins : []) {
+      const { id, name, kind } = record(plugin)
+      if (names.size >= 129) break
       if (
-        !Array.isArray(plugins) ||
-        !plugins.some((p) => record(p)['id'] === 'claude-code' && record(p)['kind'] !== 'usage')
+        typeof id !== 'string' ||
+        !HARNESS_ID_PATTERN.test(id) ||
+        kind !== undefined ||
+        names.has(id) ||
+        id.includes(connection.token)
       )
-        return false
-      return (
-        record(await client.call('codexhost/harness/inspect', { harnessId: 'claude-code' }))[
-          'status'
-        ] === 'ready'
+        continue
+      names.set(
+        id,
+        Object.hasOwn(CODEXHOST_HARNESS_LABEL, id)
+          ? CODEXHOST_HARNESS_LABEL[id]!
+          : (typeof name === 'string' &&
+              !name.includes(connection.token) &&
+              name.trim().slice(0, 100)) ||
+              id,
       )
-    } catch (error) {
-      if (error instanceof CodexHostError && error.code === 'auth')
-        throw this.mapError(error, connection)
-      return false
     }
+    const entries = [...names].filter(
+      ([id]) => id !== 'codex' && (!selectedId || selectedId === id),
+    )
+    const external = await Promise.all(
+      entries.map(async ([id, name]) => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 8000)
+        try {
+          const result = await client.call(
+            'codexhost/harness/inspect',
+            { harnessId: id },
+            { signal: controller.signal },
+          )
+          return inspectSessionOption(id, name, record(result))
+        } catch (error) {
+          if (
+            error instanceof CodexHostError &&
+            (error.code === 'auth' || error.code === 'local-token-rejected')
+          )
+            throw this.mapError(error, connection)
+          const option = inspectSessionOption(id, name, {})
+          if (
+            controller.signal.aborted ||
+            (error instanceof CodexHostError && error.code === 'timeout')
+          )
+            option.reason = '远端检测超时'
+          return option
+        } finally {
+          clearTimeout(timer)
+        }
+      }),
+    )
+    return selectedId ? external : [NATIVE_CODEX_OPTION, ...external]
+  }
+
+  async listHarnesses(machineId: string): Promise<CodexHostHarnessOption[]> {
+    return (await this.discover(machineId)).map(({ id, name, ready, verified, reason }) => ({
+      id,
+      name,
+      ready,
+      verified,
+      reason,
+    }))
   }
 
   credentialsChanged(machineId: string): void {
@@ -171,14 +223,20 @@ export class CodexHostSessionService {
     text: string
   }): Promise<CodexHostSessionSummary> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
-    if (!CODEXHOST_SESSION_HARNESSES.includes(input.harness))
-      throw new CodexHostSessionError('FAILED', '不支持此远端运行时')
+    const runtime: (CodexHostHarnessOption & { permissionModeId?: string }) | undefined =
+      input.harness === 'codex'
+        ? NATIVE_CODEX_OPTION
+        : (await this.discover(connection.id, input.harness))[0]
+    if (!runtime) throw new CodexHostSessionError('FAILED', '不支持此远端运行时')
+    if (!runtime.ready)
+      throw new CodexHostSessionError('FAILED', runtime.name + ' 未就绪：' + runtime.reason)
     const message = messageText(input.text)
     const params: Record<string, unknown> = { cwd: input.ref.path }
-    if (input.harness === 'claude-code' && !(await this.claudeReady(input.ref.endpointId)))
-      throw new CodexHostSessionError('FAILED', '该电脑的 Claude Code CLI 未就绪')
     if (input.harness !== 'codex') {
-      params['model'] = harnessRoute({ harnessId: input.harness, permissionModeId: 'default' })
+      params['model'] = harnessRoute({
+        harnessId: input.harness,
+        ...(runtime.permissionModeId ? { permissionModeId: runtime.permissionModeId } : {}),
+      })
     }
     this.requireChat(connection.id)
     const started = await this.remote(connection, () => client.chat('thread/start', params))
@@ -189,7 +247,8 @@ export class CodexHostSessionService {
       id: threadId,
       machineId: connection.id,
       workspacePath: input.ref.path,
-      title: titleOf(message, input.harness),
+      title: titleOf(message, runtime.name),
+      harnessName: runtime.name,
       harness: input.harness,
       createdAt: now,
       updatedAt: now,
@@ -211,7 +270,7 @@ export class CodexHostSessionService {
         error instanceof CodexHostSessionError &&
         error.code === 'FAILED' &&
         this.links.get(connection.id)?.state !== 'auth-failed' &&
-        !(await this.claudeReady(connection.id))
+        !(await this.discover(connection.id, 'claude-code'))[0]?.ready
       ) {
         throw new CodexHostSessionError(
           'FAILED',
@@ -508,9 +567,15 @@ export class CodexHostSessionService {
       if (/CH is disconnected/i.test(error.message)) {
         return new CodexHostSessionError('OFFLINE', 'CodexHost 正在重连，请稍后再试')
       }
-      return new CodexHostSessionError('FAILED', error.message)
+      return new CodexHostSessionError(
+        'FAILED',
+        error.message.replaceAll(connection.token, '[已隐藏]'),
+      )
     }
-    return new CodexHostSessionError('FAILED', error instanceof Error ? error.message : '操作失败')
+    return new CodexHostSessionError(
+      'FAILED',
+      error instanceof Error ? error.message.replaceAll(connection.token, '[已隐藏]') : '操作失败',
+    )
   }
 
   private session(id: string): CodexHostSessionSummary {
@@ -604,7 +669,10 @@ export class CodexHostSessionService {
         })
       } catch (error) {
         if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
-        if (error instanceof CodexHostError && error.code === 'auth') {
+        if (
+          error instanceof CodexHostError &&
+          (error.code === 'auth' || error.code === 'local-token-rejected')
+        ) {
           // An invalid token stops retrying until the user updates the connection.
           this.setLinkState(machineId, link, 'auth-failed', 'all')
           return
@@ -717,8 +785,47 @@ export class CodexHostSessionService {
   }
 }
 
+// These plugins either have a non-interactive default or require a fixed verified mode.
+const INTERACTIVE_MODE = new Map([
+  ['antigravity', 'default'],
+  ['claude-code', 'default'],
+  ['omp', 'always-ask'],
+  ['kiro-cli', 'supervised'],
+])
+
+function inspectSessionOption(
+  id: string,
+  name: string,
+  inspection: Record<string, unknown>,
+): CodexHostHarnessOption & { permissionModeId?: string } {
+  const catalog = record(inspection['permissionModes'])
+  const preferred =
+    id === 'codex' ? undefined : (INTERACTIVE_MODE.get(id) ?? catalog['defaultModeId'])
+  const validMode = typeof preferred === 'string' && /^[A-Za-z0-9._~:-]{1,128}$/.test(preferred)
+  const modes = Array.isArray(catalog['modes']) ? catalog['modes'].map(record) : []
+  const advertised = modes.find((mode) => mode['id'] === preferred)
+  let reason: string | undefined
+  if (inspection['status'] !== 'ready')
+    reason =
+      inspection['status'] === 'notInstalled' ? '远端 CLI 未安装' : '远端 CLI 未就绪或无法确认'
+  else if (
+    id !== 'codex' &&
+    ((preferred !== undefined && !validMode) || (modes.length > 0 && !advertised))
+  )
+    reason = '无法核验远端默认权限'
+  else if (advertised?.['dangerous'] === true) reason = '远端默认权限跳过审批'
+  return {
+    id,
+    name,
+    verified: Object.hasOwn(CODEXHOST_HARNESS_LABEL, id),
+    ready: !reason,
+    ...(reason ? { reason } : {}),
+    ...(validMode ? { permissionModeId: preferred } : {}),
+  }
+}
+
 /** Selects an external Harness in `thread/start{model}` (CodexHost plugin route, v1). */
-export function harnessRoute(route: { harnessId: string; permissionModeId: string }): string {
+export function harnessRoute(route: { harnessId: string; permissionModeId?: string }): string {
   return `codexhost/plugin-v1@${Buffer.from(JSON.stringify(route), 'utf8').toString('hex')}`
 }
 
@@ -745,8 +852,8 @@ function messageText(value: string): string {
   return message
 }
 
-function titleOf(message: string, harness: CodexHostSessionHarness): string {
+function titleOf(message: string, harnessName: string): string {
   const firstLine = message.split('\n')[0]!.trim()
   const title = firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine
-  return title || `${CODEXHOST_HARNESS_LABEL[harness]} 会话`
+  return title || `${harnessName} 会话`
 }

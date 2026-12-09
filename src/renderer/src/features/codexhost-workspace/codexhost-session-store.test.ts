@@ -62,7 +62,14 @@ describe('CodexHost session store', () => {
       ...view(0),
       epoch: 'e1',
       turns: [
-        { id: 'turn', state: 'completed', items: [{ kind: 'user', id: 'new', text: 'hello' }] },
+        {
+          id: 'turn',
+          state: 'completed',
+          items: [
+            { kind: 'user', id: 'local', text: 'hello' },
+            { kind: 'user', id: 'new', text: 'hello' },
+          ],
+        },
       ],
     }
     const readSession = vi
@@ -73,6 +80,7 @@ describe('CodexHost session store', () => {
     vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
     const store = useCodexHostSessionStore.getState()
     await store.loadSession('th1')
+    store.trackLocalSend('th1', 'hello')
     await store.loadSession('th1')
     expect(useCodexHostSessionStore.getState().syncNotices.th1).toEqual({
       messageIds: ['new'],
@@ -81,6 +89,38 @@ describe('CodexHost session store', () => {
     await store.loadSession('th1')
     expect(useCodexHostSessionStore.getState().syncNotices.th1).toEqual({ messageIds: [] })
   })
+
+  it.each(['first snapshot', 'expiry', 'forget', 'failed send'] as const)(
+    'does not hide a later Web append after %s',
+    async (cleanup) => {
+      vi.useFakeTimers()
+      try {
+        const store = useCodexHostSessionStore.getState()
+        const snapshot: CodexHostSessionView = { ...view(0), epoch: 'e1', turns: [] }
+        const turn = (id: string) => ({
+          id,
+          state: 'completed' as const,
+          items: [{ kind: 'user' as const, id, text: 'same' }],
+        })
+        const cancel = store.trackLocalSend('th1', 'same')
+        if (cleanup === 'first snapshot') snapshot.turns.push(turn('initial'))
+        if (cleanup === 'expiry') vi.advanceTimersByTime(60_000)
+        if (cleanup === 'forget') store.forgetView('th1')
+        if (cleanup === 'failed send') cancel()
+        const readSession = vi.fn(async () => ({
+          success: true,
+          value: { ...snapshot, turns: [...snapshot.turns] },
+        }))
+        vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+        await store.loadSession('th1')
+        snapshot.turns.push(turn('web'))
+        await store.loadSession('th1')
+        expect(useCodexHostSessionStore.getState().syncNotices.th1?.messageIds).toEqual(['web'])
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it('keeps the link state from notifications over an older session list', async () => {
     const listSessions = vi.fn(async () => ({
