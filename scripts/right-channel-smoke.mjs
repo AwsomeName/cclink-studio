@@ -138,7 +138,10 @@ try {
     })
     observer.observe(el, { subtree: true, childList: true })
   }, oldId)
-  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await settings
+    .getByRole('region', { name: '编辑资料' })
+    .getByRole('button', { name: '保存', exact: true })
+    .click()
   await header.getByText('改名后的 Bot', { exact: true }).waitFor()
   await header.getByLabel('Bot 主聊天菜单').click()
   await header.getByText('主管', { exact: true }).waitFor()

@@ -103,7 +103,10 @@ try {
   assert(!/rgba\(0, 0, 0, 0\)|transparent/.test(swatch), '头像颜色色块没有颜色：' + swatch)
   await page.getByRole('button', { name: '颜色 green' }).click()
   await page.getByLabel('一句话职责').fill('调研开源芯片，交付带出处的简报')
-  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await settings
+    .getByRole('region', { name: '编辑资料' })
+    .getByRole('button', { name: '保存', exact: true })
+    .click()
   await settings.getByRole('heading', { name: '研究员 · 设置' }).waitFor()
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).getByText('研究员').waitFor()
   assert(

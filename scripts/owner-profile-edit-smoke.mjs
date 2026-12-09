@@ -79,6 +79,10 @@ try {
   await openBoard()
   const settings = () => page.locator('[data-owner-settings="' + ownerId + '"]')
   const button = (name) => settings().getByRole('button', { name, exact: true })
+  const saveProfile = () =>
+    settings()
+      .getByRole('region', { name: '编辑资料' })
+      .getByRole('button', { name: '保存', exact: true })
   const editor = () => settings().getByRole('textbox', { name: '描述.md' })
   const openSettings = async () => {
     if (await settings().isVisible()) return
@@ -166,8 +170,8 @@ try {
   await settings()
     .getByRole('combobox', { name: '类型' })
     .selectOption(role.roleId + '@' + role.version)
-  await button('保存').click()
-  await button('保存').waitFor({ state: 'hidden' })
+  await saveProfile().click()
+  await saveProfile().waitFor({ state: 'hidden' })
   await settings()
     .getByText('类型 ' + role.label + ' · v' + role.version, { exact: true })
     .waitFor()
@@ -223,7 +227,7 @@ try {
   await settings()
     .getByRole('combobox', { name: '类型' })
     .selectOption(firstRole.roleId + '@' + firstRole.version)
-  await button('保存').click()
+  await saveProfile().click()
   await settings()
     .getByText('类型 ' + firstRole.label + ' · v' + firstRole.version, { exact: true })
     .waitFor()
