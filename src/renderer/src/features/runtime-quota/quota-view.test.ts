@@ -13,7 +13,9 @@ import {
   popoverSections,
   formatResetParts,
   isThisMachineRefreshing,
+  localHostRow,
   quotaStatusSummary,
+  remoteQuotaSummary,
   quotaLevel,
   representativeWindow,
   runtimeQuotaLine,
@@ -325,7 +327,7 @@ describe('quotaStatusSummary', () => {
       viaLocalHost: true,
       resetShort: '3h0m',
     })
-    expect(summary.remote).toEqual({ online: 0, total: 1, issue: true })
+    expect(summary.remote).toMatchObject({ online: 0, total: 1, issue: true })
   })
 
   it('第四个运行时的 tier 2 告警优先占槽，最终按固定序显示', () => {
@@ -622,5 +624,76 @@ describe('底栏错误提示', () => {
       hook.mockRestore()
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('remote quota capsule', () => {
+  const host = (id: string, used: number | null, overrides: Partial<ComputeSlotNode> = {}) =>
+    node(id, [runtime('codex', 'Codex', [window(used)])], { thisMachine: false, ...overrides })
+  it('omits local nodes and picks the most urgent live remote window', () => {
+    expect(remoteQuotaSummary([node('local', [])], NOW).total).toBe(0)
+    const normal = host('first', 42)
+    expect(remoteQuotaSummary([normal], NOW).text).toBe('5h42%')
+    const offline = host('offline', 100, { online: false, status: 'timeout' })
+    expect(remoteQuotaSummary([normal, host('second', 93), offline], NOW)).toMatchObject({
+      total: 3,
+      text: '5h93%',
+      alert: true,
+      issue: true,
+    })
+    expect(remoteQuotaSummary([offline], NOW)).toMatchObject({ text: '离线', alert: false })
+  })
+  it('warns on live failures and tight windows independently of the selected runtime', () => {
+    const broken = runtime('agy', 'agy', [], { status: 'probe-failed' })
+    const local = node('local', [runtime('codex', 'Codex', [window(20)])])
+    const loopback = node('loopback', [runtime('claude', 'Claude', [window(93)])])
+    expect(localHostRow(board([local, loopback]), NOW, false)).toMatchObject({
+      segment: { used: 93 },
+      warning: { text: '93%', danger: false },
+    })
+    expect(localHostRow(board([local]), NOW, true).warning?.text).toBe('失败')
+    const failedHost = host('remote', null, { runtimes: [broken] })
+    expect(remoteQuotaSummary([failedHost], NOW).hosts[0].warning?.danger).toBe(true)
+    expect(remoteQuotaSummary([{ ...failedHost, online: false }], NOW).hosts[0].warning).toBeNull()
+    expect(remoteQuotaSummary([host('expired', 100)], NOW + 86400000).hosts[0].warning).toBeNull()
+  })
+  it('opens the same host that supplies the capsule across urgency tiers', () => {
+    const small = host('small', 30)
+    const medium = host('medium', 64)
+    const repair = host('repair', null, { online: false, status: 'auth-failed' })
+    const tight = host('tight', 92)
+    for (const [hosts, id, text] of [
+      [[small, medium], 'medium', '5h64%'],
+      [[small, medium, repair], 'repair', '鉴权!'],
+      [[repair, tight, medium], 'tight', '5h92%'],
+    ] as const) {
+      const summary = remoteQuotaSummary([...hosts], NOW)
+      expect(summary.text).toBe(text)
+      expect(summary.hosts[0].node.nodeId).toBe(id)
+    }
+  })
+  it.each([
+    ['auth-failed', '鉴权!'],
+    ['incompatible', '鉴权!'],
+    ['probing', '检查…'],
+    ['not-probed', '未查'],
+  ] as const)('maps %s to %s', (status, text) => {
+    expect(
+      remoteQuotaSummary(
+        [
+          host('one', 95, {
+            online: false,
+            status,
+            probedAt: status === 'not-probed' ? null : NOW,
+          }),
+        ],
+        NOW,
+      ).text,
+    ).toBe(text)
+  })
+  it('keeps unknown and expired values distinct and follows the busy key', () => {
+    expect(remoteQuotaSummary([host('one', null)], NOW).text).toBe('—')
+    expect(remoteQuotaSummary([host('one', null)], NOW, new Set(['one'])).text).toBe('检查…')
+    expect(remoteQuotaSummary([host('one', 76)], NOW + 86400000).text).toBe('待刷')
   })
 })
