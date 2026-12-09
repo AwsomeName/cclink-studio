@@ -67,6 +67,7 @@ describe('CodexHostSessionService', () => {
   let store: CodexHostSessionStore
   let events: CodexHostSessionChangedEvent[]
   let client: {
+    call: ReturnType<typeof vi.fn>
     chat: ReturnType<typeof vi.fn>
     snapshot: ReturnType<typeof vi.fn>
     respond: ReturnType<typeof vi.fn>
@@ -79,6 +80,7 @@ describe('CodexHostSessionService', () => {
     store = new CodexHostSessionStore(directory)
     events = []
     client = {
+      call: vi.fn(),
       chat: vi.fn(async (method: string) =>
         method === 'thread/start' ? { thread: { id: 'th1' } } : { turn: { id: 't1' } },
       ),
@@ -154,6 +156,194 @@ describe('CodexHostSessionService', () => {
     })
     const after = await service.readSession('th1')
     expect(after.turns[0]).toMatchObject({ state: 'interrupted', interruptReason: 'denied' })
+  })
+
+  it('refuses an out-of-list harness before creating a thread', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await expect(
+      service.createSession({ ref, harness: 'unlisted' as never, text: 'hi' }),
+    ).rejects.toThrow('不支持')
+    expect(client.chat).not.toHaveBeenCalled()
+  })
+
+  it('uses the remote plugin inspection and locks Claude Code to default permission', async () => {
+    service.setChatEnabled(MACHINE, true)
+    client.call
+      .mockResolvedValueOnce({ plugins: [{ id: 'claude-code' }] })
+      .mockResolvedValueOnce({ status: 'notInstalled' })
+    await expect(
+      service.createSession({ ref, harness: 'claude-code', text: 'hi' }),
+    ).rejects.toThrow('未就绪')
+    expect(client.chat).not.toHaveBeenCalled()
+    client.call
+      .mockResolvedValueOnce({ plugins: [{ id: 'claude-code' }] })
+      .mockResolvedValueOnce({ status: 'ready' })
+    await service.createSession({ ref, harness: 'claude-code', text: 'hi' })
+    expect(client.chat).toHaveBeenCalledWith('thread/start', {
+      cwd: ref.path,
+      model: harnessRoute({ harnessId: 'claude-code', permissionModeId: 'default' }),
+    })
+  })
+
+  it('answers a multiple-choice and text card only in its displayed epoch', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      interactions: [
+        {
+          kind: 'question',
+          requestId: 'q',
+          interaction: {
+            type: 'question',
+            turnId: 't1',
+            questions: [
+              {
+                type: 'choice',
+                id: 'choices',
+                prompt: 'Select',
+                multiple: true,
+                options: [
+                  { label: 'one', value: '1' },
+                  { label: 'two', value: '2' },
+                ],
+              },
+              { type: 'text', id: 'note', prompt: 'Explain' },
+            ],
+          },
+        },
+      ],
+    })
+    const view = await service.readSession('th1')
+    expect(view.turns[0]?.state).toBe('waiting-question')
+    const input = {
+      sessionId: 'th1',
+      requestId: 'q',
+      actionId: 'answer',
+      answers: { choices: ['one', 'two'], note: ['okay'] },
+    }
+    await expect(service.respond({ ...input, epoch: 'old' })).rejects.toThrow('失效')
+    await expect(service.respond({ ...input, answers: { choices: ['missing'] } })).rejects.toThrow(
+      '回答',
+    )
+    expect(client.respond).not.toHaveBeenCalled()
+    await service.respond({ ...input, epoch: 'e1' })
+    expect(client.respond).toHaveBeenCalledWith({
+      threadId: 'th1',
+      requestId: 'q',
+      epoch: 'e1',
+      result: { answers: { choices: { answers: ['one', 'two'] }, note: { answers: ['okay'] } } },
+    })
+  })
+
+  it.each([true, false])(
+    'denies the external tool without interrupting the turn (actionId schema %s)',
+    async (schema) => {
+      service.setChatEnabled(MACHINE, true)
+      await service.createSession({ ref, harness: 'antigravity', text: 'hi' })
+      const snapshot = approvalSnapshot()
+      const entry = snapshot.interactions[0]!
+      client.snapshot.mockResolvedValue({
+        ...snapshot,
+        interactions: [
+          {
+            ...entry,
+            request: {
+              method: 'mcpServer/elicitation/request',
+              params: { requestedSchema: { properties: schema ? { actionId: {} } : {} } },
+            },
+          },
+        ],
+      })
+      expect((await service.readSession('th1')).interactions[0]?.actions[1]?.stopsTurn).toBe(false)
+      await service.respond({ sessionId: 'th1', requestId: 'r1', actionId: 'cancel' })
+      expect(client.respond).toHaveBeenCalledWith(
+        expect.objectContaining({
+          result: schema
+            ? { action: 'accept', content: { actionId: 'cancel' } }
+            : { action: 'decline' },
+        }),
+      )
+      expect(client.chat).not.toHaveBeenCalledWith('turn/interrupt', expect.anything())
+    },
+  )
+
+  it('recovers older turns beyond the snapshot window without duplicating messages', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const snapshot = approvalSnapshot()
+    client.snapshot.mockResolvedValue({
+      ...snapshot,
+      turnsPage: { ...snapshot.turnsPage, nextCursor: 'history' },
+    })
+    client.call.mockResolvedValue({
+      data: [
+        { id: 'older', startedAt: 0, status: 'completed', items: [] },
+        snapshot.turnsPage.data[0],
+      ],
+      nextCursor: null,
+    })
+    expect((await service.readSession('th1')).turns.map((t) => t.id)).toEqual(['older', 't1'])
+  })
+
+  it('replays from the final event cursor across reconnecting, offline and online', async () => {
+    vi.useFakeTimers()
+    try {
+      const frame = (sequence: number) =>
+        new TextEncoder().encode(
+          JSON.stringify({ type: 'hello', reset: false, cursor: { epoch: 'e', sequence } }) + '\n',
+        )
+      client.openEvents
+        .mockResolvedValueOnce(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(frame(2))
+              c.close()
+            },
+          }),
+        )
+        .mockRejectedValue(new CodexHostError('unreachable', 'offline'))
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(16000)
+      expect(events.map((e) => e.link)).toContain('reconnecting')
+      expect(service.listWorkspace(ref).link).toBe('offline')
+      client.openEvents.mockResolvedValueOnce(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(frame(3))
+          },
+        }),
+      )
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(client.openEvents).toHaveBeenLastCalledWith(
+        { epoch: 'e', sequence: 2 },
+        expect.anything(),
+      )
+      expect(events.at(-1)).toMatchObject({ link: 'online', sessionIds: 'all' })
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('resumes a watched machine after replacing rejected credentials', async () => {
+    client.openEvents.mockRejectedValueOnce(new CodexHostError('auth', '令牌失效'))
+    service.watch([MACHINE])
+    await vi.waitFor(() => expect(service.listWorkspace(ref).link).toBe('auth-failed'))
+    client.openEvents.mockResolvedValueOnce(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify({ type: 'hello', cursor: { epoch: 'new', sequence: 1 } }) + '\n',
+            ),
+          )
+        },
+      }),
+    )
+    service.credentialsChanged(MACHINE)
+    await vi.waitFor(() => expect(service.listWorkspace(ref).link).toBe('online'))
+    expect(events.at(-1)?.sessionIds).toBe('all')
   })
 
   it('marks a turn running before a Host restart as interrupted by the restart', async () => {

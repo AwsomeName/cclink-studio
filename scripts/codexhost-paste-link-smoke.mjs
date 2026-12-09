@@ -223,12 +223,16 @@ try {
   )
 
   const dialog = page.locator('.cs-connect-dialog')
-  const textarea = dialog.locator('textarea.cs-paste')
-  const domHasSecret = () =>
-    page.evaluate(
-      (secrets) => secrets.some((secret) => document.documentElement.outerHTML.includes(secret)),
-      [remoteToken, officeToken, localToken],
-    )
+  const paste = async (value) => {
+    await app.evaluate(({ clipboard }, text) => {
+      clipboard.readText = () => text
+    }, value)
+    await dialog.getByRole('button', { name: '从剪贴板粘贴登录链接' }).click()
+  }
+  const domHasSecret = async () => {
+    const markup = await page.locator('html').innerHTML()
+    return [remoteToken, officeToken, localToken].some((value) => markup.includes(value))
+  }
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
   await dialog.waitFor()
@@ -237,21 +241,20 @@ try {
   await page.screenshot({ path: join(evidence, '1-empty.png') })
   pass('add dialog opens with one paste box and the “去哪复制链接” guide; add is disabled')
 
-  await textarea.fill(`http://127.0.0.1:${studyPort}/?token=${localToken}`)
+  await paste(`http://127.0.0.1:${studyPort}/?token=${localToken}`)
   await dialog.locator('.cs-callout', { hasText: '本机登录链接' }).waitFor()
   assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
-  assert.equal(await textarea.inputValue(), '', 'a refused link with a token is cleared')
   assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '2-local-link.png') })
   pass('a local 127.0.0.1/?token= link is refused offline with an explanation; the box is cleared')
 
-  await textarea.fill(`http://${lanIp}:${studyPort}/`)
+  await paste(`http://${lanIp}:${studyPort}/`)
   await dialog.getByRole('button', { name: '带此地址转去手动填写' }).click()
   assert.equal(await dialog.locator('input').first().inputValue(), `http://${lanIp}:${studyPort}`)
   pass('an address without token offers the manual form prefilled with that address')
   await dialog.getByRole('button', { name: '← 回到粘贴整条链接' }).click()
 
-  await dialog.locator('textarea.cs-paste').fill(studyLink)
+  await paste(studyLink)
   await dialog.locator('.cs-preview').waitFor()
   assert.equal(await dialog.locator('textarea.cs-paste').count(), 0)
   assert.equal(await domHasSecret(), false, 'the token must not stay in the DOM')
@@ -289,7 +292,7 @@ try {
   pass('the new host shows on 远程设备与主机 and its quota on 运行时额度, linked both ways')
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
-  await dialog.locator('textarea.cs-paste').fill(secondLink)
+  await paste(secondLink)
   await dialog.locator('.cs-preview').waitFor()
   await dialog.getByRole('button', { name: '测试并添加' }).click()
   await dialog.locator('.cs-compare').waitFor()
@@ -306,7 +309,7 @@ try {
 
   await card.getByRole('button', { name: '更新连接' }).click()
   await dialog.waitFor()
-  await dialog.locator('textarea.cs-paste').fill(officeLink)
+  await paste(officeLink)
   await dialog.locator('.cs-preview').waitFor()
   await dialog.getByRole('button', { name: '验证并更新' }).click()
   await dialog.locator('.cs-callout', { hasText: '这个链接属于另一台电脑' }).waitFor()
@@ -315,9 +318,7 @@ try {
   await dialog.getByRole('button', { name: '取消' }).click()
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
-  await dialog
-    .locator('textarea.cs-paste')
-    .fill(`http://${lanIp}:${officePort}/#token=${localToken}`)
+  await paste(`http://${lanIp}:${officePort}/#token=${localToken}`)
   await dialog.locator('.cs-preview').waitFor()
   await dialog.getByRole('button', { name: '测试并添加' }).click()
   await dialog.locator('.cs-callout', { hasText: '这是本机令牌' }).waitFor()
@@ -325,9 +326,7 @@ try {
   pass('a local token sent to another address reports “本机令牌，不能跨电脑” (401)')
 
   await dialog.getByRole('button', { name: '清除并重新粘贴' }).click()
-  await dialog
-    .locator('textarea.cs-paste')
-    .fill(`http://${lanIp}:${officePort}/#token=limit${randomBytes(16).toString('hex')}`)
+  await paste(`http://${lanIp}:${officePort}/#token=limit${randomBytes(16).toString('hex')}`)
   await dialog.locator('.cs-preview').waitFor()
   await dialog.getByRole('button', { name: '测试并添加' }).click()
   await dialog.locator('.cs-callout', { hasText: '限流' }).waitFor()

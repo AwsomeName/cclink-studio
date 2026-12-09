@@ -139,11 +139,18 @@ export function startCodexHostSessionSync(): void {
         .map((entry) => entry.selectedSessionId)
         .filter((id): id is string => Boolean(id)),
     )
+    const selectedOnMachine = [...workspaceRefs.entries()].flatMap(([key, ref]) => {
+      const id = store.workspaces[key]?.selectedSessionId
+      return ref.endpointId === event.machineId && id ? [id] : []
+    })
     const ids =
       event.sessionIds === 'all'
-        ? Object.values(store.views)
-            .filter((view) => view.session.machineId === event.machineId)
-            .map((view) => view.session.id)
+        ? new Set([
+            ...selectedOnMachine,
+            ...Object.values(store.views)
+              .filter((view) => view.session.machineId === event.machineId)
+              .map((view) => view.session.id),
+          ])
         : event.sessionIds
     for (const id of ids) if (shown.has(id) || store.views[id]) scheduleSessionRefresh(id)
     if (event.sessionIds !== 'all' && event.sessionIds.length === 0) return

@@ -493,6 +493,10 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   webSearch: webSearchApi,
   computeSlots: computeSlotsApi,
   codexHostWorkspace: {
+    directories: (input) => invokeIpcContract(codexHostWorkspaceIpc.directories, input),
+    search: (input) => invokeIpcContract(codexHostWorkspaceIpc.search, input),
+    preview: (input) => invokeIpcContract(codexHostWorkspaceIpc.preview, input),
+    download: (input) => invokeIpcContract(codexHostWorkspaceIpc.download, input),
     listMachines: () => invokeIpcContract(codexHostWorkspaceIpc.listMachines),
     listProjects: (input: { machineId: string }) =>
       invokeIpcContract(codexHostWorkspaceIpc.listProjects, input),

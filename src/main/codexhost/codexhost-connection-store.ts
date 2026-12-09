@@ -64,7 +64,10 @@ export class CodexHostConnectionStore {
   private readonly directory: string
   private readonly filePath: string
 
-  constructor(userDataPath: string) {
+  constructor(
+    userDataPath: string,
+    private readonly credentialsChanged?: (id: string) => void,
+  ) {
     this.directory = join(userDataPath, 'codexhost')
     this.filePath = join(this.directory, 'connections.json')
   }
@@ -115,7 +118,9 @@ export class CodexHostConnectionStore {
     if (trimmed.length < 16 || trimmed.length > 512 || /\s/.test(trimmed)) {
       throw new Error('访问令牌格式无效')
     }
-    return this.update(id, (connection) => ({ ...connection, token: trimmed }))
+    const updated = this.update(id, (connection) => ({ ...connection, token: trimmed }))
+    this.credentialsChanged?.(id)
+    return updated
   }
 
   /** Main-process only: the saved connection for this machine's device id, if any. */
@@ -146,12 +151,14 @@ export class CodexHostConnectionStore {
     if (this.load().some((connection) => connection.id !== id && connection.origin === origin)) {
       throw new Error('这个地址已经属于看板上的另一台机器')
     }
-    return this.update(id, (connection) => ({
+    const updated = this.update(id, (connection) => ({
       ...connection,
       origin,
       token,
       ...(input.remoteNodeId ? { remoteNodeId: input.remoteNodeId } : {}),
     }))
+    this.credentialsChanged?.(id)
+    return updated
   }
 
   remove(id: string): boolean {

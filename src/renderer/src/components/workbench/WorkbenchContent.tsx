@@ -1,3 +1,4 @@
+import { CodexHostFileViewer } from '../../features/codexhost-workspace/CodexHostFileViewer'
 import { OwnerTabView } from '../../features/owner/owner-panel'
 import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
@@ -170,12 +171,21 @@ export function WorkbenchContent({
               <WorkspaceHome settings />
             )}
             {activeTab.type === 'agent-role' && <AgentRoleDetailTab tab={activeTab} />}
-            {activeTab.type === 'remote-file' && activeTab.remoteFile && (
-              <RemoteFileViewer
-                key={`${activeTab.id}:${activeTab.remoteFile.serverId}:${activeTab.remoteFile.workspaceId}:${activeTab.remoteFile.path}`}
-                tab={activeTab}
-              />
-            )}
+            {activeTab.type === 'remote-file' &&
+              activeTab.remoteFile &&
+              (activeTab.workspaceRef?.kind === 'remote' &&
+              activeTab.workspaceRef.transport === 'codexhost' ? (
+                <CodexHostFileViewer
+                  key={activeTab.id}
+                  tab={activeTab}
+                  workspaceRef={activeTab.workspaceRef}
+                />
+              ) : (
+                <RemoteFileViewer
+                  key={`${activeTab.id}:${activeTab.remoteFile.serverId}:${activeTab.remoteFile.workspaceId}:${activeTab.remoteFile.path}`}
+                  tab={activeTab}
+                />
+              ))}
             {activeTab.type === 'editor' &&
               (activeTab.filePath &&
               (!isMarkdownPath(activeTab.filePath) || activeTab.editorPresentation === 'source') ? (

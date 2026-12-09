@@ -10,6 +10,7 @@
 export const CODEXHOST_CHANNEL_VERSION = 1
 
 export const CODEXHOST_READ_METHODS = [
+  'thread/turns/list',
   'codexhost/harness/plugins/list',
   'codexhost/harness/inspect',
   'codexhost/harness/accounts/sources',
@@ -132,6 +133,108 @@ export class CodexHostClient {
   constructor(private readonly options: CodexHostClientOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  }
+
+  /** Buffer only a bounded peer response, including multipart framing; never surface its error body. */
+  private async peerResponse(
+    route: string,
+    limit: number,
+    rpc?: Record<string, unknown>,
+  ): Promise<Response> {
+    const response = await this.fetchImpl(this.options.origin + '/api/peer/v1/' + route, {
+      method: rpc ? 'POST' : 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(this.timeoutMs),
+      headers: {
+        Authorization: 'Bearer ' + this.options.token,
+        ...(rpc ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(rpc ? { body: JSON.stringify(rpc) } : {}),
+    })
+    const reader = response.body?.getReader()
+    if (!response.ok || !reader || Number(response.headers.get('content-length')) > limit) {
+      await reader?.cancel()
+      throw new Error('CodexHost 请求失败或响应过大')
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    while (true) {
+      const part = await reader.read()
+      if (part.done) break
+      size += part.value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        throw new Error('CodexHost 响应超过大小限制')
+      }
+      chunks.push(Buffer.from(part.value))
+    }
+    return new Response(new Uint8Array(Buffer.concat(chunks, size)), { headers: response.headers })
+  }
+
+  async directories(path: string): Promise<Record<string, unknown>> {
+    return record(
+      await (
+        await this.peerResponse('dirs?' + new URLSearchParams({ path }), MAX_RESPONSE_BYTES)
+      ).json(),
+    )
+  }
+
+  async searchPaths(threadId: string, q: string): Promise<string[]> {
+    const result = record(
+      await (
+        await this.peerResponse(
+          'workspace-files/search?' + new URLSearchParams({ threadId, q }),
+          MAX_RESPONSE_BYTES,
+        )
+      ).json(),
+    )
+    if (!Array.isArray(result.items)) throw new Error('搜索协议不兼容')
+    return result.items
+      .slice(0, 100)
+      .map(record)
+      .flatMap((item) => (item.kind === 'file' && typeof item.path === 'string' ? [item.path] : []))
+  }
+
+  async readBytes(
+    threadId: string,
+    path: string,
+    limit: number,
+    range?: { offset: number; length: number },
+  ) {
+    const response = await this.peerResponse('workspace-files/rpc', limit + 65536, {
+      type: 'client-request',
+      rpcId: 'studio-preview',
+      method: 'workspaceFiles/readBytes',
+      payload: {
+        args: { workspaceFileScopeId: threadId, path, ...(range ? { options: { range } } : {}) },
+      },
+    })
+    const form = await response.formData()
+    const metadata = form.get('metadata')
+    const part = form.get('bytes-0')
+    if (typeof metadata !== 'string' || !part || typeof part === 'string' || part.size > limit)
+      throw new Error('文件预览协议不兼容')
+    let result: Record<string, unknown>
+    try {
+      result = record(record(JSON.parse(metadata)).result)
+    } catch {
+      throw new Error('文件预览元数据无效')
+    }
+    if (result.ok !== true) throw new Error('读取文件失败')
+    return { value: record(result.value), data: Buffer.from(await part.arrayBuffer()) }
+  }
+
+  async downloadBytes(threadId: string, path: string, size: number) {
+    const response = await this.peerResponse(
+      'workspace-files/download?' + new URLSearchParams({ threadId, path }),
+      size,
+    )
+    if (
+      response.headers.get('x-codexhost-peer-workspace-files') !== '1' ||
+      response.headers.get('content-type')?.split(';')[0] !== 'application/octet-stream'
+    )
+      throw new Error('下载协议不兼容')
+    return Buffer.from(await response.arrayBuffer())
   }
 
   /** Identity of the computer behind this address (`/api/peer/v1/manifest`). */
@@ -385,7 +488,9 @@ export class CodexHostClient {
         redirect: 'error',
         signal,
       })
+      return await this.parseReply(response)
     } catch (error) {
+      if (error instanceof CodexHostError) throw error
       if (options.signal?.aborted) throw cancelled()
       if (controller.signal.aborted) {
         throw new CodexHostError('timeout', `连接 CodexHost 超时（${this.timeoutMs / 1000} 秒）`)
@@ -399,6 +504,9 @@ export class CodexHostClient {
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  private async parseReply(response: Response): Promise<unknown> {
     if (response.status === 401 || response.status === 403) {
       // Only matched against known wording; the body itself is never kept or logged.
       const body = await readErrorBody(response)
@@ -424,10 +532,9 @@ export class CodexHostClient {
     if (response.status === 503) {
       throw new CodexHostError('not-ready', 'CodexHost 正在启动，请稍后刷新')
     }
-    const raw = await response.text()
-    if (raw.length > MAX_RESPONSE_BYTES) {
-      throw new CodexHostError('protocol', 'CodexHost 响应过大')
-    }
+    const raw = await boundedBody(response, MAX_RESPONSE_BYTES)
+    if (this.options.token && raw.includes(this.options.token))
+      throw new CodexHostError('protocol', 'CodexHost 返回了含凭据的响应')
     if (!response.ok) {
       // CodexHost answers bad requests with a JSON-RPC error; keep only its bounded message.
       const message = response.status === 400 ? errorMessageOf(raw) : undefined
@@ -457,9 +564,26 @@ function cancelled(): CodexHostError {
   return new CodexHostError('cancelled', '已取消')
 }
 
+async function boundedBody(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const part = await reader.read()
+    if (part.done) return Buffer.concat(chunks, size).toString('utf8')
+    size += part.value.byteLength
+    if (size > limit) {
+      await reader.cancel()
+      throw new CodexHostError('protocol', 'CodexHost 响应过大')
+    }
+    chunks.push(part.value)
+  }
+}
+
 async function readErrorBody(response: Response): Promise<string> {
   try {
-    return (await response.text()).slice(0, MAX_ERROR_BODY_CHARS)
+    return await boundedBody(response, MAX_ERROR_BODY_CHARS)
   } catch {
     return ''
   }

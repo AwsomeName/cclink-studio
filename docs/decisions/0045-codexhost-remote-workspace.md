@@ -150,7 +150,7 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
 - 「已中断」的细分原因（手动停止、拒绝审批、CodexHost 重启）只记在主进程内存里。Studio 重启后，这些轮次只显示「已中断」。
 - 真机验收脚本：`scripts/codexhost-remote-workspace-smoke.mjs`（只读文件）和 `scripts/codexhost-remote-conversation-smoke.mjs`（对话）。
 - 自查后已修：显式「结果未知」优先于中断或失败；新旧快照乱序时丢弃过期结果；连接状态只认事件推送；只有 Codex 的 `cancel` 才标「拒绝并停止本轮」；打开时为空目录的工作空间，出现文件后重新确认真实根路径；只有 Host 明确报会话不存在（如 `no rollout found`）才判为已删除；停止或拒绝失败时撤回已记下的中断原因。
-- 已知问题（未修）：
+- P1 验证时记录的问题（后续进展见下方 P3 实现补充）：
   - AI 输出时每次读取完整快照，没有使用 `knownTurns` 增量；运行中的一轮超过 4 MB 会读取失败；
   - 事件流 90 秒无数据会重连，CodexHost 的心跳间隔还没有实测；
   - AI 发起提问（非审批）时，Studio 不提示，只能停止或到 CodexHost Web 回答；
@@ -168,3 +168,7 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
   - 诊断脱敏。
 - **类型检查**：transport 联合类型扩充后，`pnpm typecheck` 能列出所有需要处理的分支；全部处理完、`pnpm verify` 通过后才能合入。
 - **真人验收**：方案 P1 的 7 步，加上「在 CodexHost Web 上看不到临时钥匙」。
+
+## P3 实现补充
+
+会话服务可对 Studio 索引中的同一 Thread 调用只读 `thread/turns/list`，仅使用 Host 快照返回的历史游标补齐五轮以外的记录。Renderer 不能指定 RPC、历史游标或权限模式。运行时白名单加入经远端 inspect 核验的 Claude Code；审批与提问继续由同一快照投影和应答入口处理。

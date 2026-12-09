@@ -8,7 +8,7 @@ import {
 } from '../network/network-routing'
 import { createProxyCoreService } from '../network/proxy-core-factory'
 import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
-import { app, dialog, shell, type Event } from 'electron'
+import { app, dialog, net, shell, type Event } from 'electron'
 import { join, resolve } from 'node:path'
 import {
   companySyncHooks,
@@ -423,10 +423,13 @@ export async function bootstrapMainProcessServices(
 
   try {
     // Read-only compute-slot board. Construction only reads local config: no probe at startup.
-    const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'))
+    const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'), (id) =>
+      runtime.codexHostSessionService?.credentialsChanged(id),
+    )
     const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
+      networkOnline: () => net.isOnline(),
       connections: codexHostConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
       emit: (event) => sendCodexHostSessionChanged(() => runtime.mainWindow, event),

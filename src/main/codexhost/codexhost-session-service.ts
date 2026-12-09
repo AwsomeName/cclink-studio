@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   CODEXHOST_HARNESS_LABEL,
+  CODEXHOST_SESSION_HARNESSES,
   type CodexHostInterruptReason,
   type CodexHostLinkState,
   type CodexHostSessionChangedEvent,
@@ -19,6 +20,7 @@ import {
 } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import type { CodexHostConnections } from './codexhost-remote-provider'
+import { parseCodexHostOrigin } from './codexhost-origin'
 import { projectSnapshot } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
 
@@ -43,6 +45,7 @@ export interface CodexHostSessionServiceOptions {
   store: CodexHostSessionStore
   emit: (event: CodexHostSessionChangedEvent) => void
   createClient?: (connection: CodexHostConnection) => CodexHostClient
+  networkOnline?: () => boolean
   now?: () => number
 }
 
@@ -50,15 +53,19 @@ interface MachineLink {
   state: CodexHostLinkState
   controller: AbortController
   cursor?: CodexHostEventCursor
-  failingSince?: number
+  offlineTimer?: ReturnType<typeof setTimeout>
   timer?: ReturnType<typeof setTimeout>
 }
 
 interface SessionRuntime {
-  epoch?: string
+  history?: {
+    epoch: string
+    cursor: string
+    until: number
+    pages: Promise<Record<string, unknown>[]>
+  }
   /** Turn that was active at `epoch`; a new epoch interrupts it (Host restart). */
   activeTurn?: { id: string; epoch: string }
-  requestMethods: Map<string, string>
   reasons: Map<string, CodexHostInterruptReason>
   stopping: Set<string>
 }
@@ -95,10 +102,43 @@ export class CodexHostSessionService {
     const connection = this.connection(ref.endpointId)
     return {
       machineName: connection.name,
+      ...(parseCodexHostOrigin(connection.origin).kind === 'loopback'
+        ? {}
+        : { remoteHost: new URL(connection.origin).host }),
       chatEnabled: this.options.store.isChatEnabled(connection.id),
       link: this.links.get(connection.id)?.state ?? 'idle',
       sessions: this.options.store.list(connection.id, ref.path),
     }
+  }
+
+  async claudeReady(machineId: string): Promise<boolean> {
+    const connection = this.connection(machineId)
+    const client = this.createClient(connection)
+    if (this.links.get(machineId)?.state === 'auth-failed') return false
+    try {
+      const { plugins } = record(await client.call('codexhost/harness/plugins/list', {}))
+      if (
+        !Array.isArray(plugins) ||
+        !plugins.some((p) => record(p)['id'] === 'claude-code' && record(p)['kind'] !== 'usage')
+      )
+        return false
+      return (
+        record(await client.call('codexhost/harness/inspect', { harnessId: 'claude-code' }))[
+          'status'
+        ] === 'ready'
+      )
+    } catch (error) {
+      if (error instanceof CodexHostError && error.code === 'auth')
+        throw this.mapError(error, connection)
+      return false
+    }
+  }
+
+  credentialsChanged(machineId: string): void {
+    const link = this.links.get(machineId)
+    if (!link) return
+    this.stopLink(machineId, link)
+    this.startLink(machineId)
   }
 
   /** Called after the user confirmed the whole-computer risk in Studio (a Studio-side gate). */
@@ -125,12 +165,17 @@ export class CodexHostSessionService {
     text: string
   }): Promise<CodexHostSessionSummary> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
+    if (!CODEXHOST_SESSION_HARNESSES.includes(input.harness))
+      throw new CodexHostSessionError('FAILED', '不支持此远端运行时')
     const message = messageText(input.text)
     const params: Record<string, unknown> = { cwd: input.ref.path }
-    if (input.harness === 'antigravity') {
-      params['model'] = harnessRoute({ harnessId: 'antigravity', permissionModeId: 'default' })
+    if (input.harness === 'claude-code' && !(await this.claudeReady(input.ref.endpointId)))
+      throw new CodexHostSessionError('FAILED', '该电脑的 Claude Code CLI 未就绪')
+    if (input.harness !== 'codex') {
+      params['model'] = harnessRoute({ harnessId: input.harness, permissionModeId: 'default' })
     }
-    const started = await this.remote(() => client.chat('thread/start', params))
+    this.requireChat(connection.id)
+    const started = await this.remote(connection, () => client.chat('thread/start', params))
     const threadId = text(record(started['thread'])['id'])
     if (!threadId) throw new CodexHostSessionError('FAILED', 'CodexHost 没有返回会话 id')
     const now = this.now()
@@ -145,28 +190,77 @@ export class CodexHostSessionService {
     }
     // Saved before the first turn: a failed send still leaves a session the user can retry in.
     this.options.store.upsert(session)
-    await this.startTurn(client, threadId, message)
+    await this.startTurn(connection, client, threadId, message)
     return session
   }
 
   async sendMessage(input: { sessionId: string; text: string }): Promise<void> {
     const session = this.session(input.sessionId)
-    const { client } = this.chatClient(session.machineId)
-    await this.startTurn(client, session.id, messageText(input.text))
+    const { connection, client } = this.chatClient(session.machineId)
+    try {
+      await this.startTurn(connection, client, session.id, messageText(input.text))
+    } catch (error) {
+      if (
+        session.harness === 'claude-code' &&
+        error instanceof CodexHostSessionError &&
+        error.code === 'FAILED' &&
+        this.links.get(connection.id)?.state !== 'auth-failed' &&
+        !(await this.claudeReady(connection.id))
+      ) {
+        throw new CodexHostSessionError(
+          'FAILED',
+          '对端 Claude Code 未就绪或无法核验，请检查 CLI 或新建会话选择其他 AI',
+        )
+      }
+      throw error
+    }
     this.options.store.touch(session.id)
   }
 
-  async readSession(sessionId: string): Promise<CodexHostSessionView> {
+  async readSession(sessionId: string, includeHistory = true): Promise<CodexHostSessionView> {
     const session = this.session(sessionId)
     const connection = this.connection(session.machineId)
     const client = this.createClient(connection)
     const link = this.links.get(connection.id)?.state ?? 'idle'
+    if (link === 'auth-failed')
+      throw new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
     let snapshot: Record<string, unknown>
     try {
       snapshot = await client.snapshot(session.id)
+      const page = record(snapshot['turnsPage'])
+      const cursor = text(page['nextCursor'])
+      if (includeHistory && cursor) {
+        const epoch = text(record(snapshot['cursor'])['epoch']) ?? ''
+        const runtime = this.runtime(sessionId)
+        let history = runtime.history
+        if (
+          !history ||
+          history.epoch !== epoch ||
+          history.cursor !== cursor ||
+          history.until < this.now()
+        ) {
+          history = {
+            epoch,
+            cursor,
+            until: this.now() + 30_000,
+            pages: this.historyPages(client, sessionId, cursor),
+          }
+          runtime.history = history
+        }
+        const older = await history.pages.catch((error) => {
+          if (runtime.history === history) runtime.history = undefined
+          throw error
+        })
+        const recent = Array.isArray(page['data']) ? page['data'].map(record) : []
+        const ids = new Set(recent.map((turn) => turn['id']))
+        snapshot = {
+          ...snapshot,
+          turnsPage: { data: [...recent, ...older.filter((turn) => !ids.has(turn['id']))] },
+        }
+      }
     } catch (error) {
       if (threadGone(error)) return { session, link, turns: [], interactions: [], removed: true }
-      throw this.mapError(error)
+      throw this.mapError(error, connection)
     }
     const runtime = this.runtime(session.id)
     const epoch = text(record(snapshot['cursor'])['epoch'])
@@ -178,10 +272,8 @@ export class CodexHostSessionService {
       runtime.activeTurn = undefined
     }
     const projected = projectSnapshot(snapshot, runtime)
-    if (epoch) runtime.epoch = epoch
-    runtime.requestMethods = projected.requestMethods
     for (const turn of projected.turns) {
-      if (!['running', 'waiting-approval', 'stopping'].includes(turn.state)) {
+      if (!['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(turn.state)) {
         runtime.stopping.delete(turn.id)
       }
     }
@@ -197,52 +289,122 @@ export class CodexHostSessionService {
     }
   }
 
+  private async historyPages(client: CodexHostClient, threadId: string, firstCursor: string) {
+    const turns = new Map<string, Record<string, unknown>>()
+    const seen = new Set<string>()
+    let cursor: string | undefined = firstCursor
+    let bytes = 0
+    while (cursor) {
+      if (seen.has(cursor) || seen.size >= 64)
+        throw new CodexHostSessionError('FAILED', '历史分页异常或过长，请在 CodexHost Web 查看')
+      seen.add(cursor)
+      const page = record(
+        await client.call('thread/turns/list', {
+          threadId,
+          cursor,
+          limit: 50,
+          sortDirection: 'desc',
+          itemsView: 'full',
+        }),
+      )
+      const data = page['data']
+      if (!Array.isArray(data)) throw new CodexHostSessionError('FAILED', '会话历史页无效')
+      bytes += Buffer.byteLength(JSON.stringify(data))
+      if (bytes > 16 * 1024 * 1024)
+        throw new CodexHostSessionError('FAILED', '会话历史超出显示上限，请在 CodexHost Web 查看')
+      for (const raw of data) {
+        const turn = record(raw)
+        const id = text(turn['id'])
+        if (id && !turns.has(id)) turns.set(id, turn)
+      }
+      cursor = text(page['nextCursor'])
+    }
+    return [...turns.values()]
+  }
+
   async interrupt(sessionId: string): Promise<void> {
     const session = this.session(sessionId)
-    const { client } = this.chatClient(session.machineId)
-    const snapshot = await this.remote(() => client.snapshot(session.id))
+    const { connection, client } = this.chatClient(session.machineId)
+    const snapshot = await this.remote(connection, () => client.snapshot(session.id))
     const turnId = text(snapshot['activeTurnId'])
     if (!turnId) return
     const runtime = this.runtime(session.id)
     const restore = this.tentativeReason(runtime, turnId, 'stopped')
     runtime.stopping.add(turnId)
     try {
+      this.requireChat(connection.id)
       await client.chat('turn/interrupt', { threadId: session.id, turnId })
     } catch (error) {
       // A second stop answers "no active turn": the turn has already ended.
       if (error instanceof CodexHostError && /no active turn/i.test(error.message)) return
       runtime.stopping.delete(turnId)
       restore()
-      throw this.mapError(error)
+      throw this.mapError(error, connection)
     } finally {
       this.emitSession(session)
     }
   }
 
-  async respond(input: { sessionId: string; requestId: string; actionId: string }): Promise<void> {
+  async respond(input: {
+    sessionId: string
+    requestId: string
+    actionId: string
+    epoch?: string
+    answers?: Record<string, string[]>
+  }): Promise<void> {
     const session = this.session(input.sessionId)
-    const { client } = this.chatClient(session.machineId)
+    const { connection, client } = this.chatClient(session.machineId)
     const runtime = this.runtime(session.id)
     // Read the current state: the answer must carry the live epoch and a still-pending request.
-    const view = await this.readSession(session.id)
+    const view = await this.readSession(session.id, false)
     const interaction = view.interactions.find((item) => item.requestId === input.requestId)
-    if (!interaction || !runtime.epoch) {
+    if (!interaction || !interaction.epoch || (input.epoch && input.epoch !== interaction.epoch)) {
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
     }
     const action = interaction.actions.find((item) => item.id === input.actionId)
-    if (!action) throw new CodexHostSessionError('FAILED', '无效的审批选项')
-    const result = interaction.native
-      ? { decision: action.id }
-      : { action: action.effect === 'deny' ? 'decline' : 'accept', content: {} }
+    let result: Record<string, unknown>
+    if (interaction.questions) {
+      const answers = input.answers
+      if (
+        !answers ||
+        !interaction.questions.length ||
+        !Object.keys(answers).length ||
+        Object.keys(answers).some((id) => !interaction.questions!.some((q) => q.id === id)) ||
+        interaction.questions.some((q) => {
+          const values = Object.hasOwn(answers, q.id) ? answers[q.id]! : []
+          return (
+            (!q.optional && !values.length) ||
+            (!q.multiple && values.length > 1) ||
+            values.some((v) => !v.trim() || (!q.freeText && !q.choices.includes(v)))
+          )
+        })
+      )
+        throw new CodexHostSessionError('FAILED', '请检查问题的回答')
+      result = {
+        answers: Object.fromEntries(
+          Object.entries(answers).map(([id, values]) => [id, { answers: values }]),
+        ),
+      }
+    } else {
+      if (!action) throw new CodexHostSessionError('FAILED', '无效的审批选项')
+      result = interaction.native
+        ? { decision: action.id }
+        : interaction.actionIdSchema
+          ? { action: 'accept', content: { actionId: action.id } }
+          : action.effect === 'deny'
+            ? { action: 'decline' }
+            : { action: 'accept', content: {} }
+    }
     // Recorded before the answer so the refresh it triggers already shows why the turn ended;
     // undone if CodexHost did not take the answer.
     const restore =
-      action.stopsTurn && interaction.turnId
+      action?.stopsTurn && interaction.turnId
         ? this.tentativeReason(runtime, interaction.turnId, 'denied')
         : () => {}
     try {
+      this.requireChat(connection.id)
       await client.respond({
-        epoch: runtime.epoch,
+        epoch: interaction.epoch,
         threadId: session.id,
         requestId: input.requestId,
         result,
@@ -253,7 +415,7 @@ export class CodexHostSessionService {
         this.emitSession(session)
         throw new CodexHostSessionError('STALE', 'CodexHost 已重启，正在刷新最新状态')
       }
-      throw this.mapError(error)
+      throw this.mapError(error, connection)
     }
     this.emitSession(session)
   }
@@ -262,6 +424,8 @@ export class CodexHostSessionService {
   forgetMachine(machineId: string): void {
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
+    for (const id of this.runtimes.keys())
+      if (this.options.store.machineOf(id) === machineId) this.runtimes.delete(id)
     this.options.store.forgetMachine(machineId)
   }
 
@@ -270,8 +434,14 @@ export class CodexHostSessionService {
     for (const [id, link] of this.links) this.stopLink(id, link)
   }
 
-  private async startTurn(client: CodexHostClient, threadId: string, message: string) {
-    await this.remote(() =>
+  private async startTurn(
+    connection: CodexHostConnection,
+    client: CodexHostClient,
+    threadId: string,
+    message: string,
+  ) {
+    this.requireChat(connection.id)
+    await this.remote(connection, () =>
       client.chat('turn/start', {
         threadId,
         clientUserMessageId: randomUUID(),
@@ -282,23 +452,42 @@ export class CodexHostSessionService {
 
   private chatClient(machineId: string) {
     const connection = this.connection(machineId)
-    if (!this.options.store.isChatEnabled(connection.id)) {
-      throw new CodexHostSessionError('CHAT_DISABLED', '这台电脑还没有开启对话')
-    }
+    this.requireChat(machineId)
     return { connection, client: this.createClient(connection) }
   }
 
-  private async remote<T>(call: () => Promise<T>): Promise<T> {
+  private requireChat(machineId: string): void {
+    if (!this.options.store.isChatEnabled(machineId))
+      throw new CodexHostSessionError('CHAT_DISABLED', '这台电脑还没有开启对话')
+    if (this.links.get(machineId)?.state === 'auth-failed')
+      throw new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
+  }
+
+  private async remote<T>(connection: CodexHostConnection, call: () => Promise<T>): Promise<T> {
     try {
       return await call()
     } catch (error) {
-      throw this.mapError(error)
+      throw this.mapError(error, connection)
     }
   }
 
-  private mapError(error: unknown): Error {
+  private mapError(error: unknown, connection: CodexHostConnection): Error {
     if (error instanceof CodexHostSessionError) return error
     if (error instanceof CodexHostError) {
+      if (error.code === 'auth' || error.code === 'local-token-rejected') {
+        const link = this.links.get(connection.id)
+        const current = this.options.connections.get(connection.id)
+        if (
+          link &&
+          current?.token === connection.token &&
+          current.origin === connection.origin &&
+          link.state !== 'auth-failed'
+        ) {
+          link.controller.abort()
+          this.setLinkState(connection.id, link, 'auth-failed', [])
+        }
+        return new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
+      }
       if (['unreachable', 'timeout', 'not-ready'].includes(error.code)) {
         return new CodexHostSessionError('OFFLINE', 'CodexHost 当前离线，无法完成操作')
       }
@@ -329,7 +518,7 @@ export class CodexHostSessionService {
   private runtime(sessionId: string): SessionRuntime {
     let runtime = this.runtimes.get(sessionId)
     if (!runtime) {
-      runtime = { requestMethods: new Map(), reasons: new Map(), stopping: new Set() }
+      runtime = { reasons: new Map(), stopping: new Set() }
       this.runtimes.set(sessionId, runtime)
     }
     return runtime
@@ -361,7 +550,7 @@ export class CodexHostSessionService {
   // ---- change notifications (§7) ----
 
   private startLink(machineId: string): void {
-    const link: MachineLink = { state: 'connecting', controller: new AbortController() }
+    const link: MachineLink = { state: 'idle', controller: new AbortController() }
     this.links.set(machineId, link)
     this.setLinkState(machineId, link, 'connecting', [])
     void this.runLink(machineId, link)
@@ -369,6 +558,7 @@ export class CodexHostSessionService {
 
   private stopLink(machineId: string, link: MachineLink): void {
     link.controller.abort()
+    clearTimeout(link.offlineTimer)
     if (link.timer) clearTimeout(link.timer)
     this.links.delete(machineId)
   }
@@ -384,27 +574,45 @@ export class CodexHostSessionService {
       const attempt = new AbortController()
       const abortAttempt = () => attempt.abort()
       link.controller.signal.addEventListener('abort', abortAttempt, { once: true })
+      const monitor =
+        this.options.networkOnline && parseCodexHostOrigin(connection.origin).kind !== 'loopback'
+          ? setInterval(() => {
+              if (!this.options.networkOnline!()) attempt.abort()
+            }, 1000)
+          : undefined
       try {
-        const stream = await this.createClient(connection).openEvents(link.cursor, attempt.signal)
+        const connecting = setTimeout(() => attempt.abort(), 5000)
+        const stream = await this.createClient(connection)
+          .openEvents(link.cursor, attempt.signal)
+          .finally(() => clearTimeout(connecting))
         await this.consume(machineId, link, stream, attempt, () => {
           backoff = 1000
         })
       } catch (error) {
+        if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
         if (error instanceof CodexHostError && error.code === 'auth') {
           // An invalid token stops retrying until the user updates the connection.
           this.setLinkState(machineId, link, 'auth-failed', 'all')
           return
         }
       } finally {
+        clearInterval(monitor)
         link.controller.signal.removeEventListener('abort', abortAttempt)
       }
       if (link.controller.signal.aborted || this.links.get(machineId) !== link) return
-      link.failingSince ??= this.now()
-      const offline = this.now() - link.failingSince >= OFFLINE_AFTER_MS
-      this.setLinkState(machineId, link, offline ? 'offline' : 'reconnecting', [])
+      if (link.state !== 'offline' && link.state !== 'reconnecting') {
+        this.setLinkState(machineId, link, 'reconnecting', [])
+        link.offlineTimer = setTimeout(() => {
+          if (link.state === 'reconnecting') this.setLinkState(machineId, link, 'offline', [])
+        }, OFFLINE_AFTER_MS)
+      }
       await new Promise<void>((resolve) => {
-        link.timer = setTimeout(resolve, backoff)
-        link.controller.signal.addEventListener('abort', () => resolve(), { once: true })
+        const done = () => {
+          link.controller.signal.removeEventListener('abort', done)
+          resolve()
+        }
+        link.timer = setTimeout(done, backoff)
+        link.controller.signal.addEventListener('abort', done, { once: true })
       })
       backoff = Math.min(backoff * 2, MAX_BACKOFF_MS)
     }
@@ -458,12 +666,17 @@ export class CodexHostSessionService {
     const epoch = text(cursor['epoch'])
     const sequence = typeof cursor['sequence'] === 'number' ? cursor['sequence'] : undefined
     if (event['type'] === 'hello') {
+      if (link.state !== 'online' || event['reset'] === true) {
+        for (const [id, runtime] of this.runtimes)
+          if (runtime.history && this.options.store.machineOf(id) === machineId)
+            runtime.history = undefined
+      }
       onOnline()
-      link.failingSince = undefined
       const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
       // hello's cursor is the end of a replay: keep the old one until the replay was handled.
-      if (reset && epoch && sequence !== undefined) link.cursor = { epoch, sequence }
-      this.setLinkState(machineId, link, 'online', reset ? 'all' : [])
+      if ((reset || !link.cursor) && epoch && sequence !== undefined)
+        link.cursor = { epoch, sequence }
+      this.setLinkState(machineId, link, 'online', reset || link.state !== 'online' ? 'all' : [])
       return
     }
     if (event['type'] !== 'changed') return
@@ -482,6 +695,7 @@ export class CodexHostSessionService {
   ): void {
     const changed = link.state !== state
     link.state = state
+    if (state !== 'reconnecting') clearTimeout(link.offlineTimer)
     if (changed || sessionIds === 'all' || sessionIds.length) {
       this.options.emit({ machineId, link: state, sessionIds })
     }

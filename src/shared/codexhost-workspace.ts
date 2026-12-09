@@ -29,3 +29,17 @@ export interface CodexHostProjectList {
   filesAvailable: boolean
   projects: CodexHostProjectSummary[]
 }
+
+export interface CodexHostDirectory {
+  path: string
+  parent: string | null
+  children: string[]
+}
+export interface CodexHostSearch {
+  hits: { path: string; line?: number }[]
+  partial: boolean
+}
+export type CodexHostPreview =
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; url: string }
+  | { kind: 'placeholder'; bytes: number; reason: string }

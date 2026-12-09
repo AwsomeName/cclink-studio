@@ -197,7 +197,10 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     const verified = await this.verify(parsed, signal)
     if (!verified.ok) return { status: 'failed', failure: verified.failure }
     const { manifest } = verified
-    if (current.remoteNodeId && manifest.nodeId && manifest.nodeId !== current.remoteNodeId) {
+    if (
+      (current.remoteNodeId && manifest.nodeId !== current.remoteNodeId) ||
+      (!current.remoteNodeId && parsed.origin !== current.origin)
+    ) {
       return {
         status: 'other-machine',
         expectedName: current.name,

@@ -1,3 +1,4 @@
+import { CodexHostDirectoryDialog } from './CodexHostDirectoryDialog'
 import { useEffect, useState } from 'react'
 import type { CodexHostMachine, CodexHostProjectList } from '@shared/codexhost-workspace'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
@@ -18,6 +19,7 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [manualPath, setManualPath] = useState('')
+  const [browsing, setBrowsing] = useState(false)
   const openRemoteRefs = useOpenProjectsStore((state) => state.openRemoteWorkspaceRefs)
 
   useEffect(() => {
@@ -37,25 +39,30 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
     }
   }, [])
 
-  const loadProjects = async (target: CodexHostMachine): Promise<void> => {
-    setLoading(true)
-    setError(null)
-    setProjects(null)
-    try {
-      const result = await window.cclinkStudio.codexHostWorkspace.listProjects({
-        machineId: target.id,
-      })
-      if (!result.success) throw new Error(result.error.message)
-      setProjects(result.value)
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError))
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
-    if (machine) void loadProjects(machine)
+    let active = true
+    setProjects(null)
+    setBrowsing(false)
+    setManualPath('')
+    if (!machine) return
+    setError(null)
+    setLoading(true)
+    void window.cclinkStudio.codexHostWorkspace
+      .listProjects({ machineId: machine.id })
+      .then((result) => {
+        if (!active) return
+        if (result.success) setProjects(result.value)
+        else setError(result.error.message)
+      })
+      .catch(() => {
+        if (active) setError('无法获取项目清单')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [machine])
 
   const open = async (path: string, name?: string): Promise<void> => {
@@ -68,6 +75,19 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
     setBusy(true)
     setError(null)
     try {
+      if (
+        !name &&
+        machine.originKind === 'loopback' &&
+        projects?.homeDir &&
+        (trimmed === projects.homeDir ||
+          trimmed.startsWith(projects.homeDir.replace(/\/$/u, '') + '/'))
+      ) {
+        const checked = await window.cclinkStudio.codexHostWorkspace.directories({
+          machineId: machine.id,
+          path: trimmed,
+        })
+        if (!checked.success) throw new Error('无法打开目录：' + checked.error.message)
+      }
       await openWorkspaceRef(
         remoteWorkspaceRef(
           {
@@ -185,6 +205,25 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
           )}
         </div>
       )}
+      {machine.originKind !== 'loopback' && (
+        <p>跨机无法核验主目录下的符号链接。请选择已有项目或输入项目绝对路径。</p>
+      )}
+      {machine.originKind === 'loopback' && projects?.homeDir && (
+        <button type="button" disabled={busy} onClick={() => setBrowsing(true)}>
+          浏览目录…
+        </button>
+      )}
+      {browsing && projects?.homeDir && (
+        <CodexHostDirectoryDialog
+          machineId={machine.id}
+          home={projects.homeDir}
+          onClose={() => setBrowsing(false)}
+          onSelect={(path) => {
+            setBrowsing(false)
+            void open(path)
+          }}
+        />
+      )}
       <form
         className="workspace-open-manual-path"
         onSubmit={(event) => {
@@ -199,7 +238,7 @@ export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): Re
           aria-label="远端目录路径"
           disabled={busy}
         />
-        <button type="submit" disabled={busy || !manualPath.trim()}>
+        <button type="submit" disabled={busy || loading || !projects || !manualPath.trim()}>
           打开
         </button>
       </form>

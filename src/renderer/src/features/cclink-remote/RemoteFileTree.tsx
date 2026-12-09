@@ -1,7 +1,8 @@
+import { useCallback, useEffect, useState } from 'react'
 import { FileTreeHeading } from '../../components/sidebar/file-tree-heading'
-import { useEffect, useState } from 'react'
+import { CodexHostFileSearch } from '../codexhost-workspace/CodexHostFileSearch'
 import type { CclinkTreeNode } from '@shared/cclink'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteCapabilitySet } from '@shared/remote-protocol'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import { createRemoteMutationIdentity } from '@shared/remote-mutation-identity'
@@ -32,17 +33,18 @@ export function RemoteFileTree({
   const [capabilities, setCapabilities] = useState<RemoteCapabilitySet | null>(null)
   // ADR 0045: a provider that cannot write at all hides the write actions instead of greying them.
   const readOnly =
-    capabilities !== null &&
-    !capabilities.file.write &&
-    !capabilities.file.create &&
-    !capabilities.file.rename &&
-    !capabilities.file.delete
+    workspaceRef.transport === 'codexhost' ||
+    (capabilities !== null &&
+      !capabilities.file.write &&
+      !capabilities.file.create &&
+      !capabilities.file.rename &&
+      !capabilities.file.delete)
   const [diagnostic, setDiagnostic] = useState<RemoteDiagnosticReport | null>(null)
   const sessions = useCclinkStore((state) => state.sessions)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const createSession = useCclinkStore((state) => state.createSession)
 
-  const loadRoot = async (): Promise<void> => {
+  const loadRoot = useCallback(async (): Promise<void> => {
     setLoading(true)
     setError(null)
     try {
@@ -52,19 +54,27 @@ export function RemoteFileTree({
         depth: 1,
       })
       if (!result.success || !result.tree) throw new Error(result.error || '远程文件树不可用')
+      setExpanded(new Set([workspaceRef.path]))
       setRoot(result.tree)
       setChildren({ [result.tree.path]: result.tree.children ?? [] })
       const status = await window.cclinkStudio.remote.getStatus(workspaceRef)
       setCapabilities(status.capabilities)
     } catch (loadError) {
+      setRoot(null)
       setError(loadError instanceof Error ? loadError.message : String(loadError))
     } finally {
       setLoading(false)
     }
-  }
+  }, [workspaceRef])
   useEffect(() => {
     void loadRoot()
-  }, [workspaceRef.endpointId, workspaceRef.workspaceId, workspaceRef.path])
+    if (workspaceRef.transport !== 'codexhost') return
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === workspaceRefKey(workspaceRef)) void loadRoot()
+    }
+    window.addEventListener('codexhost-refresh-tree', refresh)
+    return () => window.removeEventListener('codexhost-refresh-tree', refresh)
+  }, [loadRoot, workspaceRef])
 
   const toggle = async (node: CclinkTreeNode): Promise<void> => {
     setSelected(node)
@@ -91,7 +101,7 @@ export function RemoteFileTree({
     setExpanded((current) => new Set(current).add(node.path))
   }
 
-  const openFile = (node: CclinkTreeNode): void => {
+  const openFile = (node: CclinkTreeNode, line?: number): void => {
     setSelected(node)
     useTabStore.getState().openTab({
       type: 'remote-file',
@@ -100,6 +110,7 @@ export function RemoteFileTree({
       filePath: node.path,
       workspaceRef,
       remoteFile: {
+        line,
         serverId: workspaceRef.endpointId,
         workspaceId: workspaceRef.workspaceId,
         workspacePath: workspaceRef.path,
@@ -264,7 +275,13 @@ export function RemoteFileTree({
         <span>
           {workspaceRef.endpointName || 'CCLink'} · {workspaceRef.path}
         </span>
-        <button type="button" onClick={() => void loadRoot()}>
+        <button
+          type="button"
+          title="刷新文件树"
+          aria-label="刷新文件树"
+          disabled={loading}
+          onClick={() => void loadRoot()}
+        >
           <IconRefresh size={13} />
         </button>
         <button
@@ -285,6 +302,24 @@ export function RemoteFileTree({
           诊断
         </button>
       </div>
+      {workspaceRef.transport === 'codexhost' && (
+        <CodexHostFileSearch
+          key={JSON.stringify(workspaceRef)}
+          workspaceRef={workspaceRef}
+          onOpen={(path, line) =>
+            openFile(
+              {
+                id: path,
+                path,
+                name: path.split('/').pop() || path,
+                type: 'file',
+                modifiedByAgent: false,
+              },
+              line,
+            )
+          }
+        />
+      )}
       {readOnly ? (
         <div className="cclink-inline-notice">只读 · 修改文件请在会话里让 AI 执行</div>
       ) : (

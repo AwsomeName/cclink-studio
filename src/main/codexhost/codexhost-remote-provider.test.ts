@@ -1,3 +1,5 @@
+import { mkdtemp, readFile, rm, mkdir, symlink } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CodexHostClient, CodexHostWorkspaceFileResult } from './codexhost-client'
@@ -29,6 +31,7 @@ type Files = Record<
 function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFiles?: boolean }) {
   const scopeThreads: string[] = []
   const client = {
+    snapshot: vi.fn(async () => ({ thread: { cwd: ref.path } })),
     manifestDetails: vi.fn(async () => ({
       version: '0.37.1',
       hostname: 'mac',
@@ -95,6 +98,40 @@ describe('CodexHostRemoteProvider', () => {
     expect(tree.success).toBe(true)
     expect(tree.tree?.children?.map((node) => node.path)).toEqual(['/w/proj/src', '/w/proj/in.txt'])
     expect(client.startScopeThread).not.toHaveBeenCalled()
+  })
+
+  it('confines remote files to the exact project path and refuses unverified directory browsing', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': () => ({ ok: true, value: { absolutePath: '/outside/in.txt' } }),
+        },
+      },
+    })
+    client.manifestDetails.mockImplementation(async () => ({
+      version: '0.37.1',
+      hostname: 'peer',
+      platform: 'linux',
+      epoch: 'e1',
+      workspaceFiles: true,
+      homeDir: '/w',
+      projects: [],
+    }))
+    const files = new CodexHostRemoteProvider({
+      connections: {
+        list: () => [],
+        get: () => ({ ...connection, origin: 'https://machine.example' }),
+      },
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    await expect(files.directories(MACHINE, '/w/proj')).rejects.toThrow('仅支持本机')
+    expect((await files.readFile({ ref, path: '/w/proj/in.txt' })).success).toBe(false)
+    expect(client.workspaceFiles).not.toHaveBeenCalledWith(
+      'workspaceFiles/read',
+      expect.anything(),
+      expect.anything(),
+    )
   })
 
   it('creates a scope Thread when nothing can be borrowed', async () => {
@@ -262,5 +299,107 @@ describe('CodexHostRemoteProvider', () => {
   it('writes are refused as unsupported', async () => {
     const result = await provider(fakeClient({ files: {} })).writeFile()
     expect(result).toMatchObject({ success: false, unavailable: true })
+  })
+})
+
+describe('P2 workspace files', () => {
+  function setup(bytes: number, data = Buffer.from('one\ntwo'), resolved = '/w/proj/sample') {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': () => ({
+            ok: true,
+            value: { entries: [{ name: 'sample', type: 'file' }] },
+          }),
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: '/w/proj/sample', bytes, version: 'v1' },
+          }),
+        },
+      },
+    })
+    const extended = Object.assign(client, {
+      searchPaths: vi.fn(async () => ['sample', '../bad']),
+      readBytes: vi.fn(async () => ({
+        data,
+        value: { absolutePath: resolved, eof: true, version: 'v1', offset: 0, bytes },
+      })),
+      downloadBytes: vi.fn(async () => data),
+    })
+    return { service: provider(extended), client: extended }
+  }
+  it('searches content and rejects outside candidates', async () => {
+    expect((await setup(7).service.search(ref, 'two')).hits).toEqual([
+      { path: '/w/proj/sample' },
+      { path: '/w/proj/sample', line: 2 },
+    ])
+  })
+  it('refuses an escaping readBytes result and a download outside the project', async () => {
+    const { service } = setup(7, undefined, '/other/file')
+    await expect(service.preview(ref, '/w/proj/sample')).rejects.toThrow('工作空间以内')
+    await expect(service.download(ref, '/other/file', vi.fn())).rejects.toThrow('工作空间以内')
+  })
+  it('skips transfer on oversized previews and cancelled saves', async () => {
+    const { service, client } = setup(2097153)
+    expect((await service.preview(ref, '/w/proj/sample')).kind).toBe('placeholder')
+    expect(client.readBytes).not.toHaveBeenCalled()
+    expect(await service.download(ref, '/w/proj/sample', async () => undefined)).toBe(false)
+    expect(client.downloadBytes).not.toHaveBeenCalled()
+  })
+  it('renders binary as a placeholder and images as image data', async () => {
+    const { service } = setup(2, Buffer.from([0, 1]))
+    expect((await service.preview(ref, '/w/proj/sample')).kind).toBe('placeholder')
+    expect((await service.preview(ref, '/w/proj/sample.png')).kind).toBe('placeholder')
+    const png = setup(8, Buffer.from('89504e470d0a1a0a', 'hex'))
+    expect((await png.service.preview(ref, '/w/proj/sample.png')).kind).toBe('image')
+  })
+  it('saves only verified download bytes and preserves an existing destination on failure', async () => {
+    const dir = await mkdtemp(join(process.cwd(), '.p2-download-test-'))
+    const destination = join(dir, 'output')
+    try {
+      const { service, client } = setup(7)
+      expect(await service.download(ref, '/w/proj/sample', async () => destination)).toBe(true)
+      expect(await readFile(destination, 'utf8')).toBe('one\ntwo')
+      client.downloadBytes.mockResolvedValueOnce(Buffer.from('changed'))
+      await expect(
+        service.download(ref, '/w/proj/sample', async () => destination),
+      ).rejects.toThrow('文件已变化')
+      expect(await readFile(destination, 'utf8')).toBe('one\ntwo')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+  it('lists only immediate directories and rejects a symlink outside home before calling dirs', async () => {
+    const home = await mkdtemp(join(process.cwd(), '.p2-dir-test-'))
+    try {
+      await mkdir(join(home, 'child'))
+      await symlink(process.cwd(), join(home, 'outside'))
+      const base = fakeClient({ files: {} })
+      const baseManifest = await base.manifestDetails()
+      const client = Object.assign(base, {
+        manifestDetails: async () => ({ ...baseManifest, homeDir: home }),
+        directories: vi.fn(async () => ({
+          path: home,
+          entries: [
+            { name: 'child', kind: 'directory', path: join(home, 'child') },
+            { name: 'a.txt', kind: 'file', path: join(home, 'a.txt') },
+            { name: '../outside', kind: 'directory', path: process.cwd() },
+          ],
+        })),
+      })
+      const service = provider(client)
+      expect(await service.directories(MACHINE, home)).toEqual({
+        path: home,
+        parent: null,
+        children: ['child'],
+      })
+      await expect(service.directories(MACHINE, join(home, 'outside'))).rejects.toThrow('主目录外')
+      expect(client.directories).toHaveBeenCalledTimes(1)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+  it('blocks directory requests outside home', async () => {
+    await expect(setup(0).service.directories(MACHINE, '/outside')).rejects.toThrow('主目录')
   })
 })

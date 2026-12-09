@@ -69,3 +69,20 @@
 | 23  | 读取 `../outside/secret.txt`     | **成功**，读出外部文件                                                   |
 
 结论：CodexHost 的列目录有边界，读文件没有。Studio 在主进程先调 `stat`、核对解析后的真实路径，再读取，读完再核对一次（见 [ADR 0045](../decisions/0045-codexhost-remote-workspace.md) §5）。测试后已删除安装目录、数据目录、测试文件和 `~/.codexhost`。
+
+## P2 前置核对（2026-12-09，未实测）
+
+本轮访问既有研究端口 127.0.0.1:4410 未建立 HTTP 连接，也未找到默认 ready 目录或 PATH 内的 codexhost。以下已核对 npm 平台安装包 @codexhost/cli-darwin-arm64@0.37.1 的 app/web-modules/server.mjs，并对照本机保留的 CodexHost 源码副本（peer-manifest.ts、peer-workspace-files-http.ts、peer-confined-fs.ts、workspace-file-search.ts），未确认其与用户运行版本一致。
+
+- GET dirs?path=绝对路径 返回 path、parentPath、homeDir、entries[{name,path,kind:"directory"}]，会列出指向目录的符号链接。
+- GET workspace-files/search?threadId=…&q=… 返回 items[{path,kind}]，默认至多 20 个路径候选，没有内容或行号。
+- GET workspace-files/download?threadId=…&path=相对路径 返回 application/octet-stream、Content-Length 和字节流。源码版本通过已校验的文件描述符传输，并返回 x-codexhost-peer-workspace-files: 1。
+- RPC stat 返回 absolutePath、version、bytes；readBytes 成功为 multipart/form-data，metadata 带 result.value（absolutePath、version、bytes、offset、eof），bytes-0 为数据。源码整文件上限 32 MiB，区间 2 MiB，文本分页 5000 行 / 2 MiB。大小边界未用运行中的 Host 验证。
+
+## P3（0.37.1 源码核对，未实测）
+
+- 源码核对，未实测。平台包 app/web-modules/server.mjs 的 presentation 和 ChInteractions 按 snapshot.interactions 的 kind、interaction、request 渲染。question 含 questions，每项有 id、prompt、type；choice 有 options、multiple、allowOther。应答携带快照 epoch、threadId、requestId，result.answers 按问题 id 映射到 { answers: [所选标签或文本] }。不把空 answers 当作成功回答。
+- 源码核对，未实测。原生 command/file 审批传 decision；cancel 停轮。外部审批有两种投影：requestedSchema.properties.actionId 存在时传 accept 和 content.actionId；标准单次允许传 accept 和空 content，拒绝只传 decline。Claude 插件返回工具 deny，agy 插件返回权限选择或 cancelled；该应答没有请求 turn/interrupt，后续轮次结果以快照为准。
+- 源码核对，未实测。plugins/list 是插件注册清单，harness/inspect 的 status=ready 才表示可用。app/plugins/claude-code/plugin.mjs 的默认权限 id 为 default。thread/start.model 沿用 plugin-v1 十六进制 JSON 路由，只选 claude-code 和 default。
+- 源码核对，未实测。server.mjs 将本地凭据限制在可信本机请求，跨机需远程凭据。事件端点使用同一 epoch/after 游标，历史保留窗口以内重放 changed，超窗或代次变化通过 reset 重新读取绝对快照。网络延迟、代理缓冲和恢复耗时无法从源码确认。
+- 源码核对，未实测。server.mjs 每 15 秒向事件连接发送空行心跳。clientThreadSnapshotSchema 把 turnsPage.data 限制为最近 5 轮；Web 客户端沿 nextCursor 调用 thread/turns/list，传 sortDirection=desc、itemsView=full。单次重读 snapshot 无法覆盖断线期间的第六轮。

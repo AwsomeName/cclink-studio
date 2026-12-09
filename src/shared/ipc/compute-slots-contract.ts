@@ -21,17 +21,7 @@ const loopbackOriginSchema = z
   .regex(/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/)
 const nameSchema = z.string().trim().min(1).max(64)
 /** Shape only; the main process does the real parsing and reports problems as a preview. */
-const connectionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('paste'), text: z.string().max(8192) }).strict(),
-  z
-    .object({
-      kind: z.literal('manual'),
-      origin: z.string().max(512),
-      token: z.string().max(512),
-    })
-    .strict(),
-])
-
+const connectionSchema = z.object({ draftId: z.string().uuid() }).strict()
 function bind<Args extends unknown[], Value>(
   definition: IpcInvokeDefinition<Args, ComputeSlotResult<Value>>,
   schema: z.ZodType<Args>,
@@ -52,7 +42,11 @@ export const computeSlotsContracts = {
   cancel: bind(computeSlotsIpc.cancel, z.tuple([optionalNodeSchema])),
   previewCodexHostInput: bind(
     computeSlotsIpc.previewCodexHostInput,
-    z.tuple([z.object({ connection: connectionSchema }).strict()]),
+    z.tuple([
+      z
+        .object({ connection: connectionSchema.extend({ origin: z.string().max(512).optional() }) })
+        .strict(),
+    ]),
   ),
   addCodexHost: bind(
     computeSlotsIpc.addCodexHost,

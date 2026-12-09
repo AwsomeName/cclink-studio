@@ -551,6 +551,10 @@ export const useTabStore = create<TabState>((set, get) => ({
             if (type === 'remote-file' && remoteFile) {
               return (
                 tab.type === 'remote-file' &&
+                (tab.workspaceRef?.kind === 'remote' ? tab.workspaceRef.transport : 'cclink') ===
+                  (resolvedWorkspaceRef.kind === 'remote'
+                    ? resolvedWorkspaceRef.transport
+                    : 'cclink') &&
                 tab.remoteFile?.serverId === remoteFile.serverId &&
                 tab.remoteFile.workspaceId === remoteFile.workspaceId &&
                 tab.remoteFile.path === remoteFile.path
@@ -563,7 +567,17 @@ export const useTabStore = create<TabState>((set, get) => ({
             )
           })
           if (existing) {
-            if (type === 'remote-file') return { activeTabId: existing.id }
+            if (type === 'remote-file')
+              return {
+                activeTabId: existing.id,
+                ...(remoteFile?.line
+                  ? {
+                      tabs: state.tabs.map((tab) =>
+                        tab.id === existing.id ? { ...tab, remoteFile } : tab,
+                      ),
+                    }
+                  : {}),
+              }
             const nextTabs = state.tabs.map((tab) =>
               tab.id === existing.id
                 ? {

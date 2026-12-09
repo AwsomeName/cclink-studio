@@ -24,8 +24,6 @@ export interface ProjectedSnapshot {
   activeTurnId?: string
   turns: CodexHostTurnView[]
   interactions: CodexHostInteractionView[]
-  /** Native approval method of each pending request, for answering it. */
-  requestMethods: Map<string, string>
 }
 
 export interface ProjectionHints {
@@ -38,21 +36,68 @@ export interface ProjectionHints {
 export function projectSnapshot(snapshot: Record<string, unknown>, hints: ProjectionHints) {
   const cursor = record(snapshot['cursor'])
   const interactions: CodexHostInteractionView[] = []
-  const requestMethods = new Map<string, string>()
   const waitingTurns = new Set<string>()
   for (const raw of Array.isArray(snapshot['interactions']) ? snapshot['interactions'] : []) {
     const entry = record(raw)
     const requestId = text(entry['requestId'])
-    if (!requestId || entry['kind'] !== 'approval') continue
+    if (!requestId || !['question', 'approval'].includes(String(entry['kind']))) continue
     const interaction = record(entry['interaction'])
     const method = text(record(entry['request'])['method']) ?? ''
-    const turnId = text(record(interaction['subject'])['turnId'])
+    const params = record(record(entry['request'])['params'])
+    const turnId =
+      text(interaction['turnId']) ??
+      text(record(interaction['subject'])['turnId']) ??
+      text(params['turnId'])
+    const isQuestion = entry['kind'] === 'question'
+    const fields = interaction['questions']
+    const questions = Array.isArray(fields)
+      ? fields.map(record).flatMap((q) => {
+          const id = text(q['id']),
+            prompt = text(q['prompt'])
+          if (
+            !id ||
+            id === 'prototype' ||
+            id in Object.prototype ||
+            !prompt ||
+            q['secret'] ||
+            !['choice', 'text'].includes(String(q['type']))
+          )
+            return []
+          const choices = Array.isArray(q['options'])
+            ? q['options'].map(record).flatMap((o) => text(o['label']) || [])
+            : []
+          if (
+            q['type'] === 'choice' &&
+            (!choices.length || new Set(choices).size !== choices.length)
+          )
+            return []
+          return [
+            {
+              id,
+              prompt,
+              choices,
+              multiple: q['multiple'] === true,
+              freeText: q['type'] === 'text' || q['allowOther'] === true,
+              optional: q['optional'] === true,
+            },
+          ]
+        })
+      : []
+    const supported =
+      Array.isArray(fields) &&
+      fields.length <= 32 &&
+      fields.length === questions.length &&
+      new Set(questions.map((q) => q.id)).size === questions.length
     if (turnId) waitingTurns.add(turnId)
-    requestMethods.set(requestId, method)
     interactions.push({
+      epoch: text(cursor['epoch']),
       requestId,
+      ...(isQuestion ? { questions: supported ? questions : [] } : {}),
+      ...('actionId' in record(record(params['requestedSchema'])['properties'])
+        ? { actionIdSchema: true }
+        : {}),
       ...(turnId ? { turnId } : {}),
-      title: clip(text(interaction['title']) ?? '请求审批', 500),
+      title: clip(text(interaction['title']) ?? (isQuestion ? '请回答问题' : '请求审批'), 500),
       description: clip(
         typeof interaction['description'] === 'string' ? interaction['description'] : '',
         MAX_TEXT,
@@ -60,7 +105,10 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
       native: NATIVE_APPROVALS.has(method),
       actions: (Array.isArray(interaction['actions']) ? interaction['actions'] : [])
         .map((action) => record(action))
-        .filter((action) => text(action['id']))
+        .filter(
+          (action) =>
+            text(action['id']) && ['allowOnce', 'deny'].includes(String(action['effect'])),
+        )
         .map((action) => ({
           id: text(action['id'])!,
           label: clip(text(action['label']) ?? text(action['id'])!, 80),
@@ -82,7 +130,9 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
     .filter((turn) => text(turn['id']))
     .map((turn): CodexHostTurnView => {
       const id = text(turn['id'])!
-      const state = turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
+      let state = turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
+      if (state === 'waiting-approval' && interactions.some((i) => i.turnId === id && i.questions))
+        state = 'waiting-question'
       const reason = state === 'interrupted' ? hints.reasons.get(id) : undefined
       const error = text(record(turn['error'])['message']) ?? text(turn['error'])
       return {
@@ -102,7 +152,6 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
     ...(activeTurnId ? { activeTurnId } : {}),
     turns,
     interactions,
-    requestMethods,
   } satisfies ProjectedSnapshot
 }
 
