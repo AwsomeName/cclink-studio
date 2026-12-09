@@ -88,8 +88,9 @@ try {
       window.__ownerWriteCards.push(card)
       if (
         card.conversationId.startsWith('owner-desk-') &&
-        window.__testingUnverified &&
-        card.toolName === 'owner_command'
+        card.toolName === 'owner_command' &&
+        (window.__testingUnverified ||
+          (window.__testingVerified && card.guard?.includes('本次会话运行脚本需要逐次确认')))
       )
         return
       void window.cclinkStudio.agent.resolveToolConfirmation(card.id, false, false)
@@ -143,11 +144,20 @@ try {
   await contact.click()
   const desk = page.locator('[data-owner-desk]')
   const send = async (text) => {
-    await page.evaluate((active) => {
-      window.__testingUnverified = active
-    }, text === 'DESK_UNVERIFIED')
+    await page.evaluate((scenario) => {
+      window.__testingUnverified = scenario === 'DESK_UNVERIFIED'
+      window.__testingVerified = scenario === 'DESK_FULL'
+    }, text)
     await desk.locator('textarea:visible').last().fill(text)
     await desk.locator('[data-agent-action="send"]:visible').last().click()
+    if (text === 'DESK_FULL' && process.platform === 'darwin') {
+      const card = desk
+        .locator('.tool-confirmation-card')
+        .filter({ hasText: '本次会话运行脚本需要逐次确认' })
+      await card.waitFor()
+      await assert.rejects(stat(join(project, 'desk.txt')), { code: 'ENOENT' })
+      await card.getByRole('button', { name: '允许', exact: true }).click()
+    }
     if (text === 'DESK_UNVERIFIED') {
       const card = desk.locator('.tool-confirmation-card').filter({ hasText: 'owner_command' })
       await card.getByRole('button', { name: '允许', exact: true }).click()
@@ -161,6 +171,7 @@ try {
   await send('DESK_FULL')
   if (process.platform === 'darwin') {
     for (const [path, content] of [
+      [join(project, 'desk.txt'), 'desk'],
       [join(a.directory.path, 'shell.txt'), 'shell'],
       [join(a.directory.path, 'python.txt'), 'python'],
       [join(project, '授权', 'node.txt'), 'node'],
@@ -239,7 +250,7 @@ try {
   assert.deepEqual(
     deskCards.map((c) => c.toolName),
     process.platform === 'darwin'
-      ? ['owner_command', 'owner_command', 'owner_command', 'editor_write']
+      ? ['owner_command', 'owner_command', 'owner_command', 'owner_command', 'editor_write']
       : ['owner_command', 'editor_write'],
   )
   assert.ok(deskCards.every((c) => c.allowAlways === false))

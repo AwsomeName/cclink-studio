@@ -1,6 +1,5 @@
 import { deskPathAccess, overlapsProtectedOwnerPath } from '../../owner/owner-desk-files'
 import type { OwnerDeskFiles } from '../../owner/owner-identity-context'
-import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
 import { OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { OwnerLevel } from '../../../shared/owner/profile'
@@ -37,6 +36,7 @@ interface OwnerToolPlan {
   confirm?: string
   editorRoot?: string
   summary?: string
+  interpreter?: boolean
   mayReadExternal?: boolean
 }
 
@@ -100,6 +100,7 @@ async function commandPlan(
   if (auth.commandNeedsConfirmation || (interpreter && !auth.scriptSandboxVerified))
     return { confirm: '未验证本轮系统沙箱，运行命令需要逐次确认', mayReadExternal: true }
   return {
+    interpreter,
     summary: [program, ...paths.map((p) => basename(p))].join(' ').slice(0, 120),
     mayReadExternal: !['rm', 'rmdir', 'mkdir', 'touch', 'pwd'].includes(program),
   }
@@ -119,10 +120,6 @@ export async function ownerToolPlan(
   if (auth.affairId && !workerMcpTool(name) && name !== 'Bash')
     return { deny: '执行会话只开放约定的文件写工具及可逐次授权的命令工具' }
   if (name === 'Bash') return commandPlan(auth, params)
-  if (OWNER_AFFAIR_TOOLS.some((tool) => tool === name))
-    return auth.deskFiles && deskPathAccess(auth.deskFiles, auth.cwd) === 'write'
-      ? { summary: name }
-      : { deny: '仅负责 Bot 的项目主聊天可使用交办工具' }
   if (read) return {}
   const paths = targetPaths(name, params)
   if (!paths.length) return { confirm: '操作的目标或对外影响需要你逐次确认' }

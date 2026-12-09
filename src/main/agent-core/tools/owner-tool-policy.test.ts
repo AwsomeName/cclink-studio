@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
 import { AgentToolAuthorizationBroker } from './agent-tool-authorization-broker'
 import { setOwnerAffairWriteHost } from './owner-affair-write-guard'
 import { type OwnerToolAuthority } from './owner-tool-policy'
@@ -47,7 +48,7 @@ beforeEach(async () => {
     externalEvidence: false,
   }
   mode = 'auto'
-  confirmation.mockClear()
+  confirmation.mockReset().mockResolvedValue(false)
   audit.mockClear()
   setOwnerAffairWriteHost({
     engaged: async () => [],
@@ -174,3 +175,79 @@ it('uses desk and protected boundaries before confirmation, while allowing direc
     expect((await bash(cmd)).behavior).toBe('deny')
   expect(confirmation).not.toHaveBeenCalled()
 })
+
+it.each(['auto', 'auto-except-destructive', 'strict', 'categorized'] as const)(
+  'admits verified scripts without a card only for full execution sessions in %s',
+  async (studioMode) => {
+    mode = studioMode
+    auth.scriptSandboxVerified = true
+    for (const worker of [true, false]) {
+      auth.affairId = worker ? 'task' : undefined
+      for (const level of ['full', 'edits', 'ask', 'delegate'] as const) {
+        auth.level = level
+        const call = () =>
+          broker.authorizeInternalTool({
+            context: worker ? context : { ...context, conversationId: 'owner-desk-bot' },
+            toolName: 'owner_command',
+            params: { command: 'node report.js' },
+            annotations: { readOnlyHint: false, destructiveHint: false },
+            executionPolicy: null,
+          })
+        confirmation.mockClear()
+        audit.mockClear()
+        if (worker && level === 'full' && studioMode === 'auto' && process.platform !== 'win32') {
+          expect((await call()).behavior).toBe('allow')
+          expect(confirmation).not.toHaveBeenCalled()
+          expect(audit).toHaveBeenCalledOnce()
+        } else {
+          confirmation.mockResolvedValueOnce(true)
+          expect(await call()).toMatchObject({ behavior: 'allow', confirmationGranted: true })
+          expect((await call()).behavior).toBe('deny')
+          expect(confirmation).toHaveBeenCalledTimes(2)
+          expect(confirmation).toHaveBeenCalledWith(expect.objectContaining({ allowAlways: false }))
+          expect(audit).not.toHaveBeenCalled()
+        }
+      }
+    }
+  },
+)
+
+it.each(OWNER_AFFAIR_TOOLS)(
+  'reserves %s for a live desk with a writable cwd, without tool cards or automatic receipts',
+  async (toolName) => {
+    auth.affairId = undefined
+    const files = { workspace: auth.cwd, readRoots: [] as string[], deniedRoots: [] as string[] }
+    auth.deskFiles = files
+    const desk = { ...context, conversationId: 'owner-desk-bot' }
+    const call = (
+      ctx: { conversationId: string; agentRunId?: string; ownerExecutionId?: string } = desk,
+    ) =>
+      broker.authorizeInternalTool({
+        context: ctx,
+        toolName,
+        params: {},
+        annotations: {
+          readOnlyHint: toolName !== 'owner_affair_propose_revision',
+          destructiveHint: false,
+        },
+        executionPolicy: null,
+      })
+    for (const studio of ['strict', 'categorized', 'auto', 'auto-except-destructive'] as const) {
+      mode = studio
+      for (const level of ['ask', 'edits', 'delegate', 'full'] as const) {
+        auth.level = level
+        expect((await call()).behavior).toBe('allow')
+      }
+    }
+    expect((await call({ ...desk, conversationId: 'project-chat' })).behavior).toBe('deny')
+    expect((await call(context)).behavior).toBe('deny')
+    expect((await call({ ...desk, agentRunId: undefined })).behavior).toBe('deny')
+    expect((await call({ ...desk, ownerExecutionId: 'bot' })).behavior).toBe('deny')
+    files.readRoots.push(auth.cwd)
+    expect((await call()).behavior).toBe('deny')
+    setOwnerAffairWriteHost(null)
+    expect((await call()).behavior).toBe('deny')
+    expect(confirmation).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
+  },
+)

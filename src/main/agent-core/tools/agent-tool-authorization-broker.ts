@@ -9,6 +9,8 @@ import { deleteKillReasonFor } from './delete-kill-policy.js'
 import { workTaskDenialFor } from './work-task-write-policy.js'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { isOwnerMemoryConversation, OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
+import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
+import { deskPathAccess } from '../../owner/owner-desk-files'
 import { ownerToolPlan } from './owner-tool-policy'
 import {
   ownerWriteHost,
@@ -212,7 +214,10 @@ export class AgentToolAuthorizationBroker {
       request.annotations,
     )
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
-    const ownerGate = isOwnerConversationId(request.context.conversationId)
+    const ownerSession = isOwnerConversationId(request.context.conversationId)
+    if (!ownerSession && OWNER_AFFAIR_TOOLS.some((name) => name === request.toolName))
+      return { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
+    const ownerGate = ownerSession
       ? null
       : await this.ownerAffairGate(request.context, request.toolName, request.params)
     if (ownerGate) return ownerGate
@@ -220,7 +225,7 @@ export class AgentToolAuthorizationBroker {
     if (request.context.scheduledTaskPolicy) {
       if (!request.annotations.readOnlyHint || request.annotations.destructiveHint)
         return { behavior: 'deny', reason: '定时任务授权链只允许既有只读工具' }
-      if (!isOwnerConversationId(request.context.conversationId)) return { behavior: 'allow' }
+      if (!ownerSession) return { behavior: 'allow' }
     }
 
     return this.authorizeLocal(request)
@@ -287,6 +292,18 @@ export class AgentToolAuthorizationBroker {
           ? { behavior: 'allow' }
           : { behavior: 'deny', reason: '只有主聊天和协调会话可以访问 Bot 记忆' }
       }
+      if (OWNER_AFFAIR_TOOLS.some((name) => name === toolName)) {
+        // Queries and pending revisions have no execution effect. The affair service
+        // owns pause confirmation and the user decides whether to adopt the proposal.
+        return !authority.affairId &&
+          !context.ownerExecutionId &&
+          context.conversationId === 'owner-desk-' + authority.ownerId &&
+          context.agentRunId &&
+          authority.deskFiles &&
+          deskPathAccess(authority.deskFiles, authority.cwd) === 'write'
+          ? { behavior: 'allow' }
+          : { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
+      }
       const runKey = context.conversationId + '/' + context.agentRunId
       const read = annotations.readOnlyHint && !annotations.destructiveHint
       const owner = await ownerToolPlan(authority, toolName, params, read)
@@ -302,21 +319,23 @@ export class AgentToolAuthorizationBroker {
       if (owner.deny) return { behavior: 'deny', reason: owner.deny }
       // ADR 0041 changes the ordinary deletion floor only for a worker with an exact
       // in-agreement target, full level and Studio auto. Product guards still apply.
+      const mode = this.currentMode()
+      const fullAutoWorker = !!authority.affairId && authority.level === 'full' && mode === 'auto'
       const workerAuto =
-        authority.affairId &&
-        authority.level === 'full' &&
-        this.currentMode() === 'auto' &&
+        fullAutoWorker &&
         owner.summary &&
         deleteKillReasonFor(toolName, params) !== null &&
         (toolName === 'Bash' || toolName === 'owner_command') &&
         !executionPolicy?.requireConfirmation
-      const mode = this.currentMode()
       const studioAsks = mode === 'strict' || (mode === 'categorized' && !read)
       const levelAsks =
         authority.level === 'ask' ||
         authority.level === 'delegate' ||
         (authority.level === 'edits' && !read)
-      const reason = owner.confirm ?? (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
+      const reason =
+        owner.confirm ??
+        (owner.interpreter && !fullAutoWorker ? '本次会话运行脚本需要逐次确认' : undefined) ??
+        (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
       if (studioAsks || (!plan.allowed && !workerAuto) || reason) {
         const approved = await this.permissionController.requestConfirmation({
           conversationId: context.conversationId,
@@ -437,7 +456,10 @@ export class AgentToolAuthorizationBroker {
 
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
-    const ownerGate = isOwnerConversationId(request.context.conversationId)
+    const ownerSession = isOwnerConversationId(request.context.conversationId)
+    if (!ownerSession && OWNER_AFFAIR_TOOLS.some((name) => name === request.toolName))
+      return { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
+    const ownerGate = ownerSession
       ? null
       : await this.ownerAffairGate(request.context, request.toolName, request.params)
     if (ownerGate) return ownerGate

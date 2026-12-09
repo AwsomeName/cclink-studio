@@ -629,20 +629,23 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const workerBoundary = options?.ownerExecutionId
       ? await ownerCommandBoundary(toolExecutionContext)
       : undefined
-    const sandboxFiles = options?.ownerDeskFiles
-      ? {
-          denyRead: options.ownerDeskFiles.deniedRoots,
-          allowRead: options.ownerDeskFiles.readRoots,
-          denyWrite: [...options.ownerDeskFiles.deniedRoots, ...options.ownerDeskFiles.readRoots],
-        }
-      : workerBoundary && (await claudeSandboxAvailable())
+    const desk = options?.ownerDeskFiles
+    const sandboxFiles =
+      desk && (process.platform !== 'darwin' || (await claudeSandboxAvailable()))
         ? {
-            denyRead: workerBoundary.protected,
-            denyWrite: workerBoundary.protected,
-            allowWrite: commandWritableRoots(workerBoundary),
+            denyRead: desk.deniedRoots,
+            allowRead: desk.readRoots,
+            denyWrite: [...desk.deniedRoots, ...desk.readRoots],
           }
-        : undefined
-    if (options?.ownerExecutionId && !sandboxFiles)
+        : workerBoundary && (await claudeSandboxAvailable())
+          ? {
+              denyRead: workerBoundary.protected,
+              denyWrite: workerBoundary.protected,
+              allowWrite: commandWritableRoots(workerBoundary),
+            }
+          : undefined
+    if (abortController.signal.aborted) return
+    if ((desk || options?.ownerExecutionId) && !sandboxFiles)
       toolExecutionContext.ownerCommandNeedsConfirmation = true
     // SDK settings request enforcement. The SDK does not attest its Bash process to
     // the broker, so interpreter calls keep their one-shot prompt on this backend.
@@ -1493,10 +1496,14 @@ async function resolveWorkspaceToolInput(
       typeof original.path === 'string' ? resolve(canonicalRoot, original.path) : canonicalRoot
     const pattern = toolName === 'Glob' ? original.pattern : original.glob
     if (
-      deskContainsProtected(desk, await resolveProjectedSymlinkTarget(base)) ||
-      (typeof pattern === 'string' &&
-        (isAbsolute(pattern) || pattern.split(/[/\\]/).includes('..')))
-    ) {
+      typeof pattern === 'string' &&
+      (isAbsolute(pattern) || pattern.split(/[/\\{},]/u).includes('..'))
+    )
+      return { error: true }
+    try {
+      if (deskContainsProtected(desk, await resolveProjectedSymlinkTarget(base)))
+        return { error: true }
+    } catch {
       return { error: true }
     }
   }

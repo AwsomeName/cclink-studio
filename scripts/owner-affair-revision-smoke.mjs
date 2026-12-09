@@ -27,7 +27,7 @@ try {
       const { id: ownerId } = await ownerProfiles.create({
         name,
         duty: '',
-        level: 'full',
+        level: 'ask',
         roleRef: null,
         workspaceHome: { kind: 'personal' },
         avatar: { glyph: '研', color: 'blue' },

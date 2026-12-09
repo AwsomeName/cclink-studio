@@ -825,6 +825,77 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
+  it.skipIf(process.platform !== 'darwin').each([false, true])(
+    'preflights the nested sandbox for desk Bash (available=%s)',
+    async (available) => {
+      const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable').mockResolvedValue(available)
+      try {
+        const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/project')
+        await backend.sendMessage('主聊天', {
+          conversationId: 'owner-desk-bot',
+          ownerDeskFiles: {
+            workspace: '/project',
+            readRoots: ['/mine'],
+            deniedRoots: ['/peer'],
+          },
+        })
+        const options = getLastQueryParams().options
+        expect(probe).toHaveBeenCalledOnce()
+        if (available)
+          expect(options.sandbox).toMatchObject({
+            failIfUnavailable: true,
+            allowUnsandboxedCommands: false,
+            filesystem: {
+              allowRead: ['/mine'],
+              denyRead: ['/peer'],
+              denyWrite: ['/peer', '/mine'],
+            },
+          })
+        else expect(options.sandbox).toBeUndefined()
+        await options.hooks.PreToolUse[0].hooks[0](
+          { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } },
+          'cmd',
+          {},
+        )
+        const ctx = authorizeSdkTool.mock.calls.at(-1)![0].context
+        expect(!!ctx.ownerCommandNeedsConfirmation).toBe(!available)
+        expect(ctx.ownerVerifiedCommandScope).toBeUndefined()
+      } finally {
+        probe.mockRestore()
+      }
+    },
+  )
+
+  it('denies parent alternatives and unresolved search roots for both desk search tools', async () => {
+    const project = await realpath(await mkdtemp(join(tmpdir(), 'desk-search-')))
+    try {
+      await symlink('loop', join(project, 'loop'))
+      const { backend } = createBackendFixture(undefined, project)
+      await backend.sendMessage('查文件', {
+        ownerDeskFiles: { workspace: project, readRoots: [], deniedRoots: [] },
+      })
+      const hook = getLastQueryParams().options.hooks.PreToolUse[0].hooks[0]
+      for (const name of ['Glob', 'Grep']) {
+        for (const [glob, path, expected] of [
+          ['*.md', '.', 'allow'],
+          ['{../docs,*.md}', '.', 'deny'],
+          ['{*.md,..}/notes', '.', 'deny'],
+          ['*.md', 'loop', 'deny'],
+        ]) {
+          const input = name === 'Glob' ? { pattern: glob, path } : { pattern: 'notes', glob, path }
+          const result = await hook(
+            { hook_event_name: 'PreToolUse', tool_name: name, tool_input: input },
+            'search',
+            {},
+          )
+          expect(result.hookSpecificOutput?.permissionDecision).toBe(expected)
+        }
+      }
+    } finally {
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+
   it('blocks relative file and editor paths that escape the conversation workspace', async () => {
     const rootPath = await mkdtemp(join(tmpdir(), 'cclink-workspace-relative-escape-'))
     const workspacePath = join(rootPath, 'workspace')

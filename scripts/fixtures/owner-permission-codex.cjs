@@ -100,6 +100,7 @@ async function turn(p, turnId) {
             "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); " +
             "try { fs.appendFileSync(p,'bad'); throw Error('write allowed') } catch(e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e }; fs.writeFileSync('desk.txt','desk')",
         })
+        await call('owner_command', { command: 'node desk.js' })
       }
       await call('owner_command', { command: 'cat ../保留.md' }, true)
       reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
