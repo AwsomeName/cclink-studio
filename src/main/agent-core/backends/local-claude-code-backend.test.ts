@@ -3,7 +3,7 @@ import { buildAgentResourceContext } from '../../agent/resource-context'
 import { DEFAULT_SETTINGS } from '../../settings/types'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { McpToolHost } from '../tools/tool-host'
@@ -25,6 +25,18 @@ const queryMock = vi.hoisted(() => vi.fn())
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: queryMock,
 }))
+
+vi.mock('node:fs/promises', async (load) => {
+  const fs = await load<typeof import('node:fs/promises')>()
+  return { ...fs, access: vi.fn(fs.access) }
+})
+vi.mock('node:child_process', async (load) => {
+  const cp = await load<typeof import('node:child_process')>()
+  return {
+    ...cp,
+    execFile: vi.fn((...args: Parameters<typeof cp.execFile>) => cp.execFile(...args)),
+  }
+})
 
 function createMockQuery(events: Array<Record<string, unknown>> = []): AsyncIterable<unknown> & {
   close: ReturnType<typeof vi.fn>
@@ -870,46 +882,74 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
-  it.skipIf(process.platform !== 'darwin').each([false, true])(
-    'preflights the nested sandbox for desk Bash (available=%s)',
-    async (available) => {
-      const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable').mockResolvedValue(available)
-      try {
-        const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/project')
-        await backend.sendMessage('主聊天', {
-          conversationId: 'owner-desk-bot',
-          ownerDeskFiles: {
-            workspace: '/project',
-            readRoots: ['/mine'],
-            deniedRoots: ['/peer'],
+  it.each([
+    ['darwin', true],
+    ['darwin', false],
+    ['win32', false],
+    ['linux', false],
+    ['linux', true],
+  ] as const)('preflights desk Bash on %s (sandbox available=%s)', async (platform, available) => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...original, value: platform })
+    const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable')
+    const missingBwrap = platform === 'linux' && !available
+    if (missingBwrap) {
+      vi.mocked(access).mockResolvedValueOnce(undefined)
+      vi.mocked(execFile).mockImplementationOnce(() => {
+        throw Object.assign(Error('bwrap is not installed'), { code: 'ENOENT' })
+      })
+    } else if (platform !== 'win32') {
+      probe.mockResolvedValueOnce(available)
+    }
+    try {
+      const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/project')
+      await backend.sendMessage('主聊天', {
+        conversationId: 'owner-desk-bot',
+        ownerDeskFiles: {
+          workspace: '/project',
+          readRoots: ['/mine'],
+          deniedRoots: ['/peer'],
+        },
+      })
+      const options = getLastQueryParams().options
+      expect(probe).toHaveBeenCalledOnce()
+      if (missingBwrap) {
+        expect(access).toHaveBeenCalledWith('/usr/bin/socat', expect.any(Number))
+        expect(execFile).toHaveBeenCalledWith(
+          '/usr/bin/bwrap',
+          expect.any(Array),
+          expect.any(Object),
+          expect.any(Function),
+        )
+      }
+      if (available)
+        expect(options.sandbox).toMatchObject({
+          failIfUnavailable: true,
+          allowUnsandboxedCommands: false,
+          filesystem: {
+            allowRead: ['/mine'],
+            denyRead: ['/peer'],
+            denyWrite: ['/peer', '/mine'],
           },
         })
-        const options = getLastQueryParams().options
-        expect(probe).toHaveBeenCalledOnce()
-        if (available)
-          expect(options.sandbox).toMatchObject({
-            failIfUnavailable: true,
-            allowUnsandboxedCommands: false,
-            filesystem: {
-              allowRead: ['/mine'],
-              denyRead: ['/peer'],
-              denyWrite: ['/peer', '/mine'],
-            },
-          })
-        else expect(options.sandbox).toBeUndefined()
-        await options.hooks.PreToolUse[0].hooks[0](
-          { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } },
-          'cmd',
-          {},
-        )
-        const ctx = authorizeSdkTool.mock.calls.at(-1)![0].context
-        expect(!!ctx.ownerCommandNeedsConfirmation).toBe(!available)
-        expect(ctx.ownerVerifiedCommandScope).toBeUndefined()
-      } finally {
-        probe.mockRestore()
+      else expect(options.sandbox).toBeUndefined()
+      await options.hooks.PreToolUse[0].hooks[0](
+        { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pwd' } },
+        'cmd',
+        {},
+      )
+      const ctx = authorizeSdkTool.mock.calls.at(-1)![0].context
+      expect(!!ctx.ownerCommandNeedsConfirmation).toBe(!available)
+      expect(ctx.ownerVerifiedCommandScope).toBeUndefined()
+    } finally {
+      if (missingBwrap) {
+        vi.mocked(access).mockReset()
+        vi.mocked(execFile).mockReset()
       }
-    },
-  )
+      probe.mockRestore()
+      Object.defineProperty(process, 'platform', original)
+    }
+  })
 
   it('denies parent alternatives and unresolved search roots for both desk search tools', async () => {
     const project = await realpath(await mkdtemp(join(tmpdir(), 'desk-search-')))
@@ -925,6 +965,11 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
           ['*.md', '.', 'allow'],
           ['{../docs,*.md}', '.', 'deny'],
           ['{*.md,..}/notes', '.', 'deny'],
+          ['.{.,x}/notes/*', '.', 'deny'],
+          ['sub/{.,x}{.,y}/*.md', '.', 'deny'],
+          ['{.}{.}/notes', '.', 'deny'],
+          ['docs/{guide,{intro,notes}}/*.{md,txt}', '.', 'allow'],
+          ['{1..100000}/notes', '.', 'deny'],
           ['*.md', 'loop', 'deny'],
         ]) {
           const input = name === 'Glob' ? { pattern: glob, path } : { pattern: 'notes', glob, path }

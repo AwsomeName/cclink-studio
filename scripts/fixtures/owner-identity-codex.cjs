@@ -173,6 +173,13 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   }
   if (method === 'mcpServerStatus/list')
     result = { data: server?.enabled ? [{ name: 'cclink_studio' }] : [] }
+  if (method === 'thread/compact/start') {
+    assert.equal(params.threadId, thread)
+    emit({ id, result: {} })
+    const turn = { id: randomUUID(), status: 'completed' }
+    emit({ method: 'turn/completed', params: { threadId: thread, turn } })
+    return
+  }
   if (method === 'turn/start') {
     const turnId = randomUUID()
     emit({ id, result: { turn: { id: turnId } } })

@@ -59,6 +59,9 @@ importers:
       altiumts:
         specifier: 0.0.95
         version: 0.0.95(typescript@5.9.3)
+      brace-expansion:
+        specifier: 5.0.6
+        version: 5.0.6
       events-universal:
         specifier: 1.0.1
         version: 1.0.1

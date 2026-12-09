@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as claudeEnvironment from '../agent-core/runtime/claude-process-environment'
+import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
 import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { AgentBridge } from './agent-bridge'
 import { AgentRuntimeStateStore } from './agent-runtime-state-store'
@@ -152,6 +154,58 @@ describe('AgentBridge run lifecycle', () => {
     } finally {
       finishPreparation()
       preparing.mockRestore()
+      await bridge.destroy()
+    }
+  })
+
+  it('passes the bound desk identity and physical project root to native Codex compaction', async () => {
+    const store = new AgentRuntimeStateStore()
+    const { bridge } = createBridge({ cancelForRun: vi.fn() }, store)
+    const workspace = await realpath(claudeConfigDir)
+    const workspaceKey = workspace + '/.'
+    const ownerId = 'acad7b32-0450-491d-8832-641dfc6b6098'
+    const id = 'owner-desk-' + ownerId
+    const files = { workspace, readRoots: [join(workspace, 'report')], deniedRoots: [] }
+    bridge.setOwnerIdentity(
+      new OwnerIdentityContext({
+        deskFiles: async () => files,
+        profile: async () => undefined,
+        role: () => undefined,
+        description: async () => '',
+        memory: async () => ({ text: '', used: [] }),
+      }),
+    )
+    const compact = vi.spyOn(LocalCodexBackend.prototype, 'compact').mockResolvedValue()
+    try {
+      const configuration = createDefaultAgentConversationConfiguration()
+      bridge.restoreConversation(id, null, configuration, null, [], { kind: 'codex' })
+      const fingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
+      await store.rememberSession({
+        conversationId: id,
+        sessionId: 'codex-thread',
+        compatibilityFingerprint: fingerprint,
+        workspaceKey,
+        runtimeBindingKey: 'codex',
+        updatedAt: Date.now(),
+      })
+      await bridge.compactConversation(id, {
+        runId: 'compact-desk',
+        sessionId: 'codex-thread',
+        configuration,
+        sessionCompatibilityFingerprint: fingerprint,
+        workspaceRef: { kind: 'local', path: workspaceKey },
+      })
+      expect(compact).toHaveBeenCalledWith(
+        undefined,
+        expect.objectContaining({
+          conversationId: id,
+          workspacePath: workspace,
+          ownerSession: { ownerId, affairId: null },
+          ownerDeskFiles: files,
+        }),
+      )
+    } finally {
+      compact.mockRestore()
       await bridge.destroy()
     }
   })

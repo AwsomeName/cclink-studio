@@ -3,6 +3,7 @@ import {
   commandWritableRoots,
   ownerCommandBoundary,
 } from './owner-command-sandbox'
+import { expand as expandBraces } from 'brace-expansion'
 import { deskPathAccess, deskContainsProtected } from '../../owner/owner-desk-files'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { workerMcpTool } from '../tools/owner-tool-policy'
@@ -632,7 +633,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     if (abortController.signal.aborted) return
     const desk = options?.ownerDeskFiles
     const sandboxFiles =
-      desk && (process.platform !== 'darwin' || (await claudeSandboxAvailable()))
+      desk && (await claudeSandboxAvailable())
         ? {
             denyRead: desk.deniedRoots,
             allowRead: desk.readRoots,
@@ -1443,6 +1444,22 @@ function isWorkspaceFileTool(toolName: string): boolean {
   )
 }
 
+/** Check the complete set of targets before the SDK interprets a desk search glob. */
+function unsafeDeskSearchPattern(pattern: string): boolean {
+  const unsafe = (value: string) => isAbsolute(value) || value.split(/[/\\{},]/u).includes('..')
+  if (unsafe(pattern)) return true
+  if (!pattern.includes('{')) return false
+  // Expansion runs on the main thread. A truncated list cannot authorize a search.
+  const maxAlternatives = 256
+  if (pattern.length > 4096 || pattern.split('{').length > 33) return true
+  const expanded = expandBraces(pattern, { max: maxAlternatives + 1 })
+  // Some glob engines also unwrap singleton groups that Bash leaves literal.
+  return (
+    expanded.length > maxAlternatives ||
+    expanded.some((value) => unsafe(value) || unsafe(value.replace(/[{}]/gu, '')))
+  )
+}
+
 async function resolveWorkspaceToolInput(
   toolName: string,
   input: unknown,
@@ -1497,11 +1514,7 @@ async function resolveWorkspaceToolInput(
     const base =
       typeof original.path === 'string' ? resolve(canonicalRoot, original.path) : canonicalRoot
     const pattern = toolName === 'Glob' ? original.pattern : original.glob
-    if (
-      typeof pattern === 'string' &&
-      (isAbsolute(pattern) || pattern.split(/[/\\{},]/u).includes('..'))
-    )
-      return { error: true }
+    if (typeof pattern === 'string' && unsafeDeskSearchPattern(pattern)) return { error: true }
     try {
       if (deskContainsProtected(desk, await resolveProjectedSymlinkTarget(base)))
         return { error: true }

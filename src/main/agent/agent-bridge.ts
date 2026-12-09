@@ -824,7 +824,8 @@ export class AgentBridge {
       this.runtime.restoreConversation(conversationId, compatibleSessionId)
       await this.runtime.compactConversation(conversationId, payload.instructions, {
         runId,
-        workspacePath,
+        workspacePath: desk?.files.workspace ?? workspacePath,
+        ownerSession: desk?.session,
         ownerDeskFiles: desk?.files,
         resourceContext,
         agentProfile: this.toAgentRoleContext(binding.role),

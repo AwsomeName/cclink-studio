@@ -31,6 +31,7 @@ export function macCredentialDenyRules(protectedPaths: string[]): string[] {
   return [
     // The private no-op credential probe can run; the system utility cannot.
     '(deny process-exec (literal "/usr/bin/security"))',
+    '(deny mach-lookup (global-name "com.apple.SecurityServer"))',
     '(deny mach-lookup (global-name-regex #"^com\\.apple\\.(securityd|secd)(\\.|$)"))',
     `(deny file-read* file-write* ${protectedPaths.map((path) => `(subpath ${JSON.stringify(path)})`).join(' ')})`,
   ]

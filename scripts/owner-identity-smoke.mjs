@@ -104,6 +104,16 @@ try {
   assert.equal(await readFile(join(fixture.own, 'sample.md'), 'utf8'), '自己的汇报')
   const description = '改后的说明' + '文'.repeat(4000)
   await writeFile(join(space, 'Owner', fixture.folder, '描述.md'), description)
+  const expectSucceeded = async (conversationId, runId) => {
+    const terminal = await page.waitForFunction(
+      async ({ conversationId, runId }) => {
+        const run = await window.cclinkStudio.agent.getRunStatus(conversationId, runId)
+        return ['succeeded', 'failed', 'cancelled'].includes(run?.status) && run.status
+      },
+      { conversationId, runId },
+    )
+    assert.equal(await terminal.jsonValue(), 'succeeded')
+  }
   const checkRun = async (conversationId, message) => {
     const runId = 'run-' + crypto.randomUUID()
     const sent = await page.evaluate(
@@ -117,14 +127,7 @@ try {
       { conversationId, message, runId, space },
     )
     assert.ok(sent.success, sent.error)
-    const terminal = await page.waitForFunction(
-      async ({ conversationId, runId }) => {
-        const run = await window.cclinkStudio.agent.getRunStatus(conversationId, runId)
-        return ['succeeded', 'failed', 'cancelled'].includes(run?.status) && run.status
-      },
-      { conversationId, runId },
-    )
-    assert.equal(await terminal.jsonValue(), 'succeeded')
+    await expectSucceeded(conversationId, runId)
   }
   await checkRun('identity-smoke-ordinary', '普通工具检查')
   await checkRun('owner-desk-' + fixture.owner, '复核当前说明')
@@ -158,6 +161,26 @@ try {
     page.evaluate(async (id) => (await window.cclinkStudio.agent.getStatus(id)).sessionId, deskId)
   const previous = await nativeSession()
   assert.ok(previous)
+  const compact = await page.evaluate(
+    async ({ deskId, space }) => {
+      const api = window.cclinkStudio.agent
+      const state = await api.getStatus(deskId)
+      const runId = 'compact-' + crypto.randomUUID()
+      const result = await api.compactConversation(deskId, {
+        runId,
+        sessionId: state.sessionId,
+        sessionCompatibilityFingerprint: state.sessionCompatibilityFingerprint,
+        configuration: state.conversationConfiguration,
+        workspaceRef: { kind: 'local', path: space },
+      })
+      return { result, runId }
+    },
+    { deskId, space },
+  )
+  assert.ok(compact.result.success, compact.result.error)
+  await expectSucceeded(deskId, compact.runId)
+  assert.equal(await nativeSession(), previous)
+  console.log('PASS Codex Bot 主聊天在同一原生会话完成手动压缩')
   const contact = page.locator('[data-owner-contact="' + fixture.owner + '"]')
   await contact.hover()
   await contact.getByRole('button', { name: '看研究员的看板' }).click()
