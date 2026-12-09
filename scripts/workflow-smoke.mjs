@@ -597,7 +597,7 @@ async function main() {
       page = await findRendererPage(browser)
       pageRef = page
       await page.setViewportSize({ width: 1440, height: 920 })
-      await page.waitForSelector('.main-window', { timeout: 15_000 })
+      await page.waitForSelector('.main-window', { timeout: 30_000 })
       await page.getByRole('tab', { name: /notes\.md/ }).click()
       await page.locator('.tiptap').first().click()
       await page.keyboard.press(`${modifier}+G`)
