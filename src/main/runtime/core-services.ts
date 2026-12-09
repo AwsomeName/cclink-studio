@@ -222,7 +222,11 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   // 内置内核在后台启动：内核失败只影响 Studio 走代理的请求，不阻塞工作台。
   await applyNetworkRouting(runtime.settingsService.getAll(), { waitForCore: false })
 
-  runtime.workspaceStateService = new WorkspaceStateService()
+  runtime.workspaceStateService = new WorkspaceStateService(
+    (id, sessionId) =>
+      !runtime.agentBridge ||
+      runtime.agentRuntimeStateStore?.getSession(id)?.sessionId === sessionId,
+  )
   await runtime.workspaceStateService.loadState()
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
   runtime.browserBookmarkModel = new BrowserBookmarkModel(runtime.workspaceStateService)
@@ -644,7 +648,7 @@ export async function bootstrapMainProcessServices(
     join(app.getPath('userData'), 'owners'),
     (id) => ownerProfiles.location(id),
     Date.now,
-    (id) => ownerRuntime.forgetOwnerSessions(id),
+    (id, commit) => ownerRuntime.forgetOwnerSessions(id, commit),
     (id) => {
       if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
         runtime.mainWindow.webContents.send(ownerMemoryIpcEvents.changed, id)

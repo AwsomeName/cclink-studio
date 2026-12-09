@@ -37,6 +37,7 @@ import type { AgentScope } from './scope'
 import { browserTaskGoal } from '../browser/browser-task-goal'
 import { buildAgentMessageWithContext, type AgentSendMessageContext } from './message-context'
 import { buildAgentResourceContext } from './resource-context'
+import { isOwnerConversationId } from '../../shared/owner/profile'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import type {
   AgentAbortResult,
@@ -89,6 +90,7 @@ interface AgentRunPreparation {
 }
 
 export interface AgentBridgeOptions {
+  refreshOwnerSessionSnapshots?: (workspaceKey: string | null) => Promise<void>
   /** Observes every run status the renderer sees (e.g. to refresh quotas after a run ends). */
   onRunStatus?: (run: AgentRuntimeRunRecord) => void
   /** 主进程角色定义唯一事实源；包含内置与 userData 本地不可变版本。 */
@@ -196,6 +198,7 @@ export class AgentBridge {
   private readonly runtimeStateStore: AgentRuntimeStateStore
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
+  private readonly refreshOwnerSessionSnapshots: AgentBridgeOptions['refreshOwnerSessionSnapshots']
   private readonly ownerRoleChanges = new Set<string>()
   /** Probe resources only; execution status remains owned by runtimeStateStore. */
   private readonly preparingRuns = new Map<string, AgentRunPreparation>()
@@ -225,6 +228,7 @@ export class AgentBridge {
       getSettingsSnapshot: options?.getSettingsSnapshot,
       usageLedgerService: options?.usageLedgerService,
     }
+    this.refreshOwnerSessionSnapshots = options?.refreshOwnerSessionSnapshots
     this.getWorkspacePath = options?.getWorkspacePath
     this.onRunStatus = options?.onRunStatus
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
@@ -437,7 +441,7 @@ export class AgentBridge {
     let workTaskRunId: string | null = null
     let ownerNotes = context?.ownerNotes
     const preparation =
-      context?.automaticRuntime || conversationId.startsWith('owner-desk-')
+      context?.automaticRuntime || isOwnerConversationId(conversationId)
         ? this.createRunPreparation(conversationId, runId)
         : null
     try {
@@ -474,11 +478,11 @@ export class AgentBridge {
           context.sessionCompatibilityFingerprint,
           workspaceKey,
         )
-        if (!restorableSessionId) {
+        if (!restorableSessionId && !isOwnerConversationId(conversationId))
           throw new Error('请求的 Runtime Session 无法在当前工作区和运行时中恢复')
-        }
         this.runtime.restoreConversation(conversationId, restorableSessionId)
-        runtimeSessionMode = 'resumed'
+        if (restorableSessionId) runtimeSessionMode = 'resumed'
+        else this.notifyOwnerSessionInvalidated(conversationId, context.sessionId, true)
       } else if (context?.sessionId === null) {
         this.runtime.restoreConversation(conversationId, null)
       }
@@ -573,7 +577,9 @@ export class AgentBridge {
           images: context?.images,
           workspacePath: resourceContext.workspace.rootPath ?? undefined,
           resourceContext,
-          continuity: context?.continuity,
+          // Bot history stays visible in Studio. Only the trusted native session may carry it
+          // into a turn, otherwise the renderer snapshot can replay a revoked rule or role.
+          continuity: isOwnerConversationId(conversationId) ? undefined : context?.continuity,
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ownerExecutionId: context?.ownerExecutionId,
@@ -769,10 +775,14 @@ export class AgentBridge {
     conversationId: string,
     payload: AgentCompactConversationPayload,
   ): Promise<void> {
+    this.checkOwnerRoleChange(conversationId)
+    if (conversationId.startsWith('owner-desk-') && !this.ownerIdentity)
+      throw Error('Bot 身份服务尚未就绪')
     if (!supportsManualCompaction(this.getConversationRuntimeBinding(conversationId))) {
       throw new Error('当前 Agent 运行环境暂不支持手动压缩上下文')
     }
-    if (this.isBusy(conversationId)) throw new Error('Agent 正在响应中，暂时不能压缩上下文')
+    if (this.isBusy(conversationId) || this.runtimeStateStore.getActiveRun(conversationId))
+      throw new Error('Agent 正在响应中，暂时不能压缩上下文')
     const binding = this.bindConversationConfiguration(conversationId, payload.configuration)
     const sessionId = payload.sessionId.trim()
     if (!sessionId) throw new Error('当前会话还没有可压缩的 Agent 会话')
@@ -794,36 +804,45 @@ export class AgentBridge {
     const workspaceKey = payload.workspaceRef ? workspaceRefKey(payload.workspaceRef) : null
     const runId = payload.runId?.trim() || `compact-${randomUUID()}`
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
-    await this.runtimeStateStore.beginRun({
-      conversationId,
-      runId,
-      workspaceKey,
-    })
+    const preparation = isOwnerConversationId(conversationId)
+      ? this.createRunPreparation(conversationId, runId)
+      : null
     try {
+      await this.runtimeStateStore.beginRun({ conversationId, runId, workspaceKey })
       const desk = await this.ownerIdentity?.desk(conversationId, workspacePath)
+      const resourceContext =
+        payload.workspaceRef?.kind === 'global'
+          ? await buildAgentResourceContext({
+              message: payload.instructions ?? '',
+              scope: this.runtime.getScope(conversationId),
+              browserTabId: null,
+              context: { workspaceRef: payload.workspaceRef },
+              settings: this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS,
+            })
+          : undefined
+      this.finishRunPreparation(conversationId, preparation, true)
       this.runtime.restoreConversation(conversationId, compatibleSessionId)
       await this.runtime.compactConversation(conversationId, payload.instructions, {
         runId,
         workspacePath,
         ownerDeskFiles: desk?.files,
-        resourceContext:
-          payload.workspaceRef?.kind === 'global'
-            ? await buildAgentResourceContext({
-                message: payload.instructions ?? '',
-                scope: this.runtime.getScope(conversationId),
-                browserTabId: null,
-                context: { workspaceRef: payload.workspaceRef },
-                settings: this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS,
-              })
-            : undefined,
+        resourceContext,
         agentProfile: this.toAgentRoleContext(binding.role),
       })
     } catch (error) {
-      await this.runtimeStateStore.finishRun(conversationId, runId, 'failed', {
-        code: 'run_start_failed',
-        message: this.extractErrorMessage(error),
-      })
+      const terminal = await this.runtimeStateStore.finishRun(
+        conversationId,
+        runId,
+        preparation?.controller.signal.aborted ? 'cancelled' : 'failed',
+        {
+          code: 'run_start_failed',
+          message: this.extractErrorMessage(error),
+        },
+      )
+      if (terminal) this.forwardRunStatus(terminal)
       throw error
+    } finally {
+      this.finishRunPreparation(conversationId, preparation)
     }
   }
 
@@ -1212,8 +1231,15 @@ export class AgentBridge {
     this.cancelActiveBrowserTask(conversationId)
     if (status) this.sessionDiagnosticRefs.delete(status.sessionId)
     await this.runtime.closeConversation(conversationId)
+    const retired = isOwnerConversationId(conversationId)
+      ? this.runtimeStateStore.getSession(conversationId)
+      : null
     this.trustedClaudeSessions.delete(conversationId)
     await this.runtimeStateStore.clearSession(conversationId)
+    if (retired) {
+      this.notifyOwnerSessionInvalidated(conversationId, retired.sessionId)
+      await this.refreshOwnerSessionSnapshots?.(retired.workspaceKey)
+    }
     this.conversationWorkspaceKeys.delete(conversationId)
     this.conversationConfigurations.delete(conversationId)
     this.conversationSkills.delete(conversationId)
@@ -1803,6 +1829,23 @@ export class AgentBridge {
     if (!error || typeof error !== 'object' || !('code' in error)) return null
     const code = (error as { code?: unknown }).code
     return typeof code === 'string' && code.trim() ? code.trim() : null
+  }
+
+  private notifyOwnerSessionInvalidated(
+    conversationId: string,
+    retiredSessionId: string,
+    recovered = false,
+  ) {
+    this.forwardToRenderer(
+      'system',
+      {
+        type: 'system',
+        subtype: 'owner-session-invalidated',
+        retiredSessionId,
+        recovered,
+      },
+      conversationId,
+    )
   }
 
   /** 将后端事件转发到渲染进程 */

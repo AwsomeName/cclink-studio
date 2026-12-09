@@ -60,13 +60,15 @@ export const useOwnerProfiles = create<State>((set, get) => ({
   },
   update: async (id, input) => {
     const previous = get().items.find((item) => item.id === id)
-    const p = await window.cclinkStudio.ownerProfiles.update(id, input)
     const desk = ownerDeskConversation(id)
+    const previousSessionId = useAgentStore.getState().conversations[desk]?.sessionId
+    const p = await window.cclinkStudio.ownerProfiles.update(id, input)
     const agent = useAgentStore.getState()
     if (
       previous &&
       !agentRoleRefsEqual(previous.roleRef, p.roleRef) &&
-      agent.conversations[desk]?.sessionId
+      previousSessionId &&
+      agent.conversations[desk]?.sessionId === previousSessionId
     )
       agent.setSessionId(null, desk)
     set({ items: put(get().items, p) })

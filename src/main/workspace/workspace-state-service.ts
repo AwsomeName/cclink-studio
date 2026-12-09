@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '../../shared/owner/profile'
 import {
   defaultDiaryDirectory,
   defaultDiaryTimezone,
@@ -110,6 +111,9 @@ const PROJECT_METADATA_DIR = '.cclink-studio'
 const PROJECT_MANIFEST_FILE = 'project.json'
 const PROJECT_STATE_DIR = 'state'
 const INDEX_TOUCH_INTERVAL_MS = 5_000
+
+// Main-only mutation. IPC values cannot select this operation.
+const reconcileOwnerSessions = Symbol('reconcileOwnerSessions')
 
 interface ConversationSnapshotShape {
   schemaVersion?: unknown
@@ -492,7 +496,7 @@ export class WorkspaceStateService {
   private readonly pendingOperations = new Set<Promise<unknown>>()
   private readonly fixedSpacesListeners = new Set<() => void>()
 
-  constructor() {
+  constructor(private readonly isOwnerSessionCurrent?: (id: string, sessionId: string) => boolean) {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
     this.backupFilePath = `${this.stateFilePath}.bak`
     this.tempFilePath = `${this.stateFilePath}.${process.pid}.tmp`
@@ -1192,6 +1196,62 @@ export class WorkspaceStateService {
     return context.projectId
   }
 
+  /** Refresh the retiring session's project even when the renderer is displaying another one. */
+  async refreshOwnerSessionSnapshots(workspaceKey: string | null): Promise<void> {
+    const keys = new Set<string | null>()
+    for (const entry of [
+      ...Object.values(this.state.localWorkspaces),
+      ...Object.values(this.state.workspaces),
+    ])
+      if (entry.workspaceKey === workspaceKey) keys.add(entry.ownerKey ?? null)
+    for (const ownerKey of keys) {
+      try {
+        await this.setSection(workspaceKey, 'agentConversations', reconcileOwnerSessions, ownerKey)
+      } catch (error) {
+        // Detached projects are reconciled when their snapshot is next opened.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+  }
+
+  private reconcileOwnerSessionIds(value: unknown, previous?: unknown): unknown {
+    const saved = value as ConversationSnapshotShape | undefined
+    if (!this.isOwnerSessionCurrent || !saved?.conversations) return value
+    let conversations = saved.conversations
+    for (const [id, item] of Object.entries(saved.conversations)) {
+      if (!isOwnerConversationId(id) || !item || typeof item !== 'object' || !('sessionId' in item))
+        continue
+      if (typeof item.sessionId !== 'string' || this.isOwnerSessionCurrent(id, item.sessionId))
+        continue
+      if (conversations === saved.conversations) conversations = { ...conversations }
+      // A delayed renderer flush may arrive after the replacement session was already persisted.
+      const prior = (previous as ConversationSnapshotShape | undefined)?.conversations?.[id] as
+        | { sessionId?: string; sessionCompatibilityFingerprint?: string | null }
+        | undefined
+      const current =
+        prior?.sessionId && this.isOwnerSessionCurrent(id, prior.sessionId) ? prior : null
+      conversations[id] = {
+        ...item,
+        sessionId: current?.sessionId ?? null,
+        sessionCompatibilityFingerprint: current?.sessionCompatibilityFingerprint ?? null,
+      }
+    }
+    return conversations === saved.conversations ? value : { ...saved, conversations }
+  }
+
+  private async reconcileSnapshot(
+    snapshot: WorkspaceStateSnapshot,
+  ): Promise<WorkspaceStateSnapshot> {
+    const section = snapshot.sections.agentConversations
+    if (this.reconcileOwnerSessionIds(section) === section) return snapshot
+    return this.setSection(
+      snapshot.workspaceKey,
+      'agentConversations',
+      reconcileOwnerSessions,
+      snapshot.ownerKey,
+    )
+  }
+
   async getSnapshot(
     workspaceKey?: string | null,
     ownerKey?: string | null,
@@ -1201,7 +1261,7 @@ export class WorkspaceStateService {
       const snapshot = this.getCentralSnapshot(workspaceKey, ownerKey)
       this.recordSnapshotSelection(snapshot, workspaceKey, ownerKey, 'central')
       await this.recoveryDiagnostics.flush()
-      return snapshot
+      return this.reconcileSnapshot(snapshot)
     }
 
     const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
@@ -1210,7 +1270,7 @@ export class WorkspaceStateService {
     try {
       const snapshot = await this.getLocalSnapshot(workspacePath, ownerKey, workspaceKey)
       await this.recoveryDiagnostics.flush()
-      return snapshot
+      return this.reconcileSnapshot(snapshot)
     } catch (error) {
       this.recordRecoveryTrace({
         event: 'snapshot-missing',
@@ -1707,6 +1767,8 @@ export class WorkspaceStateService {
       return protectLegacyBrowserBookmarks(current.sections.browserTabs, value)
     }
     if (section !== 'agentConversations') return value
+    if (value === reconcileOwnerSessions)
+      return this.reconcileOwnerSessionIds(current.sections.agentConversations)
     if (options?.clearActiveConversationId) {
       const saved = current.sections.agentConversations as ConversationSnapshotShape | undefined
       return saved?.activeConversationId === options.clearActiveConversationId
@@ -1732,7 +1794,7 @@ export class WorkspaceStateService {
         previousSummary,
       })
     }
-    return result.value
+    return this.reconcileOwnerSessionIds(result.value, current.sections.agentConversations)
   }
 
   private async resolveLocalWorkspacePath(workspacePath: string): Promise<string> {

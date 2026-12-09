@@ -1,3 +1,4 @@
+import { OwnerIdentityContext } from './owner-identity-context'
 import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -107,7 +108,9 @@ it('keeps a 记忆.md the user edited and accepts facts that merely mention a li
 
 it('keeps the active rule when its session reset fails and retries safely', async () => {
   const { dir, folder } = await setup()
-  const reset = vi.fn(async () => {}).mockRejectedValueOnce(Error('持久化失败'))
+  const reset = vi
+    .fn(async (_owner: string, commit: () => Promise<void>) => commit())
+    .mockRejectedValueOnce(Error('持久化失败'))
   const changed = vi.fn()
   const memory = new OwnerMemoryService(
     join(dir, 'owners'),
@@ -139,10 +142,21 @@ it('drains live desk memory calls during revocation without waiting on its own w
     join(dir, 'owners'),
     async () => folder,
     Date.now,
-    async () => {
+    async (_owner, commit) => {
+      const ctx = new OwnerIdentityContext({
+        profile: async () => ({ status: 'active', name: '测试', duty: '' }) as never,
+        role: () => undefined,
+        description: async () => '',
+        deskFiles: async () => ({ workspace: folder, readRoots: [], deniedRoots: [] }),
+        memory: (ownerId, query) => memory.inject(ownerId, query),
+      })
+      await expect(
+        ctx.notes({ ownerId: owner, affairId: null }, '', 'owner-desk-' + owner),
+      ).rejects.toThrow('正在撤销')
       await expect(memory.inject(owner, '')).rejects.toThrow('正在撤销')
       await expect(memory.listForSession(owner)).rejects.toThrow('正在撤销')
       await expect(memory.propose(owner, proposal)).rejects.toThrow('正在撤销')
+      await commit()
     },
   )
   const rule = await memory.propose(owner, proposal)

@@ -45,6 +45,12 @@ export interface OwnerRuntimeDeps {
   sessionsFile: string
 }
 
+function affairSessionIds(affairId: string): string[] {
+  return ['main', 'chat', ...'abcdefghijklmnopqrstuvwxyz'].map(
+    (mode) => 'owner-' + affairId + '-' + mode,
+  )
+}
+
 /**
  * The Owner runtime (ADR 0039): the only thing that advances Owner affairs. It runs the shared
  * research loop in the main process, so affairs keep moving whatever the windows show. Affair
@@ -123,11 +129,7 @@ export class OwnerRuntime {
   async forgetAffairSessions(affairId: string): Promise<void> {
     const bridge = this.deps.bridge()
     if (!bridge) throw Error('Agent 服务未就绪，无法清除旧 Bot 的原生会话')
-    await Promise.all(
-      ['main', 'chat', ...'abcdefghijklmnopqrstuvwxyz'].map((mode) =>
-        bridge.closeConversation('owner-' + affairId + '-' + mode),
-      ),
-    )
+    await Promise.all(affairSessionIds(affairId).map((id) => bridge.closeConversation(id)))
   }
 
   async changeRole<T>(ownerId: string, commit: () => Promise<T>): Promise<T> {
@@ -143,14 +145,15 @@ export class OwnerRuntime {
     return bridge.withClosedOwnerSessions(ids, commit)
   }
 
-  async forgetOwnerSessions(ownerId: string): Promise<void> {
+  async forgetOwnerSessions(ownerId: string, commit: () => Promise<void>): Promise<void> {
     const { items, errors } = await this.deps.affairs.list()
     if (errors.length) throw Error(errors.join('；'))
     const bridge = this.deps.bridge()
     if (!bridge) throw Error('Agent 服务未就绪，无法清除主聊天会话')
-    await bridge.closeConversation('owner-desk-' + ownerId)
+    const ids = [ownerDeskConversation(ownerId)]
     for (const affair of items)
-      if (affair.ownerId === ownerId) await this.forgetAffairSessions(affair.id)
+      if (affair.ownerId === ownerId) ids.push(...affairSessionIds(affair.id))
+    await bridge.withClosedOwnerSessions(ids, commit)
   }
 
   private async loadKinds() {

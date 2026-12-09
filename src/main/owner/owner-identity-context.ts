@@ -1,3 +1,4 @@
+import { OwnerMemoryRevocationError } from './owner-memory'
 import { createHash } from 'node:crypto'
 import { recordMainDiagnosticLog } from '../diagnostics/main-diagnostic-log'
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
@@ -57,7 +58,8 @@ export class OwnerIdentityContext {
         sourcesUnavailable.push('description')
         return null
       }),
-      this.sources.memory(id, query.slice(0, 4000)).catch(() => {
+      this.sources.memory(id, query.slice(0, 4000)).catch((error) => {
+        if (error instanceof OwnerMemoryRevocationError) throw error
         sourcesUnavailable.push('memory')
         return null
       }),

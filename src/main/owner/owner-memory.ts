@@ -25,6 +25,8 @@ const RULE_BUDGET = 1500
 const FACT_BUDGET = 2000
 const MAX_FACTS = 8
 
+export class OwnerMemoryRevocationError extends Error {}
+
 /**
  * The single writer of Owner memory (ADR 0040). Entries live in
  * `userData/owners/<ownerId>/memory.json` with an append-only `memory-audit.jsonl`; a readable copy
@@ -40,7 +42,10 @@ export class OwnerMemoryService {
     /** The Owner's readable folder (我的空间/Owner/<名字>), for 记忆.md. */
     private readonly folder: (ownerId: string) => Promise<string>,
     private readonly now: () => number = Date.now,
-    private readonly forgetRuleSessions?: (ownerId: string) => Promise<void>,
+    private readonly forgetRuleSessions?: (
+      ownerId: string,
+      commit: () => Promise<void>,
+    ) => Promise<void>,
     private readonly changed?: (ownerId: string) => void,
   ) {}
   private serial<T>(fn: () => Promise<T>) {
@@ -130,7 +135,8 @@ export class OwnerMemoryService {
     )
   }
   private assertSessionAvailable(ownerId: string) {
-    if (this.removals.has(ownerId)) throw Error('正在撤销记忆，请在本轮结束后重试')
+    if (this.removals.has(ownerId))
+      throw new OwnerMemoryRevocationError('正在撤销记忆，请在本轮结束后重试')
   }
   async listForSession(ownerId: string): Promise<MemoryEntry[]> {
     this.assertSessionAvailable(ownerId)
@@ -200,18 +206,22 @@ export class OwnerMemoryService {
       const data = await this.load(ownerId)
       const entry = data.entries.find((x) => x.id === id)
       if (!entry || entry.status === 'removed') return
-      if (entry.kind === 'rule' && entry.status === 'active')
-        await this.forgetRuleSessions?.(ownerId)
-      await this.store(
-        ownerId,
-        {
-          version: 1,
-          entries: data.entries.map((x) =>
-            x.id === id ? { ...x, text: '', status: 'removed' as const, updatedAt: this.now() } : x,
-          ),
-        },
-        { op: 'remove', id },
-      )
+      const commit = () =>
+        this.store(
+          ownerId,
+          {
+            version: 1,
+            entries: data.entries.map((x) =>
+              x.id === id
+                ? { ...x, text: '', status: 'removed' as const, updatedAt: this.now() }
+                : x,
+            ),
+          },
+          { op: 'remove', id },
+        )
+      if (entry.kind === 'rule' && entry.status === 'active' && this.forgetRuleSessions)
+        await this.forgetRuleSessions(ownerId, commit)
+      else await commit()
     })
     this.removals.set(ownerId, removal)
     try {

@@ -214,6 +214,9 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           },
           usageLedgerService: runtime.usageLedgerService ?? undefined,
           roleRegistry: runtime.agentRoleRegistry ?? undefined,
+          refreshOwnerSessionSnapshots: async (key) => {
+            await runtime.workspaceStateService?.refreshOwnerSessionSnapshots(key)
+          },
           runtimeStateStore: runtime.agentRuntimeStateStore,
         },
       )

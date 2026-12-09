@@ -15,6 +15,29 @@ beforeEach(() => {
 })
 
 describe('applyAgentStreamEventToStore', () => {
+  it('clears the retired Bot ID, keeps history and ignores a delayed notification for an older session', () => {
+    const store = useAgentStore.getState()
+    const id = store.createConversation({ id: 'owner-desk-test' })
+    store.addSystemMessage('保留记录', id)
+    store.setSessionId('old', id)
+    const current = () => useAgentStore.getState().conversations[id]
+    const previous = current().messages
+    const event = {
+      type: 'system',
+      subtype: 'owner-session-invalidated',
+      conversationId: id,
+      retiredSessionId: 'old',
+      recovered: true,
+    }
+    applyAgentStreamEventToStore(event)
+    expect(current().sessionId).toBeNull()
+    expect(current().messages.slice(0, -1)).toEqual(previous)
+    expect(current().messages.at(-1)?.rawText).toContain('本条消息将使用新会话')
+    store.setSessionId('new', id)
+    applyAgentStreamEventToStore(event)
+    expect(current().sessionId).toBe('new')
+    expect(current().messages).toHaveLength(previous.length + 1)
+  })
   it('projects the actual Agent chosen by main only for the matching active run', () => {
     const id = useAgentStore.getState().activeConversationId
     useAgentStore.getState().setSessionId('old-product-session', id)

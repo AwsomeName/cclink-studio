@@ -1,3 +1,4 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
 import { useEffect } from 'react'
 import { useAgentStore } from '../stores/agent-store'
 import { useSettingsStore } from '../stores/settings-store'
@@ -18,6 +19,8 @@ type AgentStreamEventPayload = {
   protocol?: 'studio-agent-event-v1'
   type?: string
   subtype?: string
+  retiredSessionId?: string
+  recovered?: boolean
   session_id?: string
   sessionCompatibilityFingerprint?: string | null
   conversationId?: string
@@ -116,6 +119,22 @@ export function applyAgentStreamEventToStore(
 
   switch (event.type) {
     case 'system': {
+      if (
+        event.subtype === 'owner-session-invalidated' &&
+        conversationId &&
+        isOwnerConversationId(conversationId)
+      ) {
+        const current = store.conversations[conversationId]
+        if (event.retiredSessionId && current?.sessionId === event.retiredSessionId) {
+          store.setSessionId(null, conversationId, null)
+          if (event.recovered)
+            store.addSystemMessage(
+              '旧 Bot 会话已失效，本条消息将使用新会话。聊天记录已保留。',
+              conversationId,
+            )
+        }
+        return
+      }
       if (event.subtype === 'runtime-selected' && conversationId && event.runId) {
         store.setSessionId(null, conversationId, event.sessionCompatibilityFingerprint)
       }

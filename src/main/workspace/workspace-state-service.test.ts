@@ -43,6 +43,60 @@ afterEach(async () => {
 })
 
 describe('WorkspaceStateService', () => {
+  it('retires native IDs on disk for an inactive project and filters a delayed renderer write', async () => {
+    const id = 'owner-desk-test'
+    let trusted: string | null = 'old'
+    const service = new WorkspaceStateService((key, session) => key !== id || session === trusted)
+    await service.loadState()
+    const original = {
+      conversations: {
+        [id]: {
+          id,
+          sessionId: 'old',
+          sessionCompatibilityFingerprint: 'fp',
+          messages: [{ id: 'm', content: '保留记录' }],
+        },
+        'owner-other-chat': { sessionId: 'other' },
+      },
+      activeConversationId: id,
+      conversationOrder: [id, 'owner-other-chat'],
+    }
+    await service.setSection(workspaceB, 'agentConversations', original, 'local-user')
+    await service.getSnapshot(workspaceA)
+    trusted = null
+    await service.refreshOwnerSessionSnapshots(workspaceB)
+    // Read through a fresh service with no validator: the inactive project's file itself changed.
+    const reader = new WorkspaceStateService()
+    await reader.loadState()
+    const expected = {
+      ...original,
+      conversations: {
+        ...original.conversations,
+        [id]: {
+          ...original.conversations[id],
+          sessionId: null,
+          sessionCompatibilityFingerprint: null,
+        },
+      },
+    }
+    const disk = () =>
+      reader.getSnapshot(workspaceB, 'local-user').then((s) => s.sections.agentConversations)
+    expect(await disk()).toEqual(expected)
+    await service.setSection(workspaceB, 'agentConversations', original, 'local-user')
+    expect(await disk()).toEqual(expected)
+    trusted = 'replacement'
+    const replaced = {
+      ...original,
+      conversations: {
+        ...original.conversations,
+        [id]: { ...original.conversations[id], sessionId: trusted },
+      },
+    }
+    await service.setSection(workspaceB, 'agentConversations', replaced, 'local-user')
+    await service.setSection(workspaceB, 'agentConversations', original, 'local-user')
+    expect(await disk()).toEqual(replaced)
+  })
+
   it('creates and registers exactly one default identity across concurrent requests and restart', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

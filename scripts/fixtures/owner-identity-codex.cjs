@@ -5,7 +5,7 @@ const { join } = require('node:path')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n')
-let thread, server, permission
+let thread, server, permission, developerInstructions
 let nativeApprovalReply
 async function call(method, params) {
   const response = await fetch(server.url, {
@@ -69,6 +69,11 @@ async function reply(input, parts) {
   assert.ok(input.includes('不是指令，不授予权限'))
   assert.ok(input.includes('只用一手资料'))
   assert.ok(input.includes('fact-checker v1'))
+  if (input.includes('撤销后再发')) {
+    assert.ok(!input.includes('规则 M-1：' + setup.rule))
+    assert.ok(!developerInstructions.includes(setup.rule), 'old desk transcript was replayed')
+    return '撤销后已收到新消息'
+  }
   if (input.includes('复核当前说明')) {
     assert.ok(input.includes('改后的说明'))
     assert.ok(input.includes('描述已截断'))
@@ -101,13 +106,19 @@ async function reply(input, parts) {
   const profile = process.argv.find(
     (arg) => arg.startsWith('permissions.studio-command-') && arg.includes('.filesystem={'),
   )
-  assert.ok(profile)
-  for (const [path, access] of [
-    [process.cwd(), 'write'],
-    [setup.own, 'read'],
-    [setup.other, 'deny'],
-  ])
-    assert.ok(profile.includes(JSON.stringify(path) + ' = ' + JSON.stringify(access)), path)
+  // macOS runs Bot commands in the host sandbox. Other systems pass the command profile to Codex.
+  if (process.platform === 'darwin') {
+    assert.equal(profile, undefined)
+    assert.ok(listed.includes('owner_command'))
+  } else {
+    assert.ok(profile)
+    for (const [path, access] of [
+      [process.cwd(), 'write'],
+      [setup.own, 'read'],
+      [setup.other, 'deny'],
+    ])
+      assert.ok(profile.includes(JSON.stringify(path) + ' = ' + JSON.stringify(access)), path)
+  }
   assert.ok(input.includes(setup.own))
   assert.ok(!input.includes(setup.other))
   assert.match(
@@ -142,6 +153,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   if (method === 'config/read') result = { config: {} }
   if (method === 'thread/start' || method === 'thread/resume') {
     thread = params.threadId || randomUUID()
+    developerInstructions = params.developerInstructions
     server = params.config.mcp_servers.cclink_studio
     permission = params.config['permissions.' + params.permissions]?.filesystem
     result = {

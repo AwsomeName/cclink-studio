@@ -51,11 +51,12 @@ function createMockQuery(
 function createBridge(
   runtimeStateStore?: AgentRuntimeStateStore,
   apiKey = 'test-key',
+  send = vi.fn(),
 ): AgentBridge {
   return new AgentBridge(
     {
       isDestroyed: () => false,
-      webContents: { send: vi.fn() },
+      webContents: { send },
     } as never,
     null,
     {
@@ -419,6 +420,34 @@ describe('AgentBridge main-process Claude session trust', () => {
     await bridge.destroy()
   })
 
+  it('sends a stale Bot message exactly once in a fresh native session and announces recovery', async () => {
+    const send = vi.fn()
+    const bridge = createBridge(undefined, undefined, send)
+    const id = 'owner-' + randomUUID() + '-chat'
+    queryMock.mockImplementation(() => createMockQuery('fresh-id'))
+    try {
+      const receipt = await bridge.sendMessage('continue', id, {
+        sessionId: 'revoked-id',
+        workspaceRef: { kind: 'global' },
+      })
+      expect(receipt.runtimeSessionMode).toBe('new')
+      await vi.waitFor(() => expect(bridge.isBusy(id)).toBe(false))
+      expect(queryMock).toHaveBeenCalledTimes(1)
+      expect(queryMock.mock.calls[0][0].options.resume).toBeUndefined()
+      expect(send).toHaveBeenCalledWith(
+        'agent:stream',
+        expect.objectContaining({
+          conversationId: id,
+          subtype: 'owner-session-invalidated',
+          retiredSessionId: 'revoked-id',
+          recovered: true,
+        }),
+      )
+    } finally {
+      await bridge.destroy()
+    }
+  })
+
   it.each(['reassign', 'revoke-rule', 'change-role'])(
     'starts a fresh Studio run after a cold %s',
     async (operation) => {
@@ -451,7 +480,8 @@ describe('AgentBridge main-process Claude session trust', () => {
         }
         const coldStore = new AgentRuntimeStateStore(file)
         await coldStore.load()
-        const cold = createBridge(coldStore)
+        const send = vi.fn()
+        const cold = createBridge(coldStore, undefined, send)
         const affairs = new AffairDirectoryService(
           join(directory, 'index'),
           async () => directory,
@@ -500,7 +530,12 @@ describe('AgentBridge main-process Claude session trust', () => {
             join(directory, 'memory'),
             async () => directory,
             Date.now,
-            (owner) => runtime.forgetOwnerSessions(owner),
+            (owner, commit) =>
+              runtime.forgetOwnerSessions(owner, async () => {
+                await expect(cold.sendMessage('continue', desk)).rejects.toThrow('正在切换')
+                await expect(start(cold)).rejects.toThrow('正在切换')
+                await commit()
+              }),
           )
           const rule = await memory.propose(ownerId, {
             kind: 'rule',
@@ -511,6 +546,14 @@ describe('AgentBridge main-process Claude session trust', () => {
           await memory.confirm(ownerId, rule.id)
           await memory.remove(ownerId, rule.id)
         }
+        expect(send).toHaveBeenCalledWith(
+          'agent:stream',
+          expect.objectContaining({
+            subtype: 'owner-session-invalidated',
+            conversationId: conversation,
+            retiredSessionId: 'old-session',
+          }),
+        )
         const disk = new AgentRuntimeStateStore(file)
         await disk.load()
         if (operation === 'change-role') {

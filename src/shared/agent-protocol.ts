@@ -92,6 +92,9 @@ export interface ClaudeStreamEventData {
   sessionCompatibilityFingerprint?: string | null
   operation?: 'message' | 'compact'
   subtype?: string
+  /** Present on main-process owner-session-invalidated events. */
+  retiredSessionId?: string
+  recovered?: boolean
   session_id?: string
   status?: 'compacting' | 'requesting' | null
   compact_result?: 'success' | 'failed'

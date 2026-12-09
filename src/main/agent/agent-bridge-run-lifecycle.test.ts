@@ -156,6 +156,63 @@ describe('AgentBridge run lifecycle', () => {
     }
   })
 
+  it('drains a compaction still resolving desk grants and rejects new compactions during the commit', async () => {
+    const store = new AgentRuntimeStateStore()
+    const { bridge } = createBridge({ cancelForRun: vi.fn() }, store)
+    const workspace = await realpath(claudeConfigDir)
+    const id = 'owner-desk-test'
+    const status = bridge.getStatus(id)
+    const payload = {
+      runId: 'compact-before-revocation',
+      sessionId: 'old-native',
+      sessionCompatibilityFingerprint: status.sessionCompatibilityFingerprint,
+      workspaceRef: { kind: 'local' as const, path: workspace },
+      configuration: status.conversationConfiguration,
+    }
+    await store.rememberSession({
+      conversationId: id,
+      sessionId: payload.sessionId,
+      compatibilityFingerprint: status.sessionCompatibilityFingerprint!,
+      runtimeBindingKey: 'claude-code',
+      workspaceKey: workspace,
+      updatedAt: Date.now(),
+    })
+    let resume!: () => void
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const deskFiles = vi.fn(async () => {
+      await gate
+      return { workspace, readRoots: [join(workspace, 'old-grant')], deniedRoots: [] }
+    })
+    bridge.setOwnerIdentity(
+      new OwnerIdentityContext({
+        profile: async () => undefined,
+        role: () => undefined,
+        description: async () => '',
+        memory: async () => ({ text: '', used: [] }),
+        deskFiles,
+      }),
+    )
+    try {
+      const compact = bridge.compactConversation(id, payload)
+      const rejected = expect(compact).rejects.toThrow('取消')
+      await vi.waitFor(() => expect(deskFiles).toHaveBeenCalledOnce())
+      const release = bridge.releaseOwnerDesk(id)
+      await vi.waitFor(() => expect(store.getRun(id, payload.runId)?.status).toBe('cancelling'))
+      resume()
+      await Promise.all([rejected, release])
+      expect(store.getRun(id, payload.runId)?.status).toBe('cancelled')
+      await bridge.withClosedOwnerSessions([id], async () => {
+        await expect(bridge.compactConversation(id, payload)).rejects.toThrow('正在切换')
+      })
+      expect(queryMock).not.toHaveBeenCalled()
+    } finally {
+      resume()
+      await bridge.destroy()
+    }
+  })
+
   it('reports a failed desk cancellation and keeps the grant occupied', async () => {
     const query = createBlockingQuery()
     query.close.mockImplementationOnce(() => {
