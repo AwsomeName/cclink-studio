@@ -1,0 +1,1582 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · Bot 面板 R2 交互效果图（2026-12-09）</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111316;
+    --chrome: #181b1f;
+    --rail: #14171b;
+    --panel: #1b1f24;
+    --surface: #22272e;
+    --surface-2: #2a3038;
+    --surface-hover: #323a44;
+    --line: #2d343e;
+    --line-strong: #414b57;
+    --ink: #eef1f4;
+    --body: #cfd6dd;
+    --muted: #8f9ca7;
+    --dim: #68737e;
+    --blue: #58a6ff;
+    --blue-solid: #2f74c0;
+    --blue-bg: rgba(88, 166, 255, 0.14);
+    --blue-line: rgba(88, 166, 255, 0.44);
+    --green: #69c983;
+    --green-bg: rgba(105, 201, 131, 0.14);
+    --amber: #e2b46d;
+    --amber-bg: rgba(226, 180, 109, 0.15);
+    --red: #ec6d75;
+    --red-bg: rgba(236, 109, 117, 0.16);
+    --red-line: rgba(236, 109, 117, 0.45);
+    --purple: #b795f6;
+    --purple-bg: rgba(183, 149, 246, 0.15);
+    --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font: 12.5px/1.5 var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ===== Preview Control Bar ===== */
+  .demo-bar {
+    height: 40px; background: #0c0e11; border-bottom: 1px solid #242a32;
+    display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12px;
+  }
+  .demo-title {
+    font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .demo-badge {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+    background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-line);
+  }
+  .scene-tabs { display: flex; gap: 4px; overflow-x: auto; }
+  .scene-btn {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    padding: 4px 9px; border-radius: 5px; cursor: pointer; font: inherit; white-space: nowrap;
+  }
+  .scene-btn:hover { background: var(--surface); color: var(--ink); }
+  .scene-btn.active { background: var(--surface-2); color: var(--ink); border-color: var(--blue-line); }
+  .demo-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .demo-pill {
+    border: 1px solid var(--line); background: var(--surface); color: var(--body);
+    padding: 3px 9px; border-radius: 5px; cursor: pointer; font-size: 11.5px; white-space: nowrap;
+  }
+  .demo-pill:hover { border-color: var(--line-strong); color: var(--ink); }
+  .demo-pill.hot { border-color: var(--red-line); background: var(--red-bg); color: var(--red); }
+  .demo-pill.active { border-color: var(--amber); background: var(--amber-bg); color: var(--amber); }
+
+  /* ===== Studio App Shell ===== */
+  .app-shell { height: calc(100vh - 40px); display: flex; flex-direction: column; position: relative; }
+
+  /* Topbar (v0.2.66 realistic: NO top-left Bot button!) */
+  .topbar {
+    height: 36px; flex: none; background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  }
+  .tb-group { display: flex; align-items: center; gap: 3px; flex: none; }
+  .tb-icon {
+    height: 26px; min-width: 26px; padding: 0 6px; border-radius: 5px;
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    font: 12px/1 var(--font); cursor: pointer; position: relative;
+  }
+  .tb-icon:hover { background: var(--surface); color: var(--ink); }
+  .tb-icon.active { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+  .tb-sep { width: 1px; height: 16px; background: var(--line-strong); margin: 0 3px; }
+  .project-strip { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 2px; height: 36px; overflow-x: auto; }
+  .proj-tab {
+    height: 36px; padding: 0 11px; border: none; background: transparent; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 5px; font: 12px/1 var(--font);
+    cursor: pointer; position: relative; white-space: nowrap;
+  }
+  .proj-tab:hover { color: var(--ink); background: rgba(255,255,255,0.03); }
+  .proj-tab.active { color: var(--ink); background: var(--panel); font-weight: 550; }
+  .proj-tab.active::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--blue);
+  }
+  .tb-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--amber);
+    position: absolute; top: 4px; right: 4px;
+  }
+
+  /* ===== Main 3-Column Area ===== */
+  .main-area { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+  /* Left Sidebar (v0.2.66: top panel + ProjectSessionsDock + 项目设置 footer) */
+  .left-col {
+    width: 264px; flex: none; background: var(--rail); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .side-top { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .side-header {
+    height: 34px; flex: none; padding: 0 10px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .side-title { font-weight: 600; font-size: 12.5px; color: var(--ink); }
+  .side-nav-switch {
+    margin-left: auto; display: flex; gap: 2px; background: var(--bg);
+    padding: 2px; border-radius: 5px; border: 1px solid var(--line);
+  }
+  .side-nav-switch button {
+    border: 0; background: transparent; color: var(--muted); font: 11px/1 var(--font);
+    padding: 3px 7px; border-radius: 3px; cursor: pointer;
+  }
+  .side-nav-switch button.active { background: var(--surface-2); color: var(--ink); }
+
+  /* Handoff Scope Bar (Point 4) */
+  .handoff-toolbar {
+    padding: 8px 10px 6px; display: flex; align-items: center; gap: 5px; flex: none;
+  }
+  .scope-tabs {
+    flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px;
+    background: var(--bg); padding: 2px; border-radius: 6px; border: 1px solid var(--line);
+  }
+  .scope-tab {
+    border: 0; background: transparent; color: var(--muted); border-radius: 4px;
+    padding: 4px 5px; font: 11.5px/1.15 var(--font); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .scope-tab:hover { color: var(--ink); }
+  .scope-tab.active { background: var(--surface-2); color: var(--ink); font-weight: 550; }
+  .scope-tab .cnt { font-size: 10.5px; color: var(--muted); }
+  .scope-tab.active .cnt { color: var(--blue); }
+  .scope-single {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  }
+  .scope-select {
+    background: var(--surface); color: var(--body); border: 1px solid var(--line);
+    border-radius: 5px; padding: 3px 6px; font: 11.5px var(--font); max-width: 118px;
+  }
+  .icon-btn {
+    width: 24px; height: 24px; border-radius: 5px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
+  }
+  .icon-btn:hover { background: var(--surface); color: var(--ink); }
+
+  .side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 8px; }
+  .tree-group-head {
+    display: flex; align-items: center; gap: 5px; width: 100%; border: 0; background: transparent;
+    color: var(--muted); font: 11.5px/1.4 var(--font); padding: 5px 4px; cursor: pointer; text-align: left;
+  }
+  .tree-group-head:hover { color: var(--ink); }
+  .tree-group-head .hint { margin-left: auto; font-size: 10.5px; color: var(--red); }
+  .tree-item {
+    padding: 6px 8px; border-radius: 6px; cursor: pointer; margin-bottom: 3px;
+    border: 1px solid transparent; transition: background 0.12s;
+  }
+  .tree-item:hover { background: var(--surface); }
+  .tree-item.active { background: var(--surface-2); border-color: var(--line-strong); }
+  .tree-item-title {
+    display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink);
+  }
+  .tree-item-title span.txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .tree-item-sub {
+    padding-left: 16px; font-size: 11px; color: var(--muted); margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+  .dot.red { background: var(--red); }
+  .dot.blue { background: var(--blue); }
+  .dot.green { background: var(--green); }
+  .dot.amber { background: var(--amber); }
+  .dot.gray { background: var(--dim); }
+
+  /* Bot list rows inside left sidebar */
+  .bot-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px;
+    cursor: pointer; border: 1px solid transparent; margin-bottom: 3px;
+  }
+  .bot-row:hover { background: var(--surface); }
+  .bot-row.active { background: var(--surface-2); border-color: var(--blue-line); }
+  .bot-row-main { flex: 1; min-width: 0; }
+  .bot-row-name { font-size: 12.5px; font-weight: 550; color: var(--ink); display: flex; align-items: center; gap: 5px; }
+  .bot-row-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bot-row-actions { display: flex; gap: 3px; opacity: 0.72; }
+  .bot-row:hover .bot-row-actions { opacity: 1; }
+  .mini-chip-btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--body);
+    border-radius: 4px; padding: 2px 6px; font: 11px var(--font); cursor: pointer;
+  }
+  .mini-chip-btn:hover { background: var(--surface-hover); color: var(--ink); border-color: var(--line-strong); }
+  .red-pill {
+    min-width: 17px; height: 17px; padding: 0 5px; border-radius: 99px;
+    background: var(--red); color: #111; font-weight: 700; font-size: 10.5px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .bot-create-foot {
+    padding: 8px 10px; border-top: 1px solid var(--line); display: flex; gap: 6px;
+  }
+  .bot-create-foot button {
+    flex: 1; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+    border-radius: 5px; padding: 5px 8px; font: 12px var(--font); cursor: pointer;
+  }
+  .bot-create-foot button:hover { background: var(--surface-hover); }
+
+  /* Project Sessions Dock (Point 3: renamed from 会话 to 项目会话) */
+  .dock-sash { height: 4px; background: transparent; border-top: 1px solid var(--line); flex: none; cursor: ns-resize; }
+  .sessions-dock {
+    height: 186px; flex: none; display: flex; flex-direction: column; background: var(--rail);
+  }
+  .dock-head {
+    height: 30px; padding: 0 8px; display: flex; align-items: center; gap: 4px; flex: none;
+  }
+  .dock-title {
+    border: 0; background: transparent; color: var(--ink); font: 600 12px/1 var(--font);
+    display: flex; align-items: center; gap: 5px; cursor: pointer; padding: 2px 4px; border-radius: 4px;
+  }
+  .dock-title .cnt { color: var(--muted); font-weight: 500; }
+  .dock-filters {
+    display: flex; gap: 4px; padding: 0 10px 6px; flex: none;
+  }
+  .dock-filter {
+    border: 0; background: transparent; color: var(--muted); font: 11px var(--font);
+    padding: 2px 7px; border-radius: 99px; cursor: pointer;
+  }
+  .dock-filter.active { background: var(--surface-2); color: var(--ink); }
+  .dock-list { flex: 1; overflow-y: auto; padding: 0 6px 6px; }
+  .dock-row {
+    display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 5px;
+    cursor: pointer; color: var(--body); font-size: 12px;
+  }
+  .dock-row:hover { background: var(--surface); }
+  .dock-row.active { background: var(--surface-2); color: var(--ink); }
+  .dock-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dock-row .time { font-size: 10.5px; color: var(--dim); flex: none; }
+
+  .project-footer {
+    height: 34px; flex: none; border-top: 1px solid var(--line); padding: 0 10px;
+    display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px;
+  }
+
+  /* ===== Center Workbench ===== */
+  .center-col {
+    flex: 1; min-width: 0; background: var(--panel); display: flex; flex-direction: column;
+  }
+  .tab-strip {
+    height: 35px; flex: none; background: var(--chrome); border-bottom: 1px solid var(--line);
+    display: flex; align-items: stretch; gap: 1px; padding: 0 6px; overflow-x: auto;
+  }
+  .wb-tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 0;
+    background: transparent; color: var(--muted); font: 12px var(--font); cursor: pointer;
+    border-right: 1px solid rgba(255,255,255,0.03); position: relative; white-space: nowrap;
+  }
+  .wb-tab:hover { color: var(--ink); background: rgba(255,255,255,0.03); }
+  .wb-tab.active { background: var(--panel); color: var(--ink); font-weight: 550; }
+  .wb-tab.active::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--blue);
+  }
+  .wb-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* ===== Avatar & Common Tags ===== */
+  .avatar {
+    border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; flex: none; color: #0e141b;
+  }
+  .avatar.blue { background: #5da9e9; }
+  .avatar.green { background: #65c68a; }
+  .avatar.amber { background: #e2b46d; }
+  .avatar.purple { background: #b795f6; }
+
+  .tag {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.2;
+    padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--body); white-space: nowrap;
+  }
+  .tag.blue { background: var(--blue-bg); border-color: var(--blue-line); color: var(--blue); }
+  .tag.green { background: var(--green-bg); border-color: rgba(105,201,131,0.4); color: var(--green); }
+  .tag.amber { background: var(--amber-bg); border-color: rgba(226,180,109,0.4); color: var(--amber); }
+  .tag.red { background: var(--red-bg); border-color: var(--red-line); color: var(--red); }
+  .tag.purple { background: var(--purple-bg); border-color: rgba(183,149,246,0.4); color: var(--purple); }
+
+  .btn {
+    border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+    border-radius: 6px; padding: 5px 11px; font: 12px/1.2 var(--font); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface-hover); }
+  .btn.primary { background: var(--blue-solid); border-color: var(--blue); color: #fff; font-weight: 550; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger { background: var(--red-bg); border-color: var(--red-line); color: var(--red); }
+  .btn.quiet { background: transparent; border-color: var(--line); color: var(--body); }
+  .btn.sm { padding: 3px 8px; font-size: 11.5px; }
+
+  /* ===== Bot Settings Page (Center Tab) ===== */
+  .settings-layout { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .settings-nav {
+    width: 176px; flex: none; border-right: 1px solid var(--line); background: #171a1f;
+    padding: 14px 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto;
+  }
+  .settings-nav-head {
+    padding: 2px 8px 10px; border-bottom: 1px solid var(--line); margin-bottom: 8px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .settings-nav-head b { font-size: 13px; display: block; }
+  .settings-nav-head small { font-size: 11px; color: var(--muted); }
+  .snav-item {
+    border: 0; background: transparent; color: var(--muted); text-align: left;
+    padding: 6px 9px; border-radius: 5px; font: 12px var(--font); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .snav-item:hover { background: var(--surface); color: var(--ink); }
+  .snav-item.active { background: var(--surface-2); color: var(--ink); font-weight: 550; }
+  .snav-sep { height: 1px; background: var(--line); margin: 8px 6px; }
+  .snav-global {
+    margin-top: auto; border: 1px dashed var(--line-strong); background: transparent;
+    color: var(--blue); border-radius: 6px; padding: 7px 8px; font: 11.5px var(--font);
+    cursor: pointer; text-align: left;
+  }
+  .snav-global:hover { background: var(--blue-bg); }
+
+  .settings-main { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 26px 40px; }
+  .settings-top-row {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    margin-bottom: 16px;
+  }
+  .settings-top-row h1 { margin: 0; font-size: 18px; font-weight: 650; }
+  .settings-top-row p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+
+  .sec-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    padding: 15px 16px; margin-bottom: 14px;
+  }
+  .sec-card.danger-card { border-color: rgba(236,109,117,0.35); background: rgba(236,109,117,0.04); }
+  .sec-head {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
+  }
+  .sec-head h2 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .sec-head .cap { margin-left: auto; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+  .field:last-child { margin-bottom: 0; }
+  .field label { font-size: 11.5px; color: var(--muted); font-weight: 550; }
+  .input, .select, .textarea {
+    background: #16191e; border: 1px solid var(--line-strong); color: var(--ink);
+    border-radius: 6px; padding: 6px 9px; font: 12.5px/1.45 var(--font); width: 100%;
+  }
+  .textarea { font-family: var(--mono); font-size: 12px; min-height: 118px; resize: vertical; }
+  .readonly-box {
+    background: #16191e; border: 1px solid var(--line); border-radius: 6px;
+    padding: 9px 11px; display: flex; align-items: center; gap: 10px;
+  }
+  .readonly-box .path { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .hint-note { font-size: 11.5px; color: var(--muted); margin: 4px 0 0; }
+
+  .level-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .level-opt {
+    border: 1px solid var(--line); background: #181c21; border-radius: 7px;
+    padding: 9px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+  }
+  .level-opt:hover { border-color: var(--line-strong); }
+  .level-opt.selected { border-color: var(--blue); background: var(--blue-bg); }
+  .level-opt b { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .level-opt small { font-size: 11px; color: var(--muted); line-height: 1.4; }
+
+  .info-banner {
+    padding: 9px 11px; border-radius: 6px; font-size: 11.5px; line-height: 1.45;
+    border: 1px solid var(--line); background: #171b20; color: var(--body);
+  }
+  .info-banner.amber { border-color: rgba(226,180,109,0.4); background: var(--amber-bg); color: #f2d5a4; }
+  .info-banner.green { border-color: rgba(105,201,131,0.35); background: var(--green-bg); color: #bfe8cb; }
+
+  .mem-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    background: #171a1f; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px;
+  }
+  .mem-row .txt { flex: 1; font-size: 12px; color: var(--ink); }
+  .mem-row .meta { font-size: 11px; color: var(--dim); }
+
+  .kv-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 10px; background: #171a1f; border: 1px solid var(--line); border-radius: 6px;
+    margin-bottom: 7px;
+  }
+  .kv-row b { font-size: 12.5px; display: block; }
+  .kv-row small { font-size: 11px; color: var(--muted); }
+
+  /* ===== Slim Bot Board ===== */
+  .board-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 28px; }
+  .board-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .board-head h1 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .board-head .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .board-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .board-summary-strip {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 7px 11px; border-radius: 7px; background: #171a1f; border: 1px solid var(--line);
+    margin-bottom: 16px; font-size: 11.5px; color: var(--muted);
+  }
+  .board-summary-strip button {
+    margin-left: auto; border: 0; background: transparent; color: var(--blue);
+    font: 11.5px var(--font); cursor: pointer; padding: 0;
+  }
+  .board-sec { margin-bottom: 18px; }
+  .board-sec h3 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+  .affair-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    padding: 11px 12px; display: flex; flex-direction: column; gap: 7px; cursor: pointer;
+  }
+  .affair-card:hover { border-color: var(--line-strong); }
+  .affair-card.red { border-color: var(--red-line); }
+  .affair-card-head { display: flex; align-items: flex-start; gap: 6px; }
+  .affair-card-head b { flex: 1; font-size: 12.5px; line-height: 1.35; }
+  .affair-card-ask {
+    background: rgba(236,109,117,0.09); border: 1px solid rgba(236,109,117,0.3);
+    border-radius: 6px; padding: 7px 9px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .affair-card-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--muted); padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.05);
+  }
+
+  /* ===== Right Column (Bot Main Chat / Project Sessions List) ===== */
+  .right-col {
+    width: 400px; flex: none; background: #171a1f; border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0; position: relative;
+  }
+  .desk-head {
+    height: 46px; flex: none; padding: 0 11px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; background: var(--chrome); position: relative;
+  }
+  .desk-who { flex: 1; min-width: 0; }
+  .desk-who b { display: block; font-size: 13px; line-height: 1.25; }
+  .desk-who small {
+    display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .desk-head-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+  .head-btn {
+    height: 26px; padding: 0 8px; border-radius: 5px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--body); font: 11.5px/1 var(--font);
+    cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .head-btn:hover { background: var(--surface-hover); color: var(--ink); border-color: var(--line-strong); }
+  .head-btn.active { border-color: var(--blue-line); background: var(--blue-bg); color: var(--blue); }
+
+  /* Overflow Menu (...) */
+  .ops-menu {
+    position: absolute; top: 44px; right: 10px; width: 226px; z-index: 40;
+    background: #20252c; border: 1px solid var(--line-strong); border-radius: 8px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.48); padding: 6px; display: none;
+  }
+  .ops-menu.open { display: block; }
+  .ops-meta { padding: 5px 8px 7px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 11px; color: var(--muted); }
+  .ops-item {
+    width: 100%; border: 0; background: transparent; color: var(--body); text-align: left;
+    padding: 6px 8px; border-radius: 5px; font: 12px var(--font); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .ops-item:hover { background: var(--surface-hover); color: var(--ink); }
+
+  /* Point 1: Redesigned Single-Line Blocker Bar + Overlay Popover */
+  .blocker-strip {
+    height: 32px; flex: none; padding: 0 11px;
+    background: rgba(236, 109, 117, 0.12); border-bottom: 1px solid var(--red-line);
+    display: flex; align-items: center; gap: 7px; font-size: 11.5px; cursor: pointer;
+  }
+  .blocker-strip .msg { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f6b3b8; }
+  .blocker-strip .toggle { color: var(--ink); font-weight: 550; flex: none; }
+
+  .blocker-popover {
+    position: absolute; top: 78px; left: 10px; right: 10px; z-index: 35;
+    background: #1f242b; border: 1px solid var(--red-line); border-radius: 9px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.58); padding: 10px; display: none;
+  }
+  .blocker-popover.open { display: block; }
+  .blocker-pop-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 8px;
+  }
+  .blocker-card {
+    background: #171b20; border: 1px solid var(--line); border-radius: 7px;
+    padding: 9px 10px; margin-bottom: 8px;
+  }
+  .blocker-card:last-child { margin-bottom: 0; }
+  .blocker-card .aff-link {
+    font-size: 11.5px; color: var(--blue); margin-bottom: 4px; display: block; cursor: pointer;
+  }
+  .blocker-card b { display: block; font-size: 12.5px; margin-bottom: 2px; }
+  .blocker-card small { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 7px; }
+  .blocker-card .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* Chat Messages Area */
+  .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 13px; display: flex; flex-direction: column; gap: 11px; }
+  .chat-sys-receipt {
+    border: 1px solid var(--line); background: #1d2228; border-radius: 7px;
+    padding: 7px 10px; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--body);
+  }
+  .chat-sys-receipt .txt { flex: 1; min-width: 0; }
+  .chat-user {
+    align-self: flex-end; max-width: 85%; background: #263242; border: 1px solid #35475e;
+    border-radius: 9px; padding: 8px 11px; font-size: 12.5px; color: var(--ink);
+  }
+  .chat-bot { font-size: 12.5px; color: var(--body); line-height: 1.6; }
+  .chat-bot .meta { font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+  .chat-bot h4 { margin: 8px 0 3px; font-size: 12.5px; color: var(--ink); }
+  .chat-bot ul { margin: 3px 0 0 18px; padding: 0; }
+
+  .composer {
+    flex: none; margin: 0 10px 10px; border: 1px solid var(--line-strong); background: #1d2127;
+    border-radius: 9px; padding: 8px 10px;
+  }
+  .composer-top { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+  .composer-input { color: var(--muted); font-size: 12.5px; min-height: 36px; }
+  .composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 6px; }
+
+  /* Right Panel: Project Sessions List Mode */
+  .right-list-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .right-list-head {
+    height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--chrome);
+    display: flex; align-items: center; gap: 8px;
+  }
+
+  /* ===== Bottom Status Bar + Global Popover ===== */
+  .status-bar {
+    height: 26px; flex: none; background: #14171c; border-top: 1px solid var(--line);
+    padding: 0 10px; display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--muted);
+  }
+  .sb-btn {
+    border: 0; background: transparent; color: var(--body); font: 11.5px/1 var(--font);
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 4px; cursor: pointer;
+  }
+  .sb-btn:hover, .sb-btn.active { background: var(--surface-2); color: var(--ink); }
+  .sb-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+
+  .global-popover {
+    position: absolute; bottom: 32px; left: 138px; width: 410px; max-height: 430px; z-index: 50;
+    background: #1d2229; border: 1px solid var(--line-strong); border-radius: 10px;
+    box-shadow: 0 16px 44px rgba(0,0,0,0.62); display: none; flex-direction: column; overflow: hidden;
+  }
+  .global-popover.open { display: flex; }
+  .gp-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--chrome);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .gp-tabs { display: flex; gap: 4px; flex: 1; }
+  .gp-tab {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    padding: 4px 8px; border-radius: 5px; font: 11.5px var(--font); cursor: pointer;
+  }
+  .gp-tab.active { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+  .gp-body { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  .gp-missing {
+    border: 1px solid rgba(226,180,109,0.45); background: var(--amber-bg); border-radius: 7px;
+    padding: 8px 10px; margin-bottom: 10px;
+  }
+  .gp-missing-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11.5px; }
+  .gp-proj { font-size: 11px; color: var(--muted); font-weight: 600; margin: 8px 0 5px; display: flex; justify-content: space-between; }
+  .gp-row {
+    background: #16191e; border: 1px solid var(--line); border-radius: 7px;
+    padding: 8px 10px; margin-bottom: 6px; display: flex; align-items: center; gap: 8px;
+  }
+  .gp-row:hover { border-color: var(--line-strong); }
+  .gp-row .info { flex: 1; min-width: 0; }
+  .gp-row b { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gp-row small { display: block; font-size: 11px; color: var(--muted); }
+
+  /* Callout Annotations (toggleable) */
+  .callout-badge {
+    display: none; position: absolute; z-index: 60; pointer-events: none;
+    background: #e2b46d; color: #111; font: 700 10.5px/1.2 var(--font);
+    padding: 2px 6px; border-radius: 4px; box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+  }
+  body.show-callouts .callout-badge { display: inline-block; }
+  body.show-callouts .highlight-1 { outline: 2px solid var(--red); outline-offset: -2px; }
+  body.show-callouts .highlight-2 { outline: 2px solid var(--amber); outline-offset: -1px; }
+  body.show-callouts .highlight-3 { outline: 2px solid #f06d6d; outline-offset: -2px; }
+  body.show-callouts .highlight-4 { outline: 2px solid var(--green); outline-offset: -2px; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- ===== Top Demo Controller ===== -->
+<div class="demo-bar">
+  <div class="demo-title">
+    CCLink Studio · Bot 面板 R2 效果图
+    <span class="demo-badge">v0.2.66 基线设计</span>
+  </div>
+  <div class="scene-tabs" id="sceneTabs">
+    <button class="scene-btn active" data-scene="settings">① 单 Bot 设置页 + 统一右上角</button>
+    <button class="scene-btn" data-scene="board">② 瘦身看板 + 交办两分类</button>
+    <button class="scene-btn" data-scene="blocker">③ 红框修复：单行阻塞浮层</button>
+    <button class="scene-btn" data-scene="no-bot">④ 无 Bot 上下文态 + 项目会话列表</button>
+    <button class="scene-btn" data-scene="global-defaults">⑤ 全局 Bot 默认（Studio 设置）</button>
+  </div>
+  <div class="demo-right">
+    <button class="demo-pill" id="btnGlobalPop">底栏跨项目浮层</button>
+    <button class="demo-pill active" id="btnCallouts">显示 4 点改动标号</button>
+  </div>
+</div>
+
+<!-- ===== Studio App Shell ===== -->
+<div class="app-shell">
+
+  <!-- Studio Topbar -->
+  <header class="topbar">
+    <div class="tb-group">
+      <button class="tb-icon active" title="收起项目导览">◧</button>
+    </div>
+    <div class="project-strip">
+      <button class="proj-tab">air-app</button>
+      <button class="proj-tab">研发日记</button>
+      <button class="proj-tab">桌面机器人</button>
+      <button class="proj-tab">neu-risk</button>
+      <button class="proj-tab active">临时项目</button>
+      <button class="proj-tab">Downloads</button>
+      <button class="tb-icon" title="新建或打开项目">＋</button>
+    </div>
+    <div class="tb-group">
+      <button class="tb-icon" id="tbSettings" title="Studio 设置（含 Bot 全局默认）">⚙</button>
+      <span class="tb-sep"></span>
+      <button class="tb-icon" id="tbSessionList" title="项目会话列表（已改名）">☰<span class="tb-dot"></span></button>
+      <button class="tb-icon" title="新建项目会话（已改名）">✎</button>
+      <button class="tb-icon active" id="tbCurrentChat" title="当前对话（支持项目会话与 Bot 主聊天）">💬</button>
+    </div>
+  </header>
+
+  <!-- 3-Column Workspace -->
+  <div class="main-area">
+
+    <!-- Left Sidebar -->
+    <aside class="left-col">
+      <div class="side-top">
+        <div class="side-header">
+          <span class="side-title" id="leftPanelTitle">交办</span>
+          <div class="side-nav-switch">
+            <button class="active" data-left="handoffs">交办</button>
+            <button data-left="bots">Bot</button>
+          </div>
+        </div>
+
+        <!-- Left Mode A: Handoffs (Point 4) -->
+        <div id="leftHandoffs" style="display:flex;flex-direction:column;flex:1;min-height:0;position:relative;">
+          <span class="callout-badge" style="top:3px;right:6px;">④ 改两分类·去全局</span>
+          <div class="handoff-toolbar highlight-4">
+            <!-- With context Bot -->
+            <div class="scope-tabs" id="scopeTwoTabs">
+              <button class="scope-tab active" data-scope="mine" title="仅小研负责的本项目交办">
+                <span class="avatar blue" style="width:14px;height:14px;font-size:9px;">研</span>
+                小研负责 <span class="cnt">2</span>
+              </button>
+              <button class="scope-tab" data-scope="other" title="本项目其他 Bot 负责或待指派的交办">
+                本项目其他 <span class="cnt">2</span>
+              </button>
+            </div>
+            <!-- Without context Bot -->
+            <div class="scope-single hidden" id="scopeNoBot">
+              <span style="font-size:11.5px;color:var(--ink);font-weight:550;">本项目交办 · 4</span>
+              <select class="scope-select" id="botFilterSelect">
+                <option value="all">全部 Bot ▾</option>
+                <option value="xiaoyan">小研 (2)</option>
+                <option value="xiaozhu">小助 (1)</option>
+                <option value="assign">待指派 (1)</option>
+              </select>
+            </div>
+            <button class="icon-btn" title="在当前项目交办一件新事">＋</button>
+            <button class="icon-btn" title="刷新交办">↻</button>
+          </div>
+
+          <div class="side-scroll" id="handoffTreeList"></div>
+          <!-- NOTE: Old bottom "⚙ Bot 设置" is REMOVED! -->
+        </div>
+
+        <!-- Left Mode B: Project Bots -->
+        <div id="leftBots" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+          <div class="side-scroll">
+            <div class="bot-row active" data-pick-bot="xiaoyan">
+              <span class="avatar blue" style="width:28px;height:28px;font-size:13px;">研</span>
+              <div class="bot-row-main">
+                <div class="bot-row-name">小研 <span class="tag blue" style="font-size:10px;padding:1px 5px;">生信研究员</span></div>
+                <div class="bot-row-sub" id="botRowStatus">空闲 · 2 件交办</div>
+              </div>
+              <div class="bot-row-actions">
+                <button class="mini-chip-btn" onclick="event.stopPropagation();switchCenterTab('board')">看板</button>
+                <button class="mini-chip-btn" onclick="event.stopPropagation();switchCenterTab('settings')" title="小研设置">⚙</button>
+              </div>
+            </div>
+            <div class="bot-row" data-pick-bot="xiaozhu">
+              <span class="avatar green" style="width:28px;height:28px;font-size:13px;">助</span>
+              <div class="bot-row-main">
+                <div class="bot-row-name">小助</div>
+                <div class="bot-row-sub">忙碌中 · 1 件交办</div>
+              </div>
+              <div class="bot-row-actions">
+                <button class="mini-chip-btn">看板</button>
+                <button class="mini-chip-btn" title="小助设置">⚙</button>
+              </div>
+            </div>
+          </div>
+          <div class="bot-create-foot">
+            <button>＋ 在「临时项目」新建 Bot</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Left: Project Sessions Dock (Point 3) -->
+      <div class="dock-sash"></div>
+      <section class="sessions-dock highlight-3" style="position:relative;">
+        <span class="callout-badge" style="top:4px;right:54px;">③ 改名「项目会话」</span>
+        <div class="dock-head">
+          <button class="dock-title">▾ 项目会话 <span class="cnt">2</span></button>
+          <span style="flex:1"></span>
+          <button class="icon-btn" title="搜索项目会话">⌕</button>
+          <button class="icon-btn" title="新建项目会话">＋</button>
+        </div>
+        <div class="dock-filters">
+          <button class="dock-filter active">全部</button>
+          <button class="dock-filter">待关注 0</button>
+          <button class="dock-filter">已归档 0</button>
+        </div>
+        <div class="dock-list">
+          <div class="dock-row" id="projSession1">
+            <span class="dot gray"></span>
+            <span class="name">你能看到这个报告吗?</span>
+            <span class="time">1 天前</span>
+          </div>
+          <div class="dock-row">
+            <span class="dot gray"></span>
+            <span class="name">/Users/lc/Desktop/临时项目/未...</span>
+            <span class="time">27 天前</span>
+          </div>
+        </div>
+      </section>
+      <footer class="project-footer">
+        <span>⚙ 项目设置</span>
+        <span style="margin-left:auto;font-size:10.5px;color:var(--dim);">已去旧 Bot 设置</span>
+      </footer>
+    </aside>
+
+    <!-- Center Workbench -->
+    <main class="center-col">
+      <div class="tab-strip">
+        <button class="wb-tab" data-tab="board">◉ 小研 · 看板</button>
+        <button class="wb-tab active" data-tab="settings">⚙ 小研 · 设置</button>
+        <button class="wb-tab" data-tab="global-defaults">⚙ Studio 设置 · Bot 全局默认</button>
+      </div>
+
+      <div class="wb-body">
+
+        <!-- Center Tab 1: Single Bot Settings (Point 2) -->
+        <div id="tabSettings" class="settings-layout">
+          <nav class="settings-nav">
+            <div class="settings-nav-head">
+              <span class="avatar blue" style="width:28px;height:28px;font-size:13px;">研</span>
+              <div>
+                <b>小研</b>
+                <small>临时项目 · 实例设置</small>
+              </div>
+            </div>
+            <button class="snav-item active" data-sec="sec-identity">基本身份 <span class="tag green" style="font-size:9.5px;padding:1px 4px;">已有</span></button>
+            <button class="snav-item" data-sec="sec-desc">描述.md <span class="tag green" style="font-size:9.5px;padding:1px 4px;">已有</span></button>
+            <button class="snav-item" data-sec="sec-memory">记忆管理 <span class="tag blue" style="font-size:9.5px;padding:1px 4px;">3</span></button>
+            <button class="snav-item" data-sec="sec-perm">权限与安全 <span class="tag green" style="font-size:9.5px;padding:1px 4px;">已有</span></button>
+            <button class="snav-item" data-sec="sec-runtime">运行时与主聊天</button>
+            <button class="snav-item" data-sec="sec-affair">交办默认</button>
+            <button class="snav-item" data-sec="sec-notify">通知与提醒</button>
+            <button class="snav-item" data-sec="sec-audit">诊断与审计 <span class="tag green" style="font-size:9.5px;padding:1px 4px;">已有</span></button>
+            <div class="snav-sep"></div>
+            <button class="snav-item" data-sec="sec-lifecycle" style="color:var(--red);">停用与删除</button>
+            <button class="snav-global" onclick="switchCenterTab('global-defaults')">全局 Bot 默认设置 ↗<br><span style="font-size:10.5px;color:var(--muted);">取证通道 / 全局算力位</span></button>
+          </nav>
+
+          <div class="settings-main" id="settingsMain">
+            <div class="settings-top-row">
+              <div>
+                <h1>小研 · Bot 设置</h1>
+                <p>仅对「临时项目」下的这个 Bot 实例生效。全局默认在「Studio 设置 → Bot 全局默认」维护。</p>
+              </div>
+              <button class="btn quiet sm" onclick="switchCenterTab('board')">返回看板</button>
+            </div>
+
+            <!-- 1. Identity -->
+            <section class="sec-card" id="sec-identity">
+              <div class="sec-head">
+                <h2>1. 基本身份与归属</h2>
+                <span class="tag green cap">✅ 已有后端（立即可做）</span>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label>Bot 名字（同步到主聊天单层头）</label>
+                  <input class="input" value="小研" />
+                </div>
+                <div class="field">
+                  <label>类型（角色模板 · roleRef，全局复用）</label>
+                  <select class="select">
+                    <option selected>生信调研员 · v2（只换模板，不清空记忆）</option>
+                    <option>通用研究员 · v1</option>
+                    <option>不设角色</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label>一句话职责</label>
+                <input class="input" value="负责甲状腺癌生信文献调研、公共数据集检索与带出处报告交付" />
+              </div>
+              <div class="field">
+                <label>所在项目（只读 · ADR 0048 实例永久绑定单项目）</label>
+                <div class="readonly-box">
+                  <span class="tag blue">本机项目 · 已核验</span>
+                  <div style="flex:1;min-width:0;">
+                    <b style="font-size:12.5px;">临时项目</b>
+                    <div class="path">/Users/lc/Desktop/临时项目</div>
+                  </div>
+                  <span style="font-size:11px;color:var(--muted);">其他项目请按同类型新建实例</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- 2. Description -->
+            <section class="sec-card" id="sec-desc">
+              <div class="sec-head">
+                <h2>2. 描述文件（描述.md）</h2>
+                <button class="btn quiet sm">在访达中显示</button>
+                <button class="btn primary sm">保存描述</button>
+                <span class="tag green cap">✅ 已有后端（带冲突校验）</span>
+              </div>
+              <textarea class="textarea"># 小研
+
+> 由你维护，Bot 只能提议不能直接改；这里写的内容不授予任何权限。
+
+## 职责
+负责甲状腺乳头状癌与免疫炎症指标相关的生物信息学调研与文献证据整理。
+
+## 工作方式
+- 交付报告优先先给 3 条核心结论，再附引文核对表；
+- 涉及外部基因数据库下载或修改项目脚本前，先问我。</textarea>
+              <p class="hint-note">保存在「我的空间/Owner/小研/描述.md」，不写入用户项目 Git 仓库（上限 64 KB）。</p>
+            </section>
+
+            <!-- 3. Memory -->
+            <section class="sec-card" id="sec-memory">
+              <div class="sec-head">
+                <h2>3. 实例记忆（独立于类型模板）</h2>
+                <button class="btn quiet sm" disabled title="二期能力">＋ 手动添加（二期）</button>
+                <span class="tag green cap">✅ 审/查/撤已有 · 🆕 增/整理二期</span>
+              </div>
+              <div class="mem-row" style="border-color:rgba(226,180,109,0.4);background:rgba(226,180,109,0.06);">
+                <span class="tag amber">待确认规则</span>
+                <span class="txt">以后生信调研报告开头先列 3 条一句话结论</span>
+                <button class="btn primary sm">记住</button>
+                <button class="btn quiet sm">不记</button>
+              </div>
+              <div class="mem-row">
+                <span class="tag blue">规则</span>
+                <span class="txt">SII 相关结论必须附 TCGA 或 GEO 具体数据集编号</span>
+                <span class="meta">mem-04 · v1</span>
+                <button class="btn quiet sm">撤销</button>
+              </div>
+              <div class="mem-row">
+                <span class="tag">事实</span>
+                <span class="txt">当前研究对象是甲状腺乳头状癌（PTC），非三阴性乳腺癌</span>
+                <span class="meta">mem-02 · v1</span>
+                <button class="btn quiet sm">撤销</button>
+              </div>
+            </section>
+
+            <!-- 4. Permissions & Sandbox -->
+            <section class="sec-card" id="sec-perm">
+              <div class="sec-head">
+                <h2>4. 权限与安全（仅你能改）</h2>
+                <button class="btn quiet sm" id="btnDropAsk">一键降到逐项确认</button>
+                <span class="tag green cap">✅ 四档已有 · 🟡 沙箱状态补轻 IPC</span>
+              </div>
+              <div class="level-grid" id="levelGrid">
+                <div class="level-opt selected" data-level="full">
+                  <b>完全访问 <span class="tag blue" style="font-size:10px;">默认</span></b>
+                  <small>Studio 自动模式下，交办执行会话可在约定范围+已验证系统沙箱内自动写入/删临时文件与运行脚本。</small>
+                </div>
+                <div class="level-opt" data-level="delegate">
+                  <b>Bot 代批 <span class="tag" style="font-size:10px;">暂未开放</span></b>
+                  <small>代批尚未开放，当前仍逐项询问用户。</small>
+                </div>
+                <div class="level-opt" data-level="edits">
+                  <b>写入时确认</b>
+                  <small>只读按 Studio 模式处理，所有文件写入与删除逐次确认。</small>
+                </div>
+                <div class="level-opt" data-level="ask">
+                  <b>逐项确认</b>
+                  <small>每个需要权限的动作都先询问你，最保守。</small>
+                </div>
+              </div>
+              <div class="info-banner green" style="margin-bottom:8px;">
+                <b>🛡 命令沙箱状态（ADR 0049）：</b>macOS 单层系统沙箱（<code>sandbox-exec</code>）已就绪；默认拒绝越界访问与网络，显式保护凭证目录。若系统无法加载策略将自动退回逐次确认。
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>读过外来内容后自动收紧为逐项确认</b>
+                  <small>ADR 0041 §6：读过网页或外部文件后，本轮运行改为逐项确认（默认关闭）。</small>
+                </div>
+                <span class="tag purple">🆕 二期新能力</span>
+              </div>
+              <div class="info-banner amber">
+                <b>硬底线（任何级别不放行）：</b>付款、验证码/扫码/签名、账号与权限变更、未确认快照的公开发布、范围外破坏性删除、修改 Bot 自身权限。
+              </div>
+            </section>
+
+            <!-- 5. Runtime & Main Chat -->
+            <section class="sec-card" id="sec-runtime">
+              <div class="sec-head">
+                <h2>5. 运行时与主聊天上下文</h2>
+                <span class="tag blue cap">✅ 压缩/全局已有 · 🆕 单 Bot 覆写二期</span>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>统筹 / 检索取证算力位</b>
+                  <small>当前：继承全局默认（统筹：Claude Code · Studio 内置 → 备选 Codex · 本机；检索：Codex · 本机）</small>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span class="tag purple">覆写 · 二期</span>
+                  <button class="btn quiet sm" onclick="switchCenterTab('global-defaults')">调整全局 ↗</button>
+                </div>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>主聊天上下文（owner-desk）</b>
+                  <small>当前估算占用 38%（48k / 128k tokens）· 压缩后保留摘要并续用本项目绑定</small>
+                </div>
+                <button class="btn sm">压缩当前上下文</button>
+              </div>
+            </section>
+
+            <!-- 6 & 7. Affair Defaults & Notifications -->
+            <section class="sec-card" id="sec-affair">
+              <div class="sec-head">
+                <h2>6. 交办默认与提醒偏好</h2>
+                <span class="tag purple cap">✅ 展示全局继承 · 🆕 单 Bot 覆写二期</span>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>报告默认保存位置 / 联网上限 / 常用来源</b>
+                  <small>继承全局：我的空间/Owner 事务 · 联网上限 20 次 · 官方 GitHub + 文档 + 论文博客</small>
+                </div>
+                <button class="btn quiet sm" onclick="switchCenterTab('global-defaults')">改全局默认 ↗</button>
+              </div>
+              <div class="kv-row" id="sec-notify">
+                <div>
+                  <b>默认可写子目录建议（仅预填交办约定，不直接授写权）</b>
+                  <small>二期支持为单 Bot 预设起草建议，真实写入仍须单件交办人工确认</small>
+                </div>
+                <span class="tag purple">🆕 二期</span>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>提醒与免打扰</b>
+                  <small>当前遵循全局提醒策略（卡住时在项目入口与右栏单行条提醒）</small>
+                </div>
+                <span class="tag purple">单 Bot 免打扰 · 二期</span>
+              </div>
+            </section>
+
+            <!-- 8. Diagnostics & Audit -->
+            <section class="sec-card" id="sec-audit">
+              <div class="sec-head">
+                <h2>8. 诊断与审计（自动放行记录）</h2>
+                <button class="btn quiet sm">复制 Bot 诊断包</button>
+                <span class="tag green cap">✅ 已有后端</span>
+              </div>
+              <div class="mem-row">
+                <span class="tag green">自动放行</span>
+                <span class="txt">调研报告 · 写入 交付物/调研报告.md（约定范围内，沙箱已验证）</span>
+                <span class="meta">今日 18:42</span>
+              </div>
+              <p class="hint-note">完整记录同步写入各交办目录的 <code>调度.md</code> 与运行回执。</p>
+            </section>
+
+            <!-- 9. Lifecycle -->
+            <section class="sec-card danger-card" id="sec-lifecycle">
+              <div class="sec-head">
+                <h2 style="color:var(--red);">9. 停用与删除</h2>
+                <span class="tag green cap">✅ 停用已有 · 🆕 删除二期</span>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>停用「小研」</b>
+                  <small>暂停名下 1 件未完成交办，主聊天进入只读历史；未解卡点红点照常可见，随时可恢复启用。</small>
+                </div>
+                <button class="btn danger sm">停用小研</button>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <b>删除「小研」</b>
+                  <small>须先将名下 1 件未完成交办改派给「临时项目」其他 Bot 或关闭；记忆软归档 30 天，历史署名保留。</small>
+                </div>
+                <button class="btn danger sm" disabled title="需三刀主进程原子删除 IPC">删除（三期）</button>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Center Tab 2: Slim Bot Board -->
+        <div id="tabBoard" class="board-wrap hidden">
+          <header class="board-head">
+            <span class="avatar blue" style="width:42px;height:42px;font-size:18px;">研</span>
+            <div>
+              <h1>
+                小研 的看板
+                <span class="tag purple">生信调研员 · v2</span>
+                <span class="tag" id="boardStateTag">空闲</span>
+                <span class="tag blue">完全访问</span>
+              </h1>
+              <div class="sub">负责甲状腺癌生信文献调研与带出处报告交付 · 所在项目：临时项目</div>
+            </div>
+            <div class="board-actions">
+              <button class="btn primary">＋ 给小研派活</button>
+              <button class="btn" onclick="switchCenterTab('settings')">⚙ Bot 设置</button>
+              <button class="btn quiet" title="暂停/恢复名下全部交办">⋯</button>
+            </div>
+          </header>
+
+          <div class="board-summary-strip">
+            <span>🧠 <b>2</b> 条生效记忆 · <b style="color:var(--amber);">1</b> 条待确认习惯</span>
+            <span>·</span>
+            <span>📄 描述.md 已维护</span>
+            <span>·</span>
+            <span>🛡 macOS 沙箱就绪</span>
+            <button onclick="switchCenterTab('settings')">在 Bot 设置中管理记忆、描述与权限 ›</button>
+          </div>
+
+          <section class="board-sec">
+            <h3>等你定 · <span id="boardWaitCnt">0</span></h3>
+            <div id="boardWaitEmpty" style="font-size:12px;color:var(--muted);">现在没有卡住等你的事。</div>
+            <div class="card-grid hidden" id="boardWaitGrid">
+              <article class="affair-card red">
+                <div class="affair-card-head">
+                  <b>◈ 基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达</b>
+                  <span class="tag red">等你定</span>
+                </div>
+                <div class="affair-card-ask">
+                  <b style="font-size:12px;">约定写好了，等你确认</b>
+                  <small style="color:var(--muted);">确认即授权，约定内的步骤不再逐项问你</small>
+                  <div style="display:flex;gap:6px;margin-top:2px;">
+                    <button class="btn primary sm">确认约定，开始</button>
+                    <button class="btn quiet sm">先看约定</button>
+                  </div>
+                </div>
+                <div class="affair-card-foot">
+                  <span>确认后 Bot 才会派工</span>
+                  <span style="color:var(--blue);">打开交办 →</span>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section class="board-sec">
+            <h3>进行中 · 1</h3>
+            <div class="card-grid">
+              <article class="affair-card">
+                <div class="affair-card-head">
+                  <b>◈ 请围绕“基于生物信息学探讨 XXX 在...”</b>
+                  <span class="tag blue">整理约定中</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--muted);">
+                  已移除每张卡片重复的「归属：临时项目」和起草期误报「涉及：未涉及项目」
+                </div>
+                <div class="affair-card-foot">
+                  <span>Bot 正在整理范围和交付物</span>
+                  <span style="color:var(--blue);">打开交办 →</span>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section class="board-sec">
+            <h3>最近交付 · 1</h3>
+            <div class="card-grid">
+              <article class="affair-card">
+                <div class="affair-card-head">
+                  <b>◈ 请围绕以下原始需求开展调研：PTC 表达与 SII 相关性</b>
+                  <span class="tag green">✓ 已交付 · 有缺口</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span style="font-size:11px;color:var(--muted);">产出</span>
+                  <span class="tag blue">📄 交付物/调研报告.md</span>
+                  <button class="btn quiet sm" style="margin-left:auto;">补查缺口</button>
+                </div>
+                <div class="affair-card-foot">
+                  <span>交付物/调研报告.md · 12 条引文已核对</span>
+                  <span style="color:var(--blue);">打开交办 →</span>
+                </div>
+              </article>
+            </div>
+          </section>
+        </div>
+
+        <!-- Center Tab 3: Studio Settings -> Bot Global Defaults -->
+        <div id="tabGlobalDefaults" class="settings-layout hidden">
+          <nav class="settings-nav">
+            <div style="padding:4px 8px 8px;font-size:11px;color:var(--dim);font-weight:600;">Studio 设置 · AI 与服务</div>
+            <button class="snav-item">API Key 与连接</button>
+            <button class="snav-item">Agent 行为与工具</button>
+            <button class="snav-item">运行时额度</button>
+            <button class="snav-item active">Bot 全局默认</button>
+            <button class="snav-item">模型用量</button>
+            <button class="snav-item">组件管理</button>
+          </nav>
+          <div class="settings-main">
+            <div class="settings-top-row">
+              <div>
+                <h1>Bot 全局默认</h1>
+                <p>原左栏「Bot 设置」迁入此处：设定所有 Bot 共用的基础设施与兜底默认值；单个 Bot 配置请从该 Bot 右上角 ⚙ 进入。</p>
+              </div>
+              <button class="btn quiet sm" onclick="switchCenterTab('settings')">回到小研设置</button>
+            </div>
+            <div class="info-banner" style="margin-bottom:14px;">这里只设定默认值，不授予任何权限。读取本地目录必须在具体事务里单独授权。</div>
+            <section class="sec-card">
+              <div class="sec-head"><h2>新事务默认保存位置 & 常用参考目录</h2></div>
+              <div class="readonly-box" style="margin-bottom:8px;">
+                <span>📁 /Users/lc/CCLink Studio/我的空间/Owner 事务</span>
+                <span class="tag">我的空间（默认）</span>
+                <button class="btn quiet sm" style="margin-left:auto;">更改…</button>
+              </div>
+              <button class="btn quiet sm">＋ 登记常用参考目录…</button>
+            </section>
+            <section class="sec-card">
+              <div class="sec-head"><h2>取证通道（整机共享状态）</h2></div>
+              <div class="kv-row"><div><b>公开网页</b><small>经 DeepSeek 搜索与存档 · 默认每件事务联网上限 20 次</small></div><span class="tag green">已就绪</span></div>
+              <div class="kv-row"><div><b>GitHub 仓库文件</b><small>沿用已保存 GitHub 凭证</small></div><span class="tag green">已就绪</span></div>
+              <div class="kv-row"><div><b>本地参考目录</b><small>按事务单独授权，只读</small></div><span class="tag green">已就绪</span></div>
+            </section>
+            <section class="sec-card">
+              <div class="sec-head"><h2>全局默认运行时分工（ADR 0043 算力位顺序）</h2></div>
+              <div class="kv-row"><div><b>统筹</b><small>首选：Claude Code · Studio 内置　备选：Codex · 本机</small></div><span class="tag">自动回落</span></div>
+              <div class="kv-row"><div><b>检索取证</b><small>首选：Codex · 本机　备选：Claude Code · Studio 内置</small></div><span class="tag">自动回落</span></div>
+            </section>
+          </div>
+        </div>
+
+      </div>
+    </main>
+
+    <!-- Right Panel: Bot Main Chat OR Project Sessions List -->
+    <aside class="right-col">
+
+      <!-- Mode A: Bot Main Chat -->
+      <div id="rightBotChat" style="display:flex;flex-direction:column;flex:1;min-height:0;position:relative;">
+        <header class="desk-head">
+          <span class="avatar blue" style="width:28px;height:28px;font-size:13px;">研</span>
+          <div class="desk-who">
+            <b>小研</b>
+            <small><span class="tag" id="deskStatePill" style="font-size:10px;padding:1px 5px;">空闲</span> · 所在项目：临时项目</small>
+          </div>
+          <div class="desk-head-actions highlight-2" style="position:relative;">
+            <span class="callout-badge" style="top:-18px;right:0;">② 合并到右上角</span>
+            <button class="head-btn" id="btnDeskBoard" onclick="switchCenterTab('board')">看板</button>
+            <button class="head-btn active" id="btnDeskSettings" onclick="switchCenterTab('settings')" title="打开小研设置">⚙</button>
+            <button class="head-btn" id="btnDeskMore" title="主聊天运维菜单">⋯</button>
+          </div>
+
+          <div class="ops-menu" id="opsMenu">
+            <div class="ops-meta">
+              <div>运行时：本机 Codex（已连接）</div>
+              <div>上下文占用：38% · 48k tokens</div>
+            </div>
+            <button class="ops-item" onclick="switchCenterTab('settings');closeOps()">打开小研设置 <span>⚙</span></button>
+            <button class="ops-item" onclick="closeOps()">压缩主聊天上下文 <span>⌘K</span></button>
+            <button class="ops-item" onclick="closeOps()">复制主聊天诊断信息</button>
+            <button class="ops-item" onclick="switchCenterTab('global-defaults');closeOps()">全局 Bot 默认设置 <span>↗</span></button>
+          </div>
+        </header>
+
+        <!-- Point 1: Single-line blocker bar (ONLY shown when red/habit exists; 0px otherwise!) -->
+        <div class="blocker-strip highlight-1 hidden" id="blockerStrip" style="position:relative;">
+          <span class="callout-badge" style="top:-16px;left:6px;">① 零阻塞0px·有阻塞单行浮层</span>
+          <span class="dot red"></span>
+          <span class="msg"><b>2 件等你处理：</b>约定写好了等你确认 · 1 条修订提议</span>
+          <span class="toggle" id="blockerToggleTxt">展开 ▾</span>
+        </div>
+
+        <!-- Overlay Popover (NEVER squeezes chat messages!) -->
+        <div class="blocker-popover" id="blockerPopover">
+          <div class="blocker-pop-head">
+            <span>需要你拍板的事（浮层展开，不遮挤下方对话）</span>
+            <button class="btn quiet sm" id="btnCloseBlocker">收起 ✕</button>
+          </div>
+          <div class="blocker-card">
+            <span class="aff-link">◈ 基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达 ›</span>
+            <b>约定写好了，等你确认</b>
+            <small>确认即授权，约定内的步骤不再逐项问你</small>
+            <div class="acts">
+              <button class="btn primary sm" id="btnResolveBlocker">确认约定，开始</button>
+              <button class="btn quiet sm">先看约定</button>
+            </div>
+          </div>
+          <div class="blocker-card" style="border-color:rgba(226,180,109,0.4);">
+            <span class="aff-link">◈ 主聊天修订提议（ADR 0048 P2 补齐） ›</span>
+            <b>修订约定：追加 GEO 验证队列 GSE33630</b>
+            <small>来自主聊天对话，采纳后生效</small>
+            <div class="acts">
+              <button class="btn primary sm">采纳修订</button>
+              <button class="btn quiet sm">拒绝</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chat Transcript (100% unobstructed when no blocker!) -->
+        <div class="chat-scroll">
+          <div class="chat-user">你先给我简单科普一下这个题目</div>
+          <div class="chat-bot">
+            <div class="meta">小研 · 02:36</div>
+            这个题目可以理解为：先从大量基因里找出一个可能与甲状腺乳头状癌有关的基因，再研究它与肿瘤特点、患者病情以及全身炎症状态之间的关系。
+            <h4>1. “基于生物信息学”——用数据筛选研究对象</h4>
+            可以从 TCGA、GEO 等公共数据库找线索，比较癌组织和正常组织，筛选候选基因。
+            <h4>2. “与 SII 的相关性”——看它是否与全身炎症相关</h4>
+            SII 是系统性免疫炎症指数，由血常规的血小板、中性粒细胞与淋巴细胞计数算得。
+          </div>
+
+          <!-- Delivered receipt lives naturally in stream, NOT pinned to top! -->
+          <div class="chat-sys-receipt highlight-1" style="position:relative;">
+            <span class="callout-badge" style="top:-16px;right:4px;">① 已交付改为流内轻回执</span>
+            <span class="dot green"></span>
+            <div class="txt">
+              <b>已交付 · 有缺口：</b>《PTC 表达与 SII 相关性调研》已完成（5 项缺口已在简报注明）
+            </div>
+            <button class="btn quiet sm">打开报告</button>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="composer-top">
+            <span>📎 挂载文件、Tab 或任务资源</span>
+            <span>上下文 38%</span>
+          </div>
+          <div class="composer-input">继续提问，或用 @ 引用资源…</div>
+          <div class="composer-foot">
+            <span>本机 Codex ▾ · 权限：自动 ▾</span>
+            <span>🎤　↑</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode B: Right Panel Project Sessions List (Point 3) -->
+      <div id="rightSessionList" class="right-list-view hidden">
+        <div class="right-list-head highlight-3" style="position:relative;">
+          <span class="callout-badge" style="top:8px;right:8px;">③ 右栏同步改名「项目会话」</span>
+          <b style="font-size:12.5px;">项目会话</b>
+          <div class="dock-filters" style="padding:0;margin-left:6px;">
+            <button class="dock-filter active">全部</button>
+            <button class="dock-filter">已归档 0</button>
+          </div>
+        </div>
+        <div style="padding:10px 12px;">
+          <input class="input" placeholder="搜索项目会话（不含 Bot 主聊天与交办）" style="margin-bottom:10px;" />
+          <div class="dock-row active"><span class="dot gray"></span><span class="name">你能看到这个报告吗?</span><span class="time">1 天前</span></div>
+          <div class="dock-row"><span class="dot gray"></span><span class="name">/Users/lc/Desktop/临时项目/未...</span><span class="time">27 天前</span></div>
+          <p class="hint-note" style="margin-top:12px;">Bot 主聊天与交办不混入此处；在左栏「工作 → Bot」切换本项目 Bot。</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <footer class="status-bar">
+    <span>进行中的工作 · 1 个会话</span>
+    <button class="sb-btn highlight-4" id="sbGlobalBtn" title="查看跨项目卡住、未读交付与待修复归属">
+      <span class="dot red"></span>卡住等处理：<b id="sbRedCnt">1</b>
+      <span class="dot gray" style="margin-left:4px;"></span>有空再看：<b id="sbGrayCnt">1</b>
+      <span class="dot amber" style="margin-left:4px;"></span><span style="color:var(--amber);">需修复：1</span>
+    </button>
+    <span>本地 · 临时项目</span>
+    <span class="sb-right">
+      <span>2026/12/09 周三</span>
+      <span>CCLink Studio 开源版 v0.2.66</span>
+    </span>
+  </footer>
+
+  <!-- Global Status Bar Popover (Replaces old Left Sidebar "全部") -->
+  <div class="global-popover" id="globalPopover">
+    <div class="gp-head">
+      <div class="gp-tabs">
+        <button class="gp-tab active" data-gp="blocked">卡住等处理 (1)</button>
+        <button class="gp-tab" data-gp="news">有空再看 (<span id="gpNewsCnt">1</span>)</button>
+      </div>
+      <button class="icon-btn" id="gpClose">✕</button>
+    </div>
+    <div class="gp-body">
+      <!-- Missing Home Repair (Never orphaned!) -->
+      <div class="gp-missing" id="gpMissingBox">
+        <b style="font-size:12px;color:var(--amber);">⚠ 1 件交办的原项目找不到（目录已移走或删除）</b>
+        <div class="gp-missing-row">
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">旧项目调研：开源语音模型对比</span>
+          <select class="scope-select" style="max-width:128px;">
+            <option>改归属…</option>
+            <option>我的空间</option>
+            <option>临时项目</option>
+            <option>桌面机器人</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="gpBlockedPane">
+        <div class="gp-proj"><span>桌面机器人（已打开）</span><span>1 件</span></div>
+        <div class="gp-row">
+          <span class="dot red"></span>
+          <div class="info">
+            <b>舵机驱动板选型调研 · 负责人：舵机调研员</b>
+            <small>约定写好了，等你确认 · 点击切到「桌面机器人」打开</small>
+          </div>
+          <button class="btn primary sm">切去处理</button>
+        </div>
+      </div>
+
+      <div id="gpNewsPane" class="hidden">
+        <div class="gp-proj"><span>临时项目 · 未读交付（打开即消）</span></div>
+        <div class="gp-row" id="gpUnreadRow">
+          <span class="dot green"></span>
+          <div class="info">
+            <b>PTC 表达与 SII 相关性调研 <span class="tag amber" style="font-size:9.5px;padding:0 5px;">有缺口</span></b>
+            <small>小研 已交付 · 点击打开报告并标为已读</small>
+          </div>
+          <button class="btn quiet sm" id="btnMarkRead">打开并已读</button>
+        </div>
+        <div class="gp-proj"><span>待确认规则记忆</span></div>
+        <div class="gp-row">
+          <span class="dot blue"></span>
+          <div class="info">
+            <b>小研：以后生信调研报告开头先列 3 条结论</b>
+            <small>临时项目 · 规则需你确认才生效</small>
+          </div>
+          <button class="btn primary sm">记住</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const HANDOFF_DATA = {
+    mine: [
+      { group: '进行中 · 1', items: [
+        { title: '请围绕“基于生物信息学探讨 XXX 在...”', sub: '整理约定中 · 小研', dot: 'blue', active: true }
+      ]},
+      { group: '已交付 · 1', items: [
+        { title: '请围绕以下原始需求开展调研：PTC 与 SII', sub: '已交付 · 有缺口 · 小研', dot: 'green' }
+      ]}
+    ],
+    other: [
+      { group: '进行中 · 1', items: [
+        { title: '整理临时项目实验脚本目录结构', sub: '进行中 · 小助 · 涉及 scripts/', dot: 'blue' }
+      ]},
+      { group: '待指派 · 1', items: [
+        { title: '老交办迁移：汇总上周实验记录', sub: '待指派（原 Bot 已安家他处）', dot: 'amber' }
+      ]}
+    ],
+    all: [
+      { group: '进行中 · 2', items: [
+        { title: '请围绕“基于生物信息学探讨 XXX 在...”', sub: '整理约定中 · 小研', dot: 'blue' },
+        { title: '整理临时项目实验脚本目录结构', sub: '进行中 · 小助 · 涉及 scripts/', dot: 'blue' }
+      ]},
+      { group: '待指派 · 1', items: [
+        { title: '老交办迁移：汇总上周实验记录', sub: '待指派（原 Bot 已安家他处）', dot: 'amber' }
+      ]},
+      { group: '已交付 · 1', items: [
+        { title: '请围绕以下原始需求开展调研：PTC 与 SII', sub: '已交付 · 有缺口 · 小研', dot: 'green' }
+      ]}
+    ]
+  };
+
+  let currentScope = 'mine';
+  let hasBlocker = false;
+  let blockerOpen = false;
+
+  function renderHandoffs(mode) {
+    const groups = HANDOFF_DATA[mode] || HANDOFF_DATA.mine;
+    const host = document.getElementById('handoffTreeList');
+    host.innerHTML = groups.map(g => `
+      <div>
+        <button class="tree-group-head">▾ ${g.group}</button>
+        ${g.items.map(it => `
+          <div class="tree-item ${it.active ? 'active' : ''}">
+            <div class="tree-item-title">
+              <span class="dot ${it.dot}"></span>
+              <span style="color:var(--dim);font-size:11px;">◈</span>
+              <span class="txt">${it.title}</span>
+            </div>
+            <div class="tree-item-sub">${it.sub}</div>
+          </div>
+        `).join('')}
+      </div>
+    `).join('');
+  }
+
+  function switchCenterTab(tab) {
+    document.querySelectorAll('.wb-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.getElementById('tabSettings').classList.toggle('hidden', tab !== 'settings');
+    document.getElementById('tabBoard').classList.toggle('hidden', tab !== 'board');
+    document.getElementById('tabGlobalDefaults').classList.toggle('hidden', tab !== 'global-defaults');
+    document.getElementById('btnDeskBoard').classList.toggle('active', tab === 'board');
+    document.getElementById('btnDeskSettings').classList.toggle('active', tab === 'settings');
+    document.getElementById('tbSettings').classList.toggle('active', tab === 'global-defaults');
+  }
+
+  function setRightMode(mode) {
+    const isList = mode === 'list';
+    document.getElementById('rightBotChat').classList.toggle('hidden', isList);
+    document.getElementById('rightSessionList').classList.toggle('hidden', !isList);
+    document.getElementById('tbSessionList').classList.toggle('active', isList);
+    document.getElementById('tbCurrentChat').classList.toggle('active', !isList);
+  }
+
+  function setBlockerState(enabled, openPopover = false) {
+    hasBlocker = enabled;
+    blockerOpen = enabled && openPopover;
+    document.getElementById('blockerStrip').classList.toggle('hidden', !enabled);
+    document.getElementById('blockerPopover').classList.toggle('open', blockerOpen);
+    document.getElementById('blockerToggleTxt').textContent = blockerOpen ? '收起 ▴' : '展开 ▾';
+    document.getElementById('deskStatePill').textContent = enabled ? '等你处理' : '空闲';
+    document.getElementById('deskStatePill').className = 'tag' + (enabled ? ' red' : '');
+    document.getElementById('boardStateTag').textContent = enabled ? '等你处理' : '空闲';
+    document.getElementById('boardStateTag').className = 'tag' + (enabled ? ' red' : '');
+    document.getElementById('boardWaitCnt').textContent = enabled ? '1' : '0';
+    document.getElementById('boardWaitEmpty').classList.toggle('hidden', enabled);
+    document.getElementById('boardWaitGrid').classList.toggle('hidden', !enabled);
+    document.getElementById('botRowStatus').textContent = enabled ? '等你处理 · 2 件阻塞' : '空闲 · 2 件交办';
+  }
+
+  function setContextBotMode(hasBot) {
+    document.getElementById('scopeTwoTabs').classList.toggle('hidden', !hasBot);
+    document.getElementById('scopeNoBot').classList.toggle('hidden', hasBot);
+    renderHandoffs(hasBot ? currentScope : 'all');
+  }
+
+  function closeOps() { document.getElementById('opsMenu').classList.remove('open'); }
+
+  // Scene switcher
+  document.querySelectorAll('.scene-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.scene-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const s = btn.dataset.scene;
+      document.getElementById('globalPopover').classList.remove('open');
+      document.getElementById('sbGlobalBtn').classList.remove('active');
+      closeOps();
+      if (s === 'settings') {
+        setContextBotMode(true); setRightMode('chat'); setBlockerState(false); switchCenterTab('settings');
+      } else if (s === 'board') {
+        setContextBotMode(true); setRightMode('chat'); setBlockerState(false); switchCenterTab('board');
+      } else if (s === 'blocker') {
+        setContextBotMode(true); setRightMode('chat'); setBlockerState(true, true); switchCenterTab('board');
+      } else if (s === 'no-bot') {
+        setContextBotMode(false); setRightMode('list'); setBlockerState(false); switchCenterTab('board');
+      } else if (s === 'global-defaults') {
+        setContextBotMode(true); setRightMode('chat'); setBlockerState(false); switchCenterTab('global-defaults');
+      }
+    });
+  });
+
+  // Left switch (交办 / Bot)
+  document.querySelectorAll('.side-nav-switch button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.side-nav-switch button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const isBots = btn.dataset.left === 'bots';
+      document.getElementById('leftPanelTitle').textContent = isBots ? 'Bot' : '交办';
+      document.getElementById('leftHandoffs').classList.toggle('hidden', isBots);
+      document.getElementById('leftBots').classList.toggle('hidden', !isBots);
+    });
+  });
+
+  // Handoff 2-way scope tabs
+  document.querySelectorAll('.scope-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.scope-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      currentScope = tab.dataset.scope;
+      renderHandoffs(currentScope);
+    });
+  });
+
+  // Center workbench tabs
+  document.querySelectorAll('.wb-tab').forEach(tab => {
+    tab.addEventListener('click', () => switchCenterTab(tab.dataset.tab));
+  });
+
+  // Settings anchor nav
+  document.querySelectorAll('.snav-item[data-sec]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.snav-item[data-sec]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const target = document.getElementById(btn.dataset.sec);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+
+  // Permission level selector
+  document.querySelectorAll('.level-opt').forEach(opt => {
+    opt.addEventListener('click', () => {
+      document.querySelectorAll('.level-opt').forEach(o => o.classList.remove('selected'));
+      opt.classList.add('selected');
+    });
+  });
+  document.getElementById('btnDropAsk').addEventListener('click', () => {
+    document.querySelectorAll('.level-opt').forEach(o => o.classList.toggle('selected', o.dataset.level === 'ask'));
+  });
+
+  // Right ops menu & blocker strip
+  document.getElementById('btnDeskMore').addEventListener('click', e => {
+    e.stopPropagation();
+    document.getElementById('opsMenu').classList.toggle('open');
+  });
+  document.getElementById('blockerStrip').addEventListener('click', () => setBlockerState(true, !blockerOpen));
+  document.getElementById('btnCloseBlocker').addEventListener('click', () => setBlockerState(true, false));
+  document.getElementById('btnResolveBlocker').addEventListener('click', () => setBlockerState(false, false));
+
+  // Topbar session list toggle
+  document.getElementById('tbSessionList').addEventListener('click', () => setRightMode('list'));
+  document.getElementById('tbCurrentChat').addEventListener('click', () => setRightMode('chat'));
+  document.getElementById('tbSettings').addEventListener('click', () => switchCenterTab('global-defaults'));
+
+  // Global status bar popover
+  function toggleGlobalPopover() {
+    const pop = document.getElementById('globalPopover');
+    const open = !pop.classList.contains('open');
+    pop.classList.toggle('open', open);
+    document.getElementById('sbGlobalBtn').classList.toggle('active', open);
+  }
+  document.getElementById('sbGlobalBtn').addEventListener('click', toggleGlobalPopover);
+  document.getElementById('btnGlobalPop').addEventListener('click', toggleGlobalPopover);
+  document.getElementById('gpClose').addEventListener('click', toggleGlobalPopover);
+
+  document.querySelectorAll('.gp-tab').forEach(t => {
+    t.addEventListener('click', () => {
+      document.querySelectorAll('.gp-tab').forEach(x => x.classList.remove('active'));
+      t.classList.add('active');
+      const isNews = t.dataset.gp === 'news';
+      document.getElementById('gpBlockedPane').classList.toggle('hidden', isNews);
+      document.getElementById('gpNewsPane').classList.toggle('hidden', !isNews);
+    });
+  });
+
+  document.getElementById('btnMarkRead').addEventListener('click', () => {
+    document.getElementById('gpUnreadRow').innerHTML = '<small style="color:var(--green);">✓ 已标记已读，不再占用「有空再看」</small>';
+    document.getElementById('sbGrayCnt').textContent = '0';
+    document.getElementById('gpNewsCnt').textContent = '0';
+  });
+
+  // Callouts toggle
+  document.body.classList.add('show-callouts');
+  document.getElementById('btnCallouts').addEventListener('click', e => {
+    const on = document.body.classList.toggle('show-callouts');
+    e.currentTarget.classList.toggle('active', on);
+  });
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.ops-menu') && !e.target.closest('#btnDeskMore')) closeOps();
+  });
+
+  renderHandoffs('mine');
+</script>
+</body>
+</html>
