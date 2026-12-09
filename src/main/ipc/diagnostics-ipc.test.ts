@@ -47,6 +47,15 @@ describe('registerDiagnosticsIpc', () => {
     })
   })
 
+  it('keeps local diagnostics available when the Host index fails', () => {
+    registerDiagnosticsIpc(trustedRendererGuard, () => {
+      throw new Error('private payload')
+    })
+    const result = mockIpcMain.handlers.get('diagnostics:getMainLogSnapshot')?.({})
+    expect(result).toMatchObject({ entries: [], codexHost: ['CodexHost 状态暂不可用'] })
+    expect(JSON.stringify(result).includes('private payload')).toBe(false)
+  })
+
   it('guards the Codex probe, rejects arguments and shares an in-flight check', async () => {
     let finish!: (value: never) => void
     vi.mocked(probeCodexRuntime).mockReturnValueOnce(

@@ -56,6 +56,32 @@ describe('CodexHost session store', () => {
     expect(useCodexHostSessionStore.getState().views['th1']!.interactions).toHaveLength(0)
   })
 
+  it('marks appended messages and closed approvals within the same Host epoch only', async () => {
+    const before = { ...view(1), epoch: 'e1' }
+    const after: CodexHostSessionView = {
+      ...view(0),
+      epoch: 'e1',
+      turns: [
+        { id: 'turn', state: 'completed', items: [{ kind: 'user', id: 'new', text: 'hello' }] },
+      ],
+    }
+    const readSession = vi
+      .fn()
+      .mockResolvedValueOnce({ success: true, value: before })
+      .mockResolvedValueOnce({ success: true, value: after })
+      .mockResolvedValueOnce({ success: true, value: { ...after, epoch: 'e2' } })
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    const store = useCodexHostSessionStore.getState()
+    await store.loadSession('th1')
+    await store.loadSession('th1')
+    expect(useCodexHostSessionStore.getState().syncNotices.th1).toEqual({
+      messageIds: ['new'],
+      closedApproval: 'Allow?',
+    })
+    await store.loadSession('th1')
+    expect(useCodexHostSessionStore.getState().syncNotices.th1).toEqual({ messageIds: [] })
+  })
+
   it('keeps the link state from notifications over an older session list', async () => {
     const listSessions = vi.fn(async () => ({
       success: true,

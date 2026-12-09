@@ -146,6 +146,7 @@ function collectSyncSection(title: string, collect: () => string): DiagnosticSec
 
 function formatLogSnapshot(snapshot: DiagnosticLogSnapshot): string {
   const lines = [
+    ...(snapshot.codexHost ?? []),
     `- 截止时间：${snapshot.capturedAt}`,
     `- 当前保留：${snapshot.entries.length}`,
     `- 已丢弃旧记录：${snapshot.droppedCount}`,

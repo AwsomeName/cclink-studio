@@ -14,6 +14,7 @@ GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 interface PdfPreviewProps {
   content: string
   fileName: string
+  externalLabel?: string
   onOpenExternal: () => void
 }
 
@@ -31,6 +32,7 @@ const SCALE_STEP = 0.25
 export function PdfPreview({
   content,
   fileName,
+  externalLabel = '用系统应用打开',
   onOpenExternal,
 }: PdfPreviewProps): React.ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -131,7 +133,7 @@ export function PdfPreview({
         <div className="file-preview-message-title">PDF 加载失败</div>
         <div className="file-preview-message-detail">{documentState.message}</div>
         <button type="button" onClick={onOpenExternal}>
-          用系统应用打开
+          {externalLabel}
         </button>
       </div>
     )

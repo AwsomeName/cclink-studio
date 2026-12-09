@@ -111,6 +111,7 @@ export interface CodexHostInteractionView {
 }
 
 export interface CodexHostSessionView {
+  epoch?: string
   session: CodexHostSessionSummary
   link: CodexHostLinkState
   turns: CodexHostTurnView[]

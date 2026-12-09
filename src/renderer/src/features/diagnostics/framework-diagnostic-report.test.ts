@@ -87,6 +87,7 @@ describe('collectFrameworkDiagnosticReport', () => {
             signal: null,
           }),
           getMainLogSnapshot: vi.fn().mockResolvedValue({
+            codexHost: ['CodexHost #1 · state=online · reconnectAttempts=2'],
             capturedAt: '2026-08-11T10:00:00.000Z',
             entries: [
               {
@@ -153,6 +154,7 @@ describe('collectFrameworkDiagnosticReport', () => {
 
     const report = await collectFrameworkDiagnosticReport()
 
+    expect(report).toContain('CodexHost #1 · state=online · reconnectAttempts=2')
     expect(report).toContain('## 本机 Codex 启动诊断')
     expect(report).toContain('未登录 ChatGPT')
     expect(report).toContain('CODEX_AUTH_REQUIRED')

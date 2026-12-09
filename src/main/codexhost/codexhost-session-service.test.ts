@@ -443,6 +443,17 @@ describe('CodexHostSessionService', () => {
     expect((await service.readSession('th1')).turns[0]!.interruptReason).toBeUndefined()
   })
 
+  it('forgets only a confirmed removed thread in the local index', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'x' })
+    await expect(service.forgetRemoved('th1')).rejects.toThrow('仍然存在')
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', 'thread not found'))
+    const calls = client.chat.mock.calls.length
+    await service.forgetRemoved('th1')
+    expect(store.get('th1')).toBeNull()
+    expect(client.chat).toHaveBeenCalledTimes(calls)
+  })
+
   it('marks a session removed only when the Host says the Thread is gone', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'x' })

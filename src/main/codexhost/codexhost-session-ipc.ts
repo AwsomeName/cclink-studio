@@ -124,6 +124,16 @@ export function registerCodexHostSessionIpc(
   )
   registerTrustedIpcContract(
     bindIpcParser(
+      codexHostWorkspaceIpc.forgetRemoved,
+      one(z.object({ sessionId: sessionIdSchema }).strict()),
+      invalid,
+    ),
+    guard,
+    (_event, input) =>
+      result(async (service) => (await service.forgetRemoved(input.sessionId), null)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
       codexHostWorkspaceIpc.interrupt,
       one(z.object({ sessionId: sessionIdSchema }).strict()),
       invalid,

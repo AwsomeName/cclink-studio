@@ -54,6 +54,7 @@ export interface CodexHostWorkspaceApiContract {
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
   sendMessage(input: { sessionId: string; text: string }): Promise<CodexHostWorkspaceResult<null>>
   readSession(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<CodexHostSessionView>>
+  forgetRemoved(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   interrupt(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   respond(input: {
     sessionId: string
@@ -115,6 +116,9 @@ export const codexHostWorkspaceIpc = {
     [{ sessionId: string }],
     CodexHostWorkspaceResult<CodexHostSessionView>
   >('codexhost-workspace:read-session'),
+  forgetRemoved: defineIpcCall<[{ sessionId: string }], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:forget-removed',
+  ),
   interrupt: defineIpcCall<[{ sessionId: string }], CodexHostWorkspaceResult<null>>(
     'codexhost-workspace:interrupt',
   ),

@@ -496,6 +496,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     createSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.createSession, input),
     sendMessage: (input) => invokeIpcContract(codexHostWorkspaceIpc.sendMessage, input),
     readSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.readSession, input),
+    forgetRemoved: (input) => invokeIpcContract(codexHostWorkspaceIpc.forgetRemoved, input),
     interrupt: (input) => invokeIpcContract(codexHostWorkspaceIpc.interrupt, input),
     respond: (input) => invokeIpcContract(codexHostWorkspaceIpc.respond, input),
     onSessionChanged: (callback) => {

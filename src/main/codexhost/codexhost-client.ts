@@ -87,6 +87,7 @@ export interface CodexHostManifestDetails extends CodexHostManifest {
   homeDir?: string
   epoch?: string
   /** `capabilities.workspaceFiles`: the Host's file service (dsh) is up. */
+  officePreview?: boolean
   workspaceFiles: boolean
   projects: CodexHostManifestProject[]
 }
@@ -126,6 +127,8 @@ const MAX_ERROR_BODY_CHARS = 2048
 /** CodexHost counts failed sign-ins per minute and sends no Retry-After. */
 const DEFAULT_RETRY_AFTER_SEC = 60
 
+export class OfficePreviewError extends Error {}
+
 export class CodexHostClient {
   private readonly fetchImpl: typeof fetch
   private readonly timeoutMs: number
@@ -140,11 +143,12 @@ export class CodexHostClient {
     route: string,
     limit: number,
     rpc?: Record<string, unknown>,
+    timeoutMs = this.timeoutMs,
   ): Promise<Response> {
     const response = await this.fetchImpl(this.options.origin + '/api/peer/v1/' + route, {
       method: rpc ? 'POST' : 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         Authorization: 'Bearer ' + this.options.token,
         ...(rpc ? { 'Content-Type': 'application/json' } : {}),
@@ -209,6 +213,37 @@ export class CodexHostClient {
         args: { workspaceFileScopeId: threadId, path, ...(range ? { options: { range } } : {}) },
       },
     })
+    return this.binaryPart(response, limit)
+  }
+
+  async renderOffice(threadId: string, path: string, limit: number) {
+    const response = await this.peerResponse(
+      'workspace-files/rpc',
+      limit + 65536,
+      {
+        type: 'client-request',
+        rpcId: 'studio-office',
+        method: 'officeToPdf/render',
+        payload: { args: { workspaceFileScopeId: threadId, path, priority: 'foreground' } },
+      },
+      65000,
+    )
+    if (response.headers.get('content-type')?.includes('application/json')) {
+      const error = record(record(record(await response.json()).result).error)
+      const reason = record(error.details).reason
+      if (error.code === 'gateway/service-unavailable' || reason === 'unavailable')
+        throw new OfficePreviewError('对端 Office 转换服务不可用')
+      if (reason === 'downloading') throw new OfficePreviewError('对端正在下载 Office 渲染引擎')
+      if (reason === 'output-too-large' || reason === 'input-too-large')
+        throw new OfficePreviewError('文档或转换结果超过对端限制')
+      if (error.code === 'remote/timeout' || reason === 'timeout')
+        throw new OfficePreviewError('对端转换超时')
+      throw new OfficePreviewError('对端无法转换此文档')
+    }
+    return this.binaryPart(response, limit)
+  }
+
+  private async binaryPart(response: Response, limit: number) {
     const form = await response.formData()
     const metadata = form.get('metadata')
     const part = form.get('bytes-0')
@@ -270,6 +305,7 @@ export class CodexHostClient {
       ...(text(body['nodeId']) ? { nodeId: text(body['nodeId']) } : {}),
       ...(text(body['homeDir']) ? { homeDir: text(body['homeDir']) } : {}),
       ...(text(body['epoch']) ? { epoch: text(body['epoch']) } : {}),
+      officePreview: capabilities.officePreview === 1,
       workspaceFiles: Boolean(capabilities['workspaceFiles']),
       projects: projects.slice(0, MAX_MANIFEST_PROJECTS).flatMap((value) => {
         const project = record(value)

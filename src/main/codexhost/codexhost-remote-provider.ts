@@ -21,9 +21,11 @@ import type {
   RemoteStatus,
 } from '../../shared/remote-protocol'
 import type { CodexHostMachine, CodexHostProjectList } from '../../shared/codexhost-workspace'
+import type { CodexHostLinkState } from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostClient,
+  OfficePreviewError,
   CodexHostError,
   type CodexHostManifestDetails,
   type CodexHostWorkspaceFileResult,
@@ -117,6 +119,32 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }))
   }
 
+  diagnosticLines(
+    linkFor: (id: string) => {
+      state: CodexHostLinkState
+      epoch?: string
+      retries: number
+    },
+  ) {
+    return this.options.connections.list().map(({ id }, index) => {
+      const manifest = this.manifests.get(id)?.value
+      const link = linkFor(id)
+      const epoch = link.epoch ?? manifest?.epoch ?? ''
+      const version = manifest?.version ?? ''
+      const safeEpoch = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(epoch) ? epoch : '?'
+      const safeVersion = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version) ? version : '?'
+      return [
+        `CodexHost #${index + 1}`,
+        `state=${link.state}`,
+        `version=${safeVersion}`,
+        `epoch=${safeEpoch}`,
+        `workspaceFiles=${manifest?.workspaceFiles ?? '?'}`,
+        `officePreview=${manifest?.officePreview ?? '?'}`,
+        `reconnectAttempts=${link.retries}`,
+      ].join(' · ')
+    })
+  }
+
   async listProjects(machineId: string): Promise<CodexHostProjectList> {
     const connection = this.connection(machineId)
     const manifest = await this.manifest(connection, true)
@@ -206,7 +234,38 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   }
 
   async preview(ref: RemoteWorkspaceRef, path: string): Promise<CodexHostPreview> {
-    const { read, relative, bytes } = await this.checkedFile(ref, path)
+    const file = await this.checkedFile(ref, path)
+    const { read, relative, bytes } = file
+    if (/\.(docx?|xlsx?|pptx?)$/iu.test(relative)) {
+      const limit = 10 * 1024 * 1024
+      if (bytes > limit) return { kind: 'placeholder', bytes, reason: 'Office 文件超过 10 MiB' }
+      try {
+        if (!(await this.manifest(this.connection(ref.endpointId), false)).officePreview)
+          throw new OfficePreviewError('对端未提供 Office 预览')
+        const pdf = await file.client.renderOffice(file.scope.threadId, relative, limit)
+        if (
+          pdf.value.absolutePath !== file.absolutePath ||
+          pdf.value.version !== file.version ||
+          pdf.value.bytes !== pdf.data.length ||
+          pdf.value.offset !== 0 ||
+          pdf.value.eof !== true ||
+          pdf.data.subarray(0, 5).toString('ascii') !== '%PDF-'
+        )
+          throw new OfficePreviewError('无法核验 PDF 或源文件已变化')
+        return { kind: 'pdf', content: pdf.data.toString('base64') }
+      } catch (error) {
+        return {
+          kind: 'placeholder',
+          bytes,
+          reason:
+            error instanceof OfficePreviewError
+              ? error.message
+              : error instanceof Error && error.name === 'TimeoutError'
+                ? 'Office 预览超时'
+                : '读取 PDF 失败或超过 10 MiB',
+        }
+      }
+    }
     const imageName = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/iu.test(relative)
     if (bytes > (imageName ? 10 * 1024 * 1024 : CODEXHOST_MAX_TEXT_BYTES)) {
       return {

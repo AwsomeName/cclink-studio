@@ -9,6 +9,7 @@ export interface DiagnosticLogEntry {
 }
 
 export interface DiagnosticLogSnapshot {
+  codexHost?: string[]
   capturedAt: string
   entries: DiagnosticLogEntry[]
   droppedCount: number
