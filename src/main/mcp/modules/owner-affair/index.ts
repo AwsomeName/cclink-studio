@@ -98,10 +98,11 @@ export class OwnerAffairTools implements ToolModule {
         context?.abortSignal?.aborted
       )
         throw error
-      const paused = await this.affairs.setPaused(affairId, '你暂停了（主聊天提议修订）', {
-        ownerId: owner,
-        revision,
-      })
+      const paused = await this.affairs.setPaused(
+        affairId,
+        '你暂停了（主聊天提议修订）',
+        error.expected,
+      )
       this.saved(paused)
       if (paused.directory?.error) throw Error('暂停未保存，请在交办页重试')
       await this.stopRuns(affairId)
@@ -112,10 +113,7 @@ export class OwnerAffairTools implements ToolModule {
         context?.abortSignal?.aborted ||
         !settled.paused ||
         settled.paused.at !== paused.paused?.at ||
-        settled.ownerId !== owner ||
-        settled.confirmed !== paused.confirmed ||
-        JSON.stringify(settled.research?.plan) !== JSON.stringify(paused.research?.plan) ||
-        JSON.stringify(settled.writableSubdirs) !== JSON.stringify(paused.writableSubdirs)
+        !error.matches(settled)
       )
         throw Error('暂停期间交办约定已变化，请重新读取版本')
       saved = await this.affairs.proposeDeskRevision(

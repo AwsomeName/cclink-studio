@@ -59,9 +59,9 @@ export function resetAgentWorkspaceActiveConversationMemoryForTests(): void {
 
 // These retired composers are now read-only. Keep an older unsent draft available on the
 // affair tab across hydration and subsequent workspace saves until the user can recover it.
-function legacyAffairInput(id: string, input: unknown): string {
+function hasLegacyComposer(id: string): boolean {
   const mode = parseOwnerConversation(id)?.mode
-  return (mode === 'main' || mode === 'chat') && typeof input === 'string' ? input : ''
+  return mode === 'main' || mode === 'chat'
 }
 
 export function normalizeConversationSnapshot(
@@ -186,7 +186,9 @@ export function normalizeConversationSnapshot(
       streamingMessageId: awaitingRuntimeReconciliation
         ? (conversation.streamingMessageId ?? null)
         : null,
-      input: legacyAffairInput(id, conversation.input),
+      input:
+        hasLegacyComposer(id) && typeof conversation.input === 'string' ? conversation.input : '',
+      ...(hasLegacyComposer(id) ? { affairDraftLoaded: true } : {}),
       messages: Array.isArray(conversation.messages)
         ? conversation.messages.map((message) => {
             const derivedRawText = deriveAgentMessageRawText(message.content)
@@ -373,7 +375,14 @@ export function mergeWorkspaceConversationSnapshot(
   for (const conversation of currentWorkspaceConversations) {
     const restored = mergedTargetConversations[conversation.id]
     if (!restored || conversation.loading || conversation.updatedAt >= restored.updatedAt) {
-      mergedTargetConversations[conversation.id] = conversation
+      mergedTargetConversations[conversation.id] =
+        restored?.affairDraftLoaded && !conversation.affairDraftLoaded
+          ? {
+              ...conversation,
+              input: conversation.input || restored.input,
+              affairDraftLoaded: true,
+            }
+          : conversation
     }
   }
 
@@ -450,7 +459,8 @@ export function buildAgentConversationWorkspaceSnapshot(
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,
-      input: legacyAffairInput(id, conversation.input),
+      input:
+        hasLegacyComposer(id) && typeof conversation.input === 'string' ? conversation.input : '',
       pendingImages: [],
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,

@@ -5,10 +5,11 @@ import type { AgentRuntimeEvent } from '../agent-core/runtime/agent-runtime'
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }))
 
-function setup() {
+function setup(activeRuns = () => [] as { conversationId: string; runId: string }[]) {
   let listener: ((e: AgentRuntimeEvent) => void) | null = null
   const runs = new Map<string, { status: string }>()
   const bridge = {
+    abort: vi.fn(async () => {}),
     isBusy: vi.fn(() => false),
     startStudioRun: vi.fn(async (input: { context: { runId: string }; conversationId: string }) => {
       runs.set(input.conversationId + input.context.runId, { status: 'running' })
@@ -21,6 +22,7 @@ function setup() {
     getRunStatus: vi.fn((id: string, runId: string) => runs.get(id + runId) ?? null),
   }
   const runtime = new OwnerRuntime({
+    activeRuns,
     identity: { notes: async () => ({ text: '身份笔记', used: [] }) },
     affairs: {
       read: async () => ({ id: 'a', ownerId: 'b' }),
@@ -34,7 +36,7 @@ function setup() {
   const port = (
     runtime as unknown as { port(): import('../../shared/owner/research-work-port').OwnerWorkPort }
   ).port()
-  return { port, bridge, runs, emit: (e: AgentRuntimeEvent) => listener?.(e) }
+  return { runtime, port, bridge, runs, emit: (e: AgentRuntimeEvent) => listener?.(e) }
 }
 
 describe('OwnerRuntime agent port', () => {
@@ -97,4 +99,40 @@ it('bounds the affair text channel at 1500 characters and accepts internal retry
     '请继续整理约定',
     'retry-ticket',
   ])
+})
+
+it('waits for exact abort completion and every matching runtime record, including a cancelling worker', async () => {
+  const own = { conversationId: 'owner-target-main', runId: 'main-run' }
+  const worker = { conversationId: 'owner-target-a', runId: 'worker-run' }
+  const other = { conversationId: 'owner-another-main', runId: 'other-run' }
+  let active = [own, worker, other]
+  const { runtime, bridge } = setup(() => active)
+  let release!: () => void
+  bridge.abort.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+  )
+  let stopped = false
+  const stopping = runtime.stopAffairRuns('target').then(() => {
+    stopped = true
+  })
+  await Promise.resolve()
+  expect(stopped).toBe(false)
+  expect(bridge.abort.mock.calls).toEqual([
+    [own.conversationId, own.runId, true],
+    [worker.conversationId, worker.runId, true],
+  ])
+  release()
+  await stopping
+  active = [worker, other]
+  let drained = false
+  const draining = runtime.waitForPausedWork('target').then(() => {
+    drained = true
+  })
+  await Promise.resolve()
+  expect(drained).toBe(false)
+  active = [other]
+  await draining
 })

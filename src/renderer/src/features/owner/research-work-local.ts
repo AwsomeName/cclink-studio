@@ -81,6 +81,7 @@ export const {
   activeWork,
   subscribeWork,
   holding,
+  cancelPendingWork,
   withdrawStep,
   dispatchNow,
   activeQuestion,

@@ -1,3 +1,4 @@
+import { isTransientMount } from '../features/agent-conversations/payload'
 import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
 import {
   recoverFailedImageDraft,
@@ -840,17 +841,20 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const history = normalizeConversationSnapshot(saved.sections.agentConversations)
     if (!history) return
     set((state) => {
-      const ids = history.conversationOrder.filter(
-        (id) => parseOwnerConversation(id)?.affairId === affairId && !state.conversations[id],
-      )
-      if (!ids.length) return state
-      return {
-        conversations: {
-          ...state.conversations,
-          ...Object.fromEntries(ids.map((id) => [id, history.conversations[id]])),
-        },
-        conversationOrder: [...state.conversationOrder, ...ids],
+      const conversations = { ...state.conversations }
+      const appended = []
+      for (const id of history.conversationOrder) {
+        if (parseOwnerConversation(id)?.affairId !== affairId) continue
+        const live = conversations[id]
+        const saved = history.conversations[id]
+        if (!live) {
+          conversations[id] = saved
+          appended.push(id)
+        } else if (saved.affairDraftLoaded && !live.affairDraftLoaded) {
+          conversations[id] = { ...live, input: live.input || saved.input, affairDraftLoaded: true }
+        }
       }
+      return { conversations, conversationOrder: [...state.conversationOrder, ...appended] }
     })
   },
   bindOwnerDesk: async (id, path, title) => {
@@ -1182,7 +1186,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         input: '',
         pendingImages: [],
         mountedResources: conversation.mountedResources.filter(
-          (resource) => resource.kind !== 'file-range',
+          (resource) => !isTransientMount(resource),
         ),
         updatedAt: Date.now(),
       })),
@@ -1229,7 +1233,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         input: '',
         pendingImages: [],
         mountedResources: conversation.mountedResources.filter(
-          (resource) => resource.kind !== 'file-range',
+          (resource) => !isTransientMount(resource),
         ),
         messageQueuePauseReason: '等待当前任务停止确认；原队列保持暂停',
         updatedAt: Date.now(),
@@ -1401,7 +1405,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           supplementContextKey ??
           JSON.stringify([
             conversationQueueContextKey(conversation),
-            conversation.mountedResources.filter((resource) => resource.kind !== 'file-range'),
+            conversation.mountedResources.filter((resource) => !isTransientMount(resource)),
           ]),
         contextCompaction:
           conversation.contextCompaction.status === 'failed'
@@ -1964,7 +1968,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...conversation,
         mountedResources: conversation.mountedResources.filter(
           (resource) =>
-            resource.kind !== 'file-range' ||
+            !isTransientMount(resource) ||
             Boolean(consumedIds && !consumedIds.includes(resource.id)),
         ),
         pendingImages: consumedIds

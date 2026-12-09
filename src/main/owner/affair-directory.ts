@@ -3,6 +3,7 @@ import { deskRevision, revisedAgreement, type DeskChanges } from '../../shared/o
 import { affairStatus } from '../../shared/owner/affair-status'
 import { withinDeskRoot, overlapsProtectedOwnerPath } from './owner-desk-files'
 import { constants } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import {
   mkdir,
   lstat,
@@ -148,9 +149,24 @@ async function directory(path: string) {
   if (!(await lstat(path)).isDirectory()) throw Error('需要在此创建目录，请先移走同名文件：' + path)
   if ((await realpath(path)) !== path) throw Error('目录位置已改变：' + path)
 }
+function pauseAgreement(record: AffairRecord) {
+  return {
+    ownerId: record.ownerId,
+    confirmed: record.confirmed,
+    plan: record.research?.plan,
+    writableSubdirs: record.writableSubdirs ?? [],
+  }
+}
 export class DeskRevisionNeedsPause extends Error {
-  constructor(readonly title: string) {
-    super('owner_running：请先暂停「' + title + '」，待在途回合结束后再修订')
+  readonly title: string
+  readonly expected: ReturnType<typeof pauseAgreement>
+  constructor(record: AffairRecord) {
+    super('owner_running：请先暂停「' + record.title + '」，待在途回合结束后再修订')
+    this.title = record.title
+    this.expected = pauseAgreement(record)
+  }
+  matches(record: AffairRecord) {
+    return isDeepStrictEqual(pauseAgreement(record), this.expected)
   }
 }
 
@@ -647,7 +663,7 @@ export class AffairDirectoryService {
       this.deskPolicy?.workActive(record.id) ||
       (record.confirmed && !record.paused && r.phase !== 'done' && r.phase !== 'decide')
     )
-      throw new DeskRevisionNeedsPause(record.title)
+      throw new DeskRevisionNeedsPause(record)
     return revised
   }
   private async saveDeskJournal(path: string, j: Journal, agreementChanged: boolean) {
@@ -763,14 +779,14 @@ export class AffairDirectoryService {
   async setPaused(
     id: string,
     reason: string | null,
-    expected?: { ownerId: string; revision: number },
+    expected?: DeskRevisionNeedsPause['expected'],
   ) {
     const resuming = reason === null ? await this.read(id) : undefined
     const ownerHome = resuming ? await this.checkOwner(resuming.ownerId) : undefined
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
-      if (expected && (j.record.ownerId !== expected.ownerId || j.revision !== expected.revision))
+      if (expected && !isDeepStrictEqual(pauseAgreement(j.record), expected))
         throw Error('等待暂停确认时交办已变化，请重新读取')
       if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
       if (

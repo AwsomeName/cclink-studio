@@ -1036,3 +1036,22 @@ describe('WorkspaceStateService', () => {
     )
   })
 })
+
+it('preserves a retired draft across a cold external run write until its hydrated composer clears it', async () => {
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const id = 'owner-example-main'
+  const save = (input: string, loaded = false) =>
+    service.setSection(null, 'agentConversations', {
+      conversations: {
+        [id]: { id, messages: [], input, ...(loaded ? { affairDraftLoaded: true } : {}) },
+      },
+      conversationOrder: [id],
+    })
+  await save('旧草稿')
+  await save('')
+  const read = async () => (await service.getSnapshot(null)).sections.agentConversations
+  expect(await read()).toMatchObject({ conversations: { [id]: { input: '旧草稿' } } })
+  await save('', true)
+  expect(await read()).toMatchObject({ conversations: { [id]: { input: '' } } })
+})

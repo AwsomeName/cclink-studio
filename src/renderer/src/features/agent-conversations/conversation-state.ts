@@ -94,6 +94,8 @@ export interface AgentConversationState {
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
   messages: AgentMessage[]
   input: string
+  /** The retired affair composer has been read, so an empty input can clear its saved draft. */
+  affairDraftLoaded?: true
   loading: boolean
   backendState: AgentBackendState
   runStatus?: AgentRunStatus

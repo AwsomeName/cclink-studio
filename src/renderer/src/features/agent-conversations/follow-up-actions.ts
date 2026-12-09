@@ -1,3 +1,4 @@
+import { isTransientMount } from './payload'
 import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
 import { imageImportBlockReason } from './image-import-jobs'
 
@@ -33,10 +34,7 @@ export function followUpUnavailableReason(
   if (action === 'supplement') {
     if (conversation.input.trim().length > 8192) return '补充内容最多 8192 个字符，请精简后发送'
     if (!conversation.supplementSupported) return '当前 Runtime 尚未提供补充接收确认能力'
-    if (
-      conversation.pendingImages?.length ||
-      conversation.mountedResources.some((resource) => resource.kind === 'file-range')
-    )
+    if (conversation.pendingImages?.length || conversation.mountedResources.some(isTransientMount))
       return '补充当前任务暂只支持文字；附件可排队或停止后发送'
     if (
       conversation.activeRunSupplementContextKey !==

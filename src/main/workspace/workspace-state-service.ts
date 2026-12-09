@@ -1,4 +1,4 @@
-import { isOwnerConversationId } from '../../shared/owner/profile'
+import { isOwnerConversationId, parseOwnerConversation } from '../../shared/owner/profile'
 import {
   defaultDiaryDirectory,
   defaultDiaryTimezone,
@@ -123,6 +123,8 @@ interface ConversationSnapshotShape {
 }
 
 interface ConversationShape {
+  input?: unknown
+  affairDraftLoaded?: unknown
   id?: unknown
   createdAt?: unknown
   messages?: unknown
@@ -178,10 +180,19 @@ function protectConversationHistory(
       nextConversation.messages,
       next.schemaVersion === AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
     )
-    if (!mergedMessages.protected) continue
+    // An external run can write an empty live composer before its global history is hydrated.
+    const mode = parseOwnerConversation(conversationId)?.mode
+    const keepDraft =
+      (mode === 'main' || mode === 'chat') &&
+      nextConversation.affairDraftLoaded !== true &&
+      !nextConversation.input &&
+      typeof currentConversation.input === 'string' &&
+      !!currentConversation.input
+    if (!mergedMessages.protected && !keepDraft) continue
     conversations[conversationId] = {
       ...nextConversation,
-      messages: mergedMessages.messages,
+      ...(mergedMessages.protected ? { messages: mergedMessages.messages } : {}),
+      ...(keepDraft ? { input: currentConversation.input } : {}),
     }
     protectedHistory = true
   }

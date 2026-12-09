@@ -14,7 +14,7 @@ import {
   type AgentConversationState,
   type AgentRunTerminalReason,
 } from '../../stores/agent-store'
-import { buildAgentSendPayload, transientMessageResources } from './payload'
+import { buildAgentSendPayload, isTransientMount, transientMessageResources } from './payload'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { followUpUnavailableReason } from './follow-up-actions'
 
@@ -212,16 +212,14 @@ export function createConversationRunController({
           conversationId,
           JSON.stringify([
             conversationQueueContextKey(conversation),
-            conversation.mountedResources.filter((resource) => resource.kind !== 'file-range'),
+            conversation.mountedResources.filter((resource) => !isTransientMount(resource)),
           ]),
           conversation.mountedResources,
         )
       : store.beginRun(conversationId)
     const consumedIds = [
       ...images.map((image) => image.id),
-      ...conversation.mountedResources
-        .filter((resource) => resource.kind === 'file-range')
-        .map((resource) => resource.id),
+      ...conversation.mountedResources.filter(isTransientMount).map((resource) => resource.id),
     ]
     if (!queued) store.clearTransientResources(conversationId, consumedIds)
     // The message now lives in the transcript. Runtimes may hold sendMessage open for the
@@ -234,10 +232,27 @@ export function createConversationRunController({
       store.setMessageQueuePauseReason(reason, conversationId)
       if (queued) store.restoreQueuedMessage(queued, conversationId)
     }
-    const restoreFailed = (): void => {
+    const restoreFailed = (invalidAffairIds?: string[]): void => {
       if (textOnly) return
-      if (!queued) store.restoreFailedMessage(text, conversation, conversationId)
-      pauseQueue('发送失败，请检查后继续队列')
+      const resources = invalidAffairIds?.length
+        ? conversation.mountedResources.filter(
+            (r) => r.kind !== 'owner-affair' || !invalidAffairIds.includes(r.ref.affairId!),
+          )
+        : conversation.mountedResources
+      if (queued)
+        store.restoreQueuedMessage({ ...queued, mountedResources: resources }, conversationId)
+      else
+        store.restoreFailedMessage(
+          text,
+          { ...conversation, mountedResources: resources },
+          conversationId,
+        )
+      store.setMessageQueuePauseReason(
+        invalidAffairIds?.length
+          ? '已移除失效的交办引用，请核对消息后重试'
+          : '发送失败，请检查后继续队列',
+        conversationId,
+      )
     }
 
     try {
@@ -262,10 +277,10 @@ export function createConversationRunController({
       const result = await agentApi.sendMessage(conversationId, payload)
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
+        restoreFailed(result.invalidAffairIds)
         store.cancelStreaming(conversationId, 'error', runId)
         store.addSystemMessage(`发送失败: ${error}`, conversationId)
         store.setBackendState('error', conversationId)
-        restoreFailed()
         return { status: 'failed', error, runId }
       }
       if (

@@ -1,3 +1,4 @@
+import { isTransientMount } from './payload'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
 import type { AgentMountedResource } from '../../types'
@@ -28,7 +29,7 @@ export function restoreFailedDraft(
     !conversation.pendingImages?.length &&
     conversationQueueContextKey(conversation) === contextKey &&
     JSON.stringify(conversation.mountedResources) ===
-      JSON.stringify(mountedResources.filter((resource) => resource.kind !== 'file-range'))
+      JSON.stringify(mountedResources.filter((resource) => !isTransientMount(resource)))
   return {
     ...cleared,
     ...(draftEmpty

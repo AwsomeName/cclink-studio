@@ -202,7 +202,15 @@ describe('registerAgentIpc', () => {
         ],
       }),
     )
-    await expect(send()).resolves.toEqual({ success: false, error: '交办已改派' })
+    expect(resolveAffairReference).toHaveBeenCalledWith(id, 'chat', {
+      kind: 'local',
+      path: '/tmp/project',
+    })
+    await expect(send()).resolves.toEqual({
+      success: false,
+      invalidAffairIds: [id],
+      error: '交办已改派',
+    })
     expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
   })
 

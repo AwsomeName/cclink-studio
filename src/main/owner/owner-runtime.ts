@@ -39,6 +39,7 @@ export interface OwnerRuntimeDeps {
   identity: Pick<import('./owner-identity-context').OwnerIdentityContext, 'notes'>
   affairs: AffairDirectoryService
   profiles: OwnerProfileService
+  activeRuns: () => ReadonlyArray<{ conversationId: string; runId: string }>
   bridge: () => AgentBridge | null
   window: () => BrowserWindow | null
   /** Where the runtime records which Agent each Owner session uses. */
@@ -103,22 +104,33 @@ export class OwnerRuntime {
     this.cache.set(a.id, a)
     if (notify) this.notifyAffair(a.id)
   }
-  /** A cancelled agent run may still be recording its terminal receipt in the research loop. */
+  private activeAffairRuns(id: string) {
+    return this.deps
+      .activeRuns()
+      .filter((run) => run.conversationId.startsWith('owner-' + id + '-'))
+  }
+
+  async stopAffairRuns(id: string): Promise<void> {
+    this.work.cancelPendingWork(id)
+    const bridge = this.deps.bridge()
+    if (!bridge) return
+    await Promise.all(
+      this.activeAffairRuns(id).map((run) => bridge.abort(run.conversationId, run.runId, true)),
+    )
+  }
+
+  /** Work receipts and terminal run records can settle independently. */
   async waitForPausedWork(id: string): Promise<void> {
-    const idle = () => this.work.interrupted(id) && !this.work.activeQuestion(id)
-    if (idle()) return
-    await new Promise<void>((resolve, reject) => {
-      const unsubscribe = this.work.subscribeWork(() => {
-        if (!idle()) return
-        unsubscribe()
-        clearTimeout(timeout)
-        resolve()
-      })
-      const timeout = setTimeout(() => {
-        unsubscribe()
-        reject(Error('owner_running：已请求暂停，待在途操作结束后请重新提议'))
-      }, 10000)
-    })
+    const deadline = Date.now() + 10000
+    while (
+      !this.work.interrupted(id) ||
+      this.work.activeQuestion(id) ||
+      this.activeAffairRuns(id).length
+    ) {
+      if (Date.now() >= deadline)
+        throw Error('owner_running：已请求暂停，待在途操作结束后请重新提议')
+      await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    }
   }
   dispose(): void {
     this.unsubscribe?.()
@@ -285,7 +297,7 @@ export class OwnerRuntime {
           const b = this.deps.bridge()
           return !!b && b.isBusy(id)
         },
-        send: async (id, text, title) => {
+        send: async (id, text, title, pausedAt) => {
           const b = bridge()
           if (b.isBusy(id)) return { status: 'ignored', reason: 'busy' }
           const kind = this.kinds[id] ?? 'codex'
@@ -316,6 +328,13 @@ export class OwnerRuntime {
               : coordinator && session && kind !== 'agy'
                 ? OWNER_MEMORY_TOOLS
                 : []
+            // A question begun while paused may run. An earlier turn cannot start across a pause.
+            if (
+              affair &&
+              (affair.paused?.at !== pausedAt ||
+                (this.cache.get(affair.id) ?? affair).paused?.at !== pausedAt)
+            )
+              throw Error('交办暂停状态已变化')
             await b.startStudioRun({
               conversationId: id,
               title,

@@ -57,7 +57,7 @@ export interface OwnerWorkPort {
     /** Whether the conversation is still running or loading a reply. */
     busy(id: string): boolean
     /** Sends a text-only turn; title names the conversation if it has to be created. */
-    send(id: string, text: string, title: string): Promise<OwnerSendResult>
+    send(id: string, text: string, title: string, pausedAt?: number): Promise<OwnerSendResult>
     getStatus(id: string): Promise<{ busy: boolean }>
     getRunStatus(id: string, runId: string): Promise<AgentRuntimeRunRecord | null>
     /** The run's assistant texts, newest first; null while the reply is still being written. */

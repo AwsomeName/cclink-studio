@@ -497,6 +497,7 @@ describe('AgentBridge main-process Claude session trust', () => {
           window: () => null,
           sessionsFile: join(directory, 'kinds.json'),
           bridge: () => cold,
+          activeRuns: () => coldStore.activeRuns(),
         })
         const record = await affairs.save(
           {

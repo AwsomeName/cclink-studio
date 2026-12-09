@@ -735,27 +735,16 @@ export async function bootstrapMainProcessServices(
     () => pickDirectory('选择本事务的只读参考目录', '选择此目录'),
     (rootId) => ownerPreferences.reference(rootId),
   )
-  const stopOwnerAffairRuns = async (affairId: string) => {
-    const bridge = runtime.agentBridge
-    if (!bridge) return
-    // Owner sessions are owner-<affair>-main / -chat / -<letter> (execution sessions).
-    const modes = ['main', 'chat', ...'abcdefghijklmnopqrstuvwxyz']
-    await Promise.all(
-      modes.map(async (mode) => {
-        const conversationId = 'owner-' + affairId + '-' + mode
-        const { busy, runId } = bridge.getStatus(conversationId)
-        if (busy && runId) await bridge.abort(conversationId, runId).catch(() => null)
-      }),
-    )
-  }
   const ownerRuntime: OwnerRuntime = new OwnerRuntime({
     identity: runtime.ownerIdentity,
+    activeRuns: () => runtime.agentRuntimeStateStore?.activeRuns() ?? [],
     affairs: ownerAffairs,
     profiles: ownerProfiles,
     bridge: () => runtime.agentBridge ?? null,
     window: () => runtime.mainWindow ?? null,
     sessionsFile: join(app.getPath('userData'), 'owners', 'sessions.json'),
   })
+  const stopOwnerAffairRuns = (id: string) => ownerRuntime.stopAffairRuns(id)
   runtime.ownerAffairTools = new OwnerAffairTools(
     ownerAffairs,
     (a) => ownerRuntime.saved(a, true),
@@ -1266,8 +1255,21 @@ export async function bootstrapMainProcessServices(
     getMcpClientMgr: () => runtime.mcpClientMgr,
     getCapabilities: () => getAgentCapabilities(runtime),
     getToolModules: () => getAgentToolModules(runtime),
-    resolveAffairReference: async (id, conversationId) => {
-      const a = await ownerAffairs.read(id)
+    resolveAffairReference: async (id, conversationId, workspace) => {
+      if (
+        workspace.kind !== 'local' ||
+        (conversationId.startsWith('owner-') && !conversationId.startsWith('owner-desk-'))
+      )
+        throw Error('请在交办所属项目的普通会话或负责 Bot 的主聊天中挂载引用')
+      const a = await ownerAffairs.read(id).catch(() => {
+        throw Error('交办引用已不可用')
+      })
+      const location = await homes.locate(homeOrPersonal(a.workspaceHome))
+      if (
+        (location.status !== 'here' && location.status !== 'moved') ||
+        location.path !== workspace.path
+      )
+        throw Error('只能挂载当前会话所属项目的交办')
       if (conversationId.startsWith('owner-desk-') && conversationId !== 'owner-desk-' + a.ownerId)
         throw Error('交办负责人已变化，请重新打开交办页并选择负责 Bot 的主聊天')
       const profile = a.ownerId ? await ownerProfiles.get(a.ownerId) : undefined

@@ -1,3 +1,7 @@
+import { homeMatches, homeOf } from '../../owner/affair-home'
+import { useHomeLocationStore } from '../../owner/home-locations'
+import { useOwners } from '../../owner/owner-store'
+import { useFixedSpacesStore } from '../../workspace-open/fixed-spaces-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
 import type { Command } from '../../../stores/command-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
@@ -44,12 +48,24 @@ export const ownerAffairCommands: Command[] = [
       if (useAgentStore.getState().activeConversationId !== conversationId) {
         throw new StaleContextTargetError('当前会话已切换，请重新选择交办')
       }
-      const valid = ids.filter(
-        (id) =>
-          !conversationId.startsWith('owner-desk-') ||
-          (target.ownersAtOpen[id] &&
-            ownerDeskConversation(target.ownersAtOpen[id]) === conversationId),
-      )
+      const conversation = useAgentStore.getState().conversations[conversationId]
+      const workspace =
+        conversation?.runtime.workspaceRef ?? useWorkspaceStore.getState().activeWorkspaceRef
+      const locations = useHomeLocationStore.getState().map
+      const spaces = useFixedSpacesStore.getState().spaces
+      const items = useOwners.getState().items
+      const desk = conversationId.startsWith('owner-desk-')
+      const valid = ids.filter((id) => {
+        if (desk && ownerDeskConversation(target.ownersAtOpen[id] ?? '') !== conversationId)
+          return false
+        if (!desk && conversationId.startsWith('owner-')) return false
+        const affair = items.find((item) => item.id === id)
+        return (
+          !!affair &&
+          workspace.kind === 'local' &&
+          homeMatches(homeOf(affair), workspace, spaces, locations[id])
+        )
+      })
       if (valid.length) mountAffairReferences(valid, conversationId)
       const messages = []
       if (valid.length) messages.push(`当前会话已挂载 ${valid.length} 件交办`)
@@ -62,7 +78,9 @@ export const ownerAffairCommands: Command[] = [
         messages.push(message)
       }
       if (valid.length < ids.length)
-        messages.push(`${ids.length - valid.length} 件不属于当前 Bot，已跳过`)
+        messages.push(
+          `${ids.length - valid.length} 件不属于当前${desk ? ' Bot 或项目' : '会话所属项目'}，已跳过`,
+        )
       toast.show(
         messages.join('；'),
         valid.length === target.affairIds.length ? 'success' : 'warning',

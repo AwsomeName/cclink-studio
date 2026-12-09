@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useOwners, loadDirectories } from './owner-store'
 import { brief, next, verify, type Affair } from './affair'
 import { dispatch, reconcile, session } from './owner-agent'
-import { useAgentStore } from '../../stores/agent-store'
+import { persistConversationWorkspaceByKey, useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { createConversationRunController as controller } from '../agent-conversations/conversation-run-controller'
 import type { Tab } from '../../types'
@@ -46,12 +46,36 @@ function UnsentAffairDrafts({ a, tab }: { a: Affair; tab: Tab }) {
   const chat = useAgentStore((s) => s.conversations[session(a, 'chat')]?.input)
   const coordinator = useAgentStore((s) => s.conversations[session(a, 'main')]?.input)
   const drafts = [...new Set([transient, chat, coordinator, tab.ownerDraft?.text].filter(Boolean))]
+  async function clearDraft(text: string) {
+    const agent = useAgentStore.getState()
+    setLoadError('')
+    const ids = [session(a, 'chat'), session(a, 'main')].filter(
+      (id) => agent.conversations[id]?.input === text,
+    )
+    for (const id of ids) agent.setInput('', id)
+    try {
+      if (ids.length) await persistConversationWorkspaceByKey(null)
+      const shared = useOwnerShared.getState()
+      if (shared.drafts[a.id]?.text === text) shared.setDraft(a.id, '')
+      const tabs = useTabStore.getState()
+      if (tabs.tabs.find((item) => item.id === tab.id)?.ownerDraft?.text === text)
+        tabs.setOwnerDraft(tab.id, null)
+    } catch {
+      for (const id of ids)
+        if (useAgentStore.getState().conversations[id]?.input === '') agent.setInput(text, id)
+      setLoadError('旧草稿清除未保存，可重试。')
+    }
+  }
   return drafts.length ? (
     <details>
       <summary>有未发送的交办草稿，可复制到主聊天</summary>
       {drafts.map((draft, i) => (
-        <pre key={i}>{draft}</pre>
+        <div key={i}>
+          <pre>{draft}</pre>
+          <button onClick={() => void clearDraft(draft!)}>清除这份草稿</button>
+        </div>
       ))}
+      {loadError && <p role="alert">{loadError}</p>}
     </details>
   ) : loadError ? (
     <p role="alert">{loadError}</p>

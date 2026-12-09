@@ -825,7 +825,9 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
               {r.block.kind === 'request' && (
                 <div className="own-option rec">
                   <b>不改约定，按原约定继续</b>
-                  <small>放下这条要求，Bot 按当前约定接着做。要改约定就在下面说明怎么改。</small>
+                  <small>
+                    放下这条要求，Bot 按当前约定接着做。要改约定，点「在主聊天中讨论/修订」。
+                  </small>
                   <button
                     className="own-primary"
                     onClick={() => act(() => continueSameSources(a.id))}
@@ -897,7 +899,7 @@ export function ResearchView({ a, part }: { a: Affair; part: 'center' | 'officer
                 <b>改目标</b>
                 <TierTag t="confirm" />
                 <small>
-                  在下面告诉 Bot 怎么改，例如“SII 部分先只写成假设”。Bot
+                  点「在主聊天中讨论/修订」，告诉 Bot 怎么改，例如“SII 部分先只写成假设”。Bot
                   会提出修订后的约定，你确认后才继续。
                 </small>
               </div>

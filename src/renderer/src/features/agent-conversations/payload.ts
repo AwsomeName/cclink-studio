@@ -78,12 +78,15 @@ export function toSendResources(resources: AgentMountedResource[]): AgentSendRes
   })
 }
 
+export const isTransientMount = (resource: AgentMountedResource) =>
+  resource.kind === 'file-range' || resource.kind === 'owner-affair'
+
 export function transientMessageResources(
   resources: AgentMountedResource[],
   images: AgentImageAttachment[] = [],
 ): AgentMountedResource[] {
   return [
-    ...resources.filter((resource) => resource.kind === 'file-range'),
+    ...resources.filter(isTransientMount),
     ...images.map((image) => ({
       id: image.id,
       kind: 'image' as const,

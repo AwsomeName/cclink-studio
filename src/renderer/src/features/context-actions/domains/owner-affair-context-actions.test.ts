@@ -21,6 +21,7 @@ const initialCommands = useCommandStore.getState()
 const rows: Affair[] = ['a', 'b', 'c', 'd'].map((id) => ({
   id,
   ownerId: 'bot',
+  workspaceHome: { kind: 'local', path: '/project' },
   title: id,
   goal: id,
   sources: [],
@@ -43,6 +44,7 @@ const execute = (t: ReturnType<typeof target>) =>
 
 beforeEach(() => {
   useCommandStore.getState().registerCommands(ownerAffairCommands)
+  useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/project' } })
   useOwners.setState({ items: rows })
   unregister = registerAffairRows('test', rows)
   vi.stubGlobal('requestAnimationFrame', vi.fn())
@@ -116,4 +118,12 @@ it('rejects a switch to a remote workspace while the selected affairs are being 
   useWorkspaceStore.setState({ activeWorkspaceRef: remote })
   expect(await pending).toEqual({ ok: false, reason: 'stale-target', message: remoteReason })
   expect(useAgentStore.getState().conversations).toBe(initialAgent.conversations)
+})
+
+it('skips cross-project mounts in an ordinary local composer', async () => {
+  useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: '/other' } })
+  await execute(target())
+  const agent = useAgentStore.getState()
+  expect(agent.conversations[agent.activeConversationId].mountedResources).toEqual([])
+  expect(useToastStore.getState().message).toContain('4 件不属于当前会话所属项目')
 })

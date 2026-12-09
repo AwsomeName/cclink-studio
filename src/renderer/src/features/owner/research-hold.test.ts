@@ -1,5 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { OWNER_HOLD_MS, dispatchNow, holding, research, withdrawStep } from './research-work-local'
+import {
+  OWNER_HOLD_MS,
+  cancelPendingWork,
+  interrupted,
+  dispatchNow,
+  holding,
+  research,
+  withdrawStep,
+} from './research-work-local'
 import { freshResearch } from './research-model'
 import type { Affair } from './affair'
 
@@ -13,7 +21,7 @@ vi.mock('./owner-store', () => ({
     getState: () => ({
       items,
       save: (a: Affair) => {
-        items[0] = a
+        items[items.findIndex((old) => old.id === a.id)] = a
         return true
       },
     }),
@@ -215,4 +223,36 @@ it('withdraws a step left in its window by an interruption instead of sending it
   expect(r.decisions![0].holdUntil).toBeUndefined()
   expect(r.log.some((l) => l.includes('在派出前中断，未执行'))).toBe(true)
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('withdraws only the paused affair from its hold or queued slot without dispatching it', async () => {
+  setup()
+  const peer = {
+    ...structuredClone(items[0]),
+    id: crypto.randomUUID(),
+    ownerId: crypto.randomUUID(),
+  }
+  const queued = { ...structuredClone(peer), id: crypto.randomUUID() }
+  items.push(peer, queued)
+  send.mockImplementation((task) => respond(task, added))
+  const first = research(id)
+  const second = research(peer.id)
+  const third = research(queued.id)
+  expect(interrupted(queued.id)).toBe(false)
+  cancelPendingWork(queued.id)
+  await third
+  expect(interrupted(queued.id)).toBe(true)
+  await vi.advanceTimersByTimeAsync(1000)
+  for (const item of items.slice(0, 2))
+    expect(holding(item.research!.decisions!.at(-1)!.id)).toBe(true)
+  items[0].paused = { at: Date.now(), reason: '修订' }
+  cancelPendingWork(id)
+  await first
+  expect(heldDecision().withdrawn).toBe(true)
+  expect(holding(items[1].research!.decisions!.at(-1)!.id)).toBe(true)
+  items[1].paused = items[0].paused
+  cancelPendingWork(peer.id)
+  await second
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(findPaths()).not.toHaveBeenCalled()
 })

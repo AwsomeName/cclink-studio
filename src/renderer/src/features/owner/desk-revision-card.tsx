@@ -9,13 +9,18 @@ export function DeskRevisionCard({ a }: { a: Affair }) {
   const directory = a.directory
   const proposal = directory?.deskRevision
   if (!directory || !proposal) return null
-  const stale =
-    proposal.revision !== directory.revision ||
-    proposal.expiresAt <= Date.now() ||
-    !a.research?.plan
-  const rows = stale
-    ? []
-    : revisedAgreement(a.research!.plan!, a.writableSubdirs ?? [], proposal.changes).rows
+  let rows: ReturnType<typeof revisedAgreement>['rows'] | undefined
+  if (
+    proposal.revision === directory.revision &&
+    proposal.expiresAt > Date.now() &&
+    a.research?.plan
+  ) {
+    try {
+      rows = revisedAgreement(a.research.plan, a.writableSubdirs ?? [], proposal.changes).rows
+    } catch {
+      // A persisted proposal may refer to an outcome or directory that no longer exists.
+    }
+  }
   async function decide(accept: boolean) {
     setBusy(true)
     setError('')
@@ -40,7 +45,7 @@ export function DeskRevisionCard({ a }: { a: Affair }) {
     <section className="own-banner amber" aria-label="主聊天修订提议">
       <div>
         <b>主聊天提议的修订</b>
-        {stale ? (
+        {!rows ? (
           <p>提议已过期或交办已更新，请在主聊天重新提议。</p>
         ) : (
           <dl>
@@ -56,7 +61,7 @@ export function DeskRevisionCard({ a }: { a: Affair }) {
             ))}
           </dl>
         )}
-        <button disabled={stale || busy || !!directory.error} onClick={() => void decide(true)}>
+        <button disabled={!rows || busy || !!directory.error} onClick={() => void decide(true)}>
           采纳
         </button>
         <button disabled={busy || !!directory.error} onClick={() => void decide(false)}>

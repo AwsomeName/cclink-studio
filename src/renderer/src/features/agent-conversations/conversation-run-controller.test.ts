@@ -121,6 +121,37 @@ function createHarness(conversation = createConversation()) {
 }
 
 describe('conversation-run-controller', () => {
+  it('consumes affair references once and drops only the stale ones from a rejected draft', async () => {
+    const mounts = ['first', 'second'].map((id) => ({
+      id: 'owner-affair:' + id,
+      label: id,
+      kind: 'owner-affair' as const,
+      ref: { type: 'owner-affair' as const, affairId: id },
+    }))
+    const { controller, store, agentApi } = createHarness(
+      createConversation({ mountedResources: mounts }),
+    )
+    agentApi.sendMessage.mockResolvedValueOnce({
+      success: false,
+      error: '交办已改派',
+      invalidAffairIds: ['first'],
+    })
+    await expect(controller.send('讨论')).resolves.toMatchObject({ status: 'failed' })
+    expect(store.clearTransientResources).toHaveBeenCalledWith(
+      'agent-1',
+      mounts.map((r) => r.id),
+    )
+    expect(store.restoreFailedMessage).toHaveBeenCalledWith(
+      '讨论',
+      expect.objectContaining({ mountedResources: [mounts[1]] }),
+      'agent-1',
+    )
+    expect(store.setMessageQueuePauseReason).toHaveBeenCalledWith(
+      expect.stringContaining('已移除失效'),
+      'agent-1',
+    )
+  })
+
   it('blocks send, supplement and replacement during image preparation without clearing text', async () => {
     const { controller, store, agentApi } = createHarness(
       createConversation({ loading: true, activeRunId: 'run-active' }),

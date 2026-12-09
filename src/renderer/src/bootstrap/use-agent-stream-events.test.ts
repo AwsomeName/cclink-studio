@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
 import { buildAgentConversationWorkspaceSnapshot, useAgentStore } from '../stores/agent-store'
 import { useUIStore } from '../stores/ui-store'
 import {
@@ -8,6 +8,8 @@ import {
   applyAgentRunStatusToStore,
   applyAgentStreamEventToStore,
 } from './use-agent-stream-events'
+
+afterEach(() => vi.unstubAllGlobals())
 
 beforeEach(() => {
   useAgentStore.setState(useAgentStore.getInitialState(), true)
@@ -702,6 +704,39 @@ describe('applyAgentExternalRunToStore', () => {
     title: '研究员 · 总台',
     text: '比较三款开源核',
   }
+
+  it('loads a legacy draft into a live external run without replacing its new transcript', async () => {
+    const conversationId = 'owner-example-main'
+    applyAgentExternalRunToStore({ ...announced, conversationId })
+    const live = useAgentStore.getState().conversations[conversationId]
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        workspaceState: {
+          get: async () => ({
+            sections: {
+              agentConversations: {
+                conversationOrder: [conversationId],
+                conversations: {
+                  [conversationId]: {
+                    ...live,
+                    messages: [],
+                    input: '旧草稿',
+                  },
+                },
+              },
+            },
+          }),
+        },
+      },
+    })
+    await useAgentStore.getState().loadAffairHistory('example')
+    const loaded = useAgentStore.getState().conversations[conversationId]
+    expect(loaded.input).toBe('旧草稿')
+    expect(loaded.messages).toBe(live.messages)
+    useAgentStore.getState().setInput('', conversationId)
+    await useAgentStore.getState().loadAffairHistory('example')
+    expect(useAgentStore.getState().conversations[conversationId].input).toBe('')
+  })
 
   it('creates the record for a main-started run, then adopts it through run status', () => {
     const before = useAgentStore.getState().activeConversationId

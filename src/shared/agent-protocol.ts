@@ -214,6 +214,7 @@ export interface AgentCapabilityStatus {
 }
 
 export interface AgentCommandResult {
+  invalidAffairIds?: string[]
   success: boolean
   error?: string
   configurationReceipt?: import('./agent-role').AgentRunConfigurationReceipt

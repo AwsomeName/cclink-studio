@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { z } from 'zod'
+import { useAgentStore } from '../../stores/agent-store'
 import { affair, type Affair } from './affair'
 const key = 'studio.owner.affairs.v1'
 const schema = z.array(affair).max(100)
@@ -47,6 +48,15 @@ export const useOwners = create<State>((set, get) => {
 })
 
 export function acceptDirectory(a: Affair) {
+  const previous = useOwners.getState().items.find((item) => item.id === a.id)
+  if (previous?.ownerId && previous.ownerId !== a.ownerId) {
+    const agent = useAgentStore.getState()
+    const desk = 'owner-desk-' + previous.ownerId
+    for (const resource of agent.conversations[desk]?.mountedResources ?? []) {
+      if (resource.kind === 'owner-affair' && resource.ref.affairId === a.id)
+        agent.removeMountedResource(resource.id, desk)
+    }
+  }
   useOwners.setState((s) => ({
     items: [a, ...s.items.filter((x) => x.id !== a.id)].sort((a, b) => b.updated - a.updated),
   }))

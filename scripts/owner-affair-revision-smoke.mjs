@@ -79,6 +79,37 @@ try {
     }
   })
   await writeFile(join(root, 'scenario.json'), JSON.stringify(setup))
+  const otherProject = join(s.home, 'other-project')
+  await mkdir(otherProject)
+  await s.pickDirectory(otherProject)
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator(`.project-strip-item[data-project-path="${otherProject}"][aria-current="page"]`)
+    .first()
+    .waitFor()
+  const refused = await page.evaluate(
+    ({ id, otherProject }) =>
+      window.cclinkStudio.agent.sendMessage('ordinary-cross-project', {
+        message: '查交办',
+        workspaceRef: { kind: 'local', path: otherProject },
+        resources: [
+          {
+            id: 'owner-affair:' + id,
+            kind: 'owner-affair',
+            label: '交办',
+            ref: { type: 'owner-affair', affairId: id },
+          },
+        ],
+      }),
+    { id: setup.id, otherProject },
+  )
+  await page.getByRole('button', { name: '我的空间', exact: true }).first().click()
+  await page.locator('.personal-diary-home').first().waitFor()
+  assert.equal(refused.success, false)
+  assert.deepEqual(refused.invalidAffairIds, [setup.id])
+  assert.match(refused.error, /当前会话所属项目/)
+
   await page.reload()
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
   const contact = page.locator('[data-owner-contact="' + setup.owner + '"]')
@@ -111,16 +142,18 @@ try {
     await input.press('Enter')
   }
   assert.equal(await page.getByLabel('和 Bot 沟通').count(), 0)
-  await page.evaluate(() => {
-    window.cclinkStudio.agent.onRequestConfirmation((card) => {
-      if (card.guard?.startsWith('先暂停「'))
-        void window.cclinkStudio.agent.resolveToolConfirmation(
-          card.id,
-          window.approvePause === true,
-          false,
-        )
+  await page.evaluate((id) => {
+    const { agent, ownerDirectories } = window.cclinkStudio
+    agent.onRequestConfirmation(async (card) => {
+      if (!card.guard?.startsWith('先暂停「')) return
+      if (window.approvePause) {
+        const live = await ownerDirectories.get(id)
+        live.research.log.push('等待暂停确认时完成了一项核对')
+        await ownerDirectories.save(live, live.directory.revision)
+      }
+      await agent.resolveToolConfirmation(card.id, window.approvePause === true, false)
     })
-  })
+  }, setup.id)
   await page.evaluate((id) => {
     void window.cclinkStudio.ownerRuntime.research(id, false, false)
   }, setup.id)
@@ -155,6 +188,14 @@ try {
   assert.equal(accepted.research.plan.outcomes[1].text, '附图表')
   assert.deepEqual(accepted.writableSubdirs, ['输出'])
   assert.ok(accepted.paused)
+  assert.ok(accepted.research.log.includes('等待暂停确认时完成了一项核对'))
+  assert.equal(
+    await page
+      .locator('[data-owner-desk] .agent-resource-chip')
+      .filter({ hasText: '修订员的交办' })
+      .count(),
+    0,
+  )
   assert.equal(
     await page.evaluate(
       async (id) => (await window.cclinkStudio.agent.getStatus('owner-' + id + '-main')).busy,
@@ -169,7 +210,10 @@ try {
   const rejected = await read()
   assert.deepEqual(rejected.writableSubdirs, accepted.writableSubdirs)
   assert.deepEqual(rejected.research.plan, accepted.research.plan)
-  // Reopen a legacy unsent coordinating draft from the global workspace snapshot.
+  // Restart on the board, so no affair inspector has hydrated the legacy composer.
+  await contact.hover()
+  await contact.getByRole('button', { name: '看修订员的看板' }).click()
+  await page.locator('[data-owner-board]').waitFor()
   await s.close()
   const statePath = join(s.profile, 'workspace-state.json')
   const state = JSON.parse(await readFile(statePath, 'utf8'))
@@ -181,13 +225,65 @@ try {
   global.sections.agentConversations.conversations[legacy].input = '旧草稿第一行\n保留第二行'
   await writeFile(statePath, JSON.stringify(state))
   const restored = await s.launch(env)
+  await restored.locator('[data-owner-board]').waitFor()
+  await restored.evaluate(async (id) => {
+    const { agent, ownerDirectories, ownerRuntime } = window.cclinkStudio
+    agent.onExternalRun((run) => {
+      if (run.conversationId === 'owner-' + id + '-main' && !run.failed)
+        window.revisionExternalRun = true
+    })
+    await ownerDirectories.setPaused(id, null)
+    window.revisionResearch = ownerRuntime.research(id, false, false)
+  }, setup.id)
+  await restored.waitForFunction(() => window.revisionExternalRun === true)
+  await restored.evaluate(async (id) => {
+    await window.cclinkStudio.ownerDirectories.setPaused(id, '你暂停了')
+    await window.revisionResearch
+  }, setup.id)
+  await restored.locator('[data-affair-card="' + setup.id + '"] .own-card-affair-head').click()
   await restored.getByText('有未发送的交办草稿，可复制到主聊天', { exact: true }).click()
   assert.equal(
     await restored.locator('details[open] pre').filter({ hasText: '旧草稿第一行' }).innerText(),
     '旧草稿第一行\n保留第二行',
   )
+  await restored.getByRole('button', { name: '清除这份草稿' }).click()
+  await restored
+    .getByText('有未发送的交办草稿，可复制到主聊天', { exact: true })
+    .waitFor({ state: 'detached' })
+  await s.close()
+  const recordPath = join(setup.path, '.owner.json')
+  const journal = JSON.parse(await readFile(recordPath, 'utf8'))
+  journal.deskRevision = {
+    id: crypto.randomUUID(),
+    revision: journal.revision,
+    expiresAt: Date.now() + 60000,
+    changes: { remove: ['已移走的目录'] },
+  }
+  await writeFile(recordPath, JSON.stringify(journal))
+  const reopened = await s.launch(env)
+  await reopened.getByRole('button', { name: '在主聊天中讨论/修订', exact: true }).waitFor()
+  const stale = reopened.getByRole('region', { name: '主聊天修订提议' })
+  await stale.waitFor()
+  assert.ok(await stale.getByRole('button', { name: '采纳' }).isDisabled())
+  await stale.getByRole('button', { name: '拒绝' }).click()
+  await stale.waitFor({ state: 'detached' })
+  assert.deepEqual(
+    JSON.parse(await readFile(recordPath, 'utf8')).record.writableSubdirs,
+    accepted.writableSubdirs,
+  )
+  assert.equal(
+    await reopened.getByText('有未发送的交办草稿，可复制到主聊天', { exact: true }).count(),
+    0,
+  )
+  const cleared = JSON.parse(await readFile(statePath, 'utf8'))
+  assert.equal(
+    Object.values(cleared.workspaces).find(
+      (snap) => !snap.workspacePath && snap.sections.agentConversations?.conversations?.[legacy],
+    ).sections.agentConversations.conversations[legacy].input,
+    '',
+  )
   console.log(
-    'PASS 名下查询、图片和交办引用、先暂停、修订卡采纳和拒绝（真实 Electron 与 MCP，离线模型夹具）',
+    'PASS 跨项目引用拒绝、随发送卸载、确认中推进、等待暂停、损坏提议可拒绝、外部派工后旧草稿恢复/清除及重启（真实 Electron 与 MCP，离线模型夹具）',
   )
 } catch (error) {
   console.error(

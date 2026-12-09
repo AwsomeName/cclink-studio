@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AffairRecord, HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
-import { AffairDirectoryService } from './affair-directory'
+import { AffairDirectoryService, DeskRevisionNeedsPause } from './affair-directory'
 
 const dirs: string[] = []
 async function setup() {
@@ -813,4 +813,29 @@ it('checks project paths again at adoption and recovers a partially written adop
   expect(recovered.writableSubdirs).toEqual(['out'])
   expect((await readFile(schedule, 'utf8')).match(/由主聊天提议、用户确认/g)).toHaveLength(1)
   await expect(accept()).rejects.toThrow('版本')
+})
+
+it('accepts progress written during the pause prompt but rejects a different assignment or agreement', async () => {
+  const { dir, affair } = await setup()
+  const directory = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => ({ kind: 'personal' }),
+  )
+  const a = await directory.save({ ...affair, ownerId: randomUUID() }, 0)
+  const revision = await confirmPlan(directory, a, 'test/test')
+  const { expected } = new DeskRevisionNeedsPause(a)
+  const progress = await directory.note(a.id, '正在核对资料')
+  expect(progress.directory!.revision).toBeGreaterThan(revision)
+  for (const changed of [
+    { ...expected, ownerId: randomUUID() },
+    { ...expected, confirmed: false },
+    { ...expected, plan: null },
+    { ...expected, writableSubdirs: ['output'] },
+  ])
+    await expect(directory.setPaused(a.id, '修订', changed)).rejects.toThrow('交办已变化')
+  const paused = await directory.setPaused(a.id, '修订', expected)
+  expect(paused.paused?.reason).toBe('修订')
+  expect(paused.research!.log).toContain('正在核对资料')
 })
