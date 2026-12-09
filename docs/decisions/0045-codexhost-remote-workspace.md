@@ -98,7 +98,7 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
 | 禁止     | 其余所有方法，包括 `project/*`、删除 Thread、改权限模式、自动批准                                                                                              | —                                |
 
 - 第一次打开对话开关时，在 Studio 里确认一次整机风险。这只是 Studio 侧的闸门，不是安全边界。
-- 权限模式固定：原生 Codex 用 `:read-only`；外部 AI 只开放实测通过的那些（目前是 agy），并锁定需要审批的模式。
+- 权限模式固定：原生 Codex 用 `:read-only`；外部 AI 按当前机器的插件清单和 inspect 结果列出，主进程选择权限路由。Codex、Claude Code 和 agy 使用已验证标识，其他可用 AI 首次选择时提醒审批与提问兼容性。
 
 ### 7. 生命周期
 
@@ -146,7 +146,7 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
 ## 实现记录（2026-12-07）
 
 - 对话开关没有放进 `connections.json`：旧版 Studio 用严格 schema 读这个文件，多一个字段就会把整份连接隔离掉，回退不安全。改为和会话索引一起放在 `codexhost/sessions.json`，由 `CodexHostSessionStore` 独占读写。
-- 右侧会话面板是独立的轻量组件（`CodexHostAgentPanel`），只复用 `ConversationMarkdown`，没有复用 `AgentPanelView`。原因是后者绑定本地 Agent 的状态，接进来会制造第二个状态所有者。
+- 右侧会话面板与 CCLink 远程会话一样复用 `AgentPanelView`。CodexHost controller 将专属 session store 的快照投影为视图模型，通过 CodexHost IPC 执行操作。
 - 「已中断」的细分原因（手动停止、拒绝审批、CodexHost 重启）只记在主进程内存里。Studio 重启后，这些轮次只显示「已中断」。
 - 真机验收脚本：`scripts/codexhost-remote-workspace-smoke.mjs`（只读文件）和 `scripts/codexhost-remote-conversation-smoke.mjs`（对话）。
 - 自查后已修：显式「结果未知」优先于中断或失败；新旧快照乱序时丢弃过期结果；连接状态只认事件推送；只有 Codex 的 `cancel` 才标「拒绝并停止本轮」；打开时为空目录的工作空间，出现文件后重新确认真实根路径；只有 Host 明确报会话不存在（如 `no rollout found`）才判为已删除；停止或拒绝失败时撤回已记下的中断原因。
@@ -171,4 +171,4 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
 
 ## P3 实现补充
 
-会话服务可对 Studio 索引中的同一 Thread 调用只读 `thread/turns/list`，仅使用 Host 快照返回的历史游标补齐五轮以外的记录。Renderer 不能指定 RPC、历史游标或权限模式。运行时白名单加入经远端 inspect 核验的 Claude Code；审批与提问继续由同一快照投影和应答入口处理。
+会话服务可对 Studio 索引中的同一 Thread 调用只读 `thread/turns/list`，仅使用 Host 快照返回的历史游标补齐五轮以外的记录。Renderer 不能指定 RPC、历史游标或权限模式。创建会话时复核该机器的运行时清单和 inspect 状态；审批与提问继续由同一快照投影和应答入口处理。

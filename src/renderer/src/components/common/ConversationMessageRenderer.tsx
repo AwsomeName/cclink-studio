@@ -57,7 +57,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     conversationId,
     workspaceKey: workspaceKey ?? activeWorkspaceKey,
     messageId: message.id,
-    enabled: message.role === 'assistant' && !message.isStreaming,
+    enabled: !detached && message.role === 'assistant' && !message.isStreaming,
   })
   const activePartLinkEnv = partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined
   const messagePartLinkBudget = { remaining: MAX_PART_LINKS_PER_MESSAGE }
@@ -202,7 +202,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
             partLinkEnv={activePartLinkEnv}
             partLinkBudget={messagePartLinkBudget}
             commandContext={
-              canRunCommands && workspaceKey && unit.type === 'block'
+              !detached && canRunCommands && workspaceKey && unit.type === 'block'
                 ? {
                     conversationId,
                     messageId: message.id,

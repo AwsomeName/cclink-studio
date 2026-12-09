@@ -5,6 +5,7 @@ import type {
   CodexHostTurnState,
   CodexHostTurnView,
 } from '../../shared/codexhost-session'
+import { clipCodexHostText as clip } from '../../shared/codexhost-session'
 import { record, text } from './codexhost-client'
 
 /**
@@ -12,7 +13,6 @@ import { record, text } from './codexhost-client'
  * shows. Only display fields are copied: no paths of other Threads, no tokens, no raw bodies.
  */
 
-const MAX_TEXT = 64_000
 const MAX_OUTPUT = 8_000
 const NATIVE_APPROVALS = new Set([
   'item/commandExecution/requestApproval',
@@ -100,7 +100,6 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
       title: clip(text(interaction['title']) ?? (isQuestion ? '请回答问题' : '请求审批'), 500),
       description: clip(
         typeof interaction['description'] === 'string' ? interaction['description'] : '',
-        MAX_TEXT,
       ),
       native: NATIVE_APPROVALS.has(method),
       actions: (Array.isArray(interaction['actions']) ? interaction['actions'] : [])
@@ -182,11 +181,11 @@ function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
         .filter((part) => part['type'] === 'text' && typeof part['text'] === 'string')
         .map((part) => part['text'] as string)
         .join('\n')
-      return { kind: 'user', id, text: clip(value, MAX_TEXT) }
+      return { kind: 'user', id, text: clip(value) }
     }
     case 'agentMessage':
       return typeof item['text'] === 'string' && item['text'].trim()
-        ? { kind: 'assistant', id, text: clip(item['text'], MAX_TEXT) }
+        ? { kind: 'assistant', id, text: clip(item['text']) }
         : null
     case 'commandExecution':
       return {
@@ -221,8 +220,4 @@ function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
 
 function numberOf(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER
-}
-
-function clip(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value
 }

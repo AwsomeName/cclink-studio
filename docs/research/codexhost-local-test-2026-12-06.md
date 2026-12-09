@@ -95,3 +95,20 @@
 - 扩展名忽略大小写，限定 doc/docx、xls/xlsx、ppt/pptx。对端打开受限文件，转换读取时复查真实路径和版本，输入上限 50 MiB。成功为 multipart，metadata 中的 result.value 包含源 absolutePath 和 version、PDF 的 bytes、offset=0、eof=true；bytes-0 是 PDF。
 - 转换器默认超时 60 秒，Web 跨机代理默认 65 秒。没有 dsh 时返回 gateway/service-unavailable；转换器不可用或引擎下载失败为 document-render/failed，details.reason 为 unavailable；引擎下载中为 downloading。转换超时 reason 为 timeout，跨机代理超时为 remote/timeout。格式不支持为 unsupported-format，输入太大为 input-too-large。错误可能以 HTTP 200 的 JSON result.ok=false 返回。
 - Host 的 changed 通知带 threadId、method、游标。serverRequest/resolved 也可能是 Host 清理待处理请求，事件没有应答客户端；clientUserMessageId 用于关联请求，不能据此区分手机和 Web。
+
+## 统一面板的运行时路由与默认权限（0.37.1 源码核对，未实测）
+
+核对 npm 平台包 `@codexhost/cli-darwin-arm64@0.37.1` 中的 `app/web-modules/server.mjs` 和 `app/plugins/<id>/plugin.mjs`。服务端的 installedPluginIdSchema 限制 id 为 1–128 个字符；插件清单上 `kind: "usage"` 表示计量插件。原生 Codex 单独 inspect，创建 Thread 时只传 cwd。外部 AI 将路由对象序列化为 JSON，再按 UTF-8 字节编码为十六进制，加上 `codexhost/plugin-v1@` 前缀作为 model。路由要求 harnessId，permissionModeId 可省略。
+
+| 运行时                                                                       | 安装包内默认 permissionModeId 的来源                                                                                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| claude-code、kimi-code、doubao、hermes、opencode、qoder、qoder-cn、qwen-code | 插件目录的固定默认值为 `default`                                                                                                            |
+| copilot、cursor-cli、grok                                                    | 分别为 `manual`、`agent`、`ask`                                                                                                             |
+| antigravity、omp、kiro-cli                                                   | 插件默认分别为 `dangerously-skip-permissions`、`yolo`、`autopilot`。Studio 请求交互权限，分别显式使用 `default`、`always-ask`、`supervised` |
+| codebuddy、workbuddy、workbuddy-cn                                           | 根据远端 mode.currentValue 生成目录默认项                                                                                                   |
+| devin、zcode                                                                 | 根据插件获取的当前模式 current 生成默认项                                                                                                   |
+| deepseek-harness、minimax-code                                               | 分别使用插件解析的 defaultModeId 和当前 permissionMode.id                                                                                   |
+| pi                                                                           | 插件没有声明可选权限目录，路由省略 permissionModeId                                                                                         |
+| codex-usage                                                                  | 计量用途，无会话路由                                                                                                                        |
+
+运行时发现以目标机器的 inspect 为准。Studio 不向 renderer 暴露权限目录或允许它指定权限 ID。除显式选择交互模式的插件外，使用远端 permissionModes.defaultModeId；没有目录的插件由 Host 处理权限。源码核对无法证明每种 CLI 都会上报审批、正确恢复回答或在断线后继续推进。

@@ -82,7 +82,29 @@ export interface AgentPanelCapability {
   reason?: string
 }
 
+export interface AgentPanelSelect {
+  label: string
+  value: string
+  options: Array<{ value: string; label: string; disabled?: boolean }>
+  onChange(value: string): void
+}
+function PanelSelect({ model }: { model: AgentPanelSelect }): ReactElement {
+  return (
+    <select
+      aria-label={model.label}
+      value={model.value}
+      onChange={(event) => model.onChange(event.target.value)}
+    >
+      {model.options.map((option) => (
+        <option key={option.value} value={option.value} disabled={option.disabled}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  )
+}
 export interface AgentPanelHeaderModel {
+  selector?: AgentPanelSelect
   editTitle?: { id: string; annotation?: string; save: (title: string, note: string) => void }
   title: string
   runtimeLabel: string
@@ -160,15 +182,20 @@ export interface AgentPanelQuestionModel {
     id: string
     header?: string
     question: string
+    optional?: boolean
+    freeText?: boolean
     multiSelect?: boolean
     options?: Array<{ label: string; description?: string }>
   }>
-  onSubmit(answers: Record<string, string>): void
+  disabled?: boolean
+  onSubmitChoices?(answers: Record<string, string[]>): void
+  onSubmit?(answers: Record<string, string>): void
 }
 
 export type AgentPanelTimelineItem =
   | {
       kind: 'message'
+      detached?: boolean
       id: string
       message: AgentMessage
       conversationId: string
@@ -224,6 +251,7 @@ export interface AgentPanelComposerModel {
   allowQueueWhileRunning?: boolean
   submitLabel?: string
   hint?: string
+  voiceDisabled?: boolean
   value: string
   placeholder: string
   /** Accessible name of the input when the placeholder alone is not a stable label. */
@@ -255,6 +283,8 @@ export interface AgentPanelComposerModel {
     | {
         /** Text-only conversation whose runtime and permissions are fixed elsewhere. */
         kind: 'simple'
+        selector?: AgentPanelSelect
+        action?: AgentPanelActivityAction
         hint: string
       }
     | {
@@ -554,6 +584,7 @@ export function PanelHeader({
         )}
         <span>{model.runtimeLabel}</span>
       </div>
+      {model.selector && <PanelSelect model={model.selector} />}
       {statusAndDiagnostics}
     </header>
   )
@@ -757,6 +788,7 @@ export function MessageTimeline({
             return (
               <ConversationMessageRenderer
                 key={item.id}
+                detached={item.detached}
                 showAuthor={showAuthor}
                 message={item.message}
                 conversationId={item.conversationId}
@@ -806,11 +838,24 @@ export function EmptyState({ model }: { model: AgentPanelEmptyModel }): ReactEle
 }
 
 function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactElement {
-  const [answers, setAnswers] = useState<Record<string, string>>({})
-  const unanswered = model.questions.filter((question) => !answers[question.question]?.trim())
+  const [choices, setChoices] = useState<Record<string, string[]>>({})
+  const [custom, setCustom] = useState<Record<string, string>>({})
+  const selectedOptions = (id: string) => (Object.hasOwn(choices, id) ? choices[id]! : [])
+  const textAnswer = (id: string) => (Object.hasOwn(custom, id) ? custom[id]! : '')
+  const values = (id: string) => [
+    ...selectedOptions(id),
+    ...(textAnswer(id).trim()
+      ? [model.onSubmitChoices ? textAnswer(id).trim() : textAnswer(id)]
+      : []),
+  ]
+  const unanswered = model.questions.filter((q) => !q.optional && !values(q.id).length)
+  const pick = (id: string, options: string[], multi?: boolean) => {
+    setChoices((current) => ({ ...current, [id]: options }))
+    if (!multi) setCustom((current) => ({ ...current, [id]: '' }))
+  }
   const answered = model.answered || model.status === 'resolved'
   const ended = model.status === 'cancelled' || model.status === 'ended'
-  const disabled = answered || ended || model.submitting
+  const disabled = answered || ended || model.submitting || model.disabled
   return (
     <div className="agent-message assistant agent-question-message">
       <div className="agent-question-card">
@@ -831,12 +876,7 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
             {question.options?.length && question.multiSelect ? (
               <span className="agent-question-options">
                 {question.options.map((option) => {
-                  const selected = new Set(
-                    (answers[question.question] ?? '')
-                      .split(',')
-                      .map((value) => value.trim())
-                      .filter(Boolean),
-                  )
+                  const selected = new Set(selectedOptions(question.id))
                   return (
                     <label key={option.label}>
                       <input
@@ -847,10 +887,7 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
                           const next = new Set(selected)
                           if (event.target.checked) next.add(option.label)
                           else next.delete(option.label)
-                          setAnswers((current) => ({
-                            ...current,
-                            [question.question]: [...next].join(', '),
-                          }))
+                          pick(question.id, [...next], true)
                         }}
                       />
                       <span>{option.label}</span>
@@ -863,12 +900,9 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
               <select
                 disabled={disabled}
                 aria-label={question.header || question.question}
-                value={answers[question.question] ?? ''}
+                value={selectedOptions(question.id)[0] ?? ''}
                 onChange={(event) =>
-                  setAnswers((current) => ({
-                    ...current,
-                    [question.question]: event.target.value,
-                  }))
+                  pick(question.id, event.target.value ? [event.target.value] : [])
                 }
               >
                 <option value="">请选择</option>
@@ -879,17 +913,18 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
                   </option>
                 ))}
               </select>
-            ) : (
+            ) : null}
+            {(question.freeText ?? !question.options?.length) && (
               <input
+                maxLength={model.onSubmitChoices ? 8000 : undefined}
                 disabled={disabled}
                 aria-label={question.header || question.question}
-                value={answers[question.question] ?? ''}
-                onChange={(event) =>
-                  setAnswers((current) => ({
-                    ...current,
-                    [question.question]: event.target.value,
-                  }))
-                }
+                value={textAnswer(question.id)}
+                onChange={(event) => {
+                  setCustom((current) => ({ ...current, [question.id]: event.target.value }))
+                  if (!question.multiSelect)
+                    setChoices((current) => ({ ...current, [question.id]: [] }))
+                }}
               />
             )}
           </div>
@@ -897,7 +932,17 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
         <button
           type="button"
           disabled={unanswered.length > 0 || model.questions.length === 0 || disabled}
-          onClick={() => model.onSubmit(answers)}
+          onClick={() =>
+            model.onSubmitChoices
+              ? model.onSubmitChoices(
+                  Object.fromEntries(model.questions.map((q) => [q.id, values(q.id)])),
+                )
+              : model.onSubmit?.(
+                  Object.fromEntries(
+                    model.questions.map((q) => [q.question, values(q.id).join(', ')]),
+                  ),
+                )
+          }
         >
           {answered
             ? model.resolution === 'new_turn'
@@ -952,7 +997,7 @@ export function ComposerFrame({
     },
     [externalTextareaRef],
   )
-  const voice = useComposerVoiceInput(textareaRef, model)
+  const voice = useComposerVoiceInput(textareaRef, model, !model.voiceDisabled)
   const rendererFocusRequestPendingRef = useRef(false)
   const resolvedMainRef = mainRef as React.RefObject<HTMLDivElement | null>
   // Fixed heights are temporary overrides. Each mount starts in content-sized mode,
@@ -1365,6 +1410,16 @@ export function ActionBar({
     return (
       <div className="agent-composer-toolbar" data-agent-landmark="action-bar">
         <div className="agent-composer-tools">
+          {model.actionBar.selector && <PanelSelect model={model.actionBar.selector} />}
+          {model.actionBar.action && (
+            <button
+              type="button"
+              disabled={model.actionBar.action.disabled}
+              onClick={model.actionBar.action.onInvoke}
+            >
+              {model.actionBar.action.label}
+            </button>
+          )}
           <span className="agent-composer-hint">{model.actionBar.hint}</span>
         </div>
         <div className="agent-composer-tools">

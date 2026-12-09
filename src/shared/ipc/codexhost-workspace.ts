@@ -38,7 +38,7 @@ export interface CodexHostWorkspaceApiContract {
     machineId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
   listSessions(input: {
-    probeClaude?: boolean
+    probeHarnesses?: boolean
     ref: RemoteWorkspaceRef
   }): Promise<CodexHostWorkspaceResult<CodexHostWorkspaceSessions>>
   /** Machines with an open CodexHost workspace; their change streams stay connected. */
@@ -95,7 +95,7 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostProjectList>
   >('codexhost-workspace:list-projects'),
   listSessions: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; probeClaude?: boolean }],
+    [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean }],
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
   >('codexhost-workspace:list-sessions'),
   watch: defineIpcCall<[{ machineIds: string[] }], CodexHostWorkspaceResult<null>>(

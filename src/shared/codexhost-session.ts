@@ -5,9 +5,26 @@
  * shows projections of CodexHost snapshots. Never tokens, scope Threads or raw protocol bodies.
  */
 
-/** Explicit remote conversation allowlist, independent of Studio and Bot runtimes. */
-export const CODEXHOST_SESSION_HARNESSES = ['codex', 'antigravity', 'claude-code'] as const
-export type CodexHostSessionHarness = (typeof CODEXHOST_SESSION_HARNESSES)[number]
+export const HARNESS_ID_PATTERN = /^(?=.{1,128}$)[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/u
+export type CodexHostSessionHarness = string
+export interface CodexHostHarnessOption {
+  id: string
+  name: string
+  ready: boolean
+  reason?: string
+  verified: boolean
+}
+
+export function clipCodexHostText(value: string, max = 64_000): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value
+}
+
+export const NATIVE_CODEX_OPTION: Readonly<CodexHostHarnessOption> = {
+  id: 'codex',
+  name: 'Codex',
+  ready: true,
+  verified: true,
+}
 
 export const CODEXHOST_HARNESS_LABEL: Record<CodexHostSessionHarness, string> = {
   codex: 'Codex',
@@ -30,6 +47,7 @@ export interface CodexHostSessionSummary {
   machineId: string
   workspacePath: string
   title: string
+  harnessName?: string
   harness: CodexHostSessionHarness
   createdAt: number
   updatedAt: number
@@ -37,7 +55,7 @@ export interface CodexHostSessionSummary {
 
 export interface CodexHostWorkspaceSessions {
   remoteHost?: string
-  claudeReady?: boolean
+  harnesses?: CodexHostHarnessOption[]
   machineName: string
   /** Studio-side gate: the user confirmed the whole-computer risk for chatting on this machine. */
   chatEnabled: boolean

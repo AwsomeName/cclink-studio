@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { BrowserWindow } from 'electron'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
-import { CODEXHOST_SESSION_HARNESSES } from '../../shared/codexhost-session'
+import { HARNESS_ID_PATTERN } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import {
   codexHostWorkspaceIpc,
@@ -54,7 +54,7 @@ export function registerCodexHostSessionIpc(
       codexHostWorkspaceIpc.listSessions,
       one(
         z
-          .object({ ref: codexHostWorkspaceRefSchema, probeClaude: z.boolean().optional() })
+          .object({ ref: codexHostWorkspaceRefSchema, probeHarnesses: z.boolean().optional() })
           .strict(),
       ),
       invalid,
@@ -63,8 +63,8 @@ export function registerCodexHostSessionIpc(
     (_event, input) =>
       result(async (service) => ({
         ...service.listWorkspace(input.ref),
-        ...(input.probeClaude
-          ? { claudeReady: await service.claudeReady(input.ref.endpointId) }
+        ...(input.probeHarnesses
+          ? { harnesses: await service.listHarnesses(input.ref.endpointId) }
           : {}),
       })),
   )
@@ -94,7 +94,7 @@ export function registerCodexHostSessionIpc(
         z
           .object({
             ref: codexHostWorkspaceRefSchema,
-            harness: z.enum(CODEXHOST_SESSION_HARNESSES),
+            harness: z.string().regex(HARNESS_ID_PATTERN),
             text: textSchema,
           })
           .strict(),
