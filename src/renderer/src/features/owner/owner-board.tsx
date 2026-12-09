@@ -84,7 +84,7 @@ export function RosterCard({ steps }: { steps: AffairStep[] }) {
         </tbody>
       </table>
       <small>
-        运行时按 Bot 设置里每种工作类型的顺序选择，新开会话时生效。独立意见、复核和 Gemini CLI
+        运行时按 Bot 全局默认里每种工作类型的顺序选择，新开会话时生效。独立意见、复核和 Gemini CLI
         尚未接入。
       </small>
     </div>

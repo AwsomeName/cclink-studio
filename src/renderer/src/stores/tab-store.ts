@@ -391,7 +391,7 @@ interface TabState {
 /** Identity of an Owner workbench Tab: an affair, a Bot board, or one of the home views. */
 function ownerTabKey(ref: Tab['ownerAffair']): string {
   if (ref?.affairId) return 'affair:' + ref.affairId
-  if (ref?.ownerId) return 'owner:' + ref.ownerId
+  if (ref?.ownerId) return (ref.view === 'settings' ? 'settings:' : 'owner:') + ref.ownerId
   return 'home:' + (ref?.home ?? 'list')
 }
 
@@ -510,7 +510,7 @@ export const useTabStore = create<TabState>((set, get) => ({
             }
         }
         // One Tab per Owner affair, one per Owner board, and one per Owner home view: 新建事务,
-        // 我的事务 and Bot 设置 are separate Tabs, so opening one never replaces a draft in another.
+        // Boards, instance settings and home views each keep their own Tab.
         if (type === 'owner') {
           const key = ownerTabKey(ownerAffair)
           const existing = state.tabs.find(
@@ -1129,6 +1129,15 @@ export const useTabStore = create<TabState>((set, get) => ({
   hydrateFromWorkspaceState: (value, options) => {
     const next = normalizeTabsSnapshot(value)
     if (!next) return
+    const legacy = next.tabs.filter(
+      (tab) => tab.type === 'owner' && tab.ownerAffair?.home === 'settings',
+    )
+    if (legacy.length) {
+      next.tabs = next.tabs.filter((tab) => !legacy.includes(tab))
+      if (legacy.some((tab) => tab.id === next.activeTabId))
+        next.activeTabId = next.tabs[0]?.id ?? null
+      useAppPageStore.getState().openSettings('owner-defaults')
+    }
     set((state) => {
       const globalTabs = state.tabs.filter((tab) => !isProjectTab(tab))
       const incomingIds = new Set(next.tabs.map((tab) => tab.id))

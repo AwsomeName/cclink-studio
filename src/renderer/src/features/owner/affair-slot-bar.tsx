@@ -41,7 +41,7 @@ export function AffairSlotBar({ a }: { a: Affair }) {
               disabled={busy}
               onChange={(e) => pin(type, e.target.value || null)}
             >
-              <option value="">跟随 Bot 设置</option>
+              <option value="">跟随 Bot 全局默认</option>
               {ownerLocalSlots.map((slot) => (
                 <option key={slot} value={slot}>
                   {slotTitle(slot)}
@@ -57,7 +57,7 @@ export function AffairSlotBar({ a }: { a: Affair }) {
       <small>
         {pinned
           ? '只对这件交办生效，指定的算力位不可用时停下等你处理，不回落；已开的会话不换。'
-          : '跟随 Bot 设置的顺序；在这里指定后只影响这件交办之后新开的会话。'}
+          : '跟随 Bot 全局默认的顺序；在这里指定后只影响这件交办之后新开的会话。'}
       </small>
       {error && (
         <small role="alert" className="own-owner-bar-error">

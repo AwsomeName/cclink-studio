@@ -2243,36 +2243,6 @@
 .own-people-kind {
   color: var(--text-secondary);
 }
-.own-people-bottom {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-}
-.own-people-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 0 8px;
-  height: 30px;
-  align-items: center;
-}
-.owner-dialog .own-people-tabs button {
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  padding: 6px 10px;
-  border-bottom: 1px solid transparent;
-}
-.owner-dialog .own-people-tabs button.active {
-  color: var(--text-primary);
-  border-bottom-color: var(--text-primary);
-}
-.own-people-pane {
-  flex: 1;
-  overflow: auto;
-  padding: 6px 14px 10px;
-  font-size: 12.5px;
-}
 .own-people-desc-bar {
   display: flex;
   gap: 8px;
@@ -2570,16 +2540,6 @@
 .owner-dialog .own-quiet {
   border-color: transparent;
   color: var(--text-secondary);
-}
-.own-habits {
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-color, #3c3c3c);
-  border-radius: 7px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
 }
 .own-habit {
   display: inline-flex;
@@ -3195,6 +3155,91 @@ aside[data-owner-officer] .own-answer > .own-directive {
 }
 .own-attention-gap {
   color: var(--chat-amber, #dfb764);
+}
+
+.own-board-summary,
+.own-settings-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.own-board-summary {
+  flex-wrap: nowrap;
+  margin: 8px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.own-board-summary span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.own-board-summary button {
+  flex: none;
+}
+.own-instance-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  container-type: inline-size;
+}
+.own-instance-layout nav {
+  flex: 0 0 125px;
+  padding: 14px 8px;
+  border-right: 1px solid var(--border-color);
+  overflow-y: auto;
+}
+.own-instance-layout nav button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  margin-bottom: 3px;
+  background: transparent;
+}
+.own-instance-body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 20px 40px;
+  overflow-wrap: anywhere;
+}
+.own-instance-body > section {
+  padding: 12px 0 18px;
+  border-top: 1px solid var(--border-color);
+}
+.own-instance-body h1 {
+  font-size: 20px;
+}
+.own-instance-body h2 {
+  font-size: 15px;
+}
+.own-instance-body p {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.own-instance-body .own-description-editor {
+  min-height: 160px;
+}
+.own-instance-body .own-missing-project {
+  color: var(--error-color, #c56559);
+}
+.own-instance-body .own-security-floor {
+  border-left: 2px solid var(--error-color, #c56559);
+  padding: 6px 10px;
+}
+.own-global-defaults.owner-dialog {
+  display: block;
+  overflow: visible;
+}
+@container (max-width: 480px) {
+  .own-instance-layout nav {
+    flex-basis: 74px;
+    padding-inline: 2px;
+  }
+  .own-instance-body {
+    padding-inline: 10px;
+  }
 }
 
 .own-now {

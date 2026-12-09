@@ -17,7 +17,8 @@ import { useAffairPresentations } from './use-affair-presentations'
 import { useTabStore } from '../../stores/tab-store'
 import { askOrder } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
-import { affairTitle, openOwnerBoard } from './owner-workbench'
+import { OwnerDeskContext } from './owner-desk-context'
+import { affairTitle, openOwnerHome, openOwnerSettings, openOwnerBoard } from './owner-workbench'
 import { affairAsk, openAffair, QuickActions } from './owner-quick-actions'
 import { BotRuntimeBadge, HabitChip, OwnerAvatar } from './owner-people'
 import './owner.css'
@@ -71,11 +72,19 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                   </small>
                 </div>
                 <button onClick={() => openOwnerBoard(p.id)}>看板</button>
+                <button
+                  aria-label={p.name + ' · 设置'}
+                  title="Bot 设置"
+                  onClick={() => openOwnerSettings(p.id)}
+                >
+                  ⚙
+                </button>
                 <details className="own-desk-menu" key={ownerId}>
                   <summary aria-label="Bot 主聊天菜单">⋯</summary>
                   <div>
                     <span>{header.runtimeLabel}</span>
                     <span title={header.status.detail}>{header.status.label}</span>
+                    <OwnerDeskContext ownerId={p.id} />
                     {header.diagnostics.state !== 'hidden' && (
                       <button
                         type="button"
@@ -92,6 +101,7 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                         {header.editTitle?.annotation && <p>{header.editTitle.annotation}</p>}
                       </section>
                     )}
+                    <button onClick={() => openOwnerHome('settings')}>Bot 全局默认 ↗</button>
                   </div>
                 </details>
               </header>

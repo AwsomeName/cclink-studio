@@ -13,8 +13,13 @@ import {
 } from '../owner/profile'
 import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 
+export type OwnerSandboxStatus = 'available' | 'unavailable' | 'non-macos'
+
 const id = z.string().uuid()
 export const ownerProfileIpc = {
+  sandboxStatus: defineIpcInvoke<[], OwnerSandboxStatus>('owner-profile:sandbox-status', (args) =>
+    z.tuple([]).parse(args),
+  ),
   list: defineNoArgsIpc<OwnerProfileList>('owner-profile:list'),
   locateHomes: defineNoArgsIpc<Record<string, HomeLocation>>('owner-profile:locate-homes'),
   deskPath: defineIpcInvoke<[string], string>('owner-profile:desk-path', (args) =>

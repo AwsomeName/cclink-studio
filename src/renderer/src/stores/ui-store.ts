@@ -58,7 +58,6 @@ export interface WorkspaceLayoutSnapshot {
   /** null follows the panel default (collapsed on the diary overview). */
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
-  ownerBoardBottomHeight: number
   /** Agent 面板宽度 (px) */
   agentPanelWidth: number
   agentContentMode: AgentContentMode
@@ -94,7 +93,6 @@ interface UIState extends WorkspaceLayoutSnapshot {
   resetAgentLayout: () => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
-  setOwnerBoardBottomHeight: (height: number) => void
   setSidebarWidth: (width: number) => void
   setAgentPanelWidth: (width: number) => void
   setAgentListWidth: (width: number) => void
@@ -137,7 +135,6 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarWidth: 250,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
-  ownerBoardBottomHeight: 220,
   agentPanelWidth: 350,
   agentContentMode: 'chat',
   agentListWidth: DEFAULT_AGENT_LIST_WIDTH,
@@ -233,8 +230,6 @@ function normalizeWidth(value: unknown, min: number, max: number, fallback: numb
 
 export const MIN_LEFT_SESSIONS_HEIGHT = 120
 
-export const MIN_OWNER_BOARD_BOTTOM_HEIGHT = 120
-
 function normalizePaneHeight(value: unknown, min: number, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(min, Math.round(value))
@@ -266,11 +261,6 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
       parsed.leftSessionsHeight,
       MIN_LEFT_SESSIONS_HEIGHT,
       UI_DEFAULTS.leftSessionsHeight,
-    ),
-    ownerBoardBottomHeight: normalizePaneHeight(
-      parsed.ownerBoardBottomHeight,
-      MIN_OWNER_BOARD_BOTTOM_HEIGHT,
-      UI_DEFAULTS.ownerBoardBottomHeight,
     ),
     sidebarWidth: normalizeWidth(
       parsed.sidebarWidth,
@@ -528,14 +518,6 @@ export const useUIStore = create<UIState>((set) => ({
         height,
         MIN_LEFT_SESSIONS_HEIGHT,
         UI_DEFAULTS.leftSessionsHeight,
-      ),
-    }),
-  setOwnerBoardBottomHeight: (height) =>
-    set({
-      ownerBoardBottomHeight: normalizePaneHeight(
-        height,
-        MIN_OWNER_BOARD_BOTTOM_HEIGHT,
-        UI_DEFAULTS.ownerBoardBottomHeight,
       ),
     }),
   setSidebarWidth: (width) =>

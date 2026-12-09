@@ -1,3 +1,4 @@
+import { useAppPageStore } from '../../stores/app-page-store'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { buildAgentSendPayload } from '../agent-conversations/payload'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
@@ -12,6 +13,8 @@ import {
   openOwnerAffair,
   openOwnerDesk,
   openOwnerHome,
+  openOwnerSettings,
+  openOwnerBoard,
   restoreAffairSelection,
   restoreStartupAffairSelection,
   fillAffairTabTitles,
@@ -331,15 +334,45 @@ describe('新建事务 becomes the affair Tab in place', () => {
 
   const ownerTabs = () => useTabStore.getState().tabs.filter((t) => t.type === 'owner')
 
-  it('keeps 新建事务, 我的事务 and Bot 设置 as separate Tabs so a draft is not replaced', () => {
+  it('opens global defaults outside the workbench and preserves the draft', () => {
     openOwnerHome('new')
     const draftId = useTabStore.getState().activeTabId
     openOwnerHome('settings')
+    expect(useAppPageStore.getState()).toMatchObject({
+      page: 'settings',
+      settingsSection: 'owner-defaults',
+    })
     openOwnerHome('list')
-    expect(ownerTabs().map((t) => t.ownerAffair?.home)).toEqual(['new', 'settings', 'list'])
+    expect(ownerTabs().map((t) => t.ownerAffair?.home)).toEqual(['new', 'list'])
     openOwnerHome('new')
     expect(useTabStore.getState().activeTabId).toBe(draftId)
+    expect(ownerTabs()).toHaveLength(2)
+  })
+
+  it('keeps boards and settings distinct and reuses each instance tab', () => {
+    openOwnerBoard('one')
+    openOwnerSettings('one')
+    const id = useTabStore.getState().activeTabId
+    openOwnerSettings('two')
+    openOwnerSettings('one')
+    expect(useTabStore.getState().activeTabId).toBe(id)
     expect(ownerTabs()).toHaveLength(3)
+  })
+
+  it('restores old owner settings into Studio and keeps a live fallback Tab', () => {
+    openOwnerHome('new')
+    const form = ownerTabs()[0]
+    const legacy = { ...form, id: 'legacy', title: 'Bot 设置', ownerAffair: { home: 'settings' } }
+    useTabStore
+      .getState()
+      .hydrateFromWorkspaceState({ tabs: [legacy, form], activeTabId: 'legacy' })
+    expect(useAppPageStore.getState()).toMatchObject({
+      page: 'settings',
+      settingsSection: 'owner-defaults',
+    })
+    expect(ownerTabs()).toEqual([expect.objectContaining({ id: form.id })])
+    expect(useTabStore.getState().activeTabId).toBe(form.id)
+    useAppPageStore.getState().showWorkbench()
   })
 
   it('turns the form Tab into the affair Tab at the same place without opening the Agent panel', () => {

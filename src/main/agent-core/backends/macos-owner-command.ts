@@ -9,7 +9,10 @@ import { ownerCommandFilesystem } from './owner-command-sandbox'
 
 // Use the same resolved grants as command/exec. Seatbelt evaluates the last matching
 // rule, including explicit read-only exceptions inside the desk's affair directory.
-export function macOwnerCommandPolicy(authority: OwnerToolAuthority, env: NodeJS.ProcessEnv) {
+export function macOwnerCommandPolicy(
+  authority: Pick<OwnerToolAuthority, 'cwd' | 'writable' | 'protected' | 'deskFiles'>,
+  env: NodeJS.ProcessEnv,
+) {
   // /usr/bin/python3 is an xcrun launcher. Use the installed developer runtime
   // directly, so Python does not need developer-service IPC inside the sandbox.
   const path = [
@@ -190,6 +193,20 @@ export function createMacOwnerCommandRunner(authority: OwnerToolAuthority, signa
     }
   }
   return { status, run }
+}
+
+// Host capability only. Each real turn still verifies its own grants and credential boundary.
+export async function ownerSandboxStatus(): Promise<
+  import('../../../shared/ipc/owner-profile').OwnerSandboxStatus
+> {
+  if (process.platform !== 'darwin') return 'non-macos'
+  try {
+    const policy = macOwnerCommandPolicy({ cwd: '/', writable: [], protected: [] }, process.env)
+    const probe = await runMacOwnerCommand(policy, ['/usr/bin/true'], undefined, 5000)
+    return probe.exitCode === 0 ? 'available' : 'unavailable'
+  } catch {
+    return 'unavailable'
+  }
 }
 
 export function runMacOwnerCommand(

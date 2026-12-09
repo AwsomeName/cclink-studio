@@ -1,3 +1,4 @@
+import { OwnerSettings } from '../../features/owner/owner-settings'
 import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
@@ -70,6 +71,7 @@ type SettingsSectionId =
   | 'components'
   | 'connections'
   | 'agent-capabilities'
+  | 'owner-defaults'
   | 'compute-slots'
   | 'model-usage'
   | 'browser'
@@ -99,6 +101,7 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'connections', label: 'API Key 与连接', group: 'AI 与服务', icon: IconLink },
   { id: 'agent-capabilities', label: 'Agent 行为与工具', group: 'AI 与服务', icon: IconRobot },
   { id: 'compute-slots', label: '运行时额度', group: 'AI 与服务', icon: IconMonitor },
+  { id: 'owner-defaults', label: 'Bot 全局默认', group: 'AI 与服务', icon: IconRobot },
   { id: 'model-usage', label: '模型用量', group: 'AI 与服务', icon: IconDatabase },
   { id: 'components', label: '组件管理', group: 'AI 与服务', icon: IconTool },
   { id: 'browser', label: '浏览器', group: '工作台', icon: IconGlobe },
@@ -117,6 +120,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
   keywords: string[]
   service?: ConnectionServiceId
 }> = [
+  {
+    sectionId: 'owner-defaults',
+    label: 'Bot 全局默认',
+    description: '算力位顺序、取证通道、保存位置和提醒',
+    keywords: ['Bot', '交办', '联网上限', '参考目录'],
+  },
   {
     sectionId: 'network',
     label: '网络与代理',
@@ -822,6 +831,7 @@ export function SettingsPage({
           'components',
           'model-usage',
           'compute-slots',
+          'owner-defaults',
           'connections',
           'data-connections',
           'remote-devices',
@@ -990,6 +1000,11 @@ export function SettingsPage({
           </section>
         )}
 
+        {activeSection === 'owner-defaults' && (
+          <div className="owner-dialog own-global-defaults">
+            <OwnerSettings />
+          </div>
+        )}
         {activeSection === 'components' && <ComponentManagementSettings />}
         {activeSection === 'compute-slots' && (
           <ComputeSlotsSettings

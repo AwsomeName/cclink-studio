@@ -8,7 +8,7 @@ import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
 import { OwnerAffairChildren } from './owner-sidebar'
-import { affairTitle, newAffairFor, openOwnerAffair, openOwnerHome } from './owner-workbench'
+import { affairTitle, newAffairFor, openOwnerAffair } from './owner-workbench'
 import { useOwnerShared } from './owner-view-store'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -283,9 +283,6 @@ export function OwnerTreeSection() {
             </div>
           )
         })}
-      </div>
-      <div className="own-tree-foot">
-        <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
     </div>
   )

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Owner slice 1 in a real Electron window. Bot and 交办 open from the project's left navigation;
-// the right conversation list shows project sessions. A new Bot renamed on its board, an affair
+// the right conversation list shows project sessions. A new Bot renamed in instance settings, an affair
 // handed to it, a legacy affair claimed from 待指派, pause/resume, memory confirmation and
 // injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
@@ -91,8 +91,10 @@ try {
   await page.locator(`[data-owner-desk="${ownerId}"]`).getByRole('button', { name: '看板' }).click()
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
-  await board.getByTitle('当前权限级别').filter({ hasText: '写入时确认' }).waitFor()
-  await board.getByRole('button', { name: '编辑资料' }).click()
+  await board.getByLabel('Bot 设置摘要').filter({ hasText: '写入时确认' }).waitFor()
+  await board.getByRole('button', { name: '去设置 ›' }).click()
+  const settings = page.locator('[data-owner-settings]')
+  await settings.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('研究员')
   await page.getByLabel('头像文字').fill('研')
   const swatch = await page
@@ -101,17 +103,19 @@ try {
   assert(!/rgba\(0, 0, 0, 0\)|transparent/.test(swatch), '头像颜色色块没有颜色：' + swatch)
   await page.getByRole('button', { name: '颜色 green' }).click()
   await page.getByLabel('一句话职责').fill('调研开源芯片，交付带出处的简报')
-  await board.getByRole('button', { name: '保存' }).click()
-  await board.getByText('研究员 的看板').waitFor()
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await settings.getByRole('heading', { name: '研究员 · 设置' }).waitFor()
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).getByText('研究员').waitFor()
-  await board.getByRole('tab', { name: '代批与放行' }).click()
-  assert((await board.getByLabel('权限级别').inputValue()) === 'edits', '编辑资料改变了权限级别')
-  await board.getByRole('tab', { name: '记忆', exact: true }).click()
+  assert(
+    await settings.getByRole('radio', { name: '写入时确认' }).isChecked(),
+    '编辑资料改变了权限级别',
+  )
+  await page.getByRole('tab', { name: '研究员', exact: true }).click()
   // The readable folder keeps the name it was created with; 描述.md belongs to the user.
   await readFile(join(space, 'Owner', '小研', '描述.md'), 'utf8')
   await shot('3-owner-board')
   step(
-    '2 点“新建 Bot”直接建好「小研」并打开主聊天；在看板里改名为「研究员」、换头像、写职责，列表同步',
+    '2 点“新建 Bot”直接建好「小研」并打开主聊天；在实例设置里改名为「研究员」、换头像、写职责，列表同步',
   )
 
   // 3. Clicking the employee opens its main chat on the right; the board in the middle stays.
@@ -458,12 +462,12 @@ try {
     .locator(`[data-owner-contact="${ownerId}"]`)
     .getByRole('button', { name: '看研究员的看板' })
     .click()
-  const card = board.locator('[data-memory-card]').first()
+  await board.getByRole('button', { name: '去设置 ›' }).click()
+  const card = settings.locator('[data-memory-card]').first()
   await card.waitFor()
   await shot('8-memory-card')
   await card.getByRole('button', { name: '记住' }).click()
-  await board.getByRole('tab', { name: '记忆' }).click()
-  await board.locator('[data-memory]').getByText('简报首段先列三条结论').waitFor()
+  await settings.locator('[data-memory]').getByText('简报首段先列三条结论').waitFor()
   const injected = await page.evaluate(
     (owner) => window.cclinkStudio.ownerMemory.inject(owner, '简报'),
     ownerId,
@@ -505,6 +509,7 @@ try {
     .locator(`[data-owner-contact="${helperId}"]`)
     .getByRole('button', { name: '看助理的看板' })
     .click()
+  await board.getByLabel('看板更多操作').click()
   await page
     .locator(`[data-owner-board="${helperId}"]`)
     .getByRole('button', { name: '停用' })
@@ -564,6 +569,7 @@ try {
   await helper.hover()
   await helper.getByRole('button', { name: '看助理的看板' }).click()
   const helperBoard = again.locator(`[data-owner-board="${helperId}"]`)
+  await helperBoard.getByLabel('看板更多操作').click()
   await helperBoard.getByRole('button', { name: '恢复启用' }).click()
   await helperBoard.getByRole('button', { name: '停用', exact: true }).waitFor()
   await openPanel(again, '交办')
@@ -588,7 +594,7 @@ try {
   await form.getByRole('button', { name: '创建并打开看板' }).click()
   await again
     .locator('[data-owner-board]:visible')
-    .getByTitle('当前权限级别')
+    .getByLabel('Bot 设置摘要')
     .filter({ hasText: '逐项确认' })
     .waitFor()
   step('12 在新建表单选择逐项确认，创建后看板显示所选级别')

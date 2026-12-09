@@ -1,3 +1,4 @@
+import { OwnerInstanceSettings } from './owner-instance-settings'
 import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { AffairProcessRecord } from './affair-process-record'
@@ -328,8 +329,7 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
   const home = tab.ownerAffair?.home
   const [view, setView] = useState<HomeView>(() => homeView(home))
   useEffect(() => setView(homeView(home)), [home])
-  // 新建事务, 我的事务 and Bot 设置 are separate Tabs: moving to another one opens its Tab, so a
-  // draft in this one is kept and the Tab's title always says what it shows.
+  // Each home view has its own Tab so navigating away preserves the draft.
   const go = (next: HomeView) => {
     const target = next.kind === 'list' ? 'list' : next.kind
     if (target === (home ?? 'list')) setView(next)
@@ -347,6 +347,8 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     [tabId],
   )
   const setSel = (id: string) => openOwnerAffair(id)
+  if (tab.ownerAffair?.ownerId && tab.ownerAffair.view === 'settings')
+    return <OwnerInstanceSettings key={tab.ownerAffair.ownerId} ownerId={tab.ownerAffair.ownerId} />
   if (tab.ownerAffair?.ownerId)
     return (
       <section className="owner-dialog owner-host-tab" aria-label="Bot 看板">
@@ -404,9 +406,5 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
   )
 }
 function homeView(home: OwnerHomeView | undefined): HomeView {
-  return home === 'new'
-    ? { kind: 'new' }
-    : home === 'settings'
-      ? { kind: 'settings' }
-      : { kind: 'list', filter: 'all' }
+  return home === 'new' ? { kind: 'new' } : { kind: 'list', filter: 'all' }
 }

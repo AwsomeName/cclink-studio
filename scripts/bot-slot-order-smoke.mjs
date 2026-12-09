@@ -29,12 +29,13 @@ const openTree = async (page) => {
   return tree
 }
 const openSettings = async (page) => {
-  const tree = await openTree(page)
-  await tree.getByRole('button', { name: '⚙ Bot 设置' }).click()
-  await page.getByRole('heading', { name: 'Bot 设置' }).waitFor()
+  await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
+  await page.getByRole('button', { name: 'Bot 全局默认', exact: true }).click()
+  await page.getByRole('heading', { name: 'Bot 全局默认' }).waitFor()
   return page.locator('[data-owner-runtimes]')
 }
 const openAffair = async (page, id) => {
+  await page.getByRole('button', { name: '返回工作台' }).click()
   const tree = await openTree(page)
   // The affair was saved through IPC, not the compose box: re-read the list first.
   await tree.getByRole('button', { name: '刷新交办' }).click()
@@ -196,7 +197,7 @@ try {
     affairId,
   )
   await again.screenshot({ path: join(root, '5-after-restart-cleared.png') })
-  step('5 重启后固定开关和交办指定都保留；改回“跟随 Bot 设置”后指定被清除')
+  step('5 重启后固定开关和交办指定都保留；改回“跟随 Bot 全局默认”后指定被清除')
 
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))

@@ -7,7 +7,7 @@ import { freshResearch } from './research-model'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { Affair } from './affair'
 import { GROUPS, rowMeta, useOwnerPrefs, type GroupKey } from './owner-status'
-import { OwnerSettings } from './owner-settings'
+import { openOwnerHome } from './owner-workbench'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { homeLabel } from './affair-home'
 import { createBotNow, NEEDS_MY_SPACE } from './bot-create'
@@ -19,10 +19,7 @@ export type ComposeDraft = { text: string; ownerId: string; home: WorkspaceHome 
 /** Merges into the latest draft; null clears it. */
 export type PatchComposeDraft = (patch: Partial<ComposeDraft> | null) => void
 
-export type HomeView =
-  | { kind: 'list'; filter: GroupKey | 'all' }
-  | { kind: 'new' }
-  | { kind: 'settings' }
+export type HomeView = { kind: 'list'; filter: GroupKey | 'all' } | { kind: 'new' }
 
 /** List-level fixed sidebar: all affairs by group, hand over a new one, Owner settings. */
 function HomeNav({
@@ -71,14 +68,6 @@ function HomeNav({
       >
         ＋ 交办新事务
       </button>
-      <div className="own-side-foot">
-        <button
-          className={'own-side-item' + (view.kind === 'settings' ? ' active' : '')}
-          onClick={() => setView({ kind: 'settings' })}
-        >
-          ⚙ Bot 设置
-        </button>
-      </div>
     </nav>
   )
 }
@@ -223,7 +212,7 @@ function Compose({
           <p role="alert">
             保存位置不可用：{location.error}{' '}
             <button className="own-link" onClick={openSettings}>
-              去 Bot 设置
+              去 Bot 全局默认
             </button>
           </p>
         )}
@@ -350,15 +339,13 @@ export function OwnerHome({
     <div className={'own-detail own-home' + (embedded ? ' own-home-embedded' : '')}>
       {!embedded && <HomeNav items={items} view={shown} setView={setView} />}
       <main className="own-home-main">
-        {shown.kind === 'settings' ? (
-          <OwnerSettings />
-        ) : shown.kind === 'new' ? (
+        {shown.kind === 'new' ? (
           <Compose
             begin={begin}
             draft={draft}
             patchDraft={patchDraft}
             intro={!items.length}
-            openSettings={() => setView({ kind: 'settings' })}
+            openSettings={() => openOwnerHome('settings')}
           />
         ) : (
           <List

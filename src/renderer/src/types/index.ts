@@ -192,6 +192,7 @@ export interface Tab {
   ownerAffair?: {
     affairId?: string
     ownerId?: string
+    view?: 'settings'
     home?: 'list' | 'new' | 'settings' | 'new-owner'
   }
   /**

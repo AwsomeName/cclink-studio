@@ -1,8 +1,8 @@
 import { LEVEL_NOTES } from './new-bot-options'
 import { useAgentRoles } from '../agent-profiles/use-agent-profiles'
 import { OwnerRoleSelect } from './owner-role-select'
-import { OwnerBoardBottom } from './owner-board-bottom'
-import { OwnerDescriptionEditor } from './owner-description-editor'
+import { OwnerLifecycleActions } from './owner-lifecycle-actions'
+import { useDescriptionDrafts } from './owner-description-drafts'
 import { AffairBoardSelection } from './affair-board-selection'
 import { useAffairSelection } from './use-affair-selection'
 import { sameHome } from '@shared/owner/affair'
@@ -21,19 +21,13 @@ import type { MemoryEntry } from '@shared/owner/memory'
 import { useAffairPresentations } from './use-affair-presentations'
 import { useBotRuntimeState } from './owner-signals'
 import { AffairCard } from './owner-affair-card'
-import { newAffairFor, openOwnerBoard } from './owner-workbench'
+import { newAffairFor, openOwnerSettings, openOwnerBoard } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
 import type { Affair } from './affair'
 import { homeLabel } from './affair-home'
-import {
-  PAUSED_BY_USER,
-  disableOwner,
-  pauseAffair,
-  reassignAffair,
-  resumeAffair,
-} from './owner-affair-actions'
+import { PAUSED_BY_USER, pauseAffair, reassignAffair, resumeAffair } from './owner-affair-actions'
 
 // Owner as a long-lived responsible party (ADR 0038; design: docs/design/owner-first-slice-2026-12-03,
 // plan: docs/features/owner-slice-1-development-plan.md). Profiles are written only by the main
@@ -189,10 +183,8 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
   )
 }
 
-type BoardTab = 'audit' | 'memory' | 'description'
-
 /** Name, avatar and duty of an existing Bot; 新建 gives generated ones (bot-create.ts). */
-function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
+export function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
   const update = useOwnerProfiles((s) => s.update)
   const [name, setName] = useState(p.name)
   const [glyph, setGlyph] = useState(p.avatar.glyph)
@@ -288,17 +280,6 @@ function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
   )
 }
 
-/** Pauses every unfinished affair the employee holds; new ones handed over still start. */
-async function pauseEmployee(ownerId: string) {
-  for (const a of useOwners.getState().items)
-    if (a.ownerId === ownerId && a.directory && !a.paused && a.research?.phase !== 'done')
-      await pauseAffair(a, PAUSED_BY_USER)
-}
-async function resumeEmployee(ownerId: string) {
-  for (const a of useOwners.getState().items)
-    if (a.ownerId === ownerId && a.paused?.reason.startsWith(PAUSED_BY_USER)) await resumeAffair(a)
-}
-
 export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
   const state = useBotRuntimeState(profile)
   return (
@@ -311,26 +292,22 @@ export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
 
 /**
  * An employee's board (docs/design/owner-im-2026-12-04 §5): one card per affair, grouped by what
- * it needs, so its state, blocker, sources and files show without opening it. Memory and the
- * description sit below. Affair facts are read from the affairs; nothing is copied here.
+ * it needs, so its state, blocker, sources and files show without opening it. The settings summary links to the instance Tab. Affair facts are read from the affairs; nothing is copied here.
  */
 export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const { roles } = useAgentRoles()
   const views = useAffairPresentations()
   const profiles = useOwnerProfiles((s) => s.items)
   const loaded = useOwnerProfiles((s) => s.loaded)
-  const setStatus = useOwnerProfiles((s) => s.setStatus)
   const p = profiles.find((x) => x.id === ownerId)
   const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === ownerId)
-  const [tab, setTab] = useState<BoardTab>('memory')
+  const description = useDescriptionDrafts((s) => s.byOwner[ownerId])
   const memory = useOwnerMemory((s) => s.entries[ownerId])
-  const pendingRules = pendingMemory(memory)
+
   useEffect(() => {
+    void useDescriptionDrafts.getState().load(ownerId)
     void useOwnerMemory.getState().load(ownerId)
   }, [ownerId])
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState(false)
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
   const waiting = byUpdate.filter((a) => views[a.id].blockedOnYou)
   const open = byUpdate.filter((a) => views[a.id].group === 'active')
@@ -340,23 +317,14 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
     .slice(0, 6)
   const selection = useAffairSelection(
     p ? [...waiting, ...open, ...paused, ...delivered] : [],
-    ownerId + '/' + tab,
+    ownerId,
   )
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
-  const pausable = affairs.some((a) => views[a.id].primaryAction.kind === 'pause')
-  const resumable = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
   const role = p.roleRef
     ? (roles.find((r) => agentRoleRefsEqual(r, p.roleRef))?.label ?? p.roleRef.roleId) +
       ' · v' +
       p.roleRef.version
     : null
-  const run = (fn: () => Promise<unknown>) => {
-    setBusy(true)
-    setError('')
-    void fn()
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false))
-  }
   const section = (label: string, list: Affair[], empty: string, key: string) => (
     <section className="own-people-sec" aria-label={label} data-board-section={key}>
       <h2>
@@ -381,13 +349,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           <div className="own-people-title">
             <h1>
               {p.name} 的看板
-              {role && <span className="own-tag own-tag-role">{role}</span>}
               <BotRuntimeBadge profile={p} />
-              {LEVELS_VISIBLE && (
-                <span className="own-tag" title="当前权限级别">
-                  {OWNER_LEVEL_LABELS[p.level]}
-                </span>
-              )}
             </h1>
             <div className="own-people-meta">
               <span>{p.duty || '还没写职责'}</span>
@@ -396,59 +358,42 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           </div>
           <div className="own-flex" />
           <div className="own-people-head-actions">
-            {p.status === 'active' && (
-              <button className="own-primary" onClick={() => newAffairFor(p.id)}>
-                ＋ 给{p.name}派活
-              </button>
-            )}
-            {p.status === 'active' && (pausable || resumable) && (
-              <details className="own-desk-menu">
-                <summary aria-label="看板更多操作">⋯</summary>
-                <div>
-                  <button
-                    disabled={busy}
-                    title={
-                      pausable
-                        ? '暂停他手上所有没做完的事：不派新工作，正在跑的也停下。新交给他的事照常开始。'
-                        : '恢复你暂停的事，他会先核对，不重做已做完的部分。'
-                    }
-                    onClick={() =>
-                      run(() => (pausable ? pauseEmployee(p.id) : resumeEmployee(p.id)))
-                    }
-                  >
-                    {pausable ? '暂停名下全部交办' : '恢复名下已暂停交办'}
-                  </button>
-                </div>
-              </details>
-            )}
             <button
-              className="own-quiet"
-              aria-expanded={editing}
-              onClick={() => setEditing(!editing)}
+              className="own-primary"
+              disabled={p.status !== 'active'}
+              onClick={() => newAffairFor(p.id)}
             >
-              编辑资料
+              ＋ 给{p.name}派活
             </button>
             <button
-              className="own-quiet"
-              disabled={busy}
-              onClick={() =>
-                run(() => (p.status === 'active' ? disableOwner(p.id) : setStatus(p.id, 'active')))
-              }
+              aria-label={p.name + ' · 设置'}
+              title="Bot 设置"
+              onClick={() => openOwnerSettings(p.id)}
             >
-              {p.status === 'active' ? '停用' : '恢复启用'}
+              ⚙
             </button>
+            <details className="own-desk-menu">
+              <summary aria-label="看板更多操作">⋯</summary>
+              <div>
+                <OwnerLifecycleActions p={p} />
+              </div>
+            </details>
           </div>
         </header>
-        {editing && <ProfileEditor key={p.id} p={p} done={() => setEditing(false)} />}
-        {error && <p role="alert">{error}</p>}
-        {!!pendingRules.length && (
-          <section className="own-habits" aria-label="他记得的习惯（需你确认）">
-            <small>🧠 他想记住的习惯（需你确认）：</small>
-            {pendingRules.map((e) => (
-              <HabitChip key={e.id} ownerId={p.id} e={e} />
-            ))}
-          </section>
-        )}
+        <div className="own-board-summary" aria-label="Bot 设置摘要">
+          <span>
+            角色 {role ?? '未绑定'} · 权限 {OWNER_LEVEL_LABELS[p.level]} · 记忆{' '}
+            {memory ? memory.filter((e) => e.status === 'active').length : '—'} · 描述{' '}
+            {description?.error
+              ? '读取失败'
+              : description?.base
+                ? description.base.content.trim()
+                  ? '已填写'
+                  : '未填写'
+                : '读取中'}
+          </span>
+          <button onClick={() => openOwnerSettings(p.id)}>去设置 ›</button>
+        </div>
         <AffairBoardSelection key={selection.surfaceId} selection={selection}>
           {section('等你定', waiting, '现在没有卡住等你的事。', 'wait')}
           {section('进行中', open, '没有进行中的事。', 'open')}
@@ -456,32 +401,6 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           {!!delivered.length && section('最近交付', delivered, '', 'done')}
         </AffairBoardSelection>
       </div>
-      <OwnerBoardBottom key={p.id}>
-        <div className="own-people-tabs" role="tablist" aria-label="记忆与描述">
-          {(
-            [
-              ['memory', '记忆'],
-              ...(LEVELS_VISIBLE ? ([['audit', '代批与放行']] as Array<[BoardTab, string]>) : []),
-              ['description', '描述'],
-            ] as Array<[BoardTab, string]>
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              role="tab"
-              aria-selected={tab === k}
-              className={tab === k ? 'active' : ''}
-              onClick={() => setTab(k)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="own-people-pane">
-          {tab === 'audit' && <LevelPane p={p} affairs={affairs} setError={setError} />}
-          {tab === 'memory' && <MemoryList ownerId={p.id} />}
-          <OwnerDescriptionEditor key={p.id} ownerId={p.id} visible={tab === 'description'} />
-        </div>
-      </OwnerBoardBottom>
     </div>
   )
 }
@@ -652,12 +571,12 @@ export function MemoryCard({ ownerId, e }: { ownerId: string; e: MemoryEntry }) 
   )
 }
 
-/** The board's 记忆 tab: pending first, then what the Owner remembers, each removable. */
-function MemoryList({ ownerId }: { ownerId: string }) {
+/** Instance memory: pending first, then what the Owner remembers, each removable. */
+export function MemoryList({ ownerId }: { ownerId: string }) {
   const entries = useOwnerMemory((s) => s.entries[ownerId])
   const error = useOwnerMemory((s) => s.error)
   const remove = useOwnerMemory((s) => s.remove)
-  if (!entries) return <small className="own-side-note">读取中…</small>
+  if (!entries) return <small className="own-side-note">{error || '读取中…'}</small>
   const active = entries.filter((e) => e.status === 'active')
   return (
     <div className="own-memory-list">
@@ -689,56 +608,6 @@ function MemoryList({ ownerId }: { ownerId: string }) {
             撤销
           </button>
         </div>
-      ))}
-    </div>
-  )
-}
-
-function LevelPane({
-  p,
-  affairs,
-  setError,
-}: {
-  p: OwnerProfile
-  affairs: Affair[]
-  setError: (e: string) => void
-}) {
-  const audit = affairs.flatMap((a) =>
-    (a.directory?.autoApprovals ?? [])
-      .filter((line) => line.startsWith('owner:' + p.id + ' ·'))
-      .map((line) => a.title + ' · ' + line),
-  )
-  const update = useOwnerProfiles((s) => s.update)
-  const setLevel = (level: OwnerLevel) =>
-    void update(p.id, {
-      name: p.name,
-      avatar: p.avatar,
-      roleRef: p.roleRef,
-      duty: p.duty,
-      level,
-    }).catch((e) => setError(String(e)))
-  return (
-    <div className="own-level-pane">
-      <div className="own-people-desc-bar">
-        <span>权限级别</span>
-        <select
-          aria-label="权限级别"
-          value={p.level}
-          onChange={(e) => setLevel(e.target.value as OwnerLevel)}
-        >
-          {OWNER_LEVELS.map((l) => (
-            <option key={l} value={l}>
-              {OWNER_LEVEL_LABELS[l]}
-            </option>
-          ))}
-        </select>
-        <button disabled={p.level === 'ask'} onClick={() => setLevel('ask')}>
-          一键降到逐项确认
-        </button>
-      </div>
-      <small className="own-side-note">{LEVEL_NOTES[p.level]}</small>
-      {audit.map((line, i) => (
-        <p key={i}>{line}</p>
       ))}
     </div>
   )

@@ -7,6 +7,7 @@ import {
   affairTitle,
   newAffairFor,
   openOwnerBoard,
+  openOwnerSettings,
   openOwnerDesk,
   openOwnerHome,
 } from './owner-workbench'
@@ -36,7 +37,9 @@ async function createAndOpen(
 ): Promise<void> {
   try {
     const profile = await createBotNow(home, level)
-    useToastStore.getState().show('已新建「' + profile.name + '」，可以在看板里编辑资料', 'info')
+    useToastStore
+      .getState()
+      .show('已新建「' + profile.name + '」，可以从主聊天的 ⚙ 编辑资料', 'info')
     await openOwnerDesk(profile.id)
   } catch (e) {
     setError(e instanceof Error ? e.message : String(e))
@@ -187,6 +190,16 @@ export function BotListPanel() {
                 >
                   看板
                 </button>
+                <button
+                  className="own-contact-board"
+                  aria-label={p.name + ' · 设置'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    openOwnerSettings(p.id)
+                  }}
+                >
+                  ⚙
+                </button>
               </div>
             )
           })}
@@ -226,7 +239,6 @@ export function BotListPanel() {
         <button disabled={!!reason || !!profileError} onClick={() => openOwnerHome('new-owner')}>
           填写资料后创建
         </button>
-        <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
     </div>
   )

@@ -17,14 +17,18 @@ export async function ownerCommandBoundary(context: ToolExecutionContext) {
 
 // A named profile uses most-specific-path wins. An optional project subdirectory
 // must never introduce a writable exception below a protected ancestor.
-export function commandWritableRoots(authority: OwnerToolAuthority) {
+export function commandWritableRoots(
+  authority: Pick<OwnerToolAuthority, 'writable' | 'protected'>,
+) {
   const fold = (path: string) => path.normalize('NFC').toLowerCase()
   return authority.writable.filter(
     (root) => !authority.protected.some((p) => containsPath(fold(p), fold(root))),
   )
 }
 
-export function ownerCommandFilesystem(authority: OwnerToolAuthority) {
+export function ownerCommandFilesystem(
+  authority: Pick<OwnerToolAuthority, 'writable' | 'protected' | 'deskFiles'>,
+) {
   const desk = authority.deskFiles
   const filesystem: Record<string, 'read' | 'write' | 'deny'> = { ':minimal': 'read' }
   for (const root of commandWritableRoots(authority)) {

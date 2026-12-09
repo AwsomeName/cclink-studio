@@ -576,6 +576,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
   },
   ownerProfiles: {
+    sandboxStatus: () => invokeIpcContract(ownerProfileIpc.sandboxStatus),
     list: () => invokeIpcContract(ownerProfileIpc.list),
     locateHomes: () => invokeIpcContract(ownerProfileIpc.locateHomes),
     deskPath: (id: string) => invokeIpcContract(ownerProfileIpc.deskPath, id),

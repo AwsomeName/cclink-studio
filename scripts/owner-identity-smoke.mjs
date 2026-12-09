@@ -84,7 +84,8 @@ try {
     window.__identityApprovals = []
     window.cclinkStudio.agent.onRequestConfirmation((card) => {
       window.__identityApprovals.push({ name: card.toolName, always: card.allowAlways })
-      void window.cclinkStudio.agent.resolveToolConfirmation(card.id, true, false)
+      if (card.toolName !== 'editor_read')
+        void window.cclinkStudio.agent.resolveToolConfirmation(card.id, true, false)
     })
   })
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
@@ -92,6 +93,8 @@ try {
   const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').last()
   await input.fill(rule)
   await input.press('Enter')
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '允许', exact: true }).click()
+  await page.getByRole('button', { name: /找你的事.*待确认规则/ }).click({ timeout: 60000 })
   await page.getByText('想记住的习惯，你确认了才算数', { exact: true }).waitFor({ timeout: 60000 })
   const memories = () =>
     page.evaluate((id) => window.cclinkStudio.ownerMemory.list(id), fixture.owner)
@@ -161,33 +164,23 @@ try {
     page.evaluate(async (id) => (await window.cclinkStudio.agent.getStatus(id)).sessionId, deskId)
   const previous = await nativeSession()
   assert.ok(previous)
-  const compact = await page.evaluate(
-    async ({ deskId, space }) => {
-      const api = window.cclinkStudio.agent
-      const state = await api.getStatus(deskId)
-      const runId = 'compact-' + crypto.randomUUID()
-      const result = await api.compactConversation(deskId, {
-        runId,
-        sessionId: state.sessionId,
-        sessionCompatibilityFingerprint: state.sessionCompatibilityFingerprint,
-        configuration: state.conversationConfiguration,
-        workspaceRef: { kind: 'local', path: space },
-      })
-      return { result, runId }
-    },
-    { deskId, space },
-  )
-  assert.ok(compact.result.success, compact.result.error)
-  await expectSucceeded(deskId, compact.runId)
+  const desk = page.locator('[data-owner-desk="' + fixture.owner + '"]')
+  const settings = page.locator('[data-owner-settings="' + fixture.owner + '"]')
+  await desk.getByRole('button', { name: '研究员 · 设置' }).click()
+  await page.evaluate((id) => {
+    window.cclinkStudio.agent.onRunStatus((run) => {
+      if (run.conversationId === id && run.runId.startsWith('compact-'))
+        window.__deskCompact = run.runId
+    })
+  }, deskId)
+  await settings.getByRole('button', { name: '压缩当前上下文' }).click()
+  const run = await page.waitForFunction(() => window.__deskCompact)
+  await expectSucceeded(deskId, await run.jsonValue())
   assert.equal(await nativeSession(), previous)
-  console.log('PASS Codex Bot 主聊天在同一原生会话完成手动压缩')
+  console.log('PASS 设置页触发同一原生会话的手动压缩')
   const contact = page.locator('[data-owner-contact="' + fixture.owner + '"]')
-  await contact.hover()
-  await contact.getByRole('button', { name: '看研究员的看板' }).click()
-  const board = page.locator('[data-owner-board="' + fixture.owner + '"]')
-  await board.getByRole('tab', { name: '记忆' }).click()
-  await board.locator('[data-memory="M-1"]').getByRole('button', { name: '撤销' }).click()
-  await board.locator('[data-memory="M-1"]').waitFor({ state: 'detached' })
+  await settings.locator('[data-memory="M-1"]').getByRole('button', { name: '撤销' }).click()
+  await settings.locator('[data-memory="M-1"]').waitFor({ state: 'detached' })
   assert.equal(await nativeSession(), null)
   await contact.click()
   await input.fill('撤销后再发')
@@ -195,7 +188,24 @@ try {
   await page.getByText('撤销后已收到新消息', { exact: true }).first().waitFor({ timeout: 60000 })
   const fresh = await nativeSession()
   assert.ok(fresh && fresh !== previous)
-  console.log('PASS 主聊天通过输入框发送、看板撤销生效规则、再次发送并收到新原生会话回复')
+  console.log('PASS 主聊天通过输入框发送、实例设置撤销生效规则、再次发送并收到新原生会话回复')
+  await desk.getByLabel('Bot 主聊天菜单').click()
+  await desk.getByRole('button', { name: /新开原生会话/ }).click()
+  await desk
+    .getByText('已开启新原生会话分段，之前的聊天记录保留在这里。', { exact: true })
+    .waitFor()
+  assert.equal(await nativeSession(), null)
+  await desk.getByText('撤销后已收到新消息', { exact: true }).first().waitFor()
+  await input.fill('撤销后再发')
+  await input.press('Enter')
+  await page.waitForFunction(
+    async ({ id, previous }) => {
+      const status = await window.cclinkStudio.agent.getStatus(id)
+      return status.sessionId && status.sessionId !== previous && !status.busy
+    },
+    { id: deskId, previous: fresh },
+  )
+  console.log('PASS 菜单新分段清除原生会话并保留同一主聊天的记录')
   const approvals = await page.evaluate(() => window.__identityApprovals)
   assert.ok(approvals.some((c) => c.name === 'editor_read' && c.always === false))
   assert.ok(

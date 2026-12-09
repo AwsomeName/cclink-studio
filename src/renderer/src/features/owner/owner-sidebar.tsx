@@ -297,7 +297,7 @@ export function OwnerAffairChildren({
             {grant.step === 'choose' ? (
               <>
                 <h3>选择要给本事务只读的目录</h3>
-                <p className="own-hint">来自 Bot 设置里登记的常用目录；登记本身不授予权限。</p>
+                <p className="own-hint">来自 Bot 全局默认里登记的常用目录；登记本身不授予权限。</p>
                 {grant.roots.map((r) => (
                   <button
                     key={r.id}

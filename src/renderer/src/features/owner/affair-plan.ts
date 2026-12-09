@@ -137,7 +137,7 @@ export const STATE_LABEL: Record<StepState, string> = {
 }
 
 const short = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '…' : s)
-const AUTO = '派出时按 Bot 设置里检索取证的运行时顺序选择'
+const AUTO = '派出时按 Bot 全局默认里检索取证的运行时顺序选择'
 
 export function affairSteps(
   a: Affair,

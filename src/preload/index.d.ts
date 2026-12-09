@@ -163,6 +163,7 @@ export interface CCLinkStudioAPI {
     preview: (id: string, name: string) => Promise<string>
   }
   ownerProfiles: {
+    sandboxStatus: () => Promise<import('../shared/ipc/owner-profile').OwnerSandboxStatus>
     list: () => Promise<import('../shared/owner/profile').OwnerProfileList>
     locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
     deskPath: (id: string) => Promise<string>

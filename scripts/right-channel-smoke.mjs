@@ -122,7 +122,9 @@ try {
   await header.getByLabel('Bot 主聊天菜单').click()
   await header.getByRole('button', { name: '看板' }).click()
   const board = page.locator('[data-owner-board]')
-  await board.getByRole('button', { name: '编辑资料' }).click()
+  await board.getByRole('button', { name: '去设置 ›' }).click()
+  const settings = page.locator('[data-owner-settings]')
+  await settings.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('改名后的 Bot')
   // Record even a brief removal of the already verified Bot row during the profile refresh.
   await list.evaluate((el, id) => {
@@ -136,7 +138,7 @@ try {
     })
     observer.observe(el, { subtree: true, childList: true })
   }, oldId)
-  await board.getByRole('button', { name: '保存' }).click()
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
   await header.getByText('改名后的 Bot', { exact: true }).waitFor()
   await header.getByLabel('Bot 主聊天菜单').click()
   await header.getByText('主管', { exact: true }).waitFor()
@@ -147,7 +149,7 @@ try {
     .waitFor()
   assert(!(await list.getAttribute('data-lost-verified-bot')), '同一项目更新档案时 Bot 行闪烁')
   await shot('2-historical-note')
-  step('升级旧 global 主聊天后标题和备注在菜单中可读，看板改名只更新 Bot 名')
+  step('升级旧 global 主聊天后标题和备注在菜单中可读，实例设置改名只更新 Bot 名')
 
   const delivery = await page.evaluate(async (ownerId) => {
     const api = window.cclinkStudio.ownerDirectories
@@ -272,6 +274,7 @@ try {
     .locator('[data-bot-state=waiting]')
     .filter({ hasText: /^等你处理 · 1$/ })
     .waitFor()
+  await board.getByLabel('看板更多操作').click()
   await board.getByRole('button', { name: '停用', exact: true }).click()
   await board.locator('[data-bot-state=disabled]').waitFor()
   await header.locator('[data-bot-state=disabled]').waitFor()

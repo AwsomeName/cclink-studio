@@ -291,7 +291,6 @@ describe('workspace-open-controller', () => {
       {
         ...layout,
         agentPanelWidth: 620,
-        ownerBoardBottomHeight: 220,
         agentContentMode: 'chat',
         agentListWidth: 200,
         pinnedTools: [],

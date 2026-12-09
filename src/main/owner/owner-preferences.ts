@@ -41,7 +41,7 @@ const fileSchema = z.object({
 type Prefs = z.infer<typeof fileSchema>
 /**
  * This computer's slots are written as their runtime kind, the format older Studio versions read
- * (ADR 0043 §1): going back a version must not make Bot 设置 unreadable.
+ * (ADR 0043 §1): going back a version must not make Bot 全局默认 unreadable.
  */
 function toFile(p: Prefs) {
   if (!p.runtimes) return p
@@ -94,7 +94,7 @@ export class OwnerPreferences {
       }
     } catch (e) {
       if (missing(e)) return defaults()
-      throw Error('Bot 设置无法读取，已保留原文件：' + this.file())
+      throw Error('Bot 全局默认无法读取，已保留原文件：' + this.file())
     }
   }
   private async store(p: Prefs) {
@@ -180,7 +180,7 @@ export class OwnerPreferences {
       await this.check(chosen)
     } catch (e) {
       throw Error(
-        '默认保存位置不可用，已保留交办草稿；请在 Bot 设置中重新选择：' +
+        '默认保存位置不可用，已保留交办草稿；请在 Bot 全局默认中重新选择：' +
           (e instanceof Error ? e.message : String(e)),
       )
     }
@@ -190,7 +190,7 @@ export class OwnerPreferences {
   /** A registered reference directory, for granting it to one affair. */
   async reference(id: string) {
     const root = (await this.load()).roots.find((r) => r.id === id && r.purpose === 'reference')
-    if (!root) throw Error('该目录未在 Bot 设置中登记')
+    if (!root) throw Error('该目录未在 Bot 全局默认中登记')
     await this.check(root)
     return root
   }
@@ -299,7 +299,7 @@ export function ownerRuntimePlan(
   if (pref.fixed && pref.slots[0] && !ownerSlotKind(pref.slots[0]))
     throw Error(OWNER_SLOT_NEEDS_STUDIO_TOOLS + '：' + pref.slots[0])
   const usable = pref.slots.filter((s) => ownerSlotKind(s))
-  if (!usable.length) throw Error(workTitle[type] + '没有可用的算力位，请在 Bot 设置中重新选择')
+  if (!usable.length) throw Error(workTitle[type] + '没有可用的算力位，请在 Bot 全局默认中重新选择')
   const order = usable.map((s) => ownerSlotKind(s)!)
   return pref.fixed
     ? { order: order.slice(0, 1), fixed: true, pinned: false, first: usable[0] }

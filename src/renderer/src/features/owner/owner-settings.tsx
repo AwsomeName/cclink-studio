@@ -23,6 +23,9 @@ const WORK: [OwnerWorkType, string, string][] = [
 /** Owner-wide defaults. Nothing here grants a read permission. */
 export function OwnerSettings() {
   const prefs = useOwnerPrefs((s) => s.prefs)
+  useEffect(() => {
+    void useOwnerPrefs.getState().load()
+  }, [])
   const loadError = useOwnerPrefs((s) => s.error)
   const setPrefs = useOwnerPrefs((s) => s.set)
   const [busy, setBusy] = useState(false)
@@ -67,7 +70,7 @@ export function OwnerSettings() {
   if (!prefs)
     return (
       <div className="own-settings">
-        <h1>Bot 设置</h1>
+        <h1>Bot 全局默认</h1>
         {loadError ? <p role="alert">{loadError}</p> : <p>读取中…</p>}
       </div>
     )
@@ -90,7 +93,7 @@ export function OwnerSettings() {
   const outputs = prefs.roots.filter((r) => r.purpose === 'output')
   return (
     <div className="own-settings">
-      <h1>Bot 设置</h1>
+      <h1>Bot 全局默认</h1>
       <div className="own-banner">
         这里只设定默认值，不授予任何权限。读取本地目录必须在具体事务里单独授权。
       </div>
@@ -335,13 +338,6 @@ export function OwnerSettings() {
             </label>
           ))}
           <small>Bot 拟约定时参考这些偏好；具体范围以每件事务确认的约定为准。</small>
-        </div>
-      </section>
-
-      <section className="own-set">
-        <h3>交付格式</h3>
-        <div>
-          <p>中文 Markdown；结论附固定版本原文引用。</p>
         </div>
       </section>
 

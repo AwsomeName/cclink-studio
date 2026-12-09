@@ -2,7 +2,7 @@
 // Owner affairs in a real Electron window, on the current workbench (ADR 0042): affairs are listed
 // in the project's 交办 in the left column, each opens as a Tab in the middle, and the affair's
 // text discussion and read-only protocol are in that Tab. Expanding an affair in 交办 shows its documents and
-// read-only folders; Bot 设置 sits at the foot of 交办. Isolated home and profile.
+// read-only folders; Bot defaults live in Studio settings. Isolated home and profile.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-panel-smoke.mjs [mode]
 // Modes:
 //   (none)            earlier 摘录 record: confirm → partially supply → restart → finish → export
@@ -167,7 +167,7 @@ try {
     const snap = async (name) => shots && page.screenshot({ path: join(shots, name + '.png') })
     await ensureBot()
     let tree = await handoffs()
-    await tree.getByText('这个项目还没有交办', { exact: false }).waitFor()
+    await tree.getByText('本项目还没有交办', { exact: false }).waitFor()
     await compose()
     const saveTo = () => page.locator('.own-compose-bar:not(.own-compose-home) small').first()
     assert.match(await saveTo().innerText(), /我的空间.*Owner 事务/)
@@ -185,14 +185,15 @@ try {
       },
       [out, notes],
     )
-    tree = await handoffs()
-    await tree.getByRole('button', { name: '⚙ Bot 设置' }).click()
-    await page.getByRole('heading', { name: 'Bot 设置' }).waitFor()
+    await click('Studio 设置')
+    await click('Bot 全局默认')
+    await page.getByRole('heading', { name: 'Bot 全局默认' }).waitFor()
     await click('更改…')
     await page.locator('[data-owner-save-location="' + out + '"]').waitFor()
     await click('＋ 登记目录…')
     await page.locator('[data-owner-root="chip-notes"]').getByText('未授权').waitFor()
     await snap('v2-09-settings')
+    await click('返回工作台')
     await compose('调研开源芯片 Ibex，交付一张有源码依据的中文入门卡。')
     assert.match(await saveTo().innerText(), /research-out/)
     await page.getByRole('button', { name: /^交给/ }).click()
@@ -252,8 +253,8 @@ try {
     await snap('v2-12-diagnostics-on-failure')
     console.log('保存冲突时从问题卡片复制诊断，未派工')
     await pop.getByRole('button', { name: '关闭' }).click()
-    tree = await handoffs()
-    await tree.getByRole('button', { name: '⚙ Bot 设置' }).click()
+    await click('Studio 设置')
+    await click('Bot 全局默认')
     await page.locator('[data-owner-root="chip-notes"]').getByText('已授权给 1 件事务').waitFor()
     console.log(
       'PASS v2 compose → settings → hand-over at chosen location → agreement → grant → 交办',

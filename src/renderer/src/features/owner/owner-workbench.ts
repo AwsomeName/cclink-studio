@@ -1,3 +1,4 @@
+import { useAppPageStore } from '../../stores/app-page-store'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeOf } from './affair-home'
@@ -24,16 +25,13 @@ export function affairTitle(a: Pick<Affair, 'title' | 'goal'>): string {
 }
 
 export function openOwnerHome(view: OwnerHomeView): void {
+  if (view === 'settings') {
+    useAppPageStore.getState().openSettings('owner-defaults')
+    return
+  }
   useTabStore.getState().openTab({
     type: 'owner',
-    title:
-      view === 'settings'
-        ? 'Bot 设置'
-        : view === 'new'
-          ? '新建事务'
-          : view === 'new-owner'
-            ? '新建 Bot'
-            : '我的事务',
+    title: view === 'new' ? '新建事务' : view === 'new-owner' ? '新建 Bot' : '我的事务',
     icon: '◈',
     ownerAffair: { home: view },
   })
@@ -176,6 +174,16 @@ export function openOwnerBoard(ownerId: string): void {
     title: p ? p.name : 'Bot',
     icon: '◉',
     ownerAffair: { ownerId },
+  })
+}
+
+export function openOwnerSettings(ownerId: string): void {
+  const profile = useOwnerProfiles.getState().items.find((p) => p.id === ownerId)
+  useTabStore.getState().openTab({
+    type: 'owner',
+    title: (profile?.name ?? 'Bot') + ' · 设置',
+    icon: '⚙',
+    ownerAffair: { ownerId, view: 'settings' },
   })
 }
 

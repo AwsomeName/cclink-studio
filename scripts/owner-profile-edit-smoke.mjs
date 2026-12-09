@@ -65,33 +65,70 @@ try {
   }
   await page.reload()
   await openBoard()
-  const button = (name) => board().getByRole('button', { name, exact: true })
-  const tab = (name) => board().getByRole('tab', { name, exact: true })
-  const editor = () => board().getByRole('textbox', { name: '描述.md' })
-  await tab('描述').click()
+  const settings = () => page.locator('[data-owner-settings="' + ownerId + '"]')
+  const button = (name) => settings().getByRole('button', { name, exact: true })
+  const editor = () => settings().getByRole('textbox', { name: '描述.md' })
+  const openSettings = async () => {
+    if (await settings().isVisible()) return
+    await openBoard()
+    await board().getByRole('button', { name: '资料测试 · 设置' }).click()
+    await settings().waitFor()
+  }
+  assert.equal(await board().locator('.own-people-bottom, [role=separator]').count(), 0)
+  await board()
+    .getByLabel('Bot 设置摘要')
+    .getByText(/记忆 1/)
+    .waitFor()
+  await board().getByLabel('看板更多操作').click()
+  await board().getByRole('button', { name: '停用', exact: true }).waitFor()
+  await board().getByLabel('看板更多操作').click()
+  await openSettings()
+  assert.equal(await settings().getByRole('navigation').getByRole('button').count(), 10)
+  await settings()
+    .locator('[data-owner-sandbox]')
+    .filter({ hasText: /启动成功|未能启动|不适用/ })
+    .waitFor()
+  const contact = page.locator('[data-owner-contact="' + ownerId + '"]')
+  await contact.click()
+  const desk = page.locator('[data-owner-desk="' + ownerId + '"]')
+  await desk.getByRole('button', { name: '资料测试 · 设置' }).click()
+  assert.equal(await page.locator('[role=tab][aria-label="资料测试 · 设置"]').count(), 1)
+  await desk.getByLabel('Bot 主聊天菜单').click()
+  await desk.getByRole('button', { name: '压缩当前上下文' }).waitFor()
+  assert.ok(await desk.getByRole('button', { name: /新开原生会话/ }).isDisabled())
+  await desk.getByRole('button', { name: /Bot 全局默认/ }).click()
+  await page
+    .locator('.settings-content[data-section="owner-defaults"]')
+    .getByRole('heading', { name: 'Bot 全局默认' })
+    .waitFor()
+  await page.getByRole('button', { name: '返回工作台' }).click()
+  await button('描述文件').click()
   await editor().fill('应用内保存的描述')
   await button('保存描述').click()
-  await board().getByText('已保存', { exact: true }).waitFor()
+  await settings().getByText('已保存', { exact: true }).waitFor()
   assert.equal(await readFile(file, 'utf8'), '应用内保存的描述')
   const switchWorkbenchTab = async () => {
     await page.locator('[data-home-tab]').first().click()
-    await board().waitFor({ state: 'hidden' })
-    await openBoard()
-    await tab('描述').click()
+    await settings().waitFor({ state: 'hidden' })
+    await openSettings()
+    await button('描述文件').click()
   }
   await editor().fill('我的草稿')
   await switchWorkbenchTab()
-  await tab('记忆').click()
-  await tab('描述').click()
+  await button('记忆').click()
+  await button('描述文件').click()
   assert.equal(await editor().inputValue(), '我的草稿')
   await writeFile(file, '外部版本一')
   await button('保存描述').click()
   await button('载入外部版本').waitFor()
   await switchWorkbenchTab()
-  const external = board().getByRole('textbox', { name: '外部版本（只读）' })
+  const external = settings().getByRole('textbox', { name: '外部版本（只读）' })
   assert.equal(await external.inputValue(), '外部版本一')
   assert.equal(await external.isEditable(), false)
-  assert.match(await board().getByRole('alert').innerText(), /文件已被外部修改/)
+  assert.match(
+    await settings().locator('.own-description-editor [role=alert]').first().innerText(),
+    /文件已被外部修改/,
+  )
   assert.equal(await readFile(file, 'utf8'), '外部版本一')
   assert.equal(await editor().inputValue(), '我的草稿')
   await button('载入外部版本').click()
@@ -104,77 +141,31 @@ try {
   await button('覆盖').waitFor()
   await writeFile(file, '外部版本三')
   await button('覆盖').click()
-  await board().getByText('外部版本再次变化，请重新选择。').waitFor()
+  await settings().getByText('外部版本再次变化，请重新选择。').waitFor()
   assert.equal(await external.inputValue(), '外部版本三')
   assert.equal(await readFile(file, 'utf8'), '外部版本三')
   await button('覆盖').click()
-  await board().getByText('已保存', { exact: true }).waitFor()
+  await settings().getByText('已保存', { exact: true }).waitFor()
   assert.equal(await readFile(file, 'utf8'), '确认保留的本地版本')
   console.log('✓ 保存并核对磁盘，保留未保存草稿，载入外部版本，连续冲突后显式覆盖')
 
+  await button('基本身份').click()
   await button('编辑资料').click()
-  await board()
+  await settings()
     .getByRole('combobox', { name: '类型' })
     .selectOption(role.roleId + '@' + role.version)
   await button('保存').click()
   await button('保存').waitFor({ state: 'hidden' })
-  await board()
-    .getByRole('heading', { level: 1 })
-    .getByText(role.label + ' · v' + role.version, { exact: true })
+  await settings()
+    .getByText('类型 ' + role.label + ' · v' + role.version, { exact: true })
     .waitFor()
-  await tab('记忆').click()
-  await board().getByText('原稿放在蓝色文件夹').waitFor()
+  await button('记忆').click()
+  await settings().getByText('原稿放在蓝色文件夹').waitFor()
+  await openBoard()
   await board()
     .locator('[data-affair-card="' + affairId + '"]')
     .waitFor()
-  const sash = () => board().getByRole('separator', { name: '调整记忆与描述面板高度' })
-  const pixels = () =>
-    board()
-      .locator('.own-people-bottom')
-      .evaluate((el) => el.offsetHeight)
-  assert.equal(await pixels(), 220)
-  const move = async (dy) => {
-    const b = await sash().boundingBox()
-    const x = b.x + b.width / 2,
-      y = b.y + b.height / 2
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x, y + dy, { steps: 8 })
-    await page.mouse.up()
-  }
-  const grip = await sash().boundingBox()
-  const x = grip.x + grip.width / 2,
-    y = grip.y + grip.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x, y - 24, { steps: 4 })
-  assert.equal(await pixels(), 244)
-  // Cancel the real captured gesture before pointer-up delivers its last position.
-  await sash().dispatchEvent('pointercancel', {
-    pointerId: 1,
-    pointerType: 'mouse',
-    isPrimary: true,
-  })
-  await page.mouse.up()
-  assert.equal(await pixels(), 220)
-  await move(2000)
-  assert.equal(await pixels(), 120)
-  await move(-2000)
-  assert.equal(await pixels(), Number(await sash().getAttribute('aria-valuemax')))
-  assert.ok(
-    await board()
-      .locator('.own-people-top')
-      .evaluate((el) => el.offsetHeight >= 120),
-  )
-  await sash().dblclick()
-  assert.equal(await pixels(), 220)
-  await move(-48)
-  assert.equal(await pixels(), 268)
-  await sash().press('ArrowDown')
-  assert.equal(await pixels(), 256)
-  await sash().press('ArrowUp')
-  assert.equal(await pixels(), 268)
-  console.log('✓ 鼠标拖动及上下限、双击复原、键盘微调')
+  console.log('✓ 两处齿轮复用实例 Tab、九个分组、沙箱探测、全局默认和无抽屉看板')
 
   // Start cold with trusted native sessions on disk and a broken optional local role registry.
   await session.close()
@@ -200,29 +191,29 @@ try {
   await writeFile(stateFile, JSON.stringify({ schemaVersion: 1, runs: [], sessions }))
   page = await session.launch()
   await openBoard()
-  assert.equal(await pixels(), 268)
-  await tab('记忆').click()
-  await board().getByText('原稿放在蓝色文件夹').waitFor()
   await board()
     .locator('[data-affair-card="' + affairId + '"]')
     .waitFor()
-  await tab('描述').click()
+  await openSettings()
+  await button('记忆').click()
+  await settings().getByText('原稿放在蓝色文件夹').waitFor()
+  await button('描述文件').click()
   await page.waitForFunction(
     () => document.querySelector('.own-people-desc')?.value === '确认保留的本地版本',
   )
+  await button('基本身份').click()
   await button('编辑资料').click()
   assert.equal(
-    await board().getByRole('combobox', { name: '类型' }).inputValue(),
+    await settings().getByRole('combobox', { name: '类型' }).inputValue(),
     role.roleId + '@' + role.version,
   )
-  console.log('✓ 重启后保留角色版本、原实例记忆、描述、交办与项目面板高度')
-  await board()
+  console.log('✓ 重启后保留角色版本、原实例记忆、描述与交办')
+  await settings()
     .getByRole('combobox', { name: '类型' })
     .selectOption(firstRole.roleId + '@' + firstRole.version)
   await button('保存').click()
-  await board()
-    .getByRole('heading', { level: 1 })
-    .getByText(firstRole.label + ' · v' + firstRole.version, { exact: true })
+  await settings()
+    .getByText('类型 ' + firstRole.label + ' · v' + firstRole.version, { exact: true })
     .waitFor()
   const persisted = JSON.parse(await readFile(stateFile, 'utf8'))
   assert.deepEqual(
@@ -232,6 +223,47 @@ try {
   console.log(
     '✓ 角色注册表不可用时仍能切换内置角色，冷启动的主聊天和协调会话已从磁盘清除，保留执行及其他会话',
   )
+  await page.evaluate(async (path) => {
+    const api = window.cclinkStudio
+    const owner = 'local:' + (await api.identity.getLocalIdentity()).localId
+    const request = { workspaceKey: path, ownerKey: owner }
+    const state = await api.workbenchTabs.getProjection(request)
+    const legacy = {
+      id: 'legacy-defaults',
+      type: 'owner',
+      title: 'Bot 设置',
+      icon: '⚙',
+      workspaceRef: { kind: 'local', path },
+      ownerAffair: { home: 'settings' },
+    }
+    const result = await api.workbenchTabs.applyDelta({
+      ...request,
+      expectedRevision: state.revision,
+      upserts: [legacy],
+      removedTabIds: state.tabs.map((tab) => tab.id),
+      orderedTabIds: [legacy.id],
+      activeTabId: legacy.id,
+    })
+    if (!result.success) throw Error(result.error.message)
+  }, space)
+  await page.reload()
+  await page
+    .locator('.settings-content[data-section="owner-defaults"] [data-owner-runtimes]')
+    .waitFor()
+  await page.getByRole('button', { name: '返回工作台' }).click()
+  assert.equal(await page.getByRole('tab', { name: 'Bot 设置', exact: true }).count(), 0)
+  await page.locator('[data-home-tab][aria-selected=true]').waitFor({ state: 'attached' })
+  await page.locator('.tiptap:visible').first().waitFor()
+  await page.waitForFunction(async (path) => {
+    const api = window.cclinkStudio
+    const owner = 'local:' + (await api.identity.getLocalIdentity()).localId
+    const state = await api.workbenchTabs.getProjection({ workspaceKey: path, ownerKey: owner })
+    return (
+      state.tabs.some((tab) => tab.id === state.activeTabId) &&
+      !state.tabs.some((tab) => tab.ownerAffair?.home === 'settings')
+    )
+  }, space)
+  console.log('✓ 从旧全局设置 Tab 恢复到 Studio 设置，返回工作台仍有活动 Tab')
   passed = true
 } catch (e) {
   await session.fail(e)

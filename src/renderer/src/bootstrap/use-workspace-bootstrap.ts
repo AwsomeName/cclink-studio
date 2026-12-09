@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useAppPageStore } from '../stores/app-page-store'
 import { restoreStartupAffairSelection } from '../features/owner/owner-workbench'
 import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
 import { showWorkspaceHome } from '../features/workspace-open/workspace-home-navigation'
@@ -122,6 +123,7 @@ export function useWorkspaceBootstrap(): boolean {
         useFixedSpacesStore.setState({ firstUse: true })
       if (
         result.canPersistRuntime &&
+        useAppPageStore.getState().page === 'workbench' &&
         result.workspacePath === useFixedSpacesStore.getState().spaces?.personal?.workspacePath &&
         useTabStore
           .getState()

@@ -1,3 +1,4 @@
+import { ownerSandboxStatus } from '../agent-core/backends/macos-owner-command'
 import { shell } from 'electron'
 import type { OwnerProfile } from '../../shared/owner/profile'
 import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
@@ -16,6 +17,7 @@ export function registerOwnerProfiles(
   beforeEnable: (profile: OwnerProfile) => Promise<void>,
   refreshOwners: () => Promise<void>,
 ) {
+  registerTrustedIpcContract(ownerProfileIpc.sandboxStatus, guard, ownerSandboxStatus)
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
   registerTrustedIpcContract(ownerProfileIpc.locateHomes, guard, () => service.locateHomes())
   registerTrustedIpcContract(ownerProfileIpc.deskPath, guard, (_e, id) => service.deskPath(id))

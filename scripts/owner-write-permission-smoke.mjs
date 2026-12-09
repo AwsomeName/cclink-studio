@@ -259,9 +259,21 @@ try {
   await contact.hover()
   await contact.getByRole('button', { name: '看写作员的看板' }).click()
   const board = page.locator('[data-owner-board]')
-  await board.getByRole('tab', { name: '代批与放行' }).click()
-  await board.getByLabel('权限级别').selectOption('delegate')
-  await board.getByText(/代批尚未开放/).waitFor()
+  await board.getByRole('button', { name: '去设置 ›' }).click()
+  const settings = page.locator('[data-owner-settings]')
+  const audit = settings.getByRole('region', { name: '诊断与审计' })
+  await audit.getByRole('combobox').selectOption(a.id)
+  await audit
+    .getByText(/owner:.*full.*editor_write/)
+    .first()
+    .waitFor()
+  await settings.getByRole('radio', { name: 'Bot 代批' }).click()
+  await page.waitForFunction(async () =>
+    (await window.cclinkStudio.ownerProfiles.list()).items.some(
+      (p) => p.name === '写作员' && p.level === 'delegate',
+    ),
+  )
+  await settings.getByText(/代批尚未开放/).waitFor()
   await contact.click()
   await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
   await send('DESK_ASK')
@@ -283,7 +295,7 @@ try {
       : ['owner_command', 'editor_write'],
   )
   assert.ok(deskCards.every((c) => c.allowAlways === false))
-  console.log('✓ 主聊天的项目写入、越界硬拒、strict 命令逐次确认和看板调级均生效')
+  console.log('✓ 主聊天的项目写入、越界硬拒、strict 命令逐次确认和实例设置调级均生效')
 } catch (e) {
   if (s.page) console.error((await s.page.locator('body').innerText()).slice(-2500))
   throw e

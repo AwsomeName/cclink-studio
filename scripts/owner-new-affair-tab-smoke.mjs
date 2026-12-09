@@ -71,17 +71,16 @@ try {
   assert(form?.label === '新建事务', '新建事务没有成为当前 Tab：' + JSON.stringify(form))
   step('1 打开“新建事务”Tab，写了一半草稿', { tabId: form.id })
 
-  // 2. Bot 设置 opens a Tab of its own; the form Tab and its draft stay.
-  await page.getByRole('button', { name: '⚙ Bot 设置' }).click()
-  await page.waitForFunction(
-    () => document.querySelector('[role="tab"].active')?.getAttribute('aria-label') === 'Bot 设置',
-  )
-  assert((await formTab().count()) === 1, '点 Bot 设置后“新建事务”Tab 不见了')
-  await shot('2-settings-tab')
+  // Global defaults open in Studio settings. Returning keeps the draft.
+  await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
+  await page.getByRole('button', { name: 'Bot 全局默认', exact: true }).click()
+  await page.getByRole('heading', { name: 'Bot 全局默认' }).waitFor()
+  await shot('2-settings-page')
+  await page.getByRole('button', { name: '返回工作台' }).click()
   await formTab().click()
   assert((await page.getByLabel('交办一件新事务').inputValue()) === goal, '切回后草稿丢了')
   assert((await page.getByLabel('主负责 Bot').inputValue()) === ownerId, '切回后负责 Bot 丢了')
-  step('2 点 Bot 设置另开 Tab；切回“新建事务”，草稿和负责 Bot 都在')
+  step('2 从 Studio 全局默认返回“新建事务”，草稿和负责 Bot 都在')
 
   // 3. The draft survives a restart.
   await s.close()
