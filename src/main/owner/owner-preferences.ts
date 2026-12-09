@@ -1,3 +1,4 @@
+import { effectiveWorkRuntime, type BotSettings } from '../../shared/owner/overrides'
 import { constants } from 'node:fs'
 import { access, lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
@@ -5,6 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   DEFAULT_WEB_LIMIT,
+  DEFAULT_DESK_SLOT,
+  deskSlot,
   defaultRuntimeFixed,
   defaultRuntimeOrder,
   ownerRuntimeFixed,
@@ -34,6 +37,7 @@ const fileSchema = z.object({
   defaultParentId: z.string().uuid().nullable(),
   sources: z.object({ github: z.boolean(), docs: z.boolean(), thirdParty: z.boolean() }),
   reminders: z.object({ topbarCount: z.boolean() }),
+  deskSlot: deskSlot.optional(),
   runtimes: ownerRuntimeOrder.optional(),
   runtimeFixed: ownerRuntimeFixed.optional(),
   webLimit: z.number().int().min(1).max(200).optional(),
@@ -150,6 +154,7 @@ export class OwnerPreferences {
       roots,
       defaultParentId: chosen ? p.defaultParentId : null,
       saveLocation,
+      deskSlot: p.deskSlot ?? DEFAULT_DESK_SLOT,
       sources: p.sources,
       reminders: p.reminders,
       runtimes: p.runtimes ?? defaultRuntimeOrder(),
@@ -162,13 +167,24 @@ export class OwnerPreferences {
     return this.view(await this.load())
   }
 
+  async deskSlot() {
+    return (await this.load()).deskSlot ?? DEFAULT_DESK_SLOT
+  }
+
   /** Slot order and fixed mode for a work type; read fresh for every new session. */
-  async runtimeOrder(type: OwnerWorkType): Promise<{ slots: OwnerSlotId[]; fixed: boolean }> {
+  async runtimeOrder(
+    type: OwnerWorkType,
+    override?: BotSettings['runtimeOverride'],
+  ): Promise<{ slots: OwnerSlotId[]; fixed: boolean }> {
     const p = await this.load()
-    return {
-      slots: (p.runtimes ?? defaultRuntimeOrder())[type],
-      fixed: (p.runtimeFixed ?? defaultRuntimeFixed())[type],
-    }
+    return effectiveWorkRuntime(
+      type,
+      {
+        slots: (p.runtimes ?? defaultRuntimeOrder())[type],
+        fixed: (p.runtimeFixed ?? defaultRuntimeFixed())[type],
+      },
+      override,
+    )
   }
 
   /** Where the next affair folder is created. Never falls back silently from a chosen parent. */
@@ -254,6 +270,7 @@ export class OwnerPreferences {
   update(change: OwnerPreferenceUpdate) {
     return this.serial(async () => {
       const p = await this.load()
+      if (change.deskSlot) p.deskSlot = deskSlot.parse(change.deskSlot)
       if (change.sources) p.sources = change.sources
       if (change.reminders) p.reminders = change.reminders
       if (change.runtimes) {

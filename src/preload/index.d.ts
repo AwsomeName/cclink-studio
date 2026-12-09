@@ -176,6 +176,7 @@ export interface CCLinkStudioAPI {
       revision: number,
       target: string | null,
     ) => Promise<void>
+    deskRuntime: (id: string) => Promise<import('../shared/ipc/owner-preferences').DeskSlot>
     sandboxStatus: () => Promise<import('../shared/ipc/owner-profile').OwnerSandboxStatus>
     list: () => Promise<import('../shared/owner/profile').OwnerProfileList>
     locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
@@ -189,6 +190,10 @@ export interface CCLinkStudioAPI {
     update: (
       id: string,
       input: import('../shared/owner/profile').OwnerProfileInput,
+    ) => Promise<import('../shared/owner/profile').OwnerProfile>
+    setSetting: (
+      id: string,
+      change: import('../shared/owner/overrides').BotSettingChange,
     ) => Promise<import('../shared/owner/profile').OwnerProfile>
     setStatus: (
       id: string,
@@ -330,6 +335,7 @@ export interface CCLinkStudioAPI {
       type?: import('../shared/ipc/owner-preferences').OwnerWorkType,
       /** The slot this affair pinned for the work type (ADR 0043). */
       pinned?: string | null,
+      ownerId?: string,
     ) => Promise<import('../shared/ipc/owner-research').OwnerAgentChoice>
     findPaths: (
       repo: string,

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { defineIpcInvoke } from './contract'
 import {
   ownerSlot,
@@ -39,19 +40,21 @@ export const ownerResearchIpc = {
    * Startup readiness probe for a new Owner session (ADR 0023, ordered by the work type's
    * runtime preference in Owner settings); sends no task content.
    */
-  selectAgent: defineIpcInvoke<[OwnerWorkType | null, OwnerSlotId | null], OwnerAgentChoice>(
-    'owner-research:select-agent',
-    (args) => {
-      // null keeps the default Codex-first order for callers outside Owner affairs.
-      const type = args[0] ?? null
-      if (args.length > 2 || (type !== null && !ownerWorkTypes.includes(type as OwnerWorkType)))
-        throw Error('无效的工作类型')
-      // The slot this affair pinned for the work type (ADR 0043 §3); checked again in main.
-      const pinned = args[1] == null ? null : ownerSlot.parse(args[1])
-      if (pinned && type === null) throw Error('指定算力位时必须给出工作类型')
-      return [type as OwnerWorkType | null, pinned]
-    },
-  ),
+  selectAgent: defineIpcInvoke<
+    [OwnerWorkType | null, OwnerSlotId | null, string?],
+    OwnerAgentChoice
+  >('owner-research:select-agent', (args) => {
+    // null keeps the default Codex-first order for callers outside Owner affairs.
+    const type = args[0] ?? null
+    if (args.length > 3 || (type !== null && !ownerWorkTypes.includes(type as OwnerWorkType)))
+      throw Error('无效的工作类型')
+    // The slot this affair pinned for the work type (ADR 0043 §3); checked again in main.
+    const pinned = args[1] == null ? null : ownerSlot.parse(args[1])
+    if (pinned && type === null) throw Error('指定算力位时必须给出工作类型')
+    if (args[2] !== undefined)
+      return [type as OwnerWorkType | null, pinned, z.string().uuid().parse(args[2])]
+    return [type as OwnerWorkType | null, pinned]
+  }),
   readReadme: defineIpcInvoke<[string], ReadmeResult>(
     'owner-research:read-public-readme',
     (args) => {

@@ -3,6 +3,7 @@ import type { OwnerWebStatus } from '@shared/ipc/owner-web'
 import type { ComputeSlotBoard } from '@shared/compute-slots'
 import {
   DEFAULT_WEB_LIMIT,
+  deskSlot,
   OWNER_SLOT_NEEDS_STUDIO_TOOLS,
   defaultRuntimeFixed,
   defaultRuntimeOrder,
@@ -232,6 +233,23 @@ export function OwnerSettings() {
       <section className="own-set" data-owner-runtimes>
         <h3>运行时分工</h3>
         <div>
+          <label>
+            主聊天默认运行时{' '}
+            <select
+              disabled={busy}
+              aria-label="主聊天默认运行时"
+              value={prefs.deskSlot}
+              onChange={(e) =>
+                void run(() => api.update({ deskSlot: deskSlot.parse(e.target.value) }))
+              }
+            >
+              {deskSlot.options.map((slot) => (
+                <option key={slot} value={slot}>
+                  {slotTitle(slot)}
+                </option>
+              ))}
+            </select>
+          </label>
           {WORK.map(([type, title, hint]) => {
             const order = runtimes[type]
             const save = (next: OwnerSlotId[]) =>

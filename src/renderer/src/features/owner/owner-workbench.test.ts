@@ -65,7 +65,7 @@ describe('opening a Bot shows it in the Agent panel', () => {
     vi.stubGlobal('window', {
       dispatchEvent: vi.fn(),
       cclinkStudio: {
-        ownerProfiles: { deskPath: async () => '/biology' },
+        ownerProfiles: { deskPath: async () => '/biology', deskRuntime: async () => 'local/codex' },
         agent: { resetSession: vi.fn(async () => {}) },
         workspaceState: {
           get: async () => ({ sections: {} }),

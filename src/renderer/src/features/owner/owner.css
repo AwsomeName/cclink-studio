@@ -3373,3 +3373,33 @@ aside[data-owner-officer] .own-answer > .own-directive {
 .own-desk-who [data-bot-state='waiting'] {
   color: var(--text-primary);
 }
+
+.own-override-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.own-override-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 7px 0;
+}
+
+.own-override-row small,
+.own-muted-count {
+  color: var(--text-secondary);
+}
+
+.own-override-row textarea {
+  vertical-align: middle;
+}
+
+.activity-bar-badge.activity-bar-badge-quiet {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}

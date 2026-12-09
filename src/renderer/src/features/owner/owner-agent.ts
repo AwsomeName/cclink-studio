@@ -32,6 +32,7 @@ export async function prepareSession(
   const choice = await window.cclinkStudio.ownerResearch.selectAgent(
     type,
     a.agentPins?.[type] ?? null,
+    a.ownerId ?? undefined,
   )
   if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
   if (useAgentStore.getState().conversations[id]) return { id }

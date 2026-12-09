@@ -42,6 +42,8 @@ function AffairRow({
   action?: React.ReactNode
   presentation: AffairPresentation
 }) {
+  const quiet = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId)?.doNotDisturb)
+  const tone = quiet && presentation.blockedOnYou ? 'quiet' : presentation.tone
   return (
     <div role="treeitem" aria-expanded={expanded} data-owner-row={a.id}>
       <div {...selection.row(a.id)}>
@@ -62,7 +64,7 @@ function AffairRow({
           >
             {expanded ? '▾' : '▸'}
           </button>
-          <span className={'own-tree-dot ' + presentation.tone} aria-hidden />
+          <span className={'own-tree-dot ' + tone} aria-hidden />
           <span className="own-tree-kind" aria-hidden>
             ◈
           </span>
@@ -70,7 +72,7 @@ function AffairRow({
           {action}
         </div>
         <small
-          className={'own-tree-state ' + presentation.tone}
+          className={'own-tree-state ' + tone}
           title={rowMeta(presentation)}
           style={{ paddingLeft: 30 + depth * 12 }}
         >

@@ -1,5 +1,11 @@
+import type { BotSettings } from '../../shared/owner/overrides'
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
-import { deskRevision, revisedAgreement, type DeskChanges } from '../../shared/owner/desk-revision'
+import {
+  deskRevision,
+  projectSubdir,
+  revisedAgreement,
+  type DeskChanges,
+} from '../../shared/owner/desk-revision'
 import type { OwnerDeletion, OwnerProfile } from '../../shared/owner/profile'
 import { affairStatus } from '../../shared/owner/affair-status'
 import { withinDeskRoot, overlapsProtectedOwnerPath } from './owner-desk-files'
@@ -229,6 +235,7 @@ export class AffairDirectoryService {
       privateRoots(): Promise<string[]>
     },
     private readonly ownerState?: { isDeleted(id: string): boolean; isActive(id: string): boolean },
+    private readonly draftDefaults?: (ownerId: string) => Promise<BotSettings['affairOverride']>,
   ) {}
   private assertWritable(ownerId: string | null | undefined) {
     if (ownerId && this.ownerState?.isDeleted(ownerId)) throw Error('已删除 Bot 的交办只读')
@@ -256,10 +263,18 @@ export class AffairDirectoryService {
       return this.serial(fn)
     }
   }
-  private async bind(j: Journal) {
+  private async bind(j: Journal, subdir?: string) {
     const a = j.record
     const parent = await this.parent?.()
-    const root = parent?.path ?? join(await realpath(await this.personal()), 'Owner 事务')
+    const base = parent?.path ?? join(await realpath(await this.personal()), 'Owner 事务')
+    const parts = subdir ? projectSubdir.parse(subdir).split('/') : []
+    const root = join(base, ...parts)
+    if (subdir) {
+      const protectedRoots = [this.registry, ...(await this.registeredFolders())]
+      if (parent?.custom) protectedRoots.push(...((await this.deskPolicy?.privateRoots()) ?? []))
+      if (protectedRoots.some((p) => withinDeskRoot(p, root)))
+        throw Error('保存子目录位于受保护目录内')
+    }
     // Default output is already protected in every desk's sandbox. A custom parent can be
     // inside a live writable project or one of its readable affairs.
     const running = parent?.custom ? this.deskRuns?.running() : undefined
@@ -274,7 +289,12 @@ export class AffairDirectoryService {
       )
       if (affected.length) throw new ActiveDeskGrant(affected.map((desk) => desk.ownerId))
     }
-    await directory(root)
+    await directory(base)
+    let current = base
+    for (const part of parts) {
+      current = join(current, part)
+      await directory(current)
+    }
     const title = shortName(a.title.split(/[，。；！？]/u)[0])
     await mkdir(this.registry, { recursive: true, mode: 0o700 })
     for (let n = 1; n <= 1000; n++) {
@@ -530,6 +550,7 @@ export class AffairDirectoryService {
   async save(a: AffairRecord, revision: number) {
     // Profile lookup can migrate affairs. Always finish it before entering the directory queue.
     const ownerHome = revision === 0 ? await this.checkOwner(a.ownerId) : undefined
+    const defaults = revision === 0 && a.ownerId ? await this.draftDefaults?.(a.ownerId) : undefined
     return this.changeBinding(async () => {
       this.assertWritable(a.ownerId)
       if (!a.research) throw Error('当前仅支持调研事务目录')
@@ -552,10 +573,11 @@ export class AffairDirectoryService {
         if (ownerHome) record.workspaceHome = ownerHome
         else if (record.workspaceHome && this.homes)
           record.workspaceHome = await this.homes.normalize(record.workspaceHome)
+        record.writableSubdirs ??= defaults?.writableSubdirs
         const j = this.journal(record)
         if (Buffer.byteLength(JSON.stringify(j)) > 12 * 1024 * 1024)
           throw Error('事务记录已达到保存上限')
-        return this.flush(await this.bind(j), j)
+        return this.flush(await this.bind(j, defaults?.saveSubdir), j)
       }
       const { path } = await this.binding(a.id)
       if (await this.intent(a.id)) throw Error('事务待保存，请重试原操作')
@@ -616,7 +638,9 @@ export class AffairDirectoryService {
       if (record.writableSubdirs?.length) {
         const home = await this.homes?.locate(homeOrPersonal(record.workspaceHome))
         if (!record.ownerId || !home?.path) throw Error('找不到负责 Bot 所在项目')
-        await resolveWritableSubdirs(home.path, record.writableSubdirs)
+        await this.checkUnprotectedWrites(
+          await resolveWritableSubdirs(home.path, record.writableSubdirs),
+        )
       }
       record.confirmed = true
       record.updated = Date.now()
@@ -706,6 +730,17 @@ export class AffairDirectoryService {
       throw Error('交办版本已变化，请重新读取')
     return { path, j }
   }
+  private async checkUnprotectedWrites(paths: string[]) {
+    const protectedRoots = await Promise.all(
+      [
+        this.registry,
+        ...(await this.registeredFolders()),
+        ...((await this.deskPolicy?.privateRoots()) ?? []),
+      ].map((path) => resolveProjectedSymlinkTarget(path)),
+    )
+    if (paths.some((path) => overlapsProtectedOwnerPath(protectedRoots, path)))
+      throw Error('可写范围不能包含受保护的 Bot 档案、Studio 数据或交办目录')
+  }
   private async checkDeskChanges(record: AffairRecord, changes: DeskChanges) {
     const r = record.research!
     if (!r.plan || r.proposal) throw Error('请先完成当前约定草案或处理已有来源修订')
@@ -716,17 +751,9 @@ export class AffairDirectoryService {
         throw Error('找不到负责 Bot 所在项目')
       const paths = await resolveWritableSubdirs(home.path, revised.writable)
       if (changes.add?.length) {
-        const protectedRoots = await Promise.all(
-          [
-            this.registry,
-            ...(await this.registeredFolders()),
-            ...((await this.deskPolicy?.privateRoots()) ?? []),
-          ].map((path) => resolveProjectedSymlinkTarget(path)),
+        await this.checkUnprotectedWrites(
+          changes.add.map((dir) => paths[revised.writable.indexOf(dir)]),
         )
-        for (const dir of changes.add) {
-          if (overlapsProtectedOwnerPath(protectedRoots, paths[revised.writable.indexOf(dir)]))
-            throw Error('可写范围不能包含受保护的 Bot 档案、Studio 数据或交办目录')
-        }
       }
     }
     if (

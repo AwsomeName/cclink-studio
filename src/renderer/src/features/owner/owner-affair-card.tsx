@@ -34,9 +34,18 @@ export function affairBadge(p: AffairPresentation) {
   }
 }
 
-export function AffairCard({ a, selection }: { a: Affair; selection: AffairSelection }) {
+export function AffairCard({
+  a,
+  selection,
+  quiet,
+}: {
+  a: Affair
+  selection: AffairSelection
+  quiet?: boolean
+}) {
   const p = useAffairPresentations()[a.id]
   const badge = affairBadge(p)
+  const tone = quiet && p.blockedOnYou ? 'gray' : badge.tone
   const ask = affairAsk(a, p)
   const scope = p.scope
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
@@ -44,7 +53,7 @@ export function AffairCard({ a, selection }: { a: Affair; selection: AffairSelec
   const meta = rowMeta(p)
   return (
     <article
-      className={'own-card-affair ' + badge.tone}
+      className={'own-card-affair ' + tone}
       data-affair-card={a.id}
       role="button"
       {...selection.row(a.id)}
@@ -63,10 +72,10 @@ export function AffairCard({ a, selection }: { a: Affair; selection: AffairSelec
           ◈
         </span>
         <b>{affairTitle(a)}</b>
-        <span className={'own-badge ' + badge.tone}>{badge.text}</span>
+        <span className={'own-badge ' + tone}>{badge.text}</span>
       </div>
       {ask?.tone === 'red' && (
-        <div className="own-card-affair-ask" data-affair-ask>
+        <div className={'own-card-affair-ask' + (quiet ? ' gray' : '')} data-affair-ask>
           <b>{ask.title}</b>
           <small>{ask.detail}</small>
           <QuickActions actions={ask.actions} />

@@ -558,13 +558,19 @@ export async function bootstrapMainProcessServices(
   console.log('[CCLink Studio] 定时任务 IPC 已注册')
   registerOwnerReadme(
     runtime.trustedRendererGuard,
-    async (type, pinned) => {
+    async (type, pinned, ownerId) => {
       const bridge = runtime.agentBridge
       if (!bridge) return { ok: false, error: 'Agent 服务未就绪' }
       let plan: ReturnType<typeof ownerRuntimePlan> | undefined
       try {
+        const profile = ownerId ? await ownerProfiles.get(ownerId) : undefined
+        if (ownerId && !profile) return { ok: false, error: 'Bot 不存在' }
         plan = type
-          ? ownerRuntimePlan(type, await ownerPreferences.runtimeOrder(type), pinned)
+          ? ownerRuntimePlan(
+              type,
+              await ownerPreferences.runtimeOrder(type, profile?.runtimeOverride),
+              pinned,
+            )
           : undefined
         const selected = await bridge.selectAgentForNewSession(plan?.order)
         const binding = selected.binding
@@ -707,6 +713,7 @@ export async function bootstrapMainProcessServices(
         ),
     },
     ownerProfiles,
+    async (id) => (await ownerProfiles.get(id))?.affairOverride,
   )
   runtime.ownerIdentity = new OwnerIdentityContext({
     profile: (id) => ownerProfiles.get(id),
@@ -793,6 +800,7 @@ export async function bootstrapMainProcessServices(
       if (runtime.mainWindow && !runtime.mainWindow.isDestroyed())
         runtime.mainWindow.webContents.send(ownerProfileIpcEvents.changed, id)
     },
+    () => ownerPreferences.deskSlot(),
   )
   runtime.workspaceStateService?.setOwnerDeskArchiveLookup((id) => ownerProfiles.deskArchivedAt(id))
   const expireBotArchives = () =>

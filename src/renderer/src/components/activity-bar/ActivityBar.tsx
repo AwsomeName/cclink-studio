@@ -59,7 +59,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { useOwnerPrefs } from '../../features/owner/owner-status'
-import { useProjectRedTotal } from '../../features/owner/owner-signals'
+import { useProjectBlockers } from '../../features/owner/owner-signals'
 
 interface ActivityBarItem {
   id: ActivityPanel
@@ -143,7 +143,7 @@ export function ActivityBar(): React.ReactElement {
   const showContextMenu = useContextMenuStore((s) => s.show)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
   // 只算归属本项目、卡住等你的交办（ADR 0042）；跨项目汇总在状态栏。
-  const projectRed = useProjectRedTotal()
+  const { total: projectRed, urgent: projectUrgent } = useProjectBlockers()
   const botBadgeCount = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount ?? true)
   useEffect(() => {
     void useOwnerPrefs.getState().load()
@@ -348,11 +348,18 @@ export function ActivityBar(): React.ReactElement {
           )}
           {(id === 'handoffs' || id === 'bots') && projectRed > 0 && (
             <span
-              className="activity-bar-badge activity-bar-badge-urgent"
+              className={
+                'activity-bar-badge ' +
+                (projectUrgent ? 'activity-bar-badge-urgent' : 'activity-bar-badge-quiet')
+              }
               role="status"
               aria-label={`本项目 ${projectRed} 件交办卡住，等你处理`}
             >
-              {id === 'bots' && !botBadgeCount ? '•' : projectRed > 99 ? '99+' : projectRed}
+              {!projectUrgent || (id === 'bots' && !botBadgeCount)
+                ? '•'
+                : projectUrgent > 99
+                  ? '99+'
+                  : projectUrgent}
             </span>
           )}
           {id === 'scheduled-tasks' && scheduledRunCount > 0 && (

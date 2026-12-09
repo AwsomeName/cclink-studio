@@ -73,7 +73,12 @@ export const ownerRuntimeOrder = z
 export const ownerRuntimeFixed = z
   .object({ coordinate: z.boolean(), research: z.boolean() })
   .strict()
+export const deskSlot = z.enum(['local/codex', 'local/claude-code'])
+export type DeskSlot = z.infer<typeof deskSlot>
+export const DEFAULT_DESK_SLOT: DeskSlot = 'local/codex'
+
 export type OwnerPreferencesView = {
+  deskSlot: DeskSlot
   roots: OwnerRoot[]
   defaultParentId: string | null
   /** The folder new affairs will actually be created in, or why it is unavailable. */
@@ -87,6 +92,7 @@ export type OwnerPreferencesView = {
 }
 export const ownerPreferenceUpdate = z
   .object({
+    deskSlot: deskSlot.optional(),
     sources: z
       .object({ github: z.boolean(), docs: z.boolean(), thirdParty: z.boolean() })
       .strict()

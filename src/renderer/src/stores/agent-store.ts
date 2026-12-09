@@ -1,3 +1,4 @@
+import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { isTransientMount } from '../features/agent-conversations/payload'
 import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
 import {
@@ -145,6 +146,7 @@ interface AgentState {
   markCompletionViewed: (id: string) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
   loadAffairHistory: (affairId: string) => Promise<void>
+  startOwnerDeskSegment: (id: string, runtimeBinding: AgentRuntimeBinding) => void
   bindOwnerDesk: (id: string, path: string, title: string) => Promise<void>
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
   setRuntimeBinding: (binding: AgentRuntimeBinding, conversationId?: string) => boolean
@@ -857,6 +859,17 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       return { conversations, conversationOrder: [...state.conversationOrder, ...appended] }
     })
   },
+  startOwnerDeskSegment: (id, runtimeBinding) =>
+    set((state) =>
+      updateConversation(state, id, (current) => ({
+        ...current,
+        runtimeBinding,
+        sessionId: null,
+        sessionCompatibilityFingerprint: null,
+        contextUsage: null,
+        updatedAt: Date.now(),
+      })),
+    ),
   bindOwnerDesk: async (id, path, title) => {
     const runtime = createConversationRuntimeForWorkspace({ kind: 'local', path })
     let previous = get().conversations[id]
@@ -868,7 +881,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         normalizeConversationSnapshot(global.sections.agentConversations)?.conversations[id]
     }
     if (!previous) {
-      get().createConversation({ id, runtime, activate: false })
+      const slot = await window.cclinkStudio.ownerProfiles.deskRuntime(
+        id.slice('owner-desk-'.length),
+      )
+      get().createConversation({
+        id,
+        runtime,
+        runtimeBinding: deskRuntimeBinding(slot),
+        activate: false,
+      })
       get().renameConversation(id, title)
       return
     }

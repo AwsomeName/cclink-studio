@@ -1,7 +1,7 @@
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { useOwners } from './owner-store'
-import { pendingMemory, useOwnerMemory } from './owner-profiles-store'
+import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { homeMatches, homeOf } from './affair-home'
@@ -72,13 +72,19 @@ export function useBotRuntimeState(profile: OwnerProfile) {
 }
 
 /** Red count of the project open in the top bar. */
-export function useProjectRedTotal(): number {
+export function useProjectBlockers() {
   const views = useAffairPresentations()
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const items = useOwners((s) => s.items)
   const at = useHomeLocations()
-  return items.filter(
+  const profiles = useOwnerProfiles((s) => s.items)
+  const blocked = items.filter(
     (a) => views[a.id].blockedOnYou && homeMatches(homeOf(a), workspace, spaces, at[a.id]),
-  ).length
+  )
+  const quiet = new Set(profiles.filter((p) => p.doNotDisturb).map((p) => p.id))
+  return {
+    total: blocked.length,
+    urgent: blocked.filter((a) => !a.ownerId || !quiet.has(a.ownerId)).length,
+  }
 }

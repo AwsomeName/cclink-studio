@@ -1,3 +1,8 @@
+import {
+  botSettingChange,
+  changeBotSetting,
+  type BotSettingChange,
+} from '../../shared/owner/overrides'
 import { constants } from 'node:fs'
 import {
   link,
@@ -457,6 +462,22 @@ export class OwnerProfileService {
     this.checkRole(fields.roleRef)
     // A run being drained may itself be awaiting get()/description() on the profile queue.
     return this.changeRole(id, commit)
+  }
+  setSetting(id: string, change: BotSettingChange): Promise<OwnerProfile> {
+    return this.serial(async () => {
+      const data = await this.load()
+      const index = data.items.findIndex((item) => item.id === id)
+      if (index < 0) throw Error('Bot 不存在')
+      const current = data.items[index]
+      const next = ownerProfile.parse({
+        ...current,
+        ...changeBotSetting(current, botSettingChange.parse(change)),
+        updatedAt: this.now(),
+      })
+      data.items[index] = next
+      await this.store(data)
+      return next
+    })
   }
   setStatus(
     id: string,

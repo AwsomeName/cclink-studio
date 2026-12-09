@@ -594,6 +594,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     restore: (id: string) => invokeIpcContract(ownerProfileIpc.restore, id),
     resolveBlocker: (id: string, affair: string, revision: number, target: string | null) =>
       invokeIpcContract(ownerProfileIpc.resolveBlocker, id, affair, revision, target),
+    deskRuntime: (id: string) => invokeIpcContract(ownerProfileIpc.deskRuntime, id),
     sandboxStatus: () => invokeIpcContract(ownerProfileIpc.sandboxStatus),
     list: () => invokeIpcContract(ownerProfileIpc.list),
     locateHomes: () => invokeIpcContract(ownerProfileIpc.locateHomes),
@@ -602,6 +603,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerProfileIpc.create, input),
     update: (id: string, input: import('../shared/owner/profile').OwnerProfileInput) =>
       invokeIpcContract(ownerProfileIpc.update, id, input),
+    setSetting: (id: string, change: import('../shared/owner/overrides').BotSettingChange) =>
+      invokeIpcContract(ownerProfileIpc.setSetting, id, change),
     setStatus: (id: string, status: 'active' | 'disabled') =>
       invokeIpcContract(ownerProfileIpc.setStatus, id, status),
     reveal: (id: string) => invokeIpcContract(ownerProfileIpc.reveal, id),
@@ -704,7 +707,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     selectAgent: (
       type?: import('../shared/ipc/owner-preferences').OwnerWorkType,
       pinned?: string | null,
-    ) => invokeIpcContract(ownerResearchIpc.selectAgent, type ?? null, pinned ?? null),
+      ownerId?: string,
+    ) => invokeIpcContract(ownerResearchIpc.selectAgent, type ?? null, pinned ?? null, ownerId),
     findPaths: (repo: string, terms: string[], ref: string) =>
       invokeIpcContract(ownerResearchIpc.findPaths, repo, terms, ref),
     readFile: (repo: string, path: string, anchor: string, ref: string) =>

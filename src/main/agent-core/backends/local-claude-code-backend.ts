@@ -623,6 +623,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         : {}),
       ...(options?.imageResearchPolicy ? { imageResearchPolicy: options.imageResearchPolicy } : {}),
       ownerExecutionId: options?.ownerExecutionId,
+      ownerExternalInput: options?.ownerExternalInput,
       ...(options?.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'claude-code',
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),

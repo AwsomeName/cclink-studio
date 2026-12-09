@@ -90,7 +90,12 @@ function setup(web = true) {
       ownerWeb: {
         status: vi.fn(async () => (web ? { ready: true } : { ready: false, reason: '未启用' })),
       },
-      ownerPreferences: { get: vi.fn(async () => ({ webLimit: 20 })) },
+      ownerPreferences: {
+        get: vi.fn(async () => ({
+          webLimit: 20,
+          sources: { github: true, docs: true, thirdParty: false },
+        })),
+      },
       agent: {
         getStatus: async () => ({ busy: false }),
         getRunStatus: async (conversationId: string, runId: string) => ({

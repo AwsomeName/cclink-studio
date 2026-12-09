@@ -333,7 +333,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       {list.length ? (
         <div className="own-card-grid">
           {list.map((a) => (
-            <AffairCard key={a.id} a={a} selection={selection} />
+            <AffairCard key={a.id} a={a} selection={selection} quiet={p.doNotDisturb} />
           ))}
         </div>
       ) : (
@@ -392,6 +392,14 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
                   : '未填写'
                 : '读取中'}
           </span>
+          <small>
+            已覆写{' '}
+            {Object.keys(p.runtimeOverride ?? {}).length +
+              Object.keys(p.affairOverride ?? {}).length +
+              Number(p.doNotDisturb !== undefined) +
+              Number(p.confirmAfterExternalRead !== undefined)}{' '}
+            项
+          </small>
           <button onClick={() => openOwnerSettings(p.id)}>去设置 ›</button>
         </div>
         <AffairBoardSelection key={selection.surfaceId} selection={selection}>

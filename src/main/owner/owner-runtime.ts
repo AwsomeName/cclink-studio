@@ -1,3 +1,4 @@
+import { planningDefaults } from '../../shared/owner/overrides'
 import { constants } from 'node:fs'
 import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -274,7 +275,11 @@ export class OwnerRuntime {
         fetch: (...a) => call(ownerWebIpc.fetch, ...a),
         more: (...a) => call(ownerWebIpc.more, ...a),
       },
-      ownerPreferences: { get: () => call(ownerPreferencesIpc.get) },
+      planningDefaults: async (ownerId) =>
+        planningDefaults(
+          await call(ownerPreferencesIpc.get),
+          ownerId ? (await this.deps.profiles.get(ownerId))?.affairOverride : undefined,
+        ),
       ownerMemory: {
         propose: (...a) => call(ownerMemoryIpc.propose, ...a),
       },
@@ -288,7 +293,12 @@ export class OwnerRuntime {
             return { id }
           }
           const type = mode === 'main' || mode === 'chat' ? 'coordinate' : 'research'
-          const choice = await call(ownerResearchIpc.selectAgent, type, a.agentPins?.[type] ?? null)
+          const choice = await call(
+            ownerResearchIpc.selectAgent,
+            type,
+            a.agentPins?.[type] ?? null,
+            a.ownerId ?? undefined,
+          )
           if (!choice.ok) throw Error('没有可用的 Agent：' + choice.error)
           this.kinds[id] = choice.kind
           await this.storeKinds()
@@ -298,7 +308,7 @@ export class OwnerRuntime {
           const b = this.deps.bridge()
           return !!b && b.isBusy(id)
         },
-        send: async (id, text, title, pausedAt) => {
+        send: async (id, text, title, pausedAt, externalInput) => {
           const b = bridge()
           if (b.isBusy(id)) return { status: 'ignored', reason: 'busy' }
           const kind = this.kinds[id] ?? 'codex'
@@ -358,6 +368,7 @@ export class OwnerRuntime {
                 ...(writable
                   ? {
                       ownerExecutionId: worker.ownerId!,
+                      ownerExternalInput: externalInput,
                       workspaceRef: { kind: 'local' as const, path: worker.directory!.path },
                     }
                   : {}),

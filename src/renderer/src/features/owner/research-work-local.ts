@@ -33,9 +33,7 @@ const port: OwnerWorkPort = {
   get ownerWeb() {
     return window.cclinkStudio.ownerWeb
   },
-  get ownerPreferences() {
-    return window.cclinkStudio.ownerPreferences
-  },
+  planningDefaults: () => window.cclinkStudio.ownerPreferences.get(),
   get ownerMemory() {
     return window.cclinkStudio.ownerMemory
   },

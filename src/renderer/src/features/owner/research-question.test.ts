@@ -246,3 +246,33 @@ it('requires an explicit decision for an interrupted legacy order without a matc
   expect(items[0].issue).toContain('无法唯一核对')
   expect(send).not.toHaveBeenCalled()
 })
+
+it('uses the effective source preferences in planning and stamps the trusted cap on the unconfirmed draft', async () => {
+  setup()
+  const a = items[0]
+  a.confirmed = false
+  a.research = freshResearch()
+  window.cclinkStudio.ownerPreferences = {
+    get: async () => ({ webLimit: 7, sources: { github: false, docs: true, thirdParty: false } }),
+  } as typeof window.cclinkStudio.ownerPreferences
+  window.cclinkStudio.ownerWeb = {
+    status: async () => ({ ready: true }),
+  } as typeof window.cclinkStudio.ownerWeb
+  window.cclinkStudio.ownerSources = {
+    list: async () => [],
+  } as unknown as typeof window.cclinkStudio.ownerSources
+  send.mockImplementationOnce((task) =>
+    respond(task, {
+      reply: '请确认约定',
+      plan: { scope: '官方资料', output: '简报', repos: [], web: { limit: 200 } },
+    }),
+  )
+  const job = converse(a.id, '查公开资料')
+  await vi.advanceTimersByTimeAsync(1000)
+  await job
+  expect(send.mock.calls[0][0]).toContain('用户常用来源：官方文档。')
+  expect(items[0]).toMatchObject({
+    confirmed: false,
+    research: { phase: 'ready', plan: { web: { limit: 7 } } },
+  })
+})

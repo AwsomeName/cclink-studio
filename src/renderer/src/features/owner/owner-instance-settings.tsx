@@ -22,10 +22,7 @@ import { OwnerLifecycleActions } from './owner-lifecycle-actions'
 import { openOwnerHome } from './owner-workbench'
 import { homeLabel } from './affair-home'
 import { LEVEL_NOTES } from './new-bot-options'
-import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
-import { RUNTIME_STATUS } from '../../components/settings/compute-slots/compute-slots-view'
-import { ownerSlotId } from '@shared/ipc/owner-preferences'
-import { slotTitle } from './owner-slots'
+import { OwnerOverrideSettings } from './owner-override-settings'
 import { activeWork, subscribeWork } from './research-work'
 import { CopyOwnerDiagnostics } from './owner-diagnostics-button'
 import { session } from './owner-agent'
@@ -223,7 +220,6 @@ export function OwnerInstanceSettings({ ownerId }: { ownerId: string }) {
   const profileError = useOwnerProfiles((s) => s.error)
   const loaded = useOwnerProfiles((s) => s.loaded)
   const prefs = useOwnerPrefs((s) => s.prefs)
-  const board = useRuntimeQuotaStore((s) => s.board)
   const prefsError = useOwnerPrefs((s) => s.error)
   useEffect(() => {
     void useOwnerMemory.getState().load(ownerId)
@@ -277,66 +273,34 @@ export function OwnerInstanceSettings({ ownerId }: { ownerId: string }) {
             </>,
           )}
           {group('记忆', <OwnerMemorySettings key={ownerId} ownerId={ownerId} />)}
-          {group('权限与安全', <Permissions p={p} />)}
+          {group(
+            '权限与安全',
+            <>
+              <Permissions p={p} />
+              <OwnerOverrideSettings key={p.id} p={p} group="security" />
+            </>,
+          )}
           {group(
             '运行时与主聊天',
             <>
               {prefs ? (
-                (['coordinate', 'research'] as const).map((kind) => (
-                  <p key={kind}>
-                    {kind === 'coordinate' ? '统筹' : '检索取证'} · 继承全局 ·{' '}
-                    {(prefs.runtimeFixed[kind]
-                      ? prefs.runtimes[kind].slice(0, 1)
-                      : prefs.runtimes[kind]
-                    )
-                      .map((slot) => {
-                        const [nodeId] = slot.split('/')
-                        const runtime = board?.nodes
-                          .find((node) => node.nodeId === nodeId)
-                          ?.runtimes.find((r) => ownerSlotId(nodeId, r.runtimeId) === slot)
-                        return (
-                          slotTitle(slot) +
-                          '（' +
-                          (runtime ? RUNTIME_STATUS[runtime.status].label : '尚无状态') +
-                          '）'
-                        )
-                      })
-                      .join(' → ')}
-                    {prefs.runtimeFixed[kind] && '（固定）'}
-                  </p>
-                ))
+                <OwnerOverrideSettings key={p.id} p={p} group="runtime" prefs={prefs} />
               ) : (
                 <p>{unavailable}</p>
               )}
               <div className="own-settings-row">
                 <OwnerDeskContext ownerId={ownerId} />
               </div>
-              <p>单 Bot 算力位覆写即将提供。</p>
             </>,
           )}
           {group(
             '交办默认',
             <>
               {prefs ? (
-                <>
-                  <p>保存位置 · {prefs.saveLocation.path}</p>
-                  {prefs.saveLocation.error && <p role="alert">{prefs.saveLocation.error}</p>}
-                  <p>每件交办联网上限 · {prefs.webLimit} 次</p>
-                  <p>
-                    常用来源 ·{' '}
-                    {[
-                      prefs.sources.github && 'GitHub',
-                      prefs.sources.docs && '官方文档',
-                      prefs.sources.thirdParty && '论文与第三方博客',
-                    ]
-                      .filter(Boolean)
-                      .join('、') || '未选择'}
-                  </p>
-                </>
+                <OwnerOverrideSettings key={p.id} p={p} group="affair" prefs={prefs} />
               ) : (
                 <p>{unavailable}</p>
               )}
-              <p>继承全局默认，每件交办仍须确认约定。单 Bot 联网上限覆写即将提供。</p>
               <GlobalLink />
             </>,
           )}
@@ -348,7 +312,7 @@ export function OwnerInstanceSettings({ ownerId }: { ownerId: string }) {
                   ? '全局红点提醒 · ' + (prefs.reminders.topbarCount ? '开启' : '关闭')
                   : unavailable}
               </p>
-              <p>单 Bot 免打扰即将提供。</p>
+              <OwnerOverrideSettings key={p.id} p={p} group="notifications" />
               <GlobalLink />
             </>,
           )}

@@ -379,6 +379,8 @@ it('replays an interrupted archive rename, restores beside a namesake, and expir
   const memory = new OwnerMemoryService(join(dir, 'owners'), (id) => profiles.location(id))
   const original = await profiles.create(input)
   const id = original.id
+  await profiles.setSetting(id, { key: 'doNotDisturb', value: true })
+  await profiles.setSetting(id, { key: 'coordinateBackups', value: ['local/codex'] })
   const text = (await profiles.description(id)) + ' 保留原稿'
   await profiles.saveDescription(id, text, (await profiles.descriptionSnapshot(id)).hash)
   await memory.addRule(id, '记住原稿位置')
@@ -393,12 +395,17 @@ it('replays an interrupted archive rename, restores beside a namesake, and expir
   await writeFile(file, JSON.stringify(stored))
   profiles = makeProfiles()
   expect(await profiles.list()).toEqual({ items: [], deletedNames: { [id]: input.name } })
+  await expect(profiles.setSetting(id, { key: 'doNotDisturb', value: null })).rejects.toThrow(
+    '不存在',
+  )
   await expect(memory.addRule(id, '已删除后写入')).rejects.toThrow('不存在')
   expect(await readFile(join(archive, '描述.md'), 'utf8')).toBe(text)
   await profiles.create(input)
   await profiles.restore(id)
   expect(await profiles.get(id)).toMatchObject({
     id,
+    doNotDisturb: true,
+    runtimeOverride: { coordinateBackups: ['local/codex'] },
     folder: input.name + ' (2)',
     workspaceHome: original.workspaceHome,
   })
@@ -418,4 +425,34 @@ it('replays an interrupted archive rename, restores beside a namesake, and expir
     await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await readFile(join(archive, '用户笔记.txt'), 'utf8')).toBe('保留')
   expect((await profiles.list()).deletedNames).toEqual({ [id]: input.name })
+})
+
+it('merges concurrent per-field overrides, rejects unsupported slots and restores inheritance independently', async () => {
+  const { profiles } = await setup()
+  const a = await profiles.create(input)
+  const peer = await profiles.create(input)
+  await Promise.all([
+    profiles.setSetting(a.id, { key: 'coordinateFirst', value: 'local/codex' }),
+    profiles.setSetting(a.id, { key: 'coordinateFixed', value: true }),
+    profiles.setSetting(a.id, { key: 'webLimit', value: 3 }),
+  ])
+  await expect(
+    profiles.setSetting(a.id, { key: 'coordinateFirst', value: 'host/codex' }),
+  ).rejects.toThrow(/Studio 工具/)
+  for (const change of [
+    { key: 'webLimit', value: 201 },
+    { key: 'saveSubdir', value: '../x' },
+    { key: 'writableSubdirs', value: ['/x'] },
+    { key: 'desk', value: 'local/antigravity' },
+  ])
+    expect(() => ownerProfileIpc.setSetting.parseArgs([a.id, change])).toThrow()
+  expect((await profiles.update(a.id, { ...input, name: '新名字' })).runtimeOverride).toEqual({
+    coordinateFirst: 'local/codex',
+    coordinateFixed: true,
+  })
+  await profiles.setSetting(a.id, { key: 'coordinateFixed', value: null })
+  await profiles.setSetting(a.id, { key: 'webLimit', value: null })
+  expect((await profiles.get(a.id))?.runtimeOverride).toEqual({ coordinateFirst: 'local/codex' })
+  expect((await profiles.get(a.id))?.affairOverride).toBeUndefined()
+  expect((await profiles.get(peer.id))?.runtimeOverride).toBeUndefined()
 })

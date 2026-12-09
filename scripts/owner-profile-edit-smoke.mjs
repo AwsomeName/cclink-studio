@@ -327,6 +327,28 @@ try {
     (await memory()).map((e) => e.text),
     ['原稿放在蓝色文件夹', '交付时先列摘要'],
   )
+  const savedSettings = {
+    runtimeOverride: {
+      desk: 'local/codex',
+      researchFirst: 'local/claude-code',
+      researchFixed: true,
+    },
+    affairOverride: { webLimit: 7, writableSubdirs: ['草稿'], saveSubdir: '周报' },
+    doNotDisturb: true,
+    confirmAfterExternalRead: true,
+  }
+  await page.evaluate(
+    async ({ ownerId, savedSettings }) => {
+      const { runtimeOverride, affairOverride, ...switches } = savedSettings
+      for (const [key, value] of Object.entries({
+        ...runtimeOverride,
+        ...affairOverride,
+        ...switches,
+      }))
+        await window.cclinkStudio.ownerProfiles.setSetting(ownerId, { key, value })
+    },
+    { ownerId, savedSettings },
+  )
   await button('启停与删除').click()
   await button('删除 Bot…').click()
   await settings().getByRole('heading', { name: '批量改派向导' }).waitFor()
@@ -383,6 +405,11 @@ try {
         signed: (await api.ownerProfiles.list()).deletedNames[ownerId],
         closed: items.filter((a) => a.closedAt && a.ownerId === ownerId).length,
         assigned: items.filter((a) => a.ownerId === other).length,
+        slot: await api.ownerResearch.selectAgent('research', 'local/codex', ownerId),
+        deskBlocked: await api.ownerProfiles.deskRuntime(ownerId).then(
+          () => false,
+          (e) => String(e).includes('Bot 不存在'),
+        ),
         memoryBlocked: await api.ownerMemory.list(ownerId).then(
           () => false,
           () => true,
@@ -391,7 +418,14 @@ try {
     },
     { ownerId, other },
   )
-  assert.deepEqual(summary, { signed: '资料测试', closed: 1, assigned: 2, memoryBlocked: true })
+  assert.deepEqual(summary, {
+    signed: '资料测试',
+    closed: 1,
+    assigned: 2,
+    slot: { ok: false, error: 'Bot 不存在' },
+    deskBlocked: true,
+    memoryBlocked: true,
+  })
   const archiveSnapshot = await page.evaluate(
     async ({ space, ownerId }) => {
       const api = window.cclinkStudio
@@ -463,6 +497,19 @@ try {
   await settings().getByText('交付时先列摘要', { exact: true }).waitFor()
   assert.equal(await readFile(file, 'utf8'), '确认保留的本地版本')
   assert.equal((await memory())[1].text, '交付时先列摘要')
+  const restored = await page.evaluate(async (id) => {
+    const { runtimeOverride, affairOverride, doNotDisturb, confirmAfterExternalRead } = (
+      await window.cclinkStudio.ownerProfiles.list()
+    ).items.find((p) => p.id === id)
+    return { runtimeOverride, affairOverride, doNotDisturb, confirmAfterExternalRead }
+  }, ownerId)
+  assert.deepEqual(restored, savedSettings)
+  const quiet = settings().locator('[data-setting="doNotDisturb"]')
+  assert.equal(await quiet.getByRole('checkbox').isChecked(), true)
+  await quiet.getByText('已覆写', { exact: true }).waitFor()
+  await quiet.getByRole('button', { name: '恢复继承' }).click()
+  await quiet.getByText(/继承全局/).waitFor()
+  console.log('✓ 归档期间拒绝主聊天与交办算力选择，冷启动恢复后保留各类覆写与免打扰，可恢复继承')
   console.log(
     '✓ 手动规则与无工具整理、拒绝与接受、关闭和批量改派、二次确认重检、删除归档与冷启动恢复',
   )

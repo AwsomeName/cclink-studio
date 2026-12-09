@@ -189,6 +189,10 @@ export class AgentToolAuthorizationBroker {
       : { behavior: 'confirm', reason: plan.reason ?? '当前 Studio 权限模式要求确认此操作' }
   }
 
+  finishRun(conversationId: string, runId: string): void {
+    this.externalReads.delete(conversationId + '/' + runId)
+  }
+
   cancelForRun(conversationId: string, runId: string): void {
     this.permissionController.cancelForRun?.(conversationId, runId)
   }
@@ -286,27 +290,38 @@ export class AgentToolAuthorizationBroker {
     if (!host?.authority) return { behavior: 'deny', reason: 'Bot 授权服务尚未就绪' }
     try {
       const authority = await host.authority(context)
-      if (OWNER_MEMORY_TOOLS.some((name) => name === toolName)) {
-        // authority checked the live profile and assignment. Adoption has its own user card.
-        return isOwnerMemoryConversation(context) && context.agentRunId
-          ? { behavior: 'allow' }
-          : { behavior: 'deny', reason: '只有主聊天和协调会话可以访问 Bot 记忆' }
-      }
-      if (OWNER_AFFAIR_TOOLS.some((name) => name === toolName)) {
-        // Queries and pending revisions have no execution effect. The affair service
-        // owns pause confirmation and the user decides whether to adopt the proposal.
-        return !authority.affairId &&
+      const runKey = context.conversationId + '/' + context.agentRunId
+      const read = !!annotations.readOnlyHint && !annotations.destructiveHint
+      const memoryTool = OWNER_MEMORY_TOOLS.some((name) => name === toolName)
+      const affairTool = OWNER_AFFAIR_TOOLS.some((name) => name === toolName)
+      if (memoryTool && !(isOwnerMemoryConversation(context) && context.agentRunId))
+        return { behavior: 'deny', reason: '只有主聊天和协调会话可以访问 Bot 记忆' }
+      if (
+        affairTool &&
+        !(
+          !authority.affairId &&
           !context.ownerExecutionId &&
           context.conversationId === 'owner-desk-' + authority.ownerId &&
           context.agentRunId &&
           authority.deskFiles &&
           deskPathAccess(authority.deskFiles, authority.cwd) === 'write'
-          ? { behavior: 'allow' }
-          : { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
+        )
+      )
+        return { behavior: 'deny', reason: '仅负责 Bot 的项目主聊天可使用交办工具' }
+
+      const afterExternalRead = () =>
+        authority.confirmAfterExternalRead &&
+        !authority.memoryOnly &&
+        !read &&
+        (context.ownerExternalInput || this.externalReads.has(runKey))
+      // Memory and desk proposals still need adoption. A tainted run must also confirm
+      // the individual tool call before a proposal can be written.
+      if ((memoryTool || affairTool) && !afterExternalRead()) {
+        if (read) this.externalReads.add(runKey)
+        return { behavior: 'allow' }
       }
-      const runKey = context.conversationId + '/' + context.agentRunId
-      const read = annotations.readOnlyHint && !annotations.destructiveHint
       const owner = await ownerToolPlan(authority, toolName, params, read)
+      const mayReadExternal = read || owner.mayReadExternal || toolName.startsWith('browser_')
       const fileAccess =
         !read && toolName.startsWith('editor_')
           ? {
@@ -333,6 +348,7 @@ export class AgentToolAuthorizationBroker {
         authority.level === 'delegate' ||
         (authority.level === 'edits' && !read)
       const reason =
+        (afterExternalRead() ? '本次运行已接触外来内容，后续写入和命令须逐项确认' : undefined) ??
         owner.confirm ??
         (owner.interpreter && !fullAutoWorker ? '本次会话运行脚本需要逐次确认' : undefined) ??
         (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
@@ -362,7 +378,7 @@ export class AgentToolAuthorizationBroker {
             behavior: 'deny',
             reason: check.deny ?? '等待确认期间 Bot 的授权已变化，请重新操作',
           }
-        if (read || owner.mayReadExternal) this.rememberExternalRead(runKey)
+        if (mayReadExternal) this.externalReads.add(runKey)
         return {
           behavior: 'allow',
           confirmationGranted: true,
@@ -371,7 +387,7 @@ export class AgentToolAuthorizationBroker {
       }
       if (!read && authority.level === 'full') {
         const evidence =
-          authority.externalEvidence || this.externalReads.has(runKey)
+          authority.externalEvidence || context.ownerExternalInput || this.externalReads.has(runKey)
             ? '已传入资料或允许读取'
             : '未发现已登记的外来资料'
         const text =
@@ -384,7 +400,7 @@ export class AgentToolAuthorizationBroker {
         if (!host.audit) throw Error('缺少自动放行审计')
         await host.audit(authority, text)
       }
-      if (read || owner.mayReadExternal) this.rememberExternalRead(runKey)
+      if (mayReadExternal) this.externalReads.add(runKey)
       return { behavior: 'allow', ...fileAccess }
     } catch (error) {
       return {
@@ -578,12 +594,6 @@ export class AgentToolAuthorizationBroker {
         ? { allowAlways: false as const }
         : {}),
     }
-  }
-
-  private rememberExternalRead(key: string) {
-    this.externalReads.add(key)
-    if (this.externalReads.size > 2048)
-      this.externalReads.delete(this.externalReads.values().next().value!)
   }
 
   private pruneSdkAuthorizations(now: number): void {

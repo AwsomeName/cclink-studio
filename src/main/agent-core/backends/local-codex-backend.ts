@@ -232,6 +232,7 @@ export class LocalCodexBackend implements IAgentBackend {
       articlePublishingPolicy: options.articlePublishingPolicy,
       imageResearchPolicy: options.imageResearchPolicy,
       ownerExecutionId: options.ownerExecutionId,
+      ownerExternalInput: options.ownerExternalInput,
       ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'codex',
       ...(options.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),

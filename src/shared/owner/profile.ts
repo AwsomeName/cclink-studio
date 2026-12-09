@@ -1,3 +1,4 @@
+import { botSettings } from './overrides'
 import { workspaceHome } from './affair'
 import { z } from 'zod'
 
@@ -57,6 +58,7 @@ export type OwnerProfileInput = z.infer<typeof ownerProfileInput>
 export const ownerCreateInput = ownerProfileInput.extend({ workspaceHome })
 export type OwnerCreateInput = z.infer<typeof ownerCreateInput>
 export const ownerProfile = ownerCreateInput.extend({
+  ...botSettings.shape,
   id: z.string().uuid(),
   status: z.enum(['active', 'disabled']),
   createdAt: z.number(),

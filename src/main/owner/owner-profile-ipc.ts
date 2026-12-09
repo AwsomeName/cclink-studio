@@ -22,6 +22,7 @@ export function registerOwnerProfiles(
   affairs: AffairDirectoryService,
   memory: OwnerMemoryService,
   changed: (id: string) => void,
+  globalDesk: () => Promise<import('../../shared/ipc/owner-preferences').DeskSlot>,
 ) {
   registerTrustedIpcContract(ownerProfileIpc.deleted, guard, () => service.deleted())
   registerTrustedIpcContract(ownerProfileIpc.restore, guard, async (_e, id) => {
@@ -78,6 +79,11 @@ export function registerOwnerProfiles(
         keep(await affairs.setPaused(affairId, null, undefined, assigned.directory!.revision))
     },
   )
+  registerTrustedIpcContract(ownerProfileIpc.deskRuntime, guard, async (_e, id) => {
+    const p = await service.get(id)
+    if (!p) throw Error('Bot 不存在')
+    return p.runtimeOverride?.desk ?? (await globalDesk())
+  })
   registerTrustedIpcContract(ownerProfileIpc.sandboxStatus, guard, ownerSandboxStatus)
   registerTrustedIpcContract(ownerProfileIpc.list, guard, () => service.list())
   registerTrustedIpcContract(ownerProfileIpc.locateHomes, guard, () => service.locateHomes())
@@ -89,6 +95,9 @@ export function registerOwnerProfiles(
   )
   registerTrustedIpcContract(ownerProfileIpc.update, guard, (_e, id, input) =>
     service.update(id, input),
+  )
+  registerTrustedIpcContract(ownerProfileIpc.setSetting, guard, (_e, id, change) =>
+    service.setSetting(id, change),
   )
   registerTrustedIpcContract(ownerProfileIpc.setStatus, guard, async (_e, id, status) => {
     const p = await service.setStatus(id, status, beforeEnable)

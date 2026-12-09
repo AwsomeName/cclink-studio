@@ -39,7 +39,15 @@ async function turn(p, turnId) {
     readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'),
   )
   let reply
-  if (!ticket && studio.enabled) {
+  if (!ticket && prompt.includes('DESK_R2_EXTERNAL')) {
+    await call('editor_write', { filePath: '读取前.md', content: 'before' })
+    const source = await call('editor_read', { filePath: '外部原稿.md' })
+    if (!source.includes('SOURCE_MARKER')) throw Error('Missing file contents')
+    await call('editor_write', { filePath: '已同意.md', content: 'approved' })
+    await call('editor_write', { filePath: '已拒绝.md', content: 'denied' }, true)
+    if (process.platform === 'darwin') await call('owner_command', { command: 'pwd' }, true)
+    reply = { result: 'DESK_R2_EXTERNAL_OK' }
+  } else if (!ticket && studio.enabled) {
     if (
       process.platform === 'darwin' &&
       !prompt.includes('DESK_START') &&
@@ -105,6 +113,16 @@ async function turn(p, turnId) {
       await call('owner_command', { command: 'cat ../保留.md' }, true)
       reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
     }
+  } else if (
+    ticket &&
+    prompt.includes('R2_WORKER') &&
+    studio.enabled_tools.includes('editor_write')
+  ) {
+    const source = await call('owner_command', { command: 'cat worker-input.md' })
+    if (!source.includes('WORKER_MARKER')) throw Error('Missing worker input')
+    await call('editor_write', { filePath: 'worker-first.md', content: 'approved' })
+    await call('editor_write', { filePath: 'worker-next.md', content: 'denied' }, true)
+    reply = { files: [] }
   } else if (!studio.enabled_tools.includes('editor_write')) {
     if (
       studio.enabled_tools.slice().sort().join(',') !== 'owner_memory_propose,owner_memory_search'

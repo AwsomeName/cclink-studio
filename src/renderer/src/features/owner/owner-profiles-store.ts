@@ -1,3 +1,4 @@
+import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { agentRoleRefsEqual } from '@shared/agent-role'
 import { useAgentStore } from '../../stores/agent-store'
 import type { WorkspaceHome } from '@shared/owner/affair'
@@ -25,6 +26,10 @@ type State = {
   load: () => Promise<void>
   create: (input: OwnerProfileInput, claimHome?: WorkspaceHome) => Promise<OwnerProfile>
   update: (id: string, input: OwnerProfileInput) => Promise<OwnerProfile>
+  setSetting: (
+    id: string,
+    change: import('@shared/owner/overrides').BotSettingChange,
+  ) => Promise<void>
   setStatus: (id: string, status: OwnerProfile['status']) => Promise<OwnerProfile>
   setPreselect: (id: string | null) => void
 }
@@ -75,6 +80,22 @@ export const useOwnerProfiles = create<State>((set, get) => ({
       agent.setSessionId(null, desk)
     set({ items: put(get().items, p) })
     return p
+  },
+  setSetting: async (id, change) => {
+    const p = await window.cclinkStudio.ownerProfiles.setSetting(id, change)
+    set({ items: put(get().items, p) })
+    if (change.key === 'desk') {
+      const desk = ownerDeskConversation(id)
+      const agent = useAgentStore.getState()
+      if (
+        agent.conversations[desk] &&
+        !agent.conversations[desk].messages.some((m) => m.role === 'user')
+      )
+        agent.setRuntimeBinding(
+          deskRuntimeBinding(await window.cclinkStudio.ownerProfiles.deskRuntime(id)),
+          desk,
+        )
+    }
   },
   setStatus: async (id, status) => {
     const p = await window.cclinkStudio.ownerProfiles.setStatus(id, status)

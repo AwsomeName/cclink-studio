@@ -196,6 +196,9 @@ export class McpToolHost {
 
   /** 释放一轮 MCP 工具会话。 */
   releaseToolSession(token: string): void {
+    const context = this.toolSessions.get(token)
+    if (context?.conversationId && context.agentRunId)
+      this.authorizationBroker.finishRun(context.conversationId, context.agentRunId)
     this.toolSessions.delete(token)
     this.toolSessionAbortControllers.delete(token)
   }
@@ -213,6 +216,8 @@ export class McpToolHost {
     }
     const activeCalls = this.activeToolCalls.get(context)
     if (activeCalls?.size) await Promise.allSettled([...activeCalls])
+    if (context.conversationId && context.agentRunId)
+      this.authorizationBroker.finishRun(context.conversationId, context.agentRunId)
   }
 
   /**

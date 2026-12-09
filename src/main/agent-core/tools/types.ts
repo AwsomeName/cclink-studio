@@ -36,6 +36,8 @@ export interface ToolDefinition {
 export interface ToolExecutionContext {
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
   ownerExecutionId?: string
+  /** This turn includes mounted resources or external research results. */
+  ownerExternalInput?: boolean
   /** Main-process command evidence for this run only. Never accepted from IPC or tool inputs. */
   ownerCommandNeedsConfirmation?: boolean
   ownerVerifiedCommandScope?: { protected: readonly string[]; writable: readonly string[] }

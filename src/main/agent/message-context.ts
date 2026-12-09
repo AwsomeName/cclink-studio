@@ -13,6 +13,8 @@ export interface AgentSendMessageContext {
   /** Studio-owned task only. Never accepted from renderer IPC. */
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
   ownerExecutionId?: string
+  /** This turn includes mounted resources or external research results. */
+  ownerExternalInput?: boolean
   automaticRuntime?: boolean
   ownerNotes?: import('../../shared/owner/memory').MemoryInjection
   ownerSession?: import('../owner/owner-identity-context').OwnerSession

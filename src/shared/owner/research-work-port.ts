@@ -3,7 +3,7 @@ import type { ownerDirectoryIpc } from '../ipc/owner-directory'
 import type { ownerSourceIpc } from '../ipc/owner-source'
 import type { ownerResearchIpc } from '../ipc/owner-research'
 import type { ownerWebIpc } from '../ipc/owner-web'
-import type { ownerPreferencesIpc } from '../ipc/owner-preferences'
+import type { OwnerPreferencesView } from '../ipc/owner-preferences'
 import type { ownerMemoryIpc } from '../ipc/owner-memory'
 import type { AgentRuntimeRunRecord } from '../agent-protocol'
 import type { Affair } from './affair'
@@ -44,7 +44,9 @@ export interface OwnerWorkPort {
   >
   ownerResearch: Calls<typeof ownerResearchIpc, 'findPaths' | 'readFile'>
   ownerWeb: Calls<typeof ownerWebIpc, 'status' | 'search' | 'fetch' | 'more'>
-  ownerPreferences: Calls<typeof ownerPreferencesIpc, 'get'>
+  planningDefaults(
+    ownerId?: string | null,
+  ): Promise<Pick<OwnerPreferencesView, 'webLimit' | 'sources'>>
   ownerMemory: Calls<typeof ownerMemoryIpc, 'propose'>
   agent: {
     /** The conversation id of an affair's session ('main', 'chat' or an execution letter). */
@@ -57,7 +59,13 @@ export interface OwnerWorkPort {
     /** Whether the conversation is still running or loading a reply. */
     busy(id: string): boolean
     /** Sends a text-only turn; title names the conversation if it has to be created. */
-    send(id: string, text: string, title: string, pausedAt?: number): Promise<OwnerSendResult>
+    send(
+      id: string,
+      text: string,
+      title: string,
+      pausedAt?: number,
+      externalInput?: boolean,
+    ): Promise<OwnerSendResult>
     getStatus(id: string): Promise<{ busy: boolean }>
     getRunStatus(id: string, runId: string): Promise<AgentRuntimeRunRecord | null>
     /** The run's assistant texts, newest first; null while the reply is still being written. */

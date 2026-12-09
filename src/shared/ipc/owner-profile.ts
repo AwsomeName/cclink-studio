@@ -1,3 +1,4 @@
+import { botSettingChange, type BotSettingChange } from '../owner/overrides'
 import type { HomeLocation } from '../owner/affair'
 import { z } from 'zod'
 import {
@@ -30,6 +31,10 @@ export const ownerProfileIpc = {
   restore: defineIpcInvoke<[string], void>('owner-profile:restore', (args) =>
     z.tuple([id]).parse(args),
   ),
+  deskRuntime: defineIpcInvoke<[string], import('./owner-preferences').DeskSlot>(
+    'owner-profile:desk-runtime',
+    (args) => z.tuple([id]).parse(args),
+  ),
   sandboxStatus: defineIpcInvoke<[], OwnerSandboxStatus>('owner-profile:sandbox-status', (args) =>
     z.tuple([]).parse(args),
   ),
@@ -45,6 +50,10 @@ export const ownerProfileIpc = {
   update: defineIpcInvoke<[string, OwnerProfileInput], OwnerProfile>(
     'owner-profile:update',
     (args) => z.tuple([id, ownerProfileInput]).parse(args),
+  ),
+  setSetting: defineIpcInvoke<[string, BotSettingChange], OwnerProfile>(
+    'owner-profile:set-setting',
+    (args) => z.tuple([id, botSettingChange]).parse(args),
   ),
   setStatus: defineIpcInvoke<[string, 'active' | 'disabled'], OwnerProfile>(
     'owner-profile:set-status',

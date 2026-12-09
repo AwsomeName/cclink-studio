@@ -168,12 +168,17 @@ export function BotListPanel() {
                 <OwnerAvatar p={p} size={28} />
                 <span className="own-contact-main">
                   <span className="own-contact-name">{p.name}</span>
-                  <small className={'own-contact-preview' + (s.red ? ' urgent' : '')}>
+                  <small
+                    className={'own-contact-preview' + (s.red && !p.doNotDisturb ? ' urgent' : '')}
+                  >
                     {preview}
                   </small>
                 </span>
                 {s.red > 0 ? (
-                  <span className="own-contact-red" aria-label={s.red + ' 件卡住，等你处理'}>
+                  <span
+                    className={p.doNotDisturb ? 'own-muted-count' : 'own-contact-red'}
+                    aria-label={s.red + ' 件卡住，等你处理'}
+                  >
                     {s.red}
                   </span>
                 ) : p.status !== 'disabled' && s.gray ? (

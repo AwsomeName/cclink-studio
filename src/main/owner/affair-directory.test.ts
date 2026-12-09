@@ -905,3 +905,36 @@ it('does not admit an assignment checked before a concurrent deletion commits', 
   await expect(transfer).rejects.toThrow('不存在或已停用')
   expect((await service.read(affair.id)).ownerId).toBe(id)
 })
+
+it('checks each save subdirectory before creating the next and validates suggested writes at confirmation', async () => {
+  const { dir, affair } = await setup()
+  const root = await realpath(dir)
+  const ownerId = randomUUID()
+  const home = { kind: 'personal' } as const
+  const defaults = { saveSubdir: '链接/报告', writableSubdirs: ['private'] }
+  const service = new AffairDirectoryService(
+    join(root, 'index'),
+    async () => root,
+    undefined,
+    async () => home,
+    { normalize: async (h) => h, locate: async () => ({ status: 'here', path: root }) },
+    undefined,
+    undefined,
+    { workActive: () => false, privateRoots: async () => [join(root, 'private')] },
+    undefined,
+    async () => defaults,
+  )
+  const base = join(root, 'Owner 事务')
+  await mkdir(base)
+  await mkdir(join(root, 'private'))
+  await symlink(join(root, 'private'), join(base, '链接'))
+  await expect(service.save({ ...affair, ownerId }, 0)).rejects.toThrow()
+  expect(await readdir(join(root, 'private'))).toEqual([])
+  defaults.saveSubdir = '周报'
+  const a = await service.save({ ...affair, ownerId }, 0)
+  expect(a.directory!.path).toBe(join(base, '周报', affair.title))
+  expect(a.writableSubdirs).toEqual(['private'])
+  expect(a.confirmed).toBe(false)
+  await expect(confirmPlan(service, a, 'public/repo')).rejects.toThrow(/受保护/)
+  expect((await service.read(a.id)).confirmed).toBe(false)
+})

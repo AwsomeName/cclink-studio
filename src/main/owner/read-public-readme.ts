@@ -177,6 +177,7 @@ export function registerOwnerReadme(
   selectAgent: (
     type?: OwnerWorkType,
     pinned?: OwnerSlotId | null,
+    ownerId?: string,
   ) => Promise<OwnerAgentChoice> = async () => ({
     ok: false,
     error: 'Agent 服务未就绪',
@@ -190,8 +191,10 @@ export function registerOwnerReadme(
       return null
     }
   }
-  registerTrustedIpcContract(ownerResearchIpc.selectAgent, guard, (_e, type, pinned) =>
-    selectAgent(type ?? undefined, pinned),
+  registerTrustedIpcContract(
+    ownerResearchIpc.selectAgent,
+    guard,
+    (_e, type, pinned, ownerId?: string) => selectAgent(type ?? undefined, pinned, ownerId),
   )
   registerTrustedIpcContract(ownerResearchIpc.readReadme, guard, (_e, repo) => read(repo))
   registerTrustedIpcContract(ownerResearchIpc.readFile, guard, (_e, repo, path, anchor, ref) =>

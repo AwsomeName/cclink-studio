@@ -87,6 +87,7 @@ export async function ownerToolAuthority(
   return {
     ownerId,
     level: profile.level,
+    confirmAfterExternalRead: profile.confirmAfterExternalRead,
     project,
     cwd,
     affairId: a?.id,

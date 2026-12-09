@@ -251,3 +251,33 @@ it.each(OWNER_AFFAIR_TOOLS)(
     expect(audit).not.toHaveBeenCalled()
   },
 )
+
+it.each(['desk', 'worker'])(
+  'requires a separate confirmation for each write or command after an admitted read in this %s run',
+  async (kind) => {
+    const ctx = { ...context, agentRunId: 'tighten-' + kind }
+    if (kind === 'desk') {
+      ctx.conversationId = 'owner-desk-bot'
+      auth.affairId = undefined
+      auth.deskFiles = { workspace: auth.cwd, readRoots: [], deniedRoots: [] }
+    }
+    auth.confirmAfterExternalRead = true
+    const tool = (name: string, params: Record<string, unknown>, run = ctx.agentRunId) =>
+      broker.authorizeSdkTool({ context: { ...ctx, agentRunId: run }, toolName: name, params })
+    expect((await tool('Bash', { command: 'touch before' })).behavior).toBe('allow')
+    expect((await tool('Bash', { command: 'cat ../outside' })).behavior).toBe('deny')
+    expect((await tool('Bash', { command: 'touch still-clean' })).behavior).toBe('allow')
+    expect((await tool('Bash', { command: 'cat source.md' })).behavior).toBe('allow')
+    confirmation.mockResolvedValueOnce(true)
+    expect((await tool('Bash', { command: 'touch after' })).confirmationGranted).toBe(true)
+    expect((await tool('Bash', { command: 'touch after' })).behavior).toBe('deny')
+    expect(confirmation).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowAlways: false, guard: expect.stringContaining('外来内容') }),
+    )
+    expect((await tool('Bash', { command: 'touch fresh' }, 'fresh')).behavior).toBe('allow')
+    expect((await tool('Bash', { command: 'touch .owner.json' })).behavior).toBe('deny')
+    auth.confirmAfterExternalRead = false
+    expect((await tool('Bash', { command: 'touch after' })).behavior).toBe('allow')
+    broker.finishRun(ctx.conversationId, ctx.agentRunId)
+  },
+)

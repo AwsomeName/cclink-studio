@@ -19,6 +19,7 @@ export interface OwnerToolAuthority {
   memoryOnly?: boolean
   commandNeedsConfirmation?: boolean
   scriptSandboxVerified?: boolean
+  confirmAfterExternalRead?: boolean
   externalEvidence: boolean
 }
 

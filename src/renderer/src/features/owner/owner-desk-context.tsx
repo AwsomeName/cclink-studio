@@ -1,3 +1,4 @@
+import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { useState } from 'react'
 import { supportsManualCompaction } from '@shared/agent-runtime'
 import { ownerDeskConversation } from '@shared/owner/profile'
@@ -54,11 +55,11 @@ export function OwnerDeskContext({ ownerId }: { ownerId: string }) {
     try {
       if (reset) {
         setResetting(true)
+        const slot = await window.cclinkStudio.ownerProfiles.deskRuntime(ownerId)
         await window.cclinkStudio.agent.resetSession(id)
         const latest = useAgentStore.getState().conversations[id]
         if (latest?.sessionId !== target.sessionId || latest.lastRunId !== target.lastRunId) return
-        store.setSessionId(null, id)
-        store.setContextUsage(null, id)
+        store.startOwnerDeskSegment(id, deskRuntimeBinding(slot))
         store.addSystemMessage('已开启新原生会话分段，之前的聊天记录保留在这里。', id)
       } else {
         const result = await createConversationRunController({ conversationId: id }).compact('')

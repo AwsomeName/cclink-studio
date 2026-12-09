@@ -70,6 +70,17 @@ describe('OwnerPreferences', () => {
     ).rejects.toThrow(/需要 Studio 工具/)
   })
 
+  it('keeps pin, Bot and global runtime choices independent', async () => {
+    const pref = await prefs.runtimeOrder('research', {
+      researchFirst: 'local/antigravity',
+      researchBackups: ['local/codex'],
+      researchFixed: false,
+    })
+    expect(ownerRuntimePlan('research', pref).order).toEqual(['agy', 'codex'])
+    expect(ownerRuntimePlan('research', pref, 'local/claude-code').order).toEqual(['claude-code'])
+    expect((await prefs.runtimeOrder('research')).slots[0]).toBe('local/codex')
+  })
+
   it('plans fallback, fixed and pinned selection and explains each', () => {
     const pref = { slots: ['local/claude-code', 'local/codex'], fixed: false }
     const auto = ownerRuntimePlan('research', pref)

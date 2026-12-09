@@ -583,6 +583,12 @@ export class AgentBridge {
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ownerExecutionId: context?.ownerExecutionId,
+          ownerExternalInput: !!(
+            context?.ownerExternalInput ||
+            resourceContext.mountedResourceIds.length ||
+            context?.images?.length ||
+            resourceContext.activeBrowser?.title
+          ),
           ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
         },

@@ -110,6 +110,8 @@ export interface AgentSendOptions {
   /** 宿主强制的精确 MCP allowlist；只供非交互式受限 origin 使用。 */
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
   ownerExecutionId?: string
+  /** This turn includes mounted resources or external research results. */
+  ownerExternalInput?: boolean
   allowedTools?: string[]
   /** 禁用 Claude Code 内置工具，只保留免确认的只读 WebFetch。 */
   disableBuiltinTools?: boolean
