@@ -12,7 +12,7 @@ import {
 } from './owner-workbench'
 import { createBotNow } from './bot-create'
 import { BotCreateError } from './bot-create-error'
-import { deriveBotRuntimeState, useBotGrayTotal, useBotRedTotal } from './owner-signals'
+import { deriveBotRuntimeState } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { OwnerAvatar } from './owner-people'
 import { LEVEL_NOTES } from './new-bot-options'
@@ -229,30 +229,5 @@ export function BotListPanel() {
         <button onClick={() => openOwnerHome('settings')}>⚙ Bot 设置</button>
       </div>
     </div>
-  )
-}
-
-/**
- * Status bar: totals across all projects,
- * so nothing blocked on you is missed while the left column is folded away.
- */
-export function EmployeeStatusItem({ open }: { open: () => void }) {
-  const red = useBotRedTotal()
-  const gray = useBotGrayTotal()
-  const any = useOwnerProfiles((s) => s.items.some((p) => p.status === 'active'))
-  if (!any && !red) return null
-  return (
-    <button
-      type="button"
-      className="status-bar-item status-bar-employees"
-      onClick={open}
-      title="查看所有项目的交办"
-      data-employee-status={red + ':' + gray}
-    >
-      <span className={'status-bar-dot' + (red ? ' red' : '')} aria-hidden />
-      <span>卡住等处理：{red}</span>
-      <span className="status-bar-dot gray" aria-hidden />
-      <span>有空再看：{gray}</span>
-    </button>
   )
 }

@@ -86,6 +86,7 @@ try {
     window.__ownerWriteCards = []
     window.cclinkStudio.agent.onRequestConfirmation((card) => {
       window.__ownerWriteCards.push(card)
+      if (window.__ownerWriteCards.length === 1) return // Answer the first worker request from the desk.
       if (
         card.conversationId.startsWith('owner-desk-') &&
         card.toolName === 'owner_command' &&
@@ -96,7 +97,35 @@ try {
       void window.cclinkStudio.agent.resolveToolConfirmation(card.id, false, false)
     })
   })
-  await page.locator('[data-owner-confirm-doc]').click()
+  await contact.click()
+  const now = page.getByRole('region', { name: '现在' })
+  await now.getByText('等你确认约定', { exact: true }).waitFor()
+  await now.getByRole('button', { name: '确认约定并开始' }).click()
+  await now.getByText('等你批权限', { exact: true }).waitFor()
+  await page.locator('[data-owner-chips]').filter({ hasText: '等你批权限' }).waitFor()
+  const deskHeader = page.locator('[data-owner-desk] header')
+  await deskHeader
+    .locator('[data-bot-state=waiting]')
+    .filter({ hasText: /^等你批权限 · 1$/ })
+    .waitFor()
+  await page.locator('[data-project-nav-button]').click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  await page
+    .locator(`[data-handoff-group="wait"] [data-owner-row="${a.id}"]`)
+    .getByText(/等你批权限/)
+    .waitFor()
+  await page.locator('[data-employee-status]').getByText('卡住等处理：1').click()
+  await page.locator(`[data-attention-affair="${a.id}"]`).getByText('等你批权限').waitFor()
+  await page.keyboard.press('Escape')
+  const asks = page.locator('[data-owner-desk] [data-desk-asks="1"]')
+  await asks.getByRole('button', { name: /找你的事/ }).click()
+  await asks.getByText('当前查看', { exact: true }).waitFor()
+  await asks.getByRole('button', { name: '跳过 / 拒绝' }).click()
+  await page.locator('[data-project-nav-button]').click()
+  await page.getByRole('button', { name: 'Bot', exact: true }).click()
+  console.log(
+    '✓ 真实待批权限在现在卡、底栏、主聊天、交办行和跨项目浮层一致，从阻塞条拒绝后执行继续',
+  )
   const deadline = Date.now() + 60000
   for (;;) {
     const saved = await page.evaluate((id) => window.cclinkStudio.ownerDirectories.get(id), a.id)

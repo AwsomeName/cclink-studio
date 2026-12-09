@@ -59,16 +59,16 @@ try {
   step('项目左栏新建 Bot，主聊天显示单层只读头部，菜单保留诊断')
 
   await page.locator('.app-topbar-conversation-list').click()
-  const sessions = workspace.getByRole('navigation', { name: '会话列表' })
-  await sessions.waitFor()
+  const sessions = workspace.getByRole('navigation', { name: '项目会话列表' })
+  await sessions.getByText('项目会话列表', { exact: true }).waitFor()
   assert(
     !(await sessions.locator('[data-conversation-id^="owner-"]').count()),
-    '会话列表含 Bot 主聊天',
+    '项目会话列表含 Bot 主聊天',
   )
   assert(!(await workspace.locator('[data-owner-contact]').count()), '右栏仍有 Bot 列表')
   await page.locator('.app-topbar-new').click()
   await workspace.locator('.conversation-edit-title').waitFor()
-  step('会话列表排除 Bot 主聊天，顶栏新建仍打开普通会话')
+  step('项目会话列表排除 Bot 主聊天，顶栏新建仍打开普通会话')
 
   const oldId = await page.evaluate(async () => {
     const api = window.cclinkStudio
@@ -149,6 +149,81 @@ try {
   await shot('2-historical-note')
   step('升级旧 global 主聊天后标题和备注在菜单中可读，看板改名只更新 Bot 名')
 
+  const delivery = await page.evaluate(async (ownerId) => {
+    const api = window.cclinkStudio.ownerDirectories
+    const id = crypto.randomUUID()
+    const repo = 'example/notes'
+    const a = await api.save(
+      {
+        id,
+        ownerId,
+        title: '证据简报',
+        goal: '核验交付',
+        sources: [],
+        confirmed: false,
+        updated: 1,
+        attempt: null,
+        run: null,
+        issue: '',
+        result: null,
+        method: null,
+        research: {
+          phase: 'ready',
+          plan: { scope: '说明', output: '简报', repos: [repo] },
+          docs: [],
+          report: null,
+          log: [],
+          chat: [],
+        },
+      },
+      0,
+    )
+    const confirmed = await api.confirm(id, a.directory.revision)
+    const sha = 'a'.repeat(40)
+    const url = 'https://github.com/example/notes/blob/' + sha + '/README.md'
+    confirmed.research.docs = [
+      { repo, path: 'README.md', sha, url, at: 1, text: '核对过的交付依据' },
+    ]
+    confirmed.research.phase = 'done'
+    confirmed.research.report = {
+      conclusion: '# 证据简报',
+      items: [{ repo, url, finding: '已核验', quote: '核对过的交付依据' }],
+      gaps: [{ text: '第二来源', why: '未收录', required: true }],
+    }
+    const done = await api.save(confirmed, confirmed.directory.revision)
+    if (done.directory.error) throw Error(done.directory.error)
+    return id
+  }, oldId)
+  // Fixture calls IPC directly, so hydrate its saved record just as on startup.
+  await nav.click()
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  await page.getByRole('button', { name: '刷新交办' }).click()
+  await nav.click()
+  await openBots()
+  const notice = desk
+    .locator('[data-agent-landmark="timeline"] .agent-timeline-status')
+    .filter({ hasText: '证据简报' })
+  await notice.getByRole('button', { name: '打开报告' }).waitFor()
+  assert((await notice.count()) === 1, '交付回执重复')
+  assert(!(await desk.locator('[data-desk-asks]').count()), '已交付仍有阻塞条')
+  await page.locator('[data-employee-status]').getByText('有空再看：1').click()
+  await page
+    .locator('.own-attention-row')
+    .filter({ hasText: '证据简报' })
+    .getByText('有缺口')
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await notice.getByRole('button', { name: '打开报告' }).click()
+  await page
+    .getByRole('region', { name: '现在' })
+    .getByText(/已交付 · 缺/)
+    .first()
+    .waitFor()
+  await page.locator('[data-owner-doc]').getByText('已核验', { exact: false }).first().waitFor()
+  await page.locator('[data-employee-status]').getByText('有空再看：0').waitFor()
+  await notice.getByRole('button', { name: '打开报告' }).waitFor()
+  step('有缺口交付只出现一条流内回执，打开报告后灰点消解，历史回执保留')
+
   await page.evaluate(async (ownerId) => {
     await window.cclinkStudio.ownerDirectories.save(
       {
@@ -178,14 +253,25 @@ try {
   await botEntry.click()
   const blockedBot = list.locator('[data-owner-contact="' + oldId + '"]')
   await blockedBot.click()
-  await header.getByText('等你处理', { exact: true }).waitFor()
+  await header
+    .locator('[data-bot-state=waiting]')
+    .filter({ hasText: /^等你处理 · 1$/ })
+    .waitFor()
   const asks = desk.locator('.own-desk-asks-head')
-  if ((await asks.getAttribute('aria-expanded')) !== 'true') await asks.click()
+  assert((await asks.getAttribute('aria-expanded')) === 'false', '阻塞条应默认折叠')
+  assert((await desk.locator('[data-desk-asks]').boundingBox()).height === 32, '阻塞条高度')
+  const timeline = desk.locator('[data-agent-landmark="timeline"]')
+  const bounds = await timeline.boundingBox()
+  await asks.click()
+  assert((await timeline.boundingBox()).height === bounds.height, '浮层挤压了聊天')
   await desk.locator('.own-desk-ask-title').filter({ hasText: '等待确认' }).click()
   await page.locator('.owner-host-tab .own-affair-page').waitFor()
   await header.getByText('改名后的 Bot', { exact: true }).waitFor()
   await header.getByRole('button', { name: '看板' }).click()
-  await board.getByText('等你处理', { exact: true }).waitFor()
+  await board
+    .locator('[data-bot-state=waiting]')
+    .filter({ hasText: /^等你处理 · 1$/ })
+    .waitFor()
   await board.getByRole('button', { name: '停用', exact: true }).click()
   await board.locator('[data-bot-state=disabled]').waitFor()
   await header.locator('[data-bot-state=disabled]').waitFor()
@@ -197,11 +283,7 @@ try {
   step('找你的事只打开交办页，停用 Bot 后三处状态一致，卡住红点保留')
   const total = page.locator('[data-employee-status]').getByText('卡住等处理：1')
   await total.click()
-  await page
-    .getByRole('group', { name: '交办范围' })
-    .getByRole('button', { name: '全部', exact: true, pressed: true })
-    .waitFor()
-  await page.locator('[data-all-affair]').getByText('等待确认').waitFor()
+  await page.locator('[data-attention-affair]').filter({ hasText: '等待确认' }).waitFor()
   const path = join(s.home, '本地项目')
   await mkdir(path)
   await s.pickDirectory(path)
@@ -227,14 +309,16 @@ try {
   if ((await nav.getAttribute('aria-pressed')) !== 'true') await nav.click()
   await botEntry.waitFor()
   assert(!(await botEntry.getByRole('status').count()), '另一个项目的交办计入了 Bot 红点')
+  await page.getByRole('button', { name: '交办', exact: true }).click()
+  const scope = page.getByRole('group', { name: '交办范围' })
+  await scope.getByText('本项目交办 (0)').waitFor()
+  await scope.getByRole('combobox', { name: '按 Bot' }).selectOption({ label: botName })
   await total.waitFor()
   await total.click()
-  await page
-    .getByRole('group', { name: '交办范围' })
-    .getByRole('button', { name: '全部', exact: true, pressed: true })
-    .waitFor()
-  await page.locator('[data-all-affair]').getByText('等待确认').waitFor()
-  await page.getByRole('button', { name: '切到「我的空间」', exact: true }).click()
+  await scope.getByText('本项目交办 (0)').waitFor()
+  await page.locator('[data-attention-affair]').filter({ hasText: '等待确认' }).waitFor()
+  await page.locator('[data-attention-affair]').filter({ hasText: '等待确认' }).click()
+  await page.locator('.own-affair-page').getByText('等待确认', { exact: true }).first().waitFor()
   await page
     .getByRole('button', { name: '我的空间', exact: true })
     .and(page.locator('[aria-current="page"]'))
@@ -243,7 +327,7 @@ try {
   await page
     .locator(`.project-strip-item[data-project-path="${path}"][aria-current="page"]`)
     .waitFor()
-  step('当前项目有或没有卡住交办，状态栏均打开全部交办，可切到归属项目')
+  step('当前项目有或没有卡住交办，状态栏均能定位阻塞交办，切项目后打开详情')
   await openBots()
   const offline = path + '-offline'
   await rename(path, offline)
@@ -280,6 +364,7 @@ try {
   })
   await s.close()
   page = await s.launch()
+  await page.locator('[data-employee-status]').getByText('有空再看：0').waitFor()
   const remote = page.getByRole('button', { name: '远程测试项目', exact: true })
   await remote.click()
   await page
@@ -298,13 +383,16 @@ try {
   await page.locator('[data-project-nav-button]').click()
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const handoffs = page.locator('.own-exec-tree')
-  await handoffs.getByRole('button', { name: '全部', exact: true }).click()
-  await handoffs.locator('[data-select-affair]').first().click({ button: 'right' })
+  assert(!(await handoffs.locator('[data-select-affair]').count()), '远程项目列出了本机交办')
+  await page.locator('[data-employee-status]').getByText('卡住等处理：1').click()
+  const remoteChoice = page.locator('[data-attention-affair]').filter({ hasText: '等待确认' })
+  await remoteChoice.click({ button: 'right' })
   const send = page.getByRole('menuitem', { name: '发送到当前会话（1 件交办）' })
-  await send.waitFor()
-  assert(await send.isDisabled(), '远程项目仍能挂载本地交办')
-  assert((await send.getAttribute('title')) === '远程会话暂不支持挂载本地交办引用', '禁用原因不符')
-  step('远程项目在交办「全部」右键可见禁用原因')
+  assert(await send.isDisabled(), '远程会话允许挂载本地交办')
+  await page.keyboard.press('Escape')
+  await page.locator('[data-attention-affair]').filter({ hasText: '等待确认' }).click()
+  await page.locator('.own-affair-page').waitFor()
+  step('远程项目只在状态栏汇总本机交办，选择后回到本机项目')
 
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
   console.log(JSON.stringify({ ok: true, root }))

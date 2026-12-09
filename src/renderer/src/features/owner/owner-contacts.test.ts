@@ -1,3 +1,4 @@
+import { resolveContextBot } from './owner-tree'
 import { describe, expect, it } from 'vitest'
 import { deriveBotRuntimeState } from './owner-signals'
 import { deriveAffairPresentation } from '@shared/owner/affair-presentation'
@@ -89,4 +90,14 @@ describe('通讯录 and 交办', () => {
     expect(stateFor(owner, [draft], new Set(), false, 0).red).toBe(1)
     expect(stateFor(owner, [draft], new Set([draft.id]), false, 0).kind).toBe('working')
   })
+})
+
+it('uses the project desk before its board and never treats an ordinary affair as Bot focus', () => {
+  const other = { ...owner, id: crypto.randomUUID() }
+  const project = [owner, other]
+  expect(resolveContextBot('owner-desk-' + owner.id, { ownerId: other.id }, project)).toBe(owner)
+  expect(resolveContextBot('ordinary', { ownerId: other.id }, project)).toBe(other)
+  expect(
+    resolveContextBot('owner-desk-elsewhere', { affairId: 'one', ownerId: other.id }, project),
+  ).toBeUndefined()
 })

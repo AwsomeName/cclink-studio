@@ -166,7 +166,7 @@ export function ConversationQuickSwitcher({
         area: 'agent',
       },
     })
-    if (!result.ok) showToast(result.message ?? '新建会话失败', 'error')
+    if (!result.ok) showToast(result.message ?? '新建项目会话失败', 'error')
   }
 
   const closeConversation = async (conversationId: string): Promise<void> => {

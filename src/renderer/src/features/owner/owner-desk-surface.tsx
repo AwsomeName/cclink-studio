@@ -1,14 +1,21 @@
+import { DeskRevisionCard } from './desk-revision-card'
+import { useOwnerView } from './owner-view-store'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
+import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { useAffairSelection } from './use-affair-selection'
-import { useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
-import { AgentPanelHeaderOverride } from '../../components/agent-panel/agent-panel-view'
+import {
+  AgentPanelHeaderOverride,
+  AgentPanelTimelineNotices,
+} from '../../components/agent-panel/agent-panel-view'
 import { homeLabel } from './affair-home'
 import { registerAgentPanelSurface } from '../../components/agent-panel/agent-panel-surfaces'
 import type { OwnerProfile } from '@shared/owner/profile'
 import { useOwners } from './owner-store'
 import { useAffairPresentations } from './use-affair-presentations'
 import { useTabStore } from '../../stores/tab-store'
-import { recentlyDelivered, askOrder } from './owner-signals'
+import { askOrder } from './owner-signals'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { affairTitle, openOwnerBoard } from './owner-workbench'
 import { affairAsk, openAffair, QuickActions } from './owner-quick-actions'
@@ -25,7 +32,29 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
   const ownerId = activeId?.startsWith(DESK) ? activeId.slice(DESK.length) : null
   const p = useOwnerProfiles((s) => (ownerId ? s.items.find((x) => x.id === ownerId) : undefined))
   const error = useOwnerProfiles((s) => s.error)
+  const affairs = useOwners((s) => s.items)
   if (!ownerId) return null
+  const notices = affairs.flatMap((a) =>
+    (a.directory?.deliveries ?? [])
+      .filter((entry) => entry.ownerId === ownerId)
+      .map((entry) => ({
+        kind: 'status' as const,
+        id: 'delivery-' + a.id + '-' + entry.revision,
+        timestamp: entry.at,
+        label:
+          '✓ 交办「' +
+          affairTitle(a) +
+          '」已交付' +
+          (entry.gaps ? '（有 ' + entry.gaps + ' 项缺口）' : ''),
+        action: {
+          label: entry.file ? '打开报告' : '查看交办',
+          run: () => {
+            openAffair(a)()
+            if (entry.file) useOwnerView.getState().open(a.id, { kind: 'affair', name: entry.file })
+          },
+        },
+      })),
+  )
   return (standard) => (
     <div className="owner-host-agent" data-owner-desk={ownerId}>
       <AgentPanelHeaderOverride.Provider
@@ -73,7 +102,9 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
           )
         }
       >
-        <div className="own-agent-standard">{standard}</div>
+        <AgentPanelTimelineNotices.Provider value={notices}>
+          <div className="own-agent-standard">{standard}</div>
+        </AgentPanelTimelineNotices.Provider>
       </AgentPanelHeaderOverride.Provider>
     </div>
   )
@@ -86,27 +117,45 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
   )
   const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === p.id)
   const habits = pendingMemory(useOwnerMemory((s) => s.entries[p.id]))
-  const [open, setOpen] = useState<boolean | null>(null)
-  const asks = affairs
+  const [shown, setOpen] = useState(false)
+  const container = useRef<HTMLDivElement>(null)
+  const red = affairs
+    .filter((a) => views[a.id].blockedOnYou)
     .map((a) => ({ a, ask: affairAsk(a, views[a.id]) }))
-    .filter((x) => !!x.ask)
     .sort((x, y) => askOrder(x.a, y.a, views))
-  const red = asks.filter((x) => x.ask!.tone === 'red')
-  const news = asks.filter((x) => x.ask!.tone === 'gray' && recentlyDelivered(x.a, views[x.a.id]))
-  const count = red.length + news.length + habits.length
-  const shown = open ?? (red.length > 0 || habits.length > 0)
-  const visible = shown ? [...red, ...news] : []
+  const count = red.length + habits.length
+  useEffect(() => {
+    if (!shown) return
+    if (!count) {
+      setOpen(false)
+      return
+    }
+    const outside = (event: PointerEvent) => {
+      if (
+        !container.current?.contains(event.target as Node) &&
+        !useContextMenuStore.getState().open
+      )
+        setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+    }
+  }, [shown, count])
+  useEscapeDismiss(shown, () => setOpen(false))
+  const visible = shown ? red : []
   const selection = useAffairSelection(
     visible.map(({ a }) => a),
     p.id,
   )
   if (!count) return null
   return (
-    <div className="own-desk-asks" data-desk-asks={red.length}>
+    <div ref={container} className="own-desk-asks" data-desk-asks={red.length}>
       <button className="own-desk-asks-head" aria-expanded={shown} onClick={() => setOpen(!shown)}>
         {shown ? '▾' : '▸'} 找你的事
         {red.length > 0 && <span className="own-contact-red">{red.length}</span>}
-        {news.length + habits.length > 0 && <small>有空再看 {news.length + habits.length}</small>}
+        {!!habits.length && <small>待确认规则 {habits.length}</small>}
+        <small>{shown ? '收起' : '展开'}</small>
       </button>
       {shown && (
         <div className="own-desk-asks-list">
@@ -130,12 +179,25 @@ function DeskAsks({ p }: { p: OwnerProfile }) {
                   : '另一件 · 更新于 ' +
                     new Date(a.updated).toLocaleString('zh-CN', { hour12: false })}
               </small>
-              <button className="own-desk-ask-title" onClick={openAffair(a)} title="打开交办页">
+              <button
+                className="own-desk-ask-title"
+                onClick={() => {
+                  openAffair(a)()
+                  setOpen(false)
+                }}
+                title="打开交办页"
+              >
                 📌 {affairTitle(a)} ›
               </button>
-              <b>{ask!.title}</b>
-              {ask!.detail && <small>{ask!.detail}</small>}
-              <QuickActions actions={ask!.actions} />
+              {views[a.id].secondaryAction?.kind === 'rejectDesk' ? (
+                <DeskRevisionCard a={a} presentation={views[a.id]} />
+              ) : (
+                <>
+                  <b>{ask?.title ?? '等你处理'}</b>
+                  {ask?.detail && <small>{ask.detail}</small>}
+                  {ask && <QuickActions actions={ask.actions} />}
+                </>
+              )}
             </div>
           ))}
           {!!habits.length && (

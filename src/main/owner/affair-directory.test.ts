@@ -319,8 +319,16 @@ it('writes local evidence with its hash and cites the local file line, not an ab
 })
 
 it('replaces a confirmed plan only through a confirmed revision and keeps the partial delivery', async () => {
-  const { service, affair } = await setup(),
-    store = service()
+  const { dir, affair } = await setup()
+  const service = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => ({ kind: 'personal' }),
+    )
+  const store = service()
+  affair.ownerId = randomUUID()
   await store.save(affair, 0)
   const repo = 'a/b',
     url = 'https://github.com/a/b/blob/' + '1'.repeat(40) + '/rtl.sv'
@@ -388,6 +396,14 @@ it('replaces a confirmed plan only through a confirmed revision and keeps the pa
   }
   const redelivered = await store.save(affair, amended.directory!.revision)
   expect(redelivered.directory!.error).toBeUndefined()
+  const receipts = redelivered.directory!.deliveries!
+  expect(receipts).toMatchObject([
+    { ownerId: affair.ownerId, gaps: 1, file: '交付物/入门卡（有缺口版）.md' },
+    { ownerId: affair.ownerId, gaps: 0, file: '交付物/入门卡.md' },
+  ])
+  expect(receipts[1].at).toBeGreaterThan(receipts[0].at)
+  expect((await store.note(affair.id, '已复核')).directory!.deliveries).toEqual(receipts)
+  expect((await service().retry(affair.id)).directory!.deliveries).toEqual(receipts)
   expect(redelivered.directory!.reportFile).toBe('交付物/入门卡.md')
   expect(await readFile(report, 'utf8')).toContain('补齐社区评价后的采样')
 })

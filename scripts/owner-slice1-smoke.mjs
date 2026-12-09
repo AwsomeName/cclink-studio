@@ -6,7 +6,7 @@
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-owner-slice1-')
@@ -26,8 +26,28 @@ const openPanel = async (page, name) => {
   await panel.waitFor()
 }
 
+async function selectHelperAffairs(page) {
+  const scope = page.getByRole('group', { name: '交办范围' })
+  await scope.getByRole('button', { name: /负责/ }).waitFor()
+  const mine = scope.getByRole('button', { name: /^助理负责/ })
+  await ((await mine.count()) ? mine : scope.getByRole('button', { name: /本项目其他/ })).click()
+}
+
 try {
-  const page = await s.launch()
+  const bin = join(root, 'bin')
+  await mkdir(bin)
+  await writeFile(
+    join(bin, 'codex'),
+    '#!' +
+      process.execPath +
+      '\n' +
+      (await readFile(new URL('./fixtures/owner-identity-codex.cjs', import.meta.url), 'utf8')),
+    { mode: 0o700 },
+  )
+  const scenario = join(root, 'scenario.json')
+  await writeFile(scenario, JSON.stringify({ draftSmoke: 'reply' }))
+  const env = { CODEX_HOME: root, PATH: bin + delimiter + process.env.PATH }
+  const page = await s.launch(env)
   page.on('dialog', (d) => void d.accept())
   const space = await firstUse(s)
   step('我的空间首次设置完成')
@@ -68,8 +88,7 @@ try {
   await page.locator('.own-desk-who b').getByText('小研', { exact: true }).waitFor()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
   await shot('2-new-bot-one-click')
-  await firstRow.hover()
-  await firstRow.getByRole('button', { name: '看小研的看板' }).click()
+  await page.locator(`[data-owner-desk="${ownerId}"]`).getByRole('button', { name: '看板' }).click()
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
   await board.getByTitle('当前权限级别').filter({ hasText: '写入时确认' }).waitFor()
@@ -164,12 +183,13 @@ try {
   delete journal.record.workspaceHome
   await writeFile(journalPath, JSON.stringify(journal))
   await tree.getByRole('button', { name: '刷新交办' }).click()
-  const legacy = tree.locator(`[data-handoff-group="assign"] [data-owner-row="${legacyId}"]`)
+  const legacy = tree.locator(`[data-handoff-group="wait"] [data-owner-row="${legacyId}"]`)
+  await tree.getByRole('button', { name: /本项目其他/ }).click()
   await legacy.waitFor()
   await openPanel(page, 'Bot')
   assert(!(await contacts.getByText(/待指派/).count()), '待指派出现在 Bot 列表里')
   await openPanel(page, '交办')
-  // Claiming from 全部 in another project must switch first and must not create an empty Bot.
+  // The other project cannot list or claim this affair. Return to its home to claim it.
   const elsewhere = join(s.home, '别的项目')
   await mkdir(elsewhere, { recursive: true })
   await s.pickDirectory(elsewhere)
@@ -180,31 +200,28 @@ try {
     .first()
     .waitFor()
   if (!(await tree.isVisible())) await openPanel(page, '交办')
-  await tree.getByRole('button', { name: '全部', exact: true }).click()
-  const switchToClaim = tree.getByRole('button', { name: '切到「我的空间」再认领' })
-  await switchToClaim.waitFor()
-  assert(!(await tree.getByLabel('认领 芯片资料引用范围').count()), '跨项目仍能新建 Bot 认领')
+  assert(!(await tree.locator(`[data-owner-row="${legacyId}"]`).count()), '跨项目显示了待指派交办')
   const botCount = () =>
     page.evaluate(async () => (await window.cclinkStudio.ownerProfiles.list()).items.length)
   const beforeSwitch = await botCount()
-  await switchToClaim.click()
+  await page.locator(`.project-strip-item[data-project-path="${space}"]`).first().click()
   await page
     .locator(`.project-strip-item[data-project-path="${space}"][aria-current="page"]`)
     .first()
     .waitFor()
   if (!(await tree.isVisible())) await openPanel(page, '交办')
+  await tree.getByRole('button', { name: /本项目其他/ }).click()
   await legacy.waitFor()
   assert((await botCount()) === beforeSwitch, '仅切换项目创建了额外 Bot')
   await shot('5-legacy-assign')
   await legacy.getByLabel('认领 芯片资料引用范围').selectOption(ownerId)
+  if (await tree.getByRole('button', { name: /研究员负责/ }).isVisible())
+    await tree.getByRole('button', { name: /研究员负责/ }).click()
   await tree
     .locator(`[data-owner-row="${legacyId}"]`)
     .getByText(/研究员 ·/)
     .waitFor({ timeout: 15000 })
-  assert(
-    !(await tree.locator(`[data-handoff-group="assign"] [data-owner-row="${legacyId}"]`).count()),
-    '认领后仍在待指派',
-  )
+  assert(!(await tree.getByLabel('认领 芯片资料引用范围').count()), '认领后仍在待指派')
   await shot('6-legacy-claimed')
   step(
     '5 旧事务（没有归属，算我的空间）在“交办 → 待指派”（不在 Bot 列表），认领给研究员后写明研究员负责',
@@ -279,7 +296,7 @@ try {
     rejected.code === 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN',
     'renderer 没有收到跨项目改派错误码',
   )
-  step('5c 全部交办跨项目认领先切项目，Bot 数量不变；renderer 收到跨项目改派错误码')
+  step('5c 跨项目不展示待指派交办，切回原项目认领，Bot 数量不变；renderer 收到跨项目改派错误码')
   // Only the current project's Bot is visible. Return to My Space to open its Bot.
   await openPanel(page, 'Bot')
   await contacts.getByText('项目会被删的调研', { exact: true }).waitFor()
@@ -331,9 +348,30 @@ try {
   await tree.locator(`[data-owner-row="${legacyId}"] .own-tree-row`).first().click()
   const bar = page.locator(`[data-affair-owner-bar="${legacyId}"]`)
   await bar.waitFor()
+  const now = page.getByRole('region', { name: '现在' })
+  const row = tree.locator(`[data-owner-row="${legacyId}"]`)
+  await now.getByText('卡在起草', { exact: true }).waitFor()
+  await row.getByText(/卡在起草/).waitFor()
+  await page
+    .locator('[data-owner-chips]')
+    .getByText(/卡在起草.*尚未进入执行/)
+    .waitFor()
+  assert(!(await bar.getByRole('button', { name: '暂停' }).count()), '空闲草稿显示了暂停')
+  assert(
+    !(await page.locator('[data-affair-settings]').evaluate((el) => el.parentElement.open)),
+    '交办设置应折叠',
+  )
+  await writeFile(scenario, JSON.stringify({ draftSmoke: 'hold' }))
+  const startDraft = () => now.getByRole('button', { name: /让研究员.*起草/ }).click()
+  await startDraft()
+  await now.getByText('正在起草约定', { exact: true }).waitFor()
+  await row.getByText(/正在起草约定/).waitFor()
   await bar.getByRole('button', { name: '暂停' }).click()
-  await bar.getByText('你暂停了').waitFor()
-  await tree.locator(`[data-owner-row="${legacyId}"]`).getByText('你暂停了').waitFor()
+  await now.getByText('已暂停', { exact: true }).first().waitFor()
+  await tree
+    .locator(`[data-owner-row="${legacyId}"]`)
+    .getByText(/已暂停/)
+    .waitFor()
   await shot('7-paused')
   await bar.getByRole('button', { name: '恢复 研究员' }).click()
   await page.waitForFunction(
@@ -342,6 +380,9 @@ try {
     legacyId,
   )
   step('7 负责人栏“暂停”：事务显示“你暂停了”，左侧同步；“恢复”后继续')
+
+  await startDraft()
+  await now.getByText('正在起草约定', { exact: true }).waitFor()
 
   // 7b. The board shows one card per affair; a card opens the affair and its own chat, which leads
   // back to the employee's main chat. "暂停他" pauses everything the employee holds.
@@ -353,20 +394,20 @@ try {
     .click()
   const affairCard = board.locator(`[data-affair-card="${legacyId}"]`)
   await affairCard.waitFor()
-  await affairCard.getByText('涉及').waitFor()
+  assert(!(await affairCard.getByText('涉及', { exact: true }).count()), '起草卡片出现了涉及行')
   assert(
     !(await board.locator(`[data-affair-card="${elsewhereId}"]`).count()),
     '其他项目 Bot 的交办出现在了此看板',
   )
-  await affairCard.locator('[data-affair-home]').getByText('我的空间').waitFor()
+  assert(!(await affairCard.locator('[data-affair-home]').count()), '正常卡片重复显示归属')
   await page.locator('[data-employee-status]').waitFor()
   await shot('7b-board-cards')
   await board.getByLabel('看板更多操作').click()
   await board.getByRole('button', { name: '暂停名下全部交办' }).click()
-  await affairCard.getByText('你暂停了').waitFor()
+  await affairCard.locator('.own-badge').filter({ hasText: '已暂停' }).waitFor()
   await board.getByRole('button', { name: '恢复名下已暂停交办' }).click()
-  await affairCard.getByText('你暂停了').waitFor({ state: 'hidden' })
-  await affairCard.click()
+  await affairCard.locator('.own-badge').filter({ hasText: '已暂停' }).waitFor({ state: 'hidden' })
+  await affairCard.locator('.own-card-affair-head').click()
   const back = page.getByRole('button', { name: '在主聊天中讨论' })
   await back.waitFor()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
@@ -378,61 +419,27 @@ try {
     '7b 看板是一件事一张卡（状态、涉及、产出）；从更多操作暂停或恢复名下交办；点卡片只开交办页，可带引用回主聊天；状态栏有红点/灰点计数',
   )
 
-  // 7e. 交办 · 全部 in the project's 交办: every affair once, grouped by home. A project deleted
-  // from disk shows as 原项目找不到了 (checked by the main process); its detail moves it elsewhere.
-  const showAll = async () => {
-    await openPanel(page, '交办')
-    await tree.locator('[data-all-affairs]').click()
-    const all = tree.locator('.own-all-affairs')
-    await all.waitFor()
-    return all
-  }
-  let all = await showAll()
-  await all
-    .locator('[data-home-group="personal"]')
-    .locator(`[data-all-affair="${legacyId}"]`)
-    .waitFor()
-  await all
-    .locator(`[data-home-group="local:${elsewhere}"]`)
-    .locator(`[data-all-affair="${elsewhereId}"]`)
-    .waitFor()
-  const lost = all.locator(`[data-home-group="missing:local:${doomed}"]`)
-  await lost.locator('.own-home-group-head', { hasText: '原项目找不到了：会被删的项目' }).waitFor()
-  // The lost row offers 改归属 right there, as well as in the detail.
-  await lost.locator(`[data-home-lost="${doomedId}"]`).getByLabel('改归属').waitFor()
-  await shot('7e-all-affairs')
-  await lost.locator(`[data-all-affair="${doomedId}"]`).click()
-  const homeBar = page.locator(`[data-affair-home-bar="${doomedId}"]`)
-  await homeBar.waitFor()
-  await page.waitForFunction(
-    (id) =>
-      document.querySelector(`[data-affair-home-bar="${id}"]`)?.getAttribute('data-home-status') ===
-      'missing',
-    doomedId,
-  )
-  await shot('7f-home-missing')
-  await homeBar.getByLabel('改归属').selectOption('personal')
-  await homeBar.locator('b', { hasText: '我的空间' }).waitFor()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page
+    .locator('[data-employee-status]')
+    .getByText(/需修复/)
+    .click()
+  const lost = page.locator(`[data-home-lost="${doomedId}"]`)
+  await lost.getByLabel('改归属').selectOption('personal')
+  await lost.waitFor({ state: 'hidden' })
   const rehomed = await page.evaluate(
     async (id) => (await window.cclinkStudio.ownerDirectories.get(id)).workspaceHome,
     doomedId,
   )
-  assert(rehomed?.kind === 'personal', '改归属没有保存：' + JSON.stringify(rehomed))
-  all = await showAll()
-  await all
-    .locator('[data-home-group="personal"]')
-    .locator(`[data-all-affair="${doomedId}"]`)
-    .waitFor()
+  assert(rehomed?.kind === 'personal', '改归属没有保存')
+  await page.keyboard.press('Escape')
   await openPanel(page, '交办')
-  await tree.getByRole('button', { name: '本项目', exact: true }).click()
-  await tree.getByRole('button', { name: '刷新交办' }).click()
+  await tree.getByRole('button', { name: /本项目其他/ }).click()
   await tree.locator(`[data-owner-row="${doomedId}"]`).waitFor()
-  // The Bot list is only the Bots now: no 全部交办 there.
-  await openPanel(page, 'Bot')
-  assert(!(await contacts.locator('[data-all-affairs]').count()), 'Bot 列表里还有全部交办')
-  step(
-    '7e 项目「交办」切到“全部”按归属分组；删掉的项目显示“原项目找不到了”，详情里改归属到我的空间后出现在我的空间的交办里；Bot 列表里不再有全部交办',
-  )
+  await tree.locator(`[data-owner-row="${doomedId}"] .own-tree-row`).click()
+  await tree.getByRole('button', { name: /本项目其他/, pressed: true }).waitFor()
+  await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
+  step('7e 状态栏置顶失效归属，在浮层修复后回到本项目其他')
 
   // 8. Memory: a rule the Owner proposes waits for you; confirmed, it is injected and in 记忆.md.
   await page.evaluate(
@@ -485,6 +492,7 @@ try {
   await tree.getByRole('button', { name: '刷新交办' }).click()
   await tree.locator(`[data-owner-row="${legacyId}"] .own-tree-row`).first().click()
   await bar.getByLabel('改派给').selectOption(helperId)
+  await selectHelperAffairs(page)
   await tree
     .locator(`[data-owner-row="${legacyId}"]`)
     .getByText(/助理 ·/)
@@ -502,27 +510,28 @@ try {
     .getByRole('button', { name: '停用' })
     .click()
   await openPanel(page, '交办')
+  await selectHelperAffairs(page)
   await tree
     .locator(`[data-owner-row="${legacyId}"]`)
-    .getByText('负责人已停用，待改派')
+    .getByText(/负责人已停用/)
     .waitFor({ timeout: 15000 })
   await shot('11-disabled')
   step('9 改派给助理后“交办”写明助理负责；停用助理后，这件事务暂停并显示“待改派”')
 
   // 9b. The conversation list is on the right again: in place of the chat, only this project's
   // temporary conversations, never a Bot's; pressing it again returns to the chat.
-  await page.getByRole('button', { name: '会话列表', exact: true }).click()
+  await page.getByRole('button', { name: '项目会话列表', exact: true }).click()
   const list = page.locator('.agent-navigation-list')
   await list.waitFor()
   assert(
     !(await list.locator('[data-conversation-id^="owner-"]').count()),
-    '会话列表里出现了 Bot 的对话',
+    '项目会话列表里出现了 Bot 的对话',
   )
   await shot('11b-conversation-list')
-  await page.getByRole('button', { name: '当前会话', exact: true }).click()
+  await page.getByRole('button', { name: '当前对话', exact: true }).click()
   await list.waitFor({ state: 'hidden' })
   step(
-    '9b 顶栏右侧「会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；点「当前会话」回到原对话',
+    '9b 顶栏右侧「项目会话列表」在右栏原位显示本项目的临时对话，不含 Bot 的对话；点「当前对话」回到原对话',
   )
 
   // Bring the simulated offline disk back so Studio can flush its open project before quitting.
@@ -530,7 +539,7 @@ try {
 
   // 10. Restart: Owners, ownership and the tree come back.
   await s.close()
-  const again = await s.launch()
+  const again = await s.launch(env)
   // The sidebar comes back as it was; open 交办 only if it is not showing.
   if (
     !(await again
@@ -539,11 +548,15 @@ try {
       .catch(() => false))
   )
     await openPanel(again, '交办')
+  await selectHelperAffairs(again)
   await again
     .locator(`[data-owner-row="${legacyId}"]`)
     .getByText(/助理 ·/)
     .waitFor()
-  await again.locator(`[data-owner-row="${legacyId}"]`).getByText('负责人已停用，待改派').waitFor()
+  await again
+    .locator(`[data-owner-row="${legacyId}"]`)
+    .getByText(/负责人已停用/)
+    .waitFor()
   await again.screenshot({ path: join(root, '12-after-restart.png') })
   step('10 重启后员工、归属、暂停状态和交办列表都在')
   await openPanel(again, 'Bot')
@@ -554,9 +567,10 @@ try {
   await helperBoard.getByRole('button', { name: '恢复启用' }).click()
   await helperBoard.getByRole('button', { name: '停用', exact: true }).waitFor()
   await openPanel(again, '交办')
+  await selectHelperAffairs(again)
   const resumed = again.locator(`[data-owner-row="${legacyId}"]`)
   await resumed.getByText(/助理 ·/).waitFor()
-  await resumed.getByText('负责人已停用，待改派').waitFor({ state: 'hidden' })
+  await resumed.getByText(/负责人已停用/).waitFor({ state: 'hidden' })
   assert(
     !(await again.evaluate((id) => window.cclinkStudio.ownerDirectories.get(id), legacyId)).paused,
     '启用后仍有停用暂停',

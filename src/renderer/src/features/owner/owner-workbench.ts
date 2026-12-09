@@ -11,9 +11,6 @@ import { ownerDeskConversation, parseOwnerConversation } from '@shared/owner/pro
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
-import { useAppPageStore } from '../../stores/app-page-store'
-import { recheckHomes } from './home-locations'
-import { useOwnerView } from './owner-view-store'
 import type { Affair } from './affair'
 import { focusConversationComposer } from '../markdown/markdown-navigation'
 import { projectConversationGroups } from '../agent-conversations/local-session-sidebar'
@@ -24,13 +21,6 @@ export type OwnerHomeView = 'list' | 'new' | 'settings' | 'new-owner'
 /** Short title for Tabs and labels: the first clause of a title copied from the goal. */
 export function affairTitle(a: Pick<Affair, 'title' | 'goal'>): string {
   return a.title === a.goal.slice(0, 60) ? a.title.split(/[，。；！？]/u)[0] || a.title : a.title
-}
-
-export function showAllAffairs(): void {
-  useOwnerView.getState().setAllAffairsGeneration(useWorkspaceStore.getState().generation)
-  useAppPageStore.getState().showWorkbench()
-  useUIStore.getState().showPanel('handoffs')
-  recheckHomes()
 }
 
 export function openOwnerHome(view: OwnerHomeView): void {

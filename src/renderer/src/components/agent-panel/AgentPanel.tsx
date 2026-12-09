@@ -1169,6 +1169,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             }
           : {
               kind: 'status' as const,
+              timestamp: item.timestamp,
               id: item.value.id,
               label: `角色已从「${labelRole(
                 item.value.fromRoleRef.roleId,

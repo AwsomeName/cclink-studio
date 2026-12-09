@@ -2784,11 +2784,14 @@
   font-size: 12px;
 }
 .own-desk-asks {
+  position: relative;
+  height: 32px;
+  box-sizing: border-box;
   border-bottom: 1px solid #72849a44;
-  max-height: 45vh;
-  overflow: auto;
 }
 .owner-dialog .own-desk-asks-head {
+  white-space: nowrap;
+  height: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2805,6 +2808,13 @@
   color: var(--text-secondary);
 }
 .own-desk-asks-list {
+  position: absolute;
+  z-index: 5;
+  inset: 100% 0 auto;
+  max-height: 45vh;
+  overflow: auto;
+  background: var(--bg-secondary);
+  box-shadow: 0 4px 12px #0005;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3127,6 +3137,64 @@ aside[data-owner-officer] .own-answer > .own-directive {
   pointer-events: none;
   border: 1px solid var(--focus-border, #519aba);
   background: rgba(64, 145, 220, 0.2);
+}
+
+.own-home-missing {
+  color: var(--error-color, #f48771);
+}
+.own-scope-tabs {
+  align-items: center;
+}
+.own-scope-tabs > button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-bar-employees button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.own-attention {
+  overflow: auto;
+  padding: 10px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.own-attention h3 {
+  font-size: 12px;
+  margin: 10px 0 4px;
+}
+.own-attention button,
+.own-attention select {
+  color: inherit;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.own-attention button[aria-pressed='true'] {
+  background: var(--bg-active);
+}
+.own-attention-row,
+.own-attention [data-home-lost] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+.own-attention-gap {
+  color: var(--chat-amber, #dfb764);
 }
 
 .own-now {

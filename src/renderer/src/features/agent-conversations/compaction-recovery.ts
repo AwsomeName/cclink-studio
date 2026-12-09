@@ -32,7 +32,7 @@ export function createCompactionRecoveryConversation(
   })
   store.setScope({ ...source.scope }, id)
   store.addSystemMessage(
-    '旧会话已保留，可从会话列表返回查看。新对话没有复制旧历史或附件；请补充简短背景和下一步目标后发送。',
+    '旧会话已保留，可从项目会话列表返回查看。新对话没有复制旧历史或附件；请补充简短背景和下一步目标后发送。',
     id,
   )
   store.switchConversation(id)

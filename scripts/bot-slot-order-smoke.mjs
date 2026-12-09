@@ -38,8 +38,7 @@ const openAffair = async (page, id) => {
   const tree = await openTree(page)
   // The affair was saved through IPC, not the compose box: re-read the list first.
   await tree.getByRole('button', { name: '刷新交办' }).click()
-  await tree.locator('[data-all-affairs]').click()
-  await tree.locator(`[data-all-affair="${id}"]`).click()
+  await tree.locator(`[data-owner-row="${id}"] .own-tree-row`).click()
   const bar = page.locator(`[data-affair-slot-bar="${id}"]`)
   await bar.waitFor()
   return bar

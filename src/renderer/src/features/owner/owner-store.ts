@@ -1,10 +1,30 @@
+import { DELIVERY_WINDOW, deliveryAt } from '@shared/owner/affair-presentation'
 import { create } from 'zustand'
 import { z } from 'zod'
 import { useAgentStore } from '../../stores/agent-store'
 import { affair, type Affair } from './affair'
 const key = 'studio.owner.affairs.v1'
 const schema = z.array(affair).max(100)
+const markPrefix = 'studio.owner.viewedDeliveryAt.v1.'
+
+function loadReadMarks(): Record<string, number> {
+  const marks: Record<string, number> = {}
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(markPrefix)) continue
+      const at = Number(localStorage.getItem(key))
+      if (Number.isFinite(at) && at + DELIVERY_WINDOW > Date.now())
+        marks[key.slice(markPrefix.length)] = at
+      else localStorage.removeItem(key)
+    }
+  } catch {
+    /* A read-only profile can still track deliveries in memory. */
+  }
+  return marks
+}
+
 type State = {
+  viewedDeliveryAt: Record<string, number>
   items: Affair[]
   error: string
   blocked: boolean
@@ -38,6 +58,7 @@ export const useOwners = create<State>((set, get) => {
   }
   return {
     ...load(),
+    viewedDeliveryAt: loadReadMarks(),
     loaded: false,
     save: (v) =>
       write([{ ...v, updated: Date.now() }, ...get().items.filter((a) => a.id !== v.id)]),
@@ -127,4 +148,53 @@ export async function refreshAffair(id: string) {
   } catch {
     await loadDirectories()
   }
+}
+
+export async function decideDeskRevision(a: Affair, accept: boolean) {
+  const directory = a.directory
+  if (!directory?.deskRevision) throw Error('当前交办没有主聊天修订提议')
+  try {
+    const saved = acceptDirectory(
+      await window.cclinkStudio.ownerDirectories.decideDeskRevision(
+        a.id,
+        directory.deskRevision.id,
+        directory.revision,
+        accept,
+      ),
+    )
+    if (saved.directory?.error) throw Error(saved.directory.error)
+  } catch (error) {
+    await refreshAffair(a.id)
+    throw error
+  }
+}
+
+export function markDeliveryViewed(a: Affair) {
+  const at = deliveryAt(a)
+  if (at === undefined || at + DELIVERY_WINDOW <= Date.now()) return
+  const marks = useOwners.getState().viewedDeliveryAt
+  if ((marks[a.id] ?? -1) >= at) return
+  try {
+    localStorage.setItem(markPrefix + a.id, String(at))
+  } catch {
+    /* Keep this session's mark. */
+  }
+  useOwners.setState({ viewedDeliveryAt: { ...marks, [a.id]: at } })
+}
+
+export function expireReadMarks() {
+  const marks = useOwners.getState().viewedDeliveryAt
+  const expired = Object.entries(marks).filter(([, at]) => at + DELIVERY_WINDOW <= Date.now())
+  if (!expired.length) return
+  const recent = { ...marks }
+  for (const [id, at] of expired) {
+    delete recent[id]
+    try {
+      const key = markPrefix + id
+      if (Number(localStorage.getItem(key)) === at) localStorage.removeItem(key)
+    } catch {
+      /* Memory cleanup also works when storage is unavailable. */
+    }
+  }
+  useOwners.setState({ viewedDeliveryAt: recent })
 }

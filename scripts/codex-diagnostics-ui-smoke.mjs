@@ -62,7 +62,7 @@ async function newConversation() {
   await page.getByRole('button', { name: /本地文件夹/ }).click()
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
 }

@@ -1,6 +1,8 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useReducer, useSyncExternalStore } from 'react'
 import {
   deriveAffairPresentation,
+  DELIVERY_WINDOW,
+  deliveryAt,
   type AffairPresentation,
 } from '@shared/owner/affair-presentation'
 import {
@@ -11,7 +13,7 @@ import {
 import { sameHome, type Affair, type HomeLocation } from '@shared/owner/affair'
 import type { ToolConfirmationRequest } from '@shared/agent-protocol'
 import { useAgentStore } from '../../stores/agent-store'
-import { hasDirectoryConflict, useOwners } from './owner-store'
+import { hasDirectoryConflict, expireReadMarks, useOwners } from './owner-store'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { subscribeWork, workSnapshot } from './research-work'
 import { useHomeLocations } from './home-locations'
@@ -23,17 +25,30 @@ type Inputs = [
   string,
   ToolConfirmationRequest[],
   Record<string, HomeLocation>,
+  Record<string, number>,
   number,
 ]
+let expiresAt = Infinity
 let previous: Inputs | undefined
 let presentations: Record<string, AffairPresentation> = {}
 
 // Memoize the read model across the independent React surfaces. Streamed message text
-// is not an input. The clock only formats updated when a surface renders.
+// is not an input. Cached values remain valid up to the next proposal or delivery expiry.
 function select(...inputs: Inputs) {
-  if (previous && inputs.every((value, i) => previous![i] === value)) return presentations
-  const [items, profiles, work, loadingIds, permissions, homes] = inputs
   const now = Date.now()
+  if (now < expiresAt && previous && inputs.every((value, i) => previous![i] === value))
+    return presentations
+  const [items, profiles, work, loadingIds, permissions, homes, marks] = inputs
+  expiresAt = Infinity
+  const deadline = (at: number | undefined) => {
+    if (at !== undefined && at > now) expiresAt = Math.min(expiresAt, at)
+  }
+  for (const a of items) {
+    deadline(a.directory?.deskRevision?.expiresAt)
+    const delivery = deliveryAt(a)
+    if (delivery !== undefined) deadline(delivery + DELIVERY_WINDOW)
+  }
+  for (const at of Object.values(marks)) deadline(at + DELIVERY_WINDOW)
   const loading = new Set(loadingIds.split('|'))
   const workers = new Set(
     [...loading].flatMap((id) => {
@@ -48,6 +63,7 @@ function select(...inputs: Inputs) {
       a.id,
       deriveAffairPresentation(a, {
         now,
+        viewedDeliveryAt: marks[a.id],
         runtimeBusy: work.busy.includes(a.id),
         runtimeQueued: work.queued.includes(a.id),
         answering: work.answering[a.id],
@@ -84,13 +100,29 @@ export function useAffairPresentations() {
   )
   const permissions = useAgentStore((s) => s.pendingConfirmations)
   const homes = useHomeLocations()
-  return select(
+  const marks = useOwners((s) => s.viewedDeliveryAt)
+  const views = select(
     items,
     profiles,
     snapshot,
     loading,
     permissions,
     homes,
+    marks,
     Math.floor(Date.now() / 60000),
   )
+  const deadline = expiresAt
+  const [, refresh] = useReducer((version: number) => version + 1, 0)
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return
+    const timer = setTimeout(
+      () => {
+        expireReadMarks()
+        refresh()
+      },
+      Math.max(0, deadline - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [deadline])
+  return views
 }

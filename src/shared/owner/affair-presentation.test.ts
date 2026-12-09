@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { Affair } from './affair'
 import type { Research, Plan, Block } from './research'
 import type { ToolConfirmationRequest } from '../agent-protocol'
-import { deriveAffairPresentation as derive, type AffairRuntimeFacts } from './affair-presentation'
+import {
+  deriveAffairPresentation as derive,
+  DELIVERY_WINDOW,
+  type AffairRuntimeFacts,
+} from './affair-presentation'
 
 const plan: Plan = {
   scope: '项目文档',
@@ -163,7 +167,18 @@ describe('affair progress in strict priority order', () => {
       { confirmed: true, directory: { ...directory, deskRevision: proposal } },
     )
     expect(commands(read(a))).toEqual(['acceptDesk', 'rejectDesk'])
-    expect(commands(read(a, { now: proposal.expiresAt }))).toEqual(['discuss', 'rejectDesk'])
+    const paused = { ...a, paused: { at: 1, reason: '你暂停了' } }
+    expect(read(paused)).toMatchObject({ label: '等你确认修订', blockedOnYou: true })
+    expect(read(paused, { now: proposal.expiresAt })).toMatchObject({
+      label: '已暂停',
+      blockedOnYou: false,
+      deskRevision: { current: false },
+    })
+    expect(read({ ...paused, directory: { ...a.directory!, revision: 2 } })).toMatchObject({
+      blockedOnYou: false,
+    })
+    expect(read(a, { now: proposal.expiresAt }).label).toBe('执行失败')
+    expect(read(paused, { pendingPermissions: [permission] }).primaryAction.kind).toBe('allow')
   })
   it('P7 recommends only executable choices for each decision kind', () => {
     for (const kind of ['sources', 'rounds', 'request'] as const) {
@@ -272,4 +287,42 @@ describe('affair progress in strict priority order', () => {
       primaryAction: { kind: 'report' },
     })
   })
+})
+
+it('keeps the report watermark independent from a pending revision and later edits', () => {
+  const a = affair(
+    { phase: 'done', plan, report },
+    {
+      confirmed: true,
+      updated: facts.now,
+      directory: {
+        ...directory,
+        deliveries: [{ ownerId: 'owner', revision: 1, file: '报告.md', gaps: 1, at: 20000 }],
+        deskRevision: {
+          id: 'change',
+          revision: 1,
+          expiresAt: facts.now + 500,
+          changes: { note: '修订' },
+        },
+      },
+    },
+  )
+  expect(read(a)).toMatchObject({
+    group: 'wait',
+    blockedOnYou: true,
+    ownerId: 'owner',
+    unreadDelivery: { gaps: 1 },
+    scope: ['org/repo'],
+  })
+  expect(read(a, { viewedDeliveryAt: 20000 })).toMatchObject({
+    unreadDelivery: undefined,
+    blockedOnYou: true,
+  })
+  expect(read(a, { now: 20000 + DELIVERY_WINDOW })).toMatchObject({
+    group: 'done',
+    unreadDelivery: undefined,
+    blockedOnYou: false,
+  })
+  expect(read({ ...a, directory: { ...directory } }).unreadDelivery).toBeUndefined()
+  expect(read(affair()).scope).toBeUndefined()
 })

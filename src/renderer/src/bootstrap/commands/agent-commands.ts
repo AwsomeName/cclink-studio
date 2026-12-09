@@ -95,13 +95,13 @@ export function createAgentCommands(): Command[] {
     ),
     {
       id: 'agent.showConversations',
-      label: '打开会话列表',
+      label: '打开项目会话列表',
       category: 'Agent',
       action: () => useUIStore.getState().showAgentSessions(),
     },
     {
       id: 'agent.newConversation',
-      label: '新建 Agent 会话',
+      label: '新建项目会话',
       category: 'Agent',
       action: async () => {
         const target = captureActiveWorkspaceTarget()

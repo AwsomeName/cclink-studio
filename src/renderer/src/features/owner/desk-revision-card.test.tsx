@@ -1,3 +1,4 @@
+import { deriveAffairPresentation } from '@shared/owner/affair-presentation'
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
@@ -39,7 +40,9 @@ it('keeps an incompatible same-version proposal dismissible without crashing the
         },
       },
     }
-    const html = renderToStaticMarkup(<DeskRevisionCard a={a} />)
+    const html = renderToStaticMarkup(
+      <DeskRevisionCard a={a} presentation={deriveAffairPresentation(a, { now: Date.now() })} />,
+    )
     expect(html).toContain('<button disabled="">采纳</button>')
     expect(html).toContain('<button>拒绝</button>')
   } finally {

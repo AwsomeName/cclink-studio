@@ -59,7 +59,7 @@ async function openSettings() {
 async function newConversation(runtime = 'Codex') {
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
   await page.locator('[data-agent-action="runtime"]:visible').last().click()

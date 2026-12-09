@@ -163,7 +163,7 @@ function HomeContent(): React.ReactElement {
           新建笔记<span>记录想法与日常资料</span>
         </button>
         <button onClick={() => execute('agent.newConversation')}>
-          新建会话<span>在当前空间开始工作</span>
+          新建项目会话<span>在当前空间开始工作</span>
         </button>
         <button onClick={() => execute('browser.newTab')}>
           打开网页<span>浏览与整理资料</span>

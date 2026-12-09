@@ -84,7 +84,7 @@ try {
   await page.locator('.file-tree-item').filter({ hasText: '生产' }).first().waitFor({ timeout: 30_000 })
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
   await page.evaluate(() => {

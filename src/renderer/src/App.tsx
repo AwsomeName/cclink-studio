@@ -387,7 +387,9 @@ function MainLayout(): React.ReactElement {
               type="button"
               className="app-topbar-icon app-topbar-conversation-list"
               aria-pressed={listVisible}
-              title={listVisible ? (agentCollapsible ? '收起会话列表' : '返回会话') : '会话列表'}
+              title={
+                listVisible ? (agentCollapsible ? '收起项目会话列表' : '返回会话') : '项目会话列表'
+              }
               onClick={() => {
                 revealChatLayout()
                 useUIStore.getState().toggleAgentSessions(useTabStore.getState().tabs.length > 0)
@@ -402,8 +404,8 @@ function MainLayout(): React.ReactElement {
             <button
               type="button"
               className="app-topbar-icon app-topbar-new"
-              title="新建会话"
-              aria-label="新建会话"
+              title="新建项目会话"
+              aria-label="新建项目会话"
               onClick={async () => {
                 revealChatLayout()
                 const result = await executeCommand('agent.newConversation', {
@@ -415,7 +417,7 @@ function MainLayout(): React.ReactElement {
                   },
                 })
                 if (!result.ok)
-                  useToastStore.getState().show(result.message ?? '新建会话失败', 'error')
+                  useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
               }}
             >
               <IconNewConversation size={16} />
@@ -424,8 +426,8 @@ function MainLayout(): React.ReactElement {
               type="button"
               className="app-topbar-icon app-topbar-conversation-current"
               aria-pressed={chatVisible}
-              title={chatVisible && agentCollapsible ? '收起会话' : '当前会话'}
-              aria-label={chatVisible && agentCollapsible ? '收起会话' : '当前会话'}
+              title={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
+              aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               onClick={() => {
                 revealChatLayout()
                 useUIStore.getState().toggleAgentChat(useTabStore.getState().tabs.length > 0)

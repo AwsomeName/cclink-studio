@@ -1,42 +1,31 @@
-import { useState } from 'react'
-import { revisedAgreement } from '@shared/owner/desk-revision'
+import { useState, type ReactNode } from 'react'
+import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from '@shared/owner/affair'
-import { acceptDirectory, refreshAffair } from './owner-store'
+import { decideDeskRevision } from './owner-store'
 
-export function DeskRevisionCard({ a }: { a: Affair }) {
+export function DeskRevisionCard({
+  a,
+  presentation,
+  actions,
+}: {
+  a: Affair
+  presentation: AffairPresentation
+  actions?: ReactNode
+}) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const directory = a.directory
   const proposal = directory?.deskRevision
   if (!directory || !proposal) return null
-  let rows: ReturnType<typeof revisedAgreement>['rows'] | undefined
-  if (
-    proposal.revision === directory.revision &&
-    proposal.expiresAt > Date.now() &&
-    a.research?.plan
-  ) {
-    try {
-      rows = revisedAgreement(a.research.plan, a.writableSubdirs ?? [], proposal.changes).rows
-    } catch {
-      // A persisted proposal may refer to an outcome or directory that no longer exists.
-    }
-  }
+  const rows = presentation.deskRevision?.rows
+  const canAccept = presentation.primaryAction.kind === 'acceptDesk'
   async function decide(accept: boolean) {
     setBusy(true)
     setError('')
     try {
-      const saved = acceptDirectory(
-        await window.cclinkStudio.ownerDirectories.decideDeskRevision(
-          a.id,
-          proposal!.id,
-          directory!.revision,
-          accept,
-        ),
-      )
-      if (saved.directory?.error) throw Error(saved.directory.error)
+      await decideDeskRevision(a, accept)
     } catch (e) {
       setError(String(e))
-      await refreshAffair(a.id)
     } finally {
       setBusy(false)
     }
@@ -44,7 +33,11 @@ export function DeskRevisionCard({ a }: { a: Affair }) {
   return (
     <section className="own-banner amber" aria-label="主聊天修订提议">
       <div>
-        <b>主聊天提议的修订</b>
+        <b>
+          {presentation.secondaryAction?.kind === 'rejectDesk'
+            ? presentation.label
+            : '主聊天提议的修订'}
+        </b>
         {!rows ? (
           <p>提议已过期或交办已更新，请在主聊天重新提议。</p>
         ) : (
@@ -61,12 +54,20 @@ export function DeskRevisionCard({ a }: { a: Affair }) {
             ))}
           </dl>
         )}
-        <button disabled={!rows || busy || !!directory.error} onClick={() => void decide(true)}>
-          采纳
-        </button>
-        <button disabled={busy || !!directory.error} onClick={() => void decide(false)}>
-          拒绝
-        </button>
+        {actions && !canAccept && <button disabled>采纳</button>}
+        {actions ?? (
+          <>
+            <button
+              disabled={!canAccept || !rows || busy || !!directory.error}
+              onClick={() => void decide(true)}
+            >
+              采纳
+            </button>
+            <button disabled={busy || !!directory.error} onClick={() => void decide(false)}>
+              拒绝
+            </button>
+          </>
+        )}
         {error && <p role="alert">{error}</p>}
       </div>
     </section>

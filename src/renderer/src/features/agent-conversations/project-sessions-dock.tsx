@@ -127,7 +127,7 @@ export function ProjectSessionsDock({
       source: 'toolbar',
       target: { kind: 'layout', workspaceKey: workspaceRefKey(workspace), area: 'agent' },
     })
-    if (!result.ok) useToastStore.getState().show(result.message ?? '新建会话失败', 'error')
+    if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
   }
   const open = (conversation: AgentConversationState) =>
     openProjectConversation(conversation, () => {
@@ -216,7 +216,7 @@ export function ProjectSessionsDock({
             onClick={() => useUIStore.getState().setLeftSessionsExpanded(!expanded)}
           >
             {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-            会话 <span>{current.length}</span>
+            项目会话 <span>{current.length}</span>
           </button>
           <div className="dock-counts">
             {SESSION_ACTIVITY_LABELS.filter((label) => counts[label]).map((label) => (
@@ -234,7 +234,7 @@ export function ProjectSessionsDock({
           {expanded && (
             <button
               type="button"
-              title="搜索会话"
+              title="搜索项目会话"
               aria-pressed={search}
               onClick={() => {
                 setSearch(!search)
@@ -244,7 +244,12 @@ export function ProjectSessionsDock({
               <IconSearch size={13} />
             </button>
           )}
-          <button type="button" title="新建会话" aria-label="新建会话" onClick={newConversation}>
+          <button
+            type="button"
+            title="新建项目会话"
+            aria-label="新建项目会话"
+            onClick={newConversation}
+          >
             <IconPlus size={14} />
           </button>
         </header>
@@ -255,7 +260,7 @@ export function ProjectSessionsDock({
                 autoFocus
                 type="search"
                 aria-label="搜索项目会话"
-                placeholder="搜索会话"
+                placeholder="搜索项目会话"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -294,11 +299,11 @@ export function ProjectSessionsDock({
                       ? '暂无已归档会话'
                       : filter === '待关注'
                         ? '暂无待关注会话'
-                        : '暂无本项目会话'}
+                        : '暂无项目会话'}
                   {!query.trim() && filter === '全部' && (
                     <>
                       <button type="button" onClick={newConversation}>
-                        + 新建会话
+                        + 新建项目会话
                       </button>
                       {groups.closed.length > 0 && (
                         <button type="button" onClick={() => setFilter('已归档')}>

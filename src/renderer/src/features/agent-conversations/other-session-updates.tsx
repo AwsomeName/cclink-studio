@@ -23,7 +23,7 @@ export function OtherSessionUpdates(): ReactElement | null {
       <div
         className={`agent-other-updates ${isSingle ? 'is-single' : 'is-segmented'}`}
         role="group"
-        aria-label="其他会话动态"
+        aria-label="其他项目会话动态"
       >
         {statuses.map(({ label, count }) => {
           const displayCount = count > 99 ? '99+' : String(count)
@@ -34,7 +34,7 @@ export function OtherSessionUpdates(): ReactElement | null {
               className="agent-update-count"
               data-status={label}
               aria-label={`${label} ${count}`}
-              title={`${label} · ${count} 个其他会话，在会话列表里查看`}
+              title={`${label} · ${count} 个其他项目会话，在项目会话列表里查看`}
               onClick={() => useUIStore.getState().showAgentSessions(label)}
             >
               <i className="agent-update-dot" aria-hidden="true" />

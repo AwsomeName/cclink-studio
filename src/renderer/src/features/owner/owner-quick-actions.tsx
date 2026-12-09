@@ -6,7 +6,12 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 import { session } from './owner-agent'
 import { brief, type Affair } from './affair'
-import { acceptDirectory, refreshAffair, retryDirectory, useSavedDirectory } from './owner-store'
+import {
+  acceptDirectory,
+  decideDeskRevision,
+  retryDirectory,
+  useSavedDirectory,
+} from './owner-store'
 import { collectOwnerDiagnostics } from './owner-diagnostics'
 import { recheckHomes } from './home-locations'
 import { openOwnerBoard, openOwnerAffair, discussAffair, newAffairFor } from './owner-workbench'
@@ -137,22 +142,7 @@ async function runAction(a: Affair, cmd: PresentationAction) {
       return confirmResearch(a)
     case 'acceptDesk':
     case 'rejectDesk':
-      try {
-        const d = a.directory!
-        const saved = acceptDirectory(
-          await window.cclinkStudio.ownerDirectories.decideDeskRevision(
-            id,
-            d.deskRevision!.id,
-            d.revision,
-            cmd.kind === 'acceptDesk',
-          ),
-        )
-        if (saved.directory?.error) throw Error(saved.directory.error)
-      } catch (error) {
-        await refreshAffair(id)
-        throw error
-      }
-      return
+      return decideDeskRevision(a, cmd.kind === 'acceptDesk')
     case 'acceptRevision':
       return confirmAmendment(id)
     case 'withdraw':

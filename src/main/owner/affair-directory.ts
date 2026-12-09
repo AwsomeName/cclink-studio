@@ -22,6 +22,7 @@ import { z } from 'zod'
 import {
   affair,
   affairDelivered,
+  deliveryReceipt,
   PAUSED_OWNER_DISABLED,
   sameHome,
   homeKey,
@@ -47,6 +48,11 @@ import { additions, directoryFiles, shortName } from './directory-files'
 import { configurationFile, scheduleFile } from './affair-documents'
 
 const journalSchema = z.object({
+  deliveries: z
+    .array(deliveryReceipt.omit({ file: true }).extend({ reportHash: z.string().length(64) }))
+    .max(100)
+    .optional(),
+  delivering: z.boolean().optional(),
   deskRevision: deskRevision.optional(),
   version: z.union([z.literal(1), z.literal(2)]),
   revision: z.number().int().positive(),
@@ -298,16 +304,45 @@ export class AffairDirectoryService {
   private async load(path: string, id: string) {
     const j = journalSchema.parse(JSON.parse(await regular(join(path, '.owner.json'))))
     if (j.record.id !== id || !j.record.research) throw Error('事务标识不匹配：' + path)
+    // Old journals already have the verified report hash but predate delivery receipts.
+    if (!j.deliveries && !j.pending && j.record.ownerId && j.record.research.report) {
+      const { reportFile } = directoryFiles(j.record, j.history, path, j.revision, j.version)
+      if (reportFile && j.hashes[reportFile]) j.deliveries = [this.delivery(j, j.record.updated)]
+    }
     return j
+  }
+  private delivery(j: Journal, at: number) {
+    return {
+      ownerId: j.record.ownerId!,
+      revision: j.revision,
+      at,
+      gaps: j.record.research?.report?.gaps?.length ?? 0,
+      reportHash: digest(JSON.stringify(j.record.research!.report)),
+    }
   }
   private view(path: string, j: Journal, error?: string): Affair {
     this.knownHomes.set(j.record.id, j.record.workspaceHome)
-    const { reportFile, files } = directoryFiles(j.record, j.history, path, j.revision, j.version)
+    const { reportFile, supersededFile, files } = directoryFiles(
+      j.record,
+      j.history,
+      path,
+      j.revision,
+      j.version,
+    )
+    const reports = new Map<string, string>()
+    if (supersededFile && j.hashes[supersededFile])
+      reports.set(digest(JSON.stringify(j.record.research!.superseded)), supersededFile)
+    if (reportFile && j.hashes[reportFile])
+      reports.set(digest(JSON.stringify(j.record.research!.report)), reportFile)
     return {
       ...j.record,
       directory: {
         path,
         revision: j.revision,
+        deliveries: j.deliveries?.map(({ reportHash, ...entry }) => ({
+          ...entry,
+          file: reports.get(reportHash),
+        })),
         deskRevision: j.deskRevision,
         files: Object.keys(files).filter((name) => Object.hasOwn(j.hashes, name)),
         reportFile: reportFile && Object.hasOwn(j.hashes, reportFile) ? reportFile : undefined,
@@ -359,7 +394,14 @@ export class AffairDirectoryService {
         if (receipt) written.push({ target, original, content })
         if ((await regular(target)) !== content) throw Error('文件写入后核验失败：' + name)
       }
-      const saved = { ...j, pending: false, hashes }
+      const deliveries =
+        reportFile && j.record.ownerId && j.delivering
+          ? [
+              ...(j.deliveries ?? []),
+              this.delivery(j, Math.max(Date.now(), (j.deliveries?.at(-1)?.at ?? 0) + 1)),
+            ].slice(-100)
+          : j.deliveries
+      const saved = { ...j, pending: false, delivering: undefined, deliveries, hashes }
       await atomic(marker, JSON.stringify(saved))
       return this.view(path, saved)
     } catch (e) {
@@ -389,6 +431,8 @@ export class AffairDirectoryService {
     return {
       version: 2,
       record,
+      deliveries: old?.deliveries,
+      delivering: !!record.research?.report && !old?.record.research?.report,
       deskRevision:
         old?.record.ownerId === record.ownerId &&
         sameHome(old?.record.workspaceHome, record.workspaceHome)

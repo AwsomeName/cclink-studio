@@ -68,7 +68,7 @@ try {
   const selected = (scope) => scope.locator('[data-affair-selected=true]')
   const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').last()
   if (!(await input.isVisible()))
-    await page.getByRole('button', { name: '当前会话', exact: true }).click()
+    await page.getByRole('button', { name: '当前对话', exact: true }).click()
   await input.fill('普通会话草稿')
 
   // Select text inside one card, leaving the workbench and selection unchanged.
@@ -138,8 +138,9 @@ try {
   await contact.click()
   const desk = page.locator(`[data-owner-desk="${ownerId}"]`)
   const asks = desk.locator('[data-desk-ask]')
-  await asks.nth(3).waitFor()
   await input.fill('Bot 主聊天草稿')
+  await desk.locator('.own-desk-asks-head').click()
+  await asks.nth(3).waitFor()
   assert.equal(await chips.count(), 0)
   await asks.first().hover()
   await asks.first().getByRole('checkbox').check()
@@ -162,8 +163,8 @@ try {
   await page.locator('[data-project-nav-button]').click()
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const tree = page.locator('.own-exec-tree')
-  for (const all of [false, true]) {
-    if (all) await tree.getByRole('button', { name: '全部', exact: true }).click()
+  {
+    await tree.getByRole('button', { name: /负责 .*4/ }).waitFor()
     const rows = tree.locator('[data-select-affair]')
     await rows.first().hover()
     await rows.first().getByRole('checkbox').check()
@@ -185,7 +186,7 @@ try {
   await page.locator('[data-home-tab]').first().click()
   assert.equal(await selected(tree).count(), 0)
   console.log(
-    '✓ 本项目 / 全部均支持多选和菜单键，首次 Esc 关菜单、再次 Esc 清选区，切换工作台 Tab 清空选择',
+    '✓ 本 Bot 负责支持多选和菜单键，首次 Esc 关菜单、再次 Esc 清选区，切换工作台 Tab 清空选择',
   )
   // Simulate a reassignment in another window after this menu captured four ids.
   const rows = tree.locator('[data-select-affair]')

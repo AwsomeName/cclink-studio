@@ -161,7 +161,7 @@ try {
   // Create a real conversation using the production command, without sending a model request.
   const newConversation = page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
   if (await newConversation.count()) await newConversation.first().click()
   const conversation = await until(
     async () =>

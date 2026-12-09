@@ -1,4 +1,3 @@
-import { DeskRevisionCard } from './desk-revision-card'
 import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { AffairProcessRecord } from './affair-process-record'
@@ -6,9 +5,8 @@ import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
 import { NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
 import { AffairPage } from './affair-now'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
-import { refreshAffair } from './owner-store'
 import { useCallback, useEffect, useState } from 'react'
-import { useOwners, loadDirectories } from './owner-store'
+import { useOwners, loadDirectories, refreshAffair, markDeliveryViewed } from './owner-store'
 import { brief, verify, type Affair } from './affair'
 import { dispatch, reconcile, session } from './owner-agent'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../../stores/agent-store'
@@ -324,6 +322,9 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     loaded = useOwners((s) => s.loaded),
     error = useOwners((s) => s.error)
   const a = affairId ? items.find((x) => x.id === affairId) : undefined
+  useEffect(() => {
+    if (a) markDeliveryViewed(a)
+  }, [a])
   const home = tab.ownerAffair?.home
   const [view, setView] = useState<HomeView>(() => homeView(home))
   useEffect(() => setView(homeView(home)), [home])
@@ -367,7 +368,6 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
             {a.research ? (
               <>
                 <UnsentAffairDrafts a={a} tab={tab} />
-                <DeskRevisionCard a={a} />
                 <div className="own-detail own-work own-tab-work">
                   <ResearchView a={a} part="center" />
                 </div>

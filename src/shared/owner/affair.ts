@@ -128,7 +128,16 @@ export const affair = z.object({
   /** Missing on older agreements, which grant only the affair folder. */
   writableSubdirs: z.array(projectSubdir).max(16).optional(),
 })
+/** A verified report projection, retained in the affair journal for the desk timeline. */
+export const deliveryReceipt = z.object({
+  ownerId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  at: z.number().int().nonnegative(),
+  gaps: z.number().int().nonnegative(),
+  file: z.string().min(1).max(240).optional(),
+})
 export const directoryInfo = z.object({
+  deliveries: z.array(deliveryReceipt).max(100).optional(),
   deskRevision: deskRevision.optional(),
   path: z.string(),
   revision: z.number().int().positive(),

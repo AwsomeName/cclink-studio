@@ -1,15 +1,18 @@
 import type { AffairSelection } from './use-affair-selection'
-import type { OwnerProfile } from '@shared/owner/profile'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
 import { rowMeta } from './owner-status'
 import { useAffairPresentations } from './use-affair-presentations'
 import { affairTitle } from './owner-workbench'
-import { affairAsk, openAffair, openReport, QuickActions } from './owner-quick-actions'
-import { affairScope } from './owner-tree'
+import {
+  affairAsk,
+  openAffair,
+  openReport,
+  presentationActions,
+  QuickActions,
+} from './owner-quick-actions'
 import { homeOf, homeTitle } from './affair-home'
 import { useHomeLocations } from './home-locations'
-import { PAUSED_BY_USER, resumeAffair } from './owner-affair-actions'
 
 // One card per affair on an employee's board (docs/design/owner-im-2026-12-04 §5): its state,
 // what it is stuck on with the buttons that unstick it, the sources it touches, and the files it
@@ -31,19 +34,11 @@ export function affairBadge(p: AffairPresentation) {
   }
 }
 
-export function AffairCard({
-  a,
-  owner,
-  selection,
-}: {
-  a: Affair
-  owner?: OwnerProfile
-  selection: AffairSelection
-}) {
+export function AffairCard({ a, selection }: { a: Affair; selection: AffairSelection }) {
   const p = useAffairPresentations()[a.id]
   const badge = affairBadge(p)
   const ask = affairAsk(a, p)
-  const scope = affairScope(a)
+  const scope = p.scope
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
   const at = useHomeLocations()[a.id]
   const meta = rowMeta(p)
@@ -77,31 +72,32 @@ export function AffairCard({
           <QuickActions actions={ask.actions} />
         </div>
       )}
-      {a.paused?.reason.startsWith(PAUSED_BY_USER) && owner?.status !== 'disabled' && (
+      {p.primaryAction.kind === 'resume' && (
         <div className="own-card-affair-ask gray">
           <small>恢复前不会派新工作，也不会动任何文件。</small>
-          <QuickActions actions={[{ label: '恢复', run: () => resumeAffair(a) }]} />
+          <QuickActions actions={presentationActions(a, p)} />
         </div>
       )}
-      {/* The board is by person, so each card says where the affair shows up (ADR 0042). */}
-      <div className="own-card-affair-row" data-affair-home>
-        <small>归属</small>
-        <span className={'own-chip' + (at?.status === 'missing' ? ' amber' : '')}>
-          {homeTitle(homeOf(a), at)}
-        </span>
-      </div>
-      <div className="own-card-affair-row">
-        <small>涉及</small>
-        {scope.length ? (
-          scope.map((s) => (
-            <span key={s} className="own-chip">
-              {s}
-            </span>
-          ))
-        ) : (
-          <span className="own-chip muted">{a.research?.plan ? '未涉及项目' : '约定还没定'}</span>
-        )}
-      </div>
+      {at?.status === 'missing' && (
+        <div className="own-card-affair-row" data-affair-home>
+          <small>归属</small>
+          <span className="own-home-missing">{homeTitle(homeOf(a), at)}</span>
+        </div>
+      )}
+      {scope && (
+        <div className="own-card-affair-row">
+          <small>涉及</small>
+          {scope.length ? (
+            scope.map((s) => (
+              <span key={s} className="own-chip">
+                {s}
+              </span>
+            ))
+          ) : (
+            <span className="own-chip muted">未涉及项目</span>
+          )}
+        </div>
+      )}
       {report && (
         <div className="own-card-affair-row">
           <small>产出</small>

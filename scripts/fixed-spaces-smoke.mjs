@@ -206,7 +206,7 @@ try {
   await page.getByRole('heading', { name: '原有经营业务', exact: true }).waitFor()
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .first()
     .click()
   const conversations = await until(

@@ -63,7 +63,7 @@ try {
   await page.getByRole('button', { name: /本地文件夹/ }).click()
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
   await page.locator('[data-agent-action="runtime"]:visible').last().click()
@@ -120,7 +120,7 @@ try {
   await send('只回复 CANCEL_RECOVERED，不调用工具。')
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
   await page.locator('[data-agent-action="runtime"]:visible').last().click()

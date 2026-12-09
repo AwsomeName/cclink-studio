@@ -63,7 +63,7 @@ try {
   await page.getByRole('button', { name: /本地文件夹/ }).click()
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
   await page.locator('[data-agent-action="runtime"]:visible').last().click()
@@ -153,7 +153,7 @@ try {
   await page.screenshot({ path: join(runDir, 'acp-recovered.png') })
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .last()
     .click()
   await page.locator('[data-agent-action="runtime"]:visible').last().click()

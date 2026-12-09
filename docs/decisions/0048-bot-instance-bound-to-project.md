@@ -68,6 +68,8 @@
 
 ### 6. 状态同源、看板多选右键与缺口补齐
 
+- 2026-12-09 修订。有效且版本匹配的主聊天修订提议计入阻塞。「找你的事」只提示阻塞与待确认规则，零项隐藏，展开以浮层处理。交付写入交办目录的已核验回执，按交付时间投影到对应 Bot 的主聊天。Owner 存储以独立的 `viewedDeliveryAt` 水位跟踪近期交付的阅读状态，48 小时过期清理。
+
 - 共享纯派生 `deriveBotRuntimeState` 统一驱动左栏 Bot 列表、看板顶栏与主聊天单层头；**已停用 Bot 名下仍有卡住交办时，红点照常显示**，确保 `项目左栏 Bot 红点 === 项目左栏交办红点 === 列表红点之和`。底部状态栏保留跨项目全局汇总（含已关闭项目），点击可按项目跳转定位。
 - 看板（`owner-people.tsx` / `owner-affair-card.tsx`）、项目交办列表（`owner-tree.tsx`）、主聊天「找你的事」（`owner-desk-surface.tsx`）接入 `context-action-system`：支持拖拽框选/`⌘`/`Shift` 多选，扩展 `ContextTarget`（`owner-affair`）与 `AgentSendResourceKind`（`owner-affair`），右键「发送到当前会话」只挂载引用到 Composer 并聚焦，不自动发送、不复制状态、不扩权。
 - 补齐 `owner-profile:save-description`（带 `expectedHash` 冲突校验）原地编辑 `描述.md`、看板记忆/描述区可拖拽高度、主进程统一 `OwnerIdentityContext` 注入与 `owner_memory_propose`/`owner_memory_search` MCP 工具。

@@ -78,11 +78,11 @@ describe('project session dock', () => {
           revealChatLayout: vi.fn(),
         }),
       )
-    expect(render(true)).toContain('暂无本项目会话')
-    expect(render(true)).toContain('+ 新建会话')
+    expect(render(true)).toContain('暂无项目会话')
+    expect(render(true)).toContain('+ 新建项目会话')
     const collapsed = render(false)
     expect(collapsed).toContain('aria-expanded="false"')
-    expect(collapsed).toContain('aria-label="新建会话"')
+    expect(collapsed).toContain('aria-label="新建项目会话"')
     expect(collapsed).not.toContain('dock-session-list')
   })
 

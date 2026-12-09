@@ -73,7 +73,7 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
 
     await resize(860)
     await presentation('chat')
-    await page.getByRole('button', { name: '会话列表', exact: true }).click()
+    await page.getByRole('button', { name: '项目会话列表', exact: true }).click()
     await presentation('list')
     assert(await page.locator('.agent-workspace-chat').evaluate((el) => el.inert), kind)
     await row.click()
@@ -87,7 +87,7 @@ export async function runSessionNavigationParitySmoke({ page, app, ref, localPat
     await page.screenshot({ path: join(dir, `${kind}-navigation-parity.png`) })
     results[kind] = { before, collapsed, emptyHeight, growingHeight, maxHeight: 240 }
   }
-  await page.getByRole('button', { name: '会话列表', exact: true }).click()
+  await page.getByRole('button', { name: '项目会话列表', exact: true }).click()
   assert.deepEqual(results.remote, results.local)
   return results
 }

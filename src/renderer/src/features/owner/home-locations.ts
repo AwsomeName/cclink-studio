@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useOwnerProfiles } from './owner-profiles-store'
+import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import type { HomeLocation } from '@shared/owner/affair'
 import { useOwners } from './owner-store'
@@ -56,3 +57,25 @@ export function useHomeLocations(): Record<string, HomeLocation> {
   return useHomeLocationStore((s) => (signature ? s.map : EMPTY))
 }
 const EMPTY: Record<string, HomeLocation> = {}
+
+/** Empty and disabled Bots also have homes. Resolve these independently of their affairs. */
+export function useProfileLocations() {
+  const profiles = useOwnerProfiles((s) => s.items)
+  const [locations, setLocations] = useState<Record<string, HomeLocation>>({})
+  useEffect(() => {
+    if (!profiles.length) return
+    let generation = 0
+    const refresh = async () => {
+      const request = ++generation
+      const map = await window.cclinkStudio.ownerProfiles.locateHomes().catch(() => ({}))
+      if (request === generation) setLocations(map)
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      generation++
+      window.removeEventListener('focus', refresh)
+    }
+  }, [profiles])
+  return locations
+}

@@ -69,7 +69,7 @@ async function launch() {
   page.setDefaultTimeout(15000)
   await page.waitForSelector('.main-window')
   if (!(await page.locator('.session-sidebar-row').first().isVisible())) {
-    await page.getByRole('button', { name: '会话列表', exact: true }).click()
+    await page.getByRole('button', { name: '项目会话列表', exact: true }).click()
   }
   await page.locator('.session-sidebar-row').first().waitFor()
   return { app, page }
@@ -119,7 +119,7 @@ try {
 
 ;({ app, page } = await launch())
 try {
-  // 会话列表在右栏（ADR 0042）：已归档的会话在列表顶上的「已归档」里。
+  // 项目会话列表在右栏（ADR 0042）：已归档的会话在列表顶上的「已归档」里。
   await page.locator('.agent-list-filters').getByRole('button', { name: /^已归档/ }).click()
   const row = (id) =>
     page
@@ -167,7 +167,7 @@ try {
 
 ;({ app, page } = await launch())
 try {
-  // 会话列表在右栏（ADR 0042）：已归档的会话在列表顶上的「已归档」里。
+  // 项目会话列表在右栏（ADR 0042）：已归档的会话在列表顶上的「已归档」里。
   await page.locator('.agent-list-filters').getByRole('button', { name: /^已归档/ }).click()
   assert.equal(await page.locator('[data-conversation-id="delete-a"]').count(), 0)
   assert.equal(await page.locator('[data-conversation-id="delete-b"]').count(), 0)

@@ -111,6 +111,7 @@ export function directoryFiles(
       ].join('\n\n') + '\n'
     return name
   })
+  let supersededFile: string | undefined
   let reportFile: string | undefined
   // A superseded report was checked when delivered; a later revision may add sources it never cited.
   const render = (raw: NonNullable<typeof r.report>, check = true) => {
@@ -195,7 +196,8 @@ export function directoryFiles(
   if (r.superseded) {
     const { file, body } = render(r.superseded, false)
     const suffix = r.superseded.gaps?.length ? '（有缺口版）.md' : '（修订前）.md'
-    files[file.replace(/\.md$/, suffix)] = body
+    supersededFile = file.replace(/\.md$/, suffix)
+    files[supersededFile] = body
   }
   const [status, detail] = researchStatus(r, true)
   // Version 1 files keep their original wording (from before Owner was called Bot in the UI), so
@@ -244,5 +246,5 @@ export function directoryFiles(
           '\n'
         : '')
   }
-  return { files, reportFile }
+  return { files, reportFile, supersededFile }
 }

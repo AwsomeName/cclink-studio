@@ -145,7 +145,7 @@ export async function requestJournalDraft(request: DraftRequest): Promise<Journa
   const store = useAgentStore.getState()
   const id = conversationId(root)
   const existing = store.conversations[id]
-  if (existing?.archivedAt) throw new Error('日志起草会话已归档，请先在会话列表里恢复')
+  if (existing?.archivedAt) throw new Error('日志起草会话已归档，请先在项目会话列表里恢复')
   if (!existing) {
     store.createConversation({
       id,

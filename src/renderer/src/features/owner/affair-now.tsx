@@ -1,3 +1,4 @@
+import { DeskRevisionCard } from './desk-revision-card'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Affair } from './affair'
 import { presentationActions, QuickActions } from './owner-quick-actions'
@@ -105,9 +106,20 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
               <li key={i}>{e}</li>
             ))}
           </ul>
-          <QuickActions actions={presentationActions(a, p)} />
+          {p.secondaryAction?.kind === 'rejectDesk' ? (
+            <DeskRevisionCard
+              a={a}
+              presentation={p}
+              actions={<QuickActions actions={presentationActions(a, p)} />}
+            />
+          ) : (
+            <QuickActions actions={presentationActions(a, p)} />
+          )}
           {p.tone === 'run' && <HeldStep a={a} />}
         </section>
+        {p.deskRevision && p.secondaryAction?.kind !== 'rejectDesk' && (
+          <DeskRevisionCard a={a} presentation={p} />
+        )}
         <AffairOwnerBar a={a} />
         {!a.ownerId && a.directory && (
           <div data-affair-claim>

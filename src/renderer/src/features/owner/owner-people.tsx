@@ -333,17 +333,18 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
   const [editing, setEditing] = useState(false)
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
   const waiting = byUpdate.filter((a) => views[a.id].blockedOnYou)
-  const open = byUpdate.filter((a) => !waiting.includes(a) && views[a.id].group !== 'done')
+  const open = byUpdate.filter((a) => views[a.id].group === 'active')
+  const paused = byUpdate.filter((a) => !views[a.id].blockedOnYou && views[a.id].group === 'paused')
   const delivered = byUpdate
     .filter((a) => !waiting.includes(a) && views[a.id].group === 'done')
     .slice(0, 6)
   const selection = useAffairSelection(
-    p ? [...waiting, ...open, ...delivered] : [],
+    p ? [...waiting, ...open, ...paused, ...delivered] : [],
     ownerId + '/' + tab,
   )
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
-  const pausable = affairs.some((a) => views[a.id].tone === 'run')
-  const paused = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
+  const pausable = affairs.some((a) => views[a.id].primaryAction.kind === 'pause')
+  const resumable = affairs.some((a) => a.paused?.reason.startsWith(PAUSED_BY_USER))
   const role = p.roleRef
     ? (roles.find((r) => agentRoleRefsEqual(r, p.roleRef))?.label ?? p.roleRef.roleId) +
       ' · v' +
@@ -364,7 +365,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
       {list.length ? (
         <div className="own-card-grid">
           {list.map((a) => (
-            <AffairCard key={a.id} a={a} owner={p} selection={selection} />
+            <AffairCard key={a.id} a={a} selection={selection} />
           ))}
         </div>
       ) : (
@@ -400,7 +401,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
                 ＋ 给{p.name}派活
               </button>
             )}
-            {p.status === 'active' && (pausable || paused) && (
+            {p.status === 'active' && (pausable || resumable) && (
               <details className="own-desk-menu">
                 <summary aria-label="看板更多操作">⋯</summary>
                 <div>
@@ -451,6 +452,7 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
         <AffairBoardSelection key={selection.surfaceId} selection={selection}>
           {section('等你定', waiting, '现在没有卡住等你的事。', 'wait')}
           {section('进行中', open, '没有进行中的事。', 'open')}
+          {!!paused.length && section('已暂停', paused, '', 'paused')}
           {!!delivered.length && section('最近交付', delivered, '', 'done')}
         </AffairBoardSelection>
       </div>

@@ -174,7 +174,14 @@ export type AgentPanelTimelineItem =
       conversationId: string
       workspaceKey: string | null
     }
-  | { kind: 'status'; id: string; label: string; detail?: string }
+  | {
+      kind: 'status'
+      id: string
+      label: string
+      detail?: string
+      timestamp?: number
+      action?: { label: string; run: () => void }
+    }
   | { kind: 'question'; id: string; question: AgentPanelQuestionModel }
 
 export interface AgentPanelEmptyModel {
@@ -350,10 +357,21 @@ export const AgentPanelHeaderOverride = createContext<
   ((header: AgentPanelHeaderModel) => ReactElement) | null
 >(null)
 
+function timelineTime(item: AgentPanelTimelineItem) {
+  if (item.kind === 'message') return item.message.timestamp
+  return (item.kind === 'status' ? item.timestamp : undefined) ?? Number.MAX_SAFE_INTEGER
+}
+type TimelineNotice = Extract<AgentPanelTimelineItem, { kind: 'status' }> & { timestamp: number }
+export const AgentPanelTimelineNotices = createContext<TimelineNotice[]>([])
+
 export function AgentPanelView({ model }: { model: AgentPanelViewModel }): ReactElement {
   const renderHeader = useContext(AgentPanelHeaderOverride)
   const mainRef = useRef<HTMLDivElement>(null)
-  const timelineRevision = model.timeline
+  const notices = useContext(AgentPanelTimelineNotices)
+  const timeline = notices.length
+    ? [...model.timeline, ...notices].sort((a, b) => timelineTime(a) - timelineTime(b))
+    : model.timeline
+  const timelineRevision = timeline
     .map((item) =>
       item.kind === 'message'
         ? agentPanelMessageRevision(item.message)
@@ -385,7 +403,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
         {!compact && <ContextBar chips={model.contextChips} />}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
         <MessageTimeline
-          items={model.timeline}
+          items={timeline}
           empty={compact ? undefined : model.empty}
           showAuthor={compact}
           activities={model.activities}
@@ -773,6 +791,7 @@ export function MessageTimeline({
               <span />
               <strong>{item.label}</strong>
               {item.detail ? <em>{item.detail}</em> : null}
+              {item.action && <button onClick={item.action.run}>{item.action.label}</button>}
               <span />
             </div>
           )

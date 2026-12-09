@@ -1259,7 +1259,7 @@ async function main() {
   })
 
   await runCheck('local and remote use one Agent Panel and IME-safe Composer', async () => {
-    // 顶栏「当前会话」：未显示对话时展开当前会话。
+    // 顶栏「当前对话」：未显示对话时展开当前会话。
     const chatToggle = page.locator('.app-topbar-conversation-current')
     if ((await chatToggle.getAttribute('aria-pressed')) !== 'true') await chatToggle.click()
 
@@ -1804,9 +1804,9 @@ async function main() {
       'current conversation toggle is missing',
     )
     const chatToggle = page.locator('.app-topbar-conversation-current')
-    if ((await chatToggle.getAttribute('title')) === '收起会话') await chatToggle.click()
-    // 会话列表回到右栏（ADR 0042）：顶栏「会话列表」在右栏原位显示列表。
-    await clickByTitle(page, '会话列表')
+    if ((await chatToggle.getAttribute('title')) === '收起对话面板') await chatToggle.click()
+    // 项目会话列表回到右栏（ADR 0042）：顶栏「项目会话列表」在右栏原位显示列表。
+    await clickByTitle(page, '项目会话列表')
     const threadRow = page
       .locator('.agent-navigation-list .session-sidebar-row[data-conversation-id]')
       .first()
@@ -1840,7 +1840,7 @@ async function main() {
         .evaluate((element) => getComputedStyle(element).webkitAppRegion)) !== 'drag',
       'conversation controls are part of the window drag region',
     )
-    const expandList = page.getByRole('button', { name: '会话列表', exact: true })
+    const expandList = page.getByRole('button', { name: '项目会话列表', exact: true })
     if (await expandList.count()) await expandList.click()
     await threadRow.click({ button: 'right' })
     const contextMenu = page.locator('.unified-context-menu')

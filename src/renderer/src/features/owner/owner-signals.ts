@@ -1,8 +1,7 @@
-import { useEffect } from 'react'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { useOwners } from './owner-store'
-import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
+import { pendingMemory, useOwnerMemory } from './owner-profiles-store'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { homeMatches, homeOf } from './affair-home'
@@ -12,12 +11,6 @@ import { useAgentStore } from '../../stores/agent-store'
 import type { Affair } from './affair'
 
 // The project Bot and 交办 entries share a count. The status bar aggregates across projects.
-
-/** Delivered within this window still counts as news. */
-export const RECENT_DELIVERY_MS = 2 * 24 * 3600 * 1000
-
-export const recentlyDelivered = (a: Affair, p: AffairPresentation, now = Date.now()) =>
-  !!a.ownerId && p.group === 'done' && (p.tone === 'warn' || now - a.updated < RECENT_DELIVERY_MS)
 
 /** Permissions have a short response window. Other asks are newest first. */
 export function askOrder(a: Affair, b: Affair, views: Record<string, AffairPresentation>) {
@@ -53,7 +46,7 @@ export function deriveBotRuntimeState(
         ? 'waiting'
         : running
           ? 'working'
-          : mine.some((a) => a.paused)
+          : mine.some((a) => views[a.id].group === 'paused')
             ? 'paused'
             : 'idle'
   return {
@@ -78,12 +71,6 @@ export function useBotRuntimeState(profile: OwnerProfile) {
   return deriveBotRuntimeState(profile, affairs, views, running, pending)
 }
 
-/** Red count across every project, including closed ones. */
-export function useBotRedTotal(): number {
-  const views = useAffairPresentations()
-  return useOwners((s) => s.items.filter((a) => views[a.id]?.blockedOnYou).length)
-}
-
 /** Red count of the project open in the top bar. */
 export function useProjectRedTotal(): number {
   const views = useAffairPresentations()
@@ -94,23 +81,4 @@ export function useProjectRedTotal(): number {
   return items.filter(
     (a) => views[a.id].blockedOnYou && homeMatches(homeOf(a), workspace, spaces, at[a.id]),
   ).length
-}
-
-/** Gray count: memories waiting for confirmation (active Bots) and recent deliveries. */
-export function useBotGrayTotal(): number {
-  const views = useAffairPresentations()
-  const profiles = useOwnerProfiles((s) => s.items)
-  const memory = useOwnerMemory((s) => s.entries)
-  const delivered = useOwners(
-    (s) => s.items.filter((a) => views[a.id] && recentlyDelivered(a, views[a.id])).length,
-  )
-  useEffect(() => {
-    for (const p of profiles) if (!memory[p.id]) void useOwnerMemory.getState().load(p.id)
-  }, [profiles, memory])
-  return (
-    delivered +
-    profiles
-      .filter((p) => p.status === 'active')
-      .reduce((n, p) => n + pendingMemory(memory[p.id]).length, 0)
-  )
 }

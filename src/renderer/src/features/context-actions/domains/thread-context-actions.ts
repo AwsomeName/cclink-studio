@@ -143,7 +143,7 @@ export function createThreadContextCommands(): Command[] {
     },
     {
       id: 'agent.restoreConversation',
-      label: '恢复到会话列表',
+      label: '恢复到项目会话',
       contextOnly: true,
       category: '会话',
       visible: (context) => Boolean(currentThread(context)?.archivedAt),

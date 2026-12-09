@@ -7,6 +7,7 @@ import { pendingSkips, planSources, sourceLabel } from './research'
 import { unfinishedWorker } from './research-work-core'
 
 export interface AffairRuntimeFacts {
+  viewedDeliveryAt?: number
   now: number
   runtimeBusy?: boolean
   runtimeQueued?: boolean
@@ -80,7 +81,13 @@ export interface AffairPresentation {
   stepSummary: string
   activityHint: string
   blockedOnYou: boolean
+  ownerId: Affair['ownerId']
   ownerName: string
+  /** Only verified deliveries contribute an unread item, independently of their current blocker. */
+  unreadDelivery?: { gaps: number }
+  /** Absent until an agreement defines its scope. An empty agreement scope is meaningful. */
+  scope?: string[]
+  deskRevision?: { current: boolean; rows?: ReturnType<typeof revisedAgreement>['rows'] }
 }
 
 type State = Pick<
@@ -140,7 +147,36 @@ function explicitQuestion(reply: string) {
     )
 }
 
-function classify(a: Affair, f: AffairRuntimeFacts, name: string): State {
+export const DELIVERY_WINDOW = 48 * 3600_000
+
+export function deliveryAt(a: Affair): number | undefined {
+  if (!a.ownerId || a.directory?.error) return
+  if (a.research ? a.research.phase !== 'done' : !a.result) return
+  return a.directory ? a.directory.deliveries?.at(-1)?.at : a.updated
+}
+
+function reviewDeskRevision(a: Affair, now: number): AffairPresentation['deskRevision'] {
+  const proposal = a.directory?.deskRevision
+  if (!proposal) return
+  if (proposal.revision !== a.directory?.revision || proposal.expiresAt <= now)
+    return { current: false }
+  if (a.research?.plan) {
+    try {
+      const { rows } = revisedAgreement(a.research.plan, a.writableSubdirs ?? [], proposal.changes)
+      if (rows.length) return { current: true, rows }
+    } catch {
+      // Incompatible targets can still be rejected without applying any changes.
+    }
+  }
+  return { current: true }
+}
+
+function classify(
+  a: Affair,
+  f: AffairRuntimeFacts,
+  name: string,
+  review: AffairPresentation['deskRevision'],
+): State {
   const r = a.research
   const phase = r?.phase
   const delivered = affairDelivered(a)
@@ -211,6 +247,24 @@ function classify(a: Affair, f: AffairRuntimeFacts, name: string): State {
       primaryAction: action('allow', '允许并继续', permission.id),
       secondaryAction: action('deny', '跳过 / 拒绝', permission.id),
     }
+  if (
+    review?.current &&
+    f.owner?.status !== 'disabled' &&
+    a.paused?.reason !== PAUSED_OWNER_DISABLED
+  )
+    return {
+      tone: 'wait',
+      label: '等你确认修订',
+      blocker: '卡在你',
+      summary: review.rows ? '请核对主聊天提议的约定变更。' : '提议已失效，请在主聊天重新提议。',
+      evidence: review.rows?.map(
+        (x) => x.label + '：' + (x.before || '无') + ' → ' + (x.after || '无'),
+      ),
+      primaryAction: review.rows
+        ? action('acceptDesk', '采纳')
+        : action('discuss', '去主聊天重新提议'),
+      secondaryAction: action('rejectDesk', '拒绝'),
+    }
   if (f.runtimeBusy || f.runtimeQueued || f.answering || f.workerLoading) {
     const queued = f.runtimeQueued || f.answering?.queued
     const step = currentSteps(a)
@@ -252,7 +306,7 @@ function classify(a: Affair, f: AffairRuntimeFacts, name: string): State {
       blockedOnYou:
         !!disabled &&
         (!a.paused || a.paused.reason === PAUSED_OWNER_DISABLED) &&
-        (!delivered || !!r?.proposal || !!directory?.deskRevision),
+        (!delivered || !!r?.proposal || !!review?.current),
       primaryAction: reassign
         ? action('reassign', '改派给同项目 Bot')
         : disabled
@@ -273,30 +327,6 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
   const draft = action('draft', '让' + name + '继续起草')
   const report = action('report', '打开报告')
   const snapshots = '已保留 ' + (r?.docs.length ?? 0) + ' 份原文'
-  const desk = directory?.deskRevision
-  if (desk && directory) {
-    let changes: string[] = []
-    if (desk.revision === directory.revision && desk.expiresAt > f.now && r?.plan) {
-      try {
-        changes = revisedAgreement(r.plan, a.writableSubdirs ?? [], desk.changes).rows.map(
-          (x) => x.label + '：' + (x.before || '无') + ' → ' + (x.after || '无'),
-        )
-      } catch {
-        /* obsolete target */
-      }
-    }
-    return {
-      tone: 'wait',
-      label: '等你确认修订',
-      blocker: '卡在你',
-      summary: changes.length ? '请核对主聊天提议的约定变更。' : '提议已失效，请在主聊天重新提议。',
-      evidence: changes,
-      primaryAction: changes.length
-        ? action('acceptDesk', '确认修订并继续')
-        : action('discuss', '去主聊天重新提议'),
-      secondaryAction: action('rejectDesk', '不改，返回'),
-    }
-  }
   if (r?.proposal)
     return {
       tone: 'wait',
@@ -470,7 +500,10 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
 
 export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): AffairPresentation {
   const ownerName = facts.owner?.name ?? (a.ownerId ? 'Bot' : '未指派')
-  const state = classify(a, facts, ownerName)
+  const deskRevision = reviewDeskRevision(a, facts.now)
+  const state = classify(a, facts, ownerName, deskRevision)
+  const at = deliveryAt(a)
+  const plan = a.research?.plan
   const group =
     state.group ?? (state.tone === 'run' ? 'active' : state.tone === 'paused' ? 'paused' : 'wait')
   const updated = new Date(a.updated)
@@ -484,6 +517,15 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
   const timeHint = state.timeHint ?? '最近变更于 ' + changedAt
   return {
     ...state,
+    deskRevision,
+    unreadDelivery:
+      at !== undefined && (facts.viewedDeliveryAt ?? -1) < at && facts.now < at + DELIVERY_WINDOW
+        ? { gaps: a.directory?.deliveries?.at(-1)?.gaps ?? a.research?.report?.gaps?.length ?? 0 }
+        : undefined,
+    scope: plan
+      ? [...(plan.folders ?? []).map((folder) => folder.label), ...plan.repos]
+      : undefined,
+    ownerId: a.ownerId,
     ownerName,
     group,
     timeHint,

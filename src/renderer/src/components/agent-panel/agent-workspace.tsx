@@ -19,7 +19,7 @@ const listScrollPositions = new Map<string, number>()
 
 /**
  * The Agent area shows one page at a time (ADR 0042, 2026-12-05): the current conversation, or —
- * from the top bar's「会话列表」— this project's conversation list in the same place. The chat stays
+ * from the top bar's「项目会话列表」— this project's conversation list in the same place. The chat stays
  * mounted but hidden while the list shows, so drafts and scroll positions survive.
  * Presentation only. Run subscriptions and cancellation stay outside this component.
  */
@@ -79,33 +79,37 @@ export function AgentWorkspace({
           </OtherSessionCounts.Provider>
         </div>
         {listVisible && (
-          <nav className="agent-navigation-list" aria-label="会话列表" style={{ width: '100%' }}>
+          <nav
+            className="agent-navigation-list"
+            aria-label="项目会话列表"
+            style={{ width: '100%' }}
+          >
             <div className="agent-navigation-list-heading">
-              {workspace.kind === 'remote' ? (
-                <span>会话列表</span>
-              ) : filter ? (
-                <>
-                  <span>
-                    {filter} · {byStatus[filter].length}
-                  </span>
-                  <button type="button" onClick={() => showFilter(null)}>
-                    查看全部
-                  </button>
-                </>
-              ) : (
-                <div className="agent-list-filters" role="group" aria-label="会话范围">
-                  <button type="button" aria-pressed={!archived} onClick={() => showFilter(null)}>
-                    全部会话
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={archived}
-                    onClick={() => showFilter(null, true)}
-                  >
-                    已归档 <span>{groups.closed.length}</span>
-                  </button>
-                </div>
-              )}
+              <span>项目会话列表</span>
+              {workspace.kind !== 'remote' &&
+                (filter ? (
+                  <>
+                    <span>
+                      {filter} · {byStatus[filter].length}
+                    </span>
+                    <button type="button" onClick={() => showFilter(null)}>
+                      查看全部
+                    </button>
+                  </>
+                ) : (
+                  <div className="agent-list-filters" role="group" aria-label="会话范围">
+                    <button type="button" aria-pressed={!archived} onClick={() => showFilter(null)}>
+                      全部
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={archived}
+                      onClick={() => showFilter(null, true)}
+                    >
+                      已归档 <span>{groups.closed.length}</span>
+                    </button>
+                  </div>
+                ))}
             </div>
             <div
               className="agent-navigation-list-content"

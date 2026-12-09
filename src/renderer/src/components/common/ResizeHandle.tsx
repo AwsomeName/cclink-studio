@@ -132,7 +132,7 @@ export function ResizeHandle({
         area === 'sidebar'
           ? '侧栏宽度'
           : area === 'agent-sessions'
-            ? '会话列表宽度'
+            ? '项目会话列表宽度'
             : 'Agent 面板宽度'
       }
       tabIndex={0}

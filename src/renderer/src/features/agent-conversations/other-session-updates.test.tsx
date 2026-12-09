@@ -38,7 +38,7 @@ describe('OtherSessionUpdates', () => {
     expect(html).toContain('agent-other-updates is-segmented')
     const labels = [...html.matchAll(/aria-label="([^"]+)"/gu)]
       .map((match) => match[1])
-      .filter((label) => label !== '其他会话动态')
+      .filter((label) => label !== '其他项目会话动态')
     expect(labels).toEqual(['待确认 1', '运行中 1', '新完成 2'])
     expect(html.match(/<button\b/gu)).toHaveLength(3)
     expect(html).toContain('data-status="待确认"')

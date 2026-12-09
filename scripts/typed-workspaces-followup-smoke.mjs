@@ -223,13 +223,13 @@ try {
   const agentWidth = (await agentPanel.boundingBox()).width
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '会话列表', exact: true })
+    .getByRole('button', { name: '项目会话列表', exact: true })
     .click()
   await page.screenshot({ path: join(root, 'editor-conversation-list.png') })
   assert.equal((await agentPanel.boundingBox()).width, agentWidth)
   await page
     .locator('.app-topbar-agent-actions')
-    .getByRole('button', { name: '新建会话', exact: true })
+    .getByRole('button', { name: '新建项目会话', exact: true })
     .click()
   assert.equal((await agentPanel.boundingBox()).width, agentWidth)
   await page.screenshot({ path: join(root, 'editor-new-conversation.png') })
@@ -516,7 +516,7 @@ try {
   pass('重启保留等待人工事务原 ID/节点，未隐式执行')
   await file('版面验收.md')
   await page.getByRole('button', { name: '切到正文', exact: true }).waitFor()
-  await page.getByRole('button', { name: '当前会话', pressed: false }).waitFor()
+  await page.getByRole('button', { name: '当前对话', pressed: false }).waitFor()
   assert.match(await page.locator('.source-text-editor textarea').inputValue(), /源码继续编辑/)
   pass('重启恢复标签打开方式、未保存正文与专注版面')
   for (const [path, content] of originals) assert.equal(await readFile(path, 'utf8'), content, path)

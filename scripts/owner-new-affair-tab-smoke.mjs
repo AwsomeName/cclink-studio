@@ -33,7 +33,7 @@ const tabList = () =>
 const active = async () => (await tabList()).find((tab) => tab.active)
 const formTab = () => s.page.locator('[role="tab"][aria-label="新建事务"]')
 const chatButton = () =>
-  s.page.locator('button[aria-label="收起会话"], button[aria-label="当前会话"]')
+  s.page.locator('button[aria-label="收起对话面板"], button[aria-label="当前对话"]')
 const chatShown = async () => (await chatButton().first().getAttribute('aria-pressed')) === 'true'
 const openHandover = async () => {
   if (await s.page.locator('.own-exec-tree').isVisible()) return
@@ -95,7 +95,7 @@ try {
   step('3 重启后“新建事务”Tab 和草稿都恢复')
 
   // 4. Hide the Agent panel, then submit.
-  if (await chatShown()) await s.page.locator('button[aria-label="收起会话"]').click()
+  if (await chatShown()) await s.page.locator('button[aria-label="收起对话面板"]').click()
   assert(!(await chatShown()), 'Agent 面板没有收起')
   const before = await tabList()
   const index = before.findIndex((tab) => tab.id === form.id)

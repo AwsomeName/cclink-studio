@@ -20,6 +20,8 @@ async function call(method, params) {
 const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
+  if (setup.draftSmoke === 'hold') return new Promise(() => {})
+  if (setup.draftSmoke === 'reply') return '请补充调研目标。'
   const listed = (await call('tools/list', {})).tools.map((t) => t.name)
   if (setup.revisionSmoke) {
     if (input.includes('你是本事务 Bot')) {

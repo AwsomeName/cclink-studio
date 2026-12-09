@@ -23,6 +23,10 @@
   background: var(--bg-sidebar);
 }
 .agent-navigation-list-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 10px 12px 4px;
   font-size: 12px;
   color: var(--text-secondary);

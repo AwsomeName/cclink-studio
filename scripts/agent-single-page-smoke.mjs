@@ -40,7 +40,7 @@ try {
   const panel = page.locator('.agent-workspace')
   const top = page.locator('.app-topbar-agent-actions')
   const button = (name) =>
-    (['新建会话', '会话列表', '收起会话列表', '返回会话', '当前会话', '收起会话'].includes(name)
+    (['新建项目会话', '项目会话列表', '收起项目会话列表', '返回会话', '当前对话', '收起对话面板'].includes(name)
       ? top
       : panel
     ).getByRole('button', {
@@ -63,7 +63,7 @@ try {
   if (await backToWorkbench.isVisible().catch(() => false)) await backToWorkbench.click()
   let width = (await panel.boundingBox()).width
   async function create(title, note) {
-    await button('新建会话').click()
+    await button('新建项目会话').click()
     await page.waitForFunction(() => document.activeElement?.matches('.agent-workspace textarea'))
     await panel.locator('.conversation-edit-title').click()
     await panel.getByLabel('会话标题').fill(title)
@@ -71,8 +71,8 @@ try {
     await button('保存').click()
   }
   assert.equal(await panel.locator('.agent-workspace-header').count(), 0)
-  const quietSwitch = await button('会话列表').boundingBox()
-  // Agent 在中间时，「当前会话」「会话列表」只换内容，不收成空白工作台。
+  const quietSwitch = await button('项目会话列表').boundingBox()
+  // Agent 在中间时，「当前对话」「项目会话列表」只换内容，不收成空白工作台。
   assert.equal(
     await panel
       .locator('[data-agent-panel-variant]')
@@ -80,8 +80,8 @@ try {
       .getAttribute('data-agent-panel-variant'),
     'center',
   )
-  assert.equal(await button('当前会话').getAttribute('aria-pressed'), 'true')
-  await button('当前会话').click()
+  assert.equal(await button('当前对话').getAttribute('aria-pressed'), 'true')
+  await button('当前对话').click()
   await page.waitForTimeout(200)
   assert.equal(
     await panel
@@ -90,7 +90,7 @@ try {
       .getAttribute('data-agent-panel-variant'),
     'center',
   )
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   await panel.locator('.agent-navigation-list:visible').waitFor()
   await button('返回会话').click()
   await panel.locator('.agent-navigation-list:visible').waitFor({ state: 'detached' })
@@ -107,17 +107,17 @@ try {
     'side',
   )
   width = (await panel.boundingBox()).width
-  await button('收起会话').click()
+  await button('收起对话面板').click()
   await panel.waitFor({ state: 'detached' })
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   await panel.locator('.agent-navigation-list:visible').waitFor()
-  await button('收起会话列表').click()
+  await button('收起项目会话列表').click()
   await panel.waitFor({ state: 'detached' })
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   await panel.locator('.agent-navigation-list:visible').waitFor()
-  await button('当前会话').click()
+  await button('当前对话').click()
   await panel.locator('.agent-navigation-list').waitFor({ state: 'hidden' })
-  await button('收起会话').click()
+  await button('收起对话面板').click()
   await panel.waitFor({ state: 'detached' })
   assert.equal(await panel.locator('.agent-other-updates').count(), 0)
   await create('生成摘要', '正在处理')
@@ -125,7 +125,7 @@ try {
   await create('校对更新日志', '草稿核对')
   await create('发布前检查', '等公证回执')
   await panel.locator('textarea:visible').fill('下次继续核对公证结果。')
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   assert.equal((await panel.boundingBox()).width, width)
   const lookup = (title) =>
     panel
@@ -209,11 +209,11 @@ try {
     'PASS: running and pending-confirmation sessions protected in both list and context menu',
   )
 
-  const search = panel.getByPlaceholder('搜索会话')
+  const search = panel.getByPlaceholder('搜索项目会话')
   await page.screenshot({ path: join(evidence, 'topbar-list.png') })
   await search.fill('发布前检查')
   assert.equal(await panel.locator('[data-conversation-id]:visible').count(), 1)
-  await button('当前会话').click()
+  await button('当前对话').click()
   const draft = '下次继续核对公证结果。'
   const assertCurrentDraft = async () => {
     assert.match(await panel.locator('.conversation-edit-title:visible').innerText(), /发布前检查/)
@@ -233,7 +233,7 @@ try {
   const topSlot = await bounds('.agent-input-top-slot:visible')
   const emptyTrigger = await bounds('.agent-resource-empty-trigger:visible')
   const usage = await bounds('.agent-chat-usage-button:visible')
-  assert.deepEqual(await button('会话列表').boundingBox(), quietSwitch)
+  assert.deepEqual(await button('项目会话列表').boundingBox(), quietSwitch)
   await page.screenshot({ path: join(evidence, 'topbar-chat.png') })
   assert.equal(await panel.locator('.agent-update-count:visible').count(), 3)
   // The title and its pencil share one compact line; the annotation sits under it; updates + divider + chevron sit on the right.
@@ -309,7 +309,7 @@ try {
       await panel.locator('.agent-navigation-list-heading').innerText(),
       new RegExp(label),
     )
-    await button('当前会话').click()
+    await button('当前对话').click()
   }
   await statusButton('运行中').click()
   await panel.screenshot({ path: join(evidence, 'studio-updates.png') })
@@ -319,20 +319,20 @@ try {
   await button('已归档 0').click()
   await panel.getByText('暂无已归档会话', { exact: true }).waitFor()
   assert.equal(await visibleRows.count(), 0)
-  await button('当前会话').click()
-  await button('会话列表').click()
-  assert.equal(await button('全部会话').getAttribute('aria-pressed'), 'true')
+  await button('当前对话').click()
+  await button('项目会话列表').click()
+  assert.equal(await button('全部').getAttribute('aria-pressed'), 'true')
   assert.equal(await visibleRows.count(), 5)
-  await button('当前会话').click()
+  await button('当前对话').click()
   await statusButton('新完成').click()
   await lookup('校对更新日志').locator('[data-conversation-id]').click()
   assert.equal(await statusButton('新完成').count(), 0)
   for (const label of ['待确认', '运行中']) assert.ok(await statusButton(label).isVisible())
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   const target = lookup('发布前检查')
   await target.locator('[data-conversation-id]').click()
   await assertCurrentDraft()
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   console.log(
     'PASS: independent status buttons show matching IDs, full list clears filters, empty archive is accessible',
   )
@@ -385,10 +385,10 @@ try {
   await button('确认删除').click()
   await errorToast('delete').waitFor()
   assert.equal((await persistedTarget()).title, '发布前检查')
-  await button('当前会话').click()
+  await button('当前对话').click()
   await assertCurrentDraft()
   await panel.screenshot({ path: join(evidence, 'studio-delete-failed-draft.png') })
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   console.log('PASS: failed delete retained selected title and the exact composer draft')
 
   // Delay the real disk write while a user returns to the chat and pastes a new image.
@@ -410,7 +410,7 @@ try {
   }, active)
   await target.getByRole('button', { name: '删除会话' }).click()
   await button('确认删除').click()
-  await button('当前会话').click()
+  await button('当前对话').click()
   await panel.locator('textarea:visible').evaluate((field) => {
     const canvas = document.createElement('canvas')
     return new Promise((resolve) =>
@@ -430,7 +430,7 @@ try {
   await assertCurrentDraft()
   assert.ok(await image.isVisible())
   await image.click()
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   console.log(
     'PASS: image pasted during pending deletion retained in the selected chat; disk history restored',
   )
@@ -440,9 +440,9 @@ try {
   await errorToast('archive').waitFor()
   assert.equal((await persistedTarget()).archivedAt, null)
   assert.equal(await target.getByRole('button', { name: '归档会话' }).isEnabled(), true)
-  await button('当前会话').click()
+  await button('当前对话').click()
   await assertCurrentDraft()
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   await target.getByRole('button', { name: '编辑标题与标注' }).click()
   await panel.getByLabel('个人标注').fill('待回执复核')
   await button('保存').click()
@@ -457,16 +457,16 @@ try {
   assert.equal(await panel.getAttribute('data-agent-navigation'), 'list')
   assert.equal(await target.getByRole('button', { name: '恢复会话' }).isEnabled(), true)
   await panel.screenshot({ path: join(evidence, 'studio-restore-failed.png') })
-  await button('当前会话').click()
+  await button('当前对话').click()
   assert.doesNotMatch(
     await panel.locator('.conversation-edit-title:visible').innerText(),
     /发布前检查/,
   )
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   await button('已归档 1').click()
   await target.locator('[data-conversation-id]').click()
   await assertCurrentDraft()
-  await button('会话列表').click()
+  await button('项目会话列表').click()
   console.log(
     'PASS: failed archive retained chat; failed restoration stayed in archive; retry restored the draft',
   )

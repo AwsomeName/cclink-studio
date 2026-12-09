@@ -188,12 +188,12 @@ export function LocalSessionsList({
   return (
     <div className="sidebar-section">
       {!activityFilter && (
-        <label className="session-sidebar-search" title="搜索会话标题、摘要或工作空间">
+        <label className="session-sidebar-search" title="搜索项目会话标题、摘要或工作空间">
           <IconSearch size={13} />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索会话"
+            placeholder="搜索项目会话"
           />
         </label>
       )}
