@@ -77,24 +77,17 @@ describe('markdown-codec', () => {
     })
   })
 
-  it('rejects destructive extended syntax while tolerating preserved math as text', () => {
+  it('still reports unsupported syntax alongside supported formulas', () => {
     const mdx = analyzeMarkdown("import Card from './Card'\n\n<Card />")
     expect(mdx.safeToEdit).toBe(false)
     expect(mdx.diagnostics.map((item) => item.code)).toContain('unsupported-mdx')
 
     const extended = analyzeMarkdown('$$\nx = 1\n$$\n\n[^a]: note')
     expect(extended.safeToEdit).toBe(false)
-    expect(extended.diagnostics.map((item) => item.code)).toEqual([
-      'unsupported-math',
-      'unsupported-footnote',
-    ])
-    expect(extended.diagnostics[0]).toMatchObject({
-      code: 'unsupported-math',
-      severity: 'warning',
-    })
+    expect(extended.diagnostics.map((item) => item.code)).toEqual(['unsupported-footnote'])
   })
 
-  it('allows math to open as text and only blocks saving when a formula is lost', () => {
+  it('opens inline and display math without hints and blocks a save that loses formulas', () => {
     const source = [
       '# Hebbian 学习',
       '',
@@ -108,9 +101,9 @@ describe('markdown-codec', () => {
     expect(analyzeMarkdown(source)).toMatchObject({
       safeToEdit: true,
       safeToSave: true,
-      diagnostics: [expect.objectContaining({ code: 'unsupported-math', severity: 'warning' })],
+      diagnostics: [],
     })
-    expect(analyzeMarkdown(source, source).safeToSave).toBe(true)
+    expect(analyzeMarkdown(source, source)).toMatchObject({ safeToSave: true, diagnostics: [] })
 
     const lostFormula = '# Hebbian 学习\n\n权重更新公式。\n'
     const unsafe = analyzeMarkdown(source, lostFormula)

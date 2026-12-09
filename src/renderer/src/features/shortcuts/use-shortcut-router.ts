@@ -223,6 +223,14 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         isShortcutBindingAvailable,
       )
       if (!binding) return
+      // Source Markdown exposes only a subset of the rich editor actions. Leave unused
+      // shortcuts (especially undo/redo) to the focused CodeMirror instance.
+      if (binding.scope === 'markdown' && !isShortcutBindingAvailable(binding)) {
+        const tab = useTabStore.getState().getActiveTab()
+        const surface =
+          tab?.type === 'editor' ? getEditorContextSurface(tab.id) : getEmbeddedEditorSurface()
+        if (surface?.supportsMarkdownAction) return
+      }
       const commandState = useCommandStore.getState()
       if (
         shouldSuppressShortcutForUi({

@@ -60,6 +60,7 @@ export interface EditorContextSurface {
   openFind: () => void
   closeFind: () => void
   save?: () => boolean | void | Promise<boolean | void>
+  supportsMarkdownAction?: (action: MarkdownEditorAction) => boolean
   runMarkdownAction?: (action: MarkdownEditorAction) => boolean
 }
 

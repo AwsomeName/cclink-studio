@@ -1,4 +1,20 @@
+import { history, undoDepth, redoDepth } from '@tiptap/pm/history'
 import type { Editor } from '@tiptap/core'
+
+// The history factory shares the plugin key used by the StarterKit instance.
+const historyKey = history().spec.key
+
+export function resetMarkdownUndoHistory(editor: Editor): void {
+  const state = editor.state
+  const undoPlugin = historyKey?.get(state)
+  if (!undoPlugin || (!undoDepth(state) && !redoDepth(state))) return
+  // Reconfigure off-view once without history, then reinstall the configured
+  // instance. Other plugin state (including active search decorations) survives.
+  const withoutHistory = state.reconfigure({
+    plugins: state.plugins.filter((plugin) => plugin !== undoPlugin),
+  })
+  editor.view.updateState(withoutHistory.reconfigure({ plugins: state.plugins }))
+}
 
 interface MarkdownHydrationState {
   hasEditor: boolean

@@ -1,7 +1,68 @@
 import type { Editor, JSONContent } from '@tiptap/core'
 import { protectMarkdownHtml } from './markdown-html-blocks'
-import { prepareMarkdownEditorInput } from './markdown-codec'
+import {
+  prepareMarkdownEditorInput,
+  normalizeMarkdownEditorOutput,
+  normalizeMarkdownSource,
+} from './markdown-codec'
 import { maskTableCellBreaks, restoreTableCellBreaks } from './markdown-table-breaks'
+
+/** Serialize literal dollars as text and TeX as TeX, including after an unrelated edit.
+ * Tiptap's Markdown writer escapes inline Markdown punctuation but does not escape dollars. */
+export function serializeMarkdownEditorDocument(
+  editor: Editor,
+  reference?: string,
+  document?: JSONContent,
+): string {
+  const nativeMath = Boolean(editor.schema.nodes.inlineMath)
+  let json = document ?? editor.getJSON()
+  const children = json.content ?? []
+  const penultimate = children.at(-2)
+  const tail = children.at(-1)
+  // StarterKit appends a cursor paragraph after a final code block or display formula.
+  if (
+    nativeMath &&
+    tail?.type === 'paragraph' &&
+    !tail.content?.length &&
+    (penultimate?.type === 'displayMath' || penultimate?.type === 'codeBlock')
+  ) {
+    json = { ...json, content: children.slice(0, -1) }
+  }
+  function normalize(source: string): string {
+    const result = normalizeMarkdownEditorOutput(source, reference, nativeMath)
+    if (reference?.includes('\r')) {
+      if (normalizeMarkdownSource(reference) === result) return reference
+      if (!reference.replaceAll('\r\n', '').match(/[\r\n]/)) return result.replaceAll('\n', '\r\n')
+    }
+    return result
+  }
+  if (!editor.markdown || !nativeMath)
+    return normalize(editor.markdown ? editor.markdown.serialize(json) : editor.getMarkdown())
+  let placeholder: string | undefined
+  function maskDollars(node: JSONContent): JSONContent {
+    if (
+      editor.schema.nodes[node.type ?? '']?.spec.code ||
+      node.marks?.some((mark) => mark.type === 'code')
+    )
+      return node
+    if (node.marks?.some((mark) => mark.type === 'markdownRawDollar')) {
+      return { ...node, marks: node.marks.filter((mark) => mark.type !== 'markdownRawDollar') }
+    }
+    if (node.text?.includes('$')) {
+      if (!placeholder) {
+        placeholder = 'CCLINKLITERALDOLLAR'
+        const original = JSON.stringify(json)
+        while (original.includes(placeholder)) placeholder += 'X'
+      }
+      return { ...node, text: node.text.replaceAll('$', placeholder) }
+    }
+    if (!node.content) return node
+    const content = node.content.map(maskDollars)
+    return content.some((child, i) => child !== node.content![i]) ? { ...node, content } : node
+  }
+  const source = editor.markdown.serialize(maskDollars(json))
+  return normalize(placeholder ? source.replaceAll(placeholder, '\\$') : source)
+}
 
 /**
  * Tiptap 3.25 parses a valid empty ordered item (`1.`) as a listItem without a
@@ -18,7 +79,9 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
   const literal = editor.schema.nodes.markdownLiteralBlock ? protectMarkdownHtml(source) : null
   const cellBreaks = maskTableCellBreaks(literal?.source ?? source)
   const parsed = restoreTableCellBreaks(
-    editor.markdown.parse(prepareMarkdownEditorInput(cellBreaks.source)),
+    editor.markdown.parse(
+      prepareMarkdownEditorInput(cellBreaks.source, Boolean(editor.schema.nodes.inlineMath)),
+    ),
     cellBreaks.breaks,
     Boolean(editor.schema.nodes.cellBreak),
   )

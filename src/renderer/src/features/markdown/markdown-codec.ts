@@ -1,3 +1,4 @@
+import { isInlineMathBody } from './markdown-math-delimiter'
 import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import { replaceMarkdownSizedImages } from '@shared/markdown-sized-image'
 import { protectMarkdownHtml } from './markdown-html-blocks'
@@ -256,13 +257,6 @@ export function analyzeMarkdown(source: string, serialized?: string): MarkdownAn
       code: 'unsupported-mdx',
       severity: 'error',
       message: '当前版本不支持编辑 MDX/JSX 文件。',
-    })
-  }
-  if (extractMathExpressions(proseSource).length > 0) {
-    diagnostics.push({
-      code: 'unsupported-math',
-      severity: 'warning',
-      message: '数学公式暂按普通文本显示；保存前会检查公式内容是否完整保留。',
     })
   }
   if (FOOTNOTE.test(proseSource)) {
@@ -669,15 +663,12 @@ function scanMathExpressions(source: string): MarkdownMathExpression[] {
     }
 
     const rawContent = source.slice(contentStart, closing)
-    const closesCurrencyRange =
-      !display && /^\d/.test(rawContent) && /\d/.test(source[closing + delimiterLength] ?? '')
     const validInline =
       display ||
-      (rawContent.length > 0 &&
-        !/^\s/.test(rawContent) &&
-        !/\s$/.test(rawContent) &&
-        !rawContent.includes('\n') &&
-        !closesCurrencyRange)
+      isInlineMathBody(
+        rawContent,
+        source.slice(closing + delimiterLength, closing + delimiterLength + 1),
+      )
     if (validInline && rawContent.trim()) {
       expressions.push({
         start: index,
@@ -705,7 +696,7 @@ function normalizeMathExpressionContent(content: string, display: boolean): stri
 
 const MATH_MARKDOWN_PUNCTUATION = new Set([...`!"#%&'()*+,-./:;<=>?@[]^_\`{|}~`])
 
-export function prepareMarkdownEditorInput(source: string): string {
+export function prepareMarkdownEditorInput(source: string, nativeMath = false): string {
   const normalized = normalizeEmptyTaskListItems(
     expandSameLineListHeadings(
       normalizeMarkdownTaskListIndentation(
@@ -713,6 +704,7 @@ export function prepareMarkdownEditorInput(source: string): string {
       ),
     ),
   )
+  if (nativeMath) return normalized
   const masked = maskInlineCode(maskFencedBlocks(normalized, scanMarkdownBlocks(normalized)))
   const expressions = scanMathExpressions(masked)
   if (expressions.length === 0) return normalized
@@ -885,20 +877,74 @@ function expandSameLineListHeadings(source: string): string {
     .join('\n')
 }
 
-export function normalizeMarkdownEditorOutput(source: string, referenceSource?: string): string {
+export function normalizeMarkdownEditorOutput(
+  source: string,
+  referenceSource?: string,
+  nativeMath = false,
+): string {
   if (source.includes('<') || referenceSource?.includes('<')) {
     const literal = protectMarkdownHtml(source, referenceSource)
     if (literal.blocks.length) {
-      return literal.restore(normalizeEditorOutput(literal.source, literal.reference))
+      return literal.restore(
+        normalizeProtectedMarkdown(literal.source, literal.reference, nativeMath),
+      )
     }
   }
-  return normalizeEditorOutput(source, referenceSource)
+  return normalizeProtectedMarkdown(source, referenceSource, nativeMath)
 }
 
-function normalizeEditorOutput(source: string, referenceSource?: string): string {
-  const body = normalizeEditorOutputBody(source, referenceSource)
+function normalizeProtectedMarkdown(
+  source: string,
+  referenceSource: string | undefined,
+  nativeMath: boolean,
+): string {
+  if (nativeMath && (source.includes('$') || referenceSource?.includes('$'))) {
+    // Keep exact TeX bytes outside the legacy text-node escape and blank-line repairs.
+    let prefix = 'CCLINKMATHEXPR'
+    while (source.includes(prefix) || referenceSource?.includes(prefix)) prefix += 'X'
+    const originals: string[] = []
+    const ids = new Map<string, number>()
+    const mask = (value: string): string => {
+      const ranges = scanMathExpressions(
+        maskInlineCode(maskFencedBlocks(value, scanMarkdownBlocks(value))),
+      )
+      let cursor = 0
+      let result = ''
+      for (const range of ranges) {
+        const raw = value.slice(range.start, range.end)
+        const id = ids.get(raw) ?? originals.length
+        if (!ids.has(raw)) {
+          ids.set(raw, id)
+          originals.push(raw)
+        }
+        result += value.slice(cursor, range.start) + prefix + id + 'END'
+        cursor = range.end
+      }
+      return result + value.slice(cursor)
+    }
+    const masked = mask(normalizeMarkdownSource(source))
+    const reference =
+      referenceSource === undefined ? undefined : mask(normalizeMarkdownSource(referenceSource))
+    if (originals.length) {
+      return normalizeEditorOutput(masked, reference, true).replace(
+        new RegExp(prefix + '(\\d+)END', 'g'),
+        (_, id: string) => originals[Number(id)],
+      )
+    }
+  }
+  return normalizeEditorOutput(source, referenceSource, nativeMath)
+}
+
+function normalizeEditorOutput(
+  source: string,
+  referenceSource?: string,
+  nativeMath = false,
+): string {
+  const body = normalizeEditorOutputBody(source, referenceSource, nativeMath)
   const output =
-    referenceSource === undefined ? body : restoreUntouchedMarkdownBlocks(body, referenceSource)
+    referenceSource === undefined
+      ? body
+      : restoreUntouchedMarkdownBlocks(body, referenceSource, nativeMath)
   // The serializer never ends with a newline; a file that had one keeps it, so saving an edit
   // does not also rewrite the last line.
   return referenceSource?.endsWith('\n') && output !== '' && !output.endsWith('\n')
@@ -906,13 +952,17 @@ function normalizeEditorOutput(source: string, referenceSource?: string): string
     : output
 }
 
-function normalizeEditorOutputBody(source: string, referenceSource?: string): string {
+function normalizeEditorOutputBody(
+  source: string,
+  referenceSource?: string,
+  nativeMath = false,
+): string {
   const normalized = restoreUntouchedMarkdownTables(
     collapseSerializerBlankLines(replaceTableCellLineSeparators(normalizeMarkdownSource(source))),
     referenceSource === undefined ? undefined : normalizeMarkdownSource(referenceSource),
   )
   // This pass only restores math and escapes literal dollars. Most documents need neither.
-  if (!normalized.includes('$')) return normalized
+  if (nativeMath || !normalized.includes('$')) return normalized
   const masked = maskInlineCode(maskFencedBlocks(normalized, scanMarkdownBlocks(normalized)))
   const expressions = scanMathExpressions(masked)
   const normalizedReference =
@@ -963,11 +1013,23 @@ function normalizeEditorOutputBody(source: string, referenceSource?: string): st
   return restored
 }
 
+export function hasMarkdownClipboardBlock(source: string): boolean {
+  return markdownStructureParser
+    .parse(source, {})
+    .some((token) =>
+      ['heading_open', 'fence', 'table_open', 'bullet_list_open', 'ordered_list_open'].includes(
+        token.type,
+      ),
+    )
+}
+
 /**
  * Top-level block line ranges as the Markdown parser itself sees them (a list with lazy
  * continuation lines is one block), 1-based and inclusive, trailing blank lines excluded.
  */
-function topLevelMarkdownBlocks(source: string): Array<{ startLine: number; endLine: number }> {
+export function topLevelMarkdownBlocks(
+  source: string,
+): Array<{ startLine: number; endLine: number }> {
   const lines = source.split('\n')
   const blocks: Array<{ startLine: number; endLine: number }> = []
   for (const token of markdownStructureParser.parse(source, {})) {
@@ -995,13 +1057,47 @@ function renderedBlockKey(text: string): string {
   return key
 }
 
+/** Tiptap escapes even inactive inline punctuation, e.g. the tilde in $5~$10. When
+ * editing prose, reuse the spelling of corresponding delimiters from the reference.
+ * Verify the result with the block parser before accepting any substituted escapes.
+ * TeX, fenced code and preserved HTML have their own lossless serialization paths. */
+function preserveTextEscapes(text: string, reference: string, key: string): string {
+  if (!/\\[`*_\[\]~]/.test(text)) return text
+  const punctuation = /\\[\\`*_\[\]~]|[`*_\[\]~]/g
+  const old = Array.from(reference.matchAll(punctuation))
+  const next = Array.from(text.matchAll(punctuation))
+  const character = (match: RegExpMatchArray) => match[0].at(-1)
+  let left = 0
+  while (left < old.length && left < next.length && character(old[left]) === character(next[left]))
+    left++
+  let right = 0
+  while (
+    right < old.length - left &&
+    right < next.length - left &&
+    character(old[old.length - right - 1]) === character(next[next.length - right - 1])
+  )
+    right++
+  let index = 0
+  const candidate = text.replace(punctuation, (raw) => {
+    const i = index++
+    if (i < left) return old[i][0]
+    if (i >= next.length - right) return old[old.length - next.length + i][0]
+    return raw
+  })
+  return candidate !== text && renderedBlockKey(candidate) === key ? candidate : text
+}
+
 /**
  * The serializer writes its own spelling for everything it touches: `__x__` becomes `**x**`,
  * `*` bullets become `-`, Setext headings become `#`. A top-level block that renders exactly as
  * a block of the document on disk keeps that block's original text, in document order, so saving
  * one edit leaves every block the user did not change byte-for-byte as it was.
  */
-export function restoreUntouchedMarkdownBlocks(markdown: string, reference: string): string {
+export function restoreUntouchedMarkdownBlocks(
+  markdown: string,
+  reference: string,
+  preserveInlineEscapes = false,
+): string {
   const referenceSource = normalizeMarkdownSource(stripCclinkMarkdownMetadata(reference))
   const referenceLines = referenceSource.split('\n')
   const referenceBlocks = topLevelMarkdownBlocks(referenceSource).map((block) => {
@@ -1012,14 +1108,23 @@ export function restoreUntouchedMarkdownBlocks(markdown: string, reference: stri
   const lines = markdown.split('\n')
   const replacements: Array<{ start: number; end: number; text: string }> = []
   let cursor = 0
-  for (const block of topLevelMarkdownBlocks(markdown)) {
+  const blocks = topLevelMarkdownBlocks(markdown)
+  for (const [index, block] of blocks.entries()) {
     const text = lines.slice(block.startLine - 1, block.endLine).join('\n')
     const key = renderedBlockKey(text)
     if (!key) continue
     const match = referenceBlocks.findIndex(
       (candidate, index) => index >= cursor && candidate.key === key,
     )
-    if (match < 0) continue
+    if (match < 0) {
+      // Only compare corresponding blocks; a moved or deleted block has no known local source.
+      if (preserveInlineEscapes && blocks.length === referenceBlocks.length && index >= cursor) {
+        const original = preserveTextEscapes(text, referenceBlocks[index].text, key)
+        if (original !== text)
+          replacements.push({ start: block.startLine - 1, end: block.endLine, text: original })
+      }
+      continue
+    }
     cursor = match + 1
     if (referenceBlocks[match].text !== text) {
       replacements.push({

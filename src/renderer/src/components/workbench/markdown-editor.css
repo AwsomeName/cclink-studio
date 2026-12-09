@@ -1310,3 +1310,79 @@
   font-size: 12px;
   white-space: nowrap;
 }
+
+.markdown-preview-node > button {
+  max-width: 100%;
+  overflow: auto;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  white-space: pre-wrap;
+  cursor: text;
+}
+.markdown-preview-node > button:has(> .markdown-mermaid-image) {
+  background: #fff;
+  border-radius: 6px;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.markdown-mermaid-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.markdown-preview-node [hidden] {
+  display: none !important;
+}
+.markdown-outline {
+  max-height: 25%;
+  overflow: auto;
+  display: grid;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+.markdown-outline button {
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.markdown-outline [aria-current] {
+  color: var(--text-accent);
+  background: var(--bg-hover);
+}
+.markdown-source-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.markdown-source-pane .cm-editor {
+  height: 100%;
+}
+.markdown-source-pane .cm-scroller {
+  font-family: inherit;
+  overflow: auto;
+}
+.markdown-source-pane .cm-gutters,
+.markdown-source-pane .cm-panels {
+  color: var(--text-secondary);
+  background: var(--bg-toolbar);
+  border-color: var(--border-color);
+}
+.markdown-source-pane .cm-content {
+  caret-color: var(--text-primary);
+}
+.markdown-preview-node > :is(input, textarea) {
+  max-width: 100%;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-primary);
+  background: var(--bg-workbench);
+}
+.markdown-preview-node > textarea {
+  width: 100%;
+  min-height: 4em;
+}

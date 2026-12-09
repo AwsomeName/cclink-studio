@@ -1,3 +1,4 @@
+import { markdownLeafText } from './markdown-selection-text'
 import type { Editor } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { Selection, type EditorState, type Transaction } from '@tiptap/pm/state'
@@ -449,7 +450,12 @@ export function markdownTableSelectionToTsv(state: EditorState): string | null {
     const cells: string[] = []
     for (let column = rect.left; column <= rect.right; column += 1) {
       const cell = state.doc.nodeAt(cellPos(hit, row, column))
-      cells.push((cell?.textBetween(0, cell.content.size, ' ', ' ') ?? '').replace(/\s+/g, ' '))
+      cells.push(
+        (
+          cell?.textBetween(0, cell.content.size, ' ', (node) => markdownLeafText(node) || ' ') ??
+          ''
+        ).replace(/\s+/g, ' '),
+      )
     }
     lines.push(cells.join('\t'))
   }

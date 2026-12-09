@@ -24,6 +24,8 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/components/workbench/AndroidDisplay.tsx',
   'src/renderer/src/components/workbench/FilePreview.tsx',
   'src/renderer/src/components/workbench/SourceTextEditor.tsx',
+  'src/renderer/src/components/workbench/MarkdownEditor.tsx',
+  'src/renderer/src/features/markdown/markdown-source-pane.tsx',
   'src/renderer/src/components/workbench/TabBar.tsx',
   'src/renderer/src/components/workbench/WorkbenchContent.tsx',
   'src/renderer/src/features/agent-conversations/local-session-sidebar.tsx',
@@ -86,7 +88,7 @@ for (const filePath of await listSourceFiles(sourceDir)) {
     }
     if (
       (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) &&
-      propertyName(node) === 'onContextMenu'
+      ['onContextMenu', 'contextmenu'].includes(propertyName(node))
     ) {
       rendererOwners.add(projectPath)
     }
