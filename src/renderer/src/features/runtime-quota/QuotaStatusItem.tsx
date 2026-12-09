@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ComputeSlotNode, ComputeSlotRuntime } from '@shared/compute-slots'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
   formatRelative,
+  NODE_STATUS,
   PERIOD_LABEL,
   RUNTIME_STATUS,
 } from '../../components/settings/compute-slots/compute-slots-view'
@@ -12,9 +14,11 @@ import { RuntimeIcon } from './RuntimeIcon'
 import {
   claudeSubscriptionHint,
   formatResetParts,
+  localHostRow,
   isWindowStale,
   isThisMachineRefreshing,
   popoverSections,
+  needsRemoteRepair,
   quotaLevel,
   quotaStatusSummary,
   shortRuntimeName,
@@ -58,6 +62,10 @@ export function QuotaStatusItem(): React.ReactElement {
   const busy = useRuntimeQuotaStore((s) => s.busy)
   const error = useRuntimeQuotaStore((s) => s.error)
   const [open, setOpen] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const remoteRef = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
   const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const cancelSubscription = useRef<(() => void) | null>(null)
@@ -75,7 +83,8 @@ export function QuotaStatusItem(): React.ReactElement {
     }
   }, [load])
 
-  const summary = quotaStatusSummary(board, now)
+  const summary = quotaStatusSummary(board, now, busy)
+  const remote = summary.remote
   const refreshing = isThisMachineRefreshing(board, busy)
   const local = board?.nodes.find((node) => node.source === 'local')
   const refreshError = error ?? (local?.errorCode === 'TIMEOUT' ? local.detail : null)
@@ -92,55 +101,112 @@ export function QuotaStatusItem(): React.ReactElement {
       void store().refreshThisMachine()
     }
   }
-  const refreshLabel = refreshing ? '取消刷新本机运行时额度' : '刷新本机运行时额度'
+  const selected = remote.hosts.find((host) => host.node.nodeId === selectedId)
+  useEffect(() => {
+    if (selectedId !== null && !selected) setSelectedId(null)
+  }, [selectedId, selected])
+  const choose = (id: string | null) => {
+    setSelectedId(id)
+    setMenuOpen(false)
+    const host = remote.hosts.find((item) => item.node.nodeId === id)
+    if (host && host.node.probedAt === null && !host.checking && !busy.has('*'))
+      void store().refreshNodes([host.node.nodeId])
+  }
+  const refreshAll = () => (remote.total ? store().refreshAll() : store().refreshThisMachine())
+  const refreshLabel = refreshing
+    ? '取消刷新本机运行时额度'
+    : remote.total
+      ? '刷新本机与远端运行时额度'
+      : '刷新本机运行时额度'
   return (
     <>
-      <div
-        ref={anchorRef}
-        className={`rq-status rq-mode-${failed ? 'failed' : summary.mode}${refreshing ? ' rq-refreshing' : ''}`}
-      >
-        <button
-          type="button"
-          className="status-bar-item rq-refresh-btn"
-          title={refreshLabel}
-          aria-label={refreshLabel}
-          onClick={onRefresh}
+      <div ref={anchorRef} className="rq-status">
+        <div
+          className={`rq-local rq-mode-${failed ? 'failed' : summary.mode}${refreshing ? ' rq-refreshing' : ''}`}
         >
-          <RefreshGlyph spinning={refreshing} />
-        </button>
-        <button
-          type="button"
-          className="status-bar-item rq-trigger-btn"
-          ref={triggerRef}
-          data-status-item="runtime-quota"
-          title={`运行时额度（已用比例 · 点击${open ? '收起' : '展开'}详情）\n${statusTitle}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
-          aria-label={`${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          aria-busy={refreshing}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {failed ? (
-            <span className="status-bar-text rq-failed-text">
-              <span aria-hidden="true">!</span>刷新失败
-            </span>
-          ) : summary.mode === 'segments' ? (
-            <StatusSegments summary={summary} />
-          ) : (
-            <span className="status-bar-text rq-placeholder">
-              {summary.mode === 'unknown' && <span aria-hidden="true">—</span>}
-              {summary.mode === 'unchecked' && !refreshing && (
-                <span className="rq-unchecked-ring" aria-hidden="true" />
-              )}
-              {summary.mode === 'unknown' ? '额度未知' : refreshing ? '检查中…' : '未检查'}
-            </span>
-          )}
-          {refreshError && !failed && (
-            <span className="rq-warn-mark" aria-hidden="true">
-              !
-            </span>
-          )}
-        </button>
+          <button
+            type="button"
+            className="status-bar-item rq-refresh-btn"
+            title={refreshLabel}
+            aria-label={refreshLabel}
+            onClick={() => {
+              if (!refreshing && remote.total) void store().refreshAll()
+              else onRefresh()
+            }}
+          >
+            <RefreshGlyph spinning={refreshing} />
+          </button>
+          <button
+            type="button"
+            className="status-bar-item rq-trigger-btn"
+            ref={triggerRef}
+            data-status-item="runtime-quota"
+            title={`运行时额度（已用比例 · 点击${open ? '收起' : '展开'}详情）\n${statusTitle}${refreshError ? `\n刷新失败：${refreshError}` : ''}`}
+            aria-label={`${statusLabel}${refreshError ? ` · 刷新失败：${refreshError}` : ''}`}
+            aria-expanded={open && !selected}
+            aria-haspopup="dialog"
+            aria-busy={refreshing}
+            onClick={() => {
+              opener.current = triggerRef.current
+              choose(null)
+              setOpen(!open || !!selected)
+            }}
+          >
+            {failed ? (
+              <span className="status-bar-text rq-failed-text">
+                <span aria-hidden="true">!</span>刷新失败
+              </span>
+            ) : summary.mode === 'segments' ? (
+              <StatusSegments summary={summary} />
+            ) : (
+              <span className="status-bar-text rq-placeholder">
+                {summary.mode === 'unknown' && <span aria-hidden="true">—</span>}
+                {summary.mode === 'unchecked' && !refreshing && (
+                  <span className="rq-unchecked-ring" aria-hidden="true" />
+                )}
+                {summary.mode === 'unknown' ? '额度未知' : refreshing ? '检查中…' : '未检查'}
+              </span>
+            )}
+            {refreshError && !failed && (
+              <span className="rq-warn-mark" aria-hidden="true">
+                !
+              </span>
+            )}
+          </button>
+        </div>
+        {remote.total > 0 && (
+          <button
+            type="button"
+            ref={remoteRef}
+            className={`rq-remote-btn rq-remote-${remote.tone}${remote.alert ? ' rq-remote-alert' : ''}`}
+            title={remote.title}
+            aria-label={`远端主机 · ${remote.total}机 ${remote.text}\n${remote.title}`}
+            aria-haspopup="dialog"
+            aria-expanded={open && !!selected}
+            onClick={() => {
+              opener.current = remoteRef.current
+              if (open && selected) setOpen(false)
+              else {
+                choose(remote.hosts[0].node.nodeId)
+                setOpen(true)
+              }
+            }}
+          >
+            {remote.total}机
+            {remote.segment && (
+              <>
+                <RuntimeIcon
+                  runtimeId={remote.segment.runtimeId}
+                  name={remote.segment.shortName}
+                  size={12}
+                />
+                <span className="rq-remote-period">{remote.segment.period}</span>
+              </>
+            )}
+            {remote.segment ? `${remote.segment.used}%` : remote.text}
+            {remote.segment && remote.issue && <b>!</b>}
+          </button>
+        )}
       </div>
       <FloatingSurface
         anchorRef={anchorRef}
@@ -149,12 +215,18 @@ export function QuotaStatusItem(): React.ReactElement {
         className="rq-popover"
         initialFocusRef={bodyRef}
         onRequestClose={() => {
-          if (bodyRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
+          if (bodyRef.current?.contains(document.activeElement)) opener.current?.focus()
           setOpen(false)
         }}
       >
         {open && (
           <QuotaPopover
+            summary={summary}
+            selected={selected}
+            choose={choose}
+            menuOpen={menuOpen}
+            setMenuOpen={setMenuOpen}
+            refreshAll={refreshAll}
             bodyRef={bodyRef}
             refreshing={refreshing}
             refreshError={refreshError}
@@ -211,9 +283,8 @@ function RefreshGlyph({ spinning }: { spinning: boolean }): React.ReactElement {
 }
 
 function StatusSegments({ summary }: { summary: QuotaStatusSummary }): React.ReactElement {
-  const { segments, overflow, primary, remote } = summary
-  const midOverflow =
-    overflow + segments.filter(foldsAtMediumWidth).length + Number(remote.total > 0)
+  const { segments, overflow, primary } = summary
+  const midOverflow = overflow + segments.filter(foldsAtMediumWidth).length
   const primaryInOverflow =
     primary && !segments.some((segment) => segment.runtimeId === primary.runtimeId)
   return (
@@ -231,11 +302,6 @@ function StatusSegments({ summary }: { summary: QuotaStatusSummary }): React.Rea
       {midOverflow > 0 && <span className="rq-more rq-more-mid">+{midOverflow}</span>}
       {segments.length + overflow > 1 && (
         <span className="rq-more rq-more-narrow">+{segments.length + overflow - 1}</span>
-      )}
-      {remote.total > 0 && (
-        <span className={`rq-remote-badge${remote.issue ? ' rq-remote-issue' : ''}`}>
-          {remote.total}机
-        </span>
       )}
     </span>
   )
@@ -287,6 +353,12 @@ const STATE_CLASS: Record<string, string> = {
 }
 
 function QuotaPopover({
+  summary,
+  selected,
+  choose,
+  menuOpen,
+  setMenuOpen,
+  refreshAll,
   bodyRef,
   refreshing,
   refreshError,
@@ -294,6 +366,12 @@ function QuotaPopover({
   onClose,
   onImport,
 }: {
+  summary: QuotaStatusSummary
+  selected: QuotaStatusSummary['remote']['hosts'][number] | undefined
+  choose: (id: string | null) => void
+  menuOpen: boolean
+  setMenuOpen: (open: boolean) => void
+  refreshAll: () => Promise<boolean>
   bodyRef: React.RefObject<HTMLDivElement | null>
   refreshing: boolean
   refreshError: string | null
@@ -302,12 +380,10 @@ function QuotaPopover({
   onImport: () => void
 }): React.ReactElement {
   const board = useRuntimeQuotaStore((s) => s.board)
-  const busy = useRuntimeQuotaStore((s) => s.busy)
   const candidate = useRuntimeQuotaStore((s) => s.candidate)
   const dismissed = useRuntimeQuotaStore((s) => s.dismissedOrigins)
   const store = useRuntimeQuotaStore.getState
   const [showDuplicates, setShowDuplicates] = useState(false)
-  const [showRemote, setShowRemote] = useState(false)
   const now = Date.now()
 
   useEffect(() => {
@@ -316,12 +392,72 @@ function QuotaPopover({
   }, [store])
 
   const sections = popoverSections(board)
-  const remoteBusy = sections.remote.nodes.some(
-    (node) => busy.has(node.nodeId) || node.status === 'probing',
+  const { remote } = summary
+  const switcher = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const collapse = () => {
+    setMenuOpen(false)
+    switcher.current?.focus()
+  }
+  useEscapeDismiss(menuOpen && remote.total > 0, collapse)
+  useEffect(() => {
+    if (menuOpen) menu.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+  }, [menuOpen])
+  const select = (id: string | null) => {
+    choose(id)
+    switcher.current?.focus()
+  }
+  const local = localHostRow(board, now, !!refreshError)
+  const localRow = {
+    id: null,
+    name: '本机',
+    title: '本机',
+    ...local,
+    state: refreshing
+      ? '检查…'
+      : summary.mode === 'unchecked'
+        ? '未查'
+        : (local.warning?.text ??
+          (summary.segments.some((item) => item.text === '按量') ? '按量' : '—')),
+    checking: refreshing,
+    online: true,
+  }
+  const rows = [
+    localRow,
+    ...remote.hosts.map((host) => ({
+      id: host.node.nodeId,
+      name: host.node.name,
+      title: host.node.name + '（' + host.node.endpointSummary + '）',
+      warning: host.warning,
+      segment: host.best?.segment,
+      state: host.state,
+      checking: host.checking,
+      online: host.node.online,
+    })),
+  ]
+  const current = rows.find((row) => row.id === selected?.node.nodeId) ?? localRow
+  const alerts = rows.filter((row) => row !== current && row.warning)
+  const spinning = selected ? selected.checking : refreshing
+  const dot = (row: (typeof rows)[number]) => (
+    <span
+      aria-hidden="true"
+      className={
+        'rq-host-dot ' +
+        (row.warning?.danger
+          ? 'rq-danger'
+          : row.warning
+            ? 'rq-urgent'
+            : row.online
+              ? 'rq-online'
+              : '')
+      }
+    >
+      {row.checking ? '◌' : row.warning?.danger ? '▲' : row.online ? '●' : '○'}
+    </span>
   )
   const offer = shouldOfferLocalImport(candidate, dismissed) ? candidate : null
   const hint = claudeSubscriptionHint(board, candidate)
-  const openBoard = (section: 'compute-slots' | 'model-usage') => {
+  const openBoard = (section: 'compute-slots' | 'model-usage' | 'remote-devices') => {
     onClose()
     useAppPageStore.getState().openSettings(section)
   }
@@ -335,147 +471,259 @@ function QuotaPopover({
       aria-label="运行时额度"
     >
       <header className="rq-head">
-        <strong>运行时额度</strong>
-        <span className="rq-muted">
-          {refreshing
-            ? '正在检查…'
-            : sections.local?.observedAt
-              ? `更新于 ${formatRelative(sections.local.observedAt, now)}`
-              : sections.local?.probedAt != null
-                ? '已检查 · 暂无快照'
-                : '未检查'}
-        </span>
+        {remote.total ? (
+          <button
+            className="rq-switcher"
+            type="button"
+            ref={switcher}
+            title={current.title}
+            aria-label={'选择主机：' + current.name}
+            aria-haspopup="listbox"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                setMenuOpen(true)
+              }
+            }}
+          >
+            {dot(current)} {current.name}
+            {!selected && !alerts.length ? ' · ' + remote.total + '远端' : ''} ▾
+          </button>
+        ) : (
+          <strong>{dot(current)} 本机</strong>
+        )}
+        {alerts.length > 0 && (
+          <button
+            type="button"
+            className={
+              'rq-warning ' +
+              (alerts.some((row) => row.warning?.danger) ? 'rq-danger' : 'rq-urgent')
+            }
+            onClick={() => (alerts.length === 1 ? select(alerts[0].id) : setMenuOpen(true))}
+          >
+            !{' '}
+            {alerts.length === 1
+              ? (alerts[0].id === null ? '本机 ' : '远端 ') + alerts[0].warning?.text
+              : alerts.length + '机告警'}
+          </button>
+        )}
         <span className="rq-spacer" />
-        <button type="button" onClick={onRefresh}>
-          {refreshing ? '取消' : '↻ 刷新'}
+        <button
+          type="button"
+          onClick={() => {
+            if (!spinning) void refreshAll()
+            else if (selected) store().cancel(selected.node.nodeId)
+            else onRefresh()
+          }}
+        >
+          <RefreshGlyph spinning={spinning} /> {spinning ? '取消' : '刷新'}
         </button>
         <button type="button" onClick={() => openBoard('compute-slots')}>
           完整看板 ↗
         </button>
       </header>
 
-      {refreshError && (
-        <div className="rq-error" role="alert">
-          <span>刷新失败：{refreshError}</span>
-          <button type="button" onClick={onRefresh} disabled={refreshing}>
-            重试
-          </button>
-        </div>
-      )}
-
-      {offer && (
-        <div className="rq-discovery">
-          <span>
-            检测到本机 CodexHost（{new URL(offer.origin).host}
-            {offer.version ? ` · v${offer.version}` : ''}）
-          </span>
-          <button type="button" className="rq-primary" onClick={onImport}>
-            一键接入
-          </button>
-          <button
-            type="button"
-            className="rq-icon"
-            title="暂不提示"
-            aria-label="暂不提示"
-            onClick={() => store().dismissLocal(offer.origin)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      <section className="rq-section">
-        <div className="rq-section-title">本机 · Studio 直用</div>
-        {!sections.local || sections.local.probedAt === null ? (
-          <p className="rq-muted">{refreshing ? '正在检查本机 Codex、agy…' : '还没有检查。'}</p>
-        ) : (
-          sections.local.runtimes
-            .filter((runtime) => runtime.status !== 'not-installed')
-            .map((runtime) => (
-              <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now}>
-                {runtime.runtimeId === 'claude-code' && (
-                  <p className="rq-hint" title={hint.text}>
-                    {hint.short}
-                    {hint.action === 'import' && candidate && (
-                      <button type="button" className="rq-link" onClick={onImport}>
-                        一键接入
-                      </button>
-                    )}
-                  </p>
+      {menuOpen && remote.total > 0 && (
+        <div
+          ref={menu}
+          className="rq-host-menu"
+          onKeyDown={(event) => {
+            const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+            const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+            const next =
+              event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? buttons.length - 1
+                  : event.key === 'ArrowDown'
+                    ? (i + 1) % buttons.length
+                    : event.key === 'ArrowUp'
+                      ? (i - 1 + buttons.length) % buttons.length
+                      : null
+            if (next !== null) {
+              event.preventDefault()
+              buttons[next].focus()
+            }
+          }}
+        >
+          <div role="listbox" aria-label="选择主机" className="rq-host-options">
+            {rows.map((row) => (
+              <button
+                type="button"
+                key={row.id ?? 'this-machine'}
+                role="option"
+                aria-selected={row === current}
+                title={row.title}
+                onClick={() => select(row.id)}
+              >
+                <span>{row === current ? '✓' : ''}</span>
+                {dot(row)}
+                <span className="rq-ellipsis">
+                  {row.name}
+                  {row.id === null && sections.hosts.length ? ' · 含宿主' : ''}
+                </span>
+                <span className="rq-spacer" />
+                {!row.checking && row.segment?.used != null ? (
+                  <>
+                    <RuntimeIcon runtimeId={row.segment.runtimeId} name={row.segment.shortName} />
+                    {row.segment.text}
+                    {row.warning?.text === '失败' ? ' · !' : ''}
+                  </>
+                ) : (
+                  row.state
                 )}
-              </RuntimeCard>
-            ))
-        )}
-      </section>
-
-      {sections.hosts.map(({ node, unique, duplicates }) => (
-        <section key={node.nodeId} className="rq-section">
-          <div className="rq-section-title">
-            {node.name} · 仅经宿主
-            {!node.online && node.probedAt !== null && (
-              <span className="rq-bad-text"> · {node.detail ?? '不可达'}</span>
-            )}
-          </div>
-          {node.probedAt === null && <p className="rq-muted">还没有检查。</p>}
-          {unique.map((runtime) => (
-            <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now} />
-          ))}
-          {duplicates.length > 0 && (
-            <button
-              type="button"
-              className="rq-toggle"
-              aria-expanded={showDuplicates}
-              onClick={() => setShowDuplicates((value) => !value)}
-            >
-              {showDuplicates
-                ? '收起同机运行时 ▾'
-                : `另有 ${duplicates.length} 个同机运行时（${duplicates.map((item) => item.name).join('、')}，已在上文显示）▸`}
-            </button>
-          )}
-          {showDuplicates &&
-            duplicates.map((runtime) => (
-              <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now} />
+              </button>
             ))}
-        </section>
-      ))}
-
-      {sections.remote.total > 0 && (
-        <section className="rq-section">
-          <button
-            type="button"
-            className="rq-accordion"
-            aria-expanded={showRemote}
-            onClick={() => setShowRemote((value) => !value)}
-          >
-            <span>
-              远端主机 · {sections.remote.online}/{sections.remote.total} 在线
-              {sections.remote.total - sections.remote.online > 0 &&
-                ` · ${sections.remote.total - sections.remote.online} 离线`}
-            </span>
-            <span className="rq-accordion-caret">{showRemote ? '▾' : '▸'}</span>
+          </div>
+          <button type="button" className="rq-link" onClick={() => openBoard('remote-devices')}>
+            管理远程主机 ↗
           </button>
-          {showRemote && (
-            <div className="rq-remote-list">
-              <div className="rq-remote-actions">
-                <span className="rq-muted">远端不随弹层自动刷新</span>
-                <button
-                  type="button"
-                  disabled={remoteBusy}
-                  onClick={() =>
-                    void store().refreshNodes(sections.remote.nodes.map((node) => node.nodeId))
-                  }
-                >
-                  {remoteBusy ? '正在刷新远端…' : '↻ 刷新远端'}
+        </div>
+      )}
+      <div
+        className="rq-body-scroll"
+        onClick={() => {
+          if (menuOpen) setMenuOpen(false)
+        }}
+      >
+        {!selected && (
+          <>
+            <div className="rq-muted">
+              {refreshing
+                ? '正在检查本机额度…'
+                : sections.local?.observedAt
+                  ? (sections.hosts.length ? '本机直用与宿主' : 'Studio 直用') +
+                    ' · 更新于 ' +
+                    formatRelative(sections.local.observedAt, now)
+                  : sections.local?.probedAt != null
+                    ? '已检查 · 暂无快照'
+                    : '未检查'}
+            </div>
+            {refreshError && (
+              <div className="rq-error" role="alert">
+                <span>刷新失败：{refreshError}</span>
+                <button type="button" onClick={onRefresh} disabled={refreshing}>
+                  重试
                 </button>
               </div>
-              {sections.remote.nodes.map((node) => (
-                <RemoteHost key={node.nodeId} node={node} now={now} />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+            )}
 
+            {offer && (
+              <div className="rq-discovery">
+                <span>
+                  检测到本机 CodexHost（{new URL(offer.origin).host}
+                  {offer.version ? ` · v${offer.version}` : ''}）
+                </span>
+                <button type="button" className="rq-primary" onClick={onImport}>
+                  一键接入
+                </button>
+                <button
+                  type="button"
+                  className="rq-icon"
+                  title="暂不提示"
+                  aria-label="暂不提示"
+                  onClick={() => store().dismissLocal(offer.origin)}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            <section className="rq-section">
+              {!sections.local || sections.local.probedAt === null ? (
+                <p className="rq-muted">
+                  {refreshing ? '正在检查本机 Codex、agy…' : '还没有检查。'}
+                </p>
+              ) : (
+                sections.local.runtimes
+                  .filter((runtime) => runtime.status !== 'not-installed')
+                  .map((runtime) => (
+                    <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now}>
+                      {runtime.runtimeId === 'claude-code' && (
+                        <p className="rq-hint" title={hint.text}>
+                          {hint.short}
+                          {hint.action === 'import' && candidate && (
+                            <button type="button" className="rq-link" onClick={onImport}>
+                              一键接入
+                            </button>
+                          )}
+                        </p>
+                      )}
+                    </RuntimeCard>
+                  ))
+              )}
+            </section>
+
+            {sections.hosts.map(({ node, unique, duplicates }) => (
+              <section key={node.nodeId} className="rq-section">
+                <div className="rq-section-title">
+                  经本机 CodexHost（{node.name}）
+                  {!node.online && node.probedAt !== null && (
+                    <span className="rq-bad-text"> · {node.detail ?? '不可达'}</span>
+                  )}
+                </div>
+                {node.probedAt === null && <p className="rq-muted">还没有检查。</p>}
+                {unique.map((runtime) => (
+                  <RuntimeCard
+                    key={runtime.runtimeId}
+                    runtime={runtime}
+                    now={now}
+                    offline={!node.online}
+                  />
+                ))}
+                {duplicates.length > 0 && (
+                  <button
+                    type="button"
+                    className="rq-toggle"
+                    aria-expanded={showDuplicates}
+                    onClick={() => setShowDuplicates((value) => !value)}
+                  >
+                    {showDuplicates
+                      ? '收起同机运行时 ▾'
+                      : `另有 ${duplicates.length} 个同机运行时（${duplicates.map((item) => item.name).join('、')}，已在上文显示）▸`}
+                  </button>
+                )}
+                {showDuplicates &&
+                  duplicates.map((runtime) => (
+                    <RuntimeCard
+                      key={runtime.runtimeId}
+                      runtime={runtime}
+                      now={now}
+                      offline={!node.online}
+                    />
+                  ))}
+              </section>
+            ))}
+          </>
+        )}
+        {selected && (
+          <>
+            <RemoteHost
+              node={selected.node}
+              runtimes={selected.runtimes}
+              now={now}
+              onRepair={() => openBoard('remote-devices')}
+            />
+            {selected.node.probedAt === null && <p>尚未检查该主机额度</p>}
+            {(!selected.node.online || selected.node.probedAt === null) && (
+              <button
+                type="button"
+                disabled={spinning}
+                onClick={() => void store().refreshNodes([selected.node.nodeId])}
+              >
+                {selected.node.probedAt === null ? '↻ 立即检查' : '重试'}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {!remote.total && (
+        <button type="button" className="rq-link" onClick={() => openBoard('remote-devices')}>
+          + 添加远程主机 ↗
+        </button>
+      )}
       <footer className="rq-foot">
         <button type="button" className="rq-link" onClick={() => openBoard('model-usage')}>
           历史 Token 用量 ↗
@@ -486,8 +734,17 @@ function QuotaPopover({
   )
 }
 
-function RemoteHost({ node, now }: { node: ComputeSlotNode; now: number }): React.ReactElement {
-  const runtimes = node.runtimes.filter((runtime) => runtime.status !== 'not-installed')
+function RemoteHost({
+  node,
+  now,
+  runtimes,
+  onRepair,
+}: {
+  node: ComputeSlotNode
+  now: number
+  runtimes: ComputeSlotRuntime[]
+  onRepair: () => void
+}): React.ReactElement {
   return (
     <div className={`rq-remote-host${node.online ? '' : ' rq-remote-offline'}`}>
       <div className="rq-remote-head">
@@ -496,15 +753,24 @@ function RemoteHost({ node, now }: { node: ComputeSlotNode; now: number }): Reac
         <span className="rq-muted rq-ellipsis">{node.endpointSummary}</span>
         <span className="rq-spacer" />
         <span className="rq-muted">
-          {node.online ? '' : `${node.detail ?? '离线'} · `}
-          {node.observedAt ? `观测于 ${formatRelative(node.observedAt, now)}` : '未检查'}
+          {node.online ? '' : `${node.detail ?? NODE_STATUS[node.status].label} · `}
+          {node.observedAt === null
+            ? '暂无快照'
+            : node.online
+              ? `观测于 ${formatRelative(node.observedAt, now)}`
+              : `上次 ${new Date(node.observedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}，已离线`}
         </span>
       </div>
+      {needsRemoteRepair(node) && (
+        <button type="button" className="rq-link" onClick={onRepair}>
+          去更新连接 ↗
+        </button>
+      )}
       {runtimes.length === 0 ? (
         <p className="rq-muted">没有可显示的运行时。</p>
       ) : (
         runtimes.map((runtime) => (
-          <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now} />
+          <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now} offline={!node.online} />
         ))
       )}
     </div>
@@ -514,6 +780,7 @@ function RemoteHost({ node, now }: { node: ComputeSlotNode; now: number }): Reac
 function RuntimeCard(props: {
   runtime: ComputeSlotRuntime
   now: number
+  offline?: boolean
   children?: React.ReactNode
 }): React.ReactElement {
   const { runtime, now } = props
@@ -532,7 +799,7 @@ function RuntimeCard(props: {
     if (window.usedPercent === null || isWindowStale(window, now)) return top
     return top === null || window.usedPercent > top ? window.usedPercent : top
   }, null)
-  const cardLevel = worst === null ? 'unknown' : quotaLevel(worst)
+  const cardLevel = props.offline || worst === null ? 'unknown' : quotaLevel(worst)
   return (
     <div className={`rq-card rq-card-level-${cardLevel}`}>
       <div className="rq-runtime-head">
@@ -549,7 +816,7 @@ function RuntimeCard(props: {
       </div>
       {windows.map((window) => {
         const reset = formatResetParts(window.resetsAt, now)
-        const stale = isWindowStale(window, now)
+        const stale = props.offline || isWindowStale(window, now)
         const level = stale ? 'unknown' : quotaLevel(window.usedPercent)
         const used = window.usedPercent
         const label = window.scope ?? window.label
