@@ -107,9 +107,6 @@ importers:
       marked:
         specifier: ^17.0.6
         version: 17.0.6
-      mermaid:
-        specifier: ^11.17.2
-        version: 11.17.2
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
@@ -255,6 +252,9 @@ importers:
       lowlight:
         specifier: ^3.3.0
         version: 3.3.0
+      mermaid:
+        specifier: ^11.17.2
+        version: 11.17.2
       pdfjs-dist:
         specifier: ^5.7.284
         version: 5.7.284

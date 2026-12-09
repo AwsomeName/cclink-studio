@@ -33,6 +33,7 @@ const rendererBuildOnlyDependencies = [
   '@xterm/addon-fit',
   '@xterm/xterm',
   'lowlight',
+  'mermaid',
   'three',
   'zustand',
 ]
@@ -141,11 +142,6 @@ test('build-only renderer dependencies are not imported by main or preload', () 
       `${dependency} is now used at runtime and must return to dependencies`,
     )
   }
-})
-
-test('unused Mermaid runtime package is not installed', () => {
-  assert.equal(packageJson.dependencies?.mermaid, undefined)
-  assert.equal(packageJson.devDependencies?.mermaid, undefined)
 })
 
 test('tar extraction dependencies needed by the packaged main process stay explicit', () => {
