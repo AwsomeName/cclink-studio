@@ -58,7 +58,12 @@ export interface AltiumBoardSelection {
   onSelect: (designator: string) => void
 }
 
+type RemoteRender = (
+  options: import('@shared/altium-preview').AltiumRenderOptions,
+) => Promise<AltiumDrawingPreview>
+
 interface Props {
+  remoteRender?: RemoteRender
   result: AltiumPreviewResult
   onOpenExternal: () => void
   board?: AltiumBoardSelection
@@ -66,7 +71,13 @@ interface Props {
   menu?: { tabId: string; workspaceKey: string | null }
 }
 
-export function AltiumPreview({ result, onOpenExternal, board, menu }: Props): React.ReactElement {
+export function AltiumPreview({
+  result,
+  onOpenExternal,
+  board,
+  menu,
+  remoteRender,
+}: Props): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   if (result.kind === 'altium-project') {
     return (
@@ -113,6 +124,7 @@ export function AltiumPreview({ result, onOpenExternal, board, menu }: Props): R
     <AltiumDrawing
       key={result.path}
       initial={result}
+      remoteRender={remoteRender}
       onOpenExternal={onOpenExternal}
       board={board}
       menu={menu}
@@ -122,10 +134,12 @@ export function AltiumPreview({ result, onOpenExternal, board, menu }: Props): R
 
 function AltiumDrawing({
   initial,
+  remoteRender,
   onOpenExternal,
   board,
   menu,
 }: {
+  remoteRender?: RemoteRender
   initial: AltiumDrawingPreview
   onOpenExternal: () => void
   board?: AltiumBoardSelection
@@ -225,8 +239,8 @@ function AltiumDrawing({
     if (tabId && !loading && !error) notifyLiveAltiumDrawingChanged()
   }, [tabId, drawing, loading, error])
   useEffect(() => {
-    if (error) cancelPendingAltiumLocateIntent({ filePath: initial.path })
-  }, [error, initial.path])
+    if (error && !remoteRender) cancelPendingAltiumLocateIntent({ filePath: initial.path })
+  }, [error, initial.path, remoteRender])
 
   // Fit the selected region in the same viewport as the original image. Resize
   // only on layout changes; manual pan and wheel zoom stay available at every stop.
@@ -275,10 +289,13 @@ function AltiumDrawing({
     setLoading(true)
     setError(null)
     try {
-      const result = await window.cclinkStudio.fs.renderFile(initial.path, {
+      const options = {
         altiumLayer: layer || undefined,
         altiumShowHidden: hidden,
-      })
+      }
+      const result = remoteRender
+        ? await remoteRender(options)
+        : await window.cclinkStudio.fs.renderFile(initial.path, options)
       if (request.current !== generation) return
       if (result.kind !== 'altium-drawing') throw new Error('文件类型已变化，请重新打开')
       setDrawing(result)
@@ -651,7 +668,7 @@ function AltiumDrawing({
         onReload={() => void loadLayer(selectedLayer)}
         reloadDisabled={loading}
         onOpenExternal={onOpenExternal}
-        openExternalLabel="系统打开"
+        openExternalLabel={remoteRender ? '下载到本机' : '系统打开'}
         hiddenTextOption={{
           checked: showHidden,
           disabled: loading,

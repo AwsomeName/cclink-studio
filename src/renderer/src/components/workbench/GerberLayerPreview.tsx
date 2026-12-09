@@ -468,33 +468,7 @@ export function GerberLayerPreview({
 
         <div className="gerber-render-panel">
           {loadingGeometry && <div className="gerber-render-empty">正在解析 Gerber 图形...</div>}
-          {!loadingGeometry && geometry?.bounds && (
-            <svg
-              className="gerber-render-svg"
-              viewBox={svgViewBox(geometry)}
-              role="img"
-              aria-label={`${selectedEntry ?? 'Gerber'} 图形预览`}
-            >
-              <g transform="scale(1 -1)">
-                {geometry.outlineCandidates.map((outline) => (
-                  <path
-                    key={outline.id}
-                    d={segmentPath(outline.points)}
-                    className={`gerber-render-outline ${outline.role}`}
-                    strokeWidth={svgStrokeWidth(geometry) * (outline.role === 'outer' ? 2.2 : 1.6)}
-                  />
-                ))}
-                {geometry.segments.map((segment) => (
-                  <path
-                    key={segment.id}
-                    d={segmentPath(segment.points)}
-                    className={`gerber-render-segment ${segment.kind}`}
-                    strokeWidth={svgStrokeWidth(geometry)}
-                  />
-                ))}
-              </g>
-            </svg>
-          )}
+          {!loadingGeometry && geometry?.bounds && <GerberGeometryView geometry={geometry} />}
           {!loadingGeometry && !geometry?.bounds && (
             <div className="gerber-render-empty">
               {geometryError ?? '当前层暂时没有可绘制图形。'}
@@ -548,5 +522,36 @@ export function GerberLayerPreview({
         </pre>
       </div>
     </div>
+  )
+}
+
+export function GerberGeometryView({ geometry }: { geometry: GerberLayerGeometry }) {
+  if (!geometry.bounds) return <p>当前层暂时没有可绘制图形。</p>
+  return (
+    <svg
+      className="gerber-render-svg"
+      viewBox={svgViewBox(geometry)}
+      role="img"
+      aria-label={`${geometry.entry} 图形预览`}
+    >
+      <g transform="scale(1 -1)">
+        {geometry.outlineCandidates.map((outline) => (
+          <path
+            key={outline.id}
+            d={segmentPath(outline.points)}
+            className={`gerber-render-outline ${outline.role}`}
+            strokeWidth={svgStrokeWidth(geometry) * (outline.role === 'outer' ? 2.2 : 1.6)}
+          />
+        ))}
+        {geometry.segments.map((segment) => (
+          <path
+            key={segment.id}
+            d={segmentPath(segment.points)}
+            className={`gerber-render-segment ${segment.kind}`}
+            strokeWidth={svgStrokeWidth(geometry)}
+          />
+        ))}
+      </g>
+    </svg>
   )
 }

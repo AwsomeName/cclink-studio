@@ -5,6 +5,12 @@ import type { CodexHostPreview } from '@shared/codexhost-workspace'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { RemoteMarkdownPreview } from '../cclink-remote/RemoteFileViewer'
 
+const AltiumPreview = lazy(async () => ({
+  default: (await import('../../components/workbench/AltiumPreview')).AltiumPreview,
+}))
+const GerberGeometryView = lazy(async () => ({
+  default: (await import('../../components/workbench/GerberLayerPreview')).GerberGeometryView,
+}))
 const PdfPreview = lazy(async () => ({
   default: (await import('../../components/workbench/PdfPreview')).PdfPreview,
 }))
@@ -39,11 +45,18 @@ export function CodexHostFileViewer({
   const mark = useRef<HTMLElement>(null)
   useEffect(() => {
     let active = true
+    let mediaId: string | undefined
+    const closeMedia = (id: string) =>
+      void window.cclinkStudio.codexHostWorkspace.closeMedia(id).catch(() => {})
     setError('')
     setPreview(null)
     void window.cclinkStudio.codexHostWorkspace
       .preview({ ref: workspaceRef, path: file.path })
       .then((response) => {
+        if (response.success && response.value.kind === 'media') {
+          mediaId = response.value.id
+          if (!active) closeMedia(mediaId)
+        }
         if (!active) return
         if (response.success) setPreview(response.value)
         else setError(response.error.message)
@@ -53,6 +66,7 @@ export function CodexHostFileViewer({
       })
     return () => {
       active = false
+      if (mediaId) closeMedia(mediaId)
     }
   }, [workspaceRef, file.path, revision])
   useEffect(() => {
@@ -83,6 +97,7 @@ export function CodexHostFileViewer({
         <div className="remote-file-heading">
           <strong>{tab.title} · 只读</strong>
           <span>{file.path}</span>
+          {preview?.kind === 'altium' && <small>远程图纸只读；如需修改，请先下载到本机。</small>}
         </div>
         <div className="remote-file-actions">
           {preview?.kind === 'text' && isMarkdownDocumentPath(file.path) && (
@@ -107,6 +122,54 @@ export function CodexHostFileViewer({
       </div>
       {error && <div role="alert">{error}</div>}
       {!preview && !error && '正在读取远程文件…'}
+      {preview?.kind === 'media' && (
+        <div className="file-preview-media-stage">
+          {preview.mediaKind === 'video' ? (
+            <video
+              controls
+              preload="metadata"
+              src={preview.url}
+              onError={() => setError('媒体无法播放，请重新读取或下载到本机')}
+            />
+          ) : (
+            <audio
+              controls
+              preload="metadata"
+              src={preview.url}
+              onError={() => setError('媒体无法播放，请重新读取或下载到本机')}
+            />
+          )}
+        </div>
+      )}
+      {preview?.kind === 'text' && preview.prefix && (
+        <p>
+          只显示前 {preview.prefix.shown.toLocaleString()} 字节，共{' '}
+          {preview.prefix.total.toLocaleString()} 字节
+        </p>
+      )}
+      {preview?.kind === 'altium' && (
+        <Suspense fallback="正在加载图纸…">
+          <AltiumPreview
+            result={preview.drawing}
+            onOpenExternal={() => void download()}
+            remoteRender={async (options) => {
+              const response = await window.cclinkStudio.codexHostWorkspace.preview({
+                ref: workspaceRef,
+                path: file.path,
+                options,
+              })
+              if (!response.success || response.value.kind !== 'altium')
+                throw new Error('远程图纸无法读取，请刷新')
+              return response.value.drawing
+            }}
+          />
+        </Suspense>
+      )}
+      {preview?.kind === 'gerber' && (
+        <Suspense fallback="正在加载图层…">
+          <GerberGeometryView geometry={preview.geometry} />
+        </Suspense>
+      )}
       {preview?.kind === 'pdf' && (
         <Suspense fallback="正在加载 PDF…">
           <PdfPreview

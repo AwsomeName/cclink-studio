@@ -40,7 +40,10 @@ export interface CodexHostSearch {
   partial: boolean
 }
 export type CodexHostPreview =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; prefix?: { shown: number; total: number } }
+  | { kind: 'media'; id: string; url: string; mediaKind: 'video' | 'audio' }
+  | { kind: 'altium'; drawing: import('./altium-preview').AltiumDrawingPreview }
+  | { kind: 'gerber'; geometry: import('./ipc/hardware').GerberLayerGeometry }
   | { kind: 'pdf'; content: string }
   | { kind: 'image'; url: string }
   | { kind: 'placeholder'; bytes: number; reason: string }

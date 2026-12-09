@@ -166,6 +166,7 @@ export class CodexHostConnectionStore {
     const next = connections.filter((connection) => connection.id !== id)
     if (next.length === connections.length) return false
     this.save(next)
+    this.credentialsChanged?.(id)
     return true
   }
 

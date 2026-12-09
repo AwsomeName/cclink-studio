@@ -1,10 +1,16 @@
 import { mkdtemp, readFile, rm, mkdir, symlink } from 'node:fs/promises'
+import { serializeAltiumSchDocToBinary } from 'altiumts'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { CodexHostClient, CodexHostWorkspaceFileResult } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostRemoteProvider } from './codexhost-remote-provider'
+
+vi.mock('../altium/altium-preview', async () => {
+  const { parseAltiumPreview } = await import('../altium/altium-preview-parser')
+  return { renderAltiumPreview: parseAltiumPreview }
+})
 
 const MACHINE = '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11'
 const connection: CodexHostConnection = {
@@ -322,10 +328,23 @@ describe('P2 workspace files', () => {
     })
     const extended = Object.assign(client, {
       searchPaths: vi.fn(async () => ['sample', '../bad']),
-      readBytes: vi.fn(async () => ({
-        data,
-        value: { absolutePath: resolved, eof: true, version: 'v1', offset: 0, bytes },
-      })),
+      readBytes: vi.fn(
+        async (
+          _thread: string,
+          _path: string,
+          _limit: number,
+          range?: { offset: number; length: number },
+        ) => ({
+          data: range ? data.subarray(range.offset, range.offset + range.length) : data,
+          value: {
+            absolutePath: resolved,
+            eof: !range || range.offset + range.length === bytes,
+            version: 'v1',
+            offset: range?.offset ?? 0,
+            bytes,
+          },
+        }),
+      ),
       renderOffice: vi.fn(async () => ({
         data,
         value: { absolutePath: resolved, version: 'v1', bytes: data.length, eof: true, offset: 0 },
@@ -349,6 +368,74 @@ describe('P2 workspace files', () => {
     expect(large.client.renderOffice).not.toHaveBeenCalled()
   })
 
+  it('adapts checked Gerber and binary Altium bytes to the local drawing models', async () => {
+    const layer = Buffer.from('%FSLAX24Y24*%%MOMM*%X000000Y000000D02*X010000Y020000D01*M02*')
+    const gerber = await setup(layer.length, layer).service.preview(ref, '/w/proj/top.gtl')
+    expect(gerber.kind === 'gerber' && gerber.geometry.segments.length).toBe(1)
+    const sheet = Buffer.from(
+      serializeAltiumSchDocToBinary(
+        '|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\n|RECORD=31|SHEETSTYLE=0\n|RECORD=27|LOCATIONCOUNT=2|X1=100|Y1=100|X2=200|Y2=100',
+      ),
+    )
+    const result = await setup(sheet.length, sheet).service.preview(ref, '/w/proj/schematic.SchDoc')
+    expect(result.kind === 'altium' && result.drawing.counts).toContainEqual({
+      label: '导线',
+      value: 1,
+    })
+  })
+  it('reads only a complete UTF-8 prefix', async () => {
+    const limit = 2 * 1024 * 1024
+    const data = Buffer.concat([Buffer.alloc(limit - 1, 97), Buffer.from('图')])
+    const { service, client } = setup(data.length, data)
+    const result = await service.preview(ref, '/w/proj/big.txt')
+    expect(result.kind === 'text' && result.prefix).toEqual({
+      shown: limit - 1,
+      total: data.length,
+    })
+    expect(client.readBytes).toHaveBeenCalledTimes(1)
+  })
+  it('checks version on each PDF chunk and rejects oversized drawings before reading', async () => {
+    const size = 2 * 1024 * 1024 + 7
+    const data = Buffer.alloc(size)
+    data.write('%PDF-')
+    const { service, client } = setup(size, data)
+    expect((await service.preview(ref, '/w/proj/a.pdf')).kind).toBe('pdf')
+    expect(client.readBytes).toHaveBeenCalledTimes(2)
+    const normal = client.readBytes.getMockImplementation()!
+    client.readBytes.mockImplementation(async (...args) => {
+      const result = await normal(...args)
+      if (args[3]?.offset) result.value.version = 'changed'
+      return result
+    })
+    await expect(service.preview(ref, '/w/proj/a.pdf')).rejects.toThrow('文件已变化')
+    const large = setup(33 * 1024 * 1024)
+    expect((await large.service.preview(ref, '/w/proj/a.PcbDoc')).kind).toBe('placeholder')
+    expect(large.client.readBytes).not.toHaveBeenCalled()
+  })
+  it('binds media reads to their opened path, version and connection', async () => {
+    const { service, client } = setup(7)
+    const media = await service.preview(ref, '/w/proj/clip.wav', undefined, 12)
+    if (media.kind !== 'media') throw new Error('expected media')
+    expect(client.readBytes).not.toHaveBeenCalled()
+    const range = () =>
+      service.media.respond(new Request(media.url, { headers: { Range: 'bytes=2-5' } })).text()
+    expect(await range()).toBe('e\ntw')
+    const normal = client.readBytes.getMockImplementation()!
+    client.readBytes.mockImplementationOnce(async (...args) => {
+      const result = await normal(...args)
+      result.value.absolutePath = '/outside/clip.wav'
+      return result
+    })
+    await expect(range()).rejects.toThrow('工作空间以内')
+    client.readBytes.mockImplementationOnce(async (...args) => {
+      const result = await normal(...args)
+      result.value.version = 'changed'
+      return result
+    })
+    await expect(range()).rejects.toThrow('文件已变化')
+    service.reset(ref.endpointId)
+    expect(service.media.respond(new Request(media.url)).status).toBe(404)
+  })
   it('exports diagnostic facts without credentials or conversation, command and file bodies', async () => {
     const { service, client } = setup(10)
     const injected = {
@@ -387,11 +474,12 @@ describe('P2 workspace files', () => {
     await expect(service.download(ref, '/other/file', vi.fn())).rejects.toThrow('工作空间以内')
   })
   it('skips transfer on oversized previews and cancelled saves', async () => {
-    const { service, client } = setup(2097153)
-    expect((await service.preview(ref, '/w/proj/sample')).kind).toBe('placeholder')
+    const { service, client } = setup(65 * 1024 * 1024)
+    expect((await service.preview(ref, '/w/proj/sample.mp4')).kind).toBe('placeholder')
     expect(client.readBytes).not.toHaveBeenCalled()
-    expect(await service.download(ref, '/w/proj/sample', async () => undefined)).toBe(false)
-    expect(client.downloadBytes).not.toHaveBeenCalled()
+    const small = setup(7)
+    expect(await small.service.download(ref, '/w/proj/sample', async () => undefined)).toBe(false)
+    expect(small.client.downloadBytes).not.toHaveBeenCalled()
   })
   it('renders binary as a placeholder and images as image data', async () => {
     const { service } = setup(2, Buffer.from([0, 1]))
