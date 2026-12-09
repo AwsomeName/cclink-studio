@@ -532,6 +532,7 @@ async function main() {
     )
     const labels = [
       '交办',
+      'Bot',
       '文件',
       '写作',
       '文章发布',
