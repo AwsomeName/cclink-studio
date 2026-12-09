@@ -7,6 +7,7 @@ import type { OwnerToolAuthority } from '../agent-core/tools/owner-tool-policy'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
 import type { AffairDirectoryService } from './affair-directory'
 import type { OwnerProfileService } from './owner-profiles'
+import { canonicalDeskFiles } from './owner-desk-files'
 import { resolveWritableSubdirs } from './owner-write-directories'
 
 export async function ownerToolAuthority(
@@ -67,6 +68,21 @@ export async function ownerToolAuthority(
   const writable = memoryOnly
     ? []
     : [cwd, ...(await resolveWritableSubdirs(project, a?.writableSubdirs ?? []))]
+  const desk = context.ownerDeskFiles
+  if (desk && process.platform === 'darwin' && context.runOwnerCommand) {
+    // A reassignment changes a desk read grant without changing the registered folder list.
+    const latest = await canonicalDeskFiles(
+      project,
+      await personal(),
+      userData,
+      await affairs.deskFolders(ownerId),
+    )
+    if (
+      desk.readRoots.some((p) => !latest.readRoots.includes(p)) ||
+      latest.deniedRoots.some((p) => !desk.deniedRoots.includes(p))
+    )
+      throw Error('Bot 名下的交办目录已变化，请开始新一轮运行')
+  }
   const verified = context.ownerVerifiedCommandScope
   return {
     ownerId,

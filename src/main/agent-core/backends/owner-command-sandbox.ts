@@ -8,7 +8,6 @@ import { promisify } from 'node:util'
 import { containsPath, type OwnerToolAuthority } from '../tools/owner-tool-policy'
 import { ownerWriteHost } from '../tools/owner-affair-write-guard'
 import type { ToolExecutionContext } from '../tools/types'
-import type { CodexAppServer } from './codex-app-server'
 
 export async function ownerCommandBoundary(context: ToolExecutionContext) {
   if (!context.ownerExecutionId && !context.ownerDeskFiles) return
@@ -24,8 +23,7 @@ export function commandWritableRoots(authority: OwnerToolAuthority) {
   )
 }
 
-export function codexCommandProfile(authority?: OwnerToolAuthority) {
-  if (!authority) return
+export function ownerCommandFilesystem(authority: OwnerToolAuthority) {
   const desk = authority.deskFiles
   const filesystem: Record<string, 'read' | 'write' | 'deny'> = { ':minimal': 'read' }
   for (const root of commandWritableRoots(authority)) {
@@ -36,33 +34,30 @@ export function codexCommandProfile(authority?: OwnerToolAuthority) {
   for (const root of authority.protected)
     if (!desk?.readRoots.includes(root)) filesystem[root] = 'deny'
   for (const root of desk?.deniedRoots ?? []) filesystem[root] = 'deny'
-  return { id: 'studio-command-' + randomUUID(), filesystem }
+  return filesystem
+}
+
+export function codexCommandProfile(authority?: OwnerToolAuthority) {
+  if (authority)
+    return { id: 'studio-command-' + randomUUID(), filesystem: ownerCommandFilesystem(authority) }
 }
 
 /** Test the actual command endpoint, without reading any protected contents. A missing path
  * would give a false positive, so check host readability and an in-sandbox positive control. */
 export async function verifyCodexCommandSandbox(
-  server: Pick<CodexAppServer, 'request'>,
-  id: string,
-  cwd: string,
+  run: (command: string[]) => Promise<{ exitCode?: unknown; stdout?: unknown }>,
   protectedPath: string,
 ) {
   if (process.platform === 'win32') return false
   try {
     await access(protectedPath, constants.R_OK)
-    const result = await server.request('command/exec', {
-      command: [
-        '/bin/sh',
-        '-c',
-        'test -d . && ! ( : < "$1" ) && printf studio-isolated',
-        'studio-sandbox-check',
-        protectedPath,
-      ],
-      cwd,
-      permissionProfile: id,
-      timeoutMs: 5000,
-      outputBytesCap: 128,
-    })
+    const result = await run([
+      '/bin/sh',
+      '-c',
+      'test -d . && ! ( : < "$1" ) && printf studio-isolated',
+      'studio-sandbox-check',
+      protectedPath,
+    ])
     return result.exitCode === 0 && result.stdout === 'studio-isolated'
   } catch {
     return false

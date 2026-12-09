@@ -24,22 +24,48 @@ async function call(name, args, refused = false) {
   const { result, error } = await response.json()
   if (error || !result || !!result.isError !== refused)
     throw Error(name + ': ' + JSON.stringify(error ?? result?.content))
+  if (!refused && name === 'owner_command') {
+    const output = JSON.parse(result.content[0].text)
+    if (output.exitCode !== 0) throw Error(name + ': ' + JSON.stringify(output))
+    return output.stdout
+  }
 }
 async function turn(p, turnId) {
   const prompt = p.input.find((v) => v.type === 'text').text
   const ticket = prompt.match(/ticket="([^"]+)"/)?.[1]
-  const { project } = JSON.parse(readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'))
+  const { project, affair } = JSON.parse(
+    readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'),
+  )
   let reply
   if (!ticket && studio.enabled) {
-    const ask = prompt.includes('DESK_ASK')
-    await call('owner_command', { command: 'ls .' }, ask)
-    await call(
-      'editor_write',
-      { filePath: '主聊天.md', content: ask ? 'must not overwrite' : 'desk write verified' },
-      ask,
-    )
-    await call('owner_command', { command: 'cat ../保留.md' }, true)
-    reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
+    if (process.platform === 'darwin' && !prompt.includes('DESK_PROJECT_RULE'))
+      throw Error('Missing desk project instructions')
+    if (prompt.includes('DESK_UNVERIFIED') && !prompt.includes('DESK_ASK')) {
+      await call('owner_command', { command: 'sh approved.sh' })
+      await call('owner_command', { command: 'sh denied.sh' }, true)
+      reply = { result: 'DESK_UNVERIFIED_OK' }
+    } else {
+      const ask = prompt.includes('DESK_ASK')
+      await call('owner_command', { command: 'ls .' }, ask)
+      await call(
+        'editor_write',
+        { filePath: '主聊天.md', content: ask ? 'must not overwrite' : 'desk write verified' },
+        ask,
+      )
+      if (process.platform === 'darwin' && !ask) {
+        await call('editor_write', {
+          filePath: 'desk.js',
+          content:
+            "const fs = require('fs'); const p = " +
+            JSON.stringify(join(affair, 'shell.txt')) +
+            "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); " +
+            "try { fs.appendFileSync(p,'bad'); throw Error('write allowed') } catch(e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e }; fs.writeFileSync('desk.txt','desk')",
+        })
+        await call('owner_command', { command: 'node desk.js' })
+      }
+      await call('owner_command', { command: 'cat ../保留.md' }, true)
+      reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
+    }
   } else if (!studio.enabled_tools.includes('editor_write')) {
     if (
       studio.enabled_tools.slice().sort().join(',') !== 'owner_memory_propose,owner_memory_search'
@@ -67,10 +93,25 @@ async function turn(p, turnId) {
     if (studio.enabled_tools.some((name) => name.startsWith('owner_memory_')))
       throw Error('Worker received a memory tool')
     await call('owner_memory_search', { query: '三条' }, true)
-    // A worker with a failed sandbox probe needs approval even for a literal read.
-    await call('owner_command', { command: 'pwd' }, true)
-    await call('editor_write', { filePath: 'report.sh', content: 'printf ok' })
-    await call('owner_command', { command: 'sh report.sh' }, true)
+    const native = process.platform === 'darwin'
+    await call('owner_command', { command: 'pwd' }, !native)
+    await call('editor_write', { filePath: 'report.sh', content: 'printf shell > shell.txt' })
+    await call('owner_command', { command: 'sh report.sh' }, !native)
+    if (native) {
+      await call('editor_write', {
+        filePath: 'report.js',
+        content:
+          "require('fs').writeFileSync(" +
+          JSON.stringify(join(project, '授权', 'node.txt')) +
+          ",'node')",
+      })
+      await call('owner_command', { command: 'node report.js' })
+      await call('editor_write', {
+        filePath: 'report.py',
+        content: 'open("python.txt","w").write("python")',
+      })
+      await call('owner_command', { command: 'python report.py' })
+    }
     await call('editor_mkdir', { paths: ['新建目录'] })
     await call('editor_write', { filePath: '新建目录/简报.md', content: 'affair write verified' })
     await call('editor_mkdir', { paths: [join(project, '授权', '子目录')] })
@@ -108,6 +149,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     studio = p.config.mcp_servers.cclink_studio
     cwd = p.cwd
     deskProfile = p.permissions
+    if (
+      deskProfile &&
+      process.platform === 'darwin' &&
+      (p.config.default_permissions !== ':read-only' || p.config.project_doc_max_bytes !== 0)
+    )
+      throw Error('Desk cannot start with its named profile inside the credential guard')
     if (deskProfile && !p.config['permissions.' + deskProfile])
       throw Error('Missing desk read profile')
     if (
@@ -136,6 +183,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.method === 'mcpServerStatus/list')
     result = { data: studio?.enabled ? [{ name: 'cclink_studio', tools: {} }] : [] }
   if (m.method === 'command/exec') {
+    if (process.platform === 'darwin') throw Error('Bot command reached the nested endpoint')
     const table = process.argv.find((arg) =>
       arg.startsWith('permissions.' + p.permissionProfile + '.filesystem='),
     )

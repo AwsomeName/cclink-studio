@@ -4,16 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 
-/** macOS Claude still probes OS credentials with an API key. Deny that access in
- * the child process and its descendants without changing the user's login state.
- * If the OS launcher is unavailable, spawn fails; never retry without protection.
- */
-export function claudeProcessCommand(
-  command: string,
-  args: string[],
-  env: NodeJS.ProcessEnv,
-): { command: string; args: string[] } {
-  if (process.platform !== 'darwin') return { command, args }
+export function macCredentialPaths(env: NodeJS.ProcessEnv): string[] {
   const homes = new Set(
     [homedir(), env.HOME]
       .filter((path): path is string => Boolean(path))
@@ -33,13 +24,29 @@ export function claudeProcessCommand(
       join(home, '.claude.json'),
     )
   }
-  const profile = [
-    '(version 1)',
-    '(allow default)',
+  return protectedPaths
+}
+
+export function macCredentialDenyRules(protectedPaths: string[]): string[] {
+  return [
     // The private no-op credential probe can run; the system utility cannot.
     '(deny process-exec (literal "/usr/bin/security"))',
     '(deny mach-lookup (global-name-regex #"^com\\.apple\\.(securityd|secd)(\\.|$)"))',
     `(deny file-read* file-write* ${protectedPaths.map((path) => `(subpath ${JSON.stringify(path)})`).join(' ')})`,
+  ]
+}
+
+/** macOS credentials must remain inaccessible to the child and all descendants. */
+export function claudeProcessCommand(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): { command: string; args: string[] } {
+  if (process.platform !== 'darwin') return { command, args }
+  const profile = [
+    '(version 1)',
+    '(allow default)',
+    ...macCredentialDenyRules(macCredentialPaths(env)),
   ].join('\n')
   return { command: '/usr/bin/sandbox-exec', args: ['-p', profile, command, ...args] }
 }

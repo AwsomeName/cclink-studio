@@ -23,7 +23,7 @@ try {
   })
   const project = await firstUse(s)
   await mkdir(join(project, '授权'))
-  await writeFile(facts, JSON.stringify({ project }))
+  await writeFile(join(project, 'AGENTS.md'), 'DESK_PROJECT_RULE')
   const a = await page.evaluate(async () => {
     const { ownerProfiles, ownerDirectories } = window.cclinkStudio
     const bot = await ownerProfiles.create({
@@ -69,6 +69,7 @@ try {
       0,
     )
   })
+  await writeFile(facts, JSON.stringify({ project, affair: a.directory.path }))
   await writeFile(join(dirname(a.directory.path), '保留.md'), 'keep')
   await page.reload()
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
@@ -85,6 +86,11 @@ try {
     window.__ownerWriteCards = []
     window.cclinkStudio.agent.onRequestConfirmation((card) => {
       window.__ownerWriteCards.push(card)
+      if (
+        card.conversationId.startsWith('owner-desk-') &&
+        card.guard?.includes('未验证本轮系统沙箱')
+      )
+        return
       void window.cclinkStudio.agent.resolveToolConfirmation(card.id, false, false)
     })
   })
@@ -111,7 +117,9 @@ try {
   const cards = await page.evaluate(() => window.__ownerWriteCards)
   assert.deepEqual(
     cards.map((c) => c.toolName),
-    ['owner_command', 'owner_command', 'editor_write', 'owner_command'],
+    process.platform === 'darwin'
+      ? ['editor_write', 'owner_command']
+      : ['owner_command', 'owner_command', 'editor_write', 'owner_command'],
   )
   assert.ok(
     cards.every((c) => c.allowAlways === false && c.conversationId === 'owner-' + a.id + '-a'),
@@ -136,12 +144,44 @@ try {
   const send = async (text) => {
     await desk.locator('textarea:visible').last().fill(text)
     await desk.locator('[data-agent-action="send"]:visible').last().click()
+    if (text === 'DESK_UNVERIFIED') {
+      const card = desk.locator('.tool-confirmation-card').filter({ hasText: '未验证本轮系统沙箱' })
+      await card.getByRole('button', { name: '允许', exact: true }).click()
+      await card.getByRole('button', { name: '拒绝', exact: true }).click()
+    }
     await desk
       .getByText(new RegExp(text + '_OK'))
       .last()
       .waitFor()
   }
   await send('DESK_FULL')
+  if (process.platform === 'darwin') {
+    for (const [path, content] of [
+      [join(a.directory.path, 'shell.txt'), 'shell'],
+      [join(a.directory.path, 'python.txt'), 'python'],
+      [join(project, '授权', 'node.txt'), 'node'],
+      [join(project, 'desk.txt'), 'desk'],
+    ])
+      assert.equal(await readFile(path, 'utf8'), content)
+    await writeFile(join(project, 'approved.sh'), 'printf approved > approved.txt')
+    await writeFile(join(project, 'denied.sh'), 'printf denied > denied.txt')
+    // Fault only the isolation probe for the next full-access turn. The commands
+    // themselves still spawn through real sandbox-exec, after ToolHost authorization.
+    await s.app.evaluate(() => {
+      const cp = process.mainModule.require('node:child_process')
+      const spawn = cp.spawn
+      cp.spawn = function (cmd, args, ...options) {
+        if (cmd === '/usr/bin/sandbox-exec' && args.includes('studio-sandbox-check')) {
+          cp.spawn = spawn
+          throw Error('smoke: attestation unavailable')
+        }
+        return spawn.call(this, cmd, args, ...options)
+      }
+    })
+    await send('DESK_UNVERIFIED')
+    assert.equal(await readFile(join(project, 'approved.txt'), 'utf8'), 'approved')
+    await assert.rejects(stat(join(project, 'denied.txt')), { code: 'ENOENT' })
+  }
   await contact.hover()
   await contact.getByRole('button', { name: '看写作员的看板' }).click()
   const board = page.locator('[data-owner-board]')
@@ -157,8 +197,11 @@ try {
   )
   assert.deepEqual(
     deskCards.map((c) => c.toolName),
-    ['owner_command', 'editor_write'],
+    process.platform === 'darwin'
+      ? ['owner_command', 'owner_command', 'owner_command', 'editor_write']
+      : ['owner_command', 'editor_write'],
   )
+  assert.ok(deskCards.every((c) => c.allowAlways === false))
   console.log('✓ 主聊天的项目写入、越界硬拒、strict 命令逐次确认和看板调级均生效')
 } catch (e) {
   if (s.page) console.error((await s.page.locator('body').innerText()).slice(-2500))

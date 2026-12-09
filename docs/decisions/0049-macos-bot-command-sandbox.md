@@ -1,0 +1,13 @@
+# ADR 0049 — macOS 的 Codex Bot 命令由 Studio 在单层系统沙箱执行
+
+已接受。补充 ADR 0048 的命令边界。
+
+macOS 不允许已由凭证保护沙箱启动的 Codex app-server 再为 command/exec 装载 Seatbelt。Studio 主进程为每次 owner_command 启动独立的 sandbox-exec。Bot 的原生命令工具继续关闭，唯一授权入口沿用 ToolHost 和 AgentToolAuthorizationBroker。
+
+策略默认拒绝，按主进程核定的交办、项目与只读目录授予访问权，显式保护元数据、凭证目录和系统凭证服务，禁止网络。命令行、模型与 renderer 均不能选择 profile、环境或工作目录。每轮用真实命令入口验证隔离。未取得隔离证据时须逐次获准，批准也必须成功装载系统策略。运行结束、取消和超时回收命令进程组，并限制返回的输出。
+
+本机 Codex 0.174 在受限的主聊天 profile 下，创建会话时读取项目指令同样会触发嵌套沙箱。主聊天保留命名的只读 profile 与工作目录校验，由 Studio 在同一层系统沙箱中读取项目根目录的指令，按用户消息优先级传入。尊重覆盖文件、备用文件名和配置字节上限，最多读取 32 KiB。
+
+可通过 `pnpm smoke:owner-write-permission-real` 检查执行会话、主聊天及确认卡。设置 `CCLINK_TEST_OWNER_SANDBOX=1` 运行 `macos-owner-command.test.ts` 可检查真实 Codex 和系统执行器，测试使用临时凭证样本。
+
+Windows 和 Linux 继续使用 app-server 的命令入口。普通 Codex 会话与 Claude 的运行方式沿用既有契约。

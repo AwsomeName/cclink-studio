@@ -40,7 +40,7 @@ export interface ToolExecutionContext {
   ownerCommandNeedsConfirmation?: boolean
   ownerVerifiedCommandScope?: { protected: readonly string[]; writable: readonly string[] }
   /** Present only in a local Codex Bot tool session. */
-  runOwnerCommand?: (command: string) => Promise<unknown>
+  runOwnerCommand?: (command: string, confirmed: boolean, signal?: AbortSignal) => Promise<unknown>
   conversationId?: string
   workspaceKey?: string | null
   /** 宿主在启动 Agent run 时固定的工作空间；模型不能通过工具参数覆盖。 */
