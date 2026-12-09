@@ -1,3 +1,4 @@
+import type { FileService } from '../fs/file-service'
 import { app } from 'electron'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -20,6 +21,8 @@ const DEFAULT_POLL_INTERVAL_MS = 5_000
 const DEFAULT_TIMEOUT_MS = 10 * 60_000
 const FINAL_STATUSES = new Set(['SUCCEEDED', 'FAILED', 'EXPIRED'])
 const SUPPORTED_FORMATS = new Set<MeshyFormat>(['glb', 'obj', 'fbx', 'stl', 'usdz', '3mf'])
+
+type AssetWriter = Pick<FileService, 'assertWritableTarget' | 'writeAuthorizedFile'>
 
 type MeshySettings = Pick<AppSettings, 'meshyApiKey' | 'lastWorkspacePath'>
 
@@ -117,7 +120,9 @@ export class MeshyService {
     throw new Error(`等待 Meshy 任务超时: ${taskId}`)
   }
 
-  async saveAsset(options: MeshySaveAssetOptions): Promise<MeshySavedAsset> {
+  async saveAsset(options: MeshySaveAssetOptions, files?: AssetWriter): Promise<MeshySavedAsset> {
+    const outputDir = this.resolveOutputDir(options.outputDir)
+    if (files) await files.assertWritableTarget(outputDir)
     const format = this.normalizeFormat(options.format)
     const task = await this.getTask(options.taskId)
     if (task.status !== 'SUCCEEDED') {
@@ -129,28 +134,42 @@ export class MeshyService {
       throw new Error(`任务结果中没有 ${format} 模型地址`)
     }
 
-    const outputDir = this.resolveOutputDir(options.outputDir)
     const baseName = this.resolveBaseName(options.fileName, task)
     const filePath = join(outputDir, `${baseName}.${format}`)
+    const metadataPath =
+      options.includeMetadata !== false ? join(outputDir, `${baseName}.meshy.json`) : undefined
+    const thumbnailPath =
+      options.includeThumbnail !== false && task.thumbnail_url
+        ? join(outputDir, `${baseName}.thumbnail.png`)
+        : undefined
+    if (files) {
+      for (const target of [filePath, metadataPath, thumbnailPath]) {
+        if (target) await files.assertWritableTarget(target)
+      }
+    }
     const modelBuffer = await this.download(modelUrl)
-    await this.writeBinaryFile(filePath, modelBuffer)
+    await this.writeAsset(filePath, modelBuffer, files)
 
-    let metadataPath: string | undefined
-    if (options.includeMetadata !== false) {
-      metadataPath = join(outputDir, `${baseName}.meshy.json`)
-      await this.writeJsonFile(metadataPath, {
-        savedAt: new Date().toISOString(),
-        format,
-        modelPath: filePath,
-        task,
-      })
+    if (metadataPath) {
+      await this.writeAsset(
+        metadataPath,
+        JSON.stringify(
+          {
+            savedAt: new Date().toISOString(),
+            format,
+            modelPath: filePath,
+            task,
+          },
+          null,
+          2,
+        ),
+        files,
+      )
     }
 
-    let thumbnailPath: string | undefined
-    if (options.includeThumbnail !== false && task.thumbnail_url) {
+    if (thumbnailPath && task.thumbnail_url) {
       const thumbnailBuffer = await this.download(task.thumbnail_url)
-      thumbnailPath = join(outputDir, `${baseName}.thumbnail.png`)
-      await this.writeBinaryFile(thumbnailPath, thumbnailBuffer)
+      await this.writeAsset(thumbnailPath, thumbnailBuffer, files)
     }
 
     return {
@@ -164,8 +183,12 @@ export class MeshyService {
     }
   }
 
-  async generateAndSave(options: MeshyGenerateAndSaveOptions): Promise<MeshyGenerateAndSaveResult> {
+  async generateAndSave(
+    options: MeshyGenerateAndSaveOptions,
+    files?: AssetWriter,
+  ): Promise<MeshyGenerateAndSaveResult> {
     const format = this.normalizeFormat(options.format)
+    if (files) await files.assertWritableTarget(this.resolveOutputDir(options.outputDir))
     const previewResult = await this.createPreview({
       ...options,
       targetFormats: [format],
@@ -176,12 +199,15 @@ export class MeshyService {
     }
 
     if (options.refine === false) {
-      const savedAsset = await this.saveAsset({
-        taskId: previewTask.id,
-        format,
-        outputDir: options.outputDir,
-        fileName: options.fileName,
-      })
+      const savedAsset = await this.saveAsset(
+        {
+          taskId: previewTask.id,
+          format,
+          outputDir: options.outputDir,
+          fileName: options.fileName,
+        },
+        files,
+      )
       return { previewTask, savedAsset }
     }
 
@@ -201,12 +227,15 @@ export class MeshyService {
       throw new Error(this.formatTaskFailure('Meshy refine 失败', refineTask))
     }
 
-    const savedAsset = await this.saveAsset({
-      taskId: refineTask.id,
-      format,
-      outputDir: options.outputDir,
-      fileName: options.fileName,
-    })
+    const savedAsset = await this.saveAsset(
+      {
+        taskId: refineTask.id,
+        format,
+        outputDir: options.outputDir,
+        fileName: options.fileName,
+      },
+      files,
+    )
     return { previewTask, refineTask, savedAsset }
   }
 
@@ -321,16 +350,18 @@ export class MeshyService {
     return resolved
   }
 
-  private async writeBinaryFile(filePath: string, content: Buffer): Promise<void> {
+  private async writeAsset(
+    filePath: string,
+    content: Buffer | string,
+    files?: AssetWriter,
+  ): Promise<void> {
     const safePath = this.validateWritablePath(filePath)
+    if (files) {
+      await files.writeAuthorizedFile(safePath, content)
+      return
+    }
     await mkdir(dirname(safePath), { recursive: true })
     await writeFile(safePath, content)
-  }
-
-  private async writeJsonFile(filePath: string, content: unknown): Promise<void> {
-    const safePath = this.validateWritablePath(filePath)
-    await mkdir(dirname(safePath), { recursive: true })
-    await writeFile(safePath, JSON.stringify(content, null, 2), 'utf-8')
   }
 
   private formatTaskFailure(prefix: string, task: MeshyTask): string {

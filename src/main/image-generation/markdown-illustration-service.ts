@@ -36,6 +36,16 @@ export class MarkdownIllustrationService {
   }
 
   async illustrate(request: MarkdownIllustrationRequest, context?: ToolExecutionContext) {
+    return this.fileService.withAccess(
+      { trustedWorkspace: context?.trustedWorkspace, ownerDeskFiles: context?.ownerDeskFiles },
+      () => this.illustrateDocument(request, context),
+    )
+  }
+
+  private async illustrateDocument(
+    request: MarkdownIllustrationRequest,
+    context?: ToolExecutionContext,
+  ) {
     const filePath = request.filePath.trim()
     if (!filePath) throw new Error('缺少 Markdown 文件路径')
     if (!['.md', '.markdown'].includes(extname(filePath).toLowerCase())) {

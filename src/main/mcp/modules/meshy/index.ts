@@ -1,4 +1,6 @@
-import type { ToolDefinition, ToolModule } from '../../types'
+import { resolve } from 'node:path'
+import type { FileService } from '../../../fs/file-service'
+import type { ToolDefinition, ToolModule, ToolExecutionContext } from '../../types'
 import type { MeshyService } from '../../../meshy/meshy-service'
 import type {
   MeshyCreatePreviewOptions,
@@ -149,9 +151,16 @@ export class MeshyToolModule implements ToolModule {
   readonly name = 'meshy'
   readonly tools: ToolDefinition[] = MESHY_TOOL_DEFINITIONS
 
-  constructor(private readonly meshyService: MeshyService) {}
+  constructor(
+    private readonly meshyService: MeshyService,
+    private readonly files: FileService,
+  ) {}
 
-  async execute(toolName: string, params: Record<string, unknown>): Promise<unknown> {
+  async execute(
+    toolName: string,
+    params: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<unknown> {
     switch (toolName) {
       case 'meshy_create_preview':
         return this.meshyService.createPreview(params as unknown as MeshyCreatePreviewOptions)
@@ -160,9 +169,25 @@ export class MeshyToolModule implements ToolModule {
       case 'meshy_get_task':
         return this.meshyService.getTask(String(params.taskId ?? ''))
       case 'meshy_save_asset':
-        return this.meshyService.saveAsset(params as unknown as MeshySaveAssetOptions)
-      case 'meshy_generate_and_save':
-        return this.meshyService.generateAndSave(params as unknown as MeshyGenerateAndSaveOptions)
+      case 'meshy_generate_and_save': {
+        const save = (options: Record<string, unknown>, files?: FileService) =>
+          toolName === 'meshy_save_asset'
+            ? this.meshyService.saveAsset(options as unknown as MeshySaveAssetOptions, files)
+            : this.meshyService.generateAndSave(
+                options as unknown as MeshyGenerateAndSaveOptions,
+                files,
+              )
+        if (!context?.ownerDeskFiles) return save(params)
+        const { trustedWorkspace, ownerDeskFiles } = context
+        if (trustedWorkspace?.kind !== 'local') throw Error('Bot 缺少可信本地工作区')
+        const outputDir = resolve(
+          trustedWorkspace.rootPath,
+          (typeof params.outputDir === 'string' && params.outputDir.trim()) || 'assets/meshy',
+        )
+        return this.files.withAccess({ trustedWorkspace, ownerDeskFiles }, () =>
+          save({ ...params, outputDir }, this.files),
+        )
+      }
       default:
         throw new Error(`未知 Meshy 工具: ${toolName}`)
     }

@@ -1,3 +1,4 @@
+import { resolveProjectedSymlinkTarget } from './projected-realpath'
 import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import {
@@ -56,7 +57,11 @@ import type {
   FsTextDocumentSnapshot,
 } from '../../shared/ipc/fs'
 import { isMarkdownDocumentPath, markdownAssetDirectoryName } from '../../shared/markdown-document'
-import { MarkdownDocumentService } from './markdown-document-service'
+import {
+  MarkdownDocumentService,
+  markdownAssetDirectoryPath,
+  legacyMarkdownAssetDirectoryPath,
+} from './markdown-document-service'
 import { editorMkdirSchema, editorMoveSchema } from '../../shared/ipc/editor-schema'
 import {
   mkdirBatch,
@@ -287,7 +292,9 @@ export class FileService {
     if (!trustedRoot && !pickerCapability) {
       throw new Error('OUTSIDE_WORKSPACE: 当前操作没有可信本地工作空间或文件选择器授权')
     }
-    const canonical = await canonicalizeExistingOrParent(resolved)
+    const canonical = context?.ownerDeskFiles
+      ? await resolveProjectedSymlinkTarget(resolved)
+      : await canonicalizeExistingOrParent(resolved)
     const boundary = context?.trustedWorkspace?.writeBoundary
     if (boundary && intent === 'write') {
       const fold = (path: string) => path.normalize('NFC').toLowerCase()
@@ -667,7 +674,7 @@ export class FileService {
     return this.writeAuthorizedFile(targetPath, buffer, { exclusive: true })
   }
 
-  private async writeAuthorizedFile(
+  async writeAuthorizedFile(
     filePath: string,
     content: string | Buffer,
     options: { exclusive?: boolean } = {},
@@ -1414,6 +1421,22 @@ export class FileService {
     )
   }
 
+  private async illustrationTarget(path: string): Promise<string> {
+    const document = await this.validatePath(path, 'write')
+    const desk = this.accessContexts.getStore()?.ownerDeskFiles
+    if (desk) {
+      for (const dir of [
+        markdownAssetDirectoryPath(document),
+        legacyMarkdownAssetDirectoryPath(document),
+      ]) {
+        const canonical = await this.validatePath(dir, 'write', true)
+        if (deskContainsProtected(desk, canonical))
+          throw Error('OUTSIDE_WORKSPACE: 插图资源目录包含受保护文件')
+      }
+    }
+    return document
+  }
+
   async applyMarkdownIllustrations(input: {
     documentPath: string
     expectedHash: string
@@ -1429,7 +1452,7 @@ export class FileService {
     snapshot: FsTextDocumentSnapshot
     assets: FsDocumentAssetResult[]
   }> {
-    const safeDocument = await this.validatePath(input.documentPath, 'write')
+    const safeDocument = await this.illustrationTarget(input.documentPath)
     if (!isMarkdownDocumentPath(safeDocument)) {
       throw new Error('自动配图仅支持 Markdown 文档')
     }
@@ -1490,7 +1513,7 @@ export class FileService {
       placement: 'before' | 'after' | 'end'
     }>
   }): Promise<FsTextDocumentSnapshot> {
-    const safeDocument = await this.validatePath(input.documentPath)
+    const safeDocument = await this.illustrationTarget(input.documentPath)
     if (!isMarkdownDocumentPath(safeDocument)) {
       throw new Error('自动配图仅支持 Markdown 文档')
     }

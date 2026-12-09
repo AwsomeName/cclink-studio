@@ -1,3 +1,4 @@
+import type { FileService } from '../../../fs/file-service'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { MediaProjectScene } from '../../../../shared/media-production/media-project-types'
@@ -104,6 +105,7 @@ export class VideoToolModule implements ToolModule {
   constructor(
     private readonly projects: MediaProjectService,
     private readonly assets: MediaAssetService,
+    private readonly files: FileService,
   ) {}
 
   getExecutionPolicy(toolName: string): ToolExecutionPolicy | null {
@@ -125,20 +127,46 @@ export class VideoToolModule implements ToolModule {
     if (context?.trustedWorkspace?.kind !== 'local')
       throw new Error('LOCAL_WORKSPACE_REQUIRED: 只能修改当前本地项目里的视频工程')
     const root = context.trustedWorkspace.rootPath
+    return this.files.withAccess(
+      { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
+      () => this.updateStoryboard(params, root, !!context.ownerDeskFiles),
+    )
+  }
+
+  private async updateStoryboard(params: Record<string, unknown>, root: string, desk: boolean) {
     const requested = text(params.projectDir, 'projectDir', 4096)
     const brief = text(params.brief, 'brief', 300)?.trim()
     if (!requested || !brief) throw new Error('需要 projectDir 和 brief')
     const patches = parsePatches(params.scenes)
     const directory = isAbsolute(requested) ? resolve(requested) : resolve(root, requested)
+    const descriptor = join(directory, VIDEO_PROJECT_FILE)
+    if (desk) await this.files.assertWritableTarget(descriptor)
     let projectId: string
     try {
       projectId = (
-        JSON.parse(await readFile(join(directory, VIDEO_PROJECT_FILE), 'utf-8')) as {
+        JSON.parse(await readFile(descriptor, 'utf-8')) as {
           id: string
         }
       ).id
     } catch {
       throw new Error(`「${requested}」不是视频工程文件夹（没有可读的 ${VIDEO_PROJECT_FILE}）`)
+    }
+    if (desk) {
+      const location = await this.projects.locate(root, projectId)
+      if (!location || resolve(location.file) !== descriptor)
+        throw Error('工程 ID 和授权目录不匹配')
+      const manifest = join(location.assetsDirectory, 'manifest.json')
+      const narration = join(directory, 'script', 'narration.md')
+      for (const target of [
+        descriptor + '.' + process.pid + '.tmp',
+        location.assetsDirectory,
+        manifest,
+        manifest + '.' + process.pid + '.tmp',
+        narration,
+        narration + '.tmp',
+      ]) {
+        await this.files.assertWritableTarget(target)
+      }
     }
     const current = await this.projects.get(root, projectId)
     if (!current.success) throw new Error(current.error.message)
@@ -160,6 +188,7 @@ export class VideoToolModule implements ToolModule {
         const source = isAbsolute(patch.assetPath)
           ? patch.assetPath
           : resolve(root, patch.assetPath)
+        if (desk) await this.files.assertReadableFile(source)
         if (!(await stat(source).catch(() => null))?.isFile())
           throw new Error(`素材不存在：${patch.assetPath}`)
         const imported = await this.assets.importAsset({

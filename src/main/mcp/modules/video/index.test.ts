@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -6,13 +6,14 @@ import type { WorkspaceStateService } from '../../../workspace/workspace-state-s
 import { MediaAssetService } from '../../../media-production/media-asset-service'
 import { MediaProjectService } from '../../../media-production/media-project-service'
 import { workTaskDenialFor } from '../../../agent-core/tools/work-task-write-policy'
+import { FileService } from '../../../fs/file-service'
 import { VideoToolModule } from '.'
 
 let root = ''
 let workspace = ''
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'cclink-video-tool-'))
+  root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-video-tool-')))
   workspace = join(root, 'workspace')
   await mkdir(workspace, { recursive: true })
   await writeFile(join(workspace, '样机.md'), '# 样机\n\n续航 40 小时。\n\n镜腿 9 克。\n')
@@ -32,7 +33,15 @@ function services() {
   } as unknown as WorkspaceStateService
   const assets = new MediaAssetService(state, () => 1_000)
   const projects = new MediaProjectService(state, () => 1_000, assets)
-  return { assets, projects, module: new VideoToolModule(projects, assets) }
+  return {
+    assets,
+    projects,
+    module: new VideoToolModule(
+      projects,
+      assets,
+      new FileService({ getActiveWorkspace: () => workspace }),
+    ),
+  }
 }
 
 describe('video_update_storyboard', () => {
@@ -51,6 +60,30 @@ describe('video_update_storyboard', () => {
     const context = {
       trustedWorkspace: { kind: 'local' as const, rootPath: workspace, workspaceKey: 'w' },
     }
+    const desk = {
+      ...context,
+      ownerDeskFiles: {
+        workspace,
+        readRoots: [join(workspace, '视频')],
+        deniedRoots: [] as string[],
+      },
+    }
+    const update = () =>
+      module.execute(
+        'video_update_storyboard',
+        {
+          projectDir: '视频/样机',
+          brief: '核对素材',
+          scenes: [{ sceneId: first.id, assetPath: 'cover.png' }],
+        },
+        desk,
+      )
+    await expect(update()).rejects.toThrow('OUTSIDE_WORKSPACE')
+    desk.ownerDeskFiles.readRoots = []
+    desk.ownerDeskFiles.deniedRoots.push(join(workspace, 'cover.png'))
+    await expect(update()).rejects.toThrow('OUTSIDE_WORKSPACE')
+    desk.ownerDeskFiles.deniedRoots = []
+    desk.ownerDeskFiles.readRoots.push(join(workspace, 'cover.png'))
     const result = (await module.execute(
       'video_update_storyboard',
       {
@@ -61,7 +94,7 @@ describe('video_update_storyboard', () => {
           { sceneId: first.id, assetPath: 'cover.png' },
         ],
       },
-      context,
+      desk,
     )) as { revision: number; changes: string[] }
     expect(result.revision).toBe(2)
     expect(result.changes[0]).toContain('时长')

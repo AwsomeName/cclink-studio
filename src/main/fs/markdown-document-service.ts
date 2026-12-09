@@ -519,11 +519,11 @@ export class MarkdownDocumentService {
   }
 }
 
-function markdownAssetDirectoryPath(documentPath: string): string {
+export function markdownAssetDirectoryPath(documentPath: string): string {
   return join(dirname(documentPath), markdownAssetDirectoryName(documentPath))
 }
 
-function legacyMarkdownAssetDirectoryPath(documentPath: string): string {
+export function legacyMarkdownAssetDirectoryPath(documentPath: string): string {
   return join(dirname(documentPath), '.assets', markdownDocumentBaseName(documentPath))
 }
 

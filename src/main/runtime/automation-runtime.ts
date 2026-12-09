@@ -199,7 +199,11 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   if (runtime.toolHost && runtime.mediaProjectService && runtime.mediaAssetService) {
     try {
       runtime.toolHost.registerModule(
-        new VideoToolModule(runtime.mediaProjectService, runtime.mediaAssetService),
+        new VideoToolModule(
+          runtime.mediaProjectService,
+          runtime.mediaAssetService,
+          requireService(runtime.fileService),
+        ),
       )
       console.log('[CCLink Studio] video MCP 工具模块已注册')
     } catch (error) {
@@ -216,7 +220,11 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   registerToolModule(
     runtime,
     'meshy',
-    () => new MeshyToolModule(requireService(runtime.meshyService)),
+    () =>
+      new MeshyToolModule(
+        requireService(runtime.meshyService),
+        requireService(runtime.fileService),
+      ),
   )
   registerToolModule(
     runtime,

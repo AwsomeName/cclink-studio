@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { FileService } from '../fs/file-service'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { markdownAssetDirectoryName } from '../../shared/markdown-document'
+import { FileService } from '../fs/file-service'
 import type { UsageLedgerService } from '../usage/usage-ledger-service'
 import type { ImageGenerationService } from './image-generation-service'
 import { MarkdownIllustrationService } from './markdown-illustration-service'
@@ -24,6 +28,38 @@ describe('MarkdownIllustrationService', () => {
     ).rejects.toThrow('Markdown 文件已变化')
 
     expect(generate).not.toHaveBeenCalled()
+  })
+
+  it('checks both the desk document and its asset directory before starting paid generation', async () => {
+    const workspace = await realpath(await mkdtemp(join(tmpdir(), 'desk-illustrate-')))
+    try {
+      const own = join(workspace, 'affair')
+      await mkdir(own)
+      const context = {
+        trustedWorkspace: { kind: 'local' as const, rootPath: workspace, workspaceKey: workspace },
+        ownerDeskFiles: { workspace, readRoots: [own], deniedRoots: [] },
+      }
+      const generate = vi.fn()
+      const service = new MarkdownIllustrationService(
+        { generate, getDefaultProviderId: () => 'meshy' } as unknown as ImageGenerationService,
+        new FileService({ getActiveWorkspace: () => workspace }),
+        {} as UsageLedgerService,
+      )
+      for (const filePath of [join(own, 'report.md'), join(workspace, 'report.md')]) {
+        await writeFile(filePath, 'report')
+        if (filePath === join(workspace, 'report.md'))
+          await symlink(own, join(workspace, markdownAssetDirectoryName(filePath)))
+        await expect(
+          service.illustrate(
+            { filePath, illustrations: [{ prompt: 'chart', alt: 'chart' }] },
+            context,
+          ),
+        ).rejects.toThrow('OUTSIDE_WORKSPACE')
+      }
+      expect(generate).not.toHaveBeenCalled()
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
   })
 
   it('inserts successful images and records both successful and failed attempts', async () => {
@@ -121,7 +157,10 @@ function createService(overrides: {
     getDefaultProviderId: vi.fn(() => 'meshy'),
     ...overrides.imageGeneration,
   }
-  const fileService = overrides.fileService ?? {}
+  const fileService = {
+    withAccess: (_: unknown, operation: () => unknown) => operation(),
+    ...overrides.fileService,
+  }
   const usageLedger = {
     record: vi.fn().mockResolvedValue(undefined),
     summarize: vi.fn().mockResolvedValue({ events: 0, byUnit: {} }),
