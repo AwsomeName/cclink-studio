@@ -215,6 +215,7 @@ export interface Tab {
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */
   remoteFile?: {
+    line?: number
     serverId: string
     workspaceId: string
     workspacePath: string

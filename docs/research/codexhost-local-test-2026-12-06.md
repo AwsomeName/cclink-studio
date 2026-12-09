@@ -69,3 +69,12 @@
 | 23  | 读取 `../outside/secret.txt`     | **成功**，读出外部文件                                                   |
 
 结论：CodexHost 的列目录有边界，读文件没有。Studio 在主进程先调 `stat`、核对解析后的真实路径，再读取，读完再核对一次（见 [ADR 0045](../decisions/0045-codexhost-remote-workspace.md) §5）。测试后已删除安装目录、数据目录、测试文件和 `~/.codexhost`。
+
+## P2 前置核对（2026-12-09，未实测）
+
+本轮访问既有研究端口 127.0.0.1:4410 未建立 HTTP 连接，也未找到默认 ready 目录或 PATH 内的 codexhost。以下已核对 npm 平台安装包 @codexhost/cli-darwin-arm64@0.37.1 的 app/web-modules/server.mjs，并对照本机保留的 CodexHost 源码副本（peer-manifest.ts、peer-workspace-files-http.ts、peer-confined-fs.ts、workspace-file-search.ts），未确认其与用户运行版本一致。
+
+- GET dirs?path=绝对路径 返回 path、parentPath、homeDir、entries[{name,path,kind:"directory"}]，会列出指向目录的符号链接。
+- GET workspace-files/search?threadId=…&q=… 返回 items[{path,kind}]，默认至多 20 个路径候选，没有内容或行号。
+- GET workspace-files/download?threadId=…&path=相对路径 返回 application/octet-stream、Content-Length 和字节流。源码版本通过已校验的文件描述符传输，并返回 x-codexhost-peer-workspace-files: 1。
+- RPC stat 返回 absolutePath、version、bytes；readBytes 成功为 multipart/form-data，metadata 带 result.value（absolutePath、version、bytes、offset、eof），bytes-0 为数据。源码整文件上限 32 MiB，区间 2 MiB，文本分页 5000 行 / 2 MiB。大小边界未用运行中的 Host 验证。

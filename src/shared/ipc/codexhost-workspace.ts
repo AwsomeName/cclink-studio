@@ -1,5 +1,8 @@
 import { defineIpcCall } from './contract'
 import type {
+  CodexHostDirectory,
+  CodexHostSearch,
+  CodexHostPreview,
   CodexHostMachine,
   CodexHostProjectList,
   CodexHostWorkspaceResult,
@@ -14,6 +17,22 @@ import type {
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 
 export interface CodexHostWorkspaceApiContract {
+  directories(input: {
+    machineId: string
+    path: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostDirectory>>
+  search(input: {
+    ref: RemoteWorkspaceRef
+    query: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostSearch>>
+  preview(input: {
+    ref: RemoteWorkspaceRef
+    path: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostPreview>>
+  download(input: {
+    ref: RemoteWorkspaceRef
+    path: string
+  }): Promise<CodexHostWorkspaceResult<boolean>>
   listMachines(): Promise<CodexHostWorkspaceResult<CodexHostMachine[]>>
   listProjects(input: {
     machineId: string
@@ -48,6 +67,22 @@ export interface CodexHostWorkspaceApiContract {
  * File access goes through the generic `remote:*` calls.
  */
 export const codexHostWorkspaceIpc = {
+  directories: defineIpcCall<
+    [{ machineId: string; path: string }],
+    CodexHostWorkspaceResult<CodexHostDirectory>
+  >('codexhost-workspace:directories'),
+  search: defineIpcCall<
+    [{ ref: RemoteWorkspaceRef; query: string }],
+    CodexHostWorkspaceResult<CodexHostSearch>
+  >('codexhost-workspace:search'),
+  preview: defineIpcCall<
+    [{ ref: RemoteWorkspaceRef; path: string }],
+    CodexHostWorkspaceResult<CodexHostPreview>
+  >('codexhost-workspace:preview'),
+  download: defineIpcCall<
+    [{ ref: RemoteWorkspaceRef; path: string }],
+    CodexHostWorkspaceResult<boolean>
+  >('codexhost-workspace:download'),
   listMachines: defineIpcCall<[], CodexHostWorkspaceResult<CodexHostMachine[]>>(
     'codexhost-workspace:list-machines',
   ),

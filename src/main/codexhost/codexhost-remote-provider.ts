@@ -1,3 +1,12 @@
+import { realpath, writeFile, rename, rm } from 'node:fs/promises'
+import { posix, dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { parseCodexHostOrigin } from './codexhost-origin'
+import type {
+  CodexHostPreview,
+  CodexHostDirectory,
+  CodexHostSearch,
+} from '../../shared/codexhost-workspace'
 import type { CclinkTreeNode } from '../../shared/cclink'
 import { REMOTE_ERROR_CODE, type RemoteError } from '../../shared/remote-error'
 import type {
@@ -124,6 +133,204 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         threadCount: project.threadIds.length,
       })),
     }
+  }
+
+  async directories(machineId: string, path: string): Promise<CodexHostDirectory> {
+    const connection = this.connection(machineId)
+    const home = (await this.manifest(connection, false)).homeDir
+    if (!home || !relativeInsideRoot(home, path).ok) throw new Error('目录须位于主目录内')
+    // dirs includes symlinked folders without marking them. Only local Hosts can prove containment.
+    if (parseCodexHostOrigin(connection.origin).kind !== 'loopback')
+      throw new Error('目录浏览目前仅支持本机 CodexHost')
+    const root = await realpath(home)
+    const resolved = await realpath(path)
+    if (!isInsideRealRoot(root, resolved)) throw new Error('目录链接指向主目录外')
+    const dir = normalizeRoot(path)!
+    const value = await this.createClient(connection).directories(dir)
+    if ((await realpath(path)) !== resolved || value.path !== dir || !Array.isArray(value.entries))
+      throw new Error('无法核验远端目录')
+    const children: string[] = []
+    for (const entry of value.entries.slice(0, MAX_TREE_ENTRIES)) {
+      if (
+        entry?.kind === 'directory' &&
+        typeof entry.name === 'string' &&
+        childPath(dir, entry.name) === entry.path
+      )
+        children.push(entry.name)
+    }
+    return { path: dir, parent: dir === normalizeRoot(home) ? null : posix.dirname(dir), children }
+  }
+
+  private async checkedFile(ref: RemoteWorkspaceRef, path: string) {
+    const relative = this.fence(ref, path)
+    const { client, scope } = await this.scoped(ref)
+    const stat = await this.withScopeRetry(ref, scope, (current) =>
+      client.workspaceFiles('workspaceFiles/stat', current.threadId, { path: relative }),
+    )
+    if (!stat.ok) throw new Error('无法读取文件信息')
+    const current = await this.insideScope(
+      ref,
+      (await this.scoped(ref)).scope,
+      stat.value.absolutePath,
+    )
+    const bytes = stat.value.bytes
+    if (
+      typeof bytes !== 'number' ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      typeof stat.value.version !== 'string'
+    )
+      throw new Error('文件元数据无效')
+    const version = stat.value.version
+    const absolutePath = stat.value.absolutePath
+    const read = async (range?: { offset: number; length: number }) => {
+      const result = await client.readBytes(
+        current.threadId,
+        relative,
+        range?.length ?? bytes,
+        range,
+      )
+      this.requireInside(current, result.value.absolutePath)
+      if (
+        result.value.absolutePath !== absolutePath ||
+        result.value.version !== version ||
+        result.value.offset !== (range?.offset ?? 0) ||
+        result.value.bytes !== bytes ||
+        result.value.eof !== ((range ? range.offset + range.length : bytes) === bytes) ||
+        result.data.length !== (range?.length ?? bytes)
+      )
+        throw new Error('文件已变化，请刷新')
+      return result.data
+    }
+    return { client, scope: current, relative, bytes, version, absolutePath, read }
+  }
+
+  async preview(ref: RemoteWorkspaceRef, path: string): Promise<CodexHostPreview> {
+    const { read, relative, bytes } = await this.checkedFile(ref, path)
+    const imageName = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/iu.test(relative)
+    if (bytes > (imageName ? 10 * 1024 * 1024 : CODEXHOST_MAX_TEXT_BYTES)) {
+      return {
+        kind: 'placeholder',
+        bytes,
+        reason: imageName ? '图片超过 10 MiB' : '文件超过 2 MiB',
+      }
+    }
+    const data = await read()
+    const mime = imageMime(data, relative)
+    if (mime)
+      return { kind: 'image', url: 'data:image/' + mime + ';base64,' + data.toString('base64') }
+    if (imageName) return { kind: 'placeholder', bytes, reason: '无法识别图片格式' }
+    const text = decodeText(data)
+    if (text !== null) return { kind: 'text', text }
+    return { kind: 'placeholder', bytes, reason: '二进制或非 UTF-8 文本' }
+  }
+
+  async download(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    choose: () => Promise<string | undefined>,
+  ): Promise<boolean> {
+    const file = await this.checkedFile(ref, path)
+    if (file.bytes > 64 * 1024 * 1024) throw new Error('下载上限为 64 MiB')
+    const destination = await choose()
+    if (!destination) return false
+    const data = await file.client.downloadBytes(file.scope.threadId, file.relative, file.bytes)
+    // download has no resolved-path field. Bind its contents to range reads that do carry it.
+    const rangeLimit = 2 * 1024 * 1024
+    for (let offset = 0; offset < file.bytes; offset += rangeLimit) {
+      const length = Math.min(rangeLimit, file.bytes - offset)
+      const verified = await file.read({ offset, length })
+      if (!data.subarray(offset, offset + length).equals(verified))
+        throw new Error('下载期间文件已变化，请重试')
+    }
+    const after = await this.checkedFile(ref, path)
+    if (
+      data.length !== file.bytes ||
+      after.absolutePath !== file.absolutePath ||
+      after.version !== file.version ||
+      after.scope.threadId !== file.scope.threadId
+    )
+      throw new Error('下载期间文件已变化，请重试')
+    const temp = join(dirname(destination), '.studio-download-' + randomUUID())
+    try {
+      await writeFile(temp, data, { flag: 'wx', mode: 0o600 })
+      await rename(temp, destination)
+    } finally {
+      await rm(temp, { force: true })
+    }
+    return true
+  }
+
+  async search(ref: RemoteWorkspaceRef, query: string): Promise<CodexHostSearch> {
+    // Root listing renews a forgotten temporary scope before using the HTTP search endpoint.
+    const root = await this.listFileTree({ ref, path: ref.path, depth: 1 })
+    if (!root.success || !root.tree) throw new Error('无法搜索远端项目')
+    const { client, scope } = await this.scoped(ref)
+    const result: CodexHostSearch = { hits: [], partial: false }
+    const directories = [ref.path]
+    const seen = new Set<string>()
+    const needle = query.toLowerCase()
+    for (const relative of await client.searchPaths(scope.threadId, query)) {
+      if (
+        relative.startsWith('/') ||
+        relative.split('/').some((segment) => !childPath('/', segment))
+      )
+        continue
+      const path = posix.join(ref.path, relative)
+      if (!relativeInsideRoot(ref.path, path).ok || seen.has(path)) continue
+      try {
+        await this.checkedFile(ref, path)
+      } catch {
+        result.partial = true
+        continue
+      }
+      seen.add(path)
+      result.hits.push({ path })
+    }
+    let remaining = 200
+    let byteBudget = 16 * 1024 * 1024
+    while (directories.length) {
+      const dir = directories.shift()!
+      const tree = dir === ref.path ? root : await this.listFileTree({ ref, path: dir, depth: 1 })
+      if (!tree.success || !tree.tree) {
+        result.partial = true
+        continue
+      }
+      for (const entry of tree.tree.children ?? []) {
+        if (--remaining < 0 || result.hits.length >= 100) {
+          result.partial = true
+          return result
+        }
+        if (entry.type === 'directory') {
+          if (!['.git', 'node_modules'].includes(entry.name)) directories.push(entry.path)
+          continue
+        }
+        try {
+          const file = await this.checkedFile(ref, entry.path)
+          if (!seen.has(entry.path) && entry.name.toLowerCase().includes(needle))
+            result.hits.push({ path: entry.path })
+          if (file.bytes > CODEXHOST_MAX_TEXT_BYTES || file.bytes > byteBudget) {
+            result.partial = true
+            continue
+          }
+          byteBudget -= file.bytes
+          const contents = decodeText(await file.read())
+          if (contents === null) continue
+          let line = 0
+          for (const text of contents.split('\n')) {
+            line++
+            if (text.toLowerCase().includes(needle)) result.hits.push({ path: entry.path, line })
+            if (result.hits.length >= 100) {
+              result.partial = true
+              return result
+            }
+          }
+        } catch {
+          result.partial = true
+        }
+      }
+    }
+    return result
   }
 
   async getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus> {
@@ -451,17 +658,21 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       candidates.push({ threadId, source: 'borrowed' })
     }
     for (const candidate of candidates) {
+      if (candidate.source === 'borrowed') {
+        const snapshot = await client.snapshot(candidate.threadId).catch(() => null)
+        if ((snapshot?.thread as { cwd?: unknown } | undefined)?.cwd !== root) continue
+      }
       const scope = await this.tryScope(client, root, candidate.threadId, candidate.source)
       if (scope) return scope
     }
     let threadId: string
     try {
       threadId = await client.startScopeThread(root)
-    } catch (error) {
+    } catch {
       throw failure(
         'workspace',
         REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
-        `远端工作空间路径不存在或不可访问（${error instanceof Error ? error.message : String(error)}）`,
+        '远端工作空间路径不存在或不可访问',
       )
     }
     const scope = await this.tryScope(client, root, threadId, 'scope-thread', true)
@@ -509,6 +720,28 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       return null
     }
     return { threadId, source, root, realRoot, realRootVerified: true }
+  }
+}
+
+function imageMime(bytes: Buffer, path: string): string | undefined {
+  if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png'
+  if (bytes.subarray(0, 3).toString('hex') === 'ffd8ff') return 'jpeg'
+  const header = bytes.subarray(0, 32).toString('latin1')
+  if (/^GIF8[79]a/u.test(header)) return 'gif'
+  if (header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP') return 'webp'
+  if (header.startsWith('BM') && bytes.length >= 54) return 'bmp'
+  if (header.slice(4, 8) === 'ftyp' && /avif|avis/u.test(header.slice(8))) return 'avif'
+  if (/\.svg$/iu.test(path) && /<svg(?:\s|>)/iu.test(bytes.subarray(0, 8192).toString('utf8')))
+    return 'svg+xml'
+  return undefined
+}
+
+function decodeText(bytes: Buffer): string | null {
+  if (bytes.some((byte) => byte < 9 || (byte > 13 && byte < 32))) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
   }
 }
 

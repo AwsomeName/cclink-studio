@@ -1,0 +1,136 @@
+import { useEffect, useState, useRef } from 'react'
+import type { Tab } from '../../types'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { CodexHostPreview } from '@shared/codexhost-workspace'
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { RemoteMarkdownPreview } from '../cclink-remote/RemoteFileViewer'
+
+export function splitHitLine(text: string, line: number) {
+  let start = 0
+  for (let i = 1; i < line; i++) {
+    const next = text.indexOf('\n', start)
+    if (next < 0) return null
+    start = next + 1
+  }
+  const end = text.indexOf('\n', start)
+  return [
+    text.slice(0, start),
+    text.slice(start, end < 0 ? undefined : end),
+    end < 0 ? '' : text.slice(end),
+  ] as const
+}
+export function CodexHostFileViewer({
+  tab,
+  workspaceRef,
+}: {
+  tab: Tab
+  workspaceRef: RemoteWorkspaceRef
+}) {
+  const file = tab.remoteFile!
+  const [preview, setPreview] = useState<CodexHostPreview | null>(null)
+  const [revision, refresh] = useState(0)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [markdown, setMarkdown] = useState(!file.line && isMarkdownDocumentPath(file.path))
+  const mark = useRef<HTMLElement>(null)
+  useEffect(() => {
+    let active = true
+    setError('')
+    setPreview(null)
+    void window.cclinkStudio.codexHostWorkspace
+      .preview({ ref: workspaceRef, path: file.path })
+      .then((response) => {
+        if (!active) return
+        if (response.success) setPreview(response.value)
+        else setError(response.error.message)
+      })
+      .catch(() => {
+        if (active) setError('读取文件失败')
+      })
+    return () => {
+      active = false
+    }
+  }, [workspaceRef, file.path, revision])
+  useEffect(() => {
+    if (file.line) setMarkdown(false)
+  }, [file])
+  useEffect(() => {
+    mark.current?.scrollIntoView({ block: 'center' })
+  }, [preview, file, markdown])
+  async function download() {
+    setSaving(true)
+    setError('')
+    try {
+      const response = await window.cclinkStudio.codexHostWorkspace.download({
+        ref: workspaceRef,
+        path: file.path,
+      })
+      if (!response.success) setError(response.error.message)
+    } catch {
+      setError('下载失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const parts = preview?.kind === 'text' && file.line ? splitHitLine(preview.text, file.line) : null
+  return (
+    <div className="remote-file-viewer">
+      <div className="remote-file-header">
+        <div className="remote-file-heading">
+          <strong>{tab.title} · 只读</strong>
+          <span>{file.path}</span>
+        </div>
+        <div className="remote-file-actions">
+          {preview?.kind === 'text' && isMarkdownDocumentPath(file.path) && (
+            <button onClick={() => setMarkdown(!markdown)}>{markdown ? '源码' : '预览'}</button>
+          )}
+          <button onClick={() => refresh((n) => n + 1)}>重新读取</button>
+          <button
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('codexhost-refresh-tree', {
+                  detail: workspaceRefKey(workspaceRef),
+                }),
+              )
+            }
+          >
+            刷新文件树
+          </button>
+          <button disabled={saving} onClick={() => void download()}>
+            {saving ? '下载中…' : '下载到本机'}
+          </button>
+        </div>
+      </div>
+      {error && <div role="alert">{error}</div>}
+      {!preview && !error && '正在读取远程文件…'}
+      {preview?.kind === 'image' && (
+        <img
+          alt={tab.title}
+          src={preview.url}
+          style={{ maxWidth: '100%', maxHeight: '85%', objectFit: 'contain' }}
+        />
+      )}
+      {preview?.kind === 'placeholder' && (
+        <div className="remote-file-state">
+          {tab.title} · {preview.bytes.toLocaleString()} 字节 · {preview.reason}
+        </div>
+      )}
+      {preview?.kind === 'text' &&
+        (markdown ? (
+          <RemoteMarkdownPreview source={preview.text} title={tab.title} />
+        ) : (
+          <pre className="remote-file-content" style={{ overflow: 'auto' }}>
+            {parts ? (
+              <>
+                {parts[0]}
+                <mark ref={mark}>{parts[1]}</mark>
+                {parts[2]}
+              </>
+            ) : (
+              preview.text
+            )}
+          </pre>
+        ))}
+    </div>
+  )
+}

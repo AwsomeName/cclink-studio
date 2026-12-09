@@ -830,7 +830,7 @@ function FilesSidebarView({
   if (workspaceRef.kind === 'remote') {
     return (
       <div className="sidebar-section project-files-section">
-        <RemoteFileTree workspaceRef={workspaceRef} />
+        <RemoteFileTree key={workspaceRefKey(workspaceRef)} workspaceRef={workspaceRef} />
       </div>
     )
   }
