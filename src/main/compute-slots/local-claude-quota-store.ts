@@ -18,7 +18,10 @@ type Snapshot = Partial<Record<WindowType, z.infer<typeof windowSchema>>>
 const snapshotSchema = z.object(
   Object.fromEntries(claudeWindowTypes.map((key) => [key, windowSchema.optional()])),
 )
-const sampleSchema = z.object({ utilization: z.number().min(0).max(1), resetsAt: z.unknown().optional() })
+const sampleSchema = z.object({
+  utilization: z.number().min(0).max(1),
+  resetsAt: z.unknown().optional(),
+})
 const eventSchema = z.object({
   rateLimitType: z.unknown().optional(),
   unifiedWindows: z.unknown().optional(),
