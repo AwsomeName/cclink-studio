@@ -16,6 +16,7 @@ import {
   IconNewConversation,
   IconPlus,
   IconSettings,
+  IconStudioSettings,
   IconPanelLeft,
   IconPanelLeftBack,
 } from './components/common/Icons'
@@ -349,7 +350,7 @@ function MainLayout(): React.ReactElement {
         <div className="app-topbar-right">
           <button
             type="button"
-            className={`app-topbar-icon ${appPage === 'settings' ? 'active' : ''}`}
+            className={`app-topbar-settings ${appPage === 'settings' ? 'active' : ''}`}
             title="Studio 设置"
             aria-label="Studio 设置"
             aria-expanded={appPage === 'settings'}
@@ -380,7 +381,8 @@ function MainLayout(): React.ReactElement {
               else void executeCommand('settings.open', { source: 'toolbar' })
             }}
           >
-            <IconSettings size={16} />
+            <IconStudioSettings size={16} />
+            <span className="app-topbar-settings-label">设置</span>
           </button>
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
             <button

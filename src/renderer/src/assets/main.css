@@ -816,6 +816,90 @@ input:focus {
   background: transparent;
 }
 
+.app-topbar-settings {
+  height: 30px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-right: 4px;
+  padding: 0 11px 0 9px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 16%, var(--border-color));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-input) 75%, var(--bg-titlebar));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.app-topbar-settings > svg {
+  color: color-mix(in srgb, var(--text-accent) 78%, var(--text-active));
+  transition: color var(--transition-fast);
+}
+
+.app-topbar-settings-label {
+  line-height: 1;
+}
+
+.app-topbar-settings:hover:not(:disabled):not(.active) {
+  border-color: color-mix(in srgb, var(--text-accent) 55%, var(--border-color));
+  background: color-mix(in srgb, var(--text-accent) 12%, var(--bg-hover));
+  color: var(--text-active);
+}
+
+.app-topbar-settings:active:not(:disabled):not(.active) {
+  border-color: var(--text-accent);
+  background: color-mix(in srgb, var(--text-accent) 20%, var(--bg-active));
+  color: var(--text-active);
+  transform: scale(0.97);
+}
+
+.app-topbar-settings.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.app-topbar-settings.active > svg {
+  color: currentColor;
+}
+
+.app-topbar-settings.active:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: #ffffff;
+}
+
+.app-topbar-settings.active:active:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: #ffffff;
+  transform: scale(0.97);
+}
+
+.app-topbar-settings:focus-visible {
+  outline: 2px solid var(--text-accent);
+  outline-offset: 2px;
+}
+
+.app-topbar-settings + .app-topbar-agent-actions {
+  padding-left: 10px;
+  border-left-color: color-mix(in srgb, var(--text-primary) 18%, var(--border-color));
+}
+
 .app-topbar-open-project {
   height: 34px;
   display: inline-flex;
