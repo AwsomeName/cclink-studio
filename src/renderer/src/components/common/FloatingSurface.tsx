@@ -75,9 +75,9 @@ export function FloatingSurface({
 
     setPosition((current) =>
       current &&
-      current.top === next.top &&
       current.left === next.left &&
-      current.placement === next.placement
+      current.placement === next.placement &&
+      (next.bottom !== null ? current.bottom === next.bottom : current.top === next.top)
         ? current
         : next,
     )
@@ -137,9 +137,9 @@ export function FloatingSurface({
       style={{
         ...style,
         position: 'fixed',
-        top: position?.top ?? 0,
+        top: position?.bottom != null ? 'auto' : (position?.top ?? 0),
         right: 'auto',
-        bottom: 'auto',
+        bottom: position?.bottom != null ? position.bottom : 'auto',
         left: position?.left ?? 0,
         width: matchAnchorWidth && anchorWidth !== null ? anchorWidth : style?.width,
         maxWidth: style?.maxWidth ?? `calc(100vw - ${viewportPadding * 2}px)`,

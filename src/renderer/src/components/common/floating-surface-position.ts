@@ -21,6 +21,7 @@ export interface FloatingSurfaceViewport {
 
 export interface FloatingSurfacePosition {
   top: number
+  bottom: number | null
   left: number
   placement: FloatingSurfacePlacement
 }
@@ -63,9 +64,12 @@ export function resolveFloatingSurfacePosition({
   const rawLeft = horizontal === 'end' ? anchor.right - surface.width : anchor.left
   const maxTop = Math.max(viewportPadding, viewport.height - surface.height - viewportPadding)
   const maxLeft = Math.max(viewportPadding, viewport.width - surface.width - viewportPadding)
+  const bottom =
+    vertical === 'top' ? clamp(viewport.height - anchor.top + gap, viewportPadding, maxTop) : null
 
   return {
     top: clamp(rawTop, viewportPadding, maxTop),
+    bottom,
     left: clamp(rawLeft, viewportPadding, maxLeft),
     placement: `${vertical}-${horizontal}`,
   }

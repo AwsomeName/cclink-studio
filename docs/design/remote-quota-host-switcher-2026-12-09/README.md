@@ -438,7 +438,43 @@
 `scripts/codexhost-paste-link-smoke.mjs`（真实 Electron + 脚本内假 CodexHost）16/16 通过，其中额度相关：添加主机后状态栏胶囊显示 `1机 · 5h14%`，title 含主机名；点胶囊打开弹层并选中该主机；关掉假主机后刷新，胶囊变为「离线」且不含百分比，卡片区显示「上次 14%」与「上次 HH:MM，已离线」，切换器列表行只显示「离线」。
 
 验收中修复：
+
 - 假 CodexHost 的额度数据改为真实协议的 `credits` 字段（原 `windows` 字段 Studio 不解析，属测试数据错误）。
 - 弹层头部「↻ 刷新」被挤成两行，改为单行。
 
 未验证：真实 CodexHost 上的远端额度（本机没有运行中的远端主机）、多台远端时的告警胶囊与一键切换、键盘操作。
+
+## 2026-12-09 真机反馈修正
+
+### 根因分析
+
+1. **切换主机与展开菜单时弹层抖动、误触收起**：
+   - `FloatingSurface` 在 `top-*` 方位仍通过 `top = anchor.top - surface.height - gap` 定位；每当弹层内容高度变化（本机探测结果异步返回、展开/收起主机菜单、从三卡本机切到单卡远端），第一帧底边离开或压住状态栏，下一帧 `ResizeObserver` 再重算 `top` 二次跳帧。
+   - `.rq-host-menu` 作为文档流兄弟节点插入在 `.rq-head` 与 `.rq-body-scroll` 之间，展开即改变弹层外框高度，且 `.rq-body-scroll` 绑定了宽泛的 `onClick` 收起逻辑。
+   - `QuotaStatusItem` 存在 `if (selectedId !== null && !selected) setSelectedId(null)`，只要刷新或快照更新期间出现一帧找不到对应远端项就会立刻回跳本机。
+2. **切换按钮信息过载与符号误导**：
+   - 切换按钮拼接 `· N远端`，且 `本机` 在任意单个运行时 `probe-failed` 时复用 `▲` 危险三角，与右侧未选中主机告警职责混淆。
+3. **agy 原始英文桶名与空重置时间费解**：
+   - `agy usage` 直接返回 `"Claude and GPT models"`、`"Gemini Models"`，极易被误认为 Claude 官方 Pro/Max 订阅额度；未启用桶 `resetsAt` 为空时一律写“重置时间未知”，无法区分“尚未首次调用开始计时”与“服务端未返回重置点”。
+4. **按量计费与周期订阅混排**：
+   - Studio 内置 Claude 仅使用独立配置的按量 API Key（遵循 `NO_SYSTEM_KEYCHAIN` 与凭证隔离，不读 `~/.claude`），在状态栏占据 `✦ 按量` 段并在弹层渲染“按量计费 / 没有额度窗口”卡片，既挤压真正有周期上限的订阅额度，又让想看本机 Claude 订阅余量的用户找不到清晰路径。
+
+### 本轮修正
+
+1. **主机切换与浮层锚定**：
+   - 切换按钮收敛为 `● 本机 ▾` / `● {主机名} ▾`，去掉 `· N远端` 拼接；按钮左侧统一使用圆点 `●`（绿/琥珀/红/灰）表达当前主机健康度，本机不再出现 `▲`；未选中主机告警统一由右侧独立按钮 `! 远端：…` / `! 本机：…` 承载。
+   - `FloatingSurface` 在解算为 `top-*` 时改为 CSS `bottom = viewportHeight - anchor.top + gap`（`top: auto`）锚定底边，内容高度变化时底边零跳帧；`bottom-*` 保持原 `top` 定位不变。
+   - `.rq-host-menu` 改为相对 `.rq-head` 的 `position: absolute` 叠层，浮于 `.rq-body-scroll` 之上且不改变弹层外框高度；移除 `.rq-body-scroll` 的 `onClick` 关菜单，改为弹层内菜单外 `pointerdown` 收起，保留两段式 `Escape`。
+   - 移除 `selectedId` 一帧缺失即清空的 `useEffect`；仅当节点确实从配置移除（`board` 中不存在且当前无在途刷新/探测）或归并为 `thisMachine` 时才回退本机，探测/离线期间保持选中并如实展示“检查中/离线”。
+2. **agy 桶名集中本地化与重置行规则（`quota-view.ts`）**：
+   - `"Claude and GPT models"` → `Claude / GPT 共用池`（`title` 注明与 Claude 订阅无关并保留英文原名）；`"Gemini Models"` / `"Gemini models"` → `Gemini 模型池`；未知桶名原样显示，英文原名置入 `title`。
+   - `resetsAt` 为空且已用 `0%` 显示 `未使用（首次调用后开始计时）`；为空且已用 `> 0%` 不渲染重置行。
+3. **订阅额度与按量分离**：
+   - `authState === 'api-key'` 的按量运行时及 Studio 直用内置按量 Claude 从状态栏段与弹层常规卡片中排除；本机无任何订阅数据时状态栏显示低调占位 `订阅额度 · 未接入`；弹层页脚保留 `内置 Claude 走按量 API（{提供方}）· 按量 Token 统计 ↗` 跳转模型用量页。
+   - 弹层本机视图新增四态「Claude 订阅」状态卡：已接入本机 CodexHost 且有窗口展示 5h/周进度；检测到本机 CodexHost 未连接提供“一键连接”；未检测到说明隔离边界并提供“接入指引 ↗”（跳转 `设置 → 远程设备与主机`）；`claude` 未登录等给出对应提示。
+   - 设置页「运行时额度」看板中的本机内置 Claude Code 卡片改为标注 `Studio 直用 · 按量，见模型用量`，不再显示“额度未知 / 没有额度窗口数据”。
+
+### 未验证项
+
+- 当前会话未执行命令行测试与构建，待在宿主环境运行 `pnpm typecheck`、`pnpm lint`、`pnpm format:check`、`pnpm test` 及 `node scripts/codexhost-paste-link-smoke.mjs`（需先 `npx electron-vite build`）做真机复验。
+- 本机实际启动 `codexhost web` 且登录 Claude Pro/Max 订阅账号后的真实 5h/周窗口联调，以及多台真实远端主机同时告警时的真机点击体验，仍待真人桌面端验收。

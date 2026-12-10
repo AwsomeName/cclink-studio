@@ -8,15 +8,19 @@ import type {
   ComputeSlotRuntime,
 } from '@shared/compute-slots'
 import {
+  claudeSubscriptionCard,
   claudeSubscriptionHint,
   compareWindowsByUrgency,
-  popoverSections,
+  formatQuotaBucket,
+  formatQuotaWindowLabel,
   formatResetParts,
   isThisMachineRefreshing,
   localHostRow,
+  localPaygClaudeProvider,
+  popoverSections,
+  quotaLevel,
   quotaStatusSummary,
   remoteQuotaSummary,
-  quotaLevel,
   representativeWindow,
   runtimeQuotaLine,
 } from './quota-view'
@@ -266,7 +270,7 @@ describe('quotaStatusSummary', () => {
     expect(quotaStatusSummary(null, NOW).label).toBe('额度 · 未检查')
   })
 
-  it('固定顺序并排本机运行时，数字带周期，无数值的写原因不写 0%', () => {
+  it('固定顺序并排本机订阅运行时并排除 api-key 按量运行时，数字带周期', () => {
     const value = board([
       node('local', [
         runtime('claude-code', 'Claude Code', [], {
@@ -275,7 +279,7 @@ describe('quotaStatusSummary', () => {
             {
               accountId: 'k',
               authState: 'api-key',
-              displayLabel: 'API Key',
+              displayLabel: 'API Key（deepseek）',
               plan: null,
               windows: [],
               balance: null,
@@ -296,11 +300,83 @@ describe('quotaStatusSummary', () => {
     expect(summary.segments.map((s) => `${s.shortName} ${s.text}`)).toEqual([
       'Codex 周6%',
       'agy 周8%',
-      'Claude 按量',
     ])
-    expect(summary.segments[2]).toMatchObject({ level: 'none', used: null })
     expect(summary.primary?.shortName).toBe('agy')
     expect(summary.overflow).toBe(0)
+  })
+
+  it('本机只有按量运行时或无任何订阅运行时时显示「订阅额度 · 未接入」占位', () => {
+    const paygOnly = board([
+      node('local', [
+        runtime('claude-code', 'Claude Code', [], {
+          status: 'quota-unknown',
+          isolationNote: '按量隔离',
+          accounts: [
+            {
+              accountId: 'claude-code',
+              authState: 'api-key',
+              displayLabel: 'API Key（deepseek）',
+              plan: '按量计费',
+              windows: [],
+              balance: null,
+              observedAt: NOW,
+            },
+          ],
+        }),
+        runtime('codex', 'Codex', [], { status: 'not-installed', accounts: [] }),
+      ]),
+    ])
+    expect(quotaStatusSummary(paygOnly, NOW)).toMatchObject({
+      mode: 'no-subscription',
+      segments: [],
+      label: '订阅额度 · 未接入',
+    })
+
+    const unconfiguredDirectClaude = board([
+      node('local', [
+        runtime('claude-code', 'Claude Code', [], {
+          status: 'not-logged-in',
+          isolationNote: '只用 Studio 设置里的 API Key',
+          accounts: [],
+        }),
+      ]),
+    ])
+    expect(quotaStatusSummary(unconfiguredDirectClaude, NOW)).toMatchObject({
+      mode: 'no-subscription',
+      segments: [],
+      label: '订阅额度 · 未接入',
+    })
+  })
+
+  it('内置按量 Claude 被排除时，本机已连接的 CodexHost Claude 订阅仍可出现在状态栏', () => {
+    const value = board([
+      node('local', [
+        runtime('claude-code', 'Claude Code', [], {
+          status: 'quota-unknown',
+          accounts: [
+            {
+              accountId: 'k',
+              authState: 'api-key',
+              displayLabel: 'API Key（deepseek）',
+              plan: '按量计费',
+              windows: [],
+              balance: null,
+              observedAt: NOW,
+            },
+          ],
+        }),
+      ]),
+      node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(35)])]),
+    ])
+    const summary = quotaStatusSummary(value, NOW)
+    expect(summary.mode).toBe('segments')
+    expect(summary.segments).toHaveLength(1)
+    expect(summary.segments[0]).toMatchObject({
+      runtimeId: 'claude-code',
+      shortName: 'Claude',
+      text: '5h35%',
+      viaLocalHost: true,
+    })
   })
 
   it('同分同百分比时短周期优先；已过重置点的不算，只剩旧值时显示待刷新', () => {
@@ -415,13 +491,6 @@ describe('quotaStatusSummary', () => {
     ['待刷新', '待刷', runtime('pi', 'Pi', [timedWindow('five_hour', 100, 0)])],
     ['失败', '!', runtime('pi', 'Pi', [], { status: 'probe-failed' })],
     ['未知', '—', runtime('pi', 'Pi', [window(null)])],
-    [
-      '按量',
-      '按量',
-      runtime('pi', 'Pi', [], {
-        accounts: [{ ...runtime('pi', 'Pi', []).accounts[0], authState: 'api-key' }],
-      }),
-    ],
     ['未登录', '未登录', runtime('pi', 'Pi', [], { status: 'not-logged-in' })],
   ] as const)('非数值状态 %s 显示 %s，保留完整原因且不填百分比', (full, short, item) => {
     const summary = quotaStatusSummary(
@@ -439,6 +508,17 @@ describe('quotaStatusSummary', () => {
     })
     expect(segment.title).not.toMatch(/0%|100%/)
     expect(summary.label).toContain(full)
+  })
+
+  it('任意运行时的 api-key 账户都从状态栏段中排除', () => {
+    const paygPi = runtime('pi', 'Pi', [], {
+      accounts: [{ ...runtime('pi', 'Pi', []).accounts[0], authState: 'api-key' }],
+    })
+    const summary = quotaStatusSummary(
+      board([node('local', [runtime('codex', 'Codex', [window(1)]), paygPi])]),
+      NOW,
+    )
+    expect(summary.segments.map((s) => s.runtimeId)).toEqual(['codex'])
   })
 
   it('同机离线宿主保留的旧窗口和异机窗口都不能覆盖本机读数', () => {
@@ -476,13 +556,48 @@ describe('quotaStatusSummary', () => {
   })
 })
 
-describe('formatResetParts', () => {
-  it('倒计时和时刻分开，过了重置点标待刷新', () => {
-    expect(formatResetParts('2026-12-06T15:00:00Z', NOW)).toMatchObject({
+describe('formatQuotaBucket & formatResetParts', () => {
+  it('集中本地化 agy 桶名，保留原始英文于 title，未知桶名原样显示', () => {
+    const shared = formatQuotaBucket('Claude and GPT models')
+    expect(shared.label).toBe('Claude / GPT 共用池')
+    expect(shared.title).toContain(
+      'agy 订阅中 Claude 与 GPT 模型共用这一份额度，与 Claude 订阅无关',
+    )
+    expect(shared.title).toContain('Claude and GPT models')
+
+    expect(formatQuotaBucket('Gemini Models')).toEqual({
+      label: 'Gemini 模型池',
+      title: 'Gemini Models',
+    })
+    expect(formatQuotaBucket('Gemini models')).toEqual({
+      label: 'Gemini 模型池',
+      title: 'Gemini models',
+    })
+    expect(formatQuotaBucket('Imagen Models')).toEqual({
+      label: 'Imagen Models',
+      title: 'Imagen Models',
+    })
+
+    const scoped = formatQuotaWindowLabel(
+      window(20, { scope: 'Claude and GPT models', label: 'Claude and GPT models · 5 小时' }),
+    )
+    expect(scoped.label).toBe('Claude / GPT 共用池')
+    expect(scoped.hasScope).toBe(true)
+    expect(scoped.title).toContain('与 Claude 订阅无关')
+  })
+
+  it('resetsAt 有值正常显示；为空且 0% 显示未使用提示；为空且 >0% 不显示重置行', () => {
+    expect(formatResetParts('2026-12-06T15:00:00Z', NOW, 20)).toMatchObject({
       countdown: '3h0m 后重置',
       stale: false,
     })
-    expect(formatResetParts('2026-12-06T11:00:00Z', NOW).stale).toBe(true)
+    expect(formatResetParts('2026-12-06T11:00:00Z', NOW, 20)?.stale).toBe(true)
+    expect(formatResetParts(null, NOW, 0)).toEqual({
+      countdown: '未使用（首次调用后开始计时）',
+      clock: null,
+      stale: false,
+    })
+    expect(formatResetParts(null, NOW, 14)).toBeNull()
     expect(formatResetParts(null, NOW)).toEqual({
       countdown: '重置时间未知',
       clock: null,
@@ -507,10 +622,24 @@ describe('runtimeQuotaLine', () => {
   })
 })
 
-describe('popoverSections', () => {
-  it('本机 CodexHost 的 Claude 排前面，和本机重复的 Codex/agy 折叠，远端只计数', () => {
+describe('popoverSections & claudeSubscriptionCard', () => {
+  it('排除按量运行时，本机 CodexHost 的 Claude 交由订阅状态卡展示，重复的 Codex 折叠', () => {
+    const paygClaude = runtime('claude-code', 'Claude Code', [], {
+      status: 'quota-unknown',
+      accounts: [
+        {
+          accountId: 'claude-code',
+          authState: 'api-key',
+          displayLabel: 'API Key（deepseek）',
+          plan: '按量计费',
+          windows: [],
+          balance: null,
+          observedAt: NOW,
+        },
+      ],
+    })
     const value = board([
-      node('local', [runtime('codex', 'Codex', []), runtime('antigravity', 'agy', [])]),
+      node('local', [runtime('codex', 'Codex', []), runtime('antigravity', 'agy', []), paygClaude]),
       node('codexhost:near', [
         runtime('codex', 'Codex', []),
         runtime('pi', 'Pi', []),
@@ -520,9 +649,61 @@ describe('popoverSections', () => {
       node('codexhost:far', [], { thisMachine: false, online: false }),
     ])
     const sections = popoverSections(value)
-    expect(sections.hosts[0].unique.map((item) => item.runtimeId)).toEqual(['claude-code', 'pi'])
+    expect(sections.localRuntimes.map((item) => item.runtimeId)).toEqual(['codex', 'antigravity'])
+    expect(sections.hasLocalHost).toBe(true)
+    expect(sections.hosts[0].unique.map((item) => item.runtimeId)).toEqual(['pi'])
     expect(sections.hosts[0].duplicates.map((item) => item.runtimeId)).toEqual(['codex'])
     expect(sections.remote).toMatchObject({ online: 0, total: 1 })
+    expect(localPaygClaudeProvider(value)).toBe('deepseek')
+  })
+
+  it('覆盖 Claude 订阅状态卡全部四种状态', () => {
+    const candidate = { origin: 'http://127.0.0.1:4400', version: '0.35.1', existingNodeId: null }
+
+    // 1. 已接入本机 CodexHost 且有窗口
+    const activeBoard = board([
+      node('local', []),
+      node('codexhost:near', [
+        runtime('claude-code', 'Claude Code', [
+          window(24, { periodType: 'five_hour', label: '5 小时' }),
+          window(48, { periodType: 'weekly', label: '每周' }),
+        ]),
+      ]),
+    ])
+    const active = claudeSubscriptionCard(activeBoard, candidate)
+    expect(active.kind).toBe('active')
+
+    // 2. 已检测到本机 CodexHost 但未连接
+    const discovered = claudeSubscriptionCard(board([node('local', [])]), candidate)
+    expect(discovered).toMatchObject({
+      kind: 'discovered',
+      text: '已检测到本机 CodexHost，连接后显示 Claude Pro/Max 订阅余量',
+      actionLabel: '一键连接',
+    })
+
+    // 3. 未发现本机 CodexHost
+    const unconnected = claudeSubscriptionCard(board([node('local', [])]), null)
+    expect(unconnected).toMatchObject({
+      kind: 'unconnected',
+      text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
+      actionLabel: '接入指引 ↗',
+    })
+
+    // 4. 已连接本机 CodexHost 但 claude 未登录
+    const signedOutBoard = board([
+      node('local', []),
+      node('codexhost:near', [
+        runtime('claude-code', 'Claude Code', [], { status: 'not-logged-in', accounts: [] }),
+      ]),
+    ])
+    const signedOut = claudeSubscriptionCard(signedOutBoard, null)
+    expect(signedOut).toMatchObject({
+      kind: 'signed-out',
+      pill: '未登录',
+    })
+    if (signedOut.kind === 'signed-out') {
+      expect(signedOut.text).toContain('未登录')
+    }
   })
 })
 
@@ -532,7 +713,10 @@ describe('claudeSubscriptionHint', () => {
     expect(claudeSubscriptionHint(board([node('local', [])]), candidate)).toMatchObject({
       action: 'import',
     })
-    expect(claudeSubscriptionHint(board([node('local', [])]), null).text).toContain('codexhost web')
+    expect(claudeSubscriptionHint(board([node('local', [])]), null)).toMatchObject({
+      text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
+      action: 'guide',
+    })
     const notInstalled = board([
       node('local', []),
       node('codexhost:near', [

@@ -20,7 +20,13 @@ import {
   shouldOfferLocalImport,
   useRuntimeQuotaStore,
 } from '../../../features/runtime-quota/runtime-quota-store'
-import { claudeSubscriptionHint } from '../../../features/runtime-quota/quota-view'
+import { useAppPageStore } from '../../../stores/app-page-store'
+import {
+  claudeSubscriptionHint,
+  formatQuotaWindowLabel,
+  isPayAsYouGoRuntime,
+  isStudioDirectPaygClaude,
+} from '../../../features/runtime-quota/quota-view'
 import { LocalCodexHostImportDialog } from '../../../features/runtime-quota/LocalCodexHostImportDialog'
 import {
   CodexHostConnectionDialog,
@@ -65,6 +71,8 @@ export function ComputeSlotsSettings({
   }, [store])
 
   const refreshAll = () => store().refreshAll()
+  const openHosts =
+    onManageHosts ?? (() => useAppPageStore.getState().openSettings('remote-devices'))
   const offer = shouldOfferLocalImport(candidate, dismissed) ? candidate : null
   const claudeHint = claudeSubscriptionHint(board, candidate)
   const summary = useMemo(() => boardSummary(board?.nodes ?? []), [board])
@@ -162,6 +170,8 @@ export function ComputeSlotsSettings({
           node={node}
           now={now}
           claudeHint={node.source === 'local' ? claudeHint.text : null}
+          onOpenModelUsage={onOpenModelUsage}
+          onOpenGuide={node.source === 'local' && claudeHint.action === 'guide' ? openHosts : null}
           onImportLocal={
             (
               node.source === 'local'
@@ -236,6 +246,8 @@ function NodeCard(props: {
   node: ComputeSlotNode
   now: number
   claudeHint: string | null
+  onOpenModelUsage?: () => void
+  onOpenGuide: (() => void) | null
   onImportLocal: (() => void) | null
   busy: boolean
   onRefresh: () => void
@@ -333,7 +345,13 @@ function NodeCard(props: {
       )}
 
       {visible.map((runtime) => (
-        <RuntimeRow key={runtime.runtimeId} runtime={runtime} now={now}>
+        <RuntimeRow
+          key={runtime.runtimeId}
+          source={node.source}
+          runtime={runtime}
+          now={now}
+          onOpenModelUsage={props.onOpenModelUsage}
+        >
           {runtime.runtimeId === 'claude-code' && props.claudeHint && (
             <p className="cs-muted cs-small">
               {props.claudeHint}
@@ -342,6 +360,14 @@ function NodeCard(props: {
                   {' '}
                   <button className="cs-link" onClick={props.onImportLocal}>
                     接入本机 CodexHost
+                  </button>
+                </>
+              )}
+              {node.source === 'local' && props.onOpenGuide && (
+                <>
+                  {' '}
+                  <button type="button" className="cs-link" onClick={props.onOpenGuide}>
+                    接入指引 ↗
                   </button>
                 </>
               )}
@@ -355,29 +381,58 @@ function NodeCard(props: {
         </button>
       )}
       {showHidden &&
-        hidden.map((runtime) => <RuntimeRow key={runtime.runtimeId} runtime={runtime} now={now} />)}
+        hidden.map((runtime) => (
+          <RuntimeRow
+            key={runtime.runtimeId}
+            source={node.source}
+            runtime={runtime}
+            now={now}
+            onOpenModelUsage={props.onOpenModelUsage}
+          />
+        ))}
     </section>
   )
 }
 
 function RuntimeRow({
+  source,
   runtime,
   now,
+  onOpenModelUsage,
   children,
 }: {
+  source: ComputeSlotSource
   runtime: ComputeSlotRuntime
   now: number
+  onOpenModelUsage?: () => void
   children?: React.ReactNode
 }) {
-  const status = RUNTIME_STATUS[runtime.status]
+  const directPaygClaude = isStudioDirectPaygClaude(runtime, source)
+  const payg = directPaygClaude || isPayAsYouGoRuntime(runtime)
+  const status = directPaygClaude
+    ? isPayAsYouGoRuntime(runtime)
+      ? { label: '按量计费', tone: 'muted' as const }
+      : { label: '未配置 Key', tone: 'muted' as const }
+    : payg && runtime.status === 'quota-unknown'
+      ? { label: '按量计费', tone: 'muted' as const }
+      : RUNTIME_STATUS[runtime.status]
   return (
     <div className="cs-runtime">
       <div className="cs-runtime-head">
         <strong>{runtime.name}</strong>
         <span className={`cs-pill cs-${status.tone}`}>{status.label}</span>
         <span className="cs-tag">
-          {runtime.executionScope === 'studio-direct' ? 'Studio 直用' : '仅经宿主/远端'}
+          {directPaygClaude
+            ? 'Studio 直用 · 按量，见模型用量'
+            : runtime.executionScope === 'studio-direct'
+              ? 'Studio 直用'
+              : '仅经宿主/远端'}
         </span>
+        {directPaygClaude && onOpenModelUsage && (
+          <button type="button" className="cs-link" onClick={onOpenModelUsage}>
+            打开模型用量 ↗
+          </button>
+        )}
         {runtime.version && <span className="cs-muted cs-small">{runtime.version}</span>}
       </div>
       {runtime.isolationNote && <p className="cs-muted cs-small">{runtime.isolationNote}</p>}
@@ -403,17 +458,21 @@ function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number
         )}
       </div>
       {account.windows.length === 0 ? (
-        <p className="cs-muted cs-small">没有额度窗口数据</p>
+        account.authState === 'api-key' ? null : (
+          <p className="cs-muted cs-small">没有额度窗口数据</p>
+        )
       ) : (
         <div className="cs-windows">
           {account.windows.map((window) => {
             const tone = usedTone(window.usedPercent)
             const period = PERIOD_LABEL[window.periodType]
+            const heading = formatQuotaWindowLabel(window)
+            const reset = formatReset(window.resetsAt, now, window.usedPercent)
             return (
               <div key={window.windowId} className="cs-window">
-                <div className="cs-window-label">
-                  {window.label}
-                  {period && !window.label.includes(period) ? ` · ${period}` : ''}
+                <div className="cs-window-label" title={heading.title ?? undefined}>
+                  {heading.label}
+                  {period && !heading.label.includes(period) ? ` · ${period}` : ''}
                 </div>
                 <div className="cs-bar" aria-hidden="true">
                   <span
@@ -425,7 +484,7 @@ function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number
                   <strong className={`cs-${tone}-text`}>
                     {window.usedPercent === null ? '已用 未知' : `已用 ${window.usedPercent}%`}
                   </strong>
-                  <span className="cs-muted">{formatReset(window.resetsAt, now)}</span>
+                  {reset && <span className="cs-muted">{reset}</span>}
                 </div>
               </div>
             )

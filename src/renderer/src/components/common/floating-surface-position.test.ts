@@ -5,7 +5,7 @@ const viewport = { width: 800, height: 600 }
 const surface = { width: 280, height: 220 }
 
 describe('resolveFloatingSurfacePosition', () => {
-  it('places a top-end surface above and aligned to the anchor end', () => {
+  it('places a top-end surface above and aligned to the anchor end with bottom anchoring', () => {
     expect(
       resolveFloatingSurfacePosition({
         anchor: rect(650, 500, 30, 30),
@@ -15,7 +15,28 @@ describe('resolveFloatingSurfacePosition', () => {
         gap: 8,
         viewportPadding: 8,
       }),
-    ).toEqual({ top: 272, left: 400, placement: 'top-end' })
+    ).toEqual({ top: 272, bottom: 108, left: 400, placement: 'top-end' })
+  })
+
+  it('keeps bottom constant when a top-* surface changes content height', () => {
+    const short = resolveFloatingSurfacePosition({
+      anchor: rect(650, 500, 30, 30),
+      surface: { width: 280, height: 140 },
+      viewport,
+      placement: 'top-end',
+      gap: 8,
+      viewportPadding: 8,
+    })
+    const tall = resolveFloatingSurfacePosition({
+      anchor: rect(650, 500, 30, 30),
+      surface: { width: 280, height: 380 },
+      viewport,
+      placement: 'top-end',
+      gap: 8,
+      viewportPadding: 8,
+    })
+    expect(short.bottom).toBe(108)
+    expect(tall.bottom).toBe(108)
   })
 
   it('flips below when the preferred top side has insufficient room', () => {
@@ -28,7 +49,20 @@ describe('resolveFloatingSurfacePosition', () => {
         gap: 8,
         viewportPadding: 8,
       }),
-    ).toEqual({ top: 58, left: 300, placement: 'bottom-start' })
+    ).toEqual({ top: 58, bottom: null, left: 300, placement: 'bottom-start' })
+  })
+
+  it('keeps bottom null for bottom-* placements', () => {
+    expect(
+      resolveFloatingSurfacePosition({
+        anchor: rect(120, 40, 60, 24),
+        surface,
+        viewport,
+        placement: 'bottom-start',
+        gap: 8,
+        viewportPadding: 8,
+      }),
+    ).toEqual({ top: 72, bottom: null, left: 120, placement: 'bottom-start' })
   })
 
   it('clamps a wide end-aligned surface to the left viewport edge', () => {

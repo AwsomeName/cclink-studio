@@ -41,6 +41,114 @@ export function shortRuntimeName(runtime: ComputeSlotRuntime): string {
   return runtime.name.replace(/（.*?）|\(.*?\)/g, '').trim()
 }
 
+export interface QuotaBucketDisplay {
+  label: string
+  title: string | null
+}
+
+/**
+ * Centralized localization for agy quota bucket names.
+ * Unknown bucket names keep their original text; English originals stay in `title`.
+ */
+export function formatQuotaBucket(raw: string): QuotaBucketDisplay {
+  const trimmed = raw.trim()
+  if (/^claude and gpt models$/i.test(trimmed)) {
+    return {
+      label: 'Claude / GPT 共用池',
+      title: `agy 订阅中 Claude 与 GPT 模型共用这一份额度，与 Claude 订阅无关（${trimmed}）`,
+    }
+  }
+  if (/^gemini models$/i.test(trimmed)) {
+    return {
+      label: 'Gemini 模型池',
+      title: trimmed,
+    }
+  }
+  return {
+    label: raw,
+    title: /[A-Za-z]/.test(trimmed) ? trimmed : null,
+  }
+}
+
+/** Localized window heading (bucket/scope + optional title) for popover cards and board rows. */
+export function formatQuotaWindowLabel(window: ComputeSlotQuotaWindow): {
+  label: string
+  title: string | null
+  hasScope: boolean
+} {
+  if (window.scope) {
+    const bucket = formatQuotaBucket(window.scope)
+    return {
+      label: bucket.label,
+      title: bucket.title ?? window.scope,
+      hasScope: true,
+    }
+  }
+  const sep = window.label.indexOf(' · ')
+  if (sep > 0) {
+    const head = window.label.slice(0, sep)
+    const rest = window.label.slice(sep + 3)
+    const bucket = formatQuotaBucket(head)
+    if (bucket.label !== head || bucket.title !== null) {
+      return {
+        label: `${bucket.label} · ${rest}`,
+        title: bucket.title ?? window.label,
+        hasScope: false,
+      }
+    }
+  }
+  const bucket = formatQuotaBucket(window.label)
+  return {
+    label: bucket.label,
+    title: bucket.title,
+    hasScope: false,
+  }
+}
+
+/** True when a runtime only uses API-key pay-as-you-go billing (no periodic subscription cap). */
+export function isPayAsYouGoRuntime(runtime: ComputeSlotRuntime): boolean {
+  return (
+    runtime.accounts.length > 0 &&
+    runtime.accounts.every((account) => account.authState === 'api-key')
+  )
+}
+
+/**
+ * Studio's built-in `local` Claude Code never reads `~/.claude` subscription credentials;
+ * it only runs with Studio's pay-as-you-go API key (configured or not).
+ */
+export function isStudioDirectPaygClaude(
+  runtime: ComputeSlotRuntime,
+  source: ComputeSlotNode['source'] = 'local',
+): boolean {
+  if (source !== 'local' || runtime.runtimeId !== 'claude-code') return false
+  if (isPayAsYouGoRuntime(runtime)) return true
+  return (
+    !runtime.accounts.some((account) => account.windows.length > 0) &&
+    (runtime.isolationNote !== null ||
+      (runtime.executionScope === 'studio-direct' &&
+        runtime.status === 'not-logged-in' &&
+        runtime.accounts.length === 0))
+  )
+}
+
+/**
+ * Provider name for Studio's built-in API-key Claude runtime (e.g. `deepseek`, `anthropic`),
+ * empty string when configured without a provider suffix, or `null` when no API key is configured.
+ */
+export function localPaygClaudeProvider(board: ComputeSlotBoard | null): string | null {
+  const local = board?.nodes.find((node) => node.source === 'local')
+  const claude = local?.runtimes.find((runtime) => runtime.runtimeId === 'claude-code')
+  const account = claude?.accounts.find((item) => item.authState === 'api-key')
+  if (!account) return null
+  const label = account.displayLabel.trim()
+  const paren = /^API\s*Key\s*[（(](.+)[）)]$/i.exec(label)
+  if (paren) return paren[1].trim()
+  const dotted = /^API\s*Key\s*[·:]\s*(.+)$/i.exec(label)
+  if (dotted) return dotted[1].trim()
+  return /^API\s*Key$/i.test(label) ? '' : label
+}
+
 /** A window whose reset time has passed shows an old cycle; it no longer counts as current. */
 export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): boolean {
   if (!window.resetsAt) return false
@@ -177,14 +285,36 @@ export function shortCountdown(resetsAt: string | null, now: number): string | n
   return days > 0 ? `${days}d${hours}h` : hours > 0 ? `${hours}h${mins}m` : `${mins}m`
 }
 
-/** Countdown and local clock for the popover's two aligned ends. */
+export interface ResetParts {
+  countdown: string
+  clock: string | null
+  stale: boolean
+}
+
+/**
+ * Countdown and local clock for the popover's reset line.
+ * When `resetsAt` is missing: 0% used shows "未使用（首次调用后开始计时）"; >0% used hides the line (`null`).
+ */
 export function formatResetParts(
   resetsAt: string | null,
   now: number,
-): { countdown: string; clock: string | null; stale: boolean } {
-  if (!resetsAt) return { countdown: '重置时间未知', clock: null, stale: false }
+  usedPercent?: number | null,
+): ResetParts | null {
+  if (!resetsAt) {
+    if (usedPercent === 0) {
+      return { countdown: '未使用（首次调用后开始计时）', clock: null, stale: false }
+    }
+    if (typeof usedPercent === 'number' && usedPercent > 0) return null
+    return { countdown: '重置时间未知', clock: null, stale: false }
+  }
   const time = Date.parse(resetsAt)
-  if (!Number.isFinite(time)) return { countdown: '重置时间未知', clock: null, stale: false }
+  if (!Number.isFinite(time)) {
+    if (usedPercent === 0) {
+      return { countdown: '未使用（首次调用后开始计时）', clock: null, stale: false }
+    }
+    if (typeof usedPercent === 'number' && usedPercent > 0) return null
+    return { countdown: '重置时间未知', clock: null, stale: false }
+  }
   const date = new Date(time)
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
@@ -195,9 +325,9 @@ export function formatResetParts(
 export interface QuotaSegment {
   runtimeId: string
   shortName: string
-  /** `none` when the runtime has no current percentage (pay as you go, signed out, …). */
+  /** `none` when the runtime has no current percentage (signed out, stale, …). */
   level: QuotaLevel | 'none'
-  /** Period plus percentage (`周8%`), or a word that is never a number (`按量`, `未登录`). */
+  /** Period plus percentage (`周8%`), or a word that is never a number (`未登录`, `待刷新`). */
   text: string
   /** What the icon-only status bar prints: `text`, shortened for non-numeric states (`待刷`, `!`, `—`). */
   short: string
@@ -211,10 +341,10 @@ export interface QuotaSegment {
 }
 
 export interface QuotaStatusSummary {
-  mode: 'unchecked' | 'segments' | 'unknown'
-  /** Side-by-side local runtimes, in fixed order. */
+  mode: 'unchecked' | 'segments' | 'unknown' | 'no-subscription'
+  /** Side-by-side local subscription runtimes, in fixed order. */
   segments: QuotaSegment[]
-  /** Local runtimes left out of `segments`. */
+  /** Local subscription runtimes left out of `segments`. */
   overflow: number
   /** The narrow window keeps the most urgent local runtime, even if it overflowed at full width. */
   primary: QuotaSegment | null
@@ -225,7 +355,6 @@ export interface QuotaStatusSummary {
 }
 
 function fallbackText(runtime: ComputeSlotRuntime, now: number): string {
-  if (runtime.accounts.some((account) => account.authState === 'api-key')) return '按量'
   if (runtime.status === 'not-logged-in') return '未登录'
   if (runtime.status === 'probe-failed') return '失败'
   const hadValue = runtime.accounts.some((account) =>
@@ -254,14 +383,18 @@ function buildSegment(
   runtime: ComputeSlotRuntime,
   hosts: ComputeSlotNode[],
   now: number,
+  fromHostOnly = false,
 ): BuiltSegment {
   const shortName = shortRuntimeName(runtime)
-  let window = representativeWindow(runtime, now)
+  let window = fromHostOnly ? null : representativeWindow(runtime, now)
   let via: ComputeSlotNode | null = null
+  let fallbackSource = runtime
   if (!window) {
     for (const host of hosts) {
       const same = host.runtimes.find((item) => item.runtimeId === runtime.runtimeId)
-      const found = same ? representativeWindow(same, now) : null
+      if (!same || isPayAsYouGoRuntime(same)) continue
+      if (fromHostOnly && fallbackSource === runtime) fallbackSource = same
+      const found = representativeWindow(same, now)
       if (found && (!window || compareWindowsByUrgency(found, window, now) < 0)) {
         window = found
         via = host
@@ -269,7 +402,7 @@ function buildSegment(
     }
   }
   if (!window || window.usedPercent === null) {
-    const text = fallbackText(runtime, now)
+    const text = fallbackText(fallbackSource, now)
     return {
       window: null,
       segment: {
@@ -280,15 +413,20 @@ function buildSegment(
         short: SHORT_FALLBACK[text] ?? text,
         period: '',
         used: null,
-        viaLocalHost: false,
+        viaLocalHost: fromHostOnly,
         resetShort: null,
-        title: `${runtime.name}：${text === '按量' ? 'API Key 按量计费，没有额度窗口' : text}`,
+        title: `${runtime.name}：${text}`,
       },
     }
   }
   const used = window.usedPercent
   const level = quotaLevel(used)
-  const scope = window.scope && !window.label.includes(window.scope) ? `${window.scope} · ` : ''
+  const localizedHeading = formatQuotaWindowLabel(window)
+  const periodLabel = SHORT_PERIOD[window.periodType]
+  const windowName =
+    localizedHeading.hasScope && periodLabel
+      ? `${localizedHeading.label} · ${periodLabel}`
+      : localizedHeading.label
   const countdown = shortCountdown(window.resetsAt, now)
   const text = `${SHORT_PERIOD[window.periodType]}${used}%`
   return {
@@ -301,10 +439,10 @@ function buildSegment(
       short: text,
       period: SHORT_PERIOD[window.periodType],
       used,
-      viaLocalHost: via !== null,
+      viaLocalHost: via !== null || fromHostOnly,
       resetShort: level === 'exhausted' ? countdown : null,
       title:
-        `${runtime.name}：${scope}${window.label} 已用 ${used}%` +
+        `${runtime.name}：${windowName} 已用 ${used}%` +
         (countdown ? `（${countdown} 后重置）` : '') +
         (via ? `（经${via.name}观测）` : ''),
     },
@@ -326,12 +464,18 @@ export function needsRemoteRepair(node: ComputeSlotNode): boolean {
   return ['auth-failed', 'host-key-failed', 'incompatible'].includes(node.status)
 }
 
-/** A physical machine includes its direct runtimes and connected loopback hosts. */
+/** A physical machine includes its direct subscription runtimes and connected loopback hosts. */
 export function localHostRow(board: ComputeSlotBoard | null, now: number, failed: boolean) {
   const runtimes = (board?.nodes ?? [])
     .filter((node) => node.source === 'local' || (node.thisMachine && node.online))
-    .flatMap((node) => node.runtimes)
-    .filter((runtime) => runtime.status !== 'not-installed')
+    .flatMap((node) =>
+      node.runtimes.filter(
+        (runtime) =>
+          runtime.status !== 'not-installed' &&
+          !isPayAsYouGoRuntime(runtime) &&
+          !isStudioDirectPaygClaude(runtime, node.source),
+      ),
+    )
   const built = runtimes.map((runtime) => buildSegment(runtime, [], now))
   return {
     segment: built[mostUrgent(built, now)]?.segment,
@@ -371,7 +515,7 @@ export function remoteQuotaSummary(
     .filter((node) => !node.thisMachine && node.source !== 'local')
     .map((node) => {
       const runtimes = node.runtimes
-        .filter((runtime) => runtime.status !== 'not-installed')
+        .filter((runtime) => runtime.status !== 'not-installed' && !isPayAsYouGoRuntime(runtime))
         .sort(runtimeOrder)
       const built = node.online
         ? runtimes.map((runtime) => ({ ...buildSegment(runtime, [], now), runtime }))
@@ -381,7 +525,8 @@ export function remoteQuotaSummary(
             .flatMap((runtime) => runtime.accounts.flatMap((account) => account.windows))
             .filter((window) => window.usedPercent !== null)
         : []
-      const best = built[mostUrgent(built, now)]
+      const bestIndex = mostUrgent(built, now)
+      const best = bestIndex >= 0 ? built[bestIndex] : undefined
       const repair = needsRemoteRepair(node)
       const stale = windows.some((window) => isWindowStale(window, now))
       const tight = windows.some(
@@ -464,8 +609,8 @@ export function isThisMachineRefreshing(
 }
 
 /**
- * Status bar summary: this computer's runtimes side by side in a fixed order, one window each.
- * Tier 3 and tier 2 alarms claim the available slots before regular windows.
+ * Status bar summary: this computer's subscription runtimes side by side in a fixed order, one window each.
+ * Pay-as-you-go (`api-key`) runtimes are excluded; when no subscription data exists, a quiet placeholder shows.
  */
 export function quotaStatusSummary(
   board: ComputeSlotBoard | null,
@@ -490,16 +635,49 @@ export function quotaStatusSummary(
   const hosts = nodes.filter(
     (node) => node.source === 'codexhost' && node.thisMachine && node.online,
   )
-  const built = local.runtimes
-    .filter((runtime) => runtime.status !== 'not-installed')
-    .slice()
-    .sort(runtimeOrder)
-    .map((runtime) => buildSegment(runtime, hosts, now))
+  const localSubscriptions = local.runtimes.filter(
+    (runtime) =>
+      runtime.status !== 'not-installed' &&
+      !isPayAsYouGoRuntime(runtime) &&
+      !isStudioDirectPaygClaude(runtime, 'local'),
+  )
+  const localSubIds = new Set(localSubscriptions.map((runtime) => runtime.runtimeId))
+  const hostOnlySubscriptions = new Map<string, ComputeSlotRuntime>()
+  for (const host of hosts) {
+    for (const runtime of host.runtimes) {
+      if (
+        localSubIds.has(runtime.runtimeId) ||
+        hostOnlySubscriptions.has(runtime.runtimeId) ||
+        runtime.status === 'not-installed' ||
+        isPayAsYouGoRuntime(runtime) ||
+        !runtime.accounts.some((account) => account.windows.length > 0)
+      ) {
+        continue
+      }
+      hostOnlySubscriptions.set(runtime.runtimeId, runtime)
+    }
+  }
+  const entries = [
+    ...localSubscriptions.map((runtime) => ({ runtime, fromHostOnly: false })),
+    ...[...hostOnlySubscriptions.values()].map((runtime) => ({ runtime, fromHostOnly: true })),
+  ].sort((a, b) => runtimeOrder(a.runtime, b.runtime))
+
+  const built = entries.map(({ runtime, fromHostOnly }) =>
+    buildSegment(runtime, hosts, now, fromHostOnly),
+  )
   const all = built.map((item) => item.segment)
-  if (
-    all.length === 0 ||
-    all.every((segment) => segment.level === 'none' && segment.text === '未知')
-  ) {
+  if (all.length === 0) {
+    return {
+      mode: 'no-subscription',
+      segments: [],
+      overflow: 0,
+      primary: null,
+      remote,
+      label: '订阅额度 · 未接入',
+      title: '本机暂无已接入的订阅额度（点击查看详情或接入 CodexHost）',
+    }
+  }
+  if (all.every((segment) => segment.level === 'none' && segment.text === '未知')) {
     return {
       mode: 'unknown',
       segments: [],
@@ -551,7 +729,7 @@ export function runtimeQuotaLine(
 ): { text: string; level: QuotaLevel } | null {
   const local = board?.nodes.find((node) => node.source === 'local')
   const runtime = local?.runtimes.find((item) => item.runtimeId === runtimeId)
-  if (!runtime || runtime.observedAt === null) return null
+  if (!runtime || runtime.observedAt === null || isPayAsYouGoRuntime(runtime)) return null
   let top: ComputeSlotQuotaWindow | null = null
   for (const account of runtime.accounts) {
     for (const window of account.windows) {
@@ -565,7 +743,14 @@ export function runtimeQuotaLine(
 
 export interface PopoverSections {
   local: ComputeSlotNode | null
-  /** CodexHost on this computer: runtimes not already shown by the local node come first. */
+  /** Subscription runtimes on `local` (excludes `not-installed` and pay-as-you-go runtimes). */
+  localRuntimes: ComputeSlotRuntime[]
+  /** True when at least one loopback CodexHost node is configured on this machine. */
+  hasLocalHost: boolean
+  /**
+   * CodexHost on this computer: non-Claude subscription runtimes not already shown by `localRuntimes`.
+   * Claude subscription is presented by {@link claudeSubscriptionCard} in the main local section.
+   */
   hosts: Array<{
     node: ComputeSlotNode
     unique: ComputeSlotRuntime[]
@@ -578,28 +763,32 @@ export interface PopoverSections {
 export function popoverSections(board: ComputeSlotBoard | null): PopoverSections {
   const nodes = board?.nodes ?? []
   const local = nodes.find((node) => node.source === 'local') ?? null
-  const localIds = new Set(local?.runtimes.map((runtime) => runtime.runtimeId) ?? [])
-  const hosts = nodes
-    .filter((node) => node.source !== 'local' && node.thisMachine)
+  const localRuntimes = (local?.runtimes ?? []).filter(
+    (runtime) =>
+      runtime.status !== 'not-installed' &&
+      !isPayAsYouGoRuntime(runtime) &&
+      !isStudioDirectPaygClaude(runtime, 'local'),
+  )
+  const localIds = new Set(localRuntimes.map((runtime) => runtime.runtimeId))
+  const localHostNodes = nodes.filter((node) => node.source !== 'local' && node.thisMachine)
+  const hosts = localHostNodes
     .map((node) => {
       const visible = node.runtimes.filter(
-        (runtime) => runtime.status !== 'not-installed' || runtime.runtimeId === 'claude-code',
+        (runtime) =>
+          runtime.runtimeId !== 'claude-code' &&
+          runtime.status !== 'not-installed' &&
+          !isPayAsYouGoRuntime(runtime),
       )
-      const unique = visible
-        .filter(
-          (runtime) => !localIds.has(runtime.runtimeId) || runtime.runtimeId === 'claude-code',
-        )
-        .sort(
-          (a, b) => Number(b.runtimeId === 'claude-code') - Number(a.runtimeId === 'claude-code'),
-        )
-      const duplicates = visible.filter(
-        (runtime) => localIds.has(runtime.runtimeId) && runtime.runtimeId !== 'claude-code',
-      )
+      const unique = visible.filter((runtime) => !localIds.has(runtime.runtimeId))
+      const duplicates = visible.filter((runtime) => localIds.has(runtime.runtimeId))
       return { node, unique, duplicates }
     })
+    .filter((entry) => entry.unique.length > 0 || entry.duplicates.length > 0)
   const remoteNodes = nodes.filter((node) => node.source !== 'local' && !node.thisMachine)
   return {
     local,
+    localRuntimes,
+    hasLocalHost: localHostNodes.length > 0,
     hosts,
     remote: {
       online: remoteNodes.filter((node) => node.online).length,
@@ -609,17 +798,205 @@ export function popoverSections(board: ComputeSlotBoard | null): PopoverSections
   }
 }
 
+export type ClaudeSubscriptionCardModel =
+  | {
+      kind: 'active'
+      host: ComputeSlotNode
+      runtime: ComputeSlotRuntime
+    }
+  | {
+      kind: 'discovered'
+      candidate: LocalCodexHostCandidate
+      pill: string
+      tone: 'info'
+      text: string
+      actionLabel: string
+    }
+  | {
+      kind: 'signed-out'
+      host: ComputeSlotNode
+      runtime: ComputeSlotRuntime | null
+      pill: string
+      tone: 'warn' | 'muted' | 'bad'
+      text: string
+      action: 'import' | null
+      actionLabel: string | null
+    }
+  | {
+      kind: 'unconnected'
+      pill: string
+      tone: 'muted'
+      text: string
+      actionLabel: string
+    }
+
+/**
+ * Four-state presentation model for the popover's "Claude 订阅" card.
+ * Studio never reads `~/.claude` or system credentials; Claude Pro/Max subscription windows come
+ * exclusively through CodexHost.
+ */
+export function claudeSubscriptionCard(
+  board: ComputeSlotBoard | null,
+  candidate: LocalCodexHostCandidate | null,
+): ClaudeSubscriptionCardModel {
+  const hosts = (board?.nodes ?? []).filter((node) => node.source !== 'local' && node.thisMachine)
+  const activeHost =
+    hosts.find(
+      (host) =>
+        host.online &&
+        host.runtimes.some(
+          (rt) =>
+            rt.runtimeId === 'claude-code' &&
+            !isPayAsYouGoRuntime(rt) &&
+            rt.accounts.some((account) => account.windows.length > 0),
+        ),
+    ) ??
+    hosts.find((host) =>
+      host.runtimes.some(
+        (rt) =>
+          rt.runtimeId === 'claude-code' &&
+          !isPayAsYouGoRuntime(rt) &&
+          rt.accounts.some((account) => account.windows.length > 0),
+      ),
+    )
+
+  if (activeHost) {
+    const runtime = activeHost.runtimes.find(
+      (rt) =>
+        rt.runtimeId === 'claude-code' &&
+        !isPayAsYouGoRuntime(rt) &&
+        rt.accounts.some((account) => account.windows.length > 0),
+    )!
+    return { kind: 'active', host: activeHost, runtime }
+  }
+
+  if (hosts.length === 0) {
+    if (candidate && !candidate.existingNodeId) {
+      return {
+        kind: 'discovered',
+        candidate,
+        pill: '可连接',
+        tone: 'info',
+        text: '已检测到本机 CodexHost，连接后显示 Claude Pro/Max 订阅余量',
+        actionLabel: '一键连接',
+      }
+    }
+    return {
+      kind: 'unconnected',
+      pill: '未接入',
+      tone: 'muted',
+      text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
+      actionLabel: '接入指引 ↗',
+    }
+  }
+
+  const host = hosts.find((item) => item.online) ?? hosts[0]
+  const claude = host.runtimes.find((rt) => rt.runtimeId === 'claude-code') ?? null
+
+  if (host.status === 'auth-failed' && candidate?.existingNodeId === host.nodeId) {
+    return {
+      kind: 'signed-out',
+      host,
+      runtime: claude,
+      pill: '需重连',
+      tone: 'bad',
+      text: '本机 CodexHost 访问令牌已变更，重新连接后显示 Claude Pro/Max 订阅余量',
+      action: 'import',
+      actionLabel: '一键连接',
+    }
+  }
+
+  if (host.probedAt === null) {
+    return {
+      kind: 'signed-out',
+      host,
+      runtime: claude,
+      pill: '待检查',
+      tone: 'muted',
+      text: '已连接本机 CodexHost，刷新后显示 Claude Pro/Max 订阅余量',
+      action: null,
+      actionLabel: null,
+    }
+  }
+
+  if (!host.online) {
+    if (candidate && !candidate.existingNodeId) {
+      return {
+        kind: 'discovered',
+        candidate,
+        pill: '可连接',
+        tone: 'info',
+        text: '已检测到本机 CodexHost，连接后显示 Claude Pro/Max 订阅余量',
+        actionLabel: '一键连接',
+      }
+    }
+    return {
+      kind: 'signed-out',
+      host,
+      runtime: claude,
+      pill: '宿主离线',
+      tone: 'muted',
+      text: `本机 CodexHost 当前不可达${host.detail ? `（${host.detail}）` : ''}，启动后刷新即可显示订阅余量`,
+      action: null,
+      actionLabel: null,
+    }
+  }
+
+  if (claude?.status === 'not-installed') {
+    return {
+      kind: 'signed-out',
+      host,
+      runtime: claude,
+      pill: '未安装 CLI',
+      tone: 'muted',
+      text: '本机 CodexHost 没找到独立安装的 claude 命令行（Claude Desktop 自带的不算），安装并登录订阅后刷新即可查看',
+      action: null,
+      actionLabel: null,
+    }
+  }
+
+  if (
+    !claude ||
+    claude.status === 'not-logged-in' ||
+    claude.accounts.length === 0 ||
+    claude.accounts.every((account) => account.authState === 'unauthenticated')
+  ) {
+    return {
+      kind: 'signed-out',
+      host,
+      runtime: claude,
+      pill: '未登录',
+      tone: 'warn',
+      text: '本机 claude 命令行未登录 Claude Pro/Max 订阅账号，登录订阅后刷新即可显示余量',
+      action: null,
+      actionLabel: null,
+    }
+  }
+
+  return {
+    kind: 'signed-out',
+    host,
+    runtime: claude,
+    pill: claude.status === 'probe-failed' ? '探测失败' : '暂无窗口',
+    tone: claude.status === 'probe-failed' ? 'warn' : 'muted',
+    text: `本机 CodexHost 暂未报告 Claude 订阅余量${claude.detail ? `：${claude.detail}` : ''}`,
+    action: null,
+    actionLabel: null,
+  }
+}
+
 export interface ClaudeSubscriptionHint {
-  /** One line for the popover. */
+  /** One line for the settings board. */
   short: string
-  /** Full explanation, shown on hover. */
+  /** Full explanation, shown on hover or below the settings row. */
   text: string
-  action: 'import' | null
+  action: 'import' | 'guide' | null
 }
 
 /**
- * Where this computer's Claude subscription quota can be seen. Studio itself only uses its API
- * key and never reads Claude's sign-in, so the subscription is observed through local CodexHost.
+ * Where this computer's Claude subscription quota can be seen on the settings board. Studio itself
+ * only uses its API key and never reads Claude's sign-in, so the subscription is observed through
+ * local CodexHost.
  */
 export function claudeSubscriptionHint(
   board: ComputeSlotBoard | null,
@@ -675,8 +1052,8 @@ export function claudeSubscriptionHint(
     }
   }
   return {
-    short: '订阅额度需经本机 CodexHost 查看',
-    text: '要查看本机 Claude Pro/Max 订阅额度，请在终端运行 codexhost web 后接入本机 CodexHost',
-    action: null,
+    short: '订阅额度需经 CodexHost 查看',
+    text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
+    action: 'guide',
   }
 }
