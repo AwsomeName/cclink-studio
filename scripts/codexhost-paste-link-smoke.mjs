@@ -303,7 +303,8 @@ try {
   const localSwitcher = popover.getByRole('button', { name: '选择主机：本机' })
   await localSwitcher.waitFor()
   assert.equal((await localSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● 本机 ▾')
-  await popover.locator('[data-claude-subscription]').waitFor()
+  await popover.locator('.rq-foot').waitFor()
+  assert.equal(await popover.locator('[data-claude-subscription]').count(), 0)
   const boxBeforeMenu = await popover.boundingBox()
   assert.ok(boxBeforeMenu)
   await localSwitcher.click()
@@ -316,7 +317,17 @@ try {
   assert.equal(await hostMenu.isVisible(), true, 'host switcher menu must stay open after 1.5s')
   await hostMenu.getByRole('option', { name: /Fake-Study-Mac/ }).click()
   await hostMenu.waitFor({ state: 'hidden' })
-  await popover.locator('.rq-body-scroll .rq-remote-host', { hasText: 'Fake-Study-Mac' }).waitFor()
+  const remoteBlock = popover.locator('.rq-body-scroll .rq-remote-host', {
+    hasText: 'te****er@example.com',
+  })
+  await remoteBlock.waitFor()
+  assert.doesNotMatch(await remoteBlock.innerText(), /观测于|192\.168\./, 'no host header row')
+  assert.ok(
+    await popover.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+    'the popover must not scroll sideways',
+  )
+  const switcherBox = await popover.locator('.rq-switcher').boundingBox()
+  assert.ok(switcherBox && switcherBox.width <= 177, 'the host switcher keeps its width cap')
   const remoteSwitcher = popover.getByRole('button', { name: '选择主机：Fake-Study-Mac' })
   assert.equal((await remoteSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● Fake-Study-Mac ▾')
   const boxAfterSwitch = await popover.boundingBox()
@@ -331,7 +342,9 @@ try {
   pass('local entry → switcher menu stays open > 1.5s → selects remote without bottom-edge jump')
 
   await capsule.click()
-  await page.locator('.rq-body-scroll .rq-remote-host', { hasText: 'Fake-Study-Mac' }).waitFor()
+  await page
+    .locator('.rq-body-scroll .rq-remote-host', { hasText: 'te****er@example.com' })
+    .waitFor()
   await page.screenshot({ path: join(evidence, '4a-remote-quota-popover.png') })
   await page.keyboard.press('Escape')
   // Disconnect only the disposable study server, retaining its last successful snapshot.
