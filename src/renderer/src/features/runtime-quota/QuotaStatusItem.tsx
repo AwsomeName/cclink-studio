@@ -859,28 +859,19 @@ function RemoteHost({
 }): React.ReactElement {
   return (
     <div className={`rq-remote-host${node.online ? '' : ' rq-remote-offline'}`}>
-      <div className="rq-remote-head">
-        <span className={`rq-node-dot${node.online ? ' rq-node-online' : ''}`} aria-hidden="true" />
-        <strong className="rq-ellipsis">{node.name}</strong>
-        {node.endpointSummary && (
-          <span className="rq-muted rq-ellipsis">{node.endpointSummary}</span>
-        )}
-        <span className="rq-spacer" />
-        <span className="rq-muted">
+      {(checking || !node.online || node.observedAt === null) && (
+        <p className="rq-muted rq-remote-status">
           {checking
             ? '检查中…'
             : node.online
-              ? ''
-              : `${node.detail ?? NODE_STATUS[node.status].label} · `}
-          {checking
-            ? ''
-            : node.observedAt === null
               ? '暂无快照'
-              : node.online
-                ? `观测于 ${formatRelative(node.observedAt, now)}`
-                : `上次 ${new Date(node.observedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}，已离线`}
-        </span>
-      </div>
+              : `${node.detail ?? NODE_STATUS[node.status].label}${
+                  node.observedAt === null
+                    ? ''
+                    : ` · 上次 ${new Date(node.observedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}，已离线`
+                }`}
+        </p>
+      )}
       {needsRemoteRepair(node) && (
         <button type="button" className="rq-link" onClick={onRepair}>
           去更新连接 ↗

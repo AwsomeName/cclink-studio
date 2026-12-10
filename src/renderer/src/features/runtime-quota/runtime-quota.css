@@ -609,12 +609,6 @@
 .rq-remote-offline {
   opacity: 0.6;
 }
-.rq-remote-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
 .rq-node-dot {
   flex: none;
   width: 7px;
@@ -701,11 +695,15 @@
 .rq-head button {
   white-space: nowrap;
 }
-.rq-switcher {
+.rq-head > .rq-switcher {
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 176px;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.rq-popover-body,
+.rq-body-scroll {
+  overflow-x: hidden;
 }
 .rq-host-menu {
   position: absolute;
