@@ -5,10 +5,8 @@ import { expect, it } from 'vitest'
 import { withClaudeProbeEnvironment } from './claude-process-environment'
 import { macCredentialDenyRules, spawnClaudeProcess } from './claude-process-launch'
 
-it('denies lookup of the macOS SecurityServer in the shared child credential policy', () => {
-  expect(macCredentialDenyRules([])).toContain(
-    '(deny mach-lookup (global-name "com.apple.SecurityServer"))',
-  )
+it('keeps the macOS SecurityServer reachable so child HTTPS trust evaluation works', () => {
+  expect(macCredentialDenyRules([]).join('\n')).not.toContain('com.apple.SecurityServer')
 })
 
 it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX !== '1')(

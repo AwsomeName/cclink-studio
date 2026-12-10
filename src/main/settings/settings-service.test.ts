@@ -508,3 +508,19 @@ it('remembers chosen folders across launches, rejects public path updates, and r
     downloadLocationMode: 'system',
   })
 })
+
+it('turns the network proxy off by default and migrates the legacy follow-system value', async () => {
+  const fresh = createSettingsService()
+  await fresh.loadState()
+  expect(fresh.getAll().networkProxyMode).toBe('off')
+
+  await writeFile(join(tempDir, 'settings.json'), JSON.stringify({ networkProxyMode: 'system' }))
+  const legacy = createSettingsService()
+  await legacy.loadState()
+  expect(legacy.getAll().networkProxyMode).toBe('off')
+
+  await writeFile(join(tempDir, 'settings.json'), JSON.stringify({ networkProxyMode: 'manual' }))
+  const chosen = createSettingsService()
+  await chosen.loadState()
+  expect(chosen.getAll().networkProxyMode).toBe('manual')
+})

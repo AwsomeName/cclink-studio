@@ -96,3 +96,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0047-agy-delegation-project-folder.md`：accepted；会话 Agent 经固定工具 `agy_delegate` 委派本机 agy，授权范围为发起会话所在的本地项目根目录（主进程按 `WorkspaceRef` 解析）；项目内读取照常，改/删/移动全部路径在根目录内才放行，项目外一律拒绝；`edit` 模式可在项目根目录下运行命令（用户接受命令可越出项目的残余风险），`review` 模式只读；修订 0030，只对会话委派用途生效。
 - [0048 Bot 实例绑定项目空间](0048-bot-instance-bound-to-project.md) 已接受。Bot 实例归属一个项目空间，交办沿用该实例的项目归属。
 - [0049 macOS 的 Codex Bot 命令沙箱](0049-macos-bot-command-sandbox.md) 已接受。Studio 主进程为每条获准的 Bot 命令加载单层系统沙箱。
+- [0050 两套 Claude 并行，本机 Agent 用自己的登录](0050-two-claude-lanes-and-local-agent-credentials.md) 已接受。内置 Claude 只用 Studio Key 并保留凭证沙箱；本机 Claude（待实现）与 Codex 用自己的登录、不加沙箱；共享沙箱不再拦截 SecurityServer。

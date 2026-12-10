@@ -6,7 +6,7 @@ import { useSettingsStore } from '../../stores/settings-store'
 import { ProxyCorePanel } from './ProxyCorePanel'
 
 const MODE_LABELS: Record<NetworkProxyMode, string> = {
-  system: '跟随系统',
+  off: '关闭（默认）',
   manual: '使用代理',
   direct: '全部直连',
   core: '内置内核',
@@ -18,7 +18,7 @@ function describeStatus(status: NetworkProxyStatus | null): string {
   if (status.mode === 'manual') return `已生效：${status.proxyUrl}`
   if (status.mode === 'direct') return '已生效：全部直连，忽略系统代理'
   if (status.mode === 'core') return '已生效：内置内核'
-  return '已生效：跟随系统代理设置'
+  return '已关闭：Studio 不接管网络，浏览器和 Agent 按本机原有设置联网'
 }
 
 export function NetworkProxySettings({ settings }: { settings: AppSettings }): React.ReactElement {
@@ -131,8 +131,8 @@ export function NetworkProxySettings({ settings }: { settings: AppSettings }): R
     <section className="settings-section">
       <h2>网络与代理</h2>
       <p className="settings-description">
-        只控制 Studio 自己的流量：内嵌浏览器、Agent、终端、git 和登录窗口。不修改系统代理；CCLink
-        远程服务始终直连。
+        默认关闭：Studio 不接管任何流量。开启后只控制 Studio 自己的流量：内嵌浏览器、Agent、终端、git
+        和登录窗口，不修改系统代理；CCLink 远程服务始终直连。
       </p>
       <div className="settings-group">
         <div className="settings-row">

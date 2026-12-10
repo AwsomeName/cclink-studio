@@ -109,8 +109,8 @@ async function applyManual(url) {
 
 try {
   await launch()
-  await page.getByText('已生效：跟随系统代理设置').waitFor()
-  pass('default mode is 跟随系统 (no behaviour change for existing users)')
+  await page.getByText('已关闭：Studio 不接管网络', { exact: false }).waitFor()
+  pass('default mode is 关闭 (Studio does not take over any traffic)')
 
   // Invalid address is blocked in the UI and in the main process.
   await page.getByLabel('代理模式').selectOption('manual')

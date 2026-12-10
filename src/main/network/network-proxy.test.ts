@@ -14,9 +14,9 @@ import {
 const original = { HTTPS_PROXY: 'http://corp:8080', NO_PROXY: 'corp.local' }
 
 describe('planNetworkProxy', () => {
-  it('system mode restores the inherited proxy env and follows the OS', () => {
+  it('off mode (default) restores the inherited proxy env and injects nothing', () => {
     const plan = planNetworkProxy(
-      { networkProxyMode: 'system', networkProxyUrl: '', networkProxyBypass: '' },
+      { networkProxyMode: 'off', networkProxyUrl: '', networkProxyBypass: '' },
       original,
     )
     expect(plan.electron).toEqual({ mode: 'system' })

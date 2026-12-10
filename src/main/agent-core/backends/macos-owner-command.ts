@@ -94,7 +94,12 @@ export function macOwnerCommandPolicy(
       }
     }
   }
-  rules.push(...macCredentialDenyRules([...new Set(credentials)]), '(deny network*)')
+  rules.push(
+    ...macCredentialDenyRules([...new Set(credentials)]),
+    // Network is denied below, so the TLS trust lookup is not needed in this sandbox.
+    '(deny mach-lookup (global-name "com.apple.SecurityServer"))',
+    '(deny network*)',
+  )
   // Moving a parent also moves every protected entry beneath it.
   for (const p of [...entries.map(([p]) => p), ...credentials]) {
     for (let ancestor = p; !ancestors.has(ancestor); ancestor = dirname(ancestor))

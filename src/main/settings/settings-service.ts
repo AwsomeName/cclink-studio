@@ -109,6 +109,8 @@ export class SettingsService {
     const needsAgentApiMigration = !isSupportedPersistedAgentApiConfiguration(parsed)
 
     this.store = { ...DEFAULT_SETTINGS }
+    // 旧版默认的“跟随系统”与现在的“不接管”行为相同；统一迁移为默认关闭。
+    if (parsed.networkProxyMode === 'system') parsed.networkProxyMode = 'off'
     this.applyPersistedSettings(parsed)
     if (this.store.downloadLocationMode === 'custom' && !this.store.customDownloadDirectory)
       this.store.downloadLocationMode = 'system'
