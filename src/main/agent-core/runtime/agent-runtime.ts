@@ -65,7 +65,18 @@ export class AgentRuntime {
       )
       return
     }
-    if (existing.config.type === config.type) return
+    if (existing.config.type === config.type) {
+      if (existing.config.type !== 'local-claude-code' || config.type !== 'local-claude-code')
+        return
+      const previous = existing.config.claudeCode
+      const next = config.claudeCode
+      if (
+        (previous?.credentialMode ?? 'studio-api-key') ===
+          (next?.credentialMode ?? 'studio-api-key') &&
+        !(previous?.credentialMode === 'own-login' && previous.runtimeError && !next?.runtimeError)
+      )
+        return
+    }
     if (existing.activeRunId || existing.backend.getSessionId()) {
       throw new Error('已有消息或运行中的 Thread 不能切换 Agent runtime')
     }
@@ -242,6 +253,11 @@ export class AgentRuntime {
 
     for (const previous of existing) {
       if (previous.config.type !== backendType) continue
+      if (
+        previous.config.type === 'local-claude-code' &&
+        previous.config.claudeCode?.credentialMode === 'own-login'
+      )
+        continue
       if (previous.activeRunId) {
         this.onEvent?.({
           conversationId: previous.conversationId,

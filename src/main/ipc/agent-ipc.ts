@@ -578,7 +578,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       conversationId,
       workspaceRef,
     )
-    agentBridge.restoreConversation(
+    await agentBridge.restoreConversation(
       conversationId,
       sessionId,
       configuration,

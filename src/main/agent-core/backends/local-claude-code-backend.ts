@@ -9,7 +9,7 @@ import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { workerMcpTool } from '../tools/owner-tool-policy'
 import { backendWorkspacePath } from './workspace-path'
 import { editorMoveSchema } from '../../../shared/ipc/editor-schema'
-import { spawnClaudeProcess } from '../runtime/claude-process-launch'
+import { spawnClaudeProcess, spawnOwnLoginClaudeProcess } from '../runtime/claude-process-launch'
 import type { NativeCommandDescriptor } from '../../../shared/agent-command'
 /**
  * LocalClaudeCodeBackend — 本机 Claude Agent SDK 后端
@@ -19,9 +19,10 @@ import type { NativeCommandDescriptor } from '../../../shared/agent-command'
  */
 
 import { EDITOR_WRITE_GUIDANCE } from './editor-write-guidance'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import {
   buildClaudeProcessEnvironment,
+  buildOwnLoginClaudeEnvironment,
   prepareClaudeConfigDirectory,
   STUDIO_CLAUDE_AUTH_REQUIRED,
 } from '../runtime/claude-process-environment'
@@ -98,6 +99,8 @@ export interface AndroidAdbHost {
 
 export interface ClaudeCodeBackendOptions {
   createUsageObserver?: CreateModelUsageObserver
+  onRateLimit?(info: unknown): void
+  credentialMode?: 'studio-api-key' | 'own-login'
   /** Claude Code executable path；产品运行时应传入主进程已探测的绝对路径。 */
   claudeCodePath?: string
   runtimeError?: string
@@ -115,6 +118,18 @@ export interface ClaudeCodeBackendOptions {
   agentDeviceAvailable?: () => boolean
   /** 宿主产品/工具上下文标签；避免 core 写死具体桌面产品。 */
   hostContext?: AgentHostContext
+}
+
+/**
+ * Login hint for the own-login lane. A CLI found on PATH is addressed as `claude`; a copy
+ * bundled with the Claude desktop app is not on PATH, so the hint quotes its full path.
+ */
+export function localClaudeLoginMessage(claudeCodePath?: string): string {
+  const command =
+    claudeCodePath && claudeCodePath.includes('/Library/Application Support/Claude/')
+      ? `"${claudeCodePath}"`
+      : 'claude'
+  return `本机 Claude 未登录或登录已过期：请在终端运行 ${command} auth login 完成登录后重试。`
 }
 
 export class LocalClaudeCodeBackend implements IAgentBackend {
@@ -150,6 +165,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private readonly claudeConfigDir: string
   private readonly apiBaseUrl?: string
   private readonly apiKey?: string
+  private readonly onRateLimit: ClaudeCodeBackendOptions['onRateLimit']
+  private readonly ownLogin: boolean
+  private readonly spawnProcess: typeof spawnClaudeProcess
   private readonly modelName?: string
   private readonly getWorkspacePath?: () => string
   private readonly toolHost: McpToolHost
@@ -179,7 +197,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.apiBaseUrl = options?.apiBaseUrl?.trim() || undefined
     this.apiKey = options?.apiKey?.trim() || undefined
-    this.modelName = options?.modelName?.trim() || undefined
+    this.ownLogin = options?.credentialMode === 'own-login'
+    this.onRateLimit = this.ownLogin ? options?.onRateLimit : undefined
+    this.spawnProcess = this.ownLogin ? spawnOwnLoginClaudeProcess : spawnClaudeProcess
+    this.modelName = this.ownLogin ? undefined : options?.modelName?.trim() || undefined
     this.getWorkspacePath = options?.getWorkspacePath
     this.agentDeviceAvailable = options?.agentDeviceAvailable
     this.hostContext = {
@@ -200,7 +221,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
    */
   async listNativeCommands(): Promise<NativeCommandDescriptor[]> {
     if (this.runtimeError) return []
-    const cacheKey = JSON.stringify([this.claudeCodePath ?? '', this.claudeConfigDir])
+    const cacheKey = JSON.stringify([
+      this.ownLogin,
+      this.claudeCodePath ?? '',
+      this.claudeConfigDir,
+    ])
     let pending = nativeCommandCache.get(cacheKey)
     if (!pending) {
       pending = this.probeNativeCommands().catch((error) => {
@@ -210,6 +235,21 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       nativeCommandCache.set(cacheKey, pending)
     }
     return pending
+  }
+
+  private classifyFailure(message: string, operation: AgentQueryOperation) {
+    if (
+      this.ownLogin &&
+      /\b401\b|not logged in|\/login|invalid api key|oauth|authentication/i.test(
+        message + '\n' + this.stderrTail,
+      )
+    )
+      return {
+        code: 'AUTH_REQUIRED',
+        invalidatesSession: false,
+        message: localClaudeLoginMessage(this.claudeCodePath),
+      }
+    return classifySdkFailure(message, operation)
   }
 
   private async probeNativeCommands(): Promise<NativeCommandDescriptor[]> {
@@ -230,7 +270,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         mcpServers: {},
         settings: { skillOverrides: { loop: 'off' } },
         spawnClaudeCodeProcess: (options) =>
-          spawnClaudeProcess(options, (data) => this.rememberStderr(data)),
+          this.spawnProcess(options, (data) => this.rememberStderr(data)),
         ...(this.claudeCodePath ? { pathToClaudeCodeExecutable: this.claudeCodePath } : {}),
       },
     })
@@ -276,6 +316,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   private buildProcessEnv(): Record<string, string | undefined> {
+    if (this.ownLogin) return buildOwnLoginClaudeEnvironment()
     return buildClaudeProcessEnvironment({
       configDir: this.claudeConfigDir,
       apiKey: this.apiKey,
@@ -531,7 +572,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       return
     }
 
-    if (!this.apiKey) {
+    if (!this.ownLogin && !this.apiKey) {
       this.emit('error', {
         type: 'error',
         operation,
@@ -558,7 +599,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     abortController: AbortController,
   ): Promise<void> {
     if (abortController.signal.aborted) return
-    await prepareClaudeConfigDirectory(this.claudeConfigDir)
+    if (!this.ownLogin) await prepareClaudeConfigDirectory(this.claudeConfigDir)
     if (abortController.signal.aborted) return
     if (this.runtimeError) throw new Error(this.runtimeError)
 
@@ -707,7 +748,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       },
       settingSources: [],
       spawnClaudeCodeProcess: (options) =>
-        spawnClaudeProcess(options, (data) => {
+        this.spawnProcess(options, (data) => {
           this.rememberStderr(data)
           console.error('[ClaudeCodeBackend] stderr:', data)
         }),
@@ -790,7 +831,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         sessionId: this.sessionId,
         taskId: options?.scheduledTaskPolicy?.taskId ?? options?.articlePublishingPolicy?.affairId,
         provider,
-        transcriptRoot: join(this.claudeConfigDir, 'projects'),
+        transcriptRoot: join(
+          this.ownLogin
+            ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
+            : this.claudeConfigDir,
+          'projects',
+        ),
       })
     } catch {
       console.warn('[ModelUsage] observer unavailable; Agent continues')
@@ -829,7 +875,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       await this.cleanupMcpConfig()
       if (abortController.signal.aborted) return
       this.terminalEventEmitted = true
-      const failure = classifySdkFailure(
+      const failure = this.classifyFailure(
         err instanceof Error ? err.message : String(err),
         operation,
       )
@@ -929,6 +975,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         // abort() 期间 run 仍保持 cancelling 所有权，直到迭代器退出。
         // 这些检查仍要保留，防止传输层在 query 被替换或销毁后转发迟到事件。
         if (this.currentQuery !== sdkQuery) break
+        if (event.type === 'rate_limit_event') {
+          try {
+            this.onRateLimit?.(event.rate_limit_info)
+          } catch {
+            console.warn('[LocalClaudeQuota] 额度观察回调失败')
+          }
+        }
         const record = event as Record<string, unknown>
         if (record.type === 'system' && record.subtype === 'init') {
           this.supplementSupported =
@@ -992,7 +1045,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           type: 'error',
           operation,
           code: 'stream_ended_without_result',
-          message: 'Agent 响应流已结束，但没有收到完成结果',
+          message: this.classifyFailure('Agent 响应流已结束，但没有收到完成结果', operation)
+            .message,
         })
       }
       const detail = this.stderrTail.trim()
@@ -1005,7 +1059,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       if (this.currentQuery === sdkQuery && !this.aborted && !this.terminalEventEmitted) {
         this.terminalEventEmitted = true
         const rawMessage = err instanceof Error ? err.message : String(err)
-        const failure = classifySdkFailure(rawMessage, operation)
+        const failure = this.classifyFailure(rawMessage, operation)
         if (failure.invalidatesSession) {
           this.sessionId = null
           this.lastContextUsage = null
@@ -1081,7 +1135,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
                 ? errors.join('\n')
                 : 'Claude Agent SDK 返回错误结果'
           this.lastSdkErrorMessage = message
-          const failure = classifySdkFailure(message, operation)
+          const failure = this.classifyFailure(message, operation)
           if (failure.invalidatesSession) {
             // 预算中止可能让 transcript 停在尚未配对 tool_result 的 tool_use 尾部；
             // 继续 resume 会被 API 以 invalid_request 拒绝。保留 UI 对话，但丢弃坏 SDK session。

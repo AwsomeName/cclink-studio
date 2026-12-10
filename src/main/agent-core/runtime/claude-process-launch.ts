@@ -61,7 +61,14 @@ export function spawnClaudeProcess(
   onStderr?: (data: string) => void,
 ): SpawnedProcess {
   const launch = claudeProcessCommand(options.command, options.args, options.env)
-  const child = spawn(launch.command, launch.args, {
+  return spawnOwnLoginClaudeProcess({ ...options, ...launch }, onStderr)
+}
+
+export function spawnOwnLoginClaudeProcess(
+  options: SpawnOptions,
+  onStderr?: (data: string) => void,
+): SpawnedProcess {
+  const child = spawn(options.command, options.args, {
     cwd: options.cwd,
     env: options.env,
     signal: options.signal,

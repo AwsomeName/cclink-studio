@@ -22,7 +22,7 @@ export async function selectAutomaticTaskAgent(input: {
   claudeConfig: BackendConfig
   signal: AbortSignal
   order?: readonly LocalTaskRuntime[]
-}): Promise<{ binding: AgentRuntimeBinding; reason: string }> {
+}): Promise<{ binding: Exclude<AgentRuntimeBinding, { kind: 'claude-local' }>; reason: string }> {
   const order = input.order?.length ? input.order : (['codex', 'claude-code'] as const)
   const misses: string[] = []
   let codexMessage = '未检查'

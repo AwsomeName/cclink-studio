@@ -70,7 +70,11 @@ export function getLocalAgentConversationMeta(
     subtitle,
     chips: [
       ...chips,
-      backendLabel(conversation.runtime.backend),
+      conversation.runtimeBinding?.kind === 'claude-local'
+        ? '本机 Claude'
+        : conversation.runtimeBinding?.kind === 'claude-code'
+          ? 'Claude Code'
+          : backendLabel(conversation.runtime.backend),
       ...(conversation.sessionId ? [`Session ${conversation.sessionId.slice(0, 8)}`] : []),
     ],
     badge: localBadge(status),

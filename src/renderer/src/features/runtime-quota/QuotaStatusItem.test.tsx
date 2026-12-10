@@ -398,6 +398,29 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(popover.querySelector('[data-claude-subscription]')).toBeNull()
     expect(popover.textContent).not.toContain('Claude 订阅')
 
+    act(() => {
+      const subscription = makeRuntime('claude-local', '本机 Claude', [
+        makeWindow(12),
+        makeWindow(45, { label: '每周', periodType: 'weekly' }),
+      ])
+      useRuntimeQuotaStore.setState({
+        board: makeBoard([makeNode('local', [subscription, paygClaude])]),
+      })
+    })
+    const card = Array.from(popover.querySelectorAll('.rq-card')).find(
+      (element) => element.querySelector('strong')?.textContent === '本机 Claude',
+    )
+    expect(
+      Array.from(card!.querySelectorAll('.rq-window-row')).map((row) => [
+        row.querySelector('.rq-window-label')?.textContent,
+        row.querySelector('.rq-window-used')?.textContent,
+      ]),
+    ).toEqual([
+      ['5h', '已用 12%'],
+      ['一周', '已用 45%'],
+    ])
+    expect(card!.querySelectorAll('.rq-window')).toHaveLength(1)
+
     // 状态 4：已连接且有 5h/周 订阅窗口
     act(() => {
       useRuntimeQuotaStore.setState({

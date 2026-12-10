@@ -111,6 +111,38 @@ describe('LocalSlotAdapter', () => {
     detail: null,
   })
 
+  it('只在收到窗口后列出本机 Claude，并保留模型范围', async () => {
+    const sample = { usedPercent: 25, resetsAt: null, observedAt: 10 }
+    const subscription = vi.fn(() => ({}))
+    const adapter = new LocalSlotAdapter(() => ({ apiKeyConfigured: false, provider: '' }), {
+      agy: async () => ready('antigravity'),
+      codex: async () => ready('codex'),
+      subscription,
+    })
+    const probe = async () =>
+      (await adapter.probeNode('local', { signal: new AbortController().signal }))?.runtimes.find(
+        (rt) => rt.runtimeId === 'claude-local',
+      )
+    expect(await probe()).toBeUndefined()
+    subscription.mockReturnValue({
+      five_hour: sample,
+      seven_day: sample,
+      seven_day_opus: sample,
+      seven_day_sonnet: sample,
+    })
+    expect((await probe())?.accounts[0]).toMatchObject({
+      authState: 'authenticated',
+      displayLabel: '本机 Claude Code 登录',
+      plan: null,
+      windows: [
+        { periodType: 'five_hour', label: '5 小时', scope: null },
+        { periodType: 'weekly', label: '每周', scope: null },
+        { periodType: 'weekly', scope: 'Opus' },
+        { periodType: 'weekly', scope: 'Sonnet' },
+      ],
+    })
+  })
+
   it('单个运行时探测抛错时节点降级为部分可用，其余结果保留', async () => {
     const adapter = new LocalSlotAdapter(
       () => ({ apiKeyConfigured: true, provider: 'anthropic' }),

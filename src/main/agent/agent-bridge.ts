@@ -1,3 +1,4 @@
+import { detectLocalClaudeForOwnLogin } from './claude-code-detector'
 import { tmpdir } from 'node:os'
 import {
   classifyClaudeNativeCommand,
@@ -145,6 +146,7 @@ export interface AgentBridgeOptions {
     reason: string
   }) => Promise<void> | void
   /** 只记录、不控制调用的统一用量账本。 */
+  onLocalClaudeRateLimit?: (info: unknown) => void
   usageLedgerService?: UsageLedgerService
   /** 主进程近期 run 与可信 Runtime Session 的持久状态仓库。 */
   runtimeStateStore?: AgentRuntimeStateStore
@@ -180,6 +182,7 @@ export class AgentBridge {
     browserTaskRuntime?: BrowserTaskRuntime
     onCorrelatedBrowserTaskEnded?: AgentBridgeOptions['onCorrelatedBrowserTaskEnded']
     getSettingsSnapshot?: () => AppSettings
+    onLocalClaudeRateLimit?: (info: unknown) => void
     usageLedgerService?: UsageLedgerService
   }
   private readonly getWorkspacePath?: () => string
@@ -187,11 +190,13 @@ export class AgentBridge {
   private readonly claudeConfigDir: string
   private readonly acpWorkspaceRoot: string
   private configurationChangePending = false
+  private localClaudeStatus?: Awaited<ReturnType<typeof detectLocalClaudeForOwnLogin>>
+  private localClaudeProbe?: Promise<void>
   private sessionCompatibilityFingerprint: string | null
   private runtimeProvenance: ClaudeRuntimeProvenance | null
   private defaultAgentConfig: BackendConfig
   /** 最近一次读取的 Claude Code 命令目录；目录中未审阅的内置命令同样不透传。 */
-  private claudeNativeCommandNames: ReadonlySet<string> | undefined
+  private readonly claudeNativeCommandNames = new Map<string, ReadonlySet<string>>()
   private readonly cclinkAgentService: CclinkAgentService | null
   private readonly runtimeListeners = new Set<(event: AgentRuntimeEvent) => void>()
   private readonly rendererSuppressedConversationIds = new Set<string>()
@@ -226,6 +231,7 @@ export class AgentBridge {
       browserTaskRuntime: options?.browserTaskRuntime,
       onCorrelatedBrowserTaskEnded: options?.onCorrelatedBrowserTaskEnded,
       getSettingsSnapshot: options?.getSettingsSnapshot,
+      onLocalClaudeRateLimit: options?.onLocalClaudeRateLimit,
       usageLedgerService: options?.usageLedgerService,
     }
     this.refreshOwnerSessionSnapshots = options?.refreshOwnerSessionSnapshots
@@ -406,6 +412,13 @@ export class AgentBridge {
     conversationId = DEFAULT_CONVERSATION_ID,
     context?: AgentSendMessageContext,
   ): Promise<AgentRunConfigurationReceipt> {
+    const requestedRuntime = context?.automaticRuntime
+      ? this.automaticTaskBinding(conversationId)
+      : context?.runtimeBinding
+    const effectiveRuntime = normalizeAgentRuntimeBinding(
+      requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
+    )
+    if (effectiveRuntime.kind === 'claude-local') await this.prepareLocalClaude()
     this.checkOwnerRoleChange(conversationId)
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
@@ -418,12 +431,6 @@ export class AgentBridge {
     }
     if (conversationId.startsWith('owner-desk-') && !this.ownerIdentity)
       throw Error('Bot 身份服务尚未就绪')
-    const requestedRuntime = context?.automaticRuntime
-      ? this.automaticTaskBinding(conversationId)
-      : context?.runtimeBinding
-    const effectiveRuntime = normalizeAgentRuntimeBinding(
-      requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
-    )
     if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
     if (
       effectiveRuntime.kind === 'acp' &&
@@ -431,7 +438,7 @@ export class AgentBridge {
     )
       throw new Error('Antigravity（agy）目前只用于 Bot 的纯文本步骤')
     this.assertNativeCommandAllowed(message, effectiveRuntime)
-    this.bindConversationRuntime(conversationId, requestedRuntime)
+    this.bindConversationRuntime(conversationId, effectiveRuntime)
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
@@ -1091,7 +1098,8 @@ export class AgentBridge {
       conversationConfiguration,
       profilePromptCompilerVersion: AGENT_PROFILE_PROMPT_COMPILER_VERSION,
       runtimeProvenance:
-        this.runtime.getBackendType(conversationId) === 'local-claude-code'
+        this.runtime.getBackendType(conversationId) === 'local-claude-code' &&
+        this.getConversationRuntimeBinding(conversationId).kind !== 'claude-local'
           ? this.runtimeProvenance
           : null,
       sessionRef: this.getSessionDiagnosticRef(status.sessionId),
@@ -1143,29 +1151,36 @@ export class AgentBridge {
     skills: AgentSkillRef[] = [],
     runtimeBinding?: AgentRuntimeBinding,
     workspaceKey: string | null = null,
-  ): void {
-    this.checkOwnerRoleChange(conversationId)
-    if (this.preparingRuns.has(conversationId))
-      throw new Error('Agent 正在启动，不能恢复或切换会话')
-    const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
-    this.bindConversationConfiguration(conversationId, configuration)
-    this.bindConversationSkills(conversationId, skills)
-    // ACP session ids are never restored across Studio restarts (no trusted record).
-    if (sessionId === null || bound.kind === 'acp') {
-      this.runtime.restoreConversation(conversationId, null)
-      return
+  ): void | Promise<void> {
+    const restore = () => {
+      this.checkOwnerRoleChange(conversationId)
+      if (this.preparingRuns.has(conversationId))
+        throw new Error('Agent 正在启动，不能恢复或切换会话')
+      const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
+      this.bindConversationConfiguration(conversationId, configuration)
+      this.bindConversationSkills(conversationId, skills)
+      // ACP session ids are never restored across Studio restarts (no trusted record).
+      if (sessionId === null || bound.kind === 'acp') {
+        this.runtime.restoreConversation(conversationId, null)
+        return
+      }
+      const compatibleSessionId = this.resolveRestorableSessionId(
+        conversationId,
+        sessionId,
+        sessionCompatibilityFingerprint,
+        workspaceKey,
+      )
+      if (!compatibleSessionId) {
+        throw new Error('请求的 Runtime Session 无法在当前工作区和运行时中恢复')
+      }
+      this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
+      this.runtime.restoreConversation(conversationId, compatibleSessionId)
     }
-    const compatibleSessionId = this.resolveRestorableSessionId(
-      conversationId,
-      sessionId,
-      sessionCompatibilityFingerprint,
-      workspaceKey,
+    if (
+      (runtimeBinding ?? this.getConversationRuntimeBinding(conversationId)).kind === 'claude-local'
     )
-    if (!compatibleSessionId) {
-      throw new Error('请求的 Runtime Session 无法在当前工作区和运行时中恢复')
-    }
-    this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
-    this.runtime.restoreConversation(conversationId, compatibleSessionId)
+      return this.prepareLocalClaude().then(restore)
+    restore()
   }
 
   listRoles(): AgentRoleSummary[] {
@@ -1181,12 +1196,14 @@ export class AgentBridge {
    * Codex 映射需本机实测后逐项开放，在此之前返回空。目录读取失败时降级为空，不影响发送。
    */
   async listCommands(conversationId = DEFAULT_CONVERSATION_ID): Promise<AgentCommandSummary[]> {
-    if (this.getConversationRuntimeBinding(conversationId).kind !== 'claude-code') return []
+    const kind = this.getConversationRuntimeBinding(conversationId).kind
+    if (kind !== 'claude-code' && kind !== 'claude-local') return []
     if (this.runtime.getBackendType(conversationId) !== 'local-claude-code') return []
     try {
       const commands = await this.runtime.listNativeCommands(conversationId)
-      this.claudeNativeCommandNames = new Set(
-        commands.map((command) => normalizeCommandName(command.name)),
+      this.claudeNativeCommandNames.set(
+        kind,
+        new Set(commands.map((command) => normalizeCommandName(command.name))),
       )
       return toPassthroughClaudeCommands(commands)
     } catch (error) {
@@ -1197,10 +1214,13 @@ export class AgentBridge {
 
   /** 发送前拦截：会改变后端会话、模型、权限或配置的原生命令不得透传。 */
   private assertNativeCommandAllowed(message: string, runtime: AgentRuntimeBinding): void {
-    if (runtime.kind !== 'claude-code') return
+    if (runtime.kind !== 'claude-code' && runtime.kind !== 'claude-local') return
     const parsed = parseLeadingSlashCommand(message)
     if (!parsed) return
-    const decision = classifyClaudeNativeCommand(parsed.name, this.claudeNativeCommandNames)
+    const decision = classifyClaudeNativeCommand(
+      parsed.name,
+      this.claudeNativeCommandNames.get(runtime.kind),
+    )
     if (decision.kind === 'redirect') {
       throw new Error(`请使用 Studio 的 /${decision.studioCommand}，不直接透传 /${parsed.name}`)
     }
@@ -1952,6 +1972,18 @@ export class AgentBridge {
     return binding.kind === 'acp' ? `acp:${binding.implementationId}` : binding.kind
   }
 
+  private prepareLocalClaude(): Promise<void> {
+    if (this.localClaudeStatus?.installed) return Promise.resolve()
+    this.localClaudeProbe ??= detectLocalClaudeForOwnLogin()
+      .then((status) => {
+        this.localClaudeStatus = status
+      })
+      .finally(() => {
+        this.localClaudeProbe = undefined
+      })
+    return this.localClaudeProbe
+  }
+
   private bindConversationRuntime(
     conversationId: string,
     requestedBinding?: AgentRuntimeBinding,
@@ -2009,7 +2041,24 @@ export class AgentBridge {
               type: 'local-acp',
               acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
             }
-          : this.buildBackendConfigFromCurrentAgent(),
+          : binding.kind === 'claude-local'
+            ? {
+                type: 'local-claude-code',
+                claudeCode: {
+                  credentialMode: 'own-login',
+                  onRateLimit: this.deps.onLocalClaudeRateLimit,
+                  claudeCodePath: this.localClaudeStatus?.path ?? undefined,
+                  runtimeError: this.localClaudeStatus?.error,
+                  getWorkspacePath: this.getWorkspacePath,
+                  createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+                  hostContext: {
+                    hostName: 'CCLink Studio',
+                    mcpServerName: 'cclink_studio',
+                    androidControllerName: 'CCLink Studio',
+                  },
+                },
+              }
+            : this.buildBackendConfigFromCurrentAgent(),
     )
     this.conversationRuntimeBindings.set(conversationId, binding)
     return binding
@@ -2032,7 +2081,7 @@ export class AgentBridge {
    */
   async selectAgentForNewSession(
     order?: readonly LocalTaskRuntime[],
-  ): Promise<{ binding: AgentRuntimeBinding; reason: string }> {
+  ): ReturnType<typeof selectAutomaticTaskAgent> {
     const controller = new AbortController()
     return selectAutomaticTaskAgent({
       workspacePath: this.getWorkspacePath?.() || undefined,
@@ -2116,6 +2165,8 @@ export class AgentBridge {
 
   private getRuntimeCompatibilityFingerprint(conversationId: string): string | null {
     const binding = this.getConversationRuntimeBinding(conversationId)
+    if (binding.kind === 'claude-local')
+      return createHash('sha256').update('claude-local|own-login|v1').digest('hex')
     if (binding.kind === 'claude-code') return this.sessionCompatibilityFingerprint
     if (binding.kind === 'codex')
       return createHash('sha256').update('codex-app-server|studio-v1').digest('hex')

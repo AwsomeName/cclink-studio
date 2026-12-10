@@ -3,6 +3,7 @@ import type {
   ComputeSlotNode,
   ComputeSlotNodeCapabilities,
   ComputeSlotNodeStatus,
+  ComputeSlotRuntime,
   ComputeSlotSource,
   ComputeSlotSourceStatus,
 } from '../../shared/compute-slots'
@@ -37,6 +38,7 @@ export interface ComputeSlotSourceAdapter {
    * reject; only cancellation may surface as `CANCELLED`. Returns null for an unknown id.
    */
   probeNode(nodeId: string, options: ComputeSlotProbeOptions): Promise<ComputeSlotNode | null>
+  observedRuntimes?(nodeId: string): ComputeSlotRuntime[]
   dispose(): Promise<void>
 }
 

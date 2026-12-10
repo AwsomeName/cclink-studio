@@ -149,6 +149,8 @@ export type BackendConfig =
         createUsageObserver?: import('../../../shared/model-usage').CreateModelUsageObserver
         /** Claude Code executable 绝对路径；为空时按 PATH 解析。 */
         claudeCodePath?: string
+        onRateLimit?(info: unknown): void
+        credentialMode?: 'studio-api-key' | 'own-login'
         runtimeError?: string
         /** Host-owned isolated Claude auth/session directory. */
         claudeConfigDir?: string

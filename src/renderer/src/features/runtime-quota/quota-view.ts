@@ -37,7 +37,7 @@ const SHORT_PERIOD: Record<ComputeSlotQuotaWindow['periodType'], string> = {
 /** Short runtime name for the status bar (`Claude Code` → `Claude`). */
 export function shortRuntimeName(runtime: ComputeSlotRuntime): string {
   if (runtime.runtimeId === 'antigravity') return 'agy'
-  if (runtime.runtimeId === 'claude-code') return 'Claude'
+  if (runtime.runtimeId === 'claude-code' || runtime.runtimeId === 'claude-local') return 'Claude'
   return runtime.name.replace(/（.*?）|\(.*?\)/g, '').trim()
 }
 
@@ -621,7 +621,7 @@ export function quotaStatusSummary(
   const local = nodes.find((node) => node.source === 'local') ?? null
   const remote = remoteQuotaSummary(nodes, now, busy)
   const probing = nodes.some((node) => node.thisMachine && node.status === 'probing')
-  if (!local || local.probedAt === null) {
+  if (!local || (local.probedAt === null && !local.runtimes.length)) {
     return {
       mode: 'unchecked',
       segments: [],

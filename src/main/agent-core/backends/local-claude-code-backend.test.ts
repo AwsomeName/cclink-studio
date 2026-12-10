@@ -230,6 +230,31 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     queryMock.mockImplementation(() => createMockQuery())
   })
 
+  it.each(['own-login', 'studio-api-key'] as const)(
+    'observes subscription events only for own-login (%s)',
+    async (credentialMode) => {
+      const onRateLimit = vi.fn()
+      const { backend } = createBackendFixture(undefined, '/workspace', undefined, {
+        credentialMode,
+        onRateLimit,
+      })
+      const info = { rateLimitType: 'five_hour', utilization: 0.4 }
+      const complete = vi.fn()
+      backend.onEvent((type) => {
+        if (type === 'complete') complete()
+      })
+      queryMock.mockReturnValueOnce(
+        createMockQuery([
+          { type: 'rate_limit_event', rate_limit_info: info },
+          { type: 'result', is_error: false },
+        ]),
+      )
+      await backend.sendMessage('hello')
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce())
+      expect(onRateLimit.mock.calls).toEqual(credentialMode === 'own-login' ? [[info]] : [])
+    },
+  )
+
   it('rejects a missing Studio key before creating any SDK or MCP session', async () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'external-key')
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'external-subscription')
@@ -242,6 +267,29 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(queryMock).not.toHaveBeenCalled()
     expect(createToolSession).not.toHaveBeenCalled()
     expect(events).toHaveBeenCalledWith('error', expect.objectContaining({ code: 'AUTH_REQUIRED' }))
+  })
+
+  it('directs own-login authentication failures to CLI login without retrying with Studio credentials', async () => {
+    const { backend } = createBackendFixture(undefined, '', undefined, {
+      credentialMode: 'own-login',
+    })
+    const events = vi.fn()
+    backend.onEvent(events)
+    queryMock.mockReturnValueOnce(
+      createMockQuery([{ type: 'result', is_error: true, result: 'Not logged in' }]),
+    )
+    await backend.sendMessage('hello')
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledWith(
+        'error',
+        expect.objectContaining({
+          message:
+            '本机 Claude 未登录或登录已过期：请在终端运行 claude auth login 完成登录后重试。',
+        }),
+      ),
+    )
+    expect(queryMock).toHaveBeenCalledTimes(1)
+    expect(queryMock.mock.calls[0][0].options.model).toBeUndefined()
   })
 
   it('uses only Studio credentials and configuration for sends and compaction', async () => {
@@ -2313,5 +2361,15 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     await backend.sendMessage('继续')
 
     await vi.waitFor(() => expect(events.filter((event) => event.type === 'error')).toHaveLength(1))
+  })
+})
+
+describe('localClaudeLoginMessage', () => {
+  it('quotes the full path of a desktop-bundled CLI that is not on PATH', async () => {
+    const { localClaudeLoginMessage } = await import('./local-claude-code-backend')
+    const bundled =
+      '/Users/u/Library/Application Support/Claude/claude-code/2.1.335/x/claude.app/Contents/MacOS/claude'
+    expect(localClaudeLoginMessage(bundled)).toContain(`"${bundled}" auth login`)
+    expect(localClaudeLoginMessage('/opt/homebrew/bin/claude')).toContain('claude auth login')
   })
 })

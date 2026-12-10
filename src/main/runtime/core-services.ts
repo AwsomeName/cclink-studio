@@ -149,6 +149,7 @@ import {
 import { registerRemoteProviderIpc } from '../remote/remote-provider-ipc'
 import { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import { registerComputeSlotsIpc } from '../compute-slots/compute-slots-ipc'
+import { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
@@ -441,15 +442,23 @@ export async function bootstrapMainProcessServices(
       connections: codexHostConnections,
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
     })
+    const quota = new LocalClaudeQuotaStore(app.getPath('userData'))
+    runtime.localClaudeQuota = quota
     runtime.computeSlotService = new ComputeSlotService(
       [
-        new LocalSlotAdapter(() => ({
-          apiKeyConfigured: runtime.settingsService?.getSecretStatus().apiKeyConfigured ?? false,
-          provider: runtime.settingsService?.getAll().provider ?? 'anthropic',
-        })),
+        new LocalSlotAdapter(
+          () => ({
+            apiKeyConfigured: runtime.settingsService?.getSecretStatus().apiKeyConfigured ?? false,
+            provider: runtime.settingsService?.getAll().provider ?? 'anthropic',
+          }),
+          { subscription: () => quota.snapshot() },
+        ),
         codexHostAdapter,
       ],
       codexHostAdapter,
+      undefined,
+      undefined,
+      quota,
     )
     registerComputeSlotsIpc(
       () => runtime.computeSlotService,

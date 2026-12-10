@@ -28,7 +28,7 @@ Codex 的手动压缩和运行中补充尚未开放；对话、工具、取消�
 Claude 分两套通道并行（ADR 0050），互不回退：
 
 - **Studio 内置 Claude（现有）**：直接使用 Claude Agent SDK。Runtime 来源（系统、自定义、内置、Studio 管理版本）与模型凭证是两件事，所有来源都只使用 Studio 配置的 Provider API Key；登录、配置和会话目录隔离到 `userData/agent-runtime/claude-api`；缺少 Key 时拒绝请求，鉴权失败不回退到订阅登录。
-- **本机 Claude（待实现）**：使用用户本机 `claude` CLI 自己的登录（含 Pro/Max 订阅）和默认目录；Studio 不读取、复制、展示或迁移其凭证，不登录、不退出，不加凭证沙箱。
+- **本机 Claude（已实现，待真人验收）**：使用用户本机 `claude` CLI 自己的登录（含 Pro/Max 订阅）和默认目录；Studio 不读取、复制、展示或迁移其凭证，不登录、不退出，不加凭证沙箱。
 - Studio 不提供 CCLink 模型服务，不代理 Claude.ai Free/Pro/Max 登录材料。
 
 ```

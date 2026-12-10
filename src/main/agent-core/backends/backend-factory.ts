@@ -42,6 +42,8 @@ export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): 
         deps.mcpClientMgr,
         deps.adbBridge,
         {
+          onRateLimit: config.claudeCode?.onRateLimit,
+          credentialMode: config.claudeCode?.credentialMode,
           claudeCodePath: config.claudeCode?.claudeCodePath,
           runtimeError: config.claudeCode?.runtimeError,
           createUsageObserver: config.claudeCode?.createUsageObserver,

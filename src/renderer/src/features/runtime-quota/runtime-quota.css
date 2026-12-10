@@ -775,7 +775,7 @@
 }
 .rq-window-row {
   display: grid;
-  grid-template-columns: minmax(28px, max-content) minmax(40px, 1fr) auto minmax(0, auto);
+  grid-template-columns: 36px minmax(40px, 1fr) 84px 92px;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -790,4 +790,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
+}
+.rq-window-row .rq-window-used,
+.rq-window-row .rq-window-reset {
+  text-align: right;
+  white-space: nowrap;
 }
