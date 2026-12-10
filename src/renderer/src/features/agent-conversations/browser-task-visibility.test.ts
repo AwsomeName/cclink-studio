@@ -7,6 +7,7 @@ import {
   downloadStatusLabel,
   getBrowserTaskCardActions,
   getDismissedBrowserTaskIds,
+  hasInFlightDownload,
   hasUnsettledDownload,
   isBrowserTaskSuperseded,
   resetDismissedBrowserTasksForTests,
@@ -316,7 +317,7 @@ describe('browser-task-visibility', () => {
   })
 
   describe('未结下载保护与超过 3 条下载的全量扫描（目标 4）', () => {
-    it('超过 3 个下载且第 1 个为待处理临时文件时，阻止关闭与自动收起，并在展示行中保留该未结下载', () => {
+    it('已完成的临时下载不阻止关闭与自动收起，但展示行仍优先保留它', () => {
       const downloadsById: Record<string, BrowserDownloadRecord> = {
         d1: makeDownload('d1', { status: 'completed', retention: 'temporary', fileMissing: false }),
         d2: makeDownload('d2', { status: 'completed', retention: 'kept', fileMissing: false }),
@@ -339,7 +340,8 @@ describe('browser-task-visibility', () => {
       })
 
       expect(hasUnsettledDownload(task, downloadsById)).toBe(true)
-      expect(canDismissBrowserTask(task, downloadsById)).toBe(false)
+      expect(hasInFlightDownload(task, downloadsById)).toBe(false)
+      expect(canDismissBrowserTask(task, downloadsById)).toBe(true)
       expect(
         shouldShowBrowserTask({
           task,
@@ -347,7 +349,7 @@ describe('browser-task-visibility', () => {
           activeConversationId: 'conv-1',
           downloadsById,
         }),
-      ).toBe(true)
+      ).toBe(false)
       expect(
         selectDisplayedBrowserTaskDownloads(task, downloadsById, 3).map((item) => item.id),
       ).toEqual(['d1', 'd3', 'd4'])
@@ -386,7 +388,7 @@ describe('browser-task-visibility', () => {
           lastRunStartedAt: 2_000,
         })
 
-        expect(hasUnsettledDownload(task, downloadsById)).toBe(true)
+        expect(hasInFlightDownload(task, downloadsById)).toBe(true)
         expect(canDismissBrowserTask(task, downloadsById)).toBe(false)
         expect(
           shouldShowBrowserTask({
@@ -401,7 +403,7 @@ describe('browser-task-visibility', () => {
   })
 
   describe('激活 Browser Tab 时的跨会话可见性（目标 5）', () => {
-    it('选出其他会话的终态任务时不在当前会话显示；其他会话的 running/paused 任务仍显示', () => {
+    it('其他会话的任务（终态与 running/paused）都不在当前会话显示，当前会话在同 Tab 的任务不被遮挡', () => {
       const otherFinished = makeTask('other-finished', {
         tabId: 'tab-shared',
         conversationId: 'conv-other',
@@ -437,7 +439,33 @@ describe('browser-task-visibility', () => {
             conversation: currentConversation,
             downloadsById: {},
           }),
-        ).toBe(otherActive)
+        ).toBeNull()
+        expect(
+          selectVisibleBrowserTask({
+            tasks: [otherFinished, otherActive],
+            activeBrowserTabId: null,
+            activeConversationBrowserTask: otherActive,
+            activeConversationId: 'conv-current',
+            conversation: currentConversation,
+            downloadsById: {},
+          }),
+        ).toBeNull()
+        const ownFinished = makeTask(`own-${activeStatus}`, {
+          tabId: 'tab-shared',
+          conversationId: 'conv-current',
+          status: 'failed',
+          startedAt: 1_500,
+        })
+        expect(
+          selectVisibleBrowserTask({
+            tasks: [otherFinished, otherActive, ownFinished],
+            activeBrowserTabId: 'tab-shared',
+            activeConversationBrowserTask: ownFinished,
+            activeConversationId: 'conv-current',
+            conversation: makeConversation({ id: 'conv-current', lastRunId: 'run-1' }),
+            downloadsById: {},
+          }),
+        ).toBe(ownFinished)
       }
 
       // 无 correlation.conversationId 的历史/手动终态任务仍可在该 Browser Tab 下显示并手动关闭
@@ -607,9 +635,17 @@ it('restores the last 200 dismissals on reload and starts empty in a new window 
     expect(
       reloaded.shouldShowBrowserTask({
         ...input,
-        downloadsById: { 'previously-settled': makeDownload('previously-settled') },
+        downloadsById: {
+          'previously-settled': makeDownload('previously-settled', { status: 'downloading' }),
+        },
       }),
     ).toBe(true)
+    expect(
+      reloaded.shouldShowBrowserTask({
+        ...input,
+        downloadsById: { 'previously-settled': makeDownload('previously-settled') },
+      }),
+    ).toBe(false)
     expect(reloaded.getDismissedBrowserTaskIds().has('200')).toBe(true)
     expect(reloaded.getDismissedBrowserTaskIds().has('0')).toBe(false)
     memory.clear()
@@ -629,8 +665,13 @@ it('keeps a superseded task visible until each unknown download has been reconci
   }
   expect(canDismissBrowserTask(task, { cleared: null })).toBe(false)
   expect(shouldShowBrowserTask({ ...input, downloadsById: { cleared: null } })).toBe(true)
-  expect(canDismissBrowserTask(task, { cleared: null, late: makeDownload('late') })).toBe(false)
-  const settled = { cleared: null, late: makeDownload('late', { retention: 'kept' }) }
+  expect(
+    canDismissBrowserTask(task, {
+      cleared: null,
+      late: makeDownload('late', { status: 'downloading' }),
+    }),
+  ).toBe(false)
+  const settled = { cleared: null, late: makeDownload('late') }
   expect(canDismissBrowserTask(task, settled)).toBe(true)
   expect(shouldShowBrowserTask({ ...input, downloadsById: settled })).toBe(false)
 })

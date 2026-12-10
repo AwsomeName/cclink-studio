@@ -806,9 +806,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const dismissedBrowserTaskIds = useDismissedBrowserTaskIds()
   const activeBrowserTask = useMemo(
     () =>
-      // A visible Browser Tab is the execution scene. Never render another conversation's
-      // BrowserTask over it merely because that conversation remains selected in the panel;
-      // terminal tasks from other conversations are hidden, while running/paused ones stay visible.
+      // The card lives in the conversation timeline: only BrowserTasks owned by the active
+      // conversation (or uncorrelated manual ones on the visible Browser Tab) are shown here;
+      // another conversation's task, running or finished, never appears in this one.
       selectVisibleBrowserTask({
         tasks: Object.values(browserTasks),
         activeBrowserTabId,

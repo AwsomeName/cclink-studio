@@ -94,6 +94,29 @@ export function isUnsettledBrowserDownload(
 }
 
 /**
+ * 下载仍在进行或主进程尚未回报记录（undefined）时为"进行中"。
+ * 已完成的临时文件不算：它们可在工具栏下载菜单里保留/另存/丢弃，7 天后自动清理，
+ * 不能因此把已结束的任务卡锁在会话里、也不能挡住关闭按钮。
+ */
+export function isInFlightBrowserDownload(
+  download: BrowserDownloadRecord | null | undefined,
+): boolean {
+  if (download === undefined) return true
+  if (!download || download.retention === 'discarded') return false
+  return download.status === 'downloading' || download.status === 'pending'
+}
+
+/** 扫描任务完整 downloadIds，判断是否仍有下载在进行或未回报。 */
+export function hasInFlightDownload(
+  task: Pick<BrowserTaskRun, 'downloadIds'>,
+  downloadsById: BrowserDownloadsById,
+): boolean {
+  return task.downloadIds.some((downloadId) =>
+    isInFlightBrowserDownload(downloadsById[downloadId]),
+  )
+}
+
+/**
  * 扫描任务完整 downloadIds（不使用 UI 截断后的数组），判断是否存在未结下载。
  */
 export function hasUnsettledDownload(
@@ -174,7 +197,7 @@ export function canDismissBrowserTask(
   task: BrowserTaskRun,
   downloadsById: BrowserDownloadsById,
 ): boolean {
-  return isFinalBrowserTaskStatus(task.status) && !hasUnsettledDownload(task, downloadsById)
+  return isFinalBrowserTaskStatus(task.status) && !hasInFlightDownload(task, downloadsById)
 }
 
 export function shouldShowBrowserTask(input: {
@@ -192,22 +215,24 @@ export function shouldShowBrowserTask(input: {
     dismissedTaskIds = dismissedBrowserTaskIdsSnapshot,
   } = input
   if (!task) return false
-  if (!isFinalBrowserTaskStatus(task.status)) return true
+  // 卡片属于会话时间线：属于其他会话的任务（含运行中）一律不在当前会话显示，
+  // 运行状态在对应会话和浏览器 Tab 本身可见。
   if (
     task.correlation?.conversationId &&
     task.correlation.conversationId !== activeConversationId
   ) {
     return false
   }
+  if (!isFinalBrowserTaskStatus(task.status)) return true
   if (dismissedTaskIds.has(task.id)) {
-    // Reloading the projection must not flash an explicitly closed card. An actual new
-    // pending download still takes precedence as soon as its record arrives.
+    // Reloading the projection must not flash an explicitly closed card. A download that
+    // is actually still running takes precedence as soon as its record arrives.
     return task.downloadIds.some((id) => {
       const download = downloadsById[id]
-      return download != null && isUnsettledBrowserDownload(download)
+      return download != null && isInFlightBrowserDownload(download)
     })
   }
-  if (hasUnsettledDownload(task, downloadsById)) return true
+  if (hasInFlightDownload(task, downloadsById)) return true
   if (isBrowserTaskSuperseded(task, conversation)) return false
   return true
 }
@@ -224,7 +249,12 @@ export function selectVisibleBrowserTask(input: {
   const candidate = input.activeBrowserTabId
     ? (() => {
         const tabTasks = input.tasks
-          .filter((task) => task.tabId === input.activeBrowserTabId)
+          .filter(
+            (task) =>
+              task.tabId === input.activeBrowserTabId &&
+              (!task.correlation?.conversationId ||
+                task.correlation.conversationId === input.activeConversationId),
+          )
           .sort((left, right) => right.startedAt - left.startedAt)
         return (
           tabTasks.find((task) => !isFinalBrowserTaskStatus(task.status)) ?? tabTasks[0] ?? null
