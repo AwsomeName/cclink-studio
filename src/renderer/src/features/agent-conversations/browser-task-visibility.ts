@@ -111,9 +111,7 @@ export function hasInFlightDownload(
   task: Pick<BrowserTaskRun, 'downloadIds'>,
   downloadsById: BrowserDownloadsById,
 ): boolean {
-  return task.downloadIds.some((downloadId) =>
-    isInFlightBrowserDownload(downloadsById[downloadId]),
-  )
+  return task.downloadIds.some((downloadId) => isInFlightBrowserDownload(downloadsById[downloadId]))
 }
 
 /**
