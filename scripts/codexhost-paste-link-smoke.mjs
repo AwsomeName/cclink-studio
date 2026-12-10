@@ -284,6 +284,52 @@ try {
   await capsule.filter({ hasText: '14%' }).waitFor()
   assert.match(await capsule.innerText(), /1机/)
   assert.match(await capsule.getAttribute('title'), /Fake-Study-Mac.*14%/)
+  await item.filter({ hasText: /订阅额度 · 未接入|未登录/ }).waitFor()
+  const localStatusText = (await item.innerText()).replace(/\s+/g, ' ').trim()
+  assert.doesNotMatch(localStatusText, /按量/)
+  assert.ok(
+    localStatusText === '订阅额度 · 未接入' || localStatusText.includes('未登录'),
+    `unexpected local quota status bar text: ${localStatusText}`,
+  )
+  assert.match(
+    await page.locator('.compute-slots .cs-node', { hasText: '本机' }).innerText(),
+    /Studio 直用 · 按量，见模型用量/,
+  )
+
+  // Open from the local status bar entry → open host switcher → still open after 1.5s → pick remote.
+  await item.click()
+  const popover = page.locator('.rq-popover')
+  await popover.waitFor()
+  const localSwitcher = popover.getByRole('button', { name: '选择主机：本机' })
+  await localSwitcher.waitFor()
+  assert.equal((await localSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● 本机 ▾')
+  await popover.locator('[data-claude-subscription]').waitFor()
+  const boxBeforeMenu = await popover.boundingBox()
+  assert.ok(boxBeforeMenu)
+  await localSwitcher.click()
+  const hostMenu = popover.locator('.rq-host-menu')
+  await hostMenu.waitFor()
+  const boxWithMenu = await popover.boundingBox()
+  assert.ok(boxWithMenu)
+  assert.ok(Math.abs(boxWithMenu.height - boxBeforeMenu.height) <= 1)
+  await new Promise((done) => setTimeout(done, 1500))
+  assert.equal(await hostMenu.isVisible(), true, 'host switcher menu must stay open after 1.5s')
+  await hostMenu.getByRole('option', { name: /Fake-Study-Mac/ }).click()
+  await hostMenu.waitFor({ state: 'hidden' })
+  await popover.locator('.rq-body-scroll .rq-remote-host', { hasText: 'Fake-Study-Mac' }).waitFor()
+  const remoteSwitcher = popover.getByRole('button', { name: '选择主机：Fake-Study-Mac' })
+  assert.equal((await remoteSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● Fake-Study-Mac ▾')
+  const boxAfterSwitch = await popover.boundingBox()
+  assert.ok(boxAfterSwitch)
+  assert.ok(
+    Math.abs(boxAfterSwitch.y + boxAfterSwitch.height - (boxBeforeMenu.y + boxBeforeMenu.height)) <=
+      1,
+    'top-* popover bottom edge must stay anchored when content height changes',
+  )
+  await page.keyboard.press('Escape')
+  await popover.waitFor({ state: 'hidden' })
+  pass('local entry → switcher menu stays open > 1.5s → selects remote without bottom-edge jump')
+
   await capsule.click()
   await page.locator('.rq-body-scroll .rq-remote-host', { hasText: 'Fake-Study-Mac' }).waitFor()
   await page.screenshot({ path: join(evidence, '4a-remote-quota-popover.png') })

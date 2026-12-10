@@ -75,11 +75,23 @@ export function formatRelative(timestamp: number | null, now: number): string {
   return `${Math.round(hours / 24)} 天前`
 }
 
-/** Short countdown plus local time, e.g. `4h54m 后（12/04 16:39）`. */
-export function formatReset(resetsAt: string | null, now: number): string {
-  if (!resetsAt) return '重置时间未知'
+/** Short countdown plus local time, e.g. `4h54m 后（12/04 16:39）`; null when hidden. */
+export function formatReset(
+  resetsAt: string | null,
+  now: number,
+  usedPercent?: number | null,
+): string | null {
+  if (!resetsAt) {
+    if (usedPercent === 0) return '未使用（首次调用后开始计时）'
+    if (typeof usedPercent === 'number' && usedPercent > 0) return null
+    return '重置时间未知'
+  }
   const time = Date.parse(resetsAt)
-  if (!Number.isFinite(time)) return '重置时间未知'
+  if (!Number.isFinite(time)) {
+    if (usedPercent === 0) return '未使用（首次调用后开始计时）'
+    if (typeof usedPercent === 'number' && usedPercent > 0) return null
+    return '重置时间未知'
+  }
   const date = new Date(time)
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
