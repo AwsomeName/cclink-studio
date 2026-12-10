@@ -2,8 +2,15 @@ import { createRequire } from 'node:module'
 import { PassThrough } from 'node:stream'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { expect, it } from 'vitest'
-import { withClaudeProbeEnvironment } from './claude-process-environment'
-import { macCredentialDenyRules, spawnClaudeProcess } from './claude-process-launch'
+import {
+  buildOwnLoginClaudeEnvironment,
+  withClaudeProbeEnvironment,
+} from './claude-process-environment'
+import {
+  macCredentialDenyRules,
+  spawnOwnLoginClaudeProcess,
+  spawnClaudeProcess,
+} from './claude-process-launch'
 
 it('keeps the macOS SecurityServer reachable so child HTTPS trust evaluation works', () => {
   expect(macCredentialDenyRules([]).join('\n')).not.toContain('com.apple.SecurityServer')
@@ -41,3 +48,25 @@ it.skipIf(process.platform !== 'darwin' || process.env.CCLINK_TEST_OWNER_SANDBOX
   },
   15_000,
 )
+
+it('launches the own-login CLI directly with the inherited user environment', async () => {
+  const env = buildOwnLoginClaudeEnvironment({
+    HOME: '/user',
+    PATH: '/bin',
+    CCLINK_TOKEN: 'private',
+    ELECTRON_RUN_AS_NODE: '1',
+    CLAUDECODE: '1',
+  })
+  expect(env).toEqual({ HOME: '/user', PATH: '/bin', CLAUDE_AGENT_SDK_CLIENT_APP: 'cclink-studio' })
+  const child = spawnOwnLoginClaudeProcess({
+    command: process.execPath,
+    args: ['-e', ''],
+    env,
+    signal: new AbortController().signal,
+  }) as import('node:child_process').ChildProcess
+  expect(child.spawnfile).toBe(process.execPath)
+  await new Promise<void>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('exit', (code) => (code === 0 ? resolve() : reject(Error(String(code)))))
+  })
+})

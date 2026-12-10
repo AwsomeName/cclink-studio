@@ -15,6 +15,7 @@ const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-bridge-test-
 afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
 
 const queryMock = vi.hoisted(() => vi.fn())
+vi.mock('./claude-code-detector', () => ({ detectLocalClaudeForOwnLogin: vi.fn() }))
 vi.mock('./automatic-agent-selection', () => ({
   selectAutomaticTaskAgent: vi.fn(async () => ({
     binding: { kind: 'codex' },
@@ -88,6 +89,29 @@ function createBridge(
 describe('AgentBridge main-process Claude session trust', () => {
   beforeEach(() => {
     queryMock.mockReset()
+  })
+
+  it('binds own-login Claude independently from Studio credentials and session trust', async () => {
+    const { detectLocalClaudeForOwnLogin } = await import('./claude-code-detector')
+    vi.mocked(detectLocalClaudeForOwnLogin).mockResolvedValue({
+      installed: true,
+      path: '/local/claude',
+      source: 'known-path',
+    })
+    const bridge = createBridge(undefined, '')
+    try {
+      queryMock.mockImplementationOnce(() => createMockQuery('local-session'))
+      await bridge.sendMessage('hello', 'local', { runtimeBinding: { kind: 'claude-local' } })
+      const options = queryMock.mock.calls[0][0].options
+      expect(options.pathToClaudeCodeExecutable).toBe('/local/claude')
+      expect(options.env.CLAUDE_CONFIG_DIR).toBe(process.env.CLAUDE_CONFIG_DIR)
+      expect(options.model).toBeUndefined()
+      expect(bridge.getStatus('local').sessionCompatibilityFingerprint).not.toBe(
+        bridge.getStatus('studio').sessionCompatibilityFingerprint,
+      )
+    } finally {
+      await bridge.destroy()
+    }
   })
 
   it('runs scheduled tasks with the new local default without a Claude key and preserves the read-only policy', async () => {

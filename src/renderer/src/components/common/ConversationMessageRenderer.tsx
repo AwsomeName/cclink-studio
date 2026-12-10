@@ -66,7 +66,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     return (
       conversation?.runtime.location === 'local' &&
       conversation.runtime.workspaceRef?.kind === 'local' &&
-      (conversation.runtimeBinding?.kind ?? 'claude-code') === 'claude-code'
+      ['claude-code', 'claude-local'].includes(conversation.runtimeBinding?.kind ?? 'claude-code')
     )
   })
   const copyText = getMessageCopyText(message)

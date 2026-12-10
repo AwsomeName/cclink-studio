@@ -1,3 +1,4 @@
+import type { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 import type { BrowserWindow } from 'electron'
 import type { BrowserManager } from '../browser/browser-manager'
@@ -112,6 +113,7 @@ export interface CclinkStudioRuntimeState {
   meshyService: MeshyService | null
   imageGenerationService: ImageGenerationService | null
   markdownIllustrationService: MarkdownIllustrationService | null
+  localClaudeQuota: LocalClaudeQuotaStore | null
   usageLedgerService: UsageLedgerService | null
   projectOpsService: ProjectOpsService | null
   webResourceService: WebResourceService | null
@@ -207,6 +209,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     meshyService: null,
     imageGenerationService: null,
     markdownIllustrationService: null,
+    localClaudeQuota: null,
     usageLedgerService: null,
     projectOpsService: null,
     webResourceService: null,

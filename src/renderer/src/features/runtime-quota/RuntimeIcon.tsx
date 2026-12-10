@@ -33,6 +33,7 @@ export function RuntimeIcon(props: {
           <circle cx="8" cy="8.7" r="1.2" fill="currentColor" stroke="none" />
         </svg>
       )
+    case 'claude-local':
     case 'claude-code':
       return (
         <svg {...common} fill="currentColor">

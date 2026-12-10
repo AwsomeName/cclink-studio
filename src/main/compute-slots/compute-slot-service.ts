@@ -58,7 +58,12 @@ export class ComputeSlotService {
     private readonly codexHost: CodexHostSlotAdapter | null,
     private readonly now: () => number = Date.now,
     private readonly localDiscovery: LocalCodexHostDiscovery = defaultDiscovery,
-  ) {}
+    observedSource?: { subscribe(listener: () => void): () => void },
+  ) {
+    this.unsubscribeObserved = observedSource?.subscribe(() => this.emitChanged())
+  }
+
+  private readonly unsubscribeObserved?: () => void
 
   /**
    * Notifies every view (status bar, settings board, Agent runtime menu) that the snapshot
@@ -105,6 +110,22 @@ export class ComputeSlotService {
               capabilities: descriptor.capabilities,
             }
           : unprobedNode(descriptor, adapter.source)
+        const observed = adapter.observedRuntimes?.(descriptor.nodeId) ?? []
+        if (observed.length) {
+          for (const runtime of observed) {
+            if (
+              runtime.observedAt !== null &&
+              (node.observedAt === null || runtime.observedAt > node.observedAt)
+            ) {
+              node.observedAt = runtime.observedAt
+            }
+          }
+          const ids = new Set(observed.map((runtime) => runtime.runtimeId))
+          node.runtimes = [
+            ...node.runtimes.filter((runtime) => !ids.has(runtime.runtimeId)),
+            ...observed,
+          ]
+        }
         nodes.push(this.inFlight.has(descriptor.nodeId) ? { ...node, status: 'probing' } : node)
       }
     }
@@ -251,6 +272,7 @@ export class ComputeSlotService {
   }
 
   async dispose(): Promise<void> {
+    this.unsubscribeObserved?.()
     this.disposed = true
     this.listeners.clear()
     this.cancel()

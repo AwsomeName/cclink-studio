@@ -91,13 +91,15 @@ export function authorization(a: Affair): { caps: Capability[]; unused: string[]
 export const runtimeName = (kind?: string) =>
   kind === 'codex'
     ? 'Codex'
-    : kind === 'claude-code'
-      ? 'Claude Code'
-      : kind === 'agy'
-        ? 'Antigravity（agy）'
-        : kind
-          ? kind
-          : undefined
+    : kind === 'claude-local'
+      ? '本机 Claude'
+      : kind === 'claude-code'
+        ? 'Claude Code'
+        : kind === 'agy'
+          ? 'Antigravity（agy）'
+          : kind
+            ? kind
+            : undefined
 
 export type StepState = 'todo' | 'run' | 'wait' | 'skip' | 'done'
 export type AffairStep = {

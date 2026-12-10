@@ -1,6 +1,6 @@
 # ADR 0050：两套 Claude 并行，本机 Agent 用自己的登录
 
-- 状态：accepted（2026-12-10）。沙箱收窄已实现；本机 Claude 通道尚未实现。
+- 状态：accepted（2026-12-10）。沙箱收窄与本机 Claude 通道已实现（待真人验收）。
 - 修订：ADR 0007、0022、0049 中关于凭证沙箱的表述；`AGENTS.md` 的 NO_SYSTEM_KEYCHAIN 适用范围。
 - 不修订：ADR 0003（Studio 自己的凭证用本地明文文件）、ADR 0011（发布签名钥匙串边界）。
 
@@ -22,13 +22,13 @@
 | 通道 | 认证 | 配置与会话目录 | 凭证沙箱（macOS） |
 | --- | --- | --- | --- |
 | Studio 内置 Claude（现有） | 只用 Studio 保存的 Provider API Key；缺 Key 拒绝，鉴权失败不回退订阅 | `userData/agent-runtime/claude-api` | 保留：禁止 `/usr/bin/security`、securityd/secd、钥匙串目录、`~/.claude`、`~/.claude.json` |
-| 本机 Claude（新增，待实现） | 用户本机 `claude` CLI 自己的登录（含 Pro/Max 订阅），Studio 不读取、复制、展示或迁移其凭证 | CLI 自己的默认目录（`~/.claude`） | 不加 |
+| 本机 Claude（我的登录） | 用户本机 `claude` CLI 自己的登录（含 Pro/Max 订阅），Studio 不读取、复制、展示或迁移其凭证 | CLI 自己的默认目录（`~/.claude`） | 不加 |
 
 - 两套通道彼此独立、可以同时使用，在会话里明确显示是哪一套。内置 Claude 的会话不能变成本机
   Claude 的会话，反过来也不行；鉴权失败也不能互相回退。
 - 本机 Claude 使用用户本机已安装的 CLI，Studio 不下载、不登录、不退出。
-- 定时任务自动选择（ADR 0023）暂时不变，仍只考虑 Codex 和内置 Claude。本机 Claude
-  是否参与自动选择，在实现时另行决定。
+- 定时任务自动选择（ADR 0023）暂时不变，仍只考虑 Codex 和内置 Claude。本机 Claude 由用户手动选择。
+- 依次检查常用 CLI 路径、登录 shell 和 Claude 桌面版带有 .verified 的最高版本。子进程继承用户环境，移除 CCLINK_*、ELECTRON_* 和 CLAUDECODE，直接启动 CLI。认证失败时提示在终端运行 `claude auth login`；桌面版自带的 CLI 不在 PATH 里，提示中给出它的完整路径。
 
 ### 2. 本机 Agent 用自己的登录，不加凭证沙箱
 
@@ -57,3 +57,9 @@ Bot 命令沙箱（ADR 0049）同时禁止网络，它自己额外拒绝 Securit
   Codex，但单层命令沙箱和项目指令读取的现有实现继续保留，后续可以单独评估是否简化。
 - 验收：在 Codex 0.174 的 macOS 上，Studio 新建 Codex 会话能正常对话，定时任务能选中 Codex；
   内置 Claude 用 Studio Key 能对话，Key 无效时不回退订阅。
+
+## 本机 Claude 额度
+
+Studio 仅从本机 Claude 对话的 SDK `rate_limit_event` 更新额度。状态栏展示最近收到的 5 小时、每周及可用的模型专属每周窗口；首次收到数据前隐藏该卡。重启后沿用本机快照，手动刷新看板不会请求新的 Claude 额度。快照只保存各窗口的使用百分比、重置时间和观察时间。
+
+NO_SYSTEM_KEYCHAIN 不变：Studio 不读取系统钥匙串或 Claude 凭证文件，不调用 OAuth 或 usage 接口，也不为额度额外发送模型请求。Studio Key 通道的事件不会写入此快照。

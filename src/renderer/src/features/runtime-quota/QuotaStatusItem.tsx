@@ -741,7 +741,8 @@ function QuotaPopover({
             )}
 
             <section className="rq-section">
-              {!sections.local || sections.local.probedAt === null ? (
+              {!sections.local ||
+              (sections.local.probedAt === null && !sections.localRuntimes.length) ? (
                 <p className="rq-muted">
                   {refreshing ? '正在检查本机 Codex、agy…' : '还没有检查。'}
                 </p>
@@ -1014,7 +1015,7 @@ function QuotaWindowRows({
   }> = []
   for (const window of windows) {
     const heading = formatQuotaWindowLabel(window)
-    const key = heading.hasScope ? `scope:${heading.label}` : `window:${window.windowId}`
+    const key = heading.hasScope ? `scope:${heading.label}` : 'base'
     const group = groups.find((item) => item.key === key)
     if (group) group.items.push(window)
     else
@@ -1045,9 +1046,8 @@ function QuotaWindowRows({
               const reset = formatResetParts(window.resetsAt, now, used)
               const stale = offline || isWindowStale(window, now)
               const level = stale ? 'unknown' : quotaLevel(used)
-              const label = group.title
-                ? ROW_PERIOD_LABEL[window.periodType] || window.label
-                : formatQuotaWindowLabel(window).label
+              const label =
+                ROW_PERIOD_LABEL[window.periodType] || formatQuotaWindowLabel(window).label
               return (
                 <div
                   key={window.windowId}

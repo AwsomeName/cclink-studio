@@ -381,7 +381,9 @@ export function AgentComposerToolbarView({
         ? runtimeBinding.implementationId === 'agy'
           ? 'Antigravity（agy）'
           : 'Codex ACP（已停用）'
-        : getRuntimeLabel(settings)
+        : runtimeBinding.kind === 'claude-local'
+          ? '本机 Claude'
+          : getRuntimeLabel(settings)
   const runtimeDetail =
     runtimeBinding.kind === 'codex'
       ? '本机 Codex'
@@ -389,7 +391,9 @@ export function AgentComposerToolbarView({
         ? runtimeBinding.implementationId === 'agy'
           ? 'Bot 纯文本步骤'
           : '已停用'
-        : getRuntimeDetail(settings)
+        : runtimeBinding.kind === 'claude-local'
+          ? '我的登录'
+          : getRuntimeDetail(settings)
   const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
   const claudeStatusDetail = getClaudeCodeStatusDetail(claudeStatus)
   const contextPercent = Math.round(contextUsage?.percentage ?? 0)
@@ -641,10 +645,25 @@ export function AgentComposerToolbarView({
             >
               <IconRobot size={13} />
               <span>
-                <strong>Claude Code（备选）</strong>
-                <em>使用 Studio 配置的 API Key</em>
+                <strong>Claude（Studio Key）</strong>
+                <em>使用 Studio 配置的 API Key，与本机登录隔离</em>
               </span>
               {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
+            </button>
+            <button
+              className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
+              disabled={!canChangeRuntime}
+              onClick={() => {
+                onRuntimeChange({ kind: 'claude-local' })
+                setOpenMenu(null)
+              }}
+            >
+              <IconRobot size={13} />
+              <span>
+                <strong>本机 Claude（我的登录）</strong>
+                <em>使用本机 Claude Code 自己的登录（含订阅），不使用 Studio Key</em>
+              </span>
+              {runtimeBinding.kind === 'claude-local' && <IconCheck size={11} />}
             </button>
             <button
               type="button"
@@ -670,7 +689,9 @@ export function AgentComposerToolbarView({
                       ? runtimeBinding.implementationId === 'agy'
                         ? '由 Bot 派出的纯文本步骤使用，登录由本机 agy 管理'
                         : 'Codex ACP 已停用；切换到 Codex 或 Claude Code 后从新会话继续，历史保留'
-                      : '仅使用 Studio 配置的 API Key，与本机 Claude 登录隔离'}
+                      : runtimeBinding.kind === 'claude-local'
+                        ? '使用本机 Claude Code 自己的登录；Studio 不读取其凭证'
+                        : '仅使用 Studio 配置的 API Key，与本机 Claude 登录隔离'}
                 </em>
               </span>
             </div>
@@ -704,7 +725,9 @@ export function AgentComposerToolbarView({
                       ? '自动查找本机 Codex CLI 或桌面端附带的 CLI'
                       : runtimeBinding.kind === 'acp' && runtimeBinding.implementationId === 'agy'
                         ? '在空的独立工作区里启动 agy acp'
-                        : '已停用，请切换到 Codex 或 Claude Code'}
+                        : runtimeBinding.kind === 'claude-local'
+                          ? '自动查找本机 Claude Code 或桌面版附带的 CLI'
+                          : '已停用，请切换到 Codex 或 Claude Code'}
                   </em>
                 </span>
               </div>
@@ -718,7 +741,9 @@ export function AgentComposerToolbarView({
                       ? runtimeBinding.implementationId === 'agy'
                         ? '本机 agy'
                         : '已停用'
-                      : getClaudeCodeSourceLabel(claudeStatus?.source ?? null)}
+                      : runtimeBinding.kind === 'claude-local'
+                        ? '本机安装'
+                        : getClaudeCodeSourceLabel(claudeStatus?.source ?? null)}
                 </strong>
                 <em>来源</em>
               </span>

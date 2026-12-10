@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
+import { access, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
@@ -88,5 +88,44 @@ export async function detectClaudeCode(configuredPath?: string): Promise<ClaudeC
     path: null,
     source: 'not-found',
     error: '未找到 Claude Code CLI。请安装 Claude Code，或在设置页手动填写 claude 路径。',
+  }
+}
+
+export async function detectLocalClaudeForOwnLogin({
+  home = homedir(),
+  knownPaths = KNOWN_CLAUDE_PATHS.map((path) => path.replace(homedir() + '/', home + '/')),
+  shellLookup = findWithShell,
+}: {
+  home?: string
+  knownPaths?: string[]
+  shellLookup?: () => Promise<string | null>
+} = {}): Promise<ClaudeCodeStatus> {
+  const executable = async (path: string) =>
+    (await canExecute(path)) && (await stat(path).catch(() => null))?.isFile()
+  for (const path of [...knownPaths, join(home, '.claude/local/claude')]) {
+    if (await executable(path)) return { installed: true, path, source: 'known-path' }
+  }
+  const shellPath = await shellLookup()
+  if (shellPath && (await executable(shellPath)))
+    return { installed: true, path: shellPath, source: 'shell-path' }
+  const root = join(home, 'Library/Application Support/Claude/claude-code')
+  const versions = (await readdir(root).catch(() => [])).filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+  versions.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+  for (const version of versions) {
+    for (const hash of await readdir(join(root, version)).catch(() => [])) {
+      const dir = join(root, version, hash)
+      const path = join(dir, 'claude.app/Contents/MacOS/claude')
+      if (
+        (await stat(join(dir, '.verified')).catch(() => null))?.isFile() &&
+        (await executable(path))
+      )
+        return { installed: true, path, source: 'known-path' }
+    }
+  }
+  return {
+    installed: false,
+    path: null,
+    source: 'not-found',
+    error: '未找到本机 Claude Code。请安装 Claude Code 或 Claude 桌面版并登录。',
   }
 }

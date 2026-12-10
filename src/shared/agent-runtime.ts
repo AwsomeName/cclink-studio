@@ -1,6 +1,7 @@
 export type AgentRuntimeBinding =
   | { kind: 'codex' }
   | { kind: 'claude-code' }
+  | { kind: 'claude-local' }
   | { kind: 'acp'; implementationId: 'codex-acp' | 'agy' }
 
 /** ADR 0028: conversations bound to the retired Codex ACP runtime keep history but cannot run. */
@@ -17,12 +18,15 @@ export const NEW_LOCAL_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'cod
 
 /** Runtimes whose Studio-owned session supports manual context compaction (Claude SDK /compact, Codex thread/compact/start). */
 export function supportsManualCompaction(binding?: AgentRuntimeBinding | null): boolean {
-  return binding?.kind === 'claude-code' || binding?.kind === 'codex'
+  return (
+    binding?.kind === 'claude-local' || binding?.kind === 'claude-code' || binding?.kind === 'codex'
+  )
 }
 
 export function normalizeAgentRuntimeBinding(value: unknown): AgentRuntimeBinding {
   if (!value || typeof value !== 'object') return DEFAULT_AGENT_RUNTIME_BINDING
   const candidate = value as { kind?: unknown; implementationId?: unknown }
+  if (candidate.kind === 'claude-local') return { kind: 'claude-local' }
   if (candidate.kind === 'codex') return { kind: 'codex' }
   if (candidate.kind === 'acp' && candidate.implementationId === 'codex-acp') {
     return { kind: 'acp', implementationId: 'codex-acp' }

@@ -77,3 +77,12 @@ export async function withClaudeProbeEnvironment<T>(
     await rm(configDir, { recursive: true, force: true })
   }
 }
+
+export function buildOwnLoginClaudeEnvironment(inheritedEnv = process.env): NodeJS.ProcessEnv {
+  const env = { ...inheritedEnv }
+  for (const key of Object.keys(env)) {
+    if (/^(CCLINK_|ELECTRON_)/.test(key) || key === 'CLAUDECODE') delete env[key]
+  }
+  env.CLAUDE_AGENT_SDK_CLIENT_APP = 'cclink-studio'
+  return env
+}

@@ -12,6 +12,7 @@ import {
 } from '../../shared/compute-slots'
 import { isAgyForeignModelPool } from '../../shared/compute-slots'
 import { CodexAppServer } from '../agent-core/backends/codex-app-server'
+import { claudeWindowTypes, type LocalClaudeQuotaStore } from './local-claude-quota-store'
 import { formatPlan } from './plan-label'
 import {
   AGY_PROFILE,
@@ -38,6 +39,7 @@ export interface LocalClaudeConnection {
 export interface LocalSlotProbes {
   agy(signal: AbortSignal): Promise<ComputeSlotRuntime>
   codex(signal: AbortSignal): Promise<ComputeSlotRuntime>
+  subscription: LocalClaudeQuotaStore['snapshot']
   claude(): ComputeSlotRuntime
 }
 
@@ -68,6 +70,7 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
     this.probes = {
       agy: probes?.agy ?? ((signal) => probeLocalAgy(signal, now)),
       codex: probes?.codex ?? ((signal) => probeLocalCodex(signal, now)),
+      subscription: probes?.subscription ?? (() => ({})),
       claude: probes?.claude ?? (() => localClaudeRuntime(claudeConnection(), now())),
     }
   }
@@ -107,6 +110,7 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       }
       throw new Error('本机额度探测已取消')
     }
+    runtimes.push(...this.observedRuntimes())
     const probedAt = this.now()
     const failed = runtimes.filter((runtime) => runtime.status === 'probe-failed')
     return {
@@ -134,6 +138,43 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
           detail: runtime.detail,
         })),
     }
+  }
+
+  observedRuntimes(): ComputeSlotRuntime[] {
+    const subscription = this.probes.subscription()
+    const windows: ComputeSlotQuotaWindow[] = []
+    for (const key of claudeWindowTypes) {
+      const sample = subscription[key]
+      if (!sample) continue
+      windows.push({
+        ...sample,
+        windowId: `claude-local:${key}`,
+        periodType: key === 'five_hour' ? 'five_hour' : 'weekly',
+        label: key === 'five_hour' ? '5 小时' : '每周',
+        scope: key === 'seven_day_opus' ? 'Opus' : key === 'seven_day_sonnet' ? 'Sonnet' : null,
+      })
+    }
+    if (windows.length) {
+      const observedAt = Math.max(...windows.map((window) => window.observedAt!))
+      return [
+        {
+          ...baseRuntime('claude-local', '本机 Claude', null, observedAt),
+          status: quotaStatus(windows),
+          accounts: [
+            {
+              accountId: 'claude-local',
+              authState: 'authenticated',
+              displayLabel: '本机 Claude Code 登录',
+              plan: null,
+              balance: null,
+              windows,
+              observedAt,
+            },
+          ],
+        },
+      ]
+    }
+    return []
   }
 
   async dispose(): Promise<void> {}

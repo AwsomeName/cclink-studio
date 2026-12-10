@@ -212,6 +212,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
               })
             }
           },
+          onLocalClaudeRateLimit: (info) => runtime.localClaudeQuota?.record(info),
           usageLedgerService: runtime.usageLedgerService ?? undefined,
           roleRegistry: runtime.agentRoleRegistry ?? undefined,
           refreshOwnerSessionSnapshots: async (key) => {
