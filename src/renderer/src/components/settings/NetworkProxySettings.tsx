@@ -131,8 +131,9 @@ export function NetworkProxySettings({ settings }: { settings: AppSettings }): R
     <section className="settings-section">
       <h2>网络与代理</h2>
       <p className="settings-description">
-        默认关闭：Studio 不接管任何流量。开启后只控制 Studio 自己的流量：内嵌浏览器、Agent、终端、git
-        和登录窗口，不修改系统代理；CCLink 远程服务始终直连。
+        默认关闭：Studio 不接管任何流量。开启后只控制 Studio
+        自己的流量：内嵌浏览器、Agent、终端、git 和登录窗口，不修改系统代理；CCLink
+        远程服务始终直连。
       </p>
       <div className="settings-group">
         <div className="settings-row">

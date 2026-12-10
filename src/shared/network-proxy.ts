@@ -11,12 +11,7 @@
  */
 export type NetworkProxyMode = 'off' | 'manual' | 'direct' | 'core'
 
-export const NETWORK_PROXY_MODES: readonly NetworkProxyMode[] = [
-  'off',
-  'manual',
-  'direct',
-  'core',
-]
+export const NETWORK_PROXY_MODES: readonly NetworkProxyMode[] = ['off', 'manual', 'direct', 'core']
 
 export type NetworkProxyScheme = 'http' | 'socks5'
 
