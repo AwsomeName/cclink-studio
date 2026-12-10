@@ -343,26 +343,26 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(document.body.querySelector('.rq-popover-body strong')?.textContent).toContain('本机')
   })
 
-  it('展示本地化 agy 桶名与重置行规则、页脚按量说明，以及 Claude 订阅卡四种状态与交互', () => {
+  it('agy 一个模型池占一个标题行、每个窗口一行；Claude 订阅只在有数据时显示', () => {
     const openSettings = vi.spyOn(useAppPageStore.getState(), 'openSettings')
     const agy = makeRuntime('antigravity', 'Antigravity（agy）', [
-      makeWindow(25, {
-        scope: 'Claude and GPT models',
-        label: 'Claude and GPT models · 5 小时',
-        resetsAt: null,
+      makeWindow(96, {
+        scope: 'Gemini Models',
+        label: 'Gemini Models · 每周',
+        periodType: 'weekly',
       }),
       makeWindow(0, {
         scope: 'Gemini Models',
         label: 'Gemini Models · 5 小时',
+        periodType: 'five_hour',
         resetsAt: null,
       }),
     ])
     const paygClaude = makePaygClaude('deepseek')
 
-    // 状态 1：未发现本机 CodexHost
     useRuntimeQuotaStore.setState({
       board: makeBoard([makeNode('local', [agy, paygClaude])]),
-      candidate: null,
+      candidate: { origin: 'http://127.0.0.1:4400', version: '0.35.1', existingNodeId: null },
     })
 
     root = createRoot(container)
@@ -377,60 +377,26 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     })
 
     const popover = document.body.querySelector<HTMLDivElement>('.rq-popover-body')!
-    expect(popover.textContent).toContain('Claude / GPT 共用池')
-    expect(popover.textContent).toContain('Gemini 模型池')
-    expect(popover.textContent).toContain('未使用（首次调用后开始计时）')
-    // 已用 25% 且 resetsAt 为空的桶不渲染重置行
-    const windowEls = popover.querySelectorAll('.rq-window')
-    expect(windowEls[0]?.querySelector('.rq-window-bottom')).toBeNull()
-    expect(windowEls[1]?.querySelector('.rq-window-bottom')?.textContent).toContain(
-      '未使用（首次调用后开始计时）',
+    // 同一模型池：一个标题行 + 5h 一行 + 一周一行
+    const groups = Array.from(popover.querySelectorAll('.rq-window-group')).map(
+      (el) => el.textContent,
     )
+    expect(groups).toEqual(['Gemini 模型池'])
+    const rows = Array.from(popover.querySelectorAll('.rq-window-row')).map((row) => [
+      row.querySelector('.rq-window-label')?.textContent,
+      row.querySelector('.rq-window-used')?.textContent,
+    ])
+    expect(rows).toEqual([
+      ['5h', '已用 0%'],
+      ['一周', '已用 96%'],
+    ])
+    expect(popover.textContent).toContain('未使用（首次调用后开始计时）')
     expect(popover.querySelector('.rq-foot')?.textContent).toContain(
       '内置 Claude 走按量 API（deepseek）· 按量 Token 统计 ↗',
     )
-
-    // Claude 订阅卡：未发现 → 接入指引 ↗
-    expect(
-      popover.querySelector('[data-claude-subscription="unconnected"]')?.textContent,
-    ).toContain('接入指引 ↗')
-
-    // 状态 2：已发现但未连接 → 一键连接
-    act(() => {
-      useRuntimeQuotaStore.setState({
-        candidate: { origin: 'http://127.0.0.1:4400', version: '0.35.1', existingNodeId: null },
-      })
-    })
-    expect(
-      document.body.querySelector('[data-claude-subscription="discovered"]')?.textContent,
-    ).toContain('一键连接')
-
-    // 状态 3：已连接但 claude 未登录
-    act(() => {
-      useRuntimeQuotaStore.setState({
-        board: makeBoard([
-          makeNode('local', [agy, paygClaude]),
-          makeNode(
-            'codexhost:local',
-            [
-              makeRuntime('claude-code', 'Claude Code', [], {
-                status: 'not-logged-in',
-                accounts: [],
-              }),
-            ],
-            { thisMachine: true, name: '本机 CodexHost' },
-          ),
-        ]),
-        candidate: {
-          origin: 'http://127.0.0.1:4400',
-          version: '0.35.1',
-          existingNodeId: 'codexhost:local',
-        },
-      })
-    })
-    expect(
-      document.body.querySelector('[data-claude-subscription="signed-out"]')?.textContent,
-    ).toContain('未登录')
+    // 没有 Claude 订阅数据时不显示占位卡和引导文案
+    expect(popover.querySelector('[data-claude-subscription]')).toBeNull()
+    expect(popover.textContent).not.toContain('Claude 订阅')
 
     // 状态 4：已连接且有 5h/周 订阅窗口
     act(() => {

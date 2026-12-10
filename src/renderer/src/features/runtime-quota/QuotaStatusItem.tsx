@@ -9,7 +9,6 @@ import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
   formatRelative,
   NODE_STATUS,
-  PERIOD_LABEL,
   RUNTIME_STATUS,
 } from '../../components/settings/compute-slots/compute-slots-view'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -751,12 +750,15 @@ function QuotaPopover({
                   <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now} />
                 ))
               )}
-              <ClaudeSubscriptionCard
-                model={claudeCard}
-                now={now}
-                onImport={onImport}
-                onOpenGuide={() => openBoard('remote-devices')}
-              />
+              {/* Claude subscription is reported only when real data exists; no placeholder card. */}
+              {claudeCard.kind === 'active' && (
+                <ClaudeSubscriptionCard
+                  model={claudeCard}
+                  now={now}
+                  onImport={onImport}
+                  onOpenGuide={() => openBoard('remote-devices')}
+                />
+              )}
             </section>
 
             {sections.hosts.map(({ node, unique, duplicates }) => (
@@ -966,7 +968,7 @@ function sortedCardWindows(runtime: ComputeSlotRuntime): ComputeSlotQuotaWindow[
     .flatMap((item) => item.windows)
     .slice()
     .sort((a, b) => (b.usedPercent ?? -1) - (a.usedPercent ?? -1))
-    .slice(0, 3)
+    .slice(0, 6)
 }
 
 function worstLiveUsedPercent(windows: ComputeSlotQuotaWindow[], now: number): number | null {
@@ -976,6 +978,25 @@ function worstLiveUsedPercent(windows: ComputeSlotQuotaWindow[], now: number): n
   }, null)
 }
 
+const ROW_PERIOD_LABEL: Record<string, string> = {
+  five_hour: '5h',
+  weekly: '一周',
+  seven_day: '7天',
+  monthly: '一月',
+  unknown: '',
+}
+const ROW_PERIOD_ORDER: Record<string, number> = {
+  five_hour: 0,
+  weekly: 1,
+  seven_day: 2,
+  monthly: 3,
+  unknown: 4,
+}
+
+/**
+ * One line per window: label, bar, usage, reset countdown. Windows of the same pool (scope) sit
+ * under one title line, so a pool with 5h + weekly limits takes three lines in total.
+ */
 function QuotaWindowRows({
   windows,
   now,
@@ -985,44 +1006,74 @@ function QuotaWindowRows({
   now: number
   offline?: boolean
 }): React.ReactElement {
+  const groups: Array<{
+    key: string
+    title: string | null
+    hint: string | null
+    items: ComputeSlotQuotaWindow[]
+  }> = []
+  for (const window of windows) {
+    const heading = formatQuotaWindowLabel(window)
+    const key = heading.hasScope ? `scope:${heading.label}` : `window:${window.windowId}`
+    const group = groups.find((item) => item.key === key)
+    if (group) group.items.push(window)
+    else
+      groups.push({
+        key,
+        title: heading.hasScope ? heading.label : null,
+        hint: heading.title,
+        items: [window],
+      })
+  }
   return (
     <>
-      {windows.map((window) => {
-        const used = window.usedPercent
-        const reset = formatResetParts(window.resetsAt, now, used)
-        const stale = offline || isWindowStale(window, now)
-        const level = stale ? 'unknown' : quotaLevel(used)
-        const heading = formatQuotaWindowLabel(window)
-        const period = heading.hasScope ? PERIOD_LABEL[window.periodType] : ''
-        return (
-          <div key={window.windowId} className="rq-window">
-            <div className="rq-window-top">
-              <span className="rq-window-label" title={heading.title ?? undefined}>
-                {heading.label}
-              </span>
-              {period && <span className="rq-period">{period}</span>}
-              <span className="rq-spacer" />
-              <span className={`rq-window-used rq-level-${level}${used === 0 ? ' rq-zero' : ''}`}>
-                {used === null ? '未知' : stale ? `上次 ${used}%` : `已用 ${used}%`}
-              </span>
+      {groups.map((group) => (
+        <div key={group.key} className="rq-window">
+          {group.title && (
+            <div className="rq-window-group" title={group.hint ?? undefined}>
+              {group.title}
             </div>
-            <span className={`rq-bar${stale ? ' rq-bar-stale' : ''}`} aria-hidden="true">
-              {used !== null && used > 0 && (
-                <span
-                  className={`rq-bar-fill rq-level-${level}`}
-                  style={{ width: `${Math.min(100, used)}%` }}
-                />
-              )}
-            </span>
-            {reset && (
-              <div className="rq-window-bottom rq-muted">
-                <span>{reset.countdown}</span>
-                {reset.clock && <span>{reset.clock}</span>}
-              </div>
-            )}
-          </div>
-        )
-      })}
+          )}
+          {group.items
+            .slice()
+            .sort(
+              (a, b) =>
+                (ROW_PERIOD_ORDER[a.periodType] ?? 9) - (ROW_PERIOD_ORDER[b.periodType] ?? 9),
+            )
+            .map((window) => {
+              const used = window.usedPercent
+              const reset = formatResetParts(window.resetsAt, now, used)
+              const stale = offline || isWindowStale(window, now)
+              const level = stale ? 'unknown' : quotaLevel(used)
+              const label = group.title
+                ? ROW_PERIOD_LABEL[window.periodType] || window.label
+                : formatQuotaWindowLabel(window).label
+              return (
+                <div
+                  key={window.windowId}
+                  className="rq-window-row"
+                  title={reset?.clock ? `${reset.countdown} · ${reset.clock}` : undefined}
+                >
+                  <span className="rq-window-label">{label}</span>
+                  <span className={`rq-bar${stale ? ' rq-bar-stale' : ''}`} aria-hidden="true">
+                    {used !== null && used > 0 && (
+                      <span
+                        className={`rq-bar-fill rq-level-${level}`}
+                        style={{ width: `${Math.min(100, used)}%` }}
+                      />
+                    )}
+                  </span>
+                  <span
+                    className={`rq-window-used rq-level-${level}${used === 0 ? ' rq-zero' : ''}`}
+                  >
+                    {used === null ? '未知' : stale ? `上次 ${used}%` : `已用 ${used}%`}
+                  </span>
+                  <span className="rq-window-reset rq-muted">{reset?.countdown ?? ''}</span>
+                </div>
+              )
+            })}
+        </div>
+      ))}
     </>
   )
 }
