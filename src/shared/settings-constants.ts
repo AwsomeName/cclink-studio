@@ -217,7 +217,7 @@ export interface AppSettings {
 
   // ─── 网络与代理（只作用于 Studio 自己的流量） ───
 
-  /** system=跟随系统；manual=使用下方代理地址；direct=全部直连 */
+  /** off=关闭（默认，不接管）；manual=使用下方代理地址；direct=全部直连；core=内置内核 */
   networkProxyMode: NetworkProxyMode
   /** 代理地址，例如 http://127.0.0.1:7890；只在 manual 模式生效 */
   networkProxyUrl: string
@@ -349,7 +349,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   // 文件浏览
   showHiddenFiles: false,
-  networkProxyMode: 'system',
+  networkProxyMode: 'off',
   networkProxyUrl: '',
   networkProxyBypass: '',
 

@@ -127,6 +127,8 @@ Agent runtime 继续由 `/Users/apple/Desktop/chat-cc/Agent` 现有 NPM 包发�
 
 ## NO_SYSTEM_KEYCHAIN
 
+- 本节约束 Studio 自己的代码和进程。用户本机安装的 Agent CLI（Codex、本机 Claude）用它们自己的
+  登录与凭证存储，不受本节约束，Studio 也不为此限制它们，但不读取、复制或迁移其凭证（ADR 0050）；
 - 本节只约束 Studio 应用运行时、打包进应用的代码以及用户设备，不约束隔离的 GitHub
   Release runner；禁止应用使用 `safeStorage`、`keytar`、Apple Keychain API、`security`
   命令及任何系统凭证存储；
@@ -180,7 +182,7 @@ cclink-studio/
 - 命名：文件名 kebab-case，组件 PascalCase，函数/变量 camelCase。
 - Electron 安全：禁用 `nodeIntegration`，启用 `contextIsolation`。
 - 文件读写：渲染进程不得直连 Node.js，统一通过主进程 IPC。
-- Agent 后端：默认本机 Claude Code；官方 runtime 通过官方集成层接入。
+- Agent 后端：默认本机 Codex（用其自己的登录）；Claude 两套并行：Studio 内置 Claude 只用 Studio API Key，本机 Claude 用用户自己的登录（ADR 0050，待实现）。官方 runtime 通过官方集成层接入。
 - UI：遵循 VSCode 风格工作台精神，优先键盘、清晰状态、可审计操作。
 
 ## 常用命令

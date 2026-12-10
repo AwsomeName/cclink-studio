@@ -2,6 +2,8 @@
 
 已接受。补充 ADR 0048 的命令边界。
 
+> 2026-12-10（ADR 0050）：主进程启动的 Codex app-server 不再套凭证沙箱，下段“嵌套沙箱”的前提不再成立；本 ADR 的单层命令沙箱实现保持不变，并自行拒绝 `com.apple.SecurityServer`（该沙箱同时禁网）。
+
 macOS 不允许已由凭证保护沙箱启动的 Codex app-server 再为 command/exec 装载 Seatbelt。Studio 主进程为每次 owner_command 启动独立的 sandbox-exec。Bot 的原生命令工具继续关闭，唯一授权入口沿用 ToolHost 和 AgentToolAuthorizationBroker。
 
 策略默认拒绝，按主进程核定的交办、项目与只读目录授予访问权，显式保护元数据、凭证目录和系统凭证服务，禁止网络。命令行、模型与 renderer 均不能选择 profile、环境或工作目录。每轮从真实命令入口检查受保护路径的读取、Git 元数据和工作目录父级等路径的写入，以及到主机回环监听端口的连接。策略已加载但任一项缺少隔离证据时，命令须逐次确认。macOS 无法加载保护策略时，本轮撤下命令工具，过期调用在确认前返回中文错误；下一轮重新探测。运行结束、取消和超时回收命令进程组，并限制返回的输出。

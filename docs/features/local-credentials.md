@@ -216,7 +216,7 @@ interface CredentialMetadata {
 ### Agent
 
 - 内置 Runtime 可以使用 Studio 保存的 Provider API Key。
-- 所有 Claude Code 运行时使用 Studio 的独立 API 配置，不读取或修改本机 Claude 订阅登录。
+- Studio 内置 Claude 的所有运行时来源使用 Studio 的独立 API 配置，不读取或修改本机 Claude 订阅登录；本机 Claude 通道用 CLI 自己的登录，Studio 不读取其凭证（ADR 0050）。
 - Studio 只在创建 Agent 子进程环境时注入所需 Key。
 - Key 不进入命令参数、Session 持久化或诊断。
 

@@ -126,7 +126,7 @@ export function planNetworkProxy(
     if (!parsed.ok) {
       // 绝不静默回退成直连：保持系统行为并把错误暴露给设置页和诊断。
       return {
-        ...planNetworkProxy({ ...settings, networkProxyMode: 'system' }, originalEnv),
+        ...planNetworkProxy({ ...settings, networkProxyMode: 'off' }, originalEnv),
         mode: 'manual',
         error: `代理未生效：${parsed.error}`,
       }
@@ -165,14 +165,15 @@ export function planNetworkProxy(
     }
   }
 
-  // system：恢复 Studio 启动时继承的代理变量，Electron 跟随系统代理。
+  // off（默认）：Studio 不接管。恢复启动时继承的代理变量（不注入、不清除），
+  // 删除给辅助窗口的代理标记，Electron 回到 Chromium 默认的系统代理行为。
   const env: Record<string, string | undefined> = {}
   for (const key of PROXY_ENV_KEYS) env[key] = originalEnv[key]
   return {
-    mode: 'system',
+    mode: 'off',
     proxy: null,
     electron: { mode: 'system' },
-    env: { ...env, ...childEnv('system') },
+    env: { ...env, ...childEnv('off') },
   }
 }
 
@@ -235,7 +236,7 @@ export class NetworkProxyController {
   getStatus(): NetworkProxyStatus {
     const plan = this.plan
     return {
-      mode: plan?.mode ?? 'system',
+      mode: plan?.mode ?? 'off',
       proxyUrl: plan?.proxy?.url ?? null,
       appliedAt: this.appliedAt,
       sessionCount: this.sessions.size,

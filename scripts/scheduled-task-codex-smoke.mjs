@@ -77,7 +77,7 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] })
   }, workspace)
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
-  await page.getByRole('button', { name: /本地文件夹/ }).click()
+  await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('[title="定时调度"]').first().click()
   await page.getByRole('button', { name: '新建定时任务', exact: true }).first().click()
   await page.getByLabel('任务名称', { exact: true }).fill('Codex 定时简报验收')

@@ -1,5 +1,8 @@
 # Studio 与本机 Claude 登录隔离
 
+> 本文只适用于 **Studio 内置 Claude** 通道。本机 Claude 通道用 CLI 自己的登录，见 ADR 0050。
+> 2026-12-10 起凭证沙箱不再拦截 `com.apple.SecurityServer`（拦截会使 HTTPS 证书校验失败）。
+
 ## 用户验收动作
 
 1. 保持 Claude 桌面端登录，启动 Studio；本机 Claude 登录不是 Studio 的认证前提。

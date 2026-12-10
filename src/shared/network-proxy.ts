@@ -5,11 +5,14 @@
  * 本文件只做解析和校验，不持有状态，主进程与 renderer 共用同一套规则。
  */
 
-/** core = ADR 0031 内置 mihomo 内核 */
-export type NetworkProxyMode = 'system' | 'manual' | 'direct' | 'core'
+/**
+ * off = 默认：Studio 不接管任何流量（浏览器按系统设置、子进程原样继承启动环境）。
+ * core = ADR 0031 内置 mihomo 内核。旧版保存的 'system' 在读取设置时迁移为 off。
+ */
+export type NetworkProxyMode = 'off' | 'manual' | 'direct' | 'core'
 
 export const NETWORK_PROXY_MODES: readonly NetworkProxyMode[] = [
-  'system',
+  'off',
   'manual',
   'direct',
   'core',

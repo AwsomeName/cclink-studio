@@ -71,7 +71,7 @@ const settingsUpdateSchema = z
     startupWorkspaceTarget: z.enum(['resume', 'default', 'unfiled']),
     gitBackupUsername: z.string().max(256),
     showHiddenFiles: z.boolean(),
-    networkProxyMode: z.enum(['system', 'manual', 'direct', 'core']),
+    networkProxyMode: z.enum(['off', 'manual', 'direct', 'core']),
     networkProxyUrl: z.string().trim().max(512),
     networkProxyBypass: z.string().max(4096),
     keybindingOverrides: z

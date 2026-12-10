@@ -4,7 +4,6 @@ import { access } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { claudeProcessCommand } from '../runtime/claude-process-launch'
 import { sanitizeDiagnosticText } from '../../../shared/diagnostics'
 import type { CodexDiagnosticStage, CodexRuntimeDiagnostic } from '../../../shared/codex-runtime'
 import { CodexRuntimeError, codexRpcError } from './codex-runtime-policy'
@@ -237,8 +236,8 @@ export class CodexAppServer {
       'skill_mcp_dependency_install',
     ])
       args.push('-c', `features.${feature}=false`)
-    const launch = claudeProcessCommand(executable, args, env)
-    const child = spawn(launch.command, launch.args, {
+    // Codex is the user's own local CLI with its own login (ADR 0050): no credential sandbox.
+    const child = spawn(executable, args, {
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],

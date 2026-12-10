@@ -25,10 +25,10 @@ Codex 会自行放行可信只读命令，因此 Studio 要求确认只读操作
 Codex 的手动压缩和运行中补充尚未开放；对话、工具、取消和恢复的验收见
 [Codex 默认本地 Agent](../testing/codex-default-local-agent.md)。
 
-Claude Code 仍直接使用 Claude Agent SDK。运行时来源与模型服务凭证是两件事：
+Claude 分两套通道并行（ADR 0050），互不回退：
 
-- 所有本地 Claude Runtime（系统、自定义、内置、Studio 管理版本）只使用 Studio 配置的 Provider API Key。
-- 登录、配置和会话目录统一隔离到 `userData/agent-runtime/claude-api`；缺少 Key 时拒绝请求，鉴权失败不回退到订阅登录。
+- **Studio 内置 Claude（现有）**：直接使用 Claude Agent SDK。Runtime 来源（系统、自定义、内置、Studio 管理版本）与模型凭证是两件事，所有来源都只使用 Studio 配置的 Provider API Key；登录、配置和会话目录隔离到 `userData/agent-runtime/claude-api`；缺少 Key 时拒绝请求，鉴权失败不回退到订阅登录。
+- **本机 Claude（待实现）**：使用用户本机 `claude` CLI 自己的登录（含 Pro/Max 订阅）和默认目录；Studio 不读取、复制、展示或迁移其凭证，不登录、不退出，不加凭证沙箱。
 - Studio 不提供 CCLink 模型服务，不代理 Claude.ai Free/Pro/Max 登录材料。
 
 ```
@@ -57,8 +57,9 @@ CCLink Studio 设置页（VSCode 风格，在主工作区 Tab 中打开）
 CCLink Studio 可以保存用户主动配置的模型 API Key，并只在主进程创建 Agent backend 时使用。当前存储是 ADR 0003 定义的本地明文凭证文件，由统一 `CredentialService` 管理。
 
 Studio 不读取、迁移或退出本机 Claude 登录。用户在 Claude 桌面端及独立 CLI 的正常使用保持独立。
-macOS 下所有 Studio 启动的 Claude 进程（含版本探测与连接测试）受凭证访问限制；保护启动失败即报错，
-不会改用无保护进程。完整验收与限制见 [Claude 登录隔离](../testing/claude-auth-isolation.md)。
+macOS 下 Studio 内置 Claude 的进程（含版本探测与连接测试）受凭证访问限制；保护启动失败即报错，
+不会改用无保护进程。该限制不拦截 `com.apple.SecurityServer`（否则 HTTPS 证书校验失败），
+也不用于 Codex 和本机 Claude（ADR 0050）。完整验收与限制见 [Claude 登录隔离](../testing/claude-auth-isolation.md)。
 
 ### 当前开发阶段
 
