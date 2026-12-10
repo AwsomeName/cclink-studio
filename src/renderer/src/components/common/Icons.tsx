@@ -245,6 +245,24 @@ export function IconSettings(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** Studio 全局设置（三滑杆） */
+export function IconStudioSettings(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <path
+        d="M2 3.5H8.5M11.5 3.5H14M2 8H4.5M7.5 8H14M2 12.5H8.5M11.5 12.5H14"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+      <circle cx="10" cy="3.5" r="1.5" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="6" cy="8" r="1.5" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="10" cy="12.5" r="1.5" stroke="currentColor" strokeWidth="1.25" />
+    </>,
+  )
+}
+
 export function IconPanelLeft(p: IconProps = defaults): React.ReactElement {
   return I(
     p,
