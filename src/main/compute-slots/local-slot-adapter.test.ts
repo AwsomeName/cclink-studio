@@ -17,9 +17,9 @@ const AGY_OUTPUT = [
 ].join('\n')
 
 describe('parseAgyUsage', () => {
-  it('把剩余百分比换算成已用，1970 重置时间记为未知', () => {
+  it('把剩余百分比换算成已用，只保留 agy 自己的 Gemini 模型池', () => {
     const windows = parseAgyUsage(AGY_OUTPUT, 5)
-    expect(windows).toHaveLength(3)
+    expect(windows).toHaveLength(2)
     expect(windows[0]).toMatchObject({
       scope: 'Gemini Models',
       periodType: 'weekly',
@@ -28,8 +28,8 @@ describe('parseAgyUsage', () => {
       observedAt: 5,
     })
     expect(windows[1]).toMatchObject({ periodType: 'five_hour', usedPercent: 12 })
-    expect(windows[2]).toMatchObject({ usedPercent: 0, resetsAt: null })
-    expect(new Set(windows.map((window) => window.windowId)).size).toBe(3)
+    expect(windows.some((window) => /claude|gpt/i.test(window.scope ?? ''))).toBe(false)
+    expect(new Set(windows.map((window) => window.windowId)).size).toBe(2)
   })
 
   it('无法识别的输出返回空数组，不编造窗口', () => {

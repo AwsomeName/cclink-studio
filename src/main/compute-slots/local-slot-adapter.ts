@@ -10,6 +10,7 @@ import {
   type ComputeSlotRuntime,
   type ComputeSlotSourceStatus,
 } from '../../shared/compute-slots'
+import { isAgyForeignModelPool } from '../../shared/compute-slots'
 import { CodexAppServer } from '../agent-core/backends/codex-app-server'
 import { formatPlan } from './plan-label'
 import {
@@ -210,7 +211,7 @@ export function parseAgyUsage(output: string, observedAt: number): ComputeSlotQu
   for (const line of output.split(/\r?\n/)) {
     const [scope, kind, percent, reset] = line.split('\t').map((part) => part?.trim())
     const remaining = /^(\d{1,3}(?:\.\d+)?)%$/.exec(percent ?? '')
-    if (!scope || !kind || !remaining) continue
+    if (!scope || !kind || !remaining || isAgyForeignModelPool('antigravity', scope)) continue
     const periodType = /five hour/i.test(kind)
       ? 'five_hour'
       : /week/i.test(kind)

@@ -767,3 +767,27 @@
 .rq-head .rq-warning {
   background: color-mix(in srgb, currentColor 12%, var(--bg-primary));
 }
+
+/* Compact rows: one line per window, pools grouped under one title line. */
+.rq-window-group {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.rq-window-row {
+  display: grid;
+  grid-template-columns: minmax(28px, max-content) minmax(40px, 1fr) auto minmax(0, auto);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0;
+}
+.rq-window-row .rq-bar {
+  margin-top: 0;
+}
+.rq-window-reset {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}

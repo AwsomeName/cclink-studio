@@ -262,3 +262,14 @@ export function maskComputeSlotEmail(value: string): string {
   if (local.length <= 4) return `${local[0]}****${local.length > 1 ? local.at(-1) : ''}${domain}`
   return `${local.slice(0, 2)}****${local.slice(-2)}${domain}`
 }
+
+/**
+ * agy reports only its own Gemini model pools. Its "Claude and GPT models" pool is a third-party
+ * pool inside the agy subscription and is not shown (user decision 2026-12-10).
+ */
+export function isAgyForeignModelPool(
+  runtimeId: string,
+  scope: string | null | undefined,
+): boolean {
+  return runtimeId === 'antigravity' && Boolean(scope) && /claude|gpt/i.test(scope ?? '')
+}

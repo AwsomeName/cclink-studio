@@ -12,6 +12,7 @@ import type {
   ComputeSlotSourceStatus,
   SaveCodexHostConnectionInput,
 } from '../../shared/compute-slots'
+import { isAgyForeignModelPool } from '../../shared/compute-slots'
 import {
   failedNode,
   type ComputeSlotNodeDescriptor,
@@ -404,15 +405,17 @@ function toAccount(
     displayLabel: accountLabel(account.email, account.label),
     plan: formatPlan(account.harnessId, account.plan),
     // Stable per window: CodexHost returns windows in a fixed order.
-    windows: account.windows.map((window, position) => ({
-      windowId: `${account.harnessId}:${window.scope ?? '-'}:${window.periodType}:${position}`,
-      label: window.label,
-      scope: window.scope ?? null,
-      periodType: window.periodType,
-      usedPercent: window.usedPercent,
-      resetsAt: window.resetsAt,
-      observedAt,
-    })),
+    windows: account.windows
+      .filter((window) => !isAgyForeignModelPool(account.harnessId, window.scope))
+      .map((window, position) => ({
+        windowId: `${account.harnessId}:${window.scope ?? '-'}:${window.periodType}:${position}`,
+        label: window.label,
+        scope: window.scope ?? null,
+        periodType: window.periodType,
+        usedPercent: window.usedPercent,
+        resetsAt: window.resetsAt,
+        observedAt,
+      })),
     balance: account.balance ?? null,
     observedAt,
   }
