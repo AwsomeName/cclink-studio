@@ -94,6 +94,44 @@ kill_tree_force() {
   kill -9 "$pid" 2>/dev/null || true
 }
 
+# Electron keeps one instance per userData. A leftover dev Electron that still holds this run's
+# SingletonLock makes every new launch hand off to it and exit silently, so smoke never sees CDP.
+# Only that lock holder is ended, and only when it runs from this checkout.
+run_user_data_dir() {
+  if [[ -n "${CCLINK_STUDIO_TEST_USER_DATA_PATH:-}" ]]; then
+    printf '%s\n' "$CCLINK_STUDIO_TEST_USER_DATA_PATH"
+  elif [[ "$(uname -s)" == "Darwin" ]]; then
+    printf '%s\n' "$HOME/Library/Application Support/CCLink Studio"
+  else
+    printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/CCLink Studio"
+  fi
+}
+
+cleanup_user_data_lock_holder() {
+  local user_data lock target pid args
+  user_data="$(run_user_data_dir)"
+  lock="$user_data/SingletonLock"
+  [[ -L "$lock" ]] || return 0
+  target="$(readlink "$lock" 2>/dev/null || true)"
+  pid="${target##*-}"
+  [[ "$pid" =~ ^[0-9]+$ ]] && is_running "$pid" || return 0
+  # ps escapes non-ASCII app names (CCLink Studio 开源版.app) under the C locale.
+  args="$(LC_ALL=en_US.UTF-8 ps -p "$pid" -o args= 2>/dev/null || true)"
+  case "$args" in
+    "$ROOT_DIR"/*Electron*)
+      warn "PID $pid from this checkout still holds $lock; stopping it"
+      kill_tree "$pid"
+      sleep 1
+      if is_running "$pid"; then
+        kill_tree_force "$pid"
+      fi
+      ;;
+    *)
+      warn "$lock is held by PID $pid outside this checkout; skip"
+      ;;
+  esac
+}
+
 cleanup_stale_project_processes() {
   local killed=0
   local pid args
@@ -167,6 +205,7 @@ stop_app() {
   fi
 
   cleanup_stale_project_processes
+  cleanup_user_data_lock_holder
 }
 
 start_app() {
@@ -184,6 +223,7 @@ start_app() {
     return 0
   fi
 
+  cleanup_user_data_lock_holder
   rm -f "$PID_FILE"
   : > "$LOG_FILE"
 
